@@ -8,6 +8,7 @@
 //   data-confirm     a button's question, asked before its form is sent
 //   data-copy="id"   a button that copies the text of that element
 //   data-guard       a form whose changes are not left behind unasked
+//   data-now         a form that is sent as soon as a field of it changes
 
 const PATIENCE = 10_000; // before a look is given up
 const SAID = 2_000; // how long a button says what it did
@@ -26,6 +27,7 @@ const touched = new WeakSet();
 const unsent = (but) => [...document.forms].some((form) => form !== but && touched.has(form) && 'guard' in form.dataset);
 addEventListener('beforeunload', (event) => unsent() && event.preventDefault());
 document.addEventListener('input', (event) => event.target.form && touched.add(event.target.form));
+document.addEventListener('change', (event) => event.target.form?.hasAttribute('data-now') && event.target.form.requestSubmit());
 
 // renew makes an element what the server's is and touches nothing that is
 // so already: a box keeps its place, a button the cursor, a form what was
@@ -90,8 +92,7 @@ async function look() {
   if (document.hidden || dialog()?.open) return follow();
   const response = await fetch(location.href, { cache: 'no-store', signal: AbortSignal.timeout(PATIENCE) }).catch(() => null);
   const fresh = response && (await read(response).catch(() => null));
-  // No answer, or a server that is starting again: the next look finds it.
-  // An address that cannot be asked again is not followed.
+  // No answer, or a server starting again: the next look. A refusal: none.
   if (!fresh || !response.ok) return (!fresh || response.status >= 500) && follow();
   // Signed out, or another release's page and script: the browser's to show.
   const script = fresh.querySelector('script')?.getAttribute('src');
@@ -103,8 +104,7 @@ async function look() {
 follow();
 
 // A post is sent from here as the form would send it, and its answer shown
-// in place. A search is an address of its own and stays the browser's. A
-// field may bear the name of anything a form has: its attributes are read.
+// in place. A field may bear a form's own names: its attributes are read.
 document.addEventListener('submit', async (event) => {
   const form = event.target;
   if (form.getAttribute('method') !== 'post' || unsent(form)) return;

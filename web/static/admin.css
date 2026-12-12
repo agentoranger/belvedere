@@ -360,6 +360,12 @@ p.note,
   display: contents;
 }
 
+/* A form that is sent as its fields change needs its button only where no
+   script runs. */
+.scripted [data-now] > button {
+  display: none;
+}
+
 /* A form whose answer has yet to come. */
 form[aria-busy] {
   cursor: progress;

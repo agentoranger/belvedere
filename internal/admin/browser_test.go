@@ -204,6 +204,13 @@ func TestTheStaffPagesInABrowser(t *testing.T) {
 	if mode := f.settings.Get().Theme.Mode; mode != "dark" {
 		t.Errorf("the mode is %q", mode)
 	}
+	// A form that asks for it is sent as soon as a field of it changes, and
+	// its button is there for a browser without script.
+	b.Do(`(() => { const field = document.querySelector('select[name=corners]'); field.value = 'square'; field.dispatchEvent(new Event('change', { bubbles: true })); })()`)
+	b.Wait("the corners saved", `getComputedStyle(document.documentElement).getPropertyValue('--corner').trim() === '2px' && window.kept === true`, patience)
+	if shown := b.Do(`getComputedStyle(document.querySelector('form[data-now] > button')).display`); shown != "none" || f.settings.Get().Theme.Corners != "square" {
+		t.Errorf("the corners are %q, and the form's button is shown as %v", f.settings.Get().Theme.Corners, shown)
+	}
 	// A post that would leave a guarded form's changes behind is the
 	// browser's to send, which asks. The form's own post takes them.
 	b.Do(typed("input[name=welcome]", "Good morning"))
