@@ -132,6 +132,11 @@ The backup's SSH and SMB transports are the system's own programs: written in Go
 
 - **One MAC address per VMID.** A container made again takes the lease of the one before it. With random addresses every run took new leases until the DHCP pool was empty.
 
+### The documents
+
+- **The guide holds what the code cannot say for itself.** The purpose, the boundaries, the choices and what has to stay true are in the guide. What the code states and a test holds is not said there a second time: the schema is `migrations/`, the staff routes are one table that the role test walks, the direction of the imports is `cmd/visitor/rules_test.go`, and the steps of the update run are its script. The guide is read before every change, so its length is paid each time, and a second statement is one more thing to keep true by hand.
+- **The guide names what must stay proven, not each case of it.** It lists the kinds of proof that may never go: every route as every role, the serializer's vectors, each refused restore, the upgrade and the way back, the purge in the file's bytes, the budgets, both scripts in a browser, the deployment end to end. The cases of each are the tests themselves, named for what they prove. Removing one of those kinds takes an entry here; a case more or less inside one does not.
+
 ## Left out
 
 Version 1's scope is in the design's "Scope and principles", and signed releases and a CI system are among the trade-offs above. Also left out:
