@@ -258,7 +258,7 @@ func TestTheFirstPageShowsWhatWasUploaded(t *testing.T) {
 	if err := f.settings.PutMedia(ctx, media.Background, bytes.NewReader(append([]byte("\x1a\x45\xdf\xa3\x9fB\x82\x84webm"), make([]byte, 32)...))); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.settings.SaveTheme(ctx, web.DefaultTheme().In("auto")); err != nil {
+	if err := f.settings.SaveMode(ctx, web.ModeAuto); err != nil {
 		t.Fatal(err)
 	}
 	now = f.settings.Get().Media
@@ -288,9 +288,7 @@ func TestTheFirstPageShowsWhatWasUploaded(t *testing.T) {
 	if _, body, _ = f.get("/", f.token); strings.Contains(body, "backed") || strings.Contains(body, "backdrop") {
 		t.Error("no background, and the page still has one")
 	}
-	dark := web.DefaultTheme()
-	dark.Mode = "dark"
-	if err := f.settings.SaveTheme(ctx, dark); err != nil {
+	if err := f.settings.SaveMode(ctx, web.ModeDark); err != nil {
 		t.Fatal(err)
 	}
 	_, body, _ = f.get("/", f.token)

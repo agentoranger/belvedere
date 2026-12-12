@@ -33,7 +33,7 @@ func load(t *testing.T) (*Live, *store.Store) {
 func TestANewInstallationHasNothingSetAndSaysSo(t *testing.T) {
 	live, _ := load(t)
 	now := live.Get()
-	if len(now.Sites) != 0 || now.Organization != "" || now.Address != nil || now.Retention != 0 || now.Theme != web.DefaultTheme() {
+	if len(now.Sites) != 0 || now.Organization != "" || now.Address != nil || now.Retention != 0 || now.Mode != web.ModeLight || now.Theme != web.DefaultTheme() {
 		t.Errorf("a new installation: %+v", now)
 	}
 	if now.Zone() != time.UTC || now.Headline() != "Visitor kiosk" || now.Callback() != "" || now.RetentionDays() != 0 || now.Look == "" {
@@ -103,6 +103,14 @@ func TestAChangeIsReadBack(t *testing.T) {
 	if live.Get().Look == look || live.Get().Theme != web.Presets[2].Theme {
 		t.Error("the look's name did not change with the theme")
 	}
+	// The mode is a choice of its own: it leaves the theme, and the theme it.
+	look = live.Get().Look
+	if err := errors.Join(live.SaveMode(ctx, web.ModeDark), live.SaveTheme(ctx, web.Presets[1].Theme)); err != nil {
+		t.Fatal(err)
+	}
+	if now := live.Get(); now.Mode != web.ModeDark || now.Theme != web.Presets[1].Theme || now.Look == look || !strings.HasPrefix(now.CSS(), ":root{color-scheme:dark;") {
+		t.Errorf("the mode is %q and the theme %+v", now.Mode, now.Theme)
+	}
 
 	// Another start reads the same settings.
 	again, err := Load(ctx, db, "v1.2.3")
@@ -139,7 +147,8 @@ func TestWhatCannotBeASettingIsAProblemInWords(t *testing.T) {
 		"no days":                 live.SaveGeneral(ctx, "", "", "0"),
 		"days in words":           live.SaveGeneral(ctx, "", "", "a year"),
 		"too many days":           live.SaveGeneral(ctx, "", "", "36501"),
-		"a theme nobody can read": live.SaveTheme(ctx, web.Theme{Mode: "auto", Light: web.Palette{Ink: "#FFFFFF", Accent: "#265DFA", Surface: "#FFFFFF"}, Dark: web.DefaultTheme().Dark, Tint: 15, Corners: "soft", Icons: "duotone"}),
+		"a mode that is none":     live.SaveMode(ctx, "sepia"),
+		"a theme nobody can read": live.SaveTheme(ctx, web.Theme{Light: web.Palette{Ink: "#FFFFFF", Accent: "#265DFA", Surface: "#FFFFFF"}, Dark: web.DefaultTheme().Dark, Tint: 15, Corners: "soft", Icons: "duotone"}),
 	}
 	for name, err := range problems {
 		var problem Problem

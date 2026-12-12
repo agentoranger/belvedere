@@ -288,7 +288,7 @@ func TestInABrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	teal := web.Presets[1].Theme
-	teal.Mode, teal.Tint = "light", 30
+	teal.Tint = 30
 	if err := f.settings.SaveTheme(t.Context(), teal); err != nil {
 		t.Fatal(err)
 	}

@@ -14,14 +14,16 @@ import (
 // Every look the Appearance page offers can be read, in both of its
 // palettes, and is stored and read back as it is.
 func TestEveryPresetIsAThemeThatCanBeRead(t *testing.T) {
-	if DefaultTheme() != Presets[0].Theme || DefaultTheme().Mode != "light" {
-		t.Error("the default is not the first look, light on every device")
+	if DefaultTheme() != Presets[0].Theme {
+		t.Error("the default is not the first look")
+	}
+	// The mode and the theme are kept as one text, in which the mode comes
+	// first: an installation of any release reads its own again.
+	if text := DefaultTheme().Stored(ModeAuto); !strings.HasPrefix(text, `{"mode":"auto","light":{"ink":"#122B49",`) {
+		t.Errorf("the look is stored as %s", text)
 	}
 	names := map[string]bool{}
 	for _, preset := range Presets {
-		if preset.Theme.Mode != "light" {
-			t.Errorf("%s brings a mode of its own", preset.Name)
-		}
 		if err := preset.Theme.Valid(); err != nil {
 			t.Errorf("%s: %v", preset.Name, err)
 		}
@@ -29,8 +31,8 @@ func TestEveryPresetIsAThemeThatCanBeRead(t *testing.T) {
 			t.Errorf("two looks are named %s", preset.Name)
 		}
 		names[preset.Name] = true
-		back, err := ParseTheme(preset.Theme.String())
-		if err != nil || back != preset.Theme {
+		mode, back, err := ParseLook(preset.Theme.Stored(ModeDark))
+		if err != nil || mode != ModeDark || back != preset.Theme {
 			t.Errorf("%s read back: %+v, %v", preset.Name, back, err)
 		}
 		// On the accent, a button's words can be read too.
@@ -60,7 +62,6 @@ func TestAThemeIsHeldToItsChoicesAndToContrast(t *testing.T) {
 		theme Theme
 		want  string
 	}{
-		{"a mode that is none", edit(func(t *Theme) { t.Mode = "" }), "the mode is auto, light or dark"},
 		{"corners that are a rule", edit(func(t *Theme) { t.Corners = "0}body{display:none" }), "the corners are square, soft or round"},
 		{"icons that are none", edit(func(t *Theme) { t.Icons = "outline" }), "the icons are duotone or mono"},
 		{"a tint below nothing", edit(func(t *Theme) { t.Tint = -1 }), "the tint is 0 to 40 percent"},
@@ -76,9 +77,9 @@ func TestAThemeIsHeldToItsChoicesAndToContrast(t *testing.T) {
 			t.Errorf("%s: %v", test.name, err)
 		}
 	}
-	for _, text := range []string{"", "{", `{"mode":"auto"}`, `[1]`} {
-		if _, err := ParseTheme(text); err == nil {
-			t.Errorf("%q was read as a theme", text)
+	for _, text := range []string{"", "{", `{"mode":"auto"}`, `[1]`, DefaultTheme().Stored(""), DefaultTheme().Stored("sepia")} {
+		if _, _, err := ParseLook(text); err == nil {
+			t.Errorf("%q was read as a mode and a theme", text)
 		}
 	}
 	// Black on white is the most contrast there is, and a color against
@@ -92,8 +93,8 @@ func TestAThemeIsHeldToItsChoicesAndToContrast(t *testing.T) {
 }
 
 func TestTheThemeAsAStylesheet(t *testing.T) {
-	theme := DefaultTheme().In("auto")
-	auto := theme.CSS()
+	theme := DefaultTheme()
+	auto := theme.CSS(ModeAuto)
 	for _, want := range []string{
 		":root{color-scheme:light;--ink:#122B49;--accent:#265DFA;--surface:#FFFFFF;",
 		"@media (prefers-color-scheme:dark){:root{color-scheme:dark;--ink:#F4F7FB;--accent:#7EA2FF;--surface:#0F1B2D;",
@@ -105,26 +106,24 @@ func TestTheThemeAsAStylesheet(t *testing.T) {
 		}
 	}
 	// A device is held to one palette where the Administrator said so.
-	theme.Mode = "dark"
-	if dark := theme.CSS(); !strings.HasPrefix(dark, ":root{color-scheme:dark;") || strings.Contains(dark, "@media") {
+	if dark := theme.CSS(ModeDark); !strings.HasPrefix(dark, ":root{color-scheme:dark;") || strings.Contains(dark, "@media") {
 		t.Errorf("always dark: %s", dark)
 	}
-	theme.Mode = "light"
-	if light := theme.CSS(); !strings.HasPrefix(light, ":root{color-scheme:light;") || strings.Contains(light, "@media") {
+	if light := theme.CSS(ModeLight); !strings.HasPrefix(light, ":root{color-scheme:light;") || strings.Contains(light, "@media") {
 		t.Errorf("always light: %s", light)
 	}
 	// One color, square: the icons are drawn in the ink alone.
 	theme.Icons, theme.Corners = "mono", "square"
-	if mono := theme.CSS(); !strings.Contains(mono, "--desk-accent:currentColor;--desk-tint:0;") || !strings.Contains(mono, "--corner:2px;") {
+	if mono := theme.CSS(ModeAuto); !strings.Contains(mono, "--desk-accent:currentColor;--desk-tint:0;") || !strings.Contains(mono, "--corner:2px;") {
 		t.Errorf("mono and square: %s", mono)
 	}
 	theme.Corners = "round"
-	if round := theme.CSS(); !strings.Contains(round, "--corner:18px;") {
+	if round := theme.CSS(ModeAuto); !strings.Contains(round, "--corner:18px;") {
 		t.Errorf("round: %s", round)
 	}
 	// Nothing a theme holds reaches the stylesheet but colors and numbers.
 	for _, preset := range Presets {
-		if css := preset.Theme.CSS(); regexp.MustCompile(`[<>\\@]|url\(|expression`).MatchString(strings.ReplaceAll(css, "@media (prefers-color-scheme:dark)", "")) {
+		if css := preset.Theme.CSS(ModeAuto); regexp.MustCompile(`[<>\\@]|url\(|expression`).MatchString(strings.ReplaceAll(css, "@media (prefers-color-scheme:dark)", "")) {
 			t.Errorf("%s: %s", preset.Name, css)
 		}
 	}
@@ -150,7 +149,7 @@ func TestTheStylesheetsCarryTheThemeAndAreKeptForGood(t *testing.T) {
 	}
 	theme := DefaultTheme()
 	mux := http.NewServeMux()
-	mux.Handle(LookPattern, Styles(files, func() (string, string) { return "0123456789abcdef", theme.CSS() }))
+	mux.Handle(LookPattern, Styles(files, func() (string, string) { return "0123456789abcdef", theme.CSS(ModeAuto) }))
 	handler := Stack(slog.New(slog.DiscardHandler), nil, mux)
 	get := func(path string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
@@ -159,7 +158,7 @@ func TestTheStylesheetsCarryTheThemeAndAreKeptForGood(t *testing.T) {
 	}
 
 	w := get("/look/0123456789abcdef/admin.css")
-	if w.Code != 200 || w.Body.String() != theme.CSS()+"body{color:var(--ink)}" ||
+	if w.Code != 200 || w.Body.String() != theme.CSS(ModeAuto)+"body{color:var(--ink)}" ||
 		w.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" || w.Header().Get("Content-Type") != "text/css; charset=utf-8" {
 		t.Errorf("the staff stylesheet: %d %v", w.Code, w.Header())
 	}
@@ -194,7 +193,7 @@ func TestTheStylesheetsDrawOnlyFromTheTheme(t *testing.T) {
 			t.Errorf("%s names colors of its own: %v", name, found)
 		}
 		for _, token := range regexp.MustCompile(`var\(--([a-z-]+)`).FindAllStringSubmatch(text, -1) {
-			if !strings.Contains(DefaultTheme().CSS(), "--"+token[1]+":") && !strings.Contains(text, "--"+token[1]+":") {
+			if !strings.Contains(DefaultTheme().CSS(ModeAuto), "--"+token[1]+":") && !strings.Contains(text, "--"+token[1]+":") {
 				t.Errorf("%s uses --%s, which neither the theme nor the file sets", name, token[1])
 			}
 		}

@@ -201,7 +201,7 @@ func TestTheStaffPagesInABrowser(t *testing.T) {
 			t.Errorf("after a post, %s", what)
 		}
 	}
-	if mode := f.settings.Get().Theme.Mode; mode != "dark" {
+	if mode := f.settings.Get().Mode; mode != "dark" {
 		t.Errorf("the mode is %q", mode)
 	}
 	// A form that asks for it is sent as soon as a field of it changes, and
@@ -229,7 +229,7 @@ func TestTheStaffPagesInABrowser(t *testing.T) {
 	}
 	b.Click(`button[name=mode][value=light]`)
 	b.Wait("the sign-in", `location.pathname === '/admin/login' && document.body.className === 'door' && window.kept === true`, patience)
-	if mode := f.settings.Get().Theme.Mode; mode != "dark" {
+	if mode := f.settings.Get().Mode; mode != "dark" {
 		t.Errorf("a post without a session changed the mode to %q", mode)
 	}
 }

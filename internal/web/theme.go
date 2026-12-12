@@ -23,11 +23,9 @@ type Palette struct {
 }
 
 // Theme is the look of every page, the staff's and the tablet's: one
-// palette for light and one for dark, and the few choices of style.
+// palette for light and one for dark, and the few choices of style. Which
+// of the two palettes a page uses is the mode, a choice of its own.
 type Theme struct {
-	// Mode is which palette a page uses: "auto" follows the device, and
-	// "light" and "dark" hold every device to one.
-	Mode  string  `json:"mode"`
 	Light Palette `json:"light"`
 	Dark  Palette `json:"dark"`
 	// Tint is how strong the accent's fill inside an icon is, in percent.
@@ -46,49 +44,63 @@ type Preset struct {
 
 // Presets are the looks the Appearance page offers. The first six are the
 // ones the icon library was drawn with, each with a palette for its other
-// mode. The mode is a choice of its own, which no look brings: each is
-// written here in the mode of a new installation, and taken in the mode
-// that is set.
+// mode.
 var Presets = []Preset{
-	{"Original", Theme{"light", Palette{"#122B49", "#265DFA", "#FFFFFF"}, Palette{"#F4F7FB", "#7EA2FF", "#0F1B2D"}, 15, "soft", "duotone"}},
-	{"Teal", Theme{"light", Palette{"#142D35", "#008477", "#F8FFFC"}, Palette{"#EFFBF8", "#69E5D0", "#0F2328"}, 15, "soft", "duotone"}},
-	{"Ember", Theme{"light", Palette{"#272936", "#CC480F", "#FFFAF3"}, Palette{"#FFF6EC", "#FF9A62", "#1E1F29"}, 15, "soft", "duotone"}},
-	{"Violet", Theme{"light", Palette{"#281E46", "#7441D5", "#FAF8FF"}, Palette{"#F6F2FF", "#B79BFF", "#1B1530"}, 15, "round", "duotone"}},
-	{"Midnight", Theme{"light", Palette{"#122B49", "#008477", "#FFFFFF"}, Palette{"#FFFFFF", "#69E5D0", "#122B49"}, 15, "soft", "duotone"}},
-	{"Mono", Theme{"light", Palette{"#202D3A", "#202D3A", "#FFFFFF"}, Palette{"#F2F4F7", "#F2F4F7", "#16191D"}, 0, "square", "mono"}},
-	{"Forest", Theme{"light", Palette{"#1B2E22", "#2E7D32", "#FBFDF9"}, Palette{"#EEF7EE", "#81C784", "#132019"}, 15, "soft", "duotone"}},
-	{"Ocean", Theme{"light", Palette{"#0F2A3D", "#0277BD", "#F7FBFF"}, Palette{"#EAF5FC", "#4FC3F7", "#0B1E2B"}, 15, "soft", "duotone"}},
-	{"Crimson", Theme{"light", Palette{"#2B1A1D", "#C62828", "#FFFAFA"}, Palette{"#FCEFEF", "#FF8A80", "#241416"}, 15, "soft", "duotone"}},
-	{"Amber", Theme{"light", Palette{"#2E2413", "#8F5400", "#FFFCF5"}, Palette{"#FFF7E6", "#FFC14D", "#231C10"}, 15, "round", "duotone"}},
-	{"Rose", Theme{"light", Palette{"#33202B", "#C2185B", "#FFF8FB"}, Palette{"#FFEFF5", "#F48FB1", "#26161E"}, 15, "round", "duotone"}},
-	{"Slate", Theme{"light", Palette{"#1F2933", "#475569", "#FAFBFC"}, Palette{"#EEF1F4", "#A8B4C4", "#161B22"}, 10, "square", "duotone"}},
+	{"Original", Theme{Palette{"#122B49", "#265DFA", "#FFFFFF"}, Palette{"#F4F7FB", "#7EA2FF", "#0F1B2D"}, 15, "soft", "duotone"}},
+	{"Teal", Theme{Palette{"#142D35", "#008477", "#F8FFFC"}, Palette{"#EFFBF8", "#69E5D0", "#0F2328"}, 15, "soft", "duotone"}},
+	{"Ember", Theme{Palette{"#272936", "#CC480F", "#FFFAF3"}, Palette{"#FFF6EC", "#FF9A62", "#1E1F29"}, 15, "soft", "duotone"}},
+	{"Violet", Theme{Palette{"#281E46", "#7441D5", "#FAF8FF"}, Palette{"#F6F2FF", "#B79BFF", "#1B1530"}, 15, "round", "duotone"}},
+	{"Midnight", Theme{Palette{"#122B49", "#008477", "#FFFFFF"}, Palette{"#FFFFFF", "#69E5D0", "#122B49"}, 15, "soft", "duotone"}},
+	{"Mono", Theme{Palette{"#202D3A", "#202D3A", "#FFFFFF"}, Palette{"#F2F4F7", "#F2F4F7", "#16191D"}, 0, "square", "mono"}},
+	{"Forest", Theme{Palette{"#1B2E22", "#2E7D32", "#FBFDF9"}, Palette{"#EEF7EE", "#81C784", "#132019"}, 15, "soft", "duotone"}},
+	{"Ocean", Theme{Palette{"#0F2A3D", "#0277BD", "#F7FBFF"}, Palette{"#EAF5FC", "#4FC3F7", "#0B1E2B"}, 15, "soft", "duotone"}},
+	{"Crimson", Theme{Palette{"#2B1A1D", "#C62828", "#FFFAFA"}, Palette{"#FCEFEF", "#FF8A80", "#241416"}, 15, "soft", "duotone"}},
+	{"Amber", Theme{Palette{"#2E2413", "#8F5400", "#FFFCF5"}, Palette{"#FFF7E6", "#FFC14D", "#231C10"}, 15, "round", "duotone"}},
+	{"Rose", Theme{Palette{"#33202B", "#C2185B", "#FFF8FB"}, Palette{"#FFEFF5", "#F48FB1", "#26161E"}, 15, "round", "duotone"}},
+	{"Slate", Theme{Palette{"#1F2933", "#475569", "#FAFBFC"}, Palette{"#EEF1F4", "#A8B4C4", "#161B22"}, 10, "square", "duotone"}},
 }
 
 // DefaultTheme is the look of an installation whose Administrator chose
-// none: the first look, light on every device.
+// none: the first.
 func DefaultTheme() Theme {
 	return Presets[0].Theme
 }
 
-// In returns the theme in a mode.
-func (t Theme) In(mode string) Theme {
-	t.Mode = mode
-	return t
-}
+// The modes: which palette a page uses. Light and dark hold every device to
+// one, and auto follows the device. A new installation is light.
+const (
+	ModeLight = "light"
+	ModeDark  = "dark"
+	ModeAuto  = "auto"
+)
 
-// ParseTheme reads a stored theme. Text that is not a whole, valid theme is
-// an error, and the caller goes on with the default.
-func ParseTheme(text string) (Theme, error) {
-	var t Theme
-	if err := json.Unmarshal([]byte(text), &t); err != nil {
-		return Theme{}, err
+// ValidMode reports what keeps a mode from being used.
+func ValidMode(mode string) error {
+	if mode != ModeLight && mode != ModeDark && mode != ModeAuto {
+		return errors.New("the mode is auto, light or dark")
 	}
-	return t, t.Valid()
+	return nil
 }
 
-// String is the theme as it is stored.
-func (t Theme) String() string {
-	text, _ := json.Marshal(t)
+// stored is a mode and a theme as one text, which is how they are kept.
+type stored struct {
+	Mode string `json:"mode"`
+	Theme
+}
+
+// ParseLook reads a stored mode and theme. Text that is not both, whole and
+// valid, is an error, and the caller goes on with the defaults.
+func ParseLook(text string) (string, Theme, error) {
+	var s stored
+	if err := json.Unmarshal([]byte(text), &s); err != nil {
+		return "", Theme{}, err
+	}
+	return s.Mode, s.Theme, errors.Join(ValidMode(s.Mode), s.Theme.Valid())
+}
+
+// Stored is the theme and a mode as they are stored.
+func (t Theme) Stored(mode string) string {
+	text, _ := json.Marshal(stored{mode, t})
 	return string(text)
 }
 
@@ -105,9 +117,6 @@ const (
 // a palette nobody could read.
 func (t Theme) Valid() error {
 	var errs []error
-	if t.Mode != "auto" && t.Mode != "light" && t.Mode != "dark" {
-		errs = append(errs, errors.New("the mode is auto, light or dark"))
-	}
 	if t.Corners != "square" && t.Corners != "soft" && t.Corners != "round" {
 		errs = append(errs, errors.New("the corners are square, soft or round"))
 	}
@@ -252,16 +261,16 @@ func (t Theme) tokens(p Palette) string {
 	return b.String()
 }
 
-// CSS is the theme as a stylesheet's first rules. The classes look-light
+// CSS is the theme in a mode as a stylesheet's first rules. The classes look-light
 // and look-dark give any box one palette, whatever the page's own is, which
 // is how the Appearance page shows both side by side.
-func (t Theme) CSS() string {
+func (t Theme) CSS(mode string) string {
 	light, dark := t.tokens(t.Light), t.tokens(t.Dark)
 	var b strings.Builder
-	switch t.Mode {
-	case "dark":
+	switch mode {
+	case ModeDark:
 		fmt.Fprintf(&b, ":root{%s}", dark)
-	case "light":
+	case ModeLight:
 		fmt.Fprintf(&b, ":root{%s}", light)
 	default:
 		fmt.Fprintf(&b, ":root{%s}@media (prefers-color-scheme:dark){:root{%s}}", light, dark)

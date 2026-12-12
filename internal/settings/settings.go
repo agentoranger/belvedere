@@ -115,7 +115,9 @@ type Current struct {
 	// Retention is how long a visitor's details are kept; zero until an
 	// Administrator decides, and nothing is purged until then.
 	Retention time.Duration
-	Theme     web.Theme
+	// Mode is which of the theme's two palettes a page uses.
+	Mode  string
+	Theme web.Theme
 	// Welcome is the line under the logo on the tablet's first page; empty
 	// when there is to be none.
 	Welcome string
@@ -213,7 +215,7 @@ func (l *Live) reload(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	c := &Current{Organization: values[keyOrganization], Theme: web.DefaultTheme()}
+	c := &Current{Organization: values[keyOrganization], Mode: web.ModeLight, Theme: web.DefaultTheme()}
 	for _, site := range stored {
 		// A zone this build's time zone data lacks is shown in UTC: the
 		// site stays, and its page says which zone to enter again.
@@ -229,10 +231,8 @@ func (l *Live) reload(ctx context.Context) error {
 	if days, err := strconv.Atoi(values[keyRetention]); err == nil && days > 0 {
 		c.Retention = time.Duration(days) * 24 * time.Hour
 	}
-	if text := values[keyTheme]; text != "" {
-		if theme, err := web.ParseTheme(text); err == nil {
-			c.Theme = theme
-		}
+	if mode, theme, err := web.ParseLook(values[keyTheme]); err == nil {
+		c.Mode, c.Theme = mode, theme
 	}
 	c.Welcome = values[keyWelcome]
 	c.SetupDismissed = values[keySetupDone] != ""
@@ -252,7 +252,7 @@ func (l *Live) reload(ctx context.Context) error {
 	default:
 		c.Background = BackgroundNone
 	}
-	c.Look = web.Look(l.build, c.Theme.String(), c.Organization, c.Welcome, c.Media.Logo.Name, c.Media.LogoDark.Name, c.Media.Background.Name, c.Background, c.Backdrop)
+	c.Look = web.Look(l.build, c.Theme.Stored(c.Mode), c.Organization, c.Welcome, c.Media.Logo.Name, c.Media.LogoDark.Name, c.Media.Background.Name, c.Background, c.Backdrop)
 	l.current.Store(c)
 	return nil
 }
@@ -381,14 +381,25 @@ func (l *Live) DismissSetup(ctx context.Context) error {
 	})
 }
 
-// SaveTheme stores the look.
+// SaveTheme stores the look. The mode is kept in the one text with it, and
+// stays as it is set.
 func (l *Live) SaveTheme(ctx context.Context, theme web.Theme) error {
 	theme.Light, theme.Dark = upper(theme.Light), upper(theme.Dark)
 	if err := theme.Valid(); err != nil {
 		return Problem("The look was not saved: " + strings.ReplaceAll(err.Error(), "\n", "; ") + ".")
 	}
 	return l.change(ctx, func() error {
-		return l.store.PutSettings(ctx, map[string]string{keyTheme: theme.String()})
+		return l.store.PutSettings(ctx, map[string]string{keyTheme: theme.Stored(l.Get().Mode)})
+	})
+}
+
+// SaveMode stores which palette a page uses, and leaves the look as it is.
+func (l *Live) SaveMode(ctx context.Context, mode string) error {
+	if err := web.ValidMode(mode); err != nil {
+		return Problem("The look was not saved: " + err.Error() + ".")
+	}
+	return l.change(ctx, func() error {
+		return l.store.PutSettings(ctx, map[string]string{keyTheme: l.Get().Theme.Stored(mode)})
 	})
 }
 
@@ -441,7 +452,7 @@ func (l *Live) PutMedia(ctx context.Context, slot string, upload io.Reader) erro
 // CSS is the rules every stylesheet starts with: the theme's, and the
 // color behind the tablet's screens where the background is one.
 func (c *Current) CSS() string {
-	css := c.Theme.CSS()
+	css := c.Theme.CSS(c.Mode)
 	if c.Background == BackgroundColor {
 		css += ":root{--backdrop:" + c.Backdrop + "}\n"
 	}

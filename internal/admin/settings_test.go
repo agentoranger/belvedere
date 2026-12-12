@@ -197,12 +197,12 @@ func TestAppearance(t *testing.T) {
 	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, `value="dark" class="on"`) || !strings.Contains(body, `value="Violet" class="on"`) {
 		t.Errorf("choosing a mode: %d", w.Code)
 	}
-	if got := f.settings.Get().Theme; got != web.Presets[3].Theme.In("dark") {
-		t.Errorf("the look after a mode was chosen: %+v", got)
+	if now := f.settings.Get(); now.Mode != web.ModeDark || now.Theme != web.Presets[3].Theme {
+		t.Errorf("the look after a mode was chosen: %s, %+v", now.Mode, now.Theme)
 	}
 	f.request("POST", "/admin/appearance", session, url.Values{"preset": {"Teal"}})
-	if got := f.settings.Get().Theme; got != web.Presets[1].Theme.In("dark") {
-		t.Errorf("a ready-made look changed the mode: %+v", got)
+	if now := f.settings.Get(); now.Mode != web.ModeDark || now.Theme != web.Presets[1].Theme {
+		t.Errorf("the mode after a ready-made look was chosen: %s, %+v", now.Mode, now.Theme)
 	}
 
 	own := url.Values{"corners": {"square"}, "icons": {"mono"}, "tint": {"30"},
@@ -211,10 +211,10 @@ func TestAppearance(t *testing.T) {
 	if w := f.request("POST", "/admin/appearance", session, own); w.Code != http.StatusOK {
 		t.Errorf("saving a look of one's own: %d %s", w.Code, w.Body)
 	}
-	want := web.Theme{Mode: "dark", Light: web.Palette{Ink: "#101010", Accent: "#0A5C36", Surface: "#FFFFFF"},
+	want := web.Theme{Light: web.Palette{Ink: "#101010", Accent: "#0A5C36", Surface: "#FFFFFF"},
 		Dark: web.Palette{Ink: "#F0F0F0", Accent: "#7EE0A8", Surface: "#101414"}, Tint: 30, Corners: "square", Icons: "mono"}
-	if got := f.settings.Get().Theme; got != want {
-		t.Errorf("the saved look: %+v", got)
+	if now := f.settings.Get(); now.Mode != web.ModeDark || now.Theme != want {
+		t.Errorf("the saved look: %s, %+v", now.Mode, now.Theme)
 	}
 	if !strings.Contains(f.logs.String(), `"changed":"appearance"`) {
 		t.Errorf("the change was not logged: %s", f.logs)

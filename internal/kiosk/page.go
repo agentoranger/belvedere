@@ -114,9 +114,9 @@ func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 	// leaves the choice to the device.
 	logo, dark := now.Media.Logo.URL(), now.Media.LogoDark.URL()
 	switch {
-	case logo == "", dark != "" && now.Theme.Mode == "dark":
+	case logo == "", dark != "" && now.Mode == web.ModeDark:
 		logo, dark = dark, ""
-	case now.Theme.Mode == "light":
+	case now.Mode == web.ModeLight:
 		dark = ""
 	}
 	h.render(w, r, "kiosk.html", kioskPage{
