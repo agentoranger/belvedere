@@ -1,6 +1,7 @@
-// The staff pages' one script. Every page is whole without it: what it adds
-// is asked for by an attribute on the element it serves, and a page that
-// carries none of them gets nothing.
+// The staff pages' one script. Every page is whole without it, and the
+// server knows no other kind: a post is answered by a whole page. The script
+// makes the page that asked into the one that answers, where it stands, so
+// that nothing moves that did not change. The rest is asked for by attribute.
 //
 //   data-live="5"    the element is asked for again every five seconds
 //   data-tail        and its text only grows: what is new is added at its end
@@ -8,115 +9,141 @@
 //   data-copy="id"   a button that copies the text of that element
 //   data-guard       a form whose changes are not left behind unasked
 
-const PATIENCE = 10_000; // before a request is given up
+const PATIENCE = 10_000; // before a look is given up
 const SAID = 2_000; // how long a button says what it did
 
 // A page says by this class what only the script can do.
 document.documentElement.classList.add('scripted');
 
-// The live elements. They come from the page itself, asked for again: the
-// server has no second way of saying what a page holds. Each is replaced by
-// the element of the same id, and one that left the page leaves this one.
 const live = () => document.querySelectorAll('[data-live][id]');
+const dialog = () => document.querySelector('dialog');
+const read = async (response) => new DOMParser().parseFromString(await response.text(), 'text/html');
+
+// The forms something was typed into that was not sent. One that asks to be
+// guarded is not left behind unasked: by a link, by the window's close, or
+// by another form's post, which is then the browser's to send and to ask of.
+const touched = new WeakSet();
+const unsent = (but) => [...document.forms].some((form) => form !== but && touched.has(form) && 'guard' in form.dataset);
+addEventListener('beforeunload', (event) => unsent() && event.preventDefault());
+document.addEventListener('input', (event) => event.target.form && touched.add(event.target.form));
+
+// renew makes an element what the server's is and touches nothing that is
+// so already: a box keeps its place, a button the cursor, a form what was
+// typed into it. Children that are the same at either end stay. Between
+// them, as many are renewed one for one, and any other number is replaced.
+// A form that was typed into and differs is another form, replaced whole.
+function renew(old, now) {
+  if (!now) return old.remove();
+  if (old.isEqualNode(now)) return;
+  if (old.nodeName !== now.nodeName || touched.has(old)) return old.replaceWith(now);
+  for (const name of old.getAttributeNames()) if (!now.hasAttribute(name)) old.removeAttribute(name);
+  for (const { name, value } of now.attributes) if (old.getAttribute(name) !== value) old.setAttribute(name, value);
+  if ('tail' in old.dataset) return grow(old, now.textContent);
+  const was = [...old.childNodes];
+  const is = [...now.childNodes];
+  let [first, last, end] = [0, was.length, is.length];
+  while (first < Math.min(last, end) && was[first].isEqualNode(is[first])) first++;
+  while (first < Math.min(last, end) && was[last - 1].isEqualNode(is[end - 1])) [last, end] = [last - 1, end - 1];
+  const gone = was.slice(first, last);
+  const come = is.slice(first, end);
+  const one = (node, i) => (node.nodeType === 1 ? renew(node, come[i]) : node.replaceWith(come[i]));
+  if (gone.length === come.length) return gone.forEach(one);
+  for (const node of come) old.insertBefore(node, was[last] ?? null);
+  for (const node of gone) node.remove();
+}
+
+// Text that only grows lies in a box laid out from its end, which keeps to
+// the newest line by itself. A reader who scrolled back keeps their place.
+function grow(old, has) {
+  const box = old.parentElement;
+  const place = box.scrollTop && box.scrollHeight + box.scrollTop;
+  if (has.startsWith(old.textContent)) old.append(has.slice(old.textContent.length));
+  else old.textContent = has;
+  if (place) box.scrollTop = place - box.scrollHeight;
+}
+
+// show makes the page into another. A new look is added behind the one it
+// replaces, which goes when the new one is there: no moment is without one.
+function show(fresh) {
+  const had = [...document.querySelectorAll('link[rel=stylesheet]')].at(-1);
+  const has = fresh.querySelector('link[rel=stylesheet]');
+  if (has && has.href !== had.href) had.after(Object.assign(has, { onload: () => had.remove() }));
+  document.title = fresh.title || document.title;
+  renew(document.body, fresh.body);
+  follow();
+}
+
+// The live elements are the page itself, asked for again at its address:
+// the server has no second way of saying what a page holds. Each is renewed
+// from a copy, since renewing takes what it needs, and one that left the page
+// leaves this one. Once none is left, the whole page is renewed from it.
+let due;
 
 function follow() {
+  clearTimeout(due);
   const waits = [...live()].map((element) => Number(element.dataset.live) || 30);
-  if (waits.length) setTimeout(async () => (await look()) && follow(), Math.min(...waits) * 1000);
+  if (waits.length) due = setTimeout(look, Math.min(...waits) * 1000);
 }
 
-// One look. It answers whether there is a point in another.
 async function look() {
-  // Nobody reads a page that is not shown, and nothing changes under a
-  // question that is being asked.
-  if (document.hidden || dialog.open) return true;
-  let response;
-  let text;
-  try {
-    response = await fetch(location.href, { cache: 'no-store', signal: AbortSignal.timeout(PATIENCE) });
-    text = await response.text();
-  } catch {
-    return true; // no answer: the next look finds the service again
-  }
-  // An address that cannot be asked again is not followed. A server that is
-  // starting again is.
-  if (!response.ok) return response.status >= 500;
-  const fresh = new DOMParser().parseFromString(text, 'text/html');
+  // Nobody reads a hidden page, and nothing changes under a question.
+  if (document.hidden || dialog()?.open) return follow();
+  const response = await fetch(location.href, { cache: 'no-store', signal: AbortSignal.timeout(PATIENCE) }).catch(() => null);
+  const fresh = response && (await read(response).catch(() => null));
+  // No answer, or a server that is starting again: the next look finds it.
+  // An address that cannot be asked again is not followed.
+  if (!fresh || !response.ok) return (!fresh || response.status >= 500) && follow();
+  // Signed out, or another release's page and script: the browser's to show.
   const script = fresh.querySelector('script')?.getAttribute('src');
-  // The same release's page, for someone who is still signed in: its live
-  // elements are renewed, and while one is left there is another look.
-  if (!response.redirected && new URL(script, location).href === import.meta.url) {
-    for (const old of live()) swap(old, fresh.getElementById(old.id));
-    if (live().length) return true;
-  }
-  // Signed out, another release's page, or nothing left to wait for: the
-  // address is shown once more, whole.
-  location.replace(response.url);
-  return false;
+  if (response.redirected || new URL(script, location).href !== import.meta.url) return location.replace(response.url);
+  for (const old of live()) renew(old, fresh.getElementById(old.id)?.cloneNode(true));
+  return live().length ? follow() : show(fresh);
 }
-
-function swap(old, now) {
-  if (!now) return old.remove();
-  if (!('tail' in old.dataset)) return old.isEqualNode(now) || old.replaceWith(now);
-  const had = old.textContent;
-  const has = now.textContent;
-  if (has !== had) {
-    // The box is laid out from its end, so it stays at the newest line by
-    // itself. A reader who scrolled back keeps their place, counted from
-    // the top, which is what does not move when text is added.
-    const box = old.parentElement;
-    const place = box.scrollTop && box.scrollHeight + box.scrollTop;
-    if (has.startsWith(had)) old.append(has.slice(had.length));
-    else old.textContent = has;
-    if (place) box.scrollTop = place - box.scrollHeight;
-  }
-  if ('live' in now.dataset) old.dataset.live = now.dataset.live;
-  else delete old.dataset.live;
-}
-
-// The layout's one dialog asks every question. Cancel comes first in it, so
-// that it is what Enter and Escape choose.
-const dialog = document.querySelector('dialog');
-let answered = null; // the form whose question was just answered with yes
 
 follow();
 
-document.addEventListener('submit', (event) => {
+// A post is sent from here as the form would send it, and its answer shown
+// in place. A search is an address of its own and stays the browser's. A
+// field may bear the name of anything a form has: its attributes are read.
+document.addEventListener('submit', async (event) => {
   const form = event.target;
-  const button = event.submitter;
-  if (button?.dataset.confirm && answered !== form) {
-    event.preventDefault();
-    dialog.querySelector('p').textContent = button.dataset.confirm;
-    dialog.querySelector('.danger').textContent = button.textContent.trim();
-    dialog.returnValue = '';
-    dialog.onclose = () => {
-      if (dialog.returnValue !== 'yes') return;
-      answered = form;
-      form.requestSubmit(button);
-    };
-    dialog.showModal();
-    return;
-  }
-  answered = null;
-  if ('guard' in form.dataset) removeEventListener('beforeunload', ask);
-});
-
-// A changed form is not left behind unasked: by a link, by the window's
-// close, or by another form's button on the same page.
-const ask = (event) => event.preventDefault();
-
-document.addEventListener('input', (event) => {
-  if (event.target.form && 'guard' in event.target.form.dataset) addEventListener('beforeunload', ask);
-});
-
-document.addEventListener('click', async (event) => {
-  const button = event.target.closest?.('[data-copy]');
-  const from = button && document.getElementById(button.dataset.copy);
-  if (!from) return;
+  if (form.getAttribute('method') !== 'post' || unsent(form)) return;
+  event.preventDefault();
+  if (form.hasAttribute('aria-busy')) return; // one answer at a time
+  const sent = new FormData(form, event.submitter);
+  form.setAttribute('aria-busy', 'true');
   try {
-    await navigator.clipboard.writeText(from.value ?? from.textContent);
+    const body = form.getAttribute('enctype') ? sent : new URLSearchParams(sent);
+    const response = await fetch(form.getAttribute('action'), { method: 'post', body });
+    const fresh = await read(response);
+    if (response.redirected) history.replaceState(null, '', response.url);
+    // The form shows what the server answers, not what was typed into it.
+    HTMLFormElement.prototype.reset.call(form);
+    touched.delete(form);
+    show(fresh);
   } catch {
-    return; // the browser did not allow it, and the text is still there to select
+    // No answer: the page, asked for again, says what holds.
+    form.removeAttribute('aria-busy');
+    location.reload();
   }
+});
+
+// A button that cannot be taken back asks first, in the layout's one
+// dialog, where Cancel comes first: it is what Enter and Escape choose.
+document.addEventListener('click', async (event) => {
+  const button = event.target.closest?.('[data-confirm], [data-copy]');
+  if (button?.dataset.confirm && button.form.checkValidity()) {
+    event.preventDefault();
+    const asks = dialog();
+    asks.querySelector('p').textContent = button.dataset.confirm;
+    asks.querySelector('.danger').textContent = button.textContent.trim();
+    asks.returnValue = '';
+    asks.onclose = () => asks.returnValue === 'yes' && button.form.requestSubmit(button);
+    return asks.showModal();
+  }
+  const from = document.getElementById(button?.dataset.copy);
+  // Where the browser does not allow it, the text is still there to select.
+  if (!from || (await navigator.clipboard.writeText(from.value ?? from.textContent).catch(() => true))) return;
   const label = button.querySelector('span');
   label.textContent = 'Copied';
   setTimeout(() => (label.textContent = 'Copy'), SAID);

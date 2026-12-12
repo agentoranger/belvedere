@@ -28,12 +28,14 @@
 </aside>
 <div class="body">
 <header class="top"><h1>{{.Title}}</h1></header>
+<div class="said">
 {{range .Alerts}}<p class="alert" role="alert">{{.}}</p>
 {{end}}
 {{with .Notice}}<p class="notice">{{.}}</p>
 {{end}}
 {{range .Undecided}}<p class="notice">{{.Text}} <a href="{{.Link}}">{{.LinkText}}</a></p>
-{{end}}<main>
+{{end}}</div>
+<main>
 {{template "content" .Page}}
 </main>
 </div>

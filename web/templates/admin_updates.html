@@ -1,6 +1,6 @@
 {{define "content"}}
-{{with .Problem}}<p class="problem" role="alert">{{.}}</p>{{end}}
-{{with .Done}}<p class="ok" role="status">{{.}}</p>{{end}}
+<p class="problem" role="alert">{{.Problem}}</p>
+<p class="ok" role="status">{{.Done}}</p>
 <div class="cards" id="run"{{if .Busy}} data-live="1"{{end}}>
 {{if not .Busy}}{{template "answer" .Answer}}{{end}}
 

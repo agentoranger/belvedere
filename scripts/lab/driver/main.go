@@ -879,7 +879,9 @@ func (b *browser) applied(path string) {
 			resp.Body.Close()
 			body := string(text)
 			if resp.StatusCode == http.StatusOK && !strings.Contains(body, "A change is waiting") && !strings.Contains(body, "has not answered yet") {
-				want(!strings.Contains(body, `class="problem"`), "root's run did not take the change of %s:\n%s", path, body)
+				// A page's own problem has its place whether it says anything or not.
+				said := strings.ReplaceAll(body, `<p class="problem" role="alert"></p>`, "")
+				want(!strings.Contains(said, `class="problem"`), "root's run did not take the change of %s:\n%s", path, body)
 				return
 			}
 		}

@@ -23,7 +23,7 @@
 {{else}}
 <p class="note">A tablet is registered at a site, and there is none yet. <a href="/admin/sites">Add a site</a> first.</p>
 {{end}}
-{{with .Problem}}<p class="problem" role="alert">{{.}}</p>{{end}}
+<p class="problem" role="alert">{{.Problem}}</p>
 </section>
 
 <section class="card" id="kiosks"{{if .Waiting}} data-live="5"{{end}}>

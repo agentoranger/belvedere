@@ -1,6 +1,6 @@
 {{define "content"}}
-{{with .Problem}}<p class="problem" role="alert">{{.}}</p>{{end}}
-{{with .Done}}<p class="ok" role="status">{{.}}</p>{{end}}
+<p class="problem" role="alert">{{.Problem}}</p>
+<p class="ok" role="status">{{.Done}}</p>
 {{if .Held}}<p class="notice">This account has a password it was given. Choose your own to go on.</p>{{end}}
 
 <div class="columns">

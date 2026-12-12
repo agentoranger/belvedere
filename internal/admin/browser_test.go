@@ -6,8 +6,8 @@ package admin
 // script, which the handler tests prove; nothing but a browser runs the
 // script, so this test is what proves what it adds: the console that
 // follows a run, the list that renews itself, the question before a button
-// that cannot be taken back, the form that is not left behind unasked, and
-// the Copy button.
+// that cannot be taken back, the form that is not left behind unasked, the
+// Copy button, and the answer to a post, shown where the page stands.
 //
 //	go test -tags browser -run InABrowser ./internal/admin
 
@@ -90,9 +90,10 @@ func TestTheStaffPagesInABrowser(t *testing.T) {
 	if looks.Load() == 0 {
 		t.Error("the browser did not mark the script's requests as a script's")
 	}
-	// The run ends: the page is shown once more, whole, and follows nothing.
+	// The run ends: the page is renewed whole, where it stands, and follows
+	// nothing.
 	output(260, "12:03:10 the run ended, well\n")
-	b.Wait("the page of a run that ended", loaded+` && window.kept === undefined && !document.querySelector('[data-live]') && !document.querySelector('button[disabled]') && `+ends("the run ended, well"), patience)
+	b.Wait("the page of a run that ended", loaded+` && window.kept === true && !document.querySelector('[data-live]') && !document.querySelector('button[disabled]') && `+ends("the run ended, well"), patience)
 	asked := looks.Load()
 	time.Sleep(500 * time.Millisecond)
 	if looks.Load() != asked {
@@ -120,6 +121,7 @@ func TestTheStaffPagesInABrowser(t *testing.T) {
 	}
 	b.Open(server.URL + "/admin/kiosks")
 	b.Wait("the kiosks", loaded+` && !!document.querySelector('form[action$="/revoke"] button')`, patience)
+	b.Do(`window.kept = true`)
 	question := `document.querySelector('dialog').open && document.querySelector('dialog p').textContent.startsWith('Revoke kiosk')`
 	b.Click(`form[action$="/revoke"] button`)
 	b.Wait("the question", question, patience)
@@ -151,6 +153,9 @@ func TestTheStaffPagesInABrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.Wait("the tablet enrolled", loaded+` && !document.querySelector('code.big') && !document.querySelector('[data-live]') && document.querySelector('#kiosks').innerText.includes('Enrolled')`, patience)
+	if kept := b.Do(`window.kept === true`); kept != true {
+		t.Error("the page was loaded again for a post or for a look")
+	}
 
 	// A changed form is not left behind unasked, and a saved one is.
 	leaving := `(() => { const event = new Event('beforeunload', { cancelable: true }); dispatchEvent(event); return event.defaultPrevented; })()`
@@ -170,5 +175,54 @@ func TestTheStaffPagesInABrowser(t *testing.T) {
 	}
 	if f.settings.Get().Organization != "Example Works" {
 		t.Errorf("the organization is %q", f.settings.Get().Organization)
+	}
+
+	// A post is answered where the page stands. The page is not loaded
+	// again, stays where it was read, keeps the cursor on the button and
+	// what was typed into another form, and has the new look.
+	typed := func(field, text string) string {
+		return `(() => { const field = document.querySelector('` + field + `'); field.value = '` + text + `'; field.dispatchEvent(new Event('input', { bubbles: true })); })()`
+	}
+	dark := `document.querySelector('button[name=mode][value=dark]')`
+	b.Open(server.URL + "/admin/appearance")
+	b.Wait("the appearance", loaded+` && !!`+dark, patience)
+	b.Do(typed("input[name=color]", "#123456"))
+	b.Do(`(() => { window.kept = true; scrollTo(0, 300); window.place = scrollY; ` + dark + `.focus(); })()`)
+	b.Click(`button[name=mode][value=dark]`)
+	b.Wait("the dark mode", dark+`.classList.contains('on') && document.querySelector('main > .ok').textContent.startsWith('The look was saved.') &&
+		getComputedStyle(document.documentElement).colorScheme === 'dark' && document.querySelectorAll('link[rel=stylesheet]').length === 1`, patience)
+	for what, holds := range map[string]string{
+		"the page was loaded again":                `window.kept === true`,
+		"the page moved":                           `window.place > 0 && scrollY === window.place`,
+		"the cursor left the button":               `document.activeElement === ` + dark,
+		"what was typed into another form is gone": `document.querySelector('input[name=color]').value === '#123456'`,
+	} {
+		if b.Do(holds) != true {
+			t.Errorf("after a post, %s", what)
+		}
+	}
+	if mode := f.settings.Get().Theme.Mode; mode != "dark" {
+		t.Errorf("the mode is %q", mode)
+	}
+	// A post that would leave a guarded form's changes behind is the
+	// browser's to send, which asks. The form's own post takes them.
+	b.Do(typed("input[name=welcome]", "Good morning"))
+	if taken := b.Do(`(() => { const event = new Event('submit', { bubbles: true, cancelable: true }); ` + dark + `.form.dispatchEvent(event); return event.defaultPrevented; })()`); taken != false {
+		t.Error("another form's post is sent from the script over a guarded form's changes")
+	}
+	b.Do(`document.querySelector('input[name=welcome]').form.requestSubmit()`)
+	b.Wait("the welcome message saved", `document.querySelector('main > .ok').textContent.startsWith('The welcome message was saved.') && window.kept === true`, patience)
+	if asks := b.Do(leaving); asks != false || f.settings.Get().Welcome != "Good morning" {
+		t.Errorf("the welcome message is %q, and leaving asks: %v", f.settings.Get().Welcome, asks)
+	}
+	// An answer from another address, as the sign-in is for a session that
+	// ended, is shown under that address.
+	if err := f.store.DeleteSession(t.Context(), session["__Host-admin"]); err != nil {
+		t.Fatal(err)
+	}
+	b.Click(`button[name=mode][value=light]`)
+	b.Wait("the sign-in", `location.pathname === '/admin/login' && document.body.className === 'door' && window.kept === true`, patience)
+	if mode := f.settings.Get().Theme.Mode; mode != "dark" {
+		t.Errorf("a post without a session changed the mode to %q", mode)
 	}
 }

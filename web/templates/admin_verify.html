@@ -32,7 +32,7 @@
     <label class="grow">Recorded hash <input name="hash" size="64" maxlength="64" spellcheck="false" value="{{.Hash}}"></label>
     <button class="primary">{{icon "verified"}}<span>Verify</span></button>
   </div>
-  {{with .Problem}}<p class="problem" role="alert">{{.}}</p>{{end}}
+  <p class="problem" role="alert">{{.Problem}}</p>
 </form>
 </section>
 {{end}}

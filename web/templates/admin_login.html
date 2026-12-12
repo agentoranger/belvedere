@@ -1,5 +1,5 @@
 {{define "content"}}
-{{with .Problem}}<p class="problem" role="alert">{{.}}</p>{{end}}
+<p class="problem" role="alert">{{.Problem}}</p>
 <form method="post" action="/admin/login" class="stack">
   <label>Name <input name="name" value="{{.Name}}" required maxlength="254" autocomplete="username" autocapitalize="none" spellcheck="false" autofocus></label>
   <label>Password <input type="password" name="password" required maxlength="128" autocomplete="current-password"></label>

@@ -335,6 +335,41 @@ p.note,
   margin-block: .4rem;
 }
 
+/* What a page says of the last thing done has its place whether it says
+   anything or not, so that a page is built the same before and after. A
+   signed-in page's lies over the window's corner and not in the page: it
+   is in sight wherever the page is read, and moves nothing when it comes. */
+.problem:empty,
+.ok:empty {
+  display: none;
+}
+
+.body > main > .problem,
+.body > main > .ok {
+  position: fixed;
+  inset-block-start: .8rem;
+  inset-inline-end: clamp(1rem, 3vw, 2.4rem);
+  z-index: 1;
+  max-inline-size: min(40rem, calc(100vw - 2rem));
+  box-shadow: var(--shadow);
+}
+
+/* What the layout says above every page is one box of the page, and lies
+   as if it were none. */
+.said {
+  display: contents;
+}
+
+/* A form whose answer has yet to come. */
+form[aria-busy] {
+  cursor: progress;
+
+  & button {
+    opacity: .45;
+    pointer-events: none;
+  }
+}
+
 /* Forms: a label stands above its field. */
 
 label {

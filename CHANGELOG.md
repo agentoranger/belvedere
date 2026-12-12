@@ -28,6 +28,7 @@ Every staff page works as before in a browser with JavaScript turned off.
 - **Appearance:** the mode has a card of its own: Light mode, Dark mode or Follow Device, each saved at once by its button. A ready-made look and the custom theme leave the mode as it is set. An installation whose look was never saved is light on every device from now on; it followed the device before.
 - **Appearance:** shorter words. The buttons read Save theme, Save message, Save background, Upload logo and Replace logo, the logo cards are named for their mode, the fill of an icon is Icon fill opacity, and three explanations are gone.
 - **Every page:** color is spelled that way throughout.
+- **Staff pages:** a button no longer loads the page again. Its answer is shown where the page stands: the page keeps its place, the cursor stays on the button, what was typed into another form stays, and a new look arrives without a moment between the two. What a page says of the last thing done lies over the top right corner of the window, in sight wherever the page is read. With JavaScript turned off every page works as before.
 
 ### Fixed
 

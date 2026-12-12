@@ -454,7 +454,7 @@ func TestTheDatabasePage(t *testing.T) {
 	}
 
 	for _, action := range []string{store.Check, store.Checkpoint, store.Optimize, store.Compact} {
-		if w := f.request("POST", "/admin/database/run", session, url.Values{"action": {action}}); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `class="ok"`) {
+		if w := f.request("POST", "/admin/database/run", session, url.Values{"action": {action}}); w.Code != http.StatusOK || strings.Contains(w.Body.String(), `role="status"></p>`) {
 			t.Errorf("%s: %d %s", action, w.Code, w.Body)
 		}
 	}
