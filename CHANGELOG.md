@@ -9,6 +9,7 @@ What each release changed, for whoever runs a kiosk. The newest release is first
 - **Staff pages:** what a page says of the last thing done goes by itself after 15 seconds, and waits while the pointer rests on it. What has to stay until it is read stays in the page: a Verify report, what a save learned of the sign-in sources, and that no NDA text is published.
 - **Staff pages:** a list that opens is drawn like the other fields, the same in every browser.
 - **Sign-out** leads to the sign-in page.
+- **Updates:** the update run asks whether the service is healthy under the name the web server is held to, else under `localhost`, as root's own run does. It used to take a name from the settings file, which only seeds a new installation.
 - **The look:** quiet text is mixed to a contrast of 4.5 on everything it lies on, and the edge of the tablet's fields and buttons to 3, in every ready-made theme and in a custom one. Where that changes a color, it comes out a little stronger.
 
 ### Fixed

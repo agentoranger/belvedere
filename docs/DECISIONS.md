@@ -111,7 +111,8 @@ Never to be done: the database in a Git repository. History would keep every pur
 - **The Go version and the processor's level are part of a release's name.** A rebuild after a Go update, or on another processor, is then a release like any other, with the one before it kept.
 - **A release is built for the level of its own processor,** by the owner's rule that whatever is compiled is compiled for the hardware it runs on. No gain was measured: on a processor of level v4, no handler is faster at v3 or v4 than at v1 by more than two runs differ, because the time is SQLite's and the template engine's and the compiler uses little of the newer instructions. The price is that a release starts on no lesser processor: a container moved to one is down until root's daily job has built the release again, a day at most.
 - **Only a release that was switched in and did not answer healthy is recorded as failed,** and it is never tried again. It would otherwise be built, switched in and rolled back on every run.
-- **The health check asks Caddy on the loopback address and does not verify the certificate.** The request never leaves the container, and the certificate has a check of its own.
+- **The health check asks Caddy on the loopback address and does not verify the certificate.** The request never leaves the container, and the certificate has a check of its own. It asks under the name the web server is held to, and under `localhost` where the web server answers every name: the rule of root's minute run, which writes the name down. The update run used to read the settings file for a name, a file that only seeds a new installation and may name an address that was changed since.
+- **The update script stays among root's daily jobs.** Root's minute run keeps the schedule, and it is the release's own binary: a release that does not start on this processor takes it along. The daily start needs no binary and looks for that one case alone.
 - **The release script is the gate, and there is no Git hook:** the workstation has no Go. The tag means "this commit passed", which is what a signature would stand in for.
 - **2 cores and 1 GB.** The build compiles the SQLite module and peaks near 850 MB, most of it file cache. The service itself holds about 20 MB.
 - **The update run's output is a file the service reads,** and the Updates page shows it by asking for itself again: no socket, no stream, and no route for the output alone. The file holds one run. With the ends of earlier runs kept above it the output was too long to read, and the log in `/var/log` keeps every run.
@@ -157,11 +158,6 @@ Version 1's scope is in the design's "Scope and principles", and signed releases
 - **WebP and AVIF, a logo on the staff pages, cropping or dimming a background, the media files in a backup.**
 - **Microsoft Graph for the suggested names.** It needs an application permission in the tenant and one more egress rule.
 - **A check of the count of rounds in an Administrator's own PKCS #12 upload.** Only an Administrator can upload one, and root never reads such a file.
-
-## For a later round
-
-- Move the update script out of root's daily jobs, and with that remove the code for an installation from before the minute run, which only pre-release kiosks ever needed. Every installed kiosk has the link among the daily jobs, so root's run has to make the new link first.
-- "Nightly" and "the next night" in the end-to-end run's messages, where the schedule is an Administrator's.
 
 ## What the lab cannot show
 

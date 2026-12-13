@@ -25,7 +25,6 @@ export PATH
 releases=/usr/local/lib/visitor
 state=/var/lib/visitor-update
 work=/var/lib/visitor-build/work
-settings=/etc/visitor/visitor.env
 certificate=/etc/visitor/tls/cert.pem
 mode=${1:-}
 # A look is a run that acts on nothing it finds.
@@ -63,12 +62,12 @@ processor_level() {
 }
 
 # Root's daily jobs hold a link to this script and start it with no
-# argument. Where the minute run keeps the schedule, that start has nothing
+# argument. Root's minute run keeps the schedule, so that start has nothing
 # to do, but for one case: a release built for a higher level than this
 # processor's, which a container moved to another host can meet. Such a
 # release does not start, root's minute run with it, and this start is then
 # the one that builds it again.
-if [ $# = 0 ] && [ -f /etc/visitor/web/state.json ]; then
+if [ $# = 0 ]; then
   built=$(readlink "$releases/current" || true)
   built=${built##*+v}
   here=$(processor_level)
@@ -211,16 +210,14 @@ restart() {
   fi
 }
 
-# The name the health question is asked under: the one the web server is
-# held to, where an Administrator held it to names; else the settings
-# file's, where there is one; else the container's own.
-begin 'read the settings'
+# The name the health question is asked under, by the rule of root's minute
+# run, which writes it down: the one the web server is held to, where an
+# Administrator held it to names; else localhost, which a web server that
+# answers every name answers too.
+begin 'read the name to ask under'
 host=
 if [ -f /etc/visitor/web/host ]; then
   host=$(head -n 1 /etc/visitor/web/host | tr -cd 'A-Za-z0-9.-')
-fi
-if [ -z "$host" ] && [ -f "$settings" ]; then
-  host=$(sed -n 's|^VISITOR_BASE_URL=https://\([^/:]*\).*|\1|p' "$settings" | tr -cd 'A-Za-z0-9.-')
 fi
 [ -n "$host" ] || host=localhost
 
