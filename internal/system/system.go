@@ -405,6 +405,9 @@ type Status struct {
 	// Started is when an update run, or a look for an update, was last started
 	// from here.
 	Started time.Time `json:"started,omitzero"`
+	// Repository is the web address of the repository the update run
+	// follows, where that is one on GitHub: a release's changelog is there.
+	Repository string `json:"repository,omitempty"`
 }
 
 // ReadRequest reads a request, strictly: an unknown field, anything after

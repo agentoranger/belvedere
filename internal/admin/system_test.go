@@ -29,7 +29,7 @@ import (
 // is now, and the certificate the web server has.
 func (f *fixture) rootAnswers(problem string, served *certs.Bundle) {
 	f.t.Helper()
-	status := system.Status{Serial: f.system.Request().Serial, At: f.now, Problem: problem, Caddy: "v2.11.9", Zone: "America/New_York"}
+	status := system.Status{Serial: f.system.Request().Serial, At: f.now, Problem: problem, Caddy: "v2.11.9", Zone: "America/New_York", Repository: "https://github.com/example/visitor-kiosk"}
 	text, err := json.Marshal(status)
 	if err != nil {
 		f.t.Fatal(err)
@@ -324,6 +324,7 @@ func TestTheUpdatesPage(t *testing.T) {
 		"<code>" + version + "</code>", `name="automatic" checked`, `<option value="2" selected>2:00 AM</option>`, `name="day" value="sun" checked`,
 		// Noon on Thursday in New York: the next run is that night.
 		"Friday, December 11 at 2:00 AM EST", "<li>v1.2.3 is running</li>", "on the clock of America/New_York",
+		`<li><a href="https://github.com/example/visitor-kiosk/blob/v1.2.3/CHANGELOG.md" rel="noreferrer">Changelog of v1.2.3 on GitHub</a></li>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)

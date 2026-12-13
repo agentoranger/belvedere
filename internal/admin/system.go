@@ -373,6 +373,9 @@ type updatesPage struct {
 	Next, Later, Zone string
 	// Started is when a run was last started from the schedule or this page.
 	Started string
+	// Tag is the running release, and Changelog the address of what it
+	// changed, where the kiosk follows a repository on GitHub.
+	Tag, Changelog string
 	// Notes is what the last run left, and Failed whether it failed.
 	Notes  []string
 	Failed bool
@@ -419,6 +422,11 @@ func (h *Handler) updatesData(updates system.Updates) updatesPage {
 	}
 	for value := range 24 {
 		page.Hours = append(page.Hours, numberChoice{Value: value, Label: time.Date(2000, 1, 1, value, 0, 0, 0, time.UTC).Format("3:04 PM"), On: value == updates.Hour})
+	}
+	// A release's changelog is the repository's own file at the release's
+	// tag, where the release is the first that is named.
+	if tag, _, _ := strings.Cut(h.version, "-"); status.Repository != "" && strings.HasPrefix(tag, "v") {
+		page.Tag, page.Changelog = tag, status.Repository+"/blob/"+tag+"/CHANGELOG.md"
 	}
 	for _, minutes := range system.Delays {
 		label := "None"

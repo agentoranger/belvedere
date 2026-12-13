@@ -483,6 +483,32 @@ func TestARunWaitsWhileTheUpdateRunHoldsTheLock(t *testing.T) {
 	}
 }
 
+func TestOnlyARepositoryOnGitHubIsNamedAndNeverItsCredential(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "repository")
+	if got := repository(file); got != project {
+		t.Errorf("a container that names no repository: %q", got)
+	}
+	for text, want := range map[string]string{
+		"https://github.com/example/visitor-kiosk.git\n":     "https://github.com/example/visitor-kiosk",
+		"https://reader:s3cret@github.com/example/kiosk\n":   "https://github.com/example/kiosk",
+		"git@github.com:example/visitor-kiosk.git\n":         "https://github.com/example/visitor-kiosk",
+		"ssh://git@github.com/example/visitor-kiosk.git\n":   "https://github.com/example/visitor-kiosk",
+		"builder.example.com:/srv/git/visitor\n":             "",
+		"builder.example.com:x@github.com:example/kiosk\n":   "",
+		"https://git.example.com/github.com/example/kiosk\n": "",
+		"https://github.com.example.com/example/kiosk\n":     "",
+		"https://github.com/example/kiosk/tree/main\n":       "",
+		"": "",
+	} {
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := repository(file); got != want {
+			t.Errorf("%q: %q", text, got)
+		}
+	}
+}
+
 func TestTheContainersClockIsNamedByItsLink(t *testing.T) {
 	was := localtime
 	t.Cleanup(func() { localtime = was })

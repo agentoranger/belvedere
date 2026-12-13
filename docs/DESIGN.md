@@ -218,7 +218,7 @@ The staff routes are one table, `routes` in `internal/admin`, where each names t
 | Appearance | Admin | The mode, a ready-made or custom theme, the welcome message, the background, the logos, each saved by itself |
 | Web server | Admin | TLS versions, key exchange groups, cipher suites, HTTP/3, compression, the names it answers |
 | TLS Certificate | Admin | The active certificate; import of another as PEM, DER or PKCS #12; a self-signed one; a private key and CSR generated here |
-| Updates | Admin | The running release, the last run and its output as it is written, the schedule, Update now, Check for updates |
+| Updates | Admin | The running release, the last run and its output as it is written, a link to the release's changelog on GitHub, the schedule, Update now, Check for updates |
 | Database | Admin | The file's facts and tuning, upkeep by hand (check, checkpoint, optimize, compact), a restart of the service |
 
 ### Configuration

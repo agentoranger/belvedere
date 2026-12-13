@@ -23,6 +23,7 @@
 {{if .Failed}}<p class="problem">It failed.</p>{{end}}
 <ul>
 {{range .Notes}}<li>{{.}}</li>
+{{end}}{{with .Changelog}}<li><a href="{{.}}" rel="noreferrer">Changelog of {{$.Tag}} on GitHub</a></li>
 {{end}}</ul>
 {{else}}
 <p class="note">No run has left its notes yet.</p>

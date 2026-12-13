@@ -28,6 +28,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -59,8 +60,10 @@ type Paths struct {
 	Lock string
 	// Watch is the lock of the one run that watches for what is asked.
 	Watch string
-	// Update is the update run's script.
-	Update string
+	// Update is the update run's script, and Repository the file that names
+	// the repository it follows, where that is not the project's own.
+	Update     string
+	Repository string
 	// Group is the group that reads the key, which is Caddy's. Empty leaves
 	// the files' group as it is.
 	Group string
@@ -77,6 +80,7 @@ var Production = Paths{
 	Lock:        "/run/visitor-update.lock",
 	Watch:       "/run/visitor-system.lock",
 	Update:      "/etc/periodic/daily/visitor-update",
+	Repository:  "/etc/visitor/repository",
 	Group:       "caddy",
 }
 
@@ -346,7 +350,7 @@ func Run(ctx context.Context, p Paths, tools Tools, now time.Time) error {
 	if err := keep(filepath.Join(p.Web, stateFile), append(text, '\n'), 0o600); err != nil {
 		return err
 	}
-	status := system.Status{Serial: request.Serial, At: now, Problem: st.Problem, Zone: zoneName(), Started: st.Started}
+	status := system.Status{Serial: request.Serial, At: now, Problem: st.Problem, Zone: zoneName(), Started: st.Started, Repository: repository(p.Repository)}
 	if out, err := tools.Run(ctx, "caddy", "version"); err == nil {
 		status.Caddy, _, _ = strings.Cut(strings.TrimSpace(out), " ")
 	}
@@ -596,6 +600,29 @@ func served(p Paths) {
 		return
 	}
 	_ = keep(filepath.Join(p.Answers, system.ServedFile), certificate, 0o644)
+}
+
+// The project's own repository, which the update run follows where the
+// container names no other, and an address on GitHub in the forms git takes:
+// over HTTPS or SSH, with or without a user, and git's own short form.
+const project = "https://github.com/agentoranger/visitor-kiosk"
+
+var onGitHub = regexp.MustCompile(`^(?:(?:https|ssh)://(?:[^/@]+@)?github\.com/|(?:[^/@:]+@)?github\.com:)([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$`)
+
+// repository returns the web address of the repository the update run
+// follows, where that is one on GitHub, and nothing where it is not: the
+// Updates page links to a release's changelog there. Only the owner and the
+// name are taken from what the file holds, so a credential in the address
+// stays with root.
+func repository(file string) string {
+	text, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return project
+	}
+	if found := onGitHub.FindStringSubmatch(strings.TrimSpace(string(text))); err == nil && found != nil {
+		return "https://github.com/" + found[1] + "/" + found[2]
+	}
+	return ""
 }
 
 // localtime is the link provisioning makes to the container's time zone.
