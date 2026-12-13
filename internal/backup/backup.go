@@ -146,7 +146,8 @@ func checkPassword(p string) error {
 	return nil
 }
 
-// Result is how the last backup went.
+// Result is how the last backup went. File is where the backup lies at its
+// destination, or was to lie where the backup failed.
 type Result struct {
 	// At is when it was tried; zero while none was.
 	At          time.Time `json:"at"`
@@ -541,7 +542,7 @@ func (s *Service) Run(ctx context.Context, now time.Time) error {
 		return err
 	}
 
-	result := Result{At: now, OK: err == nil, File: name, Destination: settings.Destination}
+	result := Result{At: now, OK: err == nil, File: s.place(settings, name), Destination: settings.Destination}
 	s.mu.Lock()
 	result.Succeeded = s.last.Succeeded
 	if err == nil {
@@ -557,6 +558,25 @@ func (s *Service) Run(ctx context.Context, now time.Time) error {
 		jsonErr = s.write(lastFile, body)
 	}
 	return errors.Join(err, jsonErr)
+}
+
+// place is where a snapshot lies at its destination, as someone who goes
+// looking for it would write it: its path in this container, the form scp
+// takes, or the share's path as Windows writes it.
+func (s *Service) place(settings Settings, name string) string {
+	switch settings.Destination {
+	case SSH:
+		return sshTarget(settings, name)
+	case SMB:
+		return strings.ReplaceAll("//"+settings.SMBServer+"/"+settings.SMBShare+path.Join("/", settings.SMBFolder, name), "/", `\`)
+	}
+	return s.abs(path.Join(snapshots, name))
+}
+
+// sshTarget is the file on the SSH target, in the account's own folder
+// where the settings name none.
+func sshTarget(s Settings, name string) string {
+	return s.SSHUser + "@" + s.SSHHost + ":" + path.Join(s.SSHFolder, name)
 }
 
 func (s *Service) backUp(ctx context.Context, settings Settings, name string) error {
@@ -610,7 +630,7 @@ func scpArgs(s Settings, name, key, hosts string) []string {
 		"-o", "UserKnownHostsFile=" + hosts,
 		"-o", "GlobalKnownHostsFile=/dev/null",
 		"-o", "ConnectTimeout=20",
-		"--", "./" + name, s.SSHUser + "@" + s.SSHHost + ":" + path.Join(s.SSHFolder, name),
+		"--", "./" + name, sshTarget(s, name),
 	}
 }
 

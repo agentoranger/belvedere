@@ -293,6 +293,9 @@ func TestTheArgumentsOfEachTransport(t *testing.T) {
 	if got := f.file("snapshots/visitor-thursday.db"); got != "snapshot 1" {
 		t.Errorf("the file scp was to send: %q", got)
 	}
+	if got := f.Last().File; got != "kiosk@backup.example.com:backups/visitor/visitor-thursday.db" {
+		t.Errorf("where the backup lies over SSH: %q", got)
+	}
 
 	// Without a folder, the file goes to the account's own.
 	noFolder := overSSH
@@ -322,6 +325,9 @@ func TestTheArgumentsOfEachTransport(t *testing.T) {
 	if len(f.calls) != 4 || !same(f.calls[3], wantSMB) {
 		t.Fatalf("smbclient:\n got %+v\nwant %+v", f.calls[3:], wantSMB)
 	}
+	if got := f.Last().File; got != `\\files.example.com\Backups\kiosk\visitor\visitor-friday.db` {
+		t.Errorf("where the backup lies on the share: %q", got)
+	}
 	// The password is in the one file smbclient reads, and on no command
 	// line.
 	if got, want := f.file("backup/smb.credentials"), "username = svc_kiosk\npassword = s3cret Pa55=word\ndomain = EXAMPLE\n"; got != want {
@@ -343,6 +349,9 @@ func TestTheArgumentsOfEachTransport(t *testing.T) {
 	if args := f.calls[4].args; len(args) != 7 || args[6] != "--command=put visitor-thursday.db" {
 		t.Errorf("smbclient without a folder: %q", args)
 	}
+	if got := f.Last().File; got != `\\files.example.com\Backups\visitor-thursday.db` {
+		t.Errorf("where the backup lies in the share's top folder: %q", got)
+	}
 
 	// This container only: a snapshot, and no program.
 	f.save(Settings{Schedule: Daily, Time: "02:30", Destination: Local, SSHPort: 22}, "")
@@ -351,6 +360,9 @@ func TestTheArgumentsOfEachTransport(t *testing.T) {
 	}
 	if len(f.calls) != 5 {
 		t.Errorf("a program for a local backup: %+v", f.calls[5:])
+	}
+	if got := f.Last().File; got != filepath.Join(folder, "visitor-thursday.db") {
+		t.Errorf("where the backup lies in this container: %q", got)
 	}
 }
 
@@ -426,7 +438,7 @@ func TestAFailedCopyAndTheNextSuccess(t *testing.T) {
 		t.Fatalf("the failure: %v", err)
 	}
 	last := f.Last()
-	if !f.Failed() || last.OK || !last.At.Equal(start) || last.File != "visitor-thursday.db" || last.Destination != SSH ||
+	if !f.Failed() || last.OK || !last.At.Equal(start) || last.File != "kiosk@backup.example.com:backups/visitor/visitor-thursday.db" || last.Destination != SSH ||
 		last.Error != err.Error() || !last.Succeeded.IsZero() {
 		t.Errorf("after a failed copy: %+v", last)
 	}
