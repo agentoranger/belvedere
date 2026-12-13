@@ -24,7 +24,6 @@ type appearancePage struct {
 	Background, Backdrop string
 	// Media are the places a file can be uploaded to.
 	Media []mediaPlace
-	notice
 }
 
 type presetChoice struct {
@@ -61,7 +60,7 @@ func (h *Handler) saveAppearance(w http.ResponseWriter, r *http.Request, user st
 	case name != "":
 		i := slices.IndexFunc(web.Presets, func(p web.Preset) bool { return p.Name == name })
 		if i < 0 {
-			h.say(w, r, http.StatusBadRequest, user, "No such look", message{Text: "That look is not one of the ready-made ones.", Link: "/admin/appearance", LinkText: "Back to Appearance"})
+			h.reply(w, r, http.StatusBadRequest, "appearance", user, h.appearanceData(theme), "That look is not one of the ready-made ones.")
 			return
 		}
 		theme = web.Presets[i].Theme
@@ -76,9 +75,7 @@ func (h *Handler) saveAppearance(w http.ResponseWriter, r *http.Request, user st
 	}
 	err := save()
 	if problem, ok := problemOf(err); ok {
-		page := h.appearanceData(theme)
-		page.Problem = problem
-		h.render(w, r, http.StatusBadRequest, "appearance", user, page)
+		h.reply(w, r, http.StatusBadRequest, "appearance", user, h.appearanceData(theme), problem)
 		return
 	}
 	if err != nil {
@@ -87,7 +84,6 @@ func (h *Handler) saveAppearance(w http.ResponseWriter, r *http.Request, user st
 	}
 	changed(r, "appearance")
 	// The page that answers is already drawn in the new look.
-	page := h.appearanceData(h.settings.Get().Theme)
-	page.Done = "The look was saved. Every staff page has it from now on, and each tablet within a minute."
-	h.render(w, r, http.StatusOK, "appearance", user, page)
+	h.reply(w, r, http.StatusOK, "appearance", user, h.appearanceData(h.settings.Get().Theme),
+		"The look was saved. Every staff page has it from now on, and each tablet within a minute.")
 }

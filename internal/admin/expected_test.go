@@ -59,7 +59,7 @@ func TestAHostExpectsAGuestAtItsOwnSite(t *testing.T) {
 
 	w := f.request("POST", "/admin/expected", here, guest("NYC", f.day(0), "  Ada   Lovelace "))
 	list := expected()
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/admin/expected" || len(list) != 1 {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Ada Lovelace is expected.`) || len(list) != 1 {
 		t.Fatalf("a guest entered: %d %s, %+v", w.Code, w.Body, list)
 	}
 	ada := list[0]
@@ -94,7 +94,7 @@ func TestAHostExpectsAGuestAtItsOwnSite(t *testing.T) {
 			t.Errorf("%s: the form lost the name", tt.why)
 		}
 	}
-	if w := f.request("POST", "/admin/expected", here, guest("NYC", f.day(90), "Far Ahead")); w.Code != http.StatusSeeOther {
+	if w := f.request("POST", "/admin/expected", here, guest("NYC", f.day(90), "Far Ahead")); w.Code != http.StatusOK {
 		t.Errorf("90 days ahead: %d %s", w.Code, w.Body)
 	}
 	if list = expected(); len(list) != 2 {
@@ -123,10 +123,12 @@ func TestAHostExpectsAGuestAtItsOwnSite(t *testing.T) {
 	if page := f.request("GET", "/admin/expected", boss, nil); !strings.Contains(page.Body.String(), "Ada Lovelace") || !strings.Contains(page.Body.String(), `<option value="STL"`) {
 		t.Errorf("an Administrator's list: %s", page.Body)
 	}
-	if w := f.request("POST", "/admin/expected/"+ada.ID+"/remove", boss, url.Values{}); w.Code != http.StatusSeeOther {
+	if w := f.request("POST", "/admin/expected/"+ada.ID+"/remove", boss, url.Values{}); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Ada Lovelace is no longer expected.`) {
 		t.Errorf("removed: %d %s", w.Code, w.Body)
 	}
-	if w := f.request("POST", "/admin/expected/"+ada.ID+"/remove", here, url.Values{}); w.Code != http.StatusNotFound {
+	// What is no longer there is said on the page it was on.
+	if w := f.request("POST", "/admin/expected/"+ada.ID+"/remove", here, url.Values{}); w.Code != http.StatusNotFound ||
+		!strings.Contains(w.Body.String(), `role="alert">That guest is not on the list`) || !strings.Contains(w.Body.String(), "<h1>Expected guests</h1>") {
 		t.Errorf("removed twice: %d", w.Code)
 	}
 	if list = expected(); len(list) != 1 || list[0].Name != "Far Ahead" {
@@ -163,7 +165,7 @@ func TestStaffCheckAGuestOut(t *testing.T) {
 
 	f.now = f.now.Add(10 * time.Minute)
 	w := f.request("POST", close, here, url.Values{})
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != record {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">The visit is closed.`) || !strings.Contains(w.Body.String(), "<h1>Visit record</h1>") {
 		t.Fatalf("the check-out: %d %s", w.Code, w.Body)
 	}
 	rec, err := f.store.Record(ctx, id(1))

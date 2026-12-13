@@ -13,7 +13,6 @@
   <label class="grow">Name, company or host <input type="search" name="q" value="{{.Search.Query}}" maxlength="100"></label>
   <button class="primary">{{icon "search"}}<span>Search</span></button>
 </form>
-{{with .Problem}}<p class="problem" role="alert">The search is not valid: {{.}}.</p>{{end}}
 </section>
 
 {{if .Rows}}
@@ -39,7 +38,7 @@
 </table>
 </div>
 </section>
-{{else if not .Problem}}
+{{else if .Export}}
 <section class="card empty">{{icon "visitor-log"}}<p class="note">No visits match.</p></section>
 {{end}}
 {{end}}

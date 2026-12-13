@@ -331,19 +331,19 @@ p.note,
   margin-block: .4rem;
 }
 
-/* What a page says of the last thing done has its place whether it says
-   anything or not, so that a page is built the same before and after. A
-   signed-in page's lies over the window's corner and not in the page: it
-   is in sight wherever the page is read, and moves nothing when it comes.
-   It goes by itself after a quarter of a minute, which waits while the
-   pointer rests on it. What is to stay is said inside a card. */
+/* What a page says of the last thing done is the layout's to say, once for
+   every page, and has its place whether it says anything or not. It lies
+   over the window's corner and not in the page: it is in sight wherever
+   the page is read, and moves nothing when it comes. It goes by itself
+   after a quarter of a minute, which waits while the pointer rests on it.
+   What is to stay is said inside the page. */
 .problem:empty,
 .ok:empty {
   display: none;
 }
 
-.body > main > .problem,
-.body > main > .ok {
+body > .problem,
+body > .ok {
   position: fixed;
   inset-block-start: .8rem;
   inset-inline-end: clamp(1rem, 3vw, 2.4rem);
@@ -1137,7 +1137,9 @@ code.key {
   .side,
   .screen,
   .alert,
-  .notice {
+  .notice,
+  body > .problem,
+  body > .ok {
     display: none;
   }
 

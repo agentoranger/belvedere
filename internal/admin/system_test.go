@@ -257,7 +257,7 @@ func TestTheCertificatePage(t *testing.T) {
 
 	// A self-signed certificate, made here.
 	w = f.request("POST", "/admin/certificate/self", session, url.Values{"names": {"visitor.example.com\n192.0.2.5"}})
-	if got, withKey := f.offered(); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/admin/certificate" || got == nil || !withKey || !certs.Covers(got, "192.0.2.5") {
+	if got, withKey := f.offered(); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">A certificate was made`) || got == nil || !withKey || !certs.Covers(got, "192.0.2.5") {
 		t.Errorf("self-signed: %d", w.Code)
 	}
 	if w := f.request("POST", "/admin/certificate/self", session, url.Values{"names": {"not a name!"}}); w.Code != http.StatusBadRequest {
@@ -351,13 +351,15 @@ func TestTheUpdatesPage(t *testing.T) {
 	before := f.system.Request()
 	w = f.request("POST", "/admin/updates/run", session, url.Values{})
 	after := f.system.Request()
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/admin/updates" || after.UpdateNow != before.Serial+1 || !strings.Contains(f.logs.String(), `"changed":"update now"`) {
+	// Until the run has ended the page follows it, by its script or, in a
+	// browser without one, by loading itself again at the page's own address,
+	// which the answer to the button does not stand at. It offers no second
+	// run: one that is asked for all the same changes nothing, and says so.
+	const reload = `<noscript><meta http-equiv="refresh" content="2; url=/admin/updates"></noscript>`
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">An update run was asked for.`) || !strings.Contains(w.Body.String(), reload) ||
+		after.UpdateNow != before.Serial+1 || !strings.Contains(f.logs.String(), `"changed":"update now"`) {
 		t.Errorf("update now: %d %+v", w.Code, after)
 	}
-	// Until the run has ended the page follows it, by its script or, in a
-	// browser without one, by loading itself again, and offers no second
-	// run: one that is asked for all the same changes nothing.
-	const reload = `<noscript><meta http-equiv="refresh" content="2"></noscript>`
 	follows := func(what string, want ...string) {
 		t.Helper()
 		w := f.request("GET", "/admin/updates", session, nil)
@@ -373,7 +375,7 @@ func TestTheUpdatesPage(t *testing.T) {
 		}
 	}
 	follows("asked for", `<strong class="running" role="status">Running now</strong>`, `data-live="1">Update requested, starting.</pre>`)
-	if w = f.request("POST", "/admin/updates/check", session, url.Values{}); w.Code != http.StatusSeeOther || f.system.Request().Serial != after.Serial {
+	if w = f.request("POST", "/admin/updates/check", session, url.Values{}); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `role="alert">A run is under way already.`) || f.system.Request().Serial != after.Serial {
 		t.Errorf("a look while a run is asked for: %d", w.Code)
 	}
 	f.rootAnswers("", nil)
@@ -402,7 +404,7 @@ func TestTheUpdatesPage(t *testing.T) {
 	// A look at what a run would bring is asked for the same way.
 	before = f.system.Request()
 	w = f.request("POST", "/admin/updates/check", session, url.Values{})
-	if after := f.system.Request(); w.Code != http.StatusSeeOther || after.Check != before.Serial+1 || after.UpdateNow != before.UpdateNow ||
+	if after := f.system.Request(); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">A look for updates was asked for.`) || after.Check != before.Serial+1 || after.UpdateNow != before.UpdateNow ||
 		!strings.Contains(f.logs.String(), `"changed":"check for updates"`) {
 		t.Errorf("check for updates: %d %+v", w.Code, after)
 	}

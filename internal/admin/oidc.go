@@ -22,17 +22,21 @@ const (
 	loginLife     = 10 * time.Minute
 )
 
+// notSignedIn answers a sign-in through Entra ID that came to no session:
+// the sign-in page, with why, as a sign-in with a password is refused.
+func (h *Handler) notSignedIn(w http.ResponseWriter, r *http.Request, code int, why string) {
+	h.reply(w, r, code, "login", store.User{}, loginPage{Microsoft: h.microsoft()}, why)
+}
+
 func (h *Handler) providerDown(w http.ResponseWriter, r *http.Request, err error) {
 	web.Note(r.Context(), slog.String("error", err.Error()))
-	h.say(w, r, http.StatusServiceUnavailable, store.User{}, "Sign-in is not available",
-		message{Text: "The sign-in service could not be reached. Try again in a minute, or sign in with a local account.", Link: "/admin/login", LinkText: "Back to the sign-in"})
+	h.notSignedIn(w, r, http.StatusServiceUnavailable, "The sign-in service could not be reached. Try again in a minute, or sign in with a local account.")
 }
 
 // sourceOff answers a sign-in through Entra ID while that source is off.
 func (h *Handler) sourceOff(w http.ResponseWriter, r *http.Request) {
 	web.Note(r.Context(), slog.String("refused", "sign-in through Entra ID is off"))
-	h.say(w, r, http.StatusNotFound, store.User{}, "Sign-in is not available",
-		message{Text: "Sign-in through Microsoft is turned off.", Link: "/admin/login", LinkText: "Back to the sign-in"})
+	h.notSignedIn(w, r, http.StatusNotFound, "Sign-in through Microsoft is turned off.")
 }
 
 // login starts the sign-in through Entra ID. The state, the nonce and the
@@ -57,8 +61,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 // log line says which check failed.
 func (h *Handler) refuse(w http.ResponseWriter, r *http.Request, why string) {
 	web.Note(r.Context(), slog.String("refused", why))
-	h.say(w, r, http.StatusBadRequest, store.User{}, "The sign-in did not complete",
-		message{Text: "The sign-in was interrupted or took too long.", Link: "/admin/login", LinkText: "Sign in again"})
+	h.notSignedIn(w, r, http.StatusBadRequest, "The sign-in did not complete: it was interrupted or took too long. Sign in again.")
 }
 
 // callback finishes the sign-in through Entra ID: it validates the state,

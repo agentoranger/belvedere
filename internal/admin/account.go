@@ -42,7 +42,6 @@ type accountPage struct {
 	QRSize int
 	QR     string
 
-	notice
 	MinPass int
 }
 
@@ -175,12 +174,11 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 		h.fail(w, r, err)
 		return
 	}
-	page.Problem, page.Done = problem, done
-	code := http.StatusOK
+	code, said := http.StatusOK, done
 	if problem != "" {
-		code = http.StatusBadRequest
+		code, said = http.StatusBadRequest, problem
 	}
-	h.render(w, r, code, "account", user, page)
+	h.reply(w, r, code, "account", user, page, said)
 }
 
 // raiseDefaultPassword brings the default_password alert up to what the

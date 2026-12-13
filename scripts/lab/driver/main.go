@@ -689,7 +689,7 @@ func first(admin, tablet *browser, kiosk, target string) {
 	day := find(p.body, `name="day" required min="(\d{4}-\d{2}-\d{2})"`, "today on the Expected page")[1]
 	p = host.post("/admin/expected", url.Values{"site": {"LAB"}, "day": {day}, "name": {expectedGuest},
 		"company": {"Apollo Software"}, "host": {adHostIs}, "purpose": {"A design review"}})
-	want(p.StatusCode == http.StatusSeeOther, "expecting a guest answers %d: %s", p.StatusCode, p.body)
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, expectedGuest+" is expected."), "expecting a guest answers %d: %s", p.StatusCode, p.body)
 	p = tablet.get("/api/expected")
 	entry := find(p.body, `\{"id":"([A-Z2-7]{26})","first":"Margaret","initial":"H"\}`, "the expected guest on the tablet")[1]
 	want(!strings.Contains(p.body, "Hamilton") && !strings.Contains(p.body, "Apollo"), "the tablet's list of expected guests holds more than a first name and an initial: %s", p.body)
@@ -709,7 +709,7 @@ func first(admin, tablet *browser, kiosk, target string) {
 
 	// The guest leaves without the tablet, and the Host closes the visit.
 	p = host.post("/admin/visits/"+second+"/checkout", url.Values{})
-	want(p.StatusCode == http.StatusSeeOther, "the Host's check-out answers %d: %s", p.StatusCode, p.body)
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "The visit is closed."), "the Host's check-out answers %d: %s", p.StatusCode, p.body)
 	p = host.get("/admin/visits/" + second)
 	want(strings.Contains(p.body, "Closed by staff"), "the record does not say that staff closed the visit")
 	p = tablet.get("/api/visits/open")
@@ -885,7 +885,7 @@ func (b *browser) applied(path string) {
 		if err != nil || p.StatusCode != http.StatusOK || strings.Contains(p.body, "A change is waiting") || strings.Contains(p.body, "has not answered yet") {
 			return false
 		}
-		// A page's own problem has its place whether it says anything or not.
+		// The layout's notice has its place whether it says anything or not.
 		said := strings.ReplaceAll(p.body, `<p class="problem" role="alert"></p>`, "")
 		want(!strings.Contains(said, `class="problem"`), "root's run did not take the change of %s:\n%s", path, p.body)
 		return true

@@ -59,10 +59,6 @@ type backupPage struct {
 	// HostPattern is the same as a pattern the browser holds the field to.
 	Host        string
 	HostPattern string
-	// Problem is why the settings were not stored, and Refused why Back up
-	// now did not work or nothing was restored or reset.
-	Problem string
-	Refused string
 }
 
 var destinationWords = map[string]string{
@@ -115,12 +111,12 @@ func (h *Handler) saveBackup(w http.ResponseWriter, r *http.Request, user store.
 	switch {
 	case errors.As(err, &problem):
 		page := h.backupData(r)
-		page.Settings, page.Problem = settings, string(problem)
-		h.render(w, r, http.StatusBadRequest, "backup", user, page)
+		page.Settings = settings
+		h.reply(w, r, http.StatusBadRequest, "backup", user, page, string(problem))
 	case err != nil:
 		h.fail(w, r, err)
 	default:
-		http.Redirect(w, r, "/admin/backup", http.StatusSeeOther)
+		h.reply(w, r, http.StatusOK, "backup", user, h.backupData(r), "The backup settings were saved.")
 	}
 }
 
@@ -132,12 +128,12 @@ func (h *Handler) runBackup(w http.ResponseWriter, r *http.Request, user store.U
 	h.alerts.Set(web.BackupFailed, h.backup.Failed())
 	switch {
 	case errors.Is(err, backup.ErrRunning):
-		h.unchanged(w, r, http.StatusConflict, user, "A backup is running already. Its result will be here when it ends.")
+		h.reply(w, r, http.StatusConflict, "backup", user, h.backupData(r), "A backup is running already. Its result will be here when it ends.")
 	case err != nil:
 		web.Note(r.Context(), slog.String("error", err.Error()))
-		h.unchanged(w, r, http.StatusInternalServerError, user, "The backup failed. The reason is below.")
+		h.reply(w, r, http.StatusInternalServerError, "backup", user, h.backupData(r), "The backup failed. The reason is below.")
 	default:
-		http.Redirect(w, r, "/admin/backup", http.StatusSeeOther)
+		h.reply(w, r, http.StatusOK, "backup", user, h.backupData(r), "The backup was made. Where it went is below.")
 	}
 }
 
@@ -170,20 +166,13 @@ func (h *Handler) confirmed(r *http.Request, typed string) bool {
 	return strings.EqualFold(strings.TrimSpace(typed), h.hostName(r))
 }
 
-// unchanged shows the backup page again with the reason nothing was done.
-func (h *Handler) unchanged(w http.ResponseWriter, r *http.Request, code int, user store.User, why string) {
-	page := h.backupData(r)
-	page.Refused = why
-	h.render(w, r, code, "backup", user, page)
-}
-
 // restore takes an uploaded snapshot. The store checks it and stages it;
 // the swap itself happens at the restart this asks for.
 func (h *Handler) restore(w http.ResponseWriter, r *http.Request, user store.User) {
 	bePatient(w)
 	form, err := newUpload(r)
 	if err != nil {
-		h.unchanged(w, r, http.StatusBadRequest, user, "The form did not arrive as a file upload.")
+		h.reply(w, r, http.StatusBadRequest, "backup", user, h.backupData(r), "The form did not arrive as a file upload.")
 		return
 	}
 	// The form sends the confirmation before the file, so that a file is
@@ -191,12 +180,12 @@ func (h *Handler) restore(w http.ResponseWriter, r *http.Request, user store.Use
 	file, err := form.file()
 	switch {
 	case errors.Is(err, io.EOF):
-		h.unchanged(w, r, http.StatusBadRequest, user, "Choose the snapshot file to restore.")
+		h.reply(w, r, http.StatusBadRequest, "backup", user, h.backupData(r), "Choose the snapshot file to restore.")
 	case err != nil:
 		code, problem := uploadProblem(err)
-		h.unchanged(w, r, code, user, problem)
+		h.reply(w, r, code, "backup", user, h.backupData(r), problem)
 	case !h.confirmed(r, form.fields["confirm"]):
-		h.unchanged(w, r, http.StatusBadRequest, user, "Nothing was restored: type "+h.hostName(r)+" to confirm.")
+		h.reply(w, r, http.StatusBadRequest, "backup", user, h.backupData(r), "Nothing was restored: type "+h.hostName(r)+" to confirm.")
 	default:
 		h.replaced(w, r, user, "restore", h.store.StageRestore(r.Context(), file, user.Name, h.now()))
 	}
@@ -206,7 +195,7 @@ func (h *Handler) restore(w http.ResponseWriter, r *http.Request, user store.Use
 // kiosks. It exists to clear test data before going live.
 func (h *Handler) reset(w http.ResponseWriter, r *http.Request, user store.User) {
 	if !h.confirmed(r, r.PostFormValue("confirm")) {
-		h.unchanged(w, r, http.StatusBadRequest, user, "Nothing was reset: type "+h.hostName(r)+" to confirm.")
+		h.reply(w, r, http.StatusBadRequest, "backup", user, h.backupData(r), "Nothing was reset: type "+h.hostName(r)+" to confirm.")
 		return
 	}
 	h.replaced(w, r, user, "reset", h.store.StageReset(r.Context(), user.Name, h.now()))
@@ -221,11 +210,11 @@ func (h *Handler) replaced(w http.ResponseWriter, r *http.Request, user store.Us
 	switch {
 	case errors.As(err, &refused):
 		web.Note(r.Context(), slog.String("refused", string(refused)))
-		h.unchanged(w, r, http.StatusUnprocessableEntity, user, "Nothing was restored. "+string(refused))
+		h.reply(w, r, http.StatusUnprocessableEntity, "backup", user, h.backupData(r), "Nothing was restored. "+string(refused))
 	case errors.As(err, &tooLarge):
-		h.unchanged(w, r, http.StatusRequestEntityTooLarge, user, "Nothing was restored: the file is larger than 64 MB.")
+		h.reply(w, r, http.StatusRequestEntityTooLarge, "backup", user, h.backupData(r), "Nothing was restored: the file is larger than 64 MB.")
 	case errors.Is(err, store.ErrPending):
-		h.unchanged(w, r, http.StatusConflict, user, "A restore or a reset is already waiting for the service to restart.")
+		h.reply(w, r, http.StatusConflict, "backup", user, h.backupData(r), "A restore or a reset is already waiting for the service to restart.")
 	case err != nil:
 		h.fail(w, r, err)
 	default:

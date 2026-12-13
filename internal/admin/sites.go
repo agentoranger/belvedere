@@ -21,7 +21,6 @@ type siteRow struct {
 type sitesPage struct {
 	Rows  []siteRow
 	Zones []string
-	notice
 	// The form to add a site, as it was sent when it was refused.
 	Code, Name, Zone string
 }
@@ -57,7 +56,9 @@ func (h *Handler) sitesData(r *http.Request) (sitesPage, error) {
 	return page, nil
 }
 
-func (h *Handler) showSites(w http.ResponseWriter, r *http.Request, user store.User, code int, fill func(*sitesPage)) {
+// showSites answers with the page as it is now and, after an action, what
+// the action came to.
+func (h *Handler) showSites(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, fill func(*sitesPage)) {
 	page, err := h.sitesData(r)
 	if err != nil {
 		h.fail(w, r, err)
@@ -66,11 +67,11 @@ func (h *Handler) showSites(w http.ResponseWriter, r *http.Request, user store.U
 	if fill != nil {
 		fill(&page)
 	}
-	h.render(w, r, code, "sites", user, page)
+	h.reply(w, r, code, "sites", user, page, said)
 }
 
 func (h *Handler) sitesPage(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.showSites(w, r, user, http.StatusOK, nil)
+	h.showSites(w, r, user, http.StatusOK, "", nil)
 }
 
 // saveSite adds a site, or renames one and sets its zone: the form of a
@@ -80,8 +81,7 @@ func (h *Handler) saveSite(w http.ResponseWriter, r *http.Request, user store.Us
 	_, known := h.site(code)
 	err := h.settings.SaveSite(r.Context(), code, name, zone)
 	if problem, ok := problemOf(err); ok {
-		h.showSites(w, r, user, http.StatusBadRequest, func(p *sitesPage) {
-			p.Problem = problem
+		h.showSites(w, r, user, http.StatusBadRequest, problem, func(p *sitesPage) {
 			if !known {
 				p.Code, p.Name, p.Zone = code, name, zone
 			}
@@ -93,13 +93,11 @@ func (h *Handler) saveSite(w http.ResponseWriter, r *http.Request, user store.Us
 		return
 	}
 	changed(r, "site "+code)
-	h.showSites(w, r, user, http.StatusOK, func(p *sitesPage) {
-		if known {
-			p.Done = code + " was saved."
-		} else {
-			p.Done = code + " was added. A tablet can now be registered there, and a Host assigned to it."
-		}
-	})
+	said := code + " was added. A tablet can now be registered there, and a Host assigned to it."
+	if known {
+		said = code + " was saved."
+	}
+	h.showSites(w, r, user, http.StatusOK, said, nil)
 }
 
 func (h *Handler) removeSite(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -107,15 +105,13 @@ func (h *Handler) removeSite(w http.ResponseWriter, r *http.Request, user store.
 	err := h.settings.RemoveSite(r.Context(), code, h.now())
 	switch problem, ok := problemOf(err); {
 	case ok:
-		h.showSites(w, r, user, http.StatusConflict, func(p *sitesPage) { p.Problem = problem })
+		h.showSites(w, r, user, http.StatusConflict, problem, nil)
 	case errors.Is(err, store.ErrNotFound):
-		h.say(w, r, http.StatusNotFound, user, "No such site", message{Text: "That site is not there any more.", Link: "/admin/sites", LinkText: "Back to the sites"})
+		h.showSites(w, r, user, http.StatusNotFound, "That site is not there any more.", nil)
 	case err != nil:
 		h.fail(w, r, err)
 	default:
 		changed(r, "site "+code+" removed")
-		h.showSites(w, r, user, http.StatusOK, func(p *sitesPage) {
-			p.Done = code + " was removed. Its visits stay in the record."
-		})
+		h.showSites(w, r, user, http.StatusOK, code+" was removed. Its visits stay in the record.", nil)
 	}
 }

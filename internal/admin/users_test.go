@@ -173,9 +173,10 @@ func TestEveryRouteAnswersOnlyItsRole(t *testing.T) {
 		t.Errorf("the log does not name who was refused: %s", f.logs)
 	}
 
-	// An Administrator is answered by every one of them.
+	// An Administrator is answered by every one of them, and by a page: no
+	// action leads away from what it answered.
 	walk("boss", func(_ int, w *httptest.ResponseRecorder) bool {
-		return w.Code != http.StatusForbidden && !away(w, "/admin/login") && !away(w, "/admin/account")
+		return w.Code != http.StatusForbidden && w.Code != http.StatusSeeOther
 	})
 	if after, _ := f.store.Users(ctx); len(after) != len(before)+1 {
 		t.Errorf("the Administrator's form made no account: %d users", len(after))

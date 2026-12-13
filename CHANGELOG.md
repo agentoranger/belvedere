@@ -6,6 +6,7 @@ What each release changed, for whoever runs a kiosk. The newest release is first
 
 ### Changed
 
+- **Staff pages:** every action answers the same way: with its page, and one notice over the top corner that says what was done or what is wrong. Expecting a guest and taking one off the list, revoking a kiosk, publishing an NDA text, saving the backup settings, Back up now, closing a visit, dismissing the checklist, making a self-signed certificate, Update now and Check for updates used to answer with the page and no word. What was wrong with a guest's form, a kiosk's label, an NDA text, a recorded head, the backup settings, a restore, a search or a sign-in used to stand inside the page. A button pressed for what is no longer there (a guest, a kiosk, a site, a user, a visit that is closed already) answers on its page, where it used to lead to a page of its own, and so does a sign-in through Microsoft that did not complete: on the sign-in page.
 - **Staff pages:** what a page says of the last thing done goes by itself after 15 seconds, and waits while the pointer rests on it. What has to stay until it is read stays in the page: a Verify report, what a save learned of the sign-in sources, and that no NDA text is published.
 - **Staff pages:** a list that opens is drawn like the other fields, the same in every browser.
 - **Sign-out** leads to the sign-in page.

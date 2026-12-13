@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -26,9 +27,8 @@ type ndaPage struct {
 	Current *ndaRow
 	Text    []string
 	History []ndaRow
-	// Draft and Problem bring a refused text back to the form.
-	Draft   string
-	Problem string
+	// Draft brings a refused text back to the form.
+	Draft string
 }
 
 func (h *Handler) ndaData(r *http.Request) (ndaPage, error) {
@@ -75,21 +75,22 @@ func (h *Handler) publishNDA(w http.ResponseWriter, r *http.Request, user store.
 	case err == nil && current.Body == text:
 		problem = "That is the text already in use."
 	}
-	if problem != "" {
-		page, err := h.ndaData(r)
+	// A refused text comes back to the form; a published one leaves it empty.
+	status, said, draft := http.StatusBadRequest, problem, text
+	if problem == "" {
+		published, err := h.store.PublishNDA(r.Context(), text, user.Name, h.now())
 		if err != nil {
 			h.fail(w, r, err)
 			return
 		}
-		page.Draft, page.Problem = text, problem
-		h.render(w, r, http.StatusBadRequest, "nda", user, page)
-		return
+		web.Note(r.Context(), slog.Int64("nda", published.ID))
+		status, said, draft = http.StatusOK, "Version "+strconv.FormatInt(published.ID, 10)+" is published. Every idle kiosk shows it within a minute.", ""
 	}
-	published, err := h.store.PublishNDA(r.Context(), text, user.Name, h.now())
+	page, err := h.ndaData(r)
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	web.Note(r.Context(), slog.Int64("nda", published.ID))
-	http.Redirect(w, r, "/admin/nda", http.StatusSeeOther)
+	page.Draft = draft
+	h.reply(w, r, status, "nda", user, page, said)
 }

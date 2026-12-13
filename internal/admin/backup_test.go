@@ -51,7 +51,7 @@ func with(form url.Values, changes ...string) url.Values {
 
 func (f *fixture) save(session map[string]string, form url.Values) {
 	f.t.Helper()
-	if w := f.request("POST", "/admin/backup", session, form); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/admin/backup" {
+	if w := f.request("POST", "/admin/backup", session, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">The backup settings were saved.`) {
 		f.t.Fatalf("saving the backup settings: %d %s", w.Code, w.Body)
 	}
 }
@@ -162,7 +162,7 @@ func TestBackupSettings(t *testing.T) {
 	if len(f.programs) != 1 || !strings.HasPrefix(f.programs[0], "/usr/bin/ssh-keygen ") {
 		t.Errorf("programs: %q", f.programs)
 	}
-	if !strings.Contains(f.logs.String(), `"route":"POST /admin/backup","status":303`) ||
+	if !strings.Contains(f.logs.String(), `"route":"POST /admin/backup","status":200`) ||
 		!strings.Contains(f.logs.String(), `"admin":"admin@example.com","user":1,"schedule":"daily","destination":"ssh"`) {
 		t.Errorf("the save is not logged with its admin: %s", f.logs)
 	}
@@ -273,7 +273,7 @@ func TestBackUpNow(t *testing.T) {
 	f.save(session, sshForm)
 
 	w := f.request("POST", "/admin/backup/run", session, url.Values{})
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/admin/backup" {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">The backup was made.`) {
 		t.Fatalf("back up now: %d %s", w.Code, w.Body)
 	}
 	page := f.backupPage(session)
@@ -311,7 +311,7 @@ func TestBackUpNow(t *testing.T) {
 	}
 
 	f.copyFails = nil
-	if w := f.request("POST", "/admin/backup/run", session, url.Values{}); w.Code != http.StatusSeeOther {
+	if w := f.request("POST", "/admin/backup/run", session, url.Values{}); w.Code != http.StatusOK {
 		t.Fatalf("the next backup: %d", w.Code)
 	}
 	if list := f.alerts.List(); len(list) != 0 {

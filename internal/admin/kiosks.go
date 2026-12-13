@@ -33,7 +33,6 @@ type kiosksPage struct {
 	// Waiting is a tablet that has yet to enter its code: the list then
 	// renews itself, and shows the tablet as enrolled when it is.
 	Waiting bool
-	Problem string
 }
 
 func (h *Handler) kiosksData(r *http.Request) (kiosksPage, error) {
@@ -101,12 +100,12 @@ func (h *Handler) createKiosk(w http.ResponseWriter, r *http.Request, user store
 		h.fail(w, r, err)
 		return
 	}
-	status := http.StatusOK
+	status, said := http.StatusOK, "The kiosk is registered. Its code is below."
 	if problem != "" {
-		status = http.StatusBadRequest
+		status, said = http.StatusBadRequest, problem
 	}
-	page.Code, page.CodeSite, page.CodeLabel, page.Problem = code, site.Code, name, problem
-	h.render(w, r, status, "kiosks", user, page)
+	page.Code, page.CodeSite, page.CodeLabel = code, site.Code, name
+	h.reply(w, r, status, "kiosks", user, page, said)
 }
 
 // revokeKiosk ends a tablet's access at once.
@@ -116,12 +115,18 @@ func (h *Handler) revokeKiosk(w http.ResponseWriter, r *http.Request, user store
 		web.Note(r.Context(), slog.Int64("kiosk", id))
 		err = h.store.RevokeKiosk(r.Context(), id, h.now())
 	}
+	status, said := http.StatusOK, "The kiosk is revoked. Its tablet is shut out from now on."
 	switch {
 	case errors.Is(err, store.ErrNotFound) || errors.Is(err, strconv.ErrSyntax) || errors.Is(err, strconv.ErrRange):
-		h.say(w, r, http.StatusNotFound, user, "No such kiosk", message{Text: "There is no kiosk with that number that can be revoked.", Link: "/admin/kiosks", LinkText: "Back to the kiosks"})
+		status, said = http.StatusNotFound, "There is no kiosk with that number that can be revoked."
 	case err != nil:
 		h.fail(w, r, err)
-	default:
-		http.Redirect(w, r, "/admin/kiosks", http.StatusSeeOther)
+		return
 	}
+	page, err := h.kiosksData(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.reply(w, r, status, "kiosks", user, page, said)
 }

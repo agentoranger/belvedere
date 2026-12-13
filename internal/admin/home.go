@@ -34,6 +34,12 @@ type homePage struct {
 }
 
 func (h *Handler) home(w http.ResponseWriter, r *http.Request, user store.User) {
+	h.showHome(w, r, user, "")
+}
+
+// showHome answers with the page as it is now and, after an action, what
+// was done.
+func (h *Handler) showHome(w http.ResponseWriter, r *http.Request, user store.User, said string) {
 	ctx, now := r.Context(), h.now()
 	sites := h.sitesOf(user)
 	page := homePage{NoSites: len(sites) == 0, Unassigned: !user.Administrator(), Day: now.In(h.settings.Get().Zone()).Format("Monday, January 2")}
@@ -76,18 +82,18 @@ func (h *Handler) home(w http.ResponseWriter, r *http.Request, user store.User) 
 			page.Steps = steps
 		}
 	}
-	h.render(w, r, http.StatusOK, "home", user, page)
+	h.reply(w, r, http.StatusOK, "home", user, page, said)
 }
 
 // dismissSetup takes the setup checklist off the home page for good, for
 // an installation that leaves a step of it out on purpose.
-func (h *Handler) dismissSetup(w http.ResponseWriter, r *http.Request, _ store.User) {
+func (h *Handler) dismissSetup(w http.ResponseWriter, r *http.Request, user store.User) {
 	if err := h.settings.DismissSetup(r.Context()); err != nil {
 		h.fail(w, r, err)
 		return
 	}
 	changed(r, "setup checklist dismissed")
-	http.Redirect(w, r, "/admin/", http.StatusSeeOther)
+	h.showHome(w, r, user, "The setup checklist is dismissed.")
 }
 
 // steps is what a new installation needs before its lobby works and its

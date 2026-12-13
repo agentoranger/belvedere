@@ -20,7 +20,6 @@
 <p class="note">The new text is what guests agree to from then on, and every idle kiosk shows it within a minute. Earlier visits keep the text they agreed to. A published text cannot be changed or removed. Leave an empty line between paragraphs; a single line break stays a line break.</p>
 <form method="post" action="/admin/nda" class="stack wide" data-guard>
   <label class="full">Text <textarea name="text" rows="16" required>{{.Draft}}</textarea></label>
-  <p class="problem" role="alert">{{.Problem}}</p>
   <button class="primary" data-confirm="Publish this text? Guests agree to it from now on, and a published text cannot be changed or removed.">{{icon "agreement"}}<span>Publish</span></button>
 </form>
 </section>

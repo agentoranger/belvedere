@@ -84,7 +84,6 @@ type webPage struct {
 	// Here is the name this request came under.
 	Here   string
 	Answer answer
-	notice
 }
 
 func (h *Handler) webData(r *http.Request, w system.Web) webPage {
@@ -109,9 +108,7 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 		wanted = system.Defaults().Web
 	}
 	refuse := func(problem string) {
-		page := h.webData(r, wanted)
-		page.Problem = problem
-		h.render(w, r, http.StatusBadRequest, "web", user, page)
+		h.reply(w, r, http.StatusBadRequest, "web", user, h.webData(r, wanted), problem)
 	}
 	clean, err := wanted.Clean()
 	if problem, ok := wordsOf[certs.Problem](err); ok {
@@ -135,8 +132,7 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 		return
 	}
 	changed(r, "web server")
-	page := h.webData(r, clean)
-	page.Done = "Saved. The web server takes the change within a minute and starts again, which drops this page's connection for a second or two. " +
+	said := "Saved. The web server takes the change within a minute and starts again, which drops this page's connection for a second or two. " +
 		"If it does not come up with the change, what there was before is put back, and this page says why."
 	if leaf, _ := h.system.Served(); leaf != nil && clean.Restrict {
 		var bare []string
@@ -146,10 +142,10 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 			}
 		}
 		if len(bare) > 0 {
-			page.Done += " The certificate does not cover " + strings.Join(bare, ", ") + ": a browser warns there until it does."
+			said += " The certificate does not cover " + strings.Join(bare, ", ") + ": a browser warns there until it does."
 		}
 	}
-	h.render(w, r, http.StatusOK, "web", user, page)
+	h.reply(w, r, http.StatusOK, "web", user, h.webData(r, clean), said)
 }
 
 // The Certificate page.
@@ -171,7 +167,6 @@ type certificatePage struct {
 	Organization string
 	Answer       answer
 	Notes        []string
-	notice
 }
 
 func (h *Handler) certificateData(r *http.Request) certificatePage {
@@ -194,16 +189,8 @@ func (h *Handler) certificateData(r *http.Request) certificatePage {
 	return page
 }
 
-func (h *Handler) showCertificate(w http.ResponseWriter, r *http.Request, user store.User, code int, fill func(*certificatePage)) {
-	page := h.certificateData(r)
-	if fill != nil {
-		fill(&page)
-	}
-	h.render(w, r, code, "certificate", user, page)
-}
-
 func (h *Handler) certificatePage(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.showCertificate(w, r, user, http.StatusOK, nil)
+	h.render(w, r, http.StatusOK, "certificate", user, h.certificateData(r))
 }
 
 // The most files one upload holds: a certificate, its key, and a chain in a
@@ -218,11 +205,10 @@ func (h *Handler) offer(w http.ResponseWriter, r *http.Request, user store.User,
 		return false
 	}
 	changed(r, "certificate "+certs.Describe(bundle.Leaf, bundle.Chain).Fingerprint)
-	h.showCertificate(w, r, user, http.StatusOK, func(p *certificatePage) {
-		p.Notes = notes
-		p.Done = what + " The web server takes it within a minute and starts again, which drops this page's connection for a second or two. " +
-			"Load this page again then: it shows the certificate that is served, and says so if this one was not taken."
-	})
+	page := h.certificateData(r)
+	page.Notes = notes
+	h.reply(w, r, http.StatusOK, "certificate", user, page, what+" The web server takes it within a minute and starts again, which drops this page's connection for a second or two. "+
+		"This page then shows the certificate that is served, and says so if this one was not taken.")
 	return true
 }
 
@@ -231,7 +217,7 @@ func (h *Handler) offer(w http.ResponseWriter, r *http.Request, user store.User,
 // installation made, without.
 func (h *Handler) uploadCertificate(w http.ResponseWriter, r *http.Request, user store.User) {
 	refuse := func(code int, problem string) {
-		h.showCertificate(w, r, user, code, func(p *certificatePage) { p.Problem = problem })
+		h.reply(w, r, code, "certificate", user, h.certificateData(r), problem)
 	}
 	form, err := newUpload(r)
 	if err != nil {
@@ -303,21 +289,14 @@ func names(r *http.Request) []string {
 func (h *Handler) selfSign(w http.ResponseWriter, r *http.Request, user store.User) {
 	bundle, err := certs.SelfSigned(names(r), h.now())
 	if problem, ok := wordsOf[certs.Problem](err); ok {
-		h.showCertificate(w, r, user, http.StatusBadRequest, func(p *certificatePage) { p.Problem = problem })
+		h.reply(w, r, http.StatusBadRequest, "certificate", user, h.certificateData(r), problem)
 		return
 	}
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	if err := h.system.Offer(bundle); err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	changed(r, "certificate "+certs.Describe(bundle.Leaf, bundle.Chain).Fingerprint)
-	// The page it leads to says that a change is waiting, at an address that
-	// can be asked again: this one takes a form alone.
-	http.Redirect(w, r, "/admin/certificate", http.StatusSeeOther)
+	h.offer(w, r, user, bundle, nil, "A certificate was made for those names and handed to the web server.")
 }
 
 // requestCertificate makes a key that stays here and a request for an
@@ -329,7 +308,7 @@ func (h *Handler) requestCertificate(w http.ResponseWriter, r *http.Request, use
 	}
 	key, request, err := certs.Request(names(r), strings.TrimSpace(r.PostFormValue("organization")), kind)
 	if problem, ok := wordsOf[certs.Problem](err); ok {
-		h.showCertificate(w, r, user, http.StatusBadRequest, func(p *certificatePage) { p.Problem = problem })
+		h.reply(w, r, http.StatusBadRequest, "certificate", user, h.certificateData(r), problem)
 		return
 	}
 	if err == nil {
@@ -340,9 +319,7 @@ func (h *Handler) requestCertificate(w http.ResponseWriter, r *http.Request, use
 		return
 	}
 	changed(r, "certificate request")
-	h.showCertificate(w, r, user, http.StatusOK, func(p *certificatePage) {
-		p.Done = "The request is below. Its key stays on this installation and is shown nowhere."
-	})
+	h.reply(w, r, http.StatusOK, "certificate", user, h.certificateData(r), "The request is below. Its key stays on this installation and is shown nowhere.")
 }
 
 func (h *Handler) dropRequest(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -351,7 +328,7 @@ func (h *Handler) dropRequest(w http.ResponseWriter, r *http.Request, user store
 		return
 	}
 	changed(r, "certificate request dropped")
-	h.showCertificate(w, r, user, http.StatusOK, func(p *certificatePage) { p.Done = "The request and its key were removed." })
+	h.reply(w, r, http.StatusOK, "certificate", user, h.certificateData(r), "The request and its key were removed.")
 }
 
 // downloadRequest sends the signing request as a file, for an authority's
@@ -390,7 +367,6 @@ type updatesPage struct {
 	Busy     bool
 	Starting bool
 	Answer   answer
-	notice
 }
 
 type hour struct {
@@ -447,9 +423,7 @@ func (h *Handler) saveUpdates(w http.ResponseWriter, r *http.Request, user store
 	wanted := system.Updates{Automatic: r.PostForm.Get("automatic") == "on", Hour: number(r, "hour"), Days: r.PostForm["day"]}
 	err := h.system.SaveUpdates(wanted)
 	if problem, ok := wordsOf[certs.Problem](err); ok {
-		page := h.updatesData(wanted)
-		page.Problem = problem
-		h.render(w, r, http.StatusBadRequest, "updates", user, page)
+		h.reply(w, r, http.StatusBadRequest, "updates", user, h.updatesData(wanted), problem)
 		return
 	}
 	if err != nil {
@@ -457,35 +431,36 @@ func (h *Handler) saveUpdates(w http.ResponseWriter, r *http.Request, user store
 		return
 	}
 	changed(r, "update schedule")
-	page := h.updatesData(h.system.Request().Updates)
-	page.Done = "The schedule was saved."
+	said := "The schedule was saved."
 	if !wanted.Automatic {
-		page.Done = "Automatic updates are off. Nothing is updated, the system's packages included, until someone presses Update now."
+		said = "Automatic updates are off. Nothing is updated, the system's packages included, until someone presses Update now."
 	}
-	h.render(w, r, http.StatusOK, "updates", user, page)
+	h.reply(w, r, http.StatusOK, "updates", user, h.updatesData(h.system.Request().Updates), said)
 }
 
 // updateNow asks for an update run, and checkForUpdates for a look at what
 // one would bring. Root's run starts either within a second or two, and the
 // Updates page then follows it. While one is under way a second is not asked
 // for: it would only start when the first is done.
-func (h *Handler) updateNow(w http.ResponseWriter, r *http.Request, _ store.User) {
-	h.startRun(w, r, h.system.UpdateNow, "update now")
+func (h *Handler) updateNow(w http.ResponseWriter, r *http.Request, user store.User) {
+	h.startRun(w, r, user, h.system.UpdateNow, "update now", "An update run was asked for. It starts within seconds, and this page follows it.")
 }
 
-func (h *Handler) checkForUpdates(w http.ResponseWriter, r *http.Request, _ store.User) {
-	h.startRun(w, r, h.system.CheckNow, "check for updates")
+func (h *Handler) checkForUpdates(w http.ResponseWriter, r *http.Request, user store.User) {
+	h.startRun(w, r, user, h.system.CheckNow, "check for updates", "A look for updates was asked for. It starts within seconds, and this page follows it.")
 }
 
-func (h *Handler) startRun(w http.ResponseWriter, r *http.Request, ask func() error, what string) {
-	if !h.system.Progress(h.now()).Busy {
-		if err := ask(); err != nil {
-			h.fail(w, r, err)
-			return
-		}
+func (h *Handler) startRun(w http.ResponseWriter, r *http.Request, user store.User, ask func() error, what, said string) {
+	code := http.StatusOK
+	if h.system.Progress(h.now()).Busy {
+		code, said = http.StatusConflict, "A run is under way already. This page follows it."
+	} else if err := ask(); err != nil {
+		h.fail(w, r, err)
+		return
+	} else {
 		changed(r, what)
 	}
-	http.Redirect(w, r, "/admin/updates", http.StatusSeeOther)
+	h.reply(w, r, code, "updates", user, h.updatesData(h.system.Request().Updates), said)
 }
 
 // The Database page.
@@ -500,10 +475,11 @@ type databasePage struct {
 	Checkpoints []int
 	// SizeKB, LogKB and FreeKB are the file's sizes in whole kilobytes.
 	SizeKB, LogKB, FreeKB int64
-	notice
 }
 
-func (h *Handler) showDatabase(w http.ResponseWriter, r *http.Request, user store.User, code int, fill func(*databasePage)) {
+// showDatabase answers with the page as it is now and, after an action,
+// what the action came to.
+func (h *Handler) showDatabase(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, fill func(*databasePage)) {
 	facts, err := h.store.Database(r.Context())
 	if err != nil {
 		h.fail(w, r, err)
@@ -518,11 +494,11 @@ func (h *Handler) showDatabase(w http.ResponseWriter, r *http.Request, user stor
 	if fill != nil {
 		fill(&page)
 	}
-	h.render(w, r, code, "database", user, page)
+	h.reply(w, r, code, "database", user, page, said)
 }
 
 func (h *Handler) databasePage(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.showDatabase(w, r, user, http.StatusOK, nil)
+	h.showDatabase(w, r, user, http.StatusOK, "", nil)
 }
 
 func (h *Handler) saveDatabase(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -535,7 +511,7 @@ func (h *Handler) saveDatabase(w http.ResponseWriter, r *http.Request, user stor
 	}
 	err := h.store.SaveTuning(tuning)
 	if refused, ok := wordsOf[store.Refused](err); ok {
-		h.showDatabase(w, r, user, http.StatusBadRequest, func(p *databasePage) { p.Problem, p.Next = refused, tuning })
+		h.showDatabase(w, r, user, http.StatusBadRequest, refused, func(p *databasePage) { p.Next = tuning })
 		return
 	}
 	if err != nil {
@@ -543,9 +519,7 @@ func (h *Handler) saveDatabase(w http.ResponseWriter, r *http.Request, user stor
 		return
 	}
 	changed(r, "database tuning")
-	h.showDatabase(w, r, user, http.StatusOK, func(p *databasePage) {
-		p.Done = "Saved. The database is opened with it at the service's next start."
-	})
+	h.showDatabase(w, r, user, http.StatusOK, "Saved. The database is opened with it at the service's next start.", nil)
 }
 
 func (h *Handler) maintainDatabase(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -555,15 +529,17 @@ func (h *Handler) maintainDatabase(w http.ResponseWriter, r *http.Request, user 
 	var refused store.Refused
 	switch {
 	case errors.As(err, &refused):
+		// Damage that a check found is a failure of the database, as a backup
+		// that failed is one of its destination.
 		web.Note(r.Context(), slog.String("database", action), slog.String("found", string(refused)))
-		h.showDatabase(w, r, user, http.StatusOK, func(p *databasePage) { p.Problem = string(refused) })
+		h.showDatabase(w, r, user, http.StatusInternalServerError, string(refused), nil)
 	case errors.Is(err, store.ErrNotFound):
-		h.say(w, r, http.StatusBadRequest, user, "Nothing was run", message{Text: "That is not one of the page's buttons.", Link: "/admin/database", LinkText: "Back to the database"})
+		h.showDatabase(w, r, user, http.StatusBadRequest, "That is not one of the page's buttons.", nil)
 	case err != nil:
 		h.fail(w, r, err)
 	default:
 		web.Note(r.Context(), slog.String("database", action))
-		h.showDatabase(w, r, user, http.StatusOK, func(p *databasePage) { p.Done = said })
+		h.showDatabase(w, r, user, http.StatusOK, said, nil)
 	}
 }
 

@@ -70,13 +70,11 @@ func (h *Handler) appearanceChanged(w http.ResponseWriter, r *http.Request, user
 	}
 	page := h.appearanceData(h.settings.Get().Theme)
 	if problem != "" {
-		page.Problem = problem
-		h.render(w, r, code, "appearance", user, page)
+		h.reply(w, r, code, "appearance", user, page, problem)
 		return
 	}
 	changed(r, what)
-	page.Done = done
-	h.render(w, r, http.StatusOK, "appearance", user, page)
+	h.reply(w, r, http.StatusOK, "appearance", user, page, done)
 }
 
 func (h *Handler) saveWelcome(w http.ResponseWriter, r *http.Request, user store.User) {

@@ -84,8 +84,8 @@ func navigation() []navGroup {
 	return groups
 }
 
-// notice is what a page says about the change that was just asked of it:
-// what is wrong with it, or that it was made.
+// notice is what a page says of the action it answers: what is wrong with
+// it, or what was done. The layout shows it, the same on every page.
 type notice struct {
 	Problem string
 	Done    string

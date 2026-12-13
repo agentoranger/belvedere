@@ -296,7 +296,7 @@ func TestTheSetupChecklistIsDismissed(t *testing.T) {
 	if page := f.request("GET", "/admin/", session, nil).Body.String(); !strings.Contains(page, "Setup Checklist") {
 		t.Fatal("the checklist is gone before an Administrator dismissed it")
 	}
-	if w := f.request("POST", "/admin/setup/dismiss", session, nil); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/admin/" {
+	if w := f.request("POST", "/admin/setup/dismiss", session, nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">The setup checklist is dismissed.`) {
 		t.Fatalf("dismissing the checklist: %d", w.Code)
 	}
 	if page := f.request("GET", "/admin/", session, nil).Body.String(); strings.Contains(page, "Setup Checklist") || !strings.Contains(page, "on site now") {

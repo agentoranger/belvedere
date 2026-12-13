@@ -368,9 +368,13 @@ type view struct {
 	// page it is set on.
 	Undecided []todo
 	// Reload is after how many seconds the page loads itself anew where no
-	// script renews it: zero for a page that stays as it is.
+	// script renews it: zero for a page that stays as it is. Path is where
+	// it does, since an action's answer stands at the action's address.
 	Reload int
-	Page   any
+	Path   string
+	// The notice is what the action this page answers came to.
+	notice
+	Page any
 }
 
 // The banner's words for each alert code.
@@ -383,13 +387,22 @@ var alertWords = map[string]string{
 	web.DirectoryFailed:     "The last read of Active Directory failed. Saving the Sign-in page reads it again and says why.",
 }
 
-// render writes a page under the title the table of pages gives it.
+// render writes a page that was asked for, under the title the table of
+// pages gives it.
 func (h *Handler) render(w http.ResponseWriter, r *http.Request, code int, name string, user store.User, page any) {
-	h.show(w, r, code, name, h.info[name].title, user, page)
+	h.show(w, r, code, name, h.info[name].title, user, page, "")
+}
+
+// reply writes a page as the answer to an action, with what the action came
+// to: what is wrong with it where the code is a refusal's, else what was
+// done. Every action that has a page is answered here, and the layout says
+// it, so no page has a way of its own.
+func (h *Handler) reply(w http.ResponseWriter, r *http.Request, code int, name string, user store.User, page any, said string) {
+	h.show(w, r, code, name, h.info[name].title, user, page, said)
 }
 
 // show writes a whole page or, when the template fails, none of it.
-func (h *Handler) show(w http.ResponseWriter, r *http.Request, code int, name, title string, user store.User, page any) {
+func (h *Handler) show(w http.ResponseWriter, r *http.Request, code int, name, title string, user store.User, page any, said string) {
 	now := h.settings.Get()
 	section := h.info[name].under
 	if section == "" {
@@ -398,7 +411,12 @@ func (h *Handler) show(w http.ResponseWriter, r *http.Request, code int, name, t
 	held := h.owes(user)
 	v := view{
 		Title: title, Static: h.static, Styles: "/look/" + now.Look, Organization: now.Headline(), Nav: h.nav, Section: section, Page: page,
-		User: user.Name, Administrator: user.Administrator(), Account: user.SignsInWithAPassword(), Held: held,
+		User: user.Name, Administrator: user.Administrator(), Account: user.SignsInWithAPassword(), Held: held, Path: h.info[name].path,
+	}
+	if code >= http.StatusBadRequest {
+		v.Problem = said
+	} else {
+		v.Done = said
 	}
 	if p, ok := page.(interface{ reload() int }); ok {
 		v.Reload = p.reload()
@@ -430,7 +448,7 @@ type message struct {
 }
 
 func (h *Handler) say(w http.ResponseWriter, r *http.Request, code int, user store.User, title string, m message) {
-	h.show(w, r, code, "message", title, user, m)
+	h.show(w, r, code, "message", title, user, m, "")
 }
 
 // fail answers 500 and puts the error on the request's log line. The errors

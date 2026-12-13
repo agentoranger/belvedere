@@ -907,7 +907,7 @@ func TestPublishingAnNDAText(t *testing.T) {
 
 	f.now = start.Add(10 * time.Minute)
 	w := f.request("POST", "/admin/nda", session, url.Values{"text": {"  A newer text.\r\n\r\n<i>Second</i> paragraph.  "}})
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/admin/nda" {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Version 2 is published.`) {
 		t.Fatalf("publish: %d %s", w.Code, w.Body)
 	}
 	current, err := f.store.CurrentNDA(t.Context())
@@ -966,7 +966,7 @@ func TestKiosks(t *testing.T) {
 	}
 
 	w = f.request("POST", "/admin/kiosks/2/revoke", session, url.Values{})
-	if w.Code != http.StatusSeeOther {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">The kiosk is revoked.`) {
 		t.Fatalf("revoke: %d %s", w.Code, w.Body)
 	}
 	if _, err := f.store.KioskByToken(t.Context(), token); err == nil {
@@ -981,7 +981,7 @@ func TestKiosks(t *testing.T) {
 			t.Errorf("%s: %d", target, w.Code)
 		}
 	}
-	if !strings.Contains(f.logs.String(), `"route":"POST /admin/kiosks/{id}/revoke","status":303`) || !strings.Contains(f.logs.String(), `"kiosk":2`) {
+	if !strings.Contains(f.logs.String(), `"route":"POST /admin/kiosks/{id}/revoke","status":200`) || !strings.Contains(f.logs.String(), `"kiosk":2`) {
 		t.Errorf("the revoke was not logged: %s", f.logs)
 	}
 }

@@ -170,6 +170,11 @@ func TestTheStaffPagesInABrowser(t *testing.T) {
 	}
 	b.Do(`document.querySelector('form[data-guard]').requestSubmit()`)
 	b.Wait("the settings saved", loaded+` && document.body.innerText.includes('The settings were saved.')`, patience)
+	// What was done is said by the layout, over the corner of the window, for
+	// a quarter of a minute.
+	if said := b.Do(`(() => { const s = getComputedStyle(document.querySelector('body > .ok')); return s.position + ' ' + s.animationName + ' ' + s.animationDelay; })()`); said != "fixed said 15s" {
+		t.Errorf("the notice of a saved form is %v", said)
+	}
 	if asks := b.Do(leaving); asks != false {
 		t.Error("a saved form asks before it is left")
 	}
@@ -189,7 +194,7 @@ func TestTheStaffPagesInABrowser(t *testing.T) {
 	b.Do(typed("input[name=color]", "#123456"))
 	b.Do(`(() => { window.kept = true; scrollTo(0, 300); window.place = scrollY; ` + dark + `.focus(); })()`)
 	b.Click(`button[name=mode][value=dark]`)
-	b.Wait("the dark mode", dark+`.classList.contains('on') && document.querySelector('main > .ok').textContent.startsWith('The look was saved.') &&
+	b.Wait("the dark mode", dark+`.classList.contains('on') && document.querySelector('body > .ok').textContent.startsWith('The look was saved.') &&
 		getComputedStyle(document.documentElement).colorScheme === 'dark' && document.querySelectorAll('link[rel=stylesheet]').length === 1`, patience)
 	for what, holds := range map[string]string{
 		"the page was loaded again":                `window.kept === true`,
@@ -218,7 +223,7 @@ func TestTheStaffPagesInABrowser(t *testing.T) {
 		t.Error("another form's post is sent from the script over a guarded form's changes")
 	}
 	b.Do(`document.querySelector('input[name=welcome]').form.requestSubmit()`)
-	b.Wait("the welcome message saved", `document.querySelector('main > .ok').textContent.startsWith('The welcome message was saved.') && window.kept === true`, patience)
+	b.Wait("the welcome message saved", `document.querySelector('body > .ok').textContent.startsWith('The welcome message was saved.') && window.kept === true`, patience)
 	if asks := b.Do(leaving); asks != false || f.settings.Get().Welcome != "Good morning" {
 		t.Errorf("the welcome message is %q, and leaving asks: %v", f.settings.Get().Welcome, asks)
 	}

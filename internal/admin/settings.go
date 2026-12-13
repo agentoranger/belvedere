@@ -17,7 +17,6 @@ type settingsPage struct {
 	// none is set.
 	Here     string
 	Callback string
-	notice
 }
 
 func (h *Handler) settingsData(r *http.Request) settingsPage {
@@ -41,8 +40,8 @@ func (h *Handler) saveSettings(w http.ResponseWriter, r *http.Request, user stor
 	err := h.settings.SaveGeneral(r.Context(), organization, address, retention)
 	if problem, ok := problemOf(err); ok {
 		page := h.settingsData(r)
-		page.Organization, page.Address, page.Retention, page.Problem = organization, address, retention, problem
-		h.render(w, r, http.StatusBadRequest, "settings", user, page)
+		page.Organization, page.Address, page.Retention = organization, address, retention
+		h.reply(w, r, http.StatusBadRequest, "settings", user, page, problem)
 		return
 	}
 	if err != nil {
@@ -50,7 +49,5 @@ func (h *Handler) saveSettings(w http.ResponseWriter, r *http.Request, user stor
 		return
 	}
 	changed(r, "settings")
-	page := h.settingsData(r)
-	page.Done = "The settings were saved."
-	h.render(w, r, http.StatusOK, "settings", user, page)
+	h.reply(w, r, http.StatusOK, "settings", user, h.settingsData(r), "The settings were saved.")
 }

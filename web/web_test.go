@@ -68,6 +68,27 @@ func TestEveryIconATemplateNamesIsThere(t *testing.T) {
 	}
 }
 
+// What an action came to is the layout's to say, once for every staff page:
+// a page that printed a notice of its own would be a second way.
+func TestOnlyTheLayoutSaysWhatAnActionCameTo(t *testing.T) {
+	pages, err := fs.Glob(Files, "templates/admin_*.html")
+	if err != nil || len(pages) == 0 {
+		t.Fatalf("the templates: %v, %v", pages, err)
+	}
+	for _, page := range pages {
+		text, err := Files.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		layout := page == "templates/admin_layout.html"
+		for _, notice := range []string{`<p class="problem" role="alert">{{.Problem}}</p>`, `<p class="ok" role="status">{{.Done}}</p>`} {
+			if strings.Contains(string(text), notice) != layout {
+				t.Errorf("%s: %s is the layout's, and only the layout's", page, notice)
+			}
+		}
+	}
+}
+
 // Each page's script is one module with a budget of lines. A script that
 // grows past it is a design that went wrong, and the answer is not a
 // higher number here.

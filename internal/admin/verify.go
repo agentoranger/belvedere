@@ -17,7 +17,6 @@ type verifyPage struct {
 	Report store.Report
 	// Recorded is the head the admin entered to compare with, if any.
 	Recorded *store.Head
-	Problem  string
 	Seq      string
 	Hash     string
 }
@@ -49,8 +48,7 @@ func (h *Handler) verify(w http.ResponseWriter, r *http.Request, user store.User
 				return
 			}
 			page.Head = head
-			page.Problem = "A recorded head is an event number and the 64 characters of its hash."
-			h.render(w, r, http.StatusBadRequest, "verify", user, page)
+			h.reply(w, r, http.StatusBadRequest, "verify", user, page, "A recorded head is an event number and the 64 characters of its hash.")
 			return
 		}
 		page.Recorded = &store.Head{Seq: seq, Hash: page.Hash}

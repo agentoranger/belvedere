@@ -8,9 +8,11 @@
 <link rel="icon" href="{{.Static}}/icon.svg">
 <link rel="stylesheet" href="{{.Styles}}/admin.css">
 <script type="module" src="{{.Static}}/admin.js"></script>
-{{if .Reload}}<noscript><meta http-equiv="refresh" content="{{.Reload}}"></noscript>
+{{if .Reload}}<noscript><meta http-equiv="refresh" content="{{.Reload}}; url={{.Path}}"></noscript>
 {{end}}</head>
 <body class="{{if .User}}app{{else}}door{{end}}">
+<p class="problem" role="alert">{{.Problem}}</p>
+<p class="ok" role="status">{{.Done}}</p>
 {{if .User}}
 <aside class="side">
   <a class="brand" href="/admin/">{{icon "badge"}}<span><strong>{{.Organization}}</strong><small>Front desk</small></span></a>

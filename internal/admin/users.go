@@ -55,8 +55,7 @@ type userRow struct {
 }
 
 type usersPage struct {
-	Rows []userRow
-	notice
+	Rows    []userRow
 	MinPass int
 	// The create form, brought back after a refusal.
 	SignIn, Name, Role string
@@ -106,25 +105,22 @@ func (h *Handler) users(w http.ResponseWriter, r *http.Request, user store.User)
 	h.render(w, r, http.StatusOK, "users", user, page)
 }
 
-// usersAnswer shows the users page after a change, with what was done or
-// what was wrong.
-func (h *Handler) usersAnswer(w http.ResponseWriter, r *http.Request, user store.User, problem, done string, edit func(*usersPage)) {
+// usersAnswer answers a change with the users page as it is after it, and
+// what the change came to.
+func (h *Handler) usersAnswer(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, edit func(*usersPage)) {
 	page, err := h.usersData(r, user)
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	page.Problem, page.Done = problem, done
-	code := http.StatusOK
-	if problem != "" {
-		web.Note(r.Context(), slog.String("refused", problem))
-		code = http.StatusBadRequest
-		if edit != nil {
-			edit(&page)
-		}
+	if code >= http.StatusBadRequest {
+		web.Note(r.Context(), slog.String("refused", said))
+	}
+	if edit != nil {
+		edit(&page)
 	}
 	h.raiseDefaultPassword(r)
-	h.render(w, r, code, "users", user, page)
+	h.reply(w, r, code, "users", user, page, said)
 }
 
 // givenPassword checks and hashes a password an Administrator gives an
@@ -210,7 +206,12 @@ func (h *Handler) saveUsers(w http.ResponseWriter, r *http.Request, user store.U
 	if len(problems) == 0 && len(done) == 0 {
 		done = []string{"Nothing was changed: the table is as it was."}
 	}
-	h.usersAnswer(w, r, user, strings.Join(problems, " "), strings.Join(done, " "), nil)
+	// One notice says what was refused and, beside it, what was changed.
+	code := http.StatusOK
+	if len(problems) > 0 {
+		code = http.StatusBadRequest
+	}
+	h.usersAnswer(w, r, user, code, strings.Join(append(problems, done...), " "), nil)
 }
 
 // createUser makes a local account.
@@ -229,7 +230,7 @@ func (h *Handler) createUser(w http.ResponseWriter, r *http.Request, user store.
 		problem = "Choose a role."
 	}
 	if problem != "" {
-		h.usersAnswer(w, r, user, problem, "", back)
+		h.usersAnswer(w, r, user, http.StatusBadRequest, problem, back)
 		return
 	}
 	stored, problem, err := h.givenPassword(r.PostFormValue("password"))
@@ -238,18 +239,18 @@ func (h *Handler) createUser(w http.ResponseWriter, r *http.Request, user store.
 		return
 	}
 	if problem != "" {
-		h.usersAnswer(w, r, user, problem, "", back)
+		h.usersAnswer(w, r, user, http.StatusBadRequest, problem, back)
 		return
 	}
 	made, err := h.store.CreateLocalUser(r.Context(), signIn, name, role, stored, h.now())
 	switch {
 	case errors.Is(err, store.ErrTaken):
-		h.usersAnswer(w, r, user, "There is a local account with that sign-in name already.", "", back)
+		h.usersAnswer(w, r, user, http.StatusBadRequest, "There is a local account with that sign-in name already.", back)
 	case err != nil:
 		h.fail(w, r, err)
 	default:
 		web.Note(r.Context(), slog.Int64("made_user", made.ID), slog.String("role", role))
-		h.usersAnswer(w, r, user, "", "The account "+signIn+" is made. Its first sign-in has to choose a new password.", nil)
+		h.usersAnswer(w, r, user, http.StatusOK, "The account "+signIn+" is made. Its first sign-in has to choose a new password.", nil)
 	}
 }
 
@@ -263,7 +264,7 @@ func (h *Handler) changeUser(w http.ResponseWriter, r *http.Request, user store.
 		target, found = h.store.User(ctx, id)
 	}
 	if errors.Is(found, store.ErrNotFound) {
-		h.say(w, r, http.StatusNotFound, user, "No such user", message{Text: "There is no user with that number.", Link: "/admin/users", LinkText: "Back to the users"})
+		h.usersAnswer(w, r, user, http.StatusNotFound, "There is no user with that number.", nil)
 		return
 	}
 	if found != nil {
@@ -305,9 +306,10 @@ func (h *Handler) changeUser(w http.ResponseWriter, r *http.Request, user store.
 		return
 	}
 	if problem != "" {
-		done = ""
+		h.usersAnswer(w, r, user, http.StatusBadRequest, problem, nil)
+		return
 	}
-	h.usersAnswer(w, r, user, problem, done, nil)
+	h.usersAnswer(w, r, user, http.StatusOK, done, nil)
 }
 
 // article puts "a" or "an" before a role.

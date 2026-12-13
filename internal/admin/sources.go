@@ -33,7 +33,6 @@ type sourcesPage struct {
 	// against, as they are stored.
 	Authorities []certs.Info
 
-	notice
 	// Found is what a save learned by trying the sources; Warnings is what
 	// it learned that is wrong.
 	Found    []string
@@ -112,9 +111,7 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 	err := h.sources.Save(settings, r.PostFormValue("oidc_secret"), r.PostFormValue("ldap_password"))
 	if problem, ok := wordsOf[auth.Problem](err); ok {
 		web.Note(ctx, slog.String("refused", problem))
-		page := h.sourcesData(settings)
-		page.Problem = problem
-		h.render(w, r, http.StatusBadRequest, "sources", user, page)
+		h.reply(w, r, http.StatusBadRequest, "sources", user, h.sourcesData(settings), problem)
 		return
 	}
 	if err != nil {
@@ -123,7 +120,6 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 	}
 
 	page := h.sourcesData(h.sources.Settings())
-	page.Done = "The settings are saved."
 	if page.OIDC.On {
 		if err := h.sources.Reach(ctx); err != nil {
 			web.Note(ctx, slog.String("entra_id_error", err.Error()))
@@ -145,7 +141,7 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 	for _, site := range read.Suggested {
 		page.Found = append(page.Found, fmt.Sprintf("The tablet at %s suggests the %d people of its group, and the Hosts of the site.", site.Site, site.People))
 	}
-	h.render(w, r, http.StatusOK, "sources", user, page)
+	h.reply(w, r, http.StatusOK, "sources", user, page, "The settings are saved.")
 }
 
 // directoryWords says what was wrong with a read of the directory, in

@@ -30,9 +30,8 @@ type expectedPage struct {
 	Form  expectedForm
 	// First and Last are the days the form takes, on the calendar of the
 	// first of the user's sites.
-	First   string
-	Last    string
-	Problem string
+	First string
+	Last  string
 	// Unassigned is a Host without a site. An Administrator without one
 	// has none because none exists yet.
 	Unassigned bool
@@ -105,26 +104,28 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 			problem = "The day has to be from today to 90 days ahead."
 		}
 	}
-	if problem != "" {
-		page, err := h.expectedData(r, user)
+	if problem == "" {
+		entered, err := h.store.Expect(r.Context(), store.Expected{
+			Site: site.Code, Day: form.Day, Name: detail.Name, Company: detail.Company,
+			Host: detail.Host, Purpose: detail.Purpose, EnteredBy: user.Name,
+		}, h.now())
 		if err != nil {
 			h.fail(w, r, err)
 			return
 		}
-		page.Form, page.Problem = form, problem
-		h.render(w, r, http.StatusBadRequest, "expected", user, page)
-		return
+		web.Note(r.Context(), slog.String("expected", entered.ID), slog.String("site", entered.Site))
 	}
-	entered, err := h.store.Expect(r.Context(), store.Expected{
-		Site: site.Code, Day: form.Day, Name: detail.Name, Company: detail.Company,
-		Host: detail.Host, Purpose: detail.Purpose, EnteredBy: user.Name,
-	}, h.now())
+	page, err := h.expectedData(r, user)
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	web.Note(r.Context(), slog.String("expected", entered.ID), slog.String("site", entered.Site))
-	http.Redirect(w, r, "/admin/expected", http.StatusSeeOther)
+	if problem != "" {
+		page.Form = form
+		h.reply(w, r, http.StatusBadRequest, "expected", user, page, problem)
+		return
+	}
+	h.reply(w, r, http.StatusOK, "expected", user, page, detail.Name+" is expected.")
 }
 
 // removeExpected takes back an expected guest that was not used. One of a
@@ -142,12 +143,18 @@ func (h *Handler) removeExpected(w http.ResponseWriter, r *http.Request, user st
 	if err == nil {
 		err = h.store.RemoveExpected(r.Context(), id)
 	}
+	code, said := http.StatusOK, guest.Name+" is no longer expected."
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		h.say(w, r, http.StatusNotFound, user, "No such guest", message{Text: "No guest with that id is expected. A guest who checked in is no longer on the list.", Link: "/admin/expected", LinkText: "Back to the expected guests"})
+		code, said = http.StatusNotFound, "That guest is not on the list: taken off already, or checked in."
 	case err != nil:
 		h.fail(w, r, err)
-	default:
-		http.Redirect(w, r, "/admin/expected", http.StatusSeeOther)
+		return
 	}
+	page, err := h.expectedData(r, user)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.reply(w, r, code, "expected", user, page, said)
 }

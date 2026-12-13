@@ -93,12 +93,11 @@ func (h *Handler) visitRow(v store.Visit) visitRow {
 }
 
 type visitsPage struct {
-	Search  search
-	Sites   []Site
-	Rows    []visitRow
-	More    bool   // there are more visits than the page lists
-	Problem string // what is wrong with the search form
-	Export  string // the export of the same search
+	Search search
+	Sites  []Site
+	Rows   []visitRow
+	More   bool   // there are more visits than the page lists
+	Export string // the export of the same search, where the search is valid
 }
 
 // stateWords are the states as the pages and the export show them. A visit
@@ -121,8 +120,7 @@ func (h *Handler) visits(w http.ResponseWriter, r *http.Request, user store.User
 	s, f, err := h.filter(r, user)
 	page := visitsPage{Search: s, Sites: h.sitesOf(user)}
 	if err != nil {
-		page.Problem = err.Error()
-		h.render(w, r, http.StatusBadRequest, "visits", user, page)
+		h.reply(w, r, http.StatusBadRequest, "visits", user, page, "The search is not valid: "+err.Error()+".")
 		return
 	}
 	f.Limit = shown + 1
@@ -189,6 +187,12 @@ var eventWords = map[visit.EventType]string{
 // record is the visit record view, styled for print: printing it to PDF
 // from the browser is the file copy.
 func (h *Handler) record(w http.ResponseWriter, r *http.Request, user store.User) {
+	h.showRecord(w, r, user, http.StatusOK, "")
+}
+
+// showRecord answers with the record as it is now and, after an action,
+// what the action came to.
+func (h *Handler) showRecord(w http.ResponseWriter, r *http.Request, user store.User, code int, said string) {
 	id := r.PathValue("id")
 	rec, err := store.Record{}, store.ErrNotFound
 	if visit.ValidID(id) {
@@ -234,7 +238,7 @@ func (h *Handler) record(w http.ResponseWriter, r *http.Request, user store.User
 		}
 		page.Events = append(page.Events, row)
 	}
-	h.render(w, r, http.StatusOK, "record", user, page)
+	h.reply(w, r, code, "record", user, page, said)
 }
 
 // checkOut closes an open visit for a guest who left without the tablet.
@@ -245,19 +249,19 @@ func (h *Handler) checkOut(w http.ResponseWriter, r *http.Request, user store.Us
 	id := r.PathValue("id")
 	err := store.ErrNotFound
 	if visit.ValidID(id) {
-		web.Note(r.Context(), slog.String("visit", id))
 		err = h.store.StaffCheckOut(r.Context(), id, user, h.now())
 	}
+	code, said := http.StatusOK, "The visit is closed. The record says that staff closed it."
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		h.say(w, r, http.StatusNotFound, user, "No such visit", message{Text: "There is no visit with that id.", Link: "/admin/visits", LinkText: "Back to the visits"})
+		// The record says itself that there is no such visit.
 	case errors.Is(err, store.ErrNotOpen):
-		h.say(w, r, http.StatusConflict, user, "Nothing to close", message{Text: "That visit is not open: the guest checked out, or it was closed already.", Link: "/admin/visits/" + id, LinkText: "Back to the record"})
+		code, said = http.StatusConflict, "That visit is not open: the guest checked out, or it was closed already."
 	case err != nil:
 		h.fail(w, r, err)
-	default:
-		http.Redirect(w, r, "/admin/visits/"+id, http.StatusSeeOther)
+		return
 	}
+	h.showRecord(w, r, user, code, said)
 }
 
 // yesNo is a yes or a no as a page says it.

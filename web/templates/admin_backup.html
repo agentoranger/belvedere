@@ -1,6 +1,4 @@
 {{define "content"}}
-{{with .Refused}}<p class="problem" role="alert">{{.}}</p>{{end}}
-
 <div class="columns">
 <section class="card">
 <h2>Last Backup</h2>
@@ -82,7 +80,6 @@
   </fieldset>
 
   <p class="note">Host, user, share and domain may hold letters, digits, dots, hyphens and underscores; a folder also forward slashes.</p>
-  <p class="problem" role="alert">{{.Problem}}</p>
   <button class="primary">{{icon "save"}}<span>Save</span></button>
 </form>
 </section>

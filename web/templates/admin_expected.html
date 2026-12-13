@@ -18,7 +18,6 @@
   <label>Purpose <input name="purpose" required maxlength="200" value="{{.Form.Purpose}}"></label>
   <button class="primary">{{icon "invite"}}<span>Expect this guest</span></button>
 </form>
-<p class="problem" role="alert">{{.Problem}}</p>
 {{else if .Unassigned}}
 <p class="note">No site is assigned to you yet. An Administrator assigns a Host's sites on the Users page.</p>
 {{else}}

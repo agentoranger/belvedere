@@ -70,7 +70,7 @@ function show(fresh) {
   if (has && has.href !== had.href) had.after(Object.assign(has, { onload: () => had.remove() }));
   document.title = fresh.title || document.title;
   renew(document.body, fresh.body);
-  for (const said of document.querySelectorAll('.body > main > :is(.ok, .problem)')) said.replaceWith(said.cloneNode(true));
+  for (const said of document.querySelectorAll('body > :is(.ok, .problem)')) said.replaceWith(said.cloneNode(true));
   follow();
 }
 
