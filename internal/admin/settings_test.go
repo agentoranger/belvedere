@@ -286,12 +286,13 @@ func TestTheHomePage(t *testing.T) {
 	}
 }
 
-// The home page's list: the guests on site, the guests expected, and the
-// latest visits that ended, which fill it. What it has no room for is said.
+// The home page's list: every guest on site and every guest expected today.
+// A short list is filled with the guests of the days ahead and the latest
+// visits that ended, and a long one drops only those.
 func TestTheHomePagesList(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
-	for n, name := range strings.Fields("One Two Three Four Five Six Seven Eight Nine") {
+	for n, name := range strings.Fields("One Two Three Four Five") {
 		f.checkIn(n+1, "Guest "+name, "Acme", f.now)
 	}
 	for _, n := range []int{1, 2} {
@@ -299,7 +300,7 @@ func TestTheHomePagesList(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for name, ahead := range map[string]int{"Ada Lovelace": 0, "Bea Arthur": 0, "Cy Young": 1, "Di Lane": 1, "Ed Wynn": 1} {
+	for name, ahead := range map[string]int{"Ada Lovelace": 0, "Bea Arthur": 0, "Cy Young": 1, "Di Lane": 1, "Ed Wynn": 1, "Flo Reed": 1, "Gus Hall": 1} {
 		guest := store.Expected{Site: "NYC", Day: f.day(ahead), Name: name, Host: "Sam Host", Purpose: "Meeting", EnteredBy: "admin@example.com"}
 		if _, err := f.store.Expect(t.Context(), guest, f.now); err != nil {
 			t.Fatal(err)
@@ -308,13 +309,12 @@ func TestTheHomePagesList(t *testing.T) {
 
 	page := f.request("GET", "/admin/", session, nil).Body.String()
 	for want, times := range map[string]int{
-		// Six of the seven on site, the newest, and not the seventh.
-		`<span class="tag">On site</span>`: 6, "Guest Nine": 1, "Guest Four": 1, "Guest Three": 0,
-		// Four of the five expected, today's first.
-		"<td>Expected</td>": 4, "<td>Today</td>": 2, "<td>Friday, December 11</td>": 2, "Ed Wynn": 0,
-		// The two that ended fill the twelve lines.
+		// The three on site and the two expected today.
+		`<span class="tag">On site</span>`: 3, "Guest Five": 1, "Guest Three": 1, "<td>Today</td>": 2,
+		// Four of the five expected on a later day, and the two that ended.
+		"<td>Expected</td>": 6, "<td>Friday, December 11</td>": 4, "Gus Hall": 0,
 		"<td>Checked out</td>": 2, "Guest One": 1, "Guest Two": 1,
-		"Not listed: 1 more on site, 1 more expected.": 1,
+		"Not listed": 0,
 	} {
 		if got := strings.Count(page, want); got != times {
 			t.Errorf("the list holds %q %d times, want %d", want, got, times)
@@ -322,6 +322,21 @@ func TestTheHomePagesList(t *testing.T) {
 	}
 	if on, expected, ended := strings.Index(page, "Guest Four"), strings.Index(page, "Ada Lovelace"), strings.Index(page, "Guest Two"); on > expected || expected > ended {
 		t.Errorf("the order of the list: on site at %d, expected at %d, ended at %d", on, expected, ended)
+	}
+
+	// A full day: nobody on site and nobody expected today gives way, and
+	// only a day beyond the list's most is counted and not listed.
+	for n := 6; n <= 53; n++ {
+		f.checkIn(n, "Crowd Member", "Acme", f.now)
+	}
+	page = f.request("GET", "/admin/", session, nil).Body.String()
+	for want, times := range map[string]int{
+		`<span class="tag">On site</span>`: 50, "<td>Today</td>": 2, "<td>Expected</td>": 2,
+		"<td>Checked out</td>": 0, "Not listed: 1 more on site.": 1,
+	} {
+		if got := strings.Count(page, want); got != times {
+			t.Errorf("the list of a full day holds %q %d times, want %d", want, got, times)
+		}
 	}
 }
 

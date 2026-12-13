@@ -20,14 +20,16 @@ type siteToday struct {
 	Expected int // expected today and not yet arrived
 }
 
-// The home page's list holds listRows lines: the guests on site first, the
-// newest of them, then the guests expected, the nearest day first, and then
-// the latest visits that ended, which fill it. So it is short on a full day
-// and not empty on a quiet one.
+// The home page's list is the day as it stands: every guest on site, the
+// newest first, and every guest still expected today. Neither is cut short
+// but by listMost, which only an unusual day reaches. A list of fewer than
+// listRows lines is filled, so that a quiet day is not an empty page: with
+// the guests expected on the days ahead, listAhead of them at most, and then
+// with the latest visits that ended.
 const (
-	listOpen     = 6
-	listExpected = 4
-	listRows     = 12
+	listMost  = 50
+	listAhead = 4
+	listRows  = 12
 )
 
 // dayLayout is a day as the home page writes it.
@@ -46,7 +48,7 @@ type homePage struct {
 	// The three numbers over every site of the user.
 	Here, Today, Expected int
 	// Rows is the list, and Cut what of the guests on site and of those
-	// expected it has no room for.
+	// expected today is beyond listMost.
 	Rows []homeRow
 	Cut  string
 	// Steps is the way from a new installation to a working lobby, for an
@@ -116,8 +118,8 @@ func (h *Handler) showHome(w http.ResponseWriter, r *http.Request, user store.Us
 }
 
 // list fills the home page's list for the given sites: the visits open since
-// the given time, the expected guests whose day at their site, of today, is
-// not over, and the latest visits that ended.
+// the given time, the guests expected on their site's day, of today, and
+// what fills a short list.
 func (h *Handler) list(ctx context.Context, page *homePage, sites []string, since time.Time, today map[string]string) error {
 	visits := func(f store.Filter) (int, error) {
 		list, err := h.store.Visits(ctx, f)
@@ -127,7 +129,7 @@ func (h *Handler) list(ctx context.Context, page *homePage, sites []string, sinc
 		}
 		return len(list), err
 	}
-	open, err := visits(store.Filter{Sites: sites, From: since, Open: true, Limit: listOpen})
+	open, err := visits(store.Filter{Sites: sites, From: since, Open: true, Limit: listMost})
 	if err != nil {
 		return err
 	}
@@ -137,26 +139,42 @@ func (h *Handler) list(ctx context.Context, page *homePage, sites []string, sinc
 	}
 	// A guest who did not come is removed at the site's midnight, and is not
 	// listed in the minute until that is done.
-	expected = slices.DeleteFunc(expected, func(e store.Expected) bool { return e.Day < today[e.Site] })
-	for _, e := range expected[:min(len(expected), listExpected)] {
-		when := "Today"
-		if e.Day != today[e.Site] {
-			when = e.Day
-			if day, err := time.Parse(time.DateOnly, e.Day); err == nil {
-				when = day.Format(dayLayout)
-			}
+	var coming, ahead []store.Expected
+	for _, e := range expected {
+		switch day := today[e.Site]; {
+		case e.Day == day:
+			coming = append(coming, e)
+		case e.Day > day:
+			ahead = append(ahead, e)
 		}
-		page.Rows = append(page.Rows, homeRow{Link: "/admin/expected", Name: e.Name, Host: e.Host, When: when, State: "Expected"})
 	}
-	if _, err := visits(store.Filter{Sites: sites, Ended: true, Limit: listRows - len(page.Rows)}); err != nil {
-		return err
+	expect := func(list []store.Expected, most int) {
+		for _, e := range list[:max(0, min(len(list), most))] {
+			when := "Today"
+			if e.Day != today[e.Site] {
+				when = e.Day
+				if day, err := time.Parse(time.DateOnly, e.Day); err == nil {
+					when = day.Format(dayLayout)
+				}
+			}
+			page.Rows = append(page.Rows, homeRow{Link: "/admin/expected", Name: e.Name, Host: e.Host, When: when, State: "Expected"})
+		}
+	}
+	expect(coming, listMost)
+	expect(ahead, min(listAhead, listRows-len(page.Rows)))
+	// A search without a limit returns every visit, so a full list asks for
+	// none.
+	if room := listRows - len(page.Rows); room > 0 {
+		if _, err := visits(store.Filter{Sites: sites, Ended: true, Limit: room}); err != nil {
+			return err
+		}
 	}
 	var cut []string
 	if more := page.Here - open; more > 0 {
 		cut = append(cut, fmt.Sprintf("%d more on site", more))
 	}
-	if more := len(expected) - listExpected; more > 0 {
-		cut = append(cut, fmt.Sprintf("%d more expected", more))
+	if more := len(coming) - listMost; more > 0 {
+		cut = append(cut, fmt.Sprintf("%d more expected today", more))
 	}
 	if len(cut) > 0 {
 		page.Cut = "Not listed: " + strings.Join(cut, ", ") + "."
