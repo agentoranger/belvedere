@@ -116,7 +116,7 @@ func (h *Handler) saveBackup(w http.ResponseWriter, r *http.Request, user store.
 	case err != nil:
 		h.fail(w, r, err)
 	default:
-		h.reply(w, r, http.StatusOK, "backup", user, h.backupData(r), "The backup settings were saved.")
+		h.reply(w, r, http.StatusOK, "backup", user, h.backupData(r), "Backup settings saved.")
 	}
 }
 
@@ -128,12 +128,12 @@ func (h *Handler) runBackup(w http.ResponseWriter, r *http.Request, user store.U
 	h.alerts.Set(web.BackupFailed, h.backup.Failed())
 	switch {
 	case errors.Is(err, backup.ErrRunning):
-		h.reply(w, r, http.StatusConflict, "backup", user, h.backupData(r), "A backup is running already. Its result will be here when it ends.")
+		h.reply(w, r, http.StatusConflict, "backup", user, h.backupData(r), "A backup is already running.")
 	case err != nil:
 		web.Note(r.Context(), slog.String("error", err.Error()))
-		h.reply(w, r, http.StatusInternalServerError, "backup", user, h.backupData(r), "The backup failed. The reason is below.")
+		h.reply(w, r, http.StatusInternalServerError, "backup", user, h.backupData(r), "Backup failed. See the details below.")
 	default:
-		h.reply(w, r, http.StatusOK, "backup", user, h.backupData(r), "The backup was made. Where it went is below.")
+		h.reply(w, r, http.StatusOK, "backup", user, h.backupData(r), "Backup complete. See the details below.")
 	}
 }
 
@@ -172,7 +172,7 @@ func (h *Handler) restore(w http.ResponseWriter, r *http.Request, user store.Use
 	bePatient(w)
 	form, err := newUpload(r)
 	if err != nil {
-		h.reply(w, r, http.StatusBadRequest, "backup", user, h.backupData(r), "The form did not arrive as a file upload.")
+		h.reply(w, r, http.StatusBadRequest, "backup", user, h.backupData(r), "The upload could not be read. Try again.")
 		return
 	}
 	// The form sends the confirmation before the file, so that a file is
@@ -180,12 +180,12 @@ func (h *Handler) restore(w http.ResponseWriter, r *http.Request, user store.Use
 	file, err := form.file()
 	switch {
 	case errors.Is(err, io.EOF):
-		h.reply(w, r, http.StatusBadRequest, "backup", user, h.backupData(r), "Choose the snapshot file to restore.")
+		h.reply(w, r, http.StatusBadRequest, "backup", user, h.backupData(r), "Choose a snapshot file to restore.")
 	case err != nil:
 		code, problem := uploadProblem(err)
 		h.reply(w, r, code, "backup", user, h.backupData(r), problem)
 	case !h.confirmed(r, form.fields["confirm"]):
-		h.reply(w, r, http.StatusBadRequest, "backup", user, h.backupData(r), "Nothing was restored: type "+h.hostName(r)+" to confirm.")
+		h.reply(w, r, http.StatusBadRequest, "backup", user, h.backupData(r), "Not restored. Type "+h.hostName(r)+" to confirm.")
 	default:
 		h.replaced(w, r, user, "restore", h.store.StageRestore(r.Context(), file, user.Name, h.now()))
 	}
@@ -195,7 +195,7 @@ func (h *Handler) restore(w http.ResponseWriter, r *http.Request, user store.Use
 // kiosks. It exists to clear test data before going live.
 func (h *Handler) reset(w http.ResponseWriter, r *http.Request, user store.User) {
 	if !h.confirmed(r, r.PostFormValue("confirm")) {
-		h.reply(w, r, http.StatusBadRequest, "backup", user, h.backupData(r), "Nothing was reset: type "+h.hostName(r)+" to confirm.")
+		h.reply(w, r, http.StatusBadRequest, "backup", user, h.backupData(r), "Not reset. Type "+h.hostName(r)+" to confirm.")
 		return
 	}
 	h.replaced(w, r, user, "reset", h.store.StageReset(r.Context(), user.Name, h.now()))
@@ -210,21 +210,21 @@ func (h *Handler) replaced(w http.ResponseWriter, r *http.Request, user store.Us
 	switch {
 	case errors.As(err, &refused):
 		web.Note(r.Context(), slog.String("refused", string(refused)))
-		h.reply(w, r, http.StatusUnprocessableEntity, "backup", user, h.backupData(r), "Nothing was restored. "+string(refused))
+		h.reply(w, r, http.StatusUnprocessableEntity, "backup", user, h.backupData(r), "Not restored. "+string(refused))
 	case errors.As(err, &tooLarge):
-		h.reply(w, r, http.StatusRequestEntityTooLarge, "backup", user, h.backupData(r), "Nothing was restored: the file is larger than 64 MB.")
+		h.reply(w, r, http.StatusRequestEntityTooLarge, "backup", user, h.backupData(r), "Not restored. The file is larger than 64 MB.")
 	case errors.Is(err, store.ErrPending):
-		h.reply(w, r, http.StatusConflict, "backup", user, h.backupData(r), "A restore or a reset is already waiting for the service to restart.")
+		h.reply(w, r, http.StatusConflict, "backup", user, h.backupData(r), "A restore or reset is already pending.")
 	case err != nil:
 		h.fail(w, r, err)
 	default:
 		web.Note(r.Context(), slog.String("staged", kind))
-		again := "Every admin signs in again."
+		again := "Everyone must sign in again."
 		if kind == "reset" {
-			again = "Every account is gone with it: sign in as admin with the password password, and choose a new one."
+			again = "All accounts were removed. Sign in as admin with the password \"password\", then choose a new one."
 		}
-		h.say(w, r, http.StatusAccepted, store.User{}, "The database is being replaced", message{
-			Text: "The service restarts now to put the new database in place, and the one it replaces is kept beside it for seven days. " + again,
+		h.say(w, r, http.StatusAccepted, store.User{}, "Replacing the database", message{
+			Text: "The service is restarting with the new database. The previous one is kept for seven days. " + again,
 			Link: "/admin/login", LinkText: "Sign in",
 		})
 		h.restart()

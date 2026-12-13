@@ -96,12 +96,12 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 	case errors.As(err, &field):
 		problem = expectedFields[field.Field] + " " + field.Problem + "."
 	case err != nil:
-		problem = "The form is not valid."
+		problem = "The form is invalid. Reload the page and try again."
 	default:
 		// Days in this form sort as they follow each other.
 		first, last := days(site, h.now())
 		if _, err := time.Parse(time.DateOnly, form.Day); err != nil || form.Day < first || form.Day > last {
-			problem = "The day has to be from today to 90 days ahead."
+			problem = "The day must be between today and 90 days from now."
 		}
 	}
 	if problem == "" {
@@ -146,7 +146,7 @@ func (h *Handler) removeExpected(w http.ResponseWriter, r *http.Request, user st
 	code, said := http.StatusOK, guest.Name+" is no longer expected."
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		code, said = http.StatusNotFound, "That guest is not on the list: taken off already, or checked in."
+		code, said = http.StatusNotFound, "That guest is no longer on the list."
 	case err != nil:
 		h.fail(w, r, err)
 		return

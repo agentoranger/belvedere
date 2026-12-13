@@ -202,7 +202,7 @@ func (l *Library) Shown() Shown {
 func (l *Library) Put(slot string, upload io.Reader) (File, error) {
 	p, ok := places[slot]
 	if l == nil || !ok {
-		return File{}, Problem("There is no such place for a file.")
+		return File{}, Problem("Unknown upload target.")
 	}
 	name := home + "/" + uploadPrefix + rand.Text()
 	tmp, err := l.root.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
@@ -228,7 +228,7 @@ func (l *Library) Put(slot string, upload io.Reader) (File, error) {
 		return File{}, p.wants
 	}
 	if most, words := limit(slot, k); size > most {
-		return File{}, Problem("The file is larger than " + words + ", which is the most for this.")
+		return File{}, Problem("The file is larger than " + words + ".")
 	}
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
 		return File{}, fmt.Errorf("media: %w", err)
@@ -311,10 +311,10 @@ func sniff(head []byte) string {
 func checkPicture(r io.Reader) error {
 	config, _, err := image.DecodeConfig(bufio.NewReader(r))
 	if err != nil {
-		return Problem("The picture could not be read: its file is damaged or is not what its first bytes say.")
+		return Problem("The picture is damaged or not in the format it claims to be.")
 	}
 	if config.Width > maxSide || config.Height > maxSide {
-		return Problem(fmt.Sprintf("The picture is %d by %d pixels. %d along a side is the most.", config.Width, config.Height, maxSide))
+		return Problem(fmt.Sprintf("The picture is %d by %d pixels. The maximum is %d on a side.", config.Width, config.Height, maxSide))
 	}
 	return nil
 }
@@ -333,12 +333,12 @@ func checkSVG(r io.Reader) error {
 			break
 		}
 		if err != nil {
-			return Problem("The SVG could not be read as XML. It has to be saved as UTF-8.")
+			return Problem("The SVG is not valid XML. Save it as UTF-8.")
 		}
 		switch t := token.(type) {
 		case xml.Directive:
 			if bytes.Contains(bytes.ToUpper(t), []byte("ENTITY")) {
-				return Problem("The SVG declares entities of its own, which is not taken. Export it again as a plain SVG.")
+				return Problem("The SVG declares its own entities, which are not accepted. Export it as a plain SVG.")
 			}
 		case xml.StartElement:
 			if !root && (t.Name.Local != "svg" || t.Name.Space != svgSpace) {

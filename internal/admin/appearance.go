@@ -60,7 +60,7 @@ func (h *Handler) saveAppearance(w http.ResponseWriter, r *http.Request, user st
 	case name != "":
 		i := slices.IndexFunc(web.Presets, func(p web.Preset) bool { return p.Name == name })
 		if i < 0 {
-			h.reply(w, r, http.StatusBadRequest, "appearance", user, h.appearanceData(theme), "That look is not one of the ready-made ones.")
+			h.reply(w, r, http.StatusBadRequest, "appearance", user, h.appearanceData(theme), "Unknown theme.")
 			return
 		}
 		theme = web.Presets[i].Theme
@@ -85,5 +85,5 @@ func (h *Handler) saveAppearance(w http.ResponseWriter, r *http.Request, user st
 	changed(r, "appearance")
 	// The page that answers is already drawn in the new look.
 	h.reply(w, r, http.StatusOK, "appearance", user, h.appearanceData(h.settings.Get().Theme),
-		"The look was saved. Every staff page has it from now on, and each tablet within a minute.")
+		"Theme saved. Tablets update within a minute.")
 }

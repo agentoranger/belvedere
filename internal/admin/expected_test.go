@@ -78,9 +78,9 @@ func TestAHostExpectsAGuestAtItsOwnSite(t *testing.T) {
 	}{
 		{"another Host's site", guest("STL", f.day(0), "Mallory"), "Choose one of your sites."},
 		{"a site that is none", guest("XXX", f.day(0), "Mallory"), "Choose one of your sites."},
-		{"yesterday", guest("NYC", f.day(-1), "Mallory"), "The day has to be from today to 90 days ahead."},
-		{"91 days ahead", guest("NYC", f.day(91), "Mallory"), "The day has to be from today to 90 days ahead."},
-		{"no day", guest("NYC", "", "Mallory"), "The day has to be from today to 90 days ahead."},
+		{"yesterday", guest("NYC", f.day(-1), "Mallory"), "The day must be between today and 90 days from now."},
+		{"91 days ahead", guest("NYC", f.day(91), "Mallory"), "The day must be between today and 90 days from now."},
+		{"no day", guest("NYC", "", "Mallory"), "The day must be between today and 90 days from now."},
 		{"no name", guest("NYC", f.day(0), " "), "The guest&#39;s name is needed."},
 		{"a name too long", guest("NYC", f.day(0), strings.Repeat("M", 101)), "The guest&#39;s name is longer than 100 characters."},
 	}
@@ -128,7 +128,7 @@ func TestAHostExpectsAGuestAtItsOwnSite(t *testing.T) {
 	}
 	// What is no longer there is said on the page it was on.
 	if w := f.request("POST", "/admin/expected/"+ada.ID+"/remove", here, url.Values{}); w.Code != http.StatusNotFound ||
-		!strings.Contains(w.Body.String(), `role="alert">That guest is not on the list`) || !strings.Contains(w.Body.String(), "<h1>Expected guests</h1>") {
+		!strings.Contains(w.Body.String(), `role="alert">That guest is no longer on the list`) || !strings.Contains(w.Body.String(), "<h1>Expected guests</h1>") {
 		t.Errorf("removed twice: %d", w.Code)
 	}
 	if list = expected(); len(list) != 1 || list[0].Name != "Far Ahead" {
@@ -165,7 +165,7 @@ func TestStaffCheckAGuestOut(t *testing.T) {
 
 	f.now = f.now.Add(10 * time.Minute)
 	w := f.request("POST", close, here, url.Values{})
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">The visit is closed.`) || !strings.Contains(w.Body.String(), "<h1>Visit record</h1>") {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Visit closed.`) || !strings.Contains(w.Body.String(), "<h1>Visit record</h1>") {
 		t.Fatalf("the check-out: %d %s", w.Code, w.Body)
 	}
 	rec, err := f.store.Record(ctx, id(1))
@@ -189,7 +189,7 @@ func TestStaffCheckAGuestOut(t *testing.T) {
 			t.Errorf("%s: %s", path, body)
 		}
 	}
-	if w := f.request("POST", close, here, url.Values{}); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "is not open") {
+	if w := f.request("POST", close, here, url.Values{}); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "That visit is already closed") {
 		t.Errorf("a second check-out: %d %s", w.Code, w.Body)
 	}
 	if err := f.store.UndoCheckOut(ctx, f.kiosk, id(1), f.now); !errors.Is(err, store.ErrUndo) {

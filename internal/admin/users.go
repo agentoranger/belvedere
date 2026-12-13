@@ -164,13 +164,13 @@ func (h *Handler) saveUsers(w http.ResponseWriter, r *http.Request, user store.U
 		if role := r.PostFormValue("role-" + id); role != "" && role != u.Role {
 			switch {
 			case u.Source != store.SourceLocal:
-				problems = append(problems, "The role of "+u.Name+" is given where that account signs in, not here.")
+				problems = append(problems, "The role of "+u.Name+" is managed by its sign-in source.")
 			case roleWords[role] == "":
 				problems = append(problems, "Choose a role for "+u.Name+".")
 			default:
 				err := h.store.SetUserRole(ctx, u.ID, role)
 				if errors.Is(err, store.ErrLastAdministrator) {
-					problems = append(problems, u.Name+" was not changed: that is the last local Administrator, which is the way in when every other sign-in fails.")
+					problems = append(problems, u.Name+" was not changed: at least one local Administrator is required.")
 					break
 				}
 				if err != nil {
@@ -201,10 +201,10 @@ func (h *Handler) saveUsers(w http.ResponseWriter, r *http.Request, user store.U
 			return
 		}
 		web.Note(ctx, slog.Int64("changed_user", u.ID), slog.String("sites", strings.Join(sites, " ")))
-		done = append(done, "The sites of "+u.Name+" are saved.")
+		done = append(done, "Sites saved for "+u.Name+".")
 	}
 	if len(problems) == 0 && len(done) == 0 {
-		done = []string{"Nothing was changed: the table is as it was."}
+		done = []string{"No changes to save."}
 	}
 	// One notice says what was refused and, beside it, what was changed.
 	code := http.StatusOK
@@ -223,9 +223,9 @@ func (h *Handler) createUser(w http.ResponseWriter, r *http.Request, user store.
 	problem := ""
 	switch {
 	case !signInName.MatchString(signIn):
-		problem = "The sign-in name takes lower-case letters, digits, dot, hyphen and underscore, 64 at most."
+		problem = "The sign-in name may contain only lowercase letters, digits, dots, hyphens and underscores, up to 64 characters."
 	case !clean || name == "" || utf8.RuneCountInString(name) > 100:
-		problem = "The name needs 1 to 100 characters."
+		problem = "The name must be 1 to 100 characters."
 	case roleWords[role] == "":
 		problem = "Choose a role."
 	}
@@ -245,12 +245,12 @@ func (h *Handler) createUser(w http.ResponseWriter, r *http.Request, user store.
 	made, err := h.store.CreateLocalUser(r.Context(), signIn, name, role, stored, h.now())
 	switch {
 	case errors.Is(err, store.ErrTaken):
-		h.usersAnswer(w, r, user, http.StatusBadRequest, "There is a local account with that sign-in name already.", back)
+		h.usersAnswer(w, r, user, http.StatusBadRequest, "That sign-in name is already taken.", back)
 	case err != nil:
 		h.fail(w, r, err)
 	default:
 		web.Note(r.Context(), slog.Int64("made_user", made.ID), slog.String("role", role))
-		h.usersAnswer(w, r, user, http.StatusOK, "The account "+signIn+" is made. Its first sign-in has to choose a new password.", nil)
+		h.usersAnswer(w, r, user, http.StatusOK, "Account "+signIn+" created. A new password must be chosen at first sign-in.", nil)
 	}
 }
 
@@ -264,7 +264,7 @@ func (h *Handler) changeUser(w http.ResponseWriter, r *http.Request, user store.
 		target, found = h.store.User(ctx, id)
 	}
 	if errors.Is(found, store.ErrNotFound) {
-		h.usersAnswer(w, r, user, http.StatusNotFound, "There is no user with that number.", nil)
+		h.usersAnswer(w, r, user, http.StatusNotFound, "That user no longer exists.", nil)
 		return
 	}
 	if found != nil {
@@ -278,28 +278,28 @@ func (h *Handler) changeUser(w http.ResponseWriter, r *http.Request, user store.
 	case "password":
 		var stored string
 		if target.Source != store.SourceLocal {
-			problem = "The password of that account is kept where it signs in, not here."
+			problem = "That account's password is managed by its sign-in source."
 		} else if stored, problem, err = h.givenPassword(r.PostFormValue("password")); err == nil && problem == "" {
 			// The Administrator's own session stays; every other of the
 			// account ends.
 			err = h.store.SetUserPassword(ctx, id, stored, true, web.Cookie(r, sessionCookie))
-			done = "The password of " + target.Name + " is set. The next sign-in has to choose a new one."
+			done = "Password set for " + target.Name + ". A new one must be chosen at the next sign-in."
 		}
 	case "factor-off":
 		err = h.store.SetUserTOTP(ctx, id, nil, 0)
-		done = "The second factor of " + target.Name + " is off."
+		done = "Two-factor authentication is off for " + target.Name + "."
 	case "disable", "enable":
 		if action == "disable" && id == user.ID {
-			problem = "That is your own account."
+			problem = "You cannot disable your own account."
 		} else {
 			err = h.store.SetUserDisabled(ctx, id, action == "disable")
 			done = target.Name + " is " + action + "d."
 		}
 	default:
-		problem = "That cannot be done."
+		problem = "Unknown action."
 	}
 	if errors.Is(err, store.ErrLastAdministrator) {
-		problem, err = "Nothing was changed: that is the last local Administrator, which is the way in when every other sign-in fails.", nil
+		problem, err = "Not changed: at least one local Administrator is required.", nil
 	}
 	if err != nil {
 		h.fail(w, r, err)

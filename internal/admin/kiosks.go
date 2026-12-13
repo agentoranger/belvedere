@@ -81,9 +81,9 @@ func (h *Handler) createKiosk(w http.ResponseWriter, r *http.Request, user store
 	problem := ""
 	switch {
 	case !known:
-		problem = "Choose one of the kiosk's sites."
+		problem = "Choose a site."
 	case !ok:
-		problem = "The label has to be 1 to 50 characters."
+		problem = "The label must be 1 to 50 characters."
 	}
 	code := ""
 	if problem == "" {
@@ -100,7 +100,7 @@ func (h *Handler) createKiosk(w http.ResponseWriter, r *http.Request, user store
 		h.fail(w, r, err)
 		return
 	}
-	status, said := http.StatusOK, "The kiosk is registered. Its code is below."
+	status, said := http.StatusOK, "Kiosk registered. Its enrollment code is below."
 	if problem != "" {
 		status, said = http.StatusBadRequest, problem
 	}
@@ -115,10 +115,10 @@ func (h *Handler) revokeKiosk(w http.ResponseWriter, r *http.Request, user store
 		web.Note(r.Context(), slog.Int64("kiosk", id))
 		err = h.store.RevokeKiosk(r.Context(), id, h.now())
 	}
-	status, said := http.StatusOK, "The kiosk is revoked. Its tablet is shut out from now on."
+	status, said := http.StatusOK, "Kiosk revoked. Its tablet can no longer connect."
 	switch {
 	case errors.Is(err, store.ErrNotFound) || errors.Is(err, strconv.ErrSyntax) || errors.Is(err, strconv.ErrRange):
-		status, said = http.StatusNotFound, "There is no kiosk with that number that can be revoked."
+		status, said = http.StatusNotFound, "That kiosk does not exist or is already revoked."
 	case err != nil:
 		h.fail(w, r, err)
 		return

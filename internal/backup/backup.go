@@ -102,13 +102,13 @@ func (s Settings) check() error {
 		return Problem("Choose a schedule.")
 	}
 	if _, err := time.Parse("15:04", s.Time); err != nil {
-		return Problem("The time of day is hours and minutes, such as 02:30.")
+		return Problem("The time of day must be hours and minutes, such as 02:30.")
 	}
 	if !slices.Contains([]string{Local, SSH, SMB}, s.Destination) {
 		return Problem("Choose a destination.")
 	}
 	if s.SSHPort < 1 || s.SSHPort > 65535 {
-		return Problem("The SSH port is a number from 1 to 65535.")
+		return Problem("The SSH port must be between 1 and 65535.")
 	}
 	fields := []struct {
 		label, value   string
@@ -126,12 +126,12 @@ func (s Settings) check() error {
 	for _, f := range fields {
 		switch {
 		case f.value == "" && f.needed:
-			return Problem(f.label + " is needed.")
+			return Problem(f.label + " is required.")
 		case f.value == "":
 		case !allowed(f.value, f.folder) && f.folder:
-			return Problem(f.label + " may hold letters, digits, dots, hyphens, underscores and forward slashes, and may not start with a hyphen.")
+			return Problem(f.label + " may contain only letters, digits, dots, hyphens, underscores and slashes, and must not start with a hyphen.")
 		case !allowed(f.value, f.folder):
-			return Problem(f.label + " may hold letters, digits, dots, hyphens and underscores, and may not start with a hyphen.")
+			return Problem(f.label + " may contain only letters, digits, dots, hyphens and underscores, and must not start with a hyphen.")
 		}
 	}
 	return nil
@@ -141,7 +141,7 @@ func (s Settings) check() error {
 // file is read a line at a time, and the spaces around a value are dropped.
 func checkPassword(p string) error {
 	if len(p) > 255 || !utf8.ValidString(p) || p != strings.TrimSpace(p) || strings.ContainsFunc(p, unicode.IsControl) {
-		return Problem("The SMB password may be up to 255 characters, with no line break and no space at its start or end.")
+		return Problem("The SMB password must be at most 255 characters, with no line break and no leading or trailing space.")
 	}
 	return nil
 }
@@ -387,7 +387,7 @@ func (s *Service) Save(ctx context.Context, settings Settings, password string, 
 		password = s.password()
 	}
 	if settings.Destination == SMB && password == "" {
-		return Problem("The SMB password is needed.")
+		return Problem("The SMB password is required.")
 	}
 	if settings.SMBUser != "" && password != "" {
 		// smbclient reads the account from this file, so the password is on

@@ -93,7 +93,7 @@ func TestTheWebServerPage(t *testing.T) {
 		len(request.Web.Suites) != 1 || strings.Join(request.Web.Compress, " ") != "gzip" || request.Serial != 1 {
 		t.Errorf("saved: %d %+v", w.Code, request)
 	}
-	if !strings.Contains(w.Body.String(), "takes the change within a minute") || !strings.Contains(w.Body.String(), "A change is waiting") ||
+	if !strings.Contains(w.Body.String(), "The web server restarts within a minute") || !strings.Contains(w.Body.String(), "A change is waiting") ||
 		!strings.Contains(f.logs.String(), `"changed":"web server"`) {
 		t.Errorf("the answer: %s", w.Body)
 	}
@@ -109,11 +109,11 @@ func TestTheWebServerPage(t *testing.T) {
 
 	// What is not one of the lists changes nothing.
 	for want, edit := range map[string]url.Values{
-		"key exchange groups is not one": {"tls": {"1.3"}, "group": {"x25519", "ffdhe2048"}},
-		"At least one key exchange":      {"tls": {"1.3"}},
-		"at least one of its cipher":     {"tls": {"1.2"}, "group": {"x25519"}},
-		"is not a host name":             {"tls": {"1.3"}, "group": {"x25519"}, "names": {"visitor.example.com {\nabort"}},
-		"needs at least one name":        {"tls": {"1.3"}, "group": {"x25519"}, "restrict": {"on"}},
+		"Unknown key exchange group": {"tls": {"1.3"}, "group": {"x25519", "ffdhe2048"}},
+		"At least one key exchange":  {"tls": {"1.3"}},
+		"at least one of its cipher": {"tls": {"1.2"}, "group": {"x25519"}},
+		"is not a valid host name":   {"tls": {"1.3"}, "group": {"x25519"}, "names": {"visitor.example.com {\nabort"}},
+		"Enter at least one name":    {"tls": {"1.3"}, "group": {"x25519"}, "restrict": {"on"}},
 	} {
 		if w := f.request("POST", "/admin/web", session, edit); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) || f.system.Request().Serial != 1 {
 			t.Errorf("%s: %d", want, w.Code)
@@ -123,7 +123,7 @@ func TestTheWebServerPage(t *testing.T) {
 	// The names: nobody shuts out the browser they are saving from.
 	names := url.Values{"tls": {"1.3"}, "group": {"x25519"}, "names": {"other.example.com, 192.0.2.5"}, "restrict": {"on"}}
 	w = f.request("POST", "/admin/web", session, names)
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "You reached this page as visitor.example.com, which is not one of the names") || f.system.Request().Web.Restrict {
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "This page was opened as visitor.example.com, which is not one of the names") || f.system.Request().Web.Restrict {
 		t.Errorf("names without this one: %d", w.Code)
 	}
 	// Without the restriction the names are only kept.
@@ -212,17 +212,17 @@ func TestTheCertificatePage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w := f.sendFiles(session, "", pfx); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "protected by a password") {
+	if w := f.sendFiles(session, "", pfx); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "password-protected") {
 		t.Errorf("a PFX without its password: %d", w.Code)
 	}
-	if w := f.sendFiles(session, "wrong", pfx); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "The password does not open the PFX file.") {
+	if w := f.sendFiles(session, "wrong", pfx); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "Incorrect password for the PFX file.") {
 		t.Errorf("a PFX with a wrong password: %d", w.Code)
 	}
 	if got, _ := f.offered(); got != nil {
 		t.Fatal("a refused upload was handed over")
 	}
 	w := f.sendFiles(session, "s3cret pass", pfx)
-	if got, withKey := f.offered(); w.Code != http.StatusOK || got == nil || !got.Equal(leaf) || !withKey || !strings.Contains(w.Body.String(), "checked and handed to the web server") {
+	if got, withKey := f.offered(); w.Code != http.StatusOK || got == nil || !got.Equal(leaf) || !withKey || !strings.Contains(w.Body.String(), "Certificate accepted.") {
 		t.Fatalf("the PFX: %d %s", w.Code, w.Body)
 	}
 	// Neither the password nor the key is in the log or on the page.
@@ -243,11 +243,11 @@ func TestTheCertificatePage(t *testing.T) {
 	otherPEM, _ := certs.KeyPEM(otherKey)
 	os.Remove(filepath.Join(f.dir, system.Folder, system.Offered))
 	for want, files := range map[string][][]byte{
-		"The key does not belong":        {asPEM(leaf), otherPEM},
-		"no key to go with it":           {asPEM(leaf, authority)},
-		"neither PEM":                    {[]byte("see attached")},
-		"Choose the certificate":         nil,
-		"larger than a certificate file": {bytes.Repeat([]byte("A"), certs.MaxFile+1)},
+		"The key does not match":             {asPEM(leaf), otherPEM},
+		"but no key":                         {asPEM(leaf, authority)},
+		"is not PEM":                         {[]byte("see attached")},
+		"Choose the certificate":             nil,
+		"too large to be a certificate file": {bytes.Repeat([]byte("A"), certs.MaxFile+1)},
 	} {
 		w := f.sendFiles(session, "", files...)
 		if got, _ := f.offered(); w.Code < 400 || !strings.Contains(w.Body.String(), want) || got != nil {
@@ -257,7 +257,7 @@ func TestTheCertificatePage(t *testing.T) {
 
 	// A self-signed certificate, made here.
 	w = f.request("POST", "/admin/certificate/self", session, url.Values{"names": {"visitor.example.com\n192.0.2.5"}})
-	if got, withKey := f.offered(); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">A certificate was made`) || got == nil || !withKey || !certs.Covers(got, "192.0.2.5") {
+	if got, withKey := f.offered(); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Self-signed certificate created.`) || got == nil || !withKey || !certs.Covers(got, "192.0.2.5") {
 		t.Errorf("self-signed: %d", w.Code)
 	}
 	if w := f.request("POST", "/admin/certificate/self", session, url.Values{"names": {"not a name!"}}); w.Code != http.StatusBadRequest {
@@ -284,13 +284,13 @@ func TestTheCertificatePage(t *testing.T) {
 		t.Fatalf("the request itself: %v", err)
 	}
 	// Another certificate is not the answer, and the request goes on waiting.
-	if w := f.sendFiles(session, "", asPEM(leaf, authority)); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "was issued for the request this installation made") {
+	if w := f.sendFiles(session, "", asPEM(leaf, authority)); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "matches the signing request") {
 		t.Errorf("another certificate as the answer: %d", w.Code)
 	}
 	answer := issue(csr.PublicKey, "visitor.example.com")
 	w = f.sendFiles(session, "", asPEM(authority, answer))
 	got, withKey := f.offered()
-	if w.Code != http.StatusOK || got == nil || !got.Equal(answer) || !withKey || !strings.Contains(w.Body.String(), "joined to the key of the signing request") {
+	if w.Code != http.StatusOK || got == nil || !got.Equal(answer) || !withKey || !strings.Contains(w.Body.String(), "paired with the signing request&#39;s key") {
 		t.Fatalf("the answer: %d %s", w.Code, w.Body)
 	}
 	if _, _, waiting := f.system.Pending(); waiting {
@@ -335,7 +335,7 @@ func TestTheUpdatesPage(t *testing.T) {
 	for want, form := range map[string]url.Values{
 		"at least one day": {"automatic": {"on"}, "hour": {"2"}},
 		"between 0 and 23": {"automatic": {"on"}, "hour": {"noon"}, "day": {"mon"}},
-		"not a day":        {"automatic": {"on"}, "hour": {"2"}, "day": {"someday"}},
+		"Unknown day":      {"automatic": {"on"}, "hour": {"2"}, "day": {"someday"}},
 	} {
 		if w := f.request("POST", "/admin/updates", session, form); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) {
 			t.Errorf("%s: %d", want, w.Code)
@@ -343,7 +343,7 @@ func TestTheUpdatesPage(t *testing.T) {
 	}
 	// Off, and said plainly.
 	w = f.request("POST", "/admin/updates", session, url.Values{"hour": {"2"}, "day": {"mon"}})
-	if w.Code != http.StatusOK || f.system.Request().Updates.Automatic || !strings.Contains(w.Body.String(), "Nothing is updated") || !strings.Contains(w.Body.String(), "None is scheduled") {
+	if w.Code != http.StatusOK || f.system.Request().Updates.Automatic || !strings.Contains(w.Body.String(), "Nothing updates") || !strings.Contains(w.Body.String(), "None is scheduled") {
 		t.Errorf("turned off: %d", w.Code)
 	}
 
@@ -356,7 +356,7 @@ func TestTheUpdatesPage(t *testing.T) {
 	// which the answer to the button does not stand at. It offers no second
 	// run: one that is asked for all the same changes nothing, and says so.
 	const reload = `<noscript><meta http-equiv="refresh" content="2; url=/admin/updates"></noscript>`
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">An update run was asked for.`) || !strings.Contains(w.Body.String(), reload) ||
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Update started.`) || !strings.Contains(w.Body.String(), reload) ||
 		after.UpdateNow != before.Serial+1 || !strings.Contains(f.logs.String(), `"changed":"update now"`) {
 		t.Errorf("update now: %d %+v", w.Code, after)
 	}
@@ -375,7 +375,7 @@ func TestTheUpdatesPage(t *testing.T) {
 		}
 	}
 	follows("asked for", `<strong class="running" role="status">Running now</strong>`, `data-live="1">Update requested, starting.</pre>`)
-	if w = f.request("POST", "/admin/updates/check", session, url.Values{}); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `role="alert">A run is under way already.`) || f.system.Request().Serial != after.Serial {
+	if w = f.request("POST", "/admin/updates/check", session, url.Values{}); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `role="alert">A run is already in progress.`) || f.system.Request().Serial != after.Serial {
 		t.Errorf("a look while a run is asked for: %d", w.Code)
 	}
 	f.rootAnswers("", nil)
@@ -404,7 +404,7 @@ func TestTheUpdatesPage(t *testing.T) {
 	// A look at what a run would bring is asked for the same way.
 	before = f.system.Request()
 	w = f.request("POST", "/admin/updates/check", session, url.Values{})
-	if after := f.system.Request(); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">A look for updates was asked for.`) || after.Check != before.Serial+1 || after.UpdateNow != before.UpdateNow ||
+	if after := f.system.Request(); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Checking for updates.`) || after.Check != before.Serial+1 || after.UpdateNow != before.UpdateNow ||
 		!strings.Contains(f.logs.String(), `"changed":"check for updates"`) {
 		t.Errorf("check for updates: %d %+v", w.Code, after)
 	}
@@ -455,7 +455,7 @@ func TestTheDatabasePage(t *testing.T) {
 		t.Errorf("the tuning: %d %+v", w.Code, next)
 	}
 	for want, edit := range map[string][2]string{
-		"one of FULL, EXTRA and NORMAL": {"synchronous", "OFF"},
+		"must be FULL, EXTRA or NORMAL": {"synchronous", "OFF"},
 		"cache size":                    {"cache", "4096"},
 		"between 1 and 60":              {"busy", "0"},
 		"checkpoint size":               {"checkpoint", "1"},
@@ -495,7 +495,7 @@ func TestAnUploadOfMoreFilesThanACertificateComesIn(t *testing.T) {
 		files[i] = []byte("not a certificate")
 	}
 	w := f.sendFiles(session, "", files...)
-	if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "8 files at most") {
+	if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "at most 8 files") {
 		t.Errorf("nine files: %d", w.Code)
 	}
 }

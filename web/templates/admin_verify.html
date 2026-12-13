@@ -23,7 +23,7 @@
 <p class="ok" role="status">The record is whole: {{.Report.Events}} events, every link of the chain and every visitor's details as they were written.{{if .Recorded}} It still contains the recorded head.{{end}}</p>
 {{else}}
 <div class="problem" role="alert">
-  <p>The record failed its check: {{.Report.Total}} {{if eq .Report.Total 1}}problem{{else}}problems{{end}} in {{.Report.Events}} events.</p>
+  <p>The record failed verification: {{.Report.Total}} {{if eq .Report.Total 1}}problem{{else}}problems{{end}} in {{.Report.Events}} events.</p>
   <ul>
     {{range .Report.Problems}}<li>{{.}}</li>
     {{end}}

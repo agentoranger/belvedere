@@ -391,7 +391,7 @@ func (b *browser) signInAnew() {
 				"with the default password, %s answers %d to %q", path, p.StatusCode, p.Header.Get("Location"))
 		}
 		p = b.post("/admin/account", url.Values{"action": {"password"}, "current": {defaultPassword}, "new": {labs}, "again": {labs}})
-		want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "The password is changed"), "choosing a password answers %d: %s", p.StatusCode, p.body)
+		want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Password changed"), "choosing a password answers %d: %s", p.StatusCode, p.body)
 		say("the first account signed in with the default password and had to choose its own")
 	}
 	p = b.get("/admin/visits")
@@ -709,7 +709,7 @@ func first(admin, tablet *browser, kiosk, target string) {
 
 	// The guest leaves without the tablet, and the Host closes the visit.
 	p = host.post("/admin/visits/"+second+"/checkout", url.Values{})
-	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "The visit is closed."), "the Host's check-out answers %d: %s", p.StatusCode, p.body)
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Visit closed."), "the Host's check-out answers %d: %s", p.StatusCode, p.body)
 	p = host.get("/admin/visits/" + second)
 	want(strings.Contains(p.body, "Closed by staff"), "the record does not say that staff closed the visit")
 	p = tablet.get("/api/visits/open")
@@ -777,14 +777,14 @@ func sources(admin *browser, kiosk string) {
 	}
 	wrong.Set("ldap_password", "not the reader's password")
 	p = admin.post("/admin/sources", wrong)
-	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Active Directory did not answer as it is set up here"),
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Active Directory sign-in is unavailable"),
 		"a wrong reading password answers %d: %s", p.StatusCode, p.body)
 	admin.until(time.Minute, "with the directory's alert", func(h health) bool { return slices.Contains(h.Alerts, "directory_failed") })
 	newBrowser(kiosk, true).signInAnew()
 
 	p = admin.post("/admin/sources", form)
-	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Entra ID answered.") && strings.Contains(p.body, "Active Directory answered: the Hosts&#39; group has 2 people.") &&
-		strings.Contains(p.body, "The tablet at LAB suggests the 2 people of its group"),
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Connected to Entra ID.") && strings.Contains(p.body, "Connected to Active Directory. The Hosts&#39; group has 2 members.") &&
+		strings.Contains(p.body, "The tablet at LAB suggests the 2 members of its group"),
 		"saving the sources answers %d: %s", p.StatusCode, p.body)
 	want(!strings.Contains(p.body, state("client-secret")) && !strings.Contains(p.body, state("reader-password")), "the page shows a secret")
 	admin.until(time.Minute, "without the directory's alert", func(h health) bool { return !slices.Contains(h.Alerts, "directory_failed") })
@@ -914,7 +914,7 @@ func webServer(admin *browser, kiosk string) {
 		"suite": {"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"},
 		"names": {"elsewhere.lab.test"}, "restrict": {"on"}}
 	p = admin.post("/admin/web", form)
-	want(p.StatusCode == http.StatusBadRequest && strings.Contains(p.body, "You reached this page as "+kioskHost),
+	want(p.StatusCode == http.StatusBadRequest && strings.Contains(p.body, "This page was opened as "+kioskHost),
 		"names without this browser's own were taken: %d", p.StatusCode)
 	form.Set("names", kioskHost)
 	p = admin.post("/admin/web", form)
@@ -937,7 +937,7 @@ func webServer(admin *browser, kiosk string) {
 	}
 	long := served()
 	p = upload(filepath.Join(lab, "state", "short.pfx"), "")
-	want(p.StatusCode == http.StatusUnprocessableEntity && strings.Contains(p.body, "protected by a password"), "a PFX without its password answers %d", p.StatusCode)
+	want(p.StatusCode == http.StatusUnprocessableEntity && strings.Contains(p.body, "password-protected"), "a PFX without its password answers %d", p.StatusCode)
 	p = upload(filepath.Join(lab, "state", "short.pfx"), state("pfx-password"))
 	want(p.StatusCode == http.StatusOK && !strings.Contains(p.body, "PRIVATE KEY"), "the PFX answers %d: %s", p.StatusCode, p.body)
 	admin.applied("/admin/certificate")
@@ -962,7 +962,7 @@ func updates(admin *browser, version string) {
 	p := admin.get("/admin/updates")
 	want(strings.Contains(p.body, `name="automatic" checked`), "a new installation does not update automatically:\n%s", p.body)
 	p = admin.post("/admin/updates", url.Values{"hour": {"2"}, "day": {"mon"}})
-	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Nothing is updated"), "turning the schedule off answers %d", p.StatusCode)
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Nothing updates"), "turning the schedule off answers %d", p.StatusCode)
 	// A look names the release that waits, and builds nothing.
 	p = admin.post("/admin/updates/check", url.Values{})
 	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Running now"), "asking for a look answers %d: %s", p.StatusCode, p.body)

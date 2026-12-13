@@ -103,11 +103,11 @@ func (p Passwords) Waste(password string) {
 func Acceptable(password string) string {
 	switch n := utf8.RuneCountInString(password); {
 	case !utf8.ValidString(password):
-		return "The password is not valid text."
+		return "The password contains invalid characters."
 	case n < MinPassword:
-		return fmt.Sprintf("The password needs at least %d characters.", MinPassword)
+		return fmt.Sprintf("The password must be at least %d characters.", MinPassword)
 	case n > MaxPassword:
-		return fmt.Sprintf("The password may have %d characters at most.", MaxPassword)
+		return fmt.Sprintf("The password must be at most %d characters.", MaxPassword)
 	case password == DefaultPassword:
 		return "That is the default password. Choose another."
 	}

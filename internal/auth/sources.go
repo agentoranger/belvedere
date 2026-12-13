@@ -255,7 +255,7 @@ func (s *Sources) Save(settings Settings, secret, password string) error {
 	settings = settings.tidy()
 	for _, given := range []string{secret, password} {
 		if len(given) > 1024 || !utf8.ValidString(given) || strings.ContainsFunc(given, unicode.IsControl) {
-			return Problem("A secret has to be 1,024 characters at most, on one line.")
+			return Problem("A secret must be one line of at most 1,024 characters.")
 		}
 	}
 	// The authority's certificate is taken as it comes out of any tool, with
@@ -263,7 +263,7 @@ func (s *Sources) Save(settings Settings, secret, password string) error {
 	if settings.LDAP.CA != "" {
 		clean, _, err := certs.Authorities([]byte(settings.LDAP.CA), time.Now())
 		if err != nil {
-			return Problem("Active Directory: LDAPS needs the certificate of the authority that signed the server's. " + err.Error())
+			return Problem("Active Directory: LDAPS requires the certificate of the authority that signed the server's. " + err.Error())
 		}
 		settings.LDAP.CA = strings.TrimSpace(clean)
 	}
@@ -332,43 +332,43 @@ func (s Settings) check(hasSecret, hasPassword bool) error {
 		u, err := url.Parse(o.Issuer)
 		switch {
 		case err != nil || u.Scheme != "https" || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || len(o.Issuer) > 512:
-			return Problem("Entra ID: the issuer has to be an https address, such as https://login.microsoftonline.com/TENANT-ID/v2.0.")
+			return Problem("Entra ID: the issuer must be an https address, such as https://login.microsoftonline.com/TENANT-ID/v2.0.")
 		case o.ClientID == "" || len(o.ClientID) > 255 || strings.ContainsFunc(o.ClientID, unicode.IsSpace):
-			return Problem("Entra ID: the client ID is needed.")
+			return Problem("Entra ID: the client ID is required.")
 		case !hasSecret:
-			return Problem("Entra ID: the client secret is needed.")
+			return Problem("Entra ID: the client secret is required.")
 		case !roleName.MatchString(o.AdminRole):
-			return Problem("Entra ID: the Administrators' app role value is needed, without spaces.")
+			return Problem("Entra ID: the Administrators' app role value is required, without spaces.")
 		case o.HostRole != "" && !roleName.MatchString(o.HostRole):
-			return Problem("Entra ID: the Hosts' app role value takes no spaces.")
+			return Problem("Entra ID: the Hosts' app role value must not contain spaces.")
 		case o.HostRole == o.AdminRole:
-			return Problem("Entra ID: the two app role values have to differ.")
+			return Problem("Entra ID: the two app role values must differ.")
 		}
 	}
 	if l := s.LDAP; l.On {
 		switch {
 		case !hostName.MatchString(l.Host):
-			return Problem("Active Directory: the server's name is needed, as its certificate has it.")
+			return Problem("Active Directory: the server name is required, as on its certificate.")
 		case l.Port < 1 || l.Port > 65535:
-			return Problem("Active Directory: the port has to be between 1 and 65535.")
+			return Problem("Active Directory: the port must be between 1 and 65535.")
 		case !l.Plain && !certificates(l.CA):
-			return Problem("Active Directory: LDAPS needs the certificate of the authority that signed the server's, as PEM.")
+			return Problem("Active Directory: LDAPS requires the certificate of the authority that signed the server's, as PEM.")
 		case !distinguished(l.BindDN):
-			return Problem("Active Directory: the reading account is needed by its distinguished name, such as CN=svc-visitor,OU=Service,DC=example,DC=com.")
+			return Problem("Active Directory: the reading account's distinguished name is required, such as CN=svc-visitor,OU=Service,DC=example,DC=com.")
 		case !hasPassword:
-			return Problem("Active Directory: the reading account's password is needed.")
+			return Problem("Active Directory: the reading account's password is required.")
 		case !distinguished(l.BaseDN):
-			return Problem("Active Directory: the base to search is needed by its distinguished name, such as DC=example,DC=com.")
+			return Problem("Active Directory: the search base's distinguished name is required, such as DC=example,DC=com.")
 		case !distinguished(l.AdminGroup):
-			return Problem("Active Directory: the Administrators' group is needed by its distinguished name.")
+			return Problem("Active Directory: the Administrators' group must be a distinguished name.")
 		case l.HostGroup != "" && !distinguished(l.HostGroup):
-			return Problem("Active Directory: the Hosts' group is not a distinguished name.")
+			return Problem("Active Directory: the Hosts' group must be a distinguished name.")
 		case strings.EqualFold(l.HostGroup, l.AdminGroup):
-			return Problem("Active Directory: the two groups have to differ.")
+			return Problem("Active Directory: the two groups must differ.")
 		}
 		for site, group := range l.Suggest {
 			if !distinguished(group) {
-				return Problem("Active Directory: the group whose people the tablet at " + site + " suggests is not a distinguished name.")
+				return Problem("Active Directory: the group suggested at " + site + " must be a distinguished name.")
 			}
 		}
 	}

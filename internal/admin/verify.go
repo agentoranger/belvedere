@@ -48,7 +48,7 @@ func (h *Handler) verify(w http.ResponseWriter, r *http.Request, user store.User
 				return
 			}
 			page.Head = head
-			h.reply(w, r, http.StatusBadRequest, "verify", user, page, "A recorded head is an event number and the 64 characters of its hash.")
+			h.reply(w, r, http.StatusBadRequest, "verify", user, page, "Enter an event number and its 64-character hash.")
 			return
 		}
 		page.Recorded = &store.Head{Seq: seq, Hash: page.Hash}

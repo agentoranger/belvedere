@@ -63,7 +63,7 @@ func (h *Handler) appearanceChanged(w http.ResponseWriter, r *http.Request, user
 	case refused:
 		problem = words
 	case errors.As(err, &tooLarge):
-		code, problem = http.StatusRequestEntityTooLarge, "The file is larger than 64 MB, which is the most for anything here."
+		code, problem = http.StatusRequestEntityTooLarge, "The file is larger than 64 MB."
 	case err != nil:
 		h.fail(w, r, err)
 		return
@@ -79,9 +79,9 @@ func (h *Handler) appearanceChanged(w http.ResponseWriter, r *http.Request, user
 
 func (h *Handler) saveWelcome(w http.ResponseWriter, r *http.Request, user store.User) {
 	err := h.settings.SaveWelcome(r.Context(), r.PostFormValue("welcome"))
-	done := "The welcome message was saved. Each tablet shows it within a minute."
+	done := "Welcome message saved. Tablets update within a minute."
 	if err == nil && h.settings.Get().Welcome == "" {
-		done = "There is no welcome message now. Each tablet drops it within a minute."
+		done = "Welcome message removed. Tablets update within a minute."
 	}
 	h.appearanceChanged(w, r, user, err, "welcome message", done)
 }
@@ -93,7 +93,7 @@ func (h *Handler) uploadMedia(w http.ResponseWriter, r *http.Request, user store
 	bePatient(w)
 	form, err := newUpload(r)
 	if err != nil {
-		h.appearanceChanged(w, r, user, settings.Problem("The form did not arrive as a file upload."), "", "")
+		h.appearanceChanged(w, r, user, settings.Problem("The upload could not be read. Try again."), "", "")
 		return
 	}
 	file, err := form.file()
@@ -105,7 +105,7 @@ func (h *Handler) uploadMedia(w http.ResponseWriter, r *http.Request, user store
 	if err == nil {
 		err = h.settings.PutMedia(r.Context(), slot, file)
 	}
-	h.appearanceChanged(w, r, user, err, "media "+slot, "The file was checked and is in use. Each tablet shows it within a minute.")
+	h.appearanceChanged(w, r, user, err, "media "+slot, "File uploaded. Tablets update within a minute.")
 }
 
 // BackgroundPath is the route of the background's one form, which may
@@ -120,28 +120,28 @@ func (h *Handler) saveBackground(w http.ResponseWriter, r *http.Request, user st
 	if !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") {
 		// The same form without its file field.
 		err := h.settings.SaveBackground(r.Context(), r.PostFormValue("background"), r.PostFormValue("color"))
-		h.appearanceChanged(w, r, user, err, "background", "The background was saved. Each tablet shows it within a minute.")
+		h.appearanceChanged(w, r, user, err, "background", "Background saved. Tablets update within a minute.")
 		return
 	}
 	form, err := newUpload(r)
 	if err != nil {
-		h.appearanceChanged(w, r, user, settings.Problem("The form did not arrive as a file upload."), "", "")
+		h.appearanceChanged(w, r, user, settings.Problem("The upload could not be read. Try again."), "", "")
 		return
 	}
 	switch file, err := form.file(); {
 	case errors.Is(err, io.EOF):
 		err = h.settings.SaveBackground(r.Context(), form.fields["background"], form.fields["color"])
-		h.appearanceChanged(w, r, user, err, "background", "The background was saved. Each tablet shows it within a minute.")
+		h.appearanceChanged(w, r, user, err, "background", "Background saved. Tablets update within a minute.")
 	case err != nil:
 		h.appearanceChanged(w, r, user, err, "", "")
 	default:
 		err = h.settings.PutMedia(r.Context(), media.Background, file)
-		h.appearanceChanged(w, r, user, err, "media background", "The file was checked and is the background now. Each tablet shows it within a minute.")
+		h.appearanceChanged(w, r, user, err, "media background", "Background uploaded. Tablets update within a minute.")
 	}
 }
 
 func (h *Handler) removeMedia(w http.ResponseWriter, r *http.Request, user store.User) {
 	slot := r.PostFormValue("slot")
 	err := h.settings.RemoveMedia(r.Context(), slot)
-	h.appearanceChanged(w, r, user, err, "media "+slot+" removed", "The file was removed. Each tablet drops it within a minute.")
+	h.appearanceChanged(w, r, user, err, "media "+slot+" removed", "File removed. Tablets update within a minute.")
 }

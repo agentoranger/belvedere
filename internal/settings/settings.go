@@ -284,7 +284,7 @@ func ValidCode(code string) bool {
 func parseZone(name string) (*time.Location, error) {
 	zone, err := time.LoadLocation(name)
 	if err != nil || name == "" || name == "Local" {
-		return nil, Problem(fmt.Sprintf("The time zone %q is not known. It is written like America/New_York.", name))
+		return nil, Problem(fmt.Sprintf("Unknown time zone %q. Use a name such as America/New_York.", name))
 	}
 	return zone, nil
 }
@@ -292,7 +292,7 @@ func parseZone(name string) (*time.Location, error) {
 func parseAddress(text string) (*url.URL, error) {
 	u, err := url.Parse(text)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
-		return nil, Problem("The public address is an https address without a path, such as https://visitor.example.com.")
+		return nil, Problem("The public address must be an https address without a path, such as https://visitor.example.com.")
 	}
 	u.Path = ""
 	return u, nil
@@ -301,10 +301,10 @@ func parseAddress(text string) (*url.URL, error) {
 func tidyName(name string) (string, error) {
 	name, ok := visit.Line(name)
 	if !ok {
-		return "", Problem("A name holds a character that cannot be used.")
+		return "", Problem("A name contains an invalid character.")
 	}
 	if utf8.RuneCountInString(name) > MaxName {
-		return "", Problem(fmt.Sprintf("A name has %d characters at most.", MaxName))
+		return "", Problem(fmt.Sprintf("A name must be at most %d characters.", MaxName))
 	}
 	return name, nil
 }
@@ -314,7 +314,7 @@ func tidyName(name string) (string, error) {
 func (l *Live) SaveSite(ctx context.Context, code, name, zone string) error {
 	code, zone = strings.TrimSpace(code), strings.TrimSpace(zone)
 	if !ValidCode(code) {
-		return Problem("A site's code is 2 to 8 capital letters or digits, such as HQ.")
+		return Problem("A site code must be 2 to 8 capital letters or digits, such as HQ.")
 	}
 	name, err := tidyName(name)
 	if err != nil {
@@ -327,7 +327,7 @@ func (l *Live) SaveSite(ctx context.Context, code, name, zone string) error {
 		return err
 	}
 	if _, known := l.Get().Site(code); !known && len(l.Get().Sites) >= MaxSites {
-		return Problem(fmt.Sprintf("There are %d sites, which is as many as there can be.", MaxSites))
+		return Problem(fmt.Sprintf("The limit of %d sites is reached.", MaxSites))
 	}
 	return l.change(ctx, func() error {
 		return l.store.PutSite(ctx, store.Site{Code: code, Name: name, Zone: zone})
@@ -365,7 +365,7 @@ func (l *Live) SaveGeneral(ctx context.Context, organization, address, retention
 	if retention != "" {
 		days, err := strconv.Atoi(retention)
 		if err != nil || days < 1 || days > MaxRetention {
-			return Problem(fmt.Sprintf("The retention period is a whole number of days, 1 to %d.", MaxRetention))
+			return Problem(fmt.Sprintf("The retention period must be a whole number of days, 1 to %d.", MaxRetention))
 		}
 		retention = strconv.Itoa(days)
 	}
@@ -386,7 +386,7 @@ func (l *Live) DismissSetup(ctx context.Context) error {
 func (l *Live) SaveTheme(ctx context.Context, theme web.Theme) error {
 	theme.Light, theme.Dark = upper(theme.Light), upper(theme.Dark)
 	if err := theme.Valid(); err != nil {
-		return Problem("The look was not saved: " + strings.ReplaceAll(err.Error(), "\n", "; ") + ".")
+		return Problem("Theme not saved: " + strings.ReplaceAll(err.Error(), "\n", "; ") + ".")
 	}
 	return l.change(ctx, func() error {
 		return l.store.PutSettings(ctx, map[string]string{keyTheme: theme.Stored(l.Get().Mode)})
@@ -396,7 +396,7 @@ func (l *Live) SaveTheme(ctx context.Context, theme web.Theme) error {
 // SaveMode stores which palette a page uses, and leaves the look as it is.
 func (l *Live) SaveMode(ctx context.Context, mode string) error {
 	if err := web.ValidMode(mode); err != nil {
-		return Problem("The look was not saved: " + err.Error() + ".")
+		return Problem("Theme not saved: " + err.Error() + ".")
 	}
 	return l.change(ctx, func() error {
 		return l.store.PutSettings(ctx, map[string]string{keyTheme: l.Get().Theme.Stored(mode)})
@@ -417,10 +417,10 @@ func (l *Live) UseMedia(ctx context.Context, library *media.Library) error {
 func (l *Live) SaveWelcome(ctx context.Context, text string) error {
 	text, ok := visit.Line(text)
 	if !ok {
-		return Problem("The welcome message holds a character that cannot be used.")
+		return Problem("The welcome message contains an invalid character.")
 	}
 	if utf8.RuneCountInString(text) > MaxWelcome {
-		return Problem(fmt.Sprintf("The welcome message has %d characters at most.", MaxWelcome))
+		return Problem(fmt.Sprintf("The welcome message must be at most %d characters.", MaxWelcome))
 	}
 	return l.change(ctx, func() error {
 		return l.store.PutSettings(ctx, map[string]string{keyWelcome: text})
@@ -468,15 +468,15 @@ func (l *Live) SaveBackground(ctx context.Context, mode, color string) error {
 	case BackgroundColor:
 		color = strings.ToUpper(strings.TrimSpace(color))
 		if !web.ValidColor(color) {
-			return Problem("The background color is written as #RRGGBB.")
+			return Problem("The background color must be written as #RRGGBB.")
 		}
 		change[keyBackdrop] = color
 	case BackgroundMedia:
 		if l.Get().Media.Background.Name == "" {
-			return Problem("Upload a picture or a video first: there is none to show.")
+			return Problem("Upload a picture or video first.")
 		}
 	default:
-		return Problem("The background is none, a color, or the uploaded picture or video.")
+		return Problem("The background must be none, a color, or the uploaded picture or video.")
 	}
 	return l.change(ctx, func() error {
 		return l.store.PutSettings(ctx, change)

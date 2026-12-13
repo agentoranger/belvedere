@@ -311,12 +311,12 @@ func (h *Handler) signedIn(needs int, run func(http.ResponseWriter, *http.Reques
 			http.Redirect(w, r, "/admin/account", http.StatusSeeOther)
 		case needs == admin && !user.Administrator():
 			web.Note(r.Context(), slog.String("refused", "not an Administrator"))
-			h.say(w, r, http.StatusForbidden, user, "Not allowed", message{Text: "That page is an Administrator's.", Link: "/admin/visits", LinkText: "Back to the visits"})
+			h.say(w, r, http.StatusForbidden, user, "Not allowed", message{Text: "This page is for Administrators only.", Link: "/admin/visits", LinkText: "Back to the visits"})
 		case r.Method == http.MethodPost && !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") && r.ParseForm() != nil:
 			// A form that is cut short or larger than a form gets would read as
 			// one with every box empty and every switch off, and be saved as that.
 			web.Note(r.Context(), slog.String("refused", "the form did not arrive whole"))
-			h.say(w, r, http.StatusRequestEntityTooLarge, user, "Nothing was changed", message{Text: "The form did not arrive whole, or holds more than a form here takes. Go back, and send less.", Link: "/admin/", LinkText: "Back to the start"})
+			h.say(w, r, http.StatusRequestEntityTooLarge, user, "Nothing was changed", message{Text: "The form was incomplete or too large. Go back and try again.", Link: "/admin/", LinkText: "Back to the start"})
 		default:
 			run(w, r, user)
 		}
@@ -379,12 +379,12 @@ type view struct {
 
 // The banner's words for each alert code.
 var alertWords = map[string]string{
-	web.ChainBroken:         "The record failed its check. Run Verify to see what is wrong.",
-	web.UpdateFailed:        "The last update run failed. The Updates page says why.",
-	web.CertificateExpiring: "The certificate expires within 30 days. The Certificate page takes a new one.",
-	web.BackupFailed:        "The last backup failed. The Backups page says why.",
-	web.DefaultPassword:     "An Administrator's account still has the password it was given. It changes at that account's next sign-in.",
-	web.DirectoryFailed:     "The last read of Active Directory failed. Saving the Sign-in page reads it again and says why.",
+	web.ChainBroken:         "The record failed verification. Run Verify for details.",
+	web.UpdateFailed:        "The last update failed. See the Updates page.",
+	web.CertificateExpiring: "The certificate expires within 30 days. Replace it on the Certificate page.",
+	web.BackupFailed:        "The last backup failed. See the Backups page.",
+	web.DefaultPassword:     "An Administrator account still has its initial password. It must be changed at the next sign-in.",
+	web.DirectoryFailed:     "The last Active Directory lookup failed. Save the Sign-in page to try again.",
 }
 
 // render writes a page that was asked for, under the title the table of
@@ -456,7 +456,7 @@ func (h *Handler) say(w http.ResponseWriter, r *http.Request, code int, user sto
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	web.Note(r.Context(), slog.String("error", err.Error()))
 	h.say(w, r, http.StatusInternalServerError, store.User{}, "Something went wrong",
-		message{Text: "The request could not be completed. The service's log has the reason."})
+		message{Text: "The request could not be completed. See the service log for details."})
 }
 
 // site returns the site with the given code.

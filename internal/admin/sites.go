@@ -93,9 +93,9 @@ func (h *Handler) saveSite(w http.ResponseWriter, r *http.Request, user store.Us
 		return
 	}
 	changed(r, "site "+code)
-	said := code + " was added. A tablet can now be registered there, and a Host assigned to it."
+	said := "Site " + code + " added."
 	if known {
-		said = code + " was saved."
+		said = "Site " + code + " saved."
 	}
 	h.showSites(w, r, user, http.StatusOK, said, nil)
 }
@@ -107,11 +107,11 @@ func (h *Handler) removeSite(w http.ResponseWriter, r *http.Request, user store.
 	case ok:
 		h.showSites(w, r, user, http.StatusConflict, problem, nil)
 	case errors.Is(err, store.ErrNotFound):
-		h.showSites(w, r, user, http.StatusNotFound, "That site is not there any more.", nil)
+		h.showSites(w, r, user, http.StatusNotFound, "That site no longer exists.", nil)
 	case err != nil:
 		h.fail(w, r, err)
 	default:
 		changed(r, "site "+code+" removed")
-		h.showSites(w, r, user, http.StatusOK, code+" was removed. Its visits stay in the record.", nil)
+		h.showSites(w, r, user, http.StatusOK, "Site "+code+" removed. Its visits stay in the record.", nil)
 	}
 }

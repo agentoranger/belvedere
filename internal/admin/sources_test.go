@@ -81,7 +81,7 @@ func (f *fixture) directory() (*ldaptest.Server, map[string]string) {
 	f.local("boss", store.RoleAdministrator)
 	session := f.as("boss")
 	w := f.request("POST", "/admin/sources", session, f.directoryForm(server.Port(), authority))
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Active Directory answered: the Hosts&#39; group has 3 people.") {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Connected to Active Directory. The Hosts&#39; group has 3 members.") {
 		f.t.Fatalf("turning the directory on: %d %s", w.Code, w.Body)
 	}
 	return server, session
@@ -111,21 +111,21 @@ func TestTheSourcesPage(t *testing.T) {
 	before := f.sources.Settings()
 	good := func() url.Values { return f.directoryForm(server.Port(), authority) }
 	for want, edit := range map[string]func(url.Values){
-		"the issuer has to be an https address":            func(v url.Values) { v.Set("oidc_issuer", "http://login.example.com") },
-		"the client ID is needed":                          func(v url.Values) { v.Set("oidc_client", "") },
-		"the Administrators&#39; app role value is needed": func(v url.Values) { v.Set("oidc_admin", "Kiosk Admin") },
-		"the two app role values have to differ":           func(v url.Values) { v.Set("oidc_host", role) },
-		"the server&#39;s name is needed":                  func(v url.Values) { v.Set("ldap_host", "dc1 example") },
-		"the port has to be between 1 and 65535":           func(v url.Values) { v.Set("ldap_port", "ldaps") },
-		"LDAPS needs the certificate of the authority":     func(v url.Values) { v.Set("ldap_ca", "") },
-		"LDAPS needs the certificate":                      func(v url.Values) { v.Set("ldap_ca", "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----") },
-		"the reading account is needed":                    func(v url.Values) { v.Set("ldap_bind", "svc-visitor") },
-		"the reading account&#39;s password is needed":     func(v url.Values) { v.Set("ldap_password", "") },
-		"the base to search is needed":                     func(v url.Values) { v.Set("ldap_base", "") },
-		"the Administrators&#39; group is needed":          func(v url.Values) { v.Set("ldap_admins", "Kiosk Admins") },
-		"the Hosts&#39; group is not a distinguished name": func(v url.Values) { v.Set("ldap_hosts", "Kiosk Hosts") },
-		"the two groups have to differ":                    func(v url.Values) { v.Set("ldap_hosts", strings.ToLower(admins)) },
-		"A secret has to be":                               func(v url.Values) { v.Set("oidc_secret", "two\nlines") },
+		"the issuer must be an https address":                        func(v url.Values) { v.Set("oidc_issuer", "http://login.example.com") },
+		"the client ID is required":                                  func(v url.Values) { v.Set("oidc_client", "") },
+		"the Administrators&#39; app role value is required":         func(v url.Values) { v.Set("oidc_admin", "Kiosk Admin") },
+		"the two app role values must differ":                        func(v url.Values) { v.Set("oidc_host", role) },
+		"the server name is required":                                func(v url.Values) { v.Set("ldap_host", "dc1 example") },
+		"the port must be between 1 and 65535":                       func(v url.Values) { v.Set("ldap_port", "ldaps") },
+		"LDAPS requires the certificate of the authority":            func(v url.Values) { v.Set("ldap_ca", "") },
+		"LDAPS requires the certificate":                             func(v url.Values) { v.Set("ldap_ca", "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----") },
+		"the reading account&#39;s distinguished name is required":   func(v url.Values) { v.Set("ldap_bind", "svc-visitor") },
+		"the reading account&#39;s password is required":             func(v url.Values) { v.Set("ldap_password", "") },
+		"the search base&#39;s distinguished name is required":       func(v url.Values) { v.Set("ldap_base", "") },
+		"the Administrators&#39; group must be a distinguished name": func(v url.Values) { v.Set("ldap_admins", "Kiosk Admins") },
+		"the Hosts&#39; group must be a distinguished name":          func(v url.Values) { v.Set("ldap_hosts", "Kiosk Hosts") },
+		"the two groups must differ":                                 func(v url.Values) { v.Set("ldap_hosts", strings.ToLower(admins)) },
+		"A secret must be":                                           func(v url.Values) { v.Set("oidc_secret", "two\nlines") },
 	} {
 		form := good()
 		edit(form)
@@ -145,7 +145,7 @@ func TestTheSourcesPage(t *testing.T) {
 	// A good form is stored, and both sources are tried at once.
 	w := f.request("POST", "/admin/sources", session, good())
 	body := w.Body.String()
-	for _, want := range []string{"The settings are saved.", "Entra ID answered.", "Active Directory answered: the Hosts&#39; group has 3 people.", `name="ldap_on" checked`, `name="ldap_port" value="` + strconv.Itoa(server.Port()) + `"`} {
+	for _, want := range []string{"Settings saved.", "Connected to Entra ID.", "Connected to Active Directory. The Hosts&#39; group has 3 members.", `name="ldap_on" checked`, `name="ldap_port" value="` + strconv.Itoa(server.Port()) + `"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the saved page lacks %q: %s", want, body)
 		}
@@ -197,7 +197,7 @@ func TestTheSourcesPage(t *testing.T) {
 	again := good()
 	again.Del("ldap_password")
 	again.Set("factor", "on")
-	if w := f.request("POST", "/admin/sources", session, again); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Active Directory answered") {
+	if w := f.request("POST", "/admin/sources", session, again); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Connected to Active Directory") {
 		t.Errorf("a save without the password: %d %s", w.Code, w.Body)
 	}
 	root, err := os.OpenRoot(f.dir)
@@ -231,17 +231,17 @@ func TestSourcesThatDoNotAnswerAreSavedAndSaidSo(t *testing.T) {
 		form := f.directoryForm(server.Port(), authority)
 		edit(form)
 		w := f.request("POST", "/admin/sources", session, form)
-		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "The settings are saved.") {
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Settings saved.") {
 			t.Fatalf("the save: %d %s", w.Code, w.Body)
 		}
 		return w.Body.String()
 	}
 	for want, edit := range map[string]func(url.Values){
-		"it refused the reading account&#39;s name or password":         func(v url.Values) { v.Set("ldap_password", "not the password") },
-		"its certificate is not one the pasted authority signed":        func(v url.Values) { v.Set("ldap_ca", otherAuthority) },
-		"it could not be reached, or refused the search":                func(v url.Values) { v.Set("ldap_port", strconv.Itoa(other.Port())) },
-		"Entra ID did not answer at that issuer":                        func(v url.Values) { v.Set("oidc_issuer", "https://127.0.0.1:1") },
-		"its certificate is not one the pasted authority signed, or no": func(v url.Values) { v.Set("ldap_host", "localhost") },
+		"it rejected the reading account&#39;s name or password":   func(v url.Values) { v.Set("ldap_password", "not the password") },
+		"its certificate is not signed by the pasted authority":    func(v url.Values) { v.Set("ldap_ca", otherAuthority) },
+		"it could not be reached or refused the search":            func(v url.Values) { v.Set("ldap_port", strconv.Itoa(other.Port())) },
+		"Entra ID did not respond at that issuer":                  func(v url.Values) { v.Set("oidc_issuer", "https://127.0.0.1:1") },
+		"its certificate is not signed by the pasted authority or": func(v url.Values) { v.Set("ldap_host", "localhost") },
 	} {
 		body := save(edit)
 		if !strings.Contains(body, want) {
@@ -254,7 +254,7 @@ func TestSourcesThatDoNotAnswerAreSavedAndSaidSo(t *testing.T) {
 			t.Errorf("%q: no alert: %v", want, f.alerts.List())
 		}
 		// The alert is on an Administrator's pages, in words.
-		if page := f.request("GET", "/admin/visits", session, nil).Body.String(); !strings.Contains(page, "The last read of Active Directory failed") {
+		if page := f.request("GET", "/admin/visits", session, nil).Body.String(); !strings.Contains(page, "The last Active Directory lookup failed") {
 			t.Errorf("%q: the banner is not shown", want)
 		}
 	}
@@ -274,7 +274,7 @@ func TestSourcesThatDoNotAnswerAreSavedAndSaidSo(t *testing.T) {
 		crowd = append(crowd, person(fmt.Sprintf("extra%d", i), fmt.Sprintf("Extra %d", i), hosts))
 	}
 	server.Set(crowd...)
-	if body := save(func(url.Values) {}); !strings.Contains(body, "a group has more than 1000 people") {
+	if body := save(func(url.Values) {}); !strings.Contains(body, "a group has more than 1000 members") {
 		t.Errorf("a group too large: %s", body)
 	}
 	if users, _ := f.store.Users(t.Context()); len(users) > 10 {
@@ -331,11 +331,11 @@ func TestSignInThroughTheDirectory(t *testing.T) {
 		t.Error("a Host with the site does not see its visit")
 	}
 	// The password and the role of such an account are the directory's.
-	if w := f.request("POST", "/admin/users", admin, url.Values{"action": {"save"}, fmt.Sprintf("role-%d", halUser.ID): {"administrator"}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "is given where that account signs in") {
+	if w := f.request("POST", "/admin/users", admin, url.Values{"action": {"save"}, fmt.Sprintf("role-%d", halUser.ID): {"administrator"}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "is managed by its sign-in source") {
 		t.Errorf("the role of a directory account: %d", w.Code)
 	}
 	for want, form := range map[string]url.Values{
-		"The password of that account is kept": {"action": {"password"}, "password": {"a password from here"}},
+		"password is managed by its sign-in source": {"action": {"password"}, "password": {"a password from here"}},
 	} {
 		if w := f.request("POST", fmt.Sprintf("/admin/users/%d", halUser.ID), admin, form); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) {
 			t.Errorf("%q: %d", want, w.Code)
@@ -355,7 +355,7 @@ func TestSignInThroughTheDirectory(t *testing.T) {
 	}
 	for name, try := range refused {
 		w := f.post(try[0], try[1], "")
-		if w.Code != http.StatusUnauthorized || cookie(w, "__Host-admin") != nil || !strings.Contains(w.Body.String(), "The name, the password or the code is not right.") {
+		if w.Code != http.StatusUnauthorized || cookie(w, "__Host-admin") != nil || !strings.Contains(w.Body.String(), "Incorrect name, password or code.") {
 			t.Errorf("%s: %d %s", name, w.Code, w.Body)
 		}
 	}
@@ -420,7 +420,7 @@ func TestSignInThroughTheDirectory(t *testing.T) {
 	server.Close()
 	f.now = f.now.Add(10 * time.Minute)
 	w = f.post("ann", dirPass, "")
-	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "Active Directory did not answer") || cookie(w, "__Host-admin") != nil {
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "Active Directory is unavailable") || cookie(w, "__Host-admin") != nil {
 		t.Errorf("a sign-in while the directory is down: %d %s", w.Code, w.Body)
 	}
 	if w := f.post("boss", chosen, ""); w.Code != http.StatusSeeOther {
@@ -444,7 +444,7 @@ func TestPlainLDAPIsPossibleAndSaidOnThePage(t *testing.T) {
 	form := f.directoryForm(server.Port(), "")
 	form.Set("ldap_security", "plain")
 	w := f.request("POST", "/admin/sources", session, form)
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Active Directory answered") {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Connected to Active Directory") {
 		t.Fatalf("plain LDAP: %d %s", w.Code, w.Body)
 	}
 	for _, target := range []string{"POST", "GET"} {
@@ -673,7 +673,7 @@ func TestTheNamesATabletSuggestsComeFromItsSitesGroup(t *testing.T) {
 
 	// A group that is no distinguished name is refused with its site.
 	if w := f.request("POST", "/admin/sources", session, form("New York Staff")); w.Code != http.StatusBadRequest ||
-		!strings.Contains(w.Body.String(), "the group whose people the tablet at NYC suggests is not a distinguished name") ||
+		!strings.Contains(w.Body.String(), "the group suggested at NYC must be a distinguished name") ||
 		!strings.Contains(w.Body.String(), `name="ldap_suggest_NYC" value="New York Staff"`) {
 		t.Fatalf("a group that is no distinguished name: %d %s", w.Code, w.Body)
 	}
@@ -681,7 +681,7 @@ func TestTheNamesATabletSuggestsComeFromItsSitesGroup(t *testing.T) {
 	// Saved, the group is read at once: its enabled people, nested groups
 	// included, by display name. A site that is not configured gets none.
 	w := f.request("POST", "/admin/sources", session, form(staff))
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "The tablet at NYC suggests the 2 people of its group") ||
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "The tablet at NYC suggests the 2 members of its group") ||
 		!strings.Contains(w.Body.String(), `name="ldap_suggest_NYC" value="`+staff+`"`) || !strings.Contains(w.Body.String(), `name="ldap_suggest_STL" value=""`) {
 		t.Fatalf("the saved group: %d %s", w.Code, w.Body)
 	}
@@ -728,7 +728,7 @@ func TestTheNamesATabletSuggestsComeFromItsSitesGroup(t *testing.T) {
 	if got := suggested("NYC"); got != "Alan Turing; Grace Hopper; Hal Host; Katherine Johnson" {
 		t.Errorf("after a read that failed NYC suggests %q", got)
 	}
-	if w := f.request("POST", "/admin/sources", session, form(staff)); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "a group has more than 1000 people") || strings.Contains(w.Body.String(), "Sign-in through it fails") {
+	if w := f.request("POST", "/admin/sources", session, form(staff)); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "a group has more than 1000 members") || strings.Contains(w.Body.String(), "sign-in is unavailable") {
 		t.Errorf("the page about the crowd: %d %s", w.Code, w.Body)
 	}
 

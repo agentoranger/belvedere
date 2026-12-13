@@ -67,13 +67,13 @@ func TestTheChoicesAndWhatTheyMake(t *testing.T) {
 
 	base := Defaults().Web
 	for want, edit := range map[string]func(*Web){
-		"key exchange groups is not one":  func(w *Web) { w.Groups = []string{"x25519", "sect571r1"} },
+		"Unknown key exchange group":      func(w *Web) { w.Groups = []string{"x25519", "sect571r1"} },
 		"At least one key exchange group": func(w *Web) { w.Groups = nil },
-		"cipher suites is not one":        func(w *Web) { w.Suites = []string{"TLS_RSA_WITH_AES_128_CBC_SHA"} },
+		"Unknown cipher suite":            func(w *Web) { w.Suites = []string{"TLS_RSA_WITH_AES_128_CBC_SHA"} },
 		"at least one of its cipher":      func(w *Web) { w.TLS12, w.Suites = true, nil },
-		"ways to compress is not one":     func(w *Web) { w.Compress = []string{"br"} },
-		"needs at least one name":         func(w *Web) { w.Restrict = true },
-		"more names than": func(w *Web) {
+		"Unknown compression method":      func(w *Web) { w.Compress = []string{"br"} },
+		"Enter at least one name":         func(w *Web) { w.Restrict = true },
+		"Enter at most 16 names": func(w *Web) {
 			for i := range MaxNames + 1 {
 				w.Names = append(w.Names, string(rune('a'+i))+".example")
 			}
@@ -89,7 +89,7 @@ func TestTheChoicesAndWhatTheyMake(t *testing.T) {
 	for _, name := range []string{"a b", "a.example {", "a.example\nabort", "https://a.example", "a.example/x", "*.example.com", "::1", "a_b.example", "{$HOME}", "a.example;"} {
 		w := base
 		w.Names = []string{name}
-		if _, err := w.Clean(); !strings.Contains(problem(err), "is not a host name") {
+		if _, err := w.Clean(); !strings.Contains(problem(err), "is not a valid host name") {
 			t.Errorf("the name %q: %v", name, err)
 		}
 	}
@@ -129,9 +129,9 @@ func TestTheSchedule(t *testing.T) {
 		}
 	}
 	for want, updates := range map[string]Updates{
-		"not a day of the week": {Automatic: true, Days: []string{"someday"}},
-		"between 0 and 23":      {Automatic: true, Hour: 24, Days: []string{"mon"}},
-		"at least one day":      {Automatic: true, Hour: 2},
+		"Unknown day of the week": {Automatic: true, Days: []string{"someday"}},
+		"between 0 and 23":        {Automatic: true, Hour: 24, Days: []string{"mon"}},
+		"at least one day":        {Automatic: true, Hour: 2},
 	} {
 		if _, err := updates.Clean(); !strings.Contains(problem(err), want) {
 			t.Errorf("%s: %v", want, err)

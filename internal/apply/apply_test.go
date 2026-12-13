@@ -208,7 +208,7 @@ func TestChoicesAreAppliedOnceAndPutBackWhenTheyFail(t *testing.T) {
 	if ran := b.run(noon.Add(5 * time.Minute)); strings.Count(ran, "rc-service caddy restart") != 2 || b.config() != good || b.asked != "visitor.example.com" {
 		t.Errorf("no answer: ran %q, asked %q", ran, b.asked)
 	}
-	if status := b.desk.Status(); !strings.Contains(status.Problem, "what there was before was put back") || b.read(filepath.Join(b.paths.Web, hostFile)) != "\n" {
+	if status := b.desk.Status(); !strings.Contains(status.Problem, "the previous settings were restored") || b.read(filepath.Join(b.paths.Web, hostFile)) != "\n" {
 		t.Errorf("the answer: %+v", status)
 	}
 
@@ -266,12 +266,12 @@ func TestACertificateIsTakenCheckedAndRemovedFromTheServicesFolder(t *testing.T)
 	old, _ := certs.SelfSigned([]string{"old.example.com"}, noon.AddDate(-3, 0, 0))
 	oldCert, oldKey, _ := old.PEM()
 	for want, pair := range map[string][2]string{
-		"The key does not belong":       {string(certificate), string(otherKey)},
-		"ended on":                      {string(oldCert), string(oldKey)},
-		"not one certificate":           {"caddy_opts=--config /etc/shadow\n", string(key)},
-		"certificate with its key":      {string(certificate), ""},
-		"too large":                     {strings.Repeat("A", system.MaxFile+1), string(key)},
-		"The certificate was not taken": {string(certificate) + "\nabort\n}\n{\n", string(otherKey)},
+		"The key does not match":   {string(certificate), string(otherKey)},
+		"expired on":               {string(oldCert), string(oldKey)},
+		"Expected one certificate": {"caddy_opts=--config /etc/shadow\n", string(key)},
+		"certificate with its key": {string(certificate), ""},
+		"too large":                {strings.Repeat("A", system.MaxFile+1), string(key)},
+		"Certificate rejected":     {string(certificate) + "\nabort\n}\n{\n", string(otherKey)},
 	} {
 		b.write(offered(system.Offered), pair[0]+pair[1])
 		ran := b.run(noon.Add(time.Minute))
@@ -293,7 +293,7 @@ func TestACertificateIsTakenCheckedAndRemovedFromTheServicesFolder(t *testing.T)
 	}
 	b.down = true
 	b.run(noon.Add(2 * time.Minute))
-	if b.read(b.paths.Certificate) != string(certificate) || b.read(b.paths.Key) != string(key) || !strings.Contains(b.desk.Status().Problem, "put back") {
+	if b.read(b.paths.Certificate) != string(certificate) || b.read(b.paths.Key) != string(key) || !strings.Contains(b.desk.Status().Problem, "the previous settings were restored") {
 		t.Errorf("after a certificate that failed: %+v", b.desk.Status())
 	}
 }
@@ -309,7 +309,7 @@ func TestALinkInTheServicesFolderLeadsNowhere(t *testing.T) {
 		t.Skip("no links here")
 	}
 	b.run(noon)
-	if b.read(secret) != "root's own\n" || b.read(b.paths.Certificate) != "the first certificate\n" || !strings.Contains(b.desk.Status().Problem, "The certificate was not taken") {
+	if b.read(secret) != "root's own\n" || b.read(b.paths.Certificate) != "the first certificate\n" || !strings.Contains(b.desk.Status().Problem, "Certificate rejected") {
 		t.Errorf("a linked file: %+v", b.desk.Status())
 	}
 	if _, err := os.Lstat(filepath.Join(folder, system.Offered)); err == nil {
@@ -322,7 +322,7 @@ func TestALinkInTheServicesFolderLeadsNowhere(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.run(noon.Add(time.Minute))
-	if _, err := os.Lstat(filepath.Join(folder, system.Offered)); err == nil || !strings.Contains(b.desk.Status().Problem, "The certificate was not taken") {
+	if _, err := os.Lstat(filepath.Join(folder, system.Offered)); err == nil || !strings.Contains(b.desk.Status().Problem, "Certificate rejected") {
 		t.Errorf("a pipe: %+v", b.desk.Status())
 	}
 

@@ -501,7 +501,7 @@ func web(ctx context.Context, p Paths, data *os.Root, tools Tools, choices syste
 			bundle, _, err = certs.Handed(offer, now)
 		}
 		if err != nil {
-			refused = "The certificate was not taken: " + err.Error()
+			refused = "Certificate rejected: " + err.Error()
 		}
 		_ = data.Remove(filepath.Join(system.Folder, system.Offered))
 	}
@@ -547,7 +547,7 @@ func web(ctx context.Context, p Paths, data *os.Root, tools Tools, choices syste
 	// that it can read the key.
 	if out, err := tools.Run(ctx, "su", "-s", "/bin/sh", "caddy", "-c", "caddy validate --config "+config+" --adapter caddyfile"); err != nil {
 		back()
-		return "The web server does not take that, and was left as it was. It says: " + lastLine(out)
+		return "The web server rejected the change and was left as it was. It says: " + lastLine(out)
 	}
 	// The name the health question is asked under, here and by the update
 	// run, which reads it from the file.
@@ -570,9 +570,9 @@ func web(ctx context.Context, p Paths, data *os.Root, tools Tools, choices syste
 		again, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollback)
 		defer cancel()
 		if _, failed := tools.Run(again, "rc-service", "caddy", "restart"); failed != nil {
-			return "With that in place the web server did not answer. What there was before was put back, and the web server did not start with it either: it needs a look from the container's console. (" + err.Error() + ")"
+			return "The web server did not respond after the change. The previous settings were restored, but it still did not start: check it from the container's console. (" + err.Error() + ")"
 		}
-		return "With that in place the web server did not answer, so what there was before was put back. (" + err.Error() + ")"
+		return "The web server did not respond after the change, so the previous settings were restored. (" + err.Error() + ")"
 	}
 	return refused
 }

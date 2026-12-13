@@ -158,19 +158,19 @@ const MaxNames = 16
 func (w Web) Clean() (Web, error) {
 	var ok bool
 	if w.Groups, ok = pick(Groups, w.Groups); !ok {
-		return w, Problem("One of the key exchange groups is not one this page offers.")
+		return w, Problem("Unknown key exchange group.")
 	}
 	if len(w.Groups) == 0 {
-		return w, Problem("At least one key exchange group has to stay on, or no browser can connect.")
+		return w, Problem("At least one key exchange group must stay on.")
 	}
 	if w.Suites, ok = pick(Suites, w.Suites); !ok {
-		return w, Problem("One of the cipher suites is not one this page offers.")
+		return w, Problem("Unknown cipher suite.")
 	}
 	if w.TLS12 && len(w.Suites) == 0 {
-		return w, Problem("With TLS 1.2 on, at least one of its cipher suites has to stay on.")
+		return w, Problem("With TLS 1.2 on, at least one of its cipher suites must stay on.")
 	}
 	if w.Compress, ok = pick(Encodings, w.Compress); !ok {
-		return w, Problem("One of the ways to compress is not one this page offers.")
+		return w, Problem("Unknown compression method.")
 	}
 	names := []string{}
 	for _, name := range w.Names {
@@ -179,17 +179,17 @@ func (w Web) Clean() (Web, error) {
 			continue
 		}
 		if !ValidName(name) {
-			return w, Problem("\"" + name + "\" is not a host name or an IPv4 address. A name is written without https:// and without a path, such as visitor.example.com.")
+			return w, Problem("\"" + name + "\" is not a valid host name or IPv4 address. Omit https:// and any path, as in visitor.example.com.")
 		}
 		names = append(names, name)
 		// Counted as they come: a list of any length costs no more than this.
 		if len(names) > MaxNames {
-			return w, Problem("That is more names than the web server is held to. Sixteen is the most.")
+			return w, Problem("Enter at most 16 names.")
 		}
 	}
 	w.Names = names
 	if w.Restrict && len(names) == 0 {
-		return w, Problem("To answer only certain names, the web server needs at least one name.")
+		return w, Problem("Enter at least one name to restrict the web server to.")
 	}
 	return w, nil
 }
@@ -207,13 +207,13 @@ func ValidName(name string) bool {
 func (u Updates) Clean() (Updates, error) {
 	var ok bool
 	if u.Days, ok = pick(Days, u.Days); !ok {
-		return u, Problem("One of the days is not a day of the week.")
+		return u, Problem("Unknown day of the week.")
 	}
 	if u.Hour < 0 || u.Hour > 23 {
-		return u, Problem("The hour has to be between 0 and 23.")
+		return u, Problem("The hour must be between 0 and 23.")
 	}
 	if u.Automatic && len(u.Days) == 0 {
-		return u, Problem("Automatic updates need at least one day to run on.")
+		return u, Problem("Choose at least one day for automatic updates.")
 	}
 	return u, nil
 }

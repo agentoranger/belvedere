@@ -48,21 +48,21 @@ func (h *Handler) filter(r *http.Request, user store.User) (search, store.Filter
 	if s.Site != "" {
 		site, ok := h.site(s.Site)
 		if !ok || !user.Allows(s.Site) {
-			return s, f, errors.New("that site is not one of yours")
+			return s, f, errors.New("unknown site")
 		}
 		f.Site, zone = site.Code, site.Zone
 	}
 	if s.From != "" {
 		from, err := time.ParseInLocation(time.DateOnly, s.From, zone)
 		if err != nil {
-			return s, f, errors.New("the first day is not a date")
+			return s, f, errors.New("the From date is invalid")
 		}
 		f.From = from
 	}
 	if s.To != "" {
 		to, err := time.ParseInLocation(time.DateOnly, s.To, zone)
 		if err != nil {
-			return s, f, errors.New("the last day is not a date")
+			return s, f, errors.New("the To date is invalid")
 		}
 		f.To = to.AddDate(0, 0, 1)
 	}
@@ -120,7 +120,7 @@ func (h *Handler) visits(w http.ResponseWriter, r *http.Request, user store.User
 	s, f, err := h.filter(r, user)
 	page := visitsPage{Search: s, Sites: h.sitesOf(user)}
 	if err != nil {
-		h.reply(w, r, http.StatusBadRequest, "visits", user, page, "The search is not valid: "+err.Error()+".")
+		h.reply(w, r, http.StatusBadRequest, "visits", user, page, "Invalid search: "+err.Error()+".")
 		return
 	}
 	f.Limit = shown + 1
@@ -204,7 +204,7 @@ func (h *Handler) showRecord(w http.ResponseWriter, r *http.Request, user store.
 		err = store.ErrNotFound
 	}
 	if errors.Is(err, store.ErrNotFound) {
-		h.say(w, r, http.StatusNotFound, user, "No such visit", message{Text: "There is no visit with that id.", Link: "/admin/visits", LinkText: "Back to the visits"})
+		h.say(w, r, http.StatusNotFound, user, "Visit not found", message{Text: "No visit has that ID.", Link: "/admin/visits", LinkText: "Back to the visits"})
 		return
 	}
 	if err != nil {
@@ -251,12 +251,12 @@ func (h *Handler) checkOut(w http.ResponseWriter, r *http.Request, user store.Us
 	if visit.ValidID(id) {
 		err = h.store.StaffCheckOut(r.Context(), id, user, h.now())
 	}
-	code, said := http.StatusOK, "The visit is closed. The record says that staff closed it."
+	code, said := http.StatusOK, "Visit closed. The record shows that staff closed it."
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		// The record says itself that there is no such visit.
 	case errors.Is(err, store.ErrNotOpen):
-		code, said = http.StatusConflict, "That visit is not open: the guest checked out, or it was closed already."
+		code, said = http.StatusConflict, "That visit is already closed."
 	case err != nil:
 		h.fail(w, r, err)
 		return
@@ -298,7 +298,7 @@ func (h *Handler) export(w http.ResponseWriter, r *http.Request, user store.User
 	bePatient(w)
 	s, f, err := h.filter(r, user)
 	if err != nil {
-		h.say(w, r, http.StatusBadRequest, user, "The export was not made", message{Text: "The search is not valid: " + err.Error() + ".", Link: "/admin/visits", LinkText: "Back to the visits"})
+		h.say(w, r, http.StatusBadRequest, user, "Export failed", message{Text: "Invalid search: " + err.Error() + ".", Link: "/admin/visits", LinkText: "Back to the visits"})
 		return
 	}
 	list, err := h.store.Visits(r.Context(), f)

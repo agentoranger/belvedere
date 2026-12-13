@@ -215,14 +215,14 @@ func check(ctx context.Context, path string) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return Refused("The file is not a whole SQLite database: its integrity check failed.")
+		return Refused("The file is not an intact SQLite database.")
 	}
 	var application, version int
 	if err := db.QueryRowContext(ctx, "PRAGMA application_id").Scan(&application); err != nil {
 		return err
 	}
 	if application != ApplicationID {
-		return Refused("The file is not a database of this kiosk: it does not carry the kiosk's application id.")
+		return Refused("The file is not a visitor kiosk database.")
 	}
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
@@ -233,9 +233,9 @@ func check(ctx context.Context, path string) error {
 	}
 	switch {
 	case version < 1:
-		return Refused("The file holds no schema of this kiosk.")
+		return Refused("The file has no visitor kiosk schema.")
 	case version > len(list):
-		return Refused(fmt.Sprintf("The file's schema is version %d and this kiosk knows up to version %d. Update the kiosk, then restore.", version, len(list)))
+		return Refused(fmt.Sprintf("The file's schema is version %d, newer than this kiosk's version %d. Update the kiosk, then restore.", version, len(list)))
 	}
 
 	// Tables, indexes and triggers exactly as the migrations make them for
@@ -252,14 +252,14 @@ func check(ctx context.Context, path string) error {
 	for _, name := range slices.Sorted(maps.Keys(want)) {
 		switch text, ok := have[name]; {
 		case !ok:
-			return Refused("The file's schema is not the one this kiosk makes: the " + name + " is missing.")
+			return Refused("The file's schema does not match: the " + name + " is missing.")
 		case text != want[name]:
-			return Refused("The file's schema is not the one this kiosk makes: the " + name + " was changed.")
+			return Refused("The file's schema does not match: the " + name + " was changed.")
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(have)) {
 		if _, ok := want[name]; !ok {
-			return Refused("The file's schema is not the one this kiosk makes: the " + name + " does not belong.")
+			return Refused("The file's schema does not match: the " + name + " is unexpected.")
 		}
 	}
 
@@ -269,7 +269,7 @@ func check(ctx context.Context, path string) error {
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case !report.OK():
-		return Refused("The file's record failed its check: " + report.Problems[0] + ".")
+		return Refused("The file's record failed verification: " + report.Problems[0] + ".")
 	}
 	return nil
 }

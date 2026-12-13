@@ -123,9 +123,9 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 	if page.OIDC.On {
 		if err := h.sources.Reach(ctx); err != nil {
 			web.Note(ctx, slog.String("entra_id_error", err.Error()))
-			page.Warnings = append(page.Warnings, "Entra ID did not answer at that issuer. Sign-in through Microsoft fails until it does.")
+			page.Warnings = append(page.Warnings, "Entra ID did not respond at that issuer. Microsoft sign-in is unavailable.")
 		} else {
-			page.Found = append(page.Found, "Entra ID answered.")
+			page.Found = append(page.Found, "Connected to Entra ID.")
 		}
 	}
 	read, err := h.ReadDirectory(ctx)
@@ -134,29 +134,29 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 		web.Note(ctx, slog.String("directory_error", err.Error()))
 		page.Warnings = append(page.Warnings, directoryWords(err))
 	case page.LDAP.On && page.LDAP.HostGroup != "":
-		page.Found = append(page.Found, fmt.Sprintf("Active Directory answered: the Hosts' group has %d people. Each can be given sites on the Users page.", read.Hosts))
+		page.Found = append(page.Found, fmt.Sprintf("Connected to Active Directory. The Hosts' group has %d members. Assign their sites on the Users page.", read.Hosts))
 	case page.LDAP.On:
-		page.Found = append(page.Found, "Active Directory answered.")
+		page.Found = append(page.Found, "Connected to Active Directory.")
 	}
 	for _, site := range read.Suggested {
-		page.Found = append(page.Found, fmt.Sprintf("The tablet at %s suggests the %d people of its group, and the Hosts of the site.", site.Site, site.People))
+		page.Found = append(page.Found, fmt.Sprintf("The tablet at %s suggests the %d members of its group and the site's Hosts.", site.Site, site.People))
 	}
-	h.reply(w, r, http.StatusOK, "sources", user, page, "The settings are saved.")
+	h.reply(w, r, http.StatusOK, "sources", user, page, "Settings saved.")
 }
 
 // directoryWords says what was wrong with a read of the directory, in
 // words for the page. What the directory itself said is in the log.
 func directoryWords(err error) string {
-	why := "it could not be reached, or refused the search."
+	why := "it could not be reached or refused the search."
 	switch {
 	case errors.Is(err, auth.ErrTooMany):
-		return fmt.Sprintf("Active Directory answered, and a group has more than %d people, which is more than are read. What the last read found of it stays.", auth.MaxPeople)
+		return fmt.Sprintf("Connected to Active Directory, but a group has more than %d members. Its previous list is kept.", auth.MaxPeople)
 	case errors.Is(err, auth.ErrReader):
-		why = "it refused the reading account's name or password."
+		why = "it rejected the reading account's name or password."
 	case errors.Is(err, auth.ErrCertificate):
-		why = "its certificate is not one the pasted authority signed, or not for that server name."
+		why = "its certificate is not signed by the pasted authority or is for another server name."
 	}
-	return "Active Directory did not answer as it is set up here: " + why + " Sign-in through it fails until it does."
+	return "Active Directory sign-in is unavailable: " + why
 }
 
 // Directory is what a read of Active Directory found.

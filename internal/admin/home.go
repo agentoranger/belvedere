@@ -93,7 +93,7 @@ func (h *Handler) dismissSetup(w http.ResponseWriter, r *http.Request, user stor
 		return
 	}
 	changed(r, "setup checklist dismissed")
-	h.showHome(w, r, user, "The setup checklist is dismissed.")
+	h.showHome(w, r, user, "Setup checklist dismissed.")
 }
 
 // steps is what a new installation needs before its lobby works and its

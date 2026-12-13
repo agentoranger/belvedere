@@ -135,7 +135,7 @@ func TestEveryRouteAnswersOnlyItsRole(t *testing.T) {
 	}
 	host := func(needs int, w *httptest.ResponseRecorder) bool {
 		if needs == admin {
-			return w.Code == http.StatusForbidden && strings.Contains(w.Body.String(), "an Administrator&#39;s")
+			return w.Code == http.StatusForbidden && strings.Contains(w.Body.String(), "for Administrators only")
 		}
 		return w.Code != http.StatusForbidden && !away(w, "/admin/login")
 	}
@@ -285,7 +285,7 @@ func TestSignInWithAPassword(t *testing.T) {
 		"entra's user":   {"admin@example.com", chosen},
 	} {
 		w := f.post(try[0], try[1], "")
-		if w.Code != http.StatusUnauthorized || cookie(w, "__Host-admin") != nil || !strings.Contains(w.Body.String(), "The name, the password or the code is not right.") {
+		if w.Code != http.StatusUnauthorized || cookie(w, "__Host-admin") != nil || !strings.Contains(w.Body.String(), "Incorrect name, password or code.") {
 			t.Errorf("%s: %d %s", name, w.Code, w.Body)
 		}
 		// The page differs by the name it brings back, and by nothing else.
@@ -369,18 +369,18 @@ func TestAGivenPasswordOpensOnlyTheAccountPage(t *testing.T) {
 		return w.Code, w.Body.String()
 	}
 	refusals := map[string][3]string{
-		"The current password is not right":                {"not it", chosen, chosen},
-		"The new password and its repeat are not the same": {"password", chosen, chosen + "!"},
-		"The password needs at least 12 characters":        {"password", "short", "short"},
-		"The password may have 128 characters at most":     {"password", strings.Repeat("x", 129), strings.Repeat("x", 129)},
-		"The password is not valid text":                   {"password", "twelve chars \xff\xfe", "twelve chars \xff\xfe"},
-		"That cannot be done for this account":             {"", "", ""},
+		"The current password is incorrect":             {"not it", chosen, chosen},
+		"The new passwords do not match":                {"password", chosen, chosen + "!"},
+		"The password must be at least 12 characters":   {"password", "short", "short"},
+		"The password must be at most 128 characters":   {"password", strings.Repeat("x", 129), strings.Repeat("x", 129)},
+		"The password contains invalid characters":      {"password", "twelve chars \xff\xfe", "twelve chars \xff\xfe"},
+		"That action is not available for this account": {"", "", ""},
 	}
 	for want, try := range refusals {
 		var code int
 		var body string
 		switch {
-		case strings.HasPrefix(want, "That cannot"):
+		case strings.HasPrefix(want, "That action"):
 			w := f.request("POST", "/admin/account", session, url.Values{"action": {"factor-off"}, "code": {"123456"}})
 			code, body = w.Code, w.Body.String()
 		default:
@@ -393,7 +393,7 @@ func TestAGivenPasswordOpensOnlyTheAccountPage(t *testing.T) {
 	// An account still held to choose its password is not offered a second
 	// factor, and cannot turn one on.
 	early := auth.NewKey()
-	if w := f.request("POST", "/admin/account", session, url.Values{"action": {"factor-on"}, "key": {auth.KeyText(early)}, "code": {auth.Code(early, f.now)}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "That cannot be done for this account") {
+	if w := f.request("POST", "/admin/account", session, url.Values{"action": {"factor-on"}, "key": {auth.KeyText(early)}, "code": {auth.Code(early, f.now)}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "That action is not available for this account") {
 		t.Errorf("a second factor for a held account: %d", w.Code)
 	}
 	if still, _ := f.store.UserBySubject(ctx, store.SourceLocal, "admin"); !still.MustChange || !passwords.Check(still.Password, "password") || still.TOTPKey != nil {
@@ -403,7 +403,7 @@ func TestAGivenPasswordOpensOnlyTheAccountPage(t *testing.T) {
 	// A second session of the account, which the change of password ends.
 	other := f.post("admin", "password", "")
 	code, body := change("password", chosen, chosen)
-	if code != http.StatusOK || !strings.Contains(body, "The password is changed") || !strings.Contains(body, "<nav") || !strings.Contains(body, `class="qr"`) {
+	if code != http.StatusOK || !strings.Contains(body, "Password changed") || !strings.Contains(body, "<nav") || !strings.Contains(body, `class="qr"`) {
 		t.Fatalf("the change: %d %s", code, body)
 	}
 	if len(f.alerts.List()) != 0 {
@@ -418,12 +418,12 @@ func TestAGivenPasswordOpensOnlyTheAccountPage(t *testing.T) {
 	if w := f.post("admin", "password", ""); w.Code != http.StatusUnauthorized {
 		t.Errorf("the default password after the change: %d", w.Code)
 	}
-	if code, body := change(chosen, chosen, chosen); code != http.StatusBadRequest || !strings.Contains(body, "That is the password the account has") {
+	if code, body := change(chosen, chosen, chosen); code != http.StatusBadRequest || !strings.Contains(body, "The new password must differ from the current one") {
 		t.Errorf("the same password again: %d", code)
 	}
 	for want, form := range map[string]url.Values{
-		"The form is out of date. Use the key shown now":    {"action": {"factor-on"}, "key": {"not a key"}, "code": {"123456"}},
-		"That code does not belong to this key. Enter the ": {"action": {"factor-on"}, "key": {auth.KeyText(auth.NewKey())}, "code": {"abc"}},
+		"The form has expired. Use the key shown now":       {"action": {"factor-on"}, "key": {"not a key"}, "code": {"123456"}},
+		"Incorrect code. Enter the code your app shows now": {"action": {"factor-on"}, "key": {auth.KeyText(auth.NewKey())}, "code": {"abc"}},
 	} {
 		if w := f.request("POST", "/admin/account", session, form); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) {
 			t.Errorf("%q: %d", want, w.Code)
@@ -472,7 +472,7 @@ func TestTheSecondFactor(t *testing.T) {
 	if code, body := factor("factor-on", shown[1], "000000"); code != http.StatusBadRequest || !strings.Contains(body, shown[1]) || auth.Code(key, f.now) == "000000" {
 		t.Fatalf("a wrong code: %d %s", code, body)
 	}
-	if code, body := factor("factor-on", shown[1], auth.Code(key, f.now)); code != http.StatusOK || !strings.Contains(body, "The second factor is on") || keyOnPage.MatchString(body) {
+	if code, body := factor("factor-on", shown[1], auth.Code(key, f.now)); code != http.StatusOK || !strings.Contains(body, "Two-factor authentication is on") || keyOnPage.MatchString(body) {
 		t.Fatalf("turning it on: %d %s", code, body)
 	}
 	if stored, _ := f.store.User(ctx, user.ID); string(stored.TOTPKey) != string(key) {
@@ -537,10 +537,10 @@ func TestTheSecondFactor(t *testing.T) {
 		t.Errorf("off with the code of the sign-in: %d", code)
 	}
 	f.now = f.now.Add(time.Minute)
-	if code, body := factor("factor-off", "", "000000"); code != http.StatusBadRequest || !strings.Contains(body, "That code is not right") {
+	if code, body := factor("factor-off", "", "000000"); code != http.StatusBadRequest || !strings.Contains(body, "Incorrect code") {
 		t.Errorf("off with a wrong code: %d", code)
 	}
-	if code, body := factor("factor-off", "", auth.Code(key, f.now)); code != http.StatusOK || !strings.Contains(body, "The second factor is off") || !keyOnPage.MatchString(body) {
+	if code, body := factor("factor-off", "", auth.Code(key, f.now)); code != http.StatusOK || !strings.Contains(body, "Two-factor authentication is off") || !keyOnPage.MatchString(body) {
 		t.Errorf("off: %d %s", code, body)
 	}
 	if got := signIn(""); got != http.StatusSeeOther {
@@ -567,19 +567,19 @@ func TestTheUsersPage(t *testing.T) {
 		return url.Values{"signin": {"Jo.Host"}, "name": {"Jo <b>Host</b>"}, "role": {"host"}, "password": {"a first password"}}
 	}
 	for want, edit := range map[string]func(url.Values){
-		"The sign-in name takes":                    func(v url.Values) { v.Set("signin", "jo host") },
-		"The name needs 1 to 100":                   func(v url.Values) { v.Set("name", " ") },
-		"Choose a role":                             func(v url.Values) { v.Set("role", "owner") },
-		"The password needs at least 12 characters": func(v url.Values) { v.Set("password", "short") },
-		"That is the default password":              func(v url.Values) { v.Set("password", "password") },
-		"There is a local account with that":        func(v url.Values) { v.Set("signin", "BOSS") },
+		"The sign-in name may contain only":           func(v url.Values) { v.Set("signin", "jo host") },
+		"The name must be 1 to 100":                   func(v url.Values) { v.Set("name", " ") },
+		"Choose a role":                               func(v url.Values) { v.Set("role", "owner") },
+		"The password must be at least 12 characters": func(v url.Values) { v.Set("password", "short") },
+		"That is the default password":                func(v url.Values) { v.Set("password", "password") },
+		"That sign-in name is already taken":          func(v url.Values) { v.Set("signin", "BOSS") },
 	} {
 		form := good()
 		edit(form)
 		code, body := create(form)
 		if strings.HasPrefix(want, "That is the default") {
 			// Too short before it is the default.
-			want = "The password needs at least"
+			want = "The password must be at least"
 		}
 		if code != http.StatusBadRequest || !strings.Contains(body, want) {
 			t.Errorf("%q: %d %s", want, code, body)
@@ -590,7 +590,7 @@ func TestTheUsersPage(t *testing.T) {
 	}
 
 	code, body := create(good())
-	if code != http.StatusOK || !strings.Contains(body, "The account jo.host is made") || !strings.Contains(body, "Jo &lt;b&gt;Host&lt;/b&gt;") || strings.Contains(body, "<b>Host") {
+	if code != http.StatusOK || !strings.Contains(body, "Account jo.host created") || !strings.Contains(body, "Jo &lt;b&gt;Host&lt;/b&gt;") || strings.Contains(body, "<b>Host") {
 		t.Fatalf("the new account: %d %s", code, body)
 	}
 	for _, want := range []string{"Temporary password", "Entra ID", "pat@example.com", "Local account", "<small>jo.host</small>", `<span class="tag">You</span>`} {
@@ -621,7 +621,7 @@ func TestTheUsersPage(t *testing.T) {
 		return w.Code, w.Body.String()
 	}
 	of := func(field string, id int64) string { return fmt.Sprintf("%s-%d", field, id) }
-	if code, body := save(url.Values{of("host", jo.ID): {"1"}, of("site", jo.ID): {"STL", "XYZ"}}); code != http.StatusOK || !strings.Contains(body, "The sites of Jo") {
+	if code, body := save(url.Values{of("host", jo.ID): {"1"}, of("site", jo.ID): {"STL", "XYZ"}}); code != http.StatusOK || !strings.Contains(body, "Sites saved for Jo") {
 		t.Errorf("sites: %d %s", code, body)
 	}
 	if jo, _ = f.store.User(ctx, jo.ID); !slices.Equal(jo.Sites, []string{"STL"}) {
@@ -639,13 +639,13 @@ func TestTheUsersPage(t *testing.T) {
 
 	// The phone is lost: an Administrator turns the factor off and gives a
 	// password, which signs Jo out everywhere.
-	if code, body := change(jo.ID, url.Values{"action": {"factor-off"}}); code != http.StatusOK || !strings.Contains(body, "The second factor of Jo") {
+	if code, body := change(jo.ID, url.Values{"action": {"factor-off"}}); code != http.StatusOK || !strings.Contains(body, "Two-factor authentication is off for Jo") {
 		t.Errorf("factor off: %d", code)
 	}
 	if code, body := change(jo.ID, url.Values{"action": {"password"}, "password": {"short"}}); code != http.StatusBadRequest || !strings.Contains(body, "at least 12") {
 		t.Errorf("a short password: %d", code)
 	}
-	if code, body := change(jo.ID, url.Values{"action": {"password"}, "password": {"a second password"}}); code != http.StatusOK || !strings.Contains(body, "The next sign-in has to choose a new one") {
+	if code, body := change(jo.ID, url.Values{"action": {"password"}, "password": {"a second password"}}); code != http.StatusOK || !strings.Contains(body, "A new one must be chosen at the next sign-in") {
 		t.Errorf("a given password: %d %s", code, body)
 	}
 	if w := f.request("GET", "/admin/visits", joSession, nil); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/admin/login" {
@@ -659,7 +659,7 @@ func TestTheUsersPage(t *testing.T) {
 	}
 
 	// Role, disabled and enabled.
-	if code, body := save(url.Values{of("role", jo.ID): {"host"}, of("role", boss.ID): {"administrator"}}); code != http.StatusOK || !strings.Contains(body, "Nothing was changed") {
+	if code, body := save(url.Values{of("role", jo.ID): {"host"}, of("role", boss.ID): {"administrator"}}); code != http.StatusOK || !strings.Contains(body, "No changes to save") {
 		t.Errorf("a table that is as it was: %d %s", code, body)
 	}
 	if code, _ := save(url.Values{of("role", jo.ID): {"administrator"}}); code != http.StatusOK {
@@ -686,19 +686,19 @@ func TestTheUsersPage(t *testing.T) {
 		id   int64
 		form url.Values
 	}{
-		"That is your own account":             {boss.ID, url.Values{"action": {"disable"}}},
-		"The password of that account is kept": {entra.ID, url.Values{"action": {"password"}, "password": {"a third password"}}},
-		"That cannot be done.":                 {jo.ID, url.Values{"action": {"role"}, "role": {"administrator"}}},
-		"That cannot be done":                  {jo.ID, url.Values{"action": {"delete"}}},
+		"You cannot disable your own account":       {boss.ID, url.Values{"action": {"disable"}}},
+		"password is managed by its sign-in source": {entra.ID, url.Values{"action": {"password"}, "password": {"a third password"}}},
+		"Unknown action.":                           {jo.ID, url.Values{"action": {"role"}, "role": {"administrator"}}},
+		"Unknown action":                            {jo.ID, url.Values{"action": {"delete"}}},
 	} {
 		if code, body := change(try.id, try.form); code != http.StatusBadRequest || !strings.Contains(body, want) {
 			t.Errorf("%q: %d %s", want, code, body)
 		}
 	}
 	for want, form := range map[string]url.Values{
-		"that is the last local Administrator": {of("role", boss.ID): {"host"}},
-		"is given where that account signs in": {of("role", entra.ID): {"host"}},
-		"Choose a role for":                    {of("role", jo.ID): {"owner"}},
+		"at least one local Administrator is required": {of("role", boss.ID): {"host"}},
+		"is managed by its sign-in source":             {of("role", entra.ID): {"host"}},
+		"Choose a role for":                            {of("role", jo.ID): {"owner"}},
 	} {
 		if code, body := save(form); code != http.StatusBadRequest || !strings.Contains(body, want) {
 			t.Errorf("%q: %d %s", want, code, body)

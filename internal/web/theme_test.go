@@ -77,15 +77,15 @@ func TestAThemeIsHeldToItsChoicesAndToContrast(t *testing.T) {
 		theme Theme
 		want  string
 	}{
-		{"corners that are a rule", edit(func(t *Theme) { t.Corners = "0}body{display:none" }), "the corners are square, soft or round"},
-		{"icons that are none", edit(func(t *Theme) { t.Icons = "outline" }), "the icons are duotone or mono"},
-		{"a tint below nothing", edit(func(t *Theme) { t.Tint = -1 }), "the tint is 0 to 40 percent"},
-		{"a tint that hides the drawing", edit(func(t *Theme) { t.Tint = 41 }), "the tint is 0 to 40 percent"},
-		{"a color by name", edit(func(t *Theme) { t.Light.Ink = "black" }), "every color of the light palette is written as #RRGGBB"},
-		{"a color of three digits", edit(func(t *Theme) { t.Dark.Accent = "#FFF" }), "every color of the dark palette is written as #RRGGBB"},
-		{"a color that closes the rule", edit(func(t *Theme) { t.Light.Surface = "#FFF;}*{" }), "every color of the light palette is written as #RRGGBB"},
-		{"ink nobody can read", edit(func(t *Theme) { t.Light.Ink = "#BBBBBB" }), "in the light palette the ink is too close to the surface to read"},
-		{"an accent nobody can see", edit(func(t *Theme) { t.Dark.Accent = "#1F2B3D" }), "in the dark palette the accent is too close to the surface to see"},
+		{"corners that are a rule", edit(func(t *Theme) { t.Corners = "0}body{display:none" }), "the corners must be square, soft or round"},
+		{"icons that are none", edit(func(t *Theme) { t.Icons = "outline" }), "the icons must be duotone or mono"},
+		{"a tint below nothing", edit(func(t *Theme) { t.Tint = -1 }), "the tint must be 0 to 40 percent"},
+		{"a tint that hides the drawing", edit(func(t *Theme) { t.Tint = 41 }), "the tint must be 0 to 40 percent"},
+		{"a color by name", edit(func(t *Theme) { t.Light.Ink = "black" }), "every color of the light palette must be written as #RRGGBB"},
+		{"a color of three digits", edit(func(t *Theme) { t.Dark.Accent = "#FFF" }), "every color of the dark palette must be written as #RRGGBB"},
+		{"a color that closes the rule", edit(func(t *Theme) { t.Light.Surface = "#FFF;}*{" }), "every color of the light palette must be written as #RRGGBB"},
+		{"ink nobody can read", edit(func(t *Theme) { t.Light.Ink = "#BBBBBB" }), "in the light palette the ink is too close to the surface"},
+		{"an accent nobody can see", edit(func(t *Theme) { t.Dark.Accent = "#1F2B3D" }), "in the dark palette the accent is too close to the surface"},
 	}
 	for _, test := range tests {
 		if err := test.theme.Valid(); err == nil || !strings.Contains(err.Error(), test.want) {

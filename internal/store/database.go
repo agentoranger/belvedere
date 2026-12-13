@@ -48,13 +48,13 @@ func DefaultTuning() Tuning {
 func (t Tuning) Valid() error {
 	switch {
 	case !slices.Contains(SynchronousModes, t.Synchronous):
-		return Refused("How sure a write is has to be one of FULL, EXTRA and NORMAL.")
+		return Refused("The synchronous setting must be FULL, EXTRA or NORMAL.")
 	case !slices.Contains(CacheSizes, t.CacheMB):
-		return Refused("The cache size is not one this page offers.")
+		return Refused("Unknown cache size.")
 	case t.BusySeconds < 1 || t.BusySeconds > 60:
-		return Refused("The wait for a lock has to be between 1 and 60 seconds.")
+		return Refused("The lock wait must be between 1 and 60 seconds.")
 	case !slices.Contains(CheckpointSizes, t.CheckpointPages):
-		return Refused("The checkpoint size is not one this page offers.")
+		return Refused("Unknown checkpoint size.")
 	}
 	return nil
 }
@@ -203,14 +203,14 @@ func (s *Store) Maintain(ctx context.Context, action string) (string, error) {
 			return "", err
 		}
 		if busy != 0 {
-			return "A reader held the write-ahead log, so only part of it was written back. It is safe to try again.", nil
+			return "Checkpoint incomplete: a reader held the write-ahead log. It is safe to try again.", nil
 		}
-		return "The write-ahead log was written back into the database file.", nil
+		return "Checkpoint complete.", nil
 	case Optimize:
 		if _, err := s.write.ExecContext(ctx, "PRAGMA optimize"); err != nil {
 			return "", err
 		}
-		return "SQLite looked at its tables and refreshed what its query planner needed.", nil
+		return "Optimization complete.", nil
 	case Check:
 		rows, err := s.write.QueryContext(ctx, "PRAGMA integrity_check(20)")
 		found, err := collect(rows, err, scanText)
@@ -218,9 +218,9 @@ func (s *Store) Maintain(ctx context.Context, action string) (string, error) {
 			return "", err
 		}
 		if len(found) == 1 && found[0] == "ok" {
-			return "The database file passed SQLite's check: every page and every index is whole.", nil
+			return "Integrity check passed.", nil
 		}
-		return "", Refused("SQLite found damage in the database file: " + strings.Join(found, "; ") + ". Restore the newest snapshot that verifies.")
+		return "", Refused("Integrity check failed: " + strings.Join(found, "; ") + ". Restore the newest snapshot that verifies.")
 	case Compact:
 		before, err := s.Database(ctx)
 		if err != nil {
@@ -236,7 +236,7 @@ func (s *Store) Maintain(ctx context.Context, action string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("The file was rebuilt: %d KB before, %d KB now.", before.Size/1024, after.Size/1024), nil
+		return fmt.Sprintf("Database compacted: %d KB before, %d KB after.", before.Size/1024, after.Size/1024), nil
 	}
 	return "", errors.Join(ErrNotFound, errors.New("no such upkeep"))
 }

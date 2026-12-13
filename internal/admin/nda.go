@@ -69,11 +69,11 @@ func (h *Handler) publishNDA(w http.ResponseWriter, r *http.Request, user store.
 		h.fail(w, r, err)
 		return
 	case text == "":
-		problem = "The text is empty."
+		problem = "The text cannot be empty."
 	case !utf8.ValidString(text):
-		problem = "The text is not valid text."
+		problem = "The text contains invalid characters."
 	case err == nil && current.Body == text:
-		problem = "That is the text already in use."
+		problem = "This text is already published."
 	}
 	// A refused text comes back to the form; a published one leaves it empty.
 	status, said, draft := http.StatusBadRequest, problem, text
@@ -84,7 +84,7 @@ func (h *Handler) publishNDA(w http.ResponseWriter, r *http.Request, user store.
 			return
 		}
 		web.Note(r.Context(), slog.Int64("nda", published.ID))
-		status, said, draft = http.StatusOK, "Version "+strconv.FormatInt(published.ID, 10)+" is published. Every idle kiosk shows it within a minute.", ""
+		status, said, draft = http.StatusOK, "Version "+strconv.FormatInt(published.ID, 10)+" published. Tablets update within a minute.", ""
 	}
 	page, err := h.ndaData(r)
 	if err != nil {

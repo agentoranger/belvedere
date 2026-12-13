@@ -77,7 +77,7 @@ const (
 // ValidMode reports what keeps a mode from being used.
 func ValidMode(mode string) error {
 	if mode != ModeLight && mode != ModeDark && mode != ModeAuto {
-		return errors.New("the mode is auto, light or dark")
+		return errors.New("the mode must be auto, light or dark")
 	}
 	return nil
 }
@@ -118,13 +118,13 @@ const (
 func (t Theme) Valid() error {
 	var errs []error
 	if t.Corners != "square" && t.Corners != "soft" && t.Corners != "round" {
-		errs = append(errs, errors.New("the corners are square, soft or round"))
+		errs = append(errs, errors.New("the corners must be square, soft or round"))
 	}
 	if t.Icons != "duotone" && t.Icons != "mono" {
-		errs = append(errs, errors.New("the icons are duotone or mono"))
+		errs = append(errs, errors.New("the icons must be duotone or mono"))
 	}
 	if t.Tint < 0 || t.Tint > 40 {
-		errs = append(errs, errors.New("the tint is 0 to 40 percent"))
+		errs = append(errs, errors.New("the tint must be 0 to 40 percent"))
 	}
 	for _, p := range []struct {
 		name string
@@ -134,14 +134,14 @@ func (t Theme) Valid() error {
 		accent, ok2 := parseColor(p.Accent)
 		surface, ok3 := parseColor(p.Surface)
 		if !ok1 || !ok2 || !ok3 {
-			errs = append(errs, fmt.Errorf("every color of the %s palette is written as #RRGGBB", p.name))
+			errs = append(errs, fmt.Errorf("every color of the %s palette must be written as #RRGGBB", p.name))
 			continue
 		}
 		if c := contrast(ink, surface); c < inkContrast {
-			errs = append(errs, fmt.Errorf("in the %s palette the ink is too close to the surface to read: a contrast of %.1f, where text needs %.1f", p.name, c, inkContrast))
+			errs = append(errs, fmt.Errorf("in the %s palette the ink is too close to the surface: contrast %.1f, text needs %.1f", p.name, c, inkContrast))
 		}
 		if c := contrast(accent, surface); c < accentContrast {
-			errs = append(errs, fmt.Errorf("in the %s palette the accent is too close to the surface to see: a contrast of %.1f, where it needs %.0f", p.name, c, float64(accentContrast)))
+			errs = append(errs, fmt.Errorf("in the %s palette the accent is too close to the surface: contrast %.1f, it needs %.0f", p.name, c, float64(accentContrast)))
 		}
 	}
 	return errors.Join(errs...)

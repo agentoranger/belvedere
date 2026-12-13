@@ -445,7 +445,7 @@ func TestTheProviderIsOnlyNeededToSignIn(t *testing.T) {
 	// A service that never reached its provider says so and tries again.
 	g := setup(t)
 	g.idp.Close()
-	if w := g.request("GET", "/admin/login/oidc", nil, nil); w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "could not be reached") {
+	if w := g.request("GET", "/admin/login/oidc", nil, nil); w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "Microsoft sign-in is unavailable") {
 		t.Errorf("a sign-in while the provider is down: %d %s", w.Code, w.Body)
 	}
 }
@@ -747,7 +747,7 @@ func TestSearch(t *testing.T) {
 		t.Error("the second site's guest of the 9th is not listed for the 9th there")
 	}
 	for _, target := range []string{"/admin/visits?from=yesterday", "/admin/visits?to=12/10/2026", "/admin/visits?site=XYZ"} {
-		if w := f.request("GET", target, session, nil); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "The search is not valid") {
+		if w := f.request("GET", target, session, nil); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Invalid search") {
 			t.Errorf("%s: %d", target, w.Code)
 		}
 	}
@@ -895,8 +895,8 @@ func TestPublishingAnNDAText(t *testing.T) {
 	}
 
 	refused := map[string]string{
-		"   \r\n ": "The text is empty",
-		"Keep it confidential.\r\n\r\nAll of it.\r\n": "That is the text already in use",
+		"   \r\n ": "The text cannot be empty",
+		"Keep it confidential.\r\n\r\nAll of it.\r\n": "This text is already published",
 	}
 	for text, want := range refused {
 		w := f.request("POST", "/admin/nda", session, url.Values{"text": {text}})
@@ -907,7 +907,7 @@ func TestPublishingAnNDAText(t *testing.T) {
 
 	f.now = start.Add(10 * time.Minute)
 	w := f.request("POST", "/admin/nda", session, url.Values{"text": {"  A newer text.\r\n\r\n<i>Second</i> paragraph.  "}})
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Version 2 is published.`) {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Version 2 published.`) {
 		t.Fatalf("publish: %d %s", w.Code, w.Body)
 	}
 	current, err := f.store.CurrentNDA(t.Context())
@@ -966,7 +966,7 @@ func TestKiosks(t *testing.T) {
 	}
 
 	w = f.request("POST", "/admin/kiosks/2/revoke", session, url.Values{})
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">The kiosk is revoked.`) {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Kiosk revoked.`) {
 		t.Fatalf("revoke: %d %s", w.Code, w.Body)
 	}
 	if _, err := f.store.KioskByToken(t.Context(), token); err == nil {
@@ -1017,7 +1017,7 @@ func TestVerifyAndTheAlertBanner(t *testing.T) {
 	for _, form := range []url.Values{
 		{"seq": {"2"}}, {"hash": {head.Hash}}, {"seq": {"two"}, "hash": {head.Hash}}, {"seq": {"2"}, "hash": {"xyz"}}, {"seq": {"0"}, "hash": {head.Hash}},
 	} {
-		if code, body := verify(form); code != http.StatusBadRequest || !strings.Contains(body, "A recorded head is") {
+		if code, body := verify(form); code != http.StatusBadRequest || !strings.Contains(body, "Enter an event number") {
 			t.Errorf("%v: %d", form, code)
 		}
 	}
@@ -1029,7 +1029,7 @@ func TestVerifyAndTheAlertBanner(t *testing.T) {
 	// cut short since, or so this recorded head says.
 	wrong := strings.Repeat("ab", 32)
 	code, body := verify(url.Values{"seq": {"2"}, "hash": {wrong}})
-	if code != http.StatusOK || !strings.Contains(body, "The record failed its check: 1 problem in 4 events") || !strings.Contains(body, "does not contain the recorded head 2 "+wrong) {
+	if code != http.StatusOK || !strings.Contains(body, "The record failed verification: 1 problem in 4 events") || !strings.Contains(body, "does not contain the recorded head 2 "+wrong) {
 		t.Errorf("verify against a head that is not there: %d %s", code, body)
 	}
 	if list := f.alerts.List(); len(list) != 1 || list[0] != web.ChainBroken {
@@ -1037,7 +1037,7 @@ func TestVerifyAndTheAlertBanner(t *testing.T) {
 	}
 	// The banner is on every page, in words, and only for a signed-in admin.
 	for _, target := range []string{"/admin/visits", "/admin/nda", "/admin/kiosks", "/admin/verify", "/admin/backup"} {
-		if page := f.request("GET", target, session, nil).Body.String(); !strings.Contains(page, `class="alert"`) || !strings.Contains(page, "The record failed its check. Run Verify") {
+		if page := f.request("GET", target, session, nil).Body.String(); !strings.Contains(page, `class="alert"`) || !strings.Contains(page, "The record failed verification. Run Verify") {
 			t.Errorf("%s shows no banner", target)
 		}
 	}

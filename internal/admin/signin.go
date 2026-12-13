@@ -54,7 +54,7 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 	// cannot make the count of names grow.
 	if !h.byAddress.Allow(web.ClientAddr(r), now) || !h.byName.Allow(name, now) {
 		web.Note(ctx, slog.String("refused", "too many sign-ins"))
-		h.reply(w, r, http.StatusTooManyRequests, "login", store.User{}, page, "Too many tries. Wait ten minutes, then try again.")
+		h.reply(w, r, http.StatusTooManyRequests, "login", store.User{}, page, "Too many attempts. Try again in 10 minutes.")
 		return
 	}
 
@@ -68,7 +68,7 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 		h.passwords.Waste(password)
 		if user, why, err = h.directory(r, name, password); errors.Is(err, auth.ErrUnavailable) {
 			web.Note(ctx, slog.String("error", err.Error()))
-			h.reply(w, r, http.StatusServiceUnavailable, "login", store.User{}, page, "Active Directory did not answer. Try again in a minute. A local account signs in regardless.")
+			h.reply(w, r, http.StatusServiceUnavailable, "login", store.User{}, page, "Active Directory is unavailable. Try again, or use a local account.")
 			return
 		} else if err != nil {
 			h.fail(w, r, err)
@@ -93,7 +93,7 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 	}
 	if why != "" {
 		web.Note(ctx, slog.String("refused", why))
-		h.reply(w, r, http.StatusUnauthorized, "login", store.User{}, page, "The name, the password or the code is not right.")
+		h.reply(w, r, http.StatusUnauthorized, "login", store.User{}, page, "Incorrect name, password or code.")
 		return
 	}
 	h.begin(w, r, user)

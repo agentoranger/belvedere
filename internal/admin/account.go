@@ -109,24 +109,24 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 	// What needs the current password or a code is counted, as a sign-in is:
 	// a session someone borrowed does not get to guess either.
 	case (action == "password" || action == "factor-off") && !h.byAccount.Allow(strconv.FormatInt(user.ID, 10), h.now()):
-		problem = "Too many tries. Wait ten minutes, then try again."
+		problem = "Too many attempts. Try again in 10 minutes."
 	case action == "password" && user.Source == store.SourceLocal:
 		password := r.PostFormValue("new")
 		switch {
 		case !h.passwords.Check(user.Password, r.PostFormValue("current")):
-			problem = "The current password is not right."
+			problem = "The current password is incorrect."
 		case password != r.PostFormValue("again"):
-			problem = "The new password and its repeat are not the same."
+			problem = "The new passwords do not match."
 		case auth.Acceptable(password) != "":
 			problem = auth.Acceptable(password)
 		case password == r.PostFormValue("current"):
-			problem = "That is the password the account has. Choose another."
+			problem = "The new password must differ from the current one."
 		default:
 			var stored string
 			if stored, err = h.passwords.Hash(password); err == nil {
 				err = h.store.SetUserPassword(ctx, user.ID, stored, false, web.Cookie(r, sessionCookie))
 			}
-			done = "The password is changed. Every other session of this account is signed out."
+			done = "Password changed. Your other sessions were signed out."
 		}
 	// An account still held to choose its password is not offered a second
 	// factor, so it cannot turn one on either.
@@ -134,12 +134,12 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 		var step int64
 		var ok bool
 		if key, err = auth.ParseKey(r.PostFormValue("key")); err != nil {
-			key, err, problem = nil, nil, "The form is out of date. Use the key shown now."
+			key, err, problem = nil, nil, "The form has expired. Use the key shown now."
 		} else if step, ok = auth.Verify(key, r.PostFormValue("code"), h.now(), 0); !ok {
-			problem = "That code does not belong to this key. Enter the code the app shows now."
+			problem = "Incorrect code. Enter the code your app shows now."
 		} else {
 			err = h.store.SetUserTOTP(ctx, user.ID, key, step)
-			done = "The second factor is on. The sign-in asks for its code from now on."
+			done = "Two-factor authentication is on. Sign-in now asks for a code."
 		}
 	case action == "factor-off" && len(user.TOTPKey) != 0:
 		ok, failed := h.secondFactor(r, user)
@@ -147,13 +147,13 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 		case failed != nil:
 			err = failed
 		case !ok:
-			problem = "That code is not right."
+			problem = "Incorrect code."
 		default:
 			err = h.store.SetUserTOTP(ctx, user.ID, nil, 0)
-			done = "The second factor is off."
+			done = "Two-factor authentication is off."
 		}
 	default:
-		problem = "That cannot be done for this account."
+		problem = "That action is not available for this account."
 	}
 	if err != nil {
 		h.fail(w, r, err)

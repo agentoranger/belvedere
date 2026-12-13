@@ -30,13 +30,13 @@ func (h *Handler) notSignedIn(w http.ResponseWriter, r *http.Request, code int, 
 
 func (h *Handler) providerDown(w http.ResponseWriter, r *http.Request, err error) {
 	web.Note(r.Context(), slog.String("error", err.Error()))
-	h.notSignedIn(w, r, http.StatusServiceUnavailable, "The sign-in service could not be reached. Try again in a minute, or sign in with a local account.")
+	h.notSignedIn(w, r, http.StatusServiceUnavailable, "Microsoft sign-in is unavailable. Try again, or use a local account.")
 }
 
 // sourceOff answers a sign-in through Entra ID while that source is off.
 func (h *Handler) sourceOff(w http.ResponseWriter, r *http.Request) {
 	web.Note(r.Context(), slog.String("refused", "sign-in through Entra ID is off"))
-	h.notSignedIn(w, r, http.StatusNotFound, "Sign-in through Microsoft is turned off.")
+	h.notSignedIn(w, r, http.StatusNotFound, "Microsoft sign-in is turned off.")
 }
 
 // login starts the sign-in through Entra ID. The state, the nonce and the
@@ -61,7 +61,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 // log line says which check failed.
 func (h *Handler) refuse(w http.ResponseWriter, r *http.Request, why string) {
 	web.Note(r.Context(), slog.String("refused", why))
-	h.notSignedIn(w, r, http.StatusBadRequest, "The sign-in did not complete: it was interrupted or took too long. Sign in again.")
+	h.notSignedIn(w, r, http.StatusBadRequest, "The sign-in was interrupted or timed out. Sign in again.")
 }
 
 // callback finishes the sign-in through Entra ID: it validates the state,
@@ -98,7 +98,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, auth.ErrNoRole):
 		web.Note(ctx, slog.String("admin", id.Name), slog.String("refused", "neither app role"))
 		h.say(w, r, http.StatusForbidden, store.User{}, "Not allowed",
-			message{Text: "Your account holds neither role of the visitor kiosk."})
+			message{Text: "Your account has no role in the visitor kiosk."})
 		return
 	case err != nil:
 		h.providerDown(w, r, err)

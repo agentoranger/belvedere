@@ -51,7 +51,7 @@ func with(form url.Values, changes ...string) url.Values {
 
 func (f *fixture) save(session map[string]string, form url.Values) {
 	f.t.Helper()
-	if w := f.request("POST", "/admin/backup", session, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">The backup settings were saved.`) {
+	if w := f.request("POST", "/admin/backup", session, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Backup settings saved.`) {
 		f.t.Fatalf("saving the backup settings: %d %s", w.Code, w.Body)
 	}
 }
@@ -171,18 +171,18 @@ func TestBackupSettings(t *testing.T) {
 	// typed, and stores nothing.
 	saved := f.backups.Settings()
 	refusals := map[string]url.Values{
-		"The SSH host may hold":   with(sshForm, "ssh_host", "-oProxyCommand=id"),
-		"The SSH user may hold":   with(sshForm, "ssh_user", "kiosk;id"),
-		"The SSH folder may hold": with(sshForm, "ssh_folder", "back ups"),
-		"The SSH port is a":       with(sshForm, "ssh_port", "ssh"),
-		"The SSH host is needed":  with(sshForm, "ssh_host", " "),
-		"The SMB share may hold":  with(smbForm, "smb_share", "Back$(id)ups"),
-		"The SMB server may hold": with(smbForm, "smb_server", "files.example.com/../x"),
-		"The SMB password is":     with(smbForm, "smb_password", ""),
-		"The SMB password may be": with(smbForm, "smb_password", "two\nlines"),
-		"Choose a schedule":       with(sshForm, "schedule", "hourly"),
-		"The time of day is":      with(sshForm, "time", "noon"),
-		"Choose a destination":    with(sshForm, "destination", "ftp"),
+		"The SSH host may contain only":   with(sshForm, "ssh_host", "-oProxyCommand=id"),
+		"The SSH user may contain only":   with(sshForm, "ssh_user", "kiosk;id"),
+		"The SSH folder may contain only": with(sshForm, "ssh_folder", "back ups"),
+		"The SSH port must be":            with(sshForm, "ssh_port", "ssh"),
+		"The SSH host is required":        with(sshForm, "ssh_host", " "),
+		"The SMB share may contain only":  with(smbForm, "smb_share", "Back$(id)ups"),
+		"The SMB server may contain only": with(smbForm, "smb_server", "files.example.com/../x"),
+		"The SMB password is":             with(smbForm, "smb_password", ""),
+		"The SMB password must be":        with(smbForm, "smb_password", "two\nlines"),
+		"Choose a schedule":               with(sshForm, "schedule", "hourly"),
+		"The time of day must be":         with(sshForm, "time", "noon"),
+		"Choose a destination":            with(sshForm, "destination", "ftp"),
 	}
 	for want, form := range refusals {
 		w := f.request("POST", "/admin/backup", session, form)
@@ -273,7 +273,7 @@ func TestBackUpNow(t *testing.T) {
 	f.save(session, sshForm)
 
 	w := f.request("POST", "/admin/backup/run", session, url.Values{})
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">The backup was made.`) {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Backup complete.`) {
 		t.Fatalf("back up now: %d %s", w.Code, w.Body)
 	}
 	page := f.backupPage(session)
@@ -296,14 +296,14 @@ func TestBackUpNow(t *testing.T) {
 
 	f.copyFails = errors.New("exit status 255")
 	w = f.request("POST", "/admin/backup/run", session, url.Values{})
-	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "The backup failed.") ||
+	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "Backup failed.") ||
 		!strings.Contains(w.Body.String(), "It failed: scp: exit status 255: Connection refused") {
 		t.Errorf("a failed backup: %d %s", w.Code, w.Body)
 	}
 	if list := f.alerts.List(); len(list) != 1 || list[0] != web.BackupFailed {
 		t.Errorf("alerts after a failed backup: %v", list)
 	}
-	if page := f.request("GET", "/admin/visits", session, nil).Body.String(); !strings.Contains(page, "The last backup failed. The Backups page says why.") {
+	if page := f.request("GET", "/admin/visits", session, nil).Body.String(); !strings.Contains(page, "The last backup failed. See the Backups page.") {
 		t.Error("no banner after a failed backup")
 	}
 	if !strings.Contains(f.logs.String(), `"route":"POST /admin/backup/run","status":500`) || !strings.Contains(f.logs.String(), `"error":"scp: exit status 255: Connection refused"`) {
@@ -434,12 +434,12 @@ func TestRestoreFromAFile(t *testing.T) {
 		code    int
 		want    string
 	}{
-		{"without the host name", "", snapshot, 400, "Nothing was restored: type visitor.example.com to confirm."},
-		{"with another name", "visitor.example.org", snapshot, 400, "Nothing was restored: type visitor.example.com to confirm."},
-		{"a file that is no database", host, bytes.Repeat([]byte("no database "), 500), 422, "Nothing was restored. The file is not a whole SQLite database"},
-		{"an empty file", host, nil, 422, "Nothing was restored. The file is not a database of this kiosk"},
-		{"a snapshot without a trigger", host, noTrigger, 422, "Nothing was restored. The file&#39;s schema is not the one this kiosk makes: the trigger event_no_delete is missing."},
-		{"a file past the limit", host, make([]byte, 2<<20), 413, "Nothing was restored: the file is larger than 64 MB."},
+		{"without the host name", "", snapshot, 400, "Not restored. Type visitor.example.com to confirm."},
+		{"with another name", "visitor.example.org", snapshot, 400, "Not restored. Type visitor.example.com to confirm."},
+		{"a file that is no database", host, bytes.Repeat([]byte("no database "), 500), 422, "Not restored. The file is not an intact SQLite database"},
+		{"an empty file", host, nil, 422, "Not restored. The file is not a visitor kiosk database"},
+		{"a snapshot without a trigger", host, noTrigger, 422, "Not restored. The file&#39;s schema does not match: the trigger event_no_delete is missing."},
+		{"a file past the limit", host, make([]byte, 2<<20), 413, "Not restored. The file is larger than 64 MB."},
 	}
 	for _, tt := range refusals {
 		w := f.upload(session, tt.confirm, tt.file)
@@ -461,7 +461,7 @@ func TestRestoreFromAFile(t *testing.T) {
 	// The snapshot itself is taken. The host name is no secret, and its
 	// case is not held against whoever types it.
 	w := f.upload(session, " Visitor.Example.COM ", snapshot)
-	if w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), "The database is being replaced") || f.restarts != 1 {
+	if w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), "Replacing the database") || f.restarts != 1 {
 		t.Fatalf("the restore: %d, %d restarts: %s", w.Code, f.restarts, w.Body)
 	}
 	if !strings.Contains(f.logs.String(), `"admin":"admin@example.com","user":1,"staged":"restore"`) {
@@ -506,7 +506,7 @@ func TestRestoreFromAFile(t *testing.T) {
 	if _, err := s.Record(ctx, id(2)); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("the visit after the snapshot: %v", err)
 	}
-	// Every admin signs in again.
+	// Everyone must sign in again.
 	if _, err := s.Session(ctx, session["__Host-admin"], f.now); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("the session after the restore: %v", err)
 	}
@@ -544,7 +544,7 @@ func TestReset(t *testing.T) {
 
 	for _, confirm := range []string{"", "yes", "visitor.example.org"} {
 		w := f.request("POST", "/admin/backup/reset", session, url.Values{"confirm": {confirm}})
-		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Nothing was reset: type visitor.example.com to confirm.") {
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Not reset. Type visitor.example.com to confirm.") {
 			t.Errorf("a reset confirmed with %q: %d %s", confirm, w.Code, w.Body)
 		}
 	}
@@ -553,7 +553,7 @@ func TestReset(t *testing.T) {
 	}
 
 	w := f.request("POST", "/admin/backup/reset", session, url.Values{"confirm": {host}})
-	if w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), "Every account is gone with it") || f.restarts != 1 {
+	if w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), "All accounts were removed") || f.restarts != 1 {
 		t.Fatalf("the reset: %d, %d restarts: %s", w.Code, f.restarts, w.Body)
 	}
 	if !strings.Contains(f.logs.String(), `"admin":"admin@example.com","user":1,"staged":"reset"`) {

@@ -118,8 +118,8 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 	// Nobody locks themselves out: the names are taken only from a browser
 	// that reached this page under one of them.
 	if clean.Restrict && !slices.Contains(clean.Names, hostOf(r)) {
-		refuse("You reached this page as " + hostOf(r) + ", which is not one of the names. Saving that would shut this browser out. Add " +
-			hostOf(r) + " to the names, or open this page under one of them and save there.")
+		refuse("Not saved. This page was opened as " + hostOf(r) + ", which is not one of the names. Add " +
+			hostOf(r) + " to the names, or open this page under one of them.")
 		return
 	}
 	err = h.system.SaveWeb(clean)
@@ -132,8 +132,8 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 		return
 	}
 	changed(r, "web server")
-	said := "Saved. The web server takes the change within a minute and starts again, which drops this page's connection for a second or two. " +
-		"If it does not come up with the change, what there was before is put back, and this page says why."
+	said := "Settings saved. The web server restarts within a minute. " +
+		"If it fails to start, the previous settings are restored."
 	if leaf, _ := h.system.Served(); leaf != nil && clean.Restrict {
 		var bare []string
 		for _, name := range clean.Names {
@@ -142,7 +142,7 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 			}
 		}
 		if len(bare) > 0 {
-			said += " The certificate does not cover " + strings.Join(bare, ", ") + ": a browser warns there until it does."
+			said += " The certificate does not cover " + strings.Join(bare, ", ") + ", so browsers will warn there."
 		}
 	}
 	h.reply(w, r, http.StatusOK, "web", user, h.webData(r, clean), said)
@@ -207,8 +207,7 @@ func (h *Handler) offer(w http.ResponseWriter, r *http.Request, user store.User,
 	changed(r, "certificate "+certs.Describe(bundle.Leaf, bundle.Chain).Fingerprint)
 	page := h.certificateData(r)
 	page.Notes = notes
-	h.reply(w, r, http.StatusOK, "certificate", user, page, what+" The web server takes it within a minute and starts again, which drops this page's connection for a second or two. "+
-		"This page then shows the certificate that is served, and says so if this one was not taken.")
+	h.reply(w, r, http.StatusOK, "certificate", user, page, what+" The web server restarts within a minute.")
 	return true
 }
 
@@ -221,7 +220,7 @@ func (h *Handler) uploadCertificate(w http.ResponseWriter, r *http.Request, user
 	}
 	form, err := newUpload(r)
 	if err != nil {
-		refuse(http.StatusBadRequest, "The form did not arrive as a file upload.")
+		refuse(http.StatusBadRequest, "The upload could not be read. Try again.")
 		return
 	}
 	var files [][]byte
@@ -242,24 +241,24 @@ func (h *Handler) uploadCertificate(w http.ResponseWriter, r *http.Request, user
 			continue
 		}
 		if len(files) == maxCertificateFiles {
-			refuse(http.StatusRequestEntityTooLarge, fmt.Sprintf("Nothing was taken: one upload holds %d files at most.", maxCertificateFiles))
+			refuse(http.StatusRequestEntityTooLarge, fmt.Sprintf("Upload at most %d files at a time.", maxCertificateFiles))
 			return
 		}
 		files = append(files, body)
 	}
 	if len(files) == 0 {
-		refuse(http.StatusBadRequest, "Choose the certificate's file or files first.")
+		refuse(http.StatusBadRequest, "Choose the certificate file or files to upload.")
 		return
 	}
 	// A password is taken as it was typed, spaces and all.
 	bundle, notes, err := certs.Parse(files, form.fields["password"], h.now())
-	what := "The certificate was checked and handed to the web server."
+	what := "Certificate accepted."
 	// A certificate without a key is the answer to the request that waits.
 	paired := false
 	if errors.Is(err, certs.ErrNoKey) {
 		if _, key, ok := h.system.Pending(); ok {
 			bundle, notes, err = certs.Pair(files, key, h.now())
-			what, paired = "The certificate was joined to the key of the signing request and handed to the web server.", true
+			what, paired = "Certificate accepted and paired with the signing request's key.", true
 		}
 	}
 	if problem, ok := wordsOf[certs.Problem](err); ok {
@@ -296,7 +295,7 @@ func (h *Handler) selfSign(w http.ResponseWriter, r *http.Request, user store.Us
 		h.fail(w, r, err)
 		return
 	}
-	h.offer(w, r, user, bundle, nil, "A certificate was made for those names and handed to the web server.")
+	h.offer(w, r, user, bundle, nil, "Self-signed certificate created.")
 }
 
 // requestCertificate makes a key that stays here and a request for an
@@ -319,7 +318,7 @@ func (h *Handler) requestCertificate(w http.ResponseWriter, r *http.Request, use
 		return
 	}
 	changed(r, "certificate request")
-	h.reply(w, r, http.StatusOK, "certificate", user, h.certificateData(r), "The request is below. Its key stays on this installation and is shown nowhere.")
+	h.reply(w, r, http.StatusOK, "certificate", user, h.certificateData(r), "Signing request created. Its key never leaves this installation.")
 }
 
 func (h *Handler) dropRequest(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -328,7 +327,7 @@ func (h *Handler) dropRequest(w http.ResponseWriter, r *http.Request, user store
 		return
 	}
 	changed(r, "certificate request dropped")
-	h.reply(w, r, http.StatusOK, "certificate", user, h.certificateData(r), "The request and its key were removed.")
+	h.reply(w, r, http.StatusOK, "certificate", user, h.certificateData(r), "Signing request and key removed.")
 }
 
 // downloadRequest sends the signing request as a file, for an authority's
@@ -336,7 +335,7 @@ func (h *Handler) dropRequest(w http.ResponseWriter, r *http.Request, user store
 func (h *Handler) downloadRequest(w http.ResponseWriter, r *http.Request, user store.User) {
 	request, _, ok := h.system.Pending()
 	if !ok {
-		h.say(w, r, http.StatusNotFound, user, "No request", message{Text: "No signing request is waiting.", Link: CertificatePath, LinkText: "Back to the certificate"})
+		h.say(w, r, http.StatusNotFound, user, "No signing request", message{Text: "No signing request is pending.", Link: CertificatePath, LinkText: "Back to the certificate"})
 		return
 	}
 	w.Header().Set("Content-Type", "application/pkcs10")
@@ -431,9 +430,9 @@ func (h *Handler) saveUpdates(w http.ResponseWriter, r *http.Request, user store
 		return
 	}
 	changed(r, "update schedule")
-	said := "The schedule was saved."
+	said := "Schedule saved."
 	if !wanted.Automatic {
-		said = "Automatic updates are off. Nothing is updated, the system's packages included, until someone presses Update now."
+		said = "Automatic updates are off. Nothing updates, system packages included, until Update now is pressed."
 	}
 	h.reply(w, r, http.StatusOK, "updates", user, h.updatesData(h.system.Request().Updates), said)
 }
@@ -443,17 +442,17 @@ func (h *Handler) saveUpdates(w http.ResponseWriter, r *http.Request, user store
 // Updates page then follows it. While one is under way a second is not asked
 // for: it would only start when the first is done.
 func (h *Handler) updateNow(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.startRun(w, r, user, h.system.UpdateNow, "update now", "An update run was asked for. It starts within seconds, and this page follows it.")
+	h.startRun(w, r, user, h.system.UpdateNow, "update now", "Update started. This page shows its progress.")
 }
 
 func (h *Handler) checkForUpdates(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.startRun(w, r, user, h.system.CheckNow, "check for updates", "A look for updates was asked for. It starts within seconds, and this page follows it.")
+	h.startRun(w, r, user, h.system.CheckNow, "check for updates", "Checking for updates. This page shows the progress.")
 }
 
 func (h *Handler) startRun(w http.ResponseWriter, r *http.Request, user store.User, ask func() error, what, said string) {
 	code := http.StatusOK
 	if h.system.Progress(h.now()).Busy {
-		code, said = http.StatusConflict, "A run is under way already. This page follows it."
+		code, said = http.StatusConflict, "A run is already in progress."
 	} else if err := ask(); err != nil {
 		h.fail(w, r, err)
 		return
@@ -519,7 +518,7 @@ func (h *Handler) saveDatabase(w http.ResponseWriter, r *http.Request, user stor
 		return
 	}
 	changed(r, "database tuning")
-	h.showDatabase(w, r, user, http.StatusOK, "Saved. The database is opened with it at the service's next start.", nil)
+	h.showDatabase(w, r, user, http.StatusOK, "Settings saved. They apply at the next service restart.", nil)
 }
 
 func (h *Handler) maintainDatabase(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -534,7 +533,7 @@ func (h *Handler) maintainDatabase(w http.ResponseWriter, r *http.Request, user 
 		web.Note(r.Context(), slog.String("database", action), slog.String("found", string(refused)))
 		h.showDatabase(w, r, user, http.StatusInternalServerError, string(refused), nil)
 	case errors.Is(err, store.ErrNotFound):
-		h.showDatabase(w, r, user, http.StatusBadRequest, "That is not one of the page's buttons.", nil)
+		h.showDatabase(w, r, user, http.StatusBadRequest, "Unknown action.", nil)
 	case err != nil:
 		h.fail(w, r, err)
 	default:
@@ -548,7 +547,7 @@ func (h *Handler) maintainDatabase(w http.ResponseWriter, r *http.Request, user 
 func (h *Handler) restartService(w http.ResponseWriter, r *http.Request, user store.User) {
 	changed(r, "restart")
 	h.say(w, r, http.StatusAccepted, user, "The service is restarting", message{
-		Text: "It is back within a few seconds. Sessions stay, and so does every tablet's page.",
+		Text: "It will be back in a few seconds. Sessions and tablets are not affected.",
 		Link: "/admin/database", LinkText: "Back to the database",
 	})
 	h.restart()

@@ -110,7 +110,7 @@ func TestStageRestoreRefuses(t *testing.T) {
 			if err := os.WriteFile(path, bytes.Repeat([]byte("not a database "), 1000), 0o600); err != nil {
 				t.Fatal(err)
 			}
-		}, "integrity check failed"},
+		}, "not an intact SQLite database"},
 		{"a snapshot cut short", func(t *testing.T, path string) {
 			info, err := os.Stat(path)
 			if err != nil {
@@ -119,16 +119,16 @@ func TestStageRestoreRefuses(t *testing.T) {
 			if err := os.Truncate(path, info.Size()/2); err != nil {
 				t.Fatal(err)
 			}
-		}, "integrity check failed"},
+		}, "not an intact SQLite database"},
 		{"the database of another program", func(t *testing.T, path string) {
 			if err := os.Remove(path); err != nil {
 				t.Fatal(err)
 			}
 			edit(t, path, "CREATE TABLE notes (body TEXT)")
-		}, "does not carry the kiosk's application id"},
+		}, "not a visitor kiosk database"},
 		{"a schema newer than this kiosk knows", func(t *testing.T, path string) {
 			edit(t, path, "PRAGMA user_version = 99")
-		}, "version 99 and this kiosk knows up to version"},
+		}, "version 99, newer than this kiosk's version"},
 		{"a schema without one of its triggers", func(t *testing.T, path string) {
 			edit(t, path, "DROP TRIGGER event_no_delete")
 		}, "the trigger event_no_delete is missing"},
@@ -138,23 +138,23 @@ func TestStageRestoreRefuses(t *testing.T) {
 		}, "the trigger event_no_update was changed"},
 		{"a schema with something added", func(t *testing.T, path string) {
 			edit(t, path, "CREATE TABLE extra (id INTEGER PRIMARY KEY)")
-		}, "the table extra does not belong"},
+		}, "the table extra is unexpected"},
 		// One string, so that the pragma and the trigger are one connection's.
 		{"a trigger under a name SQLite keeps for itself", func(t *testing.T, path string) {
 			edit(t, path, "PRAGMA writable_schema = ON; CREATE TRIGGER sqlite_extra AFTER INSERT ON event BEGIN SELECT 1; END")
-		}, "the trigger sqlite_extra does not belong"},
+		}, "the trigger sqlite_extra is unexpected"},
 		{"an event that cannot be read", func(t *testing.T, path string) {
 			past(t, path, "event_no_update", "UPDATE event SET at = 'never' WHERE seq = 1")
-		}, "failed its check: the record could not be read to its end"},
+		}, "failed verification: the record could not be read to its end"},
 		{"an event that was edited", func(t *testing.T, path string) {
 			past(t, path, "event_no_update", "UPDATE event SET site = 'STL' WHERE seq = 1")
-		}, "failed its check: the chain is broken: event 1 was changed after it was written"},
+		}, "failed verification: the chain is broken: event 1 was changed after it was written"},
 		{"a visitor's details that were edited", func(t *testing.T, path string) {
 			past(t, path, "visitor_detail_no_update", "UPDATE visitor_detail SET name = 'Somebody Else'")
-		}, "failed its check: the details of visit " + id(1) + " were changed after check-in"},
+		}, "failed verification: the details of visit " + id(1) + " were changed after check-in"},
 		{"a chain cut short", func(t *testing.T, path string) {
 			past(t, path, "event_no_delete", "DELETE FROM event WHERE seq = 1")
-		}, "failed its check"},
+		}, "failed verification"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -266,7 +266,7 @@ func TestRestore(t *testing.T) {
 	if _, err := s.KioskByToken(ctx, f.token); err != nil {
 		t.Errorf("the kiosk the snapshot knew: %v", err)
 	}
-	// Every admin signs in again.
+	// Everyone must sign in again.
 	var sessions int
 	if err := s.read.QueryRow("SELECT COUNT(*) FROM admin_session").Scan(&sessions); err != nil || sessions != 0 {
 		t.Errorf("%d sessions, %v", sessions, err)

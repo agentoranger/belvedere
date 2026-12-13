@@ -55,11 +55,11 @@ func TestTheTabletsFirstPageFromTheAppearancePage(t *testing.T) {
 		t.Error("the tablets are not told of the welcome message")
 	}
 	if w := f.request("POST", "/admin/appearance/welcome", session, url.Values{"welcome": {strings.Repeat("a", 201)}}); w.Code != http.StatusBadRequest ||
-		!strings.Contains(w.Body.String(), "200 characters at most") {
+		!strings.Contains(w.Body.String(), "at most 200 characters") {
 		t.Errorf("a welcome message that is too long: %d", w.Code)
 	}
 	w = f.request("POST", "/admin/appearance/welcome", session, url.Values{"welcome": {" "}})
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "There is no welcome message now.") || f.settings.Get().Welcome != "" {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Welcome message removed.") || f.settings.Get().Welcome != "" {
 		t.Errorf("no welcome message: %d %q", w.Code, f.settings.Get().Welcome)
 	}
 
@@ -69,7 +69,7 @@ func TestTheTabletsFirstPageFromTheAppearancePage(t *testing.T) {
 	w = f.sendMedia(session, media.Logo, []byte(testLogo))
 	body := w.Body.String()
 	address := regexp.MustCompile(`<img src="(/media/logo-[0-9a-f]{16}\.svg)"`).FindStringSubmatch(body)
-	if w.Code != http.StatusOK || address == nil || !strings.Contains(body, "The file was checked and is in use.") || !strings.Contains(body, "xml, 1 KB") {
+	if w.Code != http.StatusOK || address == nil || !strings.Contains(body, "File uploaded.") || !strings.Contains(body, "xml, 1 KB") {
 		t.Fatalf("a logo: %d %s", w.Code, body)
 	}
 	if f.settings.Get().Look == look || f.settings.Get().Media.Logo.URL() != address[1] {
@@ -92,7 +92,7 @@ func TestTheTabletsFirstPageFromTheAppearancePage(t *testing.T) {
 		{media.Logo, "A logo is a PNG, an SVG or a GIF file.", []byte("MZ, not a picture")},
 		{media.LogoDark, "The file is XML, but not an SVG.", []byte(`<html xmlns="http://www.w3.org/1999/xhtml"><script>alert(1)</script></html>`)},
 		{media.Background, "A background is a PNG, JPEG or GIF picture", []byte(testLogo)},
-		{"../logo", "There is no such place for a file.", []byte(testLogo)},
+		{"../logo", "Unknown upload target.", []byte(testLogo)},
 		{media.Logo, "Choose a file to upload.", nil},
 	} {
 		w := f.sendMedia(session, test.slot, test.file)
@@ -109,7 +109,7 @@ func TestTheTabletsFirstPageFromTheAppearancePage(t *testing.T) {
 	// page then plays a video.
 	video := append([]byte("\x1a\x45\xdf\xa3\x9fB\x82\x84webm"), make([]byte, 100)...)
 	w = f.sendBackground(session, "none", "#000000", video)
-	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, `<video src="/media/background-`) || !strings.Contains(body, "is the background now") ||
+	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, `<video src="/media/background-`) || !strings.Contains(body, "Background uploaded.") ||
 		strings.Count(body, "<button") != strings.Count(page, "<button")+1 || f.settings.Get().Background != settings.BackgroundMedia {
 		t.Errorf("a video: %d", w.Code)
 	}
@@ -145,7 +145,7 @@ func TestTheTabletsFirstPageFromTheAppearancePage(t *testing.T) {
 
 	// Removed, the logo is gone from the page and from its address.
 	w = f.request("POST", "/admin/appearance/media/remove", session, url.Values{"slot": {media.Logo}})
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "The file was removed.") || strings.Contains(w.Body.String(), address[1]) {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "File removed.") || strings.Contains(w.Body.String(), address[1]) {
 		t.Errorf("removing the logo: %d", w.Code)
 	}
 	if f.request("GET", address[1], nil, nil).Code != http.StatusNotFound || !f.settings.Get().Media.Background.Video {

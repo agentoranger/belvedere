@@ -224,7 +224,7 @@ for offer in 'echo not-a-certificate >offer.pem' 'ln -s /etc/shadow offer.pem' '
   in_kiosk "su -s /bin/sh visitor -c 'cd /var/lib/visitor/system && $offer'"
   in_kiosk "for try in \$(seq 20); do [ -e /var/lib/visitor/system/offer.pem ] || [ -L /var/lib/visitor/system/offer.pem ] || exit 0; sleep 1; done; exit 1" ||
     no "what was handed over still lies in the data directory ($offer)"
-  in_kiosk "for try in \$(seq 20); do grep -q 'The certificate was not taken' /var/lib/visitor-update/system.json 2>/dev/null && exit 0; sleep 1; done; exit 1" ||
+  in_kiosk "for try in \$(seq 20); do grep -q 'Certificate rejected' /var/lib/visitor-update/system.json 2>/dev/null && exit 0; sleep 1; done; exit 1" ||
     no "root does not say that it refused ($offer)"
 done
 [ "$(in_kiosk 'sha256sum </etc/visitor/tls/cert.pem; sha256sum </etc/visitor/tls/key.pem')" = "$certificate_before" ] ||
