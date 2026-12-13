@@ -366,10 +366,11 @@ type updatesPage struct {
 	Version string
 	Updates system.Updates
 	Days    []choice
-	Hours   []hour
-	// Next is when the schedule next starts a run, and Zone the clock that
-	// is read on.
-	Next, Zone string
+	Hours   []numberChoice
+	Delays  []numberChoice
+	// Next is when the schedule next starts a run, Later the most its random
+	// delay adds to that, and Zone the clock that is read on.
+	Next, Later, Zone string
 	// Started is when a run was last started from the schedule or this page.
 	Started string
 	// Notes is what the last run left, and Failed whether it failed.
@@ -385,10 +386,22 @@ type updatesPage struct {
 	Answer   answer
 }
 
-type hour struct {
+// numberChoice is one number of a list, in words, and whether it is the chosen one.
+type numberChoice struct {
 	Value int
 	Label string
 	On    bool
+}
+
+// minutesWords says a number of minutes as a person would.
+func minutesWords(minutes int) string {
+	switch {
+	case minutes == 60:
+		return "1 hour"
+	case minutes%60 == 0:
+		return fmt.Sprintf("%d hours", minutes/60)
+	}
+	return fmt.Sprintf("%d minutes", minutes)
 }
 
 func (h *Handler) updatesData(updates system.Updates) updatesPage {
@@ -405,7 +418,17 @@ func (h *Handler) updatesData(updates system.Updates) updatesPage {
 		Notes: notes, Answer: h.answer(),
 	}
 	for value := range 24 {
-		page.Hours = append(page.Hours, hour{Value: value, Label: time.Date(2000, 1, 1, value, 0, 0, 0, time.UTC).Format("3:04 PM"), On: value == updates.Hour})
+		page.Hours = append(page.Hours, numberChoice{Value: value, Label: time.Date(2000, 1, 1, value, 0, 0, 0, time.UTC).Format("3:04 PM"), On: value == updates.Hour})
+	}
+	for _, minutes := range system.Delays {
+		label := "None"
+		if minutes > 0 {
+			label = "Up to " + minutesWords(minutes)
+		}
+		page.Delays = append(page.Delays, numberChoice{Value: minutes, Label: label, On: minutes == updates.Delay})
+	}
+	if updates.Delay > 0 {
+		page.Later = minutesWords(updates.Delay)
 	}
 	if next, ok := updates.Next(h.now().In(zone)); ok {
 		page.Next = next.Format("Monday, January 2 at 3:04 PM MST")
@@ -436,7 +459,7 @@ func (h *Handler) updatesPage(w http.ResponseWriter, r *http.Request, user store
 }
 
 func (h *Handler) saveUpdates(w http.ResponseWriter, r *http.Request, user store.User) {
-	wanted := system.Updates{Automatic: r.PostForm.Get("automatic") == "on", Hour: number(r, "hour"), Days: r.PostForm["day"]}
+	wanted := system.Updates{Automatic: r.PostForm.Get("automatic") == "on", Hour: number(r, "hour"), Delay: number(r, "delay"), Days: r.PostForm["day"]}
 	err := h.system.SaveUpdates(wanted)
 	if problem, ok := wordsOf[certs.Problem](err); ok {
 		h.reply(w, r, http.StatusBadRequest, "updates", user, h.updatesData(wanted), problem)

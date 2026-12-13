@@ -132,6 +132,7 @@ func TestTheSchedule(t *testing.T) {
 		"Unknown day of the week": {Automatic: true, Days: []string{"someday"}},
 		"between 0 and 23":        {Automatic: true, Hour: 24, Days: []string{"mon"}},
 		"at least one day":        {Automatic: true, Hour: 2},
+		"Unknown random delay":    {Automatic: true, Hour: 2, Delay: 45, Days: []string{"mon"}},
 	} {
 		if _, err := updates.Clean(); !strings.Contains(problem(err), want) {
 			t.Errorf("%s: %v", want, err)
@@ -197,6 +198,14 @@ func TestTheServicesSide(t *testing.T) {
 	for _, bad := range []string{`{"serial":1,"web":{"groups":["x25519"],"extra":true}}`, `{"serial":1,"shell":"rm"}`, `{"serial":-1}`, `{"serial":1,"update_now":2,"web":{"groups":["x25519"]}}`, `{"serial":1,"check":2,"web":{"groups":["x25519"]}}`, `nothing`, `{"serial":1}{"serial":2}`, `{"serial":1}}`} {
 		if _, err := ReadRequest([]byte(bad)); err == nil {
 			t.Errorf("read as a request: %s", bad)
+		}
+	}
+	// A request from before the delay could be chosen keeps the half hour
+	// every scheduled run had, and one that names no delay has none.
+	for updates, want := range map[string]int{`{"automatic":true,"hour":2,"days":["mon"]}`: 30, `{"automatic":true,"hour":2,"delay":0,"days":["mon"]}`: 0} {
+		request, err := ReadRequest([]byte(`{"serial":1,"web":{"groups":["x25519"]},"updates":` + updates + `}`))
+		if err != nil || request.Updates.Delay != want {
+			t.Errorf("%s: a delay of %d, %v", updates, request.Updates.Delay, err)
 		}
 	}
 	// A request nobody could have written reads as the defaults.

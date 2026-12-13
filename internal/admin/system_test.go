@@ -330,22 +330,23 @@ func TestTheUpdatesPage(t *testing.T) {
 		}
 	}
 
-	w := f.request("POST", "/admin/updates", session, url.Values{"automatic": {"on"}, "hour": {"23"}, "day": {"sat", "sun"}})
-	if got := f.system.Request().Updates; w.Code != http.StatusOK || got.Hour != 23 || strings.Join(got.Days, " ") != "sat sun" ||
+	w := f.request("POST", "/admin/updates", session, url.Values{"automatic": {"on"}, "hour": {"23"}, "delay": {"120"}, "day": {"sat", "sun"}})
+	if got := f.system.Request().Updates; w.Code != http.StatusOK || got.Hour != 23 || got.Delay != 120 || !strings.Contains(w.Body.String(), "or up to 2 hours later") || strings.Join(got.Days, " ") != "sat sun" ||
 		!strings.Contains(w.Body.String(), "Saturday, December 12 at 11:00 PM EST") {
 		t.Errorf("the schedule: %d %+v", w.Code, got)
 	}
 	for want, form := range map[string]url.Values{
-		"at least one day": {"automatic": {"on"}, "hour": {"2"}},
-		"between 0 and 23": {"automatic": {"on"}, "hour": {"noon"}, "day": {"mon"}},
-		"Unknown day":      {"automatic": {"on"}, "hour": {"2"}, "day": {"someday"}},
+		"at least one day":     {"automatic": {"on"}, "hour": {"2"}, "delay": {"30"}},
+		"between 0 and 23":     {"automatic": {"on"}, "hour": {"noon"}, "delay": {"30"}, "day": {"mon"}},
+		"Unknown day":          {"automatic": {"on"}, "hour": {"2"}, "delay": {"30"}, "day": {"someday"}},
+		"Unknown random delay": {"automatic": {"on"}, "hour": {"2"}, "delay": {"45"}, "day": {"mon"}},
 	} {
 		if w := f.request("POST", "/admin/updates", session, form); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) {
 			t.Errorf("%s: %d", want, w.Code)
 		}
 	}
 	// Off, and said plainly.
-	w = f.request("POST", "/admin/updates", session, url.Values{"hour": {"2"}, "day": {"mon"}})
+	w = f.request("POST", "/admin/updates", session, url.Values{"hour": {"2"}, "delay": {"0"}, "day": {"mon"}})
 	if w.Code != http.StatusOK || f.system.Request().Updates.Automatic || !strings.Contains(w.Body.String(), "Nothing updates") || !strings.Contains(w.Body.String(), "None is scheduled") {
 		t.Errorf("turned off: %d", w.Code)
 	}

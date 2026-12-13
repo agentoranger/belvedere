@@ -241,7 +241,7 @@ Five more are an Administrator's and are not in the database, because they are a
 | --- | --- | --- |
 | Web server | Web server | Every value is one of a fixed list that the page shows whole. The defaults: TLS 1.3 alone; X25519 with ML-KEM-768, X25519, P-256 and P-384; HTTP/3 off; Zstandard and gzip; every name answered. |
 | Certificate | TLS Certificate | The certificate the web server serves, with its private key and certificate chain. |
-| Update schedule | Updates | Whether the update run starts by itself, on which days, and after which hour. The default is every day after 02:00. |
+| Update schedule | Updates | Whether the update run starts by itself, on which days, after which hour, and with how long a random delay at most: none, 15 or 30 minutes, 1 or 2 hours. The default is every day after 02:00, with up to 30 minutes. |
 | Database tuning | Database | A file beside the database, read when it is opened. |
 | Logo and background | Appearance | Files in `media/` of the data directory. A backup does not hold them. |
 
@@ -426,7 +426,7 @@ What a person does: run the release command, merge Dependabot's pull requests an
 
 One root-run script, `deploy/update/visitor-update`, whose own comments are its steps. What has to hold of it:
 
-- **When.** Root's minute run starts it when the schedule says so, with a random delay of up to half an hour, and within seconds when an Administrator presses Update now. With automatic updates off it runs only then, the package upgrades included.
+- **When.** Root's minute run starts it when the schedule says so and hands it the schedule's delay: the run waits a random time of up to that many minutes first, half an hour unless an Administrator chose otherwise, so that installations do not all reach the mirrors at once. It starts within seconds when an Administrator presses Update now. With automatic updates off it runs only then, the package upgrades included.
 - **What it shows.** The run writes what it does, step by step, to `/var/lib/visitor-update/log`, which the Updates page shows as it is written. A credential in the repository's address is taken out before a line is written. At its end the run adds the file to `/var/log/visitor-update.log`, which keeps every run.
 - **A look.** Check for updates starts the same script with `--check`: it goes the way a run goes, step for step, and acts on nothing it finds. A run that finds nothing newer does what a look does, in about a second.
 - **The packages.** `apk upgrade --available` from the official repositories, and a restart of Caddy when its program file changed.

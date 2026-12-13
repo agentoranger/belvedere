@@ -349,7 +349,7 @@ func TestWhenAnUpdateRunStarts(t *testing.T) {
 	if ran := b.run(night.Add(-time.Minute)); ran != "" {
 		t.Errorf("before the hour ran %q", ran)
 	}
-	if ran := b.run(night); ran != "started visitor-update --scheduled" {
+	if ran := b.run(night); ran != "started visitor-update --scheduled 30" {
 		t.Errorf("at the hour ran %q", ran)
 	}
 	if ran := b.run(night.Add(time.Minute)); ran != "" || !b.desk.Status().Started.Equal(night) {
@@ -419,7 +419,7 @@ func TestWhenAnUpdateRunStarts(t *testing.T) {
 	if err := os.Remove(filepath.Join(b.paths.Data, system.Folder, system.RequestFile)); err != nil {
 		t.Fatal(err)
 	}
-	if ran := b.run(later.Add(4 * time.Minute)); ran != "started visitor-update --scheduled" {
+	if ran := b.run(later.Add(4 * time.Minute)); ran != "started visitor-update --scheduled 30" {
 		t.Errorf("without a request ran %q", ran)
 	}
 	if err := b.desk.UpdateNow(); err != nil {

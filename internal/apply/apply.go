@@ -334,7 +334,7 @@ func Run(ctx context.Context, p Paths, tools Tools, now time.Time) error {
 			st.Check, st.Started = request.Check, now
 		}
 	case request.Updates.Due(now, st.Scheduled):
-		if unstarted = tools.Start(p.Update, "--scheduled"); unstarted == nil {
+		if unstarted = tools.Start(p.Update, "--scheduled", strconv.Itoa(request.Updates.Delay)); unstarted == nil {
 			st.Scheduled, st.Started = today, now
 		}
 	}

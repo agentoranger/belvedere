@@ -74,6 +74,10 @@ var Days = []Option{
 	{"fri", "Friday", ""}, {"sat", "Saturday", ""}, {"sun", "Sunday", ""},
 }
 
+// Delays are the most minutes a scheduled update run may wait before it
+// starts, for an Administrator to choose among.
+var Delays = []int{0, 15, 30, 60, 120}
+
 // Web is how the web server speaks and whom it answers.
 type Web struct {
 	// TLS12 also takes TLS 1.2. TLS 1.3 is always on.
@@ -95,8 +99,12 @@ type Updates struct {
 	Automatic bool `json:"automatic"`
 	// Hour is the hour of the day, on the container's clock, after which the
 	// run starts on each of Days.
-	Hour int      `json:"hour"`
-	Days []string `json:"days"`
+	Hour int `json:"hour"`
+	// Delay is the most minutes a scheduled run waits before it starts. The
+	// run picks the time at random, so that the installations of one release
+	// do not all reach the mirrors at once. It is one of Delays.
+	Delay int      `json:"delay"`
+	Days  []string `json:"days"`
 }
 
 // Request is everything that is asked of root, as one file.
@@ -130,7 +138,7 @@ func Defaults() Request {
 			Suites:   values(Suites),
 			Compress: values(Encodings),
 		},
-		Updates: Updates{Automatic: true, Hour: 2, Days: values(Days)},
+		Updates: Updates{Automatic: true, Hour: 2, Delay: 30, Days: values(Days)},
 	}
 }
 
@@ -211,6 +219,9 @@ func (u Updates) Clean() (Updates, error) {
 	}
 	if u.Hour < 0 || u.Hour > 23 {
 		return u, Problem("The hour must be between 0 and 23.")
+	}
+	if !slices.Contains(Delays, u.Delay) {
+		return u, Problem("Unknown random delay.")
 	}
 	if u.Automatic && len(u.Days) == 0 {
 		return u, Problem("Choose at least one day for automatic updates.")
@@ -398,9 +409,10 @@ type Status struct {
 
 // ReadRequest reads a request, strictly: an unknown field, anything after
 // the request or a choice outside the lists is an error. Both sides read
-// with it.
+// with it. A request written before the delay could be chosen names none,
+// and keeps the half hour every scheduled run had.
 func ReadRequest(text []byte) (Request, error) {
-	var request Request
+	request := Request{Updates: Updates{Delay: Defaults().Updates.Delay}}
 	decoder := json.NewDecoder(strings.NewReader(string(text)))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&request); err != nil {

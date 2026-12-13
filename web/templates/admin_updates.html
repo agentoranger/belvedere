@@ -7,7 +7,7 @@
 <h2>Deployment Status</h2>
 <dl>
   <dt>Release</dt><dd><code>{{.Version}}</code></dd>
-  <dt>Next scheduled run</dt><dd>{{if .Next}}{{.Next}}, or up to half an hour later{{else}}None is scheduled{{end}}</dd>
+  <dt>Next scheduled run</dt><dd>{{if .Next}}{{.Next}}{{with .Later}}, or up to {{.}} later{{end}}{{else}}None is scheduled{{end}}</dd>
   <dt>Last run started</dt><dd>{{if .Busy}}<strong class="running" role="status">Running now</strong>{{else if .Started}}{{.Started}}{{else}}Not yet{{end}}</dd>
 </dl>
 <p class="note">An update run upgrades the system's packages, the web server among them, and then builds the newest release from the repository and starts it. A release that does not answer healthy is taken out again by the same run. Check for updates only looks, and changes nothing.</p>
@@ -44,8 +44,12 @@
 <h2>Update Schedule</h2>
 <form method="post" action="/admin/updates" class="stack wide" data-guard>
   <label class="choice"><input type="checkbox" name="automatic"{{if .Updates.Automatic}} checked{{end}}> Update automatically <small>Recommended. With this off nothing is updated, security fixes included, until someone presses Update now.</small></label>
+  <div class="fields">
   <label>Start after, on the clock of {{.Zone}}
     <select name="hour">{{range .Hours}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+  <label>Random delay
+    <select name="delay">{{range .Delays}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+  </div>
   <fieldset>
     <legend>On</legend>
     <div class="fields short">
@@ -53,7 +57,7 @@
     {{end}}
     </div>
   </fieldset>
-  <p class="note">A run starts at a random minute of the half hour after the time, so that installations do not all reach the mirrors at once. A release restarts the service once, which a tablet rides out: a request waits for the new start and is answered by it.</p>
+  <p class="note">A scheduled run starts after a random delay of up to the time chosen, so that installations do not all reach the mirrors at once. A release restarts the service once, which a tablet rides out: a request waits for the new start and is answered by it.</p>
   <p><button class="primary">{{icon "save"}}<span>Save</span></button></p>
 </form>
 </section>

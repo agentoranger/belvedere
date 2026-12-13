@@ -1,6 +1,7 @@
 #!/bin/sh
 # The update run. Root's own minute run (`visitor system`) starts it when the
-# schedule on the Updates page says so, with --scheduled, and when an
+# schedule on the Updates page says so, with --scheduled and the most
+# minutes the run may wait before it starts, and when an
 # Administrator asks for it there, with --now; provisioning runs it once
 # with --now, and that run is what builds the first release. With --check
 # it only looks: it goes the way a run goes, step for step, says what a run
@@ -83,11 +84,18 @@ say() {
   printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"
 }
 
-# A scheduled run starts at a random minute of the half hour, so that the
-# installations of one release do not all reach the mirrors at once.
+# A scheduled run waits a random time first, so that the installations of
+# one release do not all reach the mirrors at once: up to the minutes the
+# schedule names, and up to half an hour where it is given none.
 case $mode in
 --now | --check) ;;
-*) sleep $(($(od -An -N2 -tu2 /dev/urandom) % 1800)) ;;
+*)
+  delay=${2:-30}
+  case $delay in
+  '' | *[!0-9]*) delay=30 ;;
+  esac
+  [ "$delay" -eq 0 ] || sleep $(($(od -An -N2 -tu2 /dev/urandom) % (delay * 60)))
+  ;;
 esac
 
 # One run at a time: a run started by hand never meets a scheduled one.

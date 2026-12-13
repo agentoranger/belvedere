@@ -960,7 +960,7 @@ func updates(admin *browser, version string) {
 	admin.signIn()
 	p := admin.get("/admin/updates")
 	want(strings.Contains(p.body, `name="automatic" checked`), "a new installation does not update automatically:\n%s", p.body)
-	p = admin.post("/admin/updates", url.Values{"hour": {"2"}, "day": {"mon"}})
+	p = admin.post("/admin/updates", url.Values{"hour": {"2"}, "delay": {"30"}, "day": {"mon"}})
 	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Nothing updates"), "turning the schedule off answers %d", p.StatusCode)
 	// A look names the release that waits, and builds nothing.
 	p = admin.post("/admin/updates/check", url.Values{})
