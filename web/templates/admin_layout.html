@@ -57,8 +57,8 @@
 </html>
 {{end}}
 {{define "answer"}}
-{{if .Waiting}}<p class="notice" role="status" id="answer" data-live="2">A change is waiting to be applied. This takes a few seconds.<noscript> Reload this page to see the result.</noscript></p>
-{{else if .Problem}}<p class="problem" role="alert">{{.Problem}}{{with .When}} <small>({{.}})</small>{{end}}</p>
+{{if .Waiting}}<p id="answer" data-live="2" hidden></p>
+{{end}}{{if .Problem}}<p class="problem" role="alert">{{.Problem}}{{with .When}} <small>({{.}})</small>{{end}}</p>
 {{else if .Never}}<p class="notice">The container's own run has not answered yet. On a new installation it does within a minute. On one that came from an earlier release it starts with the next update run, and until then a change made here waits.</p>
 {{end}}
 {{end}}

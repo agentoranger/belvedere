@@ -85,7 +85,9 @@ func TestTheWebServerPage(t *testing.T) {
 		}
 	}
 
-	// A change is stored for root's run, and the page says it waits.
+	// A change is stored for root's run. The notice says it, and the page
+	// follows the wait without a word of its own, with script or without.
+	const waits = `<p id="answer" data-live="2" hidden></p>`
 	form := url.Values{"tls": {"1.2"}, "group": {"x25519", "x25519mlkem768"}, "suite": {"TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"}, "http3": {"on"}, "compress": {"gzip"}}
 	w = f.request("POST", "/admin/web", session, form)
 	request := f.system.Request()
@@ -93,13 +95,14 @@ func TestTheWebServerPage(t *testing.T) {
 		len(request.Web.Suites) != 1 || strings.Join(request.Web.Compress, " ") != "gzip" || request.Serial != 1 {
 		t.Errorf("saved: %d %+v", w.Code, request)
 	}
-	if !strings.Contains(w.Body.String(), "The web server restarts within a minute") || !strings.Contains(w.Body.String(), "A change is waiting") ||
+	if !strings.Contains(w.Body.String(), "The web server restarts within a minute") || !strings.Contains(w.Body.String(), waits) ||
+		!strings.Contains(w.Body.String(), `<noscript><meta http-equiv="refresh" content="2; url=/admin/web"></noscript>`) ||
 		!strings.Contains(f.logs.String(), `"changed":"web server"`) {
 		t.Errorf("the answer: %s", w.Body)
 	}
 	// Root answered: the wait is over, and a refusal is shown in its words.
 	f.rootAnswers("", nil)
-	if body := f.request("GET", "/admin/web", session, nil).Body.String(); strings.Contains(body, "A change is waiting") || !strings.Contains(body, "Caddy v2.11.9") {
+	if body := f.request("GET", "/admin/web", session, nil).Body.String(); strings.Contains(body, waits) || !strings.Contains(body, "Caddy v2.11.9") {
 		t.Error("the page after root answered")
 	}
 	f.rootAnswers("The web server does not take that, and was left as it was.", nil)

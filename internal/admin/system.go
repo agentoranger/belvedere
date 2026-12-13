@@ -58,6 +58,17 @@ func (h *Handler) answer() answer {
 	return a
 }
 
+// reload has a browser without script load the page again every other
+// second while a change waits for root's run. With script the page follows
+// it by itself. The page says nothing of the wait: the notice of the action
+// that asked for the change already did.
+func (a answer) reload() int {
+	if a.Waiting {
+		return 2
+	}
+	return 0
+}
+
 // choice is one value of a fixed list, and whether it is on.
 type choice struct {
 	system.Option
@@ -93,6 +104,8 @@ func (h *Handler) webData(r *http.Request, w system.Web) webPage {
 		Here: hostOf(r), Answer: h.answer(),
 	}
 }
+
+func (p webPage) reload() int { return p.Answer.reload() }
 
 func (h *Handler) webPage(w http.ResponseWriter, r *http.Request, user store.User) {
 	h.render(w, r, http.StatusOK, "web", user, h.webData(r, h.system.Request().Web))
@@ -166,8 +179,9 @@ type certificatePage struct {
 	Names        string
 	Organization string
 	Answer       answer
-	Notes        []string
 }
+
+func (p certificatePage) reload() int { return p.Answer.reload() }
 
 func (h *Handler) certificateData(r *http.Request) certificatePage {
 	now := h.settings.Get()
@@ -198,16 +212,15 @@ func (h *Handler) certificatePage(w http.ResponseWriter, r *http.Request, user s
 const maxCertificateFiles = 8
 
 // offer hands a certificate that passed its checks to root's run, and
-// reports whether it did.
+// reports whether it did. What the checks noted of it is part of the answer.
 func (h *Handler) offer(w http.ResponseWriter, r *http.Request, user store.User, bundle *certs.Bundle, notes []string, what string) bool {
 	if err := h.system.Offer(bundle); err != nil {
 		h.fail(w, r, err)
 		return false
 	}
 	changed(r, "certificate "+certs.Describe(bundle.Leaf, bundle.Chain).Fingerprint)
-	page := h.certificateData(r)
-	page.Notes = notes
-	h.reply(w, r, http.StatusOK, "certificate", user, page, what+" The web server restarts within a minute.")
+	said := append([]string{what, "The web server restarts within a minute."}, notes...)
+	h.reply(w, r, http.StatusOK, "certificate", user, h.certificateData(r), strings.Join(said, " "))
 	return true
 }
 
@@ -411,7 +424,7 @@ func (p updatesPage) reload() int {
 	if p.Busy {
 		return 2
 	}
-	return 0
+	return p.Answer.reload()
 }
 
 func (h *Handler) updatesPage(w http.ResponseWriter, r *http.Request, user store.User) {

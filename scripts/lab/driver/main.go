@@ -777,14 +777,13 @@ func sources(admin *browser, kiosk string) {
 	}
 	wrong.Set("ldap_password", "not the reader's password")
 	p = admin.post("/admin/sources", wrong)
-	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Active Directory sign-in is unavailable"),
+	want(p.StatusCode == http.StatusBadGateway && strings.Contains(p.body, `<p class="problem" role="alert">Settings saved. `) && strings.Contains(p.body, "Active Directory sign-in is unavailable"),
 		"a wrong reading password answers %d: %s", p.StatusCode, p.body)
 	admin.until(time.Minute, "with the directory's alert", func(h health) bool { return slices.Contains(h.Alerts, "directory_failed") })
 	newBrowser(kiosk, true).signInAnew()
 
 	p = admin.post("/admin/sources", form)
-	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Connected to Entra ID.") && strings.Contains(p.body, "Connected to Active Directory. The Hosts&#39; group has 2 members.") &&
-		strings.Contains(p.body, "The tablet at LAB suggests the 2 members of its group"),
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Settings saved. Connected to Entra ID. Connected to Active Directory. The Hosts&#39; group has 2 members. Members of the suggestion groups: LAB 2."),
 		"saving the sources answers %d: %s", p.StatusCode, p.body)
 	want(!strings.Contains(p.body, state("client-secret")) && !strings.Contains(p.body, state("reader-password")), "the page shows a secret")
 	admin.until(time.Minute, "without the directory's alert", func(h health) bool { return !slices.Contains(h.Alerts, "directory_failed") })
@@ -882,7 +881,7 @@ func (b *browser) applied(path string) {
 	// of seconds.
 	eventually(30*time.Second, func() bool {
 		p, err := b.try(http.MethodGet, path, "", nil)
-		if err != nil || p.StatusCode != http.StatusOK || strings.Contains(p.body, "A change is waiting") || strings.Contains(p.body, "has not answered yet") {
+		if err != nil || p.StatusCode != http.StatusOK || strings.Contains(p.body, `id="answer"`) || strings.Contains(p.body, "has not answered yet") {
 			return false
 		}
 		// The layout's notice has its place whether it says anything or not.

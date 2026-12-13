@@ -32,11 +32,6 @@ type sourcesPage struct {
 	// Authorities are the certificates the directory's own is checked
 	// against, as they are stored.
 	Authorities []certs.Info
-
-	// Found is what a save learned by trying the sources; Warnings is what
-	// it learned that is wrong.
-	Found    []string
-	Warnings []string
 }
 
 // siteGroup is a site and the directory group its tablet's names are read
@@ -119,29 +114,37 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 		return
 	}
 
+	// The save tries the sources, and what it learned is part of its answer:
+	// a source that did not answer makes the answer a problem, though the
+	// settings are stored.
 	page := h.sourcesData(h.sources.Settings())
+	code, said := http.StatusOK, []string{"Settings saved."}
 	if page.OIDC.On {
 		if err := h.sources.Reach(ctx); err != nil {
 			web.Note(ctx, slog.String("entra_id_error", err.Error()))
-			page.Warnings = append(page.Warnings, "Entra ID did not respond at that issuer. Microsoft sign-in is unavailable.")
+			code, said = http.StatusBadGateway, append(said, "Entra ID did not respond at that issuer. Microsoft sign-in is unavailable.")
 		} else {
-			page.Found = append(page.Found, "Connected to Entra ID.")
+			said = append(said, "Connected to Entra ID.")
 		}
 	}
 	read, err := h.ReadDirectory(ctx)
 	switch {
 	case err != nil:
 		web.Note(ctx, slog.String("directory_error", err.Error()))
-		page.Warnings = append(page.Warnings, directoryWords(err))
+		code, said = http.StatusBadGateway, append(said, directoryWords(err))
 	case page.LDAP.On && page.LDAP.HostGroup != "":
-		page.Found = append(page.Found, fmt.Sprintf("Connected to Active Directory. The Hosts' group has %d members. Assign their sites on the Users page.", read.Hosts))
+		said = append(said, fmt.Sprintf("Connected to Active Directory. The Hosts' group has %d members.", read.Hosts))
 	case page.LDAP.On:
-		page.Found = append(page.Found, "Connected to Active Directory.")
+		said = append(said, "Connected to Active Directory.")
 	}
-	for _, site := range read.Suggested {
-		page.Found = append(page.Found, fmt.Sprintf("The tablet at %s suggests the %d members of its group and the site's Hosts.", site.Site, site.People))
+	if len(read.Suggested) > 0 {
+		groups := make([]string, len(read.Suggested))
+		for i, site := range read.Suggested {
+			groups[i] = fmt.Sprintf("%s %d", site.Site, site.People)
+		}
+		said = append(said, "Members of the suggestion groups: "+strings.Join(groups, ", ")+".")
 	}
-	h.reply(w, r, http.StatusOK, "sources", user, page, "Settings saved.")
+	h.reply(w, r, code, "sources", user, page, strings.Join(said, " "))
 }
 
 // directoryWords says what was wrong with a read of the directory, in

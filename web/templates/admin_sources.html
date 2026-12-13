@@ -1,9 +1,4 @@
 {{define "content"}}
-{{if or .Found .Warnings}}<div class="cards">
-{{range .Found}}<p class="ok" role="status">{{.}}</p>
-{{end}}{{range .Warnings}}<p class="problem" role="alert">{{.}}</p>
-{{end}}</div>
-{{end}}
 <p class="lead">Local accounts always sign in, whatever this page holds, so a wrong setting here locks nobody out. They are made on the <a href="/admin/users">Users</a> page. A name is looked for among them first.</p>
 
 <form method="post" action="/admin/sources" class="cards" data-guard>
@@ -47,7 +42,7 @@
   <label>Base to search <input name="ldap_base" value="{{.LDAP.BaseDN}}" maxlength="512" placeholder="DC=example,DC=com" autocomplete="off" spellcheck="false"></label>
   <label>Administrators' group, by its distinguished name <input name="ldap_admins" value="{{.LDAP.AdminGroup}}" maxlength="512" autocomplete="off" spellcheck="false"></label>
   <label>Hosts' group, by its distinguished name <input name="ldap_hosts" value="{{.LDAP.HostGroup}}" maxlength="512" autocomplete="off" spellcheck="false"></label>
-  <p class="note">Members of groups inside these groups count. The reading account needs to read and nothing more. Someone in both groups is an Administrator.</p>
+  <p class="note">Members of groups inside these groups count. The reading account needs to read and nothing more. Someone in both groups is an Administrator. A Host's sites are assigned on the Users page.</p>
   {{range .Suggest}}<label>Group whose people the tablet at {{.Site}} suggests, by its distinguished name <input name="ldap_suggest_{{.Site}}" value="{{.Group}}" maxlength="512" autocomplete="off" spellcheck="false"></label>
   {{end}}<p class="note">A guest who types into Who are you visiting is offered the names of that group's people and of the site's Hosts, and can still write any other name. Being in such a group lets nobody sign in. A group of more than 1,000 people is not read. The names are read once a day, and whenever this page is saved.</p>
   </section>

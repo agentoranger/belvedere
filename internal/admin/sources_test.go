@@ -226,12 +226,15 @@ func TestSourcesThatDoNotAnswerAreSavedAndSaidSo(t *testing.T) {
 	}
 	other.Close()
 
-	save := func(edit func(url.Values)) string {
+	// A save is stored whatever the sources answer. One that found a source
+	// wrong is a problem all the same: the notice is the one place for both.
+	save := func(code int, edit func(url.Values)) string {
 		t.Helper()
 		form := f.directoryForm(server.Port(), authority)
 		edit(form)
 		w := f.request("POST", "/admin/sources", session, form)
-		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Settings saved.") {
+		said := map[int]string{http.StatusOK: `<p class="ok" role="status">Settings saved. `, http.StatusBadGateway: `<p class="problem" role="alert">Settings saved. `}[code]
+		if w.Code != code || !strings.Contains(w.Body.String(), said) {
 			t.Fatalf("the save: %d %s", w.Code, w.Body)
 		}
 		return w.Body.String()
@@ -243,7 +246,7 @@ func TestSourcesThatDoNotAnswerAreSavedAndSaidSo(t *testing.T) {
 		"Entra ID did not respond at that issuer":                  func(v url.Values) { v.Set("oidc_issuer", "https://127.0.0.1:1") },
 		"its certificate is not signed by the pasted authority or": func(v url.Values) { v.Set("ldap_host", "localhost") },
 	} {
-		body := save(edit)
+		body := save(http.StatusBadGateway, edit)
 		if !strings.Contains(body, want) {
 			t.Errorf("the page does not say %q: %s", want, body)
 		}
@@ -263,7 +266,7 @@ func TestSourcesThatDoNotAnswerAreSavedAndSaidSo(t *testing.T) {
 		t.Errorf("the local Administrator with a directory that does not answer: %d", w.Code)
 	}
 	// Set right again, the alert clears.
-	save(func(url.Values) {})
+	save(http.StatusOK, func(url.Values) {})
 	if slices.Contains(f.alerts.List(), web.DirectoryFailed) {
 		t.Errorf("the alert stayed: %v", f.alerts.List())
 	}
@@ -274,7 +277,7 @@ func TestSourcesThatDoNotAnswerAreSavedAndSaidSo(t *testing.T) {
 		crowd = append(crowd, person(fmt.Sprintf("extra%d", i), fmt.Sprintf("Extra %d", i), hosts))
 	}
 	server.Set(crowd...)
-	if body := save(func(url.Values) {}); !strings.Contains(body, "a group has more than 1000 members") {
+	if body := save(http.StatusBadGateway, func(url.Values) {}); !strings.Contains(body, "a group has more than 1000 members") {
 		t.Errorf("a group too large: %s", body)
 	}
 	if users, _ := f.store.Users(t.Context()); len(users) > 10 {
@@ -464,14 +467,15 @@ func TestPlainLDAPIsPossibleAndSaidOnThePage(t *testing.T) {
 	}
 
 	// The usual port of each connection needs no typing: with none given,
-	// LDAPS is 636 and plain LDAP 389.
+	// LDAPS is 636 and plain LDAP 389. Nothing listens at either here, which
+	// the save says of what it stored.
 	form.Del("ldap_port")
-	if w := f.request("POST", "/admin/sources", session, form); w.Code != http.StatusOK || f.sources.Settings().LDAP.Port != auth.PortLDAP {
+	if w := f.request("POST", "/admin/sources", session, form); w.Code != http.StatusBadGateway || f.sources.Settings().LDAP.Port != auth.PortLDAP {
 		t.Errorf("plain LDAP without a port: %d, port %d", w.Code, f.sources.Settings().LDAP.Port)
 	}
 	form.Set("ldap_security", "ldaps")
 	form.Set("ldap_ca", mustAuthority(t))
-	if w := f.request("POST", "/admin/sources", session, form); w.Code != http.StatusOK || f.sources.Settings().LDAP.Port != auth.PortLDAPS || strings.Contains(w.Body.String(), "in the clear") {
+	if w := f.request("POST", "/admin/sources", session, form); w.Code != http.StatusBadGateway || f.sources.Settings().LDAP.Port != auth.PortLDAPS || strings.Contains(w.Body.String(), "in the clear") {
 		t.Errorf("LDAPS without a port: %d, port %d", w.Code, f.sources.Settings().LDAP.Port)
 	}
 }
@@ -681,7 +685,7 @@ func TestTheNamesATabletSuggestsComeFromItsSitesGroup(t *testing.T) {
 	// Saved, the group is read at once: its enabled people, nested groups
 	// included, by display name. A site that is not configured gets none.
 	w := f.request("POST", "/admin/sources", session, form(staff))
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "The tablet at NYC suggests the 2 members of its group") ||
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Members of the suggestion groups: NYC 2.") ||
 		!strings.Contains(w.Body.String(), `name="ldap_suggest_NYC" value="`+staff+`"`) || !strings.Contains(w.Body.String(), `name="ldap_suggest_STL" value=""`) {
 		t.Fatalf("the saved group: %d %s", w.Code, w.Body)
 	}
@@ -728,7 +732,7 @@ func TestTheNamesATabletSuggestsComeFromItsSitesGroup(t *testing.T) {
 	if got := suggested("NYC"); got != "Alan Turing; Grace Hopper; Hal Host; Katherine Johnson" {
 		t.Errorf("after a read that failed NYC suggests %q", got)
 	}
-	if w := f.request("POST", "/admin/sources", session, form(staff)); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "a group has more than 1000 members") || strings.Contains(w.Body.String(), "sign-in is unavailable") {
+	if w := f.request("POST", "/admin/sources", session, form(staff)); w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "a group has more than 1000 members") || strings.Contains(w.Body.String(), "sign-in is unavailable") {
 		t.Errorf("the page about the crowd: %d %s", w.Code, w.Body)
 	}
 
