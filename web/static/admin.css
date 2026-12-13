@@ -1187,22 +1187,26 @@ code.key {
   margin-inline-start: .5rem;
 }
 
-/* What only the script can do is offered only where it runs: a Copy button
-   is small, beside what it copies. */
+/* What only the script can do is offered only where it runs. A Copy button
+   is small beside the value it copies, and in a row of buttons it is one of
+   them. */
 [data-copy] {
   display: none;
-  min-block-size: 0;
-  padding: .15rem .55rem;
-  font-size: .85rem;
-  vertical-align: middle;
 
   .scripted & {
     display: inline-flex;
   }
 
-  & .icon {
-    inline-size: 1.1em;
-    block-size: 1.1em;
+  :not(.filters, .actions) > & {
+    min-block-size: 0;
+    padding: .15rem .55rem;
+    font-size: .85rem;
+    vertical-align: middle;
+
+    & .icon {
+      inline-size: 1.1em;
+      block-size: 1.1em;
+    }
   }
 }
 
