@@ -24,27 +24,28 @@
 
 <div class="columns">
 <section class="card">
-<h2>Recent Visits</h2>
-{{if .Recent}}
+<h2>Visits</h2>
+{{if .Rows}}
 <div class="scroll">
 <table>
   <thead>
-    <tr><th>Name</th><th>Host</th><th>Check in</th><th>State</th></tr>
+    <tr><th>Name</th><th>Host</th><th>When</th><th>State</th></tr>
   </thead>
   <tbody>
-    {{range .Recent}}
+    {{range .Rows}}
     <tr>
-      {{if .Purged}}<td><a href="/admin/visits/{{.ID}}">Details purged</a></td><td></td>{{else}}<td><a href="/admin/visits/{{.ID}}">{{.Name}}</a></td><td>{{.Host}}</td>{{end}}
+      {{if .Purged}}<td><a href="{{.Link}}">Details purged</a></td><td></td>{{else}}<td><a href="{{.Link}}">{{.Name}}</a></td><td>{{.Host}}</td>{{end}}
       <td>{{.When}}</td>
-      <td>{{.State}}</td>
+      <td>{{if .Here}}<span class="tag">On site</span>{{else}}{{.State}}{{end}}</td>
     </tr>
     {{end}}
   </tbody>
 </table>
 </div>
+{{with .Cut}}<p class="note">{{.}}</p>{{end}}
 <p class="actions"><a href="/admin/visits">Search every visit</a></p>
 {{else}}
-<p class="note">Nobody has checked in yet.</p>
+<p class="note">Nobody has checked in yet, and nobody is expected.</p>
 {{end}}
 </section>
 

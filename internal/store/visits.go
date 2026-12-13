@@ -434,7 +434,10 @@ type Filter struct {
 	// Host's own. An empty list returns none.
 	Sites []string
 	Query string // part of a name, company or host
-	Limit int
+	// Open narrows to the visits that are still open, and Ended to those
+	// that were checked out or closed.
+	Open, Ended bool
+	Limit       int
 }
 
 const visitColumns = `c.visit_id, c.site, c.kiosk_id, c.nda_version_id, c.at, l.type, l.at,
@@ -524,6 +527,12 @@ func (s *Store) Visits(ctx context.Context, f Filter) ([]Visit, error) {
 		like := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q) + "%"
 		query += ` AND (d.name LIKE ? ESCAPE '\' OR d.company LIKE ? ESCAPE '\' OR d.host LIKE ? ESCAPE '\')`
 		args = append(args, like, like, like)
+	}
+	if f.Open {
+		query += " AND " + isOpen
+	}
+	if f.Ended {
+		query += " AND NOT (" + isOpen + ")"
 	}
 	query += " ORDER BY c.seq DESC"
 	if f.Limit > 0 {

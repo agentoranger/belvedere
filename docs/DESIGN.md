@@ -203,7 +203,7 @@ The staff routes are one table, `routes` in `internal/admin`, where each names t
 
 | Page | Role | What it does |
 | --- | --- | --- |
-| Home | Staff | Today at the user's sites and the latest visits. For an Administrator the setup checklist, until every step is done or it is dismissed |
+| Home | Staff | Today at the user's sites in three numbers, and one list of twelve lines: up to six guests on site, up to four expected, today's first, and the latest visits that ended, which fill it. For an Administrator the setup checklist, until every step is done or it is dismissed |
 | Account | Staff | One's own local password, and the second factor of an account that signs in with a password |
 | Visits | Staff | Search, the visit record, the close of an open visit, and the CSV export of a date range |
 | Expected | Staff | Expected guests: list, enter, remove |

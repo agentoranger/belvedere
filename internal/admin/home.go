@@ -1,8 +1,12 @@
 package admin
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"slices"
+	"strings"
+	"time"
 
 	"github.com/agentoranger/visitor-kiosk/internal/store"
 )
@@ -16,11 +20,35 @@ type siteToday struct {
 	Expected int // expected today and not yet arrived
 }
 
+// The home page's list holds listRows lines: the guests on site first, the
+// newest of them, then the guests expected, the nearest day first, and then
+// the latest visits that ended, which fill it. So it is short on a full day
+// and not empty on a quiet one.
+const (
+	listOpen     = 6
+	listExpected = 4
+	listRows     = 12
+)
+
+// dayLayout is a day as the home page writes it.
+const dayLayout = "Monday, January 2"
+
+// homeRow is one line of the home page's list: a visit, or an expected
+// guest.
+type homeRow struct {
+	Link, Name, Host, When, State string
+	// Here is a guest on site now, and Purged a visit whose details are gone.
+	Here, Purged bool
+}
+
 type homePage struct {
 	Sites []siteToday
 	// The three numbers over every site of the user.
 	Here, Today, Expected int
-	Recent                []visitRow
+	// Rows is the list, and Cut what of the guests on site and of those
+	// expected it has no room for.
+	Rows []homeRow
+	Cut  string
 	// Steps is the way from a new installation to a working lobby, for an
 	// Administrator, until every step is complete or one of them dismisses it.
 	Steps     []todo
@@ -42,13 +70,19 @@ func (h *Handler) home(w http.ResponseWriter, r *http.Request, user store.User) 
 func (h *Handler) showHome(w http.ResponseWriter, r *http.Request, user store.User, said string) {
 	ctx, now := r.Context(), h.now()
 	sites := h.sitesOf(user)
-	page := homePage{NoSites: len(sites) == 0, Unassigned: !user.Administrator(), Day: now.In(h.settings.Get().Zone()).Format("Monday, January 2")}
-	codes := make([]string, 0, len(sites))
+	page := homePage{NoSites: len(sites) == 0, Unassigned: !user.Administrator(), Day: now.In(h.settings.Get().Zone()).Format(dayLayout)}
+	// The list reads the open visits since the earliest midnight of the
+	// sites, and each site's own day says which of its expected guests
+	// come today.
+	codes, today := make([]string, 0, len(sites)), map[string]string{}
+	var since time.Time
 	for _, site := range sites {
-		codes = append(codes, site.Code)
-	}
-	for _, site := range sites {
-		day, err := h.store.Today(ctx, site.Code, site.Midnight(now), site.Day(now))
+		midnight := site.Midnight(now)
+		if since.IsZero() || midnight.Before(since) {
+			since = midnight
+		}
+		codes, today[site.Code] = append(codes, site.Code), site.Day(now)
+		day, err := h.store.Today(ctx, site.Code, midnight, today[site.Code])
 		if err != nil {
 			h.fail(w, r, err)
 			return
@@ -58,13 +92,9 @@ func (h *Handler) showHome(w http.ResponseWriter, r *http.Request, user store.Us
 		page.Here, page.Today, page.Expected = page.Here+row.Here, page.Today+row.Today, page.Expected+row.Expected
 	}
 	if len(codes) > 0 {
-		recent, err := h.store.Visits(ctx, store.Filter{Sites: codes, Limit: 8})
-		if err != nil {
+		if err := h.list(ctx, &page, codes, since, today); err != nil {
 			h.fail(w, r, err)
 			return
-		}
-		for _, v := range recent {
-			page.Recent = append(page.Recent, h.visitRow(v))
 		}
 	}
 	if user.Administrator() && !h.settings.Get().SetupDismissed {
@@ -83,6 +113,55 @@ func (h *Handler) showHome(w http.ResponseWriter, r *http.Request, user store.Us
 		}
 	}
 	h.reply(w, r, http.StatusOK, "home", user, page, said)
+}
+
+// list fills the home page's list for the given sites: the visits open since
+// the given time, the expected guests whose day at their site, of today, is
+// not over, and the latest visits that ended.
+func (h *Handler) list(ctx context.Context, page *homePage, sites []string, since time.Time, today map[string]string) error {
+	visits := func(f store.Filter) (int, error) {
+		list, err := h.store.Visits(ctx, f)
+		for _, v := range list {
+			page.Rows = append(page.Rows, homeRow{Link: "/admin/visits/" + v.ID, Name: v.Detail.Name, Host: v.Detail.Host,
+				When: h.when(v.Site, v.CheckedIn), State: stateWords(v), Here: v.State == store.StateOpen, Purged: v.Purged})
+		}
+		return len(list), err
+	}
+	open, err := visits(store.Filter{Sites: sites, From: since, Open: true, Limit: listOpen})
+	if err != nil {
+		return err
+	}
+	expected, err := h.store.ExpectedGuests(ctx, sites)
+	if err != nil {
+		return err
+	}
+	// A guest who did not come is removed at the site's midnight, and is not
+	// listed in the minute until that is done.
+	expected = slices.DeleteFunc(expected, func(e store.Expected) bool { return e.Day < today[e.Site] })
+	for _, e := range expected[:min(len(expected), listExpected)] {
+		when := "Today"
+		if e.Day != today[e.Site] {
+			when = e.Day
+			if day, err := time.Parse(time.DateOnly, e.Day); err == nil {
+				when = day.Format(dayLayout)
+			}
+		}
+		page.Rows = append(page.Rows, homeRow{Link: "/admin/expected", Name: e.Name, Host: e.Host, When: when, State: "Expected"})
+	}
+	if _, err := visits(store.Filter{Sites: sites, Ended: true, Limit: listRows - len(page.Rows)}); err != nil {
+		return err
+	}
+	var cut []string
+	if more := page.Here - open; more > 0 {
+		cut = append(cut, fmt.Sprintf("%d more on site", more))
+	}
+	if more := len(expected) - listExpected; more > 0 {
+		cut = append(cut, fmt.Sprintf("%d more expected", more))
+	}
+	if len(cut) > 0 {
+		page.Cut = "Not listed: " + strings.Join(cut, ", ") + "."
+	}
+	return nil
 }
 
 // dismissSetup takes the setup checklist off the home page for good, for

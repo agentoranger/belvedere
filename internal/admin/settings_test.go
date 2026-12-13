@@ -263,7 +263,7 @@ func TestTheHomePage(t *testing.T) {
 
 	page := f.request("GET", "/admin/", session, nil).Body.String()
 	for _, want := range []string{"<strong>1</strong><span>on site now</span>", "<strong>1</strong><span>checked in today</span>", "<strong>0</strong><span>still expected today</span>",
-		"Jane Doe", "Thursday, December 10", "<td>NYC</td><td>1</td><td>1</td><td>0</td>", "<td>STL</td><td>0</td><td>0</td><td>0</td>",
+		"Jane Doe", `<span class="tag">On site</span>`, "Thursday, December 10", "<td>NYC</td><td>1</td><td>1</td><td>0</td>", "<td>STL</td><td>0</td><td>0</td><td>0</td>",
 		// An Administrator is shown the way to a working lobby, and what of it is done.
 		"Setup Checklist", "4 of 6 steps completed.", "Configure external backups", `action="/admin/setup/dismiss"`, `<a href="/admin/settings">Settings</a>`, `<a href="/admin/" aria-current="page">`} {
 		if !strings.Contains(page, want) {
@@ -277,12 +277,51 @@ func TestTheHomePage(t *testing.T) {
 		t.Error("the home page of the Host of the site")
 	}
 	there := f.request("GET", "/admin/", f.as("there"), nil).Body.String()
-	if strings.Contains(there, "Jane Doe") || strings.Contains(there, "NYC") || !strings.Contains(there, "<strong>0</strong><span>on site now</span>") || !strings.Contains(there, "Nobody has checked in yet.") {
+	if strings.Contains(there, "Jane Doe") || strings.Contains(there, "NYC") || !strings.Contains(there, "<strong>0</strong><span>on site now</span>") || !strings.Contains(there, "Nobody has checked in yet, and nobody is expected.") {
 		t.Error("the home page of the Host of another site")
 	}
 	nowhere := f.request("GET", "/admin/", f.as("nowhere"), nil).Body.String()
 	if strings.Contains(nowhere, "Jane Doe") || !strings.Contains(nowhere, "No site is assigned to you yet.") {
 		t.Error("the home page of a Host without a site")
+	}
+}
+
+// The home page's list: the guests on site, the guests expected, and the
+// latest visits that ended, which fill it. What it has no room for is said.
+func TestTheHomePagesList(t *testing.T) {
+	f := setup(t)
+	session := f.signIn()
+	for n, name := range strings.Fields("One Two Three Four Five Six Seven Eight Nine") {
+		f.checkIn(n+1, "Guest "+name, "Acme", f.now)
+	}
+	for _, n := range []int{1, 2} {
+		if err := f.store.CheckOut(t.Context(), f.kiosk, id(n), f.now.AddDate(0, 0, -1), f.now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, ahead := range map[string]int{"Ada Lovelace": 0, "Bea Arthur": 0, "Cy Young": 1, "Di Lane": 1, "Ed Wynn": 1} {
+		guest := store.Expected{Site: "NYC", Day: f.day(ahead), Name: name, Host: "Sam Host", Purpose: "Meeting", EnteredBy: "admin@example.com"}
+		if _, err := f.store.Expect(t.Context(), guest, f.now); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	page := f.request("GET", "/admin/", session, nil).Body.String()
+	for want, times := range map[string]int{
+		// Six of the seven on site, the newest, and not the seventh.
+		`<span class="tag">On site</span>`: 6, "Guest Nine": 1, "Guest Four": 1, "Guest Three": 0,
+		// Four of the five expected, today's first.
+		"<td>Expected</td>": 4, "<td>Today</td>": 2, "<td>Friday, December 11</td>": 2, "Ed Wynn": 0,
+		// The two that ended fill the twelve lines.
+		"<td>Checked out</td>": 2, "Guest One": 1, "Guest Two": 1,
+		"Not listed: 1 more on site, 1 more expected.": 1,
+	} {
+		if got := strings.Count(page, want); got != times {
+			t.Errorf("the list holds %q %d times, want %d", want, got, times)
+		}
+	}
+	if on, expected, ended := strings.Index(page, "Guest Four"), strings.Index(page, "Ada Lovelace"), strings.Index(page, "Guest Two"); on > expected || expected > ended {
+		t.Errorf("the order of the list: on site at %d, expected at %d, ended at %d", on, expected, ended)
 	}
 }
 

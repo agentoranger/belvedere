@@ -590,6 +590,30 @@ func TestSessionsExpire(t *testing.T) {
 	}
 }
 
+func TestSearchNarrowsToTheVisitsStillOpenOrEnded(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	f.checkIn(t, 1, "Jane Doe", t0)
+	f.checkIn(t, 2, "John Roe", t0)
+	if err := f.CheckOut(ctx, f.kiosk, id(1), midnight, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	sites := []string{f.kiosk.Site}
+	for name, test := range map[string]struct {
+		filter Filter
+		want   string
+	}{
+		"open":           {Filter{Open: true}, id(2)},
+		"open, of today": {Filter{Sites: sites, From: midnight, Open: true, Limit: 6}, id(2)},
+		"ended":          {Filter{Sites: sites, Ended: true, Limit: 6}, id(1)},
+	} {
+		list, err := f.Visits(ctx, test.filter)
+		if err != nil || len(list) != 1 || list[0].ID != test.want {
+			t.Errorf("%s: %+v, %v", name, list, err)
+		}
+	}
+}
+
 func TestSearchTreatsTheQueryAsText(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
