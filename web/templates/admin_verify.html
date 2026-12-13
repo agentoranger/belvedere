@@ -10,7 +10,7 @@
 
 <section class="card">
 <h2>Verify Integrity</h2>
-<form method="post" action="/admin/verify">
+<form method="post" action="/admin/verify" class="stack wide">
   <p class="note">Verify checks every link of the chain, every visitor's details against their check-in, that details are missing only where a purge says so, and every NDA text against the event of its publishing. To compare with a head recorded earlier, enter it; otherwise leave both empty.</p>
   <div class="filters">
     <label>Recorded event <input name="seq" inputmode="numeric" value="{{.Seq}}"></label>
