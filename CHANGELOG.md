@@ -2,6 +2,20 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## Unreleased
+
+### Changed
+
+- **Staff pages:** what a page says of the last thing done goes by itself after 15 seconds, and waits while the pointer rests on it. What has to stay until it is read stays in the page: a Verify report, what a save learned of the sign-in sources, and that no NDA text is published.
+- **Staff pages:** a list that opens is drawn like the other fields, the same in every browser.
+- **Sign-out** leads to the sign-in page.
+- **The look:** quiet text is mixed to a contrast of 4.5 on everything it lies on, and the edge of the tablet's fields and buttons to 3, in every ready-made theme and in a custom one. Where that changes a color, it comes out a little stronger.
+
+### Fixed
+
+- **Staff pages:** a notice with the same words as the one before it shows again.
+- **Staff pages:** a name too long for the foot of the navigation is cut short for an account with a password too, and Update now no longer darkens under the pointer while a run goes.
+
 ## v0.12.0 (2026-12-12)
 
 ### Added

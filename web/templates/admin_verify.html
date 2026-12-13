@@ -1,19 +1,4 @@
 {{define "content"}}
-{{if .Ran}}
-{{if .Report.OK}}
-<p class="ok" role="status">The record is whole: {{.Report.Events}} events, every link of the chain and every visitor's details as they were written.{{if .Recorded}} It still contains the recorded head.{{end}}</p>
-{{else}}
-<div class="problem" role="alert">
-  <p>The record failed its check: {{.Report.Total}} {{if eq .Report.Total 1}}problem{{else}}problems{{end}} in {{.Report.Events}} events.</p>
-  <ul>
-    {{range .Report.Problems}}<li>{{.}}</li>
-    {{end}}
-  </ul>
-  {{if gt .Report.Total (len .Report.Problems)}}<p>Only the first {{len .Report.Problems}} are listed.</p>{{end}}
-</div>
-{{end}}
-{{end}}
-
 <section class="card">
 <h2>Chain Head</h2>
 <dl>
@@ -34,5 +19,19 @@
   </div>
   <p class="problem" role="alert">{{.Problem}}</p>
 </form>
+{{if .Ran}}
+{{if .Report.OK}}
+<p class="ok" role="status">The record is whole: {{.Report.Events}} events, every link of the chain and every visitor's details as they were written.{{if .Recorded}} It still contains the recorded head.{{end}}</p>
+{{else}}
+<div class="problem" role="alert">
+  <p>The record failed its check: {{.Report.Total}} {{if eq .Report.Total 1}}problem{{else}}problems{{end}} in {{.Report.Events}} events.</p>
+  <ul>
+    {{range .Report.Problems}}<li>{{.}}</li>
+    {{end}}
+  </ul>
+  {{if gt .Report.Total (len .Report.Problems)}}<p>Only the first {{len .Report.Problems}} are listed.</p>{{end}}
+</div>
+{{end}}
+{{end}}
 </section>
 {{end}}

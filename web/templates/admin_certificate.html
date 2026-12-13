@@ -30,7 +30,7 @@
 <form method="post" action="/admin/certificate" enctype="multipart/form-data" class="stack wide">
   <label>Files <input type="file" name="file" multiple required accept=".pem,.crt,.cer,.key,.pfx,.p12,.der,.p7b,.txt"></label>
   <label>Password, if the PFX or the key has one <input type="password" name="password" maxlength="1024" autocomplete="off"></label>
-  <p class="save"><button class="primary">{{icon "upload"}}<span>Check and use</span></button></p>
+  <p><button class="primary">{{icon "upload"}}<span>Check and use</span></button></p>
 </form>
 </section>
 
@@ -56,7 +56,7 @@
     <label class="choice"><input type="radio" name="key" value="ecdsa" checked> ECDSA P-256 <small>Recommended: small and fast.</small></label>
     <label class="choice"><input type="radio" name="key" value="rsa"> RSA 3072 <small>For an authority that signs nothing else.</small></label>
   </fieldset>
-  <p class="save"><button class="primary">{{icon "key"}}<span>Make the request</span></button></p>
+  <p><button class="primary">{{icon "key"}}<span>Make the request</span></button></p>
 </form>
 {{end}}
 </section>
@@ -67,7 +67,7 @@
 <form method="post" action="/admin/certificate/self" class="stack wide">
   <label>Names and addresses it is for, one to a line
     <textarea name="names" rows="3" maxlength="4096" spellcheck="false" autocomplete="off">{{.Names}}</textarea></label>
-  <p class="save"><button>{{icon "lock"}}<span>Make it and use it</span></button></p>
+  <p><button>{{icon "lock"}}<span>Make it and use it</span></button></p>
 </form>
 </section>
 </div>

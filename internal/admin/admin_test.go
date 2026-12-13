@@ -564,8 +564,8 @@ func TestSignOut(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 	w := f.request("POST", "/admin/logout", session, url.Values{})
-	if gone := cookie(w, "__Host-admin"); w.Code != http.StatusOK || gone == nil || gone.MaxAge >= 0 || !strings.Contains(w.Body.String(), "signed out") {
-		t.Errorf("sign out: %d %s", w.Code, w.Body)
+	if gone := cookie(w, "__Host-admin"); w.Code != http.StatusSeeOther || gone == nil || gone.MaxAge >= 0 || w.Header().Get("Location") != "/admin/login" {
+		t.Errorf("sign out: %d %v", w.Code, w.Header())
 	}
 	if again := f.request("GET", "/admin/visits", session, nil); again.Code != http.StatusSeeOther {
 		t.Errorf("the old cookie still works: %d", again.Code)
@@ -979,8 +979,9 @@ func TestVerifyAndTheAlertBanner(t *testing.T) {
 	if page := f.request("GET", "/admin/visits", session, nil).Body.String(); strings.Count(page, `class="alert"`) != 4 {
 		t.Errorf("four alerts, and the page shows %d", strings.Count(page, `class="alert"`))
 	}
-	if out := f.request("POST", "/admin/logout", session, url.Values{}).Body.String(); strings.Contains(out, `class="alert"`) {
-		t.Error("the signed-out page shows the alerts")
+	f.request("POST", "/admin/logout", session, url.Values{})
+	if out := f.request("GET", "/admin/login", session, nil).Body.String(); !strings.Contains(out, "Sign in") || strings.Contains(out, `class="alert"`) {
+		t.Error("the sign-in page shows the alerts")
 	}
 
 	// A Verify that passes clears the alert.

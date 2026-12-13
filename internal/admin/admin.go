@@ -416,8 +416,8 @@ func (h *Handler) show(w http.ResponseWriter, r *http.Request, code int, name, t
 	}
 }
 
-// message is the page for everything that is one statement: signed out, not
-// allowed, not found, something failed.
+// message is the page for everything that is one statement: not allowed, not
+// found, something failed.
 type message struct {
 	Text string
 	// Link and LinkText offer the one thing to do next, when there is one.

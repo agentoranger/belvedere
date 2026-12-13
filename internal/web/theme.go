@@ -231,6 +231,18 @@ func (t Theme) tokens(p Palette) string {
 		corner, small = "18px", "12px"
 	}
 
+	// Quiet words are the ink with as much of the surface in it as still
+	// reads on everything they lie on. The edge of a field that has no other
+	// boundary is the surface with as much ink in it as shows beside it.
+	field := mix(surface, ink, 0.055)
+	muted, edge := mix(ink, surface, 0.36), mix(surface, ink, 0.38)
+	for share := 0.34; share > 0 && min(contrast(muted, surface), contrast(muted, page), contrast(muted, field)) < inkContrast; share -= 0.02 {
+		muted = mix(ink, surface, share)
+	}
+	for share := 0.4; share < 1 && min(contrast(edge, surface), contrast(edge, page)) < accentContrast; share += 0.02 {
+		edge = mix(surface, ink, share)
+	}
+
 	var b strings.Builder
 	set := func(name string, value any) { fmt.Fprintf(&b, "--%s:%v;", name, value) }
 	fmt.Fprintf(&b, "color-scheme:%s;", scheme)
@@ -238,9 +250,12 @@ func (t Theme) tokens(p Palette) string {
 	set("accent", accent)
 	set("surface", surface)
 	set("page", page)
-	set("field", mix(surface, ink, 0.055))
+	set("field", field)
 	set("line", mix(surface, ink, 0.14))
-	set("muted", mix(ink, surface, 0.36))
+	set("edge", edge)
+	set("muted", muted)
+	// What lies over the page while the one question is asked.
+	set("scrim", fmt.Sprintf("rgb(%.0f %.0f %.0f / .45)", ink[0], ink[1], ink[2]))
 	set("on-accent", onAccent)
 	set("accent-soft", mix(surface, accent, 0.12))
 	set("accent-strong", mix(accent, ink, 0.18))

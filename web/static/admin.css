@@ -180,7 +180,7 @@ code {
   padding-block-start: .8rem;
   border-block-start: 1px solid var(--line);
 
-  & span span {
+  & :is(a, .who) > span {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -206,15 +206,11 @@ code {
 main,
 .cards {
   display: grid;
+  /* The one column is as wide as the page and no wider, whatever a card
+     holds. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.1rem;
   max-inline-size: 112rem;
-}
-
-/* The page's one column is as wide as the page and no wider, whatever a
-   card holds. */
-main,
-.cards {
-  grid-template-columns: minmax(0, 1fr);
 }
 
 /* A form of several cards flows them into two columns where there is room:
@@ -338,7 +334,9 @@ p.note,
 /* What a page says of the last thing done has its place whether it says
    anything or not, so that a page is built the same before and after. A
    signed-in page's lies over the window's corner and not in the page: it
-   is in sight wherever the page is read, and moves nothing when it comes. */
+   is in sight wherever the page is read, and moves nothing when it comes.
+   It goes by itself after a quarter of a minute, which waits while the
+   pointer rests on it. What is to stay is said inside a card. */
 .problem:empty,
 .ok:empty {
   display: none;
@@ -352,6 +350,17 @@ p.note,
   z-index: 1;
   max-inline-size: min(40rem, calc(100vw - 2rem));
   box-shadow: var(--shadow);
+  animation: said 0s 15s forwards;
+
+  &:hover {
+    animation-play-state: paused;
+  }
+}
+
+@keyframes said {
+  to {
+    visibility: hidden;
+  }
 }
 
 /* What the layout says above every page is one box of the page, and lies
@@ -408,13 +417,26 @@ textarea {
     border-color: var(--accent);
     outline: 2px solid var(--accent-soft);
     outline-offset: 0;
-    background: var(--surface);
+    background-color: var(--surface);
   }
 
   &::placeholder {
     color: var(--muted);
     opacity: .75;
   }
+}
+
+/* A list that opens is drawn as the other fields are, in every browser,
+   with an arrow of the theme's own: two halves of a triangle. */
+select {
+  padding-inline-end: 2.1rem;
+  appearance: none;
+  background-image:
+    linear-gradient(to top right, transparent 50%, var(--muted) 50%),
+    linear-gradient(to top left, transparent 50%, var(--muted) 50%);
+  background-repeat: no-repeat;
+  background-position: right 1.12rem center, right .8rem center;
+  background-size: .32rem .32rem;
 }
 
 textarea {
@@ -483,8 +505,7 @@ legend {
   gap: .9rem;
   max-inline-size: 30rem;
 
-  & > button,
-  & > .button {
+  & > button {
     justify-self: start;
   }
 }
@@ -591,7 +612,7 @@ select:disabled:hover {
     --desk-accent: currentColor;
   }
 
-  &:hover {
+  &:not(:disabled):hover {
     border-color: var(--accent-strong);
     color: var(--on-accent);
     background: var(--accent-strong);
@@ -625,14 +646,6 @@ button.danger {
   inset-block-end: 0;
   padding-block: .8rem;
   background: var(--page);
-}
-
-/* Inside a card the Save is a line of the form like any other. */
-.card .save {
-  position: static;
-  max-inline-size: none;
-  padding-block: 0;
-  background: none;
 }
 
 /* Tables and lists of facts. */
@@ -686,10 +699,6 @@ td form {
     flex: 1 1 9rem;
     inline-size: auto;
     min-inline-size: 7rem;
-  }
-
-  & + form {
-    margin-block-start: .4rem;
   }
 }
 
@@ -1207,7 +1216,7 @@ dialog {
   box-shadow: var(--shadow);
 
   &::backdrop {
-    background: color-mix(in srgb, var(--ink) 45%, transparent);
+    background: var(--scrim);
   }
 
   & form {

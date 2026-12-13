@@ -1,9 +1,10 @@
 {{define "content"}}
 <p class="problem" role="alert">{{.Problem}}</p>
 <p class="ok" role="status">{{.Done}}</p>
+{{if or .Found .Warnings}}<div class="cards">
 {{range .Found}}<p class="ok" role="status">{{.}}</p>
-{{end}}
-{{range .Warnings}}<p class="problem" role="alert">{{.}}</p>
+{{end}}{{range .Warnings}}<p class="problem" role="alert">{{.}}</p>
+{{end}}</div>
 {{end}}
 <p class="lead">Local accounts always sign in, whatever this page holds, so a wrong setting here locks nobody out. They are made on the <a href="/admin/users">Users</a> page. A name is looked for among them first.</p>
 

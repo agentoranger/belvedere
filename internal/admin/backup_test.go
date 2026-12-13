@@ -119,8 +119,9 @@ func TestTheBackupNoticeIsOnEveryPageWhileNoBackupLeavesTheContainer(t *testing.
 	shows(off)
 
 	// Only a signed-in admin is told.
-	if out := f.request("POST", "/admin/logout", session, url.Values{}).Body.String(); strings.Contains(out, "Backups are off") {
-		t.Error("the signed-out page carries the notice")
+	f.request("POST", "/admin/logout", session, url.Values{})
+	if out := f.request("GET", "/admin/login", session, nil).Body.String(); !strings.Contains(out, "Sign in") || strings.Contains(out, "Backups are off") {
+		t.Error("the sign-in page carries the notice")
 	}
 }
 

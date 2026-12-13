@@ -10,9 +10,6 @@
 //   data-guard       a form whose changes are not left behind unasked
 //   data-now         a form that is sent as soon as a field of it changes
 
-const PATIENCE = 10_000; // before a look is given up
-const SAID = 2_000; // how long a button says what it did
-
 // A page says by this class what only the script can do.
 document.documentElement.classList.add('scripted');
 
@@ -66,12 +63,14 @@ function grow(old, has) {
 
 // show makes the page into another. A new look is added behind the one it
 // replaces, which goes when the new one is there: no moment is without one.
+// What the page says of the last thing done is said anew, for its while.
 function show(fresh) {
   const had = [...document.querySelectorAll('link[rel=stylesheet]')].at(-1);
   const has = fresh.querySelector('link[rel=stylesheet]');
   if (has && has.href !== had.href) had.after(Object.assign(has, { onload: () => had.remove() }));
   document.title = fresh.title || document.title;
   renew(document.body, fresh.body);
+  for (const said of document.querySelectorAll('.body > main > :is(.ok, .problem)')) said.replaceWith(said.cloneNode(true));
   follow();
 }
 
@@ -90,7 +89,7 @@ function follow() {
 async function look() {
   // Nobody reads a hidden page, and nothing changes under a question.
   if (document.hidden || dialog()?.open) return follow();
-  const response = await fetch(location.href, { cache: 'no-store', signal: AbortSignal.timeout(PATIENCE) }).catch(() => null);
+  const response = await fetch(location.href, { cache: 'no-store', signal: AbortSignal.timeout(10_000) }).catch(() => null);
   const fresh = response && (await read(response).catch(() => null));
   // No answer, or a server starting again: the next look. A refusal: none.
   if (!fresh || !response.ok) return (!fresh || response.status >= 500) && follow();
@@ -146,5 +145,5 @@ document.addEventListener('click', async (event) => {
   if (!from || (await navigator.clipboard.writeText(from.value ?? from.textContent).catch(() => true))) return;
   const label = button.querySelector('span');
   label.textContent = 'Copied';
-  setTimeout(() => (label.textContent = 'Copy'), SAID);
+  setTimeout(() => (label.textContent = 'Copy'), 2_000);
 });

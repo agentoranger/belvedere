@@ -45,7 +45,7 @@
     <label>Checkpoint the log at
       <select name="checkpoint">{{range .Checkpoints}}<option value="{{.}}"{{if eq . $.Next.CheckpointPages}} selected{{end}}>{{.}} pages</option>{{end}}</select></label>
   </div>
-  <p class="save">
+  <p>
     <button class="primary">{{icon "save"}}<span>Save</span></button>
     <button name="defaults" value="1">{{icon "sync"}}<span>Back to the defaults</span></button>
   </p>

@@ -35,17 +35,32 @@ func TestEveryPresetIsAThemeThatCanBeRead(t *testing.T) {
 		if err != nil || mode != ModeDark || back != preset.Theme {
 			t.Errorf("%s read back: %+v, %v", preset.Name, back, err)
 		}
-		// On the accent, a button's words can be read too.
+		// What is mixed from the three colors can be read and seen too: a
+		// button's words on the accent, quiet words on all they lie on, the
+		// words of a refusal, and the edge of a field beside it. A color is
+		// written rounded, which the hundredth allows for.
 		for _, palette := range []Palette{preset.Theme.Light, preset.Theme.Dark} {
 			css := preset.Theme.tokens(palette)
-			on := regexp.MustCompile(`--on-accent:(#[0-9A-F]{6});`).FindStringSubmatch(css)
-			if on == nil {
-				t.Fatalf("%s: no color for words on the accent in %s", preset.Name, css)
+			token := func(name string) rgb {
+				found := regexp.MustCompile(`--` + name + `:(#[0-9A-F]{6});`).FindStringSubmatch(css)
+				if found == nil {
+					t.Fatalf("%s: no --%s in %s", preset.Name, name, css)
+				}
+				c, _ := parseColor(found[1])
+				return c
 			}
-			words, _ := parseColor(on[1])
-			accent, _ := parseColor(palette.Accent)
-			if c := contrast(words, accent); c < inkContrast {
-				t.Errorf("%s: words on the accent %s have a contrast of %.1f", preset.Name, palette.Accent, c)
+			for _, pair := range []struct {
+				text, on string
+				least    float64
+			}{
+				{"on-accent", "accent", inkContrast},
+				{"muted", "surface", inkContrast}, {"muted", "page", inkContrast}, {"muted", "field", inkContrast},
+				{"danger", "surface", inkContrast}, {"danger", "danger-soft", inkContrast},
+				{"edge", "surface", accentContrast}, {"edge", "page", accentContrast},
+			} {
+				if c := contrast(token(pair.text), token(pair.on)); c < pair.least-0.01 {
+					t.Errorf("%s: --%s on --%s has a contrast of %.2f, where it needs %.1f", preset.Name, pair.text, pair.on, c, pair.least)
+				}
 			}
 		}
 	}

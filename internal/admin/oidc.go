@@ -124,8 +124,8 @@ func roleOf(id auth.Identity) string {
 	return store.RoleHost
 }
 
-// logout ends the session here. It does not sign the admin out of the
-// provider, which other applications share.
+// logout ends the session here and leads to the sign-in page. It does not
+// sign the admin out of the provider, which other applications share.
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	if id := web.Cookie(r, sessionCookie); id != "" {
 		if err := h.store.DeleteSession(r.Context(), id); err != nil {
@@ -134,6 +134,5 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	web.ClearCookie(w, sessionCookie, http.SameSiteLaxMode)
-	h.say(w, r, http.StatusOK, store.User{}, "Signed out",
-		message{Text: "You are signed out of the visitor kiosk.", Link: "/admin/login", LinkText: "Sign in"})
+	http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
 }
