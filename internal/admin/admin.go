@@ -52,7 +52,7 @@ type Store interface {
 
 	Visits(ctx context.Context, f store.Filter) ([]store.Visit, error)
 	Record(ctx context.Context, id string) (store.Record, error)
-	StaffCheckOut(ctx context.Context, id string, now time.Time) error
+	StaffCheckOut(ctx context.Context, id string, by store.User, now time.Time) error
 
 	Expect(ctx context.Context, e store.Expected, now time.Time) (store.Expected, error)
 	ExpectedGuests(ctx context.Context, sites []string) ([]store.Expected, error)
@@ -61,6 +61,7 @@ type Store interface {
 	RemoveExpected(ctx context.Context, id string) error
 
 	CurrentNDA(ctx context.Context) (store.NDA, error)
+	CurrentNDAID(ctx context.Context) (int64, error)
 	NDAs(ctx context.Context) ([]store.NDA, error)
 	PublishNDA(ctx context.Context, body, by string, now time.Time) (store.NDA, error)
 
@@ -295,6 +296,10 @@ func (h *Handler) signedIn(needs int, run func(http.ResponseWriter, *http.Reques
 			session = h.store.Watching
 		}
 		user, err := session(r.Context(), web.Cookie(r, sessionCookie), h.now())
+		if err == nil {
+			// This is what makes the request log the log of staff actions.
+			web.Note(r.Context(), slog.String("admin", user.Name), slog.Int64("user", user.ID))
+		}
 		switch {
 		case errors.Is(err, store.ErrNotFound):
 			http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
@@ -303,18 +308,16 @@ func (h *Handler) signedIn(needs int, run func(http.ResponseWriter, *http.Reques
 		case needs != self && h.owes(user):
 			// A password the account was given, or a second factor that is
 			// required and not set up, opens one page: the account's own.
-			web.Note(r.Context(), slog.String("admin", user.Name), slog.Int64("user", user.ID))
 			http.Redirect(w, r, "/admin/account", http.StatusSeeOther)
 		case needs == admin && !user.Administrator():
-			web.Note(r.Context(), slog.String("admin", user.Name), slog.Int64("user", user.ID), slog.String("refused", "not an Administrator"))
+			web.Note(r.Context(), slog.String("refused", "not an Administrator"))
 			h.say(w, r, http.StatusForbidden, user, "Not allowed", message{Text: "That page is an Administrator's.", Link: "/admin/visits", LinkText: "Back to the visits"})
 		case r.Method == http.MethodPost && !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") && r.ParseForm() != nil:
 			// A form that is cut short or larger than a form gets would read as
 			// one with every box empty and every switch off, and be saved as that.
-			web.Note(r.Context(), slog.String("admin", user.Name), slog.Int64("user", user.ID), slog.String("refused", "the form did not arrive whole"))
+			web.Note(r.Context(), slog.String("refused", "the form did not arrive whole"))
 			h.say(w, r, http.StatusRequestEntityTooLarge, user, "Nothing was changed", message{Text: "The form did not arrive whole, or holds more than a form here takes. Go back, and send less.", Link: "/admin/", LinkText: "Back to the start"})
 		default:
-			web.Note(r.Context(), slog.String("admin", user.Name), slog.Int64("user", user.ID))
 			run(w, r, user)
 		}
 	}
@@ -392,15 +395,16 @@ func (h *Handler) show(w http.ResponseWriter, r *http.Request, code int, name, t
 	if section == "" {
 		section = name
 	}
+	held := h.owes(user)
 	v := view{
 		Title: title, Static: h.static, Styles: "/look/" + now.Look, Organization: now.Headline(), Nav: h.nav, Section: section, Page: page,
-		User: user.Name, Administrator: user.Administrator(), Account: user.SignsInWithAPassword(), Held: h.owes(user),
+		User: user.Name, Administrator: user.Administrator(), Account: user.SignsInWithAPassword(), Held: held,
 	}
 	if p, ok := page.(interface{ reload() int }); ok {
 		v.Reload = p.reload()
 	}
 	// The backups and the alerts are an Administrator's to act on.
-	if user.Administrator() && !h.owes(user) {
+	if user.Administrator() && !held {
 		v.Notice = h.backup.Notice()
 		v.Undecided = undecided(now)
 		for _, alert := range h.alerts.List() {

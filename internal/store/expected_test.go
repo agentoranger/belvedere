@@ -124,14 +124,21 @@ func TestStaffCheckOut(t *testing.T) {
 	f.checkIn(t, 1, "Jane Doe", t0)
 	left := t0.Add(time.Hour)
 
-	if err := f.StaffCheckOut(ctx, id(2), left); !errors.Is(err, ErrNotFound) {
+	staff, elsewhere := User{Role: RoleAdministrator}, User{Role: RoleHost, Sites: []string{"STL"}}
+	if err := f.StaffCheckOut(ctx, id(2), staff, left); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a visit that never was: %v", err)
 	}
-	if err := f.StaffCheckOut(ctx, id(1), left); err != nil {
+	if err := f.StaffCheckOut(ctx, id(1), elsewhere, left); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a visit of a site the Host does not reach: %v", err)
+	}
+	if err := f.StaffCheckOut(ctx, id(1), User{Role: RoleHost, Sites: []string{"NYC"}}, left); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.StaffCheckOut(ctx, id(1), left); !errors.Is(err, ErrNotOpen) {
+	if err := f.StaffCheckOut(ctx, id(1), staff, left); !errors.Is(err, ErrNotOpen) {
 		t.Errorf("a visit closed twice: %v", err)
+	}
+	if err := f.StaffCheckOut(ctx, id(1), elsewhere, left); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a closed visit of a site the Host does not reach: %v", err)
 	}
 
 	rec, err := f.Record(ctx, id(1))

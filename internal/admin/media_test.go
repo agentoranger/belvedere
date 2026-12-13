@@ -1,8 +1,6 @@
 package admin
 
 import (
-	"bytes"
-	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -17,66 +15,18 @@ import (
 // sendMedia uploads a file to a place as the Appearance page's form does.
 func (f *fixture) sendMedia(session map[string]string, slot string, file []byte) *httptest.ResponseRecorder {
 	f.t.Helper()
-	var body bytes.Buffer
-	form := multipart.NewWriter(&body)
-	if err := form.WriteField("slot", slot); err != nil {
-		f.t.Fatal(err)
-	}
-	part, err := form.CreateFormFile("file", "upload.exe")
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	if _, err := part.Write(file); err != nil {
-		f.t.Fatal(err)
-	}
-	if err := form.Close(); err != nil {
-		f.t.Fatal(err)
-	}
-	r := httptest.NewRequest("POST", origin+MediaPath, &body)
-	r.Header.Set("Sec-Fetch-Site", "same-origin")
-	r.Header.Set("Content-Type", form.FormDataContentType())
-	for name, value := range session {
-		r.AddCookie(&http.Cookie{Name: name, Value: value})
-	}
-	w := httptest.NewRecorder()
-	f.handler.ServeHTTP(w, r)
-	return w
+	return f.sendForm(MediaPath, session, field("slot", slot), fileNamed("upload.exe", file))
 }
 
 // sendBackground sends the background's one form: the choice and, where
 // file is not nil, a file in its field, which is otherwise left empty.
 func (f *fixture) sendBackground(session map[string]string, mode, color string, file []byte) *httptest.ResponseRecorder {
 	f.t.Helper()
-	var body bytes.Buffer
-	form := multipart.NewWriter(&body)
-	for name, value := range map[string]string{"background": mode, "color": color} {
-		if err := form.WriteField(name, value); err != nil {
-			f.t.Fatal(err)
-		}
-	}
 	name := ""
 	if file != nil {
 		name = "background.bin"
 	}
-	part, err := form.CreateFormFile("file", name)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	if _, err := part.Write(file); err != nil {
-		f.t.Fatal(err)
-	}
-	if err := form.Close(); err != nil {
-		f.t.Fatal(err)
-	}
-	r := httptest.NewRequest("POST", origin+BackgroundPath, &body)
-	r.Header.Set("Sec-Fetch-Site", "same-origin")
-	r.Header.Set("Content-Type", form.FormDataContentType())
-	for name, value := range session {
-		r.AddCookie(&http.Cookie{Name: name, Value: value})
-	}
-	w := httptest.NewRecorder()
-	f.handler.ServeHTTP(w, r)
-	return w
+	return f.sendForm(BackgroundPath, session, field("background", mode), field("color", color), fileNamed(name, file))
 }
 
 const testLogo = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#C00"/></svg>`

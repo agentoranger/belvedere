@@ -243,16 +243,10 @@ func (h *Handler) record(w http.ResponseWriter, r *http.Request, user store.User
 // visit.
 func (h *Handler) checkOut(w http.ResponseWriter, r *http.Request, user store.User) {
 	id := r.PathValue("id")
-	rec, err := store.Record{}, store.ErrNotFound
+	err := store.ErrNotFound
 	if visit.ValidID(id) {
 		web.Note(r.Context(), slog.String("visit", id))
-		rec, err = h.store.Record(r.Context(), id)
-	}
-	if err == nil && !user.Allows(rec.Visit.Site) {
-		err = store.ErrNotFound
-	}
-	if err == nil {
-		err = h.store.StaffCheckOut(r.Context(), id, h.now())
+		err = h.store.StaffCheckOut(r.Context(), id, user, h.now())
 	}
 	switch {
 	case errors.Is(err, store.ErrNotFound):

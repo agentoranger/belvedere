@@ -14,9 +14,9 @@ import (
 
 // Files holds three folders: "static", served as it is under the build's
 // version, "templates", the html/template files of the pages, and "icons",
-// the icon library as its one sprite and its list.
+// the icon library's one sprite. The library's list is its test's to read.
 //
-//go:embed static templates icons
+//go:embed static templates icons/desk.svg
 var Files embed.FS
 
 var symbol = regexp.MustCompile(`<symbol id="desk-([a-z0-9-]+)" viewBox="0 0 32 32">(.*?)</symbol>`)

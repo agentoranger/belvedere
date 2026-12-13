@@ -201,13 +201,17 @@ func (s *Store) UndoCheckOut(ctx context.Context, k Kiosk, id string, now time.T
 
 // StaffCheckOut closes an open visit from the staff pages, for a guest who
 // left without the tablet. The event names no kiosk. A visit that is not
-// open is ErrNotOpen, and one that never was is ErrNotFound: whether the
-// user may see it is the caller's to settle first.
-func (s *Store) StaffCheckOut(ctx context.Context, id string, now time.Time) error {
+// open is ErrNotOpen. One that never was is ErrNotFound, and so is one of a
+// site the user does not reach, whatever its state: to that user it is no
+// visit.
+func (s *Store) StaffCheckOut(ctx context.Context, id string, by User, now time.Time) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		checkIn, latest, err := latestIn(ctx, tx, id)
 		if err != nil {
 			return err
+		}
+		if !by.Allows(checkIn.Site) {
+			return ErrNotFound
 		}
 		if !latest.Type.Opens() {
 			return ErrNotOpen

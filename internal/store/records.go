@@ -154,7 +154,6 @@ type Kiosk struct {
 	ID         int64
 	Site       string
 	Label      string
-	CreatedAt  time.Time
 	EnrolledAt time.Time // zero until the code was entered
 	RevokedAt  time.Time // zero unless revoked
 	// CodeExpiresAt is when the one-time code stops working; zero once it
@@ -170,20 +169,16 @@ const CodeLifetime = 10 * time.Minute
 // in ten minutes.
 const codeLength = 8
 
-const kioskColumns = "id, site, label, created_at, enrolled_at, revoked_at, code_expires_at"
+const kioskColumns = "id, site, label, enrolled_at, revoked_at, code_expires_at"
 
 func scanKiosk(row scanner) (Kiosk, error) {
 	var k Kiosk
-	var created string
 	var enrolled, revoked, expires sql.NullString
-	err := row.Scan(&k.ID, &k.Site, &k.Label, &created, &enrolled, &revoked, &expires)
+	err := row.Scan(&k.ID, &k.Site, &k.Label, &enrolled, &revoked, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Kiosk{}, ErrNotFound
 	}
 	if err != nil {
-		return Kiosk{}, err
-	}
-	if k.CreatedAt, err = parseTime(created); err != nil {
 		return Kiosk{}, err
 	}
 	for _, field := range []struct {

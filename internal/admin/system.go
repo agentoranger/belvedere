@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -38,16 +37,6 @@ func hostOf(r *http.Request) string {
 	return strings.ToLower(r.Host)
 }
 
-// certProblem returns the words of a choice or a certificate that was not
-// taken, and whether the error was one.
-func certProblem(err error) (string, bool) {
-	var problem certs.Problem
-	if errors.As(err, &problem) {
-		return string(problem), true
-	}
-	return "", false
-}
-
 // answer is what root's run said, as every one of these pages shows it.
 type answer struct {
 	// Never is an installation whose root has not run yet.
@@ -65,9 +54,7 @@ func (h *Handler) answer() answer {
 	if !a.Waiting {
 		a.Problem = status.Problem
 	}
-	if !status.At.IsZero() {
-		a.When = status.At.In(h.settings.Get().Zone()).Format(timeLayout)
-	}
+	a.When = h.when("", status.At)
 	return a
 }
 
@@ -116,7 +103,7 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 	wanted := system.Web{
 		TLS12: r.PostForm.Get("tls") == "1.2", HTTP3: r.PostForm.Get("http3") == "on", Restrict: r.PostForm.Get("restrict") == "on",
 		Groups: r.PostForm["group"], Suites: r.PostForm["suite"], Compress: r.PostForm["compress"],
-		Names: strings.FieldsFunc(r.PostForm.Get("names"), func(c rune) bool { return c == ',' || c == ';' || c == ' ' || c == '\n' || c == '\r' || c == '\t' }),
+		Names: names(r),
 	}
 	if r.PostForm.Get("defaults") != "" {
 		wanted = system.Defaults().Web
@@ -127,7 +114,7 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 		h.render(w, r, http.StatusBadRequest, "web", user, page)
 	}
 	clean, err := wanted.Clean()
-	if problem, ok := certProblem(err); ok {
+	if problem, ok := wordsOf[certs.Problem](err); ok {
 		refuse(problem)
 		return
 	}
@@ -139,7 +126,7 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 		return
 	}
 	err = h.system.SaveWeb(clean)
-	if problem, ok := certProblem(err); ok {
+	if problem, ok := wordsOf[certs.Problem](err); ok {
 		refuse(problem)
 		return
 	}
@@ -289,7 +276,7 @@ func (h *Handler) uploadCertificate(w http.ResponseWriter, r *http.Request, user
 			what, paired = "The certificate was joined to the key of the signing request and handed to the web server.", true
 		}
 	}
-	if problem, ok := certProblem(err); ok {
+	if problem, ok := wordsOf[certs.Problem](err); ok {
 		web.Note(r.Context(), slog.String("refused", problem))
 		refuse(http.StatusUnprocessableEntity, problem)
 		return
@@ -315,7 +302,7 @@ func names(r *http.Request) []string {
 // selfSign makes a certificate that vouches for itself, for the names given.
 func (h *Handler) selfSign(w http.ResponseWriter, r *http.Request, user store.User) {
 	bundle, err := certs.SelfSigned(names(r), h.now())
-	if problem, ok := certProblem(err); ok {
+	if problem, ok := wordsOf[certs.Problem](err); ok {
 		h.showCertificate(w, r, user, http.StatusBadRequest, func(p *certificatePage) { p.Problem = problem })
 		return
 	}
@@ -341,7 +328,7 @@ func (h *Handler) requestCertificate(w http.ResponseWriter, r *http.Request, use
 		kind = certs.KeyRSA
 	}
 	key, request, err := certs.Request(names(r), strings.TrimSpace(r.PostFormValue("organization")), kind)
-	if problem, ok := certProblem(err); ok {
+	if problem, ok := wordsOf[certs.Problem](err); ok {
 		h.showCertificate(w, r, user, http.StatusBadRequest, func(p *certificatePage) { p.Problem = problem })
 		return
 	}
@@ -457,13 +444,9 @@ func (h *Handler) updatesPage(w http.ResponseWriter, r *http.Request, user store
 }
 
 func (h *Handler) saveUpdates(w http.ResponseWriter, r *http.Request, user store.User) {
-	at, err := strconv.Atoi(r.PostForm.Get("hour"))
-	if err != nil {
-		at = -1
-	}
-	wanted := system.Updates{Automatic: r.PostForm.Get("automatic") == "on", Hour: at, Days: r.PostForm["day"]}
-	err = h.system.SaveUpdates(wanted)
-	if problem, ok := certProblem(err); ok {
+	wanted := system.Updates{Automatic: r.PostForm.Get("automatic") == "on", Hour: number(r, "hour"), Days: r.PostForm["day"]}
+	err := h.system.SaveUpdates(wanted)
+	if problem, ok := wordsOf[certs.Problem](err); ok {
 		page := h.updatesData(wanted)
 		page.Problem = problem
 		h.render(w, r, http.StatusBadRequest, "updates", user, page)
@@ -543,24 +526,16 @@ func (h *Handler) databasePage(w http.ResponseWriter, r *http.Request, user stor
 }
 
 func (h *Handler) saveDatabase(w http.ResponseWriter, r *http.Request, user store.User) {
-	number := func(name string) int {
-		n, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue(name)))
-		if err != nil {
-			return -1
-		}
-		return n
-	}
 	tuning := store.Tuning{
-		Synchronous: r.PostFormValue("synchronous"), CacheMB: number("cache"),
-		BusySeconds: number("busy"), CheckpointPages: number("checkpoint"),
+		Synchronous: r.PostFormValue("synchronous"), CacheMB: number(r, "cache"),
+		BusySeconds: number(r, "busy"), CheckpointPages: number(r, "checkpoint"),
 	}
 	if r.PostFormValue("defaults") != "" {
 		tuning = store.DefaultTuning()
 	}
 	err := h.store.SaveTuning(tuning)
-	var refused store.Refused
-	if errors.As(err, &refused) {
-		h.showDatabase(w, r, user, http.StatusBadRequest, func(p *databasePage) { p.Problem, p.Next = string(refused), tuning })
+	if refused, ok := wordsOf[store.Refused](err); ok {
+		h.showDatabase(w, r, user, http.StatusBadRequest, func(p *databasePage) { p.Problem, p.Next = refused, tuning })
 		return
 	}
 	if err != nil {

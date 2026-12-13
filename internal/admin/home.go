@@ -1,7 +1,6 @@
 package admin
 
 import (
-	"errors"
 	"net/http"
 	"slices"
 
@@ -95,11 +94,11 @@ func (h *Handler) dismissSetup(w http.ResponseWriter, r *http.Request, _ store.U
 // record is safe, in the order it is done in.
 func (h *Handler) steps(r *http.Request, user store.User) ([]todo, error) {
 	now := h.settings.Get()
-	_, err := h.store.CurrentNDA(r.Context())
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
+	version, err := h.store.CurrentNDAID(r.Context())
+	if err != nil {
 		return nil, err
 	}
-	published := err == nil
+	published := version != 0
 	tablets, err := h.store.Kiosks(r.Context())
 	if err != nil {
 		return nil, err

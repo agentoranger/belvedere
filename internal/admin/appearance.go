@@ -3,7 +3,6 @@ package admin
 import (
 	"net/http"
 	"slices"
-	"strconv"
 
 	"github.com/agentoranger/visitor-kiosk/internal/store"
 	"github.com/agentoranger/visitor-kiosk/internal/web"
@@ -70,13 +69,9 @@ func (h *Handler) saveAppearance(w http.ResponseWriter, r *http.Request, user st
 		palette := func(mode string) web.Palette {
 			return web.Palette{Ink: r.PostFormValue(mode + "_ink"), Accent: r.PostFormValue(mode + "_accent"), Surface: r.PostFormValue(mode + "_surface")}
 		}
-		tint, err := strconv.Atoi(r.PostFormValue("tint"))
-		if err != nil {
-			tint = -1
-		}
 		theme = web.Theme{
 			Light: palette("light"), Dark: palette("dark"),
-			Tint: tint, Corners: r.PostFormValue("corners"), Icons: r.PostFormValue("icons"),
+			Tint: number(r, "tint"), Corners: r.PostFormValue("corners"), Icons: r.PostFormValue("icons"),
 		}
 	}
 	err := save()

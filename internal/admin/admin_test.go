@@ -1,11 +1,13 @@
 package admin
 
 import (
+	"bytes"
 	"context"
-	"database/sql"
 	"encoding/csv"
+	"io"
 	"io/fs"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -232,6 +234,47 @@ func (f *fixture) request(method, target string, cookies map[string]string, form
 	return w
 }
 
+// part is one field of an upload form: a file, or text.
+type part struct {
+	name, filename string
+	body           []byte
+	file           bool
+}
+
+func field(name, value string) part { return part{name: name, body: []byte(value)} }
+
+func fileNamed(filename string, body []byte) part {
+	return part{name: "file", filename: filename, body: body, file: true}
+}
+
+// sendForm posts an upload form as a browser does, its parts in the order
+// given, which is behavior here: a field is read where it comes before the
+// file.
+func (f *fixture) sendForm(path string, session map[string]string, parts ...part) *httptest.ResponseRecorder {
+	f.t.Helper()
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	for _, p := range parts {
+		w, err := form.CreateFormField(p.name)
+		if p.file {
+			w, err = form.CreateFormFile(p.name, p.filename)
+		}
+		if err == nil {
+			_, err = w.Write(p.body)
+		}
+		if err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	if err := form.Close(); err != nil {
+		f.t.Fatal(err)
+	}
+	return f.request("POST", path, session, nil, func(r *http.Request) {
+		r.Body, r.ContentLength = io.NopCloser(&body), int64(body.Len())
+		r.Header.Set("Content-Type", form.FormDataContentType())
+	})
+}
+
 func cookie(w *httptest.ResponseRecorder, name string) *http.Cookie {
 	for _, c := range w.Result().Cookies() {
 		if c.Name == name {
@@ -370,12 +413,12 @@ func TestSignInRefuses(t *testing.T) {
 			if tt.provider != nil {
 				tt.provider(f.provider)
 			}
-			query, login := f.begin()
+			sent, login := f.begin()
 			cookies := map[string]string{"__Host-login": login}
 			if tt.callback != nil {
-				tt.callback(query, cookies)
+				tt.callback(sent, cookies)
 			}
-			w := f.request("GET", "/admin/callback?"+query.Encode(), cookies, nil)
+			w := f.request("GET", "/admin/callback?"+sent.Encode(), cookies, nil)
 			if w.Code != tt.code || cookie(w, "__Host-admin") != nil {
 				t.Errorf("%d, session cookie %v: %s", w.Code, cookie(w, "__Host-admin"), w.Body)
 			}
@@ -383,21 +426,11 @@ func TestSignInRefuses(t *testing.T) {
 				t.Errorf("the log does not say %q: %s", tt.logged, f.logs)
 			}
 			var sessions int
-			if err := rawQuery(f, "SELECT COUNT(*) FROM admin_session", &sessions); err != nil || sessions != 0 {
-				t.Errorf("%d sessions, %v", sessions, err)
+			if query(t, f.path, "SELECT COUNT(*) FROM admin_session", &sessions); sessions != 0 {
+				t.Errorf("%d sessions", sessions)
 			}
 		})
 	}
-}
-
-// rawQuery reads one value straight from the database file.
-func rawQuery(f *fixture, query string, into any) error {
-	db, err := sql.Open("sqlite", "file:"+f.path+"?mode=ro")
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	return db.QueryRow(query).Scan(into)
 }
 
 func TestTheProviderIsOnlyNeededToSignIn(t *testing.T) {
@@ -643,6 +676,24 @@ func TestSearch(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 	f.checkIn(1, "Jane Doe", "Acme", start.Add(-48*time.Hour))
+	// A guest of the second site, at half past eleven at night on the 9th
+	// there, which is the 10th at the first site.
+	_, code, err := f.store.CreateKiosk(t.Context(), "STL", "Side door", f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := f.store.Enroll(t.Context(), code, f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	side, err := f.store.KioskByToken(t.Context(), token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	late := visit.Detail{VisitID: id(4), Name: "Nora Late", Host: "Sam Host", Purpose: "Meeting"}
+	if _, err := f.store.CheckIn(t.Context(), side, late, f.nda.ID, "", time.Date(2026, 12, 10, 5, 30, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
 	f.checkIn(2, "Raj Patel", "Initech", start)
 	if err := f.store.CheckOut(t.Context(), f.kiosk, id(2), start.Add(-time.Hour), start.Add(time.Hour)); err != nil {
 		t.Fatal(err)
@@ -673,7 +724,7 @@ func TestSearch(t *testing.T) {
 		"/admin/visits?from=2026-12-10":                  {"Raj Patel", "Mallory"},
 		"/admin/visits?to=2026-12-09":                    {"Jane Doe"},
 		"/admin/visits?from=2026-12-08&to=2026-12-08":    {"Jane Doe"},
-		"/admin/visits?site=STL":                         {},
+		"/admin/visits?site=STL&from=2026-12-10":         {},
 		"/admin/visits?site=NYC&q=doe&from=2026-12-01":   {"Jane Doe"},
 		"/admin/visits?q=%25":                            {},
 		"/admin/visits?q=nobody":                         {},
@@ -690,6 +741,10 @@ func TestSearch(t *testing.T) {
 		if len(want) == 0 && !strings.Contains(body, "No visits match") {
 			t.Errorf("%s: no word that nothing matched", target)
 		}
+	}
+	// A day is read on the calendar of the site that was chosen.
+	if !strings.Contains(rows("/admin/visits?site=STL&to=2026-12-09"), "Nora Late") {
+		t.Error("the second site's guest of the 9th is not listed for the 9th there")
 	}
 	for _, target := range []string{"/admin/visits?from=yesterday", "/admin/visits?to=12/10/2026", "/admin/visits?site=XYZ"} {
 		if w := f.request("GET", target, session, nil); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "The search is not valid") {
@@ -761,6 +816,19 @@ func TestTheVisitRecord(t *testing.T) {
 	}
 	if list := f.request("GET", "/admin/visits", session, nil).Body.String(); !strings.Contains(list, "Details purged") {
 		t.Error("the list does not mark the purged visit")
+	}
+	// The export says that the details are gone, and not that the guest was
+	// no US person, and keeps what shows that the visit took place.
+	export, err := csv.NewReader(strings.NewReader(f.request("GET", "/admin/export.csv", session, nil).Body.String())).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := slices.IndexFunc(export, func(row []string) bool { return row[0] == id(1) })
+	if at < 0 {
+		t.Fatalf("the export lacks the purged visit: %q", export)
+	}
+	if row := export[at]; strings.Join(row[3:9], "") != "" || row[13] != "yes" || row[2] == "" || row[10] == "" || row[11] == "" {
+		t.Errorf("the export's row for a purged visit: %q", row)
 	}
 }
 

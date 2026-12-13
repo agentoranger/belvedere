@@ -3,8 +3,9 @@ package admin
 import (
 	"errors"
 	"log/slog"
-	"net"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/agentoranger/visitor-kiosk/internal/settings"
 	"github.com/agentoranger/visitor-kiosk/internal/web"
@@ -118,10 +119,7 @@ func (h *Handler) hostName(r *http.Request) string {
 	if address := h.settings.Get().Address; address != nil {
 		return address.Hostname()
 	}
-	if host, _, err := net.SplitHostPort(r.Host); err == nil {
-		return host
-	}
-	return r.Host
+	return hostOf(r)
 }
 
 // microsoft reports whether the sign-in page offers Entra ID: the source is
@@ -135,12 +133,24 @@ func changed(r *http.Request, what string) {
 	web.Note(r.Context(), slog.String("changed", what))
 }
 
-// problemOf returns the words of a change that was not stored, and whether
-// the error was one: anything else is the database's.
-func problemOf(err error) (string, bool) {
-	var problem settings.Problem
-	if errors.As(err, &problem) {
-		return string(problem), true
+// wordsOf returns the words of a refusal of the kind asked for, and whether
+// the error was one: anything else is not the page's to say.
+func wordsOf[P interface {
+	~string
+	error
+}](err error) (string, bool) {
+	problem, ok := errors.AsType[P](err)
+	return string(problem), ok
+}
+
+// problemOf returns the words of a change the settings refused.
+func problemOf(err error) (string, bool) { return wordsOf[settings.Problem](err) }
+
+// number is a form's field as a number, or -1, which no field here takes.
+func number(r *http.Request, name string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue(name)))
+	if err != nil {
+		return -1
 	}
-	return "", false
+	return n
 }

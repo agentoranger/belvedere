@@ -120,7 +120,7 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 			problem = "The new password and its repeat are not the same."
 		case auth.Acceptable(password) != "":
 			problem = auth.Acceptable(password)
-		case h.passwords.Check(user.Password, password):
+		case password == r.PostFormValue("current"):
 			problem = "That is the password the account has. Choose another."
 		default:
 			var stored string

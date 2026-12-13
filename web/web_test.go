@@ -2,6 +2,8 @@ package web
 
 import (
 	"encoding/json"
+	"io/fs"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -11,7 +13,7 @@ import (
 // Every icon the library's list names can be written into a page, and none
 // carries what the content security policy would refuse.
 func TestEveryIconOfTheLibrary(t *testing.T) {
-	list, err := Files.ReadFile("icons/manifest.json")
+	list, err := os.ReadFile("icons/manifest.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,6 +44,27 @@ func TestEveryIconOfTheLibrary(t *testing.T) {
 	}
 	if _, err := Icon("no-such-icon"); err == nil {
 		t.Error("an icon the library lacks was returned")
+	}
+}
+
+// Every icon a template names is one the library has. A name it lacks would
+// stop the page that asked for it, for whoever got there first.
+func TestEveryIconATemplateNamesIsThere(t *testing.T) {
+	pages, err := fs.Glob(Files, "templates/*.html")
+	if err != nil || len(pages) == 0 {
+		t.Fatalf("the templates: %v, %v", pages, err)
+	}
+	named := regexp.MustCompile(`\{\{icon "([^"]+)"\}\}`)
+	for _, page := range pages {
+		text, err := Files.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, found := range named.FindAllStringSubmatch(string(text), -1) {
+			if _, err := Icon(found[1]); err != nil {
+				t.Errorf("%s: %v", page, err)
+			}
+		}
 	}
 }
 

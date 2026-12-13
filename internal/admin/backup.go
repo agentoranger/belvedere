@@ -59,10 +59,9 @@ type backupPage struct {
 	// HostPattern is the same as a pattern the browser holds the field to.
 	Host        string
 	HostPattern string
-	// Problem is why the settings were not stored, Failed why Back up now
-	// did not work, and Refused why nothing was restored or reset.
+	// Problem is why the settings were not stored, and Refused why Back up
+	// now did not work or nothing was restored or reset.
 	Problem string
-	Failed  string
 	Refused string
 }
 
@@ -133,14 +132,10 @@ func (h *Handler) runBackup(w http.ResponseWriter, r *http.Request, user store.U
 	h.alerts.Set(web.BackupFailed, h.backup.Failed())
 	switch {
 	case errors.Is(err, backup.ErrRunning):
-		page := h.backupData(r)
-		page.Failed = "A backup is running already. Its result will be here when it ends."
-		h.render(w, r, http.StatusConflict, "backup", user, page)
+		h.unchanged(w, r, http.StatusConflict, user, "A backup is running already. Its result will be here when it ends.")
 	case err != nil:
 		web.Note(r.Context(), slog.String("error", err.Error()))
-		page := h.backupData(r)
-		page.Failed = "The backup failed. The reason is below."
-		h.render(w, r, http.StatusInternalServerError, "backup", user, page)
+		h.unchanged(w, r, http.StatusInternalServerError, user, "The backup failed. The reason is below.")
 	default:
 		http.Redirect(w, r, "/admin/backup", http.StatusSeeOther)
 	}
@@ -175,7 +170,7 @@ func (h *Handler) confirmed(r *http.Request, typed string) bool {
 	return strings.EqualFold(strings.TrimSpace(typed), h.hostName(r))
 }
 
-// unchanged shows the backup page again with the reason nothing was replaced.
+// unchanged shows the backup page again with the reason nothing was done.
 func (h *Handler) unchanged(w http.ResponseWriter, r *http.Request, code int, user store.User, why string) {
 	page := h.backupData(r)
 	page.Refused = why

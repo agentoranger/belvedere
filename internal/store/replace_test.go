@@ -28,7 +28,7 @@ func snapshot(t *testing.T, s *Store) string {
 }
 
 // edit runs statements straight on a database file, as someone who holds
-// the file can.
+// the file can, to do what the service itself never does.
 func edit(t *testing.T, path string, statements ...string) {
 	t.Helper()
 	db, err := sql.Open("sqlite", path)

@@ -6,6 +6,8 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"net"
 	"strconv"
 	"strings"
@@ -54,12 +56,18 @@ func (s *Sources) connect(l LDAP) (*ldap.Conn, error) {
 		conn, err = ldap.DialURL("ldaps://"+address, dialer,
 			ldap.DialWithTLSConfig(&tls.Config{RootCAs: authorities, ServerName: l.Host, MinVersion: tls.VersionTLS12}))
 	}
+	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
+		err = fmt.Errorf("%w: %w", ErrCertificate, err)
+	}
 	if err != nil {
 		return nil, unavailable(err)
 	}
 	conn.SetTimeout(ldapTimeout)
 	if err := conn.Bind(l.BindDN, s.secret(passwordFile)); err != nil {
 		conn.Close()
+		if ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) {
+			err = fmt.Errorf("%w: %w", ErrReader, err)
+		}
 		return nil, unavailable(err)
 	}
 	return conn, nil

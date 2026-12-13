@@ -18,7 +18,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/hex"
+	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -458,15 +458,8 @@ func parseKey(der []byte) (crypto.Signer, error) {
 
 // bareBase64 decodes text that is base64 and nothing else.
 func bareBase64(text []byte) ([]byte, bool) {
-	fields := bytes.Fields(text)
-	if len(fields) == 0 {
-		return nil, false
-	}
-	block, _ := pem.Decode([]byte("-----BEGIN X-----\n" + string(bytes.Join(fields, []byte("\n"))) + "\n-----END X-----\n"))
-	if block == nil || len(block.Bytes) == 0 {
-		return nil, false
-	}
-	return block.Bytes, true
+	raw, err := base64.StdEncoding.DecodeString(string(bytes.Join(bytes.Fields(text), nil)))
+	return raw, err == nil && len(raw) > 0
 }
 
 func samePublic(a, b crypto.PublicKey) bool {
@@ -522,14 +515,10 @@ type Info struct {
 // page to show.
 func Describe(leaf *x509.Certificate, chain []*x509.Certificate) Info {
 	sum := sha256.Sum256(leaf.Raw)
-	pairs := make([]string, len(sum))
-	for i, part := range sum {
-		pairs[i] = strings.ToUpper(hex.EncodeToString([]byte{part}))
-	}
 	info := Info{
 		Subject: name(leaf), Issuer: issuer(leaf), From: leaf.NotBefore, Until: leaf.NotAfter,
 		Key: keyWords(leaf.PublicKey), Signature: leaf.SignatureAlgorithm.String(),
-		Fingerprint: strings.Join(pairs, ":"), SelfSigned: selfSigned(leaf),
+		Fingerprint: strings.ReplaceAll(fmt.Sprintf("% X", sum[:]), " ", ":"), SelfSigned: selfSigned(leaf),
 		Stapling: len(leaf.OCSPServer) > 0 && len(chain) > 0,
 	}
 	info.Names = append(info.Names, leaf.DNSNames...)

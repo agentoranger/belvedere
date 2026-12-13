@@ -13,9 +13,8 @@ import (
 
 const module = "github.com/agentoranger/visitor-kiosk/"
 
-// imports lists what the Go files of one folder import, with or without its
-// tests.
-func imports(t *testing.T, dir string, tests bool) []string {
+// imports lists what the Go files of one folder import, its tests left out.
+func imports(t *testing.T, dir string) []string {
 	t.Helper()
 	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
@@ -23,7 +22,7 @@ func imports(t *testing.T, dir string, tests bool) []string {
 	}
 	var list []string
 	for _, file := range files {
-		if !tests && strings.HasSuffix(file, "_test.go") {
+		if strings.HasSuffix(file, "_test.go") {
 			continue
 		}
 		parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.ImportsOnly)
@@ -74,7 +73,7 @@ func TestImportDirection(t *testing.T) {
 			t.Errorf("internal/%s is not in the guide's list of packages", dir.Name())
 			continue
 		}
-		for _, path := range imports(t, filepath.Join("../../internal", dir.Name()), false) {
+		for _, path := range imports(t, filepath.Join("../../internal", dir.Name())) {
 			rest, own := strings.CutPrefix(path, module)
 			if own && !slices.Contains(list, rest) {
 				t.Errorf("internal/%s imports %s", dir.Name(), rest)
@@ -105,7 +104,7 @@ func TestWhoMayImportWhat(t *testing.T) {
 		folders = append(folders, filepath.Join("../../internal", dir.Name()))
 	}
 	for _, folder := range folders {
-		for _, path := range imports(t, folder, false) {
+		for _, path := range imports(t, folder) {
 			if owners, limited := only[path]; limited && !slices.Contains(owners, filepath.Base(folder)) {
 				t.Errorf("%s imports %s, which only internal/%s may", folder, path, strings.Join(owners, " and internal/"))
 			}

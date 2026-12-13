@@ -1,9 +1,7 @@
 package auth
 
 import (
-	"crypto/x509"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -101,6 +99,11 @@ var (
 	ErrUnavailable = errors.New("the sign-in source is not available")
 	// ErrTooMany: a group has more members than are read.
 	ErrTooMany = errors.New("the group has too many members")
+	// ErrReader and ErrCertificate say which way the directory was
+	// unavailable, where that is known: it refused the reading account, or
+	// its certificate is not the pasted authority's or not for its name.
+	ErrReader      = errors.New("the directory refused the reading account")
+	ErrCertificate = errors.New("the directory's certificate was not accepted")
 )
 
 func unavailable(err error) error {
@@ -375,21 +378,12 @@ func (s Settings) check(hasSecret, hasPassword bool) error {
 	return nil
 }
 
-// certificates reports whether a text is one or more certificates as PEM
-// and nothing else.
+// certificates reports whether a text holds a certificate that can be read.
+// What is saved here is what certs made of a paste, so this guards a
+// settings file that was edited by hand.
 func certificates(text string) bool {
-	rest, found := []byte(text), false
-	for {
-		var block *pem.Block
-		if block, rest = pem.Decode(rest); block == nil {
-			break
-		}
-		if _, err := x509.ParseCertificate(block.Bytes); err != nil || block.Type != "CERTIFICATE" {
-			return false
-		}
-		found = true
-	}
-	return found && strings.TrimSpace(string(rest)) == ""
+	_, err := certs.ReadChain([]byte(text))
+	return err == nil
 }
 
 // distinguished reports whether a text is a distinguished name.

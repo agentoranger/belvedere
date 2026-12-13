@@ -110,11 +110,10 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 		slog.Bool("require_factor", settings.RequireFactor))
 
 	err := h.sources.Save(settings, r.PostFormValue("oidc_secret"), r.PostFormValue("ldap_password"))
-	var problem auth.Problem
-	if errors.As(err, &problem) {
-		web.Note(ctx, slog.String("refused", string(problem)))
+	if problem, ok := wordsOf[auth.Problem](err); ok {
+		web.Note(ctx, slog.String("refused", problem))
 		page := h.sourcesData(settings)
-		page.Problem = string(problem)
+		page.Problem = problem
 		h.render(w, r, http.StatusBadRequest, "sources", user, page)
 		return
 	}
@@ -156,9 +155,9 @@ func directoryWords(err error) string {
 	switch {
 	case errors.Is(err, auth.ErrTooMany):
 		return fmt.Sprintf("Active Directory answered, and a group has more than %d people, which is more than are read. What the last read found of it stays.", auth.MaxPeople)
-	case strings.Contains(err.Error(), "Invalid Credentials"):
+	case errors.Is(err, auth.ErrReader):
 		why = "it refused the reading account's name or password."
-	case strings.Contains(err.Error(), "certificate"):
+	case errors.Is(err, auth.ErrCertificate):
 		why = "its certificate is not one the pasted authority signed, or not for that server name."
 	}
 	return "Active Directory did not answer as it is set up here: " + why + " Sign-in through it fails until it does."

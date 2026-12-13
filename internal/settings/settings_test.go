@@ -3,6 +3,7 @@ package settings
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"image"
 	"image/png"
 	"os"
@@ -165,7 +166,7 @@ func TestWhatCannotBeASettingIsAProblemInWords(t *testing.T) {
 
 	// There is room for fifty sites.
 	for i := range MaxSites {
-		if err := live.SaveSite(ctx, "S"+strings.Repeat("0", 2-len(itoa(i)))+itoa(i), "", "UTC"); err != nil {
+		if err := live.SaveSite(ctx, fmt.Sprintf("S%02d", i), "", "UTC"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -176,10 +177,6 @@ func TestWhatCannotBeASettingIsAProblemInWords(t *testing.T) {
 	if err := live.SaveSite(ctx, "S00", "Renamed", "UTC"); err != nil {
 		t.Errorf("renaming a site at the limit: %v", err)
 	}
-}
-
-func itoa(i int) string {
-	return string(rune('0'+i/10)) + string(rune('0'+i%10))
 }
 
 func TestAStoredValueThatIsNoLongerValidGivesWay(t *testing.T) {

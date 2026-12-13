@@ -183,12 +183,6 @@ func loadMigrations() ([]migration, error) {
 	return list, nil
 }
 
-// SchemaVersion is the number of the newest migration this binary holds.
-func SchemaVersion() (int, error) {
-	list, err := loadMigrations()
-	return len(list), err
-}
-
 // migrate applies every migration the file has not had yet, each in one
 // transaction with its version number. A file from a newer binary is left as
 // it is: migrations only add, so this binary can still work with it.

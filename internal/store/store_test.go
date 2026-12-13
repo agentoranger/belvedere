@@ -2,7 +2,6 @@ package store
 
 import (
 	"bytes"
-	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -86,22 +85,6 @@ func (f fixture) verify(t *testing.T, recorded *Head) Report {
 	return report
 }
 
-// raw opens the database file directly, as someone with a shell on the
-// container could, to do what the service itself never does.
-func (f fixture) raw(t *testing.T, statements ...string) {
-	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+f.path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	for _, statement := range statements {
-		if _, err := db.Exec(statement); err != nil {
-			t.Fatalf("%s: %v", statement, err)
-		}
-	}
-}
-
 func TestOpenTwiceMigratesOnce(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "visitor.db")
 	for range 2 {
@@ -116,8 +99,8 @@ func TestOpenTwiceMigratesOnce(t *testing.T) {
 		if err := s.read.QueryRow("PRAGMA application_id").Scan(&application); err != nil {
 			t.Fatal(err)
 		}
-		want, _ := SchemaVersion()
-		if version != want || application != ApplicationID {
+		want, _ := loadMigrations()
+		if version != len(want) || application != ApplicationID {
 			t.Errorf("version %d, application id %#x", version, application)
 		}
 		if err := s.Close(); err != nil {
@@ -424,7 +407,7 @@ func TestVerifyDetectsForcedEdits(t *testing.T) {
 			if report := f.verify(t, nil); !report.OK() {
 				t.Fatalf("before: %+v", report.Problems)
 			}
-			f.raw(t, tt.statements...)
+			edit(t, "file:"+f.path, tt.statements...)
 			report := f.verify(t, nil)
 			if report.OK() || !strings.Contains(strings.Join(report.Problems, "\n"), tt.want) {
 				t.Errorf("got %v, want a problem with %q", report.Problems, tt.want)
@@ -451,7 +434,7 @@ func TestVerifyAgainstARecordedHead(t *testing.T) {
 
 	// Someone who can write the file cuts the chain back to its first check-in.
 	// What is left is a whole chain, and Verify alone would pass it.
-	f.raw(t, "DROP TRIGGER event_no_delete",
+	edit(t, "file:"+f.path, "DROP TRIGGER event_no_delete",
 		"DELETE FROM event WHERE seq > 2",
 		"DELETE FROM visitor_detail WHERE visit_id <> '"+id(1)+"'")
 	if report := f.verify(t, nil); !report.OK() {
@@ -474,7 +457,7 @@ func olderText(body string) string {
 func TestRecordNDAs(t *testing.T) {
 	f := fixture{Store: open(t)}
 	ctx := t.Context()
-	f.raw(t, olderText("Keep it confidential."), olderText("Keep it very confidential."))
+	edit(t, "file:"+f.path, olderText("Keep it confidential."), olderText("Keep it very confidential."))
 	if report := f.verify(t, nil); !report.OK() || report.Events != 0 {
 		t.Fatalf("the record from before: %+v", report)
 	}
@@ -489,7 +472,7 @@ func TestRecordNDAs(t *testing.T) {
 
 	// A text that comes in beside the chain later is a problem, and no start
 	// makes it a published one.
-	f.raw(t, olderText("Tell everyone."))
+	edit(t, "file:"+f.path, olderText("Tell everyone."))
 	if texts, err := f.RecordNDAs(ctx, t0); err != nil || texts != 0 {
 		t.Errorf("recorded %d texts, %v, want none", texts, err)
 	}

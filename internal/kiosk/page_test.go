@@ -154,8 +154,9 @@ func TestThePagesHoldNothingInline(t *testing.T) {
 
 // The performance budgets that need no browser: three requests for a page
 // load (the document, one stylesheet, one module; the icon is the browser's
-// own fourth, once), under 100 KB in all before any compression with the
-// most names a page suggests, and a script of 400 lines at most.
+// own fourth, once), and under 100 KB in all before any compression with
+// the most names a page suggests. The script's budget of lines is held
+// where both scripts are, in the web package.
 func TestTheKioskPageIsSmall(t *testing.T) {
 	f := setup(t)
 	// A thousand names as long as names get in a directory.
@@ -181,11 +182,6 @@ func TestTheKioskPageIsSmall(t *testing.T) {
 			t.Errorf("%s: %d %s", load[1], code, header.Get("Cache-Control"))
 		}
 		total += len(body)
-		if strings.HasSuffix(load[1], ".js") {
-			if lines := strings.Count(body, "\n"); lines > 400 {
-				t.Errorf("the kiosk script has %d lines: past 400 the design is wrong", lines)
-			}
-		}
 	}
 	if total > 100<<10 {
 		t.Errorf("the kiosk's first load is %d bytes", total)

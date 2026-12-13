@@ -9,7 +9,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"math/big"
-	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -64,32 +63,11 @@ func (f *fixture) offered() (*x509.Certificate, bool) {
 // sendFiles posts files and a password to a certificate route.
 func (f *fixture) sendFiles(session map[string]string, password string, files ...[]byte) *httptest.ResponseRecorder {
 	f.t.Helper()
-	var body bytes.Buffer
-	form := multipart.NewWriter(&body)
+	var parts []part
 	for _, file := range files {
-		part, err := form.CreateFormFile("file", "upload")
-		if err != nil {
-			f.t.Fatal(err)
-		}
-		if _, err := part.Write(file); err != nil {
-			f.t.Fatal(err)
-		}
+		parts = append(parts, fileNamed("upload", file))
 	}
-	if err := form.WriteField("password", password); err != nil {
-		f.t.Fatal(err)
-	}
-	if err := form.Close(); err != nil {
-		f.t.Fatal(err)
-	}
-	r := httptest.NewRequest("POST", origin+CertificatePath, &body)
-	r.Header.Set("Sec-Fetch-Site", "same-origin")
-	r.Header.Set("Content-Type", form.FormDataContentType())
-	for name, value := range session {
-		r.AddCookie(&http.Cookie{Name: name, Value: value})
-	}
-	w := httptest.NewRecorder()
-	f.handler.ServeHTTP(w, r)
-	return w
+	return f.sendForm(CertificatePath, session, append(parts, field("password", password))...)
 }
 
 func TestTheWebServerPage(t *testing.T) {

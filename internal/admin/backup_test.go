@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
-	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -379,30 +378,7 @@ func TestDownload(t *testing.T) {
 // then the file.
 func (f *fixture) upload(session map[string]string, confirm string, file []byte) *httptest.ResponseRecorder {
 	f.t.Helper()
-	var body bytes.Buffer
-	form := multipart.NewWriter(&body)
-	if err := form.WriteField("confirm", confirm); err != nil {
-		f.t.Fatal(err)
-	}
-	part, err := form.CreateFormFile("file", "visitor.db")
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	if _, err := part.Write(file); err != nil {
-		f.t.Fatal(err)
-	}
-	if err := form.Close(); err != nil {
-		f.t.Fatal(err)
-	}
-	r := httptest.NewRequest("POST", origin+RestorePath, &body)
-	r.Header.Set("Sec-Fetch-Site", "same-origin")
-	r.Header.Set("Content-Type", form.FormDataContentType())
-	for name, value := range session {
-		r.AddCookie(&http.Cookie{Name: name, Value: value})
-	}
-	w := httptest.NewRecorder()
-	f.handler.ServeHTTP(w, r)
-	return w
+	return f.sendForm(RestorePath, session, field("confirm", confirm), fileNamed("visitor.db", file))
 }
 
 // backupFiles reads everything the backups keep, to compare before and

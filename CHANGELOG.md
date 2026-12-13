@@ -14,6 +14,7 @@ What each release changed, for whoever runs a kiosk. The newest release is first
 ### Fixed
 
 - **Staff pages:** a notice with the same words as the one before it shows again.
+- **Sign-in sources:** a test of the directory that fails names the reader's password or the certificate only where that is what failed, and no longer where the directory's own message happened to hold the word.
 - **Staff pages:** a name too long for the foot of the navigation is cut short for an account with a password too, and Update now no longer darkens under the pointer while a run goes.
 
 ## v0.12.0 (2026-12-12)
