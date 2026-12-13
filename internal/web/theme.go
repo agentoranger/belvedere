@@ -214,10 +214,16 @@ func (t Theme) tokens(p Palette) string {
 		danger, ok, warn = rgb{255, 138, 128}, rgb{108, 233, 166}, rgb{253, 176, 34}
 		shadow = "0 1px 2px rgb(0 0 0 / .4), 0 4px 16px rgb(0 0 0 / .3)"
 	}
-	onAccent := white
-	if contrast(white, accent) < contrast(rgb{16, 24, 40}, accent) {
-		onAccent = rgb{16, 24, 40}
+	// What is written on a filled button is white or near black, whichever
+	// reads better on its color: white on the red of a light palette, dark
+	// on the lighter red of a dark one.
+	on := func(fill rgb) rgb {
+		if contrast(white, fill) < contrast(rgb{16, 24, 40}, fill) {
+			return rgb{16, 24, 40}
+		}
+		return white
 	}
+	onAccent := on(accent)
 	tint := float64(t.Tint) / 100
 	deskAccent := "var(--accent)"
 	if t.Icons == "mono" {
@@ -260,7 +266,9 @@ func (t Theme) tokens(p Palette) string {
 	set("accent-soft", mix(surface, accent, 0.12))
 	set("accent-strong", mix(accent, ink, 0.18))
 	set("danger", danger)
+	set("on-danger", on(danger))
 	set("danger-soft", mix(surface, danger, 0.12))
+	set("danger-strong", mix(danger, ink, 0.18))
 	set("ok", ok)
 	set("ok-soft", mix(surface, ok, 0.12))
 	set("warn", warn)

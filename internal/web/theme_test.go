@@ -56,6 +56,7 @@ func TestEveryPresetIsAThemeThatCanBeRead(t *testing.T) {
 				{"on-accent", "accent", inkContrast},
 				{"muted", "surface", inkContrast}, {"muted", "page", inkContrast}, {"muted", "field", inkContrast},
 				{"danger", "surface", inkContrast}, {"danger", "danger-soft", inkContrast},
+				{"on-danger", "danger", inkContrast}, {"on-danger", "danger-strong", inkContrast},
 				{"edge", "surface", accentContrast}, {"edge", "page", accentContrast},
 			} {
 				if c := contrast(token(pair.text), token(pair.on)); c < pair.least-0.01 {

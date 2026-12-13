@@ -630,6 +630,20 @@ button.danger {
   }
 }
 
+/* The one button of a card that replaces what cannot be brought back is
+   filled, and red whatever the accent is. */
+.primary.danger {
+  border-color: var(--danger);
+  color: var(--on-danger);
+  background: var(--danger);
+
+  &:not(:disabled):hover {
+    border-color: var(--danger-strong);
+    color: var(--on-danger);
+    background: var(--danger-strong);
+  }
+}
+
 .button.wide {
   inline-size: 100%;
 }
