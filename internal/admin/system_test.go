@@ -159,7 +159,7 @@ func TestTheCertificatePage(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 
-	if body := f.request("GET", CertificatePath, session, nil).Body.String(); !strings.Contains(body, "is shown here once") || strings.Contains(body, "Issued to") {
+	if body := f.request("GET", CertificatePath, session, nil).Body.String(); !strings.Contains(body, "is displayed here within a minute") || strings.Contains(body, "<dt>Subject</dt>") {
 		t.Error("the page before root showed a certificate")
 	}
 	// What is served, as root's run copied it.
@@ -169,7 +169,7 @@ func TestTheCertificatePage(t *testing.T) {
 	}
 	f.rootAnswers("", served)
 	body := f.request("GET", CertificatePath, session, nil).Body.String()
-	for _, want := range []string{"<dd>old.example.com</dd>", "Itself: it is self-signed", "ECDSA, P-256", "does not hold <code>visitor.example.com</code>", ", 30 days from now"} {
+	for _, want := range []string{"<dd>old.example.com</dd>", "<dd>Self-signed</dd>", "<dd>ECDSA (P-256)</dd>", "<dd>ECDSA-SHA256</dd>", "does not cover <code>visitor.example.com</code>", "(30 days remaining)"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
@@ -225,7 +225,7 @@ func TestTheCertificatePage(t *testing.T) {
 		t.Fatal("a refused upload was handed over")
 	}
 	w := f.sendFiles(session, "s3cret pass", pfx)
-	if got, withKey := f.offered(); w.Code != http.StatusOK || got == nil || !got.Equal(leaf) || !withKey || !strings.Contains(w.Body.String(), "Certificate accepted.") {
+	if got, withKey := f.offered(); w.Code != http.StatusOK || got == nil || !got.Equal(leaf) || !withKey || !strings.Contains(w.Body.String(), "Certificate imported.") {
 		t.Fatalf("the PFX: %d %s", w.Code, w.Body)
 	}
 	// Neither the password nor the key is in the log or on the page.
@@ -237,7 +237,7 @@ func TestTheCertificatePage(t *testing.T) {
 	// told what is missing.
 	crlf := func(text []byte) []byte { return bytes.ReplaceAll(text, []byte("\n"), []byte("\r\n")) }
 	w = f.sendFiles(session, "", crlf(keyPEM), append([]byte("Bag Attributes\r\n    friendlyName: visitor\r\n"), crlf(asPEM(leaf))...))
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Example Root, was not uploaded") {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Example Root, was not included") {
 		t.Errorf("PEM without its chain: %d %s", w.Code, w.Body)
 	}
 
@@ -246,10 +246,10 @@ func TestTheCertificatePage(t *testing.T) {
 	otherPEM, _ := certs.KeyPEM(otherKey)
 	os.Remove(filepath.Join(f.dir, system.Folder, system.Offered))
 	for want, files := range map[string][][]byte{
-		"The key does not match":             {asPEM(leaf), otherPEM},
-		"but no key":                         {asPEM(leaf, authority)},
+		"The private key does not match":     {asPEM(leaf), otherPEM},
+		"but no private key":                 {asPEM(leaf, authority)},
 		"is not PEM":                         {[]byte("see attached")},
-		"Choose the certificate":             nil,
+		"Select the certificate files":       nil,
 		"too large to be a certificate file": {bytes.Repeat([]byte("A"), certs.MaxFile+1)},
 	} {
 		w := f.sendFiles(session, "", files...)
@@ -260,7 +260,7 @@ func TestTheCertificatePage(t *testing.T) {
 
 	// A self-signed certificate, made here.
 	w = f.request("POST", "/admin/certificate/self", session, url.Values{"names": {"visitor.example.com\n192.0.2.5"}})
-	if got, withKey := f.offered(); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Self-signed certificate created.`) || got == nil || !withKey || !certs.Covers(got, "192.0.2.5") {
+	if got, withKey := f.offered(); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Self-signed certificate generated.`) || got == nil || !withKey || !certs.Covers(got, "192.0.2.5") {
 		t.Errorf("self-signed: %d", w.Code)
 	}
 	if w := f.request("POST", "/admin/certificate/self", session, url.Values{"names": {"not a name!"}}); w.Code != http.StatusBadRequest {
@@ -287,13 +287,13 @@ func TestTheCertificatePage(t *testing.T) {
 		t.Fatalf("the request itself: %v", err)
 	}
 	// Another certificate is not the answer, and the request goes on waiting.
-	if w := f.sendFiles(session, "", asPEM(leaf, authority)); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "matches the signing request") {
+	if w := f.sendFiles(session, "", asPEM(leaf, authority)); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "matches the CSR") {
 		t.Errorf("another certificate as the answer: %d", w.Code)
 	}
 	answer := issue(csr.PublicKey, "visitor.example.com")
 	w = f.sendFiles(session, "", asPEM(authority, answer))
 	got, withKey := f.offered()
-	if w.Code != http.StatusOK || got == nil || !got.Equal(answer) || !withKey || !strings.Contains(w.Body.String(), "paired with the signing request&#39;s key") {
+	if w.Code != http.StatusOK || got == nil || !got.Equal(answer) || !withKey || !strings.Contains(w.Body.String(), "paired with the CSR&#39;s private key") {
 		t.Fatalf("the answer: %d %s", w.Code, w.Body)
 	}
 	if _, _, waiting := f.system.Pending(); waiting {

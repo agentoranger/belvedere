@@ -2,68 +2,70 @@
 {{template "answer" .Answer}}
 
 <section class="card">
-<h2>Current Certificate</h2>
+<h2>Active Certificate</h2>
 {{with .Served}}
 <dl>
-  <dt>Issued to</dt><dd>{{.Subject}}</dd>
-  <dt>Names</dt><dd>{{range $i, $name := .Names}}{{if $i}}, {{end}}<code>{{$name}}</code>{{end}}</dd>
-  <dt>Issued by</dt><dd>{{if .SelfSigned}}Itself: it is self-signed{{else}}{{.Issuer}}{{end}}</dd>
-  <dt>Valid</dt><dd>{{$.From}} to {{$.Until}}{{if lt $.Days 0}}: it has ended{{else}}, {{$.Days}} days from now{{end}}</dd>
-  <dt>Key</dt><dd>{{.Key}}, signed with {{.Signature}}</dd>
-  <dt>Chain sent with it</dt><dd>{{if .Chain}}{{range $i, $name := .Chain}}{{if $i}}, then {{end}}{{$name}}{{end}}{{else if .SelfSigned}}None is needed{{else}}None. A browser that does not know the issuer warns.{{end}}</dd>
-  <dt>Stapling</dt><dd>{{if .Stapling}}The web server staples the certificate's status to each handshake.{{else if .SelfSigned}}Not for a self-signed certificate.{{else}}No: stapling needs the issuer's certificate in the chain, and an issuer that names a status responder.{{end}}</dd>
-  <dt>SHA-256 fingerprint</dt><dd><code id="fingerprint">{{.Fingerprint}}</code> {{template "copy" "fingerprint"}}</dd>
+  <dt>Subject</dt><dd>{{.Subject}}</dd>
+  <dt>Subject Alternative Names</dt><dd>{{range $i, $name := .Names}}{{if $i}}, {{end}}<code>{{$name}}</code>{{end}}</dd>
+  <dt>Issuer</dt><dd>{{if .SelfSigned}}Self-signed{{else}}{{.Issuer}}{{end}}</dd>
+  <dt>Validity Period</dt><dd>{{$.Until}} ({{if $.From}}not valid before {{$.From}}{{else if lt $.Days 0}}expired{{else}}{{$.Days}} days remaining{{end}})</dd>
+  <dt>Public Key</dt><dd>{{.Key}}</dd>
+  <dt>Signature Algorithm</dt><dd>{{.Signature}}</dd>
+  <dt>Certificate Chain</dt><dd>{{if .Chain}}{{range $i, $name := .Chain}}{{if $i}}, then {{end}}{{$name}}{{end}}{{else if .SelfSigned}}Not required{{else}}None provided. Untrusted issuers may trigger browser warnings.{{end}}</dd>
+  <dt>OCSP Stapling</dt><dd>{{if .Stapling}}Enabled{{else if .SelfSigned}}Not applicable to self-signed certificates.{{else}}Unavailable. Requires the issuer certificate and an OCSP responder URL.{{end}}</dd>
+  <dt>SHA-256 Fingerprint</dt><dd><code id="fingerprint">{{.Fingerprint}}</code> {{template "copy" "fingerprint"}}</dd>
 </dl>
-{{if not $.Covered}}<p class="problem">This certificate does not hold <code>{{$.Here}}</code>, the name you are using now, so this browser warned you on the way in.</p>{{end}}
+{{if not $.Covered}}<p class="problem">This certificate does not cover <code>{{$.Here}}</code>. Browsers display a security warning.</p>{{end}}
 {{else}}
-<p class="note">The web server's certificate is shown here once the container's own run has looked at it, which it does each minute.</p>
+<p class="note">No certificate has been read yet. The active certificate is displayed here within a minute.</p>
 {{end}}
 </section>
 
 <section class="card">
-<h2>Upload Certificate</h2>
-<p class="note">Choose every file you were given, in one go and in any order: the certificate, its key, and the chain if it came apart. PEM, DER and PKCS #12 (PFX) are read, with whatever line endings and bag attributes the tool that wrote them left. The certificate is checked against its key, its dates and its names before anything changes, and the web server's key is never shown again by any page.</p>
+<h2>Import Certificate</h2>
+<p class="note">Select the certificate, private key, and any intermediate certificates together. Files can be selected in any order. The certificate is validated before installation.</p>
+<p class="note">Supported formats: PEM, DER, and PKCS #12 (PFX).</p>
 <form method="post" action="/admin/certificate" enctype="multipart/form-data" class="stack wide">
-  <label>Files <input type="file" name="file" multiple required accept=".pem,.crt,.cer,.key,.pfx,.p12,.der,.p7b,.txt"></label>
-  <label>Password, if the PFX or the key has one <input type="password" name="password" maxlength="1024" autocomplete="off"></label>
-  <p><button class="primary">{{icon "upload"}}<span>Check and use</span></button></p>
+  <label>Certificate files <input type="file" name="file" multiple required accept=".pem,.crt,.cer,.key,.pfx,.p12,.der,.p7b,.txt"></label>
+  <label>Password (if required) <input type="password" name="password" maxlength="1024" autocomplete="off"></label>
+  <p><button class="primary">{{icon "upload"}}<span>Validate and install</span></button></p>
 </form>
 </section>
 
 <div class="columns">
 <section class="card">
-<h2>Certificate Signing Request</h2>
+<h2>Certificate Signing Request (CSR)</h2>
 {{if .Pending}}
-<p class="note">A request is waiting. Give this text to your certificate authority, then upload what it sends back above: no key file is needed, since the key was made here and never left.</p>
-<textarea id="request" rows="10" readonly spellcheck="false" aria-label="The signing request">{{.Pending}}</textarea>
+<p class="note">Submit this CSR to your certificate authority, then import the issued certificate. The private key is stored locally and does not need to be uploaded.</p>
+<textarea id="request" rows="10" readonly spellcheck="false" aria-label="CSR">{{.Pending}}</textarea>
 <div class="filters">
-  <a class="button" href="/admin/certificate/request.csr">{{icon "download"}}<span>Download it</span></a>
-  {{template "copy" "request"}}
-  <form method="post" action="/admin/certificate/request/remove"><button data-confirm="Drop the request? Its key is deleted, and an answer to it can no longer be used.">{{icon "deny"}}<span>Drop the request</span></button></form>
+  <a class="button" href="/admin/certificate/request.csr">{{icon "download"}}<span>Download CSR</span></a>
+  <button type="button" data-copy="request">{{icon "duplicate"}}<span aria-live="polite">Copy CSR</span></button>
+  <form method="post" action="/admin/certificate/request/remove"><button data-confirm="Discard the CSR? Its private key is deleted, and a certificate issued for it can no longer be imported.">{{icon "deny"}}<span>Discard CSR</span></button></form>
 </div>
 {{else}}
-<p class="note">The key is made on this installation and stays here. You get a signing request (CSR) for your authority, and upload its answer.</p>
+<p class="note">Generate a private key and a CSR. The private key is stored locally. Submit the CSR to your certificate authority, then import the issued certificate.</p>
 <form method="post" action="/admin/certificate/request" class="stack wide">
-  <label>Names and addresses the certificate is for, one to a line
+  <label>Hostnames and IP addresses (one per line)
     <textarea name="names" rows="3" maxlength="4096" spellcheck="false" autocomplete="off">{{.Names}}</textarea></label>
-  <label>Organization, if the authority wants one <input name="organization" value="{{.Organization}}" maxlength="64" autocomplete="off"></label>
+  <label>Organization (optional) <input name="organization" value="{{.Organization}}" maxlength="64" autocomplete="off"></label>
   <fieldset>
-    <legend>Key</legend>
-    <label class="choice"><input type="radio" name="key" value="ecdsa" checked> ECDSA P-256 <small>Recommended: small and fast.</small></label>
-    <label class="choice"><input type="radio" name="key" value="rsa"> RSA 3072 <small>For an authority that signs nothing else.</small></label>
+    <legend>Private key</legend>
+    <label class="choice"><input type="radio" name="key" value="ecdsa" checked> ECDSA P-256 <small>Recommended. Smaller and faster.</small></label>
+    <label class="choice"><input type="radio" name="key" value="rsa"> RSA 3072 <small>For certificate authorities that do not issue ECDSA certificates.</small></label>
   </fieldset>
-  <p><button class="primary">{{icon "key"}}<span>Make the request</span></button></p>
+  <p><button class="primary">{{icon "key"}}<span>Generate CSR</span></button></p>
 </form>
 {{end}}
 </section>
 
 <section class="card">
 <h2>Self-Signed Certificate</h2>
-<p class="note">A certificate that vouches for itself, good for two years: enough to encrypt, and right for a first day or a closed network. Every browser warns until it is told to trust it.</p>
+<p class="note">Generate a self-signed certificate valid for two years. Browsers will display a security warning until the certificate is trusted.</p>
 <form method="post" action="/admin/certificate/self" class="stack wide">
-  <label>Names and addresses it is for, one to a line
+  <label>Hostnames and IP addresses (one per line)
     <textarea name="names" rows="3" maxlength="4096" spellcheck="false" autocomplete="off">{{.Names}}</textarea></label>
-  <p><button>{{icon "lock"}}<span>Make it and use it</span></button></p>
+  <p><button>{{icon "lock"}}<span>Generate and install</span></button></p>
 </form>
 </section>
 </div>

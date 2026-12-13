@@ -381,7 +381,7 @@ type view struct {
 var alertWords = map[string]string{
 	web.ChainBroken:         "The record failed verification. Run Verify for details.",
 	web.UpdateFailed:        "The last update failed. See the Updates page.",
-	web.CertificateExpiring: "The certificate expires within 30 days. Replace it on the Certificate page.",
+	web.CertificateExpiring: "The certificate expires within 30 days. Replace it on the TLS Certificate page.",
 	web.BackupFailed:        "The last backup failed. See the Backups page.",
 	web.DefaultPassword:     "An Administrator account still has its initial password. It must be changed at the next sign-in.",
 	web.DirectoryFailed:     "The last Active Directory lookup failed. Save the Sign-in page to try again.",

@@ -161,13 +161,14 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 	h.reply(w, r, http.StatusOK, "web", user, h.webData(r, clean), said)
 }
 
-// The Certificate page.
+// The TLS Certificate page.
 
 type certificatePage struct {
 	// Served is the certificate the web server has, once root's run has
 	// shown it.
 	Served *certs.Info
-	// From, Until and Days are its dates, and how many days are left.
+	// Until is the day it expires and Days how many are left. From is the
+	// day it starts, for one whose time has yet to come.
 	From, Until string
 	Days        int
 	// Covered is whether it holds the name this request came under.
@@ -194,7 +195,10 @@ func (h *Handler) certificateData(r *http.Request) certificatePage {
 	if leaf, chain := h.system.Served(); leaf != nil {
 		info := certs.Describe(leaf, chain)
 		page.Served, page.Covered = &info, certs.Covers(leaf, page.Here)
-		page.From, page.Until = info.From.In(now.Zone()).Format("January 2, 2006"), info.Until.In(now.Zone()).Format("January 2, 2006")
+		page.Until = info.Until.In(now.Zone()).Format("January 2, 2006")
+		if info.From.After(h.now()) {
+			page.From = info.From.In(now.Zone()).Format("January 2, 2006")
+		}
 		page.Days = int(info.Until.Sub(h.now()).Hours() / 24)
 	}
 	if request, _, ok := h.system.Pending(); ok {
@@ -254,24 +258,24 @@ func (h *Handler) uploadCertificate(w http.ResponseWriter, r *http.Request, user
 			continue
 		}
 		if len(files) == maxCertificateFiles {
-			refuse(http.StatusRequestEntityTooLarge, fmt.Sprintf("Upload at most %d files at a time.", maxCertificateFiles))
+			refuse(http.StatusRequestEntityTooLarge, fmt.Sprintf("Import at most %d files at a time.", maxCertificateFiles))
 			return
 		}
 		files = append(files, body)
 	}
 	if len(files) == 0 {
-		refuse(http.StatusBadRequest, "Choose the certificate file or files to upload.")
+		refuse(http.StatusBadRequest, "Select the certificate files to import.")
 		return
 	}
 	// A password is taken as it was typed, spaces and all.
 	bundle, notes, err := certs.Parse(files, form.fields["password"], h.now())
-	what := "Certificate accepted."
+	what := "Certificate imported."
 	// A certificate without a key is the answer to the request that waits.
 	paired := false
 	if errors.Is(err, certs.ErrNoKey) {
 		if _, key, ok := h.system.Pending(); ok {
 			bundle, notes, err = certs.Pair(files, key, h.now())
-			what, paired = "Certificate accepted and paired with the signing request's key.", true
+			what, paired = "Certificate imported and paired with the CSR's private key.", true
 		}
 	}
 	if problem, ok := wordsOf[certs.Problem](err); ok {
@@ -308,7 +312,7 @@ func (h *Handler) selfSign(w http.ResponseWriter, r *http.Request, user store.Us
 		h.fail(w, r, err)
 		return
 	}
-	h.offer(w, r, user, bundle, nil, "Self-signed certificate created.")
+	h.offer(w, r, user, bundle, nil, "Self-signed certificate generated.")
 }
 
 // requestCertificate makes a key that stays here and a request for an
@@ -331,7 +335,7 @@ func (h *Handler) requestCertificate(w http.ResponseWriter, r *http.Request, use
 		return
 	}
 	changed(r, "certificate request")
-	h.reply(w, r, http.StatusOK, "certificate", user, h.certificateData(r), "Signing request created. Its key never leaves this installation.")
+	h.reply(w, r, http.StatusOK, "certificate", user, h.certificateData(r), "CSR generated. Its private key is stored locally.")
 }
 
 func (h *Handler) dropRequest(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -340,7 +344,7 @@ func (h *Handler) dropRequest(w http.ResponseWriter, r *http.Request, user store
 		return
 	}
 	changed(r, "certificate request dropped")
-	h.reply(w, r, http.StatusOK, "certificate", user, h.certificateData(r), "Signing request and key removed.")
+	h.reply(w, r, http.StatusOK, "certificate", user, h.certificateData(r), "CSR and private key discarded.")
 }
 
 // downloadRequest sends the signing request as a file, for an authority's
@@ -348,7 +352,7 @@ func (h *Handler) dropRequest(w http.ResponseWriter, r *http.Request, user store
 func (h *Handler) downloadRequest(w http.ResponseWriter, r *http.Request, user store.User) {
 	request, _, ok := h.system.Pending()
 	if !ok {
-		h.say(w, r, http.StatusNotFound, user, "No signing request", message{Text: "No signing request is pending.", Link: CertificatePath, LinkText: "Back to the certificate"})
+		h.say(w, r, http.StatusNotFound, user, "No CSR", message{Text: "No CSR is pending.", Link: CertificatePath, LinkText: "Back to the certificate"})
 		return
 	}
 	w.Header().Set("Content-Type", "application/pkcs10")

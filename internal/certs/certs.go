@@ -82,13 +82,13 @@ func Parse(files [][]byte, password string, now time.Time) (*Bundle, []string, e
 		}
 	}
 	if len(all.certs) > maxCerts {
-		return nil, nil, Problem(fmt.Sprintf("The files contain %d certificates. A chain may have at most %d.", len(all.certs), maxCerts))
+		return nil, nil, Problem(fmt.Sprintf("The files contain %d certificates. A certificate chain may have at most %d.", len(all.certs), maxCerts))
 	}
 	switch {
 	case len(all.certs) == 0 && len(all.keys) == 0:
-		return nil, nil, Problem("No certificate or key was found. Upload PEM, DER or PKCS #12 (PFX) files.")
+		return nil, nil, Problem("No certificate or private key was found. Import PEM, DER or PKCS #12 (PFX) files.")
 	case len(all.certs) == 0:
-		return nil, nil, Problem("A key was found, but no certificate.")
+		return nil, nil, Problem("A private key was found, but no certificate.")
 	case len(all.keys) == 0:
 		return nil, nil, ErrNoKey
 	}
@@ -107,7 +107,7 @@ func Handed(file []byte, now time.Time) (*Bundle, []string, error) {
 		return nil, nil, err
 	}
 	if len(all.certs) == 0 || len(all.keys) == 0 || len(all.certs) > maxCerts {
-		return nil, nil, Problem("Expected one certificate with its key.")
+		return nil, nil, Problem("Expected one certificate with its private key.")
 	}
 	return assemble(all, now)
 }
@@ -125,21 +125,21 @@ func Pair(files [][]byte, key crypto.Signer, now time.Time) (*Bundle, []string, 
 		}
 	}
 	if len(all.certs) == 0 {
-		return nil, nil, Problem("No certificate was found in the upload.")
+		return nil, nil, Problem("No certificate was found in the selected files.")
 	}
 	all.keys = []crypto.Signer{key}
 	bundle, notes, err := assemble(all, now)
 	if errors.Is(err, errNoMatch) {
-		return nil, nil, Problem("No uploaded certificate matches the signing request. Upload the certificate issued for it, or create a new request.")
+		return nil, nil, Problem("None of the certificates matches the CSR. Import the certificate issued for it, or generate a new CSR.")
 	}
 	return bundle, notes, err
 }
 
 // ErrNoKey is an upload that holds a certificate and no key: what an
 // authority sends back for a signing request.
-var ErrNoKey = Problem("A certificate was found, but no key. Upload the key file as well, or a PFX that contains both.")
+var ErrNoKey = Problem("A certificate was found, but no private key. Include the private key file, or import a PFX that contains both.")
 
-var errNoMatch = Problem("The key does not match any uploaded certificate.")
+var errNoMatch = Problem("The private key does not match any of the certificates.")
 
 // assemble finds the certificate the key belongs to and orders the rest
 // into its chain.
@@ -154,7 +154,7 @@ func assemble(all found, now time.Time) (*Bundle, []string, error) {
 				continue
 			}
 			if b.Leaf != nil && !b.Leaf.Equal(cert) {
-				return nil, nil, Problem("The files contain more than one certificate with a key. Upload one pair.")
+				return nil, nil, Problem("The files contain more than one certificate with a private key. Import one pair.")
 			}
 			b.Leaf, b.Key = cert, key
 		}
@@ -189,13 +189,13 @@ func assemble(all found, now time.Time) (*Bundle, []string, error) {
 		// trust anyway; it is sent only where it issued the certificate
 		// itself, since a stapled answer is checked against the issuer.
 		if selfSigned(at) && len(b.Chain) > 0 {
-			notes = append(notes, "The root certificate "+name(at)+" was left out of the chain: clients already have it.")
+			notes = append(notes, "The root certificate "+name(at)+" was omitted from the certificate chain: clients already have it.")
 			break
 		}
 		b.Chain = append(b.Chain, at)
 	}
 	if len(rest) > 0 {
-		notes = append(notes, fmt.Sprintf("%d of the uploaded certificates are not part of this certificate's chain and were left out.", len(rest)))
+		notes = append(notes, fmt.Sprintf("%d of the certificates are not part of this certificate's chain and were omitted.", len(rest)))
 	}
 	more, err := b.check(now)
 	if err != nil {
@@ -212,15 +212,15 @@ func (b *Bundle) check(now time.Time) ([]string, error) {
 	switch key := leaf.PublicKey.(type) {
 	case *rsa.PublicKey:
 		if key.N.BitLen() < minRSABits {
-			return nil, Problem(fmt.Sprintf("The certificate's RSA key has %d bits. At least %d are required.", key.N.BitLen(), minRSABits))
+			return nil, Problem(fmt.Sprintf("The certificate's RSA public key has %d bits. At least %d are required.", key.N.BitLen(), minRSABits))
 		}
 	case *ecdsa.PublicKey:
 		if key.Curve != elliptic.P256() && key.Curve != elliptic.P384() && key.Curve != elliptic.P521() {
-			return nil, Problem("The certificate's key uses an unsupported curve. Use P-256, P-384 or P-521.")
+			return nil, Problem("The certificate's public key uses an unsupported curve. Use P-256, P-384 or P-521.")
 		}
 	case ed25519.PublicKey:
 	default:
-		return nil, Problem("The certificate's key type is not supported. Use RSA, ECDSA or Ed25519.")
+		return nil, Problem("The certificate's public key type is not supported. Use RSA, ECDSA or Ed25519.")
 	}
 	switch leaf.SignatureAlgorithm {
 	case x509.MD2WithRSA, x509.MD5WithRSA, x509.SHA1WithRSA, x509.DSAWithSHA1, x509.ECDSAWithSHA1:
@@ -230,7 +230,7 @@ func (b *Bundle) check(now time.Time) ([]string, error) {
 		return nil, Problem("The certificate expired on " + leaf.NotAfter.UTC().Format("January 2, 2006") + ".")
 	}
 	if leaf.IsCA && !selfSigned(leaf) {
-		return nil, Problem("This is a CA certificate, not a server certificate. The key belongs to " + name(leaf) + ".")
+		return nil, Problem("This is a CA certificate, not a server certificate. The private key belongs to " + name(leaf) + ".")
 	}
 	if len(leaf.ExtKeyUsage) > 0 && !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageServerAuth) && !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageAny) {
 		return nil, Problem("The certificate is not valid for server authentication.")
@@ -247,7 +247,7 @@ func (b *Bundle) check(now time.Time) ([]string, error) {
 		notes = append(notes, "The certificate expires on "+leaf.NotAfter.UTC().Format("January 2, 2006")+", within 30 days.")
 	}
 	if !selfSigned(leaf) && len(b.Chain) == 0 {
-		notes = append(notes, "The issuer's certificate, "+issuer(leaf)+", was not uploaded. Browsers without it will warn, and OCSP stapling is unavailable. Upload the full chain.")
+		notes = append(notes, "The issuer certificate, "+issuer(leaf)+", was not included. Browsers without it will warn, and OCSP stapling is unavailable. Import the full certificate chain.")
 	}
 	for _, cert := range b.Chain {
 		if now.After(cert.NotAfter) {
@@ -365,11 +365,11 @@ func (f *found) read(file []byte, password string) error {
 	case errors.Is(err, pkcs12.ErrIncorrectPassword):
 		return Problem("Incorrect password for the PFX file.")
 	case err != nil:
-		return Problem("A file is not PEM, DER, or a PKCS #12 (PFX) file with one certificate and its key.")
+		return Problem("A file is not PEM, DER, or a PKCS #12 (PFX) file with one certificate and its private key.")
 	}
 	signer, ok := key.(crypto.Signer)
 	if !ok {
-		return Problem("The key type in the PFX file is not supported.")
+		return Problem("The private key type in the PFX file is not supported.")
 	}
 	f.keys = append(f.keys, signer)
 	f.certs = append(append(f.certs, cert), chain...)
@@ -402,22 +402,22 @@ func (f *found) readPEM(text []byte, password string) error {
 			//lint:ignore SA1019 keys that older tools encrypted this way are still what people have
 			if x509.IsEncryptedPEMBlock(block) {
 				if password == "" {
-					return Problem("The key is password-protected. Enter its password.")
+					return Problem("The private key is password-protected. Enter its password.")
 				}
 				var err error
 				//lint:ignore SA1019 see above
 				if der, err = x509.DecryptPEMBlock(block, []byte(password)); err != nil {
-					return Problem("Incorrect password for the key.")
+					return Problem("Incorrect password for the private key.")
 				}
 			}
 			key, err := parseKey(der)
 			if err != nil {
-				return Problem("A key in the file is damaged, incomplete or of an unsupported type.")
+				return Problem("A private key in the file is damaged, incomplete or of an unsupported type.")
 			}
 			f.keys = append(f.keys, key)
 		case "ENCRYPTED PRIVATE KEY":
 			if password == "" {
-				return Problem("The key is password-protected. Enter its password.")
+				return Problem("The private key is password-protected. Enter its password.")
 			}
 			der, err := decryptPKCS8(block.Bytes, password)
 			if err != nil {
@@ -425,7 +425,7 @@ func (f *found) readPEM(text []byte, password string) error {
 			}
 			key, err := parseKey(der)
 			if err != nil {
-				return Problem("Incorrect password for the key.")
+				return Problem("Incorrect password for the private key.")
 			}
 			f.keys = append(f.keys, key)
 		default:
@@ -534,13 +534,13 @@ func Describe(leaf *x509.Certificate, chain []*x509.Certificate) Info {
 func keyWords(key crypto.PublicKey) string {
 	switch key := key.(type) {
 	case *rsa.PublicKey:
-		return fmt.Sprintf("RSA, %d bits", key.N.BitLen())
+		return fmt.Sprintf("RSA (%d bits)", key.N.BitLen())
 	case *ecdsa.PublicKey:
-		return "ECDSA, " + key.Curve.Params().Name
+		return "ECDSA (" + key.Curve.Params().Name + ")"
 	case ed25519.PublicKey:
 		return "Ed25519"
 	}
-	return "of an unknown kind"
+	return "Unknown"
 }
 
 // Covers reports whether a certificate is good for a host, by name or by
@@ -562,7 +562,7 @@ func newKey(kind string) (crypto.Signer, error) {
 	case KeyRSA:
 		return rsa.GenerateKey(rand.Reader, 3072)
 	}
-	return nil, Problem("The key type must be ECDSA or RSA.")
+	return nil, Problem("The private key type must be ECDSA or RSA.")
 }
 
 // Hosts sorts what an Administrator entered as the names of a certificate
@@ -578,15 +578,15 @@ func Hosts(entered []string) (names []string, addresses []net.IP, err error) {
 			continue
 		}
 		if !ValidName(host) {
-			return nil, nil, Problem(fmt.Sprintf("%q is not a valid host name or address. Example: visitor.example.com.", host))
+			return nil, nil, Problem(fmt.Sprintf("%q is not a valid hostname or IP address. Example: visitor.example.com.", host))
 		}
 		names = append(names, host)
 	}
 	if len(names)+len(addresses) == 0 {
-		return nil, nil, Problem("Enter at least one name or address.")
+		return nil, nil, Problem("Enter at least one hostname or IP address.")
 	}
 	if len(names)+len(addresses) > 20 {
-		return nil, nil, Problem("A certificate may have at most 20 names.")
+		return nil, nil, Problem("Enter at most 20 hostnames and IP addresses.")
 	}
 	return names, addresses, nil
 }

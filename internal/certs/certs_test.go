@@ -248,14 +248,14 @@ func TestWhatIsToldAboutACertificateThatIsTaken(t *testing.T) {
 	if got := notes(certPEM(p.leaf, p.authority), keyPEM); got != "" {
 		t.Errorf("a whole chain: %s", got)
 	}
-	if got := notes(certPEM(p.leaf), keyPEM); !strings.Contains(got, "Example Issuing, was not uploaded") || !strings.Contains(got, "stapling") {
+	if got := notes(certPEM(p.leaf), keyPEM); !strings.Contains(got, "Example Issuing, was not included") || !strings.Contains(got, "stapling") {
 		t.Errorf("no chain: %s", got)
 	}
-	if got := notes(certPEM(p.leaf, p.authority, p.root), keyPEM); !strings.Contains(got, "The root certificate Example Root was left out") {
+	if got := notes(certPEM(p.leaf, p.authority, p.root), keyPEM); !strings.Contains(got, "The root certificate Example Root was omitted") {
 		t.Errorf("a root: %s", got)
 	}
 	stray := issue(t, func(c *x509.Certificate) { c.Subject, c.IsCA = pkix.Name{CommonName: "Another"}, true }, nil, nil, ecKey(t))
-	if got := notes(certPEM(p.leaf, p.authority, stray), keyPEM); !strings.Contains(got, "1 of the uploaded certificates are not part") {
+	if got := notes(certPEM(p.leaf, p.authority, stray), keyPEM); !strings.Contains(got, "1 of the certificates are not part") {
 		t.Errorf("a stray: %s", got)
 	}
 	soon := issue(t, func(c *x509.Certificate) {
@@ -279,7 +279,7 @@ func TestWhatIsToldAboutACertificateThatIsTaken(t *testing.T) {
 
 	info := Describe(p.leaf, []*x509.Certificate{p.authority})
 	if info.Subject != "visitor.example.com" || info.Issuer != "Example Issuing" || strings.Join(info.Names, " ") != "visitor.example.com 192.0.2.5" ||
-		info.Key != "ECDSA, P-256" || info.SelfSigned || !info.Stapling || len(info.Fingerprint) != 95 || strings.Join(info.Chain, "") != "Example Issuing" {
+		info.Key != "ECDSA (P-256)" || info.SelfSigned || !info.Stapling || len(info.Fingerprint) != 95 || strings.Join(info.Chain, "") != "Example Issuing" {
 		t.Errorf("described as %+v", info)
 	}
 	if Describe(p.leaf, nil).Stapling {
@@ -317,18 +317,18 @@ func TestWhatIsNotTakenAndWhy(t *testing.T) {
 		password string
 		want     string
 	}{
-		{"nothing", nil, "", "No certificate or key was found"},
+		{"nothing", nil, "", "No certificate or private key was found"},
 		{"text that is neither", [][]byte{[]byte("Dear administrator, please find attached")}, "", "is not PEM, DER"},
-		{"a certificate alone", [][]byte{certPEM(p.leaf, p.authority)}, "", "but no key"},
+		{"a certificate alone", [][]byte{certPEM(p.leaf, p.authority)}, "", "but no private key"},
 		{"a key alone", [][]byte{keyPEM}, "", "but no certificate"},
-		{"a key that is another's", [][]byte{certPEM(p.leaf), otherKey}, "", "The key does not match any uploaded certificate"},
-		{"the authority's certificate with the server's key", [][]byte{certPEM(p.authority), keyPEM}, "", "The key does not match"},
+		{"a key that is another's", [][]byte{certPEM(p.leaf), otherKey}, "", "The private key does not match any of the certificates"},
+		{"the authority's certificate with the server's key", [][]byte{certPEM(p.authority), keyPEM}, "", "The private key does not match"},
 		{"a file cut short", [][]byte{cut, keyPEM}, "", "A PEM file is incomplete"},
 		{"a damaged certificate", [][]byte{pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: p.leaf.Raw[:100]}), keyPEM}, "", "damaged or incomplete"},
 		{"a PFX without its password", [][]byte{pfx}, "", "password-protected"},
 		{"a PFX with a wrong password", [][]byte{pfx}, "wrong", "Incorrect password for the PFX file."},
-		{"a wrapped key without its password", [][]byte{certPEM(p.leaf), wrap(t, p.key, "s3cret")}, "", "The key is password-protected."},
-		{"a wrapped key with a wrong password", [][]byte{certPEM(p.leaf), wrap(t, p.key, "s3cret")}, "wrong", "Incorrect password for the key."},
+		{"a wrapped key without its password", [][]byte{certPEM(p.leaf), wrap(t, p.key, "s3cret")}, "", "The private key is password-protected."},
+		{"a wrapped key with a wrong password", [][]byte{certPEM(p.leaf), wrap(t, p.key, "s3cret")}, "wrong", "Incorrect password for the private key."},
 		{"a certificate that ended", [][]byte{leafOf(func(c *x509.Certificate) { c.NotBefore, c.NotAfter = now.AddDate(-2, 0, 0), now.AddDate(0, 0, -1) }), keyPEM}, "", "The certificate expired on December 9, 2026."},
 		{"a certificate without a name", [][]byte{leafOf(func(c *x509.Certificate) { c.DNSNames = nil }), keyPEM}, "", "no subject alternative name"},
 		{"a certificate for signing mail", [][]byte{leafOf(func(c *x509.Certificate) { c.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageEmailProtection} }), keyPEM}, "", "not valid for server authentication"},
@@ -413,7 +413,7 @@ func TestWhatAnInstallationMakesForItself(t *testing.T) {
 			t.Errorf("the %s answer joined: %v", kind, err)
 		}
 		// Another request's answer is not this one's.
-		if _, _, err := Pair([][]byte{certPEM(p.leaf, p.authority)}, key, now); !strings.Contains(problem(err), "matches the signing request") {
+		if _, _, err := Pair([][]byte{certPEM(p.leaf, p.authority)}, key, now); !strings.Contains(problem(err), "matches the CSR") {
 			t.Errorf("another certificate for the %s request: %v", kind, err)
 		}
 	}

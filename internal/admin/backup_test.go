@@ -21,8 +21,8 @@ import (
 
 const (
 	host    = "visitor.example.com"
-	off     = "Backups are off. Visit records exist only in this container."
-	noWhere = "Backups stay in this container. Visit records exist only in this container."
+	off     = "Backups are disabled. Visit records are stored only in this container."
+	noWhere = "Backups stay in this container. Visit records are stored only in this container."
 )
 
 var (
@@ -119,7 +119,7 @@ func TestTheBackupNoticeIsOnEveryPageWhileNoBackupLeavesTheContainer(t *testing.
 
 	// Only a signed-in admin is told.
 	f.request("POST", "/admin/logout", session, url.Values{})
-	if out := f.request("GET", "/admin/login", session, nil).Body.String(); !strings.Contains(out, "Sign in") || strings.Contains(out, "Backups are off") {
+	if out := f.request("GET", "/admin/login", session, nil).Body.String(); !strings.Contains(out, "Sign in") || strings.Contains(out, "Backups are disabled") {
 		t.Error("the sign-in page carries the notice")
 	}
 }

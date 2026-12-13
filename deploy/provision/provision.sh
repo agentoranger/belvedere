@@ -185,7 +185,7 @@ else
   # No certificate was brought: the container makes one that vouches for
   # itself, for its name, the address in the settings if there is one, and
   # each address it has. It encrypts from the first minute, and the
-  # Certificate page replaces it.
+  # TLS Certificate page replaces it.
   names="DNS:$(hostname),DNS:localhost,IP:127.0.0.1"
   named=$(sed -n 's|^VISITOR_BASE_URL=https://\([^/:]*\).*|\1|p' /etc/visitor/visitor.env)
   case $named in

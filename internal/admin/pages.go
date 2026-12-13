@@ -45,7 +45,7 @@ var pages = []page{
 	{name: "settings", title: "Settings", path: "/admin/settings", icon: "settings", group: "Installation"},
 	{name: "appearance", title: "Appearance", path: "/admin/appearance", icon: "branding", group: "Installation"},
 	{name: "web", title: "Web server", path: "/admin/web", icon: "api", group: "System"},
-	{name: "certificate", title: "Certificate", path: "/admin/certificate", icon: "lock", group: "System"},
+	{name: "certificate", title: "TLS Certificate", path: "/admin/certificate", icon: "lock", group: "System"},
 	{name: "updates", title: "Updates", path: "/admin/updates", icon: "sync", group: "System"},
 	{name: "database", title: "Database", path: "/admin/database", icon: "storage", group: "System"},
 	{name: "account", title: "Your account"},

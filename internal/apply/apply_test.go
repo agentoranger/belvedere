@@ -266,12 +266,12 @@ func TestACertificateIsTakenCheckedAndRemovedFromTheServicesFolder(t *testing.T)
 	old, _ := certs.SelfSigned([]string{"old.example.com"}, noon.AddDate(-3, 0, 0))
 	oldCert, oldKey, _ := old.PEM()
 	for want, pair := range map[string][2]string{
-		"The key does not match":   {string(certificate), string(otherKey)},
-		"expired on":               {string(oldCert), string(oldKey)},
-		"Expected one certificate": {"caddy_opts=--config /etc/shadow\n", string(key)},
-		"certificate with its key": {string(certificate), ""},
-		"too large":                {strings.Repeat("A", system.MaxFile+1), string(key)},
-		"Certificate rejected":     {string(certificate) + "\nabort\n}\n{\n", string(otherKey)},
+		"The private key does not match":   {string(certificate), string(otherKey)},
+		"expired on":                       {string(oldCert), string(oldKey)},
+		"Expected one certificate":         {"caddy_opts=--config /etc/shadow\n", string(key)},
+		"certificate with its private key": {string(certificate), ""},
+		"too large":                        {strings.Repeat("A", system.MaxFile+1), string(key)},
+		"Certificate rejected":             {string(certificate) + "\nabort\n}\n{\n", string(otherKey)},
 	} {
 		b.write(offered(system.Offered), pair[0]+pair[1])
 		ran := b.run(noon.Add(time.Minute))

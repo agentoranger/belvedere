@@ -60,16 +60,16 @@ type pbkdf2Params struct {
 // writes, and low enough that an upload cannot keep the service busy.
 const maxIterations = 10_000_000
 
-var errWrapping = Problem("The key's password protection is not supported. Export it as a PFX, or without a password.")
+var errWrapping = Problem("The private key's password protection is not supported. Export it as a PFX, or without a password.")
 
 // decryptPKCS8 opens the wrapping and returns the key inside as PKCS #8. A
 // wrong password shows as a key that does not parse, or as padding that is
 // not right, and both are the same answer.
 func decryptPKCS8(der []byte, password string) ([]byte, error) {
-	wrong := Problem("Incorrect password for the key.")
+	wrong := Problem("Incorrect password for the private key.")
 	var outer encryptedKey
 	if rest, err := asn1.Unmarshal(der, &outer); err != nil || len(rest) != 0 {
-		return nil, Problem("A key in the file is damaged or incomplete.")
+		return nil, Problem("A private key in the file is damaged or incomplete.")
 	}
 	if !outer.Algorithm.ID.Equal(oidPBES2) {
 		return nil, errWrapping

@@ -9,7 +9,7 @@ The operator's reference. Setup in three steps is on the [main page](../README.m
 | `update/visitor-update` | The update run: packages, the newest release, the health check, the way back. |
 | `openrc/visitor` | The service script. |
 | `openrc/visitor.logrotate` | Rotation of the service's log and the update run's. |
-| `caddy/Caddyfile` | Caddy's configuration as the defaults make it. It names no host, so it is the same everywhere, and it is what runs until the Web server or the Certificate page changes something. |
+| `caddy/Caddyfile` | Caddy's configuration as the defaults make it. It names no host, so it is the same everywhere, and it is what runs until the Web server or the TLS Certificate page changes something. |
 
 ## Setup
 
@@ -90,7 +90,7 @@ The start puts the account `admin` back as a new installation has it: enabled, a
 
 ## Renew the certificate
 
-Upload it on the Certificate page, as the files the authority or Windows gave (PEM, DER or a PFX, with its password where it has one). Root's run checks it against its key, its dates and its names, installs it and starts Caddy again within seconds, and leaves everything as it was when the certificate is refused or Caddy does not take it. The page also makes the key and the signing request, so that only the authority's answer is uploaded.
+Import it on the TLS Certificate page, as the files the authority or Windows gave (PEM, DER or a PFX, with its password where it has one). Root's run checks it against its key, its dates and its names, installs it and starts Caddy again within seconds, and leaves everything as it was when the certificate is refused or Caddy does not take it. The page also generates the private key and the CSR, so that only the certificate the authority issues is imported.
 
 By hand, as root: replace the two files in `/etc/visitor/tls/` (owner `root:caddy`, mode 0640) and run `rc-service caddy restart`. Caddy's admin endpoint is off, so there is no reload: the restart takes under a second. `certificate_expiring` clears with the next update run.
 

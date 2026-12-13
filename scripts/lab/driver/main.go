@@ -510,7 +510,7 @@ func play(scene, kiosk string, args []string) {
 		admin.backedUp("ssh", 100*time.Second)
 		p = admin.get("/admin/backup")
 		want(strings.Contains(p.body, "<code>"+argument+" ") && strings.Contains(p.body, " SHA256:"), "the page does not show the target's host key:\n%s", p.body)
-		want(!strings.Contains(p.body, "Backups are off") && !strings.Contains(p.body, "Backups stay in this container"),
+		want(!strings.Contains(p.body, "Backups are disabled") && !strings.Contains(p.body, "Backups stay in this container"),
 			"the notice is still shown with a destination set")
 		say("a scheduled backup went to %s over SSH", argument)
 	case "smb":
@@ -608,7 +608,7 @@ func first(admin, tablet *browser, kiosk, target string) {
 	admin = newBrowser(kiosk, true)
 	admin.signIn()
 	p = admin.get("/admin/visits")
-	want(strings.Contains(p.body, "Backups are off. Visit records exist only in this container."), "a new installation does not say that backups are off")
+	want(strings.Contains(p.body, "Backups are disabled. Visit records are stored only in this container."), "a new installation does not say that backups are off")
 	p = admin.post("/admin/nda", url.Values{"text": {ndaText}})
 	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "agreement"), "publishing the agreement answers %d: %s", p.StatusCode, p.body)
 	p = admin.post("/admin/kiosks", url.Values{"site": {"LAB"}, "label": {"Front lobby"}})
@@ -891,7 +891,7 @@ func (b *browser) applied(path string) {
 	}, func() string { return "root's run on the kiosk did not answer the change of " + path })
 }
 
-// webServer is an Administrator at the Web server and Certificate pages, and
+// webServer is an Administrator at the Web server and TLS Certificate pages, and
 // a client that looks at what the web server then does.
 func webServer(admin *browser, kiosk string) {
 	admin.signIn()
@@ -943,7 +943,7 @@ func webServer(admin *browser, kiosk string) {
 	short := served()
 	want(!short.Equal(long) && time.Until(short.NotAfter) < 11*24*time.Hour, "the web server does not serve the uploaded certificate: it ends %s", short.NotAfter)
 	p = admin.get("/admin/certificate")
-	want(strings.Contains(p.body, "<code>"+kioskHost+"</code>") && strings.Contains(p.body, "visitor-kiosk lab authority"), "the Certificate page does not show what is served:\n%s", p.body)
+	want(strings.Contains(p.body, "<code>"+kioskHost+"</code>") && strings.Contains(p.body, "visitor-kiosk lab authority"), "the TLS Certificate page does not show what is served:\n%s", p.body)
 
 	// And one as PEM with the bag attributes OpenSSL writes around each part.
 	p = upload(filepath.Join(lab, "state", "long.pem"), "")

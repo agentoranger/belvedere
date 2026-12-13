@@ -144,6 +144,7 @@ document.addEventListener('click', async (event) => {
   // Where the browser does not allow it, the text is still there to select.
   if (!from || (await navigator.clipboard.writeText(from.value ?? from.textContent).catch(() => true))) return;
   const label = button.querySelector('span');
+  label.dataset.was ??= label.textContent;
   label.textContent = 'Copied';
-  setTimeout(() => (label.textContent = 'Copy'), 2_000);
+  setTimeout(() => (label.textContent = label.dataset.was), 2_000);
 });
