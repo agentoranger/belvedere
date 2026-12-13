@@ -152,7 +152,7 @@ play health v0.1.0 none
 build_peak=$(in_kiosk 'cat /sys/fs/cgroup/memory.peak')
 build_seconds=$(in_kiosk "sed -n 's/.*built v0\.1\.0.* in \([0-9]*\) seconds/\1/p' /var/log/visitor-update.log")
 in_kiosk 'run-parts --test /etc/periodic/daily' | grep -q visitor-update ||
-  no 'the nightly job is not among the daily ones'
+  no 'the update script is not among the daily jobs'
 in_kiosk 'crontab -l' | grep -q '/usr/local/bin/visitor system' || no 'root has no minute run'
 
 step 'a broken release is rolled back, and a tag that is not on main is ignored'
@@ -167,7 +167,7 @@ in_kiosk 'grep -q "^v0\.2\.0 go" /var/lib/visitor-update/failed' || no 'v0.2.0 i
 in_kiosk "ls $releases" | grep -q -e '^v0\.2\.0' -e '^v0\.3\.0' && no 'a release that failed or is not on main is installed'
 play health v0.1.0 update_failed
 
-step 'the next night does not build it again, and the alert stays'
+step 'the next run does not build it again, and the alert stays'
 in_kiosk "$update --now" || no 'the update run fails with nothing to do'
 [ "$(in_kiosk 'grep -c "built v0\.2\.0" /var/log/visitor-update.log')" = 1 ] || no 'v0.2.0 was built a second time'
 in_kiosk 'grep -q "v0\.2\.0 failed here before and is not tried again" /var/log/visitor-update.log' ||

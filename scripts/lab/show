@@ -103,6 +103,8 @@ case $answer in
 esac
 
 say "the kiosk runs $tag: $answer"
+# The tag counts the builds shown here and is no release of the project.
+say "  $tag is the lab's own count of builds. The tree is $(cd "$LAB_ROOT" && git describe --tags --always --dirty) of the project."
 say "  staff:   https://$name/admin/"
 say "  tablet:  https://$name/  (enroll this browser with a code from the Kiosks page)"
 say "  A new kiosk's first account is admin, with the password password, until it chooses its own."

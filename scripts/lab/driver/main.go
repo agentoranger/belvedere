@@ -234,6 +234,15 @@ type page struct {
 }
 
 func (b *browser) do(method, path, contentType string, body io.Reader, header ...string) page {
+	p, err := b.try(method, path, contentType, body, header...)
+	must(err)
+	return p
+}
+
+// try asks once and reads the answer whole. A kiosk whose service or web
+// server is starting again answers nothing: that is the error here, and the
+// caller's to take or not.
+func (b *browser) try(method, path, contentType string, body io.Reader, header ...string) (page, error) {
 	target := path
 	if strings.HasPrefix(path, "/") {
 		target = "https://" + kioskHost + path
@@ -247,11 +256,12 @@ func (b *browser) do(method, path, contentType string, body io.Reader, header ..
 		req.Header.Set(header[i], header[i+1])
 	}
 	resp, err := b.client.Do(req)
-	must(err)
+	if err != nil {
+		return page{}, err
+	}
 	defer resp.Body.Close()
 	text, err := io.ReadAll(resp.Body)
-	must(err)
-	return page{Response: resp, body: string(text)}
+	return page{Response: resp, body: string(text)}, err
 }
 
 // stay is the same browser, its cookies included, that does not go where
@@ -276,6 +286,25 @@ func (b *browser) json(method, path string, body any) page {
 	return b.do(method, path, "application/json", bytes.NewReader(encoded))
 }
 
+// upload posts a form that carries a file, its parts in the order given: a
+// name and a value in turn, where the value of "file" is the file's path.
+func (b *browser) upload(path string, parts ...string) page {
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	for i := 0; i+1 < len(parts); i += 2 {
+		if parts[i] != "file" {
+			must(form.WriteField(parts[i], parts[i+1]))
+			continue
+		}
+		part, err := form.CreateFormFile("file", filepath.Base(parts[i+1]))
+		must(err)
+		_, err = part.Write([]byte(readFile(parts[i+1])))
+		must(err)
+	}
+	must(form.Close())
+	return b.do(http.MethodPost, path, form.FormDataContentType(), &body)
+}
+
 // health is the body of the kiosk's one status route.
 type health struct {
 	Status  string   `json:"status"`
@@ -287,37 +316,37 @@ type health struct {
 // ask reads the status route. A kiosk that is restarting answers nothing,
 // which is not a failure of the scene.
 func (b *browser) ask() (health, bool) {
-	req, err := http.NewRequest(http.MethodGet, "https://"+kioskHost+"/healthz", nil)
-	must(err)
-	resp, err := b.client.Do(req)
-	if err != nil {
-		return health{}, false
-	}
-	defer resp.Body.Close()
 	var h health
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&h) != nil {
+	p, err := b.try(http.MethodGet, "/healthz", "", nil)
+	if err != nil || p.StatusCode != http.StatusOK || json.Unmarshal([]byte(p.body), &h) != nil {
 		return health{}, false
 	}
 	return h, true
 }
 
-// until asks the status route every two seconds until it answers as wanted.
-func (b *browser) until(patience time.Duration, what string, wanted func(health) bool) health {
-	deadline := time.Now().Add(patience)
-	var last health
-	for {
-		h, ok := b.ask()
-		if ok && wanted(h) {
-			return h
+// eventually asks a question once a second until its answer is yes, and
+// ends the run with what said returns once patience is over.
+func eventually(patience time.Duration, yes func() bool, said func() string) {
+	for deadline := time.Now().Add(patience); !yes(); time.Sleep(time.Second) {
+		if time.Now().After(deadline) {
+			fail("%s", said())
 		}
-		if ok {
+	}
+}
+
+// until asks the status route until it answers as wanted.
+func (b *browser) until(patience time.Duration, what string, wanted func(health) bool) health {
+	var h, last health
+	eventually(patience, func() bool {
+		var ok bool
+		if h, ok = b.ask(); ok {
 			last = h
 		}
-		if time.Now().After(deadline) {
-			fail("after %s the kiosk still does not answer %s; its last answer: %+v", patience, what, last)
-		}
-		time.Sleep(2 * time.Second)
-	}
+		return ok && wanted(h)
+	}, func() string {
+		return fmt.Sprintf("after %s the kiosk still does not answer %s; its last answer: %+v", patience, what, last)
+	})
+	return h
 }
 
 // The first account of a fresh installation, as the service makes it.
@@ -415,22 +444,17 @@ func backupForm(schedule, at, destination string) url.Values {
 // backedUp waits for the scheduler to make a backup to the destination, and
 // fails as soon as the page shows one that failed.
 func (b *browser) backedUp(destination string, patience time.Duration) {
-	deadline := time.Now().Add(patience)
-	for {
+	eventually(patience, func() bool {
 		p := b.get("/admin/backup")
 		want(p.StatusCode == http.StatusOK, "the backup page answers %d", p.StatusCode)
 		if strings.Contains(p.body, "It failed:") {
 			fail("the backup failed: %s", find(p.body, `It failed: ([^<]*)`, "the reason")[1])
 		}
-		if strings.Contains(p.body, "It worked.") &&
-			strings.Contains(strings.ToLower(find(p.body, `<dt>Destination</dt><dd>([^<]*)</dd>`, "the destination")[1]), destination) {
-			return
-		}
-		if time.Now().After(deadline) {
-			fail("after %s the scheduler made no backup to %s", patience, destination)
-		}
-		time.Sleep(5 * time.Second)
-	}
+		return strings.Contains(p.body, "It worked.") &&
+			strings.Contains(strings.ToLower(find(p.body, `<dt>Destination</dt><dd>([^<]*)</dd>`, "the destination")[1]), destination)
+	}, func() string {
+		return fmt.Sprintf("after %s the scheduler made no backup to %s", patience, destination)
+	})
 }
 
 func play(scene, kiosk string, args []string) {
@@ -552,12 +576,8 @@ func first(admin, tablet *browser, kiosk, target string) {
 	for _, name := range []string{"Strict-Transport-Security", "Content-Security-Policy", "X-Content-Type-Options", "Referrer-Policy", "Permissions-Policy"} {
 		want(p.Header.Get(name) != "", "the page has no %s header", name)
 	}
-	old, err := tls.DialWithDialer(&net.Dialer{Timeout: 10 * time.Second}, "tcp", net.JoinHostPort(kiosk, "443"),
-		&tls.Config{RootCAs: trust(), ServerName: kioskHost, MaxVersion: tls.VersionTLS12})
-	if err == nil {
-		old.Close()
-		fail("the kiosk accepts TLS 1.2")
-	}
+	_, err := handshake(kiosk, kioskHost, tls.VersionTLS12)
+	want(err != nil, "the kiosk accepts TLS 1.2")
 	for _, encoding := range []string{"zstd", "gzip"} {
 		p = admin.get("/static/"+h.Version+"/kiosk.js", "Accept-Encoding", encoding)
 		want(p.StatusCode == http.StatusOK && p.Header.Get("Content-Encoding") == encoding,
@@ -785,15 +805,7 @@ func restore(admin *browser, kiosk, file string) {
 	admin.signIn()
 
 	upload := func(confirm string) page {
-		var body bytes.Buffer
-		form := multipart.NewWriter(&body)
-		must(form.WriteField("confirm", confirm))
-		part, err := form.CreateFormFile("file", "visitor.db")
-		must(err)
-		_, err = part.Write([]byte(readFile(file)))
-		must(err)
-		must(form.Close())
-		return admin.do(http.MethodPost, "/admin/backup/restore", form.FormDataContentType(), &body)
+		return admin.upload("/admin/backup/restore", "confirm", confirm, "file", file)
 	}
 	p := upload("not-the-name")
 	want(p.StatusCode != http.StatusAccepted, "a restore with the wrong name typed was accepted")
@@ -868,27 +880,16 @@ func answers(kiosk, host string) bool {
 func (b *browser) applied(path string) {
 	// Root's run is there every minute of the day, so the answer is a matter
 	// of seconds.
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		time.Sleep(time.Second)
-		req, err := http.NewRequest(http.MethodGet, "https://"+kioskHost+path, nil)
-		must(err)
-		resp, err := b.client.Do(req)
-		if err == nil {
-			text, _ := io.ReadAll(resp.Body)
-			resp.Body.Close()
-			body := string(text)
-			if resp.StatusCode == http.StatusOK && !strings.Contains(body, "A change is waiting") && !strings.Contains(body, "has not answered yet") {
-				// A page's own problem has its place whether it says anything or not.
-				said := strings.ReplaceAll(body, `<p class="problem" role="alert"></p>`, "")
-				want(!strings.Contains(said, `class="problem"`), "root's run did not take the change of %s:\n%s", path, body)
-				return
-			}
+	eventually(30*time.Second, func() bool {
+		p, err := b.try(http.MethodGet, path, "", nil)
+		if err != nil || p.StatusCode != http.StatusOK || strings.Contains(p.body, "A change is waiting") || strings.Contains(p.body, "has not answered yet") {
+			return false
 		}
-		if time.Now().After(deadline) {
-			fail("root's run on the kiosk did not answer the change of %s", path)
-		}
-	}
+		// A page's own problem has its place whether it says anything or not.
+		said := strings.ReplaceAll(p.body, `<p class="problem" role="alert"></p>`, "")
+		want(!strings.Contains(said, `class="problem"`), "root's run did not take the change of %s:\n%s", path, p.body)
+		return true
+	}, func() string { return "root's run on the kiosk did not answer the change of " + path })
 }
 
 // webServer is an Administrator at the Web server and Certificate pages, and
@@ -927,15 +928,7 @@ func webServer(admin *browser, kiosk string) {
 
 	// A certificate as a PFX with a password, as OpenSSL writes it.
 	upload := func(file, password string) page {
-		var body bytes.Buffer
-		form := multipart.NewWriter(&body)
-		part, err := form.CreateFormFile("file", filepath.Base(file))
-		must(err)
-		_, err = part.Write([]byte(readFile(file)))
-		must(err)
-		must(form.WriteField("password", password))
-		must(form.Close())
-		return admin.do(http.MethodPost, "/admin/certificate", form.FormDataContentType(), &body)
+		return admin.upload("/admin/certificate", "file", file, "password", password)
 	}
 	served := func() *x509.Certificate {
 		agreed, err := handshake(kiosk, kioskHost, 0)
@@ -973,43 +966,29 @@ func updates(admin *browser, version string) {
 	// A look names the release that waits, and builds nothing.
 	p = admin.post("/admin/updates/check", url.Values{})
 	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Running now"), "asking for a look answers %d: %s", p.StatusCode, p.body)
-	for asked := time.Now(); !strings.Contains(p.body, "look for newer packages"); p = admin.get("/admin/updates") {
-		want(time.Since(asked) < 20*time.Second, "the look did not start within seconds:\n%s", p.body)
-		time.Sleep(time.Second)
+	// shows asks for the page until it holds what is wanted.
+	shows := func(patience time.Duration, failure string, wanted func() bool) {
+		eventually(patience, func() bool { p = admin.get("/admin/updates"); return wanted() },
+			func() string { return failure + ":\n" + p.body })
 	}
-	looked := time.Now().Add(2 * time.Minute)
-	for {
-		p = admin.get("/admin/updates")
-		if strings.Contains(p.body, version+" is there to build") && !strings.Contains(p.body, "Running now") {
-			break
-		}
-		want(time.Now().Before(looked), "the Updates page does not show what the look found:\n%s", p.body)
-		time.Sleep(time.Second)
-	}
-	asked := time.Now()
+	shows(20*time.Second, "the look did not start within seconds", func() bool {
+		return strings.Contains(p.body, "look for newer packages")
+	})
+	shows(2*time.Minute, "the Updates page does not show what the look found", func() bool {
+		return strings.Contains(p.body, version+" is there to build") && !strings.Contains(p.body, "Running now")
+	})
 	p = admin.post("/admin/updates/run", url.Values{})
 	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Running now"), "asking for an update answers %d: %s", p.StatusCode, p.body)
 	// Root's run takes it within seconds, not at the next minute, and the page
 	// shows the run's own lines while it works.
-	for {
-		p = admin.get("/admin/updates")
-		if strings.Contains(p.body, "upgrade the packages") {
-			break
-		}
-		want(time.Since(asked) < 20*time.Second, "the update run did not start within seconds:\n%s", p.body)
-		time.Sleep(time.Second)
-	}
+	shows(20*time.Second, "the update run did not start within seconds", func() bool {
+		return strings.Contains(p.body, "upgrade the packages")
+	})
 	h := admin.until(10*time.Minute, "as "+version, func(h health) bool { return strings.HasPrefix(h.Version, version+"-") })
 	// The run writes its notes after the release answers.
-	deadline := time.Now().Add(2 * time.Minute)
-	for {
-		p = admin.get("/admin/updates")
-		if strings.Contains(p.body, "<code>"+h.Version+"</code>") && strings.Contains(p.body, " is running</li>") {
-			break
-		}
-		want(time.Now().Before(deadline), "the Updates page does not show the run's outcome:\n%s", p.body)
-		time.Sleep(3 * time.Second)
-	}
+	shows(2*time.Minute, "the Updates page does not show the run's outcome", func() bool {
+		return strings.Contains(p.body, "<code>"+h.Version+"</code>") && strings.Contains(p.body, " is running</li>")
+	})
 	// The console holds one run: what the look before it wrote is gone.
 	want(!strings.Contains(p.body, version+" is there to build"), "the console still shows what the look before the run wrote:\n%s", p.body)
 	say("the Updates page started a run that brought %s", h.Version)
