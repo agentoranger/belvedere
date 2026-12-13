@@ -58,6 +58,7 @@ func TestEveryPresetIsAThemeThatCanBeRead(t *testing.T) {
 				{"danger", "surface", inkContrast}, {"danger", "danger-soft", inkContrast},
 				{"on-danger", "danger", inkContrast}, {"on-danger", "danger-strong", inkContrast},
 				{"edge", "surface", accentContrast}, {"edge", "page", accentContrast},
+				{"on-console", "console", inkContrast},
 			} {
 				if c := contrast(token(pair.text), token(pair.on)); c < pair.least-0.01 {
 					t.Errorf("%s: --%s on --%s has a contrast of %.2f, where it needs %.1f", preset.Name, pair.text, pair.on, c, pair.least)

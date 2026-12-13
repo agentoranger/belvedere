@@ -206,11 +206,16 @@ func (t Theme) tokens(p Palette) string {
 	dark := luminance(surface) < 0.2
 
 	scheme, page := "light", mix(surface, ink, 0.045)
+	// What a run wrote is shown as a terminal shows it, light on dark: the
+	// ink as the ground in a light palette, and in a dark one the page, which
+	// is darker than the card the box lies in.
+	console, onConsole := ink, surface
 	danger, ok, warn := rgb{180, 35, 24}, rgb{6, 118, 71}, rgb{181, 71, 8}
 	shadow := "0 1px 2px rgb(0 0 0 / .06), 0 4px 16px rgb(0 0 0 / .05)"
 	if dark {
 		// On a dark surface a card is lighter than the page it lies on.
 		scheme, page = "dark", mix(surface, black, 0.3)
+		console, onConsole = page, ink
 		danger, ok, warn = rgb{255, 138, 128}, rgb{108, 233, 166}, rgb{253, 176, 34}
 		shadow = "0 1px 2px rgb(0 0 0 / .4), 0 4px 16px rgb(0 0 0 / .3)"
 	}
@@ -257,6 +262,8 @@ func (t Theme) tokens(p Palette) string {
 	set("surface", surface)
 	set("page", page)
 	set("field", field)
+	set("console", console)
+	set("on-console", onConsole)
 	set("line", mix(surface, ink, 0.14))
 	set("edge", edge)
 	set("muted", muted)

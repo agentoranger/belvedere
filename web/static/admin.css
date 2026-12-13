@@ -937,8 +937,8 @@ dd {
   padding: .9rem 1.1rem;
   overflow-y: auto;
   border-radius: var(--corner-small);
-  color: var(--surface);
-  background: var(--ink);
+  color: var(--on-console);
+  background: var(--console);
 
   & pre {
     margin: 0;
