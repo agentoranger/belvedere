@@ -2,7 +2,7 @@
 <form method="post" action="/admin/login" class="stack">
   <label>Name <input name="name" value="{{.Name}}" required maxlength="254" autocomplete="username" autocapitalize="none" spellcheck="false" autofocus></label>
   <label>Password <input type="password" name="password" required maxlength="128" autocomplete="current-password"></label>
-  <label>Code from your authenticator app, if your account has one
+  <label>Authenticator code (if required)
     <input name="code" inputmode="numeric" maxlength="7" autocomplete="one-time-code"></label>
   <button class="primary">{{icon "sign-in"}}<span>Sign in</span></button>
 </form>
