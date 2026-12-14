@@ -48,8 +48,13 @@ if [ -n "$last" ]; then
   fi
 fi
 
-# A release says what it changed, for whoever runs a kiosk.
-grep -q "^## $tag " CHANGELOG.md || die "CHANGELOG.md has no section for $tag"
+# A release says what it changed, for whoever runs a kiosk: its section is
+# the changelog's first, so that nothing it brings is left under another
+# heading.
+case $(grep -m 1 '^## ' CHANGELOG.md) in
+"## $tag "*) ;;
+*) die "CHANGELOG.md does not begin with the section for $tag" ;;
+esac
 
 sh scripts/lab/check
 sh scripts/lab/e2e

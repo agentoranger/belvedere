@@ -423,7 +423,7 @@ What a person does: run the release command, merge Dependabot's pull requests an
 ### Releasing (**must**)
 
 - `scripts/check.sh` is the single quality gate: formatting, `go vet`, `staticcheck`, `shellcheck`, the search for em and en dashes, the tests with the race detector, both pages played in a headless browser, `govulncheck`, the benchmark gate, and a release build. It runs where Go is installed, which is a lab container and never the workstation.
-- `scripts/release.sh vMAJOR.MINOR.PATCH` is the only way a release is made. It refuses a working tree that is not clean and level with `origin/main`, a version without its section in `CHANGELOG.md`, and a tagger whose address is not a GitHub noreply address, runs the check and the end-to-end test, and only when both pass creates the annotated tag and pushes it. The tag therefore means "this commit passed". There is no Git hook.
+- `scripts/release.sh vMAJOR.MINOR.PATCH` is the only way a release is made. It refuses a working tree that is not clean and level with `origin/main`, a `CHANGELOG.md` that does not begin with the version's section, and a tagger whose address is not a GitHub noreply address, runs the check and the end-to-end test, and only when both pass creates the annotated tag and pushes it. The tag therefore means "this commit passed". There is no Git hook.
 - Modules are vendored and committed. Every build uses `-mod=vendor`.
 - `main` on GitHub rejects force pushes and deletion, and tags matching `v*` cannot be moved or deleted. The kiosk does not rely on those rules alone: its fetch never forces, and a run that the fetch stops raises `update_failed`.
 
