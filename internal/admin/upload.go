@@ -9,7 +9,8 @@ import (
 
 // upload reads a form that carries files, part by part and in the form's
 // order, so that a file goes straight to whatever keeps it and is never
-// held whole in memory. The pages put their text fields before the file.
+// held whole in memory. The pages put their text fields before the file,
+// but for the certificate's, whose handler reads the form to its end.
 type upload struct {
 	parts *multipart.Reader
 	// fields are the text fields read so far, by name.
@@ -52,5 +53,8 @@ func uploadProblem(err error) (code int, problem string) {
 	if errors.As(err, &tooLarge) {
 		return http.StatusRequestEntityTooLarge, "The upload is too large."
 	}
-	return http.StatusBadRequest, "The upload was incomplete. Try again."
+	return http.StatusBadRequest, incomplete
 }
+
+// incomplete is said of an upload that ended before its form did.
+const incomplete = "The upload was incomplete. Try again."

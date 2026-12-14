@@ -102,8 +102,6 @@ func Acceptable(password string) string {
 		return fmt.Sprintf("The password must be at least %d characters.", MinPassword)
 	case n > MaxPassword:
 		return fmt.Sprintf("The password must be at most %d characters.", MaxPassword)
-	case password == DefaultPassword:
-		return "That is the default password. Choose another."
 	}
 	return ""
 }

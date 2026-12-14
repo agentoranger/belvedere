@@ -36,8 +36,8 @@ func (h *Handler) loginPage(w http.ResponseWriter, r *http.Request) {
 }
 
 // signIn checks a name, a password and, for an account that has a second
-// factor, its code. Whatever is wrong, the answer is the same and so is the
-// work, so that the page tells nobody which names are accounts.
+// factor, its code. Whatever is wrong, the answer is the same, so that the
+// page tells nobody which names are accounts.
 func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 	ctx, now := r.Context(), h.now()
 	name := strings.ToLower(strings.TrimSpace(r.PostFormValue("name")))
@@ -63,8 +63,8 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		// No local account of that name. It costs the work of one password
-		// check all the same, whatever the directory then takes to answer, so
-		// that the time tells nobody which names are local accounts.
+		// check all the same, so that the time tells nobody which names are
+		// local accounts. A directory that is asked takes its own time on top.
 		h.passwords.Waste(password)
 		if user, why, err = h.directory(r, name, password); errors.Is(err, auth.ErrUnavailable) {
 			web.Note(ctx, slog.String("error", err.Error()))
@@ -82,8 +82,13 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 	case user.Disabled:
 		why = "the account is disabled"
 	}
-	if why == "" {
+	// The log names the account a try was for, refused or not. A name that
+	// is nobody's is not written down: it is as often a password typed into
+	// the wrong field.
+	if user.ID != 0 {
 		web.Note(ctx, slog.String("admin", user.Name), slog.Int64("user", user.ID))
+	}
+	if why == "" {
 		if ok, err := h.secondFactor(r, user); err != nil {
 			h.fail(w, r, err)
 			return
@@ -117,7 +122,6 @@ func (h *Handler) directory(r *http.Request, name, password string) (store.User,
 	}
 	user, err := h.store.SeeSourceUser(ctx, store.SourceLDAP, id.Subject, id.Name, roleOf(id), h.now())
 	if err == nil && user.Disabled {
-		web.Note(ctx, slog.String("admin", user.Name), slog.Int64("user", user.ID))
 		return user, "the account is disabled", nil
 	}
 	return user, "", err

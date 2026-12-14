@@ -64,6 +64,9 @@ func (h *Handler) appearanceChanged(w http.ResponseWriter, r *http.Request, user
 		problem = words
 	case errors.As(err, &tooLarge):
 		code, problem = http.StatusRequestEntityTooLarge, "The file is larger than 64 MB."
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		// The file ended before its form did: the browser's doing.
+		problem = incomplete
 	case err != nil:
 		h.fail(w, r, err)
 		return
@@ -96,16 +99,22 @@ func (h *Handler) uploadMedia(w http.ResponseWriter, r *http.Request, user store
 		h.appearanceChanged(w, r, user, settings.Problem("The upload could not be read. Try again."), "", "")
 		return
 	}
-	file, err := form.file()
-	if errors.Is(err, io.EOF) {
+	switch file, err := form.file(); {
+	case errors.Is(err, io.EOF):
 		h.appearanceChanged(w, r, user, settings.Problem("Choose a file to upload."), "", "")
-		return
-	}
-	slot := form.fields["slot"]
-	if err == nil {
+	case err != nil:
+		h.unread(w, r, user, err)
+	default:
+		slot := form.fields["slot"]
 		err = h.settings.PutMedia(r.Context(), slot, file)
+		h.appearanceChanged(w, r, user, err, "media "+slot, "File uploaded. Kiosks update within a minute.")
 	}
-	h.appearanceChanged(w, r, user, err, "media "+slot, "File uploaded. Kiosks update within a minute.")
+}
+
+// unread answers an upload whose form could not be read as far as its file.
+func (h *Handler) unread(w http.ResponseWriter, r *http.Request, user store.User, err error) {
+	code, problem := uploadProblem(err)
+	h.reply(w, r, code, "appearance", user, h.appearanceData(h.settings.Get().Theme), problem)
 }
 
 // BackgroundPath is the route of the background's one form, which may
@@ -133,7 +142,7 @@ func (h *Handler) saveBackground(w http.ResponseWriter, r *http.Request, user st
 		err = h.settings.SaveBackground(r.Context(), form.fields["background"], form.fields["color"])
 		h.appearanceChanged(w, r, user, err, "background", "Background saved. Kiosks update within a minute.")
 	case err != nil:
-		h.appearanceChanged(w, r, user, err, "", "")
+		h.unread(w, r, user, err)
 	default:
 		err = h.settings.PutMedia(r.Context(), media.Background, file)
 		h.appearanceChanged(w, r, user, err, "media background", "Background uploaded. Kiosks update within a minute.")

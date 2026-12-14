@@ -465,7 +465,7 @@ func (h *Handler) say(w http.ResponseWriter, r *http.Request, code int, user sto
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	web.Note(r.Context(), slog.String("error", err.Error()))
 	h.say(w, r, http.StatusInternalServerError, store.User{}, "Something Went Wrong",
-		message{Text: "The request could not be completed. See the service log for details."})
+		message{Text: "The request could not be completed. See the service log for details.", Link: "/admin/", LinkText: "Back to the start"})
 }
 
 // site returns the site with the given code.

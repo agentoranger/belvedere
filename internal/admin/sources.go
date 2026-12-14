@@ -78,6 +78,7 @@ func (h *Handler) sourcesPage(w http.ResponseWriter, r *http.Request, user store
 // that does not answer is saved all the same: it may be the network that is
 // wrong, and the local accounts sign in whatever this page holds.
 func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store.User) {
+	bePatient(w)
 	ctx := r.Context()
 	field := func(name string) string { return strings.TrimSpace(r.PostFormValue(name)) }
 	settings := auth.Settings{

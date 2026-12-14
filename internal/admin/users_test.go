@@ -300,6 +300,16 @@ func TestSignInWithAPassword(t *testing.T) {
 			t.Errorf("the log does not say %q", why)
 		}
 	}
+	// A try for an account names it, and a name that is nobody's stays out.
+	for line := range strings.Lines(f.logs.String()) {
+		refused := strings.Contains(line, `"refused":"wrong password"`) || strings.Contains(line, `"refused":"the account is disabled"`)
+		if refused && !strings.Contains(line, `"admin":`) {
+			t.Errorf("a refused try for an account does not name it: %s", line)
+		}
+	}
+	if strings.Contains(f.logs.String(), "nobody") {
+		t.Error("the log holds a name that is no account's")
+	}
 	if strings.Contains(f.logs.String(), chosen) || strings.Contains(f.logs.String(), "not the password") {
 		t.Error("the log holds a password")
 	}
@@ -571,16 +581,11 @@ func TestTheUsersPage(t *testing.T) {
 		"The name must be 1 to 100":                   func(v url.Values) { v.Set("name", " ") },
 		"Choose a role":                               func(v url.Values) { v.Set("role", "owner") },
 		"The password must be at least 12 characters": func(v url.Values) { v.Set("password", "short") },
-		"That is the default password":                func(v url.Values) { v.Set("password", "password") },
 		"That sign-in name is already taken":          func(v url.Values) { v.Set("signin", "BOSS") },
 	} {
 		form := good()
 		edit(form)
 		code, body := create(form)
-		if strings.HasPrefix(want, "That is the default") {
-			// Too short before it is the default.
-			want = "The password must be at least"
-		}
 		if code != http.StatusBadRequest || !strings.Contains(body, want) {
 			t.Errorf("%q: %d %s", want, code, body)
 		}

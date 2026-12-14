@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -119,6 +120,17 @@ func TestTheTabletsFirstPageFromTheAppearancePage(t *testing.T) {
 	}
 	if w := f.sendBackground(session, "media", "", nil); w.Code != http.StatusOK || f.settings.Get().Background != settings.BackgroundMedia {
 		t.Errorf("the file again, by the form: %d", w.Code)
+	}
+	// A form that ends inside its file is the browser's doing, said in words.
+	for _, path := range []string{MediaPath, BackgroundPath} {
+		cut := "--x\r\nContent-Disposition: form-data; name=\"slot\"\r\n\r\nlogo\r\n--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.svg\"\r\n\r\n<svg"
+		w := f.request("POST", path, session, nil, func(r *http.Request) {
+			r.Body, r.ContentLength = io.NopCloser(strings.NewReader(cut)), int64(len(cut))
+			r.Header.Set("Content-Type", "multipart/form-data; boundary=x")
+		})
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "The upload was incomplete.") {
+			t.Errorf("a form cut off in its file, to %s: %d", path, w.Code)
+		}
 	}
 	// More than the route lets through is said in words.
 	if w := f.sendBackground(session, "media", "", make([]byte, 3<<20)); w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "larger than 64 MB") {

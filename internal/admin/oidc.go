@@ -99,7 +99,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, auth.ErrNoRole):
 		web.Note(ctx, slog.String("admin", id.Name), slog.String("refused", "neither app role"))
 		h.say(w, r, http.StatusForbidden, store.User{}, "Not Allowed",
-			message{Text: "Your account has no role in " + brand.Name + "."})
+			message{Text: "Your account has no role in " + brand.Name + ".", Link: "/admin/login", LinkText: "Sign in"})
 		return
 	case err != nil:
 		h.providerDown(w, r, err)
@@ -114,7 +114,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	if user.Disabled {
 		web.Note(ctx, slog.String("refused", "the account is disabled"))
 		h.say(w, r, http.StatusForbidden, store.User{}, "Not Allowed",
-			message{Text: "Your account is disabled in " + brand.Name + "."})
+			message{Text: "Your account is disabled in " + brand.Name + ".", Link: "/admin/login", LinkText: "Sign in"})
 		return
 	}
 	h.begin(w, r, user)
