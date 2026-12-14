@@ -1,7 +1,7 @@
 // Package admin serves the staff pages under /admin: the sign-in, the
-// search and the record view, the export, the expected guests, and for an
-// Administrator the NDA text, the tablets, Verify, the backups, the users
-// and the sign-in sources.
+// Dashboard, the search and the record view, the export, the expected
+// guests and one's own account, and for an Administrator every page that
+// sets the installation up and keeps it: the table in pages.go lists them.
 //
 // Every page is a server-rendered form or table that works with JavaScript
 // turned off. Every route names the role it needs, and the request log
@@ -390,8 +390,8 @@ var alertWords = map[string]string{
 
 // render writes a page that was asked for, under the title the table of
 // pages gives it.
-func (h *Handler) render(w http.ResponseWriter, r *http.Request, code int, name string, user store.User, page any) {
-	h.show(w, r, code, name, h.info[name].title, user, page, "")
+func (h *Handler) render(w http.ResponseWriter, r *http.Request, name string, user store.User, page any) {
+	h.reply(w, r, http.StatusOK, name, user, page, "")
 }
 
 // reply writes a page as the answer to an action, with what the action came
@@ -453,7 +453,7 @@ func (h *Handler) say(w http.ResponseWriter, r *http.Request, code int, user sto
 }
 
 // fail answers 500 and puts the error on the request's log line. The errors
-// that reach it come from the database and the identity provider.
+// that reach it are the service's own, the database's first of all.
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	web.Note(r.Context(), slog.String("error", err.Error()))
 	h.say(w, r, http.StatusInternalServerError, store.User{}, "Something Went Wrong",
@@ -474,9 +474,8 @@ func (h *Handler) zone(code string) *time.Location {
 	return h.settings.Get().Zone()
 }
 
-// The one form every time on an admin page has, with its zone, since the
-// sites need not share one.
-// The staff pages write a day one way and a moment one way.
+// The staff pages write a day one way and a moment one way, the moment
+// with its zone, since the sites need not share one.
 const (
 	dateLayout = "Jan 2, 2006"
 	timeLayout = dateLayout + ", 3:04:05 PM MST"

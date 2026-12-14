@@ -45,7 +45,7 @@ func (h *Handler) appearanceData(theme web.Theme) appearancePage {
 }
 
 func (h *Handler) appearancePage(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.render(w, r, http.StatusOK, "appearance", user, h.appearanceData(h.settings.Get().Theme))
+	h.render(w, r, "appearance", user, h.appearanceData(h.settings.Get().Theme))
 }
 
 // saveAppearance takes one of three things: a mode, a ready-made look, or

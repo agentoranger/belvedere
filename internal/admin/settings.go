@@ -32,7 +32,7 @@ func (h *Handler) settingsData(r *http.Request) settingsPage {
 }
 
 func (h *Handler) settingsPage(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.render(w, r, http.StatusOK, "settings", user, h.settingsData(r))
+	h.render(w, r, "settings", user, h.settingsData(r))
 }
 
 func (h *Handler) saveSettings(w http.ResponseWriter, r *http.Request, user store.User) {

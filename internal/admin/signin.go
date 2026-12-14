@@ -32,7 +32,7 @@ type loginPage struct {
 }
 
 func (h *Handler) loginPage(w http.ResponseWriter, r *http.Request) {
-	h.render(w, r, http.StatusOK, "login", store.User{}, loginPage{Microsoft: h.microsoft()})
+	h.render(w, r, "login", store.User{}, loginPage{Microsoft: h.microsoft()})
 }
 
 // signIn checks a name, a password and, for an account that has a second

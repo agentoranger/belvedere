@@ -70,7 +70,7 @@ func (h *Handler) sourcesData(settings auth.Settings) sourcesPage {
 }
 
 func (h *Handler) sourcesPage(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.render(w, r, http.StatusOK, "sources", user, h.sourcesData(h.sources.Settings()))
+	h.render(w, r, "sources", user, h.sourcesData(h.sources.Settings()))
 }
 
 // saveSources stores the page's form, and then tries what was turned on, so

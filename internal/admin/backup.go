@@ -87,7 +87,7 @@ func (h *Handler) backupData(r *http.Request) backupPage {
 }
 
 func (h *Handler) backupPage(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.render(w, r, http.StatusOK, "backup", user, h.backupData(r))
+	h.render(w, r, "backup", user, h.backupData(r))
 }
 
 // saveBackup stores the schedule and the destination. Every field is held
@@ -107,12 +107,11 @@ func (h *Handler) saveBackup(w http.ResponseWriter, r *http.Request, user store.
 	web.Note(r.Context(), slog.String("schedule", settings.Schedule), slog.String("destination", settings.Destination))
 
 	err := h.backup.Save(r.Context(), settings, r.PostFormValue("smb_password"), r.PostFormValue("forget") != "")
-	var problem backup.Problem
-	switch {
-	case errors.As(err, &problem):
+	switch problem, refused := wordsOf[backup.Problem](err); {
+	case refused:
 		page := h.backupData(r)
 		page.Settings = settings
-		h.reply(w, r, http.StatusBadRequest, "backup", user, page, string(problem))
+		h.reply(w, r, http.StatusBadRequest, "backup", user, page, problem)
 	case err != nil:
 		h.fail(w, r, err)
 	default:

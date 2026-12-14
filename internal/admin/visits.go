@@ -39,11 +39,8 @@ func (h *Handler) filter(r *http.Request, user store.User) (search, store.Filter
 		Site:  q.Get("site"),
 		Query: strings.TrimSpace(q.Get("q")),
 	}
-	f := store.Filter{Query: s.Query}
 	// A Host's search stays within the Host's sites, whatever the form says.
-	if !user.Administrator() {
-		f.Sites = append([]string{}, user.Sites...)
-	}
+	f := store.Filter{Query: s.Query, Sites: reach(user)}
 	zone := h.settings.Get().Zone()
 	if s.Site != "" {
 		site, ok := h.site(s.Site)
@@ -139,7 +136,7 @@ func (h *Handler) visits(w http.ResponseWriter, r *http.Request, user store.User
 	page.Export = "/admin/export.csv?" + url.Values{
 		"from": {s.From}, "to": {s.To}, "site": {s.Site}, "q": {s.Query},
 	}.Encode()
-	h.render(w, r, http.StatusOK, "visits", user, page)
+	h.render(w, r, "visits", user, page)
 }
 
 // eventRow is one event of a visit, with the hash that chains it.
@@ -343,4 +340,14 @@ func (h *Handler) export(w http.ResponseWriter, r *http.Request, user store.User
 		})
 	}
 	out.Flush()
+}
+
+// reach is the sites a list is held to: nil for an Administrator, who
+// reaches every site, and otherwise the Host's own, which may be none and is
+// then still a list, not nil.
+func reach(user store.User) []string {
+	if user.Administrator() {
+		return nil
+	}
+	return append([]string{}, user.Sites...)
 }

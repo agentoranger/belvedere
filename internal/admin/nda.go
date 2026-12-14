@@ -50,13 +50,22 @@ func (h *Handler) ndaData(r *http.Request) (ndaPage, error) {
 	return page, nil
 }
 
-func (h *Handler) nda(w http.ResponseWriter, r *http.Request, user store.User) {
+// showNDA answers with the page as it is now and, after an action, what the
+// action came to.
+func (h *Handler) showNDA(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, fill func(*ndaPage)) {
 	page, err := h.ndaData(r)
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	h.render(w, r, http.StatusOK, "nda", user, page)
+	if fill != nil {
+		fill(&page)
+	}
+	h.reply(w, r, code, "nda", user, page, said)
+}
+
+func (h *Handler) nda(w http.ResponseWriter, r *http.Request, user store.User) {
+	h.showNDA(w, r, user, http.StatusOK, "", nil)
 }
 
 // publishNDA makes a new text the current one. Earlier visits keep pointing
@@ -77,44 +86,33 @@ func (h *Handler) publishNDA(w http.ResponseWriter, r *http.Request, user store.
 	case err == nil && current.Body == text:
 		problem = "This text is already published."
 	}
-	// A refused text comes back to the form; a published one leaves it empty.
-	status, said, draft := http.StatusBadRequest, problem, text
-	if problem == "" {
-		published, err := h.store.PublishNDA(r.Context(), text, user.Name, h.now())
-		if err != nil {
-			h.fail(w, r, err)
-			return
-		}
-		web.Note(r.Context(), slog.Int64("nda", published.ID))
-		status, said, draft = http.StatusOK, "Version "+strconv.FormatInt(published.ID, 10)+" published. Kiosks update within a minute.", ""
+	if problem != "" {
+		// A refused text comes back to the form; a published one leaves it empty.
+		h.showNDA(w, r, user, http.StatusBadRequest, problem, func(p *ndaPage) { p.Draft = text })
+		return
 	}
-	page, err := h.ndaData(r)
+	published, err := h.store.PublishNDA(r.Context(), text, user.Name, h.now())
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	page.Draft = draft
-	h.reply(w, r, status, "nda", user, page, said)
+	web.Note(r.Context(), slog.Int64("nda", published.ID))
+	h.showNDA(w, r, user, http.StatusOK, "Version "+strconv.FormatInt(published.ID, 10)+" published. Kiosks update within a minute.", nil)
 }
 
 // saveHeading stores what stands over the agreement on the kiosk. An empty
-// one brings the default back.
+// one brings the default back, and a refused one comes back to its field.
 func (h *Handler) saveHeading(w http.ResponseWriter, r *http.Request, user store.User) {
-	err := h.settings.SaveHeading(r.Context(), r.PostFormValue("heading"))
-	problem, refused := problemOf(err)
-	if err != nil && !refused {
-		h.fail(w, r, err)
+	heading := r.PostFormValue("heading")
+	err := h.settings.SaveHeading(r.Context(), heading)
+	if problem, refused := problemOf(err); refused {
+		h.showNDA(w, r, user, http.StatusBadRequest, problem, func(p *ndaPage) { p.Heading = heading })
 		return
 	}
-	page, err := h.ndaData(r)
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	if refused {
-		h.reply(w, r, http.StatusBadRequest, "nda", user, page, problem)
-		return
-	}
 	changed(r, "agreement heading")
-	h.reply(w, r, http.StatusOK, "nda", user, page, "Heading saved. Kiosks update within a minute.")
+	h.showNDA(w, r, user, http.StatusOK, "Heading saved. Kiosks update within a minute.", nil)
 }

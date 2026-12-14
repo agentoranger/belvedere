@@ -53,8 +53,9 @@ type homePage struct {
 	Steps     []todo
 	StepsDone int
 	NoSites   bool
-	// Unassigned is a Host without a site. An Administrator without one
-	// has none because none exists yet, which the banner says.
+	// Unassigned says whose page it is where there is no site: a Host's,
+	// to whom none is assigned. An Administrator has none because none
+	// exists yet, which the banner says.
 	Unassigned bool
 	// Day is today, on the installation's clock.
 	Day string

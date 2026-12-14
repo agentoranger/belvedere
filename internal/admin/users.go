@@ -41,7 +41,6 @@ type userRow struct {
 	Name     string
 	SignIn   string // a local account's sign-in name
 	Source   string
-	Role     string
 	Local    bool
 	Host     bool
 	Disabled bool
@@ -69,7 +68,7 @@ func (h *Handler) usersData(r *http.Request, self store.User) (usersPage, error)
 	}
 	for _, u := range list {
 		row := userRow{
-			ID: u.ID, Name: u.Name, Source: sourceWords[u.Source], Role: roleWords[u.Role],
+			ID: u.ID, Name: u.Name, Source: sourceWords[u.Source],
 			Local: u.Source == store.SourceLocal, Host: !u.Administrator(), Disabled: u.Disabled,
 			Given: u.MustChange, Factor: len(u.TOTPKey) != 0, Seen: h.when("", u.SeenAt), Self: u.ID == self.ID,
 		}
@@ -102,7 +101,7 @@ func (h *Handler) users(w http.ResponseWriter, r *http.Request, user store.User)
 		h.fail(w, r, err)
 		return
 	}
-	h.render(w, r, http.StatusOK, "users", user, page)
+	h.render(w, r, "users", user, page)
 }
 
 // usersAnswer answers a change with the users page as it is after it, and

@@ -20,7 +20,6 @@ const issuer = "Visitor kiosk"
 // accountPage is the page of one's own account: a local account's
 // password, and the second factor of any account that signs in with one.
 type accountPage struct {
-	Name string
 	// Subject is the name the account signs in with, which a password
 	// manager files a new password under.
 	Subject string
@@ -69,7 +68,7 @@ func qrPath(text string) (size int, path string, err error) {
 // new one.
 func (h *Handler) accountData(user store.User, key []byte) (accountPage, error) {
 	page := accountPage{
-		Name: user.Name, Subject: user.Subject, Local: user.Source == store.SourceLocal, Held: user.MustChange,
+		Subject: user.Subject, Local: user.Source == store.SourceLocal, Held: user.MustChange,
 		Password: user.SignsInWithAPassword(), Factor: len(user.TOTPKey) != 0, Required: h.factorOwed(user), MinPass: auth.MinPassword,
 	}
 	if page.Password && !page.Factor {
@@ -91,7 +90,7 @@ func (h *Handler) account(w http.ResponseWriter, r *http.Request, user store.Use
 		h.fail(w, r, err)
 		return
 	}
-	h.render(w, r, http.StatusOK, "account", user, page)
+	h.render(w, r, "account", user, page)
 }
 
 // changeAccount is the account page's three forms: a new password, the

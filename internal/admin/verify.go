@@ -27,7 +27,7 @@ func (h *Handler) verifyPage(w http.ResponseWriter, r *http.Request, user store.
 		h.fail(w, r, err)
 		return
 	}
-	h.render(w, r, http.StatusOK, "verify", user, verifyPage{Head: head})
+	h.render(w, r, "verify", user, verifyPage{Head: head})
 }
 
 // verify checks the whole record, and against a head recorded earlier when
@@ -61,5 +61,5 @@ func (h *Handler) verify(w http.ResponseWriter, r *http.Request, user store.User
 	h.alerts.Set(web.ChainBroken, !report.OK())
 	web.Note(r.Context(), slog.Int64("events", report.Events), slog.Int("problems", report.Total))
 	page.Ran, page.Report, page.Head = true, report, report.Head
-	h.render(w, r, http.StatusOK, "verify", user, page)
+	h.render(w, r, "verify", user, page)
 }

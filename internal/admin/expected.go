@@ -45,8 +45,9 @@ type expectedPage struct {
 	// first of the user's sites.
 	First string
 	Last  string
-	// Unassigned is a Host without a site. An Administrator without one
-	// has none because none exists yet.
+	// Unassigned says whose page it is where there is no site: a Host's,
+	// to whom none is assigned. An Administrator has none because none
+	// exists yet.
 	Unassigned bool
 }
 
@@ -65,11 +66,7 @@ func (h *Handler) expectedData(r *http.Request, user store.User) (expectedPage, 
 	}
 	page.First, page.Last = days(page.Sites[0], h.now())
 	page.Form.Day = page.First
-	var sites []string
-	if !user.Administrator() {
-		sites = append([]string{}, user.Sites...)
-	}
-	list, err := h.store.ExpectedGuests(r.Context(), sites)
+	list, err := h.store.ExpectedGuests(r.Context(), reach(user))
 	for _, e := range list {
 		row := expectedRow{Expected: e, Date: date(e.Day)}
 		if e.USPerson != nil {
@@ -80,13 +77,22 @@ func (h *Handler) expectedData(r *http.Request, user store.User) (expectedPage, 
 	return page, err
 }
 
-func (h *Handler) expected(w http.ResponseWriter, r *http.Request, user store.User) {
+// showExpected answers with the page as it is now and, after an action,
+// what the action came to.
+func (h *Handler) showExpected(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, fill func(*expectedPage)) {
 	page, err := h.expectedData(r, user)
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	h.render(w, r, http.StatusOK, "expected", user, page)
+	if fill != nil {
+		fill(&page)
+	}
+	h.reply(w, r, code, "expected", user, page, said)
+}
+
+func (h *Handler) expected(w http.ResponseWriter, r *http.Request, user store.User) {
+	h.showExpected(w, r, user, http.StatusOK, "", nil)
 }
 
 // The form's fields in the words that start a reason for refusing one.
@@ -127,33 +133,26 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 			problem = "The visit date must be between today and 90 days from now."
 		}
 	}
-	if problem == "" {
-		var answer *bool
-		if form.USPerson != "" {
-			yes := form.USPerson == "yes"
-			answer = &yes
-		}
-		entered, err := h.store.Expect(r.Context(), store.Expected{
-			Site: site.Code, Day: form.Day, Name: detail.Name, Company: detail.Company, Email: detail.Email,
-			Host: detail.Host, Purpose: detail.Purpose, USPerson: answer, EnteredBy: user.Name,
-		}, h.now())
-		if err != nil {
-			h.fail(w, r, err)
-			return
-		}
-		web.Note(r.Context(), slog.String("expected", entered.ID), slog.String("site", entered.Site))
+	if problem != "" {
+		// A refused form is shown again as it was sent.
+		h.showExpected(w, r, user, http.StatusBadRequest, problem, func(p *expectedPage) { p.Form = form })
+		return
 	}
-	page, err := h.expectedData(r, user)
+	var answer *bool
+	if form.USPerson != "" {
+		yes := form.USPerson == "yes"
+		answer = &yes
+	}
+	entered, err := h.store.Expect(r.Context(), store.Expected{
+		Site: site.Code, Day: form.Day, Name: detail.Name, Company: detail.Company, Email: detail.Email,
+		Host: detail.Host, Purpose: detail.Purpose, USPerson: answer, EnteredBy: user.Name,
+	}, h.now())
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	if problem != "" {
-		page.Form = form
-		h.reply(w, r, http.StatusBadRequest, "expected", user, page, problem)
-		return
-	}
-	h.reply(w, r, http.StatusOK, "expected", user, page, "Guest registered.")
+	web.Note(r.Context(), slog.String("expected", entered.ID), slog.String("site", entered.Site))
+	h.showExpected(w, r, user, http.StatusOK, "Guest registered.", nil)
 }
 
 // removeExpected takes back an expected guest that was not used. One of a
@@ -179,10 +178,5 @@ func (h *Handler) removeExpected(w http.ResponseWriter, r *http.Request, user st
 		h.fail(w, r, err)
 		return
 	}
-	page, err := h.expectedData(r, user)
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	h.reply(w, r, code, "expected", user, page, said)
+	h.showExpected(w, r, user, code, said, nil)
 }

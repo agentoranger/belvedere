@@ -60,13 +60,22 @@ func (h *Handler) kiosksData(r *http.Request) (kiosksPage, error) {
 	return page, nil
 }
 
-func (h *Handler) kiosks(w http.ResponseWriter, r *http.Request, user store.User) {
+// showKiosks answers with the page as it is now and, after an action, what
+// the action came to.
+func (h *Handler) showKiosks(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, fill func(*kiosksPage)) {
 	page, err := h.kiosksData(r)
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	h.render(w, r, http.StatusOK, "kiosks", user, page)
+	if fill != nil {
+		fill(&page)
+	}
+	h.reply(w, r, code, "kiosks", user, page, said)
+}
+
+func (h *Handler) kiosks(w http.ResponseWriter, r *http.Request, user store.User) {
+	h.showKiosks(w, r, user, http.StatusOK, "", nil)
 }
 
 // maxLabel is the longest label a tablet can have.
@@ -77,35 +86,23 @@ const maxLabel = 50
 func (h *Handler) createKiosk(w http.ResponseWriter, r *http.Request, user store.User) {
 	site, known := h.site(r.PostFormValue("site"))
 	name, ok := visit.Line(r.PostFormValue("label"))
-	ok = ok && name != "" && utf8.RuneCountInString(name) <= maxLabel
-	problem := ""
 	switch {
 	case !known:
-		problem = "Choose a site."
-	case !ok:
-		problem = "The label must be 1 to 50 characters."
+		h.showKiosks(w, r, user, http.StatusBadRequest, "Choose a site.", nil)
+		return
+	case !ok || name == "" || utf8.RuneCountInString(name) > maxLabel:
+		h.showKiosks(w, r, user, http.StatusBadRequest, "The label must be 1 to 50 characters.", nil)
+		return
 	}
-	code := ""
-	if problem == "" {
-		k, c, err := h.store.CreateKiosk(r.Context(), site.Code, name, h.now())
-		if err != nil {
-			h.fail(w, r, err)
-			return
-		}
-		web.Note(r.Context(), slog.Int64("kiosk", k.ID))
-		code = c
-	}
-	page, err := h.kiosksData(r)
+	k, code, err := h.store.CreateKiosk(r.Context(), site.Code, name, h.now())
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	status, said := http.StatusOK, "Kiosk registered. Its enrollment code is below."
-	if problem != "" {
-		status, said = http.StatusBadRequest, problem
-	}
-	page.Code, page.CodeSite, page.CodeLabel = code, site.Code, name
-	h.reply(w, r, status, "kiosks", user, page, said)
+	web.Note(r.Context(), slog.Int64("kiosk", k.ID))
+	h.showKiosks(w, r, user, http.StatusOK, "Kiosk registered. Its enrollment code is below.", func(p *kiosksPage) {
+		p.Code, p.CodeSite, p.CodeLabel = code, site.Code, name
+	})
 }
 
 // revokeKiosk ends a tablet's access at once.
@@ -123,10 +120,5 @@ func (h *Handler) revokeKiosk(w http.ResponseWriter, r *http.Request, user store
 		h.fail(w, r, err)
 		return
 	}
-	page, err := h.kiosksData(r)
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	h.reply(w, r, status, "kiosks", user, page, said)
+	h.showKiosks(w, r, user, status, said, nil)
 }

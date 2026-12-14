@@ -108,7 +108,7 @@ func (h *Handler) webData(r *http.Request, w system.Web) webPage {
 func (p webPage) reload() int { return p.Answer.reload() }
 
 func (h *Handler) webPage(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.render(w, r, http.StatusOK, "web", user, h.webData(r, h.system.Request().Web))
+	h.render(w, r, "web", user, h.webData(r, h.system.Request().Web))
 }
 
 func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -208,7 +208,7 @@ func (h *Handler) certificateData(r *http.Request) certificatePage {
 }
 
 func (h *Handler) certificatePage(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.render(w, r, http.StatusOK, "certificate", user, h.certificateData(r))
+	h.render(w, r, "certificate", user, h.certificateData(r))
 }
 
 // The most files one upload holds: a certificate, its key, and a chain in a
@@ -463,7 +463,7 @@ func (p updatesPage) reload() int {
 }
 
 func (h *Handler) updatesPage(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.render(w, r, http.StatusOK, "updates", user, h.updatesData(h.system.Request().Updates))
+	h.render(w, r, "updates", user, h.updatesData(h.system.Request().Updates))
 }
 
 func (h *Handler) saveUpdates(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -575,13 +575,12 @@ func (h *Handler) maintainDatabase(w http.ResponseWriter, r *http.Request, user 
 	bePatient(w)
 	action := r.PostFormValue("action")
 	said, err := h.store.Maintain(r.Context(), action)
-	var refused store.Refused
-	switch {
-	case errors.As(err, &refused):
+	switch found, refused := wordsOf[store.Refused](err); {
+	case refused:
 		// Damage that a check found is a failure of the database, as a backup
 		// that failed is one of its destination.
-		web.Note(r.Context(), slog.String("database", action), slog.String("found", string(refused)))
-		h.showDatabase(w, r, user, http.StatusInternalServerError, "Integrity check failed.", func(p *databasePage) { p.Damage = string(refused) })
+		web.Note(r.Context(), slog.String("database", action), slog.String("found", found))
+		h.showDatabase(w, r, user, http.StatusInternalServerError, "Integrity check failed.", func(p *databasePage) { p.Damage = found })
 	case errors.Is(err, store.ErrNotFound):
 		h.showDatabase(w, r, user, http.StatusBadRequest, "Unknown action.", nil)
 	case err != nil:
