@@ -372,7 +372,9 @@ func (s *Store) keepTablets(ctx context.Context, list []tablet) error {
 // hash of the chain it replaces, so that the chain itself shows that an
 // earlier record existed and where it ended. Every admin session the file
 // brought with it ends. Called twice for the same replacement, it writes
-// once.
+// once, but over a database that was empty: its head is every empty one's,
+// so a snapshot that ends with such an event would otherwise pass for a
+// start that was cut short, and its restore would leave no event.
 func (s *Store) markReplaced(ctx context.Context, kind visit.EventType, replaced string, now time.Time) (Head, error) {
 	var head Head
 	err := s.tx(ctx, func(tx *sql.Tx) error {
@@ -382,7 +384,7 @@ func (s *Store) markReplaced(ctx context.Context, kind visit.EventType, replaced
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if err != nil || lastKind != string(kind) || lastReplaced.String != replaced {
+		if err != nil || lastKind != string(kind) || lastReplaced.String != replaced || replaced == visit.GenesisHash {
 			if _, err := appendEvent(ctx, tx, visit.Event{Type: kind, At: now, ReplacedHead: replaced}); err != nil {
 				return err
 			}
@@ -501,7 +503,9 @@ func replace(ctx context.Context, dir *os.Root, path string, note []byte, now ti
 		return nil, err
 	}
 	if err := errors.Join(writeFile(dir, aside, file), file.Close()); err != nil {
-		return nil, err
+		// A copy that was cut short holds guests' details under a name that
+		// nothing expires.
+		return nil, errors.Join(err, removeDatabase(dir, aside))
 	}
 	if err := dir.Rename(aside, copyName); err != nil {
 		return nil, err
