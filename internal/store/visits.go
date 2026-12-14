@@ -148,9 +148,15 @@ type OpenVisit struct {
 	At      time.Time
 }
 
-// latestEvent is the subquery for a visit's state: its newest event that is
-// not the purge, which says nothing about whether the guest left.
-const latestEvent = `(SELECT MAX(x.seq) FROM event x WHERE x.visit_id = c.visit_id AND x.type <> 'purge')`
+// stands are the types of the events that say where a visit stands. They
+// are named, and not everything but the purge: an event of a visit that says
+// nothing about whether the guest left, as the purge does not, is not its
+// latest, and a type added later is no state until it is added here.
+const stands = `('check_in', 'check_out', 'check_out_undone', 'staff_check_out', 'auto_close')`
+
+// latestEvent is the subquery for a visit's state: its newest event of those
+// that say where it stands.
+const latestEvent = `(SELECT MAX(x.seq) FROM event x WHERE x.visit_id = c.visit_id AND x.type IN ` + stands + `)`
 
 // isOpen is the condition of a visit whose latest event l leaves it open,
 // as EventType.Opens says it of an event.
@@ -177,8 +183,8 @@ func (s *Store) OpenVisits(ctx context.Context, site string, since time.Time) ([
 	})
 }
 
-// latestIn reads a visit's check-in and its newest event that is not a
-// purge. A visit that was never checked in is ErrNotFound.
+// latestIn reads a visit's check-in and the newest of its events that say
+// where it stands. A visit that was never checked in is ErrNotFound.
 func latestIn(ctx context.Context, tx *sql.Tx, id string) (checkIn, latest visit.Event, err error) {
 	checkIn, err = scanEvent(tx.QueryRowContext(ctx, `SELECT `+eventColumns+` FROM event
 		WHERE visit_id = ? AND type = 'check_in'`, id))
@@ -189,7 +195,7 @@ func latestIn(ctx context.Context, tx *sql.Tx, id string) (checkIn, latest visit
 		return checkIn, latest, err
 	}
 	latest, err = scanEvent(tx.QueryRowContext(ctx, `SELECT `+eventColumns+` FROM event
-		WHERE visit_id = ? AND type <> 'purge' ORDER BY seq DESC LIMIT 1`, id))
+		WHERE visit_id = ? AND type IN `+stands+` ORDER BY seq DESC LIMIT 1`, id))
 	return checkIn, latest, err
 }
 
@@ -416,10 +422,10 @@ func (s *Store) Purge(ctx context.Context, before, now time.Time) (int, error) {
 	}
 	if due {
 		err = s.tx(ctx, func(tx *sql.Tx) error {
-			type due struct{ id, site string }
+			type old struct{ id, site string }
 			rows, err := tx.QueryContext(ctx, purgeDue, formatTime(before))
-			list, err := collect(rows, err, func(row scanner) (due, error) {
-				var v due
+			list, err := collect(rows, err, func(row scanner) (old, error) {
+				var v old
 				err := row.Scan(&v.id, &v.site)
 				return v, err
 			})
@@ -462,7 +468,8 @@ func queryIDs(ctx context.Context, tx queryer, query string, args ...any) ([]str
 	return collect(rows, err, scanText)
 }
 
-// State is where a visit stands, as the admin pages and the export show it.
+// State is where a visit stands. The staff pages and the export have their
+// own words for each.
 type State string
 
 // The states. A visit closed by the service at midnight, or by staff for a

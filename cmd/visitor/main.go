@@ -154,6 +154,10 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 		logger.Warn("the database was replaced", slog.String("by", string(replaced.Kind)), slog.String("admin", replaced.By),
 			slog.Int64("replaced_event", replaced.Replaced.Seq), slog.String("replaced_head", replaced.Replaced.Hash),
 			slog.Int64("event", replaced.Head.Seq), slog.String("head", replaced.Head.Hash))
+		if replaced.Unread != nil {
+			logger.Error("the replaced database could not be read: its head is not named, or its kiosks enroll again",
+				slog.String("error", replaced.Unread.Error()))
+		}
 	}
 
 	// The migrations run inside Open, then the record is verified, and only

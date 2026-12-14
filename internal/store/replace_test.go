@@ -291,6 +291,43 @@ func TestRestore(t *testing.T) {
 	}
 }
 
+// A restore is the remedy for a database that no longer reads, so it does
+// not wait for one that does.
+func TestARestoreReplacesADatabaseThatCannotBeRead(t *testing.T) {
+	ctx := t.Context()
+	f := setup(t)
+	f.checkIn(t, 1, "Ada Lovelace", t0)
+	path := snapshot(t, f.Store)
+	saved := headOf(t, f.Store)
+	if err := stage(t, f.Store, path); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	damaged := []byte("This was a database, and is one no longer.")
+	if err := os.WriteFile(f.path, damaged, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	replaced, err := ApplyPending(ctx, f.path, t0.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replaced == nil || replaced.Unread == nil || replaced.Replaced != (Head{}) {
+		t.Fatalf("the replacement: %+v", replaced)
+	}
+	s := reopen(t, f.path)
+	if ev := lastEvent(t, s); ev.Type != visit.Restore || ev.PrevHash != saved.Hash || ev.ReplacedHead != "" {
+		t.Errorf("the restore event: %+v", ev)
+	}
+	if report, err := s.Verify(ctx, &saved); err != nil || !report.OK() {
+		t.Errorf("verify after the restore: %+v, %v", report, err)
+	}
+	// What was replaced is kept as it lay.
+	if kept, err := os.ReadFile(s.sibling(beforeRestore)); err != nil || !bytes.Equal(kept, damaged) {
+		t.Errorf("the safety copy: %q, %v", kept, err)
+	}
+}
+
 func TestReset(t *testing.T) {
 	ctx := t.Context()
 	f := setup(t)

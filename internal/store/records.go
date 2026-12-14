@@ -18,7 +18,8 @@ import (
 
 // hashSecret is how a token, a one-time code or a session id is kept: as its
 // SHA-256, so that a copy of the database signs nobody in. The secrets are
-// random and long, which is why a plain hash is enough.
+// random and long, which is why a plain hash is enough. The digest of an NDA
+// text, which is no secret, is made the same way.
 func hashSecret(secret string) string {
 	sum := sha256.Sum256([]byte(secret))
 	return hex.EncodeToString(sum[:])

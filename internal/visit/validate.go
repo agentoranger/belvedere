@@ -95,9 +95,6 @@ func Line(s string) (string, bool) {
 
 // cleanText cleans a field as a line and checks its length in characters.
 func cleanText(field, s string, least, most int) (string, error) {
-	if !utf8.ValidString(s) {
-		return "", &FieldError{field, "contains invalid characters"}
-	}
 	s, ok := Line(s)
 	if !ok {
 		return "", &FieldError{field, "contains an invalid character"}
@@ -112,8 +109,13 @@ func cleanText(field, s string, least, most int) (string, error) {
 }
 
 // cleanEmail accepts an empty address, or one bare address and nothing else.
+// An address is a line of typed text like any other: a character that cannot
+// be seen, which an address may hold by its own rules, is refused.
 func cleanEmail(s string) (string, error) {
-	s = strings.TrimSpace(s)
+	s, ok := Line(s)
+	if !ok {
+		return "", &FieldError{"email", "is not valid"}
+	}
 	if s == "" {
 		return "", nil
 	}

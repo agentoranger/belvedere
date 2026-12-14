@@ -75,8 +75,8 @@ func TestAChangeIsReadBack(t *testing.T) {
 	if got := stl.Midnight(noon).UTC(); got != time.Date(2026, 12, 10, 6, 0, 0, 0, time.UTC) {
 		t.Errorf("midnight at STL: %v", got)
 	}
-	// Its date is read from the time itself. Havana's clock goes from midnight
-	// to one on the day its summer time starts, and the day is still that day.
+	// Havana's clock goes from midnight to one on the day its summer time
+	// starts. The day is still that day, and it starts at one.
 	havana, err := time.LoadLocation("America/Havana")
 	if err != nil {
 		t.Fatal(err)
@@ -84,6 +84,12 @@ func TestAChangeIsReadBack(t *testing.T) {
 	skipped := Site{Code: "HAV", Zone: havana}
 	if got := skipped.Day(time.Date(2026, 3, 8, 12, 0, 0, 0, time.UTC)); got != "2026-03-08" {
 		t.Errorf("the day at a site whose clock skipped midnight: %s", got)
+	}
+	if got := skipped.Midnight(time.Date(2026, 3, 8, 12, 0, 0, 0, time.UTC)).UTC(); got != time.Date(2026, 3, 8, 5, 0, 0, 0, time.UTC) {
+		t.Errorf("the start of the day at a site whose clock skipped midnight: %v", got)
+	}
+	if got := skipped.Midnight(time.Date(2026, 3, 9, 12, 0, 0, 0, time.UTC)).UTC(); got != time.Date(2026, 3, 9, 4, 0, 0, 0, time.UTC) {
+		t.Errorf("the start of the day after: %v", got)
 	}
 	if got := stl.Day(noon); got != "2026-12-10" {
 		t.Errorf("the day at STL: %s", got)

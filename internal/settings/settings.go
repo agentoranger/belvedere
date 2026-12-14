@@ -90,15 +90,21 @@ func (s Site) Label() string {
 	return s.Name + " (" + s.Code + ")"
 }
 
-// Midnight returns the start of the site's day that holds the given time.
+// Midnight returns the start of the site's day that holds the given time. On
+// the day a zone's clock skips midnight, time.Date answers an hour that lies
+// in the evening before, and the day starts at the first moment that is its
+// own.
 func (s Site) Midnight(now time.Time) time.Time {
 	local := now.In(s.Zone)
-	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, s.Zone)
+	start := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, s.Zone)
+	for start.In(s.Zone).Day() != local.Day() {
+		start = start.Add(15 * time.Minute)
+	}
+	return start
 }
 
 // Day returns the site's date at the given time, as an expected guest's row
-// names its day. It is read from the time itself and not from Midnight,
-// which lies in the day before on the day a zone's clock skips midnight.
+// names its day.
 func (s Site) Day(now time.Time) string {
 	return now.In(s.Zone).Format(time.DateOnly)
 }

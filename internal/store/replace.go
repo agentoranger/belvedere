@@ -47,7 +47,9 @@ const SafetyCopyLife = 7 * 24 * time.Hour
 // for the restart that applies it.
 var ErrPending = errors.New("a restore or a reset is already waiting for the restart")
 
-// Refused is why an uploaded file is not restored, in words for the admin.
+// Refused is why the store does not do what an Administrator asked of it, in
+// words for the page: an uploaded file that is not restored, a tuning that
+// is no tuning, a check that found damage.
 type Refused string
 
 func (r Refused) Error() string { return string(r) }
@@ -411,6 +413,9 @@ type Replacement struct {
 	// Head is the head of the database that took over: the event that names
 	// Replaced.
 	Head Head
+	// Unread is why the replaced database's head or tablets could not be
+	// read, and are missing here; nil for a database that read.
+	Unread error
 }
 
 // ApplyPending puts a staged restore or reset in place. It runs at startup,
@@ -477,24 +482,30 @@ func replace(ctx context.Context, dir *os.Root, path string, note []byte, now ti
 	}
 	result := &Replacement{Kind: staged.Kind, By: staged.By}
 
-	old, err := openFile(ctx, path, false)
-	if err != nil {
-		return nil, err
-	}
-	result.Replaced, err = old.Head(ctx)
 	// A restore changes the record, and not which tablets are enrolled.
 	var tablets []tablet
-	if err == nil && staged.Kind == visit.Restore {
-		tablets, err = old.tablets(ctx)
+	old, err := openFile(ctx, path, false)
+	if err == nil {
+		result.Replaced, err = old.Head(ctx)
+		if err == nil && staged.Kind == visit.Restore {
+			tablets, err = old.tablets(ctx)
+		}
+		// Closing checkpoints the old database's write-ahead log, which must
+		// not outlive the file it belongs to.
+		err = errors.Join(err, old.Close())
 	}
-	// Closing checkpoints the old database's write-ahead log, which must not
-	// outlive the file it belongs to.
-	if err = errors.Join(err, old.Close()); err != nil {
+	if err != nil && ctx.Err() != nil {
 		return nil, err
 	}
+	// A database that no longer reads is what a restore is the remedy for. It
+	// is replaced all the same: the new record names no head where the old
+	// one could not be read, the tablets enroll again where the old ones
+	// could not, and the start says so.
+	if err != nil {
+		result.Unread, tablets = err, nil
+	}
 	// The closed file is the whole database, and it is kept as it lies. A copy
-	// made through SQLite needs every page of it to read, and a restore is the
-	// remedy for a database that no longer does.
+	// made through SQLite needs every page of it to read.
 	aside := copyName + ".new"
 	if err := removeDatabase(dir, aside); err != nil {
 		return nil, err

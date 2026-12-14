@@ -55,6 +55,8 @@ func TestNormalizeRefuses(t *testing.T) {
 		{"an email without a domain", "email", func(f *Form) { f.Email = "jane" }},
 		{"an email with a dot in its name alone", "email", func(f *Form) { f.Email = "jane.doe@localhost" }},
 		{"an email without a dot", "email", func(f *Form) { f.Email = "jane@localhost" }},
+		{"an email with a character nobody sees", "email", func(f *Form) { f.Email = "jane\u202e@example.com" }},
+		{"an email of invalid UTF-8", "email", func(f *Form) { f.Email = "jane\xff@example.com" }},
 		{"a long email", "email", func(f *Form) { f.Email = strings.Repeat("a", MaxEmail) + "@example.com" }},
 		{"no US person answer", "us_person", func(f *Form) { f.USPerson = nil }},
 	}
