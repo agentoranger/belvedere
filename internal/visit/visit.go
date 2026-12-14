@@ -48,7 +48,8 @@ type Detail struct {
 	Email   string // empty when the guest gave none
 	Host    string
 	Purpose string
-	// USPerson is the guest's own answer to the US person question.
+	// USPerson is the answer to the US person question: the guest's own, or
+	// the one the guest's host gave ahead of the visit.
 	USPerson bool
 }
 

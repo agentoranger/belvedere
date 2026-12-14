@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/agentoranger/visitor-kiosk/internal/store"
@@ -22,11 +23,21 @@ type expectedForm struct {
 	Company string
 	Host    string
 	Purpose string
+	// USPerson is yes or no, or empty where the question is left to the
+	// guest.
+	USPerson string
+}
+
+// expectedRow is one line of the list. Answer is the host's answer to the
+// US person question in words, and empty where the guest is asked.
+type expectedRow struct {
+	store.Expected
+	Answer string
 }
 
 type expectedPage struct {
 	Sites []Site
-	Rows  []store.Expected
+	Rows  []expectedRow
 	Form  expectedForm
 	// First and Last are the days the form takes, on the calendar of the
 	// first of the user's sites.
@@ -56,8 +67,14 @@ func (h *Handler) expectedData(r *http.Request, user store.User) (expectedPage, 
 	if !user.Administrator() {
 		sites = append([]string{}, user.Sites...)
 	}
-	var err error
-	page.Rows, err = h.store.ExpectedGuests(r.Context(), sites)
+	list, err := h.store.ExpectedGuests(r.Context(), sites)
+	for _, e := range list {
+		row := expectedRow{Expected: e}
+		if e.USPerson != nil {
+			row.Answer = yesNo(*e.USPerson)
+		}
+		page.Rows = append(page.Rows, row)
+	}
 	return page, err
 }
 
@@ -85,6 +102,7 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		Site: r.PostFormValue("site"), Day: r.PostFormValue("day"),
 		Name: r.PostFormValue("name"), Company: r.PostFormValue("company"),
 		Host: r.PostFormValue("host"), Purpose: r.PostFormValue("purpose"),
+		USPerson: r.PostFormValue("us_person"),
 	}
 	problem := ""
 	site, known := h.site(form.Site)
@@ -97,6 +115,8 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		problem = expectedFields[field.Field] + " " + field.Problem + "."
 	case err != nil:
 		problem = "The form is invalid. Reload the page and try again."
+	case !slices.Contains([]string{"", "yes", "no"}, form.USPerson):
+		problem = "The US person answer must be Yes, No or left to the guest."
 	default:
 		// Days in this form sort as they follow each other.
 		first, last := days(site, h.now())
@@ -105,9 +125,14 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		}
 	}
 	if problem == "" {
+		var answer *bool
+		if form.USPerson != "" {
+			yes := form.USPerson == "yes"
+			answer = &yes
+		}
 		entered, err := h.store.Expect(r.Context(), store.Expected{
 			Site: site.Code, Day: form.Day, Name: detail.Name, Company: detail.Company,
-			Host: detail.Host, Purpose: detail.Purpose, EnteredBy: user.Name,
+			Host: detail.Host, Purpose: detail.Purpose, USPerson: answer, EnteredBy: user.Name,
 		}, h.now())
 		if err != nil {
 			h.fail(w, r, err)

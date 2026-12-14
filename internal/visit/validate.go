@@ -37,8 +37,9 @@ type Form struct {
 }
 
 // Ahead validates the part of a form that a host can fill in before the
-// visit: the name, the company, the host and the purpose. The email and
-// the US person question are the guest's own to answer.
+// visit: the name, the company, the host and the purpose. The email is the
+// guest's own to give. The US person question is the guest's to answer,
+// unless the host answered it with the entry.
 func (f Form) Ahead() (Detail, error) {
 	var d Detail
 	var err error

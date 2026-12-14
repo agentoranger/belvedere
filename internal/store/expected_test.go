@@ -8,6 +8,64 @@ import (
 	"github.com/agentoranger/visitor-kiosk/internal/visit"
 )
 
+// A host's answer to the US person question is kept with the entry, and is
+// the answer of the guest who was not asked.
+func TestAnExpectedGuestsAnswerAhead(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	yes, no := true, false
+	enter := func(name string, answer *bool) Expected {
+		t.Helper()
+		e, err := f.Expect(ctx, Expected{Site: f.kiosk.Site, Day: "2026-12-10", Name: name, Host: "Sam Host", Purpose: "Meeting", EnteredBy: "The here", USPerson: answer}, t0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := f.ExpectedGuest(ctx, e.ID)
+		if err != nil || (got.USPerson == nil) != (answer == nil) || answer != nil && *got.USPerson != *answer {
+			t.Fatalf("%s as stored: %+v, %v", name, got, err)
+		}
+		return e
+	}
+	ada, bob, cy := enter("Ada Lovelace", &no), enter("Bob Asked", nil), enter("Cy Young", &yes)
+
+	// The detail says a US person. A guest who was not asked has the entry's
+	// answer in its place, and one who answered keeps their own.
+	if _, err := f.CheckIn(ctx, f.kiosk, detail(1, "Ada Lovelace"), f.nda.ID, ada.ID, false, t0); err != nil {
+		t.Fatal(err)
+	}
+	own := detail(2, "Cy Young")
+	own.USPerson = false
+	if _, err := f.CheckIn(ctx, f.kiosk, own, f.nda.ID, cy.ID, true, t0); err != nil {
+		t.Fatal(err)
+	}
+	visits, err := f.Visits(ctx, Filter{})
+	if err != nil || len(visits) != 2 || visits[0].Detail.USPerson || visits[1].Detail.USPerson {
+		t.Errorf("stored: %+v, %v", visits, err)
+	}
+
+	// Without an answer in the entry, or without the entry, a guest who was
+	// not asked is refused, and nothing is stored or removed.
+	for why, entry := range map[string]string{"an entry without an answer": bob.ID, "an entry that is used up": ada.ID, "no entry": ""} {
+		if _, err := f.CheckIn(ctx, f.kiosk, detail(3, "Bob Asked"), f.nda.ID, entry, false, t0); !errors.Is(err, ErrUnanswered) {
+			t.Errorf("%s: %v", why, err)
+		}
+	}
+	if _, err := f.ExpectedGuest(ctx, bob.ID); err != nil {
+		t.Errorf("the entry of a refused check-in: %v", err)
+	}
+	if visits, err := f.Visits(ctx, Filter{}); err != nil || len(visits) != 2 {
+		t.Errorf("after the refusals: %+v, %v", visits, err)
+	}
+	// The retry of a check-in that is stored is a retry, though its entry is
+	// gone.
+	if again, err := f.CheckIn(ctx, f.kiosk, detail(1, "Ada Lovelace"), f.nda.ID, ada.ID, false, t0); err != nil || !again {
+		t.Errorf("the retry: %v, %v", again, err)
+	}
+	if report := f.verify(t, nil); !report.OK() {
+		t.Errorf("the record: %+v", report)
+	}
+}
+
 func TestExpectedGuests(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
@@ -56,7 +114,7 @@ func TestExpectedGuests(t *testing.T) {
 	}
 
 	// The check-in that names an expected guest removes it.
-	if _, err := f.CheckIn(ctx, f.kiosk, detail(1, "Ada Lovelace"), f.nda.ID, ada.ID, t0); err != nil {
+	if _, err := f.CheckIn(ctx, f.kiosk, detail(1, "Ada Lovelace"), f.nda.ID, ada.ID, true, t0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.ExpectedGuest(ctx, ada.ID); !errors.Is(err, ErrNotFound) {
@@ -64,13 +122,13 @@ func TestExpectedGuests(t *testing.T) {
 	}
 	// A tablet removes no guest of another site, a refused check-in removes
 	// none, and neither does the retry of a check-in that is stored.
-	if _, err := f.CheckIn(ctx, f.kiosk, detail(2, "Mallory"), f.nda.ID, other.ID, t0); err != nil {
+	if _, err := f.CheckIn(ctx, f.kiosk, detail(2, "Mallory"), f.nda.ID, other.ID, true, t0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.CheckIn(ctx, f.kiosk, detail(3, "Aaron Zed"), f.nda.ID+1, zed.ID, t0); !errors.Is(err, ErrStaleNDA) {
+	if _, err := f.CheckIn(ctx, f.kiosk, detail(3, "Aaron Zed"), f.nda.ID+1, zed.ID, true, t0); !errors.Is(err, ErrStaleNDA) {
 		t.Fatalf("a check-in under another text: %v", err)
 	}
-	if again, err := f.CheckIn(ctx, f.kiosk, detail(1, "Ada Lovelace"), f.nda.ID, zed.ID, t0); err != nil || !again {
+	if again, err := f.CheckIn(ctx, f.kiosk, detail(1, "Ada Lovelace"), f.nda.ID, zed.ID, true, t0); err != nil || !again {
 		t.Fatalf("the retry: %+v, %v", again, err)
 	}
 	if got := names(f.ExpectedGuests(ctx, nil)); got != "Yes Terday; aaron Zed; Other Site; Tom Morrow; " {

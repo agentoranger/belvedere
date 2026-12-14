@@ -255,6 +255,43 @@ func TestInABrowser(t *testing.T) {
 	if left, err := f.store.ExpectedGuests(t.Context(), nil); err != nil || len(left) != 0 {
 		t.Errorf("still expected after the check-in: %+v, %v", left, err)
 	}
+	// A guest whose host answered the US person question ahead: a tap on the
+	// name leads straight to the agreement, and the visit has the host's
+	// answer. Back leads to the form, without the question.
+	f.expect("NYC", 0, "Grace Hopper", true)
+	b.screen("welcome")
+	b.Click(`[data-go=about]`)
+	b.screen("about")
+	b.Click(`[data-go=expected]`)
+	b.screen("expected")
+	b.Wait("the guest whose host answered", `document.querySelectorAll('#expected .names button').length === 1`, 3*time.Second)
+	b.Click("#expected .names button")
+	b.screen("agreement")
+	if who := b.Text("#who"); who != "Grace Hopper, Analytical Engines" {
+		t.Errorf("agreeing as %q", who)
+	}
+	b.Click(`#agreement [data-go=about]`)
+	b.screen("about")
+	if asked := b.Do(`document.querySelector('#about fieldset').hidden && document.querySelector('#about fieldset').disabled`); asked != true {
+		t.Errorf("the guest whose host answered is asked the question")
+	}
+	b.Do(`document.querySelector('#about form').requestSubmit()`)
+	b.screen("agreement")
+	b.Wait("I agree to work for the guest who was not asked", `!document.querySelector('#agree').disabled`, 3*time.Second)
+	b.Click("#agree")
+	b.screen("done")
+	if visits, _ = f.store.Visits(t.Context(), store.Filter{Query: "Hopper"}); len(visits) != 1 || !visits[0].Detail.USPerson {
+		t.Errorf("the visit of the guest who was not asked: %+v", visits)
+	}
+	// The next guest is asked again.
+	b.screen("welcome")
+	b.Click(`[data-go=about]`)
+	b.screen("about")
+	if asked := b.Do(`document.querySelector('#about fieldset').hidden || document.querySelector('#about fieldset').disabled`); asked != false {
+		t.Errorf("the next guest is not asked the question")
+	}
+	b.Click(`#about [data-reset]`)
+
 	// With nobody expected, the list says so and the way back is the form.
 	b.screen("welcome")
 	b.Click(`[data-go=about]`)

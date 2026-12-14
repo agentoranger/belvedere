@@ -104,7 +104,7 @@ The only browsers that matter are current Chrome on the managed tablet and a cur
 The kiosk page is one HTML document holding all six screens. A typed check-in passes four of them with no network request between them, and the whole visit is sent in one request at the end. Check-in should take under 60 seconds, not counting time spent reading the NDA.
 
 1. **Welcome.** Check in, or Check out. Above them the organization's logo where one was uploaded, else the words of welcome, and a welcome message where one is set. Behind every screen lies the background an Administrator chose: none, a solid color, a picture, or a silent looping video.
-2. **About you.** Full name, company, email (optional), who you are visiting, purpose of visit, and US person status. A guest who is expected taps I am expected in place of typing.
+2. **About you.** Full name, company, email (optional), who you are visiting, purpose of visit, and US person status. A guest who is expected taps I am expected in place of typing, and one whose host answered the US person question ahead goes from the name straight to the agreement.
 3. **Agreement.** The current NDA text, with the guest's name and company beneath it and one large I agree button, which enables once the end of the text has been on screen. No typing and no signature.
 4. **Done.** A thank-you that names the host and resets to Welcome after 10 seconds.
 
@@ -113,7 +113,7 @@ Kiosk behavior (**must**):
 - **Idle reset.** A screen with entered data resets to Welcome after 60 seconds without a touch or a scroll, so the next guest never sees the last one's details. The Agreement screen allows 5 minutes, because a careful reader touches nothing.
 - **Staying current.** The page polls `/healthz`. Idle on Welcome, it reloads when the build, the look or the NDA id differs from what it shows, and when it is an hour old. While a guest is partway through, a new NDA text is brought into the page in place, so the guest keeps what they typed; a guest at the agreement is told it was updated and reads it to its end again. A new text shows within half a minute.
 - **Suggested names.** The names suggested for who you are visiting are a `datalist` in the page, filtered by the browser with no script and no request: the people of the directory group chosen for the kiosk's site and the Hosts assigned to it, by display name alone, 1,000 at most. The record keeps the field's text, picked or typed.
-- **I am expected** lists today's expected guests of the site by first name and last initial. Tapping one fetches that guest's name, company, host and purpose and fills the form. The guest still answers the US person question and agrees. Anyone in the lobby can tap a name and see those four fields.
+- **I am expected** lists today's expected guests of the site by first name and last initial. Tapping one fetches that guest's name, company, host and purpose and fills the form. The guest answers the US person question and agrees. Where the host answered that question ahead, the guest is not asked it: the tap leads straight to the agreement, with Back to the form for a correction. The tablet is told that there is an answer and never what it is. Anyone in the lobby can tap a name and see those four fields.
 - **The attention page.** Until an NDA text is published, and on a device that is not enrolled, `GET /` shows a neutral "this kiosk needs attention" page, which on an unknown device holds the field for the enrollment code.
 - **Wording** is warm, direct, and free of legal throat-clearing outside the NDA itself.
 
@@ -137,10 +137,11 @@ Check out is two taps and under five seconds: tap Check out, tap your name.
 
 ### Expected guests
 
-A Host enters a guest ahead of the visit: site, day, name, company, host and purpose. Nothing is sent to the guest. On that day the guest finds their name on the tablet, and the check-in that follows is a check-in like any other.
+A Host enters a guest ahead of the visit: site, day, name, company, host and purpose, and the answer to the US person question where the Host knows it. Nothing is sent to the guest. On that day the guest finds their name on the tablet, and the check-in that follows is a check-in like any other.
 
 - An expected guest is not part of the record and is not in the chain. It is a form filled in early, and until it is used it can be removed and entered anew.
 - The check-in names the expected guest it came from, and the server removes that row in the transaction that stores the visit. An unused row is removed after its day's midnight at its site.
+- A check-in that sends no answer to the US person question has the answer of the entry it names, read in the transaction that stores the visit. Where the entry holds none, or is gone, the check-in is refused and the tablet asks the guest. An answer the guest gave is the visit's, whatever the entry holds.
 
 ## The record
 
@@ -192,7 +193,7 @@ What a tablet and anyone on the network can ask:
 | `PUT /api/visits/{id}` | Kiosk | Check in |
 | `GET /api/visits/open` | Kiosk | Today's open visits of this site: id, first name, last initial, check-in time |
 | `POST /api/visits/{id}/checkout`, `.../checkout/undo` | Kiosk | Check out, and undo it |
-| `GET /api/expected`, `GET /api/expected/{id}` | Kiosk | Today's expected guests of this site: id, first name, last initial. One of them: name, company, host, purpose |
+| `GET /api/expected`, `GET /api/expected/{id}` | Kiosk | Today's expected guests of this site: id, first name, last initial. One of them: name, company, host, purpose, and whether its host answered the US person question |
 | `GET /static/{version}/{file}` | Any | Embedded assets, cached as immutable |
 | `GET /look/{look}/{file}` | Any | A stylesheet with the theme's rules in front of it, cached as immutable under the name of the look |
 | `GET /media/{file}` | Any | An uploaded logo or background under the name of its content, cached as immutable |
@@ -282,7 +283,7 @@ Paths are not settings: the socket is `/run/visitor/visitor.sock` and the data d
 | Sign-in attempts | In 10 minutes, 5 per name and 20 per source address |
 | A second factor's code | 6 digits, 30 seconds, one step early or late accepted, each code once |
 | Names a tablet suggests | 1,000 per site. A directory group with more is not read, and `directory_failed` says so |
-| Expected guests | The visit's own limits for name, company, host and purpose; a day from today to 90 days ahead |
+| Expected guests | The visit's own limits for name, company, host and purpose; a day from today to 90 days ahead; the US person question answered Yes or No, or left to the guest |
 
 ## Security requirements
 
@@ -298,7 +299,7 @@ The kiosk is an untrusted device in a public lobby. It can add records and close
 
 - A tablet is enrolled by an Administrator generating a one-time code, entered once on the device, and can be revoked at once.
 - Enrollment sets a random 256-bit token in a `__Host-` cookie marked `Secure`, `HttpOnly`, `SameSite=Strict`. The server stores only its hash. Chrome keeps no cookie longer than 400 days, so every `GET /` from an enrolled kiosk sets the cookie again.
-- Kiosk routes are write-only apart from three things a lobby needs: the check-out list, today's expected guests, and the suggested names. No kiosk route returns a closed visit, a visit of another day or site, or any field of a visit beyond the check-out list's four. Of an expected guest it returns the four fields that guest's host typed, and of staff a display name.
+- Kiosk routes are write-only apart from three things a lobby needs: the check-out list, today's expected guests, and the suggested names. No kiosk route returns a closed visit, a visit of another day or site, or any field of a visit beyond the check-out list's four. Of an expected guest it returns the four fields that guest's host typed and whether the host answered the US person question, never the answer, and of staff a display name.
 
 ### Staff access
 

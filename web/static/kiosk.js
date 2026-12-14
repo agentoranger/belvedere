@@ -6,6 +6,7 @@ const page = document.body.dataset; // the version and NDA id of what the page s
 const screens = new Map([...document.querySelectorAll('main > section')].map((s) => [s.id, s]));
 const $ = (selector) => document.querySelector(selector);
 const form = $('#about form');
+const question = form.querySelector('fieldset'); // the US person question
 const agree = $('#agree');
 const undo = $('#undo');
 const notice = $('#notice');
@@ -46,6 +47,13 @@ function say(text) {
   notice.hidden = !text;
 }
 
+// The expected guest the form is filled in from, and whether that guest's
+// host answered the US person question ahead: the guest is then not asked.
+function from(id = '', answered = false) {
+  expected = id;
+  question.disabled = question.hidden = answered;
+}
+
 function arm() {
   clearTimeout(idleTimer);
   if (IDLE[current]) idleTimer = setTimeout(startOver, IDLE[current]);
@@ -63,7 +71,7 @@ const entering = {
   about: () => expected || form.elements.name.focus(),
   // Whoever opens the list has not said yet which entry is theirs.
   expected: () => {
-    expected = '';
+    from();
     listNames('expected', '/api/expected', 'guests', fillIn);
   },
   agreement: watchEndOfText,
@@ -92,7 +100,7 @@ function startOver() {
   form.reset();
   visit = null;
   checkedOut = null;
-  expected = '';
+  from();
   for (const list of document.querySelectorAll('.names')) list.replaceChildren();
   $('#who').textContent = '';
   clearTimeout(undoTimer);
@@ -156,6 +164,8 @@ function problem(result) {
   } else if (reason === 'stale_nda') {
     renewAgreement().then((renewed) => renewed || say('That did not go through. Please try again.'));
   } else if (reason === 'invalid' && FIELDS[result.data.field]) {
+    // An answer given ahead went with its entry: the guest is asked after all.
+    if (result.data.field === 'us_person') from(expected);
     show('about', `${FIELDS[result.data.field]} ${result.data.message}.`);
   } else if (reason === 'rate_limited') {
     say('Please wait a moment, then try again.');
@@ -166,8 +176,9 @@ function problem(result) {
 
 // About you, then the agreement. The visit gets its id here, so that a
 // retry of the request sends the same visit and the server stores it once.
-form.addEventListener('submit', (event) => {
-  event.preventDefault();
+// A guest who is not asked the US person question sends no answer: the
+// server has the one their host gave.
+function proceed() {
   const data = new FormData(form);
   const text = (key) => data.get(key).trim();
   visit = {
@@ -179,13 +190,18 @@ form.addEventListener('submit', (event) => {
       email: text('email'),
       host: text('host'),
       purpose: text('purpose'),
-      us_person: data.get('us_person') === 'yes',
+      us_person: question.disabled ? undefined : data.get('us_person') === 'yes',
       expected: expected || undefined,
     },
   };
   const { name, company } = visit.fields;
   $('#who').textContent = company ? `${name}, ${company}` : name;
   show('agreement');
+}
+
+form.addEventListener('submit', (event) => {
+  event.preventDefault();
+  proceed();
 });
 
 // I agree works once the end of the text has been on screen, which is at
@@ -285,14 +301,17 @@ async function checkOut(v) {
 
 // I am expected: a tap on a name fills the form in with what the guest's
 // host entered ahead of the visit. The guest reads it over, answers the
-// rest and goes on, and the check-in says which entry it used.
+// rest and goes on, and the check-in says which entry it used. A guest
+// whose host answered the US person question too has nothing left to
+// answer, and goes straight to the agreement.
 async function fillIn(guest) {
   const result = await call('GET', `/api/expected/${guest.id}`);
   if (current !== 'expected') return;
   if (result.ok) {
     for (const field of ['name', 'company', 'host', 'purpose']) form.elements[field].value = result.data[field];
-    expected = guest.id;
-    show('about');
+    from(guest.id, result.data.answered);
+    if (result.data.answered) proceed();
+    else show('about');
   } else if (result.data?.error === 'not_expected') {
     show('about', 'That name is no longer on the list. Please fill in the form.');
   } else {

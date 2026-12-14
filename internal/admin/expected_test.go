@@ -27,6 +27,48 @@ func guest(site, day, name string) url.Values {
 		"host": {"Sam Host"}, "purpose": {"A demonstration"}}
 }
 
+// A Host may answer the US person question for the guest, or leave it.
+func TestAHostAnswersTheUSPersonQuestionAhead(t *testing.T) {
+	f := setup(t)
+	f.local("here", store.RoleHost, "NYC")
+	here := f.as("here")
+	answers := map[string]string{"Ada Lovelace": "", "Bea Arthur": "yes", "Cy Young": "no"}
+	for name, answer := range answers {
+		form := guest("NYC", f.day(0), name)
+		form.Set("us_person", answer)
+		if w := f.request("POST", "/admin/expected", here, form); w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", name, w.Code, w.Body)
+		}
+	}
+	list, err := f.store.ExpectedGuests(t.Context(), nil)
+	if err != nil || len(list) != 3 {
+		t.Fatalf("entered: %+v, %v", list, err)
+	}
+	for _, e := range list {
+		got := ""
+		if e.USPerson != nil {
+			got = map[bool]string{true: "yes", false: "no"}[*e.USPerson]
+		}
+		if got != answers[e.Name] {
+			t.Errorf("%s: the answer stored is %q", e.Name, got)
+		}
+	}
+	page := f.request("GET", "/admin/expected", here, nil).Body.String()
+	for _, want := range []string{"<td>A demonstration</td><td></td>", "<td>A demonstration</td><td>Yes</td>", "<td>A demonstration</td><td>No</td>",
+		`<option value="" selected>The guest answers at check-in</option>`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page lacks %s", want)
+		}
+	}
+	// An answer that is none is refused, and the form keeps the rest.
+	form := guest("NYC", f.day(0), "Di Lane")
+	form.Set("us_person", "maybe")
+	w := f.request("POST", "/admin/expected", here, form)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "The US person answer must be Yes, No or left to the guest.") || !strings.Contains(w.Body.String(), `value="Di Lane"`) {
+		t.Errorf("an answer that is none: %d %s", w.Code, w.Body)
+	}
+}
+
 func TestAHostExpectsAGuestAtItsOwnSite(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()

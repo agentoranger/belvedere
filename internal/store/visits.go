@@ -21,6 +21,10 @@ var (
 	// ErrStaleNDA is returned for a check-in that names an NDA version
 	// which is not the current one: the guest read a text since replaced.
 	ErrStaleNDA = errors.New("the NDA text was replaced")
+	// ErrUnanswered is returned for a check-in of a guest who was not asked
+	// the US person question and whose expected entry holds no answer, or
+	// is gone.
+	ErrUnanswered = errors.New("the US person question is not answered")
 	// ErrNotOpen is returned for a check-out of a visit that is not open
 	// today at the kiosk's site.
 	ErrNotOpen = errors.New("the visit is not open")
@@ -54,7 +58,12 @@ func (s *Store) tx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 // shown, and has to be the current one. expected is the id of the expected
 // guest the form was filled in from, or empty: that row is removed in the
 // transaction that stores the visit.
-func (s *Store) CheckIn(ctx context.Context, k Kiosk, d visit.Detail, ndaVersion int64, expected string, now time.Time) (repeat bool, err error) {
+//
+// answered says that the guest answered the US person question, and the
+// detail holds that answer. A guest who was not asked has the answer their
+// host gave ahead, which is the expected entry's and is read here, with the
+// visit: without one the check-in is ErrUnanswered and nothing is stored.
+func (s *Store) CheckIn(ctx context.Context, k Kiosk, d visit.Detail, ndaVersion int64, expected string, answered bool, now time.Time) (repeat bool, err error) {
 	err = s.tx(ctx, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM event
 			WHERE visit_id = ? AND type = 'check_in')`, d.VisitID).Scan(&repeat)
@@ -68,6 +77,17 @@ func (s *Store) CheckIn(ctx context.Context, k Kiosk, d visit.Detail, ndaVersion
 		}
 		if !current.Valid || current.Int64 != ndaVersion {
 			return ErrStaleNDA
+		}
+		if !answered {
+			var ahead sql.NullBool
+			err := tx.QueryRowContext(ctx, "SELECT us_person FROM expected_guest WHERE id = ? AND site = ?", expected, k.Site).Scan(&ahead)
+			switch {
+			case errors.Is(err, sql.ErrNoRows), err == nil && !ahead.Valid:
+				return ErrUnanswered
+			case err != nil:
+				return err
+			}
+			d.USPerson = ahead.Bool
 		}
 
 		d.Salt = make([]byte, 16)

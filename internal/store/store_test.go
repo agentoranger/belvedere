@@ -71,7 +71,7 @@ func detail(n int, name string) visit.Detail {
 
 func (f fixture) checkIn(t *testing.T, n int, name string, at time.Time) {
 	t.Helper()
-	if _, err := f.CheckIn(t.Context(), f.kiosk, detail(n, name), f.nda.ID, "", at); err != nil {
+	if _, err := f.CheckIn(t.Context(), f.kiosk, detail(n, name), f.nda.ID, "", true, at); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -113,7 +113,7 @@ func TestCheckInAndRepeat(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
 
-	first, err := f.CheckIn(ctx, f.kiosk, detail(1, "Jane Doe"), f.nda.ID, "", t0)
+	first, err := f.CheckIn(ctx, f.kiosk, detail(1, "Jane Doe"), f.nda.ID, "", true, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestCheckInAndRepeat(t *testing.T) {
 	// A retry with other content, a minute later: it is told that the visit
 	// is stored, and nothing changes.
 	again := detail(1, "Someone Else")
-	repeat, err := f.CheckIn(ctx, f.kiosk, again, f.nda.ID, "", t0.Add(time.Minute))
+	repeat, err := f.CheckIn(ctx, f.kiosk, again, f.nda.ID, "", true, t0.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestCheckInAgainstAReplacedNDA(t *testing.T) {
 	if _, err := f.PublishNDA(ctx, "A newer text.", "admin@example.com", t0); err != nil {
 		t.Fatal(err)
 	}
-	_, err := f.CheckIn(ctx, f.kiosk, detail(1, "Jane Doe"), f.nda.ID, "", t0)
+	_, err := f.CheckIn(ctx, f.kiosk, detail(1, "Jane Doe"), f.nda.ID, "", true, t0)
 	if !errors.Is(err, ErrStaleNDA) {
 		t.Fatalf("got %v, want ErrStaleNDA", err)
 	}

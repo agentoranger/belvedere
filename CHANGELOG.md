@@ -4,6 +4,10 @@ What each release changed, for whoever runs a kiosk. The newest release is first
 
 ## Unreleased
 
+### Added
+
+- **Expected guests:** a Host can answer the US person question for a guest when entering them, Yes or No, or leave it to the guest as before. A guest whose host answered is not asked on the tablet: a tap on their name under I am expected leads straight to the agreement. The tablet is not told the answer.
+
 ### Changed
 
 - **Staff pages:** every action answers the same way: with its page, and one notice over the top corner that says what was done or what is wrong. Expecting a guest and taking one off the list, revoking a kiosk, publishing an NDA text, saving the backup settings, Back up now, closing a visit, dismissing the checklist, making a self-signed certificate, Update now and Check for updates used to answer with the page and no word. What was wrong with a guest's form, a kiosk's label, an NDA text, a recorded head, the backup settings, a restore, a search or a sign-in used to stand inside the page. A button pressed for what is no longer there (a guest, a kiosk, a site, a user, a visit that is closed already) answers on its page, where it used to lead to a page of its own, and so does a sign-in through Microsoft that did not complete: on the sign-in page.

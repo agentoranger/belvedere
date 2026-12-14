@@ -4,8 +4,9 @@
 // The tablet is an untrusted device in a public lobby. Its routes can add a
 // visit and close one of today's open visits at its own site. Of a visit
 // they return nothing but the check-out list's four fields, of a guest
-// who is expected today the four fields that guest's host typed, and of
-// staff the display names the page suggests. The Store interface below is
+// who is expected today the four fields that guest's host typed and
+// whether the host answered the US person question, never the answer, and
+// of staff the display names the page suggests. The Store interface below is
 // everything they can reach of the record.
 package kiosk
 
@@ -33,7 +34,7 @@ type Store interface {
 	Enroll(ctx context.Context, code string, now time.Time) (string, error)
 	KioskByToken(ctx context.Context, token string) (store.Kiosk, error)
 	CurrentNDA(ctx context.Context) (store.NDA, error)
-	CheckIn(ctx context.Context, k store.Kiosk, d visit.Detail, ndaVersion int64, expected string, now time.Time) (repeat bool, err error)
+	CheckIn(ctx context.Context, k store.Kiosk, d visit.Detail, ndaVersion int64, expected string, answered bool, now time.Time) (repeat bool, err error)
 	OpenVisits(ctx context.Context, site string, since time.Time) ([]store.OpenVisit, error)
 	CheckOut(ctx context.Context, k store.Kiosk, id string, since, now time.Time) error
 	UndoCheckOut(ctx context.Context, k store.Kiosk, id string, now time.Time) error
@@ -287,10 +288,18 @@ func (h *Handler) checkIn(w http.ResponseWriter, r *http.Request, d device) {
 		fail(w, http.StatusBadRequest, errInvalid)
 		return
 	}
-	detail, err := visit.Form{
+	form := visit.Form{
 		Name: body.Name, Company: body.Company, Email: body.Email,
 		Host: body.Host, Purpose: body.Purpose, USPerson: body.USPerson,
-	}.Normalize()
+	}
+	// An expected guest whose host answered the US person question is not
+	// asked it and sends no answer. The answer is the entry's, which the
+	// store reads with the check-in, so the form is held to the rest here.
+	answered := body.USPerson != nil
+	if !answered && body.Expected != "" {
+		form.USPerson = new(bool)
+	}
+	detail, err := form.Normalize()
 	if err != nil {
 		refusal := failure{Error: errInvalid}
 		var field *visit.FieldError
@@ -306,8 +315,12 @@ func (h *Handler) checkIn(w http.ResponseWriter, r *http.Request, d device) {
 	}
 	detail.VisitID = id
 
-	repeat, err := h.store.CheckIn(r.Context(), d.Kiosk, detail, body.NDA, body.Expected, now)
+	repeat, err := h.store.CheckIn(r.Context(), d.Kiosk, detail, body.NDA, body.Expected, answered, now)
 	switch {
+	case errors.Is(err, store.ErrUnanswered):
+		// The entry holds no answer, or is gone: the kiosk asks the guest.
+		web.JSON(w, http.StatusUnprocessableEntity, failure{Error: errInvalid, Field: "us_person", Message: "an answer is needed"})
+		return
 	case errors.Is(err, store.ErrStaleNDA):
 		// The kiosk reloads and shows the text that is current.
 		fail(w, http.StatusConflict, errStaleNDA)
@@ -428,12 +441,15 @@ func (h *Handler) expected(w http.ResponseWriter, r *http.Request, d device) {
 }
 
 // expectedDetail is what the About you screen is filled in with: the four
-// fields the guest's host typed.
+// fields the guest's host typed. Answered says that the host answered the
+// US person question as well, so that the guest is not asked. The answer
+// itself is not the tablet's to know.
 type expectedDetail struct {
-	Name    string `json:"name"`
-	Company string `json:"company"`
-	Host    string `json:"host"`
-	Purpose string `json:"purpose"`
+	Name     string `json:"name"`
+	Company  string `json:"company"`
+	Host     string `json:"host"`
+	Purpose  string `json:"purpose"`
+	Answered bool   `json:"answered"`
 }
 
 // expectedGuest returns one of today's expected guests at the kiosk's site.
@@ -454,6 +470,6 @@ func (h *Handler) expectedGuest(w http.ResponseWriter, r *http.Request, d device
 	case err != nil:
 		internal(w, r, err)
 	default:
-		web.JSON(w, http.StatusOK, expectedDetail{Name: e.Name, Company: e.Company, Host: e.Host, Purpose: e.Purpose})
+		web.JSON(w, http.StatusOK, expectedDetail{Name: e.Name, Company: e.Company, Host: e.Host, Purpose: e.Purpose, Answered: e.USPerson != nil})
 	}
 }

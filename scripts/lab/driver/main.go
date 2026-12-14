@@ -683,23 +683,25 @@ func first(admin, tablet *browser, kiosk, target string) {
 	p = host.get("/admin/export.csv?q=Lovelace")
 	want(strings.Contains(p.body, guest), "a Host of this site cannot export the visit")
 
-	// The Host expects a guest today. The guest finds their name on the
-	// tablet, the form comes filled in, and the check-in uses the entry up.
+	// The Host expects a guest today and answers the US person question
+	// for them. The guest finds their name on the tablet, is told nothing of
+	// the answer, and the check-in that sends none uses the entry up.
 	p = host.get("/admin/expected")
 	day := find(p.body, `name="day" required min="(\d{4}-\d{2}-\d{2})"`, "today on the Expected page")[1]
 	p = host.post("/admin/expected", url.Values{"site": {"LAB"}, "day": {day}, "name": {expectedGuest},
-		"company": {"Apollo Software"}, "host": {adHostIs}, "purpose": {"A design review"}})
+		"company": {"Apollo Software"}, "host": {adHostIs}, "purpose": {"A design review"}, "us_person": {"yes"}})
 	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, expectedGuest+" is expected."), "expecting a guest answers %d: %s", p.StatusCode, p.body)
 	p = tablet.get("/api/expected")
 	entry := find(p.body, `\{"id":"([A-Z2-7]{26})","first":"Margaret","initial":"H"\}`, "the expected guest on the tablet")[1]
 	want(!strings.Contains(p.body, "Hamilton") && !strings.Contains(p.body, "Apollo"), "the tablet's list of expected guests holds more than a first name and an initial: %s", p.body)
 	p = tablet.get("/api/expected/" + entry)
-	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `"name":"`+expectedGuest+`"`) && strings.Contains(p.body, `"host":"`+adHostIs+`"`) && strings.Contains(p.body, `"purpose":"A design review"`),
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `"name":"`+expectedGuest+`"`) && strings.Contains(p.body, `"host":"`+adHostIs+`"`) && strings.Contains(p.body, `"purpose":"A design review"`) &&
+		strings.Contains(p.body, `"answered":true`) && !strings.Contains(p.body, "us_person"),
 		"the expected guest's form answers %d: %s", p.StatusCode, p.body)
 	second := visitID()
 	p = tablet.json(http.MethodPut, "/api/visits/"+second, map[string]any{
 		"nda": h.NDA, "name": expectedGuest, "company": "Apollo Software", "email": "",
-		"host": adHostIs, "purpose": "A design review", "us_person": true, "expected": entry,
+		"host": adHostIs, "purpose": "A design review", "expected": entry,
 	})
 	want(p.StatusCode == http.StatusCreated, "the expected guest's check-in answers %d: %s", p.StatusCode, p.body)
 	p = tablet.get("/api/expected")

@@ -20,6 +20,10 @@ type Expected struct {
 	Company string
 	Host    string
 	Purpose string
+	// USPerson is the host's answer to the US person question, where the
+	// host gave one: the guest is then not asked it. Nil leaves the question
+	// to the guest.
+	USPerson *bool
 	// EnteredBy is the display name of whoever entered the guest.
 	EnteredBy string
 	EnteredAt time.Time
@@ -39,14 +43,18 @@ func ValidExpectedID(s string) bool {
 	return true
 }
 
-const expectedColumns = "id, site, day, name, company, host, purpose, entered_by, entered_at"
+const expectedColumns = "id, site, day, name, company, host, purpose, entered_by, entered_at, us_person"
 
 func scanExpected(row scanner) (Expected, error) {
 	var e Expected
 	var at string
-	err := row.Scan(&e.ID, &e.Site, &e.Day, &e.Name, &e.Company, &e.Host, &e.Purpose, &e.EnteredBy, &at)
+	var us sql.NullBool
+	err := row.Scan(&e.ID, &e.Site, &e.Day, &e.Name, &e.Company, &e.Host, &e.Purpose, &e.EnteredBy, &at, &us)
 	if err != nil {
 		return Expected{}, err
+	}
+	if us.Valid {
+		e.USPerson = &us.Bool
 	}
 	e.EnteredAt, err = parseTime(at)
 	return e, err
@@ -55,9 +63,13 @@ func scanExpected(row scanner) (Expected, error) {
 // Expect stores an expected guest under a new id, which no earlier guest had.
 func (s *Store) Expect(ctx context.Context, e Expected, now time.Time) (Expected, error) {
 	e.ID, e.EnteredAt = rand.Text(), now
+	var us any
+	if e.USPerson != nil {
+		us = *e.USPerson
+	}
 	_, err := s.write.ExecContext(ctx, `INSERT INTO expected_guest (`+expectedColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		e.ID, e.Site, e.Day, e.Name, e.Company, e.Host, e.Purpose, e.EnteredBy, formatTime(now))
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		e.ID, e.Site, e.Day, e.Name, e.Company, e.Host, e.Purpose, e.EnteredBy, formatTime(now), us)
 	return e, err
 }
 

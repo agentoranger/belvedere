@@ -1,5 +1,5 @@
 {{define "content"}}
-<p class="lead">A guest entered here finds their name on the tablet on that day, under I am expected, and checks in without typing these details. Nothing is sent to the guest, and the entry is gone once it is used or its day is over.</p>
+<p class="lead">A guest entered here finds their name on the tablet on that day, under I am expected, and checks in without typing these details. With the US person question answered here, the guest is not asked it and goes from the name straight to the agreement. Nothing is sent to the guest, and the entry is gone once it is used or its day is over.</p>
 
 <section class="card">
 {{if .Sites}}
@@ -16,6 +16,13 @@
   <label>Company <input name="company" maxlength="100" value="{{.Form.Company}}"></label>
   <label>Host <input name="host" required maxlength="100" value="{{.Form.Host}}"></label>
   <label>Purpose <input name="purpose" required maxlength="200" value="{{.Form.Purpose}}"></label>
+  <label>US person
+    <select name="us_person">
+      <option value=""{{if eq .Form.USPerson ""}} selected{{end}}>The guest answers at check-in</option>
+      <option value="yes"{{if eq .Form.USPerson "yes"}} selected{{end}}>Yes</option>
+      <option value="no"{{if eq .Form.USPerson "no"}} selected{{end}}>No</option>
+    </select>
+  </label>
   <button class="primary">{{icon "invite"}}<span>Expect this guest</span></button>
 </form>
 {{else if .Unassigned}}
@@ -31,12 +38,12 @@
 <div class="scroll">
 <table>
   <thead>
-    <tr><th>Day</th><th>Site</th><th>Name</th><th>Company</th><th>Host</th><th>Purpose</th><th>Entered by</th><th></th></tr>
+    <tr><th>Day</th><th>Site</th><th>Name</th><th>Company</th><th>Host</th><th>Purpose</th><th>US person</th><th>Entered by</th><th></th></tr>
   </thead>
   <tbody>
     {{range .Rows}}
     <tr>
-      <td>{{.Day}}</td><td>{{.Site}}</td><td>{{.Name}}</td><td>{{.Company}}</td><td>{{.Host}}</td><td>{{.Purpose}}</td><td>{{.EnteredBy}}</td>
+      <td>{{.Day}}</td><td>{{.Site}}</td><td>{{.Name}}</td><td>{{.Company}}</td><td>{{.Host}}</td><td>{{.Purpose}}</td><td>{{.Answer}}</td><td>{{.EnteredBy}}</td>
       <td><form method="post" action="/admin/expected/{{.ID}}/remove"><button class="danger">Remove</button></form></td>
     </tr>
     {{end}}
