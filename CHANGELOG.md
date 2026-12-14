@@ -6,6 +6,7 @@ What each release changed, for whoever runs a kiosk. The newest release is first
 
 ### Changed
 
+- **The application is named Belvedere.** Where no organization's name is set, the pages and their titles say Belvedere, where they said Visitor kiosk. A second factor enrolled from now on is filed under Belvedere in the authenticator app; one enrolled before keeps its name and works as before. A restore refuses a file that is not a Belvedere database, and the service in the container is named Belvedere. The binary, the paths, the settings and the backup files keep their names, so an installed kiosk needs nothing done.
 - **Staff pages:** the application's logo, a penguin beside the name Belvedere, stands at the head of the navigation and on the Sign In page, with the organization's name under it. The badge and the words Front desk are gone. The colored half of the Sign In page shows the penguin over Self-hosted guest management. At your service.
 - **Every page:** the browser's icon is the penguin, in a drawing for a light browser and one for a dark one.
 - **Kiosks:** the page a kiosk shows when it needs attention carries the logo. The page a guest uses is as it was.

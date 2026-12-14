@@ -22,6 +22,7 @@ import (
 
 	"github.com/agentoranger/visitor-kiosk/internal/auth"
 	"github.com/agentoranger/visitor-kiosk/internal/backup"
+	"github.com/agentoranger/visitor-kiosk/internal/brand"
 	"github.com/agentoranger/visitor-kiosk/internal/settings"
 	"github.com/agentoranger/visitor-kiosk/internal/store"
 	"github.com/agentoranger/visitor-kiosk/internal/system"
@@ -169,7 +170,7 @@ func New(o Options) (*Handler, error) {
 		nav:       navigation(),
 	}
 	for _, p := range pages {
-		parsed, err := template.New("").Funcs(template.FuncMap{"icon": o.Icon}).ParseFS(o.Templates, "brand.html", "admin_layout.html", "admin_"+p.name+".html")
+		parsed, err := template.New("").Funcs(template.FuncMap{"icon": o.Icon, "application": application}).ParseFS(o.Templates, "brand.html", "admin_layout.html", "admin_"+p.name+".html")
 		if err != nil {
 			return nil, fmt.Errorf("admin templates: %w", err)
 		}
@@ -334,6 +335,9 @@ func (h *Handler) owes(user store.User) bool {
 func (h *Handler) factorOwed(user store.User) bool {
 	return h.sources.Settings().RequireFactor && user.SignsInWithAPassword() && len(user.TOTPKey) == 0
 }
+
+// application is the application's name, for a template to write.
+func application() string { return brand.Name }
 
 // view is what every page is rendered with: what the layout shows, and the
 // page's own data.

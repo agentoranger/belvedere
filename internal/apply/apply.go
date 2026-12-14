@@ -34,6 +34,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/agentoranger/visitor-kiosk/internal/brand"
 	"github.com/agentoranger/visitor-kiosk/internal/certs"
 	"github.com/agentoranger/visitor-kiosk/internal/system"
 )
@@ -167,7 +168,7 @@ const (
 
 // options is what tells Caddy's service to run the configuration made here.
 func options(p Paths) string {
-	return "# Written by the visitor kiosk (visitor system). Caddy runs the configuration\n" +
+	return "# Written by " + brand.Name + " (visitor system). Caddy runs the configuration\n" +
 		"# that is made from the choices on the Web server page.\n" +
 		"caddy_opts=\"--config " + filepath.Join(p.Web, configFile) + " --adapter caddyfile\"\n"
 }

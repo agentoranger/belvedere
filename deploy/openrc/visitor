@@ -1,10 +1,10 @@
 #!/sbin/openrc-run
-# The visitor kiosk under OpenRC's supervisor: one process, as its own user,
+# Belvedere under OpenRC's supervisor: one process, as its own user,
 # started again whenever it ends. A restore or a reset ends it on purpose,
 # and the start that follows puts the new database in place.
 
-name="Visitor kiosk"
-description="Visitor check-in kiosk"
+name="Belvedere"
+description="Belvedere, self-hosted guest management"
 
 supervisor=supervise-daemon
 

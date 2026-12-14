@@ -10,12 +10,13 @@ import (
 	"rsc.io/qr"
 
 	"github.com/agentoranger/visitor-kiosk/internal/auth"
+	"github.com/agentoranger/visitor-kiosk/internal/brand"
 	"github.com/agentoranger/visitor-kiosk/internal/store"
 	"github.com/agentoranger/visitor-kiosk/internal/web"
 )
 
 // issuer is the name an authenticator app files the second factor under.
-const issuer = "Visitor kiosk"
+const issuer = brand.Name
 
 // accountPage is the page of one's own account: a local account's
 // password, and the second factor of any account that signs in with one.

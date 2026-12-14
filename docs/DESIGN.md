@@ -1,4 +1,6 @@
-# Visitor check-in kiosk: mission and design guide
+# Belvedere: mission and design guide
+
+Belvedere is a visitor check-in kiosk. Self-hosted guest management. At your service.
 
 ## Mission statement
 
@@ -99,6 +101,7 @@ The only browsers that matter are current Chrome on the managed tablet and a cur
 - **A live element is the page itself,** asked for again at its own address. Once nothing on a page is live, the whole page is renewed. A page of another release is loaded by the browser, with that release's script. Without script, the Updates page reloads itself every other second while a run goes.
 - **The stylesheets name no color.** Every color, corner and shadow is a custom property of the theme, which the server writes in front of the stylesheet it serves. A theme is a palette of ink, accent and surface for light and one for dark, the corners, and how the icons are drawn; everything else is mixed from the three colors on the server. Quiet text and the edge of a field are mixed to a contrast and not to a share: quiet text has 4.5 on everything it lies on, and a field's edge 3 beside it. Which palette a page uses is the mode (light, dark, or follow the device), a setting beside the theme that no theme changes. A new installation has the first ready-made theme, light. A palette whose ink has a contrast under 4.5 on its surface, or whose accent has one under 3, is refused.
 - **Icons come from one library,** `web/icons/desk.svg`, written into the page as inline SVG by the template function `icon` and drawn in the theme. An icon says nothing to a screen reader: the words beside it do. `docs/icons/` describes the library.
+- **The application is named Belvedere, and the code writes the name once,** in `internal/brand`. It is what a page says where no organization's name is set, what an authenticator app files a second factor under, the subject of a self-signed certificate made without a hostname, what a refusal calls the application, and the name of the service in the container. What an installed kiosk depends on is not named after it: the binary `visitor`, its account, its paths, its settings and its backup files keep their names.
 - **The application's logo is shown as it was drawn.** The logo, a penguin beside the name, stands at the head of the staff navigation and of the pages around the sign-in, with the organization's name under it, and on the page a kiosk shows when it needs attention. The mark, the penguin alone, is the browser's icon of every page and stands on the colored half of the sign-in page. Nothing of the theme is applied to either. Each has a drawing for a light ground and one for a dark ground: a look held to a mode shows its own, and a look that follows the device leaves the choice to the device, as with the organization's logo. One template draws both for every page. The page a guest uses carries the organization's logo and none of the application's. `docs/brand/` describes the files.
 
 ## Guest flow
@@ -497,6 +500,7 @@ One repository holds the service, the frontend, the deployment scripts and the l
 | Package | Job |
 | --- | --- |
 | `visit` | Domain types, validation, canonical serialization, hashing. No I/O |
+| `brand` | The application's name, written once. It imports nothing |
 | `store` | SQLite access, migrations, Verify; the only importer of the SQLite driver |
 | `settings` | What an Administrator set: read, validated, held for every request, changed in one place |
 | `kiosk`, `admin` | The guest's handlers, and the staff's |

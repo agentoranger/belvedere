@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentoranger/visitor-kiosk/internal/brand"
 	"software.sslmate.com/src/go-pkcs12"
 )
 
@@ -631,7 +632,7 @@ func SelfSigned(hosts []string, now time.Time) (*Bundle, error) {
 	if err != nil {
 		return nil, err
 	}
-	subject := "Visitor kiosk"
+	subject := brand.Name
 	if len(names) > 0 {
 		subject = names[0]
 	}

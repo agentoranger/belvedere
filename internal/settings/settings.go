@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/agentoranger/visitor-kiosk/internal/brand"
 	"github.com/agentoranger/visitor-kiosk/internal/media"
 	"github.com/agentoranger/visitor-kiosk/internal/store"
 	"github.com/agentoranger/visitor-kiosk/internal/visit"
@@ -57,7 +58,6 @@ const (
 	MaxWelcome      = 200
 	MaxHeading      = 80
 	DefaultHeading  = "Our confidentiality agreement"
-	defaultHeadline = "Visitor kiosk"
 	defaultBackdrop = "#1F2933"
 )
 
@@ -169,7 +169,7 @@ func (c *Current) Zone() *time.Location {
 // Headline is the organization's name, or what stands in for it.
 func (c *Current) Headline() string {
 	if c.Organization == "" {
-		return defaultHeadline
+		return brand.Name
 	}
 	return c.Organization
 }

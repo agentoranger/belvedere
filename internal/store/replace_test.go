@@ -125,7 +125,7 @@ func TestStageRestoreRefuses(t *testing.T) {
 				t.Fatal(err)
 			}
 			edit(t, path, "CREATE TABLE notes (body TEXT)")
-		}, "not a visitor kiosk database"},
+		}, "not a Belvedere database"},
 		{"a schema newer than this kiosk knows", func(t *testing.T, path string) {
 			edit(t, path, "PRAGMA user_version = 99")
 		}, "version 99, newer than this kiosk's version"},

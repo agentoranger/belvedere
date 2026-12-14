@@ -46,22 +46,23 @@ func imports(t *testing.T, dir string) []string {
 func TestImportDirection(t *testing.T) {
 	allowed := map[string][]string{
 		"visit":       {},
+		"brand":       {},
 		"web":         {},
 		"backup":      {},
 		"auth":        {"internal/certs"},
-		"certs":       {},
+		"certs":       {"internal/brand"},
 		"system":      {"internal/certs"},
-		"apply":       {"internal/certs", "internal/system"},
-		"store":       {"internal/visit", "migrations"},
+		"apply":       {"internal/brand", "internal/certs", "internal/system"},
+		"store":       {"internal/brand", "internal/visit", "migrations"},
 		"notify":      {},
 		"sched":       {},
 		"oidctest":    {},
 		"ldaptest":    {},
 		"browsertest": {},
 		"media":       {},
-		"settings":    {"internal/visit", "internal/store", "internal/web", "internal/media"},
-		"kiosk":       {"internal/visit", "internal/store", "internal/notify", "internal/web", "internal/settings", "internal/media"},
-		"admin":       {"internal/visit", "internal/store", "internal/web", "internal/backup", "internal/auth", "internal/settings", "internal/certs", "internal/system", "internal/media"},
+		"settings":    {"internal/brand", "internal/visit", "internal/store", "internal/web", "internal/media"},
+		"kiosk":       {"internal/brand", "internal/visit", "internal/store", "internal/notify", "internal/web", "internal/settings", "internal/media"},
+		"admin":       {"internal/brand", "internal/visit", "internal/store", "internal/web", "internal/backup", "internal/auth", "internal/settings", "internal/certs", "internal/system", "internal/media"},
 	}
 	dirs, err := os.ReadDir("../../internal")
 	if err != nil {

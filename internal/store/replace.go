@@ -15,6 +15,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/agentoranger/visitor-kiosk/internal/brand"
 	"github.com/agentoranger/visitor-kiosk/internal/visit"
 )
 
@@ -222,7 +223,7 @@ func check(ctx context.Context, path string) error {
 		return err
 	}
 	if application != ApplicationID {
-		return Refused("The file is not a visitor kiosk database.")
+		return Refused("The file is not a " + brand.Name + " database.")
 	}
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
@@ -233,7 +234,7 @@ func check(ctx context.Context, path string) error {
 	}
 	switch {
 	case version < 1:
-		return Refused("The file has no visitor kiosk schema.")
+		return Refused("The file has no " + brand.Name + " schema.")
 	case version > len(list):
 		return Refused(fmt.Sprintf("The file's schema is version %d, newer than this kiosk's version %d. Update the kiosk, then restore.", version, len(list)))
 	}

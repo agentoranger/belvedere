@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/agentoranger/visitor-kiosk/internal/auth"
+	"github.com/agentoranger/visitor-kiosk/internal/brand"
 	"github.com/agentoranger/visitor-kiosk/internal/store"
 	"github.com/agentoranger/visitor-kiosk/internal/web"
 )
@@ -98,7 +99,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, auth.ErrNoRole):
 		web.Note(ctx, slog.String("admin", id.Name), slog.String("refused", "neither app role"))
 		h.say(w, r, http.StatusForbidden, store.User{}, "Not Allowed",
-			message{Text: "Your account has no role in the visitor kiosk."})
+			message{Text: "Your account has no role in " + brand.Name + "."})
 		return
 	case err != nil:
 		h.providerDown(w, r, err)
@@ -113,7 +114,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	if user.Disabled {
 		web.Note(ctx, slog.String("refused", "the account is disabled"))
 		h.say(w, r, http.StatusForbidden, store.User{}, "Not Allowed",
-			message{Text: "Your account is disabled in the visitor kiosk."})
+			message{Text: "Your account is disabled in " + brand.Name + "."})
 		return
 	}
 	h.begin(w, r, user)

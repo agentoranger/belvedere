@@ -37,7 +37,7 @@ func TestANewInstallationHasNothingSetAndSaysSo(t *testing.T) {
 	if len(now.Sites) != 0 || now.Organization != "" || now.Address != nil || now.Retention != 0 || now.Mode != web.ModeLight || now.Theme != web.DefaultTheme() {
 		t.Errorf("a new installation: %+v", now)
 	}
-	if now.Zone() != time.UTC || now.Headline() != "Visitor kiosk" || now.Callback() != "" || now.RetentionDays() != 0 || now.Look == "" {
+	if now.Zone() != time.UTC || now.Headline() != "Belvedere" || now.Callback() != "" || now.RetentionDays() != 0 || now.Look == "" {
 		t.Errorf("what stands in for what is not set: %v %q %q %d %q", now.Zone(), now.Headline(), now.Callback(), now.RetentionDays(), now.Look)
 	}
 }

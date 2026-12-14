@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/agentoranger/visitor-kiosk/internal/brand"
 	"github.com/agentoranger/visitor-kiosk/internal/notify"
 	"github.com/agentoranger/visitor-kiosk/internal/settings"
 	"github.com/agentoranger/visitor-kiosk/internal/store"
@@ -105,7 +106,7 @@ type Handler struct {
 
 // New returns the kiosk routes.
 func New(o Options) (*Handler, error) {
-	templates, err := template.New("").Funcs(template.FuncMap{"icon": o.Icon}).ParseFS(o.Templates, "brand.html", "kiosk.html", "attention.html")
+	templates, err := template.New("").Funcs(template.FuncMap{"icon": o.Icon, "application": func() string { return brand.Name }}).ParseFS(o.Templates, "brand.html", "kiosk.html", "attention.html")
 	if err != nil {
 		return nil, fmt.Errorf("kiosk templates: %w", err)
 	}

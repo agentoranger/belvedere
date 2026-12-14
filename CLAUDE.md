@@ -1,6 +1,6 @@
 # visitor-kiosk
 
-A visitor check-in kiosk: one static Go binary behind Caddy on an unprivileged Alpine LXC, with SQLite and a tamper-evident, append-only visit log.
+Belvedere, a visitor check-in kiosk: one static Go binary behind Caddy on an unprivileged Alpine LXC, with SQLite and a tamper-evident, append-only visit log.
 
 **The design is `docs/DESIGN.md`. Read it before any change.** It states the whole current design, and requirements marked **must** are binding. `docs/DECISIONS.md` keeps the reasons, the accepted trade-offs, what was left out, what the lab cannot show and what is to settle before production. `README.md` has the setup, and `deploy/README.md` is the operator's reference.
 

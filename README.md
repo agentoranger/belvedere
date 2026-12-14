@@ -1,4 +1,9 @@
-# visitor-kiosk
+# Belvedere
+
+Self-hosted guest management.<br>
+*At your service.*
+
+![The Belvedere logo, a penguin in a bow tie raising a top hat beside the name, on a light and on a dark ground](docs/brand/belvedere.png)
 
 A visitor check-in kiosk for a lobby tablet. A guest signs in, reads and accepts the NDA, and checks out with two taps. Staff look up, export and manage visits in a browser.
 

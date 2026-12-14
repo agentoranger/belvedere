@@ -437,7 +437,7 @@ func TestRestoreFromAFile(t *testing.T) {
 		{"without the host name", "", snapshot, 400, "Not restored. Type visitor.example.com to confirm."},
 		{"with another name", "visitor.example.org", snapshot, 400, "Not restored. Type visitor.example.com to confirm."},
 		{"a file that is no database", host, bytes.Repeat([]byte("no database "), 500), 422, "Not restored. The file is not an intact SQLite database"},
-		{"an empty file", host, nil, 422, "Not restored. The file is not a visitor kiosk database"},
+		{"an empty file", host, nil, 422, "Not restored. The file is not a Belvedere database"},
 		{"a snapshot without a trigger", host, noTrigger, 422, "Not restored. The file&#39;s schema does not match: the trigger event_no_delete is missing."},
 		{"a file past the limit", host, make([]byte, 2<<20), 413, "Not restored. The file is larger than 64 MB."},
 	}

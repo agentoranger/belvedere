@@ -129,14 +129,14 @@ if ! getent group visitor >/dev/null; then
   changed 'made the group visitor'
 fi
 if ! getent passwd visitor >/dev/null; then
-  adduser -S -D -H -h /var/lib/visitor -s /sbin/nologin -G visitor -g 'Visitor kiosk' visitor
+  adduser -S -D -H -h /var/lib/visitor -s /sbin/nologin -G visitor -g 'Belvedere' visitor
   changed 'made the user visitor'
 fi
 if ! getent passwd visitor-build >/dev/null; then
   # The group may be there from a run that was cut short after it.
   getent group visitor-build >/dev/null || addgroup -S visitor-build
   adduser -S -D -H -h /var/lib/visitor-build -s /sbin/nologin -G visitor-build \
-    -g 'Visitor kiosk build' visitor-build
+    -g 'Belvedere build' visitor-build
   changed 'made the user visitor-build'
 fi
 case " $(id -nG caddy) " in
