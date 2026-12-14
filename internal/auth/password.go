@@ -7,6 +7,7 @@
 package auth
 
 import (
+	"cmp"
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
@@ -51,10 +52,7 @@ type Passwords struct {
 // pbkdf2-sha256$rounds$salt$hash. A hash made with other rounds therefore
 // still checks after the count is raised.
 func (p Passwords) Hash(password string) (string, error) {
-	rounds := p.Rounds
-	if rounds == 0 {
-		rounds = Rounds
-	}
+	rounds := cmp.Or(p.Rounds, Rounds)
 	salt := make([]byte, saltLen)
 	rand.Read(salt)
 	key, err := pbkdf2.Key(sha256.New, password, salt, rounds, keyLen)
@@ -90,11 +88,7 @@ func (p Passwords) Check(stored, password string) bool {
 // name that is no account calls it, so that the answer takes as long as a
 // wrong password's and says as little.
 func (p Passwords) Waste(password string) {
-	rounds := p.Rounds
-	if rounds == 0 {
-		rounds = Rounds
-	}
-	_, _ = pbkdf2.Key(sha256.New, password, make([]byte, saltLen), rounds, keyLen)
+	_, _ = pbkdf2.Key(sha256.New, password, make([]byte, saltLen), cmp.Or(p.Rounds, Rounds), keyLen)
 }
 
 // Acceptable says what is wrong with a password an account wants to choose,

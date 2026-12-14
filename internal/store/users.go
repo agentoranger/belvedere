@@ -181,12 +181,15 @@ func (s *Store) SeeSourceUser(ctx context.Context, source, subject, name, role s
 	return s.UserBySubject(ctx, source, subject)
 }
 
+// localAdministrator is the condition of an account that can always sign
+// in and set everything: an enabled local Administrator.
+const localAdministrator = `source = 'local' AND role = 'administrator' AND disabled = 0`
+
 // guardLastAdministrator fails a transaction that leaves no enabled local
 // Administrator.
 func guardLastAdministrator(ctx context.Context, tx *sql.Tx) error {
 	var left int
-	err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM user
-		WHERE source = 'local' AND role = 'administrator' AND disabled = 0`).Scan(&left)
+	err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM user WHERE `+localAdministrator).Scan(&left)
 	if err == nil && left == 0 {
 		return ErrLastAdministrator
 	}
@@ -305,8 +308,7 @@ func (s *Store) SetUserSites(ctx context.Context, id int64, sites []string) erro
 // default_password alert says.
 func (s *Store) GivenPasswords(ctx context.Context) (bool, error) {
 	var n int
-	err := s.read.QueryRowContext(ctx, `SELECT COUNT(*) FROM user
-		WHERE source = 'local' AND role = 'administrator' AND disabled = 0 AND must_change = 1`).Scan(&n)
+	err := s.read.QueryRowContext(ctx, `SELECT COUNT(*) FROM user WHERE `+localAdministrator+` AND must_change = 1`).Scan(&n)
 	return n > 0, err
 }
 

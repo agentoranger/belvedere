@@ -96,11 +96,7 @@ func (s *Store) RemoveSite(ctx context.Context, code string, now time.Time) erro
 
 // Settings returns every setting that has a value.
 func (s *Store) Settings(ctx context.Context) (map[string]string, error) {
-	return readSettings(ctx, s.read)
-}
-
-func readSettings(ctx context.Context, db *sql.DB) (map[string]string, error) {
-	rows, err := db.QueryContext(ctx, `SELECT key, value FROM setting`)
+	rows, err := s.read.QueryContext(ctx, `SELECT key, value FROM setting`)
 	if err != nil {
 		return nil, fmt.Errorf("settings: %w", err)
 	}

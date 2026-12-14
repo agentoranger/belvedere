@@ -39,13 +39,13 @@ func scanEvent(row scanner) (visit.Event, error) {
 		&digest, &head, &ev.PrevHash, &ev.RowHash); err != nil {
 		return visit.Event{}, err
 	}
-	ev.VisitID = nullText(visitID)
+	ev.VisitID = visitID.String
 	ev.Type = visit.EventType(kind)
-	ev.Site = nullText(site)
+	ev.Site = site.String
 	ev.KioskID = kioskID.Int64
 	ev.NDAVersion = ndaVersion.Int64
-	ev.DetailDigest = nullText(digest)
-	ev.ReplacedHead = nullText(head)
+	ev.DetailDigest = digest.String
+	ev.ReplacedHead = head.String
 	when, err := parseTime(at)
 	if err != nil {
 		return visit.Event{}, fmt.Errorf("event %d: %w", ev.Seq, err)
@@ -277,7 +277,7 @@ func scanDetail(row scanner) (visit.Detail, error) {
 		return visit.Detail{}, fmt.Errorf("visit %s: salt: %w", d.VisitID, err)
 	}
 	d.Salt = raw
-	d.Email = nullText(email)
+	d.Email = email.String
 	d.USPerson = us == 1
 	return d, nil
 }

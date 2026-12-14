@@ -241,11 +241,6 @@ func parseTime(s string) (time.Time, error) {
 	return time.Parse(time.RFC3339, s)
 }
 
-// nullText is a column that may be null, read as the empty string.
-func nullText(s sql.NullString) string {
-	return s.String
-}
-
 // textOrNull stores the empty string as null.
 func textOrNull(s string) any {
 	if s == "" {

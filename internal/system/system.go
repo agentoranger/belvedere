@@ -416,7 +416,7 @@ type Status struct {
 // and keeps the half hour every scheduled run had.
 func ReadRequest(text []byte) (Request, error) {
 	request := Request{Updates: Updates{Delay: Defaults().Updates.Delay}}
-	decoder := json.NewDecoder(strings.NewReader(string(text)))
+	decoder := json.NewDecoder(bytes.NewReader(text))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&request); err != nil {
 		return Request{}, Problem("The request file is not what the service writes.")

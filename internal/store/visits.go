@@ -512,11 +512,11 @@ func scanVisit(row scanner) (Visit, error) {
 	}
 	v.Detail = visit.Detail{
 		VisitID:  v.ID,
-		Name:     nullText(name),
-		Company:  nullText(company),
-		Email:    nullText(email),
-		Host:     nullText(host),
-		Purpose:  nullText(purpose),
+		Name:     name.String,
+		Company:  company.String,
+		Email:    email.String,
+		Host:     host.String,
+		Purpose:  purpose.String,
 		USPerson: us.Int64 == 1,
 	}
 	return v, nil
@@ -547,10 +547,9 @@ func (s *Store) Visits(ctx context.Context, f Filter) ([]Visit, error) {
 		args = append(args, f.Site)
 	}
 	if f.Sites != nil {
-		query += " AND " + site + " IN (" + strings.TrimSuffix(strings.Repeat("?,", len(f.Sites)), ",") + ")"
-		for _, site := range f.Sites {
-			args = append(args, site)
-		}
+		in, sites := among(f.Sites)
+		query += " AND " + site + " " + in
+		args = append(args, sites...)
 	}
 	if q := strings.TrimSpace(f.Query); q != "" {
 		// The guest's text is matched as text: its own % and _ are escaped.

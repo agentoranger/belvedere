@@ -170,7 +170,7 @@ func (s *Store) Database(ctx context.Context) (Facts, error) {
 	if info, err := s.dir.Stat(base + "-wal"); err == nil {
 		f.Log = info.Size()
 	}
-	return f, rows.Err()
+	return f, nil
 }
 
 func word(words []string, n int64) string {

@@ -307,15 +307,26 @@ func parseAddress(text string) (*url.URL, error) {
 	return u, nil
 }
 
-func tidyName(name string) (string, error) {
-	name, ok := visit.Line(name)
-	if !ok {
-		return "", Problem("A name contains an invalid character.")
+// line cleans one line of what an Administrator typed and holds it to its
+// length. what starts the sentence that refuses it.
+func line(what, text string, most int) (string, error) {
+	text, ok := visit.Line(text)
+	switch {
+	case !ok:
+		return "", Problem(what + " contains an invalid character.")
+	case utf8.RuneCountInString(text) > most:
+		return "", Problem(fmt.Sprintf("%s must be at most %d characters.", what, most))
 	}
-	if utf8.RuneCountInString(name) > MaxName {
-		return "", Problem(fmt.Sprintf("A name must be at most %d characters.", MaxName))
+	return text, nil
+}
+
+// parseRetention reads a retention period: a whole number of days.
+func parseRetention(text string) (string, error) {
+	days, err := strconv.Atoi(text)
+	if err != nil || days < 1 || days > MaxRetention {
+		return "", Problem(fmt.Sprintf("The retention period must be a whole number of days, 1 to %d.", MaxRetention))
 	}
-	return name, nil
+	return strconv.Itoa(days), nil
 }
 
 // SaveSite adds a site, or gives the site of that code its new name and
@@ -325,7 +336,7 @@ func (l *Live) SaveSite(ctx context.Context, code, name, zone string) error {
 	if !ValidCode(code) {
 		return Problem("A site code must be 2 to 8 capital letters or digits, such as HQ.")
 	}
-	name, err := tidyName(name)
+	name, err := line("A name", name, MaxName)
 	if err != nil {
 		return err
 	}
@@ -358,7 +369,7 @@ func (l *Live) RemoveSite(ctx context.Context, code string, now time.Time) error
 // SaveGeneral stores the organization's name, the public address and the
 // retention period, each as it was typed. An empty one is undecided again.
 func (l *Live) SaveGeneral(ctx context.Context, organization, address, retention string) error {
-	organization, err := tidyName(organization)
+	organization, err := line("A name", organization, MaxName)
 	if err != nil {
 		return err
 	}
@@ -372,11 +383,9 @@ func (l *Live) SaveGeneral(ctx context.Context, organization, address, retention
 	}
 	retention = strings.TrimSpace(retention)
 	if retention != "" {
-		days, err := strconv.Atoi(retention)
-		if err != nil || days < 1 || days > MaxRetention {
-			return Problem(fmt.Sprintf("The retention period must be a whole number of days, 1 to %d.", MaxRetention))
+		if retention, err = parseRetention(retention); err != nil {
+			return err
 		}
-		retention = strconv.Itoa(days)
 	}
 	return l.change(ctx, func() error {
 		return l.store.PutSettings(ctx, map[string]string{keyOrganization: organization, keyAddress: address, keyRetention: retention})
@@ -435,12 +444,9 @@ func (l *Live) SaveHeading(ctx context.Context, text string) error {
 
 // saveLine stores one line of what the tablet says, under its key.
 func (l *Live) saveLine(ctx context.Context, key, name, text string, most int) error {
-	text, ok := visit.Line(text)
-	if !ok {
-		return Problem("The " + name + " contains an invalid character.")
-	}
-	if utf8.RuneCountInString(text) > most {
-		return Problem(fmt.Sprintf("The %s must be at most %d characters.", name, most))
+	text, err := line("The "+name, text, most)
+	if err != nil {
+		return err
 	}
 	return l.change(ctx, func() error {
 		return l.store.PutSettings(ctx, map[string]string{key: text})
@@ -547,8 +553,8 @@ func (l *Live) Seed(ctx context.Context, getenv func(string) string) (took []str
 	if c.Retention > 0 {
 		retention = strconv.Itoa(c.RetentionDays())
 	} else if raw := strings.TrimSpace(getenv("VISITOR_RETENTION_DAYS")); raw != "" && !ever("retention") {
-		if days, err := strconv.Atoi(raw); err != nil || days < 1 || days > MaxRetention {
-			errs = append(errs, errors.New("VISITOR_RETENTION_DAYS has to be a whole number of days, 1 or more"))
+		if _, err := parseRetention(raw); err != nil {
+			errs = append(errs, fmt.Errorf("VISITOR_RETENTION_DAYS: %w", err))
 		} else {
 			retention = raw
 			took = append(took, "the retention period")

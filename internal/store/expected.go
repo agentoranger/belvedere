@@ -57,7 +57,7 @@ func scanExpected(row scanner) (Expected, error) {
 	if err != nil {
 		return Expected{}, err
 	}
-	e.Email = nullText(email)
+	e.Email = email.String
 	if us.Valid {
 		e.USPerson = &us.Bool
 	}
@@ -90,11 +90,18 @@ func (s *Store) ExpectedGuests(ctx context.Context, sites []string) ([]Expected,
 	if sites == nil {
 		return s.expected(ctx, order)
 	}
+	in, args := among(sites)
+	return s.expected(ctx, "WHERE site "+in+order, args...)
+}
+
+// among is the condition that a column is one of the given sites, with its
+// arguments. No site at all matches nothing.
+func among(sites []string) (string, []any) {
 	args := make([]any, len(sites))
 	for i, site := range sites {
 		args[i] = site
 	}
-	return s.expected(ctx, "WHERE site IN ("+strings.TrimSuffix(strings.Repeat("?,", len(sites)), ",")+")"+order, args...)
+	return "IN (" + strings.TrimSuffix(strings.Repeat("?,", len(sites)), ",") + ")", args
 }
 
 // ExpectedOn lists the guests expected at a site on a day, by name.
