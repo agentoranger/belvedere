@@ -31,7 +31,7 @@ type sourcesPage struct {
 	Redirect string
 	// Authorities are the certificates the directory's own is checked
 	// against, as they are stored.
-	Authorities []certs.Info
+	Authorities []trusted
 }
 
 // siteGroup is a site and the directory group its tablet's names are read
@@ -41,6 +41,10 @@ type siteGroup struct {
 	Group string
 }
 
+// trusted is one authority the directory's certificate is held to, and the
+// last day of its own validity.
+type trusted struct{ Subject, Until string }
+
 func (h *Handler) sourcesData(settings auth.Settings) sourcesPage {
 	page := sourcesPage{
 		Settings: settings, HasSecret: h.sources.HasSecret(), HasPassword: h.sources.HasPassword(),
@@ -48,7 +52,8 @@ func (h *Handler) sourcesData(settings auth.Settings) sourcesPage {
 	}
 	if _, list, err := certs.Authorities([]byte(settings.LDAP.CA), h.now()); err == nil {
 		for _, authority := range list {
-			page.Authorities = append(page.Authorities, certs.Describe(authority, nil))
+			info := certs.Describe(authority, nil)
+			page.Authorities = append(page.Authorities, trusted{Subject: info.Subject, Until: info.Until.In(h.settings.Get().Zone()).Format(dateLayout)})
 		}
 	}
 	for _, site := range h.settings.Get().Sites {

@@ -36,7 +36,7 @@
     <tr>
       {{if .Purged}}<td><a href="{{.Link}}">Details purged</a></td><td></td>{{else}}<td><a href="{{.Link}}">{{.Name}}</a></td><td>{{.Host}}</td>{{end}}
       <td>{{.When}}</td>
-      <td>{{if .Here}}<span class="tag">On site</span>{{else}}{{.State}}{{end}}</td>
+      <td>{{if .Here}}<span class="tag">{{.State}}</span>{{else}}{{.State}}{{end}}</td>
     </tr>
     {{end}}
   </tbody>

@@ -36,6 +36,9 @@ type Problem string
 
 func (p Problem) Error() string { return string(p) }
 
+// dayLayout is a day as the staff pages write one.
+const dayLayout = "Jan 2, 2006"
+
 // The limits of an upload: no file of a certificate comes near them.
 const (
 	MaxFile  = 256 << 10
@@ -227,7 +230,7 @@ func (b *Bundle) check(now time.Time) ([]string, error) {
 		return nil, Problem("The certificate is signed with " + leaf.SignatureAlgorithm.String() + ", which browsers no longer accept.")
 	}
 	if now.After(leaf.NotAfter) {
-		return nil, Problem("The certificate expired on " + leaf.NotAfter.UTC().Format("January 2, 2006") + ".")
+		return nil, Problem("The certificate expired on " + leaf.NotAfter.UTC().Format(dayLayout) + ".")
 	}
 	if leaf.IsCA && !selfSigned(leaf) {
 		return nil, Problem("This is a CA certificate, not a server certificate. The private key belongs to " + name(leaf) + ".")
@@ -241,17 +244,17 @@ func (b *Bundle) check(now time.Time) ([]string, error) {
 
 	var notes []string
 	if now.Before(leaf.NotBefore) {
-		notes = append(notes, "The certificate is not valid before "+leaf.NotBefore.UTC().Format("January 2, 2006 15:04 UTC")+".")
+		notes = append(notes, "The certificate is not valid before "+leaf.NotBefore.UTC().Format(dayLayout+", 3:04 PM MST")+".")
 	}
 	if leaf.NotAfter.Sub(now) < Expiring {
-		notes = append(notes, "The certificate expires on "+leaf.NotAfter.UTC().Format("January 2, 2006")+", within 30 days.")
+		notes = append(notes, "The certificate expires on "+leaf.NotAfter.UTC().Format(dayLayout)+", within 30 days.")
 	}
 	if !selfSigned(leaf) && len(b.Chain) == 0 {
 		notes = append(notes, "The issuer certificate, "+issuer(leaf)+", was not included. Browsers without it will warn, and OCSP stapling is unavailable. Import the full certificate chain.")
 	}
 	for _, cert := range b.Chain {
 		if now.After(cert.NotAfter) {
-			return nil, Problem("A certificate in the chain, " + name(cert) + ", expired on " + cert.NotAfter.UTC().Format("January 2, 2006") + ".")
+			return nil, Problem("A certificate in the chain, " + name(cert) + ", expired on " + cert.NotAfter.UTC().Format(dayLayout) + ".")
 		}
 	}
 	return notes, nil
@@ -324,7 +327,7 @@ func Authorities(text []byte, now time.Time) (clean string, list []*x509.Certifi
 			return "", nil, Problem(name(cert) + " is not a CA certificate. Paste the certificate of the authority that signed the server's.")
 		}
 		if now.After(cert.NotAfter) {
-			return "", nil, Problem("The authority's certificate " + name(cert) + " expired on " + cert.NotAfter.UTC().Format("January 2, 2006") + ".")
+			return "", nil, Problem("The authority's certificate " + name(cert) + " expired on " + cert.NotAfter.UTC().Format(dayLayout) + ".")
 		}
 		if slices.ContainsFunc(list, cert.Equal) {
 			continue

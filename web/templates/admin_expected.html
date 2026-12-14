@@ -12,11 +12,11 @@
     </select>
   </label>
   <label>Date <input type="date" name="day" required min="{{.First}}" max="{{.Last}}" value="{{.Form.Day}}"></label>
-  <label>Guest's full name <input name="name" required maxlength="100" value="{{.Form.Name}}"></label>
-  <label>Company <input name="company" maxlength="100" value="{{.Form.Company}}"></label>
+  <label>Guest's full name <input name="name" required maxlength="100" autocomplete="off" value="{{.Form.Name}}"></label>
+  <label>Company <input name="company" maxlength="100" autocomplete="off" value="{{.Form.Company}}"></label>
   <label>Email <input type="email" name="email" maxlength="254" autocomplete="off" value="{{.Form.Email}}"></label>
-  <label>Host <input name="host" required maxlength="100" value="{{.Form.Host}}"></label>
-  <label>Purpose <input name="purpose" required maxlength="200" value="{{.Form.Purpose}}"></label>
+  <label>Host <input name="host" required maxlength="100" autocomplete="off" value="{{.Form.Host}}"></label>
+  <label>Purpose <input name="purpose" required maxlength="200" autocomplete="off" value="{{.Form.Purpose}}"></label>
   <label>U.S. person
     <select name="us_person">
       <option value=""{{if eq .Form.USPerson ""}} selected{{end}}>Ask at check-in</option>

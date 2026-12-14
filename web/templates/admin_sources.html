@@ -36,7 +36,7 @@
   <label>Port, where it is not the usual one <input name="ldap_port" value="{{.Port}}" inputmode="numeric" maxlength="5" autocomplete="off"></label>
   <label>For LDAPS, the certificate of the authority that signed the server's. Paste the file's text as it is: several certificates, any line endings and whatever a tool wrote around them are fine
     <textarea name="ldap_ca" rows="6" maxlength="40000" spellcheck="false" autocomplete="off">{{.LDAP.CA}}</textarea></label>
-  {{if .Authorities}}<p class="note">Trusted now: {{range $i, $a := .Authorities}}{{if $i}}; {{end}}{{$a.Subject}}, until {{$a.Until.Format "January 2, 2006"}}{{end}}.</p>{{end}}
+  {{if .Authorities}}<p class="note">Trusted now: {{range $i, $a := .Authorities}}{{if $i}}; {{end}}{{$a.Subject}}, until {{$a.Until}}{{end}}.</p>{{end}}
   <label>Reading account, by its distinguished name <input name="ldap_bind" value="{{.LDAP.BindDN}}" maxlength="512" placeholder="CN=svc-visitor,OU=Service,DC=example,DC=com" autocomplete="off" spellcheck="false"></label>
   <label>Its password{{if .HasPassword}}: one is stored, and a new one replaces it{{end}} <input type="password" name="ldap_password" maxlength="1024" autocomplete="off"></label>
   <label>Base to search <input name="ldap_base" value="{{.LDAP.BaseDN}}" maxlength="512" placeholder="DC=example,DC=com" autocomplete="off" spellcheck="false"></label>

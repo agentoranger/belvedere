@@ -170,7 +170,7 @@ func TestAppearance(t *testing.T) {
 	session := f.signIn()
 	page := f.request("GET", "/admin/appearance", session, nil).Body.String()
 	for _, want := range []string{`<button name="preset" value="Original" class="on" aria-pressed="true">`, `<button name="preset" value="Mono">`,
-		`name="light_accent" value="#265DFA"`, `<button name="mode" value="light" class="on" aria-pressed="true">Light mode</button>`, `<button name="mode" value="auto">Follow Device</button>`, `<option value="soft" selected>`, `fill="#69E5D0"`, `class="look-dark sample"`} {
+		`name="light_accent" value="#265DFA"`, `<button name="mode" value="light" class="on" aria-pressed="true">Light mode</button>`, `<button name="mode" value="auto">Follow device</button>`, `<option value="soft" selected>`, `fill="#69E5D0"`, `class="look-dark sample"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %s", want)
 		}

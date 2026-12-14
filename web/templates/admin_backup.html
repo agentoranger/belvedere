@@ -97,7 +97,7 @@
 
 <section class="card risky">
 <h2>Reset</h2>
-<p class="note">A reset replaces the database with an empty one: no visits, no NDA text, no enrolled kiosks, and no accounts: every user is removed, and the first account, <code>admin</code> with the password <code>password</code>, is there again. The sites, the settings and the look stay. It exists to clear test data before going live. The database it replaces is kept on the container for seven days, and the new record starts with an event that names the old one. Every tablet then shows its attention page until an NDA text is published and the tablet is enrolled again.</p>
+<p class="note">A reset replaces the database with an empty one: no visits, no NDA text, no enrolled kiosks, and no accounts: every user is removed, and the first account, <code>admin</code> with the password <code>password</code>, is there again. The sites, the settings and the look stay. It exists to clear test data before going live. The database it replaces is kept on the container for seven days, and the new record starts with an event that names the old one. Every kiosk then shows its attention page until an NDA text is published and the kiosk is enrolled again.</p>
 <form method="post" action="/admin/backup/reset" class="stack">
   <label><span>Type <code>{{.Host}}</code> to confirm</span> <input name="confirm" required pattern="{{.HostPattern}}" autocomplete="off" spellcheck="false"></label>
   <button class="primary danger">Replace the database with an empty one</button>

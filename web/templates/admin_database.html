@@ -17,12 +17,12 @@
 <h2>Maintenance</h2>
 <p class="note">None of this is needed day to day: the service checkpoints as it goes and at every stop. None of it changes what the record holds.</p>
 <form method="post" action="/admin/database/run" class="filters">
-  <button name="action" value="check">{{icon "verified"}}<span>Integrity Check</span></button>
+  <button name="action" value="check">{{icon "verified"}}<span>Integrity check</span></button>
   <button name="action" value="checkpoint">{{icon "storage"}}<span>Checkpoint</span></button>
   <button name="action" value="optimize">{{icon "analytics"}}<span>Optimize</span></button>
   <button name="action" value="compact">{{icon "storage"}}<span>Compact</span></button>
 </form>
-<p class="note">Integrity Check has SQLite read every page and index for damage; <a href="/admin/verify">Verify</a> checks the record's own chain. Compact rebuilds the file without its free pages and holds every write while it does, which is a moment at this size.</p>
+<p class="note">Integrity check has SQLite read every page and index for damage; <a href="/admin/verify">Verify</a> checks the record's own chain. Compact rebuilds the file without its free pages and holds every write while it does, which is a moment at this size.</p>
 </section>
 </div>
 

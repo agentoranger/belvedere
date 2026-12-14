@@ -55,7 +55,7 @@
   <dt>Security headers</dt><dd>Set by the service on every answer: a strict content security policy, no framing, no content sniffing.</dd>
   <dt>Access log</dt><dd>None. A search's address holds what was typed, which can be a guest's name. The service's own log names the route and the user.</dd>
   <dt>Admin endpoint</dt><dd>Off. Nothing on the container can reconfigure the web server but root's own run.</dd>
-  <dt>Certificate</dt><dd><a href="/admin/certificate">Certificate</a></dd>
+  <dt>Certificate</dt><dd><a href="/admin/certificate">TLS Certificate</a></dd>
   {{with .Answer.Caddy}}<dt>Web server</dt><dd>Caddy {{.}}</dd>{{end}}
 </dl>
 </section>

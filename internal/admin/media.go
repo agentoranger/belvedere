@@ -37,9 +37,9 @@ type mediaPlace struct {
 
 func mediaPlaces(shown media.Shown) []mediaPlace {
 	places := []mediaPlace{
-		{Slot: media.Logo, Title: "Logo (Light mode)", Accept: ".png,.svg,.gif", File: shown.Logo,
+		{Slot: media.Logo, Title: "Logo (Light Mode)", Accept: ".png,.svg,.gif", File: shown.Logo,
 			Note: "A PNG, an SVG or a GIF of 1 MB at most, shown at the top of the kiosk's first page in place of the words. It is shown exactly as it is: the look colors nothing in it."},
-		{Slot: media.LogoDark, Title: "Logo (Dark mode)", Accept: ".png,.svg,.gif", Dark: true, File: shown.LogoDark,
+		{Slot: media.LogoDark, Title: "Logo (Dark Mode)", Accept: ".png,.svg,.gif", Dark: true, File: shown.LogoDark,
 			Note: "Optional. The logo for a page that is dark, where one drawn for a light page would not show. Without it the one logo is used on both."},
 		{Slot: media.Background, Title: "Background", Accept: ".png,.jpg,.jpeg,.gif,.mp4,.webm", File: shown.Background,
 			Note: "Optional. A PNG or JPEG picture of 8 MB at most, or a GIF, which may be animated, or an MP4 or WebM video, of 64 MB at most, behind every screen of the kiosk, with each screen as a card on it. A video plays without sound and starts again when it ends. A file chosen below becomes the background."},

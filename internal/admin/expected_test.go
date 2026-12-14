@@ -115,7 +115,7 @@ func TestAHostExpectsAGuestAtItsOwnSite(t *testing.T) {
 	page := f.request("GET", "/admin/expected", here, nil)
 	body := page.Body.String()
 	if page.Code != http.StatusOK || !strings.Contains(body, `<option value="NYC"`) || strings.Contains(body, `<option value="STL"`) ||
-		!strings.Contains(body, `name="host" required maxlength="100" value="The here"`) ||
+		!strings.Contains(body, `name="host" required maxlength="100" autocomplete="off" value="The here"`) ||
 		!strings.Contains(body, `min="`+f.day(0)+`" max="`+f.day(90)+`" value="`+f.day(0)+`"`) || !strings.Contains(body, "No expected guests.") {
 		t.Fatalf("the page: %d %s", page.Code, body)
 	}
@@ -147,8 +147,8 @@ func TestAHostExpectsAGuestAtItsOwnSite(t *testing.T) {
 		{"yesterday", guest("NYC", f.day(-1), "Mallory"), "The visit date must be between today and 90 days from now."},
 		{"91 days ahead", guest("NYC", f.day(91), "Mallory"), "The visit date must be between today and 90 days from now."},
 		{"no day", guest("NYC", "", "Mallory"), "The visit date must be between today and 90 days from now."},
-		{"no name", guest("NYC", f.day(0), " "), "The guest&#39;s name is needed."},
-		{"a name too long", guest("NYC", f.day(0), strings.Repeat("M", 101)), "The guest&#39;s name is longer than 100 characters."},
+		{"no name", guest("NYC", f.day(0), " "), "The guest&#39;s name is required."},
+		{"a name too long", guest("NYC", f.day(0), strings.Repeat("M", 101)), "The guest&#39;s name must be at most 100 characters."},
 	}
 	for _, tt := range refused {
 		w := f.request("POST", "/admin/expected", here, tt.form)

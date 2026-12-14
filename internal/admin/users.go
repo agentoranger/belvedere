@@ -224,7 +224,7 @@ func (h *Handler) createUser(w http.ResponseWriter, r *http.Request, user store.
 	switch {
 	case !signInName.MatchString(signIn):
 		problem = "The sign-in name may contain only lowercase letters, digits, dots, hyphens and underscores, up to 64 characters."
-	case !clean || name == "" || utf8.RuneCountInString(name) > 100:
+	case !clean || name == "" || utf8.RuneCountInString(name) > visit.MaxName:
 		problem = "The name must be 1 to 100 characters."
 	case roleWords[role] == "":
 		problem = "Choose a role."

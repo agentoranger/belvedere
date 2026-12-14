@@ -35,7 +35,7 @@ func TestTheTabletsFirstPageFromTheAppearancePage(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 	page := f.request("GET", "/admin/appearance", session, nil).Body.String()
-	for _, want := range []string{`action="/admin/appearance/welcome"`, `name="welcome" value=""`, `<h2>Logo (Light mode)</h2>`, `<h2>Logo (Dark mode)</h2>`, `<h2>Background</h2>`,
+	for _, want := range []string{`action="/admin/appearance/welcome"`, `name="welcome" value=""`, `<h2>Logo (Light Mode)</h2>`, `<h2>Logo (Dark Mode)</h2>`, `<h2>Background</h2>`,
 		`action="/admin/appearance/background" enctype="multipart/form-data"`, `value="none" checked`, `accept=".png,.svg,.gif"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %s", want)

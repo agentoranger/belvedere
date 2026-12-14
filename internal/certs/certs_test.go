@@ -329,7 +329,7 @@ func TestWhatIsNotTakenAndWhy(t *testing.T) {
 		{"a PFX with a wrong password", [][]byte{pfx}, "wrong", "Incorrect password for the PFX file."},
 		{"a wrapped key without its password", [][]byte{certPEM(p.leaf), wrap(t, p.key, "s3cret")}, "", "The private key is password-protected."},
 		{"a wrapped key with a wrong password", [][]byte{certPEM(p.leaf), wrap(t, p.key, "s3cret")}, "wrong", "Incorrect password for the private key."},
-		{"a certificate that ended", [][]byte{leafOf(func(c *x509.Certificate) { c.NotBefore, c.NotAfter = now.AddDate(-2, 0, 0), now.AddDate(0, 0, -1) }), keyPEM}, "", "The certificate expired on December 9, 2026."},
+		{"a certificate that ended", [][]byte{leafOf(func(c *x509.Certificate) { c.NotBefore, c.NotAfter = now.AddDate(-2, 0, 0), now.AddDate(0, 0, -1) }), keyPEM}, "", "The certificate expired on Dec 9, 2026."},
 		{"a certificate without a name", [][]byte{leafOf(func(c *x509.Certificate) { c.DNSNames = nil }), keyPEM}, "", "no subject alternative name"},
 		{"a certificate for signing mail", [][]byte{leafOf(func(c *x509.Certificate) { c.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageEmailProtection} }), keyPEM}, "", "not valid for server authentication"},
 		{"an authority's own certificate and key", [][]byte{certPEM(p.authority), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8(t, p.authorityKey)})}, "", "a CA certificate, not a server certificate"},

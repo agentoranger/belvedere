@@ -35,7 +35,7 @@ The script installs what the kiosk needs, builds the newest release and starts i
 2. Take the second factor the account page offers.
 3. **Sites**: add each site with its time zone. **Settings**: the organization's name, the public address, the retention period.
 4. **TLS Certificate**: import your own, or let the page generate the CSR for your authority.
-5. **NDA text**: publish the text guests agree to.
+5. **Agreements**: publish the text guests agree to.
 6. **Kiosks**: make a one-time code and type it into each tablet's browser at `https://<the kiosk's address>/`.
 7. **Backups**: they are off until you choose a destination, and every page says so.
 

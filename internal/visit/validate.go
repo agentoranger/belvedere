@@ -96,17 +96,17 @@ func Line(s string) (string, bool) {
 // cleanText cleans a field as a line and checks its length in characters.
 func cleanText(field, s string, least, most int) (string, error) {
 	if !utf8.ValidString(s) {
-		return "", &FieldError{field, "is not valid text"}
+		return "", &FieldError{field, "contains invalid characters"}
 	}
 	s, ok := Line(s)
 	if !ok {
-		return "", &FieldError{field, "holds a character that cannot be used"}
+		return "", &FieldError{field, "contains an invalid character"}
 	}
 	switch n := utf8.RuneCountInString(s); {
 	case n < least:
-		return "", &FieldError{field, "is needed"}
+		return "", &FieldError{field, "is required"}
 	case n > most:
-		return "", &FieldError{field, fmt.Sprintf("is longer than %d characters", most)}
+		return "", &FieldError{field, fmt.Sprintf("must be at most %d characters", most)}
 	}
 	return s, nil
 }
@@ -118,7 +118,7 @@ func cleanEmail(s string) (string, error) {
 		return "", nil
 	}
 	if len(s) > MaxEmail {
-		return "", &FieldError{"email", fmt.Sprintf("is longer than %d characters", MaxEmail)}
+		return "", &FieldError{"email", fmt.Sprintf("must be at most %d characters", MaxEmail)}
 	}
 	address, err := mail.ParseAddress(s)
 	// ParseAddress also takes "Name <address>"; only the bare form is a
