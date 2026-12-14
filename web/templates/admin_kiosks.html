@@ -2,7 +2,7 @@
 {{if .Code}}
 <section class="card code" role="status">
   <h2>Enroll {{.CodeLabel}} at {{.CodeSite}}</h2>
-  <p>Open the kiosk's address on the tablet and enter this code within 10 minutes. It works once and is not shown again.</p>
+  <p>Open the kiosk's address on the device and enter this code within 10 minutes. It works once and is not shown again.</p>
   <p><code class="big">{{.Code}}</code></p>
 </section>
 {{end}}
@@ -21,7 +21,7 @@
   <button class="primary">{{icon "kiosk"}}<span>Make a one-time code</span></button>
 </form>
 {{else}}
-<p class="note">A tablet is registered at a site, and there is none yet. <a href="/admin/sites">Add a site</a> first.</p>
+<p class="note">A kiosk is registered at a site, and there is none yet. <a href="/admin/sites">Add a site</a> first.</p>
 {{end}}
 </section>
 
@@ -31,21 +31,21 @@
 <div class="scroll">
 <table>
   <thead>
-    <tr><th>Kiosk</th><th>Site</th><th>Label</th><th>State</th><th></th></tr>
+    <tr><th>Kiosk</th><th>Site</th><th>Label</th><th>Status</th><th></th></tr>
   </thead>
   <tbody>
     {{range .Rows}}
     <tr>
       <td>{{.ID}}</td><td>{{.Site}}</td><td>{{.Label}}</td><td>{{.State}}</td>
-      <td>{{if .Active}}<form method="post" action="/admin/kiosks/{{.ID}}/revoke"><button class="danger" data-confirm="Revoke kiosk {{.ID}}, {{.Label}}? The tablet stops working at once, and has to be registered again to come back.">Revoke</button></form>{{end}}</td>
+      <td>{{if .Active}}<form method="post" action="/admin/kiosks/{{.ID}}/revoke"><button class="danger" data-confirm="Revoke kiosk {{.ID}}, {{.Label}}? The kiosk stops working at once, and has to be registered again to come back.">Revoke</button></form>{{end}}</td>
     </tr>
     {{end}}
   </tbody>
 </table>
 </div>
-<p class="note">Revoking ends a tablet's access at once. To replace a tablet, revoke the old one and register the new one: no data moves, because none is on the tablet.</p>
+<p class="note">Revoking ends a kiosk's access at once. To replace a device, revoke its kiosk and register a new one: no data moves, because none is on the device.</p>
 {{else}}
-<p class="note">No tablet is registered.</p>
+<p class="note">No kiosk is registered.</p>
 {{end}}
 </section>
 {{end}}

@@ -1,9 +1,9 @@
 {{define "content"}}
-<p class="lead">A guest entered here finds their name on the tablet on that day, under I am expected, and checks in without typing these details. With the US person question answered here, the guest is not asked it and goes from the name straight to the agreement. Nothing is sent to the guest, and the entry is gone once it is used or its day is over.</p>
+<p class="lead">Register guests for faster kiosk check-in. Guests can check in by selecting their name on the scheduled date.</p>
 
 <section class="card">
 {{if .Sites}}
-<h2>Add Expected Guest</h2>
+<h2>Register Guest</h2>
 <form method="post" action="/admin/expected" class="fields">
   <label>Site
     <select name="site" required>
@@ -11,24 +11,24 @@
       {{end}}
     </select>
   </label>
-  <label>Day <input type="date" name="day" required min="{{.First}}" max="{{.Last}}" value="{{.Form.Day}}"></label>
+  <label>Date <input type="date" name="day" required min="{{.First}}" max="{{.Last}}" value="{{.Form.Day}}"></label>
   <label>Guest's full name <input name="name" required maxlength="100" value="{{.Form.Name}}"></label>
   <label>Company <input name="company" maxlength="100" value="{{.Form.Company}}"></label>
   <label>Host <input name="host" required maxlength="100" value="{{.Form.Host}}"></label>
   <label>Purpose <input name="purpose" required maxlength="200" value="{{.Form.Purpose}}"></label>
-  <label>US person
+  <label>U.S. person
     <select name="us_person">
-      <option value=""{{if eq .Form.USPerson ""}} selected{{end}}>The guest answers at check-in</option>
+      <option value=""{{if eq .Form.USPerson ""}} selected{{end}}>Ask at check-in</option>
       <option value="yes"{{if eq .Form.USPerson "yes"}} selected{{end}}>Yes</option>
       <option value="no"{{if eq .Form.USPerson "no"}} selected{{end}}>No</option>
     </select>
   </label>
-  <button class="primary">{{icon "invite"}}<span>Expect this guest</span></button>
+  <button class="primary">{{icon "invite"}}<span>Register guest</span></button>
 </form>
 {{else if .Unassigned}}
 <p class="note">No site is assigned to you yet. An Administrator assigns a Host's sites on the Users page.</p>
 {{else}}
-<p class="note">A guest is expected at a site, and there is none yet. <a href="/admin/sites">Add a site</a> first.</p>
+<p class="note">A guest is registered for a site, and there is none yet. <a href="/admin/sites">Add a site</a> first.</p>
 {{end}}
 </section>
 
@@ -38,12 +38,12 @@
 <div class="scroll">
 <table>
   <thead>
-    <tr><th>Day</th><th>Site</th><th>Name</th><th>Company</th><th>Host</th><th>Purpose</th><th>US person</th><th>Entered by</th><th></th></tr>
+    <tr><th>Visit date</th><th>Site</th><th>Guest</th><th>Company</th><th>Host</th><th>Purpose</th><th>U.S. person</th><th>Registered by</th><th></th></tr>
   </thead>
   <tbody>
     {{range .Rows}}
     <tr>
-      <td>{{.Day}}</td><td>{{.Site}}</td><td>{{.Name}}</td><td>{{.Company}}</td><td>{{.Host}}</td><td>{{.Purpose}}</td><td>{{.Answer}}</td><td>{{.EnteredBy}}</td>
+      <td>{{.Date}}</td><td>{{.Site}}</td><td>{{.Name}}</td><td>{{.Company}}</td><td>{{.Host}}</td><td>{{.Purpose}}</td><td>{{.Answer}}</td><td>{{.EnteredBy}}</td>
       <td><form method="post" action="/admin/expected/{{.ID}}/remove"><button class="danger">Remove</button></form></td>
     </tr>
     {{end}}
@@ -51,7 +51,7 @@
 </table>
 </div>
 {{else}}
-<p class="note">Nobody is expected.</p>
+<p class="note">No expected guests.</p>
 {{end}}
 </section>
 {{end}}

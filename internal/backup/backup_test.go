@@ -132,11 +132,11 @@ func TestEverythingIsOffUntilAnAdminTurnsItOn(t *testing.T) {
 	if f.Due(start) || f.Failed() || !f.Last().At.IsZero() || f.PublicKey() != "" || f.HostKeys() != nil || f.HasPassword() {
 		t.Error("a new install is not quiet")
 	}
-	if got := f.Notice(); got != "Backups are disabled. Visit records are stored only in this container." {
+	if got := f.Notice(); got != "Backups are disabled. Visit records are stored locally only." {
 		t.Errorf("the notice: %q", got)
 	}
 	f.save(Settings{Schedule: Daily, Time: "02:00", Destination: Local, SSHPort: 22}, "")
-	if got := f.Notice(); got != "Backups stay in this container. Visit records are stored only in this container." {
+	if got := f.Notice(); got != "Visit records and backups are stored locally only." {
 		t.Errorf("the notice of a schedule without a destination: %q", got)
 	}
 	f.save(overSSH, "")

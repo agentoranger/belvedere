@@ -43,7 +43,7 @@
   <label>Administrators' group, by its distinguished name <input name="ldap_admins" value="{{.LDAP.AdminGroup}}" maxlength="512" autocomplete="off" spellcheck="false"></label>
   <label>Hosts' group, by its distinguished name <input name="ldap_hosts" value="{{.LDAP.HostGroup}}" maxlength="512" autocomplete="off" spellcheck="false"></label>
   <p class="note">Members of groups inside these groups count. The reading account needs to read and nothing more. Someone in both groups is an Administrator. A Host's sites are assigned on the Users page.</p>
-  {{range .Suggest}}<label>Group whose people the tablet at {{.Site}} suggests, by its distinguished name <input name="ldap_suggest_{{.Site}}" value="{{.Group}}" maxlength="512" autocomplete="off" spellcheck="false"></label>
+  {{range .Suggest}}<label>Group whose people the kiosk at {{.Site}} suggests, by its distinguished name <input name="ldap_suggest_{{.Site}}" value="{{.Group}}" maxlength="512" autocomplete="off" spellcheck="false"></label>
   {{end}}<p class="note">A guest who types into Who are you visiting is offered the names of that group's people and of the site's Hosts, and can still write any other name. Being in such a group lets nobody sign in. A group of more than 1,000 people is not read. The names are read once a day, and whenever this page is saved.</p>
   </section>
   </div>

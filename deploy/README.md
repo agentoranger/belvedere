@@ -9,7 +9,7 @@ The operator's reference. Setup in three steps is on the [main page](../README.m
 | `update/visitor-update` | The update run: packages, the newest release, the health check, the way back. |
 | `openrc/visitor` | The service script. |
 | `openrc/visitor.logrotate` | Rotation of the service's log and the update run's. |
-| `caddy/Caddyfile` | Caddy's configuration as the defaults make it. It names no host, so it is the same everywhere, and it is what runs until the Web server or the TLS Certificate page changes something. |
+| `caddy/Caddyfile` | Caddy's configuration as the defaults make it. It names no host, so it is the same everywhere, and it is what runs until the Web Server or the TLS Certificate page changes something. |
 
 ## Setup
 
@@ -36,7 +36,7 @@ A kiosk reads a public repository over HTTPS with no credential. To follow a pri
 
 ## What runs by itself
 
-- **Each minute**, from root's crontab: `visitor system`, root's own run. It checks and applies what an Administrator asked for on the Web server, Certificate and Updates pages, puts back a change that Caddy refuses or that leaves the service unanswered, and starts the update run when its time has come. It watches for the rest of its minute, so what a page asks for is under way within seconds. Its answer to the pages is `/var/lib/visitor-update/system.json`.
+- **Each minute**, from root's crontab: `visitor system`, root's own run. It checks and applies what an Administrator asked for on the Web Server, TLS Certificate and Updates pages, puts back a change that Caddy refuses or that leaves the service unanswered, and starts the update run when its time has come. It watches for the rest of its minute, so what a page asks for is under way within seconds. Its answer to the pages is `/var/lib/visitor-update/system.json`.
 - **Every day after 02:00** on the container's clock, plus up to half an hour, unless the Updates page says other days, another hour, another delay, or not at all: `visitor-update`, whose steps are the design's "Update run". It upgrades the packages, builds the highest release tag on `main` that is newer than what runs, switches to it, and asks `/healthz` through Caddy. A release that does not answer healthy is switched back, and its tag is recorded in `/var/lib/visitor-update/failed` and not tried again, unless the release that ran before it fails the same check: that points at a system package, and the run says so and stops. When the Go package changed and there is no newer release, the running one is built again.
 - **The outcome** is in `/var/lib/visitor-update/status`: the time, a few notes, and a line `update_failed` or `certificate_expiring` when that alert is raised. Both are decided by a run and by nothing else, so `certificate_expiring` is raised and cleared only where runs take place: with automatic updates on, or by a press of Update now. The service reads the file every minute and shows the alerts in `/healthz` and on every Administrator's page. What a run does, step by step, is in `/var/lib/visitor-update/log`, which holds one run, the one under way or the last, and which the Updates page shows as it is written.
 
@@ -96,13 +96,13 @@ By hand, as root: replace the two files in `/etc/visitor/tls/` (owner `root:cadd
 
 ## When the web server's choices shut everyone out
 
-The Web server page takes a restriction to names only from a browser that came in under one of them, and root's run puts back a change after which the service does not answer. Should a set of choices still be wrong for the network, as root in the container: `rm /var/lib/visitor/system/request.json`. Within a minute the defaults hold again: every name answered, TLS 1.3 alone, and with them the default update schedule.
+The Web Server page takes a restriction to names only from a browser that came in under one of them, and root's run puts back a change after which the service does not answer. Should a set of choices still be wrong for the network, as root in the container: `rm /var/lib/visitor/system/request.json`. Within a minute the defaults hold again: every name answered, TLS 1.3 alone, and with them the default update schedule.
 
 ## Rebuild a kiosk
 
 The container is disposable. What it holds that nothing else does is `/var/lib/visitor/`.
 
-**From a backup.** Set up a new container as above, under the same host name. Sign in as the new installation's first account, choose its password, open Backups, and under Restore upload the newest `visitor-<weekday>.db` from the backup destination. The service restarts itself with that database: the visits up to the snapshot are back, the sites and settings with them, the tablets are still enrolled, and Verify passes. Every visit after the snapshot is lost. The users come back with the snapshot, with their passwords, second factors and sites, so sign in again as one of them. What a snapshot does not hold is set again: the certificate, the logo and the background are uploaded again, the backup schedule and destination chosen again (for SSH, with the new container's public key installed on the target), the Sign-in page filled in again where Entra ID or Active Directory were on, and the choices of the Web server, Updates and Database pages made again.
+**From a backup.** Set up a new container as above, under the same host name. Sign in as the new installation's first account, choose its password, open Backups, and under Restore upload the newest `visitor-<weekday>.db` from the backup destination. The service restarts itself with that database: the visits up to the snapshot are back, the sites and settings with them, the tablets are still enrolled, and Verify passes. Every visit after the snapshot is lost. The users come back with the snapshot, with their passwords, second factors and sites, so sign in again as one of them. What a snapshot does not hold is set again: the certificate, the logo and the background are uploaded again, the backup schedule and destination chosen again (for SSH, with the new container's public key installed on the target), the Sign-in page filled in again where Entra ID or Active Directory were on, and the choices of the Web Server, Updates and Database pages made again.
 
 **From the old disk,** when it can still be read, nothing is lost. Stop the old service if it runs, copy `/var/lib/visitor/` off it (from the Proxmox host when the container does not start: `pct mount <id>` puts its disk under `/var/lib/lxc/<id>/rootfs`), set up the new container, and then:
 

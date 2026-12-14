@@ -510,7 +510,7 @@ func play(scene, kiosk string, args []string) {
 		admin.backedUp("ssh", 100*time.Second)
 		p = admin.get("/admin/backup")
 		want(strings.Contains(p.body, "<code>"+argument+" ") && strings.Contains(p.body, " SHA256:"), "the page does not show the target's host key:\n%s", p.body)
-		want(!strings.Contains(p.body, "Backups are disabled") && !strings.Contains(p.body, "Backups stay in this container"),
+		want(!strings.Contains(p.body, "Backups are disabled") && !strings.Contains(p.body, "Visit records and backups are stored locally only"),
 			"the notice is still shown with a destination set")
 		say("a scheduled backup went to %s over SSH", argument)
 	case "smb":
@@ -608,7 +608,7 @@ func first(admin, tablet *browser, kiosk, target string) {
 	admin = newBrowser(kiosk, true)
 	admin.signIn()
 	p = admin.get("/admin/visits")
-	want(strings.Contains(p.body, "Backups are disabled. Visit records are stored only in this container."), "a new installation does not say that backups are off")
+	want(strings.Contains(p.body, "Backups are disabled. Visit records are stored locally only."), "a new installation does not say that backups are off")
 	p = admin.post("/admin/nda", url.Values{"text": {ndaText}})
 	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "agreement"), "publishing the agreement answers %d: %s", p.StatusCode, p.body)
 	p = admin.post("/admin/kiosks", url.Values{"site": {"LAB"}, "label": {"Front lobby"}})
@@ -690,7 +690,7 @@ func first(admin, tablet *browser, kiosk, target string) {
 	day := find(p.body, `name="day" required min="(\d{4}-\d{2}-\d{2})"`, "today on the Expected page")[1]
 	p = host.post("/admin/expected", url.Values{"site": {"LAB"}, "day": {day}, "name": {expectedGuest},
 		"company": {"Apollo Software"}, "host": {adHostIs}, "purpose": {"A design review"}, "us_person": {"yes"}})
-	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, expectedGuest+" is expected."), "expecting a guest answers %d: %s", p.StatusCode, p.body)
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Guest registered."), "expecting a guest answers %d: %s", p.StatusCode, p.body)
 	p = tablet.get("/api/expected")
 	entry := find(p.body, `\{"id":"([A-Z2-7]{26})","first":"Margaret","initial":"H"\}`, "the expected guest on the tablet")[1]
 	want(!strings.Contains(p.body, "Hamilton") && !strings.Contains(p.body, "Apollo"), "the tablet's list of expected guests holds more than a first name and an initial: %s", p.body)

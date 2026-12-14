@@ -115,7 +115,7 @@ func (h *Handler) revokeKiosk(w http.ResponseWriter, r *http.Request, user store
 		web.Note(r.Context(), slog.Int64("kiosk", id))
 		err = h.store.RevokeKiosk(r.Context(), id, h.now())
 	}
-	status, said := http.StatusOK, "Kiosk revoked. Its tablet can no longer connect."
+	status, said := http.StatusOK, "Kiosk revoked. Its device can no longer connect."
 	switch {
 	case errors.Is(err, store.ErrNotFound) || errors.Is(err, strconv.ErrSyntax) || errors.Is(err, strconv.ErrRange):
 		status, said = http.StatusNotFound, "That kiosk does not exist or is already revoked."

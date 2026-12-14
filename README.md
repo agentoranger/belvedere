@@ -39,7 +39,7 @@ The script installs what the kiosk needs, builds the newest release and starts i
 6. **Kiosks**: make a one-time code and type it into each tablet's browser at `https://<the kiosk's address>/`.
 7. **Backups**: they are off until you choose a destination, and every page says so.
 
-The home page lists the steps that are still open. [deploy/README.md](deploy/README.md) is the operator's reference: what can be brought along for an installation that is complete before anyone signs in, where everything is, and what to do when a release failed, when nobody can sign in, and when a kiosk has to be rebuilt.
+The Dashboard lists the steps that are still open. [deploy/README.md](deploy/README.md) is the operator's reference: what can be brought along for an installation that is complete before anyone signs in, where everything is, and what to do when a release failed, when nobody can sign in, and when a kiosk has to be rebuilt.
 
 ## Updates
 

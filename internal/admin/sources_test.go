@@ -790,7 +790,7 @@ func TestAFormLargerThanAFormGetsSwitchesNothingOff(t *testing.T) {
 	// Read with its error passed over, a form over the limit is one with
 	// every box empty: both sources off, and saved as that.
 	w := f.request("POST", "/admin/sources", session, url.Values{"ldap_ca": {strings.Repeat("A", web.MaxBody)}})
-	if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "Nothing was changed") {
+	if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "Nothing Was Changed") {
 		t.Errorf("a form over the limit: %d", w.Code)
 	}
 	if !reflect.DeepEqual(f.sources.Settings(), before) || !before.OIDC.On {

@@ -31,25 +31,25 @@ type page struct {
 
 // The pages, in the order of the navigation.
 var pages = []page{
-	{name: "home", title: "Home", path: "/admin/", icon: "home"},
+	{name: "home", title: "Dashboard", path: "/admin/", icon: "home"},
 	{name: "visits", title: "Visits", path: "/admin/visits", icon: "visitor-log"},
-	{name: "record", title: "Visit record", under: "visits"},
-	{name: "expected", title: "Expected guests", path: "/admin/expected", icon: "expected", label: "Expected"},
+	{name: "record", title: "Visit Record", under: "visits"},
+	{name: "expected", title: "Expected Guests", path: "/admin/expected", icon: "expected", label: "Expected"},
 	{name: "sites", title: "Sites", path: "/admin/sites", icon: "location", group: "Lobby"},
 	{name: "kiosks", title: "Kiosks", path: "/admin/kiosks", icon: "kiosk", group: "Lobby"},
-	{name: "nda", title: "NDA text", path: "/admin/nda", icon: "agreement", group: "Lobby"},
+	{name: "nda", title: "NDA Text", path: "/admin/nda", icon: "agreement", group: "Lobby"},
 	{name: "verify", title: "Verify", path: "/admin/verify", icon: "verified", group: "Record"},
 	{name: "backup", title: "Backups", path: "/admin/backup", icon: "backup", group: "Record"},
 	{name: "users", title: "Users", path: "/admin/users", icon: "roles", group: "Access"},
 	{name: "sources", title: "Sign-in", path: "/admin/sources", icon: "sso", group: "Access"},
 	{name: "settings", title: "Settings", path: "/admin/settings", icon: "settings", group: "Installation"},
 	{name: "appearance", title: "Appearance", path: "/admin/appearance", icon: "branding", group: "Installation"},
-	{name: "web", title: "Web server", path: "/admin/web", icon: "api", group: "System"},
+	{name: "web", title: "Web Server", path: "/admin/web", icon: "api", group: "System"},
 	{name: "certificate", title: "TLS Certificate", path: "/admin/certificate", icon: "lock", group: "System"},
 	{name: "updates", title: "Updates", path: "/admin/updates", icon: "sync", group: "System"},
 	{name: "database", title: "Database", path: "/admin/database", icon: "storage", group: "System"},
-	{name: "account", title: "Your account"},
-	{name: "login", title: "Sign in"},
+	{name: "account", title: "Your Account"},
+	{name: "login", title: "Sign In"},
 	{name: "message"},
 }
 
@@ -104,10 +104,10 @@ type todo struct {
 func undecided(now *settings.Current) []todo {
 	var list []todo
 	if len(now.Sites) == 0 {
-		list = append(list, todo{Text: "There is no site yet, so no tablet can be registered and nobody can check in.", Link: "/admin/sites", LinkText: "Add a site"})
+		list = append(list, todo{Text: "There is no site yet, so no kiosk can be registered and nobody can check in.", Link: "/admin/sites", LinkText: "Add a site"})
 	}
 	if now.Retention == 0 {
-		list = append(list, todo{Text: "No retention period is set, so no visitor's details are ever purged.", Link: "/admin/settings", LinkText: "Decide it"})
+		list = append(list, todo{Text: "No retention period is set, so no guest's details are ever purged.", Link: "/admin/settings", LinkText: "Decide it"})
 	}
 	return list
 }

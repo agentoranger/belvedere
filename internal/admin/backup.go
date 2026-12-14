@@ -223,7 +223,7 @@ func (h *Handler) replaced(w http.ResponseWriter, r *http.Request, user store.Us
 		if kind == "reset" {
 			again = "All accounts were removed. Sign in as admin with the password \"password\", then choose a new one."
 		}
-		h.say(w, r, http.StatusAccepted, store.User{}, "Replacing the database", message{
+		h.say(w, r, http.StatusAccepted, store.User{}, "Replacing the Database", message{
 			Text: "The service is restarting with the new database. The previous one is kept for seven days. " + again,
 			Link: "/admin/login", LinkText: "Sign in",
 		})

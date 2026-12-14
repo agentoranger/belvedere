@@ -311,12 +311,12 @@ func (h *Handler) signedIn(needs int, run func(http.ResponseWriter, *http.Reques
 			http.Redirect(w, r, "/admin/account", http.StatusSeeOther)
 		case needs == admin && !user.Administrator():
 			web.Note(r.Context(), slog.String("refused", "not an Administrator"))
-			h.say(w, r, http.StatusForbidden, user, "Not allowed", message{Text: "This page is for Administrators only.", Link: "/admin/visits", LinkText: "Back to the visits"})
+			h.say(w, r, http.StatusForbidden, user, "Not Allowed", message{Text: "This page is for Administrators only.", Link: "/admin/visits", LinkText: "Back to the visits"})
 		case r.Method == http.MethodPost && !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") && r.ParseForm() != nil:
 			// A form that is cut short or larger than a form gets would read as
 			// one with every box empty and every switch off, and be saved as that.
 			web.Note(r.Context(), slog.String("refused", "the form did not arrive whole"))
-			h.say(w, r, http.StatusRequestEntityTooLarge, user, "Nothing was changed", message{Text: "The form was incomplete or too large. Go back and try again.", Link: "/admin/", LinkText: "Back to the start"})
+			h.say(w, r, http.StatusRequestEntityTooLarge, user, "Nothing Was Changed", message{Text: "The form was incomplete or too large. Go back and try again.", Link: "/admin/", LinkText: "Back to the start"})
 		default:
 			run(w, r, user)
 		}
@@ -455,7 +455,7 @@ func (h *Handler) say(w http.ResponseWriter, r *http.Request, code int, user sto
 // that reach it come from the database and the identity provider.
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	web.Note(r.Context(), slog.String("error", err.Error()))
-	h.say(w, r, http.StatusInternalServerError, store.User{}, "Something went wrong",
+	h.say(w, r, http.StatusInternalServerError, store.User{}, "Something Went Wrong",
 		message{Text: "The request could not be completed. See the service log for details."})
 }
 
@@ -475,7 +475,19 @@ func (h *Handler) zone(code string) *time.Location {
 
 // The one form every time on an admin page has, with its zone, since the
 // sites need not share one.
-const timeLayout = "Jan 2, 2006 3:04:05 PM MST"
+// The staff pages write a day one way and a moment one way.
+const (
+	dateLayout = "Jan 2, 2006"
+	timeLayout = dateLayout + ", 3:04:05 PM MST"
+)
+
+// date writes a stored day, which is YYYY-MM-DD, as the pages write a day.
+func date(day string) string {
+	if at, err := time.Parse(time.DateOnly, day); err == nil {
+		return at.Format(dateLayout)
+	}
+	return day
+}
 
 func (h *Handler) when(site string, t time.Time) string {
 	if t.IsZero() {

@@ -1,8 +1,8 @@
 {{define "content"}}
 <section class="card">
 <form method="get" action="/admin/visits" class="filters">
-  <label>From <input type="date" name="from" value="{{.Search.From}}"></label>
-  <label>To <input type="date" name="to" value="{{.Search.To}}"></label>
+  <label>Start date <input type="date" name="from" value="{{.Search.From}}"></label>
+  <label>End date <input type="date" name="to" value="{{.Search.To}}"></label>
   <label>Site
     <select name="site">
       <option value="">All sites</option>
@@ -10,19 +10,19 @@
       {{end}}
     </select>
   </label>
-  <label class="grow">Name, company or host <input type="search" name="q" value="{{.Search.Query}}" maxlength="100"></label>
+  <label class="grow">Guest, company or host <input type="search" name="q" value="{{.Search.Query}}" maxlength="100"></label>
   <button class="primary">{{icon "search"}}<span>Search</span></button>
 </form>
 </section>
 
 {{if .Rows}}
 <section class="card">
-<p class="actions"><a class="button" href="{{.Export}}">{{icon "export"}}<span>Export as CSV</span></a></p>
+<p class="actions"><a class="button" href="{{.Export}}">{{icon "export"}}<span>Export CSV</span></a></p>
 {{if .More}}<p class="note">These are the newest 500. The export holds them all; a narrower search shows the rest.</p>{{end}}
 <div class="scroll">
 <table>
   <thead>
-    <tr><th>Name</th><th>Company</th><th>US person</th><th>Site</th><th>Host</th><th>Check in</th><th>Check out</th><th>State</th></tr>
+    <tr><th>Guest</th><th>Company</th><th>U.S. person</th><th>Site</th><th>Host</th><th>Check-in</th><th>Check-out</th><th>Status</th></tr>
   </thead>
   <tbody>
     {{range .Rows}}

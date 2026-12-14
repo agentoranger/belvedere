@@ -195,9 +195,9 @@ func (h *Handler) certificateData(r *http.Request) certificatePage {
 	if leaf, chain := h.system.Served(); leaf != nil {
 		info := certs.Describe(leaf, chain)
 		page.Served, page.Covered = &info, certs.Covers(leaf, page.Here)
-		page.Until = info.Until.In(now.Zone()).Format("January 2, 2006")
+		page.Until = info.Until.In(now.Zone()).Format(dateLayout)
 		if info.From.After(h.now()) {
-			page.From = info.From.In(now.Zone()).Format("January 2, 2006")
+			page.From = info.From.In(now.Zone()).Format(dateLayout)
 		}
 		page.Days = int(info.Until.Sub(h.now()).Hours() / 24)
 	}
@@ -594,8 +594,8 @@ func (h *Handler) maintainDatabase(w http.ResponseWriter, r *http.Request, user 
 // again, which is when a new tuning takes effect.
 func (h *Handler) restartService(w http.ResponseWriter, r *http.Request, user store.User) {
 	changed(r, "restart")
-	h.say(w, r, http.StatusAccepted, user, "The service is restarting", message{
-		Text: "It will be back in a few seconds. Sessions and tablets are not affected.",
+	h.say(w, r, http.StatusAccepted, user, "The Service Is Restarting", message{
+		Text: "It will be back in a few seconds. Sessions and kiosks are not affected.",
 		Link: "/admin/database", LinkText: "Back to the database",
 	})
 	h.restart()

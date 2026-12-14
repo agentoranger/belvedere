@@ -365,9 +365,9 @@ func (s *Service) Failed() bool {
 func (s *Service) Notice() string {
 	switch settings := s.Settings(); {
 	case settings.Schedule == Off:
-		return "Backups are disabled. Visit records are stored only in this container."
+		return "Backups are disabled. Visit records are stored locally only."
 	case settings.Destination == Local:
-		return "Backups stay in this container. Visit records are stored only in this container."
+		return "Visit records and backups are stored locally only."
 	}
 	return ""
 }

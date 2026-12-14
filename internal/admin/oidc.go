@@ -97,7 +97,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, auth.ErrNoRole):
 		web.Note(ctx, slog.String("admin", id.Name), slog.String("refused", "neither app role"))
-		h.say(w, r, http.StatusForbidden, store.User{}, "Not allowed",
+		h.say(w, r, http.StatusForbidden, store.User{}, "Not Allowed",
 			message{Text: "Your account has no role in the visitor kiosk."})
 		return
 	case err != nil:
@@ -112,7 +112,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	web.Note(ctx, slog.String("admin", user.Name), slog.Int64("user", user.ID))
 	if user.Disabled {
 		web.Note(ctx, slog.String("refused", "the account is disabled"))
-		h.say(w, r, http.StatusForbidden, store.User{}, "Not allowed",
+		h.say(w, r, http.StatusForbidden, store.User{}, "Not Allowed",
 			message{Text: "Your account is disabled in the visitor kiosk."})
 		return
 	}

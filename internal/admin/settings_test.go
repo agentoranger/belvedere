@@ -74,7 +74,7 @@ func TestSites(t *testing.T) {
 	// assignment along.
 	there := f.local("there", store.RoleHost, "STL")
 	code, body = post("/admin/sites/NYC/remove", nil)
-	if code != http.StatusConflict || !strings.Contains(body, "A tablet is still registered at NYC.") {
+	if code != http.StatusConflict || !strings.Contains(body, "A kiosk is still registered at NYC.") {
 		t.Errorf("removing a site with a tablet: %d", code)
 	}
 	code, body = post("/admin/sites/STL/remove", nil)
@@ -151,7 +151,7 @@ func TestSettings(t *testing.T) {
 	if now := f.settings.Get(); now.Organization != "" || now.Address != nil || now.Retention != 0 {
 		t.Errorf("the emptied settings: %+v", now)
 	}
-	undecided := "No retention period is set, so no visitor&#39;s details are ever purged."
+	undecided := "No retention period is set, so no guest&#39;s details are ever purged."
 	if page := f.request("GET", "/admin/visits", session, nil).Body.String(); !strings.Contains(page, undecided) {
 		t.Error("an Administrator's page does not say that nothing is purged")
 	}
@@ -262,8 +262,8 @@ func TestTheHomePage(t *testing.T) {
 	f.local("nowhere", store.RoleHost)
 
 	page := f.request("GET", "/admin/", session, nil).Body.String()
-	for _, want := range []string{"<strong>1</strong><span>on site now</span>", "<strong>1</strong><span>checked in today</span>", "<strong>0</strong><span>still expected today</span>",
-		"Jane Doe", `<span class="tag">On site</span>`, "Thursday, December 10", "<td>NYC</td><td>1</td><td>1</td><td>0</td>", "<td>STL</td><td>0</td><td>0</td><td>0</td>",
+	for _, want := range []string{"<strong>1</strong><span>Currently on site</span>", "<strong>1</strong><span>Checked in today</span>", "<strong>0</strong><span>Still expected today</span>",
+		"Jane Doe", `<span class="tag">On site</span>`, "Dec 10, 2026", "<td>NYC</td><td>1</td><td>1</td><td>0</td>", "<td>STL</td><td>0</td><td>0</td><td>0</td>",
 		// An Administrator is shown the way to a working lobby, and what of it is done.
 		"Setup Checklist", "4 of 6 steps completed.", "Configure external backups", `action="/admin/setup/dismiss"`, `<a href="/admin/settings">Settings</a>`, `<a href="/admin/" aria-current="page">`} {
 		if !strings.Contains(page, want) {
@@ -273,11 +273,11 @@ func TestTheHomePage(t *testing.T) {
 
 	// A Host sees its own sites and no list of an Administrator's work.
 	here := f.request("GET", "/admin/", f.as("here"), nil).Body.String()
-	if !strings.Contains(here, "Jane Doe") || !strings.Contains(here, "<span>on site now</span>") || strings.Contains(here, "STL") || strings.Contains(here, "Setup Checklist") {
+	if !strings.Contains(here, "Jane Doe") || !strings.Contains(here, "<span>Currently on site</span>") || strings.Contains(here, "STL") || strings.Contains(here, "Setup Checklist") {
 		t.Error("the home page of the Host of the site")
 	}
 	there := f.request("GET", "/admin/", f.as("there"), nil).Body.String()
-	if strings.Contains(there, "Jane Doe") || strings.Contains(there, "NYC") || !strings.Contains(there, "<strong>0</strong><span>on site now</span>") || !strings.Contains(there, "Nobody has checked in yet, and nobody is expected.") {
+	if strings.Contains(there, "Jane Doe") || strings.Contains(there, "NYC") || !strings.Contains(there, "<strong>0</strong><span>Currently on site</span>") || !strings.Contains(there, "No visits or expected guests yet.") {
 		t.Error("the home page of the Host of another site")
 	}
 	nowhere := f.request("GET", "/admin/", f.as("nowhere"), nil).Body.String()
@@ -312,9 +312,9 @@ func TestTheHomePagesList(t *testing.T) {
 		// The three on site and the two expected today.
 		`<span class="tag">On site</span>`: 3, "Guest Five": 1, "Guest Three": 1, "<td>Today</td>": 2,
 		// Four of the five expected on a later day, and the two that ended.
-		"<td>Expected</td>": 6, "<td>Friday, December 11</td>": 4, "Gus Hall": 0,
+		"<td>Expected</td>": 6, "<td>Dec 11, 2026</td>": 4, "Gus Hall": 0,
 		"<td>Checked out</td>": 2, "Guest One": 1, "Guest Two": 1,
-		"Not listed": 0,
+		"additional guest": 0,
 	} {
 		if got := strings.Count(page, want); got != times {
 			t.Errorf("the list holds %q %d times, want %d", want, got, times)
@@ -332,7 +332,7 @@ func TestTheHomePagesList(t *testing.T) {
 	page = f.request("GET", "/admin/", session, nil).Body.String()
 	for want, times := range map[string]int{
 		`<span class="tag">On site</span>`: 50, "<td>Today</td>": 2, "<td>Expected</td>": 2,
-		"<td>Checked out</td>": 0, "Not listed: 1 more on site.": 1,
+		"<td>Checked out</td>": 0, "1 additional guest on site.": 1,
 	} {
 		if got := strings.Count(page, want); got != times {
 			t.Errorf("the list of a full day holds %q %d times, want %d", want, got, times)
@@ -353,7 +353,7 @@ func TestTheSetupChecklistIsDismissed(t *testing.T) {
 	if w := f.request("POST", "/admin/setup/dismiss", session, nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Setup checklist dismissed.`) {
 		t.Fatalf("dismissing the checklist: %d", w.Code)
 	}
-	if page := f.request("GET", "/admin/", session, nil).Body.String(); strings.Contains(page, "Setup Checklist") || !strings.Contains(page, "on site now") {
+	if page := f.request("GET", "/admin/", session, nil).Body.String(); strings.Contains(page, "Setup Checklist") || !strings.Contains(page, "Currently on site") {
 		t.Error("the home page after the checklist was dismissed")
 	}
 }

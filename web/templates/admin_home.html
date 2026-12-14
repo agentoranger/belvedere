@@ -17,19 +17,19 @@
 <div class="cards" id="day" data-live="30">
 <p class="lead">{{.Day}}</p>
 <div class="tiles">
-  <a class="tile" href="/admin/visits">{{icon "occupancy"}}<strong>{{.Here}}</strong><span>on site now</span></a>
-  <a class="tile" href="/admin/visits">{{icon "visitors"}}<strong>{{.Today}}</strong><span>checked in today</span></a>
-  <a class="tile" href="/admin/expected">{{icon "expected"}}<strong>{{.Expected}}</strong><span>still expected today</span></a>
+  <a class="tile" href="/admin/visits">{{icon "occupancy"}}<strong>{{.Here}}</strong><span>Currently on site</span></a>
+  <a class="tile" href="/admin/visits">{{icon "visitors"}}<strong>{{.Today}}</strong><span>Checked in today</span></a>
+  <a class="tile" href="/admin/expected">{{icon "expected"}}<strong>{{.Expected}}</strong><span>Still expected today</span></a>
 </div>
 
 <div class="columns">
 <section class="card">
-<h2>Visits</h2>
+<h2>Overview</h2>
 {{if .Rows}}
 <div class="scroll">
 <table>
   <thead>
-    <tr><th>Name</th><th>Host</th><th>When</th><th>State</th></tr>
+    <tr><th>Guest</th><th>Host</th><th>When</th><th>Status</th></tr>
   </thead>
   <tbody>
     {{range .Rows}}
@@ -43,14 +43,14 @@
 </table>
 </div>
 {{with .Cut}}<p class="note">{{.}}</p>{{end}}
-<p class="actions"><a href="/admin/visits">Search every visit</a></p>
+<p class="actions"><a href="/admin/visits">View all visits</a></p>
 {{else}}
-<p class="note">Nobody has checked in yet, and nobody is expected.</p>
+<p class="note">No visits or expected guests yet.</p>
 {{end}}
 </section>
 
 <section class="card">
-<h2>Today by Site</h2>
+<h2>Site Summary</h2>
 <div class="scroll">
 <table>
   <thead>
@@ -63,7 +63,7 @@
   </tbody>
 </table>
 </div>
-<p class="actions"><a class="button" href="/admin/expected">{{icon "invite"}}<span>Expect a guest</span></a></p>
+<p class="actions"><a class="button" href="/admin/expected">{{icon "invite"}}<span>Register guest</span></a></p>
 </section>
 </div>
 </div>

@@ -21,8 +21,8 @@ import (
 
 const (
 	host    = "visitor.example.com"
-	off     = "Backups are disabled. Visit records are stored only in this container."
-	noWhere = "Backups stay in this container. Visit records are stored only in this container."
+	off     = "Backups are disabled. Visit records are stored locally only."
+	noWhere = "Visit records and backups are stored locally only."
 )
 
 var (
@@ -277,7 +277,7 @@ func TestBackUpNow(t *testing.T) {
 		t.Fatalf("back up now: %d %s", w.Code, w.Body)
 	}
 	page := f.backupPage(session)
-	for _, want := range []string{"It worked.", "<code>kiosk@backup.example.com:backups/visitor/visitor-thursday.db</code>", "<dd>SSH</dd>", "Dec 10, 2026 12:00:00 PM EST"} {
+	for _, want := range []string{"It worked.", "<code>kiosk@backup.example.com:backups/visitor/visitor-thursday.db</code>", "<dd>SSH</dd>", "Dec 10, 2026, 12:00:00 PM EST"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page after a backup lacks %q", want)
 		}
@@ -461,7 +461,7 @@ func TestRestoreFromAFile(t *testing.T) {
 	// The snapshot itself is taken. The host name is no secret, and its
 	// case is not held against whoever types it.
 	w := f.upload(session, " Visitor.Example.COM ", snapshot)
-	if w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), "Replacing the database") || f.restarts != 1 {
+	if w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), "Replacing the Database") || f.restarts != 1 {
 		t.Fatalf("the restore: %d, %d restarts: %s", w.Code, f.restarts, w.Body)
 	}
 	if !strings.Contains(f.logs.String(), `"admin":"admin@example.com","user":1,"staged":"restore"`) {

@@ -340,7 +340,7 @@ func (l *Live) RemoveSite(ctx context.Context, code string, now time.Time) error
 	return l.change(ctx, func() error {
 		err := l.store.RemoveSite(ctx, code, now)
 		if errors.Is(err, store.ErrInUse) {
-			return Problem("A tablet is still registered at " + code + ". Revoke it on the Kiosks page first.")
+			return Problem("A kiosk is still registered at " + code + ". Revoke it on the Kiosks page first.")
 		}
 		return err
 	})

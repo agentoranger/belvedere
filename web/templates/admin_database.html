@@ -32,7 +32,7 @@
 <form method="post" action="/admin/database" class="stack wide" data-guard>
   <fieldset>
     <legend>How sure a write is before it is answered (synchronous)</legend>
-    <label class="choice"><input type="radio" name="synchronous" value="FULL"{{if eq .Next.Synchronous "FULL"}} checked{{end}}> FULL <small>Recommended. Every check-in is on the disk before the tablet says so.</small></label>
+    <label class="choice"><input type="radio" name="synchronous" value="FULL"{{if eq .Next.Synchronous "FULL"}} checked{{end}}> FULL <small>Recommended. Every check-in is on the disk before the kiosk says so.</small></label>
     <label class="choice"><input type="radio" name="synchronous" value="EXTRA"{{if eq .Next.Synchronous "EXTRA"}} checked{{end}}> EXTRA <small>As FULL, and the folder is synced as well. Slightly slower, for a file system that is not trusted to do it.</small></label>
     <label class="choice"><input type="radio" name="synchronous" value="NORMAL"{{if eq .Next.Synchronous "NORMAL"}} checked{{end}}> NORMAL <small>Faster. A power cut can lose the last moments of visits, though it never damages the file.</small></label>
   </fieldset>
@@ -50,7 +50,7 @@
 </form>
 {{if .Differs}}
 <p class="notice">What is saved differs from what the database is open with. It takes effect when the service starts again.</p>
-<form method="post" action="/admin/database/restart"><button data-confirm="Restart the service now? Staff pages and tablets wait a few seconds for it.">{{icon "sync"}}<span>Restart the service now</span></button></form>
+<form method="post" action="/admin/database/restart"><button data-confirm="Restart the service now? Staff pages and kiosks wait a few seconds for it.">{{icon "sync"}}<span>Restart the service now</span></button></form>
 {{end}}
 </section>
 
@@ -71,7 +71,7 @@
 <h2>Fixed Configuration</h2>
 <dl>
   <dt>Write-ahead log</dt><dd>{{if eq .Facts.Journal "WAL"}}On{{else}}{{.Facts.Journal}}{{end}}. Reads never wait for a write, and a snapshot is taken while the lobby works.</dd>
-  <dt>Secure delete</dt><dd>{{if .Facts.SecureDelete}}On{{else}}Off{{end}}. A purged visitor's details are overwritten in the file, not only unlinked. The retention promise depends on it.</dd>
+  <dt>Secure delete</dt><dd>{{if .Facts.SecureDelete}}On{{else}}Off{{end}}. A purged guest's details are overwritten in the file, not only unlinked. The retention promise depends on it.</dd>
   <dt>Foreign keys</dt><dd>{{if .Facts.ForeignKeys}}On{{else}}Off{{end}}. A user's sites and sessions go when the user does.</dd>
   <dt>One writer</dt><dd>All writes queue on one connection inside the service, so none ever meets a lock.</dd>
 </dl>

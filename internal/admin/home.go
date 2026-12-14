@@ -32,9 +32,6 @@ const (
 	listRows  = 12
 )
 
-// dayLayout is a day as the home page writes it.
-const dayLayout = "Monday, January 2"
-
 // homeRow is one line of the home page's list: a visit, or an expected
 // guest.
 type homeRow struct {
@@ -72,7 +69,7 @@ func (h *Handler) home(w http.ResponseWriter, r *http.Request, user store.User) 
 func (h *Handler) showHome(w http.ResponseWriter, r *http.Request, user store.User, said string) {
 	ctx, now := r.Context(), h.now()
 	sites := h.sitesOf(user)
-	page := homePage{NoSites: len(sites) == 0, Unassigned: !user.Administrator(), Day: now.In(h.settings.Get().Zone()).Format(dayLayout)}
+	page := homePage{NoSites: len(sites) == 0, Unassigned: !user.Administrator(), Day: now.In(h.settings.Get().Zone()).Format(dateLayout)}
 	// The list reads the open visits since the earliest midnight of the
 	// sites, and each site's own day says which of its expected guests
 	// come today.
@@ -152,10 +149,7 @@ func (h *Handler) list(ctx context.Context, page *homePage, sites []string, sinc
 		for _, e := range list[:max(0, min(len(list), most))] {
 			when := "Today"
 			if e.Day != today[e.Site] {
-				when = e.Day
-				if day, err := time.Parse(time.DateOnly, e.Day); err == nil {
-					when = day.Format(dayLayout)
-				}
+				when = date(e.Day)
 			}
 			page.Rows = append(page.Rows, homeRow{Link: "/admin/expected", Name: e.Name, Host: e.Host, When: when, State: "Expected"})
 		}
@@ -171,15 +165,22 @@ func (h *Handler) list(ctx context.Context, page *homePage, sites []string, sinc
 	}
 	var cut []string
 	if more := page.Here - open; more > 0 {
-		cut = append(cut, fmt.Sprintf("%d more on site", more))
+		cut = append(cut, additional(more, "on site"))
 	}
 	if more := len(coming) - listMost; more > 0 {
-		cut = append(cut, fmt.Sprintf("%d more expected today", more))
+		cut = append(cut, additional(more, "expected"))
 	}
-	if len(cut) > 0 {
-		page.Cut = "Not listed: " + strings.Join(cut, ", ") + "."
-	}
+	page.Cut = strings.Join(cut, " ")
 	return nil
+}
+
+// additional says how many guests of a kind the list has no room for.
+func additional(count int, kind string) string {
+	guests := "guests"
+	if count == 1 {
+		guests = "guest"
+	}
+	return fmt.Sprintf("%d additional %s %s.", count, guests, kind)
 }
 
 // dismissSetup takes the setup checklist off the home page for good, for
@@ -210,13 +211,13 @@ func (h *Handler) steps(r *http.Request, user store.User) ([]todo, error) {
 	steps := []todo{
 		{Text: "Configure your organization name", Link: "/admin/settings", LinkText: "Settings", Done: now.Organization != ""},
 		{Text: "Configure a site and its time zone", Link: "/admin/sites", LinkText: "Sites", Done: len(now.Sites) > 0},
-		{Text: "Publish the visitor agreement", Link: "/admin/nda", LinkText: "NDA text", Done: published},
+		{Text: "Publish the guest agreement", Link: "/admin/nda", LinkText: "NDA Text", Done: published},
 		{Text: "Register and enroll a kiosk device", Link: "/admin/kiosks", LinkText: "Kiosks", Done: enrolled},
-		{Text: "Configure the visitor data retention policy", Link: "/admin/settings", LinkText: "Settings", Done: now.Retention > 0},
+		{Text: "Configure the guest data retention policy", Link: "/admin/settings", LinkText: "Settings", Done: now.Retention > 0},
 		{Text: "Configure external backups", Link: "/admin/backup", LinkText: "Backups", Done: h.backup.Notice() == ""},
 	}
 	if user.SignsInWithAPassword() {
-		steps = append(steps, todo{Text: "Enable two-factor authentication for your account", Link: "/admin/account", LinkText: "Your account", Done: len(user.TOTPKey) > 0})
+		steps = append(steps, todo{Text: "Enable two-factor authentication for your account", Link: "/admin/account", LinkText: "Your Account", Done: len(user.TOTPKey) > 0})
 	}
 	return steps, nil
 }

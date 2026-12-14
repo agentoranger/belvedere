@@ -11,7 +11,7 @@
 <section class="card">
 <h2>Verify Integrity</h2>
 <form method="post" action="/admin/verify" class="stack wide">
-  <p class="note">Verify checks every link of the chain, every visitor's details against their check-in, that details are missing only where a purge says so, and every NDA text against the event of its publishing. To compare with a head recorded earlier, enter it; otherwise leave both empty.</p>
+  <p class="note">Verify checks every link of the chain, every guest's details against their check-in, that details are missing only where a purge says so, and every NDA text against the event of its publishing. To compare with a head recorded earlier, enter it; otherwise leave both empty.</p>
   <div class="filters">
     <label>Recorded event <input name="seq" inputmode="numeric" value="{{.Seq}}"></label>
     <label class="grow">Recorded hash <input name="hash" size="64" maxlength="64" spellcheck="false" value="{{.Hash}}"></label>
@@ -20,7 +20,7 @@
 </form>
 {{if .Ran}}
 {{if .Report.OK}}
-<p class="ok" role="status">The record is whole: {{.Report.Events}} events, every link of the chain and every visitor's details as they were written.{{if .Recorded}} It still contains the recorded head.{{end}}</p>
+<p class="ok" role="status">The record is whole: {{.Report.Events}} events, every link of the chain and every guest's details as they were written.{{if .Recorded}} It still contains the recorded head.{{end}}</p>
 {{else}}
 <div class="problem" role="alert">
   <p>The record failed verification: {{.Report.Total}} {{if eq .Report.Total 1}}problem{{else}}problems{{end}} in {{.Report.Events}} events.</p>

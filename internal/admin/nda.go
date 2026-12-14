@@ -84,7 +84,7 @@ func (h *Handler) publishNDA(w http.ResponseWriter, r *http.Request, user store.
 			return
 		}
 		web.Note(r.Context(), slog.Int64("nda", published.ID))
-		status, said, draft = http.StatusOK, "Version "+strconv.FormatInt(published.ID, 10)+" published. Tablets update within a minute.", ""
+		status, said, draft = http.StatusOK, "Version "+strconv.FormatInt(published.ID, 10)+" published. Kiosks update within a minute.", ""
 	}
 	page, err := h.ndaData(r)
 	if err != nil {

@@ -1,5 +1,5 @@
 {{define "content"}}
-<p class="lead">The look of the staff pages and of every tablet: three colors for light, three for dark, and a few choices of style. Every other color on a page is mixed from those three. Below them, what the tablet's first page shows: your logo, a welcome message and a background.</p>
+<p class="lead">The look of the staff pages and of every kiosk: three colors for light, three for dark, and a few choices of style. Every other color on a page is mixed from those three. Below them, what the kiosk's first page shows: your logo, a welcome message and a background.</p>
 
 <section class="card">
 <h2>Themes</h2>
@@ -83,7 +83,7 @@
 <section class="card">
 <h2>Welcome Message</h2>
 <form method="post" action="/admin/appearance/welcome" class="stack wide" data-guard>
-  <label>The line under the logo on the tablet's first page <input name="welcome" value="{{.Welcome}}" maxlength="200" autocomplete="off"></label>
+  <label>The line under the logo on the kiosk's first page <input name="welcome" value="{{.Welcome}}" maxlength="200" autocomplete="off"></label>
   <p class="note">Leave it empty for none: the page then shows no line and keeps no room for one.</p>
   <button class="primary">{{icon "save"}}<span>Save message</span></button>
 </form>
@@ -113,7 +113,7 @@
 <form method="post" action="/admin/appearance/media/remove" class="filters">
   <input type="hidden" name="slot" value="{{.Slot}}">
   <span class="note">{{.File.Type}}, {{.Size}}</span>
-  <button data-confirm="Remove this file? The tablets stop showing it within a minute.">{{icon "deny"}}<span>Remove</span></button>
+  <button data-confirm="Remove this file? The kiosks stop showing it within a minute.">{{icon "deny"}}<span>Remove</span></button>
 </form>
 {{end}}
 <p class="note">{{.Note}}</p>

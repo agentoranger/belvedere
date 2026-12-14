@@ -28,11 +28,12 @@ type expectedForm struct {
 	USPerson string
 }
 
-// expectedRow is one line of the list. Answer is the host's answer to the
-// US person question in words, and empty where the guest is asked.
+// expectedRow is one line of the list. Date is the day of the visit as the
+// pages write a day, and Answer the host's answer to the US person question
+// in words, empty where the guest is asked.
 type expectedRow struct {
 	store.Expected
-	Answer string
+	Date, Answer string
 }
 
 type expectedPage struct {
@@ -69,7 +70,7 @@ func (h *Handler) expectedData(r *http.Request, user store.User) (expectedPage, 
 	}
 	list, err := h.store.ExpectedGuests(r.Context(), sites)
 	for _, e := range list {
-		row := expectedRow{Expected: e}
+		row := expectedRow{Expected: e, Date: date(e.Day)}
 		if e.USPerson != nil {
 			row.Answer = yesNo(*e.USPerson)
 		}
@@ -116,12 +117,12 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 	case err != nil:
 		problem = "The form is invalid. Reload the page and try again."
 	case !slices.Contains([]string{"", "yes", "no"}, form.USPerson):
-		problem = "The US person answer must be Yes, No or left to the guest."
+		problem = "The U.S. person answer must be Yes, No or left to the guest."
 	default:
 		// Days in this form sort as they follow each other.
 		first, last := days(site, h.now())
 		if _, err := time.Parse(time.DateOnly, form.Day); err != nil || form.Day < first || form.Day > last {
-			problem = "The day must be between today and 90 days from now."
+			problem = "The visit date must be between today and 90 days from now."
 		}
 	}
 	if problem == "" {
@@ -150,7 +151,7 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		h.reply(w, r, http.StatusBadRequest, "expected", user, page, problem)
 		return
 	}
-	h.reply(w, r, http.StatusOK, "expected", user, page, detail.Name+" is expected.")
+	h.reply(w, r, http.StatusOK, "expected", user, page, "Guest registered.")
 }
 
 // removeExpected takes back an expected guest that was not used. One of a
@@ -168,10 +169,10 @@ func (h *Handler) removeExpected(w http.ResponseWriter, r *http.Request, user st
 	if err == nil {
 		err = h.store.RemoveExpected(r.Context(), id)
 	}
-	code, said := http.StatusOK, guest.Name+" is no longer expected."
+	code, said := http.StatusOK, "Registration removed."
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		code, said = http.StatusNotFound, "That guest is no longer on the list."
+		code, said = http.StatusNotFound, "That guest is no longer expected."
 	case err != nil:
 		h.fail(w, r, err)
 		return

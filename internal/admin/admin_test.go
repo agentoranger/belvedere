@@ -709,7 +709,7 @@ func TestSearch(t *testing.T) {
 		return w.Body.String()
 	}
 	all := rows("/admin/visits")
-	for _, want := range []string{"Jane Doe", "Raj Patel", "&lt;b&gt;Mallory&lt;/b&gt;", "Checked out", "Dec 10, 2026 12:00:00 PM EST", "Dec 10, 2026 1:00:00 PM EST", "/admin/visits/" + id(1)} {
+	for _, want := range []string{"Jane Doe", "Raj Patel", "&lt;b&gt;Mallory&lt;/b&gt;", "Checked out", "Dec 10, 2026, 12:00:00 PM EST", "Dec 10, 2026, 1:00:00 PM EST", "/admin/visits/" + id(1)} {
 		if !strings.Contains(all, want) {
 			t.Errorf("the list lacks %q", want)
 		}
@@ -776,11 +776,11 @@ func TestTheVisitRecord(t *testing.T) {
 	w := f.request("GET", "/admin/visits/"+id(1), session, nil)
 	body := w.Body.String()
 	for _, want := range []string{
-		"Jane Doe of Acme agreed to NDA version 1 at NYC on Dec 10, 2026 12:00:00 PM EST.",
+		"Jane Doe of Acme agreed to NDA version 1 at NYC on Dec 10, 2026, 12:00:00 PM EST.",
 		"<p>Keep it confidential.</p>", "<p>All of it.</p>",
 		f.nda.SHA256, "first@example.com",
 		"guest@example.org", "Sam Host", "Meeting", "Front lobby (kiosk 1)",
-		"Checked out, Dec 10, 2026 2:00:00 PM EST",
+		"Checked out, Dec 10, 2026, 2:00:00 PM EST",
 		record.Events[0].RowHash, record.Events[1].RowHash, record.Events[0].DetailDigest,
 		"Checked in and agreed to the NDA",
 	} {
@@ -874,7 +874,7 @@ func TestExport(t *testing.T) {
 		}
 	}
 	// The visit the service closed is never shown as a guest's check-out.
-	if jane[10] != "Closed by the system" || jane[2] != "2026-12-08T12:00:00-05:00" || jane[11] != "2026-12-09T13:00:00-05:00" {
+	if jane[10] != "Closed by system" || jane[2] != "2026-12-08T12:00:00-05:00" || jane[11] != "2026-12-09T13:00:00-05:00" {
 		t.Errorf("state and times: %q", jane)
 	}
 	if !strings.Contains(f.logs.String(), `"exported":3`) {
@@ -925,7 +925,7 @@ func TestPublishingAnNDAText(t *testing.T) {
 	}
 	// A text over the request limit is refused whole, not cut.
 	long := f.request("POST", "/admin/nda", session, url.Values{"text": {strings.Repeat("a", web.MaxBody)}})
-	if long.Code != http.StatusRequestEntityTooLarge || !strings.Contains(long.Body.String(), "Nothing was changed") {
+	if long.Code != http.StatusRequestEntityTooLarge || !strings.Contains(long.Body.String(), "Nothing Was Changed") {
 		t.Errorf("a text over the limit: %d", long.Code)
 	}
 	if list, _ := f.store.NDAs(t.Context()); len(list) != 2 {
@@ -945,7 +945,7 @@ func TestKiosks(t *testing.T) {
 	code := found[1]
 	// The code is on that one answer and nowhere after it.
 	list := f.request("GET", "/admin/kiosks", session, nil).Body.String()
-	if strings.Contains(list, code) || strings.Contains(f.logs.String(), code) || !strings.Contains(list, "Waiting for its code until Dec 10, 2026 11:10:00 AM CST") {
+	if strings.Contains(list, code) || strings.Contains(f.logs.String(), code) || !strings.Contains(list, "Waiting for its code until Dec 10, 2026, 11:10:00 AM CST") {
 		t.Errorf("the list: %s", list)
 	}
 	token, err := f.store.Enroll(t.Context(), code, f.now)

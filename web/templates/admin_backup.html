@@ -87,7 +87,7 @@
 <div class="columns">
 <section class="card risky">
 <h2>Restore</h2>
-<p class="note">A restore replaces the whole database with a snapshot, its sites, settings and look included. The tablets enrolled here stay enrolled, and one that was revoked stays revoked, so no kiosk is added again. The file is checked first and refused unless it is a whole kiosk database whose record passes Verify. The database it replaces is kept on the container for seven days, the new record starts with an event that names the old one, and the service's log names you. The service restarts, and every admin signs in again.</p>
+<p class="note">A restore replaces the whole database with a snapshot, its sites, settings and look included. The kiosks enrolled here stay enrolled, and one that was revoked stays revoked, so none is registered again. The file is checked first and refused unless it is a whole kiosk database whose record passes Verify. The database it replaces is kept on the container for seven days, the new record starts with an event that names the old one, and the service's log names you. The service restarts, and every admin signs in again.</p>
 <form method="post" action="/admin/backup/restore" enctype="multipart/form-data" class="stack">
   <label><span>Type <code>{{.Host}}</code> to confirm</span> <input name="confirm" required pattern="{{.HostPattern}}" autocomplete="off" spellcheck="false"></label>
   <label>The snapshot file <input type="file" name="file" required></label>

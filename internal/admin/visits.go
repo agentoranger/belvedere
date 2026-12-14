@@ -55,14 +55,14 @@ func (h *Handler) filter(r *http.Request, user store.User) (search, store.Filter
 	if s.From != "" {
 		from, err := time.ParseInLocation(time.DateOnly, s.From, zone)
 		if err != nil {
-			return s, f, errors.New("the From date is invalid")
+			return s, f, errors.New("the start date is invalid")
 		}
 		f.From = from
 	}
 	if s.To != "" {
 		to, err := time.ParseInLocation(time.DateOnly, s.To, zone)
 		if err != nil {
-			return s, f, errors.New("the To date is invalid")
+			return s, f, errors.New("the end date is invalid")
 		}
 		f.To = to.AddDate(0, 0, 1)
 	}
@@ -110,9 +110,9 @@ func stateWords(v store.Visit) string {
 	case store.StateClosedByStaff:
 		return "Closed by staff"
 	case store.StateClosedBySystem:
-		return "Closed by the system"
+		return "Closed by system"
 	default:
-		return "Open"
+		return "On site"
 	}
 }
 
@@ -179,8 +179,8 @@ var eventWords = map[visit.EventType]string{
 	visit.CheckIn:        "Checked in and agreed to the NDA",
 	visit.CheckOut:       "Checked out",
 	visit.CheckOutUndone: "Check-out undone",
-	visit.StaffCheckOut:  "Closed by staff, for a guest who left without the tablet",
-	visit.AutoClose:      "Closed by the system",
+	visit.StaffCheckOut:  "Closed by staff, for a guest who left without checking out",
+	visit.AutoClose:      "Closed by system",
 	visit.Purge:          "Details purged at the end of the retention period",
 }
 
@@ -204,7 +204,7 @@ func (h *Handler) showRecord(w http.ResponseWriter, r *http.Request, user store.
 		err = store.ErrNotFound
 	}
 	if errors.Is(err, store.ErrNotFound) {
-		h.say(w, r, http.StatusNotFound, user, "Visit not found", message{Text: "No visit has that ID.", Link: "/admin/visits", LinkText: "Back to the visits"})
+		h.say(w, r, http.StatusNotFound, user, "Visit Not Found", message{Text: "No visit has that ID.", Link: "/admin/visits", LinkText: "Back to the visits"})
 		return
 	}
 	if err != nil {
@@ -298,7 +298,7 @@ func (h *Handler) export(w http.ResponseWriter, r *http.Request, user store.User
 	bePatient(w)
 	s, f, err := h.filter(r, user)
 	if err != nil {
-		h.say(w, r, http.StatusBadRequest, user, "Export failed", message{Text: "Invalid search: " + err.Error() + ".", Link: "/admin/visits", LinkText: "Back to the visits"})
+		h.say(w, r, http.StatusBadRequest, user, "Export Failed", message{Text: "Invalid search: " + err.Error() + ".", Link: "/admin/visits", LinkText: "Back to the visits"})
 		return
 	}
 	list, err := h.store.Visits(r.Context(), f)

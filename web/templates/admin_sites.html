@@ -1,5 +1,5 @@
 {{define "content"}}
-<p class="lead">A site is one building with a lobby. Its code is what the record, a tablet and a Host's access name it by, and its time zone decides when its day begins and ends.</p>
+<p class="lead">A site is one building with a lobby. Its code is what the record, a kiosk and a Host's access name it by, and its time zone decides when its day begins and ends.</p>
 
 <section class="card">
 <h2>Add Site</h2>
@@ -19,7 +19,7 @@
 <div class="scroll">
 <table>
   <thead>
-    <tr><th>Code</th><th>Name and time zone</th><th>There now</th><th>Tablets</th><th></th></tr>
+    <tr><th>Code</th><th>Name and time zone</th><th>On site</th><th>Kiosks</th><th></th></tr>
   </thead>
   <tbody>
     {{range .Rows}}
@@ -41,9 +41,9 @@
   </tbody>
 </table>
 </div>
-<p class="note">The first site's clock is the one the backup schedule runs on. A site with a registered tablet cannot be removed. Removing a site keeps its visits in the record, and takes away its expected guests and every Host's assignment to it.</p>
+<p class="note">The first site's clock is the one the backup schedule runs on. A site with a registered kiosk cannot be removed. Removing a site keeps its visits in the record, and takes away its expected guests and every Host's assignment to it.</p>
 {{else}}
-<p class="note">There is no site yet. Until there is one, no tablet can be registered and nobody can check in.</p>
+<p class="note">There is no site yet. Until there is one, no kiosk can be registered and nobody can check in.</p>
 {{end}}
 </section>
 {{end}}
