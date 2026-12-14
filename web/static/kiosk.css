@@ -356,6 +356,16 @@ footer {
   text-align: end;
 }
 
+/* The application's logo, on the page a kiosk shows to staff. It is shown
+   as it was drawn: nothing of the look is applied to it, and the look's
+   mode chooses between its two drawings. */
+.belvedere {
+  display: block;
+  inline-size: auto;
+  max-inline-size: 100%;
+  block-size: 3.5rem;
+}
+
 /* A screen follows another in a short fade. The script starts none where
    the device asks for less motion. */
 ::view-transition-old(root),

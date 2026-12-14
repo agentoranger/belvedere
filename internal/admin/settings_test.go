@@ -107,7 +107,7 @@ func TestSettings(t *testing.T) {
 	w := f.request("POST", "/admin/settings", session, url.Values{"organization": {" Example   Aerospace "}, "address": {"https://desk.example.com/"}, "retention": {"90"}})
 	body := w.Body.String()
 	if w.Code != http.StatusOK || !strings.Contains(body, "Settings saved.") || !strings.Contains(body, "<title>Settings - Example Aerospace</title>") ||
-		!strings.Contains(body, "<strong>Example Aerospace</strong>") {
+		!strings.Contains(body, "<small>Example Aerospace</small>") {
 		t.Errorf("saving: %d", w.Code)
 	}
 	now := f.settings.Get()

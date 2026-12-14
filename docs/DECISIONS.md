@@ -56,7 +56,8 @@ Never to be done: the database in a Git repository. History would keep every pur
 ### The tablet
 
 - **A check-out that cannot be done never says why.** Another site's visit, another day's, a closed one and one that does not exist all answer alike, so the tablet learns nothing.
-- **A page load is four requests:** the document, one stylesheet, one module and the icon. Without the icon's link a browser asks for `/favicon.ico` anyway.
+- **A page load is four requests:** the document, one stylesheet, one module and the icon. Without the icon's link a browser asks for `/favicon.ico` anyway. The icon has a drawing for a light browser and one for a dark one, and the browser asks for the one that suits it.
+- **The guest's page has no logo of the application.** It would be a request more on the one page whose budget is three, and the lobby is the organization's: its logo is the one a guest sees. The application's logo is on the pages staff see, the attention page among them.
 - **A page's hour is counted from its load,** not from the last touch: a lobby that is never idle for an hour would keep yesterday's names.
 - **A background makes each screen a card.** Text straight on a photograph cannot be held to the contrast the look was checked for.
 - **A background video plays on every device,** also one that asks for fewer animations: hidden there, it left a bare page with no word of why.
@@ -111,6 +112,7 @@ Never to be done: the database in a Git repository. History would keep every pur
 - **The staff pages are one table,** `pages` in `internal/admin`: a new page is a row, a template and its routes. What a page says about a change, the problem or that it was made, is one embedded type. The helpers that show a page again stay each page's own: each builds its page from different things, and one generic helper would only move that difference into its arguments.
 
 - **One vendor prefix.** The pages are written without them, and a test holds both stylesheets to it. The tablet's `-webkit-tap-highlight-color` is the exception: a tablet's browser flashes every tap without it, and no standard property takes the flash away. The staff pages had two, a font name that `system-ui` covers and a text-size rule for a phone turned on its side, and lost both.
+- **The application's logo is a file and not part of the theme.** The icons are drawn in an installation's colors, since they are furniture. The logo is the application's own face and looks the same on every installation, so it is served as the image it was provided as, and the two drawings it comes in follow the look's mode by the rule the organization's logo already had. On the sign-in page's colored half stands the mark and not the logo: the accent is dark in one palette and light in another, and the name's letters are drawn for one ground, while the penguin reads on both.
 
 ### The container and root's run
 

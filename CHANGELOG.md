@@ -2,6 +2,14 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## Unreleased
+
+### Changed
+
+- **Staff pages:** the application's logo, a penguin beside the name Belvedere, stands at the head of the navigation and on the Sign In page, with the organization's name under it. The badge and the words Front desk are gone. The colored half of the Sign In page shows the penguin over Self-hosted guest management. At your service.
+- **Every page:** the browser's icon is the penguin, in a drawing for a light browser and one for a dark one.
+- **Kiosks:** the page a kiosk shows when it needs attention carries the logo. The page a guest uses is as it was.
+
 ## v0.13.0 (2026-12-13)
 
 ### Added

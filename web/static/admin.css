@@ -90,38 +90,31 @@ code {
 }
 
 .brand {
-  display: flex;
-  align-items: center;
-  gap: .7rem;
+  display: grid;
+  gap: .3rem;
   padding: .2rem .55rem;
   color: var(--ink);
   text-decoration: none;
 
-  & .icon {
-    inline-size: 2.1rem;
-    block-size: 2.1rem;
-  }
-
-  & span {
-    display: grid;
-    min-inline-size: 0;
-  }
-
-  & strong {
+  & small {
     overflow: hidden;
-    font-size: 1.02rem;
-    line-height: 1.25;
+    color: var(--muted);
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  & small {
-    color: var(--muted);
   }
 
   &:hover {
     color: var(--ink);
   }
+}
+
+/* The application's logo is shown as it was drawn: nothing of the look is
+   applied to it, and the look's mode chooses between its two drawings. */
+.belvedere {
+  display: block;
+  inline-size: auto;
+  max-inline-size: 100%;
+  block-size: 2.4rem;
 }
 
 .side nav {
@@ -1060,6 +1053,14 @@ code.key {
   & .stack > button {
     justify-self: stretch;
   }
+
+  & .brand {
+    padding-inline: 0;
+  }
+
+  & .belvedere {
+    block-size: 3.4rem;
+  }
 }
 
 .or {
@@ -1093,6 +1094,20 @@ code.key {
     font-weight: 700;
     line-height: 1.1;
     letter-spacing: -.02em;
+  }
+
+  /* The line under it is the application's own, said quietly. */
+  & p + p {
+    max-inline-size: none;
+    margin-block-start: -1.2rem;
+    font-size: clamp(1.1rem, 1.7vw, 1.5rem);
+    font-weight: 400;
+    letter-spacing: 0;
+  }
+
+  & img {
+    inline-size: clamp(6rem, 12vw, 10rem);
+    block-size: auto;
   }
 
   & div {

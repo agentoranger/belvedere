@@ -169,7 +169,7 @@ func New(o Options) (*Handler, error) {
 		nav:       navigation(),
 	}
 	for _, p := range pages {
-		parsed, err := template.New("").Funcs(template.FuncMap{"icon": o.Icon}).ParseFS(o.Templates, "admin_layout.html", "admin_"+p.name+".html")
+		parsed, err := template.New("").Funcs(template.FuncMap{"icon": o.Icon}).ParseFS(o.Templates, "brand.html", "admin_layout.html", "admin_"+p.name+".html")
 		if err != nil {
 			return nil, fmt.Errorf("admin templates: %w", err)
 		}
@@ -343,7 +343,11 @@ type view struct {
 	// Styles is where the stylesheet is, under the name of the look.
 	Styles string
 	// Organization is whose installation this is, or what stands in for it.
+	// Place is the name alone, empty where none is set: it stands under the
+	// application's logo, whose variant Mode chooses.
 	Organization string
+	Place        string
+	Mode         string
 	// Nav is the navigation, and Section the entry that is marked: the
 	// page's own, or the one it stands under.
 	Nav     []navGroup
@@ -411,7 +415,7 @@ func (h *Handler) show(w http.ResponseWriter, r *http.Request, code int, name, t
 	}
 	held := h.owes(user)
 	v := view{
-		Title: title, Static: h.static, Styles: "/look/" + now.Look, Organization: now.Headline(), Nav: h.nav, Section: section, Page: page,
+		Title: title, Static: h.static, Styles: "/look/" + now.Look, Organization: now.Headline(), Place: now.Organization, Mode: now.Mode, Nav: h.nav, Section: section, Page: page,
 		User: user.Name, Administrator: user.Administrator(), Account: user.SignsInWithAPassword(), Held: held, Path: h.info[name].path,
 	}
 	if code >= http.StatusBadRequest {

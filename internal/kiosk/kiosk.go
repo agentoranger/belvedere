@@ -105,7 +105,7 @@ type Handler struct {
 
 // New returns the kiosk routes.
 func New(o Options) (*Handler, error) {
-	templates, err := template.New("").Funcs(template.FuncMap{"icon": o.Icon}).ParseFS(o.Templates, "kiosk.html", "attention.html")
+	templates, err := template.New("").Funcs(template.FuncMap{"icon": o.Icon}).ParseFS(o.Templates, "brand.html", "kiosk.html", "attention.html")
 	if err != nil {
 		return nil, fmt.Errorf("kiosk templates: %w", err)
 	}

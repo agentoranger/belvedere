@@ -45,6 +45,9 @@ type kioskPage struct {
 // attentionPage is what the attention page is rendered with.
 type attentionPage struct {
 	Static string
+	// Mode is the mode the look is held to, which chooses the drawing of
+	// the application's logo.
+	Mode   string
 	Styles string
 	// Enroll is true on a device that is not enrolled: the page then holds
 	// the field for the one-time code.
@@ -74,7 +77,7 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, name string, da
 // attention and shows nothing else.
 func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 	now := h.settings.Get()
-	attention := attentionPage{Static: h.static, Styles: "/look/" + now.Look}
+	attention := attentionPage{Static: h.static, Mode: now.Mode, Styles: "/look/" + now.Look}
 	d, err := h.device(r)
 	switch {
 	case errors.Is(err, store.ErrNotFound):

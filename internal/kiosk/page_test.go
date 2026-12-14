@@ -154,7 +154,8 @@ func TestThePagesHoldNothingInline(t *testing.T) {
 
 // The performance budgets that need no browser: three requests for a page
 // load (the document, one stylesheet, one module; the icon is the browser's
-// own fourth, once), and under 100 KB in all before any compression with
+// own fourth, once, in the one of its two drawings that suits the device),
+// and under 100 KB in all before any compression with
 // the most names a page suggests. The script's budget of lines is held
 // where both scripts are, in the web package.
 func TestTheKioskPageIsSmall(t *testing.T) {
@@ -173,8 +174,8 @@ func TestTheKioskPageIsSmall(t *testing.T) {
 	}
 	total := len(page)
 	loads := regexp.MustCompile(`(?:src|href)="(/(?:static|look)/[^"]+)"`).FindAllStringSubmatch(page, -1)
-	if len(loads) != 3 {
-		t.Fatalf("the page loads %d files, want the icon, one stylesheet and one module", len(loads))
+	if len(loads) != 4 {
+		t.Fatalf("the page loads %d files, want the icon's two drawings, one stylesheet and one module", len(loads))
 	}
 	for _, load := range loads {
 		code, body, header := f.get(load[1], "")

@@ -1,0 +1,6 @@
+{{/* The application's own marks, the same on every page. Each takes the
+page's data, which names Static, where the files are, and Mode, the mode
+the look is held to. */}}
+{{define "icons"}}<link rel="icon" href="{{.Static}}/belvedere-mark-light.svg" media="(prefers-color-scheme: light)">
+<link rel="icon" href="{{.Static}}/belvedere-mark-dark.svg" media="(prefers-color-scheme: dark)">{{end}}
+{{define "logo"}}<picture>{{if eq .Mode "auto"}}<source srcset="{{.Static}}/belvedere-logo-dark.svg" media="(prefers-color-scheme: dark)">{{end}}<img class="belvedere" src="{{.Static}}/belvedere-logo-{{if eq .Mode "dark"}}dark{{else}}light{{end}}.svg" alt="Belvedere" width="378" height="100"></picture>{{end}}
