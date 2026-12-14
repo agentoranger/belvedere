@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/agentoranger/visitor-kiosk/internal/visit"
+	"github.com/agentoranger/belvedere/internal/visit"
 )
 
 // Site is a site as it is stored: the zone by its name.

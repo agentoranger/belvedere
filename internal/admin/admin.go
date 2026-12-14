@@ -20,13 +20,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/agentoranger/visitor-kiosk/internal/auth"
-	"github.com/agentoranger/visitor-kiosk/internal/backup"
-	"github.com/agentoranger/visitor-kiosk/internal/brand"
-	"github.com/agentoranger/visitor-kiosk/internal/settings"
-	"github.com/agentoranger/visitor-kiosk/internal/store"
-	"github.com/agentoranger/visitor-kiosk/internal/system"
-	"github.com/agentoranger/visitor-kiosk/internal/web"
+	"github.com/agentoranger/belvedere/internal/auth"
+	"github.com/agentoranger/belvedere/internal/backup"
+	"github.com/agentoranger/belvedere/internal/brand"
+	"github.com/agentoranger/belvedere/internal/settings"
+	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/system"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // Store is the part of the record the staff routes may use.

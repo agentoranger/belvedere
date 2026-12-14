@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentoranger/visitor-kiosk/internal/certs"
+	"github.com/agentoranger/belvedere/internal/certs"
 )
 
 func problem(err error) string {

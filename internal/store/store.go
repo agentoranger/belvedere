@@ -28,7 +28,7 @@ import (
 
 	_ "modernc.org/sqlite" // the SQLite driver, pure Go
 
-	"github.com/agentoranger/visitor-kiosk/migrations"
+	"github.com/agentoranger/belvedere/migrations"
 )
 
 // ApplicationID marks a database file as the kiosk's own. A file offered for

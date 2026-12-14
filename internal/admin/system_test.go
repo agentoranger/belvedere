@@ -20,9 +20,9 @@ import (
 
 	"software.sslmate.com/src/go-pkcs12"
 
-	"github.com/agentoranger/visitor-kiosk/internal/certs"
-	"github.com/agentoranger/visitor-kiosk/internal/store"
-	"github.com/agentoranger/visitor-kiosk/internal/system"
+	"github.com/agentoranger/belvedere/internal/certs"
+	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/system"
 )
 
 // rootAnswers writes what root's run would: its answer to the request as it

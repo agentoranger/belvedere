@@ -9,7 +9,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/agentoranger/visitor-kiosk/internal/visit"
+	"github.com/agentoranger/belvedere/internal/visit"
 )
 
 // Head is the end of the chain: the last event's sequence number and hash.

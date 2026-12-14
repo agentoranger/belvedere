@@ -13,10 +13,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentoranger/visitor-kiosk/internal/backup"
-	"github.com/agentoranger/visitor-kiosk/internal/store"
-	"github.com/agentoranger/visitor-kiosk/internal/visit"
-	"github.com/agentoranger/visitor-kiosk/internal/web"
+	"github.com/agentoranger/belvedere/internal/backup"
+	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/visit"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 const (
@@ -150,7 +150,7 @@ func TestBackupSettings(t *testing.T) {
 		`name="ssh_host" maxlength="255" spellcheck="false" value="backup.example.com"`, `name="ssh_port" inputmode="numeric" size="5" value="2222"`,
 		`value="kiosk"`, `value="backups/visitor"`,
 		// The public half of the key the service made for itself.
-		`<code id="key">ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq visitor-kiosk</code>`,
+		`<code id="key">ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq belvedere</code>`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page after saving lacks %q", want)

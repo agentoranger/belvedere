@@ -381,8 +381,8 @@ step 'a kiosk from a clone alone: no key, no certificate, no name, no settings'
 (lab_destroy "$kiosk_id")
 kiosk_id=
 new_kiosk none 1024
-in_kiosk "apk update --quiet && apk add --quiet git && git clone --quiet http://$builder:8080/visitor.git /root/visitor-kiosk &&
-  sh /root/visitor-kiosk/deploy/provision/provision.sh"
+in_kiosk "apk update --quiet && apk add --quiet git && git clone --quiet http://$builder:8080/visitor.git /root/belvedere &&
+  sh /root/belvedere/deploy/provision/provision.sh"
 [ "$(in_kiosk 'cat /etc/visitor/repository')" = "http://$builder:8080/visitor.git" ] ||
   no 'the bare kiosk does not follow the repository it was cloned from'
 in_kiosk 'test ! -e /etc/visitor/deploy_key' || no 'the bare kiosk holds a deploy key'

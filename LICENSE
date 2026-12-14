@@ -15,9 +15,9 @@ whose value derives, entirely or substantially, from the functionality of the
 Software. Any license notice or attribution required by the License must also
 include this Commons Clause License Condition notice.
 
-Software: visitor-kiosk
+Software: Belvedere
 License: Apache License, Version 2.0
-Licensor: The visitor-kiosk contributors
+Licensor: The Belvedere contributors
 
 --------------------------------------------------------------------------------
 
@@ -209,7 +209,7 @@ Licensor: The visitor-kiosk contributors
       same "printed page" as the copyright notice for easier
       identification within third-party archives.
 
-   Copyright 2026 The visitor-kiosk contributors
+   Copyright 2026 The Belvedere contributors
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.

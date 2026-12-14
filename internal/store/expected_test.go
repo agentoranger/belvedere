@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentoranger/visitor-kiosk/internal/visit"
+	"github.com/agentoranger/belvedere/internal/visit"
 )
 
 // A host's answer to the US person question is kept with the entry, and is

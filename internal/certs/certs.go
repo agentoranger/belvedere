@@ -28,7 +28,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/agentoranger/visitor-kiosk/internal/brand"
+	"github.com/agentoranger/belvedere/internal/brand"
 	"software.sslmate.com/src/go-pkcs12"
 )
 

@@ -1,4 +1,4 @@
-# visitor-kiosk
+# Belvedere
 
 Belvedere, a visitor check-in kiosk: one static Go binary behind Caddy on an unprivileged Alpine LXC, with SQLite and a tamper-evident, append-only visit log.
 
@@ -18,6 +18,6 @@ Belvedere, a visitor check-in kiosk: one static Go binary behind Caddy on an unp
 
 ## Repository
 
-- GitHub: `https://github.com/agentoranger/visitor-kiosk`, branch `main`. Add files by path, never everything at once.
+- GitHub: `https://github.com/agentoranger/belvedere`, branch `main`. Add files by path, never everything at once.
 - Every text file is LF (`.gitattributes`, `.editorconfig`). `vendor/` is committed.
 - The workstation has git and a POSIX shell and no Go: everything is built and tested in the lab.

@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentoranger/visitor-kiosk/internal/browsertest"
-	"github.com/agentoranger/visitor-kiosk/internal/store"
-	"github.com/agentoranger/visitor-kiosk/internal/web"
+	"github.com/agentoranger/belvedere/internal/browsertest"
+	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // browser is the driver with what only the kiosk page has: its screens and

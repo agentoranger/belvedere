@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentoranger/visitor-kiosk/internal/settings"
-	"github.com/agentoranger/visitor-kiosk/internal/store"
-	"github.com/agentoranger/visitor-kiosk/internal/web"
-	frontend "github.com/agentoranger/visitor-kiosk/web"
+	"github.com/agentoranger/belvedere/internal/settings"
+	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/web"
+	frontend "github.com/agentoranger/belvedere/web"
 )
 
 // The handler tests run the routes behind the real middleware and against a

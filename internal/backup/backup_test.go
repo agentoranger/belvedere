@@ -95,7 +95,7 @@ func (f *fixture) run(_ context.Context, dir, program string, args ...string) ([
 		if err := os.WriteFile(key, []byte("the private half\n"), 0o600); err != nil {
 			return nil, err
 		}
-		return nil, os.WriteFile(key+".pub", []byte("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq visitor-kiosk\n"), 0o644)
+		return nil, os.WriteFile(key+".pub", []byte("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq belvedere\n"), 0o644)
 	}
 	return []byte(f.output), f.fail
 }
@@ -259,12 +259,12 @@ func TestTheArgumentsOfEachTransport(t *testing.T) {
 
 	f.save(overSSH, "")
 	wantKey := call{dir: home, program: "/usr/bin/ssh-keygen", args: []string{
-		"-q", "-t", "ed25519", "-N", "", "-C", "visitor-kiosk", "-f", filepath.Join(home, "id_ed25519"),
+		"-q", "-t", "ed25519", "-N", "", "-C", "belvedere", "-f", filepath.Join(home, "id_ed25519"),
 	}}
 	if len(f.calls) != 1 || !same(f.calls[0], wantKey) {
 		t.Fatalf("the key pair:\n got %+v\nwant %+v", f.calls, wantKey)
 	}
-	if got := f.PublicKey(); got != "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq visitor-kiosk" {
+	if got := f.PublicKey(); got != "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq belvedere" {
 		t.Errorf("the public key: %q", got)
 	}
 	// The pair is made once.
@@ -654,7 +654,7 @@ func TestHostKeys(t *testing.T) {
 	f.save(overSSH, "")
 	public := f.PublicKey()
 	fields := strings.Fields(public)
-	if len(fields) != 3 || fields[0] != "ssh-ed25519" || fields[2] != "visitor-kiosk" {
+	if len(fields) != 3 || fields[0] != "ssh-ed25519" || fields[2] != "belvedere" {
 		t.Fatalf("the public key: %q", public)
 	}
 	if info, err := os.Stat(filepath.Join(f.dir, "backup", "id_ed25519")); err != nil || info.Mode().Perm() != 0o600 {

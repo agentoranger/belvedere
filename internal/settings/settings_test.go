@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentoranger/visitor-kiosk/internal/media"
-	"github.com/agentoranger/visitor-kiosk/internal/store"
-	"github.com/agentoranger/visitor-kiosk/internal/web"
+	"github.com/agentoranger/belvedere/internal/media"
+	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 func load(t *testing.T) (*Live, *store.Store) {

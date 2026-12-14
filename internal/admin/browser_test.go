@@ -23,8 +23,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentoranger/visitor-kiosk/internal/browsertest"
-	"github.com/agentoranger/visitor-kiosk/internal/system"
+	"github.com/agentoranger/belvedere/internal/browsertest"
+	"github.com/agentoranger/belvedere/internal/system"
 )
 
 func TestTheStaffPagesInABrowser(t *testing.T) {

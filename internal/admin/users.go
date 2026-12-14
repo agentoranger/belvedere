@@ -11,10 +11,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/agentoranger/visitor-kiosk/internal/auth"
-	"github.com/agentoranger/visitor-kiosk/internal/store"
-	"github.com/agentoranger/visitor-kiosk/internal/visit"
-	"github.com/agentoranger/visitor-kiosk/internal/web"
+	"github.com/agentoranger/belvedere/internal/auth"
+	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/visit"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // A local account's sign-in name: lower-case letters, digits, dot, hyphen

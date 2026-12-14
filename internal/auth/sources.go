@@ -18,7 +18,7 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/go-ldap/ldap/v3"
 
-	"github.com/agentoranger/visitor-kiosk/internal/certs"
+	"github.com/agentoranger/belvedere/internal/certs"
 )
 
 // The files of the sources, in the data directory. No snapshot of the

@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/agentoranger/visitor-kiosk/internal/certs"
-	"github.com/agentoranger/visitor-kiosk/internal/store"
-	"github.com/agentoranger/visitor-kiosk/internal/system"
-	"github.com/agentoranger/visitor-kiosk/internal/web"
+	"github.com/agentoranger/belvedere/internal/certs"
+	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/system"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // The pages for what is around the service: the web server, its
@@ -356,7 +356,7 @@ func (h *Handler) downloadRequest(w http.ResponseWriter, r *http.Request, user s
 		return
 	}
 	w.Header().Set("Content-Type", "application/pkcs10")
-	w.Header().Set("Content-Disposition", `attachment; filename="visitor-kiosk.csr"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="belvedere.csr"`)
 	_, _ = w.Write(request)
 }
 

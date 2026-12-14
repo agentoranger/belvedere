@@ -7,9 +7,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/agentoranger/visitor-kiosk/internal/store"
-	"github.com/agentoranger/visitor-kiosk/internal/visit"
-	"github.com/agentoranger/visitor-kiosk/internal/web"
+	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/visit"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // aheadDays is how far ahead a guest can be expected.

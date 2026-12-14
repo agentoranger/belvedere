@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/agentoranger/visitor-kiosk/internal/store"
+	"github.com/agentoranger/belvedere/internal/store"
 )
 
 // The Settings page.

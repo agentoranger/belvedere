@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentoranger/visitor-kiosk/internal/media"
-	"github.com/agentoranger/visitor-kiosk/internal/settings"
+	"github.com/agentoranger/belvedere/internal/media"
+	"github.com/agentoranger/belvedere/internal/settings"
 )
 
 // sendMedia uploads a file to a place as the Appearance page's form does.

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/agentoranger/visitor-kiosk/internal/store"
+	"github.com/agentoranger/belvedere/internal/store"
 )
 
 // The home page.

@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/agentoranger/visitor-kiosk/internal/settings"
-	"github.com/agentoranger/visitor-kiosk/internal/web"
+	"github.com/agentoranger/belvedere/internal/settings"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // page is one staff page. A new page is a row here, a template and its

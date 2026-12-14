@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentoranger/visitor-kiosk/internal/auth"
-	"github.com/agentoranger/visitor-kiosk/internal/backup"
-	"github.com/agentoranger/visitor-kiosk/internal/media"
-	"github.com/agentoranger/visitor-kiosk/internal/store"
-	"github.com/agentoranger/visitor-kiosk/internal/web"
+	"github.com/agentoranger/belvedere/internal/auth"
+	"github.com/agentoranger/belvedere/internal/backup"
+	"github.com/agentoranger/belvedere/internal/media"
+	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // The password every local account of these tests has chosen.

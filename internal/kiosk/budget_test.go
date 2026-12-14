@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentoranger/visitor-kiosk/internal/store"
+	"github.com/agentoranger/belvedere/internal/store"
 )
 
 func TestHandlerTimeBudget(t *testing.T) {

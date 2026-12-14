@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentoranger/visitor-kiosk/internal/visit"
+	"github.com/agentoranger/belvedere/internal/visit"
 )
 
 // The tests run against a real database in a temporary file, not a mock.

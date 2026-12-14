@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/agentoranger/visitor-kiosk/internal/visit"
+	"github.com/agentoranger/belvedere/internal/visit"
 )
 
 // hashSecret is how a token, a one-time code or a session id is kept: as its

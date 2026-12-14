@@ -20,11 +20,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/agentoranger/visitor-kiosk/internal/brand"
-	"github.com/agentoranger/visitor-kiosk/internal/media"
-	"github.com/agentoranger/visitor-kiosk/internal/store"
-	"github.com/agentoranger/visitor-kiosk/internal/visit"
-	"github.com/agentoranger/visitor-kiosk/internal/web"
+	"github.com/agentoranger/belvedere/internal/brand"
+	"github.com/agentoranger/belvedere/internal/media"
+	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/visit"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // Store is the part of the database the settings are kept in.

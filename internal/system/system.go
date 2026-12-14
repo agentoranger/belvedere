@@ -27,7 +27,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/agentoranger/visitor-kiosk/internal/certs"
+	"github.com/agentoranger/belvedere/internal/certs"
 )
 
 // Problem is a choice that was not taken, in words for the page.

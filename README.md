@@ -28,9 +28,9 @@ pct enter <id>
 
 ```sh
 apk update && apk add git
-git clone https://github.com/agentoranger/visitor-kiosk.git /root/visitor-kiosk
-sh /root/visitor-kiosk/deploy/provision/provision.sh
-rm -rf /root/visitor-kiosk
+git clone https://github.com/agentoranger/belvedere.git /root/belvedere
+sh /root/belvedere/deploy/provision/provision.sh
+rm -rf /root/belvedere
 ```
 
 The script installs what the kiosk needs, builds the newest release and starts it. It takes a few minutes, nearly all of it the build, and ends with the outcome of its first update run. Running it again changes nothing.

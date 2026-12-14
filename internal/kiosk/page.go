@@ -5,11 +5,11 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/agentoranger/visitor-kiosk/internal/media"
-	"github.com/agentoranger/visitor-kiosk/internal/settings"
-	"github.com/agentoranger/visitor-kiosk/internal/store"
-	"github.com/agentoranger/visitor-kiosk/internal/visit"
-	"github.com/agentoranger/visitor-kiosk/internal/web"
+	"github.com/agentoranger/belvedere/internal/media"
+	"github.com/agentoranger/belvedere/internal/settings"
+	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/visit"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // kioskPage is what the kiosk page is rendered with. Version, NDA and Look

@@ -35,8 +35,8 @@ import (
 	"time"
 	_ "time/tzdata" // the builder may hold no time zone data
 
-	"github.com/agentoranger/visitor-kiosk/internal/ldaptest"
-	"github.com/agentoranger/visitor-kiosk/internal/oidctest"
+	"github.com/agentoranger/belvedere/internal/ldaptest"
+	"github.com/agentoranger/belvedere/internal/oidctest"
 )
 
 // The lab's fixed names. scripts/lab/e2e-builder.sh makes what they point at.

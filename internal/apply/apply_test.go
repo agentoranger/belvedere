@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentoranger/visitor-kiosk/internal/certs"
-	"github.com/agentoranger/visitor-kiosk/internal/system"
+	"github.com/agentoranger/belvedere/internal/certs"
+	"github.com/agentoranger/belvedere/internal/system"
 )
 
 // box is a container in a temporary folder, with programs that only say

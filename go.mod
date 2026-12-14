@@ -1,4 +1,4 @@
-module github.com/agentoranger/visitor-kiosk
+module github.com/agentoranger/belvedere
 
 go 1.27
 

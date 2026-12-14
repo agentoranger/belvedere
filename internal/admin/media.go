@@ -7,9 +7,9 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/agentoranger/visitor-kiosk/internal/media"
-	"github.com/agentoranger/visitor-kiosk/internal/settings"
-	"github.com/agentoranger/visitor-kiosk/internal/store"
+	"github.com/agentoranger/belvedere/internal/media"
+	"github.com/agentoranger/belvedere/internal/settings"
+	"github.com/agentoranger/belvedere/internal/store"
 )
 
 // The logo, the welcome message and the background of the tablet's first

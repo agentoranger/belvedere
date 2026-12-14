@@ -9,10 +9,10 @@ import (
 
 	"rsc.io/qr"
 
-	"github.com/agentoranger/visitor-kiosk/internal/auth"
-	"github.com/agentoranger/visitor-kiosk/internal/brand"
-	"github.com/agentoranger/visitor-kiosk/internal/store"
-	"github.com/agentoranger/visitor-kiosk/internal/web"
+	"github.com/agentoranger/belvedere/internal/auth"
+	"github.com/agentoranger/belvedere/internal/brand"
+	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // issuer is the name an authenticator app files the second factor under.

@@ -23,19 +23,19 @@ import (
 	// load a site's zone cannot find its midnight: the binary carries its own.
 	_ "time/tzdata"
 
-	"github.com/agentoranger/visitor-kiosk/internal/admin"
-	"github.com/agentoranger/visitor-kiosk/internal/apply"
-	"github.com/agentoranger/visitor-kiosk/internal/auth"
-	"github.com/agentoranger/visitor-kiosk/internal/backup"
-	"github.com/agentoranger/visitor-kiosk/internal/kiosk"
-	"github.com/agentoranger/visitor-kiosk/internal/media"
-	"github.com/agentoranger/visitor-kiosk/internal/notify"
-	"github.com/agentoranger/visitor-kiosk/internal/sched"
-	"github.com/agentoranger/visitor-kiosk/internal/settings"
-	"github.com/agentoranger/visitor-kiosk/internal/store"
-	"github.com/agentoranger/visitor-kiosk/internal/system"
-	"github.com/agentoranger/visitor-kiosk/internal/web"
-	frontend "github.com/agentoranger/visitor-kiosk/web"
+	"github.com/agentoranger/belvedere/internal/admin"
+	"github.com/agentoranger/belvedere/internal/apply"
+	"github.com/agentoranger/belvedere/internal/auth"
+	"github.com/agentoranger/belvedere/internal/backup"
+	"github.com/agentoranger/belvedere/internal/kiosk"
+	"github.com/agentoranger/belvedere/internal/media"
+	"github.com/agentoranger/belvedere/internal/notify"
+	"github.com/agentoranger/belvedere/internal/sched"
+	"github.com/agentoranger/belvedere/internal/settings"
+	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/system"
+	"github.com/agentoranger/belvedere/internal/web"
+	frontend "github.com/agentoranger/belvedere/web"
 )
 
 // The release tag and the commit it was built from, set by the build with

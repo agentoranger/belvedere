@@ -15,8 +15,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/agentoranger/visitor-kiosk/internal/brand"
-	"github.com/agentoranger/visitor-kiosk/internal/visit"
+	"github.com/agentoranger/belvedere/internal/brand"
+	"github.com/agentoranger/belvedere/internal/visit"
 )
 
 // A restore replaces the whole database with a file an admin uploaded, and a

@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-const module = "github.com/agentoranger/visitor-kiosk/"
+const module = "github.com/agentoranger/belvedere/"
 
 // imports lists what the Go files of one folder import, its tests left out.
 func imports(t *testing.T, dir string) []string {

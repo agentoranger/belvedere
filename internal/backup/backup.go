@@ -462,7 +462,7 @@ func (s *Service) makeKey(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	out, err := s.run(ctx, s.abs(home), sshKeygen,
-		"-q", "-t", "ed25519", "-N", "", "-C", "visitor-kiosk", "-f", s.abs(keyFile))
+		"-q", "-t", "ed25519", "-N", "", "-C", "belvedere", "-f", s.abs(keyFile))
 	if err != nil {
 		return fmt.Errorf("backup: make the key pair: %w: %s", err, tail(out))
 	}

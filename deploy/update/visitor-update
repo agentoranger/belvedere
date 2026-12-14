@@ -32,7 +32,7 @@ mode=${1:-}
 look=
 [ "$mode" != --check ] || look=1
 repo=$state/repo.git
-url=https://github.com/agentoranger/visitor-kiosk.git
+url=https://github.com/agentoranger/belvedere.git
 if [ -f /etc/visitor/repository ]; then
   url=$(cat /etc/visitor/repository)
 fi

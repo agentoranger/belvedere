@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentoranger/visitor-kiosk/internal/store"
+	"github.com/agentoranger/belvedere/internal/store"
 )
 
 // expect enters a guest as a host would on the staff pages. ahead counts

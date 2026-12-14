@@ -34,9 +34,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/agentoranger/visitor-kiosk/internal/brand"
-	"github.com/agentoranger/visitor-kiosk/internal/certs"
-	"github.com/agentoranger/visitor-kiosk/internal/system"
+	"github.com/agentoranger/belvedere/internal/brand"
+	"github.com/agentoranger/belvedere/internal/certs"
+	"github.com/agentoranger/belvedere/internal/system"
 )
 
 // Paths are where everything is. They are fixed in production; the tests
@@ -606,7 +606,7 @@ func served(p Paths) {
 // The project's own repository, which the update run follows where the
 // container names no other, and an address on GitHub in the forms git takes:
 // over HTTPS or SSH, with or without a user, and git's own short form.
-const project = "https://github.com/agentoranger/visitor-kiosk"
+const project = "https://github.com/agentoranger/belvedere"
 
 var onGitHub = regexp.MustCompile(`^(?:(?:https|ssh)://(?:[^/@]+@)?github\.com/|(?:[^/@:]+@)?github\.com:)([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$`)
 
