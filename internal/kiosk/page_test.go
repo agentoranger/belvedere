@@ -194,7 +194,8 @@ func TestTheFirstPageShowsWhatWasUploaded(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
 	_, body, _ := f.get("/", f.token)
-	if !strings.Contains(body, `<h1 id="welcome-title" tabindex="-1">Welcome</h1>`) || !strings.Contains(body, "<body data-version=") {
+	if !strings.Contains(body, `<h1 id="welcome-title" tabindex="-1">Welcome</h1>`) || !strings.Contains(body, "<body data-version=") ||
+		!strings.Contains(body, `<h1 id="agreement-title" tabindex="-1">Our confidentiality agreement</h1>`) {
 		t.Errorf("the first page of a new installation: %s", body)
 	}
 	for _, none := range []string{`<p class="lead">`, "backdrop", "backed", "<img", "<video", "/media/"} {
@@ -226,6 +227,9 @@ func TestTheFirstPageShowsWhatWasUploaded(t *testing.T) {
 	if err := f.settings.SaveWelcome(ctx, "Good to see <you>."); err != nil {
 		t.Fatal(err)
 	}
+	if err := f.settings.SaveHeading(ctx, "Site & safety rules"); err != nil {
+		t.Fatal(err)
+	}
 	if err := f.settings.PutMedia(ctx, media.Logo, strings.NewReader(logo)); err != nil {
 		t.Fatal(err)
 	}
@@ -239,6 +243,7 @@ func TestTheFirstPageShowsWhatWasUploaded(t *testing.T) {
 		`<img class="backdrop" src="` + now.Background.URL() + `" alt="">`,
 		`<h1 id="welcome-title" tabindex="-1"><picture><img class="logo" src="` + now.Logo.URL() + `" alt="Welcome to Example &amp; Sons"></picture></h1>`,
 		`<p class="lead">Good to see &lt;you&gt;.</p>`,
+		`<h1 id="agreement-title" tabindex="-1">Site &amp; safety rules</h1>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %s", want)

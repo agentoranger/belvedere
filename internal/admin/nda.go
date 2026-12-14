@@ -29,10 +29,12 @@ type ndaPage struct {
 	History []ndaRow
 	// Draft brings a refused text back to the form.
 	Draft string
+	// Heading stands over the text on the kiosk.
+	Heading string
 }
 
 func (h *Handler) ndaData(r *http.Request) (ndaPage, error) {
-	var page ndaPage
+	page := ndaPage{Heading: h.settings.Get().Heading}
 	list, err := h.store.NDAs(r.Context())
 	if err != nil {
 		return page, err
@@ -93,4 +95,26 @@ func (h *Handler) publishNDA(w http.ResponseWriter, r *http.Request, user store.
 	}
 	page.Draft = draft
 	h.reply(w, r, status, "nda", user, page, said)
+}
+
+// saveHeading stores what stands over the agreement on the kiosk. An empty
+// one brings the default back.
+func (h *Handler) saveHeading(w http.ResponseWriter, r *http.Request, user store.User) {
+	err := h.settings.SaveHeading(r.Context(), r.PostFormValue("heading"))
+	problem, refused := problemOf(err)
+	if err != nil && !refused {
+		h.fail(w, r, err)
+		return
+	}
+	page, err := h.ndaData(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	if refused {
+		h.reply(w, r, http.StatusBadRequest, "nda", user, page, problem)
+		return
+	}
+	changed(r, "agreement heading")
+	h.reply(w, r, http.StatusOK, "nda", user, page, "Heading saved. Kiosks update within a minute.")
 }

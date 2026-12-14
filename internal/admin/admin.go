@@ -224,6 +224,7 @@ func (h *Handler) routes() []route {
 
 		{pattern: "GET /admin/nda", needs: admin, run: h.nda},
 		{pattern: "POST /admin/nda", needs: admin, run: h.publishNDA},
+		{pattern: "POST /admin/nda/heading", needs: admin, run: h.saveHeading},
 		{pattern: "GET /admin/kiosks", needs: admin, run: h.kiosks},
 		{pattern: "POST /admin/kiosks", needs: admin, run: h.createKiosk},
 		{pattern: "POST /admin/kiosks/{id}/revoke", needs: admin, run: h.revokeKiosk},

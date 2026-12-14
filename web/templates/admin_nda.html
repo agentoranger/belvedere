@@ -16,6 +16,15 @@
 {{end}}
 
 <section class="card">
+<h2>Kiosk Heading</h2>
+<form method="post" action="/admin/nda/heading" class="stack wide" data-guard>
+  <label>The heading above the agreement on the kiosk <input name="heading" value="{{.Heading}}" maxlength="80" autocomplete="off"></label>
+  <p class="note">Leave it empty for the default. A heading is not part of a version: guests agree to the text.</p>
+  <button class="primary">{{icon "save"}}<span>Save heading</span></button>
+</form>
+</section>
+
+<section class="card">
 <h2>Publish New Version</h2>
 <p class="note">The new text is what guests agree to from then on, and every idle kiosk shows it within a minute. Earlier visits keep the text they agreed to. A published text cannot be changed or removed. Leave an empty line between paragraphs; a single line break stays a line break.</p>
 <form method="post" action="/admin/nda" class="stack wide" data-guard>

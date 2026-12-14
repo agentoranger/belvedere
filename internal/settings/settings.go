@@ -42,6 +42,7 @@ const (
 	keyRetention    = "retention_days"
 	keyTheme        = "theme"
 	keyWelcome      = "welcome"
+	keyHeading      = "agreement_heading"
 	keyBackground   = "background"
 	keyBackdrop     = "backdrop"
 	keySetupDone    = "setup_dismissed"
@@ -54,6 +55,8 @@ const (
 	MaxName         = 60
 	MaxRetention    = 36500
 	MaxWelcome      = 200
+	MaxHeading      = 80
+	DefaultHeading  = "Our confidentiality agreement"
 	defaultHeadline = "Visitor kiosk"
 	defaultBackdrop = "#1F2933"
 )
@@ -121,6 +124,9 @@ type Current struct {
 	// Welcome is the line under the logo on the tablet's first page; empty
 	// when there is to be none.
 	Welcome string
+	// Heading is what stands over the agreement on the tablet: the
+	// default until an Administrator enters another.
+	Heading string
 	// Background is what lies behind the tablet's screens: one of the
 	// three above. Media without an uploaded file is none.
 	Background string
@@ -235,6 +241,9 @@ func (l *Live) reload(ctx context.Context) error {
 		c.Mode, c.Theme = mode, theme
 	}
 	c.Welcome = values[keyWelcome]
+	if c.Heading = values[keyHeading]; c.Heading == "" {
+		c.Heading = DefaultHeading
+	}
 	c.SetupDismissed = values[keySetupDone] != ""
 	c.seeded = values[keySeeded]
 	c.Media = l.media.Shown()
@@ -252,7 +261,7 @@ func (l *Live) reload(ctx context.Context) error {
 	default:
 		c.Background = BackgroundNone
 	}
-	c.Look = web.Look(l.build, c.Theme.Stored(c.Mode), c.Organization, c.Welcome, c.Media.Logo.Name, c.Media.LogoDark.Name, c.Media.Background.Name, c.Background, c.Backdrop)
+	c.Look = web.Look(l.build, c.Theme.Stored(c.Mode), c.Organization, c.Welcome, c.Heading, c.Media.Logo.Name, c.Media.LogoDark.Name, c.Media.Background.Name, c.Background, c.Backdrop)
 	l.current.Store(c)
 	return nil
 }
@@ -415,15 +424,26 @@ func (l *Live) UseMedia(ctx context.Context, library *media.Library) error {
 // SaveWelcome stores the line under the logo on the tablet's first page.
 // An empty one means there is none.
 func (l *Live) SaveWelcome(ctx context.Context, text string) error {
+	return l.saveLine(ctx, keyWelcome, "welcome message", text, MaxWelcome)
+}
+
+// SaveHeading stores what stands over the agreement on the tablet. An
+// empty one brings the default back.
+func (l *Live) SaveHeading(ctx context.Context, text string) error {
+	return l.saveLine(ctx, keyHeading, "heading", text, MaxHeading)
+}
+
+// saveLine stores one line of what the tablet says, under its key.
+func (l *Live) saveLine(ctx context.Context, key, name, text string, most int) error {
 	text, ok := visit.Line(text)
 	if !ok {
-		return Problem("The welcome message contains an invalid character.")
+		return Problem("The " + name + " contains an invalid character.")
 	}
-	if utf8.RuneCountInString(text) > MaxWelcome {
-		return Problem(fmt.Sprintf("The welcome message must be at most %d characters.", MaxWelcome))
+	if utf8.RuneCountInString(text) > most {
+		return Problem(fmt.Sprintf("The %s must be at most %d characters.", name, most))
 	}
 	return l.change(ctx, func() error {
-		return l.store.PutSettings(ctx, map[string]string{keyWelcome: text})
+		return l.store.PutSettings(ctx, map[string]string{key: text})
 	})
 }
 

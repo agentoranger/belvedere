@@ -141,6 +141,7 @@ func TestWhatCannotBeASettingIsAProblemInWords(t *testing.T) {
 		"a name with a bell":      live.SaveSite(ctx, "NYC", "New\aYork", "UTC"),
 		"a name that is no text":  live.SaveGeneral(ctx, "Example\xff", "", ""),
 		"a welcome with a bell":   live.SaveWelcome(ctx, "Wel\acome"),
+		"a heading with a bell":   live.SaveHeading(ctx, "Agree\ament"),
 		"an address over http":    live.SaveGeneral(ctx, "", "http://visitor.example.com", ""),
 		"an address with a path":  live.SaveGeneral(ctx, "", "https://visitor.example.com/desk", ""),
 		"an address with a user":  live.SaveGeneral(ctx, "", "https://admin@visitor.example.com", ""),
@@ -254,6 +255,34 @@ func TestTheSettingsFileSeedsWhatIsNotSet(t *testing.T) {
 	}))
 	if now = live.Get(); len(took) != 0 || len(wrong) != 0 || now.Address != nil || now.RetentionDays() != 0 {
 		t.Errorf("after both were emptied: took %v, %v, and left %+v", took, wrong, now)
+	}
+}
+
+// The heading over the agreement is the default until an Administrator
+// enters another, and an empty one brings the default back. It is part of
+// what the tablets show.
+func TestTheAgreementsHeading(t *testing.T) {
+	ctx := t.Context()
+	live, _ := load(t)
+	first := live.Get()
+	if first.Heading != DefaultHeading {
+		t.Errorf("a new installation's heading: %q", first.Heading)
+	}
+	var problem Problem
+	if err := live.SaveHeading(ctx, strings.Repeat("\u00e9", MaxHeading+1)); !errors.As(err, &problem) {
+		t.Errorf("a heading that is too long: %v", err)
+	}
+	if err := live.SaveHeading(ctx, "  Site\taccess   agreement "); err != nil {
+		t.Fatal(err)
+	}
+	if now := live.Get(); now.Heading != "Site access agreement" || now.Look == first.Look {
+		t.Errorf("the heading %q, and the look's name as it was: %v", now.Heading, now.Look == first.Look)
+	}
+	if err := live.SaveHeading(ctx, " "); err != nil {
+		t.Fatal(err)
+	}
+	if now := live.Get(); now.Heading != DefaultHeading || now.Look != first.Look {
+		t.Errorf("after the heading was emptied: %q", now.Heading)
 	}
 }
 

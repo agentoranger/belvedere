@@ -106,7 +106,7 @@ The kiosk page is one HTML document holding all six screens. A typed check-in pa
 
 1. **Welcome.** Check in, or Check out. Above them the organization's logo where one was uploaded, else the words of welcome, and a welcome message where one is set. Behind every screen lies the background an Administrator chose: none, a solid color, a picture, or a silent looping video.
 2. **About you.** Full name, company, email (optional), who you are visiting, purpose of visit, and US person status. A guest who is expected taps I am expected in place of typing, and one whose host answered the US person question ahead goes from the name straight to the agreement.
-3. **Agreement.** The current NDA text, with the guest's name and company beneath it and one large I agree button, which enables once the end of the text has been on screen. No typing and no signature.
+3. **Agreement.** Under a heading an Administrator can set, the current NDA text, with the guest's name and company beneath it and one large I agree button, which enables once the end of the text has been on screen. No typing and no signature.
 4. **Done.** A thank-you that names the host and resets to Welcome after 10 seconds.
 
 Kiosk behavior (**must**):
@@ -209,7 +209,7 @@ The staff routes are one table, `routes` in `internal/admin`, where each names t
 | Account | Staff | One's own local password, and the second factor of an account that signs in with a password |
 | Visits | Staff | Search, the visit record, the close of an open visit, and the CSV export of a date range |
 | Expected | Staff | Expected guests: list, enter, remove |
-| Agreements | Admin | View and publish the NDA text |
+| Agreements | Admin | View and publish the NDA text; the heading over it on the tablet |
 | Kiosks | Admin | Enroll and revoke tablets |
 | Verify | Admin | The chain's head, and Verify |
 | Backup | Admin | Schedule and destination, Back up now, Download, Restore, Reset |
@@ -235,6 +235,7 @@ An Administrator sets these on the staff pages. Each is stored in the database, 
 | Retention period | Settings | Days a visitor's details are kept. It has no default: while it is not set nothing is purged, and every Administrator's page says so. |
 | Look | Appearance | The mode and the theme. |
 | Welcome message | Appearance | The line under the logo on Welcome. Unset, there is none. |
+| Agreement heading | Agreements | What stands over the NDA text on the Agreement screen. Unset, it is Our confidentiality agreement. It is no part of a version. |
 | Background | Appearance | None, a solid color, or the uploaded picture or video. An upload chooses itself. |
 
 Five more are an Administrator's and are not in the database, because they are about this container and not about the record, so a restore leaves them as they are:
@@ -267,6 +268,7 @@ Paths are not settings: the socket is `/run/visitor/visitor.sock` and the data d
 | Sites | 50; a code of 2 to 8 capital letters or digits; a name of 60 characters |
 | Organization's name | 60 characters |
 | Welcome message | 200 characters |
+| Agreement heading | 80 characters |
 | Retention period | 1 to 36,500 days |
 | Restore upload | 64 MB, on that one route, which also sets its own read deadline |
 | Certificate upload | 1 MB, on that one route; 8 files of 256 KB each; 32 certificates |

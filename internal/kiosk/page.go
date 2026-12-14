@@ -25,6 +25,8 @@ type kioskPage struct {
 	Headline string
 	// Welcome is the line under it; empty when there is to be none.
 	Welcome string
+	// Heading stands over the agreement.
+	Heading string
 	// Logo is the address of the logo, and LogoDark that of the one a
 	// device that is set to dark shows in its place. Background is the
 	// address of the picture or, where Video is true, of the video
@@ -125,6 +127,7 @@ func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 		Look:       now.Look,
 		Headline:   headline,
 		Welcome:    now.Welcome,
+		Heading:    now.Heading,
 		Logo:       logo,
 		LogoDark:   dark,
 		Background: backdrop.URL(),

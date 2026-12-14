@@ -476,6 +476,7 @@ var adminRoutes = []struct {
 	{"POST", "/admin/expected/{id}/remove", "/admin/expected/ABCDEFGHIJKLMNOPQRSTUVWXYZ/remove", staff},
 	{"GET", "/admin/nda", "/admin/nda", admin},
 	{"POST", "/admin/nda", "/admin/nda", admin},
+	{"POST", "/admin/nda/heading", "/admin/nda/heading", admin},
 	{"GET", "/admin/kiosks", "/admin/kiosks", admin},
 	{"POST", "/admin/kiosks", "/admin/kiosks", admin},
 	{"POST", "/admin/kiosks/{id}/revoke", "/admin/kiosks/1/revoke", admin},
@@ -883,6 +884,33 @@ func TestExport(t *testing.T) {
 
 	if w := f.request("GET", "/admin/export.csv?from=soon", session, nil); w.Code != http.StatusBadRequest {
 		t.Errorf("an export of a search that is not valid: %d", w.Code)
+	}
+}
+
+func TestTheAgreementsHeadingIsSet(t *testing.T) {
+	f := setup(t)
+	session := f.signIn()
+	look := f.settings.Get().Look
+	if page := f.request("GET", "/admin/nda", session, nil).Body.String(); !strings.Contains(page, `name="heading" value="Our confidentiality agreement"`) {
+		t.Error("the page lacks the default heading")
+	}
+	w := f.request("POST", "/admin/nda/heading", session, url.Values{"heading": {"  Site  access agreement "}})
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Heading saved.`) ||
+		!strings.Contains(w.Body.String(), `name="heading" value="Site access agreement"`) || f.settings.Get().Heading != "Site access agreement" {
+		t.Errorf("a heading: %d %q", w.Code, f.settings.Get().Heading)
+	}
+	if f.settings.Get().Look == look {
+		t.Error("the kiosks are not told of the heading")
+	}
+	if w := f.request("POST", "/admin/nda/heading", session, url.Values{"heading": {strings.Repeat("a", 81)}}); w.Code != http.StatusBadRequest ||
+		!strings.Contains(w.Body.String(), `role="alert">The heading must be at most 80 characters.`) {
+		t.Errorf("a heading that is too long: %d", w.Code)
+	}
+	if w := f.request("POST", "/admin/nda/heading", session, url.Values{"heading": {" "}}); w.Code != http.StatusOK || f.settings.Get().Heading != settings.DefaultHeading {
+		t.Errorf("no heading: %d %q", w.Code, f.settings.Get().Heading)
+	}
+	if list, _ := f.store.NDAs(t.Context()); len(list) != 1 {
+		t.Errorf("a heading made a version: %d texts", len(list))
 	}
 }
 
