@@ -211,7 +211,7 @@ func (h *Handler) steps(r *http.Request, user store.User) ([]todo, error) {
 	steps := []todo{
 		{Text: "Configure your organization name", Link: "/admin/settings", LinkText: "Settings", Done: now.Organization != ""},
 		{Text: "Configure a site and its time zone", Link: "/admin/sites", LinkText: "Sites", Done: len(now.Sites) > 0},
-		{Text: "Publish the guest agreement", Link: "/admin/nda", LinkText: "NDA Text", Done: published},
+		{Text: "Publish the guest agreement", Link: "/admin/nda", LinkText: "Agreements", Done: published},
 		{Text: "Register and enroll a kiosk device", Link: "/admin/kiosks", LinkText: "Kiosks", Done: enrolled},
 		{Text: "Configure the guest data retention policy", Link: "/admin/settings", LinkText: "Settings", Done: now.Retention > 0},
 		{Text: "Configure external backups", Link: "/admin/backup", LinkText: "Backups", Done: h.backup.Notice() == ""},

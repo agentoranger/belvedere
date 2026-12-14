@@ -209,7 +209,7 @@ The staff routes are one table, `routes` in `internal/admin`, where each names t
 | Account | Staff | One's own local password, and the second factor of an account that signs in with a password |
 | Visits | Staff | Search, the visit record, the close of an open visit, and the CSV export of a date range |
 | Expected | Staff | Expected guests: list, enter, remove |
-| NDA | Admin | View and publish the text |
+| Agreements | Admin | View and publish the NDA text |
 | Kiosks | Admin | Enroll and revoke tablets |
 | Verify | Admin | The chain's head, and Verify |
 | Backup | Admin | Schedule and destination, Back up now, Download, Restore, Reset |

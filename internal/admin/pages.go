@@ -37,7 +37,7 @@ var pages = []page{
 	{name: "expected", title: "Expected Guests", path: "/admin/expected", icon: "expected", label: "Expected"},
 	{name: "sites", title: "Sites", path: "/admin/sites", icon: "location", group: "Lobby"},
 	{name: "kiosks", title: "Kiosks", path: "/admin/kiosks", icon: "kiosk", group: "Lobby"},
-	{name: "nda", title: "NDA Text", path: "/admin/nda", icon: "agreement", group: "Lobby"},
+	{name: "nda", title: "Agreements", path: "/admin/nda", icon: "agreement", group: "Lobby"},
 	{name: "verify", title: "Verify", path: "/admin/verify", icon: "verified", group: "Record"},
 	{name: "backup", title: "Backups", path: "/admin/backup", icon: "backup", group: "Record"},
 	{name: "users", title: "Users", path: "/admin/users", icon: "roles", group: "Access"},
