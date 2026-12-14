@@ -237,6 +237,9 @@ type Service struct {
 	mu       sync.Mutex
 	settings Settings
 	last     Result
+	// unread says that last is no backup's result but the report of stored
+	// settings that could not be read, which a Save ends.
+	unread bool
 }
 
 // New reads the stored settings, or starts with everything off.
@@ -263,7 +266,7 @@ func New(o Options) (*Service, error) {
 		err = s.settings.check()
 	}
 	if err != nil {
-		s.settings = unset
+		s.settings, s.unread = unset, true
 		s.last = Result{At: time.Now(), Error: "The stored backup settings could not be read, so no backup is scheduled: " + err.Error()}
 	} else if s.read(lastFile, &s.last) != nil {
 		// How the last backup went is only a note: without it, none was tried.
@@ -417,6 +420,9 @@ func (s *Service) Save(ctx context.Context, settings Settings, password string, 
 	}
 	s.mu.Lock()
 	s.settings = settings
+	if s.unread {
+		s.last, s.unread = Result{}, false
+	}
 	s.mu.Unlock()
 	return nil
 }
