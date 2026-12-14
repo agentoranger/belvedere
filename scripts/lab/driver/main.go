@@ -176,6 +176,8 @@ func directory() {
 // tablet, which shows where it was sent.
 type browser struct {
 	client *http.Client
+	// session names the file the browser's session to its kiosk is kept in.
+	session string
 }
 
 // trust is the lab's authority and nothing else.
@@ -224,7 +226,7 @@ func newBrowser(kiosk string, follow bool) *browser {
 	if !follow {
 		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
-	return &browser{client: client}
+	return &browser{client: client, session: "session-" + kiosk}
 }
 
 // page is an answer with its body read.
@@ -355,10 +357,11 @@ const firstAccount, defaultPassword = "admin", "password"
 // signIn signs the browser in as the first account, or goes on with the
 // session an earlier scene kept, as a person's browser does: the service
 // takes five sign-ins of one name in ten minutes, and the run has more
-// scenes than that.
+// scenes than that. The session is kept for the kiosk it is with: the run
+// plays scenes at several kiosks at one time.
 func (b *browser) signIn() {
 	at := &url.URL{Scheme: "https", Host: kioskHost, Path: "/"}
-	if kept, err := os.ReadFile(filepath.Join(lab, "state", "session")); err == nil {
+	if kept, err := os.ReadFile(filepath.Join(lab, "state", b.session)); err == nil {
 		b.client.Jar.SetCookies(at, []*http.Cookie{{Name: "__Host-admin", Value: string(kept), Path: "/", Secure: true}})
 		if p := b.stay().get("/admin/visits"); p.StatusCode == http.StatusOK {
 			return
@@ -367,7 +370,7 @@ func (b *browser) signIn() {
 	b.signInAnew()
 	for _, cookie := range b.client.Jar.Cookies(at) {
 		if cookie.Name == "__Host-admin" {
-			keep("session", cookie.Value)
+			keep(b.session, cookie.Value)
 		}
 	}
 }
@@ -488,6 +491,14 @@ func play(scene, kiosk string, args []string) {
 		p = admin.get("/admin/account")
 		want(strings.Contains(p.body, `class="qr"`) && strings.Contains(p.body, `class="key"`), "the account page offers no second factor:\n%s", p.body)
 		admin.until(time.Minute, "without the default password's alert", func(h health) bool { return !slices.Contains(h.Alerts, "default_password") })
+	case "still":
+		// The run's repository moves while this kiosk's story is told, and
+		// the story is not about updates: the kiosk is told not to follow
+		// by itself.
+		admin.signIn()
+		p := admin.post("/admin/updates", url.Values{"hour": {"2"}, "delay": {"30"}, "day": {"mon"}})
+		want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Nothing updates"), "turning the schedule off answers %d", p.StatusCode)
+		say("the kiosk does not update by itself")
 	case "web":
 		webServer(admin, kiosk)
 	case "update":

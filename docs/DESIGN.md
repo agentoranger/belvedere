@@ -548,11 +548,11 @@ The harness has API access to a lab Proxmox host and uses it to create, test and
 | `scripts/lab/check` | Runs `scripts/check.sh` in a Debian builder container with the Go release that `go.mod` names |
 | `scripts/lab/go` | Runs one Go command in the builder against the working tree and brings the changed files back |
 | `scripts/lab/run` | Runs one shell command in the builder against the working tree |
-| `scripts/lab/e2e` | Proves the whole deployment in fresh Alpine containers, then destroys them. About a quarter of an hour |
+| `scripts/lab/e2e` | Proves the whole deployment in fresh Alpine containers, then destroys them. About seven minutes |
 | `scripts/lab/show` | Leaves one kiosk running with the working tree's build: provisioned once, then brought to each new build by its own update run, with its record, users and settings kept. `--new` starts it over |
 | `scripts/lab/reap` | Destroys any harness container older than 24 hours, and with `--all` every one |
 
-The end-to-end run provisions a kiosk from an empty template with the script an operator runs. The builder plays everything around it: a bare Git repository in place of GitHub, a throwaway certificate authority, the stand-in provider for Entra ID, a stand-in Active Directory over LDAPS, and a small Go program, `scripts/lab/driver`, as a staff browser and a lobby tablet. A second container offers an SSH account and an SMB share that requires encryption. The run shows, in order:
+The end-to-end run provisions each of its kiosks from an empty template with the script an operator runs. The builder plays everything around them: a bare Git repository in place of GitHub, a throwaway certificate authority, the stand-in provider for Entra ID, a stand-in Active Directory over LDAPS, and a small Go program, `scripts/lab/driver`, as a staff browser and a lobby tablet. A second container offers an SSH account and an SMB share that requires encryption. The run tells four stories at one time, each on a kiosk of its own: the updates, a day of work, the rebuild from a backup, and the setup from a clone alone. A story waits for another only where it needs what the other made. Together they show:
 
 1. **Updates:** a good tag deployed; a broken one rolled back, not built again, and the alert raised; a tag that is not on `main` ignored; a fixed tag deployed and the alert cleared; a rebuild for a changed Go.
 2. **A visit and the transport:** a check-in and a check-out over HTTPS, the chain verified, and the container as it is meant to be: TLS 1.3 only, the redirect, no forged client address, no secret or log the service's user can reach, nothing listening but Caddy.

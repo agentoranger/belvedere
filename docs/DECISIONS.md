@@ -165,6 +165,7 @@ The backup's SSH and SMB transports are the system's own programs: written in Go
 ### The lab
 
 - **One MAC address per VMID.** A container made again takes the lease of the one before it. With random addresses every run took new leases until the DHCP pool was empty.
+- **The end-to-end run tells its stories side by side.** Nearly all of the run is waiting, and for things an installation really waits for: a build of half a minute, five times over; the minute an update run gives a release to answer in; the minute the service and root's run work by. To shorten any of them in the lab would be to test something other than what an installation does. So the waits overlap: four kiosks, one to a story, on a host that has the cores for them, and the run takes seven minutes where one kiosk after another took thirteen. Every scene and every assertion is the same. What keeps the stories apart is little. The kiosk of the day's work is built before the updates story moves the repository, and is told not to update by itself, since a schedule that came due in those minutes would follow the broken release that story is about. The two later kiosks are built once the release that fixes it is at the head. The driver keeps its session to each kiosk in a file of that kiosk's. A scene on a new kiosk waits for root's first answer, which cron starts with the next minute of the clock. The containers are asked for one after another, since two runs of the search for a free VMID at one moment would find the same one, and made side by side.
 
 ### The documents
 

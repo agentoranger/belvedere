@@ -155,9 +155,12 @@ lab_mac() {
   printf '02:56:4B:00:%02X:%02X\n' $(($1 / 256)) $(($1 % 256))
 }
 
-# lab_create ROLE TEMPLATE MEMORY_MB DISK_GB CORES: creates and starts an
-# unprivileged container with the harness's tag and key. Prints its VMID.
-lab_create() {
+# lab_make ROLE TEMPLATE MEMORY_MB DISK_GB CORES: asks for an unprivileged
+# container with the harness's tag and key, which starts once it is made.
+# Prints its VMID and the task that makes it, for wait_task. The VMID is
+# taken when this returns, so the next call finds another: several
+# containers are asked for one after another and made side by side.
+lab_make() {
   create_id=$(lab_free_vmid)
   create_net="name=eth0,bridge=$LAB_BRIDGE,hwaddr=$(lab_mac "$create_id")"
   if [ -n "${LAB_VLAN:-}" ]; then
@@ -186,8 +189,21 @@ lab_create() {
     --data-urlencode "description=role=$1 created=$(date +%s)" \
     --data-urlencode "ssh-public-keys=$(cat "$LAB_KEY.pub")") ||
     die "cannot create a container: $upid"
-  wait_task "$(printf '%s' "$upid" | json_field data)"
-  printf '%s\n' "$create_id"
+  tries=0
+  until api GET "/nodes/$LAB_NODE/lxc/$create_id/config" >/dev/null 2>&1; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 30 ] || die "container $create_id did not appear"
+    sleep 1
+  done
+  printf '%s %s\n' "$create_id" "$(printf '%s' "$upid" | json_field data)"
+}
+
+# lab_create ROLE TEMPLATE MEMORY_MB DISK_GB CORES: creates and starts such
+# a container, and waits until it is made. Prints its VMID.
+lab_create() {
+  create_made=$(lab_make "$@")
+  wait_task "${create_made#* }"
+  printf '%s\n' "${create_made%% *}"
 }
 
 # lab_destroy VMID: stops and destroys one of the harness's own containers.
