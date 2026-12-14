@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -413,6 +414,41 @@ func TestVerifyDetectsForcedEdits(t *testing.T) {
 				t.Errorf("got %v, want a problem with %q", report.Problems, tt.want)
 			}
 		})
+	}
+}
+
+// Whoever can write the file can append an event that is linked as the
+// chain wants it. One that names a version's text or a visit's details a
+// second time does not get to say what they are.
+func TestVerifyTakesTheFirstEventOfItsKind(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	f.checkIn(t, 1, "Jane Doe", t0)
+	edit(t, "file:"+f.path,
+		"DROP TRIGGER nda_version_no_update", "UPDATE nda_version SET body = 'Tell everyone.' WHERE id = 1",
+		"DROP INDEX event_check_in")
+	err := f.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := appendEvent(ctx, tx, visit.Event{Type: visit.Publish, At: t0, NDAVersion: 1, DetailDigest: hashSecret("Tell everyone.")}); err != nil {
+			return err
+		}
+		_, err := appendEvent(ctx, tx, visit.Event{Type: visit.CheckIn, VisitID: id(1), Site: "NYC", At: t0, NDAVersion: 1, DetailDigest: hashSecret("other details")})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := strings.Join(f.verify(t, nil).Problems, "\n")
+	for _, want := range []string{
+		"NDA version 1 has a second publish event",
+		"the text of NDA version 1 was changed after it was published",
+		"visit " + id(1) + " has a second check-in event",
+	} {
+		if !strings.Contains(said, want) {
+			t.Errorf("Verify says %q, and not %q", said, want)
+		}
+	}
+	if strings.Contains(said, "were changed after check-in") {
+		t.Errorf("the second check-in event was taken for the visit's: %q", said)
 	}
 }
 

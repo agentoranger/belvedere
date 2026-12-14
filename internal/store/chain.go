@@ -189,13 +189,25 @@ func walk(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 		if recorded != nil && ev.Seq == recorded.Seq && ev.RowHash == recorded.Hash {
 			found = true
 		}
+		// The first event of a visit's check-in and of a version's publishing
+		// is the one that counts. The service writes one of each, and a second
+		// one, linked into the chain by whoever can write the file, would
+		// commit the record to other details or another text.
 		switch ev.Type {
 		case visit.CheckIn:
-			digests[ev.VisitID] = ev.DetailDigest
+			if _, twice := digests[ev.VisitID]; twice {
+				report.problem("visit %s has a second check-in event, %d", ev.VisitID, ev.Seq)
+			} else {
+				digests[ev.VisitID] = ev.DetailDigest
+			}
 		case visit.Purge:
 			purged[ev.VisitID] = true
 		case visit.Publish:
-			published[ev.NDAVersion] = ev.DetailDigest
+			if _, twice := published[ev.NDAVersion]; twice {
+				report.problem("NDA version %d has a second publish event, %d", ev.NDAVersion, ev.Seq)
+			} else {
+				published[ev.NDAVersion] = ev.DetailDigest
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {
