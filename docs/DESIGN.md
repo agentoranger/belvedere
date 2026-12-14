@@ -142,8 +142,8 @@ A Host enters a guest ahead of the visit: site, day, name, company, host and pur
 
 - An expected guest is not part of the record and is not in the chain. It is a form filled in early, and until it is used it can be removed and entered anew.
 - The check-in names the expected guest it came from, and the server removes that row in the transaction that stores the visit. An unused row is removed after its day's midnight at its site.
-- A check-in that sends no answer to the US person question has the answer of the entry it names, read in the transaction that stores the visit. Where the entry holds none, or is gone, the check-in is refused and the tablet asks the guest. An answer the guest gave is the visit's, whatever the entry holds.
-- A check-in that names an entry and sends no email address has the entry's, read in the same transaction. An address the guest typed is the visit's. No kiosk route returns the entry's address: the form's field stays empty on the tablet.
+- A check-in that sends no answer to the US person question has the answer of the entry it names, read in the transaction that stores the visit. Where the entry holds none, or is gone, the check-in is refused and the tablet asks the guest. An answer the guest gave is the visit's, whatever the entry holds. An entry gives its answer only to the name it holds: a form whose name was typed over is asked the question.
+- A check-in that names an entry and sends no email address has the entry's, read in the same transaction and given, as the answer is, only to the name the entry holds. An address the guest typed is the visit's. No kiosk route returns the entry's address: the form's field stays empty on the tablet.
 
 ## The record
 

@@ -27,7 +27,7 @@ func TestAnExpectedGuestsAnswerAhead(t *testing.T) {
 		}
 		return e
 	}
-	ada, bob, cy := enter("Ada Lovelace", &no), enter("Bob Asked", nil), enter("Cy Young", &yes)
+	ada, bob, cy, dee := enter("Ada Lovelace", &no), enter("Bob Asked", nil), enter("Cy Young", &yes), enter("Dee Dee", &yes)
 
 	// The detail says a US person. A guest who was not asked has the entry's
 	// answer in its place, and one who answered keeps their own.
@@ -44,15 +44,18 @@ func TestAnExpectedGuestsAnswerAhead(t *testing.T) {
 		t.Errorf("stored: %+v, %v", visits, err)
 	}
 
-	// Without an answer in the entry, or without the entry, a guest who was
-	// not asked is refused, and nothing is stored or removed.
-	for why, entry := range map[string]string{"an entry without an answer": bob.ID, "an entry that is used up": ada.ID, "no entry": ""} {
+	// Without an answer in the entry, without the entry, or with the entry of
+	// another name, a guest who was not asked is refused, and nothing is
+	// stored or removed.
+	for why, entry := range map[string]string{"an entry without an answer": bob.ID, "an entry that is used up": ada.ID, "another guest's entry": dee.ID, "no entry": ""} {
 		if _, err := f.CheckIn(ctx, f.kiosk, detail(3, "Bob Asked"), f.nda.ID, entry, false, t0); !errors.Is(err, ErrUnanswered) {
 			t.Errorf("%s: %v", why, err)
 		}
 	}
-	if _, err := f.ExpectedGuest(ctx, bob.ID); err != nil {
-		t.Errorf("the entry of a refused check-in: %v", err)
+	for _, kept := range []Expected{bob, dee} {
+		if _, err := f.ExpectedGuest(ctx, kept.ID); err != nil {
+			t.Errorf("the entry of a refused check-in: %v", err)
+		}
 	}
 	if visits, err := f.Visits(ctx, Filter{}); err != nil || len(visits) != 2 {
 		t.Errorf("after the refusals: %+v, %v", visits, err)
@@ -68,7 +71,8 @@ func TestAnExpectedGuestsAnswerAhead(t *testing.T) {
 }
 
 // An email address a host entered is the visit's where the guest gave
-// none. A guest's own stands, and an entry that is gone gives nothing.
+// none. A guest's own stands, and an entry that is gone, another site's or
+// another name's gives nothing.
 func TestAnExpectedGuestsEmailAhead(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
@@ -83,13 +87,18 @@ func TestAnExpectedGuestsEmailAhead(t *testing.T) {
 		}
 		return e
 	}
-	ada, cy := enter("Ada Lovelace"), enter("Cy Young")
+	ada, cy, bea := enter("Ada Lovelace"), enter("Cy Young"), enter("Bea Arthur")
+	away, err := f.Expect(ctx, Expected{Site: "PIT", Day: "2026-12-10", Name: "Gil Away", Email: "ahead@example.org", Host: "Sam Host", Purpose: "Meeting", EnteredBy: "The here"}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
 	own := detail(2, "Cy Young")
 	own.Email = "cy@example.org"
 	for _, in := range []struct {
 		detail visit.Detail
 		entry  string
-	}{{detail(1, "Ada Lovelace"), ada.ID}, {own, cy.ID}, {detail(3, "Di Lane"), ada.ID}, {detail(4, "Ed Moses"), ""}} {
+	}{{detail(1, "Ada Lovelace"), ada.ID}, {own, cy.ID}, {detail(3, "Di Lane"), ada.ID}, {detail(4, "Ed Moses"), ""},
+		{detail(5, "Flo Other"), bea.ID}, {detail(6, "Gil Away"), away.ID}} {
 		if _, err := f.CheckIn(ctx, f.kiosk, in.detail, f.nda.ID, in.entry, true, t0); err != nil {
 			t.Fatalf("%s: %v", in.detail.Name, err)
 		}
@@ -99,11 +108,12 @@ func TestAnExpectedGuestsEmailAhead(t *testing.T) {
 	for _, v := range visits {
 		emails[v.Detail.Name] = v.Detail.Email
 	}
-	want := map[string]string{"Ada Lovelace": "ahead@example.org", "Cy Young": "cy@example.org", "Di Lane": "", "Ed Moses": ""}
+	want := map[string]string{"Ada Lovelace": "ahead@example.org", "Cy Young": "cy@example.org", "Di Lane": "", "Ed Moses": "", "Flo Other": "", "Gil Away": ""}
 	if err != nil || !maps.Equal(emails, want) {
 		t.Errorf("stored: %v, %v", emails, err)
 	}
-	if left, err := f.ExpectedGuests(ctx, nil); err != nil || len(left) != 0 {
+	// A check-in uses up the entry it names at its own site, and no other.
+	if left, err := f.ExpectedGuests(ctx, nil); err != nil || len(left) != 1 || left[0].ID != away.ID {
 		t.Errorf("entries left: %+v, %v", left, err)
 	}
 	if report := f.verify(t, nil); !report.OK() {

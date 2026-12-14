@@ -63,7 +63,9 @@ func (s *Store) tx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 // detail holds that answer. A guest who was not asked has the answer their
 // host gave ahead, which is the expected entry's and is read here, with the
 // visit: without one the check-in is ErrUnanswered and nothing is stored.
-// A guest who gave no email address has the one the entry holds.
+// A guest who gave no email address has the one the entry holds. Both are
+// given only to the name the entry holds: a form whose name was typed over
+// is another guest's, who tapped the wrong line.
 func (s *Store) CheckIn(ctx context.Context, k Kiosk, d visit.Detail, ndaVersion int64, expected string, answered bool, now time.Time) (repeat bool, err error) {
 	err = s.tx(ctx, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM event
@@ -80,10 +82,11 @@ func (s *Store) CheckIn(ctx context.Context, k Kiosk, d visit.Detail, ndaVersion
 			return ErrStaleNDA
 		}
 		if expected != "" || !answered {
-			// What the host entered ahead. An entry that is gone holds nothing.
+			// What the host entered ahead, for the guest the entry names. An
+			// entry that is gone, or is another name's, gives nothing.
 			var us sql.NullBool
 			var email sql.NullString
-			err := tx.QueryRowContext(ctx, "SELECT us_person, email FROM expected_guest WHERE id = ? AND site = ?", expected, k.Site).Scan(&us, &email)
+			err := tx.QueryRowContext(ctx, "SELECT us_person, email FROM expected_guest WHERE id = ? AND site = ? AND name = ?", expected, k.Site, d.Name).Scan(&us, &email)
 			switch {
 			case err != nil && !errors.Is(err, sql.ErrNoRows):
 				return err
