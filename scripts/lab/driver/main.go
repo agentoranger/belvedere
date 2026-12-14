@@ -4,7 +4,7 @@
 //	driver idp                          the stand-in for Entra ID, until stopped
 //	driver directory                    the stand-in for Active Directory, until stopped
 //	driver repository                   the repository over HTTP, for whoever asks, until stopped
-//	driver play SCENE KIOSK [ARGUMENT]  an admin's browser and a lobby tablet
+//	driver play SCENE KIOSK [ARGUMENT ...]  an admin's browser and a lobby tablet
 //
 // KIOSK is the address of the kiosk container. The driver reaches it under
 // the name its certificate carries, and trusts the lab's authority only. A
@@ -67,7 +67,7 @@ func main() {
 	case len(os.Args) >= 4 && os.Args[1] == "play":
 		play(os.Args[2], os.Args[3], os.Args[4:])
 	default:
-		fail("usage: driver idp | driver directory | driver repository | driver play SCENE KIOSK [ARGUMENT]")
+		fail("usage: driver idp | driver directory | driver repository | driver play SCENE KIOSK [ARGUMENT ...]")
 	}
 }
 
@@ -124,9 +124,9 @@ func idp() {
 	must(server.ListenAndServeTLS(filepath.Join(lab, "pki", "idp.pem"), filepath.Join(lab, "pki", "idp.key")))
 }
 
-// The lab's Active Directory: the account the kiosk reads it with, the two
-// groups that may sign in, a group inside each, and one person in each of
-// the inner groups.
+// The two app roles of the lab's Entra ID, and the lab's Active Directory:
+// the account the kiosk reads it with, the two groups that may sign in, a
+// group inside each with its people, and the groups a tablet suggests from.
 const (
 	entraAdmins = "Admin"
 	entraHosts  = "Host"
@@ -577,8 +577,8 @@ func play(scene, kiosk string, args []string) {
 
 // first is a day at the kiosk on a new installation: what the transport
 // does, an admin setting it up, a guest checking in and out, and the record
-// of it. It ends with SSH chosen for backups, so that the page shows the key
-// to install on the target.
+// of it. SSH is chosen for backups, so that the page shows the key to
+// install on the target, and the enrollment limit is used up last.
 func first(admin, tablet *browser, kiosk, target string) {
 	h := admin.until(time.Minute, "healthy", func(h health) bool { return h.Status == "ok" })
 
@@ -608,7 +608,7 @@ func first(admin, tablet *browser, kiosk, target string) {
 	want(resp.StatusCode >= 300 && resp.StatusCode < 400 && resp.Header.Get("Location") == "https://"+kioskHost+"/admin/visits?q=x",
 		"port 80 answers %d to %q", resp.StatusCode, resp.Header.Get("Location"))
 
-	// A tablet nobody enrolled gets the attention page and no data.
+	// A tablet nobody enrolled gets no data and no staff page.
 	p = tablet.get("/api/visits/open")
 	want(p.StatusCode == http.StatusUnauthorized, "an unenrolled tablet's list answers %d", p.StatusCode)
 	p = tablet.get("/admin/visits")

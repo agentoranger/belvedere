@@ -15,8 +15,8 @@ import (
 
 // The errors a handler tells apart.
 var (
-	// ErrNotFound is returned for a visit, kiosk, NDA or session that does
-	// not exist, or no longer counts.
+	// ErrNotFound is returned for whatever was asked for by its key and
+	// does not exist, or no longer counts.
 	ErrNotFound = errors.New("not found")
 	// ErrStaleNDA is returned for a check-in that names an NDA version
 	// which is not the current one: the guest read a text since replaced.
@@ -25,8 +25,8 @@ var (
 	// the US person question and whose expected entry holds no answer, or
 	// is gone.
 	ErrUnanswered = errors.New("the US person question is not answered")
-	// ErrNotOpen is returned for a check-out of a visit that is not open
-	// today at the kiosk's site.
+	// ErrNotOpen is returned for a check-out of a visit that is not open,
+	// and to a kiosk for any visit it may not close.
 	ErrNotOpen = errors.New("the visit is not open")
 	// ErrUndo is returned for an undo that comes too late or from another
 	// kiosk than the one that checked the visit out.
@@ -472,9 +472,9 @@ func queryIDs(ctx context.Context, tx queryer, query string, args ...any) ([]str
 // own words for each.
 type State string
 
-// The states. A visit closed by the service at midnight, or by staff for a
-// guest who left without the tablet, is never shown as a guest's own
-// check-out, so that the access log stays honest.
+// The states. A visit closed by the service, at midnight or with its site,
+// or by staff for a guest who left without the tablet, is never shown as a
+// guest's own check-out, so that the access log stays honest.
 const (
 	StateOpen           State = "open"
 	StateCheckedOut     State = "checked out"

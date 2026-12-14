@@ -40,8 +40,9 @@ type Option struct {
 	Note  string
 }
 
-// Groups are the key exchange groups Caddy 2.11 takes, strongest first,
-// which is also the order the web server prefers them in.
+// Groups are the key exchange groups Caddy 2.11 takes, in the order the web
+// server prefers them: the post-quantum hybrid, then the classical groups
+// from the fastest to the slowest.
 var Groups = []Option{
 	{"x25519mlkem768", "X25519 with ML-KEM-768", "Post-quantum hybrid. Current Chrome, Edge, Firefox and Safari use it."},
 	{"x25519", "X25519", "The fast classical group every current browser has."},
@@ -268,8 +269,8 @@ func (u Updates) Next(now time.Time) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// Where the web server's files are. The configuration names the first two,
-// and root's run writes all of them.
+// Where the web server's files are, all three named by the configuration.
+// Root's run writes the certificate and the key; the socket is the service's.
 const (
 	CertificateFile = "/etc/visitor/tls/cert.pem"
 	KeyFile         = "/etc/visitor/tls/key.pem"
@@ -412,8 +413,8 @@ type Status struct {
 
 // ReadRequest reads a request, strictly: an unknown field, anything after
 // the request or a choice outside the lists is an error. Both sides read
-// with it. A request written before the delay could be chosen names none,
-// and keeps the half hour every scheduled run had.
+// with it. A request that names no delay has the default, the half hour:
+// zero would mean no delay at all.
 func ReadRequest(text []byte) (Request, error) {
 	request := Request{Updates: Updates{Delay: Defaults().Updates.Delay}}
 	decoder := json.NewDecoder(bytes.NewReader(text))
@@ -526,8 +527,8 @@ func (d *Desk) CheckNow() error {
 
 // Offer hands a certificate and its key to root, as one file, so that root
 // never finds the one without the other. The key is in the data directory,
-// which only the service reads, until root's run has taken it: a minute at
-// most.
+// which only the service reads, until root's run has taken it: seconds, or
+// as long as an update run that is under way takes.
 func (d *Desk) Offer(bundle *certs.Bundle) error {
 	certificate, key, err := bundle.PEM()
 	if err != nil {

@@ -410,7 +410,8 @@ func has(values []string, value string) bool {
 }
 
 // inChain reports whether a group is among the given ones or among the
-// groups those are members of, however deep.
+// groups those are members of, to a depth of 16, where a loop of groups
+// ends.
 func (s *Server) inChain(groups []string, group string, depth int) bool {
 	if depth > 16 {
 		return false

@@ -595,9 +595,9 @@ func Hosts(entered []string) (names []string, addresses []net.IP, err error) {
 	return names, addresses, nil
 }
 
-// ValidName reports whether text is a DNS host name: labels of letters,
-// digits and hyphens, joined by dots, with an optional leading "*." where a
-// certificate may hold one.
+// ValidName reports whether text is a DNS host name: labels of lower-case
+// letters, digits and hyphens, joined by dots, with an optional leading "*."
+// where a certificate may hold one. A caller lowers a name first.
 func ValidName(host string) bool {
 	host = strings.TrimPrefix(host, "*.")
 	if len(host) == 0 || len(host) > 253 {

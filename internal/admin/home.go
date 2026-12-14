@@ -11,7 +11,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/store"
 )
 
-// The home page.
+// The Dashboard.
 
 type siteToday struct {
 	Site     Site

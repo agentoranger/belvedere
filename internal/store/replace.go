@@ -174,9 +174,9 @@ func (s *Store) StageRestore(ctx context.Context, upload io.Reader, by string, n
 	return s.stage(visit.Restore, by, now)
 }
 
-// StageReset stages a database to replace this one at the next start that is
-// empty but for how the installation is set up: no visits, no NDA text, no
-// enrolled kiosks, and the sites, the settings and the look as they are.
+// StageReset stages an empty database to take this one's place at the next
+// start: no visits, no NDA text, no kiosks, and no account but the first.
+// The sites and the settings, the look among them, are carried over.
 func (s *Store) StageReset(ctx context.Context, by string, now time.Time) error {
 	s.staging.Lock()
 	defer s.staging.Unlock()
@@ -466,7 +466,8 @@ func ApplyPending(ctx context.Context, path string, now time.Time) (*Replacement
 }
 
 // replace does everything of a replacement but the rename: the safety copy
-// of the old database, and the first event of the new one.
+// of the old database, the tablets a restore keeps, and the first event of
+// the new one.
 func replace(ctx context.Context, dir *os.Root, path string, note []byte, now time.Time) (*Replacement, error) {
 	var staged pending
 	if err := json.Unmarshal(note, &staged); err != nil {

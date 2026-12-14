@@ -1,13 +1,13 @@
 // Package backup makes the snapshots of the database and copies them to
-// where an admin chose: this container only, an SSH account or an SMB share.
-// Everything is off until an admin turns it on.
+// where an Administrator chose: this container only, an SSH account or an
+// SMB share. Everything is off until an Administrator turns it on.
 //
 // It is the only package the service starts another program in. The copy is
 // done by the system's own scp or smbclient, each started by its fixed path
 // with a fixed list of arguments, an empty environment and a timeout, never
-// through a shell. Every value an admin entered passes an allow-list before
-// it is stored, so nothing typed on the page can become an option or a
-// command.
+// through a shell. Every value an Administrator entered passes an allow-list
+// before it is stored, so nothing typed on the page can become an option or
+// a command.
 //
 // Its settings, the SSH key pair, the recorded host key and the SMB
 // credentials are files in the backup folder of the data directory. They are
@@ -37,7 +37,7 @@ import (
 	"unicode/utf8"
 )
 
-// The schedules and the destinations an admin chooses from.
+// The schedules and the destinations an Administrator chooses from.
 const (
 	Off   = "off"
 	Daily = "daily"
@@ -47,8 +47,8 @@ const (
 	SMB   = "smb"
 )
 
-// Settings is what the backup page stores, but for the SMB password, which
-// is written once and never read back out of this package.
+// Settings is what the Backups page stores, but for the SMB password, which
+// has a file of its own and never leaves this package.
 type Settings struct {
 	Schedule string `json:"schedule"`
 	// Time is the time of day of the daily backup, as 15:04 on the clock of
@@ -68,8 +68,8 @@ type Settings struct {
 	SMBDomain string `json:"smb_domain"`
 }
 
-// Problem is why a setting an admin entered is not stored, in words for the
-// page.
+// Problem is why a setting an Administrator entered is not stored, in words
+// for the page.
 type Problem string
 
 func (p Problem) Error() string { return string(p) }
@@ -480,8 +480,8 @@ func (s *Service) PublicKey() string {
 }
 
 // HostKeys returns the host keys recorded at the first connection to each
-// target, as the fingerprints ssh-keygen prints, for an admin to compare. A
-// target whose key changes afterwards fails its copy.
+// target, as the fingerprints ssh-keygen prints, for an Administrator to
+// compare. A target whose key changes afterwards fails its copy.
 func (s *Service) HostKeys() []string {
 	body, err := s.root.ReadFile(hostsFile)
 	if err != nil {

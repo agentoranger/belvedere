@@ -142,7 +142,7 @@ type Current struct {
 	// Media is the logo and the background that were uploaded.
 	Media media.Shown
 	// SetupDismissed is whether an Administrator dismissed the setup
-	// checklist of the home page before every step of it was complete.
+	// checklist of the Dashboard before every step of it was complete.
 	SetupDismissed bool
 	// seeded names which of the settings file's three were ever set, here
 	// or from the file. None of those is taken from the file again, so one
@@ -229,8 +229,9 @@ func (l *Live) reload(ctx context.Context) error {
 	}
 	c := &Current{Organization: values[keyOrganization], Mode: web.ModeLight, Theme: web.DefaultTheme()}
 	for _, site := range stored {
-		// A zone this build's time zone data lacks is shown in UTC: the
-		// site stays, and its page says which zone to enter again.
+		// A zone this build's time zone data lacks is read as UTC: the site
+		// stays, and the Sites page shows UTC for it until a zone is entered
+		// again.
 		zone, err := time.LoadLocation(site.Zone)
 		if err != nil {
 			zone = time.UTC
