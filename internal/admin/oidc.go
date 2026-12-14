@@ -105,7 +105,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 		h.providerDown(w, r, err)
 		return
 	}
-	user, err := h.store.SeeSourceUser(ctx, store.SourceOIDC, id.Subject, id.Name, roleOf(id), h.now())
+	user, err := h.store.SeeSourceUser(ctx, store.SourceOIDC, id.Subject, named(id.Name, id.Subject), roleOf(id), h.now())
 	if err != nil {
 		h.fail(w, r, err)
 		return

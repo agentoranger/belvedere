@@ -120,7 +120,7 @@ func (h *Handler) directory(r *http.Request, name, password string) (store.User,
 	case err != nil:
 		return store.User{}, "", err
 	}
-	user, err := h.store.SeeSourceUser(ctx, store.SourceLDAP, id.Subject, id.Name, roleOf(id), h.now())
+	user, err := h.store.SeeSourceUser(ctx, store.SourceLDAP, id.Subject, named(id.Name, id.Subject), roleOf(id), h.now())
 	if err == nil && user.Disabled {
 		return user, "the account is disabled", nil
 	}

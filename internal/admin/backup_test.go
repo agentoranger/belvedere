@@ -347,6 +347,28 @@ func (f *fixture) download(session map[string]string) []byte {
 	return w.Body.Bytes()
 }
 
+// The session's cookie comes with a link from any site, and a download is
+// not what such a link gets.
+func TestADownloadStartsFromThesePages(t *testing.T) {
+	f := setup(t)
+	session := f.signIn()
+	for _, path := range []string{"/admin/backup/download", "/admin/export.csv"} {
+		w := f.request("GET", path, session, nil, func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") })
+		if w.Code != http.StatusForbidden || w.Header().Get("Content-Disposition") != "" {
+			t.Errorf("%s, asked for by another site: %d", path, w.Code)
+		}
+		for _, from := range []string{"same-origin", "none", ""} {
+			w := f.request("GET", path, session, nil, func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", from) })
+			if w.Code != http.StatusOK {
+				t.Errorf("%s, asked for from %q: %d", path, from, w.Code)
+			}
+		}
+	}
+	if !strings.Contains(f.logs.String(), `"refused":"a download asked for by another site"`) {
+		t.Error("the log does not say what was refused")
+	}
+}
+
 func TestDownload(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()

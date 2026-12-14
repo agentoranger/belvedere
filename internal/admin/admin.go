@@ -460,6 +460,21 @@ func (h *Handler) say(w http.ResponseWriter, r *http.Request, code int, user sto
 	h.show(w, r, code, "message", title, user, m, "")
 }
 
+// elsewhere refuses a download that another site sent the browser for. The
+// session's cookie comes with a link from anywhere, so that a link to a
+// page works, and a snapshot of the database is not to land in a folder
+// because a page somewhere said so. A browser that does not say where a
+// request comes from is not refused.
+func (h *Handler) elsewhere(w http.ResponseWriter, r *http.Request, user store.User) bool {
+	if r.Header.Get("Sec-Fetch-Site") != "cross-site" {
+		return false
+	}
+	web.Note(r.Context(), slog.String("refused", "a download asked for by another site"))
+	h.say(w, r, http.StatusForbidden, user, "Not Allowed",
+		message{Text: "A download starts from these pages.", Link: "/admin/", LinkText: "Back to the start"})
+	return true
+}
+
 // fail answers 500 and puts the error on the request's log line. The errors
 // that reach it are the service's own, the database's first of all.
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {

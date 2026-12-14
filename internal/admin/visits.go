@@ -291,6 +291,9 @@ func cell(value string) string {
 // export sends the visits of a search as CSV, for assessors. Times are in
 // each visit's own site's zone, with the offset, so a line stands by itself.
 func (h *Handler) export(w http.ResponseWriter, r *http.Request, user store.User) {
+	if h.elsewhere(w, r, user) {
+		return
+	}
 	// Years of visits take longer to send than a page gets.
 	bePatient(w)
 	s, f, err := h.filter(r, user)

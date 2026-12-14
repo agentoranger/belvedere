@@ -87,6 +87,22 @@ func (f *fixture) directory() (*ldaptest.Server, map[string]string) {
 	return server, session
 }
 
+// What a directory calls a person is a line of text like any typed here.
+func TestANameFromASourceIsALineOfText(t *testing.T) {
+	for _, tt := range [][2]string{
+		{"Ada Lovelace", "Ada Lovelace"},
+		{"  Ada \t Lovelace ", "Ada Lovelace"},
+		{"Ada\u200bLovelace", "the subject"},
+		{"bad \xff text", "the subject"},
+		{"", "the subject"},
+		{strings.Repeat("a b ", 60), strings.TrimSpace(strings.Repeat("a b ", 25))},
+	} {
+		if got := named(tt[0], "the subject"); got != tt[1] {
+			t.Errorf("%q: %q, want %q", tt[0], got, tt[1])
+		}
+	}
+}
+
 func TestTheSourcesPage(t *testing.T) {
 	f := setup(t)
 	f.local("boss", store.RoleAdministrator)

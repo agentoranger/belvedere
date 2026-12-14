@@ -137,7 +137,10 @@ func (h *Handler) runBackup(w http.ResponseWriter, r *http.Request, user store.U
 }
 
 // downloadBackup sends a fresh snapshot of the database as one file.
-func (h *Handler) downloadBackup(w http.ResponseWriter, r *http.Request, _ store.User) {
+func (h *Handler) downloadBackup(w http.ResponseWriter, r *http.Request, user store.User) {
+	if h.elsewhere(w, r, user) {
+		return
+	}
 	bePatient(w)
 	file, err := h.backup.Download(r.Context())
 	if err != nil {

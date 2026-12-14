@@ -12,6 +12,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/visit"
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
@@ -183,6 +184,21 @@ type SitePeople struct {
 	People int
 }
 
+// named holds a name a sign-in source gave to the rule of every line a
+// person types here, and to a name's length. A directory's names were typed
+// by somebody too: a tablet suggests them, and a check-in refuses a host's
+// name that breaks the rule. One that cannot be shown gives way to other.
+func named(name, other string) string {
+	name, ok := visit.Line(name)
+	if !ok || name == "" {
+		return other
+	}
+	if runes := []rune(name); len(runes) > visit.MaxName {
+		name = strings.TrimSpace(string(runes[:visit.MaxName]))
+	}
+	return name
+}
+
 // ReadDirectory brings what the record knows of Active Directory up to
 // date. The people of the Hosts' group become users, whom an Administrator
 // can give sites before they first sign in, and the people of each site's
@@ -200,7 +216,7 @@ func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 		var people []auth.Person
 		if people, err = h.sources.Members(ctx, l.HostGroup); err == nil {
 			for _, person := range people {
-				hosts[person.Subject] = person.Name
+				hosts[person.Subject] = named(person.Name, person.Subject)
 			}
 		}
 	} else if l.On {
@@ -236,7 +252,9 @@ func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 				}
 				list := make([]string, 0, len(people))
 				for _, person := range people {
-					list = append(list, person.Name)
+					if name := named(person.Name, ""); name != "" {
+						list = append(list, name)
+					}
 				}
 				asked[group] = list
 			}
