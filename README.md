@@ -55,11 +55,11 @@ A kiosk follows the repository it was cloned from. To run your own copy, clone t
 
 ## Development
 
-The workstation needs only git and a POSIX shell. Everything is built and tested in a lab, on a Proxmox host named in a `.env.lab` file that is never committed.
+The workstation needs only git, a POSIX shell, SSH and curl. Everything is built and tested in a lab, on a Proxmox host named in a `.env.lab` file that is never committed.
 
 | Command | What it does |
 | --- | --- |
-| `sh scripts/lab/check` | The quality gate: formatting, the linters, every test with the race detector, both pages' scripts in a headless browser, the handler time budget, govulncheck, a release build. A few minutes. |
+| `sh scripts/lab/check` | The quality gate: formatting, the linters, every test with the race detector, both pages' scripts in a headless browser, the handler time budget, govulncheck, a release build. About a minute. |
 | `sh scripts/lab/e2e` | The whole deployment in fresh containers, from setup to a rebuild from a snapshot, as the design's "Lab test harness" describes. About seven minutes. |
 | `sh scripts/lab/show` | Leaves one kiosk running with the working tree's build and prints its address. |
 | `sh scripts/release.sh vX.Y.Z` | Refuses unless [CHANGELOG.md](CHANGELOG.md) begins with the release's section, runs the first two, then tags the commit and pushes the tag, and makes the release's page on GitHub with that section. Every kiosk builds it on its next run. Nothing else makes a release. |
