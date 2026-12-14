@@ -323,7 +323,7 @@ func (h *Handler) checkIn(w http.ResponseWriter, r *http.Request, d device) {
 		web.JSON(w, http.StatusUnprocessableEntity, failure{Error: errInvalid, Field: "us_person", Message: "an answer is needed"})
 		return
 	case errors.Is(err, store.ErrStaleNDA):
-		// The kiosk reloads and shows the text that is current.
+		// The kiosk brings the current text into the page.
 		fail(w, http.StatusConflict, errStaleNDA)
 		return
 	case err != nil:

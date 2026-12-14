@@ -165,15 +165,17 @@ func Open(root *os.Root) (*Library, error) {
 			_ = root.Remove(path)
 			continue
 		}
+		// A file that cannot be read leaves its place empty. A picture is no
+		// reason for the service not to start.
 		file, err := root.Open(path)
 		if err != nil {
-			return nil, fmt.Errorf("media: %w", err)
+			continue
 		}
 		sum := sha256.New()
 		size, err := io.Copy(sum, file)
 		file.Close()
 		if err != nil {
-			return nil, fmt.Errorf("media: %w", err)
+			continue
 		}
 		l.files[slot] = kept(slot, k, sum.Sum(nil), size, path)
 	}

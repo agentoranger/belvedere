@@ -11,6 +11,36 @@ import (
 	"testing/fstest"
 )
 
+// A palette of an Administrator's own may have a surface between the lightest
+// and the darkest, where the colors chosen for those two do not read. The
+// words of a refusal, and of the other two states, read there all the same.
+func TestTheColorsOfAStateReadOnASurfaceInBetween(t *testing.T) {
+	for _, p := range []Palette{
+		{Ink: "#102027", Accent: "#0B3954", Surface: "#B0BEC5"},
+		{Ink: "#F5F8FB", Accent: "#B3D4ED", Surface: "#37474F"},
+	} {
+		if err := (Theme{Light: p, Dark: p, Corners: "soft", Icons: "duotone"}).Valid(); err != nil {
+			t.Fatalf("%s: %v", p.Surface, err)
+		}
+		css := Theme{}.tokens(p)
+		token := func(name string) rgb {
+			found := regexp.MustCompile(`--` + name + `:(#[0-9A-F]{6});`).FindStringSubmatch(css)
+			if found == nil {
+				t.Fatalf("no --%s in %s", name, css)
+			}
+			c, _ := parseColor(found[1])
+			return c
+		}
+		for _, state := range []string{"danger", "ok", "warn"} {
+			for _, on := range []string{"surface", state + "-soft"} {
+				if c := contrast(token(state), token(on)); c < inkContrast-0.01 {
+					t.Errorf("on %s, --%s on --%s has a contrast of %.2f", p.Surface, state, on, c)
+				}
+			}
+		}
+	}
+}
+
 // Every look the Appearance page offers can be read, in both of its
 // palettes, and is stored and read back as it is.
 func TestEveryPresetIsAThemeThatCanBeRead(t *testing.T) {
@@ -56,6 +86,8 @@ func TestEveryPresetIsAThemeThatCanBeRead(t *testing.T) {
 				{"on-accent", "accent", inkContrast},
 				{"muted", "surface", inkContrast}, {"muted", "page", inkContrast}, {"muted", "field", inkContrast},
 				{"danger", "surface", inkContrast}, {"danger", "danger-soft", inkContrast},
+				{"ok", "surface", inkContrast}, {"ok", "ok-soft", inkContrast},
+				{"warn", "surface", inkContrast}, {"warn", "warn-soft", inkContrast},
 				{"on-danger", "danger", inkContrast}, {"on-danger", "danger-strong", inkContrast},
 				{"edge", "surface", accentContrast}, {"edge", "page", accentContrast},
 				{"on-console", "console", inkContrast},

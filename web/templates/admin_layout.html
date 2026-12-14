@@ -47,7 +47,7 @@
 <hgroup>{{with .Place}}<p>{{.}}</p>{{end}}<h1>{{.Title}}</h1></hgroup>
 {{template "content" .Page}}
 </main>
-<div class="art"><img src="{{.Static}}/bridge-panel.svg" alt="{{application}}. At your service" width="640" height="840"></div>
+<div class="art"><img loading="lazy" src="{{.Static}}/bridge-panel.svg" alt="{{application}}. At your service" width="640" height="840"></div>
 {{end}}
 <dialog aria-labelledby="asks"><form method="dialog"><p id="asks"></p><div class="actions"><button value="">Cancel</button><button value="yes" class="danger"></button></div></form></dialog>
 </body>

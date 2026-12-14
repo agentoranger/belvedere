@@ -195,6 +195,10 @@ var (
 	black = rgb{0, 0, 0}
 )
 
+// softShare and warnShare are how much of a state's color its soft ground
+// holds, the rest being the surface.
+const softShare, warnShare = 0.12, 0.14
+
 // tokens writes the custom properties of one palette: the three colors and
 // everything mixed from them. The stylesheets use these names and no color
 // of their own. A palette is dark when its surface is, whatever it is
@@ -219,6 +223,20 @@ func (t Theme) tokens(p Palette) string {
 		danger, ok, warn = rgb{255, 138, 128}, rgb{108, 233, 166}, rgb{253, 176, 34}
 		shadow = "0 1px 2px rgb(0 0 0 / .4), 0 4px 16px rgb(0 0 0 / .3)"
 	}
+	// A red, a green and an amber are chosen for the lightest and the darkest
+	// of surfaces, and a palette's own may lie between. Each takes as much of
+	// the ink as it needs to read on the surface and on its own soft ground.
+	// A color is written rounded, which the twentieth over the rule allows for.
+	reads := func(c rgb, soft float64) rgb {
+		for share := 0.0; share < 1; share += 0.04 {
+			mixed := mix(c, ink, share)
+			if min(contrast(mixed, surface), contrast(mixed, mix(surface, mixed, soft))) >= inkContrast+0.05 {
+				return mixed
+			}
+		}
+		return ink
+	}
+	danger, ok, warn = reads(danger, softShare), reads(ok, softShare), reads(warn, warnShare)
 	// What is written on a filled button is white or near black, whichever
 	// reads better on its color: white on the red of a light palette, dark
 	// on the lighter red of a dark one.
@@ -274,12 +292,12 @@ func (t Theme) tokens(p Palette) string {
 	set("accent-strong", mix(accent, ink, 0.18))
 	set("danger", danger)
 	set("on-danger", on(danger))
-	set("danger-soft", mix(surface, danger, 0.12))
+	set("danger-soft", mix(surface, danger, softShare))
 	set("danger-strong", mix(danger, ink, 0.18))
 	set("ok", ok)
-	set("ok-soft", mix(surface, ok, 0.12))
+	set("ok-soft", mix(surface, ok, softShare))
 	set("warn", warn)
-	set("warn-soft", mix(surface, warn, 0.14))
+	set("warn-soft", mix(surface, warn, warnShare))
 	set("shadow", shadow)
 	set("corner", corner)
 	set("corner-small", small)

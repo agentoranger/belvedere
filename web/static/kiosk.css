@@ -1,10 +1,13 @@
-/* The kiosk page. Written for current Chrome on the managed tablet. */
+/* The kiosk page and its attention page. Written for current Chrome on the
+   managed tablet. */
 
 /* The colors and the corners are the theme's: its rules stand in front of
    this file when it is served. */
 :root {
   --radius: calc(var(--corner) * 1.2);
   --tap: 3.5rem;
+  /* A name of one long word breaks where it must, and widens nothing. */
+  overflow-wrap: anywhere;
   font-family: system-ui, sans-serif;
   font-size: clamp(1.125rem, 0.9rem + 0.9vmin, 1.5rem);
   line-height: 1.4;
@@ -356,9 +359,8 @@ footer {
   text-align: end;
 }
 
-/* The application's logo, on the page a kiosk shows to staff. It is shown
-   as it was drawn: nothing of the look is applied to it, and the look's
-   mode chooses between its two drawings. */
+/* The application's logo, on the attention page. It is shown as it was
+   drawn: nothing of the look is applied to it. */
 .belvedere {
   display: block;
   inline-size: auto;
