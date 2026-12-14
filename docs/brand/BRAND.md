@@ -8,9 +8,9 @@ The logo is a penguin in a bow tie who raises a top hat, beside the name in lowe
 
 | File | What it is | Where it is used |
 | --- | --- | --- |
-| `web/static/belvedere-logo-light.svg`, `belvedere-logo-dark.svg` | The logo: the penguin and the name, 378 by 100. | The head of the staff navigation, the pages around the sign-in, and the page a kiosk shows when it needs attention. |
+| `web/static/belvedere-logo-light.svg`, `belvedere-logo-dark.svg` | The logo: the penguin and the name, 378 by 100. | The head of the staff navigation, the pages around the sign-in, and the page a kiosk shows when it needs attention. The README shows it too, in the drawing that suits the reader's theme on GitHub. |
 | `web/static/belvedere-mark-light.svg`, `belvedere-mark-dark.svg` | The mark: the penguin alone, 100 by 100. | The browser's icon of every page, and the colored half of the sign-in page. |
-| `docs/brand/belvedere.png` | Both logos on their grounds, 1960 by 1280. | The README. It is also the picture for the repository's social preview, which is set by hand in the repository's settings on GitHub. |
+| `docs/brand/belvedere.png` | Both logos on their grounds, 1960 by 1280. | The picture for the repository's social preview, which takes no SVG and is set by hand in the repository's settings on GitHub. |
 | `docs/brand/Pip-Studio.html` | The page the drawings were made with. Open it locally. | Nowhere in the application. |
 
 The four SVG files are the ones the binary embeds and serves. They are the files as they were provided, with a line break at the end, and they hold paths only: no script, no font, no reference to another file. The name is drawn as outlines.
