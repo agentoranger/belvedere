@@ -2,7 +2,7 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
-## Unreleased
+## v0.13.0 (2026-12-13)
 
 ### Added
 
