@@ -726,6 +726,42 @@ func TestTodayCounts(t *testing.T) {
 
 // The two looks the scheduler makes every minute are held to plans that do
 // not grow with the length of the record.
+// The purge reads the details once and then only when the oldest it found
+// is due. A check-in older than that one is not missed, and neither is a
+// retention period that was shortened.
+func TestThePurgeRemembersTheOldestKept(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	day := 24 * time.Hour
+	purge := func(before time.Time, want int, kept string) {
+		t.Helper()
+		purged, err := f.Purge(ctx, before, t0)
+		if err != nil || purged != want {
+			t.Errorf("purged %d, %v, want %d", purged, err, want)
+		}
+		if f.kept != kept {
+			t.Errorf("the oldest kept is remembered as %q, want %q", f.kept, kept)
+		}
+	}
+	purge(t0.Add(-3*day), 0, "")
+	f.checkIn(t, 1, "Old Guest", t0.Add(-2*day))
+	f.checkIn(t, 2, "New Guest", t0)
+	purge(t0.Add(-3*day), 0, formatTime(t0.Add(-2*day)))
+
+	// A check-in older than what is remembered lowers it.
+	f.checkIn(t, 3, "Older Guest", t0.Add(-4*day))
+	if f.kept != formatTime(t0.Add(-4*day)) {
+		t.Errorf("after an older check-in the oldest kept is %q", f.kept)
+	}
+	purge(t0.Add(-3*day), 1, formatTime(t0.Add(-4*day)))
+	purge(t0.Add(-3*day), 0, formatTime(t0.Add(-2*day)))
+	purge(t0.Add(-1*day), 1, formatTime(t0.Add(-2*day)))
+	purge(t0.Add(-1*day), 0, formatTime(t0))
+	if report := f.verify(t, nil); !report.OK() {
+		t.Errorf("verify after the purges: %+v", report.Problems)
+	}
+}
+
 func TestTheMinuteLooksStayShort(t *testing.T) {
 	f := setup(t)
 	plan := func(query string, args ...any) string {
@@ -745,9 +781,14 @@ func TestTheMinuteLooksStayShort(t *testing.T) {
 		}
 		return b.String()
 	}
-	// The purge starts from the details that are still there.
+	// The purge starts from the details that are still there, and so does
+	// its look for the oldest of them.
 	if got := plan(purgeDue, formatTime(t0)); !strings.HasPrefix(got, "SCAN d") {
 		t.Errorf("the purge's look does not start from the details:\n%s", got)
+	}
+	// SQLite calls the walk through a table for a lone MIN a search.
+	if got := plan(oldestKept); !strings.HasPrefix(got, "SEARCH d USING PRIMARY KEY\n") {
+		t.Errorf("the look for the oldest kept does not start from the details:\n%s", got)
 	}
 	// The close at midnight, once a site was looked through, starts from the
 	// events written since.

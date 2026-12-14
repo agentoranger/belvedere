@@ -128,6 +128,14 @@ func (s *Store) CheckIn(ctx context.Context, k Kiosk, d visit.Detail, ndaVersion
 		}
 		return nil
 	})
+	if at := formatTime(now); err == nil && !repeat {
+		// What the purge remembers stays the oldest of the kept details.
+		s.sweeping.Lock()
+		if s.kept > at {
+			s.kept = at
+		}
+		s.sweeping.Unlock()
+	}
 	return repeat, err
 }
 
@@ -361,6 +369,34 @@ const purgeDue = `SELECT c.visit_id, c.site FROM visitor_detail d
 	CROSS JOIN event c ON c.visit_id = d.visit_id AND c.type = 'check_in'
 	WHERE c.at < ? ORDER BY c.seq`
 
+// oldestKept is the check-in time of the oldest visit whose details are
+// still there. It starts from the details, as purgeDue does.
+const oldestKept = `SELECT MIN(c.at) FROM visitor_detail d
+	CROSS JOIN event c ON c.visit_id = d.visit_id AND c.type = 'check_in'`
+
+// due says whether details are kept of a visit checked in before the given
+// time. It reads the details once and remembers the oldest check-in among
+// them, so that the look of every minute reads nothing until that visit is
+// due: a check-in is newer, and one that is not lowers what is remembered.
+// What it remembers is never later than the oldest, so the worst it does is
+// read once more.
+func (s *Store) due(ctx context.Context, before string) (bool, error) {
+	s.sweeping.Lock()
+	kept := s.kept
+	s.sweeping.Unlock()
+	if kept >= before {
+		return false, nil
+	}
+	var oldest sql.NullString
+	if err := s.read.QueryRowContext(ctx, oldestKept).Scan(&oldest); err != nil {
+		return false, err
+	}
+	s.sweeping.Lock()
+	s.kept = oldest.String
+	s.sweeping.Unlock()
+	return oldest.Valid && oldest.String < before, nil
+}
+
 // Purge deletes the details of every visit checked in before the given time
 // and appends a purge event for each, in one transaction, and returns how
 // many. The chain stays whole and shows that a record existed and was purged
@@ -368,17 +404,17 @@ const purgeDue = `SELECT c.visit_id, c.site FROM visitor_detail d
 // the database does not go on holding the rows as they were: on every
 // call, so that a checkpoint a reader held up is made up for by the next.
 //
-// It is asked every minute, so it looks on the read pool and opens its
-// transaction only when there is something to purge. The checkpoint is the
-// one thing it asks of the write connection each minute.
+// It is asked every minute, so it looks on the read pool, reads the details
+// there only when the oldest of them is due, and opens its transaction only
+// when there is something to purge. The checkpoint is all it asks of the
+// write connection each minute.
 func (s *Store) Purge(ctx context.Context, before, now time.Time) (int, error) {
 	purged := 0
-	var first string
-	err := s.read.QueryRowContext(ctx, purgeDue+" LIMIT 1", formatTime(before)).Scan(&first, new(string))
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	due, err := s.due(ctx, formatTime(before))
+	if err != nil {
 		return 0, err
 	}
-	if err == nil {
+	if due {
 		err = s.tx(ctx, func(tx *sql.Tx) error {
 			type due struct{ id, site string }
 			rows, err := tx.QueryContext(ctx, purgeDue, formatTime(before))
