@@ -37,7 +37,7 @@ func hostOf(r *http.Request) string {
 	return strings.ToLower(r.Host)
 }
 
-// answer is what root's run said, as every one of these pages shows it.
+// answer is what root's run said, as the three pages that ask it show it.
 type answer struct {
 	// Never is an installation whose root has not run yet.
 	Never bool
@@ -83,7 +83,7 @@ func choices(options []system.Option, on []string) []choice {
 	return list
 }
 
-// The Web server page.
+// The Web Server page.
 
 type webPage struct {
 	Web      system.Web
@@ -374,7 +374,7 @@ type updatesPage struct {
 	// Started is when a run was last started from the schedule or this page.
 	Started string
 	// Tag is the running release, and Changelog the address of what it
-	// changed, where the kiosk follows a repository on GitHub.
+	// changed, where the update run follows a repository on GitHub.
 	Tag, Changelog string
 	// Notes is what the last run left, and Failed whether it failed.
 	Notes  []string
@@ -423,10 +423,10 @@ func (h *Handler) updatesData(updates system.Updates) updatesPage {
 	for value := range 24 {
 		page.Hours = append(page.Hours, numberChoice{Value: value, Label: time.Date(2000, 1, 1, value, 0, 0, 0, time.UTC).Format("3:04 PM"), On: value == updates.Hour})
 	}
-	// A release's changelog is the repository's own file at the release's
-	// tag, where the release is the first that is named.
+	// A release's changelog is its page on GitHub, which holds the release's
+	// section of the file.
 	if tag, _, _ := strings.Cut(h.version, "-"); status.Repository != "" && strings.HasPrefix(tag, "v") {
-		page.Tag, page.Changelog = tag, status.Repository+"/blob/"+tag+"/CHANGELOG.md"
+		page.Tag, page.Changelog = tag, status.Repository+"/releases/tag/"+tag
 	}
 	for _, minutes := range system.Delays {
 		label := "None"

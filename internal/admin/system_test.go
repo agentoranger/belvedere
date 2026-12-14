@@ -324,7 +324,7 @@ func TestTheUpdatesPage(t *testing.T) {
 		"<code>" + version + "</code>", `name="automatic" checked`, `<option value="2" selected>2:00 AM</option>`, `name="day" value="sun" checked`,
 		// Noon on Thursday in New York: the next run is that night.
 		"Friday, December 11 at 2:00 AM EST", "<li>v1.2.3 is running</li>", "on the clock of America/New_York",
-		`<li><a href="https://github.com/example/visitor-kiosk/blob/v1.2.3/CHANGELOG.md" rel="noreferrer">Changelog of v1.2.3 on GitHub</a></li>`,
+		`<li><a href="https://github.com/example/visitor-kiosk/releases/tag/v1.2.3" rel="noreferrer">Changelog of v1.2.3 on GitHub</a></li>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
