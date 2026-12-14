@@ -22,7 +22,8 @@
   <button name="action" value="optimize">{{icon "analytics"}}<span>Optimize</span></button>
   <button name="action" value="compact">{{icon "storage"}}<span>Compact</span></button>
 </form>
-<p class="note">Integrity check has SQLite read every page and index for damage; <a href="/admin/verify">Verify</a> checks the record's own chain. Compact rebuilds the file without its free pages and holds every write while it does, which is a moment at this size.</p>
+{{with .Damage}}<p class="problem">{{.}}</p>
+{{end}}<p class="note">Integrity check has SQLite read every page and index for damage; <a href="/admin/verify">Verify</a> checks the record's own chain. Compact rebuilds the file without its free pages and holds every write while it does, which is a moment at this size.</p>
 </section>
 </div>
 

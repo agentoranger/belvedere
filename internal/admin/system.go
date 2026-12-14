@@ -522,6 +522,8 @@ type databasePage struct {
 	Checkpoints []int
 	// SizeKB, LogKB and FreeKB are the file's sizes in whole kilobytes.
 	SizeKB, LogKB, FreeKB int64
+	// Damage is what an integrity check found, which stays in the page.
+	Damage string
 }
 
 // showDatabase answers with the page as it is now and, after an action,
@@ -579,7 +581,7 @@ func (h *Handler) maintainDatabase(w http.ResponseWriter, r *http.Request, user 
 		// Damage that a check found is a failure of the database, as a backup
 		// that failed is one of its destination.
 		web.Note(r.Context(), slog.String("database", action), slog.String("found", string(refused)))
-		h.showDatabase(w, r, user, http.StatusInternalServerError, string(refused), nil)
+		h.showDatabase(w, r, user, http.StatusInternalServerError, "Integrity check failed.", func(p *databasePage) { p.Damage = string(refused) })
 	case errors.Is(err, store.ErrNotFound):
 		h.showDatabase(w, r, user, http.StatusBadRequest, "Unknown action.", nil)
 	case err != nil:

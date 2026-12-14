@@ -212,7 +212,8 @@ func (s *Store) Maintain(ctx context.Context, action string) (string, error) {
 		}
 		return "Optimization complete.", nil
 	case Check:
-		rows, err := s.write.QueryContext(ctx, "PRAGMA integrity_check(20)")
+		// On the read pool: a check-in does not wait for the check.
+		rows, err := s.read.QueryContext(ctx, "PRAGMA integrity_check(20)")
 		found, err := collect(rows, err, scanText)
 		if err != nil {
 			return "", err

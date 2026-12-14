@@ -35,6 +35,7 @@ What each release changed, for whoever runs a kiosk. The newest release is first
 
 ### Fixed
 
+- **Database:** what an integrity check finds stays on the page until the next action, with a short notice beside it. The findings were the notice itself, which goes after 15 seconds. The check no longer keeps a check-in waiting while it reads.
 - **Tablet:** a guest who goes Back from the agreement and continues with the same details is the same visit. A check-in whose answer was lost on the way could be stored a second time that way.
 - **Staff pages:** a page that was renewing itself at the moment of an action no longer shows its old state over the action's answer, as the Dashboard could after Sign out.
 - **Staff pages:** a notice with the same words as the one before it shows again.
