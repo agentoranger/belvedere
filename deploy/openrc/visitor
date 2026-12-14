@@ -44,7 +44,14 @@ start_pre() {
 	if [ -f /etc/visitor/visitor.env ]; then
 		while IFS= read -r line; do
 			case $line in
-			VISITOR_*=*) export "${line?}" ;;
+			VISITOR_*=*)
+				# A line whose name is no variable's would end this
+				# script, and the service would not start.
+				case ${line%%=*} in
+				*[!A-Z0-9_]*) ewarn "visitor.env: ${line%%=*} is no setting's name" ;;
+				*) export "${line?}" ;;
+				esac
+				;;
 			esac
 		done </etc/visitor/visitor.env
 	fi

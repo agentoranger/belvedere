@@ -11,9 +11,8 @@
 	notifempty
 }
 
-# The update run's own log. A run opens it and then waits up to half an hour
-# before its first line, so the file that was just set aside stays as it is
-# for one more round: what such a run writes lands in it and is kept.
+# The update run's own log, a year of it. A run adds what it wrote when it
+# ends, and the newest of the files set aside stays as it is for one round.
 /var/log/visitor-update.log {
 	monthly
 	rotate 12

@@ -176,8 +176,14 @@ if [ -f "$seed/cert.pem" ] || [ -f "$seed/key.pem" ] || [ -f /etc/visitor/tls/ce
   if [ -f "$seed/cert.pem" ]; then pair_cert=$seed/cert.pem; fi
   if [ -f "$seed/key.pem" ]; then pair_key=$seed/key.pem; fi
   { [ -f "$pair_cert" ] && [ -f "$pair_key" ]; } || die 'the certificate needs its key, and the key its certificate: cert.pem and key.pem'
-  [ "$(openssl x509 -in "$pair_cert" -noout -pubkey | openssl pkey -pubin -outform DER | sha256sum)" = \
-    "$(openssl pkey -in "$pair_key" -pubout -outform DER | sha256sum)" ] ||
+  # Each side is read by itself: two files that cannot be read are no pair,
+  # and a key under a password is refused and not asked about.
+  cert_key=$(openssl x509 -in "$pair_cert" -noout -pubkey 2>/dev/null) ||
+    die 'cert.pem is not a certificate in PEM'
+  key_key=$(openssl pkey -in "$pair_key" -passin pass: -pubout 2>/dev/null) ||
+    die 'key.pem is not a private key in PEM without a password'
+  [ "$(printf '%s\n' "$cert_key" | openssl pkey -pubin -outform DER | sha256sum)" = \
+    "$(printf '%s\n' "$key_key" | openssl pkey -pubin -outform DER | sha256sum)" ] ||
     die 'cert.pem and key.pem are not one pair: the key belongs to another certificate'
   seeded cert.pem /etc/visitor/tls/cert.pem root:caddy 0640
   seeded key.pem /etc/visitor/tls/key.pem root:caddy 0640
@@ -219,12 +225,16 @@ elif [ ! -f /etc/visitor/known_hosts ]; then
 fi
 # The repository the kiosk follows: the one the seed names, else the one
 # this script was cloned from. Without either the update run knows the
-# project's own.
+# project's own. The file is root's alone: an address can hold a password.
 if [ -f "$seed/repository" ]; then
-  put "$seed/repository" /etc/visitor/repository root:root 0644
+  put "$seed/repository" /etc/visitor/repository root:root 0600
 elif [ ! -f /etc/visitor/repository ] && origin=$(git -C "$here" remote get-url origin 2>/dev/null) && [ -n "$origin" ]; then
   printf '%s\n' "$origin" >"$scratch"
-  put "$scratch" /etc/visitor/repository root:root 0644
+  put "$scratch" /etc/visitor/repository root:root 0600
+elif [ -f /etc/visitor/repository ] && [ "$(stat -c '%U:%G %a' /etc/visitor/repository)" != 'root:root 600' ]; then
+  chown root:root /etc/visitor/repository
+  chmod 0600 /etc/visitor/repository
+  changed 'closed /etc/visitor/repository to everyone but root'
 fi
 
 # The update run's schedule is read on the container's clock, which is set

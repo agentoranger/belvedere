@@ -119,9 +119,10 @@ var System = Tools{
 	Healthy: healthy,
 }
 
-// healthy asks for up to half a minute. The request never leaves the
-// container, so the certificate is not checked here: it was, before it was
-// put in place.
+// healthy asks fifteen times, two seconds apart: half a minute where the web
+// server refuses at once, longer where a try runs into its five seconds. The
+// request never leaves the container, so the certificate is not checked
+// here: it was, before it was put in place.
 func healthy(ctx context.Context, host string) error {
 	client := &http.Client{
 		Timeout: 5 * time.Second,
@@ -181,7 +182,7 @@ type state struct {
 	Check     int64 `json:"check"`
 	// Scheduled is the day of the last scheduled start.
 	Scheduled string `json:"scheduled"`
-	// Started is when an update run was last started.
+	// Started is when an update run, or a look, was last started.
 	Started time.Time `json:"started,omitzero"`
 	// Problem and Serial are the last answer about the web server, which
 	// stands until another change is asked for.
@@ -317,7 +318,8 @@ func Run(ctx context.Context, p Paths, tools Tools, now time.Time) error {
 	served(p)
 
 	// The update run takes the lock itself. A run that cannot be started is
-	// said once this run's answer is written, and tried again the next minute.
+	// said in this run's answer, since nobody reads what this run prints, and
+	// tried again the next minute.
 	var unstarted error
 	lock.Close()
 	today := now.Format(time.DateOnly)
@@ -352,6 +354,9 @@ func Run(ctx context.Context, p Paths, tools Tools, now time.Time) error {
 		return err
 	}
 	status := system.Status{Serial: request.Serial, At: now, Problem: st.Problem, Zone: zoneName(), Started: st.Started, Repository: repository(p.Repository)}
+	if unstarted != nil && status.Problem == "" {
+		status.Problem = "The update run could not be started: " + unstarted.Error() + "."
+	}
 	if out, err := tools.Run(ctx, "caddy", "version"); err == nil {
 		status.Caddy, _, _ = strings.Cut(strings.TrimSpace(out), " ")
 	}

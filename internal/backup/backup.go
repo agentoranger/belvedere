@@ -593,7 +593,7 @@ func (s *Service) backUp(ctx context.Context, settings Settings, name string) er
 		return err
 	}
 	if err := s.snapshot(ctx, s.abs(fresh)); err != nil {
-		return err
+		return s.discard(fresh, err)
 	}
 	if err := s.root.Chmod(fresh, 0o600); err != nil {
 		return err
@@ -667,12 +667,22 @@ func tail(out []byte) string {
 	return strings.ToValidUTF8(text, "?")
 }
 
+// discard removes what a snapshot that failed had written, which SQLite
+// leaves where it is: guests' details in a file that is no backup. It
+// returns the snapshot's error.
+func (s *Service) discard(name string, err error) error {
+	if gone := s.root.Remove(name); gone != nil && !errors.Is(gone, fs.ErrNotExist) {
+		return errors.Join(err, gone)
+	}
+	return err
+}
+
 // Download takes a fresh snapshot and returns it as an open file without a
 // name: it is gone once it is closed.
 func (s *Service) Download(ctx context.Context) (*os.File, error) {
 	name := path.Join(snapshots, "download-"+rand.Text()+".db")
 	if err := s.snapshot(ctx, s.abs(name)); err != nil {
-		return nil, err
+		return nil, s.discard(name, err)
 	}
 	file, err := s.root.Open(name)
 	if removeErr := s.root.Remove(name); removeErr != nil && err == nil {

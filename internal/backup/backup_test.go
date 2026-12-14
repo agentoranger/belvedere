@@ -72,6 +72,10 @@ func (f *fixture) snapshot(_ context.Context, path string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.noSnapshot != nil {
+		// Like VACUUM INTO, a snapshot that fails leaves what it wrote.
+		if err := os.WriteFile(path, []byte("half a snapshot"), 0o644); err != nil {
+			return err
+		}
 		return f.noSnapshot
 	}
 	f.snapshots++
@@ -483,6 +487,15 @@ func TestAFailedCopyAndTheNextSuccess(t *testing.T) {
 	err = f.Run(t.Context(), later.Add(time.Hour))
 	if err == nil || !f.Failed() || len(f.calls) != calls {
 		t.Errorf("a snapshot that could not be made: %v, %+v", err, f.calls[calls:])
+	}
+	// What it had written is gone, and so is a download's.
+	if _, err := f.Download(t.Context()); err == nil {
+		t.Error("a download without a snapshot")
+	}
+	for _, half := range []string{"new-*", "download-*"} {
+		if left, _ := filepath.Glob(filepath.Join(f.dir, "snapshots", half)); len(left) != 0 {
+			t.Errorf("a snapshot that failed left %v", left)
+		}
 	}
 }
 

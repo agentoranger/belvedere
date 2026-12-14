@@ -430,6 +430,27 @@ func TestWhenAnUpdateRunStarts(t *testing.T) {
 	}
 }
 
+// Nobody reads what root's run prints, so a run that cannot be started is
+// in the answer the pages show, until one starts.
+func TestAnUpdateRunThatCannotBeStartedIsSaid(t *testing.T) {
+	b := newBox(t)
+	b.run(noon)
+	if err := b.desk.UpdateNow(); err != nil {
+		t.Fatal(err)
+	}
+	tools := b.tools()
+	tools.Start = func(string, ...string) error { return errors.New("exec format error") }
+	if err := Run(context.Background(), b.paths, tools, noon.Add(time.Minute)); err == nil {
+		t.Error("a run that started nothing reports no error")
+	}
+	if status := b.desk.Status(); status.Problem != "The update run could not be started: exec format error." {
+		t.Errorf("the answer: %+v", status)
+	}
+	if ran := b.run(noon.Add(2 * time.Minute)); ran != "started visitor-update --now" || b.desk.Status().Problem != "" {
+		t.Errorf("the minute after ran %q, and the answer is %+v", ran, b.desk.Status())
+	}
+}
+
 // Root's minute watches: it runs once when cron starts it, and again the
 // moment the service asks for something, and not in between.
 func TestTheMinuteRunsAgainWhenTheServiceAsks(t *testing.T) {

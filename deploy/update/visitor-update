@@ -9,8 +9,9 @@
 # what a look does, and takes as long.
 #
 # A release is a folder, /usr/local/lib/visitor/<tag>-<commit>-<go version>,
-# with +<level> at its end where it was built for a level of x86-64, that holds the binary and the four files of deploy/ that the system uses:
-# the Caddyfile, the service script, the log rotation and this script. The
+# with +<level> at its end where it was built for a level of x86-64, that
+# holds the binary and the four files of deploy/ that the system uses: the
+# Caddyfile, the service script, the log rotation and this script. The
 # system reaches all five through one link, `current`, so a release is
 # switched in, and switched back, by one rename.
 #
@@ -134,6 +135,9 @@ note() {
 }
 
 finish() {
+  # A build that failed leaves its work behind, a cache of hundreds of
+  # megabytes that would fill the disk the next run needs.
+  rm -rf "$work"
   if [ -n "$step" ]; then
     say "the run did not get past: $step"
   fi
@@ -283,7 +287,7 @@ if [ -f /etc/visitor/deploy_key ]; then
 fi
 fetched=0
 said=$(GIT_TERMINAL_PROMPT=0 git -c credential.helper= -C "$repo" fetch --no-tags "$url" \
-  'refs/heads/main:refs/heads/main' 'refs/tags/v*:refs/tags/v*' 2>&1) || fetched=$?
+  'refs/heads/main:refs/heads/main' 'refs/tags/v*:refs/tags/v*' 2>&1 9>&-) || fetched=$?
 # What git says names the address, and an address can hold a password, which
 # a file the service reads is no place for.
 if [ -n "$said" ]; then
@@ -409,6 +413,8 @@ else
       # Only a higher tag, or for a rebuild another Go, is tried after this.
       echo "$target $go" >>"$state/failed"
       note "$running is running again, and $target built with $go is recorded as failed"
+      # The way back was gone: what the run did not get past is the release.
+      step="switch to $name"
     else
       # The release that ran until now fails the same check, so the cause
       # is a system package. That has no automatic way back.
