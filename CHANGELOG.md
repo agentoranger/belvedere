@@ -6,9 +6,9 @@ What each release changed, for whoever runs a kiosk. The newest release is first
 
 ### Added
 
-- **Expected guests:** a Host can enter the guest's email address when registering them. The visit has it without the guest typing it; the tablet does not show it, and an address the guest types there is the one kept.
+- **Expected Guests:** a Host can enter the guest's email address when registering them. The visit has it without the guest typing it; the tablet does not show it, and an address the guest types there is the one kept.
 - **Agreements:** the heading over the agreement on the tablet can be set, on the Agreements page. It is Our confidentiality agreement until an Administrator enters another, and an empty one brings that back.
-- **Expected guests:** a Host can answer the US person question for a guest when registering them, Yes or No, or leave it to the guest as before. A guest whose host answered is not asked on the tablet: a tap on their name under I am expected leads straight to the agreement. The tablet is not told the answer.
+- **Expected Guests:** a Host can answer the US person question for a guest when registering them, Yes or No, or leave it to the guest as before. A guest whose host answered is not asked on the tablet: a tap on their name under I am expected leads straight to the agreement. The tablet is not told the answer. An entry gives its answer and its email address only to the name it holds: a guest who types another name over it is asked the question.
 
 ### Changed
 
@@ -21,15 +21,15 @@ What each release changed, for whoever runs a kiosk. The newest release is first
 - **Staff pages:** every action answers the same way: with its page, and one notice over the top corner that says what was done or what is wrong. Expecting a guest and taking one off the list, revoking a kiosk, publishing an NDA text, saving the backup settings, Back up now, closing a visit, dismissing the checklist, making a self-signed certificate, Update now and Check for updates used to answer with the page and no word. What was wrong with a guest's form, a kiosk's label, an NDA text, a recorded head, the backup settings, a restore, a search or a sign-in used to stand inside the page. A button pressed for what is no longer there (a guest, a kiosk, a site, a user, a visit that is closed already) answers on its page, where it used to lead to a page of its own, and so does a sign-in through Microsoft that did not complete: on the sign-in page.
 - **Staff pages:** what a page answers is shorter and in conventional words: Settings saved, Incorrect name, password or code, The label must be 1 to 50 characters. Most answers fit one line of the notice, and the same thing reads the same on every page (two-factor authentication, theme, expired, members, is required). The alerts on an Administrator's pages and what the web server's own run answers are reworded the same way.
 - **Staff pages:** what a page says of the last thing done goes by itself after 15 seconds, and waits while the pointer rests on it. What has to stay until it is read stays in the page: a Verify report, and that no NDA text is published.
+- **Staff pages:** an action is said once, by the notice. The Web Server, TLS Certificate and Updates pages no longer add "A change is waiting to be applied" under it. What a save of the Sign-in page learned of Entra ID and Active Directory is in the notice and no longer in lines of its own, and a save that found a source wrong is a problem notice, though the settings are stored. What an uploaded certificate lacks is in the notice as well.
 - **Backups:** Last Backup shows where the file lies at its destination, with its full path, in place of the file's name alone. A backup made by an earlier release shows its name until the next backup.
 - **Updates:** the Last Update list ends with a link to the running release's changelog on GitHub. A kiosk that follows a repository elsewhere shows none.
 - **Updates:** the update output is a dark box in a dark palette as well. It was white there.
 - **Backups:** the Restore and Reset buttons are filled red, in the light and the dark palette of every theme.
 - **Updates:** the random delay before a scheduled run is a choice on the Updates page, beside the time of day: none, up to 15 or 30 minutes, up to 1 or 2 hours. It stays at 30 minutes, what it always was, until someone changes it.
 - **TLS Certificate:** the Certificate page is named TLS Certificate and worded in PKI's usual terms: Active Certificate with Subject, Subject Alternative Names, Issuer, Validity Period (the last day and the days remaining), Public Key and Signature Algorithm in rows of their own, Certificate Chain and OCSP Stapling; Import Certificate with Validate and install; Generate CSR, Download CSR, Copy CSR and Discard CSR; Generate and install for a self-signed certificate, a colored button now. A Copy button in a row of buttons has their size. Its notices and refusals say private key, CSR, certificate chain, hostname and IP address. The notice of a kiosk without backups reads "Backups are disabled. Visit records are stored locally only."
-- **Staff pages:** an action is said once, by the notice. The Web server, Certificate and Updates pages no longer add "A change is waiting to be applied" under it. What a save of the Sign-in page learned of Entra ID and Active Directory is in the notice and no longer in lines of its own, and a save that found a source wrong is a problem notice, though the settings are stored. What an uploaded certificate lacks is in the notice as well.
 - **Staff pages:** a list that opens is drawn like the other fields, the same in every browser.
-- **Sign-out** leads to the sign-in page.
+- **Staff pages:** Sign out leads to the Sign In page.
 - **Updates:** the update run asks whether the service is healthy under the name the web server is held to, else under `localhost`, as root's own run does. It used to take a name from the settings file, which only seeds a new installation.
 - **Speed:** the purge reads the kept details once and again only when the oldest of them is due. It read all of them every minute, a look that grew with the retention period.
 - **The look:** quiet text is mixed to a contrast of 4.5 on everything it lies on, and the edge of the tablet's fields and buttons to 3, in every ready-made theme and in a custom one. Where that changes a color, it comes out a little stronger.
@@ -43,7 +43,7 @@ What each release changed, for whoever runs a kiosk. The newest release is first
 - **Staff pages:** a page that was renewing itself at the moment of an action no longer shows its old state over the action's answer, as the Dashboard could after Sign out.
 - **Staff pages:** a notice with the same words as the one before it shows again.
 - **Verify:** the note above the two fields no longer runs into their labels.
-- **Sign-in sources:** a test of the directory that fails names the reader's password or the certificate only where that is what failed, and no longer where the directory's own message happened to hold the word.
+- **Sign-in:** a test of the directory that fails names the reader's password or the certificate only where that is what failed, and no longer where the directory's own message happened to hold the word.
 - **Staff pages:** a name too long for the foot of the navigation is cut short for an account with a password too, and Update now no longer darkens under the pointer while a run goes.
 
 ## v0.12.0 (2026-12-12)
