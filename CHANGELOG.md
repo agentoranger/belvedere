@@ -2,15 +2,35 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
-## Unreleased
+## v0.14.0 (2026-12-14)
 
 ### Changed
 
-- **The application is named Belvedere.** Where no organization's name is set, the pages and their titles say Belvedere, where they said Visitor kiosk. A second factor enrolled from now on is filed under Belvedere in the authenticator app; one enrolled before keeps its name and works as before. A restore refuses a file that is not a Belvedere database, and the service in the container is named Belvedere. The repository on GitHub is `agentoranger/belvedere`, which the update run follows from this release on; the address it had leads there. A backup key made from now on is labelled belvedere, and a signing request is downloaded as `belvedere.csr`. The binary, the paths, the settings and the backup files keep their names, so an installed kiosk needs nothing done.
+- **The application is named Belvedere.** Where no organization's name is set, the pages and their titles say Belvedere, where they said Visitor kiosk. A second factor enrolled from now on is filed under Belvedere in the authenticator app; one enrolled before keeps its name and works as before. A restore refuses a file that is not a Belvedere database, and the service in the container is named Belvedere. The repository on GitHub is `agentoranger/belvedere`. A kiosk keeps the address it was set up from, which GitHub leads to the new one, and a new kiosk is cloned from the new address. The license names Belvedere, with its terms as they were. A backup key made from now on is labelled belvedere, and a signing request is downloaded as `belvedere.csr`. The binary, the paths, the settings and the backup files keep their names, so an installed kiosk needs nothing done.
 - **Staff pages:** the application's logo, a penguin beside the name Belvedere, stands at the head of the navigation, with the organization's name under it. The badge and the words Front desk are gone.
-- **Sign-in:** the page is new. On the left is the form, under the organization's name and the title Staff Sign-in, with larger fields and no card around it, and the right half shows the application's picture, a bridge at sunset under the logo and the line At your service. A window too narrow or too low for the picture shows the logo over the form. The first field is labelled Username, where it read Name, and the field for a second factor's code Authenticator code (if required), where it read Code from your authenticator app, if your account has one. The page has the application's own colors on every installation, navy on light and pale blue on dark, and takes from the Appearance page the mode and the corners and nothing else. What the form takes and does is as it was.
+- **Staff Sign-in:** the page is new, and so are the pages a refused sign-in leads to. On the left is the form, under the organization's name and the title Staff Sign-in, with larger fields and no card around it, and the right half shows the application's picture, a bridge at sunset under the logo and the line At your service. A window too narrow or too low for the picture shows the logo over the form. The first field is labelled Username, where it read Name, and the field for a second factor's code Authenticator code (if required), where it read Code from your authenticator app, if your account has one. The page has the application's own colors on every installation, navy on light and pale blue on dark, and takes from the Appearance page the mode and the corners and nothing else. What the form takes and does is as it was.
 - **Every page:** the browser's icon is the penguin, in a drawing for a light browser and one for a dark one.
-- **Kiosks:** the page a kiosk shows when it needs attention carries the logo. The page a guest uses is as it was.
+- **Tablet:** the page a kiosk shows when it needs attention carries the logo. The page a guest uses is as it was.
+- **Updates:** the changelog link leads to the release's page on GitHub, which every release has from this one on, with its section of this file.
+- **Staff Sign-in:** the log names the account of every refused sign-in that was for one. What was typed for a name no account has is not written down. A page that refuses a sign-in or reports an error links back to where to go on.
+- **Visits, Backups:** the export and the snapshot's download start from these pages. A link to either from another site is answered Not Allowed.
+- **Appearance:** the red, the green and the amber of a notice and of a status are mixed so that they read on a palette of your own, whatever its surface, as they do on the ready-made themes.
+- **Setup:** `/etc/visitor/repository` is readable by root alone, since an address can hold a password. Provisioning run again closes the file of an installed kiosk, and says of a certificate and a key that are no pair which of the two it could not read.
+
+### Fixed
+
+- **Verify:** a second check-in event for a visit, or a second publish event for an NDA version, is a problem Verify names. Whoever can write the database file could add one to make the record commit to other details or another text.
+- **Backups:** a restore over a database that cannot be read is no longer dropped at the start. The restore event then names no earlier head, the tablets enroll again, and the log says so.
+- **Backups:** a snapshot that fails leaves no half-written file with guests' details in the data directory.
+- **Updates:** an update run that could not be started is said on the Updates page, where it was only printed for nobody to read. After a release that did not answer healthy was rolled back, the page names the step the run did not get past.
+- **Sites:** in a time zone whose clock skips midnight on the day its summer time starts, a guest who checked in during the hour before is closed that night, where the visit stayed open a day longer.
+- **Sign-in:** a name that Entra ID or Active Directory gives a person is cleaned as a typed line is, and cut to a name's length. A tablet suggested a host whose name the check-in then refused, for a character nobody sees or for its length.
+- **Sign-in:** a save that waits for a slow directory is given the time it needs.
+- **Tablet:** an email address is held to the rule of every other field, so one with a character nobody sees is refused.
+- **Appearance:** a logo or a background that cannot be read leaves its place empty, where it kept the service from starting. An upload that is cut off is answered as one.
+- **Staff pages:** the keyboard's place on a checkbox or a radio button shows. A long name in the navigation's account line is cut short, where the navigation scrolled sideways. A row under the pointer keeps the edges of its fields. On a phone the pages are as tall as the window is, and the sign-in's picture is fetched only where it is shown.
+- **Tablet:** a name of one long word breaks and no longer widens a list.
+- **Setup:** a line of `visitor.env` whose name is no setting's is warned about and left out, where it kept the service from starting. An update run whose build failed removes its work first, so a full disk does not stop the next run.
 
 ## v0.13.0 (2026-12-13)
 
