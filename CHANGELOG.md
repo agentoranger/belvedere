@@ -6,6 +6,7 @@ What each release changed, for whoever runs a kiosk. The newest release is first
 
 ### Added
 
+- **Expected guests:** a Host can enter the guest's email address when registering them. The visit has it without the guest typing it; the tablet does not show it, and an address the guest types there is the one kept.
 - **Agreements:** the heading over the agreement on the tablet can be set, on the Agreements page. It is Our confidentiality agreement until an Administrator enters another, and an empty one brings that back.
 - **Expected guests:** a Host can answer the US person question for a guest when registering them, Yes or No, or leave it to the guest as before. A guest whose host answered is not asked on the tablet: a tap on their name under I am expected leads straight to the agreement. The tablet is not told the answer.
 

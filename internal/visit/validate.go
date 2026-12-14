@@ -37,9 +37,9 @@ type Form struct {
 }
 
 // Ahead validates the part of a form that a host can fill in before the
-// visit: the name, the company, the host and the purpose. The email is the
-// guest's own to give. The US person question is the guest's to answer,
-// unless the host answered it with the entry.
+// visit: the name, the company, the host, the purpose and the email. The
+// US person question is the guest's to answer, unless the host answered it
+// with the entry.
 func (f Form) Ahead() (Detail, error) {
 	var d Detail
 	var err error
@@ -55,6 +55,9 @@ func (f Form) Ahead() (Detail, error) {
 	if d.Purpose, err = cleanText("purpose", f.Purpose, 1, MaxPurpose); err != nil {
 		return Detail{}, err
 	}
+	if d.Email, err = cleanEmail(f.Email); err != nil {
+		return Detail{}, err
+	}
 	return d, nil
 }
 
@@ -64,9 +67,6 @@ func (f Form) Ahead() (Detail, error) {
 func (f Form) Normalize() (Detail, error) {
 	d, err := f.Ahead()
 	if err != nil {
-		return Detail{}, err
-	}
-	if d.Email, err = cleanEmail(f.Email); err != nil {
 		return Detail{}, err
 	}
 	if f.USPerson == nil {
@@ -124,7 +124,7 @@ func cleanEmail(s string) (string, error) {
 	// ParseAddress also takes "Name <address>"; only the bare form is a
 	// guest's email address, and its domain has a dot.
 	if err != nil || address.Address != s || !strings.Contains(s[strings.LastIndexByte(s, '@')+1:], ".") {
-		return "", &FieldError{"email", "is not an email address"}
+		return "", &FieldError{"email", "is not valid"}
 	}
 	return s, nil
 }

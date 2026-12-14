@@ -138,11 +138,12 @@ Check out is two taps and under five seconds: tap Check out, tap your name.
 
 ### Expected guests
 
-A Host enters a guest ahead of the visit: site, day, name, company, host and purpose, and the answer to the US person question where the Host knows it. Nothing is sent to the guest. On that day the guest finds their name on the tablet, and the check-in that follows is a check-in like any other.
+A Host enters a guest ahead of the visit: site, day, name, company, host and purpose, and where the Host knows them the guest's email address and the answer to the US person question. Nothing is sent to the guest. On that day the guest finds their name on the tablet, and the check-in that follows is a check-in like any other.
 
 - An expected guest is not part of the record and is not in the chain. It is a form filled in early, and until it is used it can be removed and entered anew.
 - The check-in names the expected guest it came from, and the server removes that row in the transaction that stores the visit. An unused row is removed after its day's midnight at its site.
 - A check-in that sends no answer to the US person question has the answer of the entry it names, read in the transaction that stores the visit. Where the entry holds none, or is gone, the check-in is refused and the tablet asks the guest. An answer the guest gave is the visit's, whatever the entry holds.
+- A check-in that names an entry and sends no email address has the entry's, read in the same transaction. An address the guest typed is the visit's. No kiosk route returns the entry's address: the form's field stays empty on the tablet.
 
 ## The record
 
@@ -286,7 +287,7 @@ Paths are not settings: the socket is `/run/visitor/visitor.sock` and the data d
 | Sign-in attempts | In 10 minutes, 5 per name and 20 per source address |
 | A second factor's code | 6 digits, 30 seconds, one step early or late accepted, each code once |
 | Names a tablet suggests | 1,000 per site. A directory group with more is not read, and `directory_failed` says so |
-| Expected guests | The visit's own limits for name, company, host and purpose; a day from today to 90 days ahead; the US person question answered Yes or No, or left to the guest |
+| Expected guests | The visit's own limits for name, company, email, host and purpose; a day from today to 90 days ahead; the US person question answered Yes or No, or left to the guest |
 
 ## Security requirements
 

@@ -136,6 +136,37 @@ func TestTheTabletListsTodaysExpectedGuestsOfItsSite(t *testing.T) {
 	}
 }
 
+// An email address the host entered is never the tablet's to show, and it
+// is the visit's where the check-in sends none.
+func TestAnExpectedGuestsEmailIsNotTheTabletsToKnow(t *testing.T) {
+	f := setup(t)
+	ada := f.expect("NYC", 0, "Ada Lovelace")
+	if err := f.store.RemoveExpected(t.Context(), ada.ID); err != nil {
+		t.Fatal(err)
+	}
+	ada.Email = "ahead@example.org"
+	ada, err := f.store.Expect(t.Context(), ada, f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := f.send("GET", "/api/expected/"+ada.ID, f.token, "")
+	var one map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &one); err != nil || w.Code != http.StatusOK || len(one) != 5 || strings.Contains(w.Body.String(), "example.org") {
+		t.Errorf("one expected guest: %d %s", w.Code, w.Body)
+	}
+	body, _ := json.Marshal(map[string]any{
+		"nda": f.nda.ID, "name": "Ada Lovelace", "company": "Analytical Engines", "email": "",
+		"host": "Sam Host", "purpose": "A demonstration", "us_person": false, "expected": ada.ID,
+	})
+	if w := f.send("PUT", "/api/visits/"+id(1), f.token, string(body)); w.Code != http.StatusCreated || strings.Contains(w.Body.String(), "example.org") {
+		t.Fatalf("the check-in: %d %s", w.Code, w.Body)
+	}
+	visits, err := f.store.Visits(t.Context(), store.Filter{})
+	if err != nil || len(visits) != 1 || visits[0].Detail.Email != "ahead@example.org" {
+		t.Errorf("stored: %+v, %v", visits, err)
+	}
+}
+
 // A host who answered the US person question ahead spares the guest the
 // question. The tablet is told that there is an answer and never what it
 // is, and the check-in that sends none has the entry's.

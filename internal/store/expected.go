@@ -18,6 +18,9 @@ type Expected struct {
 	Day     string
 	Name    string
 	Company string
+	// Email is the guest's address, where the host entered one. It is the
+	// visit's unless the guest gives their own.
+	Email   string
 	Host    string
 	Purpose string
 	// USPerson is the host's answer to the US person question, where the
@@ -43,16 +46,18 @@ func ValidExpectedID(s string) bool {
 	return true
 }
 
-const expectedColumns = "id, site, day, name, company, host, purpose, entered_by, entered_at, us_person"
+const expectedColumns = "id, site, day, name, company, host, purpose, entered_by, entered_at, us_person, email"
 
 func scanExpected(row scanner) (Expected, error) {
 	var e Expected
 	var at string
 	var us sql.NullBool
-	err := row.Scan(&e.ID, &e.Site, &e.Day, &e.Name, &e.Company, &e.Host, &e.Purpose, &e.EnteredBy, &at, &us)
+	var email sql.NullString
+	err := row.Scan(&e.ID, &e.Site, &e.Day, &e.Name, &e.Company, &e.Host, &e.Purpose, &e.EnteredBy, &at, &us, &email)
 	if err != nil {
 		return Expected{}, err
 	}
+	e.Email = nullText(email)
 	if us.Valid {
 		e.USPerson = &us.Bool
 	}
@@ -68,8 +73,8 @@ func (s *Store) Expect(ctx context.Context, e Expected, now time.Time) (Expected
 		us = *e.USPerson
 	}
 	_, err := s.write.ExecContext(ctx, `INSERT INTO expected_guest (`+expectedColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		e.ID, e.Site, e.Day, e.Name, e.Company, e.Host, e.Purpose, e.EnteredBy, formatTime(now), us)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		e.ID, e.Site, e.Day, e.Name, e.Company, e.Host, e.Purpose, e.EnteredBy, formatTime(now), us, textOrNull(e.Email))
 	return e, err
 }
 

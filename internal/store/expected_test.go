@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"maps"
 	"testing"
 	"time"
 
@@ -60,6 +61,50 @@ func TestAnExpectedGuestsAnswerAhead(t *testing.T) {
 	// gone.
 	if again, err := f.CheckIn(ctx, f.kiosk, detail(1, "Ada Lovelace"), f.nda.ID, ada.ID, false, t0); err != nil || !again {
 		t.Errorf("the retry: %v, %v", again, err)
+	}
+	if report := f.verify(t, nil); !report.OK() {
+		t.Errorf("the record: %+v", report)
+	}
+}
+
+// An email address a host entered is the visit's where the guest gave
+// none. A guest's own stands, and an entry that is gone gives nothing.
+func TestAnExpectedGuestsEmailAhead(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	enter := func(name string) Expected {
+		t.Helper()
+		e, err := f.Expect(ctx, Expected{Site: f.kiosk.Site, Day: "2026-12-10", Name: name, Email: "ahead@example.org", Host: "Sam Host", Purpose: "Meeting", EnteredBy: "The here"}, t0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := f.ExpectedGuest(ctx, e.ID); err != nil || got.Email != "ahead@example.org" || got.USPerson != nil {
+			t.Fatalf("%s as stored: %+v, %v", name, got, err)
+		}
+		return e
+	}
+	ada, cy := enter("Ada Lovelace"), enter("Cy Young")
+	own := detail(2, "Cy Young")
+	own.Email = "cy@example.org"
+	for _, in := range []struct {
+		detail visit.Detail
+		entry  string
+	}{{detail(1, "Ada Lovelace"), ada.ID}, {own, cy.ID}, {detail(3, "Di Lane"), ada.ID}, {detail(4, "Ed Moses"), ""}} {
+		if _, err := f.CheckIn(ctx, f.kiosk, in.detail, f.nda.ID, in.entry, true, t0); err != nil {
+			t.Fatalf("%s: %v", in.detail.Name, err)
+		}
+	}
+	visits, err := f.Visits(ctx, Filter{})
+	emails := map[string]string{}
+	for _, v := range visits {
+		emails[v.Detail.Name] = v.Detail.Email
+	}
+	want := map[string]string{"Ada Lovelace": "ahead@example.org", "Cy Young": "cy@example.org", "Di Lane": "", "Ed Moses": ""}
+	if err != nil || !maps.Equal(emails, want) {
+		t.Errorf("stored: %v, %v", emails, err)
+	}
+	if left, err := f.ExpectedGuests(ctx, nil); err != nil || len(left) != 0 {
+		t.Errorf("entries left: %+v, %v", left, err)
 	}
 	if report := f.verify(t, nil); !report.OK() {
 		t.Errorf("the record: %+v", report)

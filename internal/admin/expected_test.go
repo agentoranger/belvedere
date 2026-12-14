@@ -27,6 +27,30 @@ func guest(site, day, name string) url.Values {
 		"host": {"Sam Host"}, "purpose": {"A demonstration"}}
 }
 
+// A Host may enter the guest's email address, which the list then shows.
+func TestAHostEntersAnExpectedGuestsEmail(t *testing.T) {
+	f := setup(t)
+	f.local("here", store.RoleHost, "NYC")
+	here := f.as("here")
+	form := guest("NYC", f.day(0), "Ada Lovelace")
+	form.Set("email", " ada@example.org ")
+	w := f.request("POST", "/admin/expected", here, form)
+	list, err := f.store.ExpectedGuests(t.Context(), nil)
+	if w.Code != http.StatusOK || err != nil || len(list) != 1 || list[0].Email != "ada@example.org" {
+		t.Fatalf("entered: %d %+v, %v", w.Code, list, err)
+	}
+	if !strings.Contains(w.Body.String(), "<td>Analytical Engines</td><td>ada@example.org</td><td>Sam Host</td>") {
+		t.Errorf("the list lacks the address: %s", w.Body)
+	}
+	// What is no address is refused, and the form keeps it for a correction.
+	form = guest("NYC", f.day(0), "Di Lane")
+	form.Set("email", "di at example.org")
+	w = f.request("POST", "/admin/expected", here, form)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `role="alert">The email address is not valid.`) || !strings.Contains(w.Body.String(), `value="di at example.org"`) {
+		t.Errorf("what is no address: %d %s", w.Code, w.Body)
+	}
+}
+
 // A Host may answer the US person question for the guest, or leave it.
 func TestAHostAnswersTheUSPersonQuestionAhead(t *testing.T) {
 	f := setup(t)

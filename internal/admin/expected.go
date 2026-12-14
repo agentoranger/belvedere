@@ -21,6 +21,7 @@ type expectedForm struct {
 	Day     string
 	Name    string
 	Company string
+	Email   string
 	Host    string
 	Purpose string
 	// USPerson is yes or no, or empty where the question is left to the
@@ -92,6 +93,7 @@ func (h *Handler) expected(w http.ResponseWriter, r *http.Request, user store.Us
 var expectedFields = map[string]string{
 	"name":    "The guest's name",
 	"company": "The company",
+	"email":   "The email address",
 	"host":    "The host's name",
 	"purpose": "The purpose",
 }
@@ -101,13 +103,13 @@ var expectedFields = map[string]string{
 func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User) {
 	form := expectedForm{
 		Site: r.PostFormValue("site"), Day: r.PostFormValue("day"),
-		Name: r.PostFormValue("name"), Company: r.PostFormValue("company"),
+		Name: r.PostFormValue("name"), Company: r.PostFormValue("company"), Email: r.PostFormValue("email"),
 		Host: r.PostFormValue("host"), Purpose: r.PostFormValue("purpose"),
 		USPerson: r.PostFormValue("us_person"),
 	}
 	problem := ""
 	site, known := h.site(form.Site)
-	detail, err := visit.Form{Name: form.Name, Company: form.Company, Host: form.Host, Purpose: form.Purpose}.Ahead()
+	detail, err := visit.Form{Name: form.Name, Company: form.Company, Email: form.Email, Host: form.Host, Purpose: form.Purpose}.Ahead()
 	var field *visit.FieldError
 	switch {
 	case !known || !user.Allows(form.Site):
@@ -132,7 +134,7 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 			answer = &yes
 		}
 		entered, err := h.store.Expect(r.Context(), store.Expected{
-			Site: site.Code, Day: form.Day, Name: detail.Name, Company: detail.Company,
+			Site: site.Code, Day: form.Day, Name: detail.Name, Company: detail.Company, Email: detail.Email,
 			Host: detail.Host, Purpose: detail.Purpose, USPerson: answer, EnteredBy: user.Name,
 		}, h.now())
 		if err != nil {
