@@ -37,8 +37,12 @@ find deploy -type f 2>/dev/null | while read -r file; do
 done | xargs -r shellcheck --shell=sh --exclude=SC2034
 
 step 'no em or en dashes'
-if find . -type f -not -path './vendor/*' -not -path './.git/*' -print0 |
-  xargs -0 -r grep -l -e "$(printf '\342\200\224')" -e "$(printf '\342\200\223')"; then
+# What xargs ends with says nothing here: it is 123 as soon as one of several
+# greps found no dash, whatever another found.
+dashed=$(find . -type f -not -path './vendor/*' -not -path './.git/*' -print0 |
+  xargs -0 -r grep -l -e "$(printf '\342\200\224')" -e "$(printf '\342\200\223')" || true)
+if [ -n "$dashed" ]; then
+  printf '%s\n' "$dashed"
   echo 'the files above hold an em dash or an en dash'
   exit 1
 fi

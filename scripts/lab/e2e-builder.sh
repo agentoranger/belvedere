@@ -28,6 +28,9 @@ certificate() {
 }
 
 stop() {
+  # A scene the run ended without: its driver would ask a kiosk that is gone
+  # for as long as its patience lasts.
+  pkill -f "$lab/driver play" || true
   for part in idp directory repository; do
     if [ -f "$lab/$part.pid" ]; then
       kill "$(cat "$lab/$part.pid")" 2>/dev/null || true

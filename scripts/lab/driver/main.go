@@ -496,7 +496,9 @@ func play(scene, kiosk string, args []string) {
 		// the story is not about updates: the kiosk is told not to follow
 		// by itself.
 		admin.signIn()
-		p := admin.post("/admin/updates", url.Values{"hour": {"2"}, "delay": {"30"}, "day": {"mon"}})
+		p := admin.get("/admin/updates")
+		want(strings.Contains(p.body, `name="automatic" checked`), "a new installation does not update automatically:\n%s", p.body)
+		p = admin.post("/admin/updates", url.Values{"hour": {"2"}, "delay": {"30"}, "day": {"mon"}})
 		want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Nothing updates"), "turning the schedule off answers %d", p.StatusCode)
 		say("the kiosk does not update by itself")
 	case "web":
@@ -966,17 +968,14 @@ func webServer(admin *browser, kiosk string) {
 	say("the web server took a certificate as a PFX with a password, and one as PEM with bag attributes")
 }
 
-// updates is an Administrator at the Updates page: the schedule off, a look
-// at what a run would bring, and a run asked for by hand, which brings the
-// release named. The page follows both and shows what each wrote.
+// updates is an Administrator at the Updates page, on a kiosk whose
+// schedule is off: a look at what a run would bring, and a run asked for by
+// hand, which brings the release named. The page follows both and shows
+// what each wrote.
 func updates(admin *browser, version string) {
 	admin.signIn()
-	p := admin.get("/admin/updates")
-	want(strings.Contains(p.body, `name="automatic" checked`), "a new installation does not update automatically:\n%s", p.body)
-	p = admin.post("/admin/updates", url.Values{"hour": {"2"}, "delay": {"30"}, "day": {"mon"}})
-	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Nothing updates"), "turning the schedule off answers %d", p.StatusCode)
 	// A look names the release that waits, and builds nothing.
-	p = admin.post("/admin/updates/check", url.Values{})
+	p := admin.post("/admin/updates/check", url.Values{})
 	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Running now"), "asking for a look answers %d: %s", p.StatusCode, p.body)
 	// shows asks for the page until it holds what is wanted.
 	shows := func(patience time.Duration, failure string, wanted func() bool) {

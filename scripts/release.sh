@@ -38,6 +38,9 @@ page() {
   # GitHub makes a tag that it is asked for the page of and does not have.
   git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null ||
     die "$tag is not a tag on GitHub"
+  # The notes and the newest release are read from the tags here, which a
+  # page made by itself, on another day, may not have yet.
+  git fetch --quiet --tags origin
   notes=$(git show "$tag:CHANGELOG.md" | awk -v head="## $tag " '
     /^## / { on = index($0, head) == 1; next }
     on && (some || NF) { some = 1; print }')

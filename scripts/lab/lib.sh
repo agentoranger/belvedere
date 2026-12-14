@@ -72,7 +72,8 @@ api() {
   [ "$api_code" -lt 400 ]
 }
 
-# json_field NAME: the first string or number value of that name on stdin.
+# json_field NAME: a string or number value of that name on stdin: of the
+# first line that holds one, the last on that line.
 json_field() {
   sed -n 's/.*"'"$1"'":"\{0,1\}\([^",}]*\).*/\1/p' | head -n 1
 }
@@ -108,8 +109,9 @@ in_range() {
 lab_owned() {
   in_range "$1" || return 1
   owned_config=$(api GET "/nodes/$LAB_NODE/lxc/$1/config" 2>/dev/null) || return 1
-  case $(printf '%s' "$owned_config" | json_field tags) in
-  *"$LAB_TAG"*) return 0 ;;
+  # The whole tag, among the tags Proxmox lists with a semicolon between.
+  case ";$(printf '%s' "$owned_config" | json_field tags);" in
+  *";$LAB_TAG;"*) return 0 ;;
   *) return 1 ;;
   esac
 }

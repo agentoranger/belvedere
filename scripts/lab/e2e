@@ -38,7 +38,6 @@ update=/etc/periodic/daily/visitor-update
 run=$LAB_STATE/e2e
 stories='target updates day restore bare'
 builder=
-containers=
 pids=
 story=
 kiosk=
@@ -59,19 +58,30 @@ no() {
 cleanup() {
   code=$?
   trap - EXIT INT TERM
-  stop
+  [ "$code" = 0 ] || stop
   if [ "$keep" != --keep ]; then
-    # What a story destroyed itself is no longer there to destroy.
-    for id in $containers; do
-      if lab_owned "$id"; then
-        (lab_destroy "$id") || true
-      fi &
+    for name in $stories; do
+      # What a story destroyed itself is no longer there to destroy, and its
+      # VMID may be another's by now.
+      if [ ! -f "$run/$name.container" ] || [ -e "$run/$name.lost" ]; then
+        continue
+      fi
+      read -r id task <"$run/$name.container" || continue
+      {
+        # A container that is still being made carries no tag yet, and
+        # cannot be destroyed either: its making is waited for first.
+        (wait_task "$task") >/dev/null 2>&1 || true
+        if lab_owned "$id"; then
+          (lab_destroy "$id") || true
+        fi
+      } &
     done
     wait
   else
-    for name in updates restore bare; do
-      [ ! -f "$run/$name.address" ] ||
-        say "kept: the kiosk of the story $name, https://visitor.lab.test at $(cat "$run/$name.address")"
+    for name in $stories; do
+      if [ -f "$run/$name.address" ] && [ ! -e "$run/$name.lost" ]; then
+        say "kept: the container of the story $name, at $(cat "$run/$name.address") (a kiosk answers as https://visitor.lab.test)"
+      fi
     done
     say "  The first account is admin, and its password is what"
     say "  sh scripts/lab/run 'cat /srv/e2e/state/admin-password'  prints, or the default where the run ended early"
@@ -114,9 +124,7 @@ stop() {
 # make ROLE STORY MEMORY DISK CORES: asks for the container a story is told
 # on, and notes it for the story and for the end of the run.
 make() {
-  made=$(lab_make "$1" "$template" "$3" "$4" "$5")
-  containers="$containers ${made%% *}"
-  printf '%s\n' "$made" >"$run/$2.container"
+  lab_make "$1" "$template" "$3" "$4" "$5" >"$run/$2.container"
 }
 
 # tell STORY: starts a story beside the others, with what it says in a file
@@ -126,8 +134,12 @@ tell() {
   # A story takes its name with it: what stands here when it starts.
   story=$1
   (
-    trap 'code=$?; if [ -e "$run/stopped" ]; then mark stopped; elif [ "$code" = 0 ]; then mark ended; else mark failed; fi' EXIT
+    # A story that is ended by a signal leaves with the status of the last
+    # command that ended, which says nothing: it has ended when it says so.
+    told=
+    trap 'if [ -e "$run/stopped" ]; then mark stopped; elif [ -n "$told" ]; then mark ended; else mark failed; fi' EXIT
     "story_$1"
+    told=1
   ) >"$run/$1.log" 2>&1 &
   pids="$pids $!"
 }
@@ -215,6 +227,52 @@ pidof caddy
 EOF
 }
 
+# looked_at: the kiosk from inside, for what no page shows: what listens,
+# whose files lie where, who may write what, and who runs as whom.
+looked_at() {
+  listening=$(in_kiosk "netstat -ltun | awk 'NR > 2 { print \$1 \":\" \$4 }' | sed 's/:.*:/:/' | sort -u | tr '\n' ' '" |
+    sed 's/udp:546 //; s/udp:68 //')
+  # Port 22 is the lab template's SSH server, which the harness works through,
+  # and the two UDP ports taken out above are the lab's DHCP clients.
+  [ "$listening" = 'tcp:22 tcp:443 tcp:80 ' ] || no "the container listens on: $listening"
+  # Every line this prints is something wrong.
+  wrong=$(
+    in_kiosk 'sh -s' <<'EOF'
+find / -xdev \( -user visitor -o -group visitor \) ! -path /var/lib/visitor ! -path '/var/lib/visitor/*' |
+  sed 's/^/the service owns, outside its data: /'
+find / -xdev -user visitor-build ! -path /var/lib/visitor-build | sed 's/^/a build left behind: /'
+find / -xdev -type f -perm -0002 | sed 's/^/anyone can write the file /'
+find / -xdev -type d -perm -0002 ! -perm -1000 | sed 's/^/anyone can write the folder /'
+for user in visitor visitor-build caddy; do
+  [ "$(getent passwd "$user" | cut -d: -f7)" = /sbin/nologin ] || echo "$user has a shell"
+  case $(grep "^$user:" /etc/shadow | cut -d: -f2) in
+  '!'* | '*'*) ;;
+  *) echo "$user has a password" ;;
+  esac
+done
+grep -q 'NoNewPrivs:.1' "/proc/$(pgrep -x -f /usr/local/bin/visitor)/status" || echo 'the service could gain privileges'
+[ "$(stat -c %U "/proc/$(pgrep -x -f /usr/local/bin/visitor)")" = visitor ] || echo 'the service does not run as its own user'
+[ "$(stat -c %U "/proc/$(pidof caddy)")" = caddy ] || echo 'Caddy does not run as its own user'
+[ "$(stat -c '%U %a' /var/log/visitor/visitor.log)" = 'root 640' ] || echo 'the service log is not root-only'
+EOF
+  )
+  [ -z "$wrong" ] || no "$wrong"
+  # The secrets that are not the service's, one file at a time: cat fails
+  # when any one of several cannot be read. The deploy key is there only
+  # where the seed brought one.
+  for secret in /etc/visitor/visitor.env /etc/visitor/tls/key.pem /etc/visitor/repository /etc/visitor/deploy_key; do
+    in_kiosk "test -f $secret" || {
+      [ "$secret" = /etc/visitor/deploy_key ] || no "the secret $secret is not there to be tried"
+      continue
+    }
+    in_kiosk "su -s /bin/sh visitor -c 'cat $secret' >/dev/null 2>&1" &&
+      no "the service can read $secret, a secret that is not its own"
+  done
+  in_kiosk "su -s /bin/sh visitor-build -c 'ls /var/lib/visitor' 2>/dev/null" &&
+    no 'the build user can read the data directory'
+  return 0
+}
+
 story_target() {
   step 'a second container takes the backups'
   read -r target_id task <"$run/target.container"
@@ -236,6 +294,9 @@ story_updates() {
   # chosen a password in place of the default.
   play health v0.1.0 default_password
   play setup
+  # The schedule is not what this story is about either: a run that came due
+  # in these minutes would build what the story has not asked for yet.
+  play still
   play health v0.1.0 none
   build_peak=$(in_kiosk 'cat /sys/fs/cgroup/memory.peak')
   build_seconds=$(in_kiosk "sed -n 's/.*built v0\.1\.0.* in \([0-9]*\) seconds/\1/p' /var/log/visitor-update.log")
@@ -281,6 +342,7 @@ story_updates() {
   # From here on the repository stands still, with a release that starts at
   # its head: the two kiosks that are built from it now are waiting for this.
   mark fixed
+  root_answers || no 'root does not answer on the first kiosk'
   play update v0.2.1
   play health v0.2.1 none
   in_kiosk "ls $releases" | grep -q '^v0\.1\.0' || no 'the release before the running one is not kept'
@@ -304,6 +366,9 @@ story_updates() {
   esac
   measure built_for "$built_for"
   play health v0.2.1 none
+
+  step 'the kiosk after a rollback, an update and a rebuild, looked at from inside'
+  looked_at
 }
 
 # A day of work, on a kiosk that stays with the release it was built from.
@@ -312,10 +377,10 @@ story_day() {
   kiosk_up long
   provision
   mark provisioned
-  play setup
   # The repository moves under this kiosk while the updates are told, and a
   # schedule that came due in these minutes would follow it: the kiosk is
-  # told not to update by itself.
+  # told not to update by itself. That scene signs in for the first time,
+  # as the first one of the updates does with every refusal on the way.
   play still
   root_answers || no 'root does not answer on the new kiosk'
   after target ended
@@ -409,45 +474,7 @@ EOF
     no 'the service can write its own log file'
   in_kiosk "su -s /bin/sh visitor -c 'cat /etc/alpine-release' >/dev/null 2>&1" ||
     no 'nothing can be tried as the service: su ran no command as visitor'
-  # One file at a time: cat fails when any one of several cannot be read. The
-  # deploy key is there for a private repository alone, which the lab's is not.
-  for secret in /etc/visitor/visitor.env /etc/visitor/tls/key.pem /etc/visitor/deploy_key; do
-    in_kiosk "test -f $secret" || {
-      [ "$secret" = /etc/visitor/deploy_key ] || no "the secret $secret is not there to be tried"
-      continue
-    }
-    in_kiosk "su -s /bin/sh visitor -c 'cat $secret' >/dev/null 2>&1" &&
-      no "the service can read $secret, a secret that is not its own"
-  done
-  in_kiosk "su -s /bin/sh visitor-build -c 'ls /var/lib/visitor' 2>/dev/null" &&
-    no 'the build user can read the data directory'
-  listening=$(in_kiosk "netstat -ltun | awk 'NR > 2 { print \$1 \":\" \$4 }' | sed 's/:.*:/:/' | sort -u | tr '\n' ' '" |
-    sed 's/udp:546 //; s/udp:68 //')
-  # Port 22 is the lab template's SSH server, which the harness works through,
-  # and the two UDP ports taken out above are the lab's DHCP clients.
-  [ "$listening" = 'tcp:22 tcp:443 tcp:80 ' ] || no "the container listens on: $listening"
-  # Every line this prints is something wrong.
-  wrong=$(
-    in_kiosk 'sh -s' <<'EOF'
-find / -xdev \( -user visitor -o -group visitor \) ! -path /var/lib/visitor ! -path '/var/lib/visitor/*' |
-  sed 's/^/the service owns, outside its data: /'
-find / -xdev -user visitor-build ! -path /var/lib/visitor-build | sed 's/^/a build left behind: /'
-find / -xdev -type f -perm -0002 | sed 's/^/anyone can write the file /'
-find / -xdev -type d -perm -0002 ! -perm -1000 | sed 's/^/anyone can write the folder /'
-for user in visitor visitor-build caddy; do
-  [ "$(getent passwd "$user" | cut -d: -f7)" = /sbin/nologin ] || echo "$user has a shell"
-  case $(grep "^$user:" /etc/shadow | cut -d: -f2) in
-  '!'* | '*'*) ;;
-  *) echo "$user has a password" ;;
-  esac
-done
-grep -q 'NoNewPrivs:.1' "/proc/$(pgrep -x -f /usr/local/bin/visitor)/status" || echo 'the service could gain privileges'
-[ "$(stat -c %U "/proc/$(pgrep -x -f /usr/local/bin/visitor)")" = visitor ] || echo 'the service does not run as its own user'
-[ "$(stat -c %U "/proc/$(pidof caddy)")" = caddy ] || echo 'Caddy does not run as its own user'
-[ "$(stat -c '%U %a' /var/log/visitor/visitor.log)" = 'root 640' ] || echo 'the service log is not root-only'
-EOF
-  )
-  [ -z "$wrong" ] || no "$wrong"
+  looked_at
   # The container itself: unprivileged, with no feature such as nesting turned
   # on and no folder of the host mounted.
   config=$(api GET "/nodes/$LAB_NODE/lxc/$kiosk_id/config")
@@ -483,6 +510,9 @@ story_restore() {
   in_kiosk 'grep -q "the database was replaced" /var/log/visitor/visitor.log' || no 'the log does not say that the database was replaced'
 
   step 'provisioning again changes nothing'
+  # Root's first answer writes files this compares, a minute at most after
+  # the first provisioning.
+  root_answers || no 'root does not answer on the rebuilt kiosk'
   before=$(state)
   again=$(provision)
   after=$(state)
