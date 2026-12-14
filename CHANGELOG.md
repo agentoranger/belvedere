@@ -7,8 +7,8 @@ What each release changed, for whoever runs a kiosk. The newest release is first
 ### Changed
 
 - **The application is named Belvedere.** Where no organization's name is set, the pages and their titles say Belvedere, where they said Visitor kiosk. A second factor enrolled from now on is filed under Belvedere in the authenticator app; one enrolled before keeps its name and works as before. A restore refuses a file that is not a Belvedere database, and the service in the container is named Belvedere. The binary, the paths, the settings and the backup files keep their names, so an installed kiosk needs nothing done.
-- **Staff pages:** the application's logo, a penguin beside the name Belvedere, stands at the head of the navigation and on the Sign In page, with the organization's name under it. The badge and the words Front desk are gone. The colored half of the Sign In page shows the penguin over Self-hosted guest management. At your service.
-- **Sign In:** the field for a second factor's code is labelled Authenticator code (if required), where it read Code from your authenticator app, if your account has one.
+- **Staff pages:** the application's logo, a penguin beside the name Belvedere, stands at the head of the navigation, with the organization's name under it. The badge and the words Front desk are gone.
+- **Sign-in:** the page is new. On its left stands the application's picture, a bridge at sunset under the logo and the line At your service., and beside it the form, under the organization's name and the title Staff Sign-in, with larger fields and no card around it. A window too narrow or too low for the picture shows the logo over the form. The first field is labelled Username, where it read Name, and the field for a second factor's code Authenticator code (if required), where it read Code from your authenticator app, if your account has one. What the form takes and does is as it was.
 - **Every page:** the browser's icon is the penguin, in a drawing for a light browser and one for a dark one.
 - **Kiosks:** the page a kiosk shows when it needs attention carries the logo. The page a guest uses is as it was.
 

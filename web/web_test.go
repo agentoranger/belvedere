@@ -110,6 +110,36 @@ func TestTheScriptsKeepToTheirBudgets(t *testing.T) {
 	}
 }
 
+// The application's own drawings hold shapes and nothing a page's policy
+// would refuse. The picture of the sign-in page says itself how it lies in
+// its box and paints its ground past its own edges, which is why the
+// stylesheet names no color for the half it stands in.
+func TestTheApplicationsDrawings(t *testing.T) {
+	drawings, err := fs.Glob(Files, "static/*.svg")
+	if err != nil || len(drawings) != 5 {
+		t.Fatalf("the drawings: %v, %v", drawings, err)
+	}
+	for _, name := range drawings {
+		text, err := Files.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, refused := range []string{"<script", "href", "<image", "<text", "<style", "style=", "<foreignObject", "@import", "data:"} {
+			if strings.Contains(string(text), refused) {
+				t.Errorf("%s holds %q", name, refused)
+			}
+		}
+	}
+	picture, err := Files.ReadFile("static/bridge-panel.svg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ground := regexp.MustCompile(`<rect\s+x="-4000"\s+y="-8000"\s+width="8640"\s+height="8840"\s+rx="0"\s+fill="#10283C"`)
+	if !strings.Contains(string(picture), `preserveAspectRatio="xMidYMax meet"`) || !ground.Match(picture) {
+		t.Error("the picture does not say how it lies in its box, or does not paint its ground past its edges")
+	}
+}
+
 // The stylesheets are written for the browsers of today, without a vendor's
 // prefix, but for the one the design names: the tablet's tap highlight, which
 // no standard property takes away.

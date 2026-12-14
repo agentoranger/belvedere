@@ -42,17 +42,12 @@
 </main>
 </div>
 {{else}}
-<main class="card">
-<p class="brand">{{template "logo" .}}{{with .Place}}<small>{{.}}</small>{{end}}</p>
-<h1>{{.Title}}</h1>
+<div class="art"><img src="{{.Static}}/bridge-panel.svg" alt="{{application}}. At your service." width="640" height="840"></div>
+<main>
+{{template "logo" .}}
+<hgroup>{{with .Place}}<p>{{.}}</p>{{end}}<h1>{{.Title}}</h1></hgroup>
 {{template "content" .Page}}
 </main>
-<aside class="art" aria-hidden="true">
-  <img src="{{.Static}}/belvedere-mark-dark.svg" alt="" width="100" height="100">
-  <p>Self-hosted guest management.</p>
-  <p><em>At your service.</em></p>
-  <div>{{icon "sign-in"}}{{icon "visitor"}}{{icon "agreement"}}{{icon "badge"}}{{icon "expected"}}{{icon "verified"}}</div>
-</aside>
 {{end}}
 <dialog aria-labelledby="asks"><form method="dialog"><p id="asks"></p><div class="actions"><button value="">Cancel</button><button value="yes" class="danger"></button></div></form></dialog>
 </body>

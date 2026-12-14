@@ -335,6 +335,31 @@ func (f *fixture) checkIn(n int, name, company string, at time.Time) {
 	}
 }
 
+// Whoever is not signed in sees the application's picture, which bears the
+// logo, and the organization's name over the page's title.
+func TestTheSignInPage(t *testing.T) {
+	f := setup(t)
+	page := f.request("GET", "/admin/login", nil, nil).Body.String()
+	for _, want := range []string{`<body class="door">`, `/bridge-panel.svg" alt="Belvedere. At your service." width="640" height="840">`,
+		`<h1>Staff Sign-in</h1></hgroup>`, `<title>Staff Sign-in - `,
+		`<label>Username <input name="name"`, `autocomplete="username"`, `autocomplete="current-password"`,
+		`<label><span>Authenticator code <small>(if required)</small></span>`, `autocomplete="one-time-code"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page lacks %s", want)
+		}
+	}
+	// The code is asked for and never required.
+	if strings.Count(page, " required ") != 2 || strings.Count(page, `class="belvedere"`) != 1 {
+		t.Errorf("the page requires %d fields and shows %d logos beside the picture", strings.Count(page, " required "), strings.Count(page, `class="belvedere"`))
+	}
+	if err := f.settings.SaveGeneral(t.Context(), "Example Aerospace", "https://desk.example.com", ""); err != nil {
+		t.Fatal(err)
+	}
+	if page := f.request("GET", "/admin/login", nil, nil).Body.String(); !strings.Contains(page, `<hgroup><p>Example Aerospace</p><h1>Staff Sign-in</h1></hgroup>`) {
+		t.Error("the page does not name the organization over its title")
+	}
+}
+
 func TestSignIn(t *testing.T) {
 	f := setup(t)
 	query, login := f.begin()

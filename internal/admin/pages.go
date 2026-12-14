@@ -49,7 +49,7 @@ var pages = []page{
 	{name: "updates", title: "Updates", path: "/admin/updates", icon: "sync", group: "System"},
 	{name: "database", title: "Database", path: "/admin/database", icon: "storage", group: "System"},
 	{name: "account", title: "Your Account"},
-	{name: "login", title: "Sign In"},
+	{name: "login", title: "Staff Sign-in"},
 	{name: "message"},
 }
 

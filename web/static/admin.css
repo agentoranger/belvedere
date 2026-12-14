@@ -1027,39 +1027,87 @@ code.key {
   }
 }
 
-/* The sign-in, and every page shown to someone who is not signed in. */
+/* The sign-in, and every page shown to someone who is not signed in: the
+   application's picture, and beside it the page, a form's width and with no
+   card around it. */
 
 .door {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  background: var(--surface);
+  grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
+  min-block-size: 100svh;
 
-  & > .card {
+  & > main {
+    display: grid;
+    gap: 1.25rem;
     align-self: center;
     justify-self: center;
-    gap: 1.2rem;
-    inline-size: min(100%, 26rem);
-    padding: 2rem 1.5rem;
-    border: 0;
-    box-shadow: none;
+    inline-size: min(100%, 31.6rem);
+    padding: 3rem clamp(1.3rem, 6.4vw, 2.5rem);
   }
 
-  & .card .card {
+  /* The picture bears the logo, so the logo stands only where the picture
+     does not. */
+  & picture {
+    display: none;
+  }
+
+  & hgroup p {
+    color: var(--muted);
+    font-size: 1.1rem;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+  }
+
+  & h1 {
+    margin-block: .4rem .7rem;
+    font-size: clamp(2.1rem, 3vw, 2.6rem);
+    line-height: 1.2;
+    letter-spacing: -.035em;
+    overflow-wrap: anywhere;
+  }
+
+  & .card {
     padding: 0;
     border: 0;
+    background: none;
     box-shadow: none;
   }
 
-  & .stack > button {
+  & .stack {
+    gap: 1.25rem;
+  }
+
+  & label {
+    gap: .45rem;
+    color: var(--ink);
+    font-size: 1rem;
+    font-weight: 650;
+
+    & small {
+      color: var(--muted);
+      font-size: .93rem;
+      font-weight: 400;
+    }
+  }
+
+  /* A field here lies on the page itself: it is the surface, with an edge
+     of its own. Under 16 pixels a phone's browser enlarges the page to type
+     into it. */
+  & input {
+    min-block-size: 3.2rem;
+    background: var(--surface);
+    font-size: max(1rem, 16px);
+
+    &:not(:focus-visible) {
+      border-color: var(--edge);
+    }
+  }
+
+  & .stack > button,
+  & .button.wide {
     justify-self: stretch;
-  }
-
-  & .brand {
-    padding-inline: 0;
-  }
-
-  & .belvedere {
-    block-size: 3.4rem;
+    min-block-size: 3.3rem;
+    font-size: 1.1rem;
   }
 }
 
@@ -1077,48 +1125,51 @@ code.key {
   }
 }
 
+/* The picture stands on the foot of its half, in the middle, as tall as the
+   half or a quarter wider than it, whichever is less: what is cut then is
+   the frame's outer lines. Its drawing says how it lies in the box, and
+   paints its own ground past its edges, so no color is named here. */
 .art {
-  display: grid;
-  gap: 2rem;
-  align-content: center;
-  justify-items: start;
-  padding: clamp(1.5rem, 6vw, 5rem);
-  color: var(--on-accent);
-  background: var(--accent);
-  --desk-accent: currentColor;
-  --desk-tint: .22;
-
-  & p {
-    max-inline-size: 14ch;
-    font-size: clamp(1.8rem, 3.4vw, 3rem);
-    font-weight: 700;
-    line-height: 1.1;
-    letter-spacing: -.02em;
-  }
-
-  /* The line under it is the application's own, said quietly. */
-  & p + p {
-    max-inline-size: none;
-    margin-block-start: -1.2rem;
-    font-size: clamp(1.1rem, 1.7vw, 1.5rem);
-    font-weight: 400;
-    letter-spacing: 0;
-  }
+  position: relative;
+  overflow: hidden;
 
   & img {
-    inline-size: clamp(6rem, 12vw, 10rem);
-    block-size: auto;
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-start: -13%;
+    inline-size: 126%;
+    block-size: 100%;
+  }
+}
+
+/* A window too narrow or too low for the picture: the logo stands over the
+   page, which begins at the top, where a keyboard leaves it in reach. */
+
+@media (width < 55rem), (height <= 35rem) {
+  .door {
+    grid-template-columns: minmax(0, 1fr);
+
+    & > main {
+      align-self: start;
+    }
+
+    & picture {
+      display: block;
+      margin-block-end: 1.2rem;
+    }
+
+    & .belvedere {
+      inline-size: min(13rem, 75%);
+      block-size: auto;
+    }
+
+    & h1 {
+      font-size: 2.25rem;
+    }
   }
 
-  & div {
-    display: grid;
-    grid-template-columns: repeat(3, auto);
-    gap: 1.4rem;
-  }
-
-  & .icon {
-    inline-size: clamp(3rem, 6vw, 5rem);
-    block-size: clamp(3rem, 6vw, 5rem);
+  .art {
+    display: none;
   }
 }
 
@@ -1149,14 +1200,6 @@ code.key {
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
-  }
-
-  .door {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .art {
-    display: none;
   }
 }
 
