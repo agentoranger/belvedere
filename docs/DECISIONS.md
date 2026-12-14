@@ -31,6 +31,10 @@ Simplicity, elegance and performance lead. The design is safe, modern and secure
 | The certificate's key is readable by Caddy's group. | Caddy does not run as root. |
 | `doas` and `unix_chkpwd` stay in the container. | They come with the template and with a dependency of the SMB client. Removing them would be undone or broken by the next upgrade, and no account can use them. |
 | Root can do anything. | It can rewrite the log and the database. The anchors that survive it are outside the container: a head an Administrator wrote down, a printed visit record, a snapshot at the backup destination. |
+| Checking a guest out for them, dismissing the setup checklist and removing an expected guest do not ask first. | One press ends a visit as a staff check-out, takes the checklist off the Dashboard for good, or takes a guest off the list, and none is taken back. The buttons that do ask are the ones whose press reaches further: a kiosk revoked, a site or a file removed, a text published, a second factor reset, the service restarted. A restore and a reset have the kiosk's name typed. |
+| The Register Guest form labels its day Date, and the list beside it Visit date. | Two words for one thing on one page. In the form the word stands under the heading that says what the date is of. |
+| A name with a character that is not printed, a zero-width joiner among them, is refused. | A guest whose name is written with one types it without. No character that cannot be seen reaches the record, a printed visit or the export. |
+| The record holds the answer to the US person question, and not who gave it. | A visit whose host answered ahead reads like one whose guest answered on the tablet. |
 
 Never to be done: the database in a Git repository. History would keep every purged visitor for good, and the data would leave the organization's boundary.
 
