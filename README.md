@@ -1,12 +1,10 @@
-# Belvedere
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="web/static/belvedere-logo-dark.svg">
+  <img src="web/static/belvedere-logo-light.svg" alt="Belvedere" width="378">
+</picture>
 
 Self-hosted guest management.<br>
 *At your service.*
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="web/static/belvedere-logo-dark.svg">
-  <img src="web/static/belvedere-logo-light.svg" alt="The Belvedere logo: a penguin in a bow tie raising a top hat, beside the name" width="378">
-</picture>
 
 A visitor check-in kiosk for a lobby tablet. A guest signs in, reads and accepts the NDA, and checks out with two taps. Staff look up, export and manage visits in a browser.
 
