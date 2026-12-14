@@ -291,20 +291,34 @@ func (t Theme) tokens(p Palette) string {
 	return b.String()
 }
 
-// CSS is the theme in a mode as a stylesheet's first rules. The classes look-light
-// and look-dark give any box one palette, whatever the page's own is, which
-// is how the Appearance page shows both side by side.
+// own is the application's own colors: the navy and the pale blue of its
+// picture. The pages around the sign-in, where that picture stands, wear
+// them on every installation.
+var own = Theme{Palette{"#142B40", "#15364F", "#FFFFFF"}, Palette{"#F5F8FB", "#B3D4ED", "#19293A"}, 15, "soft", "duotone"}
+
+// CSS is the theme in a mode as a stylesheet's first rules. A page that
+// holds the door, which is what the pages around the sign-in are, gets the
+// application's own colors after them, in the same mode and with the
+// theme's corners. The classes look-light and look-dark give any box one
+// palette, whatever the page's own is, which is how the Appearance page
+// shows both side by side.
 func (t Theme) CSS(mode string) string {
 	light, dark := t.tokens(t.Light), t.tokens(t.Dark)
+	door := own
+	door.Corners = t.Corners
 	var b strings.Builder
-	switch mode {
-	case ModeDark:
-		fmt.Fprintf(&b, ":root{%s}", dark)
-	case ModeLight:
-		fmt.Fprintf(&b, ":root{%s}", light)
-	default:
-		fmt.Fprintf(&b, ":root{%s}@media (prefers-color-scheme:dark){:root{%s}}", light, dark)
+	rules := func(of, light, dark string) {
+		switch mode {
+		case ModeDark:
+			fmt.Fprintf(&b, "%s{%s}", of, dark)
+		case ModeLight:
+			fmt.Fprintf(&b, "%s{%s}", of, light)
+		default:
+			fmt.Fprintf(&b, "%s{%s}@media (prefers-color-scheme:dark){%s{%s}}", of, light, of, dark)
+		}
 	}
+	rules(":root", light, dark)
+	rules(":root:has(.door)", door.tokens(door.Light), door.tokens(door.Dark))
 	fmt.Fprintf(&b, ".look-light{%s}.look-dark{%s}\n", light, dark)
 	return b.String()
 }

@@ -138,6 +138,27 @@ func TestTheThemeAsAStylesheet(t *testing.T) {
 	if round := theme.CSS(ModeAuto); !strings.Contains(round, "--corner:18px;") {
 		t.Errorf("round: %s", round)
 	}
+	// The pages around the sign-in wear the application's own colors under
+	// every theme, in the theme's mode and with its corners, and those
+	// colors are a palette that a theme could be.
+	if err := own.Valid(); err != nil || luminance(rgb{0x19, 0x29, 0x3A}) >= 0.2 {
+		t.Errorf("the application's own colors: %v", err)
+	}
+	for _, preset := range Presets {
+		corner := regexp.MustCompile(`--corner:[^;]+;`).FindString(preset.Theme.CSS(ModeLight))
+		for mode, want := range map[string]string{
+			ModeLight: ":root:has(.door){color-scheme:light;--ink:#142B40;--accent:#15364F;--surface:#FFFFFF;",
+			ModeDark:  ":root:has(.door){color-scheme:dark;--ink:#F5F8FB;--accent:#B3D4ED;--surface:#19293A;",
+			ModeAuto:  "@media (prefers-color-scheme:dark){:root:has(.door){color-scheme:dark;--ink:#F5F8FB;",
+		} {
+			css := preset.Theme.CSS(mode)
+			_, door, _ := strings.Cut(css, want)
+			door, _, _ = strings.Cut(door, "}")
+			if !strings.Contains(css, want) || !strings.Contains(door, corner) {
+				t.Errorf("%s, %s: the door's rules lack %s or the corners %s:\n%s", preset.Name, mode, want, corner, css)
+			}
+		}
+	}
 	// Nothing a theme holds reaches the stylesheet but colors and numbers.
 	for _, preset := range Presets {
 		if css := preset.Theme.CSS(ModeAuto); regexp.MustCompile(`[<>\\@]|url\(|expression`).MatchString(strings.ReplaceAll(css, "@media (prefers-color-scheme:dark)", "")) {

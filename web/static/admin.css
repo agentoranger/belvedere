@@ -1029,7 +1029,9 @@ code.key {
 
 /* The sign-in, and every page shown to someone who is not signed in: the
    page, a form's width and with no card around it, and beside it the
-   application's picture. Each has half the window. */
+   application's picture. Each has half the window. The colors here are the
+   application's own, which the server writes for a page that holds this
+   class, in the mode and with the corners an Administrator chose. */
 
 .door {
   display: grid;

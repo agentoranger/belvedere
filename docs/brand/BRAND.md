@@ -29,11 +29,14 @@ The logo and the mark exist for a light ground and for a dark one. The dark draw
 | White | `#FDFDFD` | The penguin's front, and the outline on a dark ground. The name on a dark ground is `#F8F8F4`. |
 | Orange | `#FF8317`, `#FC6514`, `#E94B0B` | The beak, the bow tie and the hat, and the bow tie's knot. |
 | Night | `#10283C` | The ground of the picture. |
+| The sign-in page, light | `#142B40`, `#15364F`, `#FFFFFF` | Its text, its button and its fields. `internal/web/theme.go` holds them. |
+| The sign-in page, dark | `#F5F8FB`, `#B3D4ED`, `#19293A` | The same three on a dark ground. |
 
 ## How the pages use it
 
 - The logo, the mark and the picture are shown as they were drawn. Nothing of an installation's theme is applied to them.
 - A look that is held to light or to dark shows that drawing of the logo. A look that follows the device leaves the choice to the device.
 - The picture bears the logo, so a page shows one or the other and never both.
+- The pages around the sign-in are drawn in the application's own colors on every installation. They take the mode and the corners from the installation's look, and nothing else of it.
 - The templates draw the logo and the mark through `web/templates/brand.html`, and no page has markup of its own for them.
 - The page a guest uses carries the organization's logo, and none of the application's.
