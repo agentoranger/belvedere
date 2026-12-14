@@ -1028,12 +1028,12 @@ code.key {
 }
 
 /* The sign-in, and every page shown to someone who is not signed in: the
-   application's picture, and beside it the page, a form's width and with no
-   card around it. */
+   page, a form's width and with no card around it, and beside it the
+   application's picture. Each has half the window. */
 
 .door {
   display: grid;
-  grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   min-block-size: 100svh;
 
   & > main {
@@ -1125,19 +1125,17 @@ code.key {
   }
 }
 
-/* The picture stands on the foot of its half, in the middle, as tall as the
-   half or a quarter wider than it, whichever is less: what is cut then is
-   the frame's outer lines. Its drawing says how it lies in the box, and
-   paints its own ground past its edges, so no color is named here. */
+/* The picture is given the whole of its half. A drawing keeps its shape in
+   whatever box it is given and lies in the middle of it, so all of it
+   shows, and this one paints its own ground past its edges: no color is
+   named here. */
 .art {
   position: relative;
-  overflow: hidden;
 
   & img {
     position: absolute;
-    inset-block-start: 0;
-    inset-inline-start: -13%;
-    inline-size: 126%;
+    inset: 0;
+    inline-size: 100%;
     block-size: 100%;
   }
 }

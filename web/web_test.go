@@ -111,9 +111,9 @@ func TestTheScriptsKeepToTheirBudgets(t *testing.T) {
 }
 
 // The application's own drawings hold shapes and nothing a page's policy
-// would refuse. The picture of the sign-in page says itself how it lies in
-// its box and paints its ground past its own edges, which is why the
-// stylesheet names no color for the half it stands in.
+// would refuse. The picture of the sign-in page paints its ground past its
+// own edges, which is why the stylesheet names no color for the half it
+// stands in, and leaves it to the browser to lay it in the middle.
 func TestTheApplicationsDrawings(t *testing.T) {
 	drawings, err := fs.Glob(Files, "static/*.svg")
 	if err != nil || len(drawings) != 5 {
@@ -134,9 +134,9 @@ func TestTheApplicationsDrawings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ground := regexp.MustCompile(`<rect\s+x="-4000"\s+y="-8000"\s+width="8640"\s+height="8840"\s+rx="0"\s+fill="#10283C"`)
-	if !strings.Contains(string(picture), `preserveAspectRatio="xMidYMax meet"`) || !ground.Match(picture) {
-		t.Error("the picture does not say how it lies in its box, or does not paint its ground past its edges")
+	ground := regexp.MustCompile(`<rect\s+x="-4000"\s+y="-4000"\s+width="8640"\s+height="8840"\s+rx="0"\s+fill="#10283C"`)
+	if strings.Contains(string(picture), "preserveAspectRatio") || !ground.Match(picture) {
+		t.Error("the picture says where it lies in its box, or does not paint its ground past its edges")
 	}
 }
 
