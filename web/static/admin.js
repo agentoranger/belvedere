@@ -34,7 +34,7 @@ document.addEventListener('change', (event) => event.target.form?.hasAttribute('
 function renew(old, now) {
   if (!now) return old.remove();
   if (old.isEqualNode(now)) return;
-  if (old.nodeName !== now.nodeName || touched.has(old)) return old.replaceWith(now);
+  if (old.nodeType !== 1 || old.nodeName !== now.nodeName || touched.has(old)) return old.replaceWith(now);
   for (const name of old.getAttributeNames()) if (!now.hasAttribute(name)) old.removeAttribute(name);
   for (const { name, value } of now.attributes) if (old.getAttribute(name) !== value) old.setAttribute(name, value);
   if ('tail' in old.dataset) return grow(old, now.textContent);
@@ -45,8 +45,7 @@ function renew(old, now) {
   while (first < Math.min(last, end) && was[last - 1].isEqualNode(is[end - 1])) [last, end] = [last - 1, end - 1];
   const gone = was.slice(first, last);
   const come = is.slice(first, end);
-  const one = (node, i) => (node.nodeType === 1 ? renew(node, come[i]) : node.replaceWith(come[i]));
-  if (gone.length === come.length) return gone.forEach(one);
+  if (gone.length === come.length) return gone.forEach((node, i) => renew(node, come[i]));
   for (const node of come) old.insertBefore(node, was[last] ?? null);
   for (const node of gone) node.remove();
 }
@@ -83,14 +82,15 @@ let due;
 function follow() {
   clearTimeout(due);
   const waits = [...live()].map((element) => Number(element.dataset.live) || 30);
-  if (waits.length) due = setTimeout(look, Math.min(...waits) * 1000);
+  due = waits.length && setTimeout(look, Math.min(...waits) * 1000);
 }
 
-async function look() {
+async function look(mine = due) {
   // Nobody reads a hidden page, and nothing changes under a question.
   if (document.hidden || dialog()?.open) return follow();
   const response = await fetch(location.href, { cache: 'no-store', signal: AbortSignal.timeout(10_000) }).catch(() => null);
   const fresh = response && (await read(response).catch(() => null));
+  if (mine !== due) return; // a post was answered meanwhile, and its page stands
   // No answer, or a server starting again: the next look. A refusal: none.
   if (!fresh || !response.ok) return (!fresh || response.status >= 500) && follow();
   // Signed out, or another release's page and script: the browser's to show.
@@ -144,7 +144,7 @@ document.addEventListener('click', async (event) => {
   // Where the browser does not allow it, the text is still there to select.
   if (!from || (await navigator.clipboard.writeText(from.value ?? from.textContent).catch(() => true))) return;
   const label = button.querySelector('span');
-  label.dataset.was ??= label.textContent;
+  const was = (label.dataset.was ??= label.textContent);
   label.textContent = 'Copied';
-  setTimeout(() => (label.textContent = label.dataset.was), 2_000);
+  setTimeout(() => (label.textContent = was), 2_000);
 });

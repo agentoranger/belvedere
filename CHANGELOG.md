@@ -35,6 +35,8 @@ What each release changed, for whoever runs a kiosk. The newest release is first
 
 ### Fixed
 
+- **Tablet:** a guest who goes Back from the agreement and continues with the same details is the same visit. A check-in whose answer was lost on the way could be stored a second time that way.
+- **Staff pages:** a page that was renewing itself at the moment of an action no longer shows its old state over the action's answer, as the Dashboard could after Sign out.
 - **Staff pages:** a notice with the same words as the one before it shows again.
 - **Verify:** the note above the two fields no longer runs into their labels.
 - **Sign-in sources:** a test of the directory that fails names the reader's password or the certificate only where that is what failed, and no longer where the directory's own message happened to hold the word.

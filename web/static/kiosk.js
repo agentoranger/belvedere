@@ -176,25 +176,24 @@ function problem(result) {
 
 // About you, then the agreement. The visit gets its id here, so that a
 // retry of the request sends the same visit and the server stores it once.
+// The same form again is the same visit: Back and Continue is no second one.
 // A guest who is not asked the US person question sends no answer: the
 // server has the one their host gave.
 function proceed() {
   const data = new FormData(form);
   const text = (key) => data.get(key).trim();
-  visit = {
-    id: crypto.randomUUID(),
-    fields: {
-      nda: Number(page.nda),
-      name: text('name'),
-      company: text('company'),
-      email: text('email'),
-      host: text('host'),
-      purpose: text('purpose'),
-      us_person: question.disabled ? undefined : data.get('us_person') === 'yes',
-      expected: expected || undefined,
-    },
+  const fields = {
+    nda: Number(page.nda),
+    name: text('name'),
+    company: text('company'),
+    email: text('email'),
+    host: text('host'),
+    purpose: text('purpose'),
+    us_person: question.disabled ? undefined : data.get('us_person') === 'yes',
+    expected: expected || undefined,
   };
-  const { name, company } = visit.fields;
+  if (JSON.stringify(visit?.fields) !== JSON.stringify(fields)) visit = { id: crypto.randomUUID(), fields };
+  const { name, company } = fields;
   $('#who').textContent = company ? `${name}, ${company}` : name;
   show('agreement');
 }
