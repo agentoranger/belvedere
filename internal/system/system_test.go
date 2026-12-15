@@ -195,7 +195,12 @@ func TestTheServicesSide(t *testing.T) {
 	if _, err := ReadRequest(text); err != nil {
 		t.Errorf("the file read back: %v\n%s", err, text)
 	}
-	for _, bad := range []string{`{"serial":1,"web":{"groups":["x25519"],"extra":true}}`, `{"serial":1,"shell":"rm"}`, `{"serial":-1}`, `{"serial":1,"update_now":2,"web":{"groups":["x25519"]}}`, `{"serial":1,"check":2,"web":{"groups":["x25519"]}}`, `nothing`, `{"serial":1}{"serial":2}`, `{"serial":1}}`} {
+	// It names no form while that is the first, so that a release from
+	// before the request had one reads it.
+	if strings.Contains(string(text), "version") {
+		t.Errorf("the file names its form:\n%s", text)
+	}
+	for _, bad := range []string{`{"serial":1,"web":{"groups":["x25519"],"extra":true}}`, `{"serial":1,"shell":"rm"}`, `{"serial":-1}`, `{"version":-1,"serial":1,"web":{"groups":["x25519"]}}`, `{"serial":1,"update_now":2,"web":{"groups":["x25519"]}}`, `{"serial":1,"check":2,"web":{"groups":["x25519"]}}`, `nothing`, `{"serial":1}{"serial":2}`, `{"serial":1}}`} {
 		if _, err := ReadRequest([]byte(bad)); err == nil {
 			t.Errorf("read as a request: %s", bad)
 		}
@@ -214,6 +219,35 @@ func TestTheServicesSide(t *testing.T) {
 	}
 	if request := desk.Request(); request.Serial != 0 {
 		t.Errorf("a file that is not a request: %+v", request)
+	}
+	// A request in a form newer than this release's reads as the defaults
+	// too, and is somebody's choices all the same: no change writes over it.
+	unreadable, _ := os.ReadFile(filepath.Join(folder, "data", Folder, RequestFile))
+	newer := `{"version":99,"serial":9,"later":true}` + "\n"
+	if err := os.WriteFile(filepath.Join(folder, "data", Folder, RequestFile), []byte(newer), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadRequest([]byte(newer)); !errors.Is(err, ErrNewer) {
+		t.Errorf("a request of a newer form: %v", err)
+	}
+	if request := desk.Request(); request.Serial != 0 || !request.Updates.Automatic {
+		t.Errorf("a request of a newer form: %+v", request)
+	}
+	for what, change := range map[string]func() error{
+		"update now":     desk.UpdateNow,
+		"a look":         desk.CheckNow,
+		"the web server": func() error { return desk.SaveWeb(Defaults().Web) },
+		"the schedule":   func() error { return desk.SaveUpdates(Defaults().Updates) },
+	} {
+		if err := change(); !errors.Is(err, ErrNewer) {
+			t.Errorf("%s, over a request of a newer form: %v", what, err)
+		}
+	}
+	if text, _ := os.ReadFile(filepath.Join(folder, "data", Folder, RequestFile)); string(text) != newer {
+		t.Errorf("a request of a newer form was written over:\n%s", text)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "data", Folder, RequestFile), unreadable, 0o600); err != nil {
+		t.Fatal(err)
 	}
 
 	// A certificate for root to take: one file, for the service alone.

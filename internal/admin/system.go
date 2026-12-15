@@ -501,7 +501,9 @@ func (h *Handler) startRun(w http.ResponseWriter, r *http.Request, user store.Us
 	code := http.StatusOK
 	if h.system.Progress(h.now()).Busy {
 		code, said = http.StatusConflict, "A run is already in progress."
-	} else if err := ask(); err != nil {
+	} else if err := ask(); errors.Is(err, system.ErrNewer) {
+		code, said = http.StatusConflict, err.Error()
+	} else if err != nil {
 		h.fail(w, r, err)
 		return
 	} else {

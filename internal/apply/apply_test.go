@@ -430,6 +430,64 @@ func TestWhenAnUpdateRunStarts(t *testing.T) {
 	}
 }
 
+// A request in a form newer than this release's is an installation that was
+// set back to an older release. Its choices cannot be read here, so nothing
+// of them is guessed at: the web server stays as it is, no run starts, and
+// the answer says why. The service does not write over it either.
+func TestARequestOfANewerReleaseIsLeftAlone(t *testing.T) {
+	b := newBox(t)
+	b.run(noon)
+	path := filepath.Join(b.paths.Data, system.Folder, system.RequestFile)
+	newer := `{"version":99,"serial":4,"update_now":4,"later":true,"updates":{"automatic":true,"hour":0,"days":["fri"]}}` + "\n"
+	b.write(path, newer)
+	friday := noon.Add(24 * time.Hour)
+	if ran := b.run(friday); ran != "" || b.config() != "" {
+		t.Errorf("ran %q", ran)
+	}
+	if status := b.desk.Status(); status.Problem != string(system.ErrNewer) || status.Serial != 0 {
+		t.Errorf("the answer: %+v", status)
+	}
+	if err := b.desk.UpdateNow(); !errors.Is(err, system.ErrNewer) || b.read(path) != newer {
+		t.Errorf("the service wrote over it: %v", err)
+	}
+	// The way out without the newer release is to remove the file. The
+	// defaults hold then, the problem is gone with the file, and the day's
+	// run by the default schedule, which did not start before, starts.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if ran := b.run(friday.Add(time.Minute)); ran != "started visitor-update --scheduled 30" || b.desk.Status().Problem != "" {
+		t.Errorf("without the file: ran %q, and the answer is %+v", ran, b.desk.Status())
+	}
+}
+
+// A request that could not be read was not answered, so what stands in its
+// place afterwards is taken as new: also no request at all, which is the
+// defaults, once the file was removed.
+func TestAfterARequestThatCouldNotBeReadTheNextIsTaken(t *testing.T) {
+	b := newBox(t)
+	b.run(noon)
+	web := system.Defaults().Web
+	web.TLS12 = true
+	if err := b.desk.SaveWeb(web); err != nil {
+		t.Fatal(err)
+	}
+	b.run(noon.Add(time.Minute))
+	chosen := b.config()
+	path := filepath.Join(b.paths.Data, system.Folder, system.RequestFile)
+	b.write(path, "not a request\n")
+	if ran := b.run(noon.Add(2 * time.Minute)); ran != "" || b.config() != chosen || !strings.HasPrefix(b.desk.Status().Problem, "The request could not be read: ") {
+		t.Errorf("a request that cannot be read: ran %q, and the answer is %+v", ran, b.desk.Status())
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	clean, _ := system.Defaults().Web.Clean()
+	if ran := b.run(noon.Add(3 * time.Minute)); !strings.HasSuffix(ran, "\nrc-service caddy restart") || b.config() != clean.Caddyfile() || b.desk.Status().Problem != "" {
+		t.Errorf("without the file: ran %q, and the answer is %+v", ran, b.desk.Status())
+	}
+}
+
 // Nobody reads what root's run prints, so a run that cannot be started is
 // in the answer the pages show, until one starts.
 func TestAnUpdateRunThatCannotBeStartedIsSaid(t *testing.T) {

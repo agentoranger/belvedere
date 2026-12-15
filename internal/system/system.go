@@ -108,8 +108,21 @@ type Updates struct {
 	Days  []string `json:"days"`
 }
 
+// Format is the form of the request this release writes and reads. A release
+// that gives the request something an older one would have to understand
+// raises it. The first form is 0 and is not written, so the releases from
+// before the request named its form read what this one writes.
+const Format = 0
+
+// ErrNewer is a request in a form newer than Format: an installation that
+// was set back to an older release. It holds someone's choices, and this
+// release cannot read them, so neither side does anything with it.
+const ErrNewer = Problem("These choices were last saved by a newer release than the one installed here. Nothing is changed, and no update starts by itself, until the installation is updated.")
+
 // Request is everything that is asked of root, as one file.
 type Request struct {
+	// Version is the form the request is written in.
+	Version int `json:"version,omitempty"`
 	// Serial counts the changes, so that root's answer names what it answers.
 	Serial  int64   `json:"serial"`
 	Web     Web     `json:"web"`
@@ -239,7 +252,7 @@ func (r Request) Clean() (Request, error) {
 	if r.Updates, err = r.Updates.Clean(); err != nil {
 		return r, err
 	}
-	if r.Serial < 0 || r.UpdateNow < 0 || r.UpdateNow > r.Serial || r.Check < 0 || r.Check > r.Serial {
+	if r.Version < 0 || r.Version > Format || r.Serial < 0 || r.UpdateNow < 0 || r.UpdateNow > r.Serial || r.Check < 0 || r.Check > r.Serial {
 		return r, Problem("The request's numbers are not in order.")
 	}
 	return r, nil
@@ -415,7 +428,16 @@ type Status struct {
 // the request or a choice outside the lists is an error. Both sides read
 // with it. A request that names no delay has the default, the half hour:
 // zero would mean no delay at all.
+//
+// The form is read first and by itself. Of a newer one nothing else is
+// read, since what its fields mean is not known here: it is ErrNewer.
 func ReadRequest(text []byte) (Request, error) {
+	var form struct {
+		Version int `json:"version"`
+	}
+	if json.Unmarshal(text, &form) == nil && form.Version > Format {
+		return Request{}, ErrNewer
+	}
 	request := Request{Updates: Updates{Delay: Defaults().Updates.Delay}}
 	decoder := json.NewDecoder(bytes.NewReader(text))
 	decoder.DisallowUnknownFields()
@@ -467,15 +489,22 @@ func (d *Desk) write(name string, body []byte) error {
 // Request returns what is asked for now. With no request, or one that
 // cannot be read, that is the defaults: root's run reads it the same way.
 func (d *Desk) Request() Request {
+	request, _ := d.stored()
+	return request
+}
+
+// stored is the request and why it is the defaults, where it is those
+// because the file could not be read.
+func (d *Desk) stored() (Request, error) {
 	text, err := d.read(RequestFile)
 	if err != nil {
-		return Defaults()
+		return Defaults(), nil
 	}
 	request, err := ReadRequest(text)
 	if err != nil {
-		return Defaults()
+		return Defaults(), err
 	}
-	return request
+	return request, nil
 }
 
 // Waiting reports whether root has yet to answer the request as it is now.
@@ -488,13 +517,18 @@ func (d *Desk) Waiting() bool {
 func (d *Desk) change(edit func(*Request) error) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	request := d.Request()
+	// A request this release cannot read for its age is not written over
+	// with the defaults and one change. A damaged one is.
+	request, err := d.stored()
+	if errors.Is(err, ErrNewer) {
+		return err
+	}
 	if err := edit(&request); err != nil {
 		return err
 	}
 	request.Serial++
-	request, err := request.Clean()
-	if err != nil {
+	request.Version = Format
+	if request, err = request.Clean(); err != nil {
 		return err
 	}
 	text, err := json.MarshalIndent(request, "", "\t")

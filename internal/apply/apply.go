@@ -293,6 +293,7 @@ func Run(ctx context.Context, p Paths, tools Tools, now time.Time) error {
 	}
 	defer data.Close()
 	request, asked, problem := readRequest(data)
+	unread := problem != ""
 	// What is remembered never counts higher than the request does. A request
 	// that was removed, which is the way back from choices that shut everyone
 	// out, counts from one again, and its Update now is one to act on.
@@ -314,6 +315,15 @@ func Run(ctx context.Context, p Paths, tools Tools, now time.Time) error {
 			st.Problem = problem
 		}
 		st.Serial = request.Serial
+		// A request that could not be read was not answered. Whatever stands
+		// in its place afterwards is new, no request at all included, which
+		// counts from nothing as the one that stood in for it did.
+		if unread {
+			st.Serial = -1
+		}
+	} else {
+		// Nothing is asked and nothing was made here: no problem is left.
+		st.Problem = ""
 	}
 	served(p)
 
@@ -387,6 +397,12 @@ func readRequest(data *os.Root) (request system.Request, asked bool, problem str
 	}
 	if err == nil {
 		request, err = system.ReadRequest(text)
+	}
+	// Of a request that a newer release wrote nothing is guessed at, the
+	// schedule least of all: this installation was set back by hand, and a
+	// run by the default schedule would undo that the same night.
+	if errors.Is(err, system.ErrNewer) {
+		return system.Request{}, true, err.Error()
 	}
 	if err != nil {
 		return system.Defaults(), true, "The request could not be read: " + err.Error()
