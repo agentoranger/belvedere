@@ -8,7 +8,7 @@ The logo is a penguin in a bow tie who tips a top hat, beside the name in lower 
 
 | File | What it is | Where it is used |
 | --- | --- | --- |
-| `web/static/belvedere-logo-light.svg`, `belvedere-logo-dark.svg` | The logo: the penguin and the name, 378 by 100. | The head of the staff navigation, the page a kiosk shows when it needs attention, and the pages around the sign-in where the window has no room for the picture. The README shows it too, in the drawing that suits the reader's theme on GitHub. |
+| `web/static/belvedere-logo-light.svg`, `belvedere-logo-dark.svg` | The logo: the penguin and the name, 378 by 100. | The head of the staff navigation, the page that enrolls a tablet, and the pages around the sign-in where the window has no room for the picture. The README shows it too, in the drawing that suits the reader's theme on GitHub. |
 | `web/static/belvedere-mark-light.svg`, `belvedere-mark-dark.svg` | The mark: the penguin alone, 100 by 100. | The browser's icon of every page. |
 | `web/static/bridge-panel.svg` | The picture: the bridge under the logo and the line, 640 by 840, on its own dark blue ground. | The right half of the sign-in page and of every page shown to someone who is not signed in. |
 | `docs/brand/bridge-scene.svg` | The bridge alone, without logo or line. | Nowhere in the application: the source for another picture, should one be wanted. |

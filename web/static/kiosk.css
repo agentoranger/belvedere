@@ -389,6 +389,7 @@ legend {
   }
 }
 
+#attention,
 #done {
   text-align: center;
 }
@@ -397,6 +398,7 @@ legend {
 .problem {
   color: var(--danger);
   font-weight: 600;
+  text-wrap: balance;
 }
 
 #notice {
@@ -427,13 +429,28 @@ footer {
   pointer-events: none;
 }
 
-/* The application's logo, on the attention page. It is shown as it was
-   drawn: nothing of the look is applied to it. */
+/* The page that enrolls a tablet is the application's own: its logo, shown
+   as it was drawn, its colors, which the theme writes for a page that holds
+   .door, and one field for the code, in letters that are told apart. */
+.door section {
+  inline-size: min(100%, 26rem);
+  text-align: center;
+}
+
 .belvedere {
   display: block;
   inline-size: auto;
   max-inline-size: 100%;
-  block-size: 3.5rem;
+  block-size: 4rem;
+  margin-inline: auto;
+}
+
+input[name="code"] {
+  font: 600 1.75rem ui-monospace, monospace;
+  letter-spacing: 0.2em;
+  text-align: center;
+  text-indent: 0.2em;
+  text-transform: uppercase;
 }
 
 /* A screen follows another in a short fade. The script starts none where

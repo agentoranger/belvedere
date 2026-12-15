@@ -356,7 +356,7 @@ func TestInABrowser(t *testing.T) {
 		t.Errorf("after the new look the accent is %v and an icon's fill %v", accent, tint)
 	}
 
-	// A revoked kiosk: the next request sends the page to the attention page.
+	// A revoked kiosk: the next request sends the page to the one that enrolls.
 	kiosks, err := f.store.Kiosks(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -366,7 +366,7 @@ func TestInABrowser(t *testing.T) {
 	}
 	b.screen("welcome")
 	b.Click(`[data-go=checkout]`)
-	b.Wait("the attention page", `document.querySelector('h1').textContent === 'This kiosk needs attention'`, 5*time.Second)
+	b.Wait("the page that enrolls", `document.querySelector('h1').textContent === 'Enroll this tablet'`, 5*time.Second)
 
 	report, err := f.store.Verify(t.Context(), nil)
 	if err != nil || !report.OK() {

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Enroll this tablet</title>
+{{template "icons" .}}
+<link rel="stylesheet" href="{{.Styles}}/kiosk.css">
+<script type="module" src="{{.Static}}/device.js"></script>
+</head>
+<body class="door" data-challenge="{{.Challenge}}">
+<main>
+<section aria-labelledby="enroll-title">
+  {{template "logo" .}}
+  <h1 id="enroll-title">Enroll this tablet</h1>
+  <p class="lead">Enter the code from the Kiosks page.</p>
+  <form method="post" action="/enroll" autocomplete="off">
+    <input type="hidden" name="key">
+    <input name="code" aria-label="Enrollment code" required minlength="8" maxlength="8" inputmode="text" autocapitalize="characters" enterkeyhint="go" autocomplete="off" spellcheck="false">
+    {{with .Message}}<p class="problem" role="alert">{{.}}</p>
+    {{end}}<button class="primary">Enroll</button>
+  </form>
+  <p class="hint">Here to visit? Please ask your host or the front desk to sign you in.</p>
+</section>
+</main>
+</body>
+</html>

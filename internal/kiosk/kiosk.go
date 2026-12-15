@@ -91,7 +91,7 @@ type Options struct {
 	// Version is the build's version. The static files are served under it,
 	// and the kiosk page loads itself anew when it changes.
 	Version string
-	// Templates holds kiosk.html and attention.html.
+	// Templates holds kiosk.html, attention.html and enroll.html.
 	Templates fs.FS
 	// Icon draws an icon of the library into a page.
 	Icon func(name string) (template.HTML, error)
@@ -115,7 +115,7 @@ type Handler struct {
 
 // New returns the kiosk routes.
 func New(o Options) (*Handler, error) {
-	templates, err := template.New("").Funcs(template.FuncMap{"icon": o.Icon, "application": func() string { return brand.Name }}).ParseFS(o.Templates, "brand.html", "kiosk.html", "attention.html")
+	templates, err := template.New("").Funcs(template.FuncMap{"icon": o.Icon, "application": func() string { return brand.Name }}).ParseFS(o.Templates, "brand.html", "kiosk.html", "attention.html", "enroll.html")
 	if err != nil {
 		return nil, fmt.Errorf("kiosk templates: %w", err)
 	}

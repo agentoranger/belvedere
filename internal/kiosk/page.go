@@ -42,22 +42,23 @@ type kioskPage struct {
 	Hosts []string
 }
 
-// attentionPage is what the attention page is rendered with.
+// attentionPage is what the two pages in front of the kiosk page are
+// rendered with: the attention page of an enrolled kiosk that has no NDA
+// text to show, and the page that enrolls a device.
 type attentionPage struct {
 	Static string
-	// Mode is the mode the look is held to, which chooses the drawing of
-	// the application's logo.
-	Mode   string
 	Styles string
-	// Enroll is true on a device that is not enrolled: the page then holds
-	// the field for the one-time code, and Challenge is what its browser
-	// signs, if it holds a tablet's key, to get the cookie back.
-	Enroll    bool
+	// Mode is the mode the look is held to, which chooses the drawing of
+	// the application's logo on the page that enrolls.
+	Mode string
+	// Challenge is what the browser of a device that is not enrolled signs,
+	// if it holds a tablet's key, to get the cookie back, and Message what
+	// the page says of a code that did not work.
 	Challenge string
 	Message   string
 }
 
-// The attention page's words for an enrollment that did not work. Whatever
+// The enrolling page's words for an enrollment that did not work. Whatever
 // was wrong with a code, the words are the same.
 var enrollMessages = map[string]string{
 	"failed": "That code did not work. Ask for a new one and try again.",
@@ -76,17 +77,18 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, name string, da
 
 // page answers GET /: the kiosk page on an enrolled tablet once an NDA text
 // is published, and until then a neutral page that says the kiosk needs
-// attention and shows nothing else.
+// attention and shows nothing else. A device that is not enrolled gets the
+// page that enrolls it, which is the application's own and not the
+// organization's.
 func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 	now := h.settings.Get()
 	attention := attentionPage{Static: h.static, Mode: now.Mode, Styles: "/look/" + now.Look}
 	d, err := h.device(r)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		attention.Enroll = true
 		attention.Challenge = h.challenge(h.now())
 		attention.Message = enrollMessages[r.URL.Query().Get("enroll")]
-		h.render(w, r, "attention.html", attention)
+		h.render(w, r, "enroll.html", attention)
 		return
 	case err != nil:
 		broken(w, r, err)

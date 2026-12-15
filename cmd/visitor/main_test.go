@@ -119,7 +119,7 @@ func TestRun(t *testing.T) {
 	if signIn.StatusCode != http.StatusSeeOther || len(signIn.Cookies()) != 1 || signIn.Cookies()[0].Name != "__Host-admin" {
 		t.Errorf("the first account's sign-in: %d, %v", signIn.StatusCode, signIn.Cookies())
 	}
-	if code, body := get("/"); code != 200 || !strings.Contains(body, "This kiosk needs attention") {
+	if code, body := get("/"); code != 200 || !strings.Contains(body, "Enroll this tablet") {
 		t.Errorf("the kiosk page of an unknown device: %d", code)
 	}
 	if code, _ := get("/static/v1.2.3-abc1234/kiosk.js"); code != 200 {

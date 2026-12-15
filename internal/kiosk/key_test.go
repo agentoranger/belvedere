@@ -17,7 +17,7 @@ import (
 func (f *fixture) challenged() string {
 	f.t.Helper()
 	_, page, _ := f.get("/", "")
-	found := regexp.MustCompile(`<body data-challenge="([0-9]+\.[0-9a-f]{64})">`).FindStringSubmatch(page)
+	found := regexp.MustCompile(`<body class="door" data-challenge="([0-9]+\.[0-9a-f]{64})">`).FindStringSubmatch(page)
 	if found == nil {
 		f.t.Fatalf("the page of a device that is not enrolled holds no challenge: %s", page)
 	}

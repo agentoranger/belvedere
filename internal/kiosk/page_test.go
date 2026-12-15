@@ -23,22 +23,29 @@ func (f *fixture) get(path, token string) (int, string, http.Header) {
 	return w.Code, w.Body.String(), w.Header()
 }
 
-func TestAnUnknownDeviceGetsTheAttentionPageWithTheCodeField(t *testing.T) {
+// A device that is not enrolled gets the page that enrolls it: the
+// application's own, with its logo and its colors, and a line for a guest who
+// meets it.
+func TestAnUnknownDeviceGetsThePageThatEnrollsIt(t *testing.T) {
 	f := setup(t)
 	f.checkIn(1, "Jane Doe")
 	for _, token := range []string{"", strings.Repeat("A", 52)} {
 		code, body, header := f.get("/", token)
-		if code != http.StatusOK || !strings.Contains(body, "This kiosk needs attention") || !strings.Contains(body, `name="code"`) {
+		if code != http.StatusOK || !strings.Contains(body, "<h1 id=\"enroll-title\">Enroll this tablet</h1>") || !strings.Contains(body, `name="code"`) {
 			t.Errorf("token %q: %d %s", token, code, body)
 		}
+		if !strings.Contains(body, `<body class="door" `) || !strings.Contains(body, `<img class="belvedere" src="/static/`+version+`/belvedere-logo-light.svg"`) ||
+			!strings.Contains(body, "Please ask your host or the front desk to sign you in.") {
+			t.Errorf("the page that enrolls lacks the application's colors, its logo or its line for a guest: %s", body)
+		}
 		if strings.Contains(body, "Jane") || strings.Contains(body, "confidential") {
-			t.Errorf("the attention page holds more than it may: %s", body)
+			t.Errorf("the page that enrolls holds more than it may: %s", body)
 		}
 		// Its one script keeps the tablet's key, and the form sends the key's
 		// public half along with the code.
 		if strings.Count(body, "<script") != 1 || !strings.Contains(body, `<script type="module" src="/static/`+version+`/device.js"></script>`) ||
 			!strings.Contains(body, ` data-challenge="`) || !strings.Contains(body, `<input type="hidden" name="key">`) {
-			t.Errorf("the attention page lacks the script of the tablet's key, its challenge or its field: %s", body)
+			t.Errorf("the page that enrolls lacks the script of the tablet's key, its challenge or its field: %s", body)
 		}
 		if strings.Contains(body, `http-equiv="refresh"`) {
 			t.Error("the page with the code field reloads itself, which would wipe what is being typed")
@@ -71,6 +78,11 @@ func TestAnEnrolledKioskWithoutAnNDAGetsTheAttentionPage(t *testing.T) {
 	}
 	if strings.Contains(body, "<script") || strings.Contains(body, "data-challenge") {
 		t.Error("the page of an enrolled kiosk asks for the cookie it has")
+	}
+	// A guest may meet this page, so it is the organization's: nothing of the
+	// application's own is on it.
+	if strings.Contains(body, "belvedere-logo") || strings.Contains(body, `class="door"`) {
+		t.Errorf("the attention page wears the application's logo or colors: %s", body)
 	}
 	// The API refuses a check-in while there is no text to agree to.
 	if w := f.send("PUT", "/api/visits/"+id(1), f.token, f.visitBody("Jane Doe")); w.Code != http.StatusConflict {
@@ -143,7 +155,9 @@ func TestTheKioskPage(t *testing.T) {
 func TestThePagesHoldNothingInline(t *testing.T) {
 	f := setup(t)
 	_, kiosk, _ := f.get("/", f.token)
-	_, attention, _ := f.get("/", "")
+	_, enrolling, _ := f.get("/", "")
+	without := setupWithout(t)
+	_, attention, _ := without.get("/", without.token)
 	inline := []*regexp.Regexp{
 		regexp.MustCompile(`<script(?:[^>]*)>[^<]`),
 		regexp.MustCompile(`<script>`),
@@ -152,7 +166,7 @@ func TestThePagesHoldNothingInline(t *testing.T) {
 		regexp.MustCompile(`\son[a-z]+=`),
 		regexp.MustCompile(`(?:src|href)="(?:https?:)?//`),
 	}
-	for name, body := range map[string]string{"the kiosk page": kiosk, "the attention page": attention} {
+	for name, body := range map[string]string{"the kiosk page": kiosk, "the page that enrolls": enrolling, "the attention page": attention} {
 		for _, pattern := range inline {
 			if found := pattern.FindString(body); found != "" {
 				t.Errorf("%s holds %q", name, found)

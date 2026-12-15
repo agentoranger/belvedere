@@ -4,30 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-{{if not .Enroll}}<meta http-equiv="refresh" content="60">
-{{end}}<title>Visitor check-in</title>
+<meta http-equiv="refresh" content="60">
+<title>Visitor check-in</title>
 {{template "icons" .}}
 <link rel="stylesheet" href="{{.Styles}}/kiosk.css">
-{{if .Enroll}}<script type="module" src="{{.Static}}/device.js"></script>
-{{end}}</head>
-<body{{if .Enroll}} data-challenge="{{.Challenge}}"{{end}}>
+</head>
+<body>
 <main>
-<section aria-labelledby="attention-title">
-  {{template "logo" .}}
+<section id="attention" aria-labelledby="attention-title">
   <h1 id="attention-title">This kiosk needs attention</h1>
   <p class="lead">Please ask your host or the front desk to sign you in.</p>
-  {{if .Enroll}}
-  <form method="post" action="/enroll" autocomplete="off">
-    <input type="hidden" name="key">
-    <label>Enrollment code
-      <input name="code" required minlength="8" maxlength="8" inputmode="text" autocapitalize="characters" enterkeyhint="go" autocomplete="off" spellcheck="false">
-    </label>
-    {{with .Message}}<p class="problem" role="alert">{{.}}</p>{{end}}
-    <div class="actions">
-      <button class="primary">Enroll this tablet</button>
-    </div>
-  </form>
-  {{end}}
 </section>
 </main>
 </body>
