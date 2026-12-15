@@ -31,7 +31,7 @@
 <p>A second factor is a six-digit code from an authenticator app or a password manager, asked for at every sign-in beside the password. It is the best protection this account can have, and it takes a minute to set up.</p>
 <ol>
   <li>Scan this code with the app, or enter the key by hand.</li>
-  <li>Enter the code the app then shows, and turn the second factor on.</li>
+  <li>Enter the code the app then shows and your password, and turn the second factor on.</li>
 </ol>
 <svg class="qr" viewBox="0 0 {{.QRSize}} {{.QRSize}}" role="img" aria-label="The key as a QR code"><rect width="{{.QRSize}}" height="{{.QRSize}}"/><path d="{{.QR}}"/></svg>
 <p>The key: <code class="key">{{.Key}}</code></p>
@@ -40,7 +40,11 @@
   <input type="hidden" name="action" value="factor-on">
   <input type="hidden" name="key" value="{{.Key}}">
   <label>The code the app shows <input name="code" required inputmode="numeric" maxlength="7" autocomplete="one-time-code"></label>
-  <button class="primary">{{icon "lock"}}<span>Turn the second factor on</span></button>
+  {{if .Local}}<input type="hidden" name="username" value="{{.Subject}}" autocomplete="username">
+  <label>Current password <input type="password" name="current" required maxlength="128" autocomplete="current-password"></label>
+  {{else}}<label>Username <input name="name" required maxlength="254" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+  <label>Password <input type="password" name="current" required maxlength="128" autocomplete="current-password"></label>
+  {{end}}<button class="primary">{{icon "lock"}}<span>Turn the second factor on</span></button>
 </form>
 {{else}}
 <p class="note">The second factor is set up once the password is your own.</p>

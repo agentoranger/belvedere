@@ -405,7 +405,7 @@ func TestAGivenPasswordOpensOnlyTheAccountPage(t *testing.T) {
 	// An account still held to choose its password is not offered a second
 	// factor, and cannot turn one on.
 	early := auth.NewKey()
-	if w := f.request("POST", "/admin/account", session, url.Values{"action": {"factor-on"}, "key": {auth.KeyText(early)}, "code": {auth.Code(early, f.now)}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "That action is not available for this account") {
+	if w := f.request("POST", "/admin/account", session, url.Values{"action": {"factor-on"}, "key": {auth.KeyText(early)}, "code": {auth.Code(early, f.now)}, "current": {"password"}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "That action is not available for this account") {
 		t.Errorf("a second factor for a held account: %d", w.Code)
 	}
 	if still, _ := f.store.UserBySubject(ctx, store.SourceLocal, "admin"); !still.MustChange || !passwords.Check(still.Password, "password") || still.TOTPKey != nil {
@@ -434,8 +434,8 @@ func TestAGivenPasswordOpensOnlyTheAccountPage(t *testing.T) {
 		t.Errorf("the same password again: %d", code)
 	}
 	for want, form := range map[string]url.Values{
-		"The form has expired. Use the key shown now":       {"action": {"factor-on"}, "key": {"not a key"}, "code": {"123456"}},
-		"Incorrect code. Enter the code your app shows now": {"action": {"factor-on"}, "key": {auth.KeyText(auth.NewKey())}, "code": {"abc"}},
+		"The form has expired. Use the key shown now":       {"action": {"factor-on"}, "key": {"not a key"}, "code": {"123456"}, "current": {chosen}},
+		"Incorrect code. Enter the code your app shows now": {"action": {"factor-on"}, "key": {auth.KeyText(auth.NewKey())}, "code": {"abc"}, "current": {chosen}},
 	} {
 		if w := f.request("POST", "/admin/account", session, form); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) {
 			t.Errorf("%q: %d", want, w.Code)
@@ -475,11 +475,24 @@ func TestTheSecondFactor(t *testing.T) {
 		t.Error("a key that was only shown is stored")
 	}
 
+	password := chosen
 	factor := func(action, key, code string) (int, string) {
 		t.Helper()
-		w := f.request("POST", "/admin/account", session, url.Values{"action": {action}, "key": {key}, "code": {code}})
+		w := f.request("POST", "/admin/account", session, url.Values{"action": {action}, "key": {key}, "code": {code}, "current": {password}})
 		return w.Code, w.Body.String()
 	}
+	// Turning it on takes the account's password with the code: a session
+	// that was left open at a desk enrolls nobody's phone. The key stays on
+	// the page.
+	for _, password = range []string{"", "not the password"} {
+		if code, body := factor("factor-on", shown[1], auth.Code(key, f.now)); code != http.StatusBadRequest || !strings.Contains(body, "The current password is incorrect.") || !strings.Contains(body, shown[1]) {
+			t.Fatalf("a right code with the password %q: %d %s", password, code, body)
+		}
+	}
+	if stored, _ := f.store.User(ctx, user.ID); stored.TOTPKey != nil {
+		t.Fatal("a second factor was turned on without the account's password")
+	}
+	password = chosen
 	// A wrong code keeps the key on the page, for another try with it.
 	if code, body := factor("factor-on", shown[1], "000000"); code != http.StatusBadRequest || !strings.Contains(body, shown[1]) || auth.Code(key, f.now) == "000000" {
 		t.Fatalf("a wrong code: %d %s", code, body)
@@ -640,7 +653,7 @@ func TestTheUsersPage(t *testing.T) {
 		t.Fatalf("Jo's password: %d %s", w.Code, w.Body)
 	}
 	key := auth.NewKey()
-	if w := f.request("POST", "/admin/account", joSession, url.Values{"action": {"factor-on"}, "key": {auth.KeyText(key)}, "code": {auth.Code(key, f.now)}}); w.Code != http.StatusOK {
+	if w := f.request("POST", "/admin/account", joSession, url.Values{"action": {"factor-on"}, "key": {auth.KeyText(key)}, "code": {auth.Code(key, f.now)}, "current": {chosen}}); w.Code != http.StatusOK {
 		t.Fatalf("Jo's second factor: %d %s", w.Code, w.Body)
 	}
 

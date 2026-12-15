@@ -539,10 +539,12 @@ func TestARequiredSecondFactorHoldsAnAccountToItsPage(t *testing.T) {
 	entra := f.signIn()
 	hal := map[string]string{"__Host-admin": cookie(f.post("hal", dirPass, ""), "__Host-admin").Value}
 
-	// A directory account sets a second factor up like a local one.
+	// A directory account sets a second factor up like a local one, and its
+	// password is not the service's to change: the form asks for the name and
+	// the password it signs in with.
 	page := f.request("GET", "/admin/account", hal, nil).Body.String()
 	shown := keyOnPage.FindStringSubmatch(page)
-	if shown == nil || !qrOnPage.MatchString(page) || strings.Contains(page, `name="current"`) || strings.Contains(page, "requires a second factor") {
+	if shown == nil || !qrOnPage.MatchString(page) || strings.Contains(page, "<h2>Change Password</h2>") || !strings.Contains(page, `<label>Username <input name="name" required`) || strings.Contains(page, "requires a second factor") {
 		t.Fatalf("the account page of a directory account: %s", page)
 	}
 
@@ -569,8 +571,19 @@ func TestARequiredSecondFactorHoldsAnAccountToItsPage(t *testing.T) {
 
 	// Set up, the account goes on, and its next sign-in asks for the code.
 	key, _ := auth.ParseKey(shown[1])
-	if w := f.request("POST", "/admin/account", hal, url.Values{"action": {"factor-on"}, "key": {shown[1]}, "code": {auth.Code(key, f.now)}}); w.Code != http.StatusOK {
-		t.Fatalf("Hal's second factor: %d %s", w.Code, w.Body)
+	// An account of the directory turns it on with the name and the password
+	// it signs in with. Another person's, however right, are not its own.
+	on := func(name, password string) (int, string) {
+		w := f.request("POST", "/admin/account", hal, url.Values{"action": {"factor-on"}, "key": {shown[1]}, "code": {auth.Code(key, f.now)}, "name": {name}, "current": {password}})
+		return w.Code, w.Body.String()
+	}
+	for _, try := range [][2]string{{"hal", "not the password"}, {"hal", ""}, {"", dirPass}, {"ann", dirPass}} {
+		if code, body := on(try[0], try[1]); code != http.StatusBadRequest || !strings.Contains(body, "Incorrect username or password.") {
+			t.Errorf("Hal's second factor as %q with %q: %d %s", try[0], try[1], code, body)
+		}
+	}
+	if code, body := on("Hal@lab.test", dirPass); code != http.StatusOK {
+		t.Fatalf("Hal's second factor: %d %s", code, body)
 	}
 	if w := f.request("GET", "/admin/visits", hal, nil); w.Code != http.StatusOK {
 		t.Errorf("Hal with a second factor: %d", w.Code)

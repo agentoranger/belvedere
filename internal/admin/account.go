@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -94,6 +95,36 @@ func (h *Handler) account(w http.ResponseWriter, r *http.Request, user store.Use
 	h.render(w, r, "account", user, page)
 }
 
+// confirm checks that whoever sends a form is the account's owner, and not
+// someone at a desk that was left signed in. A local account sends its
+// password. An account of the directory sends the name and the password it
+// signs in with, which have to be that same person's. It returns what is
+// wrong with them, in the page's words.
+func (h *Handler) confirm(r *http.Request, user store.User) (string, error) {
+	password := r.PostFormValue("current")
+	if user.Source == store.SourceLocal {
+		if !h.passwords.Check(user.Password, password) {
+			return "The current password is incorrect.", nil
+		}
+		return "", nil
+	}
+	// The tries are counted by the account already, signed in as it is.
+	name := strings.ToLower(strings.TrimSpace(r.PostFormValue("name")))
+	id, err := h.sources.Directory(r.Context(), name, password, func(string) bool { return true })
+	switch {
+	case errors.Is(err, auth.ErrUnavailable):
+		web.Note(r.Context(), slog.String("error", err.Error()))
+		return "Active Directory is unavailable. Try again.", nil
+	case errors.Is(err, auth.ErrOff), errors.Is(err, auth.ErrRefused), errors.Is(err, auth.ErrNoRole):
+		return "Incorrect username or password.", nil
+	case err != nil:
+		return "", err
+	case id.Subject != user.Subject:
+		return "Incorrect username or password.", nil
+	}
+	return "", nil
+}
+
 // changeAccount is the account page's three forms: a new password, the
 // second factor turned on, the second factor turned off.
 func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -108,13 +139,13 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 	switch {
 	// What needs the current password or a code is counted, as a sign-in is:
 	// a session someone borrowed does not get to guess either.
-	case (action == "password" || action == "factor-off") && !h.byAccount.Allow(strconv.FormatInt(user.ID, 10), h.now()):
+	case (action == "password" || action == "factor-on" || action == "factor-off") && !h.byAccount.Allow(strconv.FormatInt(user.ID, 10), h.now()):
 		problem = "Too many attempts. Try again in 10 minutes."
 	case action == "password" && user.Source == store.SourceLocal:
 		password := r.PostFormValue("new")
-		switch {
-		case !h.passwords.Check(user.Password, r.PostFormValue("current")):
-			problem = "The current password is incorrect."
+		switch wrong, _ := h.confirm(r, user); {
+		case wrong != "":
+			problem = wrong
 		case password != r.PostFormValue("again"):
 			problem = "The new passwords do not match."
 		case auth.Acceptable(password) != "":
@@ -129,12 +160,16 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 			done = "Password changed. Your other sessions were signed out."
 		}
 	// An account still held to choose its password is not offered a second
-	// factor, so it cannot turn one on either.
+	// factor, so it cannot turn one on either. Turning one on takes the
+	// account's password: whoever sits down at a session that was left open
+	// could otherwise enroll a phone of their own and lock the owner out.
 	case action == "factor-on" && !user.MustChange && user.SignsInWithAPassword() && len(user.TOTPKey) == 0:
 		var step int64
 		var ok bool
 		if key, err = auth.ParseKey(r.PostFormValue("key")); err != nil {
 			key, err, problem = nil, nil, "The form has expired. Use the key shown now."
+		} else if problem, err = h.confirm(r, user); problem != "" || err != nil {
+			// Said as it is, with the key kept on the page.
 		} else if step, ok = auth.Verify(key, r.PostFormValue("code"), h.now(), 0); !ok {
 			problem = "Incorrect code. Enter the code your app shows now."
 		} else {

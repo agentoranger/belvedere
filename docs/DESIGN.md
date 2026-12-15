@@ -355,7 +355,7 @@ The second factor:
 
 - A time-based one-time code (RFC 6238, SHA-1, six digits, thirty seconds), built from the standard library. A code is accepted once.
 - It is offered on the account page to every account whose password is checked here or in Active Directory. Nobody is made to take it, unless an Administrator turns on the switch that requires it: an account without one is then held to its account page until it has one. Entra ID's second factor is Entra ID's.
-- Enrollment shows the key as a QR code and as text, and the factor is on once a code of that key was entered. Turning it off takes a code. An Administrator can clear any account's, their own included, for a phone that is lost.
+- Enrollment shows the key as a QR code and as text, and the factor is on once a code of that key was entered together with the account's password: a local account's own, and for an account of Active Directory the name and the password it signs in with. Turning it off takes a code. An Administrator can clear any account's, their own included, for a phone that is lost.
 
 Sessions and the log:
 
