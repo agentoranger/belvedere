@@ -357,3 +357,62 @@ func TestASessionKeepsTheSourceItCameThrough(t *testing.T) {
 		}
 	}
 }
+
+// A person's address is what a directory says it is. A read or a sign-in
+// that says none leaves the one there is, and of two rows that are one
+// person the row that stays takes the other's where it has none.
+func TestAPersonsAddressFollowsTheDirectory(t *testing.T) {
+	s := open(t)
+	ctx := t.Context()
+	mail := func(id int64) string {
+		t.Helper()
+		u, err := s.User(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u.Mail
+	}
+	if _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{
+		"guid-pat": {Name: "Pat Host", Role: RoleHost, UPN: "pat@example.com", Mail: "pat.host@example.com"},
+	}, t0); err != nil {
+		t.Fatal(err)
+	}
+	pat := people(t, s)[0]
+	if pat.Mail != "pat.host@example.com" {
+		t.Fatalf("after the read: %q", pat.Mail)
+	}
+	// A sign-in through Entra ID carries no address.
+	seen, _, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-pat", Listed{Name: "Pat Host", Role: RoleHost, UPN: "pat@example.com"}, t0)
+	if err != nil || seen.ID != pat.ID || seen.Mail != "pat.host@example.com" {
+		t.Fatalf("after a sign-in that says none: %+v, %v", seen, err)
+	}
+	if _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{
+		"guid-pat": {Name: "Pat Host", Role: RoleHost, UPN: "pat@example.com", Mail: "pat@example.com"},
+	}, t0); err != nil {
+		t.Fatal(err)
+	}
+	if got := mail(pat.ID); got != "pat@example.com" {
+		t.Errorf("after the directory changed it: %q", got)
+	}
+
+	// Lee is two rows until a sign-in brings the identifier that shows them
+	// to be one. The row that signed in has no address, and takes the
+	// other's.
+	if _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{
+		"guid-pat": {Name: "Pat Host", Role: RoleHost, UPN: "pat@example.com"},
+		"guid-lee": {Name: "Lee Host", Role: RoleHost, UPN: "lee@corp.example", SID: sidLee, Mail: "lee@example.com"},
+	}, t0); err != nil {
+		t.Fatal(err)
+	}
+	lee, _, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-lee", Listed{Name: "Lee Host", Role: RoleHost, UPN: "lee@example.com"}, t0)
+	if err != nil || lee.Mail != "" {
+		t.Fatalf("Lee through Entra ID: %+v, %v", lee, err)
+	}
+	if _, err := s.CreateSession(ctx, lee, t0); err != nil {
+		t.Fatal(err)
+	}
+	lee, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-lee", Listed{Name: "Lee Host", Role: RoleHost, UPN: "lee@example.com", SID: sidLee}, t0)
+	if err != nil || went == 0 || lee.Mail != "lee@example.com" {
+		t.Errorf("Lee as one row: %+v, %d, %v", lee, went, err)
+	}
+}

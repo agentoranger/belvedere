@@ -62,7 +62,7 @@ func TestHandlerTimeBudget(t *testing.T) {
 	for i := range store.MaxSuggested {
 		names = append(names, fmt.Sprintf("Person Number%d", i))
 	}
-	if err := f.store.SetDirectoryPeople(t.Context(), "NYC", names); err != nil {
+	if err := f.store.SetSitePeople(t.Context(), "NYC", people(names)); err != nil {
 		t.Fatal(err)
 	}
 	measure("the kiosk page", http.StatusOK, func(int) int {

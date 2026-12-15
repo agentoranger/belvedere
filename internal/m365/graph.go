@@ -13,8 +13,9 @@ import (
 type Person struct {
 	// ID is the person's object ID, which no change of name changes.
 	ID string
-	// Name is the display name and UPN the user principal name.
-	Name, UPN string
+	// Name is the display name, UPN the user principal name and Mail the
+	// address, which not everyone has.
+	Name, UPN, Mail string
 }
 
 // The most pages one list is read in: a list that goes on past them is not
@@ -90,8 +91,8 @@ func (s *Service) graph(ctx context.Context, method, target string, body, into a
 }
 
 // Members lists the people of a group, those of the groups inside it
-// included: each person's ID, name and user principal name, which is all
-// the registration is allowed to read of anyone. A group of more than limit
+// included: each person's ID, name, user principal name and address, which
+// is all the registration is allowed to read of anyone. A group of more than limit
 // people is not read: the answer is ErrTooMany.
 func (s *Service) Members(ctx context.Context, group string, limit int) ([]Person, error) {
 	if !Identifier(group) {
@@ -99,7 +100,7 @@ func (s *Service) Members(ctx context.Context, group string, limit int) ([]Perso
 	}
 	// Counting is what makes Graph take the cast to people in the path, and
 	// it asks for the header beside it on every page.
-	next := "/groups/" + group + "/transitiveMembers/microsoft.graph.user?$select=id,displayName,userPrincipalName&$top=999&$count=true"
+	next := "/groups/" + group + "/transitiveMembers/microsoft.graph.user?$select=id,displayName,userPrincipalName,mail&$top=999&$count=true"
 	var people []Person
 	for pages := 0; next != ""; pages++ {
 		if pages == maxPages {
@@ -110,6 +111,7 @@ func (s *Service) Members(ctx context.Context, group string, limit int) ([]Perso
 				ID   string `json:"id"`
 				Name string `json:"displayName"`
 				UPN  string `json:"userPrincipalName"`
+				Mail string `json:"mail"`
 			} `json:"value"`
 			Next string `json:"@odata.nextLink"`
 		}
@@ -117,7 +119,7 @@ func (s *Service) Members(ctx context.Context, group string, limit int) ([]Perso
 			return nil, err
 		}
 		for _, person := range page.Value {
-			people = append(people, Person{ID: strings.ToLower(person.ID), Name: person.Name, UPN: person.UPN})
+			people = append(people, Person{ID: strings.ToLower(person.ID), Name: person.Name, UPN: person.UPN, Mail: person.Mail})
 		}
 		if len(people) > limit {
 			return nil, ErrTooMany

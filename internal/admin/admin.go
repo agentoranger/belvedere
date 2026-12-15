@@ -49,9 +49,11 @@ type Store interface {
 	SetUserTOTP(ctx context.Context, id int64, key []byte, step int64) error
 	UseTOTPStep(ctx context.Context, id, step int64) (bool, error)
 	SetUserSites(ctx context.Context, id int64, sites []string) error
+	SetUserMail(ctx context.Context, id int64, mail string) error
 	GivenPasswords(ctx context.Context) (bool, error)
 	KnowSourceUsers(ctx context.Context, source string, people map[string]store.Listed, now time.Time) (joined int, err error)
-	SetDirectoryPeople(ctx context.Context, site string, names []string) error
+	SetSitePeople(ctx context.Context, site string, people []store.Person) error
+	People(ctx context.Context, site string) ([]store.Person, error)
 
 	Visits(ctx context.Context, f store.Filter) ([]store.Visit, error)
 	Record(ctx context.Context, id string) (store.Record, error)

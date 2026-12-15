@@ -20,8 +20,13 @@ type Expected struct {
 	Company string
 	// Email is the guest's address, where the host entered one. It is the
 	// visit's unless the guest gives their own.
-	Email   string
+	Email string
+	// Host is the name of the person the guest visits, as the record will
+	// keep it. Person is that person where the Host picked one of the site's
+	// people, as they were then, and zero where the name is nobody's of
+	// them.
 	Host    string
+	Person  Person
 	Purpose string
 	// USPerson is the host's answer to the US person question, where the
 	// host gave one: the guest is then not asked it. Nil leaves the question
@@ -46,16 +51,20 @@ func ValidExpectedID(s string) bool {
 	return true
 }
 
-const expectedColumns = "id, site, day, name, company, host, purpose, entered_by, entered_at, us_person, email"
+const expectedColumns = "id, site, day, name, company, host, purpose, entered_by, entered_at, us_person, email, host_mail, host_upn, host_entra"
 
 func scanExpected(row scanner) (Expected, error) {
 	var e Expected
 	var at string
 	var us sql.NullBool
 	var email sql.NullString
-	err := row.Scan(&e.ID, &e.Site, &e.Day, &e.Name, &e.Company, &e.Host, &e.Purpose, &e.EnteredBy, &at, &us, &email)
+	err := row.Scan(&e.ID, &e.Site, &e.Day, &e.Name, &e.Company, &e.Host, &e.Purpose, &e.EnteredBy, &at, &us, &email,
+		&e.Person.Mail, &e.Person.UPN, &e.Person.Entra)
 	if err != nil {
 		return Expected{}, err
+	}
+	if e.Person != (Person{}) {
+		e.Person.Name = e.Host
 	}
 	e.Email = email.String
 	if us.Valid {
@@ -73,8 +82,9 @@ func (s *Store) Expect(ctx context.Context, e Expected, now time.Time) (Expected
 		us = *e.USPerson
 	}
 	_, err := s.write.ExecContext(ctx, `INSERT INTO expected_guest (`+expectedColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		e.ID, e.Site, e.Day, e.Name, e.Company, e.Host, e.Purpose, e.EnteredBy, formatTime(now), us, textOrNull(e.Email))
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		e.ID, e.Site, e.Day, e.Name, e.Company, e.Host, e.Purpose, e.EnteredBy, formatTime(now), us, textOrNull(e.Email),
+		e.Person.Mail, e.Person.UPN, e.Person.Entra)
 	return e, err
 }
 

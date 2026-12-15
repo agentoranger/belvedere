@@ -115,7 +115,7 @@ func TestAHostExpectsAGuestAtItsOwnSite(t *testing.T) {
 	page := f.request("GET", "/admin/expected", here, nil)
 	body := page.Body.String()
 	if page.Code != http.StatusOK || !strings.Contains(body, `<option value="NYC"`) || strings.Contains(body, `<option value="STL"`) ||
-		!strings.Contains(body, `name="host" required maxlength="100" autocomplete="off" value="The here"`) ||
+		!strings.Contains(body, `name="host" required maxlength="360" list="people" autocomplete="off" value="The here"`) ||
 		!strings.Contains(body, `min="`+f.day(0)+`" max="`+f.day(90)+`" value="`+f.day(0)+`"`) || !strings.Contains(body, "No expected guests.") {
 		t.Fatalf("the page: %d %s", page.Code, body)
 	}
@@ -263,5 +263,88 @@ func TestStaffCheckAGuestOut(t *testing.T) {
 	}
 	if report, err := f.store.Verify(ctx, nil); err != nil || !report.OK() || report.Events != 3 {
 		t.Errorf("the record: %+v, %v", report, err)
+	}
+}
+
+// The person a guest visits is one of the site's people where the form's
+// words are one of theirs: the entry keeps who, and the record their name.
+func TestThePersonVisitedIsOneOfTheSitesPeople(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	f.local("here", store.RoleHost, "NYC")
+	here := f.as("here")
+	alan := store.Person{Key: "alan@example.com", Name: "Alan Turing", Mail: "alan.turing@example.com", UPN: "alan@example.com", Entra: "0a0a0a0a-0000-4000-8000-00000000000a"}
+	twin := store.Person{Key: "alan2@example.com", Name: "Alan Turing", UPN: "alan2@example.com"}
+	grace := store.Person{Key: "ldap:guid-grace", Name: "Grace Hopper", Mail: "grace@example.com"}
+	if err := f.store.SetSitePeople(ctx, "NYC", []store.Person{alan, twin, grace}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.SetSitePeople(ctx, "STL", []store.Person{{Key: "name:Other Site", Name: "Other Site"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The form offers the people of the Host's sites, each by name and what
+	// tells two of one name apart, the Host among them.
+	page := f.request("GET", "/admin/expected", here, nil).Body.String()
+	offered := `<datalist id="people"><option value="Alan Turing (alan2@example.com)"><option value="Alan Turing (alan@example.com)">` +
+		`<option value="Grace Hopper (grace@example.com)"><option value="The here"></datalist>`
+	if !strings.Contains(page, offered) {
+		t.Fatalf("the people the form offers: %s", page)
+	}
+
+	enter := func(guest, host string) (*store.Expected, int, string) {
+		t.Helper()
+		form := url.Values{"site": {"NYC"}, "day": {f.day(0)}, "name": {guest}, "host": {host}, "purpose": {"A demonstration"}}
+		w := f.request("POST", "/admin/expected", here, form)
+		list, err := f.store.ExpectedGuests(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range list {
+			if e.Name == guest {
+				return &e, w.Code, w.Body.String()
+			}
+		}
+		return nil, w.Code, w.Body.String()
+	}
+	// As the list offers them, in whatever letters.
+	e, code, body := enter("Ada Lovelace", "alan turing (ALAN@example.com)")
+	alan.Key = ""
+	if code != http.StatusOK || e == nil || e.Host != "Alan Turing" || e.Person != alan {
+		t.Fatalf("picked from the list: %d %+v", code, e)
+	}
+	if !strings.Contains(body, "<td>Alan Turing<small>alan@example.com</small></td>") {
+		t.Errorf("the list does not say who: %s", body)
+	}
+	// By a name only one of them has.
+	e, code, _ = enter("Bea Arthur", "  Grace   Hopper ")
+	grace.Key = ""
+	if code != http.StatusOK || e == nil || e.Host != "Grace Hopper" || e.Person != grace {
+		t.Errorf("by the name: %d %+v", code, e)
+	}
+	// A name two of them have is nobody until one is chosen, and the form
+	// comes back as it was sent.
+	e, code, body = enter("Cy Young", "Alan Turing")
+	if code != http.StatusBadRequest || e != nil || !strings.Contains(body, `role="alert">More than one person at NYC has that name. Choose the person visited from the list.`) ||
+		!strings.Contains(body, `list="people" autocomplete="off" value="Alan Turing"`) {
+		t.Errorf("a name two people have: %d %+v %s", code, e, body)
+	}
+	// Anything else is a name, as a guest at the tablet may type one: of
+	// nobody, or of someone of another site.
+	for guest, host := range map[string]string{"Di Lane": "Somebody Else", "Ed Wynn": "Other Site"} {
+		e, code, _ = enter(guest, host)
+		if code != http.StatusOK || e == nil || e.Host != host || e.Person != (store.Person{}) {
+			t.Errorf("%s visiting %s: %d %+v", guest, host, code, e)
+		}
+	}
+	// The Host is one of the site's people too, and the form names them.
+	e, code, _ = enter("Flo Rida", "The here")
+	if code != http.StatusOK || e == nil || e.Host != "The here" || e.Person != (store.Person{}) {
+		t.Errorf("the Host as the person visited: %d %+v", code, e)
+	}
+	// Words that are longer than a name and nobody's are refused as a name.
+	e, code, body = enter("Gil Scott", strings.Repeat("x", 120))
+	if code != http.StatusBadRequest || e != nil || !strings.Contains(body, "The name of the person visited must be at most 100 characters.") {
+		t.Errorf("words too long for a name: %d %+v", code, e)
 	}
 }

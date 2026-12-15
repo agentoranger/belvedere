@@ -279,3 +279,25 @@ func TestStaffCheckOut(t *testing.T) {
 		t.Errorf("the record: %+v", report)
 	}
 }
+
+// The one of the site's people a Host picked is kept with the entry, as
+// they were then. An entry whose host is a name alone has nobody.
+func TestAnExpectedGuestsPerson(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	picked := Person{Name: "Sam Host", Mail: "sam@example.com", UPN: "sam.host@example.com", Entra: "oid-sam"}
+	with, err := f.Expect(ctx, Expected{Site: f.kiosk.Site, Day: "2026-12-10", Name: "Ada Lovelace", Host: "Sam Host", Person: picked, Purpose: "Meeting", EnteredBy: "The here"}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	without, err := f.Expect(ctx, Expected{Site: f.kiosk.Site, Day: "2026-12-10", Name: "Bob Asked", Host: "Somebody Typed", Purpose: "Meeting", EnteredBy: "The here"}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.ExpectedGuest(ctx, with.ID); err != nil || got.Person != picked || got.Host != "Sam Host" {
+		t.Errorf("the entry with a person: %+v, %v", got, err)
+	}
+	if got, err := f.ExpectedGuest(ctx, without.ID); err != nil || got.Person != (Person{}) || got.Host != "Somebody Typed" {
+		t.Errorf("the entry with a name: %+v, %v", got, err)
+	}
+}

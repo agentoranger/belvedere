@@ -592,3 +592,12 @@ func TestEveryAnswerCarriesTheSecurityHeaders(t *testing.T) {
 		io.Copy(io.Discard, w.Body)
 	}
 }
+
+// people is a site's people of whom a directory said the name alone.
+func people(names []string) []store.Person {
+	list := make([]store.Person, len(names))
+	for i, name := range names {
+		list[i] = store.Person{Key: "name:" + name, Name: name}
+	}
+	return list
+}

@@ -211,7 +211,7 @@ func (s *Sources) EntraMembers(ctx context.Context, group string) ([]Person, err
 	}
 	people := make([]Person, len(found))
 	for i, person := range found {
-		people[i] = Person{Subject: person.ID, Name: cmp.Or(strings.TrimSpace(person.Name), person.UPN, person.ID), SignIn: person.UPN, UPN: person.UPN}
+		people[i] = Person{Subject: person.ID, Name: cmp.Or(strings.TrimSpace(person.Name), person.UPN, person.ID), SignIn: person.UPN, UPN: person.UPN, Mail: person.Mail}
 	}
 	return people, nil
 }

@@ -41,6 +41,7 @@ type userRow struct {
 	Name     string
 	SignIn   string // the names the account signs in with, where they are not the name it is called by
 	Source   string
+	Mail     string
 	Local    bool
 	Host     bool
 	Disabled bool
@@ -57,7 +58,7 @@ type usersPage struct {
 	Rows    []userRow
 	MinPass int
 	// The create form, brought back after a refusal.
-	SignIn, Name, Role string
+	SignIn, Name, Role, Mail string
 	// Sync is true while a directory is on and can be read.
 	Sync bool
 }
@@ -70,7 +71,7 @@ func (h *Handler) usersData(r *http.Request, self store.User) (usersPage, error)
 	}
 	for _, u := range list {
 		row := userRow{
-			ID: u.ID, Name: u.Name, Source: sourceWords[u.Source],
+			ID: u.ID, Name: u.Name, Source: sourceWords[u.Source], Mail: u.Mail,
 			Local: u.Source == store.SourceLocal, Host: !u.Administrator(), Disabled: u.Disabled,
 			Given: u.MustChange, Factor: len(u.TOTPKey) != 0, Seen: h.when("", u.SeenAt), Self: u.ID == self.ID,
 		}
@@ -158,9 +159,9 @@ func (h *Handler) changeUsers(w http.ResponseWriter, r *http.Request, user store
 	}
 }
 
-// saveUsers takes the table as it was sent: the role of every local account
-// and the sites of every Host, and changes what differs. An account the
-// form does not name is left as it is.
+// saveUsers takes the table as it was sent: the role and the address of
+// every local account and the sites of every Host, and changes what
+// differs. An account the form does not name is left as it is.
 func (h *Handler) saveUsers(w http.ResponseWriter, r *http.Request, user store.User) {
 	ctx := r.Context()
 	list, err := h.store.Users(ctx)
@@ -194,6 +195,21 @@ func (h *Handler) saveUsers(w http.ResponseWriter, r *http.Request, user store.U
 				}
 				web.Note(ctx, slog.Int64("changed_user", u.ID), slog.String("role", role))
 				done = append(done, u.Name+" is now "+article(roleWords[role])+".")
+			}
+		}
+		// A local account's address is an Administrator's to enter; anyone
+		// else's is the directory's.
+		if sent, named := r.PostForm["mail-"+id]; named && u.Source == store.SourceLocal && strings.TrimSpace(sent[0]) != u.Mail {
+			mail, ok := visit.Email(sent[0])
+			if !ok && strings.TrimSpace(sent[0]) != "" {
+				problems = append(problems, "The email address of "+u.Name+" is not valid.")
+			} else {
+				if err := h.store.SetUserMail(ctx, u.ID, mail); err != nil {
+					h.fail(w, r, err)
+					return
+				}
+				web.Note(ctx, slog.Int64("changed_user", u.ID), slog.Bool("mail", mail != ""))
+				done = append(done, "Email saved for "+u.Name+".")
 			}
 		}
 		// The form names every Host whose sites it holds: a Host with no site
@@ -234,9 +250,13 @@ func (h *Handler) createUser(w http.ResponseWriter, r *http.Request, user store.
 	signIn := strings.ToLower(strings.TrimSpace(r.PostFormValue("signin")))
 	name, clean := visit.Line(r.PostFormValue("name"))
 	role := r.PostFormValue("role")
-	back := func(p *usersPage) { p.SignIn, p.Name, p.Role = signIn, name, role }
+	typed := strings.TrimSpace(r.PostFormValue("mail"))
+	mail, addressed := visit.Email(typed)
+	back := func(p *usersPage) { p.SignIn, p.Name, p.Role, p.Mail = signIn, name, role, typed }
 	problem := ""
 	switch {
+	case typed != "" && !addressed:
+		problem = "The email address is not valid."
 	case !signInName.MatchString(signIn):
 		problem = "The sign-in name may contain only lowercase letters, digits, dots, hyphens and underscores, up to 64 characters."
 	case !clean || name == "" || utf8.RuneCountInString(name) > visit.MaxName:
@@ -258,6 +278,9 @@ func (h *Handler) createUser(w http.ResponseWriter, r *http.Request, user store.
 		return
 	}
 	made, err := h.store.CreateLocalUser(r.Context(), signIn, name, role, stored, h.now())
+	if err == nil && mail != "" {
+		err = h.store.SetUserMail(r.Context(), made.ID, mail)
+	}
 	switch {
 	case errors.Is(err, store.ErrTaken):
 		h.usersAnswer(w, r, user, http.StatusBadRequest, "That sign-in name is already taken.", back)

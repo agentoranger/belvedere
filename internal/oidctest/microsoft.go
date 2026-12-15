@@ -31,6 +31,9 @@ import (
 // Member is a person in a group of the stand-in's tenant.
 type Member struct {
 	ID, Name, UPN string
+	// Mail is the person's address, which Microsoft Graph gives as null for
+	// someone without a mailbox.
+	Mail string
 }
 
 // ObjectID is the object ID the stand-in's tenant gives the account of a
@@ -42,7 +45,7 @@ func ObjectID(upn string) string {
 
 // Person is the member that the account of a user principal name is.
 func Person(upn, name string) Member {
-	return Member{ID: ObjectID(upn), Name: name, UPN: upn}
+	return Member{ID: ObjectID(upn), Name: name, UPN: upn, Mail: upn}
 }
 
 // The two application permissions the reads of a group take, as Microsoft
@@ -289,9 +292,13 @@ func (p *Provider) members(w http.ResponseWriter, r *http.Request) {
 	from, _ := strconv.Atoi(q.Get("$skiptoken"))
 	from = min(max(from, 0), len(people))
 	to := min(from+size, len(people))
-	list := make([]map[string]string, 0, to-from)
+	list := make([]map[string]any, 0, to-from)
 	for _, person := range people[from:to] {
-		list = append(list, map[string]string{"id": person.ID, "displayName": person.Name, "userPrincipalName": person.UPN})
+		one := map[string]any{"id": person.ID, "displayName": person.Name, "userPrincipalName": person.UPN, "mail": nil}
+		if person.Mail != "" {
+			one["mail"] = person.Mail
+		}
+		list = append(list, one)
 	}
 	page := map[string]any{"value": list}
 	switch {

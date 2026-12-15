@@ -79,6 +79,7 @@ func User(dn, account, display, password string, memberOf ...string) Entry {
 		"objectcategory":     {"person"},
 		"samaccountname":     {account},
 		"userprincipalname":  {account + "@lab.test"},
+		"mail":               {account + "@lab.test"},
 		"displayname":        {display},
 		"objectguid":         {string(guid[:16])},
 		"useraccountcontrol": {"512"},

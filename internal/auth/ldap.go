@@ -48,13 +48,16 @@ type Person struct {
 	// both for an account it was synchronized from, which is how one person
 	// is known under both sources. Either is empty where the source says none.
 	UPN, SID string
+	// Mail is the address a message for them goes to, where the source says
+	// one.
+	Mail string
 	// Was is the subject an earlier version knew the person by at this
 	// source, where the source still says it.
 	Was string
 }
 
 // What is read of a person's entry.
-var personAttributes = []string{"objectGUID", "displayName", "sAMAccountName", "userPrincipalName", "objectSid"}
+var personAttributes = []string{"objectGUID", "displayName", "sAMAccountName", "userPrincipalName", "objectSid", "mail"}
 
 // sidText writes a security identifier as Windows and Entra ID write it,
 // S-1-5-21-..., from the bytes a directory keeps: a revision, the count of
@@ -185,6 +188,7 @@ func person(entry *ldap.Entry) Person {
 		SignIn:  account,
 		UPN:     entry.GetEqualFoldAttributeValue("userPrincipalName"),
 		SID:     sidText(entry.GetEqualFoldRawAttributeValue("objectSid")),
+		Mail:    entry.GetEqualFoldAttributeValue("mail"),
 	}
 }
 

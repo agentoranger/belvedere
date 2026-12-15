@@ -408,6 +408,8 @@ func TestGraphListsAGroupAndAnswersForAPerson(t *testing.T) {
 		people = append(people, oidctest.Person(strings.ToLower(name)+"@example.com", name+" Host"))
 	}
 	people[4] = ann
+	// Not everyone has a mailbox, and Microsoft Graph then says null.
+	people[1].Mail = ""
 	const empty = "0a0a0a0a-0000-4000-8000-000000000003"
 	f.provider.Groups = map[string][]oidctest.Member{admins: {ann}, hosts: people, empty: {}}
 
@@ -419,7 +421,7 @@ func TestGraphListsAGroupAndAnswersForAPerson(t *testing.T) {
 	}
 	var want []Person
 	for _, person := range people {
-		want = append(want, Person{ID: person.ID, Name: person.Name, UPN: person.UPN})
+		want = append(want, Person{ID: person.ID, Name: person.Name, UPN: person.UPN, Mail: person.Mail})
 	}
 	if !reflect.DeepEqual(got, want) || f.provider.Asked("members") != 3 {
 		t.Errorf("the Hosts' group in %d pages: %+v", f.provider.Asked("members"), got)

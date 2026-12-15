@@ -108,6 +108,13 @@ func cleanText(field, s string, least, most int) (string, error) {
 	return s, nil
 }
 
+// Email cleans an address as a form's is cleaned, and reports whether what
+// is left is one bare address. Nothing is none.
+func Email(s string) (string, bool) {
+	s, err := cleanEmail(s)
+	return s, err == nil && s != ""
+}
+
 // cleanEmail accepts an empty address, or one bare address and nothing else.
 // An address is a line of typed text like any other: a character that cannot
 // be seen, which an address may hold by its own rules, is refused.

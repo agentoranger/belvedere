@@ -15,7 +15,7 @@
   <label>Guest's full name <input name="name" required maxlength="100" autocomplete="off" value="{{.Form.Name}}"></label>
   <label>Company <input name="company" maxlength="100" autocomplete="off" value="{{.Form.Company}}"></label>
   <label>Email <input type="email" name="email" maxlength="254" autocomplete="off" value="{{.Form.Email}}"></label>
-  <label>Host <input name="host" required maxlength="100" autocomplete="off" value="{{.Form.Host}}"></label>
+  <label>Person visited <input name="host" required maxlength="360" list="people" autocomplete="off" value="{{.Form.Host}}"></label>
   <label>Purpose <input name="purpose" required maxlength="200" autocomplete="off" value="{{.Form.Purpose}}"></label>
   <label>U.S. person
     <select name="us_person">
@@ -26,6 +26,8 @@
   </label>
   <button class="primary">{{icon "invite"}}<span>Register guest</span></button>
 </form>
+<datalist id="people">{{range .People}}<option value="{{.}}">{{end}}</datalist>
+<p class="note">The person visited is chosen from the people of the site. A name that is nobody's of them is kept as it is typed.</p>
 {{else if .Unassigned}}
 <p class="note">No site is assigned to you yet. An Administrator assigns a Host's sites on the Users page.</p>
 {{else}}
@@ -39,12 +41,12 @@
 <div class="scroll">
 <table>
   <thead>
-    <tr><th>Visit date</th><th>Site</th><th>Guest</th><th>Company</th><th>Email</th><th>Host</th><th>Purpose</th><th>U.S. person</th><th>Registered by</th><th></th></tr>
+    <tr><th>Visit date</th><th>Site</th><th>Guest</th><th>Company</th><th>Email</th><th>Visiting</th><th>Purpose</th><th>U.S. person</th><th>Registered by</th><th></th></tr>
   </thead>
   <tbody>
     {{range .Rows}}
     <tr>
-      <td>{{.Date}}</td><td>{{.Site}}</td><td>{{.Name}}</td><td>{{.Company}}</td><td>{{.Email}}</td><td>{{.Host}}</td><td>{{.Purpose}}</td><td>{{.Answer}}</td><td>{{.EnteredBy}}</td>
+      <td>{{.Date}}</td><td>{{.Site}}</td><td>{{.Name}}</td><td>{{.Company}}</td><td>{{.Email}}</td><td>{{.Host}}{{with .Person.Hint}}<small>{{.}}</small>{{end}}</td><td>{{.Purpose}}</td><td>{{.Answer}}</td><td>{{.EnteredBy}}</td>
       <td><form method="post" action="/admin/expected/{{.ID}}/remove"><button class="danger">Remove</button></form></td>
     </tr>
     {{end}}

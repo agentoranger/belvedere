@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +9,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -811,5 +813,73 @@ func TestWhatAStrangerSendsDoesNotGrowTheCountOrUseUpAnAccountsTries(t *testing.
 	}
 	if code := try("boss", chosen, "198.51.100.1"); code == http.StatusTooManyRequests {
 		t.Error("a refused address used up an account's tries")
+	}
+}
+
+// An Administrator enters the address of a local account. The address of a
+// person of a directory is the directory's, and the page only shows it.
+func TestTheAddressOfALocalAccount(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	session := f.signIn()
+	mail := func(id int64) string {
+		t.Helper()
+		u, err := f.store.User(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u.Mail
+	}
+
+	// With the account, or not at all.
+	form := url.Values{"signin": {"hedy"}, "name": {"Hedy Host"}, "role": {store.RoleHost}, "password": {"a long enough password"}, "mail": {" hedy@example.com "}}
+	if w := f.request("POST", "/admin/users", session, form); w.Code != http.StatusOK {
+		t.Fatalf("an account with an address: %d %s", w.Code, w.Body)
+	}
+	hedy, err := f.store.UserBySubject(ctx, store.SourceLocal, "hedy")
+	if err != nil || hedy.Mail != "hedy@example.com" {
+		t.Fatalf("the account: %+v, %v", hedy, err)
+	}
+	form.Set("signin", "hal")
+	form.Set("mail", "hal at example.com")
+	w := f.request("POST", "/admin/users", session, form)
+	if _, err := f.store.UserBySubject(ctx, store.SourceLocal, "hal"); w.Code != http.StatusBadRequest || !errors.Is(err, store.ErrNotFound) ||
+		!strings.Contains(w.Body.String(), `role="alert">The email address is not valid.`) || !strings.Contains(w.Body.String(), `name="mail" value="hal at example.com"`) {
+		t.Errorf("an account with what is no address: %d, %v", w.Code, err)
+	}
+
+	// The table's Save changes it, takes it away, and refuses what is none.
+	id := strconv.FormatInt(hedy.ID, 10)
+	page := f.request("GET", "/admin/users", session, nil).Body.String()
+	if !strings.Contains(page, `<input type="email" name="mail-`+id+`" value="hedy@example.com"`) {
+		t.Fatalf("the row lacks the address: %s", page)
+	}
+	save := func(typed string) (int, string) {
+		t.Helper()
+		w := f.request("POST", "/admin/users", session, url.Values{"action": {"save"}, "mail-" + id: {typed}})
+		return w.Code, w.Body.String()
+	}
+	if code, body := save("hedy.host@example.com"); code != http.StatusOK || mail(hedy.ID) != "hedy.host@example.com" || !strings.Contains(body, "Email saved for Hedy Host.") {
+		t.Errorf("a new address: %d %q", code, mail(hedy.ID))
+	}
+	if code, body := save("hedy.host@example.com"); code != http.StatusOK || !strings.Contains(body, "No changes to save.") {
+		t.Errorf("the same address again: %d", code)
+	}
+	if code, body := save("nobody"); code != http.StatusBadRequest || mail(hedy.ID) != "hedy.host@example.com" || !strings.Contains(body, "The email address of Hedy Host is not valid.") {
+		t.Errorf("what is no address: %d %q", code, mail(hedy.ID))
+	}
+	if code, _ := save(""); code != http.StatusOK || mail(hedy.ID) != "" {
+		t.Errorf("no address: %d %q", code, mail(hedy.ID))
+	}
+
+	// A person of a directory has the directory's, which no form changes.
+	pat, _, err := f.store.SeeSourceUser(ctx, store.SourceLDAP, "guid-pat", store.Listed{Name: "Pat Host", Role: store.RoleHost, Mail: "pat@example.com"}, f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w = f.request("POST", "/admin/users", session, url.Values{"action": {"save"}, "mail-" + strconv.FormatInt(pat.ID, 10): {"other@example.com"}})
+	if w.Code != http.StatusOK || mail(pat.ID) != "pat@example.com" || !strings.Contains(w.Body.String(), "<td>pat@example.com</td>") ||
+		strings.Contains(w.Body.String(), `name="mail-`+strconv.FormatInt(pat.ID, 10)+`"`) {
+		t.Errorf("the address of a person of a directory: %d %q", w.Code, mail(pat.ID))
 	}
 }

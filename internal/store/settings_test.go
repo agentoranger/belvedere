@@ -28,7 +28,7 @@ func TestSitesKeepTheirOrderAndGoOnlyWithoutATablet(t *testing.T) {
 	}
 
 	// What was about a site's future goes with it.
-	if err := f.SetDirectoryPeople(ctx, "STL", []string{"Grace Hopper"}); err != nil {
+	if err := f.SetSitePeople(ctx, "STL", byName("Grace Hopper")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.Expect(ctx, Expected{Site: "STL", Day: "2026-12-11", Name: "Ada Lovelace", Host: "Sam Host", Purpose: "A visit", EnteredBy: "admin"}, t0); err != nil {

@@ -51,6 +51,10 @@ type User struct {
 	// returned.
 	Via  string
 	Role string
+	// Mail is the address a message for the person goes to: the directory's
+	// for a person of one, and what an Administrator entered for a local
+	// account. Empty where there is none.
+	Mail string
 	// Disabled accounts sign in nowhere and their sessions end at once.
 	Disabled bool
 	// Password is a local account's password in its stored form.
@@ -91,7 +95,7 @@ func (u User) Is(source, subject string) bool {
 }
 
 const userColumns = `u.id, u.source, u.subject, u.name, u.role, u.disabled, u.password, u.must_change,
-	u.totp_key, u.totp_step, u.seen_at,
+	u.totp_key, u.totp_step, u.seen_at, u.mail,
 	(SELECT group_concat(site, ',') FROM (SELECT site FROM user_site WHERE user_id = u.id ORDER BY site)),
 	(SELECT group_concat(source || char(31) || subject || char(31) || sign_in, char(30))
 		FROM (SELECT source, subject, sign_in FROM user_identity WHERE user_id = u.id ORDER BY source, subject))`
@@ -103,7 +107,7 @@ func scanUser(row scanner) (User, error) {
 		seen, known     sql.NullString
 	)
 	err := row.Scan(&u.ID, &u.Source, &u.Subject, &u.Name, &u.Role, &u.Disabled, &password, &u.MustChange,
-		&u.TOTPKey, &u.TOTPStep, &seen, &sites, &known)
+		&u.TOTPKey, &u.TOTPStep, &seen, &u.Mail, &sites, &known)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, ErrNotFound
 	}
@@ -248,6 +252,19 @@ func (s *Store) change(ctx context.Context, id int64, statement string, args ...
 // source's to give.
 func (s *Store) SetUserRole(ctx context.Context, id int64, role string) error {
 	return s.change(ctx, id, "UPDATE user SET role = ? WHERE source = 'local' AND id = ?", role)
+}
+
+// SetUserMail stores the address of a local account, or none. The address
+// of anyone else is the directory's to give.
+func (s *Store) SetUserMail(ctx context.Context, id int64, mail string) error {
+	result, err := s.write.ExecContext(ctx, "UPDATE user SET mail = ? WHERE source = 'local' AND id = ?", mail, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // SetUserDisabled disables or enables a user. A disabled user's sessions
@@ -437,10 +454,12 @@ func (s *Store) ExpireSessions(ctx context.Context, now time.Time) error {
 // name they sign in with, the role it gives them, and the two values that
 // tie a person's directories together, their user principal name and the
 // security identifier of their account in Active Directory. A source that
-// does not say one of the two leaves it empty.
+// does not say one of the two leaves it empty, and so it does the address a
+// message for them goes to.
 type Listed struct {
 	Name, SignIn, Role string
 	UPN, SID           string
+	Mail               string
 	// Was is the subject an earlier version knew the person by at this
 	// source, where the source still says it. The identity the record keeps
 	// under it is theirs, and is kept under the subject of now.

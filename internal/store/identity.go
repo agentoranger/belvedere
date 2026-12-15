@@ -94,6 +94,9 @@ func place(ctx context.Context, tx *sql.Tx, source, subject string, said Listed,
 			upn = CASE WHEN excluded.upn = '' THEN upn ELSE excluded.upn END,
 			sid = CASE WHEN excluded.sid = '' THEN sid ELSE excluded.sid END`,
 		source, subject, id, said.SignIn, upn, said.SID)
+	if err == nil && said.Mail != "" {
+		_, err = tx.ExecContext(ctx, "UPDATE user SET mail = ? WHERE id = ?", said.Mail, id)
+	}
 	return id, joined, err
 }
 
@@ -174,7 +177,7 @@ func samePerson(ctx context.Context, tx *sql.Tx, source string, own int64, upn, 
 // join makes one row of two that are the same person, and returns the row
 // that stays and the one that went. The one that has signed in stays, and
 // of two alike the older. It takes the other's identities and sites, its
-// second factor if it has none itself, and its disabled flag: an account an
+// second factor and its address if it has none itself, and its disabled flag: an account an
 // Administrator disabled stays disabled under either name. The other row's
 // sessions end with it.
 func join(ctx context.Context, tx *sql.Tx, a, b int64) (keep, drop int64, err error) {
@@ -197,6 +200,7 @@ func join(ctx context.Context, tx *sql.Tx, a, b int64) (keep, drop int64, err er
 		`UPDATE user SET disabled = MAX(disabled, (SELECT disabled FROM user WHERE id = ?2)),
 			totp_key = COALESCE(totp_key, (SELECT totp_key FROM user WHERE id = ?2)),
 			totp_step = CASE WHEN totp_key IS NULL THEN (SELECT totp_step FROM user WHERE id = ?2) ELSE totp_step END,
+			mail = CASE WHEN mail = '' THEN (SELECT mail FROM user WHERE id = ?2) ELSE mail END,
 			seen_at = (SELECT MAX(seen_at) FROM user WHERE id IN (?1, ?2))
 			WHERE id = ?1`,
 		`DELETE FROM user WHERE id = ?2`,

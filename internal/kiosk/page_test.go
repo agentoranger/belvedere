@@ -101,10 +101,10 @@ func TestTheKioskPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The names the page suggests are this site's, as text and nothing else.
-	if err := f.store.SetDirectoryPeople(t.Context(), "NYC", []string{"Grace Hopper", `Robert"><script>alert(1)</script>`}); err != nil {
+	if err := f.store.SetSitePeople(t.Context(), "NYC", people([]string{"Grace Hopper", `Robert"><script>alert(1)</script>`})); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.store.SetDirectoryPeople(t.Context(), "PIT", []string{"Other Site"}); err != nil {
+	if err := f.store.SetSitePeople(t.Context(), "PIT", people([]string{"Other Site"})); err != nil {
 		t.Fatal(err)
 	}
 	code, body, header := f.get("/", f.token)
@@ -193,7 +193,7 @@ func TestTheKioskPageIsSmall(t *testing.T) {
 	for i := range store.MaxSuggested {
 		names = append(names, fmt.Sprintf("Maximiliana Featherstonehaugh %04d", i))
 	}
-	if err := f.store.SetDirectoryPeople(t.Context(), "NYC", names); err != nil {
+	if err := f.store.SetSitePeople(t.Context(), "NYC", people(names)); err != nil {
 		t.Fatal(err)
 	}
 	_, page, _ := f.get("/", f.token)

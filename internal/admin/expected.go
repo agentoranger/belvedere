@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/store"
@@ -49,6 +50,43 @@ type expectedPage struct {
 	// to whom none is assigned. An Administrator has none because none
 	// exists yet.
 	Unassigned bool
+	// People are the people of the user's sites, as the form offers them for
+	// the person a guest visits.
+	People []string
+}
+
+// offered is how the form offers one of a site's people and how a Host
+// names them back: the name and, beside it, what tells two people of one
+// name apart.
+func offered(p store.Person) string {
+	if hint := p.Hint(); hint != "" {
+		return p.Name + " (" + hint + ")"
+	}
+	return p.Name
+}
+
+// pick finds the one of a site's people a typed host is: the one the form
+// offers in those words, else the only one of that name. Two people of one
+// name whom something tells apart are nobody until one of them is chosen,
+// and several says so. Two whom nothing tells apart have no address either,
+// and the name stays text.
+func pick(people []store.Person, typed string) (person store.Person, several bool) {
+	var listed, alike []store.Person
+	for _, p := range people {
+		if strings.EqualFold(typed, offered(p)) {
+			listed = append(listed, p)
+		}
+		if strings.EqualFold(typed, p.Name) {
+			alike = append(alike, p)
+		}
+	}
+	switch {
+	case len(listed) == 1:
+		return listed[0], false
+	case len(listed) == 0 && len(alike) == 1:
+		return alike[0], false
+	}
+	return store.Person{}, len(listed) == 0 && len(alike) > 1
 }
 
 // days returns the first and the last day the form takes at a site: today
@@ -66,6 +104,17 @@ func (h *Handler) expectedData(r *http.Request, user store.User) (expectedPage, 
 	}
 	page.First, page.Last = days(page.Sites[0], h.now())
 	page.Form.Day = page.First
+	for _, site := range page.Sites {
+		people, err := h.store.People(r.Context(), site.Code)
+		if err != nil {
+			return page, err
+		}
+		for _, p := range people {
+			page.People = append(page.People, offered(p))
+		}
+	}
+	// Someone of two sites is offered once.
+	page.People = slices.Compact(slices.Sorted(slices.Values(page.People)))
 	list, err := h.store.ExpectedGuests(r.Context(), reach(user))
 	for _, e := range list {
 		row := expectedRow{Expected: e, Date: date(e.Day)}
@@ -100,7 +149,7 @@ var expectedFields = map[string]string{
 	"name":    "The guest's name",
 	"company": "The company",
 	"email":   "The email address",
-	"host":    "The host's name",
+	"host":    "The name of the person visited",
 	"purpose": "The purpose",
 }
 
@@ -115,11 +164,28 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 	}
 	problem := ""
 	site, known := h.site(form.Site)
-	detail, err := visit.Form{Name: form.Name, Company: form.Company, Email: form.Email, Host: form.Host, Purpose: form.Purpose}.Ahead()
+	known = known && user.Allows(form.Site)
+	// The person visited is one of the site's people where the form's words
+	// are one of theirs, and the record then keeps that person's name.
+	// Anything else is a name, as a guest at the tablet may type one.
+	host, person, several := form.Host, store.Person{}, false
+	if typed, ok := visit.Line(form.Host); ok && typed != "" && known {
+		people, err := h.store.People(r.Context(), site.Code)
+		if err != nil {
+			h.fail(w, r, err)
+			return
+		}
+		if person, several = pick(people, typed); person.Name != "" {
+			host = person.Name
+		}
+	}
+	detail, err := visit.Form{Name: form.Name, Company: form.Company, Email: form.Email, Host: host, Purpose: form.Purpose}.Ahead()
 	var field *visit.FieldError
 	switch {
-	case !known || !user.Allows(form.Site):
+	case !known:
 		problem = "Choose one of your sites."
+	case several:
+		problem = "More than one person at " + site.Code + " has that name. Choose the person visited from the list."
 	case errors.As(err, &field):
 		problem = expectedFields[field.Field] + " " + field.Problem + "."
 	case err != nil:
@@ -145,7 +211,7 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 	}
 	entered, err := h.store.Expect(r.Context(), store.Expected{
 		Site: site.Code, Day: form.Day, Name: detail.Name, Company: detail.Company, Email: detail.Email,
-		Host: detail.Host, Purpose: detail.Purpose, USPerson: answer, EnteredBy: user.Name,
+		Host: detail.Host, Person: person, Purpose: detail.Purpose, USPerson: answer, EnteredBy: user.Name,
 	}, h.now())
 	if err != nil {
 		h.fail(w, r, err)

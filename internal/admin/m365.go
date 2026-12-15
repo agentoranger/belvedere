@@ -59,7 +59,7 @@ var graphUses = []struct {
 	on                  func(*Handler) bool
 }{
 	{"GroupMember.Read.All", "Who is in a group. No group's content.", "Entra ID", (*Handler).entraOn},
-	{"User.ReadBasic.All", "The name and the sign-in name of a person. Nothing else of them.", "Entra ID", (*Handler).entraOn},
+	{"User.ReadBasic.All", "The name, the sign-in name and the address of a person. Nothing else of them.", "Entra ID", (*Handler).entraOn},
 }
 
 func (h *Handler) entraOn() bool {

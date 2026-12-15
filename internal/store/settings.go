@@ -71,7 +71,7 @@ func (s *Store) RemoveSite(ctx context.Context, code string, now time.Time) erro
 		if n, _ := result.RowsAffected(); n == 0 {
 			return ErrNotFound
 		}
-		for _, table := range []string{"user_site", "expected_guest", "directory_person"} {
+		for _, table := range []string{"user_site", "expected_guest", "directory_person", "site_person"} {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE site = ?`, code); err != nil {
 				return err
 			}

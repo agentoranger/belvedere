@@ -331,7 +331,7 @@ func TestInABrowser(t *testing.T) {
 	if n := b.Do(`document.querySelectorAll('#hosts option').length`); n != float64(0) {
 		t.Errorf("the page suggests %v names before any is known", n)
 	}
-	if err := f.store.SetDirectoryPeople(t.Context(), "NYC", []string{"Grace Hopper"}); err != nil {
+	if err := f.store.SetSitePeople(t.Context(), "NYC", people([]string{"Grace Hopper"})); err != nil {
 		t.Fatal(err)
 	}
 	b.screen("welcome")

@@ -1132,6 +1132,8 @@ func TestBothDirectoriesAreReadAsOne(t *testing.T) {
 	// The site's group has Alan, as the directory's has, and Dorothy.
 	hal, erin := oidctest.Person("hal@lab.test", "Hal Host"), oidctest.Person("erin@example.com", "Erin Entra")
 	nyc := []oidctest.Member{oidctest.Person("alan@lab.test", "Alan Turing"), oidctest.Person("dorothy@example.com", "Dorothy Vaughan")}
+	// The tenant has no address for Alan. The directory has.
+	nyc[0].Mail = ""
 	f.provider.Groups[hostGroup], f.provider.Groups[nycGroup] = []oidctest.Member{hal, erin}, nyc
 	form := f.directoryForm(server.Port(), authority)
 	form.Set("oidc_suggest_NYC", strings.ToUpper(nycGroup))
@@ -1167,6 +1169,21 @@ func TestBothDirectoriesAreReadAsOne(t *testing.T) {
 	}
 	if got := suggested(); got != "Alan Turing; Dorothy Vaughan; Grace Hopper" {
 		t.Errorf("NYC suggests %q", got)
+	}
+	// The site's people are people, each with what a message for them needs:
+	// Alan once, with what each directory said of him.
+	people, err := f.store.People(ctx, "NYC")
+	want := []store.Person{
+		{Key: "alan@lab.test", Name: "Alan Turing", Mail: "alan@lab.test", UPN: "alan@lab.test", Entra: oidctest.ObjectID("alan@lab.test")},
+		{Key: "dorothy@example.com", Name: "Dorothy Vaughan", Mail: "dorothy@example.com", UPN: "dorothy@example.com", Entra: oidctest.ObjectID("dorothy@example.com")},
+		{Key: "grace@lab.test", Name: "Grace Hopper", Mail: "grace@lab.test", UPN: "grace@lab.test"},
+	}
+	if err != nil || !slices.Equal(people, want) {
+		t.Errorf("NYC's people: %+v, %v", people, err)
+	}
+	// And so are those who may sign in: the Users page shows the address.
+	if rows := rowsOf(t, f, "Hal Host"); len(rows) != 1 || rows[0].Mail != "hal@lab.test" || !strings.Contains(page, "<td>hal@lab.test</td>") {
+		t.Errorf("Hal's address: %+v", rows)
 	}
 
 	// A group is listed a page at a time, however many pages it takes.

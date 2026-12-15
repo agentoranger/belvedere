@@ -5,6 +5,7 @@
 <form method="post" action="/admin/users" class="fields">
   <label>Sign-in name <input name="signin" value="{{.SignIn}}" required maxlength="64" pattern="[a-z0-9][a-z0-9._\-]*" autocapitalize="none" spellcheck="false" autocomplete="off"></label>
   <label>Name <input name="name" value="{{.Name}}" required maxlength="100" autocomplete="off"></label>
+  <label>Email, optional <input type="email" name="mail" value="{{.Mail}}" maxlength="254" autocomplete="off"></label>
   <label>Role
     <select name="role">
       <option value="host"{{if eq .Role "host"}} selected{{end}}>Host</option>
@@ -22,12 +23,13 @@
 <div class="scroll">
 <table class="even">
   <thead>
-    <tr><th>Name</th><th>Sign-in method</th><th>Role</th><th>Sites</th><th>Two-factor</th><th>Last sign-in</th><th>Password and access</th></tr>
+    <tr><th>Name</th><th>Email</th><th>Sign-in method</th><th>Role</th><th>Sites</th><th>Two-factor</th><th>Last sign-in</th><th>Password and access</th></tr>
   </thead>
   <tbody>
     {{range .Rows}}
     <tr>
       <td><strong>{{.Name}}</strong>{{if .Self}} <span class="tag">You</span>{{end}}{{if .Disabled}} <span class="tag off">Disabled</span>{{end}}{{if .SignIn}}<small>{{.SignIn}}</small>{{end}}</td>
+      <td>{{if .Local}}<input type="email" name="mail-{{.ID}}" value="{{.Mail}}" maxlength="254" autocomplete="off" form="save" aria-label="Email of {{.Name}}">{{else}}{{.Mail}}{{end}}</td>
       <td>{{.Source}}{{if .Given}}<small>Temporary password</small>{{end}}</td>
       <td>
         <select name="role-{{.ID}}" form="save" aria-label="Role of {{.Name}}"{{if not .Local}} disabled{{end}}>
@@ -68,7 +70,7 @@
 <form id="save" method="post" action="/admin/users" class="actions" data-guard>
   <button class="primary" name="action" value="save">{{icon "save"}}<span>Save</span></button>
   {{if .Sync}}<button name="action" value="sync" form="sync">{{icon "sync"}}<span>Sync directories</span></button>
-  {{end}}<span class="note">Saves the roles and the sites of every row. Set, Reset, Disable and Enable act at once, on their own row.</span>
+  {{end}}<span class="note">Saves the roles, the email addresses and the sites of every row. Set, Reset, Disable and Enable act at once, on their own row.</span>
 </form>
 {{if .Sync}}<form id="sync" method="post" action="/admin/users" hidden></form>
 {{end}}

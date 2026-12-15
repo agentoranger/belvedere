@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -319,7 +320,47 @@ func known(p auth.Person, role string) store.Listed {
 	if was, ok := visit.Line(p.Was); ok && len(was) <= 255 {
 		listed.Was = was
 	}
+	if mail, ok := visit.Email(p.Mail); ok {
+		listed.Mail = mail
+	}
 	return listed
+}
+
+// sitePerson is what a directory said of one of a site's people, as the
+// record keeps it. The user principal name is what one person has in both
+// directories, so it is the person's key; someone without one is whoever
+// their directory says they are. A name that cannot be shown is no name,
+// and the person is then left out.
+func sitePerson(source string, p auth.Person) store.Person {
+	one := store.Person{Key: source + ":" + p.Subject, Name: named(p.Name, "")}
+	if upn, ok := visit.Line(p.UPN); ok && upn != "" && len(upn) <= 254 {
+		one.Key, one.UPN = strings.ToLower(upn), upn
+	}
+	if mail, ok := visit.Email(p.Mail); ok {
+		one.Mail = mail
+	}
+	if source == store.SourceOIDC {
+		one.Entra = p.Subject
+	}
+	return one
+}
+
+// each makes one person of those whom two directories both named: the first
+// to name them gives the name, and each gives what the other did not say.
+func each(people []store.Person) []store.Person {
+	at := map[string]int{}
+	once := make([]store.Person, 0, len(people))
+	for _, p := range people {
+		i, known := at[p.Key]
+		if !known {
+			at[p.Key] = len(once)
+			once = append(once, p)
+			continue
+		}
+		one := &once[i]
+		one.Mail, one.UPN, one.Entra = cmp.Or(one.Mail, p.Mail), cmp.Or(one.UPN, p.UPN), cmp.Or(one.Entra, p.Entra)
+	}
+	return once
 }
 
 // directory is one directory as a read takes it: its two groups that may
@@ -378,7 +419,7 @@ func (h *Handler) people(ctx context.Context, d directory) (SourceRead, int, err
 // date. The people of each directory's two groups become users before they
 // first sign in, so that the Users page shows who can and an Administrator
 // can give a Host its sites, and the people of each site's suggestion
-// groups become the names that site's tablet suggests. The scheduler runs
+// groups become that site's people, whose names its tablet suggests. The scheduler runs
 // it once a day and the sources page after every save. A directory that
 // fails leaves what its last read found, stops no other, and raises the
 // alert, which names it; a site without a group, or with every directory
@@ -406,9 +447,9 @@ func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 	}
 
 	// Sites often name one group: each group is asked once in a read.
-	asked := map[[2]string][]string{}
+	asked := map[[2]string][]store.Person{}
 	for _, site := range h.settings.Get().Sites {
-		var names []string
+		var people []store.Person
 		grouped, whole := false, true
 		for i, d := range all {
 			group := d.suggest[site.Code]
@@ -422,7 +463,7 @@ func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 			}
 			key := [2]string{d.source, group}
 			if _, known := asked[key]; !known {
-				people, err := d.members(ctx, group)
+				members, err := d.members(ctx, group)
 				if err != nil {
 					fault(d, i, fmt.Errorf("the names for %s: %w", site.Code, err))
 					// A directory that stopped answering, or a read that was told
@@ -431,27 +472,26 @@ func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 					whole = false
 					continue
 				}
-				list := make([]string, 0, len(people))
-				for _, person := range people {
-					if name := named(person.Name, ""); name != "" {
-						list = append(list, name)
+				list := make([]store.Person, 0, len(members))
+				for _, member := range members {
+					if one := sitePerson(d.source, member); one.Name != "" {
+						list = append(list, one)
 					}
 				}
 				asked[key] = list
 			}
-			names = append(names, asked[key]...)
+			people = append(people, asked[key]...)
 		}
-		// A site with a group that was not read keeps the names it has.
+		// A site with a group that was not read keeps the people it has.
 		if !whole {
 			continue
 		}
-		// Two people of one name, or one person of two directories, are one
-		// suggestion.
-		names = slices.Compact(slices.Sorted(slices.Values(names)))
+		// One person of two directories is one of the site's people.
+		people = each(people)
 		// Each group may be within what is read, and the two over what a tablet
 		// suggests. A list is not cut short without a word: the site keeps the
-		// names it has, and the read says why.
-		if len(names) > store.MaxSuggested {
+		// people it has, and the read says why.
+		if len(people) > store.MaxSuggested {
 			for i, d := range all {
 				if d.suggest[site.Code] != "" {
 					fault(d, i, fmt.Errorf("the names for %s: %w", site.Code, errTogether))
@@ -460,9 +500,9 @@ func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 			continue
 		}
 		if grouped {
-			found.Suggested = append(found.Suggested, SitePeople{Site: site.Code, People: len(names)})
+			found.Suggested = append(found.Suggested, SitePeople{Site: site.Code, People: len(people)})
 		}
-		errs = append(errs, h.store.SetDirectoryPeople(ctx, site.Code, names))
+		errs = append(errs, h.store.SetSitePeople(ctx, site.Code, people))
 	}
 	// A read is answered while either of two servers is there. Each is asked
 	// by itself as well, so that the one that is gone is an error of the

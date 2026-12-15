@@ -10,7 +10,7 @@ The steps are the same in every cloud. Commercial and GCC tenants use the Entra 
 | --- | --- | --- | --- |
 | `openid`, `profile` | Microsoft Graph, delegated (OpenId permissions) | Sign in with Microsoft | The sign-in itself: who the person is, in the ID token. No access to anybody's data. |
 | `GroupMember.Read.All` | Microsoft Graph, application | Entra ID sign-in and sync | Who is in a group. No group's content. |
-| `User.ReadBasic.All` | Microsoft Graph, application | Entra ID sign-in and sync | The name and the sign-in name of a person. Nothing else of them. |
+| `User.ReadBasic.All` | Microsoft Graph, application | Entra ID sign-in and sync | The name, the sign-in name and the address of a person. Nothing else of them. |
 
 It never needs, and should never be given: `Directory.Read.All`, `User.Read.All`, `Group.Read.All`, `User.Read` or any other delegated permission, `offline_access`, or a client secret.
 
