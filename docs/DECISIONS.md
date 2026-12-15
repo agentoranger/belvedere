@@ -202,6 +202,7 @@ Version 1's scope is in the design's "Scope and principles", and signed releases
 - **A choice among TLS 1.3's cipher suites, or of the order of key exchange groups.** Go offers none of the first, and the second has one right answer.
 - **The container's clock from the staff pages.** Provisioning sets it from the settings file's first site.
 - **A live preview of a palette.** The look is mixed from three colors on the server, and a preview would be a second mixer, in script.
+- **An index in place of what the purge remembers.** The purge keeps, in memory, the check-in time of the oldest visit that still has its details, and reads the details only once that visit is due. No index answers the question in its place: the details and the time of their check-in are in two tables. A column for the time on the details would need filling for the rows there are, and a second path for rows an older release writes after a way back. Asking only whether the newest check-in past the period still has its details is one indexed look, and right only while the clock never goes back by more than the period. The period is a must, and what is there is exact.
 - **A search that filters as it is typed.** It is a request per key for what Enter does.
 - **WebP and AVIF, the organization's logo on the staff pages, cropping or dimming a background, the media files in a backup.**
 - **Microsoft Graph for the suggested names.** It needs an application permission in the tenant and one more egress rule.
