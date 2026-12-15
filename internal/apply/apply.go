@@ -266,7 +266,11 @@ func asked(data *os.Root) string {
 }
 
 // Run is one run: at most one change of the web server, at most one update
-// run started, and the answer written.
+// run started, and the answer written. Its steps stand here in the order
+// they have to keep: what the last run left and what is asked now, the web
+// server, the certificate's copy for the service, then the update run, for
+// which the lock is given up first, and last what the next run and the
+// pages read.
 func Run(ctx context.Context, p Paths, tools Tools, now time.Time) error {
 	if err := os.MkdirAll(p.Web, 0o755); err != nil {
 		return err
@@ -280,58 +284,88 @@ func Run(ctx context.Context, p Paths, tools Tools, now time.Time) error {
 	if err := lockFile(lock); err != nil {
 		return nil
 	}
-
-	var st state
-	first := true
-	if text, err := os.ReadFile(filepath.Join(p.Web, stateFile)); err == nil {
-		first = json.Unmarshal(text, &st) != nil
-	}
-
 	data, err := os.OpenRoot(p.Data)
 	if err != nil {
 		return err
 	}
 	defer data.Close()
+
+	st, first := remembered(p)
 	request, asked, problem := readRequest(data)
+	st.webServer(ctx, p, data, tools, request, asked, problem, now)
+	served(p)
+	// The update run takes the lock itself.
+	lock.Close()
+	unstarted := st.updateRun(p, tools, request, first, problem != "", now)
+	if err := st.remember(p); err != nil {
+		return err
+	}
+	return errors.Join(st.answer(ctx, p, tools, request, unstarted, now), unstarted)
+}
+
+// remembered is what the last run left for this one. first is a run that
+// finds nothing left, or nothing it can read.
+func remembered(p Paths) (st *state, first bool) {
+	st, first = &state{}, true
+	if text, err := os.ReadFile(filepath.Join(p.Web, stateFile)); err == nil {
+		first = json.Unmarshal(text, st) != nil
+	}
+	return st, first
+}
+
+// remember leaves the state for the next run.
+func (st *state) remember(p Paths) error {
+	text, err := json.MarshalIndent(st, "", "\t")
+	if err != nil {
+		return err
+	}
+	return keep(filepath.Join(p.Web, stateFile), append(text, '\n'), 0o600)
+}
+
+// webServer is the step of the web server: the choices of the request and a
+// certificate that is offered. problem is why the request could not be
+// read, where it could not.
+func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools Tools, request system.Request, asked bool, problem string, now time.Time) {
 	unread := problem != ""
+	// A certificate is looked at wherever it lies, with or without a request.
+	offered := exists(data, system.Offered)
+	if _, err := os.Stat(filepath.Join(p.Web, configFile)); !asked && !offered && err != nil {
+		// Nothing is asked and nothing was made here: no problem is left.
+		st.Problem = ""
+		return
+	}
+	// Once the web server runs a configuration made here it always does:
+	// without a request, that is the defaults again.
+	//
+	// A request that failed is not tried again each minute, which would
+	// start the web server again each minute: it waits for the next change.
+	if problem == "" && (offered || st.Problem == "" || st.Serial != request.Serial) {
+		problem = web(ctx, p, data, tools, request.Web, now)
+	}
+	if problem != "" || st.Serial != request.Serial || offered {
+		st.Problem = problem
+	}
+	st.Serial = request.Serial
+	// A request that could not be read was not answered. Whatever stands
+	// in its place afterwards is new, no request at all included, which
+	// counts from nothing as the one that stood in for it did.
+	if unread {
+		st.Serial = -1
+	}
+}
+
+// updateRun starts at most one update run: the one asked for by hand, else
+// the look that was asked for, else the schedule's. A run that cannot be
+// started is returned, to be said in this run's answer, since nobody reads
+// what this run prints, and is tried again the next minute. unread is a
+// request that could not be read.
+func (st *state) updateRun(p Paths, tools Tools, request system.Request, first, unread bool, now time.Time) (unstarted error) {
 	// What is remembered never counts higher than the request does. A request
 	// that was removed, which is the way back from choices that shut everyone
 	// out, counts from one again, and its Update now is one to act on.
-	if problem == "" {
+	if !unread {
 		st.UpdateNow, st.Check = min(st.UpdateNow, request.UpdateNow), min(st.Check, request.Check)
 	}
-	// A certificate is looked at wherever it lies, with or without a request.
-	offered := exists(data, system.Offered)
-	if _, err := os.Stat(filepath.Join(p.Web, configFile)); asked || offered || err == nil {
-		// Once the web server runs a configuration made here it always does:
-		// without a request, that is the defaults again.
-		//
-		// A request that failed is not tried again each minute, which would
-		// start the web server again each minute: it waits for the next change.
-		if problem == "" && (offered || st.Problem == "" || st.Serial != request.Serial) {
-			problem = web(ctx, p, data, tools, request.Web, now)
-		}
-		if problem != "" || st.Serial != request.Serial || offered {
-			st.Problem = problem
-		}
-		st.Serial = request.Serial
-		// A request that could not be read was not answered. Whatever stands
-		// in its place afterwards is new, no request at all included, which
-		// counts from nothing as the one that stood in for it did.
-		if unread {
-			st.Serial = -1
-		}
-	} else {
-		// Nothing is asked and nothing was made here: no problem is left.
-		st.Problem = ""
-	}
-	served(p)
-
-	// The update run takes the lock itself. A run that cannot be started is
-	// said in this run's answer, since nobody reads what this run prints, and
-	// tried again the next minute.
-	var unstarted error
-	lock.Close()
 	today := now.Format(time.DateOnly)
 	switch {
 	case first:
@@ -355,14 +389,11 @@ func Run(ctx context.Context, p Paths, tools Tools, now time.Time) error {
 			st.Scheduled, st.Started = today, now
 		}
 	}
+	return unstarted
+}
 
-	text, err := json.MarshalIndent(st, "", "\t")
-	if err != nil {
-		return err
-	}
-	if err := keep(filepath.Join(p.Web, stateFile), append(text, '\n'), 0o600); err != nil {
-		return err
-	}
+// answer writes what the pages read of this run.
+func (st *state) answer(ctx context.Context, p Paths, tools Tools, request system.Request, unstarted error, now time.Time) error {
 	status := system.Status{Serial: request.Serial, At: now, Problem: st.Problem, Zone: zoneName(), Started: st.Started, Repository: repository(p.Repository)}
 	if unstarted != nil && status.Problem == "" {
 		status.Problem = "The update run could not be started: " + unstarted.Error() + "."
@@ -370,7 +401,7 @@ func Run(ctx context.Context, p Paths, tools Tools, now time.Time) error {
 	if out, err := tools.Run(ctx, "caddy", "version"); err == nil {
 		status.Caddy, _, _ = strings.Cut(strings.TrimSpace(out), " ")
 	}
-	text, err = json.MarshalIndent(status, "", "\t")
+	text, err := json.MarshalIndent(status, "", "\t")
 	if err != nil {
 		return err
 	}
@@ -381,10 +412,10 @@ func Run(ctx context.Context, p Paths, tools Tools, now time.Time) error {
 	if have, err := os.ReadFile(path); err == nil && json.Unmarshal(have, &last) == nil {
 		last.At = status.At
 		if same, err := json.MarshalIndent(last, "", "\t"); err == nil && bytes.Equal(same, text) {
-			return unstarted
+			return nil
 		}
 	}
-	return errors.Join(put(path, append(text, '\n'), 0o644, ""), unstarted)
+	return put(path, append(text, '\n'), 0o644, "")
 }
 
 // readRequest reads what the service asks for. asked is false when there is
