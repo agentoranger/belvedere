@@ -139,11 +139,19 @@ func Start(entries ...Entry) (*Server, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	listener, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12})
+	server, err := Listen("127.0.0.1:0", certificate, entries...)
+	return server, authority, err
+}
+
+// Listen serves a directory over TLS at an address, with a certificate of
+// the caller's: two servers of one directory answer at one port under one
+// authority.
+func Listen(address string, certificate tls.Certificate, entries ...Entry) (*Server, error) {
+	listener, err := tls.Listen("tcp", address, &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12})
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	return Serve(listener, entries...), authority, nil
+	return Serve(listener, entries...), nil
 }
 
 // StartPlain serves a directory without TLS on a port of this machine.

@@ -26,6 +26,7 @@
   <h2>Active Directory</h2>
   <label class="choice"><input type="checkbox" name="ldap_on"{{if .LDAP.On}} checked{{end}}> Sign in with an Active Directory name and password</label>
   <label>Server, by the name its certificate carries <input name="ldap_host" value="{{.LDAP.Host}}" maxlength="253" placeholder="dc1.example.com" autocomplete="off" spellcheck="false"></label>
+  <label>Secondary server, optional: either answers while the other is down <input name="ldap_secondary" value="{{.LDAP.Secondary}}" maxlength="253" placeholder="dc2.example.com" autocomplete="off" spellcheck="false"></label>
   <label>Connection
     <select name="ldap_security">
       <option value="ldaps">LDAPS, port 636 (recommended)</option>

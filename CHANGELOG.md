@@ -9,6 +9,7 @@ What each release changed, for whoever runs a kiosk. The newest release is first
 - **Users:** an account of Active Directory or Entra ID shows the name it signs in with under its name, as a local account does. Two people of one name, or one person's two accounts, are told apart by it. It is filled in by the directory's next read, and for Entra ID at the account's next sign-in.
 - **Users:** the Administrators of Active Directory are listed before their first sign-in, as its Hosts are. Someone in both groups is listed as an Administrator.
 - **Users, Sign-in:** Sync Active Directory, a button on both pages while Active Directory is on, reads the directory's groups at once. They were read once a day and when the Sign-in page was saved.
+- **Sign-in:** Active Directory takes a secondary server. A sign-in and the day's read are answered by whichever of the two answers. A read says which server did not answer, and the Active Directory alert stands until both do.
 - **Sign-in:** saving the page says how many Administrators and Hosts were found under the search base. A count of 0 for a group that has members means their accounts lie outside the base.
 - **Your Account:** an authenticator app files the second factor of an Active Directory account under the name it signs in with. It showed the directory's identifier for the account.
 

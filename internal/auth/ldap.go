@@ -41,9 +41,63 @@ type Person struct {
 	SignIn string
 }
 
-// connect reaches the directory and binds as the reading account.
+// servers lists the directory's servers in the order they are asked. The
+// one that answered last is first, so that a server that is gone costs one
+// conversation its wait and not every one after it.
+func (s *Sources) servers(l LDAP) []string {
+	switch {
+	case l.Secondary == "":
+		return []string{l.Host}
+	case s.second.Load():
+		return []string{l.Secondary, l.Host}
+	}
+	return []string{l.Host, l.Secondary}
+}
+
+// connect reaches the directory by the first of its servers that answers,
+// bound as the reading account. Where none does, the error is every
+// server's.
 func (s *Sources) connect(l LDAP) (*ldap.Conn, error) {
-	address := net.JoinHostPort(l.Host, strconv.Itoa(l.Port))
+	var errs []error
+	for _, host := range s.servers(l) {
+		conn, err := s.dial(l, host)
+		if err == nil {
+			s.second.Store(host != l.Host)
+			return conn, nil
+		}
+		errs = append(errs, err)
+		// An account that one server refuses is refused by the directory.
+		if errors.Is(err, ErrReader) {
+			break
+		}
+	}
+	return nil, errors.Join(errs...)
+}
+
+// Silent asks each server of the directory by itself and returns, under its
+// name, why one does not answer. A sign-in and a read are answered while
+// either server is there, so only this says that one of the two is gone.
+func (s *Sources) Silent(context.Context) map[string]error {
+	l := s.Settings().LDAP
+	silent := map[string]error{}
+	if !l.On {
+		return silent
+	}
+	for _, host := range s.servers(l) {
+		conn, err := s.dial(l, host)
+		if err != nil {
+			silent[host] = err
+			continue
+		}
+		conn.Close()
+	}
+	return silent
+}
+
+// dial reaches one server of the directory and binds as the reading
+// account.
+func (s *Sources) dial(l LDAP, host string) (*ldap.Conn, error) {
+	address := net.JoinHostPort(host, strconv.Itoa(l.Port))
 	dialer := ldap.DialWithDialer(&net.Dialer{Timeout: ldapTimeout})
 	var conn *ldap.Conn
 	var err error
@@ -56,7 +110,7 @@ func (s *Sources) connect(l LDAP) (*ldap.Conn, error) {
 		authorities := x509.NewCertPool()
 		authorities.AppendCertsFromPEM([]byte(l.CA))
 		conn, err = ldap.DialURL("ldaps://"+address, dialer,
-			ldap.DialWithTLSConfig(&tls.Config{RootCAs: authorities, ServerName: l.Host, MinVersion: tls.VersionTLS12}))
+			ldap.DialWithTLSConfig(&tls.Config{RootCAs: authorities, ServerName: host, MinVersion: tls.VersionTLS12}))
 	}
 	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
 		err = fmt.Errorf("%w: %w", ErrCertificate, err)

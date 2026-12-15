@@ -609,6 +609,95 @@ func TestARequiredSecondFactorHoldsAnAccountToItsPage(t *testing.T) {
 	}
 }
 
+// Two servers of one directory: either answers a sign-in and a read, and a
+// read says the one that is gone.
+func TestTheSecondaryServerAnswersWhenTheFirstDoesNot(t *testing.T) {
+	f := setup(t)
+	certificate, authority, err := ldaptest.Authority("127.0.0.1", "127.0.0.2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listen := func(address string) *ldaptest.Server {
+		t.Helper()
+		server, err := ldaptest.Listen(address, certificate, directoryEntries()...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(server.Close)
+		return server
+	}
+	first := listen("127.0.0.1:0")
+	port := strconv.Itoa(first.Port())
+	second := listen("127.0.0.2:" + port)
+	f.local("boss", store.RoleAdministrator)
+	session := f.as("boss")
+	form := f.directoryForm(first.Port(), authority)
+	save := func(secondary string) (int, string) {
+		form.Set("ldap_secondary", secondary)
+		w := f.request("POST", "/admin/sources", session, form)
+		return w.Code, w.Body.String()
+	}
+	for secondary, want := range map[string]string{
+		"127.0.0.1": "the secondary server must differ from the first",
+		"dc 2":      "the secondary server must be a server name",
+	} {
+		if code, body := save(secondary); code != http.StatusBadRequest || !strings.Contains(body, want) {
+			t.Errorf("a secondary server %q: %d %s", secondary, code, body)
+		}
+	}
+	const found = "Connected to Active Directory. Found under the search base: Administrators 2, Hosts 2."
+	if code, body := save("127.0.0.2"); code != http.StatusOK || !strings.Contains(body, found) || strings.Contains(body, "did not answer") ||
+		!strings.Contains(body, `name="ldap_secondary" value="127.0.0.2"`) {
+		t.Fatalf("saving two servers: %d %s", code, body)
+	}
+	// Both were asked: the read by the first, and each by itself.
+	if len(first.Binds()) == 0 || len(second.Binds()) == 0 {
+		t.Errorf("the binds: first %v, second %v", first.Binds(), second.Binds())
+	}
+	sync := func() (int, string) {
+		w := f.request("POST", "/admin/users", session, url.Values{"action": {"sync"}})
+		return w.Code, w.Body.String()
+	}
+
+	// The first goes. A sign-in is answered by the second, and so is a read,
+	// which says that the first is gone and raises the alert.
+	first.Close()
+	if w := f.post("hal", dirPass, ""); w.Code != http.StatusSeeOther {
+		t.Fatalf("a sign-in with the first server gone: %d", w.Code)
+	}
+	second.Set(append(directoryEntries(), person("hana", "Hana Host", reception))...)
+	code, body := sync()
+	if code != http.StatusBadGateway || !strings.Contains(body, "Found under the search base: Administrators 2, Hosts 3.") ||
+		!strings.Contains(body, "The server 127.0.0.1 did not answer: it could not be reached") || !strings.Contains(body, "<strong>Hana Host</strong>") {
+		t.Errorf("a read with the first server gone: %d %s", code, body)
+	}
+	if !slices.Contains(f.alerts.List(), web.DirectoryFailed) {
+		t.Error("a server that is gone raises no alert")
+	}
+
+	// The first is back and the second goes: the first answers again.
+	first = listen("127.0.0.1:" + port)
+	if code, body := sync(); code != http.StatusOK || strings.Contains(body, "did not answer") || slices.Contains(f.alerts.List(), web.DirectoryFailed) {
+		t.Errorf("a read with both servers back: %d, alerts %v, %s", code, f.alerts.List(), body)
+	}
+	second.Close()
+	if w := f.post("holly", dirPass, ""); w.Code != http.StatusSeeOther {
+		t.Errorf("a sign-in with the second server gone: %d", w.Code)
+	}
+	if code, body := sync(); code != http.StatusBadGateway || !strings.Contains(body, "The server 127.0.0.2 did not answer") {
+		t.Errorf("a read with the second server gone: %d %s", code, body)
+	}
+
+	// Both gone: nobody of the directory signs in, and the read says so.
+	first.Close()
+	if w := f.post("hal", dirPass, ""); w.Code == http.StatusSeeOther {
+		t.Error("a sign-in with no server")
+	}
+	if code, body := sync(); code != http.StatusBadGateway || !strings.Contains(body, "Active Directory sign-in is unavailable") {
+		t.Errorf("a read with no server: %d %s", code, body)
+	}
+}
+
 // Sync Active Directory, on the Users and the Sign-in page, is the day's
 // read at the press of a button. It stores nothing of either page.
 func TestSyncReadsTheDirectoryNow(t *testing.T) {

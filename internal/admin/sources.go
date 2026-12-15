@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -97,7 +99,7 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 			AdminRole: field("oidc_admin"), HostRole: field("oidc_host"),
 		},
 		LDAP: auth.LDAP{
-			On: field("ldap_on") != "", Host: field("ldap_host"), Plain: field("ldap_security") == "plain",
+			On: field("ldap_on") != "", Host: field("ldap_host"), Secondary: field("ldap_secondary"), Plain: field("ldap_security") == "plain",
 			CA: field("ldap_ca"), BindDN: field("ldap_bind"), BaseDN: field("ldap_base"),
 			AdminGroup: field("ldap_admins"), HostGroup: field("ldap_hosts"),
 		},
@@ -156,9 +158,11 @@ func (h *Handler) directorySaid(ctx context.Context) ([]string, bool) {
 	l := h.sources.Settings().LDAP
 	read, err := h.ReadDirectory(ctx)
 	var said []string
-	switch {
-	case err != nil:
+	if err != nil {
 		web.Note(ctx, slog.String("directory_error", err.Error()))
+	}
+	switch {
+	case err != nil && len(read.Silent) == 0:
 		said = append(said, directoryWords(err))
 	case l.On && l.HostGroup != "":
 		said = append(said, fmt.Sprintf("Connected to Active Directory. Found under the search base: Administrators %d, Hosts %d.", read.Administrators, read.Hosts))
@@ -171,6 +175,9 @@ func (h *Handler) directorySaid(ctx context.Context) ([]string, bool) {
 			groups[i] = fmt.Sprintf("%s %d", site.Site, site.People)
 		}
 		said = append(said, "Members of the suggestion groups: "+strings.Join(groups, ", ")+".")
+	}
+	for _, server := range slices.Sorted(maps.Keys(read.Silent)) {
+		said = append(said, "The server "+server+" did not answer: "+whyNot(read.Silent[server]))
 	}
 	return said, err == nil
 }
@@ -194,16 +201,21 @@ func (h *Handler) syncDirectory(w http.ResponseWriter, r *http.Request) (int, st
 // directoryWords says what was wrong with a read of the directory, in
 // words for the page. What the directory itself said is in the log.
 func directoryWords(err error) string {
-	why := "it could not be reached or refused the search."
-	switch {
-	case errors.Is(err, auth.ErrTooMany):
+	if errors.Is(err, auth.ErrTooMany) {
 		return fmt.Sprintf("Connected to Active Directory, but a group has more than %d members. Its previous list is kept.", auth.MaxPeople)
-	case errors.Is(err, auth.ErrReader):
-		why = "it rejected the reading account's name or password."
-	case errors.Is(err, auth.ErrCertificate):
-		why = "its certificate is not signed by the pasted authority or is for another server name."
 	}
-	return "Active Directory sign-in is unavailable: " + why
+	return "Active Directory sign-in is unavailable: " + whyNot(err)
+}
+
+// whyNot says why the directory, or one server of it, did not answer.
+func whyNot(err error) string {
+	switch {
+	case errors.Is(err, auth.ErrReader):
+		return "it rejected the reading account's name or password."
+	case errors.Is(err, auth.ErrCertificate):
+		return "its certificate is not signed by the pasted authority or is for another server name."
+	}
+	return "it could not be reached or refused the search."
 }
 
 // Directory is what a read of Active Directory found.
@@ -211,6 +223,9 @@ type Directory struct {
 	// Administrators and Hosts are how many people the two groups gave each
 	// role. Someone in both is an Administrator and counts as one.
 	Administrators, Hosts int
+	// Silent is, by its name, why a server of the directory did not answer
+	// while the other did and the read was made.
+	Silent map[string]error
 	// Suggested is, for each site whose group was read, how many people a
 	// tablet there suggests from it.
 	Suggested []SitePeople
@@ -318,6 +333,15 @@ func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 		errs = append(errs, h.store.SetDirectoryPeople(ctx, site.Code, names))
 	}
 	err = errors.Join(errs...)
+	// A read is answered while either of two servers is there. Each is asked
+	// by itself as well, so that the one that is gone is an error of the
+	// read, and the alert, before the day the other goes too.
+	if err == nil && l.On && l.Secondary != "" {
+		found.Silent = h.sources.Silent(ctx)
+		for _, server := range slices.Sorted(maps.Keys(found.Silent)) {
+			err = errors.Join(err, fmt.Errorf("the server %s: %w", server, found.Silent[server]))
+		}
+	}
 	h.alerts.Set(web.DirectoryFailed, err != nil)
 	return found, err
 }

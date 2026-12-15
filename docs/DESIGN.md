@@ -338,6 +338,7 @@ Entra ID:
 Active Directory:
 
 - LDAPS on TCP 636 is the default: TLS 1.2 or newer, the server's certificate checked against the authority certificate an Administrator pasted, and no way to turn that check off. There is no StartTLS.
+- The directory may have a secondary server beside the first, under the same port, connection and authority. A sign-in and a read are answered by whichever answers, and the one that answered last is asked first. A read asks each by itself as well: a server that does not answer while the other does is said on the page that asked, and raises `directory_failed` until a read finds both.
 - An Administrator may choose plain LDAP on TCP 389 for a directory that offers nothing else. Names and passwords then cross the network unencrypted, and the page says so for as long as the choice stands.
 - People are looked for under one search base and nowhere else, at a sign-in and at a read, wherever the groups themselves lie: a base that is one organizational unit leaves out the accounts of the unit beside it.
 - The app binds as an account that can only read, finds exactly one enabled user whose `sAMAccountName` or `userPrincipalName` is the name typed, escaped for the filter, and then binds as that user with the password typed. An empty password is refused before any bind, since a directory takes one as an anonymous bind and answers success.

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -53,7 +54,11 @@ type OIDC struct {
 type LDAP struct {
 	On   bool   `json:"on"`
 	Host string `json:"host"`
-	Port int    `json:"port"`
+	// Secondary is another server of the same directory, or empty. Either
+	// answers a sign-in and a read; the port, the connection and the
+	// authority are the same for both.
+	Secondary string `json:"secondary,omitempty"`
+	Port      int    `json:"port"`
 	// Plain is LDAP without TLS. The default is LDAPS.
 	Plain bool `json:"plain"`
 	// CA is the authority that signed the directory's certificate, as PEM.
@@ -157,6 +162,10 @@ type Sources struct {
 	// write the same new file, and what is held here could end as one's
 	// while the file is the other's.
 	saving sync.Mutex
+
+	// second is true while the directory's secondary server is the one that
+	// answered last, and so the one asked first.
+	second atomic.Bool
 
 	mu       sync.Mutex
 	settings Settings
@@ -353,6 +362,10 @@ func (s Settings) check(hasSecret, hasPassword bool) error {
 		switch {
 		case !hostName.MatchString(l.Host):
 			return Problem("Active Directory: the server name is required, as on its certificate.")
+		case l.Secondary != "" && !hostName.MatchString(l.Secondary):
+			return Problem("Active Directory: the secondary server must be a server name, as on its certificate.")
+		case strings.EqualFold(l.Secondary, l.Host):
+			return Problem("Active Directory: the secondary server must differ from the first.")
 		case l.Port < 1 || l.Port > 65535:
 			return Problem("Active Directory: the port must be between 1 and 65535.")
 		case !l.Plain && !certificates(l.CA):
