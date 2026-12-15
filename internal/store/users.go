@@ -441,6 +441,10 @@ func (s *Store) ExpireSessions(ctx context.Context, now time.Time) error {
 type Listed struct {
 	Name, SignIn, Role string
 	UPN, SID           string
+	// Was is the subject an earlier version knew the person by at this
+	// source, where the source still says it. The identity the record keeps
+	// under it is theirs, and is kept under the subject of now.
+	Was string
 }
 
 // KnowSourceUsers makes the people a source lists known before they first

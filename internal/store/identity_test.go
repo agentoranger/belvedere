@@ -165,6 +165,82 @@ func TestAReadJoinsTheRowsFromBeforeThereWereIdentities(t *testing.T) {
 	}
 }
 
+// An earlier version knew a person of Entra ID by the subject of their
+// token, which is theirs at one registration alone. A sign-in names the
+// account's lasting ID, and says the subject it was known by.
+func TestAnIdentityIsKeptUnderTheSubjectOfNow(t *testing.T) {
+	s := open(t)
+	ctx := t.Context()
+	said := func(name, upn, was string) Listed {
+		return Listed{Name: name, SignIn: upn, Role: RoleHost, UPN: upn, Was: was}
+	}
+	old, _, err := s.SeeSourceUser(ctx, SourceOIDC, "sub-pat", said("Pat Host", "pat@example.com", ""), t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetUserSites(ctx, old.ID, []string{"NYC"}); err != nil {
+		t.Fatal(err)
+	}
+	// The same row, under the subject of now and no longer under the old one.
+	pat, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-pat", said("Pat Host", "pat@example.com", "sub-pat"), t0.Add(time.Hour))
+	if err != nil || went != 0 || pat.ID != old.ID || !slices.Equal(pat.Sites, []string{"NYC"}) {
+		t.Fatalf("the sign-in that names both subjects: %+v, %d, %v", pat, went, err)
+	}
+	if len(pat.Identities) != 1 || !pat.Is(SourceOIDC, "oid-pat") || pat.Is(SourceOIDC, "sub-pat") {
+		t.Errorf("who the row is: %+v", pat.Identities)
+	}
+	if found, err := s.UserBySubject(ctx, SourceOIDC, "oid-pat"); err != nil || found.ID != old.ID {
+		t.Errorf("the row by its subject of now: %+v, %v", found, err)
+	}
+	// Every later sign-in says the same, and has nothing left to move.
+	if again, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-pat", said("Pat Host", "pat@example.com", "sub-pat"), t0.Add(2*time.Hour)); err != nil || went != 0 || again.ID != old.ID {
+		t.Errorf("the sign-in after: %+v, %d, %v", again, went, err)
+	}
+
+	// Lee signed in under the old subject as well. Before Lee signs in again,
+	// a read lists the account under its lasting ID: a row of its own, since
+	// a name alone never joins two identities of one directory. An
+	// Administrator gives that row a site. Lee's next sign-in says that the
+	// two are one account: one row, the one that signed in, with both sites.
+	lee, _, err := s.SeeSourceUser(ctx, SourceOIDC, "sub-lee", said("Lee Host", "lee@example.com", ""), t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateSession(ctx, lee, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetUserSites(ctx, lee.ID, []string{"NYC"}); err != nil {
+		t.Fatal(err)
+	}
+	if joined, err := s.KnowSourceUsers(ctx, SourceOIDC, map[string]Listed{
+		"oid-pat": said("Pat Host", "pat@example.com", ""), "oid-lee": said("Lee Host", "lee@example.com", ""),
+	}, t0.Add(3*time.Hour)); err != nil || joined != 0 {
+		t.Fatalf("the read: %d, %v", joined, err)
+	}
+	rows := people(t, s)
+	if len(rows) != 3 {
+		t.Fatalf("after the read, before Lee's sign-in: %+v", rows)
+	}
+	listed, err := s.UserBySubject(ctx, SourceOIDC, "oid-lee")
+	if err != nil || listed.ID == lee.ID {
+		t.Fatalf("the row the read made: %+v, %v", listed, err)
+	}
+	if err := s.SetUserSites(ctx, listed.ID, []string{"STL"}); err != nil {
+		t.Fatal(err)
+	}
+	one, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-lee", said("Lee Host", "lee@example.com", "sub-lee"), t0.Add(4*time.Hour))
+	if err != nil || went != listed.ID || one.ID != lee.ID || !slices.Equal(one.Sites, []string{"NYC", "STL"}) {
+		t.Errorf("Lee's sign-in after the read: %+v, %d, %v", one, went, err)
+	}
+	if len(one.Identities) != 1 || !one.Is(SourceOIDC, "oid-lee") || len(people(t, s)) != 2 {
+		t.Errorf("Lee is %+v, among %+v", one.Identities, people(t, s))
+	}
+	// A subject that was nobody's is nothing to keep.
+	if kim, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-kim", said("Kim Host", "kim@example.com", "sub-kim"), t0.Add(5*time.Hour)); err != nil || went != 0 || len(kim.Identities) != 1 {
+		t.Errorf("a first sign-in that names an earlier subject: %+v, %d, %v", kim, went, err)
+	}
+}
+
 func TestWhoIsNeverJoined(t *testing.T) {
 	s := open(t)
 	ctx := t.Context()

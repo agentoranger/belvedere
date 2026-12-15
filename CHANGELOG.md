@@ -4,13 +4,26 @@ What each release changed, for whoever runs a kiosk. The newest release is first
 
 ## Unreleased
 
+**Sign in with Microsoft is off after this update until it is set up again.** Entra ID is reached through an app registration that proves itself with a certificate, and gives the role by two groups. The issuer, the client ID, the client secret and the two app role values of the Sign-in page are no longer used, and the stored client secret is deleted. Local accounts and Active Directory sign in throughout. To turn it on again: set up the registration on the new Microsoft 365 page, then name the two groups on the Sign-in page. `docs/MICROSOFT365.md` has the steps in the tenant.
+
+### Added
+
+- **Microsoft 365:** a page for the one app registration this installation reaches Microsoft 365 through: the cloud (commercial and GCC, GCC High, or another by its two addresses), the tenant ID and the application ID.
+- **Microsoft 365:** the registration has no client secret. Make certificate makes a key, which never leaves the installation, and a certificate of two years to download and upload to the registration. The next certificate is made beside the one in use and takes over at the first check Microsoft accepts it at, so a renewal has no gap. A banner says 30 days ahead that the certificate ends.
+- **Microsoft 365:** the page lists the application permissions the installation uses, `GroupMember.Read.All` and `User.ReadBasic.All` for Entra ID, and says of each whether the registration was granted it. A permission the registration holds that nothing here uses is listed as more than Belvedere uses. Check the registration asks Microsoft now.
+- **Sign-in:** Entra ID takes a group per site, by its object ID, whose people that site's tablet suggests. A site with a group in both directories suggests the people of both, and someone in both once.
+
 ### Changed
 
+- **Sign-in:** Entra ID gives the role by membership of two groups, named by their object IDs, as Active Directory does. Members of groups inside them count, and someone in both is an Administrator.
+- **Users, Sign-in:** the people of Entra ID's two groups are listed on the Users page before they first sign in, as Active Directory's are, so a Host can be given their sites ahead of time. They are read once a day, when the Sign-in page is saved, and by the button, which is now Sync directories and reads every directory that is on. A directory that fails does not stop the read of the other.
+- **Users:** a person who signed in through Entra ID before this update keeps their account, sites included, from their next sign-in on. Until then the first read may list them a second time; the sign-in makes the two one.
+- **Alerts:** the banner of a directory that was not read names the directory. A site's two groups that have more than 1,000 people together are not read, as one group with more is not.
 - **Users:** a person who is in Active Directory and in Entra ID is one account, whichever they sign in through: one row with both sources and both sign-in names, one set of sites. The two are tied by the user principal name where both directories have the same, and exactly by the account's security identifier where an Entra ID token carries it. Two rows such a person already has become one at the directory's next read or the person's next sign-in. The row that has signed in stays, with the sites of both, and stays disabled if either was.
 - **Sign-in:** to tie people whose two directories name them differently, add the optional claim `onprem_sid` to the ID token of the Entra ID registration. Without it they are joined where the principal names agree.
-- **Users, Sign-in:** a save and Sync Active Directory say how many accounts the read joined.
+- **Users, Sign-in:** a save and Sync directories say how many accounts the read joined.
 - **Your Account:** the second factor is offered to a session that signed in with a password. A person of both directories who signed in through Microsoft is not asked for one of Belvedere's.
-- **Log:** `"joined_user"` names the row that went when a sign-in joined two, and `"signed_in"` the source of that sign-in.
+- **Log:** `"joined_user"` names the row that went when a sign-in joined two, and `"signed_in"` the source of that sign-in. `"m365"` names what was done on the Microsoft 365 page.
 
 ## v0.16.0 (2026-12-15)
 

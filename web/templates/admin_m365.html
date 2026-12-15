@@ -1,0 +1,76 @@
+{{define "content"}}
+<p class="lead">One app registration in Entra ID is how this installation reaches Microsoft 365. It holds no client secret: the installation makes a key, which never leaves it, and the registration is given the certificate. It asks for the permissions listed below and no others.</p>
+
+<form method="post" action="/admin/m365" class="cards" data-guard>
+  <div class="flow">
+  <section class="card stack wide">
+  <h2>Registration</h2>
+  <label>Cloud
+    <select name="cloud">
+      <option value="commercial"{{if eq .Cloud "commercial"}} selected{{end}}>Commercial and GCC</option>
+      <option value="gcchigh"{{if eq .Cloud "gcchigh"}} selected{{end}}>GCC High</option>
+      <option value="other"{{if eq .Cloud "other"}} selected{{end}}>Another cloud, by its two addresses</option>
+    </select>
+  </label>
+  <label>Directory (tenant) ID <input name="tenant" value="{{.Tenant}}" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false"></label>
+  <label>Application (client) ID <input name="client" value="{{.ClientID}}" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false"></label>
+  <label>For another cloud, its sign-in address <input name="login" value="{{.Login}}" maxlength="255" placeholder="https://login.example.com" autocomplete="off" spellcheck="false"></label>
+  <label>For another cloud, its Microsoft Graph address <input name="graph" value="{{.Graph}}" maxlength="255" placeholder="https://graph.example.com" autocomplete="off" spellcheck="false"></label>
+  <p class="note">Register an app for accounts in this organizational directory only, with no client secret and no implicit grant. Both IDs are on the registration's Overview.</p>
+  {{if .Redirect}}<p class="note">For Sign in with Microsoft, add this redirect URI to the registration, as a Web platform:</p>
+  <p><code id="redirect">{{.Redirect}}</code> {{template "copy" "redirect"}}</p>
+  {{else}}<p class="notice">Entra ID sends a sign-in back to this installation's public address, and none is set. Until it is set on the <a href="/admin/settings">Settings</a> page, there is no redirect URI to register.</p>{{end}}
+  </section>
+  </div>
+  <p class="save actions"><button class="primary">{{icon "save"}}<span>Save</span></button></p>
+</form>
+
+<section class="card">
+<h2>Certificate</h2>
+{{with .Active}}
+<dl>
+  <dt>Valid until</dt><dd>{{.Until}} ({{if lt .Days 0}}expired{{else}}{{.Days}} days remaining{{end}})</dd>
+  <dt>SHA-256 Fingerprint</dt><dd><code id="fingerprint">{{.Fingerprint}}</code> {{template "copy" "fingerprint"}}</dd>
+</dl>
+{{else}}
+<p class="note">No certificate has been made. Make one, download it, and upload it to the registration under Certificates &amp; secrets.</p>
+{{end}}
+{{with .Next}}
+<p class="notice">A new certificate waits to take over, valid until {{.Until}}. Download it and upload it to the registration. It takes over at the next check that Microsoft accepts it at, and the old one can be removed from the registration after that. Until then the one above goes on working.</p>
+<dl>
+  <dt>SHA-256 Fingerprint</dt><dd><code id="next">{{.Fingerprint}}</code> {{template "copy" "next"}}</dd>
+</dl>
+{{end}}
+<div class="filters">
+  {{if .Active}}<a class="button" href="/admin/m365/certificate.cer">{{icon "download"}}<span>Download certificate</span></a>{{end}}
+  <form method="post" action="/admin/m365/certificate"><button{{if not .Active}} class="primary"{{end}}>{{icon "key"}}<span>{{if .Active}}Make the next certificate{{else}}Make certificate{{end}}</span></button></form>
+  {{if .Next}}<form method="post" action="/admin/m365/certificate/remove"><button data-confirm="Discard the certificate that waits? Its private key is deleted.">{{icon "deny"}}<span>Discard the next certificate</span></button></form>{{end}}
+</div>
+<p class="note">The certificate is good for two years, and the banner says so 30 days before it ends. The key is a file of this installation's data directory that no backup and no download holds.</p>
+</section>
+
+<section class="card">
+<h2>Permissions</h2>
+<p class="note">Application permissions of Microsoft Graph, granted with admin consent. {{if .Checked}}Microsoft last named them on {{.Checked}}.{{else}}Microsoft has not been asked since the service started.{{end}}</p>
+{{if .Unnamed}}<p class="notice">Microsoft's token did not say what the registration was granted, so the list below is what is needed and not what is there.</p>{{end}}
+<div class="scroll">
+<table class="even">
+  <thead>
+    <tr><th>Permission</th><th>What it allows</th><th>Registration</th></tr>
+  </thead>
+  <tbody>
+    {{range .Permissions}}
+    <tr>
+      <td><code>{{.Name}}</code></td>
+      <td>{{.For}}</td>
+      <td>{{if .Wrong}}<span class="tag off">{{.State}}</span>{{else}}{{.State}}{{end}}</td>
+    </tr>
+    {{end}}
+  </tbody>
+</table>
+</div>
+<form method="post" action="/admin/m365/check" class="actions">
+  <button>{{icon "sync"}}<span>Check the registration</span></button>
+</form>
+</section>
+{{end}}

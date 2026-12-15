@@ -96,9 +96,6 @@ prepare)
   # What the operator would put in the seed folder.
   printf '%s %s\n' "$2" "$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)" >"$lab/seed/known_hosts"
   printf 'git@%s:%s/visitor.git\n' "$2" "$lab" >"$lab/seed/repository"
-  # The client secret holds what a shell or a form would trip over.
-  secret="lab~\$HOME \"quoted\" 'single' #hash \\ $(openssl rand -hex 8)"
-  printf '%s' "$secret" >"$lab/state/client-secret"
   # The password the first account chooses in place of the default.
   printf '%s' "$(openssl rand -hex 12)" >"$lab/state/admin-password"
   # The directory's people share a password; the account the kiosk reads

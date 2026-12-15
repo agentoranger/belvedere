@@ -96,7 +96,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 		h.sourceOff(w, r)
 		return
 	case errors.Is(err, auth.ErrNoRole):
-		web.Note(ctx, slog.String("admin", id.Name), slog.String("refused", "neither app role"))
+		web.Note(ctx, slog.String("admin", id.Name), slog.String("refused", "in neither group"))
 		h.say(w, r, http.StatusForbidden, store.User{}, "Not Allowed",
 			message{Text: "Your account has no role in " + brand.Name + ".", Link: "/admin/login", LinkText: "Sign in"})
 		return

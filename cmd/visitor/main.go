@@ -28,6 +28,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/backup"
 	"github.com/agentoranger/belvedere/internal/kiosk"
+	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/media"
 	"github.com/agentoranger/belvedere/internal/notify"
 	"github.com/agentoranger/belvedere/internal/sched"
@@ -215,9 +216,19 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 		return err
 	}
 
+	// The one registration with Microsoft 365, which Entra ID is reached
+	// through. One that cannot be read is no registration, and stops nothing.
+	registration, err := m365.Open(m365.Options{Root: root})
+	if err != nil {
+		return err
+	}
+	if err := registration.Fault(); err != nil {
+		logger.Error("the stored registration with Microsoft 365 was not taken", slog.String("error", err.Error()))
+	}
+
 	// The sign-in sources an Administrator set up. Settings that are not
 	// whole leave both off and stop nothing: the local accounts sign in.
-	sources, err := auth.New(auth.Options{Root: root, Redirect: func() string { return live.Get().Callback() }})
+	sources, err := auth.New(auth.Options{Root: root, M365: registration, Redirect: func() string { return live.Get().Callback() }})
 	if err != nil {
 		return err
 	}
@@ -261,6 +272,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	adminRoutes, err := admin.New(admin.Options{
 		Store:     db,
 		Sources:   sources,
+		M365:      registration,
 		Passwords: p.passwords,
 		Backup:    backups,
 		System:    desk,
@@ -313,7 +325,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 
 	var work sync.WaitGroup
 	work.Go(func() {
-		sched.Run(ctx, logger, time.Minute, jobs(logger, live, db, backups, alerts, desk, adminRoutes.ReadDirectory)...)
+		sched.Run(ctx, logger, time.Minute, jobs(logger, live, db, backups, alerts, desk, registration, adminRoutes.ReadDirectory)...)
 	})
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
@@ -346,9 +358,9 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 // jobs is everything the scheduler runs. Each brings its state up to now and
 // is safe to run twice, so all of them run at startup and at every tick.
 func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *backup.Service, alerts *web.Alerts, desk *system.Desk,
-	readDirectory func(context.Context) (admin.Directory, error)) []sched.Job {
+	registration *m365.Service, readDirectory func(context.Context) (admin.Directory, error)) []sched.Job {
 	var logged time.Time    // when the head of the chain last went to the log
-	var directory time.Time // when Active Directory is read next
+	var directory time.Time // when the directories are read next
 	return []sched.Job{
 		{Name: "close the visits still open at midnight", Run: func(ctx context.Context, now time.Time) error {
 			var errs []error
@@ -396,7 +408,11 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 		}},
 		// Once a day, and an hour after a read that failed: a directory that
 		// is down is not asked every minute.
-		{Name: "read the people of Active Directory", Run: func(ctx context.Context, now time.Time) error {
+		{Name: "say whether the certificate for Microsoft 365 is about to end", Run: func(context.Context, time.Time) error {
+			alerts.Set(web.M365CertificateExpiring, registration.Expiring())
+			return nil
+		}},
+		{Name: "read the people of the directories", Run: func(ctx context.Context, now time.Time) error {
 			if now.Before(directory) {
 				return nil
 			}

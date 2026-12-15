@@ -22,11 +22,11 @@ import (
 	"time"
 )
 
-// What the stand-in is of Microsoft 365 beside the sign-in: the token
-// endpoint a registration proves itself to with its certificate, and the
-// part of Microsoft Graph that says who is in a group. It refuses what
-// Microsoft refuses, so that what works here is asked as Microsoft wants it
-// asked.
+// What the stand-in is of Microsoft 365 beside the sign-in: the check of
+// the proof a registration sends in place of a secret, the token for Graph
+// in the registration's own name, and the part of Microsoft Graph that says
+// who is in a group. It refuses what Microsoft refuses, so that what works
+// here is asked as Microsoft wants it asked.
 
 // Member is a person in a group of the stand-in's tenant.
 type Member struct {
@@ -102,21 +102,11 @@ func (p *Provider) registered() []*x509.Certificate {
 	}
 }
 
-// Login is where the stand-in signs in, and Graph where its Microsoft Graph
-// is: the two addresses of a cloud.
-func (p *Provider) Login() string { return p.Issuer }
-func (p *Provider) Graph() string { return p.Issuer + "/graph" }
-
 func (p *Provider) now() time.Time {
 	if p.Now != nil {
 		return p.Now()
 	}
 	return time.Now()
-}
-
-// tokenURL is where the tenant's tokens are given.
-func (p *Provider) tokenURL() string {
-	return p.Issuer + "/" + p.Tenant + "/oauth2/v2.0/token"
 }
 
 // Asked returns how often something was asked of the stand-in: "token" for
@@ -221,30 +211,18 @@ func (p *Provider) refuseToken(w http.ResponseWriter, code int, word, why string
 
 // appToken gives the registration a token for Graph in its own name.
 func (p *Provider) appToken(w http.ResponseWriter, r *http.Request) {
-	if r.PathValue("tenant") != p.Tenant {
-		p.refuseToken(w, http.StatusBadRequest, "invalid_request", "the tenant was not found")
-		return
-	}
-	if err := p.proved(r); err != nil {
-		p.refuseToken(w, http.StatusUnauthorized, "invalid_client", err.Error())
-		return
-	}
 	resource, err := url.Parse(p.Graph())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	switch {
-	case r.PostFormValue("grant_type") != "client_credentials":
-		p.refuseToken(w, http.StatusBadRequest, "unsupported_grant_type", "the stand-in gives this endpoint's tokens for client credentials")
-		return
-	case r.PostFormValue("scope") != resource.Scheme+"://"+resource.Host+"/.default":
+	if r.PostFormValue("scope") != resource.Scheme+"://"+resource.Host+"/.default" {
 		p.refuseToken(w, http.StatusBadRequest, "invalid_scope", "the scope is not Graph's default")
 		return
 	}
 	now := p.now()
 	token, err := sign256(p.key, map[string]any{
-		"aud": resource.Scheme + "://" + resource.Host, "iss": p.Issuer + "/" + p.Tenant + "/", "appid": p.ClientID, "tid": p.Tenant,
+		"aud": resource.Scheme + "://" + resource.Host, "iss": p.Base + "/" + p.Tenant + "/", "appid": p.ClientID, "tid": p.Tenant,
 		"iat": now.Unix(), "exp": now.Add(time.Hour).Unix(), "roles": p.Permissions, "uti": rand.Text(),
 	})
 	if err != nil {

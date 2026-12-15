@@ -57,6 +57,11 @@ func identities(text string) []Identity {
 // account has no identity, so nothing is ever placed in one.
 func place(ctx context.Context, tx *sql.Tx, source, subject string, said Listed, now time.Time) (id, joined int64, err error) {
 	upn := strings.ToLower(said.UPN)
+	if said.Was != "" && said.Was != subject {
+		if joined, err = adopt(ctx, tx, source, said.Was, subject); err != nil {
+			return 0, 0, err
+		}
+	}
 	err = tx.QueryRowContext(ctx, "SELECT user_id FROM user_identity WHERE source = ? AND subject = ?", source, subject).Scan(&id)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, 0, err
@@ -90,6 +95,39 @@ func place(ctx context.Context, tx *sql.Tx, source, subject string, said Listed,
 			sid = CASE WHEN excluded.sid = '' THEN sid ELSE excluded.sid END`,
 		source, subject, id, said.SignIn, upn, said.SID)
 	return id, joined, err
+}
+
+// adopt keeps an identity under the subject its source names the person by
+// now, where the record has it under the one an earlier version read. The
+// source itself says that the two are one account, so nothing is guessed.
+// Where a read has already listed the person under the new subject, in a
+// row of its own, the two rows are joined, and joined says which went.
+func adopt(ctx context.Context, tx *sql.Tx, source, was, subject string) (joined int64, err error) {
+	var old, listed int64
+	err = tx.QueryRowContext(ctx, "SELECT user_id FROM user_identity WHERE source = ? AND subject = ?", source, was).Scan(&old)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	err = tx.QueryRowContext(ctx, "SELECT user_id FROM user_identity WHERE source = ? AND subject = ?", source, subject).Scan(&listed)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		_, err = tx.ExecContext(ctx, "UPDATE user_identity SET subject = ? WHERE source = ? AND subject = ?", subject, source, was)
+	case err == nil:
+		if _, err = tx.ExecContext(ctx, "DELETE FROM user_identity WHERE source = ? AND subject = ?", source, was); err == nil && listed != old {
+			_, joined, err = join(ctx, tx, old, listed)
+		}
+	}
+	if err != nil {
+		return 0, err
+	}
+	// The pair the row was made with follows, so that it names an identity
+	// the row has. Where another row was made with the new pair, it stays as
+	// it is: it finds nothing, and is in nothing's way.
+	_, err = tx.ExecContext(ctx, "UPDATE OR IGNORE user SET subject = ? WHERE source = ? AND subject = ?", subject, source, was)
+	return joined, err
 }
 
 // samePerson returns the one other row that is the person a directory

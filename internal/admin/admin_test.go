@@ -21,6 +21,7 @@ import (
 
 	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/backup"
+	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/media"
 	"github.com/agentoranger/belvedere/internal/oidctest"
 	"github.com/agentoranger/belvedere/internal/settings"
@@ -32,13 +33,18 @@ import (
 )
 
 // The handler tests run the routes behind the real middleware, against a
-// real database in a temporary file and a stand-in identity provider.
+// real database in a temporary file and a stand-in for Entra ID and its
+// tenant.
 
 const (
-	origin   = "https://visitor.example.com"
-	version  = "v1.2.3-abc1234"
-	role     = "Kiosk.Admin"
-	hostRole = "Kiosk.Host"
+	origin  = "https://visitor.example.com"
+	version = "v1.2.3-abc1234"
+	// The stand-in's tenant, the one registration in it, and the two groups
+	// of the tenant whose people may sign in.
+	tenantID   = "7e57ab1e-0000-4000-8000-000000000001"
+	clientID   = "7e57ab1e-0000-4000-8000-000000000002"
+	adminGroup = "7e57ab1e-0000-4000-8000-00000000000a"
+	hostGroup  = "7e57ab1e-0000-4000-8000-00000000000b"
 )
 
 // noon in New York on the test's day.
@@ -50,6 +56,7 @@ type fixture struct {
 	path     string
 	admin    *Handler
 	sources  *auth.Sources
+	m365     *m365.Service
 	handler  http.Handler
 	now      time.Time
 	provider *oidctest.Provider
@@ -78,7 +85,17 @@ type fixture struct {
 	addresses int
 }
 
+// setup is an installation whose registration with Microsoft 365 is set up
+// and whose Entra ID is on.
 func setup(t *testing.T) *fixture {
+	t.Helper()
+	return install(t, true)
+}
+
+// install is an installation as setup makes it, or, not registered, one that
+// knows nothing of Microsoft 365 yet: no registration, no certificate, and
+// Entra ID off.
+func install(t *testing.T, registered bool) *fixture {
 	t.Helper()
 	ctx := t.Context()
 	f := &fixture{t: t, now: start, alerts: &web.Alerts{}, logs: &strings.Builder{}}
@@ -91,14 +108,24 @@ func setup(t *testing.T) *fixture {
 	t.Cleanup(func() { s.Close() })
 	f.store = s
 
-	f.provider, err = oidctest.New("client-id", "client-secret", origin+"/admin/callback")
+	// The tenant: the registration holds the certificate of the key this
+	// installation has, and the two permissions the reads of a group take.
+	// Whoever signs in is in the Administrators' group.
+	f.provider, err = oidctest.New(tenantID, clientID, origin+"/admin/callback")
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.provider.User, f.provider.Roles = "admin@example.com", []string{"Something.Else", role}
+	credential, err := oidctest.Credential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.provider.Certificate = func() []byte { return credential }
+	f.provider.Permissions = []string{oidctest.GroupMemberReadAll, oidctest.UserReadBasicAll}
+	f.provider.Groups = map[string][]oidctest.Member{adminGroup: nil, hostGroup: nil}
+	f.plays("admin@example.com", "", adminGroup)
 	f.idp = httptest.NewTLSServer(f.provider.Handler())
 	t.Cleanup(f.idp.Close)
-	f.provider.Issuer = f.idp.URL
+	f.provider.Base = f.idp.URL
 
 	templates, err := fs.Sub(frontend.Files, "templates")
 	if err != nil {
@@ -121,13 +148,31 @@ func setup(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Entra ID is on, with the stand-in as its provider and two app roles.
-	f.sources, err = auth.New(auth.Options{Root: root, Redirect: func() string { return origin + "/admin/callback" }, Client: f.idp.Client()})
+	// The registration with Microsoft 365 is set up, in a cloud of the
+	// stand-in's two addresses, and Entra ID is on with the two groups.
+	if registered {
+		if err := os.Mkdir(filepath.Join(f.dir, "m365"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(f.dir, "m365", "credential.pem"), credential, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.m365, err = m365.Open(m365.Options{Root: root, Client: f.idp.Client()})
+	if err != nil || f.m365.Fault() != nil {
+		t.Fatal(err, f.m365.Fault())
+	}
+	f.sources, err = auth.New(auth.Options{Root: root, M365: f.m365, Redirect: func() string { return origin + "/admin/callback" }, Client: f.idp.Client()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.sources.Save(auth.Settings{OIDC: auth.OIDC{On: true, Issuer: f.idp.URL, ClientID: "client-id", AdminRole: role, HostRole: hostRole}}, "client-secret", ""); err != nil {
-		t.Fatal(err)
+	if registered {
+		if err := f.m365.Save(m365.Settings{Cloud: m365.Other, Tenant: tenantID, ClientID: clientID, Login: f.provider.Login(), Graph: f.provider.Graph()}); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.sources.Save(auth.Settings{OIDC: auth.OIDC{On: true, AdminGroup: adminGroup, HostGroup: hostGroup}}, ""); err != nil {
+			t.Fatal(err)
+		}
 	}
 	f.settings, err = settings.Load(ctx, s, version)
 	if err != nil {
@@ -151,6 +196,7 @@ func setup(t *testing.T) *fixture {
 	h, err := New(Options{
 		Store:     s,
 		Sources:   f.sources,
+		M365:      f.m365,
 		Passwords: auth.Passwords{Rounds: 1000},
 		Backup:    f.backups,
 		System:    f.system,
@@ -190,6 +236,19 @@ func setup(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	return f
+}
+
+// plays makes the next sign-in through Entra ID an account's, and puts the
+// account in the groups named and in no other.
+func (f *fixture) plays(upn, name string, groups ...string) {
+	f.provider.User, f.provider.Name = upn, name
+	who := oidctest.Person(upn, name)
+	for group, people := range f.provider.Groups {
+		f.provider.Groups[group] = slices.DeleteFunc(people, func(m oidctest.Member) bool { return m.ID == who.ID })
+	}
+	for _, group := range groups {
+		f.provider.Groups[group] = append(f.provider.Groups[group], who)
+	}
 }
 
 // program stands in for the programs the backups start. ssh-keygen makes
@@ -425,12 +484,25 @@ func TestSignInRefuses(t *testing.T) {
 		{name: "a token with another sign-in's nonce",
 			provider: func(p *oidctest.Provider) { p.Nonce = "ANOTHERNONCE" },
 			code:     400, logged: "the nonce is not this sign-in's"},
-		{name: "an account without the admin role",
-			provider: func(p *oidctest.Provider) { p.Roles = []string{"Something.Else"} },
+		{name: "a token that names no object ID",
+			provider: func(p *oidctest.Provider) { p.Nameless = true },
+			code:     400, logged: "the ID token names no object ID"},
+		{name: "an account in another group",
+			provider: func(p *oidctest.Provider) {
+				p.Groups = map[string][]oidctest.Member{adminGroup: nil, "7e57ab1e-0000-4000-8000-00000000000c": {oidctest.Person(p.User, "")}}
+			},
+			code: 403, logged: `"refused":"in neither group"`},
+		{name: "an account in no group",
+			provider: func(p *oidctest.Provider) { p.Groups = nil },
 			code:     403, logged: `"admin":"admin@example.com"`},
-		{name: "an account without any role",
-			provider: func(p *oidctest.Provider) { p.Roles = nil },
-			code:     403, logged: `"admin":"admin@example.com"`},
+		// What is wrong with the registration is nobody's sign-in refused: it
+		// is Microsoft sign-in that is unavailable, for everyone.
+		{name: "a registration whose certificate the tenant was not given",
+			provider: func(p *oidctest.Provider) { p.Certificate = nil },
+			code:     503, logged: "invalid_client"},
+		{name: "a registration without the permission to ask about groups",
+			provider: func(p *oidctest.Provider) { p.Permissions = []string{oidctest.UserReadBasicAll} },
+			code:     503, logged: "Authorization_RequestDenied"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -518,6 +590,12 @@ var adminRoutes = []struct {
 	{"POST", "/admin/users/{id}", "/admin/users/1", admin},
 	{"GET", "/admin/sources", "/admin/sources", admin},
 	{"POST", "/admin/sources", "/admin/sources", admin},
+	{"GET", "/admin/m365", "/admin/m365", admin},
+	{"POST", "/admin/m365", "/admin/m365", admin},
+	{"POST", "/admin/m365/check", "/admin/m365/check", admin},
+	{"POST", "/admin/m365/certificate", "/admin/m365/certificate", admin},
+	{"POST", "/admin/m365/certificate/remove", "/admin/m365/certificate/remove", admin},
+	{"GET", "/admin/m365/certificate.cer", "/admin/m365/certificate.cer", admin},
 	{"GET", "/admin/sites", "/admin/sites", admin},
 	{"POST", "/admin/sites", "/admin/sites", admin},
 	{"POST", "/admin/sites/{code}/remove", "/admin/sites/STL/remove", admin},
@@ -553,7 +631,7 @@ func routeForm() url.Values {
 	return url.Values{"text": {"A new text."}, "site": {"NYC"}, "label": {"Side door"},
 		"schedule": {"daily"}, "time": {"02:30"}, "destination": {"local"}, "confirm": {"visitor.example.com"},
 		"signin": {"mallory"}, "name": {"Mallory"}, "role": {"administrator"}, "password": {"a password of length"},
-		"action": {"disable"}, "factor": {"on"}, "ldap_on": {"on"},
+		"action": {"disable"}, "factor": {"on"}, "ldap_on": {"on"}, "cloud": {"gcchigh"}, "tenant": {"7e57ab1e-0000-4000-8000-0000000000ff"}, "client": {"7e57ab1e-0000-4000-8000-0000000000fe"},
 		"code": {"LAX"}, "zone": {"America/Los_Angeles"}, "organization": {"Mallory and Co"}, "retention": {"1"}, "preset": {"Ember"},
 		"tls": {"1.2"}, "group": {"x25519"}, "names": {"mallory.example.com"}, "hour": {"13"}, "day": {"mon"}, "synchronous": {"NORMAL"}, "cache": {"64"}, "busy": {"9"}, "checkpoint": {"100"}, "welcome": {"Mallory was here"}, "slot": {"logo"}, "background": {"color"}, "color": {"#FF00FF"}}
 }

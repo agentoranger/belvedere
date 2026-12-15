@@ -111,25 +111,53 @@ func repository() {
 	must(server.ListenAndServe())
 }
 
-// idp serves the stand-in provider over HTTPS, under the issuer the kiosk's
-// settings name. It signs in whoever asks as the lab's one admin.
+// entraAddress is where the stand-in for Entra ID and its tenant is.
+var entraAddress = "https://" + net.JoinHostPort(idpHost, idpPort)
+
+// idp serves the stand-in for Entra ID and the tenant behind it over HTTPS,
+// at the two addresses the kiosk's registration names as its cloud's. It
+// signs in whoever asks as the lab's one admin, and its registration holds
+// the certificate a scene uploaded: the file the scene kept.
 func idp() {
-	provider, err := oidctest.New("lab-client", state("client-secret"), "https://"+kioskHost+"/admin/callback")
+	provider, err := oidctest.New(entraTenant, entraClient, "https://"+kioskHost+"/admin/callback")
 	must(err)
-	provider.Issuer = "https://" + net.JoinHostPort(idpHost, idpPort)
-	provider.User = "admin@lab.test"
+	provider.Base = entraAddress
+	provider.User = entraAdmin
 	provider.Name = "Lab Admin"
-	provider.Roles = []string{entraAdmins}
+	provider.Permissions = []string{oidctest.GroupMemberReadAll, oidctest.UserReadBasicAll}
+	provider.Certificate = func() []byte {
+		uploaded, err := os.ReadFile(filepath.Join(lab, "state", entraCertificate))
+		if err != nil {
+			return nil
+		}
+		return uploaded
+	}
+	provider.Groups = map[string][]oidctest.Member{
+		entraAdmins: {oidctest.Person(entraAdmin, "Lab Admin")},
+		// Hal is in Active Directory too, under the same user principal name.
+		entraHosts: {oidctest.Person(adHost+"@lab.test", adHostIs)},
+		// One of the site's people in both directories, and one in this alone.
+		entraSite: {oidctest.Person("alan@lab.test", "Alan Turing"), oidctest.Person("dorothy@lab.test", entraOnly)},
+	}
 	server := &http.Server{Addr: ":" + idpPort, Handler: provider.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	must(server.ListenAndServeTLS(filepath.Join(lab, "pki", "idp.pem"), filepath.Join(lab, "pki", "idp.key")))
 }
 
-// The two app roles of the lab's Entra ID, and the lab's Active Directory:
-// the account the kiosk reads it with, the two groups that may sign in, a
-// group inside each with its people, and the groups a tablet suggests from.
+// The lab's tenant: its ID, the one registration in it, the two groups that
+// may sign in, the group a tablet suggests from, and the file a scene keeps
+// the kiosk's certificate in, which is the upload to the registration. And
+// the lab's Active Directory: the account the kiosk reads it with, the two
+// groups that may sign in, a group inside each with its people, and the
+// groups a tablet suggests from.
 const (
-	entraAdmins = "Admin"
-	entraHosts  = "Host"
+	entraTenant      = "5ca1ab1e-0000-4000-8000-000000000001"
+	entraClient      = "5ca1ab1e-0000-4000-8000-000000000002"
+	entraAdmins      = "5ca1ab1e-0000-4000-8000-00000000000a"
+	entraHosts       = "5ca1ab1e-0000-4000-8000-00000000000b"
+	entraSite        = "5ca1ab1e-0000-4000-8000-00000000000c"
+	entraAdmin       = "admin@lab.test"
+	entraOnly        = "Dorothy Vaughan"
+	entraCertificate = "m365-certificate"
 
 	adBase    = "DC=lab,DC=test"
 	adReader  = "CN=svc-visitor,OU=Service," + adBase
@@ -730,14 +758,16 @@ func first(admin, tablet *browser, kiosk, target string) {
 	p = tablet.get("/api/visits/open")
 	want(!strings.Contains(p.body, second), "the visit staff closed is still on the tablet's list: %s", p.body)
 
-	// The tablet suggests the people of its site's group, the group inside
-	// it included, and the site's Host, and nobody else of the directory.
+	// The tablet suggests the people of its site's groups in both
+	// directories, a group inside one included, and the site's Host, and
+	// nobody else of either directory.
 	p = tablet.get("/")
-	for _, name := range []string{"Alan Turing", "Katherine Johnson", adHostIs} {
+	for _, name := range []string{"Alan Turing", "Katherine Johnson", entraOnly, adHostIs} {
 		want(strings.Contains(p.body, `<option value="`+name+`">`), "the tablet does not suggest %s", name)
 	}
-	want(strings.Contains(p.body, `list="hosts"`) && !strings.Contains(p.body, "Ann Admin") && !strings.Contains(p.body, adGuestOf) && !strings.Contains(p.body, "Nora"),
-		"the tablet suggests someone who is neither of its site's group nor its Host")
+	want(strings.Contains(p.body, `list="hosts"`) && strings.Count(p.body, `<option value="Alan Turing">`) == 1 &&
+		!strings.Contains(p.body, "Ann Admin") && !strings.Contains(p.body, adGuestOf) && !strings.Contains(p.body, "Nora") && !strings.Contains(p.body, "Lab Admin"),
+		"the tablet suggests someone twice, or someone who is neither of its site's groups nor its Host")
 
 	// The head of the chain, after everything this scene wrote.
 	p = admin.post("/admin/verify", url.Values{})
@@ -771,15 +801,48 @@ func first(admin, tablet *browser, kiosk, target string) {
 	say("a guest checked in and out, an expected guest checked in and was checked out by a Host, the tablet suggests its site's people, the record is whole at event %d, and the transport is as designed", seq)
 }
 
+// registration sets up the kiosk's one registration with Microsoft 365
+// through its page, as an Administrator would: the tenant in a cloud of the
+// stand-in's two addresses, a certificate made on the kiosk, and its upload,
+// before which the tenant gives the kiosk nothing.
+func registration(admin *browser) {
+	p := admin.post("/admin/m365", url.Values{
+		"cloud": {"other"}, "tenant": {entraTenant}, "client": {entraClient}, "login": {entraAddress}, "graph": {entraAddress + "/graph"},
+	})
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `role="status">Settings saved.</p>`) && strings.Contains(p.body, "No certificate has been made"),
+		"saving the registration answers %d: %s", p.StatusCode, p.body)
+	// Entra ID has nothing to be reached through yet.
+	p = admin.post("/admin/sources", url.Values{"oidc_on": {"on"}, "oidc_admins": {entraAdmins}})
+	want(p.StatusCode == http.StatusBadRequest && strings.Contains(p.body, "set up the registration on the Microsoft 365 page first"),
+		"Entra ID without a certificate answers %d: %s", p.StatusCode, p.body)
+
+	p = admin.post("/admin/m365/certificate", nil)
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "The certificate was made."), "making the certificate answers %d: %s", p.StatusCode, p.body)
+	p = admin.post("/admin/m365/check", nil)
+	want(p.StatusCode == http.StatusBadGateway && strings.Contains(p.body, "Microsoft does not know this certificate"),
+		"a certificate the tenant was not given answers %d: %s", p.StatusCode, p.body)
+
+	// The upload: what the page hands out is a certificate and no key.
+	p = admin.get("/admin/m365/certificate.cer")
+	want(p.StatusCode == http.StatusOK && strings.HasPrefix(p.body, "-----BEGIN CERTIFICATE-----") && !strings.Contains(p.body, "KEY"),
+		"the certificate's download answers %d: %s", p.StatusCode, p.body)
+	keep(entraCertificate, p.body)
+	p = admin.post("/admin/m365/check", nil)
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Microsoft accepted the certificate.") &&
+		strings.Contains(p.body, "Granted, and not needed while Entra ID is off") && !strings.Contains(p.body, "More than"),
+		"the uploaded certificate answers %d: %s", p.StatusCode, p.body)
+	say("the kiosk made its certificate, and the tenant takes it once it is uploaded")
+}
+
 // sources turns on both sign-in sources through their page, as an
 // Administrator would, and signs in through each.
 func sources(admin *browser, kiosk string) {
 	admin.signIn()
 	p := newBrowser(kiosk, false).get("/admin/login")
 	want(p.StatusCode == http.StatusOK && !strings.Contains(p.body, "Microsoft"), "a new installation offers a sign-in through Microsoft")
+	registration(admin)
 	form := url.Values{
-		"oidc_on": {"on"}, "oidc_issuer": {"https://" + net.JoinHostPort(idpHost, idpPort)}, "oidc_client": {"lab-client"},
-		"oidc_secret": {state("client-secret")}, "oidc_admin": {entraAdmins}, "oidc_host": {entraHosts},
+		"oidc_on": {"on"}, "oidc_admins": {entraAdmins}, "oidc_hosts": {entraHosts}, "oidc_suggest_LAB": {entraSite},
 		"ldap_on": {"on"}, "ldap_host": {adServer}, "ldap_security": {"ldaps"}, "ldap_ca": {readFile(filepath.Join(lab, "pki", "ca.pem"))},
 		"ldap_bind": {adReader}, "ldap_password": {state("reader-password")}, "ldap_base": {adBase},
 		"ldap_admins": {adAdmins}, "ldap_hosts": {adHosts}, "ldap_suggest_LAB": {adSite},
@@ -797,11 +860,23 @@ func sources(admin *browser, kiosk string) {
 	admin.until(time.Minute, "with the directory's alert", func(h health) bool { return slices.Contains(h.Alerts, "directory_failed") })
 	newBrowser(kiosk, true).signInAnew()
 
+	// Both directories are read. The site's people are those of its two
+	// groups, and the one both list is one name.
 	p = admin.post("/admin/sources", form)
-	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Settings saved. Connected to Entra ID. Connected to Active Directory. Found under the search base: Administrators 1, Hosts 2. Members of the suggestion groups: LAB 2."),
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Settings saved. Connected to Entra ID. Found in the groups: Administrators 1, Hosts 1. "+
+		"Connected to Active Directory. Found under the search base: Administrators 1, Hosts 2. Members of the suggestion groups: LAB 3."),
 		"saving the sources answers %d: %s", p.StatusCode, p.body)
-	want(!strings.Contains(p.body, state("client-secret")) && !strings.Contains(p.body, state("reader-password")), "the page shows a secret")
+	want(!strings.Contains(p.body, state("reader-password")), "the page shows a secret")
 	admin.until(time.Minute, "without the directory's alert", func(h health) bool { return !slices.Contains(h.Alerts, "directory_failed") })
+
+	// The registration holds what the sign-in needs and nothing more, and a
+	// person of both directories is one account.
+	p = admin.get("/admin/m365")
+	want(strings.Count(p.body, "<td>Granted</td>") == 2 && !strings.Contains(p.body, "Missing") && !strings.Contains(p.body, "More than"),
+		"the registration's permissions:\n%s", p.body)
+	p = admin.get("/admin/users")
+	want(strings.Count(p.body, "<strong>"+adHostIs+"</strong>") == 1 && strings.Contains(p.body, "<td>Active Directory, Entra ID</td>"),
+		"a Host of both directories is not one account:\n%s", p.body)
 
 	// An Administrator of the directory, through a group inside the group.
 	directoryAdmin := newBrowser(kiosk, true)

@@ -1,7 +1,8 @@
-// Package oidctest is a stand-in for Entra ID: an OpenID Connect provider
-// that signs in whoever asks, as the user and with the roles it was told to,
-// and the tenant of Microsoft 365 behind it, with its token endpoint for a
-// registration and the groups Microsoft Graph lists. The tests use it, and
+// Package oidctest is a stand-in for Entra ID and the tenant of Microsoft
+// 365 behind it, at the addresses Microsoft has them at: an OpenID Connect
+// provider that signs in whoever asks as the account it was told to, a token
+// endpoint that takes a registration's certificate in place of a secret,
+// and the part of Microsoft Graph that lists a group. The tests use it, and
 // so does the lab's end-to-end run. It is never part of the kiosk's binary,
 // and it imports nothing else of this module.
 package oidctest
@@ -11,7 +12,6 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"math/big"
@@ -21,42 +21,37 @@ import (
 	"time"
 )
 
-// Provider is the stand-in. Its exported fields are read at each sign-in, so
-// a test changes them between sign-ins to play another user or a provider
-// that misbehaves.
+// Provider is the stand-in. Its exported fields are read at each request, so
+// a test changes them between sign-ins to play another account, another
+// tenant or a provider that misbehaves.
 type Provider struct {
-	// Issuer is the URL the provider is reached at, set once it is known.
-	Issuer       string
-	ClientID     string
-	ClientSecret string
-	// RedirectURL is the one redirect the client registered.
+	// Base is the address the stand-in is reached at, set once it is known.
+	// Login and Graph are the two addresses of its cloud.
+	Base string
+	// Tenant is the ID of the stand-in's tenant, and ClientID that of the one
+	// registration in it.
+	Tenant   string
+	ClientID string
+	// RedirectURL is the one redirect the registration has.
 	RedirectURL string
-
-	// User and Roles are who the next sign-in is, and Name their display
-	// name, which a token carries only where one is set.
-	User  string
-	Name  string
-	Roles []string
-	// SID is the security identifier of the account in Active Directory that
-	// the next sign-in's account was synchronized from. A token carries the
-	// claim only where one is set, as a registration has to ask for it.
-	SID string
-
-	// The ways the next ID token can be wrong, for the tests of each check.
-	Audience  string // in place of the client's id
-	Nonce     string // in place of the sign-in's own
-	IssuerNow string // in place of Issuer, in the token only
-	Expired   bool
-	Forged    bool // signed with a key the provider does not publish
-
-	// Tenant is the ID of the stand-in's tenant, which the registration is in.
-	Tenant string
 	// Certificate returns, as PEM, the certificates that were uploaded to
 	// the registration. A key among them is passed over. Nil is none.
 	Certificate func() []byte
 	// Permissions are the application permissions the registration was
 	// granted, which a token for Graph names.
 	Permissions []string
+
+	// User is the user principal name of the account the next sign-in is,
+	// and Name its display name, which a token carries only where one is set.
+	// Its object ID is ObjectID's for the name, which is how it is found in
+	// a group.
+	User string
+	Name string
+	// SID is the security identifier of the account in Active Directory that
+	// the next sign-in's account was synchronized from. A token carries the
+	// claim only where one is set, as a registration has to ask for it.
+	SID string
+
 	// Groups are the tenant's groups by their object IDs, each with its
 	// people, those of the groups inside it included.
 	Groups map[string][]Member
@@ -65,9 +60,17 @@ type Provider struct {
 	// first page gives for its second.
 	PageSize int
 	NextLink string
-	// Now is the clock the registration's proof and its tokens are held to;
-	// the computer's when nil.
+	// Now is the clock the registration's proof and its tokens for Graph are
+	// held to; the computer's when nil.
 	Now func() time.Time
+
+	// The ways the next ID token can be wrong, for the tests of each check.
+	Audience  string // in place of the client's id
+	Nonce     string // in place of the sign-in's own
+	IssuerNow string // in place of the tenant's issuer, in the token only
+	Expired   bool
+	Forged    bool // signed with a key the provider does not publish
+	Nameless  bool // without the account's object ID
 
 	key    *rsa.PrivateKey
 	forged *rsa.PrivateKey
@@ -102,27 +105,41 @@ var keys = sync.OnceValues(func() ([2]*rsa.PrivateKey, error) {
 	return pair, nil
 })
 
-// New returns a provider.
-func New(clientID, clientSecret, redirectURL string) (*Provider, error) {
+// New returns the provider of a tenant with one registration in it.
+func New(tenant, clientID, redirectURL string) (*Provider, error) {
 	pair, err := keys()
 	if err != nil {
 		return nil, err
 	}
 	return &Provider{
-		ClientID: clientID, ClientSecret: clientSecret, RedirectURL: redirectURL,
+		Tenant: tenant, ClientID: clientID, RedirectURL: redirectURL,
 		key: pair[0], forged: pair[1], codes: map[string]pending{},
 		seen: map[string]bool{}, tokens: map[string][]string{}, asked: map[string]int{},
 	}, nil
 }
 
-// Handler returns the provider's routes.
+// Login is where the stand-in signs in, and Graph where its Microsoft Graph
+// is: the two addresses of a cloud.
+func (p *Provider) Login() string { return p.Base }
+func (p *Provider) Graph() string { return p.Base + "/graph" }
+
+// Issuer is who the tenant's ID tokens are from.
+func (p *Provider) Issuer() string {
+	return p.Base + "/" + p.Tenant + "/v2.0"
+}
+
+// tokenURL is where the tenant's tokens are given.
+func (p *Provider) tokenURL() string {
+	return p.Base + "/" + p.Tenant + "/oauth2/v2.0/token"
+}
+
+// Handler returns the stand-in's routes.
 func (p *Provider) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /.well-known/openid-configuration", p.configuration)
-	mux.HandleFunc("GET /keys", p.keys)
-	mux.HandleFunc("GET /authorize", p.authorize)
-	mux.HandleFunc("POST /token", p.token)
-	mux.HandleFunc("POST /{tenant}/oauth2/v2.0/token", p.appToken)
+	mux.HandleFunc("GET /{tenant}/v2.0/.well-known/openid-configuration", p.configuration)
+	mux.HandleFunc("GET /{tenant}/discovery/v2.0/keys", p.keys)
+	mux.HandleFunc("GET /{tenant}/oauth2/v2.0/authorize", p.authorize)
+	mux.HandleFunc("POST /{tenant}/oauth2/v2.0/token", p.token)
 	mux.HandleFunc("GET /graph/v1.0/groups/{group}/transitiveMembers/microsoft.graph.user", p.members)
 	mux.HandleFunc("POST /graph/v1.0/users/{person}/checkMemberGroups", p.membership)
 	return mux
@@ -134,16 +151,20 @@ func answer(w http.ResponseWriter, code int, body any) {
 	_ = json.NewEncoder(w).Encode(body)
 }
 
-func (p *Provider) configuration(w http.ResponseWriter, _ *http.Request) {
+func (p *Provider) configuration(w http.ResponseWriter, r *http.Request) {
+	if r.PathValue("tenant") != p.Tenant {
+		http.NotFound(w, r)
+		return
+	}
 	answer(w, http.StatusOK, map[string]any{
-		"issuer":                                p.Issuer,
-		"authorization_endpoint":                p.Issuer + "/authorize",
-		"token_endpoint":                        p.Issuer + "/token",
-		"jwks_uri":                              p.Issuer + "/keys",
+		"issuer":                                p.Issuer(),
+		"authorization_endpoint":                p.Base + "/" + p.Tenant + "/oauth2/v2.0/authorize",
+		"token_endpoint":                        p.tokenURL(),
+		"jwks_uri":                              p.Base + "/" + p.Tenant + "/discovery/v2.0/keys",
 		"response_types_supported":              []string{"code"},
 		"subject_types_supported":               []string{"pairwise"},
 		"id_token_signing_alg_values_supported": []string{"RS256"},
-		"token_endpoint_auth_methods_supported": []string{"client_secret_post", "client_secret_basic"},
+		"token_endpoint_auth_methods_supported": []string{"client_secret_post", "private_key_jwt", "client_secret_basic"},
 		"code_challenge_methods_supported":      []string{"S256"},
 	})
 }
@@ -166,7 +187,7 @@ func (p *Provider) keys(w http.ResponseWriter, _ *http.Request) {
 // a nonce and a PKCE challenge.
 func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	if q.Get("client_id") != p.ClientID || q.Get("redirect_uri") != p.RedirectURL ||
+	if r.PathValue("tenant") != p.Tenant || q.Get("client_id") != p.ClientID || q.Get("redirect_uri") != p.RedirectURL ||
 		q.Get("response_type") != "code" || q.Get("state") == "" || q.Get("nonce") == "" ||
 		q.Get("code_challenge") == "" || q.Get("code_challenge_method") != "S256" {
 		http.Error(w, "the stand-in provider refuses this request: "+r.URL.RawQuery, http.StatusBadRequest)
@@ -180,23 +201,36 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, back, http.StatusFound)
 }
 
-// token trades a code for an ID token, once, for the client that knows the
-// secret and the PKCE verifier.
+// token gives the tenant's tokens to the registration that proves itself
+// with its certificate: an ID token for a sign-in's code, once, where the
+// PKCE verifier is the sign-in's, and a token for Graph in the
+// registration's own name.
 func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
-	id, secret, basic := r.BasicAuth()
-	if basic {
-		// A client form-encodes both before it puts them in the header (RFC
-		// 6749, section 2.3.1), which shows as soon as a secret holds more
-		// than letters and digits.
-		if plain, err := url.QueryUnescape(id); err == nil {
-			id = plain
-		}
-		if plain, err := url.QueryUnescape(secret); err == nil {
-			secret = plain
-		}
-	} else {
-		id, secret = r.PostFormValue("client_id"), r.PostFormValue("client_secret")
+	if r.PathValue("tenant") != p.Tenant {
+		p.refuseToken(w, http.StatusBadRequest, "invalid_request", "the tenant was not found")
+		return
 	}
+	// A secret is what this registration does not have.
+	if _, _, basic := r.BasicAuth(); basic || r.PostFormValue("client_secret") != "" {
+		p.refuseToken(w, http.StatusUnauthorized, "invalid_client", "the registration has no secret")
+		return
+	}
+	if err := p.proved(r); err != nil {
+		p.refuseToken(w, http.StatusUnauthorized, "invalid_client", err.Error())
+		return
+	}
+	switch r.PostFormValue("grant_type") {
+	case "client_credentials":
+		p.appToken(w, r)
+	case "authorization_code":
+		p.idToken(w, r)
+	default:
+		p.refuseToken(w, http.StatusBadRequest, "unsupported_grant_type", "the stand-in gives tokens for a code and for client credentials")
+	}
+}
+
+// idToken trades a sign-in's code for its ID token.
+func (p *Provider) idToken(w http.ResponseWriter, r *http.Request) {
 	code := r.PostFormValue("code")
 	p.mu.Lock()
 	sign, known := p.codes[code]
@@ -204,21 +238,16 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	p.mu.Unlock()
 
 	challenge := sha256.Sum256([]byte(r.PostFormValue("code_verifier")))
-	switch {
-	case id != p.ClientID || subtle.ConstantTimeCompare([]byte(secret), []byte(p.ClientSecret)) != 1:
-		answer(w, http.StatusUnauthorized, map[string]string{"error": "invalid_client"})
-		return
-	case !known || r.PostFormValue("grant_type") != "authorization_code" ||
-		r.PostFormValue("redirect_uri") != p.RedirectURL || encode(challenge[:]) != sign.challenge:
-		answer(w, http.StatusBadRequest, map[string]string{"error": "invalid_grant"})
+	if !known || r.PostFormValue("redirect_uri") != p.RedirectURL || encode(challenge[:]) != sign.challenge {
+		p.refuseToken(w, http.StatusBadRequest, "invalid_grant", "the code is not one to redeem")
 		return
 	}
 
 	now := time.Now()
 	claims := map[string]any{
-		"iss": p.Issuer, "aud": p.ClientID, "sub": "stand-in-" + p.User, "nonce": sign.nonce,
+		"iss": p.Issuer(), "aud": p.ClientID, "sub": "stand-in-" + p.User, "nonce": sign.nonce,
 		"iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(),
-		"preferred_username": p.User, "roles": p.Roles,
+		"tid": p.Tenant, "oid": ObjectID(p.User), "preferred_username": p.User,
 	}
 	if p.Name != "" {
 		claims["name"] = p.Name
@@ -237,6 +266,9 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	}
 	if p.Expired {
 		claims["iat"], claims["exp"] = now.Add(-2*time.Hour).Unix(), now.Add(-time.Hour).Unix()
+	}
+	if p.Nameless {
+		delete(claims, "oid")
 	}
 	key := p.key
 	if p.Forged {

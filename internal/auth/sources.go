@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
-	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"github.com/go-ldap/ldap/v3"
 
 	"github.com/agentoranger/belvedere/internal/certs"
+	"github.com/agentoranger/belvedere/internal/m365"
 )
 
 // The files of the sources, in the data directory. No snapshot of the
@@ -27,8 +27,10 @@ import (
 const (
 	home         = "auth"
 	settingsFile = home + "/settings.json"
-	secretFile   = home + "/oidc-secret"
 	passwordFile = home + "/ldap-password"
+	// The client secret of the versions that signed in to Entra ID with one.
+	// It has no use any more, and a start removes it.
+	oldSecretFile = home + "/oidc-secret"
 )
 
 // The ports of a directory: LDAPS, which is the default, and plain LDAP.
@@ -37,16 +39,19 @@ const (
 	PortLDAP  = 389
 )
 
-// OIDC is Entra ID and this service's registration with it, but for the
-// client secret.
+// OIDC is Entra ID as a sign-in source. The tenant and the registration it
+// is reached through are the installation's one registration with Microsoft
+// 365, which is not set here.
 type OIDC struct {
-	On       bool   `json:"on"`
-	Issuer   string `json:"issuer"`
-	ClientID string `json:"client_id"`
-	// AdminRole and HostRole are the values of the registration's two app
-	// roles. An ID token carries the ones its user holds in its roles claim.
-	AdminRole string `json:"admin_role"`
-	HostRole  string `json:"host_role"`
+	On bool `json:"on"`
+	// AdminGroup and HostGroup are the object IDs of the two groups whose
+	// members, nested ones included, may sign in, each as that role.
+	AdminGroup string `json:"admin_group"`
+	HostGroup  string `json:"host_group"`
+	// Suggest names, for a site's code, the group whose people that site's
+	// tablet suggests for who a guest is visiting. Being in it lets nobody
+	// sign in.
+	Suggest map[string]string `json:"suggest,omitempty"`
 }
 
 // LDAP is Active Directory and the account this service reads it with, but
@@ -134,6 +139,9 @@ type Identity struct {
 type Options struct {
 	// Root is the data directory.
 	Root *os.Root
+	// M365 is the registration Entra ID is reached through. Without one,
+	// Entra ID is off whatever the settings say.
+	M365 *m365.Service
 	// Redirect returns this service's /admin/callback, as registered. It is
 	// asked at every use, so it follows the public address; nil is none.
 	Redirect func() string
@@ -145,6 +153,7 @@ type Options struct {
 // Active Directory. The local accounts need no setting up and are not here.
 type Sources struct {
 	root     *os.Root
+	m365     *m365.Service
 	redirect func() string
 	client   *http.Client
 
@@ -163,14 +172,16 @@ type Sources struct {
 
 	mu       sync.Mutex
 	settings Settings
-	// provider is Entra ID's configuration, read when the first user signs
-	// in through it and forgotten when the settings change.
+	// provider is the configuration of the tenant issuer names, read when
+	// the first user signs in through it and forgotten when the settings
+	// change.
 	provider *oidc.Provider
+	issuer   string
 }
 
 // New reads the stored settings, or starts with both sources off.
 func New(o Options) (*Sources, error) {
-	s := &Sources{root: o.Root, redirect: o.Redirect, client: o.Client}
+	s := &Sources{root: o.Root, m365: o.M365, redirect: o.Redirect, client: o.Client}
 	if s.redirect == nil {
 		s.redirect = func() string { return "" }
 	}
@@ -181,6 +192,9 @@ func New(o Options) (*Sources, error) {
 	if err := s.root.MkdirAll(home, 0o700); err != nil {
 		return nil, fmt.Errorf("sign-in sources: %w", err)
 	}
+	if err := s.root.Remove(oldSecretFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("sign-in sources: %w", err)
+	}
 	body, err := s.root.ReadFile(settingsFile)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -188,8 +202,14 @@ func New(o Options) (*Sources, error) {
 	case err == nil:
 		err = json.Unmarshal(body, &s.settings)
 	}
+	// A file of a version that knew Entra ID by an issuer and two app roles
+	// names no group. Entra ID is off until its groups are named, and what
+	// the file says of Active Directory stands.
+	if s.settings.OIDC.AdminGroup == "" {
+		s.settings.OIDC.On = false
+	}
 	if err == nil {
-		err = s.settings.check(s.HasSecret(), s.HasPassword())
+		err = s.settings.check(s.HasPassword())
 	}
 	if err != nil {
 		// Settings that cannot be read or are not whole stop no start: the
@@ -219,18 +239,13 @@ func (s *Sources) RedirectURL() string {
 	return s.redirect()
 }
 
-// secret reads one of the two secrets. Nothing outside this package gets it.
+// secret reads the one secret. Nothing outside this package gets it.
 func (s *Sources) secret(name string) string {
 	body, err := s.root.ReadFile(name)
 	if err != nil {
 		return ""
 	}
 	return string(body)
-}
-
-// HasSecret reports whether Entra ID's client secret is stored.
-func (s *Sources) HasSecret() bool {
-	return s.secret(secretFile) != ""
 }
 
 // HasPassword reports whether the directory account's password is stored.
@@ -254,16 +269,14 @@ func (s *Sources) write(name string, body []byte) error {
 	return s.root.Rename(fresh, name)
 }
 
-// Save checks and stores the settings. A secret is stored when one is
-// given, and the stored one stays when none is.
-func (s *Sources) Save(settings Settings, secret, password string) error {
+// Save checks and stores the settings. The directory account's password is
+// stored when one is given, and the stored one stays when none is.
+func (s *Sources) Save(settings Settings, password string) error {
 	s.saving.Lock()
 	defer s.saving.Unlock()
 	settings = settings.tidy()
-	for _, given := range []string{secret, password} {
-		if len(given) > 1024 || !utf8.ValidString(given) || strings.ContainsFunc(given, unicode.IsControl) {
-			return Problem("A secret must be one line of at most 1,024 characters.")
-		}
+	if len(password) > 1024 || !utf8.ValidString(password) || strings.ContainsFunc(password, unicode.IsControl) {
+		return Problem("A password must be one line of at most 1,024 characters.")
 	}
 	// The authority's certificate is taken as it comes out of any tool, with
 	// its line endings and its bag attributes, and stored as plain PEM.
@@ -274,14 +287,16 @@ func (s *Sources) Save(settings Settings, secret, password string) error {
 		}
 		settings.LDAP.CA = strings.TrimSpace(clean)
 	}
-	if err := settings.check(secret != "" || s.HasSecret(), password != "" || s.HasPassword()); err != nil {
+	if err := settings.check(password != "" || s.HasPassword()); err != nil {
 		return err
 	}
-	for name, given := range map[string]string{secretFile: secret, passwordFile: password} {
-		if given != "" {
-			if err := s.write(name, []byte(given)); err != nil {
-				return fmt.Errorf("sign-in sources: store a secret: %w", err)
-			}
+	// Turned on, Entra ID has to have something to be reached through.
+	if settings.OIDC.On && !s.Registered() {
+		return Problem("Entra ID: set up the registration on the Microsoft 365 page first.")
+	}
+	if password != "" {
+		if err := s.write(passwordFile, []byte(password)); err != nil {
+			return fmt.Errorf("sign-in sources: store the password: %w", err)
 		}
 	}
 	body, err := json.MarshalIndent(settings, "", "  ")
@@ -297,27 +312,36 @@ func (s *Sources) Save(settings Settings, secret, password string) error {
 	return nil
 }
 
-// tidy trims what was typed and fills in the port a directory has by
+// suggested returns the groups of the sites as the settings keep them:
+// trimmed, without the sites that have no group, and in a map of the
+// settings' own, since the one passed in is the caller's.
+func suggested(typed map[string]string, tidy func(string) string) map[string]string {
+	groups := map[string]string{}
+	for site, group := range typed {
+		if group = tidy(group); group != "" {
+			groups[site] = group
+		}
+	}
+	if len(groups) == 0 {
+		return nil
+	}
+	return groups
+}
+
+// tidy trims what was typed, writes Entra ID's object IDs in small letters,
+// as Microsoft answers with them, and fills in the port a directory has by
 // default: 636, or 389 for the plain LDAP that was asked for.
 func (s Settings) tidy() Settings {
 	for _, field := range []*string{
-		&s.OIDC.Issuer, &s.OIDC.ClientID, &s.OIDC.AdminRole, &s.OIDC.HostRole,
+		&s.OIDC.AdminGroup, &s.OIDC.HostGroup,
 		&s.LDAP.Host, &s.LDAP.CA, &s.LDAP.BindDN, &s.LDAP.BaseDN, &s.LDAP.AdminGroup, &s.LDAP.HostGroup,
 	} {
 		*field = strings.TrimSpace(*field)
 	}
-	s.OIDC.Issuer = strings.TrimSuffix(s.OIDC.Issuer, "/")
-	// The map is the caller's: the settings get one of their own, without
-	// the sites that have no group.
-	groups := map[string]string{}
-	for site, group := range s.LDAP.Suggest {
-		if group = strings.TrimSpace(group); group != "" {
-			groups[site] = group
-		}
-	}
-	if s.LDAP.Suggest = groups; len(groups) == 0 {
-		s.LDAP.Suggest = nil
-	}
+	object := func(typed string) string { return strings.ToLower(strings.TrimSpace(typed)) }
+	s.OIDC.AdminGroup, s.OIDC.HostGroup = object(s.OIDC.AdminGroup), object(s.OIDC.HostGroup)
+	s.OIDC.Suggest = suggested(s.OIDC.Suggest, object)
+	s.LDAP.Suggest = suggested(s.LDAP.Suggest, strings.TrimSpace)
 	if s.LDAP.Port == 0 {
 		s.LDAP.Port = PortLDAPS
 		if s.LDAP.Plain {
@@ -327,29 +351,24 @@ func (s Settings) tidy() Settings {
 	return s
 }
 
-var (
-	hostName = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
-	roleName = regexp.MustCompile(`^[!-~]{1,120}$`)
-)
+var hostName = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
 
 // check says what is wrong with the settings. A source that is off may be
 // half filled in: only what is on has to be whole.
-func (s Settings) check(hasSecret, hasPassword bool) error {
+func (s Settings) check(hasPassword bool) error {
 	if o := s.OIDC; o.On {
-		u, err := url.Parse(o.Issuer)
 		switch {
-		case err != nil || u.Scheme != "https" || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || len(o.Issuer) > 512:
-			return Problem("Entra ID: the issuer must be an https address, such as https://login.microsoftonline.com/TENANT-ID/v2.0.")
-		case o.ClientID == "" || len(o.ClientID) > 255 || strings.ContainsFunc(o.ClientID, unicode.IsSpace):
-			return Problem("Entra ID: the client ID is required.")
-		case !hasSecret:
-			return Problem("Entra ID: the client secret is required.")
-		case !roleName.MatchString(o.AdminRole):
-			return Problem("Entra ID: the Administrators' app role value is required, without spaces.")
-		case o.HostRole != "" && !roleName.MatchString(o.HostRole):
-			return Problem("Entra ID: the Hosts' app role value must not contain spaces.")
-		case o.HostRole == o.AdminRole:
-			return Problem("Entra ID: the two app role values must differ.")
+		case !m365.Identifier(o.AdminGroup):
+			return Problem("Entra ID: the Administrators' group is required, by its object ID: 32 letters and digits in five groups.")
+		case o.HostGroup != "" && !m365.Identifier(o.HostGroup):
+			return Problem("Entra ID: the Hosts' group must be an object ID.")
+		case o.HostGroup == o.AdminGroup:
+			return Problem("Entra ID: the two groups must differ.")
+		}
+		for site, group := range o.Suggest {
+			if !m365.Identifier(group) {
+				return Problem("Entra ID: the group suggested at " + site + " must be an object ID.")
+			}
 		}
 	}
 	if l := s.LDAP; l.On {

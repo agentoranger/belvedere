@@ -17,6 +17,9 @@ const (
 	BackupFailed        = "backup_failed"
 	DefaultPassword     = "default_password"
 	DirectoryFailed     = "directory_failed"
+	// The certificate of the registration with Microsoft 365, which is not
+	// the one the web server serves.
+	M365CertificateExpiring = "m365_certificate_expiring"
 )
 
 // Alerts is the set of alerts that are raised now. The zero value is ready.

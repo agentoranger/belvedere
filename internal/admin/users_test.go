@@ -15,6 +15,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/backup"
 	"github.com/agentoranger/belvedere/internal/media"
+	"github.com/agentoranger/belvedere/internal/oidctest"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/web"
 )
@@ -753,7 +754,7 @@ func TestAUserOfEntraIDIsKeptAndCanBeDisabled(t *testing.T) {
 	ctx := t.Context()
 	f.local("boss", store.RoleAdministrator)
 	session := f.signIn()
-	user, err := f.store.UserBySubject(ctx, store.SourceOIDC, "stand-in-admin@example.com")
+	user, err := f.store.UserBySubject(ctx, store.SourceOIDC, oidctest.ObjectID("admin@example.com"))
 	if err != nil || user.Name != "admin@example.com" || !user.Administrator() || user.Password != "" || user.MustChange {
 		t.Fatalf("the user of the first sign-in: %+v, %v", user, err)
 	}

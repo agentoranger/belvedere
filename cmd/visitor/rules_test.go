@@ -49,7 +49,7 @@ func TestImportDirection(t *testing.T) {
 		"brand":       {},
 		"web":         {},
 		"backup":      {},
-		"auth":        {"internal/certs"},
+		"auth":        {"internal/certs", "internal/m365"},
 		"m365":        {"internal/certs"},
 		"certs":       {"internal/brand"},
 		"system":      {"internal/certs"},
@@ -63,7 +63,7 @@ func TestImportDirection(t *testing.T) {
 		"media":       {},
 		"settings":    {"internal/brand", "internal/visit", "internal/store", "internal/web", "internal/media"},
 		"kiosk":       {"internal/brand", "internal/visit", "internal/store", "internal/notify", "internal/web", "internal/settings", "internal/media"},
-		"admin":       {"internal/brand", "internal/visit", "internal/store", "internal/web", "internal/backup", "internal/auth", "internal/settings", "internal/certs", "internal/system", "internal/media"},
+		"admin":       {"internal/brand", "internal/visit", "internal/store", "internal/web", "internal/backup", "internal/auth", "internal/settings", "internal/certs", "internal/system", "internal/media", "internal/m365"},
 	}
 	dirs, err := os.ReadDir("../../internal")
 	if err != nil {

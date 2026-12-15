@@ -48,14 +48,14 @@ func setup(t *testing.T, credential bool) *fixture {
 	t.Helper()
 	f := &fixture{t: t, dir: t.TempDir(), now: time.Now()}
 	var err error
-	if f.provider, err = oidctest.New(client, "", ""); err != nil {
+	if f.provider, err = oidctest.New(tenant, client, ""); err != nil {
 		t.Fatal(err)
 	}
-	f.provider.Tenant, f.provider.Now = tenant, func() time.Time { return f.now }
+	f.provider.Now = func() time.Time { return f.now }
 	f.provider.Permissions = []string{oidctest.UserReadBasicAll, oidctest.GroupMemberReadAll}
 	f.idp = httptest.NewTLSServer(f.provider.Handler())
 	t.Cleanup(f.idp.Close)
-	f.provider.Issuer = f.idp.URL
+	f.provider.Base = f.idp.URL
 	if credential {
 		pair, err := oidctest.Credential()
 		if err != nil {

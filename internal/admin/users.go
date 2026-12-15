@@ -58,12 +58,12 @@ type usersPage struct {
 	MinPass int
 	// The create form, brought back after a refusal.
 	SignIn, Name, Role string
-	// Sync is true while Active Directory is on and can be read.
+	// Sync is true while a directory is on and can be read.
 	Sync bool
 }
 
 func (h *Handler) usersData(r *http.Request, self store.User) (usersPage, error) {
-	page := usersPage{MinPass: auth.MinPassword, Role: store.RoleHost, Sync: h.sources.Settings().LDAP.On}
+	page := usersPage{MinPass: auth.MinPassword, Role: store.RoleHost, Sync: len(h.directories()) > 0}
 	list, err := h.store.Users(r.Context())
 	if err != nil {
 		return page, err

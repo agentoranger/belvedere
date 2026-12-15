@@ -18,11 +18,13 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/backup"
 	"github.com/agentoranger/belvedere/internal/brand"
+	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/settings"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/system"
@@ -90,6 +92,9 @@ type Options struct {
 	Store Store
 	// Sources are the sign-in sources an Administrator sets up.
 	Sources *auth.Sources
+	// M365 is the one registration with Microsoft 365, which Entra ID is
+	// reached through.
+	M365 *m365.Service
 	// Passwords hashes and checks the local accounts' passwords.
 	Passwords auth.Passwords
 	// Settings are what an Administrator set on the staff pages: the sites,
@@ -123,7 +128,11 @@ type Handler struct {
 	system    *system.Desk
 	restart   func()
 	sources   *auth.Sources
+	m365      *m365.Service
 	passwords auth.Passwords
+	// faulty names the directories the last read failed for, in the words
+	// of the alert that says so.
+	faulty atomic.Value
 	// byName and byAddress count the sign-ins with a password.
 	byName, byAddress *web.Limiter
 	// byAccount counts what a signed-in account tries that needs its password
@@ -150,12 +159,16 @@ func New(o Options) (*Handler, error) {
 	if o.Sources == nil {
 		return nil, errors.New("admin: no sign-in sources")
 	}
+	if o.M365 == nil {
+		return nil, errors.New("admin: no registration with Microsoft 365")
+	}
 	h := &Handler{
 		store:     o.Store,
 		backup:    o.Backup,
 		system:    o.System,
 		restart:   o.Restart,
 		sources:   o.Sources,
+		m365:      o.M365,
 		passwords: o.Passwords,
 		byName:    web.NewLimiter(signInsPerName, signInWindow),
 		byAddress: web.NewLimiter(signInsPerAddress, signInWindow),
@@ -242,6 +255,12 @@ func (h *Handler) routes() []route {
 		{pattern: "POST /admin/users/{id}", needs: admin, run: h.changeUser},
 		{pattern: "GET /admin/sources", needs: admin, run: h.sourcesPage},
 		{pattern: "POST /admin/sources", needs: admin, run: h.saveSources},
+		{pattern: "GET /admin/m365", needs: admin, run: h.registrationPage},
+		{pattern: "POST /admin/m365", needs: admin, run: h.saveRegistration},
+		{pattern: "POST /admin/m365/check", needs: admin, run: h.checkRegistration},
+		{pattern: "POST /admin/m365/certificate", needs: admin, run: h.makeProof},
+		{pattern: "POST /admin/m365/certificate/remove", needs: admin, run: h.dropProof},
+		{pattern: "GET /admin/m365/certificate.cer", needs: admin, run: h.downloadProof},
 		{pattern: "GET /admin/sites", needs: admin, run: h.sitesPage},
 		{pattern: "POST /admin/sites", needs: admin, run: h.saveSite},
 		{pattern: "POST /admin/sites/{code}/remove", needs: admin, run: h.removeSite},
@@ -386,14 +405,27 @@ type view struct {
 	Page any
 }
 
-// The banner's words for each alert code.
+// The banner's words for each alert code but the directories', which names
+// the directory.
 var alertWords = map[string]string{
-	web.ChainBroken:         "The record failed verification. Run Verify for details.",
-	web.UpdateFailed:        "The last update failed. See the Updates page.",
-	web.CertificateExpiring: "The certificate expires within 30 days. Replace it on the TLS Certificate page.",
-	web.BackupFailed:        "The last backup failed. See the Backups page.",
-	web.DefaultPassword:     "An Administrator account still has its initial password. It must be changed at the next sign-in.",
-	web.DirectoryFailed:     "The last Active Directory lookup failed, or one of its servers did not answer. Sync Active Directory on the Sign-in page to try again.",
+	web.ChainBroken:             "The record failed verification. Run Verify for details.",
+	web.UpdateFailed:            "The last update failed. See the Updates page.",
+	web.CertificateExpiring:     "The certificate expires within 30 days. Replace it on the TLS Certificate page.",
+	web.BackupFailed:            "The last backup failed. See the Backups page.",
+	web.DefaultPassword:         "An Administrator account still has its initial password. It must be changed at the next sign-in.",
+	web.M365CertificateExpiring: "The Microsoft 365 certificate expires within 30 days. Make the next one on the Microsoft 365 page.",
+}
+
+// alertSays returns the banner's words for an alert.
+func (h *Handler) alertSays(code string) string {
+	if code != web.DirectoryFailed {
+		return alertWords[code]
+	}
+	which, _ := h.faulty.Load().(string)
+	if which == "" {
+		which = "a directory"
+	}
+	return "The last read of " + which + " failed, or a server did not answer. Sync directories on the Sign-in page to try again."
 }
 
 // render writes a page that was asked for, under the title the table of
@@ -435,7 +467,7 @@ func (h *Handler) show(w http.ResponseWriter, r *http.Request, code int, name, t
 		v.Notice = h.backup.Notice()
 		v.Undecided = undecided(now)
 		for _, alert := range h.alerts.List() {
-			v.Alerts = append(v.Alerts, alertWords[alert])
+			v.Alerts = append(v.Alerts, h.alertSays(alert))
 		}
 	}
 	err := h.pages.Write(w, code, func(out io.Writer) error {

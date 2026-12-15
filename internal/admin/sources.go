@@ -14,36 +14,40 @@ import (
 
 	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/certs"
+	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/visit"
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// sourcesPage is the page of the sign-in sources. The two secrets are never
-// on it: only whether each is stored.
+// sourcesPage is the page of the sign-in sources. The directory account's
+// password is never on it: only whether one is stored.
 type sourcesPage struct {
 	auth.Settings
-	HasSecret   bool
 	HasPassword bool
 	// Port is the directory's port where it is not the usual one of the
 	// chosen connection, and empty where it is.
 	Port string
-	// Suggest is, for each configured site, the directory group whose people
-	// that site's tablet suggests.
+	// Suggest is, for each configured site, the groups whose people that
+	// site's tablet suggests.
 	Suggest []siteGroup
-	// Redirect is the address to register with Entra ID.
-	Redirect string
+	// Registered is true while there is a registration with Microsoft 365
+	// for Entra ID to be reached through, and Returns while there is a
+	// public address for Entra ID to send a sign-in back to.
+	Registered, Returns bool
 	// Authorities are the certificates the directory's own is checked
 	// against, as they are stored.
 	Authorities []trusted
-	// Sync is true while Active Directory is on, as stored, and can be read.
+	// Sync is true while a directory is on, as stored, and can be read.
 	Sync bool
 }
 
-// siteGroup is a site and the directory group its tablet's names are read
-// from.
+// siteGroup is a site and the two groups its tablet's names are read from:
+// Entra ID's by its object ID, and Active Directory's by its distinguished
+// name.
 type siteGroup struct {
 	Site  string
+	Entra string
 	Group string
 }
 
@@ -53,8 +57,8 @@ type trusted struct{ Subject, Until string }
 
 func (h *Handler) sourcesData(settings auth.Settings) sourcesPage {
 	page := sourcesPage{
-		Settings: settings, HasSecret: h.sources.HasSecret(), HasPassword: h.sources.HasPassword(),
-		Redirect: h.sources.RedirectURL(), Sync: h.sources.Settings().LDAP.On,
+		Settings: settings, HasPassword: h.sources.HasPassword(),
+		Registered: h.sources.Registered(), Returns: h.sources.RedirectURL() != "", Sync: len(h.directories()) > 0,
 	}
 	if _, list, err := certs.Authorities([]byte(settings.LDAP.CA), h.now()); err == nil {
 		for _, authority := range list {
@@ -63,7 +67,7 @@ func (h *Handler) sourcesData(settings auth.Settings) sourcesPage {
 		}
 	}
 	for _, site := range h.settings.Get().Sites {
-		page.Suggest = append(page.Suggest, siteGroup{Site: site.Code, Group: settings.LDAP.Suggest[site.Code]})
+		page.Suggest = append(page.Suggest, siteGroup{Site: site.Code, Entra: settings.OIDC.Suggest[site.Code], Group: settings.LDAP.Suggest[site.Code]})
 	}
 	usual := auth.PortLDAPS
 	if settings.LDAP.Plain {
@@ -95,19 +99,17 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 	field := func(name string) string { return strings.TrimSpace(r.PostFormValue(name)) }
 	settings := auth.Settings{
 		RequireFactor: field("factor") != "",
-		OIDC: auth.OIDC{
-			On: field("oidc_on") != "", Issuer: field("oidc_issuer"), ClientID: field("oidc_client"),
-			AdminRole: field("oidc_admin"), HostRole: field("oidc_host"),
-		},
+		OIDC:          auth.OIDC{On: field("oidc_on") != "", AdminGroup: field("oidc_admins"), HostGroup: field("oidc_hosts")},
 		LDAP: auth.LDAP{
 			On: field("ldap_on") != "", Host: field("ldap_host"), Secondary: field("ldap_secondary"), Plain: field("ldap_security") == "plain",
 			CA: field("ldap_ca"), BindDN: field("ldap_bind"), BaseDN: field("ldap_base"),
 			AdminGroup: field("ldap_admins"), HostGroup: field("ldap_hosts"),
 		},
 	}
-	// A group for each configured site, and for no other.
-	settings.LDAP.Suggest = map[string]string{}
+	// A group of each directory for each configured site, and for no other.
+	settings.OIDC.Suggest, settings.LDAP.Suggest = map[string]string{}, map[string]string{}
 	for _, site := range h.settings.Get().Sites {
+		settings.OIDC.Suggest[site.Code] = field("oidc_suggest_" + site.Code)
 		settings.LDAP.Suggest[site.Code] = field("ldap_suggest_" + site.Code)
 	}
 	// No port is the usual one of the connection; one that is no number is
@@ -121,7 +123,7 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 		slog.Bool("active_directory", settings.LDAP.On), slog.Bool("plain_ldap", settings.LDAP.On && settings.LDAP.Plain),
 		slog.Bool("require_factor", settings.RequireFactor))
 
-	err := h.sources.Save(settings, r.PostFormValue("oidc_secret"), r.PostFormValue("ldap_password"))
+	err := h.sources.Save(settings, r.PostFormValue("ldap_password"))
 	if problem, ok := wordsOf[auth.Problem](err); ok {
 		web.Note(ctx, slog.String("refused", problem))
 		h.reply(w, r, http.StatusBadRequest, "sources", user, h.sourcesData(settings), problem)
@@ -138,11 +140,10 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 	page := h.sourcesData(h.sources.Settings())
 	code, said := http.StatusOK, []string{"Settings saved."}
 	if page.OIDC.On {
+		// The read below asks Microsoft Graph; this asks what a sign-in asks.
 		if err := h.sources.Reach(ctx); err != nil {
 			web.Note(ctx, slog.String("entra_id_error", err.Error()))
-			code, said = http.StatusBadGateway, append(said, "Entra ID did not respond at that issuer. Microsoft sign-in is unavailable.")
-		} else {
-			said = append(said, "Connected to Entra ID.")
+			code, said = http.StatusBadGateway, append(said, "Entra ID did not respond. Microsoft sign-in is unavailable.")
 		}
 	}
 	found, answered := h.directorySaid(ctx)
@@ -152,27 +153,21 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 	h.reply(w, r, code, "sources", user, page, strings.Join(append(said, found...), " "))
 }
 
-// directorySaid reads Active Directory now, as the day's read does, and
-// says what the read found in words for a page. Its second answer is
-// whether the directory answered.
+// directorySaid reads the directories now, as the day's read does, and says
+// what the read found in words for a page. Its second answer is whether
+// every directory answered.
 func (h *Handler) directorySaid(ctx context.Context) ([]string, bool) {
-	l := h.sources.Settings().LDAP
 	read, err := h.ReadDirectory(ctx)
 	var said []string
 	if err != nil {
 		web.Note(ctx, slog.String("directory_error", err.Error()))
 	}
-	switch {
-	case err != nil && len(read.Silent) == 0:
-		said = append(said, directoryWords(err))
-	case l.On && l.HostGroup != "":
-		said = append(said, fmt.Sprintf("Connected to Active Directory. Found under the search base: Administrators %d, Hosts %d.", read.Administrators, read.Hosts))
-	case l.On:
-		said = append(said, fmt.Sprintf("Connected to Active Directory. Found under the search base: Administrators %d.", read.Administrators))
+	for _, source := range read.Sources {
+		said = append(said, source.words())
 	}
 	if read.Joined > 0 {
 		web.Note(ctx, slog.Int("joined_users", read.Joined))
-		said = append(said, fmt.Sprintf("Joined with the account the same person has from Entra ID: %d.", read.Joined))
+		said = append(said, fmt.Sprintf("Joined with the account the same person has from the other directory: %d.", read.Joined))
 	}
 	if len(read.Suggested) > 0 {
 		groups := make([]string, len(read.Suggested))
@@ -187,12 +182,12 @@ func (h *Handler) directorySaid(ctx context.Context) ([]string, bool) {
 	return said, err == nil
 }
 
-// syncDirectory is the Sync Active Directory button of the Users and the
-// Sign-in page: the day's read, now, and what it found. Each page answers
-// with itself.
+// syncDirectory is the Sync directories button of the Users and the Sign-in
+// page: the day's read, now, and what it found. Each page answers with
+// itself.
 func (h *Handler) syncDirectory(w http.ResponseWriter, r *http.Request) (int, string) {
-	if !h.sources.Settings().LDAP.On {
-		return http.StatusConflict, "Active Directory sign-in is off."
+	if len(h.directories()) == 0 {
+		return http.StatusConflict, "No directory is on."
 	}
 	bePatient(w)
 	web.Note(r.Context(), slog.String("sources", "sync"))
@@ -203,13 +198,26 @@ func (h *Handler) syncDirectory(w http.ResponseWriter, r *http.Request) (int, st
 	return http.StatusOK, strings.Join(said, " ")
 }
 
-// directoryWords says what was wrong with a read of the directory, in
-// words for the page. What the directory itself said is in the log.
-func directoryWords(err error) string {
-	if errors.Is(err, auth.ErrTooMany) {
-		return fmt.Sprintf("Connected to Active Directory, but a group has more than %d members. Its previous list is kept.", auth.MaxPeople)
+// words says what a read of one directory came to, for the page. What the
+// directory itself said is in the log.
+func (s SourceRead) words() string {
+	found := "under the search base"
+	if s.Source == store.SourceOIDC {
+		found = "in the groups"
 	}
-	return "Active Directory sign-in is unavailable: " + whyNot(err)
+	switch {
+	case errors.Is(s.Err, errTogether):
+		return fmt.Sprintf("Connected to %s, but the groups of a site have more than %d people together. The site's previous list is kept.", s.Label, store.MaxSuggested)
+	case errors.Is(s.Err, auth.ErrTooMany):
+		return fmt.Sprintf("Connected to %s, but a group has more than %d members. Its previous list is kept.", s.Label, auth.MaxPeople)
+	case s.Err != nil && s.Source == store.SourceOIDC:
+		return "Entra ID could not be read: " + whyNotMicrosoft(s.Err)
+	case s.Err != nil:
+		return "Active Directory sign-in is unavailable: " + whyNot(s.Err)
+	case s.HostGroup:
+		return fmt.Sprintf("Connected to %s. Found %s: Administrators %d, Hosts %d.", s.Label, found, s.Administrators, s.Hosts)
+	}
+	return fmt.Sprintf("Connected to %s. Found %s: Administrators %d.", s.Label, found, s.Administrators)
 }
 
 // whyNot says why the directory, or one server of it, did not answer.
@@ -223,23 +231,56 @@ func whyNot(err error) string {
 	return "it could not be reached or refused the search."
 }
 
-// Directory is what a read of Active Directory found.
+// whyNotMicrosoft says why a group of the tenant was not read.
+func whyNotMicrosoft(err error) string {
+	refused, isRefused := errors.AsType[*m365.Refused](err)
+	switch {
+	case errors.Is(err, auth.ErrOff):
+		return "the registration on the Microsoft 365 page is not set up."
+	case isRefused && refused.Status == http.StatusForbidden:
+		return "the registration lacks a permission. See the Microsoft 365 page."
+	case isRefused && refused.Status == http.StatusNotFound:
+		return "the tenant has no group of that object ID."
+	case isRefused:
+		return "Microsoft refused the registration. See the Microsoft 365 page."
+	}
+	return "Microsoft did not answer."
+}
+
+// errTogether: the groups a site has in the two directories hold more
+// people together than a tablet suggests.
+var errTogether = errors.New("the site's groups have too many people together")
+
+// Directory is what a read of the directories found.
 type Directory struct {
-	// Administrators and Hosts are how many people the two groups gave each
-	// role. Someone in both is an Administrator and counts as one.
-	Administrators, Hosts int
+	// Sources is what each directory that is on gave, Entra ID first.
+	Sources []SourceRead
 	// Joined is how many rows went because the read showed each to be a
 	// person the record already had under another source.
 	Joined int
-	// Silent is, by its name, why a server of the directory did not answer
+	// Silent is, by its name, why a server of Active Directory did not answer
 	// while the other did and the read was made.
 	Silent map[string]error
-	// Suggested is, for each site whose group was read, how many people a
-	// tablet there suggests from it.
+	// Suggested is, for each site whose groups were read, how many people a
+	// tablet there suggests from them.
 	Suggested []SitePeople
 }
 
-// SitePeople is a site and how many people its group has.
+// SourceRead is what the read of one directory came to.
+type SourceRead struct {
+	// Source is the directory as the record names it, and Label as a page
+	// does.
+	Source, Label string
+	// Administrators and Hosts are how many people the two groups gave each
+	// role. Someone in both is an Administrator and counts as one. HostGroup
+	// is false where no Hosts' group is named.
+	Administrators, Hosts int
+	HostGroup             bool
+	// Err is why the directory, or a group of it, was not read.
+	Err error
+}
+
+// SitePeople is a site and how many people its groups have.
 type SitePeople struct {
 	Site   string
 	People int
@@ -264,8 +305,8 @@ func named(name, other string) string {
 var securityIdentifier = regexp.MustCompile(`^S-1(-[0-9]{1,20}){2,16}$`)
 
 // known is what a source said of a person, as the record keeps it: both
-// names held to the rule of a typed line, and the two values that tie a
-// person's directories together taken whole or not at all, since a value
+// names held to the rule of a typed line, and the values that tie a
+// person's identities together taken whole or not at all, since a value
 // that was cut would be somebody else's.
 func known(p auth.Person, role string) store.Listed {
 	listed := store.Listed{Name: named(p.Name, p.Subject), SignIn: named(p.SignIn, ""), Role: role}
@@ -275,68 +316,119 @@ func known(p auth.Person, role string) store.Listed {
 	if securityIdentifier.MatchString(p.SID) {
 		listed.SID = p.SID
 	}
+	if was, ok := visit.Line(p.Was); ok && len(was) <= 255 {
+		listed.Was = was
+	}
 	return listed
 }
 
-// ReadDirectory brings what the record knows of Active Directory up to
-// date. The people of the two groups become users before they first sign
-// in, so that the Users page shows who can and an Administrator can give a
-// Host its sites, and the people of each site's suggestion group become the
-// names that site's tablet suggests. The scheduler runs it once a day and
-// the sources page after every save. A read that fails leaves what the last
-// one found and raises the alert; a site without a group, or a directory
-// that is turned off, leaves that site with its Hosts' names alone.
-func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
-	l := h.sources.Settings().LDAP
-	var found Directory
+// directory is one directory as a read takes it: its two groups that may
+// sign in, the group of each site, and the way a group's people are asked
+// for.
+type directory struct {
+	source, label string
+	admins, hosts string
+	suggest       map[string]string
+	members       func(context.Context, string) ([]auth.Person, error)
+}
+
+// directories lists the directories that are on, Entra ID first.
+func (h *Handler) directories() []directory {
+	settings := h.sources.Settings()
+	var list []directory
+	if o := settings.OIDC; o.On {
+		list = append(list, directory{store.SourceOIDC, "Entra ID", o.AdminGroup, o.HostGroup, o.Suggest, h.sources.EntraMembers})
+	}
+	if l := settings.LDAP; l.On {
+		list = append(list, directory{store.SourceLDAP, "Active Directory", l.AdminGroup, l.HostGroup, l.Suggest, h.sources.Members})
+	}
+	return list
+}
+
+// people brings one directory's two groups into the record, and returns
+// what they held.
+func (h *Handler) people(ctx context.Context, d directory) (SourceRead, int, error) {
+	read := SourceRead{Source: d.source, Label: d.label, HostGroup: d.hosts != ""}
 	listed := map[string]store.Listed{}
-	var err error
-	if l.On {
-		// The Hosts first: someone in both groups is an Administrator.
-		for _, of := range []struct{ group, role string }{{l.HostGroup, store.RoleHost}, {l.AdminGroup, store.RoleAdministrator}} {
-			var people []auth.Person
-			if of.group == "" {
-				continue
-			}
-			if people, err = h.sources.Members(ctx, of.group); err != nil {
-				break
-			}
-			for _, person := range people {
-				listed[person.Subject] = known(person, of.role)
-			}
+	// The Hosts first: someone in both groups is an Administrator.
+	for _, of := range []struct{ group, role string }{{d.hosts, store.RoleHost}, {d.admins, store.RoleAdministrator}} {
+		if of.group == "" {
+			continue
 		}
-		if err == nil {
-			found.Joined, err = h.store.KnowSourceUsers(ctx, store.SourceLDAP, listed, h.now())
+		people, err := d.members(ctx, of.group)
+		if err != nil {
+			return read, 0, err
+		}
+		for _, person := range people {
+			listed[person.Subject] = known(person, of.role)
 		}
 	}
 	for _, person := range listed {
 		if person.Role == store.RoleAdministrator {
-			found.Administrators++
+			read.Administrators++
 		} else {
-			found.Hosts++
+			read.Hosts++
+		}
+	}
+	joined, err := h.store.KnowSourceUsers(ctx, d.source, listed, h.now())
+	return read, joined, err
+}
+
+// ReadDirectory brings what the record knows of the directories up to
+// date. The people of each directory's two groups become users before they
+// first sign in, so that the Users page shows who can and an Administrator
+// can give a Host its sites, and the people of each site's suggestion
+// groups become the names that site's tablet suggests. The scheduler runs
+// it once a day and the sources page after every save. A directory that
+// fails leaves what its last read found, stops no other, and raises the
+// alert, which names it; a site without a group, or with every directory
+// turned off, is left with its Hosts' names alone.
+func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
+	var found Directory
+	var errs []error
+	all := h.directories()
+	// down is the directories that are not asked again in this read, and
+	// wrong those the alert names.
+	down, wrong := map[string]bool{}, map[string]bool{}
+	fault := func(d directory, i int, err error) {
+		errs, wrong[d.label] = append(errs, fmt.Errorf("%s: %w", d.label, err)), true
+		if found.Sources[i].Err == nil {
+			found.Sources[i].Err = err
+		}
+	}
+	for i, d := range all {
+		read, joined, err := h.people(ctx, d)
+		found.Sources, found.Joined = append(found.Sources, read), found.Joined+joined
+		if err != nil {
+			fault(d, i, err)
+			down[d.source] = true
 		}
 	}
 
-	// A directory that did not answer is not asked once more for every site.
-	if err != nil {
-		h.alerts.Set(web.DirectoryFailed, true)
-		return found, err
-	}
-	var errs []error
 	// Sites often name one group: each group is asked once in a read.
-	asked := map[string][]string{}
+	asked := map[[2]string][]string{}
 	for _, site := range h.settings.Get().Sites {
 		var names []string
-		if group := l.Suggest[site.Code]; l.On && group != "" {
-			if _, known := asked[group]; !known {
-				people, err := h.sources.Members(ctx, group)
+		grouped, whole := false, true
+		for i, d := range all {
+			group := d.suggest[site.Code]
+			if group == "" {
+				continue
+			}
+			grouped = true
+			if down[d.source] {
+				whole = false
+				continue
+			}
+			key := [2]string{d.source, group}
+			if _, known := asked[key]; !known {
+				people, err := d.members(ctx, group)
 				if err != nil {
-					errs = append(errs, fmt.Errorf("the names for %s: %w", site.Code, err))
+					fault(d, i, fmt.Errorf("the names for %s: %w", site.Code, err))
 					// A directory that stopped answering, or a read that was told
 					// to stop, is not waited for once more for every site.
-					if errors.Is(err, auth.ErrUnavailable) || ctx.Err() != nil {
-						break
-					}
+					down[d.source] = errors.Is(err, auth.ErrUnavailable) || ctx.Err() != nil
+					whole = false
 					continue
 				}
 				list := make([]string, 0, len(people))
@@ -345,23 +437,44 @@ func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 						list = append(list, name)
 					}
 				}
-				asked[group] = list
+				asked[key] = list
 			}
-			names = asked[group]
+			names = append(names, asked[key]...)
+		}
+		// A site with a group that was not read keeps the names it has.
+		if !whole {
+			continue
+		}
+		// Two people of one name, or one person of two directories, are one
+		// suggestion.
+		names = slices.Compact(slices.Sorted(slices.Values(names)))
+		// Each group may be within what is read, and the two over what a tablet
+		// suggests. A list is not cut short without a word: the site keeps the
+		// names it has, and the read says why.
+		if len(names) > store.MaxSuggested {
+			for i, d := range all {
+				if d.suggest[site.Code] != "" {
+					fault(d, i, fmt.Errorf("the names for %s: %w", site.Code, errTogether))
+				}
+			}
+			continue
+		}
+		if grouped {
 			found.Suggested = append(found.Suggested, SitePeople{Site: site.Code, People: len(names)})
 		}
 		errs = append(errs, h.store.SetDirectoryPeople(ctx, site.Code, names))
 	}
-	err = errors.Join(errs...)
 	// A read is answered while either of two servers is there. Each is asked
 	// by itself as well, so that the one that is gone is an error of the
 	// read, and the alert, before the day the other goes too.
-	if err == nil && l.On && l.Secondary != "" {
+	if l := h.sources.Settings().LDAP; l.On && l.Secondary != "" && !wrong["Active Directory"] {
 		found.Silent = h.sources.Silent(ctx)
 		for _, server := range slices.Sorted(maps.Keys(found.Silent)) {
-			err = errors.Join(err, fmt.Errorf("the server %s: %w", server, found.Silent[server]))
+			errs, wrong["Active Directory"] = append(errs, fmt.Errorf("the server %s: %w", server, found.Silent[server])), true
 		}
 	}
+	err := errors.Join(errs...)
+	h.faulty.Store(strings.Join(slices.Sorted(maps.Keys(wrong)), " and "))
 	h.alerts.Set(web.DirectoryFailed, err != nil)
 	return found, err
 }

@@ -12,14 +12,13 @@
   <section class="card stack wide switched">
   <h2>Entra ID</h2>
   <label class="choice"><input type="checkbox" name="oidc_on"{{if .OIDC.On}} checked{{end}}> Sign in with Microsoft</label>
-  <label>Issuer <input name="oidc_issuer" value="{{.OIDC.Issuer}}" maxlength="512" placeholder="https://login.microsoftonline.com/TENANT-ID/v2.0" autocomplete="off" spellcheck="false"></label>
-  <label>Client ID <input name="oidc_client" value="{{.OIDC.ClientID}}" maxlength="255" autocomplete="off" spellcheck="false"></label>
-  <label>Client secret{{if .HasSecret}}: one is stored, and a new one replaces it{{end}} <input type="password" name="oidc_secret" maxlength="1024" autocomplete="off"></label>
-  <label>App role value of the Administrators <input name="oidc_admin" value="{{.OIDC.AdminRole}}" maxlength="120" autocomplete="off" spellcheck="false"></label>
-  <label>App role value of the Hosts <input name="oidc_host" value="{{.OIDC.HostRole}}" maxlength="120" autocomplete="off" spellcheck="false"></label>
-  {{if .Redirect}}<p class="note">Register this redirect URI with the app, and assign each of the two app roles to one group. Someone who holds both is an Administrator.</p>
-  <p><code id="redirect">{{.Redirect}}</code> {{template "copy" "redirect"}}</p>
-  {{else}}<p class="notice">Entra ID sends a sign-in back to this installation's public address, and none is set. Until it is set on the <a href="/admin/settings">Settings</a> page, nobody is offered Sign in with Microsoft.</p>{{end}}
+  {{if not .Registered}}<p class="notice">Entra ID is reached through this installation's registration with Microsoft 365, which is not set up. Until it is, on the <a href="/admin/m365">Microsoft 365</a> page, Entra ID cannot be turned on.</p>
+  {{else if not .Returns}}<p class="notice">Entra ID sends a sign-in back to this installation's public address, and none is set. Until it is set on the <a href="/admin/settings">Settings</a> page, nobody is offered Sign in with Microsoft.</p>{{end}}
+  <label>Administrators' group, by its object ID <input name="oidc_admins" value="{{.OIDC.AdminGroup}}" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false"></label>
+  <label>Hosts' group, by its object ID <input name="oidc_hosts" value="{{.OIDC.HostGroup}}" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false"></label>
+  <p class="note">The tenant and the app registration are set on the <a href="/admin/m365">Microsoft 365</a> page. Members of groups inside these groups count. Someone in both groups is an Administrator. A Host's sites are assigned on the Users page.</p>
+  {{range .Suggest}}<label>Group whose people the kiosk at {{.Site}} suggests, by its object ID <input name="oidc_suggest_{{.Site}}" value="{{.Entra}}" maxlength="36" autocomplete="off" spellcheck="false"></label>
+  {{end}}<p class="note">The people of these groups are suggested as those of the Active Directory groups below are, and someone both directories list is suggested once. The people are read once a day, and whenever this page is saved.</p>
   </section>
 
   <section class="card stack wide switched">
@@ -50,7 +49,7 @@
   </div>
 
   <p class="save actions"><button class="primary">{{icon "save"}}<span>Save</span></button>
-  {{if .Sync}}<button name="action" value="sync" form="sync">{{icon "sync"}}<span>Sync Active Directory</span></button>{{end}}</p>
+  {{if .Sync}}<button name="action" value="sync" form="sync">{{icon "sync"}}<span>Sync directories</span></button>{{end}}</p>
 </form>
 {{if .Sync}}<form id="sync" method="post" action="/admin/sources" hidden></form>
 {{end}}

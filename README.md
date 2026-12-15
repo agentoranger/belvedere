@@ -69,6 +69,7 @@ The workstation needs only git, a POSIX shell, SSH and curl. Everything is built
 | Understand the design | [docs/DESIGN.md](docs/DESIGN.md) |
 | Know why it is the way it is, and what is still to settle before production | [docs/DECISIONS.md](docs/DECISIONS.md) |
 | Run a kiosk | [deploy/README.md](deploy/README.md) |
+| Set up the tenant for Sign in with Microsoft | [docs/MICROSOFT365.md](docs/MICROSOFT365.md) |
 
 ## License
 
