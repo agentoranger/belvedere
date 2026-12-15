@@ -65,6 +65,11 @@ func TestAnUnknownDeviceGetsThePageThatEnrollsIt(t *testing.T) {
 			t.Errorf("%s: %s", path, body)
 		}
 	}
+	// Of all these requests one brought a cookie, which is nobody's, and the
+	// log says so of that one: the others brought none.
+	if logs := f.logs.String(); strings.Count(logs, `"cookie":"unknown"`) != 1 || !regexp.MustCompile(`"route":"GET /\{\$\}","status":200,"duration":[0-9]+,"cookie":"unknown"`).MatchString(logs) {
+		t.Errorf("the log does not tell the one cookie that is nobody's from none: %s", logs)
+	}
 }
 
 func TestAnEnrolledKioskWithoutAnNDAGetsTheAttentionPage(t *testing.T) {

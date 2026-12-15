@@ -166,9 +166,18 @@ func (d device) day(now time.Time) string {
 // device returns the enrolled kiosk a request comes from. A request without
 // the cookie, with an unknown token, from a revoked kiosk, or from a kiosk
 // whose site is no longer configured is store.ErrNotFound.
+//
+// The log tells a cookie that is nobody's from no cookie at all, which is
+// what says where a tablet's enrollment went: a cookie the service does not
+// know was ended here, by a revoke, a reset or a restore, and a request
+// without one lost it in the browser, or was sent without it.
 func (h *Handler) device(r *http.Request) (device, error) {
-	k, err := h.store.KioskByToken(r.Context(), web.Cookie(r, cookieName))
+	token := web.Cookie(r, cookieName)
+	k, err := h.store.KioskByToken(r.Context(), token)
 	if err != nil {
+		if token != "" && errors.Is(err, store.ErrNotFound) {
+			web.Note(r.Context(), slog.String("cookie", "unknown"))
+		}
 		return device{}, err
 	}
 	site, ok := h.settings.Get().Site(k.Site)
