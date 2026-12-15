@@ -1,0 +1,11 @@
+{{.Organization}}
+
+{{.Heading}}
+{{range .Lines}}
+{{.}}
+{{end}}{{if .Facts}}
+{{range .Facts}}{{.Label}}: {{.Value}}
+{{end}}{{end}}{{with .Note}}
+{{.}}
+{{end}}
+Sent automatically by {{.Sender}}.

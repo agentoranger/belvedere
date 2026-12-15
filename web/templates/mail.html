@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml" xmlns:o="urn:schemas-microsoft-com:office:office">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="x-apple-disable-message-reformatting">
+<meta name="format-detection" content="telephone=no, date=no, address=no, email=no">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<title>{{.Subject}}</title>
+{{.Head}}
+</head>
+<body bgcolor="#F3F4F6" style="margin:0;padding:0;background-color:#F3F4F6;">
+<div style="display:none;max-height:0;max-width:0;overflow:hidden;opacity:0;mso-hide:all;font-size:1px;line-height:1px;color:#F3F4F6;">{{.Preview}}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#F3F4F6" style="background-color:#F3F4F6;">
+<tr>
+<td align="center" style="padding:32px 12px;">
+{{.Open}}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;">
+<tr>
+<td height="6" bgcolor="{{.Accent}}" style="background-color:{{.Accent}};height:6px;font-size:0;line-height:0;mso-line-height-rule:exactly;">&nbsp;</td>
+</tr>
+<tr>
+<td bgcolor="#FEFEFE" style="background-color:#FEFEFE;border:1px solid #E1E4E8;border-top:0;padding:32px 32px 28px 32px;font-family:'Segoe UI',-apple-system,BlinkMacSystemFont,Roboto,Helvetica,Arial,sans-serif;color:#1F2933;">
+{{with .Logo}}<img src="{{.Source}}" alt="{{$.Organization}}" width="{{.Width}}" height="{{.Height}}" style="display:block;border:0;outline:none;width:{{.Width}}px;height:{{.Height}}px;font-family:'Segoe UI',-apple-system,BlinkMacSystemFont,Roboto,Helvetica,Arial,sans-serif;font-size:18px;line-height:24px;font-weight:600;color:#1F2933;">
+{{else}}<p style="margin:0;font-family:'Segoe UI',-apple-system,BlinkMacSystemFont,Roboto,Helvetica,Arial,sans-serif;font-size:18px;line-height:24px;font-weight:600;color:#1F2933;">{{.Organization}}</p>
+{{end}}<h1 style="margin:28px 0 14px 0;font-family:'Segoe UI',-apple-system,BlinkMacSystemFont,Roboto,Helvetica,Arial,sans-serif;font-size:24px;line-height:30px;font-weight:600;color:#1F2933;">{{.Heading}}</h1>
+{{range .Lines}}<p style="margin:0 0 16px 0;font-family:'Segoe UI',-apple-system,BlinkMacSystemFont,Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:24px;color:#1F2933;">{{.}}</p>
+{{end}}{{if .Facts}}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 0 0;">
+{{range .Facts}}<tr>
+<td width="132" valign="top" style="width:132px;padding:10px 12px 10px 0;border-top:1px solid #E1E4E8;font-family:'Segoe UI',-apple-system,BlinkMacSystemFont,Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:22px;color:#5B6573;">{{.Label}}</td>
+<td valign="top" style="padding:10px 0;border-top:1px solid #E1E4E8;font-family:'Segoe UI',-apple-system,BlinkMacSystemFont,Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:22px;color:#1F2933;">{{.Value}}</td>
+</tr>
+{{end}}</table>
+{{end}}{{with .Note}}<p style="margin:20px 0 0 0;font-family:'Segoe UI',-apple-system,BlinkMacSystemFont,Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:22px;color:#5B6573;">{{.}}</p>
+{{end}}</td>
+</tr>
+<tr>
+<td style="padding:18px 32px 0 32px;font-family:'Segoe UI',-apple-system,BlinkMacSystemFont,Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:18px;color:#5B6573;">Sent automatically by {{.Sender}}.</td>
+</tr>
+</table>
+{{.Close}}
+</td>
+</tr>
+</table>
+</body>
+</html>

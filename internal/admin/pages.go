@@ -43,6 +43,7 @@ var pages = []page{
 	{name: "users", title: "Users", path: "/admin/users", icon: "roles", group: "Access"},
 	{name: "sources", title: "Sign-in", path: "/admin/sources", icon: "sso", group: "Access"},
 	{name: "m365", title: "Microsoft 365", path: "/admin/m365", icon: "integrations", group: "Integrations"},
+	{name: "notifications", title: "Notifications", path: "/admin/notifications", icon: "notify", group: "Integrations"},
 	{name: "settings", title: "Settings", path: "/admin/settings", icon: "settings", group: "Installation"},
 	{name: "appearance", title: "Appearance", path: "/admin/appearance", icon: "branding", group: "Installation"},
 	{name: "web", title: "Web Server", path: "/admin/web", icon: "api", group: "System"},

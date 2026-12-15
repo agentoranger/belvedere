@@ -12,8 +12,11 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
+	"mime"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"slices"
 	"strconv"
@@ -25,8 +28,9 @@ import (
 // What the stand-in is of Microsoft 365 beside the sign-in: the check of
 // the proof a registration sends in place of a secret, the token for Graph
 // in the registration's own name, and the part of Microsoft Graph that says
-// who is in a group. It refuses what Microsoft refuses, so that what works
-// here is asked as Microsoft wants it asked.
+// who is in a group, and the part that sends a message as a mailbox. It
+// refuses what Microsoft refuses, so that what works here is asked as
+// Microsoft wants it asked.
 
 // Member is a person in a group of the stand-in's tenant.
 type Member struct {
@@ -114,7 +118,8 @@ func (p *Provider) now() time.Time {
 
 // Asked returns how often something was asked of the stand-in: "token" for
 // a token that was given, "refused" for one that was not, "members" and
-// "membership" for the two reads of Graph.
+// "membership" for the two reads of Graph, and "mail" for a message handed
+// over, taken or not.
 func (p *Provider) Asked(what string) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -331,4 +336,74 @@ func (p *Provider) membership(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	answer(w, http.StatusOK, map[string]any{"value": in})
+}
+
+// MailSend is the permission of Microsoft Graph to send as every mailbox
+// of a tenant. A registration that follows the guide does not hold it: it
+// is given Exchange Online's role for one mailbox, which no token names.
+const MailSend = "Mail.Send"
+
+// Sent is a message Exchange Online took, to send as a mailbox.
+type Sent struct {
+	Mailbox string
+	// To is the address of the message's To header, and Message the message
+	// as it was handed over.
+	To      string
+	Message []byte
+}
+
+// Mail returns the messages Exchange Online took, in order.
+func (p *Provider) Mail() []Sent {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.sent)
+}
+
+// sendMail takes a whole message, as MIME in base64, to send as a mailbox:
+// Graph's sendMail in the form that takes a message as it is. Exchange
+// Online lets the registration send as a mailbox it was given the role for,
+// and as any where it holds Graph's own permission for all of them.
+func (p *Provider) sendMail(w http.ResponseWriter, r *http.Request) {
+	p.count("mail")
+	if !p.allowed(w, r) {
+		return
+	}
+	mailbox := strings.ToLower(r.PathValue("mailbox"))
+	may, known := p.Mailboxes[mailbox]
+	switch {
+	case !known:
+		refuseGraph(w, http.StatusNotFound, "ErrorInvalidUser", "The requested user '"+mailbox+"' is invalid.")
+		return
+	case !may && !slices.Contains(p.Permissions, MailSend):
+		refuseGraph(w, http.StatusForbidden, "ErrorAccessDenied", "Access is denied. Check credentials and try again.")
+		return
+	}
+	if kind, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || kind != "text/plain" {
+		refuseGraph(w, http.StatusBadRequest, "BadRequest", "A message in MIME format is sent as text/plain.")
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<20))
+	if err != nil {
+		refuseGraph(w, http.StatusRequestEntityTooLarge, "ErrorMessageSizeExceeded", "The message exceeds the maximum supported size.")
+		return
+	}
+	message, err := base64.StdEncoding.DecodeString(string(body))
+	if err != nil {
+		refuseGraph(w, http.StatusBadRequest, "ErrorMimeContentInvalidBase64String", "Invalid base64 string for MIME content.")
+		return
+	}
+	read, err := mail.ReadMessage(strings.NewReader(string(message)))
+	if err != nil {
+		refuseGraph(w, http.StatusBadRequest, "ErrorMimeContentInvalid", "Invalid MIME content.")
+		return
+	}
+	to, err := mail.ParseAddress(read.Header.Get("To"))
+	if err != nil || strings.EqualFold(to.Address, p.Undeliverable) {
+		refuseGraph(w, http.StatusBadRequest, "ErrorInvalidRecipients", "At least one recipient is not valid.")
+		return
+	}
+	p.mu.Lock()
+	p.sent = append(p.sent, Sent{Mailbox: mailbox, To: to.Address, Message: message})
+	p.mu.Unlock()
+	w.WriteHeader(http.StatusAccepted)
 }

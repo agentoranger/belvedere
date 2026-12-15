@@ -3,9 +3,11 @@ package m365
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -21,6 +23,10 @@ type Person struct {
 // The most pages one list is read in: a list that goes on past them is not
 // one Microsoft Graph would give.
 const maxPages = 100
+
+// plain is a body that is sent as the text it is, where every other body
+// is sent as JSON.
+type plain []byte
 
 // graph makes one call to Microsoft Graph with the registration's token. A
 // path is asked of the cloud's Graph; a whole address, which is what a list
@@ -41,14 +47,18 @@ func (s *Service) graph(ctx context.Context, method, target string, body, into a
 		return unavailable(errors.New("a list's next page is not at Microsoft Graph"))
 	}
 	var sent *bytes.Reader
-	if body != nil {
+	kind := "application/json"
+	switch body := body.(type) {
+	case nil:
+		sent = bytes.NewReader(nil)
+	case plain:
+		sent, kind = bytes.NewReader(body), "text/plain"
+	default:
 		text, err := json.Marshal(body)
 		if err != nil {
 			return err
 		}
 		sent = bytes.NewReader(text)
-	} else {
-		sent = bytes.NewReader(nil)
 	}
 	request, err := http.NewRequestWithContext(ctx, method, target, sent)
 	if err != nil {
@@ -57,7 +67,7 @@ func (s *Service) graph(ctx context.Context, method, target string, body, into a
 	request.Header.Set("Authorization", "Bearer "+token)
 	request.Header.Set("Accept", "application/json")
 	if body != nil {
-		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Content-Type", kind)
 	}
 	for i := 0; i+1 < len(header); i += 2 {
 		request.Header.Set(header[i], header[i+1])
@@ -146,4 +156,19 @@ func (s *Service) MemberOf(ctx context.Context, person string, groups ...string)
 		answer.Value[i] = strings.ToLower(group)
 	}
 	return answer.Value, nil
+}
+
+// SendMail hands Exchange Online a whole message, as MIME, to send as the
+// mailbox named and to put among its sent items. What the registration may
+// send as is Exchange Online's to say, by the role it was given there for
+// that mailbox: no permission of Microsoft Graph is asked for, and a token
+// names none for it.
+func (s *Service) SendMail(ctx context.Context, mailbox string, message []byte) error {
+	if mailbox == "" || strings.ContainsAny(mailbox, "/\\?#% ") {
+		return &Refused{Status: http.StatusBadRequest, Code: "not_a_mailbox", Detail: "a mailbox is named by its address"}
+	}
+	// Graph takes MIME as base64 in a body it calls plain text.
+	encoded := make([]byte, base64.StdEncoding.EncodedLen(len(message)))
+	base64.StdEncoding.Encode(encoded, message)
+	return s.graph(ctx, http.MethodPost, "/users/"+url.PathEscape(mailbox)+"/sendMail", plain(encoded), nil)
 }

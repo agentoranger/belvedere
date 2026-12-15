@@ -21,6 +21,7 @@ import (
 
 	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/backup"
+	"github.com/agentoranger/belvedere/internal/email"
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/media"
 	"github.com/agentoranger/belvedere/internal/oidctest"
@@ -57,6 +58,7 @@ type fixture struct {
 	admin    *Handler
 	sources  *auth.Sources
 	m365     *m365.Service
+	mail     *email.Service
 	handler  http.Handler
 	now      time.Time
 	provider *oidctest.Provider
@@ -193,10 +195,19 @@ func install(t *testing.T, registered bool) *fixture {
 	if f.system, err = system.Open(root, f.answers); err != nil {
 		t.Fatal(err)
 	}
+	// Email, off, in the organization's name and colors as main wires it.
+	f.mail, err = email.Open(email.Options{Root: root, M365: f.m365, Templates: templates, Now: func() time.Time { return f.now }, Look: func() email.Look {
+		now := f.settings.Get()
+		return email.Look{Organization: now.Organization, Accent: now.Theme.Light.Accent, Logo: library.Read(media.Logo, email.MaxLogo)}
+	}})
+	if err != nil || f.mail.Fault() != nil {
+		t.Fatal(err, f.mail.Fault())
+	}
 	h, err := New(Options{
 		Store:     s,
 		Sources:   f.sources,
 		M365:      f.m365,
+		Mail:      f.mail,
 		Passwords: auth.Passwords{Rounds: 1000},
 		Backup:    f.backups,
 		System:    f.system,
@@ -596,6 +607,9 @@ var adminRoutes = []struct {
 	{"POST", "/admin/m365/certificate", "/admin/m365/certificate", admin},
 	{"POST", "/admin/m365/certificate/remove", "/admin/m365/certificate/remove", admin},
 	{"GET", "/admin/m365/certificate.cer", "/admin/m365/certificate.cer", admin},
+	{"GET", "/admin/notifications", "/admin/notifications", admin},
+	{"POST", "/admin/notifications", "/admin/notifications", admin},
+	{"POST", "/admin/notifications/test", "/admin/notifications/test", admin},
 	{"GET", "/admin/sites", "/admin/sites", admin},
 	{"POST", "/admin/sites", "/admin/sites", admin},
 	{"POST", "/admin/sites/{code}/remove", "/admin/sites/STL/remove", admin},
@@ -632,6 +646,7 @@ func routeForm() url.Values {
 		"schedule": {"daily"}, "time": {"02:30"}, "destination": {"local"}, "confirm": {"visitor.example.com"},
 		"signin": {"mallory"}, "name": {"Mallory"}, "role": {"administrator"}, "password": {"a password of length"},
 		"action": {"disable"}, "factor": {"on"}, "ldap_on": {"on"}, "cloud": {"gcchigh"}, "tenant": {"7e57ab1e-0000-4000-8000-0000000000ff"}, "client": {"7e57ab1e-0000-4000-8000-0000000000fe"},
+		"way": {"smtp"}, "from": {"mallory@example.com"}, "smtp_host": {"mail.example.com"}, "to": {"mallory@example.com"},
 		"code": {"LAX"}, "zone": {"America/Los_Angeles"}, "organization": {"Mallory and Co"}, "retention": {"1"}, "preset": {"Ember"},
 		"tls": {"1.2"}, "group": {"x25519"}, "names": {"mallory.example.com"}, "hour": {"13"}, "day": {"mon"}, "synchronous": {"NORMAL"}, "cache": {"64"}, "busy": {"9"}, "checkpoint": {"100"}, "welcome": {"Mallory was here"}, "slot": {"logo"}, "background": {"color"}, "color": {"#FF00FF"}}
 }

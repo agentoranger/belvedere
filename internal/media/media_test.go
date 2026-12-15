@@ -240,3 +240,29 @@ func TestAKeptFileIsServedAsWhatItIsUnderItsOwnName(t *testing.T) {
 		t.Error("no library served a file")
 	}
 }
+
+// A picture that goes somewhere other than into a page is read whole, and
+// only where it is no larger than whoever asks can take.
+func TestAKeptFileIsReadWhereItIsSmallEnough(t *testing.T) {
+	root, _ := data(t)
+	l, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.Read(Logo, MaxLogo) != nil || (*Library)(nil).Read(Logo, MaxLogo) != nil {
+		t.Error("an empty place was read")
+	}
+	small := picture(t, "png", 4, 4)
+	if _, err := l.Put(Logo, bytes.NewReader(small)); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.Read(Logo, MaxLogo); !bytes.Equal(got, small) {
+		t.Errorf("the logo was read as %d bytes of %d", len(got), len(small))
+	}
+	if got := l.Read(Logo, int64(len(small))); !bytes.Equal(got, small) {
+		t.Errorf("a file of exactly the most: %d bytes", len(got))
+	}
+	if l.Read(Logo, int64(len(small))-1) != nil || l.Read(LogoDark, MaxLogo) != nil {
+		t.Error("a file larger than asked for, or another place, was read")
+	}
+}

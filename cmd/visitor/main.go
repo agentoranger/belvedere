@@ -27,6 +27,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/apply"
 	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/backup"
+	"github.com/agentoranger/belvedere/internal/email"
 	"github.com/agentoranger/belvedere/internal/kiosk"
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/media"
@@ -236,6 +237,20 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 		logger.Error("the stored sign-in sources were not taken, and both are off", slog.String("error", err.Error()))
 	}
 
+	// How a message leaves, and in whose name and colors: the organization's,
+	// as the Settings and the Appearance pages have them at that moment.
+	// Settings that are not whole leave email off and stop nothing.
+	mail, err := email.Open(email.Options{Root: root, M365: registration, Templates: templates, Look: func() email.Look {
+		now := live.Get()
+		return email.Look{Organization: now.Organization, Accent: now.Theme.Light.Accent, Logo: library.Read(media.Logo, email.MaxLogo)}
+	}})
+	if err != nil {
+		return err
+	}
+	if err := mail.Fault(); err != nil {
+		logger.Error("the stored email settings were not taken, and email is off", slog.String("error", err.Error()))
+	}
+
 	// The schedule's time of day is read on the clock of the first site, as
 	// the settings name it at that moment.
 	backups, err := backup.New(backup.Options{Root: root, Snapshot: db.Snapshot, Zone: func() *time.Location { return live.Get().Zone() }})
@@ -273,6 +288,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 		Store:     db,
 		Sources:   sources,
 		M365:      registration,
+		Mail:      mail,
 		Passwords: p.passwords,
 		Backup:    backups,
 		System:    desk,

@@ -63,6 +63,12 @@ type Provider struct {
 	// Now is the clock the registration's proof and its tokens for Graph are
 	// held to; the computer's when nil.
 	Now func() time.Time
+	// Mailboxes are the tenant's mailboxes by their addresses, in small
+	// letters: true for one the registration was given Exchange Online's
+	// role to send as. Undeliverable is an address Exchange Online takes no
+	// message for.
+	Mailboxes     map[string]bool
+	Undeliverable string
 
 	// The ways the next ID token can be wrong, for the tests of each check.
 	Audience  string // in place of the client's id
@@ -83,6 +89,8 @@ type Provider struct {
 	seen   map[string]bool
 	tokens map[string][]string
 	asked  map[string]int
+	// sent are the messages Exchange Online was handed and took.
+	sent []Sent
 }
 
 // pending is a sign-in between the redirect and the exchange of its code.
@@ -142,6 +150,7 @@ func (p *Provider) Handler() http.Handler {
 	mux.HandleFunc("POST /{tenant}/oauth2/v2.0/token", p.token)
 	mux.HandleFunc("GET /graph/v1.0/groups/{group}/transitiveMembers/microsoft.graph.user", p.members)
 	mux.HandleFunc("POST /graph/v1.0/users/{person}/checkMemberGroups", p.membership)
+	mux.HandleFunc("POST /graph/v1.0/users/{mailbox}/sendMail", p.sendMail)
 	return mux
 }
 

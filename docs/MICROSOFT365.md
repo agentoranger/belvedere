@@ -11,8 +11,9 @@ The steps are the same in every cloud. Commercial and GCC tenants use the Entra 
 | `openid`, `profile` | Microsoft Graph, delegated (OpenId permissions) | Sign in with Microsoft | The sign-in itself: who the person is, in the ID token. No access to anybody's data. |
 | `GroupMember.Read.All` | Microsoft Graph, application | Entra ID sign-in and sync | Who is in a group. No group's content. |
 | `User.ReadBasic.All` | Microsoft Graph, application | Entra ID sign-in and sync | The name, the sign-in name and the address of a person. Nothing else of them. |
+| `Application Mail.Send` | Exchange Online, a role with a scope of one mailbox | Email through Microsoft 365 | Sending as that one mailbox. No other mailbox, and reading none. |
 
-It never needs, and should never be given: `Directory.Read.All`, `User.Read.All`, `Group.Read.All`, `User.Read` or any other delegated permission, `offline_access`, or a client secret.
+It never needs, and should never be given: `Directory.Read.All`, `User.Read.All`, `Group.Read.All`, `User.Read` or any other delegated permission, `offline_access`, the Microsoft Graph permission `Mail.Send`, which allows sending as every mailbox of the tenant, or a client secret.
 
 ## 1. Register the application
 
@@ -77,6 +78,35 @@ On Belvedere's Microsoft 365 page choose Check the registration.
 - A permission listed as more than Belvedere uses should be removed from the registration.
 
 Then sign out, and sign in with Microsoft.
+
+## Email through Microsoft 365
+
+Skip this where email is off or leaves through an SMTP server. No licensed user is needed: the messages are from a shared mailbox.
+
+The right to send is not a permission of Microsoft Graph. It is a role in Exchange Online, given to the registration for one mailbox, and it is given in Exchange Online PowerShell. Nothing is added under API permissions.
+
+1. In the Exchange admin center make a shared mailbox, for example `visitors@example.com`. Whoever should read replies is made a member of it.
+2. In the Entra admin center open Enterprise applications, find the registration by its name, and copy its Object ID. It is the object ID of the enterprise application, which is not the one on the registration's Overview.
+3. As an Exchange administrator, connect to Exchange Online PowerShell (`Connect-ExchangeOnline`; for GCC High add `-ExchangeEnvironmentName O365USGovGCCHigh`) and run, with the application (client) ID, that object ID and the mailbox's address in place of the examples:
+
+```powershell
+New-ServicePrincipal -AppId 00000000-0000-0000-0000-000000000000 -ObjectId 11111111-1111-1111-1111-111111111111 -DisplayName "Belvedere"
+New-ManagementScope -Name "Belvedere mailbox" -RecipientRestrictionFilter "PrimarySmtpAddress -eq 'visitors@example.com'"
+New-ManagementRoleAssignment -Name "Belvedere sends as its mailbox" -App 11111111-1111-1111-1111-111111111111 -Role "Application Mail.Send" -CustomResourceScope "Belvedere mailbox"
+```
+
+4. See what was given. `InScope` reads `True` for the mailbox, and `False` for any other:
+
+```powershell
+Test-ServicePrincipalAuthorization -Identity 11111111-1111-1111-1111-111111111111 -Resource visitors@example.com
+Test-ServicePrincipalAuthorization -Identity 11111111-1111-1111-1111-111111111111 -Resource someone.else@example.com
+```
+
+5. In Belvedere open Notifications, choose Microsoft 365, enter the mailbox's address as the From address, and save. Then send a test message to yourself.
+
+A new grant takes between 30 minutes and two hours to apply, though the test of step 4 shows it at once. Until then the test message answers that Microsoft refused to send as the mailbox. The Microsoft 365 page does not list this role, since no token names it: the test message is the check.
+
+Open the test message in each mail reader the organization uses, on a computer and on a phone, in light and in dark. A message carries the logo only where the logo of the light pages is a PNG or a GIF of at most 200 KB. Some readers show a picture inside a message only after it is allowed, and the organization's name stands in its place until then.
 
 ## One person, one account
 

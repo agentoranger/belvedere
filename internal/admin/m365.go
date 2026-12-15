@@ -62,6 +62,13 @@ var graphUses = []struct {
 	{"User.ReadBasic.All", "The name, the sign-in name and the address of a person. Nothing else of them.", "Entra ID", (*Handler).entraOn},
 }
 
+// tooMuch is what the page says of a permission that nothing here uses and
+// that a registration is likely to have been given for something this
+// installation does another way.
+var tooMuch = map[string]string{
+	"Mail.Send": "Sending as every mailbox of the tenant. Email here takes Exchange Online's role for one mailbox instead.",
+}
+
 func (h *Handler) entraOn() bool {
 	return h.sources.Settings().OIDC.On
 }
@@ -113,8 +120,12 @@ func (h *Handler) registrationData(settings m365.Settings) registrationPage {
 		}) bool {
 			return use.name == name
 		}) {
+			what := "Nothing here uses it."
+			if words, known := tooMuch[name]; known {
+				what = words
+			}
 			page.Permissions = append(page.Permissions, permission{
-				Name: name, For: "Nothing here uses it.", State: "More than " + application() + " uses. Remove it from the registration.", Wrong: true,
+				Name: name, For: what, State: "More than " + application() + " uses. Remove it from the registration.", Wrong: true,
 			})
 		}
 	}

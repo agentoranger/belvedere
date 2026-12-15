@@ -198,6 +198,31 @@ func (l *Library) Shown() Shown {
 	return Shown{Logo: l.files[Logo], LogoDark: l.files[LogoDark], Background: l.files[Background]}
 }
 
+// Read returns what the file kept in a place holds, for a picture that
+// goes somewhere other than into a page. An empty place is nothing, and so
+// is a file of more than the bytes named.
+func (l *Library) Read(slot string, most int64) []byte {
+	if l == nil {
+		return nil
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	kept, ok := l.files[slot]
+	if !ok || kept.Size > most {
+		return nil
+	}
+	file, err := l.root.Open(kept.path)
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	body, err := io.ReadAll(io.LimitReader(file, most+1))
+	if err != nil || int64(len(body)) > most {
+		return nil
+	}
+	return body
+}
+
 // Put keeps an upload in a place, in place of what was there. The upload
 // is written beside the kept files first and looked at there, so a file
 // that is refused changes nothing.

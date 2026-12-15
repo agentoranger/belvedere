@@ -22,7 +22,7 @@ The guide holds what the code cannot say for itself: the purpose, the boundaries
 
 Version 1 covers check-in, NDA acceptance, check-out, expected guests, and staff pages for lookup, export, backups and administration, across an organization's sites from one instance. Staff are Administrators, who reach everything, or Hosts, who reach the visits of the sites assigned to them. They sign in through Entra ID, through Active Directory, or with a local account.
 
-Out of scope for version 1: offline queuing, badge printing, photo capture, invitations sent to a guest, SAML, and any native Android code. Phase 2, outlined at the end, adds host notification and email delivery of alerts. Version 1 sends no email and no Teams messages.
+Out of scope for version 1: offline queuing, badge printing, photo capture, invitations sent to a guest, SAML, and any native Android code. Phase 2, outlined at the end, adds host notification and email delivery of alerts. Until then the one message the service sends is the test message of the Notifications page, and it sends no Teams messages.
 
 Principles, in priority order when they conflict:
 
@@ -227,6 +227,7 @@ The staff routes are one table, `routes` in `internal/admin`, where each names t
 | Users | Admin | Every account with its address, its sources and, under the name it is called by, the names it signs in with, which tells two people of one name apart. Create a local account; save every local role, every local account's address and every Host's sites at once; per account a new password, the second factor cleared, disable, enable; Sync directories while a directory is a source. An Administrator's own row is a row like any other |
 | Sign-in | Admin | Entra ID and Active Directory, each with its two groups and the group each site's tablet suggests from; Sync directories while a directory is a source |
 | Microsoft 365 | Admin | The one registration with Microsoft 365: the cloud, the tenant and the application; the certificate, made here, handed out for upload, and renewed; each permission the installation uses beside what the registration was granted; Check the registration |
+| Notifications | Admin | How a message leaves: not at all, through Microsoft 365 as one mailbox, or through an SMTP server; the address messages are from; a test message to an address typed, with what came of it |
 | Sites | Admin | Add a site, name it and set its time zone, remove one that no tablet is registered at |
 | Settings | Admin | The organization's name, the public address, the retention period |
 | Appearance | Admin | The mode, a ready-made or custom theme, the welcome message, the background, the logos, each saved by itself |
@@ -260,7 +261,7 @@ Five more are an Administrator's and are not in the database, because they are a
 | Database tuning | Database | A file beside the database, read when it is opened. |
 | Logo and background | Appearance | Files in `media/` of the data directory. A backup does not hold them. |
 
-The first three are asked of root's own run through `system/` of the data directory, and hold within seconds, or once an update run that is under way has ended, or are refused with the reason ("Host and process"). The backup settings and the sign-in sources are files of their own in the data directory, because they hold secrets.
+The first three are asked of root's own run through `system/` of the data directory, and hold within seconds, or once an update run that is under way has ended, or are refused with the reason ("Host and process"). The backup settings, the sign-in sources, the registration with Microsoft 365 and the email settings are files of their own in the data directory, because they hold secrets.
 
 What stays root's to write: the web server's configuration, the certificate and its key, the update run's schedule, and the repository the kiosk follows, with a deploy key where that repository is private. For the first three a page asks and root's run decides. The repository and its key no page touches.
 
@@ -303,6 +304,7 @@ Paths are not settings: the socket is `/run/visitor/visitor.sock` and the data d
 | Dashboard | 50 lines of a kind, the rest counted |
 | Names a tablet suggests | 1,000 per site. A group of either directory with more people is not read, nor are a site's two groups with more together, and `directory_failed` says so |
 | Expected guests | The visit's own limits for name, company, email, the name of the person visited and purpose; a day from today to 90 days ahead; the US person question answered Yes or No, or left to the guest |
+| A message | The HTML under 80 KB; a logo inside it of 200 KB at most, a PNG or a GIF; 30 seconds to leave by SMTP; through Microsoft 365, the 15 seconds of each call |
 
 ## Security requirements
 
@@ -312,7 +314,7 @@ The kiosk is an untrusted device in a public lobby. It can add records and close
 
 - The container accepts inbound TCP 443 and TCP 80 only, with UDP 443 where an Administrator turned HTTP/3 on, and nothing else in it listens. It runs no SSH server: an operator enters it from the Proxmox host. If one is ever added, it is reachable from the Management VLAN only.
 - The tablet network may reach the container on TCP 443 and whatever the MDM and OS update services need, and nothing else internal.
-- Container egress is limited to: the package repositories; GitHub, over HTTPS for a read-only fetch, or over SSH where the installation follows a private copy with a deploy key; the sign-in and Microsoft Graph addresses of the registration's cloud once the registration with Microsoft 365 is set up; the domain controllers once Active Directory is one, on TCP 636, or 389 where plain LDAP was chosen; and the backup destination once one is set, one host on TCP 22 or 445.
+- Container egress is limited to: the package repositories; GitHub, over HTTPS for a read-only fetch, or over SSH where the installation follows a private copy with a deploy key; the sign-in and Microsoft Graph addresses of the registration's cloud once the registration with Microsoft 365 is set up; the domain controllers once Active Directory is one, on TCP 636, or 389 where plain LDAP was chosen; the SMTP server once email leaves through one, one host on the port entered; and the backup destination once one is set, one host on TCP 22 or 445.
 
 ### Kiosk trust
 
@@ -385,10 +387,35 @@ Sessions and the log:
 - **Three clouds.** Commercial and GCC tenants sign in at `login.microsoftonline.com` and have Microsoft Graph at `graph.microsoft.com`. GCC High has them at `login.microsoftonline.us` and `graph.microsoft.us`. Any other cloud is entered by its two addresses, each an HTTPS address.
 - **No client secret (must).** The registration proves itself with a certificate. The service makes the key, RSA of 3,072 bits, and a self-signed certificate of two years, and hands out the certificate for upload to the registration. The key is a file in `m365/` of the data directory, owned by the service user, mode 0600, and never leaves it: no page, download, snapshot or log line holds it. Each proof is a token signed with it (PS256, the certificate named by its SHA-256 thumbprint), for the one token endpoint, good for five minutes and taken once.
 - **Renewal without a gap.** The next certificate is made beside the one in use and waits. Whenever a token is asked for, it is tried first; it takes over at the first token Microsoft gives for it, and until then the one in use answers. An Administrator may discard it while it waits. `m365_certificate_expiring` is raised 30 days before the one in use ends.
-- **The least privilege (must).** The sign-in asks for `openid profile` alone, and the registration needs only the application permissions of the features that are on. Entra ID needs `GroupMember.Read.All` and `User.ReadBasic.All`. The page lists each with what it allows and how the registration stands with it: granted, missing, or not needed while its feature is off. A permission the registration holds that nothing here uses is listed as more than the installation uses, to be removed. What was granted is read from the token Microsoft gives, at a check and whenever a token is asked for, and takes no permission of its own.
+- **The least privilege (must).** The sign-in asks for `openid profile` alone, and the registration needs only the application permissions of the features that are on. Entra ID needs `GroupMember.Read.All` and `User.ReadBasic.All`. The page lists each with what it allows and how the registration stands with it: granted, missing, or not needed while its feature is off. A permission the registration holds that nothing here uses is listed as more than the installation uses, to be removed. What was granted is read from the token Microsoft gives, at a check and whenever a token is asked for, and takes no permission of its own. Email through Microsoft 365 takes no permission of Microsoft Graph at all ("Email"), and the Graph permission `Mail.Send`, which allows sending as every mailbox of the tenant, is named for what it is where the registration holds it.
 - **Calls.** A call to Microsoft has a timeout of 15 seconds, follows no redirect, and reads an answer of 4 MiB at most. The next page of a list is asked for only at the cloud's own Graph address. A token is kept in memory until five minutes before it ends, and forgotten when the registration changes or Microsoft refuses it.
 - **A registration that is wrong stops nothing.** It is stored whatever Microsoft says of it, and the page says what Microsoft said. One that cannot be read at startup is no registration: Entra ID is off, and the local accounts and Active Directory sign in.
 - No snapshot carries the registration or its key, and a restore or a reset leaves them as they are.
+
+### Email
+
+- **One message, two ways out.** A message is written once, as MIME, and leaves the way an Administrator chose on the Notifications page: not at all, through Microsoft 365, or through an SMTP server. Both ways are handed the same bytes. Every message is from one address, in the organization's name.
+- **A letter and a layout.** Whoever has something to say hands over a letter: a subject, a preview line, a heading, paragraphs, particulars as label and value, and a note. One layout, `web/templates/mail.html` and its plain twin `mail.txt`, makes every letter a message, so no message looks unlike another.
+- **The message.** A plain text part and an HTML part as alternatives, the plain one first, each in UTF-8 and quoted-printable, so every line is ASCII, at most 76 characters, and ends in CR LF. The headers are From, To, Subject, Date, Message-ID, MIME-Version, and the two of a machine's message, `Auto-Submitted: auto-generated` and `X-Auto-Response-Suppress: All`, so that nobody's absence answers a kiosk. A header is one line whatever a letter's words hold: what cannot be seen in them becomes a space, what is not ASCII is written as RFC 2047 has it, and a long header is folded.
+- **Drawn by every reader (must).** The HTML is held, by a test over every letter, to what the mail reader that draws least still draws:
+  - One column of at most 600 pixels, laid out with tables that say `role="presentation"`.
+  - Every style on its own element. No stylesheet, script, web font, SVG, form, background picture or `data:` picture, and nothing fetched from anywhere.
+  - Each ground color as a `bgcolor` attribute beside its style, and its own type on every cell and paragraph, from a stack of system fonts.
+  - No pure white and no pure black, which a reader that turns colors around for the dark leaves readable.
+  - A hidden preview line, a title, the language, and a size said for every picture.
+  - For classic Outlook, which draws with Word's engine, a table of a fixed width around the layout and the scale of a pixel, in comments only it reads.
+  - No link. A message says what happened and asks nobody to press anything.
+- **The look is the organization's.** A message opens with a band in the accent of the light palette and stands under the organization's name. Where the logo of the light pages is a PNG or a GIF of at most 200 KB it rides inside the message, as a part beside the HTML that names it by its `cid:`, shown within 240 by 48 pixels with the name as its alternative text. Any other logo leaves the name in type. No picture is ever fetched from the kiosk, which a mail reader outside the network could not reach.
+- **Through Microsoft 365.** The message goes to `POST /users/{mailbox}/sendMail` in Graph's MIME form, with the registration's token, to be sent as the mailbox the From address names: a shared mailbox, which needs no license. The right to send is Exchange Online's role `Application Mail.Send`, given to the registration for that one mailbox (`docs/MICROSOFT365.md`). No token names it, so the test message is what shows it.
+- **Through an SMTP server.** One of three connections: STARTTLS, which is the default and on port 587; TLS from the first byte, on 465; or none, on 25, for a relay that offers nothing else, with the page's warning for as long as that stands.
+  - TLS is 1.2 or later, and the server's certificate has to be for its name. Where an authority's certificate is pasted, it is the only one trusted; where none is, the system's are.
+  - With STARTTLS, a server that does not offer it is sent nothing.
+  - An account is optional, signs in with PLAIN, and is never used without encryption: the page refuses the two together.
+  - A message has 30 seconds to leave.
+- **What a failure is.** A send ends with the server's yes, with email being off, or with a failure that says which of two kinds it is. A refusal of one message, or of whom it is for, is that message's alone: the next is tried. Anything else is the way out failing, and no message leaves until something is put right: the server away, its certificate not accepted, the account or the sender refused, the mailbox not the registration's to send as, and a relay's answer that it does not relay for this installation (a 5.7 status).
+- **The test message** is sent from the page to an address typed, the way that is stored, and the page says what came of it, with the SMTP server's own line where it gave one. Saving the page sends nothing.
+- **Settings.** `mail/settings.json` and `mail/smtp-password` of the data directory, owned by the service user, mode 0600, written whole or not at all. The password is written once and never shown again, and goes when the account is emptied. No snapshot carries them, and a restore or a reset leaves them as they are. Settings that are not whole at startup leave email off and stop nothing.
+- **Never logged:** an address a message is for. A refusal of one message goes to the log as the server's number alone, since its words may name the address.
 
 ### Web hardening
 
@@ -414,7 +441,7 @@ Sessions and the log:
 - **Secrets** live in root-owned files with mode 0600, never in the repository, logs or error pages.
   - A new installation has none: it reads a public repository. One that follows a private copy has one, its read-only deploy key.
   - The certificate's key is root's as well, and readable by Caddy's group. One that an Administrator uploads lies in the service's data directory until root's run has looked at it, which is seconds, or as long as an update run that is under way takes, and the key of a signing request made on the TLS Certificate page lies there until its answer comes. No page shows a key.
-  - What an Administrator enters at run time is the exception, kept as files of the service's user: a backup destination's credentials and the Active Directory account's password. The key of the registration with Microsoft 365 is kept the same way, and nobody enters it: the service makes it.
+  - What an Administrator enters at run time is the exception, kept as files of the service's user: a backup destination's credentials, the Active Directory account's password and the SMTP account's password. The key of the registration with Microsoft 365 is kept the same way, and nobody enters it: the service makes it.
 - The service cannot change its own log. Its output is a pipe, and a root process at the other end appends each line to a root-owned file.
 - Logs never contain visitor names or emails, a password, or a second factor's code. They name the visit's id and the user's id.
 - Each requirement of this section is held by a test or by an assertion of the end-to-end run, and the container was walked against the CIS distribution-independent Linux benchmark as far as it fits Alpine in an LXC. The exceptions are among the trade-offs in `docs/DECISIONS.md`.
@@ -542,13 +569,14 @@ One repository holds the service, the frontend, the deployment scripts and the l
 | `kiosk`, `admin` | The guest's handlers, and the staff's |
 | `auth` | The sign-in sources and the second factor; the only importer of the OIDC and LDAP modules |
 | `m365` | The one registration with Microsoft 365: the certificate it proves itself with, its token, and its calls to Microsoft Graph |
+| `email` | A letter made a message, and the two ways it leaves: Microsoft 365 and SMTP |
 | `backup` | Copies a snapshot to SSH or SMB; the only package of the service that starts another program |
 | `certs` | Reads, checks and makes certificates; the only importer of the PKCS #12 module |
 | `system`, `apply` | What an Administrator asks of the container, and root's own run that decides it |
 | `media` | The uploaded logo and background: checked, kept as files, served as images |
 | `web` | Middleware, the health route, the alerts, the theme and its stylesheets |
 | `sched`, `notify` | The scheduler, and the Notifier seam |
-| `oidctest`, `ldaptest`, `browsertest` | Stand-ins and the browser driver for the tests and the lab; never in the binary |
+| `oidctest`, `ldaptest`, `smtptest`, `browsertest` | Stand-ins and the browser driver for the tests and the lab; never in the binary |
 
 Code standards (**must**):
 
@@ -560,7 +588,7 @@ Code standards (**must**):
 - No em dashes or en dashes anywhere: code, comments, templates, guest-facing text or documentation.
 - Dependencies point one way. `kiosk` and `admin` never import each other, and each holds the store through a small interface of its own that lists everything it can do to the record. `cmd/visitor` is the only place that wires concrete types together. `cmd/visitor/rules_test.go` holds the whole direction, the "only importer" rules above, `os/exec` to `backup` and `apply`, and `go.mod` to the dependency budget; a new package is decided there.
 
-Done means demonstrated (**must**): a requirement of this guide counts as met when a test or a step of the end-to-end run shows it, not when the code for it exists. The tests are named for what they prove, and they run against the real thing wherever one fits in a test: a real SQLite file, a stand-in directory that speaks LDAP over TLS, a stand-in identity provider, a headless Chromium for the two scripts, and root's run in a container made of folders. What must stay proven:
+Done means demonstrated (**must**): a requirement of this guide counts as met when a test or a step of the end-to-end run shows it, not when the code for it exists. The tests are named for what they prove, and they run against the real thing wherever one fits in a test: a real SQLite file, a stand-in directory that speaks LDAP over TLS, a stand-in identity provider, a stand-in mail server that speaks SMTP over each kind of connection, a headless Chromium for the two scripts, and root's run in a container made of folders. What must stay proven:
 
 - every route, with its negative cases, and every staff route as each role, as a disabled user and as nobody;
 - the canonical serializer against its golden vectors, the triggers, and each thing Verify detects;
@@ -570,6 +598,7 @@ Done means demonstrated (**must**): a requirement of this guide counts as met wh
 - a purge, by a search for the purged name in the bytes of the database file and its write-ahead log;
 - the handler budget, timed against a record of 5,000 visits;
 - every form a certificate comes in, with fixtures the tests make and never commit;
+- a message to the byte, every letter against the rules of its HTML, and each way out with what its server refuses;
 - both pages' scripts, played in the browser, and each script's line budget;
 - the deployment itself, by the end-to-end run below.
 

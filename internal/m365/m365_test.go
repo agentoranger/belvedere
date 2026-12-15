@@ -479,3 +479,42 @@ func TestGraphListsAGroupAndAnswersForAPerson(t *testing.T) {
 		t.Errorf("a membership without the permission: %v", err)
 	}
 }
+
+// A message is handed to Exchange Online whole, to be sent as a mailbox.
+// The token names no permission for it: what the registration may send as
+// is Exchange Online's to say.
+func TestGraphTakesAMessageToSendAsAMailbox(t *testing.T) {
+	ctx := t.Context()
+	f := setup(t, true)
+	f.provider.Permissions = nil
+	f.provider.Mailboxes = map[string]bool{"visitors@example.com": true, "ceo@example.com": false}
+	message := []byte("From: <visitors@example.com>\r\nTo: <sam@example.com>\r\nSubject: A test\r\n\r\nNothing more.\r\n")
+	if err := f.service.SendMail(ctx, "Visitors@example.com", message); err != nil {
+		t.Fatal(err)
+	}
+	sent := f.provider.Mail()
+	if len(sent) != 1 || sent[0].Mailbox != "visitors@example.com" || sent[0].To != "sam@example.com" || string(sent[0].Message) != string(message) {
+		t.Fatalf("Exchange Online took %+v", sent)
+	}
+	// A mailbox the registration was not given, and one the tenant lacks.
+	if err := f.service.SendMail(ctx, "ceo@example.com", message); refused(err) != "ErrorAccessDenied" {
+		t.Errorf("a mailbox without the role: %v", err)
+	}
+	if err := f.service.SendMail(ctx, "nobody@example.com", message); refused(err) != "ErrorInvalidUser" {
+		t.Errorf("a mailbox the tenant lacks: %v", err)
+	}
+	// What is no message is refused as one.
+	if err := f.service.SendMail(ctx, "visitors@example.com", []byte("no header, no message")); refused(err) != "ErrorMimeContentInvalid" {
+		t.Errorf("what is no message: %v", err)
+	}
+	// What is no mailbox's name is no part of an address, and asks nothing.
+	asked := f.provider.Asked("mail")
+	for _, name := range []string{"", "visitors@example.com/messages", "a b@example.com", "x?y@example.com"} {
+		if err := f.service.SendMail(ctx, name, message); refused(err) != "not_a_mailbox" {
+			t.Errorf("a mailbox named %q: %v", name, err)
+		}
+	}
+	if f.provider.Asked("mail") != asked || len(f.provider.Mail()) != 1 {
+		t.Errorf("Exchange Online was asked %d times more", f.provider.Asked("mail")-asked)
+	}
+}

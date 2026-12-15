@@ -24,6 +24,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/backup"
 	"github.com/agentoranger/belvedere/internal/brand"
+	"github.com/agentoranger/belvedere/internal/email"
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/settings"
 	"github.com/agentoranger/belvedere/internal/store"
@@ -97,6 +98,8 @@ type Options struct {
 	// M365 is the one registration with Microsoft 365, which Entra ID is
 	// reached through.
 	M365 *m365.Service
+	// Mail is how this installation's messages leave.
+	Mail *email.Service
 	// Passwords hashes and checks the local accounts' passwords.
 	Passwords auth.Passwords
 	// Settings are what an Administrator set on the staff pages: the sites,
@@ -131,6 +134,7 @@ type Handler struct {
 	restart   func()
 	sources   *auth.Sources
 	m365      *m365.Service
+	mail      *email.Service
 	passwords auth.Passwords
 	// faulty names the directories the last read failed for, in the words
 	// of the alert that says so.
@@ -164,6 +168,9 @@ func New(o Options) (*Handler, error) {
 	if o.M365 == nil {
 		return nil, errors.New("admin: no registration with Microsoft 365")
 	}
+	if o.Mail == nil {
+		return nil, errors.New("admin: no way for a message to leave")
+	}
 	h := &Handler{
 		store:     o.Store,
 		backup:    o.Backup,
@@ -171,6 +178,7 @@ func New(o Options) (*Handler, error) {
 		restart:   o.Restart,
 		sources:   o.Sources,
 		m365:      o.M365,
+		mail:      o.Mail,
 		passwords: o.Passwords,
 		byName:    web.NewLimiter(signInsPerName, signInWindow),
 		byAddress: web.NewLimiter(signInsPerAddress, signInWindow),
@@ -263,6 +271,9 @@ func (h *Handler) routes() []route {
 		{pattern: "POST /admin/m365/certificate", needs: admin, run: h.makeProof},
 		{pattern: "POST /admin/m365/certificate/remove", needs: admin, run: h.dropProof},
 		{pattern: "GET /admin/m365/certificate.cer", needs: admin, run: h.downloadProof},
+		{pattern: "GET /admin/notifications", needs: admin, run: h.notificationsPage},
+		{pattern: "POST /admin/notifications", needs: admin, run: h.saveNotifications},
+		{pattern: "POST /admin/notifications/test", needs: admin, run: h.testNotifications},
 		{pattern: "GET /admin/sites", needs: admin, run: h.sitesPage},
 		{pattern: "POST /admin/sites", needs: admin, run: h.saveSite},
 		{pattern: "POST /admin/sites/{code}/remove", needs: admin, run: h.removeSite},
