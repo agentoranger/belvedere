@@ -522,6 +522,7 @@ One repository holds the service, the frontend, the deployment scripts and the l
 | `settings` | What an Administrator set: read, validated, held for every request, changed in one place |
 | `kiosk`, `admin` | The guest's handlers, and the staff's |
 | `auth` | The sign-in sources and the second factor; the only importer of the OIDC and LDAP modules |
+| `m365` | The one registration with Microsoft 365: the certificate it proves itself with, its token, and its calls to Microsoft Graph |
 | `backup` | Copies a snapshot to SSH or SMB; the only package of the service that starts another program |
 | `certs` | Reads, checks and makes certificates; the only importer of the PKCS #12 module |
 | `system`, `apply` | What an Administrator asks of the container, and root's own run that decides it |

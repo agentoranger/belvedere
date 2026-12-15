@@ -1,8 +1,9 @@
 // Package certs reads what an Administrator uploads as a certificate: PEM,
 // DER or PKCS #12, as the tools people have write them, and turns it into
-// the one form the web server is given. It also makes the two things an
-// installation can make for itself: a self-signed certificate, and a key
-// with a signing request for the organization's own authority.
+// the one form the web server is given. It also makes the three things an
+// installation can make for itself: a self-signed certificate, a key with
+// a signing request for the organization's own authority, and the key and
+// certificate it proves itself with to a service it signs in to.
 //
 // It is the only package that imports the PKCS #12 module.
 package certs
@@ -624,24 +625,39 @@ func SelfSigned(hosts []string, now time.Time) (*Bundle, error) {
 	if err != nil {
 		return nil, err
 	}
-	key, err := newKey(KeyECDSA)
-	if err != nil {
-		return nil, err
-	}
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
-	if err != nil {
-		return nil, err
-	}
 	subject := brand.Name
 	if len(names) > 0 {
 		subject = names[0]
 	}
-	template := &x509.Certificate{
-		SerialNumber: serial, Subject: pkix.Name{CommonName: subject},
-		NotBefore: now.Add(-time.Hour), NotAfter: now.AddDate(2, 0, 0),
-		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		BasicConstraintsValid: true, DNSNames: names, IPAddresses: addresses,
+	return vouch(KeyECDSA, &x509.Certificate{
+		Subject: pkix.Name{CommonName: subject}, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		DNSNames: names, IPAddresses: addresses,
+	}, now)
+}
+
+// Credential makes an RSA key and a certificate that vouches for itself,
+// good for two years, with which this installation proves who it is to a
+// service that was given the certificate. Nothing is served with it, and
+// the key never leaves the installation.
+func Credential(now time.Time) (*Bundle, error) {
+	return vouch(KeyRSA, &x509.Certificate{
+		Subject: pkix.Name{CommonName: brand.Name}, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}, now)
+}
+
+// vouch makes a key of a kind and has it sign the certificate that names
+// it, from an hour ago, against a clock that runs behind, for two years.
+func vouch(kind string, template *x509.Certificate, now time.Time) (*Bundle, error) {
+	key, err := newKey(kind)
+	if err != nil {
+		return nil, err
 	}
+	template.SerialNumber, err = rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
+	if err != nil {
+		return nil, err
+	}
+	template.NotBefore, template.NotAfter = now.Add(-time.Hour), now.AddDate(2, 0, 0)
+	template.KeyUsage, template.BasicConstraintsValid = x509.KeyUsageDigitalSignature, true
 	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
 	if err != nil {
 		return nil, err

@@ -1,7 +1,9 @@
 // Package oidctest is a stand-in for Entra ID: an OpenID Connect provider
-// that signs in whoever asks, as the user and with the roles it was told to.
-// The admin tests use it, and so does the lab's end-to-end run. It is never
-// part of the kiosk's binary, and it imports nothing else of this module.
+// that signs in whoever asks, as the user and with the roles it was told to,
+// and the tenant of Microsoft 365 behind it, with its token endpoint for a
+// registration and the groups Microsoft Graph lists. The tests use it, and
+// so does the lab's end-to-end run. It is never part of the kiosk's binary,
+// and it imports nothing else of this module.
 package oidctest
 
 import (
@@ -47,11 +49,37 @@ type Provider struct {
 	Expired   bool
 	Forged    bool // signed with a key the provider does not publish
 
+	// Tenant is the ID of the stand-in's tenant, which the registration is in.
+	Tenant string
+	// Certificate returns, as PEM, the certificates that were uploaded to
+	// the registration. A key among them is passed over. Nil is none.
+	Certificate func() []byte
+	// Permissions are the application permissions the registration was
+	// granted, which a token for Graph names.
+	Permissions []string
+	// Groups are the tenant's groups by their object IDs, each with its
+	// people, those of the groups inside it included.
+	Groups map[string][]Member
+	// PageSize is the most people one page of a list holds, where it is less
+	// than was asked for. NextLink takes the place of the address a list's
+	// first page gives for its second.
+	PageSize int
+	NextLink string
+	// Now is the clock the registration's proof and its tokens are held to;
+	// the computer's when nil.
+	Now func() time.Time
+
 	key    *rsa.PrivateKey
 	forged *rsa.PrivateKey
 
 	mu    sync.Mutex
 	codes map[string]pending
+	// seen are the IDs of the proofs that were taken, tokens the tokens for
+	// Graph that were given, each with the permissions it names, and asked
+	// the counts Asked returns.
+	seen   map[string]bool
+	tokens map[string][]string
+	asked  map[string]int
 }
 
 // pending is a sign-in between the redirect and the exchange of its code.
@@ -83,6 +111,7 @@ func New(clientID, clientSecret, redirectURL string) (*Provider, error) {
 	return &Provider{
 		ClientID: clientID, ClientSecret: clientSecret, RedirectURL: redirectURL,
 		key: pair[0], forged: pair[1], codes: map[string]pending{},
+		seen: map[string]bool{}, tokens: map[string][]string{}, asked: map[string]int{},
 	}, nil
 }
 
@@ -93,6 +122,9 @@ func (p *Provider) Handler() http.Handler {
 	mux.HandleFunc("GET /keys", p.keys)
 	mux.HandleFunc("GET /authorize", p.authorize)
 	mux.HandleFunc("POST /token", p.token)
+	mux.HandleFunc("POST /{tenant}/oauth2/v2.0/token", p.appToken)
+	mux.HandleFunc("GET /graph/v1.0/groups/{group}/transitiveMembers/microsoft.graph.user", p.members)
+	mux.HandleFunc("POST /graph/v1.0/users/{person}/checkMemberGroups", p.membership)
 	return mux
 }
 

@@ -1,0 +1,147 @@
+package m365
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+)
+
+// Person is someone of the tenant, as far as the registration reads them.
+type Person struct {
+	// ID is the person's object ID, which no change of name changes.
+	ID string
+	// Name is the display name and UPN the user principal name.
+	Name, UPN string
+}
+
+// The most pages one list is read in: a list that goes on past them is not
+// one Microsoft Graph would give.
+const maxPages = 100
+
+// graph makes one call to Microsoft Graph with the registration's token. A
+// path is asked of the cloud's Graph; a whole address, which is what a list
+// gives for its next page, is asked only where it leads there too, since
+// the token goes with it.
+func (s *Service) graph(ctx context.Context, method, target string, body, into any, header ...string) error {
+	token, err := s.Token(ctx)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	_, base := s.settings.addresses()
+	s.mu.Unlock()
+	switch {
+	case strings.HasPrefix(target, "/"):
+		target = base + "/v1.0" + target
+	case !strings.HasPrefix(target, base+"/"):
+		return unavailable(errors.New("a list's next page is not at Microsoft Graph"))
+	}
+	var sent *bytes.Reader
+	if body != nil {
+		text, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		sent = bytes.NewReader(text)
+	} else {
+		sent = bytes.NewReader(nil)
+	}
+	request, err := http.NewRequestWithContext(ctx, method, target, sent)
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("Accept", "application/json")
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	for i := 0; i+1 < len(header); i += 2 {
+		request.Header.Set(header[i], header[i+1])
+	}
+	var answer struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	raw := json.RawMessage{}
+	status, err := s.send(request, &raw)
+	if err != nil {
+		return err
+	}
+	if status < 200 || status > 299 {
+		_ = json.Unmarshal(raw, &answer)
+		// A token Graph no longer takes is not offered a second time.
+		if status == http.StatusUnauthorized {
+			s.forget()
+		}
+		return refusal(status, answer.Error.Code, answer.Error.Message)
+	}
+	if into == nil || len(raw) == 0 {
+		return nil
+	}
+	if err := json.Unmarshal(raw, into); err != nil {
+		return unavailable(err)
+	}
+	return nil
+}
+
+// Members lists the people of a group, those of the groups inside it
+// included: each person's ID, name and user principal name, which is all
+// the registration is allowed to read of anyone. A group of more than limit
+// people is not read: the answer is ErrTooMany.
+func (s *Service) Members(ctx context.Context, group string, limit int) ([]Person, error) {
+	if !Identifier(group) {
+		return nil, &Refused{Status: http.StatusBadRequest, Code: "not_a_group", Detail: "a group is named by its object ID"}
+	}
+	// Counting is what makes Graph take the cast to people in the path, and
+	// it asks for the header beside it on every page.
+	next := "/groups/" + group + "/transitiveMembers/microsoft.graph.user?$select=id,displayName,userPrincipalName&$top=999&$count=true"
+	var people []Person
+	for pages := 0; next != ""; pages++ {
+		if pages == maxPages {
+			return nil, unavailable(errors.New("a list of members that does not end"))
+		}
+		var page struct {
+			Value []struct {
+				ID   string `json:"id"`
+				Name string `json:"displayName"`
+				UPN  string `json:"userPrincipalName"`
+			} `json:"value"`
+			Next string `json:"@odata.nextLink"`
+		}
+		if err := s.graph(ctx, http.MethodGet, next, nil, &page, "ConsistencyLevel", "eventual"); err != nil {
+			return nil, err
+		}
+		for _, person := range page.Value {
+			people = append(people, Person{ID: strings.ToLower(person.ID), Name: person.Name, UPN: person.UPN})
+		}
+		if len(people) > limit {
+			return nil, ErrTooMany
+		}
+		next = page.Next
+	}
+	return people, nil
+}
+
+// MemberOf returns which of the groups named hold a person, directly or
+// through a group inside them.
+func (s *Service) MemberOf(ctx context.Context, person string, groups ...string) ([]string, error) {
+	if !Identifier(person) {
+		return nil, &Refused{Status: http.StatusBadRequest, Code: "not_a_person", Detail: "a person is named by their object ID"}
+	}
+	var answer struct {
+		Value []string `json:"value"`
+	}
+	ask := map[string][]string{"groupIds": groups}
+	if err := s.graph(ctx, http.MethodPost, "/users/"+person+"/checkMemberGroups", ask, &answer); err != nil {
+		return nil, err
+	}
+	for i, group := range answer.Value {
+		answer.Value[i] = strings.ToLower(group)
+	}
+	return answer.Value, nil
+}

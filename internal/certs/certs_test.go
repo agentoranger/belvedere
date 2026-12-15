@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/brand"
 	"software.sslmate.com/src/go-pkcs12"
 )
 
@@ -389,6 +390,17 @@ func TestWhatAnInstallationMakesForItself(t *testing.T) {
 		if _, err := SelfSigned(hosts, now); problem(err) == "" {
 			t.Errorf("a certificate for %q: %v", hosts, err)
 		}
+	}
+
+	// What it proves itself with elsewhere: an RSA key, as Entra ID asks, in
+	// a certificate that names the application and no host.
+	proof, err := Credential(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if leaf := proof.Leaf; !selfSigned(leaf) || leaf.IsCA || leaf.Subject.CommonName != brand.Name || len(leaf.DNSNames) != 0 ||
+		keyWords(leaf.PublicKey) != "RSA (3072 bits)" || leaf.NotAfter.Sub(now) < 700*24*time.Hour || !samePublic(leaf.PublicKey, proof.Key.Public()) {
+		t.Errorf("the credential: %+v", Describe(leaf, nil))
 	}
 
 	// A request: the authority signs it, and its answer joins the key.

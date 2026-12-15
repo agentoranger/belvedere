@@ -50,6 +50,7 @@ func TestImportDirection(t *testing.T) {
 		"web":         {},
 		"backup":      {},
 		"auth":        {"internal/certs"},
+		"m365":        {"internal/certs"},
 		"certs":       {"internal/brand"},
 		"system":      {"internal/certs"},
 		"apply":       {"internal/brand", "internal/certs", "internal/system"},
