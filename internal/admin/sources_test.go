@@ -1018,3 +1018,74 @@ func TestAFormLargerThanAFormGetsSwitchesNothingOff(t *testing.T) {
 		t.Error("the sources changed")
 	}
 }
+
+// rowsOf returns the users of a name, which is one row for one person.
+func rowsOf(t *testing.T, f *fixture, name string) []store.User {
+	t.Helper()
+	all, err := f.store.Users(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slices.DeleteFunc(all, func(u store.User) bool { return u.Name != name })
+}
+
+func TestAPersonOfBothSourcesIsOneRow(t *testing.T) {
+	f := setup(t)
+	_, session := f.directory()
+	both := func(rows []store.User) bool {
+		return len(rows) == 1 && len(rows[0].Identities) == 2 &&
+			rows[0].Identities[0].Source == store.SourceLDAP && rows[0].Identities[1].Source == store.SourceOIDC
+	}
+
+	// The directory's read listed Hal. He signs in through Entra ID, which
+	// knows him by the principal name the directory has: one row, which the
+	// Users page shows with both sources and both names he signs in with.
+	f.provider.User, f.provider.Name, f.provider.Roles = "hal@lab.test", "Hal Host", []string{hostRole}
+	hal := f.signIn()
+	if rows := rowsOf(t, f, "Hal Host"); !both(rows) || rows[0].SeenAt.IsZero() {
+		t.Fatalf("Hal after a sign-in through Entra ID: %+v", rows)
+	}
+	page := f.request("GET", "/admin/users", session, nil).Body.String()
+	if !strings.Contains(page, "<strong>Hal Host</strong><small>hal, hal@lab.test</small></td>") || !strings.Contains(page, "<td>Active Directory, Entra ID</td>") {
+		t.Errorf("the Users page does not show Hal as one person of two sources: %s", page)
+	}
+	// That session typed no password here, so the account page offers it no
+	// second factor, though the same person has one to type in the directory.
+	if account := f.request("GET", "/admin/account", hal, nil).Body.String(); strings.Contains(account, `value="factor-on"`) {
+		t.Errorf("a session through Entra ID is offered a second factor: %s", account)
+	}
+
+	// Entra ID knows Ann by another name. Her token carries the identifier of
+	// her account in the directory, and that is the same person.
+	f.provider.User, f.provider.Name, f.provider.Roles = "ann.admin@example.com", "Ann Admin", []string{role}
+	f.provider.SID = ldaptest.SID("CN=Ann Admin,OU=People," + base)
+	f.signIn()
+	if rows := rowsOf(t, f, "Ann Admin"); !both(rows) {
+		t.Errorf("Ann after a sign-in with her identifier: %+v", rows)
+	}
+
+	// Holly's token has another name and no identifier: a row of its own,
+	// until a sign-in brings the identifier and the two are joined.
+	f.provider.User, f.provider.Name, f.provider.Roles, f.provider.SID = "holly.host@example.com", "Holly Host", []string{hostRole}, ""
+	f.signIn()
+	if rows := rowsOf(t, f, "Holly Host"); len(rows) != 2 {
+		t.Fatalf("Holly under two names nothing ties together: %+v", rows)
+	}
+	f.provider.SID = ldaptest.SID("CN=Holly Host,OU=People," + base)
+	f.signIn()
+	if rows := rowsOf(t, f, "Holly Host"); !both(rows) {
+		t.Errorf("Holly after the sign-in that brought her identifier: %+v", rows)
+	}
+	if !strings.Contains(f.logs.String(), `"joined_user":`) {
+		t.Error("the log does not name the row that went")
+	}
+	// The directory's next read finds each of them as before and joins nobody.
+	if w := f.request("POST", "/admin/users", session, url.Values{"action": {"sync"}}); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "Joined with") {
+		t.Errorf("a read after the joins: %d %s", w.Code, w.Body)
+	}
+	for _, name := range []string{"Hal Host", "Ann Admin", "Holly Host"} {
+		if rows := rowsOf(t, f, name); !both(rows) {
+			t.Errorf("%s after the read: %+v", name, rows)
+		}
+	}
+}

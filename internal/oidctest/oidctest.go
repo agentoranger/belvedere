@@ -35,6 +35,10 @@ type Provider struct {
 	User  string
 	Name  string
 	Roles []string
+	// SID is the security identifier of the account in Active Directory that
+	// the next sign-in's account was synchronized from. A token carries the
+	// claim only where one is set, as a registration has to ask for it.
+	SID string
 
 	// The ways the next ID token can be wrong, for the tests of each check.
 	Audience  string // in place of the client's id
@@ -186,6 +190,9 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	}
 	if p.Name != "" {
 		claims["name"] = p.Name
+	}
+	if p.SID != "" {
+		claims["onprem_sid"] = p.SID
 	}
 	if p.Audience != "" {
 		claims["aud"] = p.Audience

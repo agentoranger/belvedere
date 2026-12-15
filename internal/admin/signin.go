@@ -63,6 +63,7 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 	}
 
 	user, err := h.store.UserBySubject(ctx, store.SourceLocal, name)
+	user.Via = store.SourceLocal
 	why := ""
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -133,7 +134,9 @@ func (h *Handler) directory(r *http.Request, name, password string) (store.User,
 	case err != nil:
 		return store.User{}, "", err
 	}
-	user, err := h.store.SeeSourceUser(ctx, store.SourceLDAP, id.Subject, known(id.Subject, id.Name, id.SignIn, roleOf(id)), h.now())
+	user, joined, err := h.store.SeeSourceUser(ctx, store.SourceLDAP, id.Subject, known(id.Person, roleOf(id)), h.now())
+	user.Via = store.SourceLDAP
+	noteJoined(ctx, joined)
 	if err == nil && user.Disabled {
 		return user, "the account is disabled", nil
 	}
@@ -154,14 +157,15 @@ func (h *Handler) secondFactor(r *http.Request, user store.User) (bool, error) {
 	return h.store.UseTOTPStep(r.Context(), user.ID, step)
 }
 
-// begin makes the session of a sign-in that checked out.
+// begin makes the session of a sign-in that checked out. The user's Via
+// names the source it came through.
 func (h *Handler) begin(w http.ResponseWriter, r *http.Request, user store.User) {
 	session, err := h.store.CreateSession(r.Context(), user, h.now())
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	web.Note(r.Context(), slog.String("signed_in", user.Source))
+	web.Note(r.Context(), slog.String("signed_in", user.Via))
 	web.SetCookie(w, sessionCookie, session, store.SessionAbsolute)
 	http.Redirect(w, r, "/admin/", http.StatusSeeOther)
 }

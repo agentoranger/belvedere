@@ -161,7 +161,7 @@ The record is an append-only event log. Nothing is updated in place. `migrations
 | `visitor_detail` | The personal data of one visit, with its salt |
 | `nda_version` | Every NDA text ever published, with its SHA-256 |
 | `kiosk` | Enrolled tablets: site, label, token hash, the public key of the tablet's browser, when enrolled and revoked |
-| `user`, `user_site` | Everyone who may sign in, and the sites of a Host |
+| `user`, `user_identity`, `user_site` | Everyone who may sign in, each directory's own name for a person, and the sites of a Host |
 | `directory_person` | The names a tablet suggests |
 | `expected_guest` | Guests entered ahead of their visit |
 | `admin_session` | Signed-in staff, by the hash of the session id |
@@ -223,7 +223,7 @@ The staff routes are one table, `routes` in `internal/admin`, where each names t
 | Kiosks | Admin | Enroll and revoke tablets |
 | Verify | Admin | The chain's head, and Verify |
 | Backups | Admin | Schedule and destination, Back up now, Download, Restore, Reset |
-| Users | Admin | Every account with the name it signs in with under the name it is called by, which tells two people of one name apart. Create a local account; save every local role and every Host's sites at once; per account a new password, the second factor cleared, disable, enable; Sync Active Directory while it is a source. An Administrator's own row is a row like any other |
+| Users | Admin | Every account with its sources and, under the name it is called by, the names it signs in with, which tells two people of one name apart. Create a local account; save every local role and every Host's sites at once; per account a new password, the second factor cleared, disable, enable; Sync Active Directory while it is a source. An Administrator's own row is a row like any other |
 | Sign-in | Admin | Entra ID, Active Directory, and the directory group each site's tablet suggests from; Sync Active Directory while it is a source |
 | Sites | Admin | Add a site, name it and set its time zone, remove one that no tablet is registered at |
 | Settings | Admin | The organization's name, the public address, the retention period |
@@ -326,6 +326,7 @@ The kiosk is an untrusted device in a public lobby. It can add records and close
 - **Two roles.** An Administrator reaches everything, at every site. A Host reaches the visits, the export and the expected guests of the sites assigned to them, can close an open visit there, and reaches nothing else. Every route names the role it needs.
 - **Three sources.** Entra ID, Active Directory, and local accounts. An Administrator turns the first two on and off on one page. Local accounts are always there, so a wrong setting never locks everyone out.
 - **The role comes from the source, at every sign-in.** For Entra ID it is one of two app role values in the ID token's `roles` claim. For Active Directory it is membership of one of two groups, nested membership included. For a local account an Administrator sets it. Someone who holds both is an Administrator, and someone who holds neither is refused.
+- **A person is one account, whichever source they sign in through.** Each directory has a lasting name of its own for a person: the entry's `objectGUID` in Active Directory, the subject of the ID token in Entra ID. An account keeps one of each, and a sign-in or a read finds the account by it. A name the record does not know yet is the account's of whoever has the same account in Active Directory, told by its security identifier, which a directory keeps as `objectSid` and Entra ID repeats in the token's `onprem_sid` claim for an account it was synchronized from. Failing that it is the account's of the one person with the same user principal name. Otherwise it is a new account. Two accounts that a sign-in or a read shows to be one person are joined: the one that has signed in stays, with the sites of both and the second factor it has or the other had, an account that was disabled under either name stays disabled, and the other's sessions end. Nothing ties two accounts by a mail address or a display name, two names of one directory are two people, two security identifiers that differ are two people whatever else agrees, and a local account is never anybody else's.
 - **A Host's sites are assigned in the app,** by an Administrator, person by person. A Host with no site sees no visits. A person can be assigned as soon as the app knows of them: a local account when it is made, a member of either Active Directory group after the day's read, anyone else after their first sign-in.
 - **The Staff Sign-in page** takes a name, a password and the second factor's code, and shows Sign in with Microsoft when Entra ID is on. A name is looked for among the local accounts first and in Active Directory after, so a directory outage never shadows a local account and the directory is never sent a local account's password.
 
@@ -334,6 +335,7 @@ Entra ID:
 - OIDC authorization code flow with PKCE against the authority an Administrator enters for the tenant, validating state, issuer, audience, nonce and signature.
 - Each of the two app roles is assigned in Entra to one directory group, which avoids the group-claim overage problem. Suggested names: `App_Belvedere_Admin`, `App_Belvedere_Host`. Multi-factor is enforced by Conditional Access, not by the app.
 - A person's name is the token's `name` claim, and their sign-in name only where a token carries none: a Host's name is what a tablet suggests to a guest, and an address is not for a lobby.
+- A person's user principal name is the token's `upn` claim where the registration adds one, and its `preferred_username` otherwise. `onprem_sid` is an optional claim: a registration that adds it to its ID tokens ties a person to their account of Active Directory exactly, also where the two directories name them differently.
 
 Active Directory:
 
@@ -343,7 +345,7 @@ Active Directory:
 - People are looked for under one search base and nowhere else, at a sign-in and at a read, wherever the groups themselves lie: a base that is one organizational unit leaves out the accounts of the unit beside it.
 - The app binds as an account that can only read, finds exactly one enabled user whose `sAMAccountName` or `userPrincipalName` is the name typed, escaped for the filter, and then binds as that user with the password typed. An empty password is refused before any bind, since a directory takes one as an anonymous bind and answers success.
 - The two groups are named by their distinguished names, and membership is asked with the rule that follows nested groups (**verify**: `1.2.840.113556.1.4.1941` against Active Directory itself; the lab's stand-in follows the rule by its own code).
-- Once a day, whenever the page is saved, and when an Administrator presses Sync Active Directory on the Users or the Sign-in page, the same account reads the enabled members of the two groups and of each site's suggestion group, nested groups included, by `displayName`. The people of the two groups are on the Users page from then on, each with the role their group gives and, under the name, the `sAMAccountName` they sign in with, and the page's answer to a save counts them by role. Who has signed in keeps their role until their next sign-in, and who never did and is listed no longer is forgotten. A read that fails keeps the lists as they were and raises `directory_failed`. A site without a group, and every site while the directory is off, suggests its Hosts alone.
+- Once a day, whenever the page is saved, and when an Administrator presses Sync Active Directory on the Users or the Sign-in page, the same account reads the enabled members of the two groups and of each site's suggestion group, nested groups included, by `displayName`, with each person's `userPrincipalName` and `objectSid`, which a sign-in reads as well. The people of the two groups are on the Users page from then on, each with the role their group gives and, under the name, the `sAMAccountName` they sign in with, and the page's answer to a save counts them by role. Who has signed in keeps their role until their next sign-in, and who never did and is listed no longer is forgotten. A read that fails keeps the lists as they were and raises `directory_failed`. A site without a group, and every site while the directory is off, suggests its Hosts alone.
 - Every call to the directory has a five second timeout.
 
 Local accounts:
@@ -356,14 +358,14 @@ Local accounts:
 The second factor:
 
 - A time-based one-time code (RFC 6238, SHA-1, six digits, thirty seconds), built from the standard library. A code is accepted once.
-- It is offered on the account page to every account whose password is checked here or in Active Directory. Nobody is made to take it, unless an Administrator turns on the switch that requires it: an account without one is then held to its account page until it has one. Entra ID's second factor is Entra ID's.
+- It is offered on the account page to every session that signed in with a password, checked here or in Active Directory. Nobody is made to take it, unless an Administrator turns on the switch that requires it: such a session of an account without one is then held to its account page until it has one. Entra ID's second factor is Entra ID's: a person of both directories who signed in through Microsoft typed no password here, and is offered and owed none in that session.
 - Enrollment shows the key as a QR code and as text, and the factor is on once a code of that key was entered together with the account's password: a local account's own, and for an account of Active Directory the name and the password it signs in with. Turning it off takes a code. An Administrator can clear any account's, their own included, for a phone that is lost.
 
 Sessions and the log:
 
 - Sessions are server-side, expire after 30 minutes idle and 8 hours absolute, and ride in a `__Host-` cookie marked `Secure`, `HttpOnly`, `SameSite=Lax`: a Strict cookie would not survive the redirect back from Microsoft's sign-in.
 - A request that a page's script makes by itself, to renew what the page shows, is answered and is no use of the session, so a page left open signs out after 30 minutes like any idle one. The browser says which request is which in `Sec-Fetch-Dest`, a header no script can set.
-- A session names a user, and every request reads that user's role, sites and disabled flag anew, so what an Administrator changes applies to the next request. What the source changes applies at the next sign-in, eight hours later at most.
+- A session names a user and the source it was signed in through, and every request reads that user's role, sites and disabled flag anew, so what an Administrator changes applies to the next request. What the source changes applies at the next sign-in, eight hours later at most.
 - Every staff action, and every sign-in, refused ones included, is logged with the user's identity. A refused sign-in that was for an account names the account; what was typed for a name no account has is not written down.
 - A download, the export or a snapshot, starts from the staff pages: a request the browser marks as cross-site (`Sec-Fetch-Site`) is refused with 403. A name that a sign-in source gives a person is held to the rule of a typed line and to a name's length before it is stored or suggested.
 - The sources' settings are files in `auth/` of the data directory, owned by the service user, mode 0600. No snapshot carries them, and a restore or a reset leaves them as they are. The client secret and the directory account's password are written once and never shown again.

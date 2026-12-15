@@ -2,6 +2,16 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## Unreleased
+
+### Changed
+
+- **Users:** a person who is in Active Directory and in Entra ID is one account, whichever they sign in through: one row with both sources and both sign-in names, one set of sites. The two are tied by the user principal name where both directories have the same, and exactly by the account's security identifier where an Entra ID token carries it. Two rows such a person already has become one at the directory's next read or the person's next sign-in. The row that has signed in stays, with the sites of both, and stays disabled if either was.
+- **Sign-in:** to tie people whose two directories name them differently, add the optional claim `onprem_sid` to the ID token of the Entra ID registration. Without it they are joined where the principal names agree.
+- **Users, Sign-in:** a save and Sync Active Directory say how many accounts the read joined.
+- **Your Account:** the second factor is offered to a session that signed in with a password. A person of both directories who signed in through Microsoft is not asked for one of Belvedere's.
+- **Log:** `"joined_user"` names the row that went when a sign-in joined two, and `"signed_in"` the source of that sign-in.
+
 ## v0.16.0 (2026-12-15)
 
 ### Changed

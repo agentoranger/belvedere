@@ -116,14 +116,23 @@ func (s *Sources) Redeem(ctx context.Context, l Login, code string) (Identity, e
 		Name     string   `json:"name"`
 		Username string   `json:"preferred_username"`
 		Email    string   `json:"email"`
+		// Two claims a registration can add to its tokens: the user principal
+		// name, and the security identifier of the account in Active Directory
+		// that an Entra ID account was synchronized from.
+		UPN string `json:"upn"`
+		SID string `json:"onprem_sid"`
 	}
 	if err := idToken.Claims(&claims); err != nil {
 		return Identity{}, Refusal("the ID token's claims cannot be read")
 	}
 	// The display name first, as the directory gives one: a Host's name is
 	// what a tablet suggests to a guest, and an address is not for a lobby.
-	id := Identity{Subject: idToken.Subject, Name: cmp.Or(strings.TrimSpace(claims.Name), claims.Username, claims.Email, idToken.Subject),
-		SignIn: cmp.Or(claims.Username, claims.Email)}
+	// A work account's sign-in name is its user principal name, also where
+	// the token carries no claim of that name.
+	id := Identity{Person: Person{
+		Subject: idToken.Subject, Name: cmp.Or(strings.TrimSpace(claims.Name), claims.Username, claims.Email, idToken.Subject),
+		SignIn: cmp.Or(claims.Username, claims.Email), UPN: cmp.Or(claims.UPN, claims.Username), SID: claims.SID,
+	}}
 	switch {
 	case slices.Contains(claims.Roles, o.AdminRole):
 		id.Administrator = true

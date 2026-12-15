@@ -120,7 +120,7 @@ func (h *Handler) confirm(r *http.Request, user store.User) (string, error) {
 		return "Incorrect username or password.", nil
 	case err != nil:
 		return "", err
-	case id.Subject != user.Subject:
+	case !user.Is(store.SourceLDAP, id.Subject):
 		return "Incorrect username or password.", nil
 	}
 	return "", nil

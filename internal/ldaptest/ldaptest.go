@@ -18,6 +18,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/binary"
 	"encoding/pem"
 	"errors"
 	"io"
@@ -40,10 +41,40 @@ type Entry struct {
 	MemberOf []string
 }
 
+// sid makes the security identifier of the account at a distinguished name:
+// the numbers of an account of a domain, of which the last four follow from
+// the name.
+func sid(dn string) []uint32 {
+	sum := sha256.Sum256([]byte("sid " + strings.ToLower(dn)))
+	numbers := []uint32{21}
+	for at := 0; at < 16; at += 4 {
+		numbers = append(numbers, binary.LittleEndian.Uint32(sum[at:]))
+	}
+	return numbers
+}
+
+// SID returns the security identifier of the user at a distinguished name
+// as Windows and Entra ID write one.
+func SID(dn string) string {
+	text := "S-1-5"
+	for _, number := range sid(dn) {
+		text += "-" + strconv.FormatUint(uint64(number), 10)
+	}
+	return text
+}
+
 // User is an enabled person who can sign in.
 func User(dn, account, display, password string, memberOf ...string) Entry {
 	guid := sha256.Sum256([]byte(strings.ToLower(dn)))
+	// As a directory keeps an identifier: revision 1, the count of its
+	// numbers, the authority 5, and the numbers with their lowest byte first.
+	numbers := sid(dn)
+	identifier := []byte{1, byte(len(numbers)), 0, 0, 0, 0, 0, 5}
+	for _, number := range numbers {
+		identifier = binary.LittleEndian.AppendUint32(identifier, number)
+	}
 	return Entry{DN: dn, Password: password, MemberOf: memberOf, Attributes: map[string][]string{
+		"objectsid":          {string(identifier)},
 		"objectclass":        {"top", "person", "organizationalPerson", "user"},
 		"objectcategory":     {"person"},
 		"samaccountname":     {account},

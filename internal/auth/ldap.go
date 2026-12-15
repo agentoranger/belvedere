@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -33,12 +34,39 @@ const (
 	enabledPerson = "(objectCategory=person)(objectClass=user)(!(userAccountControl:" + bitAnd + ":=2))"
 )
 
-// Person is someone the directory lists.
+// Person is someone a source names.
 type Person struct {
+	// Subject is the source's own lasting name for the person, which a
+	// change of their name or address does not change.
 	Subject string
-	Name    string
-	// SignIn is the short name the person signs in with.
+	// Name is what the pages and the log call them.
+	Name string
+	// SignIn is the name they sign in with at the source, where it says one.
 	SignIn string
+	// UPN is their user principal name and SID the security identifier of
+	// their account in Active Directory, in its text form. Entra ID repeats
+	// both for an account it was synchronized from, which is how one person
+	// is known under both sources. Either is empty where the source says none.
+	UPN, SID string
+}
+
+// What is read of a person's entry.
+var personAttributes = []string{"objectGUID", "displayName", "sAMAccountName", "userPrincipalName", "objectSid"}
+
+// sidText writes a security identifier as Windows and Entra ID write it,
+// S-1-5-21-..., from the bytes a directory keeps: a revision, the count of
+// the numbers that follow, an authority of six bytes with the highest
+// first, and the numbers, four bytes each with the lowest first. Bytes that
+// are no identifier give no text.
+func sidText(b []byte) string {
+	if len(b) < 8 || len(b) != 8+4*int(b[1]) {
+		return ""
+	}
+	text := fmt.Sprintf("S-%d-%d", b[0], binary.BigEndian.Uint64(append([]byte{0, 0}, b[2:8]...)))
+	for at := 8; at < len(b); at += 4 {
+		text += "-" + strconv.FormatUint(uint64(binary.LittleEndian.Uint32(b[at:])), 10)
+	}
+	return text
 }
 
 // servers lists the directory's servers in the order they are asked. The
@@ -152,6 +180,8 @@ func person(entry *ldap.Entry) Person {
 		Subject: cmp.Or(subject, strings.ToLower(entry.DN)),
 		Name:    cmp.Or(entry.GetEqualFoldAttributeValue("displayName"), account, entry.DN),
 		SignIn:  account,
+		UPN:     entry.GetEqualFoldAttributeValue("userPrincipalName"),
+		SID:     sidText(entry.GetEqualFoldRawAttributeValue("objectSid")),
 	}
 }
 
@@ -183,8 +213,7 @@ func (s *Sources) Directory(_ context.Context, name, password string, try func(s
 
 	typed := ldap.EscapeFilter(name)
 	entries, more, err := search(conn, l.BaseDN, ldap.ScopeWholeSubtree, 2,
-		"(&"+enabledPerson+"(|(sAMAccountName="+typed+")(userPrincipalName="+typed+")))",
-		"objectGUID", "displayName", "sAMAccountName")
+		"(&"+enabledPerson+"(|(sAMAccountName="+typed+")(userPrincipalName="+typed+")))", personAttributes...)
 	if err != nil {
 		return Identity{}, err
 	}
@@ -192,7 +221,7 @@ func (s *Sources) Directory(_ context.Context, name, password string, try func(s
 		return Identity{}, ErrRefused
 	}
 	found := person(entries[0])
-	id := Identity{Subject: found.Subject, Name: found.Name, SignIn: found.SignIn}
+	id := Identity{Person: found}
 	if !try(found.Subject) {
 		return Identity{}, ErrLimited
 	}
@@ -239,8 +268,7 @@ func (s *Sources) Members(_ context.Context, group string) ([]Person, error) {
 	// larger one. Active Directory itself answers a search without paging
 	// with 1,000 entries at most, and says so when there were more.
 	entries, more, err := search(conn, l.BaseDN, ldap.ScopeWholeSubtree, MaxPeople+1,
-		"(&"+enabledPerson+"(memberOf:"+inChain+":="+ldap.EscapeFilter(group)+"))",
-		"objectGUID", "displayName", "sAMAccountName")
+		"(&"+enabledPerson+"(memberOf:"+inChain+":="+ldap.EscapeFilter(group)+"))", personAttributes...)
 	if err != nil {
 		return nil, err
 	}

@@ -125,13 +125,7 @@ func (r Refusal) Error() string { return string(r) }
 
 // Identity is who a source says signed in.
 type Identity struct {
-	// Subject is the source's own lasting name for the person, which a
-	// change of their name or address does not change.
-	Subject string
-	// Name is what the pages and the log call them.
-	Name string
-	// SignIn is the name they sign in with at the source, where it says one.
-	SignIn string
+	Person
 	// Administrator is the role: true for an Administrator, false for a Host.
 	Administrator bool
 }

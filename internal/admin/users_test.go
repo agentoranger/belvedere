@@ -578,7 +578,7 @@ func TestTheUsersPage(t *testing.T) {
 	ctx := t.Context()
 	boss := f.local("boss", store.RoleAdministrator)
 	session := f.as("boss")
-	entra, err := f.store.SeeSourceUser(ctx, store.SourceOIDC, "subject-9", store.Listed{Name: "pat@example.com", Role: store.RoleAdministrator}, f.now)
+	entra, _, err := f.store.SeeSourceUser(ctx, store.SourceOIDC, "subject-9", store.Listed{Name: "pat@example.com", Role: store.RoleAdministrator}, f.now)
 	if err != nil {
 		t.Fatal(err)
 	}

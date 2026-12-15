@@ -213,7 +213,7 @@ func TestRestore(t *testing.T) {
 
 	// The record goes on after the snapshot, and an admin is signed in.
 	f.checkIn(t, 2, "Grace Hopper", t0.Add(time.Hour))
-	signedIn, err := f.SeeSourceUser(ctx, SourceOIDC, "subject-1", Listed{Name: admin, Role: RoleAdministrator}, t0)
+	signedIn, _, err := f.SeeSourceUser(ctx, SourceOIDC, "subject-1", Listed{Name: admin, Role: RoleAdministrator}, t0)
 	if err != nil {
 		t.Fatal(err)
 	}

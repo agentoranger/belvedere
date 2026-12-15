@@ -569,7 +569,7 @@ func TestKioskEnrollment(t *testing.T) {
 func TestSessionsExpire(t *testing.T) {
 	s := open(t)
 	ctx := t.Context()
-	admin, err := s.SeeSourceUser(ctx, SourceOIDC, "subject-1", Listed{Name: "admin@example.com", Role: RoleAdministrator}, t0)
+	admin, _, err := s.SeeSourceUser(ctx, SourceOIDC, "subject-1", Listed{Name: "admin@example.com", Role: RoleAdministrator}, t0)
 	if err != nil {
 		t.Fatal(err)
 	}

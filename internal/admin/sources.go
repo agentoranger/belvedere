@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -169,6 +170,10 @@ func (h *Handler) directorySaid(ctx context.Context) ([]string, bool) {
 	case l.On:
 		said = append(said, fmt.Sprintf("Connected to Active Directory. Found under the search base: Administrators %d.", read.Administrators))
 	}
+	if read.Joined > 0 {
+		web.Note(ctx, slog.Int("joined_users", read.Joined))
+		said = append(said, fmt.Sprintf("Joined with the account the same person has from Entra ID: %d.", read.Joined))
+	}
 	if len(read.Suggested) > 0 {
 		groups := make([]string, len(read.Suggested))
 		for i, site := range read.Suggested {
@@ -223,6 +228,9 @@ type Directory struct {
 	// Administrators and Hosts are how many people the two groups gave each
 	// role. Someone in both is an Administrator and counts as one.
 	Administrators, Hosts int
+	// Joined is how many rows went because the read showed each to be a
+	// person the record already had under another source.
+	Joined int
 	// Silent is, by its name, why a server of the directory did not answer
 	// while the other did and the read was made.
 	Silent map[string]error
@@ -252,10 +260,22 @@ func named(name, other string) string {
 	return name
 }
 
+// A security identifier in its text form.
+var securityIdentifier = regexp.MustCompile(`^S-1(-[0-9]{1,20}){2,16}$`)
+
 // known is what a source said of a person, as the record keeps it: both
-// names held to the rule of a typed line.
-func known(subject, name, signIn, role string) store.Listed {
-	return store.Listed{Name: named(name, subject), SignIn: named(signIn, ""), Role: role}
+// names held to the rule of a typed line, and the two values that tie a
+// person's directories together taken whole or not at all, since a value
+// that was cut would be somebody else's.
+func known(p auth.Person, role string) store.Listed {
+	listed := store.Listed{Name: named(p.Name, p.Subject), SignIn: named(p.SignIn, ""), Role: role}
+	if upn, ok := visit.Line(p.UPN); ok && len(upn) <= 254 {
+		listed.UPN = upn
+	}
+	if securityIdentifier.MatchString(p.SID) {
+		listed.SID = p.SID
+	}
+	return listed
 }
 
 // ReadDirectory brings what the record knows of Active Directory up to
@@ -282,11 +302,11 @@ func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 				break
 			}
 			for _, person := range people {
-				listed[person.Subject] = known(person.Subject, person.Name, person.SignIn, of.role)
+				listed[person.Subject] = known(person, of.role)
 			}
 		}
 		if err == nil {
-			err = h.store.KnowSourceUsers(ctx, store.SourceLDAP, listed, h.now())
+			found.Joined, err = h.store.KnowSourceUsers(ctx, store.SourceLDAP, listed, h.now())
 		}
 	}
 	for _, person := range listed {

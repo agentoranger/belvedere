@@ -1,11 +1,13 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -37,10 +39,18 @@ type User struct {
 	Source  string
 	Subject string
 	Name    string
-	// SignIn is the name an account of a source signs in with there. A local
-	// account has none beside its subject.
+	// Identities are a person's names in the directories that know them. A
+	// local account has none. Source and Subject are then the identity the
+	// row was made with, which need not be its only one.
+	Identities []Identity
+	// SignIn is the name a person of a directory signs in with: the one of
+	// Active Directory where they have one, since that is the name a password
+	// is typed with here. A local account has none beside its subject.
 	SignIn string
-	Role   string
+	// Via is the source a session was signed in through, for a user a session
+	// returned.
+	Via  string
+	Role string
 	// Disabled accounts sign in nowhere and their sessions end at once.
 	Disabled bool
 	// Password is a local account's password in its stored form.
@@ -67,24 +77,33 @@ func (u User) Allows(site string) bool {
 	return u.Administrator() || slices.Contains(u.Sites, site)
 }
 
-// SignsInWithAPassword reports whether the account's password is checked
-// here or in the directory, and not by Entra ID.
+// SignsInWithAPassword reports whether the password of the session at hand
+// was checked here or in the directory, and not by Entra ID. A person of
+// both directories typed one for the first and none for the second.
 func (u User) SignsInWithAPassword() bool {
-	return u.Source == SourceLocal || u.Source == SourceLDAP
+	via := cmp.Or(u.Via, u.Source)
+	return via == SourceLocal || via == SourceLDAP
 }
 
-const userColumns = `u.id, u.source, u.subject, u.name, u.sign_in, u.role, u.disabled, u.password, u.must_change,
+// Is reports whether a directory knows the person by a subject.
+func (u User) Is(source, subject string) bool {
+	return slices.ContainsFunc(u.Identities, func(id Identity) bool { return id.Source == source && id.Subject == subject })
+}
+
+const userColumns = `u.id, u.source, u.subject, u.name, u.role, u.disabled, u.password, u.must_change,
 	u.totp_key, u.totp_step, u.seen_at,
-	(SELECT group_concat(site, ',') FROM (SELECT site FROM user_site WHERE user_id = u.id ORDER BY site))`
+	(SELECT group_concat(site, ',') FROM (SELECT site FROM user_site WHERE user_id = u.id ORDER BY site)),
+	(SELECT group_concat(source || char(31) || subject || char(31) || sign_in, char(30))
+		FROM (SELECT source, subject, sign_in FROM user_identity WHERE user_id = u.id ORDER BY source, subject))`
 
 func scanUser(row scanner) (User, error) {
 	var (
 		u               User
 		password, sites sql.NullString
-		seen            sql.NullString
+		seen, known     sql.NullString
 	)
-	err := row.Scan(&u.ID, &u.Source, &u.Subject, &u.Name, &u.SignIn, &u.Role, &u.Disabled, &password, &u.MustChange,
-		&u.TOTPKey, &u.TOTPStep, &seen, &sites)
+	err := row.Scan(&u.ID, &u.Source, &u.Subject, &u.Name, &u.Role, &u.Disabled, &password, &u.MustChange,
+		&u.TOTPKey, &u.TOTPStep, &seen, &sites, &known)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, ErrNotFound
 	}
@@ -92,6 +111,11 @@ func scanUser(row scanner) (User, error) {
 		return u, err
 	}
 	u.Password = password.String
+	// The identities come in the order of their sources' names, which puts
+	// Active Directory's first.
+	if u.Identities = identities(known.String); len(u.Identities) > 0 {
+		u.SignIn = u.Identities[0].SignIn
+	}
 	if sites.String != "" {
 		u.Sites = strings.Split(sites.String, ",")
 	}
@@ -171,17 +195,24 @@ func (s *Store) ResetFirstUser(ctx context.Context, subject, password string, no
 }
 
 // SeeSourceUser records a sign-in through Entra ID or the directory: the
-// person's row is made at their first, and its names and role follow what
-// the source says each time. The sites and the second factor are the
-// app's and stay.
-func (s *Store) SeeSourceUser(ctx context.Context, source, subject string, said Listed, now time.Time) (User, error) {
-	_, err := s.write.ExecContext(ctx, `INSERT INTO user (source, subject, name, sign_in, role, created_at) VALUES (?, ?, ?, ?, ?, ?)
-		ON CONFLICT (source, subject) DO UPDATE SET name = excluded.name, sign_in = excluded.sign_in, role = excluded.role`,
-		source, subject, said.Name, said.SignIn, said.Role, formatTime(now))
+// person's row is found or made as place does it, and its names and role
+// follow what the source says each time. The sites and the second factor
+// are the app's and stay. joined is the row that went, when the sign-in
+// showed that two rows were this one person.
+func (s *Store) SeeSourceUser(ctx context.Context, source, subject string, said Listed, now time.Time) (user User, joined int64, err error) {
+	var id int64
+	err = s.tx(ctx, func(tx *sql.Tx) (err error) {
+		if id, joined, err = place(ctx, tx, source, subject, said, now); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE user SET name = ?, role = ? WHERE id = ?", said.Name, said.Role, id)
+		return err
+	})
 	if err != nil {
-		return User{}, fmt.Errorf("see user: %w", err)
+		return User{}, 0, fmt.Errorf("see user: %w", err)
 	}
-	return s.UserBySubject(ctx, source, subject)
+	user, err = s.User(ctx, id)
+	return user, joined, err
 }
 
 // localAdministrator is the condition of an account that can always sign
@@ -322,12 +353,13 @@ const (
 )
 
 // CreateSession signs a user in and returns the session's id, of which only
-// the hash is stored.
+// the hash is stored. The session keeps the source the user came through,
+// which is the user's Via.
 func (s *Store) CreateSession(ctx context.Context, user User, now time.Time) (string, error) {
 	id := rand.Text() + rand.Text()
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO admin_session (id_hash, user, user_id, created_at, last_seen_at)
-			VALUES (?, ?, ?, ?, ?)`, hashSecret(id), user.Name, user.ID, formatTime(now), formatTime(now)); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO admin_session (id_hash, user, user_id, source, created_at, last_seen_at)
+			VALUES (?, ?, ?, ?, ?, ?)`, hashSecret(id), user.Name, user.ID, user.Via, formatTime(now), formatTime(now)); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, "UPDATE user SET seen_at = ? WHERE id = ?", formatTime(now), user.ID)
@@ -364,11 +396,11 @@ func (s *Store) session(ctx context.Context, id string, now time.Time, used bool
 		return User{}, ErrNotFound
 	}
 	var user int64
-	var seen string
+	var seen, via string
 	hash := hashSecret(id)
-	err := s.read.QueryRowContext(ctx, `SELECT user_id, last_seen_at FROM admin_session
+	err := s.read.QueryRowContext(ctx, `SELECT user_id, last_seen_at, source FROM admin_session
 		WHERE id_hash = ? AND last_seen_at > ? AND created_at > ? AND user_id IS NOT NULL`,
-		hash, formatTime(now.Add(-SessionIdle)), formatTime(now.Add(-SessionAbsolute))).Scan(&user, &seen)
+		hash, formatTime(now.Add(-SessionIdle)), formatTime(now.Add(-SessionAbsolute))).Scan(&user, &seen, &via)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrNotFound
 	}
@@ -384,6 +416,7 @@ func (s *Store) session(ctx context.Context, id string, now time.Time, used bool
 	if err == nil && u.Disabled {
 		return User{}, ErrNotFound
 	}
+	u.Via = cmp.Or(via, u.Source)
 	return u, err
 }
 
@@ -401,54 +434,76 @@ func (s *Store) ExpireSessions(ctx context.Context, now time.Time) error {
 }
 
 // Listed is what a source says of someone: the name they are called by, the
-// name they sign in with, and the role it gives them.
+// name they sign in with, the role it gives them, and the two values that
+// tie a person's directories together, their user principal name and the
+// security identifier of their account in Active Directory. A source that
+// does not say one of the two leaves it empty.
 type Listed struct {
 	Name, SignIn, Role string
+	UPN, SID           string
 }
 
 // KnowSourceUsers makes the people a source lists known before they first
 // sign in, so that the Users page shows who can, and an Administrator can
 // give a Host its sites ahead of time. people maps each one's subject to
-// what the source says of them. Someone who never signed in follows the
-// list in names and role. Someone who did keeps everything but the names: a
-// role is the source's to give at a sign-in. Someone the record only knew
-// from such a list, who never signed in and is listed no longer, is
-// forgotten.
-func (s *Store) KnowSourceUsers(ctx context.Context, source string, people map[string]Listed, now time.Time) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT id, subject FROM user
-			WHERE source = ? AND seen_at IS NULL AND disabled = 0`, source)
+// what the source says of them, and each is found or made as place does it.
+// Someone who never signed in follows the list in names and role. Someone
+// who did keeps everything but the names: a role is the source's to give at
+// a sign-in. Someone the record only knew from such a list, who never
+// signed in and is listed no longer, loses that identity, and is forgotten
+// when it was their last. joined counts the rows that went because the list
+// showed two rows to be one person.
+func (s *Store) KnowSourceUsers(ctx context.Context, source string, people map[string]Listed, now time.Time) (joined int, err error) {
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `SELECT i.user_id, i.subject FROM user_identity i JOIN user u ON u.id = i.user_id
+			WHERE i.source = ? AND u.seen_at IS NULL AND u.disabled = 0`, source)
 		if err != nil {
 			return err
 		}
-		var gone []int64
+		type identity struct {
+			user    int64
+			subject string
+		}
+		var gone []identity
 		for rows.Next() {
-			var id int64
-			var subject string
-			if err := rows.Scan(&id, &subject); err != nil {
+			var one identity
+			if err := rows.Scan(&one.user, &one.subject); err != nil {
 				rows.Close()
 				return err
 			}
-			if _, listed := people[subject]; !listed {
-				gone = append(gone, id)
+			if _, listed := people[one.subject]; !listed {
+				gone = append(gone, one)
 			}
 		}
 		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 			return err
 		}
-		for _, id := range gone {
-			if _, err := tx.ExecContext(ctx, "DELETE FROM user WHERE id = ?", id); err != nil {
+		for _, one := range gone {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM user_identity WHERE source = ? AND subject = ?", source, one.subject); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM user WHERE id = ?1 AND source <> 'local'
+				AND NOT EXISTS (SELECT 1 FROM user_identity WHERE user_id = ?1)`, one.user); err != nil {
 				return err
 			}
 		}
-		for subject, listed := range people {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO user (source, subject, name, sign_in, role, created_at) VALUES (?, ?, ?, ?, ?, ?)
-				ON CONFLICT (source, subject) DO UPDATE SET name = excluded.name, sign_in = excluded.sign_in,
-					role = CASE WHEN seen_at IS NULL THEN excluded.role ELSE role END`,
-				source, subject, listed.Name, listed.SignIn, listed.Role, formatTime(now)); err != nil {
+		// In the order of the subjects, so that a read comes to the same rows
+		// however the list was handed over.
+		for _, subject := range slices.Sorted(maps.Keys(people)) {
+			listed := people[subject]
+			id, went, err := place(ctx, tx, source, subject, listed, now)
+			if err != nil {
+				return err
+			}
+			if went != 0 {
+				joined++
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE user SET name = ?, role = CASE WHEN seen_at IS NULL THEN ? ELSE role END
+				WHERE id = ?`, listed.Name, listed.Role, id); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+	return joined, err
 }

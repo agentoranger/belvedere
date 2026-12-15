@@ -40,7 +40,7 @@ type Store interface {
 	UserBySubject(ctx context.Context, source, subject string) (store.User, error)
 	Users(ctx context.Context) ([]store.User, error)
 	CreateLocalUser(ctx context.Context, subject, name, role, password string, now time.Time) (store.User, error)
-	SeeSourceUser(ctx context.Context, source, subject string, said store.Listed, now time.Time) (store.User, error)
+	SeeSourceUser(ctx context.Context, source, subject string, said store.Listed, now time.Time) (user store.User, joined int64, err error)
 	SetUserRole(ctx context.Context, id int64, role string) error
 	SetUserDisabled(ctx context.Context, id int64, disabled bool) error
 	SetUserPassword(ctx context.Context, id int64, password string, given bool, keepSession string) error
@@ -48,7 +48,7 @@ type Store interface {
 	UseTOTPStep(ctx context.Context, id, step int64) (bool, error)
 	SetUserSites(ctx context.Context, id int64, sites []string) error
 	GivenPasswords(ctx context.Context) (bool, error)
-	KnowSourceUsers(ctx context.Context, source string, people map[string]store.Listed, now time.Time) error
+	KnowSourceUsers(ctx context.Context, source string, people map[string]store.Listed, now time.Time) (joined int, err error)
 	SetDirectoryPeople(ctx context.Context, site string, names []string) error
 
 	Visits(ctx context.Context, f store.Filter) ([]store.Visit, error)

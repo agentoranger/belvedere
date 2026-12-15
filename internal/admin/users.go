@@ -39,7 +39,7 @@ type siteBox struct {
 type userRow struct {
 	ID       int64
 	Name     string
-	SignIn   string // the name the account signs in with, where it is not the name it is called by
+	SignIn   string // the names the account signs in with, where they are not the name it is called by
 	Source   string
 	Local    bool
 	Host     bool
@@ -76,8 +76,16 @@ func (h *Handler) usersData(r *http.Request, self store.User) (usersPage, error)
 		}
 		if row.Local {
 			row.SignIn = u.Subject
-		} else if !strings.EqualFold(u.SignIn, u.Name) {
-			row.SignIn = u.SignIn
+		} else if len(u.Identities) > 0 {
+			// A person of two directories is one row that names both.
+			var sources, names []string
+			for _, id := range u.Identities {
+				sources = append(sources, sourceWords[id.Source])
+				if id.SignIn != "" && !strings.EqualFold(id.SignIn, u.Name) && !slices.Contains(names, id.SignIn) {
+					names = append(names, id.SignIn)
+				}
+			}
+			row.Source, row.SignIn = strings.Join(sources, ", "), strings.Join(names, ", ")
 		}
 		var on []string
 		for _, site := range h.settings.Get().Sites {

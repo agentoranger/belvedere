@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"crypto/subtle"
 	"errors"
 	"log/slog"
@@ -103,12 +104,14 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 		h.providerDown(w, r, err)
 		return
 	}
-	user, err := h.store.SeeSourceUser(ctx, store.SourceOIDC, id.Subject, known(id.Subject, id.Name, id.SignIn, roleOf(id)), h.now())
+	user, joined, err := h.store.SeeSourceUser(ctx, store.SourceOIDC, id.Subject, known(id.Person, roleOf(id)), h.now())
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
+	user.Via = store.SourceOIDC
 	web.Note(ctx, slog.String("admin", user.Name), slog.Int64("user", user.ID))
+	noteJoined(ctx, joined)
 	if user.Disabled {
 		web.Note(ctx, slog.String("refused", "the account is disabled"))
 		h.say(w, r, http.StatusForbidden, store.User{}, "Not Allowed",
@@ -116,6 +119,14 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.begin(w, r, user)
+}
+
+// noteJoined writes down the row that went when a sign-in showed two rows
+// to be one person.
+func noteJoined(ctx context.Context, joined int64) {
+	if joined != 0 {
+		web.Note(ctx, slog.Int64("joined_user", joined))
+	}
 }
 
 // roleOf is the role a source gave.
