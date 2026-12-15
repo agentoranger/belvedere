@@ -125,6 +125,8 @@ type Identity struct {
 	Subject string
 	// Name is what the pages and the log call them.
 	Name string
+	// SignIn is the name they sign in with at the source, where it says one.
+	SignIn string
 	// Administrator is the role: true for an Administrator, false for a Host.
 	Administrator bool
 }

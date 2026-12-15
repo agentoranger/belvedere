@@ -200,6 +200,12 @@ func named(name, other string) string {
 	return name
 }
 
+// known is what a source said of a person, as the record keeps it: both
+// names held to the rule of a typed line.
+func known(subject, name, signIn, role string) store.Listed {
+	return store.Listed{Name: named(name, subject), SignIn: named(signIn, ""), Role: role}
+}
+
 // ReadDirectory brings what the record knows of Active Directory up to
 // date. The people of the two groups become users before they first sign
 // in, so that the Users page shows who can and an Administrator can give a
@@ -224,7 +230,7 @@ func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 				break
 			}
 			for _, person := range people {
-				listed[person.Subject] = store.Listed{Name: named(person.Name, person.Subject), Role: of.role}
+				listed[person.Subject] = known(person.Subject, person.Name, person.SignIn, of.role)
 			}
 		}
 		if err == nil {

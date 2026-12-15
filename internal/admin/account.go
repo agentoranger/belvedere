@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -79,7 +80,7 @@ func (h *Handler) accountData(user store.User, key []byte) (accountPage, error) 
 		}
 		page.Key = auth.KeyText(key)
 		var err error
-		if page.QRSize, page.QR, err = qrPath(auth.KeyURI(issuer, user.Subject, key)); err != nil {
+		if page.QRSize, page.QR, err = qrPath(auth.KeyURI(issuer, cmp.Or(user.SignIn, user.Subject), key)); err != nil {
 			return page, err
 		}
 	}

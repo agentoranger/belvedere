@@ -40,7 +40,7 @@ type Store interface {
 	UserBySubject(ctx context.Context, source, subject string) (store.User, error)
 	Users(ctx context.Context) ([]store.User, error)
 	CreateLocalUser(ctx context.Context, subject, name, role, password string, now time.Time) (store.User, error)
-	SeeSourceUser(ctx context.Context, source, subject, name, role string, now time.Time) (store.User, error)
+	SeeSourceUser(ctx context.Context, source, subject string, said store.Listed, now time.Time) (store.User, error)
 	SetUserRole(ctx context.Context, id int64, role string) error
 	SetUserDisabled(ctx context.Context, id int64, disabled bool) error
 	SetUserPassword(ctx context.Context, id int64, password string, given bool, keepSession string) error

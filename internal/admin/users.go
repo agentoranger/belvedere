@@ -39,7 +39,7 @@ type siteBox struct {
 type userRow struct {
 	ID       int64
 	Name     string
-	SignIn   string // a local account's sign-in name
+	SignIn   string // the name the account signs in with, where it is not the name it is called by
 	Source   string
 	Local    bool
 	Host     bool
@@ -74,6 +74,8 @@ func (h *Handler) usersData(r *http.Request, self store.User) (usersPage, error)
 		}
 		if row.Local {
 			row.SignIn = u.Subject
+		} else if !strings.EqualFold(u.SignIn, u.Name) {
+			row.SignIn = u.SignIn
 		}
 		var on []string
 		for _, site := range h.settings.Get().Sites {

@@ -37,6 +37,8 @@ const (
 type Person struct {
 	Subject string
 	Name    string
+	// SignIn is the short name the person signs in with.
+	SignIn string
 }
 
 // connect reaches the directory and binds as the reading account.
@@ -91,9 +93,11 @@ func search(conn *ldap.Conn, base string, scope, limit int, filter string, attri
 // the entry's objectGUID, which a rename or a move does not change.
 func person(entry *ldap.Entry) Person {
 	subject := hex.EncodeToString(entry.GetEqualFoldRawAttributeValue("objectGUID"))
+	account := entry.GetEqualFoldAttributeValue("sAMAccountName")
 	return Person{
 		Subject: cmp.Or(subject, strings.ToLower(entry.DN)),
-		Name:    cmp.Or(entry.GetEqualFoldAttributeValue("displayName"), entry.GetEqualFoldAttributeValue("sAMAccountName"), entry.DN),
+		Name:    cmp.Or(entry.GetEqualFoldAttributeValue("displayName"), account, entry.DN),
+		SignIn:  account,
 	}
 }
 
@@ -134,7 +138,7 @@ func (s *Sources) Directory(_ context.Context, name, password string, try func(s
 		return Identity{}, ErrRefused
 	}
 	found := person(entries[0])
-	id := Identity{Subject: found.Subject, Name: found.Name}
+	id := Identity{Subject: found.Subject, Name: found.Name, SignIn: found.SignIn}
 	if !try(found.Subject) {
 		return Identity{}, ErrLimited
 	}

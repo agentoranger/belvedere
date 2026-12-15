@@ -37,7 +37,10 @@ type User struct {
 	Source  string
 	Subject string
 	Name    string
-	Role    string
+	// SignIn is the name an account of a source signs in with there. A local
+	// account has none beside its subject.
+	SignIn string
+	Role   string
 	// Disabled accounts sign in nowhere and their sessions end at once.
 	Disabled bool
 	// Password is a local account's password in its stored form.
@@ -70,7 +73,7 @@ func (u User) SignsInWithAPassword() bool {
 	return u.Source == SourceLocal || u.Source == SourceLDAP
 }
 
-const userColumns = `u.id, u.source, u.subject, u.name, u.role, u.disabled, u.password, u.must_change,
+const userColumns = `u.id, u.source, u.subject, u.name, u.sign_in, u.role, u.disabled, u.password, u.must_change,
 	u.totp_key, u.totp_step, u.seen_at,
 	(SELECT group_concat(site, ',') FROM (SELECT site FROM user_site WHERE user_id = u.id ORDER BY site))`
 
@@ -80,7 +83,7 @@ func scanUser(row scanner) (User, error) {
 		password, sites sql.NullString
 		seen            sql.NullString
 	)
-	err := row.Scan(&u.ID, &u.Source, &u.Subject, &u.Name, &u.Role, &u.Disabled, &password, &u.MustChange,
+	err := row.Scan(&u.ID, &u.Source, &u.Subject, &u.Name, &u.SignIn, &u.Role, &u.Disabled, &password, &u.MustChange,
 		&u.TOTPKey, &u.TOTPStep, &seen, &sites)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, ErrNotFound
@@ -168,13 +171,13 @@ func (s *Store) ResetFirstUser(ctx context.Context, subject, password string, no
 }
 
 // SeeSourceUser records a sign-in through Entra ID or the directory: the
-// person's row is made at their first, and its name and role follow what
+// person's row is made at their first, and its names and role follow what
 // the source says each time. The sites and the second factor are the
 // app's and stay.
-func (s *Store) SeeSourceUser(ctx context.Context, source, subject, name, role string, now time.Time) (User, error) {
-	_, err := s.write.ExecContext(ctx, `INSERT INTO user (source, subject, name, role, created_at) VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT (source, subject) DO UPDATE SET name = excluded.name, role = excluded.role`,
-		source, subject, name, role, formatTime(now))
+func (s *Store) SeeSourceUser(ctx context.Context, source, subject string, said Listed, now time.Time) (User, error) {
+	_, err := s.write.ExecContext(ctx, `INSERT INTO user (source, subject, name, sign_in, role, created_at) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT (source, subject) DO UPDATE SET name = excluded.name, sign_in = excluded.sign_in, role = excluded.role`,
+		source, subject, said.Name, said.SignIn, said.Role, formatTime(now))
 	if err != nil {
 		return User{}, fmt.Errorf("see user: %w", err)
 	}
@@ -397,16 +400,17 @@ func (s *Store) ExpireSessions(ctx context.Context, now time.Time) error {
 	return err
 }
 
-// Listed is someone a source lists: their name and the role it gives them.
+// Listed is what a source says of someone: the name they are called by, the
+// name they sign in with, and the role it gives them.
 type Listed struct {
-	Name, Role string
+	Name, SignIn, Role string
 }
 
 // KnowSourceUsers makes the people a source lists known before they first
 // sign in, so that the Users page shows who can, and an Administrator can
 // give a Host its sites ahead of time. people maps each one's subject to
 // what the source says of them. Someone who never signed in follows the
-// list in name and role. Someone who did keeps everything but the name: a
+// list in names and role. Someone who did keeps everything but the names: a
 // role is the source's to give at a sign-in. Someone the record only knew
 // from such a list, who never signed in and is listed no longer, is
 // forgotten.
@@ -438,10 +442,10 @@ func (s *Store) KnowSourceUsers(ctx context.Context, source string, people map[s
 			}
 		}
 		for subject, listed := range people {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO user (source, subject, name, role, created_at) VALUES (?, ?, ?, ?, ?)
-				ON CONFLICT (source, subject) DO UPDATE SET name = excluded.name,
+			if _, err := tx.ExecContext(ctx, `INSERT INTO user (source, subject, name, sign_in, role, created_at) VALUES (?, ?, ?, ?, ?, ?)
+				ON CONFLICT (source, subject) DO UPDATE SET name = excluded.name, sign_in = excluded.sign_in,
 					role = CASE WHEN seen_at IS NULL THEN excluded.role ELSE role END`,
-				source, subject, listed.Name, listed.Role, formatTime(now)); err != nil {
+				source, subject, listed.Name, listed.SignIn, listed.Role, formatTime(now)); err != nil {
 				return err
 			}
 		}

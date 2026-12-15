@@ -198,15 +198,21 @@ func TestTheSourcesPage(t *testing.T) {
 	var known []string
 	for _, user := range users {
 		if user.Source == store.SourceLDAP {
-			known = append(known, user.Name+" "+user.Role)
+			known = append(known, user.Name+" "+user.Role+" "+user.SignIn)
 			if !user.SeenAt.IsZero() || user.Password != "" {
 				t.Errorf("a user the directory listed: %+v", user)
 			}
 		}
 	}
 	slices.Sort(known)
-	if want := []string{"Ann Admin administrator", "Bo Both administrator", "Hal Host host", "Holly Host host"}; !slices.Equal(known, want) {
+	if want := []string{"Ann Admin administrator ann", "Bo Both administrator both", "Hal Host host hal", "Holly Host host holly"}; !slices.Equal(known, want) {
 		t.Errorf("the directory's people: %v", known)
+	}
+	// The Users page says the name each signs in with under the name they
+	// are called by, which tells two people of one name apart.
+	if page := f.request("GET", "/admin/users", session, nil).Body.String(); !strings.Contains(page, "<strong>Hal Host</strong><small>hal</small>") ||
+		!strings.Contains(page, "<strong>Ann Admin</strong><small>ann</small>") {
+		t.Errorf("the Users page does not name the directory's sign-in names: %s", page)
 	}
 
 	// A stored secret stays when the form brings none, and the settings are
@@ -672,7 +678,7 @@ func TestEntraIDGivesTheRoleAndCanBeTurnedOff(t *testing.T) {
 	f.provider.User, f.provider.Name, f.provider.Roles = "host@example.com", "Hedy Host", []string{hostRole}
 	host := f.signIn()
 	user, err := f.store.UserBySubject(ctx, store.SourceOIDC, "stand-in-host@example.com")
-	if err != nil || user.Role != store.RoleHost || user.Name != "Hedy Host" {
+	if err != nil || user.Role != store.RoleHost || user.Name != "Hedy Host" || user.SignIn != "host@example.com" {
 		t.Fatalf("the Host of Entra ID: %+v, %v", user, err)
 	}
 	if w := f.request("GET", "/admin/nda", host, nil); w.Code != http.StatusForbidden {

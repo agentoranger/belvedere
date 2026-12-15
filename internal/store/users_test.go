@@ -103,7 +103,7 @@ func TestTheLastLocalAdministratorStays(t *testing.T) {
 	}
 	admin, _ := s.UserBySubject(ctx, SourceLocal, "admin")
 	// An Administrator from Entra ID is no way in when Entra ID is not.
-	if _, err := s.SeeSourceUser(ctx, SourceOIDC, "subject", "someone@example.com", RoleAdministrator, t0); err != nil {
+	if _, err := s.SeeSourceUser(ctx, SourceOIDC, "subject", Listed{Name: "someone@example.com", Role: RoleAdministrator}, t0); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SetUserDisabled(ctx, admin.ID, true); !errors.Is(err, ErrLastAdministrator) {
@@ -195,16 +195,16 @@ func TestASecondFactorsCodeCountsOnce(t *testing.T) {
 func TestASourcesUserFollowsTheSource(t *testing.T) {
 	s := open(t)
 	ctx := t.Context()
-	first, err := s.SeeSourceUser(ctx, SourceLDAP, "guid-1", "Pat Host", RoleHost, t0)
-	if err != nil || first.Role != RoleHost || first.Password != "" || first.MustChange {
+	first, err := s.SeeSourceUser(ctx, SourceLDAP, "guid-1", Listed{Name: "Pat Host", SignIn: "pat", Role: RoleHost}, t0)
+	if err != nil || first.Role != RoleHost || first.SignIn != "pat" || first.Password != "" || first.MustChange {
 		t.Fatalf("the first sign-in: %+v, %v", first, err)
 	}
 	if err := s.SetUserSites(ctx, first.ID, []string{"NYC"}); err != nil {
 		t.Fatal(err)
 	}
-	// The name and the role are the source's; the sites are the app's.
-	again, err := s.SeeSourceUser(ctx, SourceLDAP, "guid-1", "Pat Host-Smith", RoleAdministrator, t0.Add(time.Hour))
-	if err != nil || again.ID != first.ID || again.Name != "Pat Host-Smith" || !again.Administrator() || !slices.Equal(again.Sites, []string{"NYC"}) {
+	// The names and the role are the source's; the sites are the app's.
+	again, err := s.SeeSourceUser(ctx, SourceLDAP, "guid-1", Listed{Name: "Pat Host-Smith", SignIn: "pat.smith", Role: RoleAdministrator}, t0.Add(time.Hour))
+	if err != nil || again.ID != first.ID || again.Name != "Pat Host-Smith" || again.SignIn != "pat.smith" || !again.Administrator() || !slices.Equal(again.Sites, []string{"NYC"}) {
 		t.Errorf("the second sign-in: %+v, %v", again, err)
 	}
 	// A password is a local account's alone.

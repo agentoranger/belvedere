@@ -122,7 +122,8 @@ func (s *Sources) Redeem(ctx context.Context, l Login, code string) (Identity, e
 	}
 	// The display name first, as the directory gives one: a Host's name is
 	// what a tablet suggests to a guest, and an address is not for a lobby.
-	id := Identity{Subject: idToken.Subject, Name: cmp.Or(strings.TrimSpace(claims.Name), claims.Username, claims.Email, idToken.Subject)}
+	id := Identity{Subject: idToken.Subject, Name: cmp.Or(strings.TrimSpace(claims.Name), claims.Username, claims.Email, idToken.Subject),
+		SignIn: cmp.Or(claims.Username, claims.Email)}
 	switch {
 	case slices.Contains(claims.Roles, o.AdminRole):
 		id.Administrator = true
