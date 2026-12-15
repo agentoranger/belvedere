@@ -29,7 +29,7 @@ func TestSourcesStartOffAndKeepWhatIsSaved(t *testing.T) {
 		t.Fatalf("a new installation: %+v, %v", got, s.Fault())
 	}
 	// Neither source answers anything while it is off.
-	if _, err := s.Directory(t.Context(), "ann", "a password"); !errors.Is(err, ErrOff) {
+	if _, err := s.Directory(t.Context(), "ann", "a password", func(string) bool { return true }); !errors.Is(err, ErrOff) {
 		t.Errorf("a directory that is off: %v", err)
 	}
 	if _, err := s.AuthCodeURL(t.Context(), NewLogin()); !errors.Is(err, ErrOff) {

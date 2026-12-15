@@ -301,6 +301,33 @@ func TestSourcesThatDoNotAnswerAreSavedAndSaidSo(t *testing.T) {
 	}
 }
 
+// A person of the directory answers to a short name and to one with the
+// domain. The tries at that person's password are one count, not one for
+// each name.
+func TestAPersonOfTheDirectoryHasOneCountOfTries(t *testing.T) {
+	f := setup(t)
+	f.directory()
+	for try, name := range []string{"hal", "hal", "hal", "Hal@lab.test", "Hal@lab.test"} {
+		if w := f.post(name, "not the password", ""); w.Code != http.StatusUnauthorized {
+			t.Fatalf("try %d, as %s: %d %s", try+1, name, w.Code, w.Body)
+		}
+	}
+	// Each name alone has tries left. The person has none, whatever the
+	// sixth try holds.
+	for _, name := range []string{"hal", "Hal@lab.test"} {
+		if w := f.post(name, dirPass, ""); w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "Too many attempts. Try again in 10 minutes.") {
+			t.Errorf("a sixth try, as %s: %d %s", name, w.Code, w.Body)
+		}
+	}
+	if w := f.post("ann", dirPass, ""); w.Code != http.StatusSeeOther {
+		t.Errorf("another person meanwhile: %d %s", w.Code, w.Body)
+	}
+	f.now = f.now.Add(signInWindow)
+	if w := f.post("hal", dirPass, ""); w.Code != http.StatusSeeOther {
+		t.Errorf("ten minutes later: %d %s", w.Code, w.Body)
+	}
+}
+
 func TestSignInThroughTheDirectory(t *testing.T) {
 	f := setup(t)
 	server, admin := f.directory()

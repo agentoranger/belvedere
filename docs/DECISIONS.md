@@ -73,6 +73,7 @@ Never to be done: the database in a Git repository. History would keep every pur
 
 ### Staff, roles and sign-in
 
+- **A person of the directory has one count of tries.** A count by the typed name alone gave an account of Active Directory twice the tries at its password, since it answers to its short name and to the one with the domain. The directory is asked who a name is before that person's password is sent to it, and the tries are counted then, by the person. The count by the typed name stays in front of it: it is what holds for a local account, and for a name that is nobody's.
 - **A refused sign-in is said in the page, not in the window's corner.** The corner is right for a page that is worked in: the notice is in sight wherever the page is read and moves nothing. The sign-in page is two halves, and its corner lies over the picture, away from the form the eye is on, and the notice was gone after a quarter of a minute. So the layout prints its notice in the page for whoever is not signed in, over the form, and it stays. It is still the layout's, in one place for every such page. The refusal names the field as its label does, Username.
 - **OpenID Connect for Entra ID, LDAP for Active Directory, local accounts. No SAML:** it does against Entra ID what OIDC already does, and brings an XML signature library.
 - **A sign-in is one form:** name, password, and a code that an account without a second factor leaves empty. A second page would need a half-signed-in state.

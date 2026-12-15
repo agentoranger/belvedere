@@ -14,7 +14,8 @@ import (
 
 // How many sign-ins with a password are tried in ten minutes: for one
 // name, which is what guessing at one account's password takes, and from
-// one address, which may be a whole office behind one gateway.
+// one address, which may be a whole office behind one gateway. A person of
+// the directory answers to two names and has the one count all the same.
 const (
 	signInsPerName    = 5
 	signInsPerAddress = 20
@@ -52,9 +53,12 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 	// The address is counted first, and the name only for an address that may
 	// still try: a stranger who is refused already uses up nobody's tries, and
 	// cannot make the count of names grow.
-	if !h.byAddress.Allow(web.ClientAddr(r), now) || !h.byName.Allow(name, now) {
+	tooMany := func() {
 		web.Note(ctx, slog.String("refused", "too many sign-ins"))
 		h.reply(w, r, http.StatusTooManyRequests, "login", store.User{}, page, "Too many attempts. Try again in 10 minutes.")
+	}
+	if !h.byAddress.Allow(web.ClientAddr(r), now) || !h.byName.Allow(name, now) {
+		tooMany()
 		return
 	}
 
@@ -66,11 +70,16 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 		// check all the same, so that the time tells nobody which names are
 		// local accounts. A directory that is asked takes its own time on top.
 		h.passwords.Waste(password)
-		if user, why, err = h.directory(r, name, password); errors.Is(err, auth.ErrUnavailable) {
+		user, why, err = h.directory(r, name, password)
+		switch {
+		case errors.Is(err, auth.ErrLimited):
+			tooMany()
+			return
+		case errors.Is(err, auth.ErrUnavailable):
 			web.Note(ctx, slog.String("error", err.Error()))
 			h.reply(w, r, http.StatusServiceUnavailable, "login", store.User{}, page, "Active Directory is unavailable. Try again, or use a local account.")
 			return
-		} else if err != nil {
+		case err != nil:
 			h.fail(w, r, err)
 			return
 		}
@@ -108,7 +117,11 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 // records who it signed in. It returns the user, or why there is none.
 func (h *Handler) directory(r *http.Request, name, password string) (store.User, string, error) {
 	ctx := r.Context()
-	id, err := h.sources.Directory(ctx, name, password)
+	// The person's tries are counted under a key no typed name is: a name is
+	// trimmed, and this one begins with a space.
+	id, err := h.sources.Directory(ctx, name, password, func(subject string) bool {
+		return h.byName.Allow(" "+subject, h.now())
+	})
 	switch {
 	case errors.Is(err, auth.ErrOff):
 		return store.User{}, "no such account", nil

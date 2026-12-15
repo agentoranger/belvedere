@@ -294,7 +294,7 @@ Paths are not settings: the socket is `/run/visitor/visitor.sock` and the data d
 | One-time enrollment code | 8 characters from `crypto/rand.Text`'s alphabet (40 bits), single use, valid 10 minutes |
 | A challenge for a tablet's key | Valid 1 minute, and until the service starts again |
 | A local account's password | 12 to 128 characters, any characters, no rule about their kind |
-| Sign-in attempts | In 10 minutes, 5 per name and 20 per source address |
+| Sign-in attempts | In 10 minutes, 5 per name and 20 per source address. A person of Active Directory has 5, by whichever of their two names |
 | A second factor's code | 6 digits, 30 seconds, one step early or late accepted, each code once |
 | A kiosk's label | 1 to 50 characters |
 | Visits | 500 lines on the page; the export has no limit |

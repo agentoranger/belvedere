@@ -14,6 +14,7 @@ What each release changed, for whoever runs a kiosk. The newest release is first
 
 ### Fixed
 
+- **Staff Sign-in:** an account of Active Directory had ten tries at its password in ten minutes where the limit is five: five under its short name and five under the name with the domain. The tries of one person are one count now.
 - **Tablet:** a tablet whose browser was led to the kiosk's page from elsewhere, by a link, by another app or by a redirect, got the page that asks for an enrollment code, though it was enrolled, and stayed on it until someone loaded the page again. Its cookie now comes along on every way of arriving.
 
 ## v0.14.0 (2026-12-14)

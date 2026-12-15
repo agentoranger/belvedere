@@ -97,6 +97,8 @@ var (
 	ErrNoRole = errors.New("the account holds neither role")
 	// ErrUnavailable: the source did not answer, or not as it should.
 	ErrUnavailable = errors.New("the sign-in source is not available")
+	// ErrLimited: whoever asked allows the person no further try for now.
+	ErrLimited = errors.New("the person has no try left")
 	// ErrTooMany: a group has more members than are read.
 	ErrTooMany = errors.New("the group has too many members")
 	// ErrReader and ErrCertificate say which way the directory was

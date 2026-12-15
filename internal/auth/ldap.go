@@ -103,7 +103,11 @@ func person(entry *ldap.Entry) Person {
 // person with the password, and asks which of the two groups holds them,
 // nested groups included. Someone in both is an Administrator. With
 // ErrNoRole the identity still names who was refused.
-func (s *Sources) Directory(_ context.Context, name, password string) (Identity, error) {
+//
+// A person answers to two names, so the tries at one person's password are
+// counted by who was found and not by what was typed: try is asked with the
+// person's subject before their password is sent, and its no is ErrLimited.
+func (s *Sources) Directory(_ context.Context, name, password string, try func(subject string) bool) (Identity, error) {
 	l := s.Settings().LDAP
 	if !l.On {
 		return Identity{}, ErrOff
@@ -131,6 +135,9 @@ func (s *Sources) Directory(_ context.Context, name, password string) (Identity,
 	}
 	found := person(entries[0])
 	id := Identity{Subject: found.Subject, Name: found.Name}
+	if !try(found.Subject) {
+		return Identity{}, ErrLimited
+	}
 
 	if err := conn.Bind(entries[0].DN, password); err != nil {
 		if ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) {
