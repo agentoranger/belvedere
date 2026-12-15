@@ -9,13 +9,14 @@
     <select name="cloud">
       <option value="commercial"{{if eq .Cloud "commercial"}} selected{{end}}>Commercial and GCC</option>
       <option value="gcchigh"{{if eq .Cloud "gcchigh"}} selected{{end}}>GCC High</option>
-      <option value="other"{{if eq .Cloud "other"}} selected{{end}}>Another cloud, by its two addresses</option>
+      <option value="other"{{if eq .Cloud "other"}} selected{{end}}>Another cloud, by its addresses</option>
     </select>
   </label>
   <label>Directory (tenant) ID <input name="tenant" value="{{.Tenant}}" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false"></label>
   <label>Application (client) ID <input name="client" value="{{.ClientID}}" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false"></label>
   <label>For another cloud, its sign-in address <input name="login" value="{{.Login}}" maxlength="255" placeholder="https://login.example.com" autocomplete="off" spellcheck="false"></label>
   <label>For another cloud, its Microsoft Graph address <input name="graph" value="{{.Graph}}" maxlength="255" placeholder="https://graph.example.com" autocomplete="off" spellcheck="false"></label>
+  <label>For another cloud, its Teams address, where people are told in Teams <input name="teams" value="{{.Teams}}" maxlength="255" placeholder="https://teams.example.com" autocomplete="off" spellcheck="false"></label>
   <p class="note">Register an app for accounts in this organizational directory only, with no client secret and no implicit grant. Both IDs are on the registration's Overview.</p>
   {{if .Redirect}}<p class="note">For Sign in with Microsoft, add this redirect URI to the registration, as a Web platform:</p>
   <p><code id="redirect">{{.Redirect}}</code> {{template "copy" "redirect"}}</p>
@@ -72,5 +73,19 @@
 <form method="post" action="/admin/m365/check" class="actions">
   <button>{{icon "sync"}}<span>Check the registration</span></button>
 </form>
+</section>
+
+<section class="card">
+<h2>Teams App</h2>
+<p class="note">A person is told in Teams by an app of this registration that is installed for them. The app can do one thing: put a notification into the activity feed of the people it is installed for. It reads nothing, and Entra ID grants nothing for it.</p>
+{{if not .ClientID}}
+<p class="note">The app names the registration. Once the application (client) ID is entered above, the app can be downloaded from here.</p>
+{{else}}
+{{if not .HasTeams}}<p class="notice">This cloud was entered by its addresses, and its Teams address is not among them. Until it is, nobody is told in Teams.</p>{{end}}
+<div class="filters">
+  <a class="button" href="/admin/m365/teams.zip">{{icon "download"}}<span>Download the Teams app</span></a>
+</div>
+<p class="note">A Teams administrator uploads the file in the Teams admin center, under Manage apps, and installs the app for the people to be told with an app setup policy. Whether people are told in Teams is set on the <a href="/admin/notifications">Notifications</a> page.</p>
+{{end}}
 </section>
 {{end}}

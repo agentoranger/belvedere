@@ -34,6 +34,8 @@ type registrationPage struct {
 	// Permissions are the application permissions this installation uses,
 	// and after them the ones the registration holds beyond those.
 	Permissions []permission
+	// HasTeams is false for a cloud whose Teams address is not entered.
+	HasTeams bool
 }
 
 // proof is a certificate of the registration in the page's words.
@@ -66,7 +68,8 @@ var graphUses = []struct {
 // that a registration is likely to have been given for something this
 // installation does another way.
 var tooMuch = map[string]string{
-	"Mail.Send": "Sending as every mailbox of the tenant. Email here takes Exchange Online's role for one mailbox instead.",
+	"Mail.Send":            "Sending as every mailbox of the tenant. Email here takes Exchange Online's role for one mailbox instead.",
+	m365.TeamsActivitySend: "Notifying everyone in the tenant's Teams. Teams here takes the right of the app below, for the people it is installed for.",
 }
 
 func (h *Handler) entraOn() bool {
@@ -85,7 +88,7 @@ func (h *Handler) describe(cert *x509.Certificate) *proof {
 }
 
 func (h *Handler) registrationData(settings m365.Settings) registrationPage {
-	page := registrationPage{Settings: settings, Redirect: h.sources.RedirectURL()}
+	page := registrationPage{Settings: settings, Redirect: h.sources.RedirectURL(), HasTeams: settings.Cloud != m365.Other || settings.Teams != ""}
 	active, next := h.m365.Certificates()
 	page.Active, page.Next = h.describe(active), h.describe(next)
 	grant := h.m365.Grant()
@@ -178,7 +181,7 @@ func (h *Handler) answerRegistration(w http.ResponseWriter, r *http.Request, use
 // stored all the same: it may be the certificate that is not uploaded yet.
 func (h *Handler) saveRegistration(w http.ResponseWriter, r *http.Request, user store.User) {
 	field := func(name string) string { return strings.TrimSpace(r.PostFormValue(name)) }
-	settings := m365.Settings{Cloud: field("cloud"), Tenant: field("tenant"), ClientID: field("client"), Login: field("login"), Graph: field("graph")}
+	settings := m365.Settings{Cloud: field("cloud"), Tenant: field("tenant"), ClientID: field("client"), Login: field("login"), Graph: field("graph"), Teams: field("teams")}
 	web.Note(r.Context(), slog.String("m365", "save"), slog.String("cloud", settings.Cloud))
 	err := h.m365.Save(settings)
 	if problem, ok := wordsOf[m365.Problem](err); ok {
@@ -237,5 +240,29 @@ func (h *Handler) downloadProof(w http.ResponseWriter, r *http.Request, user sto
 	}
 	w.Header().Set("Content-Type", "application/x-pem-file")
 	w.Header().Set("Content-Disposition", `attachment; filename="belvedere-microsoft365.cer"`)
+	_, _ = w.Write(file)
+}
+
+// downloadTeamsApp hands out the package to upload to the tenant's Teams.
+// The three links its manifest has to carry lead to this installation's
+// public address, and to the project's page while there is none.
+func (h *Handler) downloadTeamsApp(w http.ResponseWriter, r *http.Request, user store.User) {
+	now := h.settings.Get()
+	site := "https://github.com/agentoranger/belvedere"
+	if now.Address != nil {
+		site = now.Address.String()
+	}
+	file, err := h.m365.TeamsApp(application(), now.Organization, site)
+	if errors.Is(err, m365.ErrNotSetUp) {
+		h.say(w, r, http.StatusNotFound, user, "No Teams App", message{Text: "The Teams app names the registration, and its application (client) ID is not entered.", Link: "/admin/m365", LinkText: "Back to Microsoft 365"})
+		return
+	}
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	web.Note(r.Context(), slog.String("m365", "teams app"))
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", `attachment; filename="belvedere-teams.zip"`)
 	_, _ = w.Write(file)
 }

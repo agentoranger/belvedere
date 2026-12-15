@@ -70,7 +70,7 @@ func setup(t *testing.T, credential bool) *fixture {
 		f.provider.Certificate = func() []byte { return pair }
 	}
 	f.service = f.open()
-	if err := f.service.Save(Settings{Cloud: Other, Tenant: tenant, ClientID: client, Login: f.provider.Login(), Graph: f.provider.Graph()}); err != nil {
+	if err := f.service.Save(Settings{Cloud: Other, Tenant: tenant, ClientID: client, Login: f.provider.Login(), Graph: f.provider.Graph(), Teams: f.provider.Teams()}); err != nil {
 		t.Fatal(err)
 	}
 	return f

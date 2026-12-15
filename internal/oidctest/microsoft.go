@@ -28,9 +28,9 @@ import (
 // What the stand-in is of Microsoft 365 beside the sign-in: the check of
 // the proof a registration sends in place of a secret, the token for Graph
 // in the registration's own name, and the part of Microsoft Graph that says
-// who is in a group, and the part that sends a message as a mailbox. It
-// refuses what Microsoft refuses, so that what works here is asked as
-// Microsoft wants it asked.
+// who is in a group, the part that sends a message as a mailbox, and the
+// part that notifies a person in Teams. It refuses what Microsoft refuses,
+// so that what works here is asked as Microsoft wants it asked.
 
 // Member is a person in a group of the stand-in's tenant.
 type Member struct {
@@ -343,6 +343,12 @@ func (p *Provider) membership(w http.ResponseWriter, r *http.Request) {
 // is given Exchange Online's role for one mailbox, which no token names.
 const MailSend = "Mail.Send"
 
+// TeamsActivitySend is the permission of Microsoft Graph to notify
+// everyone in the tenant's Teams. A registration that follows the guide
+// does not hold it: its Teams app has the right for whoever it is
+// installed for.
+const TeamsActivitySend = "TeamsActivity.Send"
+
 // Sent is a message Exchange Online took, to send as a mailbox.
 type Sent struct {
 	Mailbox string
@@ -406,4 +412,92 @@ func (p *Provider) sendMail(w http.ResponseWriter, r *http.Request) {
 	p.sent = append(p.sent, Sent{Mailbox: mailbox, To: to.Address, Message: message})
 	p.mu.Unlock()
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// Activity is a notification Teams took for a person.
+type Activity struct {
+	// Person is the user principal name of whoever it is for.
+	Person string
+	// Kind is the activity type, Values what stands in its words, Topic
+	// what it is about with the link into Teams beside it, and Preview its
+	// line of text.
+	Kind    string
+	Values  map[string]string
+	Topic   string
+	Link    string
+	Preview string
+}
+
+// Activities returns the notifications Teams took, in order.
+func (p *Provider) Activities() []Activity {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.told)
+}
+
+// notify takes a notification for the activity feed of a person, who is
+// named by their object ID or their user principal name. The right to send
+// it is the app's own, of the people it is installed for: the token names
+// no permission for it, and one that names Graph's permission for everyone
+// reaches everyone.
+func (p *Provider) notify(w http.ResponseWriter, r *http.Request) {
+	p.count("teams")
+	if !p.allowed(w, r) {
+		return
+	}
+	named := r.PathValue("person")
+	var person *Member
+	for _, group := range p.Groups {
+		for _, member := range group {
+			if strings.EqualFold(member.ID, named) || strings.EqualFold(member.UPN, named) {
+				person = &member
+			}
+		}
+	}
+	if person == nil {
+		refuseGraph(w, http.StatusNotFound, "NotFound", "The recipient was not found.")
+		return
+	}
+	var asked struct {
+		Topic struct {
+			Source string `json:"source"`
+			Value  string `json:"value"`
+			Link   string `json:"webUrl"`
+		} `json:"topic"`
+		Kind    string `json:"activityType"`
+		Preview struct {
+			Content string `json:"content"`
+		} `json:"previewText"`
+		Values []struct {
+			Name  string `json:"name"`
+			Value string `json:"value"`
+		} `json:"templateParameters"`
+	}
+	if kind, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || kind != "application/json" ||
+		json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&asked) != nil {
+		refuseGraph(w, http.StatusBadRequest, "BadRequest", "The request body is not JSON.")
+		return
+	}
+	switch {
+	case asked.Topic.Source != "text" || asked.Topic.Value == "":
+		refuseGraph(w, http.StatusBadRequest, "BadRequest", "A topic in words has the source text and a value.")
+		return
+	case !strings.HasPrefix(asked.Topic.Link, p.Teams()+"/l/"):
+		refuseGraph(w, http.StatusBadRequest, "BadRequest", "The webUrl of a topic in words must start with the Microsoft Teams domain.")
+		return
+	case asked.Kind == "" || asked.Preview.Content == "":
+		refuseGraph(w, http.StatusBadRequest, "BadRequest", "A notification has an activity type and a preview.")
+		return
+	case !p.Installed[strings.ToLower(person.UPN)] && !slices.Contains(p.Permissions, TeamsActivitySend):
+		refuseGraph(w, http.StatusForbidden, "Forbidden", "Application with AAD App Id '"+p.ClientID+"' is not authorized to generate notifications about '"+asked.Topic.Value+"' to the recipient.")
+		return
+	}
+	told := Activity{Person: person.UPN, Kind: asked.Kind, Values: map[string]string{}, Topic: asked.Topic.Value, Link: asked.Topic.Link, Preview: asked.Preview.Content}
+	for _, value := range asked.Values {
+		told.Values[value.Name] = value.Value
+	}
+	p.mu.Lock()
+	p.told = append(p.told, told)
+	p.mu.Unlock()
+	w.WriteHeader(http.StatusNoContent)
 }

@@ -69,6 +69,9 @@ type Provider struct {
 	// message for.
 	Mailboxes     map[string]bool
 	Undeliverable string
+	// Installed are the people the registration's Teams app is installed
+	// for, by their user principal names in small letters.
+	Installed map[string]bool
 
 	// The ways the next ID token can be wrong, for the tests of each check.
 	Audience  string // in place of the client's id
@@ -89,8 +92,10 @@ type Provider struct {
 	seen   map[string]bool
 	tokens map[string][]string
 	asked  map[string]int
-	// sent are the messages Exchange Online was handed and took.
+	// sent are the messages Exchange Online was handed and took, and told
+	// the notifications Teams took.
 	sent []Sent
+	told []Activity
 }
 
 // pending is a sign-in between the redirect and the exchange of its code.
@@ -131,6 +136,9 @@ func New(tenant, clientID, redirectURL string) (*Provider, error) {
 func (p *Provider) Login() string { return p.Base }
 func (p *Provider) Graph() string { return p.Base + "/graph" }
 
+// Teams is where the stand-in's Teams is: what a link into it starts with.
+func (p *Provider) Teams() string { return p.Base + "/teams" }
+
 // Issuer is who the tenant's ID tokens are from.
 func (p *Provider) Issuer() string {
 	return p.Base + "/" + p.Tenant + "/v2.0"
@@ -151,6 +159,7 @@ func (p *Provider) Handler() http.Handler {
 	mux.HandleFunc("GET /graph/v1.0/groups/{group}/transitiveMembers/microsoft.graph.user", p.members)
 	mux.HandleFunc("POST /graph/v1.0/users/{person}/checkMemberGroups", p.membership)
 	mux.HandleFunc("POST /graph/v1.0/users/{mailbox}/sendMail", p.sendMail)
+	mux.HandleFunc("POST /graph/v1.0/users/{person}/teamwork/sendActivityNotification", p.notify)
 	return mux
 }
 

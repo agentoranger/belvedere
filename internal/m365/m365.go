@@ -43,14 +43,15 @@ const (
 	// Commercial is the worldwide cloud, which the tenants of GCC are in too.
 	Commercial = "commercial"
 	GCCHigh    = "gcchigh"
-	// Other is a cloud whose two addresses an Administrator enters.
+	// Other is a cloud whose addresses an Administrator enters.
 	Other = "other"
 )
 
-// Where each cloud signs in, and where its Microsoft Graph is.
-var clouds = map[string][2]string{
-	Commercial: {"https://login.microsoftonline.com", "https://graph.microsoft.com"},
-	GCCHigh:    {"https://login.microsoftonline.us", "https://graph.microsoft.us"},
+// Where each cloud signs in, where its Microsoft Graph is, and where its
+// Teams is, which a link into Teams starts with.
+var clouds = map[string][3]string{
+	Commercial: {"https://login.microsoftonline.com", "https://graph.microsoft.com", "https://teams.microsoft.com"},
+	GCCHigh:    {"https://login.microsoftonline.us", "https://graph.microsoft.us", "https://gov.teams.microsoft.us"},
 }
 
 // Settings is the registration as an Administrator enters it.
@@ -64,6 +65,18 @@ type Settings struct {
 	// list: where it signs in, and where its Microsoft Graph is.
 	Login string `json:"login,omitempty"`
 	Graph string `json:"graph,omitempty"`
+	// Teams is where the Teams of such a cloud is. Without it nobody of
+	// that cloud is told in Teams.
+	Teams string `json:"teams,omitempty"`
+}
+
+// teams returns where the cloud's Teams is, or nothing where that was not
+// entered.
+func (s Settings) teams() string {
+	if known, ok := clouds[s.Cloud]; ok {
+		return known[2]
+	}
+	return s.Teams
 }
 
 // addresses returns where the cloud signs in and where its Graph is.
@@ -104,8 +117,9 @@ func Identifier(text string) bool {
 func (s Settings) tidy() Settings {
 	s.Tenant, s.ClientID = strings.ToLower(strings.TrimSpace(s.Tenant)), strings.ToLower(strings.TrimSpace(s.ClientID))
 	s.Login, s.Graph = strings.TrimSuffix(strings.TrimSpace(s.Login), "/"), strings.TrimSuffix(strings.TrimSpace(s.Graph), "/")
+	s.Teams = strings.TrimSuffix(strings.TrimSpace(s.Teams), "/")
 	if s.Cloud != Other {
-		s.Login, s.Graph = "", ""
+		s.Login, s.Graph, s.Teams = "", "", ""
 	}
 	return s
 }
@@ -123,7 +137,7 @@ func (s Settings) check() error {
 	if _, listed := clouds[s.Cloud]; !listed && s.Cloud != Other {
 		return Problem("Choose the cloud the tenant is in.")
 	}
-	if s.Tenant == "" && s.ClientID == "" && s.Login == "" && s.Graph == "" {
+	if s.Tenant == "" && s.ClientID == "" && s.Login == "" && s.Graph == "" && s.Teams == "" {
 		return nil
 	}
 	switch {
@@ -133,6 +147,8 @@ func (s Settings) check() error {
 		return Problem("The application (client) ID is required, as the registration's overview shows it: 32 letters and digits in five groups.")
 	case s.Cloud == Other && (!address(s.Login) || !address(s.Graph)):
 		return Problem("Another cloud needs its sign-in address and its Microsoft Graph address, each starting with https://.")
+	case s.Teams != "" && !address(s.Teams):
+		return Problem("Another cloud's Teams address starts with https://.")
 	}
 	return nil
 }

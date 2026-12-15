@@ -280,6 +280,7 @@ func (h *Handler) routes() []route {
 		{pattern: "POST /admin/m365/certificate", needs: admin, run: h.makeProof},
 		{pattern: "POST /admin/m365/certificate/remove", needs: admin, run: h.dropProof},
 		{pattern: "GET /admin/m365/certificate.cer", needs: admin, run: h.downloadProof},
+		{pattern: "GET /admin/m365/teams.zip", needs: admin, run: h.downloadTeamsApp},
 		{pattern: "GET /admin/notifications", needs: admin, run: h.notificationsPage},
 		{pattern: "POST /admin/notifications", needs: admin, run: h.saveNotifications},
 		{pattern: "POST /admin/notifications/test", needs: admin, run: h.testNotifications},

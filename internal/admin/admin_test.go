@@ -171,7 +171,7 @@ func install(t *testing.T, registered bool) *fixture {
 		t.Fatal(err)
 	}
 	if registered {
-		if err := f.m365.Save(m365.Settings{Cloud: m365.Other, Tenant: tenantID, ClientID: clientID, Login: f.provider.Login(), Graph: f.provider.Graph()}); err != nil {
+		if err := f.m365.Save(m365.Settings{Cloud: m365.Other, Tenant: tenantID, ClientID: clientID, Login: f.provider.Login(), Graph: f.provider.Graph(), Teams: f.provider.Teams()}); err != nil {
 			t.Fatal(err)
 		}
 		if err := f.sources.Save(auth.Settings{OIDC: auth.OIDC{On: true, AdminGroup: adminGroup, HostGroup: hostGroup}}, ""); err != nil {
@@ -610,6 +610,7 @@ var adminRoutes = []struct {
 	{"POST", "/admin/m365/certificate", "/admin/m365/certificate", admin},
 	{"POST", "/admin/m365/certificate/remove", "/admin/m365/certificate/remove", admin},
 	{"GET", "/admin/m365/certificate.cer", "/admin/m365/certificate.cer", admin},
+	{"GET", "/admin/m365/teams.zip", "/admin/m365/teams.zip", admin},
 	{"GET", "/admin/notifications", "/admin/notifications", admin},
 	{"POST", "/admin/notifications", "/admin/notifications", admin},
 	{"POST", "/admin/notifications/test", "/admin/notifications/test", admin},

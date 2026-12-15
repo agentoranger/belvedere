@@ -1,7 +1,9 @@
 package admin
 
 import (
+	"archive/zip"
 	"bytes"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -363,5 +365,61 @@ func TestTheBannerNamesTheCertificateForMicrosoft365(t *testing.T) {
 	}
 	if page := f.request("GET", "/admin/visits", f.as("jo"), nil).Body.String(); strings.Contains(page, "Microsoft 365") {
 		t.Errorf("a Host is told of the registration: %s", page)
+	}
+}
+
+// The Teams app is handed out once there is a registration for it to name,
+// and the page says where a cloud has no Teams address for it.
+func TestTheTeamsAppIsHandedOutForTheRegistration(t *testing.T) {
+	f := install(t, false)
+	f.local("boss", store.RoleAdministrator)
+	session := f.as("boss")
+	page := f.request("GET", "/admin/m365", session, nil).Body.String()
+	if !strings.Contains(page, "<h2>Teams App</h2>") || !strings.Contains(page, "Once the application (client) ID is entered above") || strings.Contains(page, "teams.zip") {
+		t.Errorf("the page of a new installation offers an app that names nothing: %s", page)
+	}
+	if w := f.request("GET", "/admin/m365/teams.zip", session, nil); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "its application (client) ID is not entered") {
+		t.Errorf("the app without a registration: %d %s", w.Code, w.Body)
+	}
+
+	g := setup(t)
+	session = g.signIn()
+	page = g.request("GET", "/admin/m365", session, nil).Body.String()
+	if !strings.Contains(page, `href="/admin/m365/teams.zip"`) || strings.Contains(page, "its Teams address is not among them") || !strings.Contains(page, `name="teams" value="`+g.provider.Teams()+`"`) {
+		t.Errorf("the page of a registration: %s", page)
+	}
+	w := g.request("GET", "/admin/m365/teams.zip", session, nil)
+	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "application/zip" || w.Header().Get("Content-Disposition") != `attachment; filename="belvedere-teams.zip"` {
+		t.Fatalf("the app: %d %v", w.Code, w.Header())
+	}
+	pack, err := zip.NewReader(bytes.NewReader(w.Body.Bytes()), int64(w.Body.Len()))
+	if err != nil || len(pack.File) != 3 {
+		t.Fatalf("the app is no package of three files: %v", err)
+	}
+	manifest, err := pack.Open("manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := io.ReadAll(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"id": "` + clientID + `"`, `"websiteUrl": "` + origin + `"`, `"short": "Belvedere"`, `"name": "TeamsActivity.Send.User"`} {
+		if !strings.Contains(string(text), want) {
+			t.Errorf("the manifest lacks %s: %s", want, text)
+		}
+	}
+
+	// A cloud entered without its Teams address is said to have none, and a
+	// registration that holds Graph's permission for everyone is told so.
+	g.provider.Permissions = append(g.provider.Permissions, oidctest.TeamsActivitySend)
+	without := url.Values{"cloud": {"other"}, "tenant": {tenantID}, "client": {clientID}, "login": {g.provider.Login()}, "graph": {g.provider.Graph()}}
+	w = g.request("POST", "/admin/m365", session, without)
+	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, "its Teams address is not among them") || !strings.Contains(body, "Notifying everyone in the tenant&#39;s Teams.") {
+		t.Errorf("a cloud without its Teams address: %d %s", w.Code, body)
+	}
+	without.Set("teams", "teams.example.com")
+	if w = g.request("POST", "/admin/m365", session, without); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Teams address starts with https://") {
+		t.Errorf("a Teams address that is none: %d %s", w.Code, w.Body)
 	}
 }
