@@ -33,6 +33,8 @@ type sourcesPage struct {
 	// Authorities are the certificates the directory's own is checked
 	// against, as they are stored.
 	Authorities []trusted
+	// Sync is true while Active Directory is on, as stored, and can be read.
+	Sync bool
 }
 
 // siteGroup is a site and the directory group its tablet's names are read
@@ -49,7 +51,7 @@ type trusted struct{ Subject, Until string }
 func (h *Handler) sourcesData(settings auth.Settings) sourcesPage {
 	page := sourcesPage{
 		Settings: settings, HasSecret: h.sources.HasSecret(), HasPassword: h.sources.HasPassword(),
-		Redirect: h.sources.RedirectURL(),
+		Redirect: h.sources.RedirectURL(), Sync: h.sources.Settings().LDAP.On,
 	}
 	if _, list, err := certs.Authorities([]byte(settings.LDAP.CA), h.now()); err == nil {
 		for _, authority := range list {
@@ -79,6 +81,12 @@ func (h *Handler) sourcesPage(w http.ResponseWriter, r *http.Request, user store
 // that does not answer is saved all the same: it may be the network that is
 // wrong, and the local accounts sign in whatever this page holds.
 func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store.User) {
+	// The page's other button sends no field of the form, and stores none.
+	if r.PostFormValue("action") == "sync" {
+		code, said := h.syncDirectory(w, r)
+		h.reply(w, r, code, "sources", user, h.sourcesData(h.sources.Settings()), said)
+		return
+	}
 	bePatient(w)
 	ctx := r.Context()
 	field := func(name string) string { return strings.TrimSpace(r.PostFormValue(name)) }
@@ -134,14 +142,27 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 			said = append(said, "Connected to Entra ID.")
 		}
 	}
+	found, answered := h.directorySaid(ctx)
+	if !answered {
+		code = http.StatusBadGateway
+	}
+	h.reply(w, r, code, "sources", user, page, strings.Join(append(said, found...), " "))
+}
+
+// directorySaid reads Active Directory now, as the day's read does, and
+// says what the read found in words for a page. Its second answer is
+// whether the directory answered.
+func (h *Handler) directorySaid(ctx context.Context) ([]string, bool) {
+	l := h.sources.Settings().LDAP
 	read, err := h.ReadDirectory(ctx)
+	var said []string
 	switch {
 	case err != nil:
 		web.Note(ctx, slog.String("directory_error", err.Error()))
-		code, said = http.StatusBadGateway, append(said, directoryWords(err))
-	case page.LDAP.On && page.LDAP.HostGroup != "":
+		said = append(said, directoryWords(err))
+	case l.On && l.HostGroup != "":
 		said = append(said, fmt.Sprintf("Connected to Active Directory. Found under the search base: Administrators %d, Hosts %d.", read.Administrators, read.Hosts))
-	case page.LDAP.On:
+	case l.On:
 		said = append(said, fmt.Sprintf("Connected to Active Directory. Found under the search base: Administrators %d.", read.Administrators))
 	}
 	if len(read.Suggested) > 0 {
@@ -151,7 +172,23 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 		}
 		said = append(said, "Members of the suggestion groups: "+strings.Join(groups, ", ")+".")
 	}
-	h.reply(w, r, code, "sources", user, page, strings.Join(said, " "))
+	return said, err == nil
+}
+
+// syncDirectory is the Sync Active Directory button of the Users and the
+// Sign-in page: the day's read, now, and what it found. Each page answers
+// with itself.
+func (h *Handler) syncDirectory(w http.ResponseWriter, r *http.Request) (int, string) {
+	if !h.sources.Settings().LDAP.On {
+		return http.StatusConflict, "Active Directory sign-in is off."
+	}
+	bePatient(w)
+	web.Note(r.Context(), slog.String("sources", "sync"))
+	said, answered := h.directorySaid(r.Context())
+	if !answered {
+		return http.StatusBadGateway, strings.Join(said, " ")
+	}
+	return http.StatusOK, strings.Join(said, " ")
 }
 
 // directoryWords says what was wrong with a read of the directory, in

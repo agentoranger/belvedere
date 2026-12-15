@@ -48,6 +48,9 @@
   </section>
   </div>
 
-  <p class="save"><button class="primary">{{icon "save"}}<span>Save</span></button></p>
+  <p class="save actions"><button class="primary">{{icon "save"}}<span>Save</span></button>
+  {{if .Sync}}<button name="action" value="sync" form="sync">{{icon "sync"}}<span>Sync Active Directory</span></button>{{end}}</p>
 </form>
+{{if .Sync}}<form id="sync" method="post" action="/admin/sources" hidden></form>
+{{end}}
 {{end}}

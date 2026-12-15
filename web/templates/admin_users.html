@@ -67,7 +67,10 @@
 </div>
 <form id="save" method="post" action="/admin/users" class="actions" data-guard>
   <button class="primary" name="action" value="save">{{icon "save"}}<span>Save</span></button>
-  <span class="note">Saves the roles and the sites of every row. Set, Reset, Disable and Enable act at once, on their own row.</span>
+  {{if .Sync}}<button name="action" value="sync" form="sync">{{icon "sync"}}<span>Sync Active Directory</span></button>
+  {{end}}<span class="note">Saves the roles and the sites of every row. Set, Reset, Disable and Enable act at once, on their own row.</span>
 </form>
+{{if .Sync}}<form id="sync" method="post" action="/admin/users" hidden></form>
+{{end}}
 </section>
 {{end}}

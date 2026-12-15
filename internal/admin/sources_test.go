@@ -609,6 +609,62 @@ func TestARequiredSecondFactorHoldsAnAccountToItsPage(t *testing.T) {
 	}
 }
 
+// Sync Active Directory, on the Users and the Sign-in page, is the day's
+// read at the press of a button. It stores nothing of either page.
+func TestSyncReadsTheDirectoryNow(t *testing.T) {
+	f := setup(t)
+	server, session := f.directory()
+	pages := []string{"/admin/users", "/admin/sources"}
+	const button = `<button name="action" value="sync" form="sync">`
+	before := f.sources.Settings()
+	for i, path := range pages {
+		if page := f.request("GET", path, session, nil).Body.String(); !strings.Contains(page, button) || !strings.Contains(page, `<form id="sync" method="post" action="`+path+`" hidden>`) {
+			t.Errorf("%s has no Sync button: %s", path, page)
+		}
+		// Someone joins the Hosts in the directory, and the press finds them.
+		joined := fmt.Sprintf("Joined %d", i)
+		server.Set(append(directoryEntries(), person(strings.ToLower(strings.ReplaceAll(joined, " ", "")), joined, reception))...)
+		w := f.request("POST", path, session, url.Values{"action": {"sync"}})
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Connected to Active Directory. Found under the search base: Administrators 2, Hosts 3.") {
+			t.Errorf("a sync from %s: %d %s", path, w.Code, w.Body)
+		}
+		if page := f.request("GET", "/admin/users", session, nil).Body.String(); !strings.Contains(page, "<strong>"+joined+"</strong>") {
+			t.Errorf("after a sync from %s the Users page lacks %s", path, joined)
+		}
+	}
+	if !reflect.DeepEqual(f.sources.Settings(), before) || !f.sources.HasPassword() {
+		t.Errorf("a sync changed the stored sources: %+v", f.sources.Settings())
+	}
+	if !strings.Contains(f.logs.String(), `"sources":"sync"`) {
+		t.Error("the log does not name the sync")
+	}
+
+	// A directory that does not answer is a problem on the page that asked,
+	// and the alert.
+	server.Close()
+	for _, path := range pages {
+		w := f.request("POST", path, session, url.Values{"action": {"sync"}})
+		if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "Active Directory sign-in is unavailable") || !slices.Contains(f.alerts.List(), web.DirectoryFailed) {
+			t.Errorf("a sync from %s of a directory that is down: %d, alerts %v", path, w.Code, f.alerts.List())
+		}
+	}
+
+	// With the directory turned off there is no button, and a press that
+	// comes all the same reads nothing.
+	if w := f.request("POST", "/admin/sources", session, url.Values{}); w.Code != http.StatusOK || f.sources.Settings().LDAP.On {
+		t.Fatalf("turning the sources off: %d %s", w.Code, w.Body)
+	}
+	for _, path := range pages {
+		if page := f.request("GET", path, session, nil).Body.String(); strings.Contains(page, `value="sync"`) || strings.Contains(page, `id="sync"`) {
+			t.Errorf("%s offers a sync of a directory that is off", path)
+		}
+		w := f.request("POST", path, session, url.Values{"action": {"sync"}})
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "Active Directory sign-in is off.") {
+			t.Errorf("a sync from %s with the directory off: %d %s", path, w.Code, w.Body)
+		}
+	}
+}
+
 func TestTheDirectoryReadForgetsWhoLeftBeforeSigningIn(t *testing.T) {
 	f := setup(t)
 	server, _ := f.directory()

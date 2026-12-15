@@ -223,8 +223,8 @@ The staff routes are one table, `routes` in `internal/admin`, where each names t
 | Kiosks | Admin | Enroll and revoke tablets |
 | Verify | Admin | The chain's head, and Verify |
 | Backups | Admin | Schedule and destination, Back up now, Download, Restore, Reset |
-| Users | Admin | Every account with the name it signs in with under the name it is called by, which tells two people of one name apart. Create a local account; save every local role and every Host's sites at once; per account a new password, the second factor cleared, disable, enable. An Administrator's own row is a row like any other |
-| Sign-in | Admin | Entra ID, Active Directory, and the directory group each site's tablet suggests from |
+| Users | Admin | Every account with the name it signs in with under the name it is called by, which tells two people of one name apart. Create a local account; save every local role and every Host's sites at once; per account a new password, the second factor cleared, disable, enable; Sync Active Directory while it is a source. An Administrator's own row is a row like any other |
+| Sign-in | Admin | Entra ID, Active Directory, and the directory group each site's tablet suggests from; Sync Active Directory while it is a source |
 | Sites | Admin | Add a site, name it and set its time zone, remove one that no tablet is registered at |
 | Settings | Admin | The organization's name, the public address, the retention period |
 | Appearance | Admin | The mode, a ready-made or custom theme, the welcome message, the background, the logos, each saved by itself |
@@ -342,7 +342,7 @@ Active Directory:
 - People are looked for under one search base and nowhere else, at a sign-in and at a read, wherever the groups themselves lie: a base that is one organizational unit leaves out the accounts of the unit beside it.
 - The app binds as an account that can only read, finds exactly one enabled user whose `sAMAccountName` or `userPrincipalName` is the name typed, escaped for the filter, and then binds as that user with the password typed. An empty password is refused before any bind, since a directory takes one as an anonymous bind and answers success.
 - The two groups are named by their distinguished names, and membership is asked with the rule that follows nested groups (**verify**: `1.2.840.113556.1.4.1941` against Active Directory itself; the lab's stand-in follows the rule by its own code).
-- Once a day and whenever the page is saved, the same account reads the enabled members of the two groups and of each site's suggestion group, nested groups included, by `displayName`. The people of the two groups are on the Users page from then on, each with the role their group gives and, under the name, the `sAMAccountName` they sign in with, and the page's answer to a save counts them by role. Who has signed in keeps their role until their next sign-in, and who never did and is listed no longer is forgotten. A read that fails keeps the lists as they were and raises `directory_failed`. A site without a group, and every site while the directory is off, suggests its Hosts alone.
+- Once a day, whenever the page is saved, and when an Administrator presses Sync Active Directory on the Users or the Sign-in page, the same account reads the enabled members of the two groups and of each site's suggestion group, nested groups included, by `displayName`. The people of the two groups are on the Users page from then on, each with the role their group gives and, under the name, the `sAMAccountName` they sign in with, and the page's answer to a save counts them by role. Who has signed in keeps their role until their next sign-in, and who never did and is listed no longer is forgotten. A read that fails keeps the lists as they were and raises `directory_failed`. A site without a group, and every site while the directory is off, suggests its Hosts alone.
 - Every call to the directory has a five second timeout.
 
 Local accounts:

@@ -393,7 +393,7 @@ var alertWords = map[string]string{
 	web.CertificateExpiring: "The certificate expires within 30 days. Replace it on the TLS Certificate page.",
 	web.BackupFailed:        "The last backup failed. See the Backups page.",
 	web.DefaultPassword:     "An Administrator account still has its initial password. It must be changed at the next sign-in.",
-	web.DirectoryFailed:     "The last Active Directory lookup failed. Save the Sign-in page to try again.",
+	web.DirectoryFailed:     "The last Active Directory lookup failed. Sync Active Directory on the Sign-in page to try again.",
 }
 
 // render writes a page that was asked for, under the title the table of

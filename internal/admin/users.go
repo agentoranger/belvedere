@@ -58,10 +58,12 @@ type usersPage struct {
 	MinPass int
 	// The create form, brought back after a refusal.
 	SignIn, Name, Role string
+	// Sync is true while Active Directory is on and can be read.
+	Sync bool
 }
 
 func (h *Handler) usersData(r *http.Request, self store.User) (usersPage, error) {
-	page := usersPage{MinPass: auth.MinPassword, Role: store.RoleHost}
+	page := usersPage{MinPass: auth.MinPassword, Role: store.RoleHost, Sync: h.sources.Settings().LDAP.On}
 	list, err := h.store.Users(r.Context())
 	if err != nil {
 		return page, err
@@ -134,14 +136,18 @@ func (h *Handler) givenPassword(password string) (stored, problem string, err er
 	return stored, "", err
 }
 
-// changeUsers is the two forms of the users page that are about more than
-// one user: the new account, and the Save of the table.
+// changeUsers is the forms of the users page that are about more than one
+// user: the new account, the Save of the table, and the directory's read.
 func (h *Handler) changeUsers(w http.ResponseWriter, r *http.Request, user store.User) {
-	if r.PostFormValue("action") == "save" {
+	switch r.PostFormValue("action") {
+	case "save":
 		h.saveUsers(w, r, user)
-		return
+	case "sync":
+		code, said := h.syncDirectory(w, r)
+		h.usersAnswer(w, r, user, code, said, nil)
+	default:
+		h.createUser(w, r, user)
 	}
-	h.createUser(w, r, user)
 }
 
 // saveUsers takes the table as it was sent: the role of every local account
