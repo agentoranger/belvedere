@@ -351,3 +351,36 @@ func TestInABrowser(t *testing.T) {
 		t.Errorf("verify: %+v, %v", report, err)
 	}
 }
+
+// A tablet is enrolled through its own page, and stays enrolled however its
+// browser gets to the page afterwards.
+func TestEnrollmentInABrowser(t *testing.T) {
+	f := setup(t)
+	f.now = time.Now()
+	server := httptest.NewTLSServer(f.handler)
+	t.Cleanup(server.Close)
+	// Another site, with a link to the kiosk: a message, a bookmark page, a
+	// search result. A host name and an address are two sites to a browser.
+	elsewhere := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Write([]byte(`<!doctype html><title>Elsewhere</title><a href="` + server.URL + `/">The kiosk</a>`))
+	}))
+	t.Cleanup(elsewhere.Close)
+
+	_, code, err := f.store.CreateKiosk(t.Context(), "NYC", "Side door", f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := startBrowser(t)
+	b.Open(server.URL + "/")
+	b.Wait("the field for the code", `!!document.querySelector('input[name=code]')`, 5*time.Second)
+	b.Do(`(() => { const field = document.querySelector('input[name=code]'); field.value = '` + code + `'; field.form.requestSubmit(); })()`)
+	b.screen("welcome")
+
+	// From another site: the cookie comes along, and the page is the kiosk's.
+	b.Open(strings.Replace(elsewhere.URL, "127.0.0.1", "localhost", 1) + "/")
+	b.Wait("the other site", `document.title === 'Elsewhere'`, 5*time.Second)
+	b.Click("a")
+	b.Wait("the kiosk's page, reached from another site", `document.title === 'Visitor check-in'`, 5*time.Second)
+	b.screen("welcome")
+}

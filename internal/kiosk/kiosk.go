@@ -242,7 +242,7 @@ func (h *Handler) enroll(w http.ResponseWriter, r *http.Request) {
 		broken(w, r, err)
 		return
 	}
-	web.SetCookie(w, cookieName, token, cookieLife, http.SameSiteStrictMode)
+	web.SetCookie(w, cookieName, token, cookieLife)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 

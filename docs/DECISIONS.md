@@ -53,6 +53,7 @@ Never to be done: the database in a Git repository. History would keep every pur
 
 ### The tablet
 
+- **The tablet's cookie is `SameSite=Lax`, as the staff pages' are.** Lax withholds a cookie from every request another site makes of its own, which with the cross-site check on every state-changing route is all the protection the kiosk routes need. Strict withholds it from an arrival as well: a tablet whose browser was led to the page by a link, by another app or by a redirect got the page of a device that was never enrolled, with the field for a code, and stayed on it.
 - **A check-out that cannot be done never says why.** Another site's visit, another day's, a closed one and one that does not exist all answer alike, so the tablet learns nothing.
 - **A page load is four requests:** the document, one stylesheet, one module and the icon. Without the icon's link a browser asks for `/favicon.ico` anyway. The icon has a drawing for a light browser and one for a dark one, and the browser asks for the one that suits it.
 - **The guest's page has no logo of the application.** It would be a request more on the one page whose requests are counted, and the lobby is the organization's: its logo is the one a guest sees. The application's logo is on the pages staff see, the attention page among them.

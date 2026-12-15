@@ -200,7 +200,12 @@ func ClientAddr(r *http.Request) string {
 
 // SetCookie sets a cookie that only this origin ever sees: the __Host-
 // prefix makes the browser insist on Secure, on the path / and on no Domain.
-func SetCookie(w http.ResponseWriter, name, value string, life time.Duration, sameSite http.SameSite) {
+// It is SameSite=Lax. The browser sends it with every way of arriving at a
+// page, a link or a redirect from elsewhere among them, and with no request
+// another site makes of its own. A Strict cookie stays behind on such an
+// arrival: a sign-in did not come back from its provider with one, and a
+// tablet reached through a link looked like one that was never enrolled.
+func SetCookie(w http.ResponseWriter, name, value string, life time.Duration) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     "__Host-" + name,
 		Value:    value,
@@ -208,19 +213,19 @@ func SetCookie(w http.ResponseWriter, name, value string, life time.Duration, sa
 		MaxAge:   int(life / time.Second),
 		Secure:   true,
 		HttpOnly: true,
-		SameSite: sameSite,
+		SameSite: http.SameSiteLaxMode,
 	})
 }
 
 // ClearCookie removes a cookie SetCookie set.
-func ClearCookie(w http.ResponseWriter, name string, sameSite http.SameSite) {
+func ClearCookie(w http.ResponseWriter, name string) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     "__Host-" + name,
 		Path:     "/",
 		MaxAge:   -1,
 		Secure:   true,
 		HttpOnly: true,
-		SameSite: sameSite,
+		SameSite: http.SameSiteLaxMode,
 	})
 }
 

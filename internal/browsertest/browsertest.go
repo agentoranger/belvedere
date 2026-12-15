@@ -141,13 +141,13 @@ func (b *Browser) Call(method string, params, result any) error {
 }
 
 // Cookie gives the browser a cookie as the service sets its own: for the
-// one host, over HTTPS only, out of a script's reach and never sent along
-// from another site.
+// one host, over HTTPS only, out of a script's reach, and sent along from
+// another site only with an arrival at a page.
 func (b *Browser) Cookie(name, value, origin string) {
 	b.t.Helper()
 	if err := b.Call("Network.setCookie", map[string]any{
 		"name": name, "value": value, "url": origin + "/",
-		"secure": true, "httpOnly": true, "sameSite": "Strict",
+		"secure": true, "httpOnly": true, "sameSite": "Lax",
 	}, nil); err != nil {
 		b.t.Fatal(err)
 	}

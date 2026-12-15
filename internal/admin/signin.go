@@ -149,6 +149,6 @@ func (h *Handler) begin(w http.ResponseWriter, r *http.Request, user store.User)
 		return
 	}
 	web.Note(r.Context(), slog.String("signed_in", user.Source))
-	web.SetCookie(w, sessionCookie, session, store.SessionAbsolute, http.SameSiteLaxMode)
+	web.SetCookie(w, sessionCookie, session, store.SessionAbsolute)
 	http.Redirect(w, r, "/admin/", http.StatusSeeOther)
 }

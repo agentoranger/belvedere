@@ -224,7 +224,7 @@ func TestEnrollmentSetsTheKiosksCookie(t *testing.T) {
 		t.Fatalf("%d cookies", len(cookies))
 	}
 	c := cookies[0]
-	if c.Name != "__Host-kiosk" || !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode ||
+	if c.Name != "__Host-kiosk" || !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode ||
 		c.Path != "/" || c.Domain != "" || c.MaxAge != 400*24*60*60 {
 		t.Errorf("cookie: %+v", c)
 	}

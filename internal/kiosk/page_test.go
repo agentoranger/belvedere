@@ -121,7 +121,7 @@ func TestTheKioskPage(t *testing.T) {
 	// The cookie is set again with its full life, so that a tablet in use
 	// never un-enrolls itself.
 	cookie := header.Get("Set-Cookie")
-	for _, want := range []string{"__Host-kiosk=" + f.token, "Max-Age=34560000", "Secure", "HttpOnly", "SameSite=Strict", "Path=/"} {
+	for _, want := range []string{"__Host-kiosk=" + f.token, "Max-Age=34560000", "Secure", "HttpOnly", "SameSite=Lax", "Path=/"} {
 		if !strings.Contains(cookie, want) {
 			t.Errorf("the cookie %q lacks %s", cookie, want)
 		}

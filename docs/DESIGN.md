@@ -312,7 +312,7 @@ The kiosk is an untrusted device in a public lobby. It can add records and close
 ### Kiosk trust
 
 - A tablet is enrolled by an Administrator generating a one-time code, entered once on the device, and can be revoked at once.
-- Enrollment sets a random 260-bit token in a `__Host-` cookie marked `Secure`, `HttpOnly`, `SameSite=Strict`. The server stores only its hash. Chrome keeps no cookie longer than 400 days, so every `GET /` from an enrolled kiosk sets the cookie again.
+- Enrollment sets a random 260-bit token in a `__Host-` cookie marked `Secure`, `HttpOnly`, `SameSite=Lax`: a Strict cookie stays behind when the page is reached from a link, another app or a redirect, and the tablet then looks like one that was never enrolled. The server stores only its hash. Chrome keeps no cookie longer than 400 days, so every `GET /` from an enrolled kiosk sets the cookie again.
 - Kiosk routes are write-only apart from three things a lobby needs: the check-out list, today's expected guests, and the suggested names. No kiosk route returns a closed visit, a visit of another day or site, or any field of a visit beyond the check-out list's four. Of an expected guest it returns the four fields that guest's host typed and whether the host answered the US person question, never the answer, and of staff a display name.
 
 ### Staff access

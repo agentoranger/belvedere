@@ -91,7 +91,7 @@ func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 	}
 	// Each load starts the cookie's 400 days again, whatever page the tablet
 	// then gets.
-	web.SetCookie(w, cookieName, web.Cookie(r, cookieName), cookieLife, http.SameSiteStrictMode)
+	web.SetCookie(w, cookieName, web.Cookie(r, cookieName), cookieLife)
 	nda, err := h.store.CurrentNDA(r.Context())
 	switch {
 	case errors.Is(err, store.ErrNotFound):

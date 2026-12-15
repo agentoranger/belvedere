@@ -14,9 +14,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// The two cookies of the staff pages. Both are SameSite=Lax and not Strict,
-// because the sign-in returns from the provider's site and a Strict cookie
-// would not come back with that redirect.
+// The two cookies of the staff pages.
 const (
 	sessionCookie = "admin"
 	loginCookie   = "login"
@@ -54,7 +52,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		h.providerDown(w, r, err)
 		return
 	}
-	web.SetCookie(w, loginCookie, l.State+"."+l.Nonce+"."+l.Verifier, loginLife, http.SameSiteLaxMode)
+	web.SetCookie(w, loginCookie, l.State+"."+l.Nonce+"."+l.Verifier, loginLife)
 	http.Redirect(w, r, target, http.StatusFound)
 }
 
@@ -71,7 +69,7 @@ func (h *Handler) refuse(w http.ResponseWriter, r *http.Request, why string) {
 func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	parts := strings.Split(web.Cookie(r, loginCookie), ".")
-	web.ClearCookie(w, loginCookie, http.SameSiteLaxMode)
+	web.ClearCookie(w, loginCookie)
 	query := r.URL.Query()
 	if len(parts) != 3 {
 		h.refuse(w, r, "no sign-in was started in this browser")
@@ -137,6 +135,6 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	web.ClearCookie(w, sessionCookie, http.SameSiteLaxMode)
+	web.ClearCookie(w, sessionCookie)
 	http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
 }
