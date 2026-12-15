@@ -834,3 +834,46 @@ func TestTheMinuteLooksStayShort(t *testing.T) {
 	}
 	t.Logf("purge:\n%sclose:\n%s", plan(purgeDue, formatTime(t0)), got)
 }
+
+// A search by date reads the check-ins of its span and no others, whether it
+// names a site or not. The page of the newest visits, which names no date,
+// is read from the record's end and has nothing to sort.
+func TestASearchByDateReadsItsSpanAlone(t *testing.T) {
+	f := setup(t)
+	const day = 24 * time.Hour
+	plan := func(filter Filter) string {
+		query, args := visitsQuery(filter)
+		rows, err := f.read.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var b strings.Builder
+		for rows.Next() {
+			var a, p, n int
+			var detail string
+			if err := rows.Scan(&a, &p, &n, &detail); err != nil {
+				t.Fatal(err)
+			}
+			b.WriteString(detail + "\n")
+		}
+		return b.String()
+	}
+	for name, c := range map[string]struct {
+		filter Filter
+		want   string
+	}{
+		"one site":   {Filter{Site: "NYC", From: t0, To: t0.Add(day), Limit: 51}, "SEARCH c USING INDEX event_check_in_at (site=? AND at>? AND at<?)"},
+		"every site": {Filter{From: t0, To: t0.Add(day), Limit: 51}, "SEARCH c USING INDEX event_check_in_every_site (at>? AND at<?)"},
+		"an export":  {Filter{From: t0, To: t0.Add(day)}, "SEARCH c USING INDEX event_check_in_every_site (at>? AND at<?)"},
+	} {
+		if got := plan(c.filter); !strings.Contains(got, c.want) {
+			t.Errorf("%s: the search does not start from the check-ins of its span:\n%s", name, got)
+		}
+	}
+	for name, filter := range map[string]Filter{"every site": {Limit: 51}, "one site": {Site: "NYC", Limit: 51}} {
+		if got := plan(filter); strings.Contains(got, "event_check_in_at") || strings.Contains(got, "event_check_in_every_site") || strings.Contains(got, "TEMP B-TREE") {
+			t.Errorf("%s: the page of the newest visits is not read from the record's end:\n%s", name, got)
+		}
+	}
+}

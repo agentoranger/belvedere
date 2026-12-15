@@ -567,6 +567,14 @@ func scanVisit(row scanner) (Visit, error) {
 
 // Visits searches the visits, the newest first.
 func (s *Store) Visits(ctx context.Context, f Filter) ([]Visit, error) {
+	query, args := visitsQuery(f)
+	rows, err := s.read.QueryContext(ctx, query, args...)
+	return collect(rows, err, scanVisit)
+}
+
+// visitsQuery is a search as the database is asked it, apart from the asking
+// so that a test can read how SQLite goes about it.
+func visitsQuery(f Filter) (string, []any) {
 	query := `SELECT ` + visitColumns + visitFrom
 	var args []any
 	if !f.From.IsZero() {
@@ -611,8 +619,7 @@ func (s *Store) Visits(ctx context.Context, f Filter) ([]Visit, error) {
 		query += " LIMIT ?"
 		args = append(args, f.Limit)
 	}
-	rows, err := s.read.QueryContext(ctx, query, args...)
-	return collect(rows, err, scanVisit)
+	return query, args
 }
 
 // Record is everything the record view shows of one visit.
