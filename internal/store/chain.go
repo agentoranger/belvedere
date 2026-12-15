@@ -216,7 +216,7 @@ func walk(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 	if recorded != nil {
 		report.Recorded = &found
 		if !found {
-			report.problem("the chain does not contain the recorded head %d %s", recorded.Seq, recorded.Hash)
+			report.problem("the chain does not contain the recorded head %d %s: the record was rewritten or cut short since that head was written down, or the head entered is not the one that was", recorded.Seq, recorded.Hash)
 		}
 	}
 
