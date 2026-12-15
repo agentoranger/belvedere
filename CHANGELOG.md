@@ -2,26 +2,26 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
-## Unreleased
+## v0.15.0 (2026-12-15)
 
 ### Changed
 
-- **Your Account:** turning the second factor on asks for the account's password beside the code, and an account of Active Directory enters its username and password. A session left open at a desk can no longer enroll someone else's phone.
-- **Staff Sign-in:** a refused sign-in is said in the page, over the form, and stays there. It was a notice in the window's corner, over the picture, that went after 15 seconds. It reads Incorrect username, password or code, as the field is labelled.
 - **Tablet:** a tablet that is not enrolled shows a page of its own, Enroll this tablet: Belvedere's logo and colors, one field for the code from the Kiosks page, and a line that sends a guest to the host or the front desk. It said that the kiosk needs attention, which whoever was setting it up did not expect. The page an enrolled kiosk shows while no NDA text is published says so still, and no longer carries Belvedere's logo: the lobby's branding is the organization's.
 - **Tablet:** About you is whole in the window of a tablet that lies on its side in an ordinary browser tab, with nothing to scroll. Two fields share a line, I am expected stands beside the title, and the US person question has its two answers beside it. The word optional stands on the line of its label. I am expected is drawn as the button it is: it was grey, as if it were switched off. A window too narrow for two fields has one to a line, as before.
 - **Tablet:** a tablet's browser keeps its enrollment twice, as its cookie and as a key that no script can read out. A tablet that loses the cookie alone, because its clock jumped, its cookie file was damaged or something cleared cookies, gets a new one by itself the next time its page loads, as the kiosk it was. It asks for a code again only after the browser's data for the kiosk was cleared, which takes both, or after it was revoked. A tablet enrolled with an earlier release works on with its cookie alone and gets its key when it is next enrolled.
 - **Kiosks:** clearing a tablet's cookies no longer ends its access. Revoke does, at once, as before.
+- **Staff Sign-in:** a refused sign-in is said in the page, over the form, and stays there. It was a notice in the window's corner, over the picture, that went after 15 seconds. It reads Incorrect username, password or code, as the field is labelled.
+- **Your Account:** turning the second factor on asks for the account's password beside the code, and an account of Active Directory enters its username and password. A session left open at a desk can no longer enroll someone else's phone.
 - **Verify:** a recorded head that the record does not contain is said with both of its readings: the record was rewritten or cut short since, or the head entered is not the one that was written down.
-- **Web Server, Updates:** an installation that is set back to an older release than the one that last saved these pages' choices leaves them alone: nothing is changed, no update starts by itself, and the pages say why. This holds from this release on.
 - **Visits:** a search by date over every site, and its export, read the check-ins of those days alone. They read every check-in ever recorded, which grew slower with the record.
+- **Web Server, Updates:** an installation that is set back to an older release than the one that last saved these pages' choices leaves them alone: nothing is changed, no update starts by itself, and the pages say why. This holds from this release on.
 - **Log:** the line of a tablet's request that brought a cookie the service does not know says so, `"cookie":"unknown"`. A tablet that asks for a code again is so told apart: its enrollment was ended here, or its browser lost the cookie.
 
 ### Fixed
 
-- **Web Server, Updates:** after a request file that could not be read was removed, the defaults were not applied and the problem stayed on the pages until something else was changed. They hold within the minute now, as the README says.
-- **Staff Sign-in:** an account of Active Directory had ten tries at its password in ten minutes where the limit is five: five under its short name and five under the name with the domain. The tries of one person are one count now.
 - **Tablet:** a tablet whose browser was led to the kiosk's page from elsewhere, by a link, by another app or by a redirect, got the page that asks for an enrollment code, though it was enrolled, and stayed on it until someone loaded the page again. Its cookie now comes along on every way of arriving.
+- **Staff Sign-in:** an account of Active Directory had ten tries at its password in ten minutes where the limit is five: five under its short name and five under the name with the domain. The tries of one person are one count now.
+- **Web Server, Updates:** after a request file that could not be read was removed, the defaults were not applied and the problem stayed on the pages until something else was changed. They hold within the minute now, as the README says.
 
 ## v0.14.0 (2026-12-14)
 
