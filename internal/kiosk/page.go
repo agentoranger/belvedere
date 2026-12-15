@@ -50,9 +50,11 @@ type attentionPage struct {
 	Mode   string
 	Styles string
 	// Enroll is true on a device that is not enrolled: the page then holds
-	// the field for the one-time code.
-	Enroll  bool
-	Message string
+	// the field for the one-time code, and Challenge is what its browser
+	// signs, if it holds a tablet's key, to get the cookie back.
+	Enroll    bool
+	Challenge string
+	Message   string
 }
 
 // The attention page's words for an enrollment that did not work. Whatever
@@ -82,6 +84,7 @@ func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		attention.Enroll = true
+		attention.Challenge = h.challenge(h.now())
 		attention.Message = enrollMessages[r.URL.Query().Get("enroll")]
 		h.render(w, r, "attention.html", attention)
 		return

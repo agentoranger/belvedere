@@ -160,6 +160,9 @@ type Kiosk struct {
 	// CodeExpiresAt is when the one-time code stops working; zero once it
 	// was used.
 	CodeExpiresAt time.Time
+	// Key is the public key the tablet's browser holds, which gets it a new
+	// token when its cookie is gone; nil until its page has sent one.
+	Key []byte
 }
 
 // CodeLifetime is how long a one-time enrollment code works.
@@ -170,12 +173,12 @@ const CodeLifetime = 10 * time.Minute
 // in ten minutes.
 const codeLength = 8
 
-const kioskColumns = "id, site, label, enrolled_at, revoked_at, code_expires_at"
+const kioskColumns = "id, site, label, enrolled_at, revoked_at, code_expires_at, device_key"
 
 func scanKiosk(row scanner) (Kiosk, error) {
 	var k Kiosk
 	var enrolled, revoked, expires sql.NullString
-	err := row.Scan(&k.ID, &k.Site, &k.Label, &enrolled, &revoked, &expires)
+	err := row.Scan(&k.ID, &k.Site, &k.Label, &enrolled, &revoked, &expires, &k.Key)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Kiosk{}, ErrNotFound
 	}
@@ -242,11 +245,11 @@ func (s *Store) KioskByToken(ctx context.Context, token string) (Kiosk, error) {
 		WHERE token_hash = ? AND revoked_at IS NULL`, hashSecret(token)))
 }
 
-// RevokeKiosk ends a tablet's access at once. Its row stays, since events
-// name it.
+// RevokeKiosk ends a tablet's access at once: its token, and the key that
+// would get it another. Its row stays, since events name it.
 func (s *Store) RevokeKiosk(ctx context.Context, id int64, now time.Time) error {
 	result, err := s.write.ExecContext(ctx, `UPDATE kiosk
-		SET revoked_at = ?, token_hash = NULL, code_hash = NULL, code_expires_at = NULL
+		SET revoked_at = ?, token_hash = NULL, code_hash = NULL, code_expires_at = NULL, device_key = NULL
 		WHERE id = ? AND revoked_at IS NULL`, formatTime(now), id)
 	if err != nil {
 		return fmt.Errorf("revoke kiosk: %w", err)
@@ -255,6 +258,50 @@ func (s *Store) RevokeKiosk(ctx context.Context, id int64, now time.Time) error 
 		return errors.Join(ErrNotFound, err)
 	}
 	return nil
+}
+
+// SetKioskKey records the public key an enrolled tablet's browser holds. A
+// key is one browser's: a row that held it before, which is an earlier
+// enrollment of the same browser, gives it up.
+func (s *Store) SetKioskKey(ctx context.Context, id int64, key []byte) error {
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE kiosk SET device_key = NULL WHERE device_key = ? AND id <> ?`, key, id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE kiosk SET device_key = ?
+			WHERE id = ? AND token_hash IS NOT NULL AND revoked_at IS NULL`, key, id)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("kiosk key: %w", err)
+	}
+	return nil
+}
+
+// KioskByKey returns the enrolled kiosk whose browser holds the key. An
+// unknown key and a revoked kiosk are both ErrNotFound.
+func (s *Store) KioskByKey(ctx context.Context, key []byte) (Kiosk, error) {
+	if len(key) == 0 {
+		return Kiosk{}, ErrNotFound
+	}
+	return scanKiosk(s.read.QueryRowContext(ctx, `SELECT `+kioskColumns+` FROM kiosk
+		WHERE device_key = ? AND token_hash IS NOT NULL AND revoked_at IS NULL`, key))
+}
+
+// Reenroll gives an enrolled kiosk a new token, which ends the one it had:
+// what a tablet gets for a signature of its key. A kiosk that is not
+// enrolled is ErrNotFound.
+func (s *Store) Reenroll(ctx context.Context, id int64) (string, error) {
+	token := rand.Text() + rand.Text()
+	result, err := s.write.ExecContext(ctx, `UPDATE kiosk SET token_hash = ?
+		WHERE id = ? AND token_hash IS NOT NULL AND revoked_at IS NULL`, hashSecret(token), id)
+	if err != nil {
+		return "", fmt.Errorf("reenroll kiosk: %w", err)
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		return "", errors.Join(ErrNotFound, err)
+	}
+	return token, nil
 }
 
 // Kiosks lists every tablet, the newest first.

@@ -12,6 +12,9 @@ package kiosk
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,6 +37,9 @@ import (
 type Store interface {
 	Enroll(ctx context.Context, code string, now time.Time) (string, error)
 	KioskByToken(ctx context.Context, token string) (store.Kiosk, error)
+	SetKioskKey(ctx context.Context, id int64, key []byte) error
+	KioskByKey(ctx context.Context, key []byte) (store.Kiosk, error)
+	Reenroll(ctx context.Context, id int64) (string, error)
 	CurrentNDA(ctx context.Context) (store.NDA, error)
 	CheckIn(ctx context.Context, k store.Kiosk, d visit.Detail, ndaVersion int64, expected string, answered bool, now time.Time) (repeat bool, err error)
 	OpenVisits(ctx context.Context, site string, since time.Time) ([]store.OpenVisit, error)
@@ -46,7 +52,8 @@ type Store interface {
 
 // The kiosk's cookie. Chrome keeps no cookie longer than 400 days, so the
 // kiosk page sets it again on every load, and a tablet in use never
-// un-enrolls itself.
+// un-enrolls itself. A browser that loses the cookie all the same gets a
+// new one for a signature of its key (key.go).
 const (
 	cookieName = "kiosk"
 	cookieLife = 400 * 24 * time.Hour
@@ -102,6 +109,8 @@ type Handler struct {
 	pages       web.Pages
 	checkIns    *web.Limiter
 	enrollments *web.Limiter
+	// secret marks the challenges a tablet's key signs as this process's.
+	secret []byte
 }
 
 // New returns the kiosk routes.
@@ -120,6 +129,7 @@ func New(o Options) (*Handler, error) {
 		templates:   templates,
 		checkIns:    web.NewLimiter(checkInsPerMinute, time.Minute),
 		enrollments: web.NewLimiter(enrollmentsPerWindow, enrollmentWindow),
+		secret:      []byte(rand.Text()),
 	}, nil
 }
 
@@ -127,6 +137,7 @@ func New(o Options) (*Handler, error) {
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /{$}", h.page)
 	mux.HandleFunc("POST /enroll", h.enroll)
+	mux.HandleFunc("POST /enroll/key", h.reenroll)
 	mux.HandleFunc("PUT /api/visits/{id}", h.api(h.checkIn))
 	mux.HandleFunc("GET /api/visits/open", h.api(h.open))
 	mux.HandleFunc("POST /api/visits/{id}/checkout", h.api(h.checkOut))
@@ -241,6 +252,17 @@ func (h *Handler) enroll(w http.ResponseWriter, r *http.Request) {
 		// A form was posted, so the answer is a page.
 		broken(w, r, err)
 		return
+	}
+	// The key the page made for this browser, where it could make one, goes
+	// on the kiosk's row. A tablet without one is enrolled all the same.
+	if key, err := base64.StdEncoding.DecodeString(r.PostFormValue("key")); err == nil && len(key) == ed25519.PublicKeySize {
+		k, err := h.store.KioskByToken(r.Context(), token)
+		if err == nil {
+			err = h.store.SetKioskKey(r.Context(), k.ID, key)
+		}
+		if err != nil {
+			web.Note(r.Context(), slog.String("error", err.Error()))
+		}
 	}
 	web.SetCookie(w, cookieName, token, cookieLife)
 	http.Redirect(w, r, "/", http.StatusSeeOther)

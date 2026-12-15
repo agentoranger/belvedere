@@ -10,7 +10,9 @@ package kiosk
 //	go test -tags browser -run InABrowser ./internal/kiosk
 
 import (
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -372,10 +374,34 @@ func TestEnrollmentInABrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := startBrowser(t)
+	// The kiosk's cookie, as the browser holds it.
+	cookie := func() string {
+		t.Helper()
+		var held struct {
+			Cookies []struct{ Name, Value string }
+		}
+		if err := b.Call("Network.getCookies", map[string]any{"urls": []string{server.URL + "/"}}, &held); err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range held.Cookies {
+			if c.Name == "__Host-kiosk" {
+				return c.Value
+			}
+		}
+		return ""
+	}
+	// The public half of the key the browser made, as the form will send it.
+	key := `document.querySelector('input[name=key]')?.value`
 	b.Open(server.URL + "/")
-	b.Wait("the field for the code", `!!document.querySelector('input[name=code]')`, 5*time.Second)
+	b.Wait("the browser's key in the form", key+`.length === 44`, 5*time.Second)
+	sent, _ := b.Do(key).(string)
 	b.Do(`(() => { const field = document.querySelector('input[name=code]'); field.value = '` + code + `'; field.form.requestSubmit(); })()`)
 	b.screen("welcome")
+	first := cookie()
+	enrolled, err := f.store.KioskByToken(t.Context(), first)
+	if err != nil || enrolled.Label != "Side door" || base64.StdEncoding.EncodeToString(enrolled.Key) != sent {
+		t.Fatalf("the tablet that was enrolled: %+v, %v, with the key %s in the form", enrolled, err, sent)
+	}
 
 	// From another site: the cookie comes along, and the page is the kiosk's.
 	b.Open(strings.Replace(elsewhere.URL, "127.0.0.1", "localhost", 1) + "/")
@@ -383,4 +409,42 @@ func TestEnrollmentInABrowser(t *testing.T) {
 	b.Click("a")
 	b.Wait("the kiosk's page, reached from another site", `document.title === 'Visitor check-in'`, 5*time.Second)
 	b.screen("welcome")
+	// The cookie is gone and the key is not: the browser asks for the cookie
+	// with a signature, and the page comes up as the same kiosk's. The token
+	// the tablet had has ended.
+	if err := b.Call("Network.clearBrowserCookies", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if cookie() != "" {
+		t.Fatal("the browser still holds the cookie")
+	}
+	b.Open(server.URL + "/")
+	second := ""
+	for range 250 {
+		if second = cookie(); second != "" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	b.Wait("the kiosk's page, for the key", `document.title === 'Visitor check-in' && !!document.querySelector('#welcome')`, 5*time.Second)
+	b.screen("welcome")
+	if k, err := f.store.KioskByToken(t.Context(), second); err != nil || k.ID != enrolled.ID || second == first {
+		t.Fatalf("the cookie the key got: %+v, %v", k, err)
+	}
+	if _, err := f.store.KioskByToken(t.Context(), first); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("the token the tablet had before: %v", err)
+	}
+
+	// A revoked tablet's key gets it nothing. The page keeps the field for a
+	// code, and the browser makes another key for the next enrollment. The
+	// page's own minute between two tries is set aside here.
+	if err := f.store.RevokeKiosk(t.Context(), enrolled.ID, f.now); err != nil {
+		t.Fatal(err)
+	}
+	b.Do(`sessionStorage.clear()`)
+	b.Open(server.URL + "/")
+	b.Wait("another key in the form of a revoked tablet", key+`?.length === 44 && `+key+` !== '`+sent+`'`, 5*time.Second)
+	if cookie() != second {
+		t.Error("a revoked tablet was given a cookie")
+	}
 }

@@ -324,14 +324,17 @@ type tablet struct {
 	id                                                  int64
 	site, label, created                                string
 	codeHash, codeExpires, tokenHash, enrolled, revoked sql.NullString
+	// key is the browser's public key, or nil where the row holds none: a
+	// nil that is written back as NULL, which an empty slice might not be.
+	key any
 }
 
 func (s *Store) tablets(ctx context.Context) ([]tablet, error) {
 	rows, err := s.read.QueryContext(ctx, `SELECT id, site, label, created_at, code_hash, code_expires_at,
-		token_hash, enrolled_at, revoked_at FROM kiosk ORDER BY id`)
+		token_hash, enrolled_at, revoked_at, device_key FROM kiosk ORDER BY id`)
 	return collect(rows, err, func(row scanner) (tablet, error) {
 		var t tablet
-		err := row.Scan(&t.id, &t.site, &t.label, &t.created, &t.codeHash, &t.codeExpires, &t.tokenHash, &t.enrolled, &t.revoked)
+		err := row.Scan(&t.id, &t.site, &t.label, &t.created, &t.codeHash, &t.codeExpires, &t.tokenHash, &t.enrolled, &t.revoked, &t.key)
 		return t, err
 	})
 }
@@ -342,15 +345,20 @@ func (s *Store) tablets(ctx context.Context) ([]tablet, error) {
 // tablet the snapshot knows as well is as it is now. One that was enrolled
 // since the snapshot was taken is added under the next free number, since
 // the snapshot's events may name its old number for another tablet. A
-// tablet only the snapshot knows stays as the snapshot has it.
+// tablet only the snapshot knows stays as the snapshot has it, but for the
+// key of a browser that is enrolled here: a key is one browser's, and the
+// row it has here is the one that browser's cookie names.
 func (s *Store) keepTablets(ctx context.Context, list []tablet) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		for _, t := range list {
+			if _, err := tx.ExecContext(ctx, `UPDATE kiosk SET device_key = NULL WHERE device_key = ?`, t.key); err != nil {
+				return err
+			}
 			// The same tablet is the same number, site and moment it was made.
 			result, err := tx.ExecContext(ctx, `UPDATE OR IGNORE kiosk
-				SET label = ?, code_hash = ?, code_expires_at = ?, token_hash = ?, enrolled_at = ?, revoked_at = ?
+				SET label = ?, code_hash = ?, code_expires_at = ?, token_hash = ?, enrolled_at = ?, revoked_at = ?, device_key = ?
 				WHERE id = ? AND site = ? AND created_at = ?`,
-				t.label, t.codeHash, t.codeExpires, t.tokenHash, t.enrolled, t.revoked, t.id, t.site, t.created)
+				t.label, t.codeHash, t.codeExpires, t.tokenHash, t.enrolled, t.revoked, t.key, t.id, t.site, t.created)
 			if err != nil {
 				return err
 			}
@@ -360,8 +368,8 @@ func (s *Store) keepTablets(ctx context.Context, list []tablet) error {
 			}
 			// Of the others, only a tablet in use is worth a row.
 			if same == 0 && t.tokenHash.Valid && !t.revoked.Valid {
-				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO kiosk (site, label, token_hash, created_at, enrolled_at)
-					VALUES (?, ?, ?, ?, ?)`, t.site, t.label, t.tokenHash, t.created, t.enrolled); err != nil {
+				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO kiosk (site, label, token_hash, created_at, enrolled_at, device_key)
+					VALUES (?, ?, ?, ?, ?, ?)`, t.site, t.label, t.tokenHash, t.created, t.enrolled, t.key); err != nil {
 					return err
 				}
 			}

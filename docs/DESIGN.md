@@ -55,7 +55,7 @@ The container follows Alpine's `latest-stable` and takes Go, Caddy and git from 
 
 ## Architecture
 
-A tablet in kiosk mode loads a web app from one unprivileged Alpine LXC container. Caddy terminates TLS and proxies to a single Go binary that owns all logic and a SQLite database. Nothing is stored on the tablet. The sites share the one instance; each tablet is enrolled to a site, and every record carries that site code.
+A tablet in kiosk mode loads a web app from one unprivileged Alpine LXC container. Caddy terminates TLS and proxies to a single Go binary that owns all logic and a SQLite database. Nothing of the record is stored on the tablet: its browser keeps the tablet's enrollment, a cookie and a key, and nothing else. The sites share the one instance; each tablet is enrolled to a site, and every record carries that site code.
 
 | Component | Choice | Notes |
 | --- | --- | --- |
@@ -90,7 +90,7 @@ The only browsers that matter are current Chrome on the managed tablet and a cur
 - Screen changes use the View Transitions API and respect `prefers-reduced-motion`. Hidden screens are `inert`. Network calls use `fetch` with `AbortSignal.timeout`, but for a staff page's post, which the server's own deadlines end.
 - Inputs set `inputmode`, `autocapitalize` and `enterkeyhint`, and `autocomplete="off"`. No visitor data is written to browser storage.
 - Touch targets are at least 48 px, contrast meets WCAG AA, and layout works in both orientations.
-- The kiosk's JavaScript is one module of 400 lines at most, and the staff pages' is one of 150. A test holds each to its number. If one grows past it, the design is wrong.
+- The kiosk page's JavaScript is one module of 400 lines at most, the staff pages' is one of 150, and that of the page a device that is not enrolled gets, which keeps the tablet's key, is one of 70. A test holds each to its number. If one grows past it, the design is wrong.
 - **Staff pages are whole without JavaScript.** They are server-rendered forms and tables, and the server knows one kind of answer: every change is a form's post, answered by a whole page. No route serves a part of a page.
 - **One module, `web/static/admin.js`, adds what a form cannot do,** each asked for by an attribute: `data-live` (an element that renews itself every so many seconds, and with `data-tail` one whose text only grows), `data-confirm` (a question before a button that cannot be taken back, in the layout's one `dialog`), `data-copy` (a button that copies a value), `data-guard` (a form that asks before its changes are left behind), `data-now` (a form sent as soon as a field of it changes, whose button shows only where no script runs).
 - **A post is answered where the page stands.** The module sends a post as the form would and makes the page that asked into the page that answers. What is the same is not touched, so the page keeps its place, a button the cursor, and another form what was typed into it. A form that was typed into and comes back different is replaced whole. A new look's stylesheet is added before the old one goes. A post that would leave a guarded form's changes behind, a search and a link are left to the browser. When no answer comes, the page is loaded again.
@@ -120,7 +120,7 @@ Kiosk behavior (**must**):
 - **Staying current.** The page polls `/healthz`. Idle on Welcome, it reloads when the build, the look or the NDA id differs from what it shows, and when it is an hour old. While a guest is partway through, a new NDA text is brought into the page in place, so the guest keeps what they typed; a guest at the agreement is told it was updated and reads it to its end again. A new text shows within half a minute.
 - **Suggested names.** The names suggested for who you are visiting are a `datalist` in the page, filtered by the browser with no script and no request: the people of the directory group chosen for the kiosk's site and the Hosts assigned to it, by display name alone, 1,000 at most. The record keeps the field's text, picked or typed.
 - **I am expected** lists today's expected guests of the site by first name and last initial. Tapping one fetches that guest's name, company, host and purpose and fills the form. The guest answers the US person question and agrees. Where the host answered that question ahead, the guest is not asked it: the tap leads straight to the agreement, with Back to the form for a correction. The tablet is told that there is an answer and never what it is. Anyone in the lobby can tap a name and see those four fields.
-- **The attention page.** Until an NDA text is published, and on a device that is not enrolled, `GET /` shows a neutral "this kiosk needs attention" page, which on an unknown device holds the field for the enrollment code.
+- **The attention page.** Until an NDA text is published, and on a device that is not enrolled, `GET /` shows a neutral "this kiosk needs attention" page, which on an unknown device holds the field for the enrollment code. A browser that holds a tablet's key and lost its cookie gets the cookie back from that page by itself, and the kiosk page comes up.
 - **Wording** is warm, direct, and free of legal throat-clearing outside the NDA itself.
 
 ### Check in
@@ -159,7 +159,7 @@ The record is an append-only event log. Nothing is updated in place. `migrations
 | `event` | The log: sequence, visit, type, site, kiosk, server UTC time, NDA version, detail digest, replaced head, `prev_hash`, `row_hash` |
 | `visitor_detail` | The personal data of one visit, with its salt |
 | `nda_version` | Every NDA text ever published, with its SHA-256 |
-| `kiosk` | Enrolled tablets: site, label, token hash, when enrolled and revoked |
+| `kiosk` | Enrolled tablets: site, label, token hash, the public key of the tablet's browser, when enrolled and revoked |
 | `user`, `user_site` | Everyone who may sign in, and the sites of a Host |
 | `directory_person` | The names a tablet suggests |
 | `expected_guest` | Guests entered ahead of their visit |
@@ -198,7 +198,8 @@ What a tablet and anyone on the network can ask:
 | Method and path | Caller | Purpose |
 | --- | --- | --- |
 | `GET /` | Kiosk | The kiosk page, or the attention page |
-| `POST /enroll` | Kiosk | Exchange a one-time code for the kiosk cookie |
+| `POST /enroll` | Kiosk | Exchange a one-time code for the kiosk cookie, and hand over the public key of the browser |
+| `POST /enroll/key` | Kiosk | Exchange a signature of that key for a new kiosk cookie |
 | `PUT /api/visits/{id}` | Kiosk | Check in |
 | `GET /api/visits/open` | Kiosk | Today's open visits of this site: id, first name, last initial, check-in time |
 | `POST /api/visits/{id}/checkout`, `.../checkout/undo` | Kiosk | Check out, and undo it |
@@ -290,6 +291,7 @@ Paths are not settings: the socket is `/run/visitor/visitor.sock` and the data d
 | Check-ins | 10 per minute per kiosk |
 | Enrollment attempts | 5 per 10 minutes per source address, which is the address Caddy reports |
 | One-time enrollment code | 8 characters from `crypto/rand.Text`'s alphabet (40 bits), single use, valid 10 minutes |
+| A challenge for a tablet's key | Valid 1 minute, and until the service starts again |
 | A local account's password | 12 to 128 characters, any characters, no rule about their kind |
 | Sign-in attempts | In 10 minutes, 5 per name and 20 per source address |
 | A second factor's code | 6 digits, 30 seconds, one step early or late accepted, each code once |
@@ -313,6 +315,9 @@ The kiosk is an untrusted device in a public lobby. It can add records and close
 
 - A tablet is enrolled by an Administrator generating a one-time code, entered once on the device, and can be revoked at once.
 - Enrollment sets a random 260-bit token in a `__Host-` cookie marked `Secure`, `HttpOnly`, `SameSite=Lax`: a Strict cookie stays behind when the page is reached from a link, another app or a redirect, and the tablet then looks like one that was never enrolled. The server stores only its hash. Chrome keeps no cookie longer than 400 days, so every `GET /` from an enrolled kiosk sets the cookie again.
+- **A tablet's browser holds its enrollment twice: the cookie and a key.** A browser can lose a cookie alone: its clock jumps past the cookie's end, its cookie file is damaged, something clears cookies and nothing else. The key is an Ed25519 pair that the page of a device that is not enrolled makes with the Web Crypto API and keeps in IndexedDB. Its private half cannot be exported, so no script can read it out, the page's own included. Its public half goes to the server with the enrollment code and stays on the kiosk's row.
+- **A signature gets the cookie back.** The page of a device that is not enrolled comes with a challenge: a moment one minute ahead, and a mark of it that only the running service can make. A browser that holds a key signs the challenge and sends key, signature and challenge to `POST /enroll/key`. For a key that is an enrolled kiosk's the answer is a new token in the cookie, which ends the token the kiosk had, and the kiosk page comes up; the log line names the kiosk. A key that is no kiosk's makes way for a new one in the browser. Any other failure is tried again each minute, unless a code is being typed. So a tablet asks for a code again only when its browser lost cookie and key at once, which clearing the browser's data for the site does, or when it was revoked.
+- **Revoking a kiosk ends its key with its token,** and a reset ends every key. A restore keeps the keys of the tablets it keeps. Clearing a tablet's cookies does not end its access: Revoke does.
 - Kiosk routes are write-only apart from three things a lobby needs: the check-out list, today's expected guests, and the suggested names. No kiosk route returns a closed visit, a visit of another day or site, or any field of a visit beyond the check-out list's four. Of an expected guest it returns the four fields that guest's host typed and whether the host answered the US person question, never the answer, and of staff a display name.
 
 ### Staff access
@@ -474,7 +479,7 @@ Version 1 pushes an alert to no one. An alert is a code in `/healthz`, a banner 
 - **Logging.** The service's log is `/var/log/visitor/visitor.log`, rotated weekly and kept for two years. Fields: time, level, request id, route, status, duration, kiosk id or user id, visit id. Caddy keeps no access log, since a search's URL can hold a visitor's name. Forwarding to the SIEM is a later addition and must not require code changes.
 - **Retention.** The scheduler purges `visitor_detail` rows older than the configured period, within a minute of their passing it or of the period being shortened. A purged visit's details live on in the scheduled snapshots for seven more days, in a safety copy for up to seven, in any file an Administrator downloaded, and at the backup destination for as long as that place keeps its own history. The documented retention period has to account for the longest of these.
 - **Export.** The CSV export of a date range, an Administrator's for every site and a Host's for their own, is the evidence of visitor and physical access logs that an assessment asks for.
-- **Tablet replacement.** Revoke the old kiosk, enroll the new one. No data moves, because none lives on the tablet.
+- **Tablet replacement.** Revoke the old kiosk, enroll the new one. No data moves, because nothing of the record lives on the tablet.
 - **Certificate.** Issued by the organization's own authority and imported on the TLS Certificate page, as whatever files the authority or Windows gave. The page can also generate the private key and the CSR, so that no key travels. Renewal is the same import.
 
 ## Performance requirements

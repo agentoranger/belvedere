@@ -4,6 +4,11 @@ What each release changed, for whoever runs a kiosk. The newest release is first
 
 ## Unreleased
 
+### Changed
+
+- **Tablet:** a tablet's browser keeps its enrollment twice, as its cookie and as a key that no script can read out. A tablet that loses the cookie alone, because its clock jumped, its cookie file was damaged or something cleared cookies, gets a new one by itself the next time its page loads, as the kiosk it was. It asks for a code again only after the browser's data for the kiosk was cleared, which takes both, or after it was revoked. A tablet enrolled with an earlier release works on with its cookie alone and gets its key when it is next enrolled.
+- **Kiosks:** clearing a tablet's cookies no longer ends its access. Revoke does, at once, as before.
+
 ### Fixed
 
 - **Tablet:** a tablet whose browser was led to the kiosk's page from elsewhere, by a link, by another app or by a redirect, got the page that asks for an enrollment code, though it was enrolled, and stayed on it until someone loaded the page again. Its cookie now comes along on every way of arriving.

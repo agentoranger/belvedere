@@ -89,11 +89,12 @@ func TestOnlyTheLayoutSaysWhatAnActionCameTo(t *testing.T) {
 	}
 }
 
-// Each page's script is one module with a budget of lines. A script that
-// grows past it is a design that went wrong, and the answer is not a
-// higher number here.
+// Each page's script is one module with a budget of lines: the kiosk page's,
+// the staff pages', and that of the page a device that is not enrolled
+// gets, which keeps the tablet's key. A script that grows past it is a
+// design that went wrong, and the answer is not a higher number here.
 func TestTheScriptsKeepToTheirBudgets(t *testing.T) {
-	for name, budget := range map[string]int{"kiosk.js": 400, "admin.js": 150} {
+	for name, budget := range map[string]int{"kiosk.js": 400, "admin.js": 150, "device.js": 70} {
 		text, err := Files.ReadFile("static/" + name)
 		if err != nil {
 			t.Fatal(err)

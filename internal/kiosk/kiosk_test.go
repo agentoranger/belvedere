@@ -546,6 +546,7 @@ func TestACrossSiteRequestIsRefused(t *testing.T) {
 		{"PUT", "/api/visits/" + id(2), f.visitBody("Raj Patel")},
 		{"POST", "/api/visits/" + id(1) + "/checkout", ""},
 		{"POST", "/enroll", "code=ABCDEFGH"},
+		{"POST", "/enroll/key", strings.Repeat("k", 160)},
 	}
 	for _, route := range routes {
 		w := f.request(route.method, route.path, f.token, "application/json", route.body, crossSite)

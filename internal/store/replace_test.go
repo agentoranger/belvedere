@@ -659,9 +659,14 @@ func TestARestoreTakesASnapshotThatWasAnalyzed(t *testing.T) {
 // A restore changes the record and not who is enrolled: a tablet that was
 // revoked since the snapshot stays revoked, one that was enrolled since stays
 // enrolled, and one that was registered and never enrolled is not carried.
+// A browser's key is on the row its browser is enrolled with here.
 func TestARestoreKeepsTheTabletsAsTheyAre(t *testing.T) {
 	ctx := t.Context()
 	f := setup(t)
+	key := bytes.Repeat([]byte{7}, 32)
+	if err := f.SetKioskKey(ctx, f.kiosk.ID, key); err != nil {
+		t.Fatal(err)
+	}
 	path := snapshot(t, f.Store)
 	later := t0.Add(time.Minute)
 	if err := f.RevokeKiosk(ctx, f.kiosk.ID, later); err != nil {
@@ -673,6 +678,14 @@ func TestARestoreKeepsTheTabletsAsTheyAre(t *testing.T) {
 	}
 	second, err := f.Enroll(ctx, code, later)
 	if err != nil {
+		t.Fatal(err)
+	}
+	// The browser of the revoked tablet was enrolled again, as the second.
+	dock, err := f.KioskByToken(ctx, second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.SetKioskKey(ctx, dock.ID, key); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := f.CreateKiosk(ctx, "STL", "Spare", later); err != nil {
@@ -690,8 +703,11 @@ func TestARestoreKeepsTheTabletsAsTheyAre(t *testing.T) {
 	if _, err := s.KioskByToken(ctx, f.token); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a tablet that was revoked since the snapshot: %v", err)
 	}
-	if k, err := s.KioskByToken(ctx, second); err != nil || k.Site != "STL" || k.Label != "Dock" {
+	if k, err := s.KioskByToken(ctx, second); err != nil || k.Site != "STL" || k.Label != "Dock" || !bytes.Equal(k.Key, key) {
 		t.Errorf("a tablet that was enrolled since the snapshot: %+v, %v", k, err)
+	}
+	if k, err := s.KioskByKey(ctx, key); err != nil || k.Label != "Dock" {
+		t.Errorf("the kiosk of the key after the restore: %+v, %v", k, err)
 	}
 	if list, err := s.Kiosks(ctx); err != nil || len(list) != 2 {
 		t.Errorf("the tablets after the restore: %+v, %v", list, err)

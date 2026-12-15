@@ -31,8 +31,14 @@ func TestAnUnknownDeviceGetsTheAttentionPageWithTheCodeField(t *testing.T) {
 		if code != http.StatusOK || !strings.Contains(body, "This kiosk needs attention") || !strings.Contains(body, `name="code"`) {
 			t.Errorf("token %q: %d %s", token, code, body)
 		}
-		if strings.Contains(body, "Jane") || strings.Contains(body, "confidential") || strings.Contains(body, "<script") {
+		if strings.Contains(body, "Jane") || strings.Contains(body, "confidential") {
 			t.Errorf("the attention page holds more than it may: %s", body)
+		}
+		// Its one script keeps the tablet's key, and the form sends the key's
+		// public half along with the code.
+		if strings.Count(body, "<script") != 1 || !strings.Contains(body, `<script type="module" src="/static/`+version+`/device.js"></script>`) ||
+			!strings.Contains(body, ` data-challenge="`) || !strings.Contains(body, `<input type="hidden" name="key">`) {
+			t.Errorf("the attention page lacks the script of the tablet's key, its challenge or its field: %s", body)
 		}
 		if strings.Contains(body, `http-equiv="refresh"`) {
 			t.Error("the page with the code field reloads itself, which would wipe what is being typed")
@@ -62,6 +68,9 @@ func TestAnEnrolledKioskWithoutAnNDAGetsTheAttentionPage(t *testing.T) {
 	}
 	if !strings.Contains(body, `http-equiv="refresh"`) {
 		t.Error("the page does not look again for an NDA text by itself")
+	}
+	if strings.Contains(body, "<script") || strings.Contains(body, "data-challenge") {
+		t.Error("the page of an enrolled kiosk asks for the cookie it has")
 	}
 	// The API refuses a check-in while there is no text to agree to.
 	if w := f.send("PUT", "/api/visits/"+id(1), f.token, f.visitBody("Jane Doe")); w.Code != http.StatusConflict {

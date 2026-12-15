@@ -8,8 +8,9 @@
 {{end}}<title>Visitor check-in</title>
 {{template "icons" .}}
 <link rel="stylesheet" href="{{.Styles}}/kiosk.css">
-</head>
-<body>
+{{if .Enroll}}<script type="module" src="{{.Static}}/device.js"></script>
+{{end}}</head>
+<body{{if .Enroll}} data-challenge="{{.Challenge}}"{{end}}>
 <main>
 <section aria-labelledby="attention-title">
   {{template "logo" .}}
@@ -17,6 +18,7 @@
   <p class="lead">Please ask your host or the front desk to sign you in.</p>
   {{if .Enroll}}
   <form method="post" action="/enroll" autocomplete="off">
+    <input type="hidden" name="key">
     <label>Enrollment code
       <input name="code" required minlength="8" maxlength="8" inputmode="text" autocapitalize="characters" enterkeyhint="go" autocomplete="off" spellcheck="false">
     </label>
