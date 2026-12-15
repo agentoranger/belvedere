@@ -285,7 +285,9 @@ func TestSignInWithAPassword(t *testing.T) {
 		"entra's user":   {"admin@example.com", chosen},
 	} {
 		w := f.post(try[0], try[1], "")
-		if w.Code != http.StatusUnauthorized || cookie(w, "__Host-admin") != nil || !strings.Contains(w.Body.String(), "Incorrect name, password or code.") {
+		// The refusal stands in the page, between its title and its form.
+		if w.Code != http.StatusUnauthorized || cookie(w, "__Host-admin") != nil ||
+			!strings.Contains(w.Body.String(), "</hgroup>\n<p class=\"problem\" role=\"alert\">Incorrect username, password or code.</p>") {
 			t.Errorf("%s: %d %s", name, w.Code, w.Body)
 		}
 		// The page differs by the name it brings back, and by nothing else.

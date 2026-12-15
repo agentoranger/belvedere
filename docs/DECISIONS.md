@@ -73,6 +73,7 @@ Never to be done: the database in a Git repository. History would keep every pur
 
 ### Staff, roles and sign-in
 
+- **A refused sign-in is said in the page, not in the window's corner.** The corner is right for a page that is worked in: the notice is in sight wherever the page is read and moves nothing. The sign-in page is two halves, and its corner lies over the picture, away from the form the eye is on, and the notice was gone after a quarter of a minute. So the layout prints its notice in the page for whoever is not signed in, over the form, and it stays. It is still the layout's, in one place for every such page. The refusal names the field as its label does, Username.
 - **OpenID Connect for Entra ID, LDAP for Active Directory, local accounts. No SAML:** it does against Entra ID what OIDC already does, and brings an XML signature library.
 - **A sign-in is one form:** name, password, and a code that an account without a second factor leaves empty. A second page would need a half-signed-in state.
 - **The way back in is a file and a restart, by root.** Startup is the only code that touches the database, and a command of the binary would run as the wrong user.

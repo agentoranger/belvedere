@@ -374,7 +374,7 @@ func TestSignInThroughTheDirectory(t *testing.T) {
 	}
 	for name, try := range refused {
 		w := f.post(try[0], try[1], "")
-		if w.Code != http.StatusUnauthorized || cookie(w, "__Host-admin") != nil || !strings.Contains(w.Body.String(), "Incorrect name, password or code.") {
+		if w.Code != http.StatusUnauthorized || cookie(w, "__Host-admin") != nil || !strings.Contains(w.Body.String(), "Incorrect username, password or code.") {
 			t.Errorf("%s: %d %s", name, w.Code, w.Body)
 		}
 	}

@@ -98,7 +98,7 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 	}
 	if why != "" {
 		web.Note(ctx, slog.String("refused", why))
-		h.reply(w, r, http.StatusUnauthorized, "login", store.User{}, page, "Incorrect name, password or code.")
+		h.reply(w, r, http.StatusUnauthorized, "login", store.User{}, page, "Incorrect username, password or code.")
 		return
 	}
 	h.begin(w, r, user)
