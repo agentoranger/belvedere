@@ -93,6 +93,26 @@ func TestInABrowser(t *testing.T) {
 	if focused := b.Do(`document.activeElement.name`); focused != "name" {
 		t.Errorf("the About you screen puts the cursor in %v", focused)
 	}
+	// A tablet lying on its side in a browser's tab leaves the page some
+	// 620 pixels of height. The whole form is in them, with nothing to
+	// scroll to, and a field's optional mark stands on the line of its label.
+	if err := b.Call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1280, "height": 620, "deviceScaleFactor": 1, "mobile": false}, nil); err != nil {
+		t.Fatal(err)
+	}
+	b.Wait("the window of a tablet on its side", `innerWidth === 1280 && innerHeight === 620`, 3*time.Second)
+	if wrong := b.Do(`(() => {
+		const form = document.querySelector('#about form');
+		const mark = form.querySelector('small').getBoundingClientRect();
+		const field = form.elements.company.getBoundingClientRect();
+		if (form.scrollHeight > form.clientHeight) return 'it holds ' + form.scrollHeight + ' pixels and shows ' + form.clientHeight;
+		if (mark.bottom > field.top || mark.left <= field.left) return 'optional is not on the line of its label';
+		return '';
+	})()`); wrong != "" {
+		t.Errorf("the About you form in a window of 1280 by 620: %v", wrong)
+	}
+	if err := b.Call("Emulation.clearDeviceMetricsOverride", nil, nil); err != nil {
+		t.Fatal(err)
+	}
 	// A form with nothing in it does not continue.
 	b.Do(`document.querySelector('#about form').requestSubmit()`)
 	time.Sleep(200 * time.Millisecond)

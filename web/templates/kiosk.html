@@ -24,28 +24,29 @@
 </section>
 
 <section id="about" aria-labelledby="about-title" hidden inert>
-  <h1 id="about-title" tabindex="-1">About you</h1>
+  <header>
+    <h1 id="about-title" tabindex="-1">About you</h1>
+    <p class="ahead"><span>Did your host enter your visit ahead of time?</span> <button type="button" data-go="expected">I am expected</button></p>
+  </header>
   <form autocomplete="off">
-    <p class="ahead"><button type="button" data-go="expected">I am expected</button> <span>Tap it if your host entered your visit ahead of time.</span></p>
     <label>Full name
       <input name="name" required maxlength="100" inputmode="text" autocapitalize="words" enterkeyhint="next" autocomplete="off" spellcheck="false">
     </label>
-    <label>Company <small>optional</small>
+    <label><span>Company <small>optional</small></span>
       <input name="company" maxlength="100" inputmode="text" autocapitalize="words" enterkeyhint="next" autocomplete="off" spellcheck="false">
     </label>
-    <label>Email <small>optional</small>
+    <label><span>Email <small>optional</small></span>
       <input name="email" type="email" maxlength="254" inputmode="email" autocapitalize="none" enterkeyhint="next" autocomplete="off" spellcheck="false">
     </label>
     <label>Who are you visiting?
       <input name="host" list="hosts" required maxlength="100" inputmode="text" autocapitalize="words" enterkeyhint="next" autocomplete="off" spellcheck="false">
     </label>
-    <label>Purpose of your visit
+    <label class="wide">Purpose of your visit
       <input name="purpose" required maxlength="200" inputmode="text" autocapitalize="sentences" enterkeyhint="done" autocomplete="off">
     </label>
     <datalist id="hosts">{{range .Hosts}}<option value="{{.}}">{{end}}</datalist>
     <fieldset>
-      <legend>Are you a US person?</legend>
-      <p class="hint">A US citizen, a lawful permanent resident, or a person granted asylum or refugee status.</p>
+      <legend>Are you a US person? <small>A US citizen, a lawful permanent resident, or a person granted asylum or refugee status.</small></legend>
       <div class="choices">
         <label class="choice"><input type="radio" name="us_person" value="yes" required> Yes</label>
         <label class="choice"><input type="radio" name="us_person" value="no"> No</label>

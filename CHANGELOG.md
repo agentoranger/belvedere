@@ -6,6 +6,7 @@ What each release changed, for whoever runs a kiosk. The newest release is first
 
 ### Changed
 
+- **Tablet:** About you is whole in the window of a tablet that lies on its side in an ordinary browser tab, with nothing to scroll. Two fields share a line, I am expected stands beside the title, and the US person question has its two answers beside it. The word optional stands on the line of its label. I am expected is drawn as the button it is: it was grey, as if it were switched off. A window too narrow for two fields has one to a line, as before.
 - **Tablet:** a tablet's browser keeps its enrollment twice, as its cookie and as a key that no script can read out. A tablet that loses the cookie alone, because its clock jumped, its cookie file was damaged or something cleared cookies, gets a new one by itself the next time its page loads, as the kiosk it was. It asks for a code again only after the browser's data for the kiosk was cleared, which takes both, or after it was revoked. A tablet enrolled with an earlier release works on with its cookie alone and gets its key when it is next enrolled.
 - **Kiosks:** clearing a tablet's cookies no longer ends its access. Revoke does, at once, as before.
 

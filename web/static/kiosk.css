@@ -5,7 +5,7 @@
    this file when it is served. */
 :root {
   --radius: calc(var(--corner) * 1.2);
-  --tap: 3.5rem;
+  --tap: 2.75rem;
   /* A name of one long word breaks where it must, and widens nothing. */
   overflow-wrap: anywhere;
   font-family: system-ui, sans-serif;
@@ -33,22 +33,24 @@ body {
 
 body {
   display: grid;
-  grid-template-rows: 1fr auto;
   touch-action: manipulation;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
 }
 
+/* A tablet lying on its side in a browser's tab leaves a screen some 620
+   pixels of height: every screen but the agreement and a long list of names
+   is whole in them, with nothing to scroll. */
 main {
   display: grid;
   min-block-size: 0;
-  padding: clamp(1rem, 4vmin, 3rem);
+  padding: clamp(0.75rem, 3vmin, 3rem) clamp(1rem, 4vmin, 3rem);
 }
 
 section {
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
+  gap: 1rem;
   inline-size: min(100%, 44rem);
   min-block-size: 0;
   margin-inline: auto;
@@ -165,17 +167,21 @@ button,
   /* A solid color is the look's data, as its palettes are. */
   background: var(--backdrop);
 
+  /* A card has an edge of its own, so less of the window's lies around it. */
+  & main {
+    padding-block: clamp(0.5rem, 2vmin, 3rem);
+  }
+
   & section {
     align-self: center;
     max-block-size: 100%;
-    padding: clamp(1.25rem, 4vmin, 2.5rem);
+    padding: clamp(0.75rem, 2.5vmin, 2.5rem) clamp(1.25rem, 4vmin, 2.5rem);
     border-radius: calc(var(--radius) * 1.5);
     background: var(--surface);
     box-shadow: var(--shadow);
   }
 
   & footer {
-    justify-self: end;
     margin: 0 0.75rem 0.5rem;
     border-radius: var(--radius);
     background: var(--surface);
@@ -221,6 +227,20 @@ form {
   padding: 0.25rem;
 }
 
+/* The guest's form is two fields wide where the screen is, and one where it
+   is not. What is no single field takes the whole width. */
+#about form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  align-content: start;
+  gap: 0.75rem 1rem;
+
+  & > :not(label),
+  & > .wide {
+    grid-column: 1 / -1;
+  }
+}
+
 label {
   display: flex;
   flex-direction: column;
@@ -247,26 +267,69 @@ input:not([type="radio"]) {
   }
 }
 
-/* I am expected, beside its one line of what it is for. */
-.ahead {
+/* A screen's title, and beside it what the screen offers in place of its
+   form: I am expected, after its one line of what it is for. The title
+   stands over the fields' own edge: a form keeps room for the ring of the
+   field that has the keyboard. */
+header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.75rem;
-  color: var(--muted);
+  gap: 0.5rem 1rem;
+  padding-inline: 0.25rem;
 }
 
+.ahead {
+  display: flex;
+  flex: 1 1 20rem;
+  align-items: center;
+  gap: 1rem;
+
+  & span {
+    flex: 1;
+    font-size: 0.875rem;
+    color: var(--muted);
+    text-align: end;
+    text-wrap: balance;
+  }
+
+  & button {
+    flex: none;
+  }
+}
+
+/* The question and its two answers are one line. A legend is laid out with
+   what follows it only where it floats: otherwise it is drawn into the
+   fieldset's upper edge, and the answers would stand under it. */
 fieldset {
   display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  min-inline-size: 0;
   padding: 0;
   border: 0;
+
+  & .choices {
+    display: flex;
+    gap: 0.75rem;
+  }
+
+  & .choice {
+    flex: none;
+    min-inline-size: 6rem;
+  }
 }
 
 legend {
+  float: inline-start;
+  flex: 1 1 18rem;
   padding: 0;
   font-weight: 600;
+
+  & small {
+    display: block;
+  }
 }
 
 .choice {
@@ -352,11 +415,16 @@ legend {
   pointer-events: none;
 }
 
+/* The site's code lies in the window's corner, outside the screens, and
+   takes no height from them. */
 footer {
-  padding: 0.25rem 0.75rem;
+  position: fixed;
+  inset-block-end: 0;
+  inset-inline-end: 0;
+  padding: 0.125rem 0.5rem;
   font-size: 0.75rem;
   color: var(--muted);
-  text-align: end;
+  pointer-events: none;
 }
 
 /* The application's logo, on the attention page. It is shown as it was
