@@ -54,6 +54,7 @@ Never to be done: the database in a Git repository. History would keep every pur
 
 ### The tablet
 
+- **The oldest tablet is the oldest that Chrome still updates.** Chrome is made for Android 10 and newer, so an older tablet runs a browser that gets no fixes, and has no place in a lobby. Chrome 137 is the first that signs with the tablet's key; one older than that would still work, on its cookie alone, and is not written for. The pages name no version and test for none: what a browser lacks, it goes without.
 - **A tablet's enrollment is kept twice, as a cookie and as a key, and either without the other is enough.** One cookie was all of it, and a browser can lose a cookie without anyone clearing anything: a tablet whose clock jumped ahead drops every cookie as expired and does not get them back when the clock is right again. The owner's word: it survives everything but a full purge of the browser's data. A second copy of the token where a script can read it, `localStorage`, would have been the short way, and would hand the token to any script that ever ran in the page. A key whose private half cannot be exported can be used by such a script while it runs and cannot be taken along, and the challenge is the server's, good for a minute, so it cannot have signatures made for later either.
 - **The key is Ed25519, kept in IndexedDB.** Every browser the design is written for signs with it, the standard library verifies it in one call, and its public half is 32 bytes. IndexedDB is the one storage that takes a key as it is; whatever holds text could only keep a key that can be read out. A browser that lacks either has the cookie alone, as before, and says nothing.
 - **A challenge is not stored.** It is a moment and the service's mark of it, made with a secret the process draws at its start. A restart ends the challenges that are out, and the page asks again a minute later.
@@ -204,6 +205,7 @@ Version 1's scope is in the design's "Scope and principles", and signed releases
 
 ## What the lab cannot show
 
+- **Any browser but Chromium.** The browser tests drive Chromium, which is what Chrome and Edge are. Firefox was tried by hand, in a basic test, and works. Safari was not tried.
 - **A person on the real tablet.** The 60 seconds are a guest's, with the production NDA text on the device the lobby will have.
 - **GitHub itself.** The lab's repository stands in for it, over SSH with a key and over HTTP without one. The first kiosk set up from GitHub is the proof of that fetch.
 - **Entra ID itself.** The stand-in speaks the same protocol and gets every check wrong in turn in the tests.
@@ -222,6 +224,7 @@ The code waits for none of these. Each is the organization's to settle.
 | The US person question | Its exact wording, and what a host does when the answer is no. The wording in the page is a placeholder. |
 | Retention period | It has no default, and nothing is purged while it is not set, which is the safe side of an undecided question. Its basis has to count the snapshots and the backup destination. |
 | Tablet management | A dedicated kiosk device, or a standalone kiosk browser, that keeps cookies across a restart. |
+| Tablet's browser | Autofill and saved form entries off, set by the device's management. Chrome offers a saved name, email or address on the guest's form whatever the page asks, since it does not heed `autocomplete="off"` for those, so one guest could be shown what another typed. No page can prevent that, and none can change the small font Chrome shows such an entry in before it is taken: the browser fixes that font itself, so that a page cannot read the entry out of it. |
 | Tablet network | The tablet reaches the kiosk on TCP 443 and its own update services, and nothing else internal. |
 | Certificate | Its lifetime and template at the organization's authority. |
 | `latest-stable` | Whether unattended moves to a new Alpine release meet the organization's change control. |

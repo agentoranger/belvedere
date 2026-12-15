@@ -84,7 +84,7 @@ A tablet in kiosk mode loads a web app from one unprivileged Alpine LXC containe
 
 ### Frontend rules (**must**)
 
-The only browsers that matter are current Chrome on the managed tablet and a current desktop browser for staff. Write for those and nothing older.
+The browsers that matter are Chrome on the managed tablet and a desktop browser for staff, each in a version its maker still updates: on the tablet Chrome 137 or newer, on Android 10 or newer, and for staff Chrome, Edge or Firefox. Write for those and nothing older.
 
 - Plain ES modules, modern CSS (custom properties, nesting, logical properties, `dvh` units), and the system font stack. No transpiling, no polyfills, no inline script or style, and no vendor prefix but the tablet's `-webkit-tap-highlight-color`, which no standard property replaces.
 - Screen changes use the View Transitions API and respect `prefers-reduced-motion`. Hidden screens are `inert`. Network calls use `fetch` with `AbortSignal.timeout`, but for a staff page's post, which the server's own deadlines end.
