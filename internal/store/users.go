@@ -397,16 +397,23 @@ func (s *Store) ExpireSessions(ctx context.Context, now time.Time) error {
 	return err
 }
 
-// KnowSourceUsers makes the people a source lists for a role known before
-// they first sign in, so that an Administrator can give a Host its sites
-// ahead of time. people maps each one's subject to their name. Someone the
-// record already has keeps everything but the name. Someone it only knew
+// Listed is someone a source lists: their name and the role it gives them.
+type Listed struct {
+	Name, Role string
+}
+
+// KnowSourceUsers makes the people a source lists known before they first
+// sign in, so that the Users page shows who can, and an Administrator can
+// give a Host its sites ahead of time. people maps each one's subject to
+// what the source says of them. Someone who never signed in follows the
+// list in name and role. Someone who did keeps everything but the name: a
+// role is the source's to give at a sign-in. Someone the record only knew
 // from such a list, who never signed in and is listed no longer, is
 // forgotten.
-func (s *Store) KnowSourceUsers(ctx context.Context, source, role string, people map[string]string, now time.Time) error {
+func (s *Store) KnowSourceUsers(ctx context.Context, source string, people map[string]Listed, now time.Time) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT id, subject FROM user
-			WHERE source = ? AND role = ? AND seen_at IS NULL AND disabled = 0`, source, role)
+			WHERE source = ? AND seen_at IS NULL AND disabled = 0`, source)
 		if err != nil {
 			return err
 		}
@@ -430,10 +437,11 @@ func (s *Store) KnowSourceUsers(ctx context.Context, source, role string, people
 				return err
 			}
 		}
-		for subject, name := range people {
+		for subject, listed := range people {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO user (source, subject, name, role, created_at) VALUES (?, ?, ?, ?, ?)
-				ON CONFLICT (source, subject) DO UPDATE SET name = excluded.name`,
-				source, subject, name, role, formatTime(now)); err != nil {
+				ON CONFLICT (source, subject) DO UPDATE SET name = excluded.name,
+					role = CASE WHEN seen_at IS NULL THEN excluded.role ELSE role END`,
+				source, subject, listed.Name, listed.Role, formatTime(now)); err != nil {
 				return err
 			}
 		}

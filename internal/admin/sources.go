@@ -140,9 +140,9 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 		web.Note(ctx, slog.String("directory_error", err.Error()))
 		code, said = http.StatusBadGateway, append(said, directoryWords(err))
 	case page.LDAP.On && page.LDAP.HostGroup != "":
-		said = append(said, fmt.Sprintf("Connected to Active Directory. The Hosts' group has %d members.", read.Hosts))
+		said = append(said, fmt.Sprintf("Connected to Active Directory. Found under the search base: Administrators %d, Hosts %d.", read.Administrators, read.Hosts))
 	case page.LDAP.On:
-		said = append(said, "Connected to Active Directory.")
+		said = append(said, fmt.Sprintf("Connected to Active Directory. Found under the search base: Administrators %d.", read.Administrators))
 	}
 	if len(read.Suggested) > 0 {
 		groups := make([]string, len(read.Suggested))
@@ -171,8 +171,9 @@ func directoryWords(err error) string {
 
 // Directory is what a read of Active Directory found.
 type Directory struct {
-	// Hosts is how many people the Hosts' group has.
-	Hosts int
+	// Administrators and Hosts are how many people the two groups gave each
+	// role. Someone in both is an Administrator and counts as one.
+	Administrators, Hosts int
 	// Suggested is, for each site whose group was read, how many people a
 	// tablet there suggests from it.
 	Suggested []SitePeople
@@ -200,33 +201,43 @@ func named(name, other string) string {
 }
 
 // ReadDirectory brings what the record knows of Active Directory up to
-// date. The people of the Hosts' group become users, whom an Administrator
-// can give sites before they first sign in, and the people of each site's
-// suggestion group become the names that site's tablet suggests. The
-// scheduler runs it once a day and the sources page after every save. A
-// read that fails leaves what the last one found and raises the alert; a
-// site without a group, or a directory that is turned off, leaves that
-// site with its Hosts' names alone.
+// date. The people of the two groups become users before they first sign
+// in, so that the Users page shows who can and an Administrator can give a
+// Host its sites, and the people of each site's suggestion group become the
+// names that site's tablet suggests. The scheduler runs it once a day and
+// the sources page after every save. A read that fails leaves what the last
+// one found and raises the alert; a site without a group, or a directory
+// that is turned off, leaves that site with its Hosts' names alone.
 func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 	l := h.sources.Settings().LDAP
 	var found Directory
-	hosts := map[string]string{}
+	listed := map[string]store.Listed{}
 	var err error
-	if l.On && l.HostGroup != "" {
-		var people []auth.Person
-		if people, err = h.sources.Members(ctx, l.HostGroup); err == nil {
+	if l.On {
+		// The Hosts first: someone in both groups is an Administrator.
+		for _, of := range []struct{ group, role string }{{l.HostGroup, store.RoleHost}, {l.AdminGroup, store.RoleAdministrator}} {
+			var people []auth.Person
+			if of.group == "" {
+				continue
+			}
+			if people, err = h.sources.Members(ctx, of.group); err != nil {
+				break
+			}
 			for _, person := range people {
-				hosts[person.Subject] = named(person.Name, person.Subject)
+				listed[person.Subject] = store.Listed{Name: named(person.Name, person.Subject), Role: of.role}
 			}
 		}
-	} else if l.On {
-		// With no Hosts' group there is still an account to try.
-		_, err = h.sources.Members(ctx, l.AdminGroup)
+		if err == nil {
+			err = h.store.KnowSourceUsers(ctx, store.SourceLDAP, listed, h.now())
+		}
 	}
-	if err == nil && l.On {
-		err = h.store.KnowSourceUsers(ctx, store.SourceLDAP, store.RoleHost, hosts, h.now())
+	for _, person := range listed {
+		if person.Role == store.RoleAdministrator {
+			found.Administrators++
+		} else {
+			found.Hosts++
+		}
 	}
-	found.Hosts = len(hosts)
 
 	// A directory that did not answer is not asked once more for every site.
 	if err != nil {

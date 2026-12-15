@@ -2,6 +2,13 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## Unreleased
+
+### Changed
+
+- **Users:** the Administrators of Active Directory are listed before their first sign-in, as its Hosts are. Someone in both groups is listed as an Administrator.
+- **Sign-in:** saving the page says how many Administrators and Hosts were found under the search base. A count of 0 for a group that has members means their accounts lie outside the base.
+
 ## v0.15.0 (2026-12-15)
 
 ### Changed

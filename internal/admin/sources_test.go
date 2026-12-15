@@ -81,7 +81,7 @@ func (f *fixture) directory() (*ldaptest.Server, map[string]string) {
 	f.local("boss", store.RoleAdministrator)
 	session := f.as("boss")
 	w := f.request("POST", "/admin/sources", session, f.directoryForm(server.Port(), authority))
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Connected to Active Directory. The Hosts&#39; group has 3 members.") {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Connected to Active Directory. Found under the search base: Administrators 2, Hosts 2.") {
 		f.t.Fatalf("turning the directory on: %d %s", w.Code, w.Body)
 	}
 	return server, session
@@ -161,7 +161,7 @@ func TestTheSourcesPage(t *testing.T) {
 	// A good form is stored, and both sources are tried at once.
 	w := f.request("POST", "/admin/sources", session, good())
 	body := w.Body.String()
-	for _, want := range []string{"Settings saved.", "Connected to Entra ID.", "Connected to Active Directory. The Hosts&#39; group has 3 members.", `name="ldap_on" checked`, `name="ldap_port" value="` + strconv.Itoa(server.Port()) + `"`} {
+	for _, want := range []string{"Settings saved.", "Connected to Entra ID.", "Connected to Active Directory. Found under the search base: Administrators 2, Hosts 2.", `name="ldap_on" checked`, `name="ldap_port" value="` + strconv.Itoa(server.Port()) + `"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the saved page lacks %q: %s", want, body)
 		}
@@ -191,8 +191,9 @@ func TestTheSourcesPage(t *testing.T) {
 		t.Error("the settings file holds a secret")
 	}
 
-	// The Hosts of the directory are users now, before any signed in, and
-	// can be given their sites. Someone disabled in the directory is not.
+	// The people of the directory's two groups are users now, before any
+	// signed in: a Host can be given their sites, and someone in both groups
+	// is an Administrator. Someone disabled in the directory is not listed.
 	users, _ := f.store.Users(t.Context())
 	var known []string
 	for _, user := range users {
@@ -204,8 +205,8 @@ func TestTheSourcesPage(t *testing.T) {
 		}
 	}
 	slices.Sort(known)
-	if want := []string{"Bo Both host", "Hal Host host", "Holly Host host"}; !slices.Equal(known, want) {
-		t.Errorf("the directory's Hosts: %v", known)
+	if want := []string{"Ann Admin administrator", "Bo Both administrator", "Hal Host host", "Holly Host host"}; !slices.Equal(known, want) {
+		t.Errorf("the directory's people: %v", known)
 	}
 
 	// A stored secret stays when the form brings none, and the settings are
@@ -611,38 +612,51 @@ func TestTheDirectoryReadForgetsWhoLeftBeforeSigningIn(t *testing.T) {
 		users, _ := f.store.Users(ctx)
 		for _, user := range users {
 			if user.Source == store.SourceLDAP {
-				list = append(list, user.Name)
+				list = append(list, user.Name+" "+user.Role)
 			}
 		}
 		slices.Sort(list)
 		return list
 	}
-	if got := names(); !slices.Equal(got, []string{"Bo Both", "Hal Host", "Holly Host"}) {
+	if got := names(); !slices.Equal(got, []string{"Ann Admin administrator", "Bo Both administrator", "Hal Host host", "Holly Host host"}) {
 		t.Fatalf("after the first read: %v", got)
 	}
 	// Hal signs in; Holly never does. Both leave the group, and Hana joins.
-	if w := f.post("hal", dirPass, ""); w.Code != http.StatusSeeOther {
-		t.Fatal(w.Code)
+	// Ann signs in as well, and is then a Host in the directory, as Bo is,
+	// who never signed in.
+	for _, name := range []string{"hal", "ann"} {
+		if w := f.post(name, dirPass, ""); w.Code != http.StatusSeeOther {
+			t.Fatal(name, w.Code)
+		}
 	}
 	var entries []ldaptest.Entry
 	for _, entry := range directoryEntries() {
-		if !strings.HasPrefix(entry.DN, "CN=Hal Host,") && !strings.HasPrefix(entry.DN, "CN=Holly Host,") {
+		if !slices.ContainsFunc([]string{"Hal Host", "Holly Host", "Ann Admin", "Bo Both"}, func(name string) bool { return strings.HasPrefix(entry.DN, "CN="+name+",") }) {
 			entries = append(entries, entry)
 		}
 	}
-	server.Set(append(entries, person("hal", "Hal Host"), person("holly", "Holly Host"), person("hana", "Hana Host", reception))...)
-	if read, err := f.admin.ReadDirectory(ctx); err != nil || read.Hosts != 2 {
+	server.Set(append(entries, person("hal", "Hal Host"), person("holly", "Holly Host"), person("hana", "Hana Host", reception),
+		person("ann", "Ann Admin", hosts), person("both", "Bo Both", hosts))...)
+	if read, err := f.admin.ReadDirectory(ctx); err != nil || read.Hosts != 3 || read.Administrators != 0 {
 		t.Fatalf("the read: %+v, %v", read, err)
 	}
-	if got := names(); !slices.Equal(got, []string{"Bo Both", "Hal Host", "Hana Host"}) {
+	// Who never signed in follows the list. Who did keeps their row, and
+	// their role until the directory is asked at their next sign-in.
+	if got := names(); !slices.Equal(got, []string{"Ann Admin administrator", "Bo Both host", "Hal Host host", "Hana Host host"}) {
 		t.Errorf("after the second read: %v", got)
+	}
+	if w := f.post("ann", dirPass, ""); w.Code != http.StatusSeeOther {
+		t.Fatal(w.Code)
+	}
+	if got := names(); !slices.Equal(got, []string{"Ann Admin host", "Bo Both host", "Hal Host host", "Hana Host host"}) {
+		t.Errorf("after Ann's next sign-in: %v", got)
 	}
 	// A read that fails changes nothing and raises the alert.
 	server.Close()
 	if _, err := f.admin.ReadDirectory(ctx); err == nil || !slices.Contains(f.alerts.List(), web.DirectoryFailed) {
 		t.Errorf("a read of a directory that is down: %v, alerts %v", err, f.alerts.List())
 	}
-	if got := names(); len(got) != 3 {
+	if got := names(); len(got) != 4 {
 		t.Errorf("after a failed read: %v", got)
 	}
 }

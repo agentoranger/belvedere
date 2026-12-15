@@ -48,7 +48,7 @@ type Store interface {
 	UseTOTPStep(ctx context.Context, id, step int64) (bool, error)
 	SetUserSites(ctx context.Context, id int64, sites []string) error
 	GivenPasswords(ctx context.Context) (bool, error)
-	KnowSourceUsers(ctx context.Context, source, role string, people map[string]string, now time.Time) error
+	KnowSourceUsers(ctx context.Context, source string, people map[string]store.Listed, now time.Time) error
 	SetDirectoryPeople(ctx context.Context, site string, names []string) error
 
 	Visits(ctx context.Context, f store.Filter) ([]store.Visit, error)

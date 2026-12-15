@@ -798,7 +798,7 @@ func sources(admin *browser, kiosk string) {
 	newBrowser(kiosk, true).signInAnew()
 
 	p = admin.post("/admin/sources", form)
-	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Settings saved. Connected to Entra ID. Connected to Active Directory. The Hosts&#39; group has 2 members. Members of the suggestion groups: LAB 2."),
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Settings saved. Connected to Entra ID. Connected to Active Directory. Found under the search base: Administrators 1, Hosts 2. Members of the suggestion groups: LAB 2."),
 		"saving the sources answers %d: %s", p.StatusCode, p.body)
 	want(!strings.Contains(p.body, state("client-secret")) && !strings.Contains(p.body, state("reader-password")), "the page shows a secret")
 	admin.until(time.Minute, "without the directory's alert", func(h health) bool { return !slices.Contains(h.Alerts, "directory_failed") })
