@@ -1,5 +1,5 @@
 {{define "content"}}
-<p class="lead">A site is one building with a lobby. Its code is what the record, a kiosk and a Host's access name it by, and its time zone decides when its day begins and ends.</p>
+<p class="lead">A site is one building with a lobby. Its code is what the record, a kiosk and a Host's access name it by, and its time zone decides when its day begins and ends. Its front desk's address is told of a guest whose person visited is nobody the site has an address for.</p>
 
 <section class="card">
 <h2>Add Site</h2>
@@ -7,6 +7,7 @@
   <label>Code, 2 to 8 letters or digits <input name="code" value="{{.Code}}" required minlength="2" maxlength="8" pattern="[A-Za-z0-9]{2,8}" placeholder="HQ" autocapitalize="characters" spellcheck="false" autocomplete="off"></label>
   <label>Name <input name="name" value="{{.Name}}" maxlength="60" placeholder="Head office" autocomplete="off"></label>
   <label>Time zone <input name="zone" value="{{.Zone}}" required maxlength="64" list="zones" placeholder="America/New_York" spellcheck="false" autocomplete="off"></label>
+  <label>Front desk's email address, if it has one <input type="email" name="desk" value="{{.Desk}}" maxlength="254" placeholder="frontdesk@example.com" spellcheck="false" autocomplete="off"></label>
   <button class="primary">{{icon "add"}}<span>Add the site</span></button>
 </form>
 <datalist id="zones">{{range .Zones}}<option value="{{.}}">{{end}}</datalist>
@@ -19,7 +20,7 @@
 <div class="scroll">
 <table>
   <thead>
-    <tr><th>Code</th><th>Name and time zone</th><th>Local time</th><th>Kiosks</th><th></th></tr>
+    <tr><th>Code</th><th>Name, time zone and front desk's address</th><th>Local time</th><th>Kiosks</th><th></th></tr>
   </thead>
   <tbody>
     {{range .Rows}}
@@ -30,6 +31,7 @@
           <input type="hidden" name="code" value="{{.Code}}">
           <input name="name" value="{{.Name}}" maxlength="60" autocomplete="off" aria-label="Name of {{.Code}}">
           <input name="zone" value="{{.ZoneName}}" required maxlength="64" list="zones" spellcheck="false" autocomplete="off" aria-label="Time zone of {{.Code}}">
+          <input type="email" name="desk" value="{{.Desk}}" maxlength="254" placeholder="No front desk address" spellcheck="false" autocomplete="off" aria-label="Front desk's email address of {{.Code}}">
           <button>Save</button>
         </form>
       </td>

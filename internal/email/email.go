@@ -82,6 +82,9 @@ type Settings struct {
 	// User is the account the server asks for, or empty for a relay that
 	// knows this installation by its address.
 	User string `json:"user"`
+	// Alerts is the address that is told when the installation's alerts
+	// change, or empty where nobody is.
+	Alerts string `json:"alerts"`
 }
 
 // Problem is why a setting an Administrator entered is not stored, in words
@@ -300,7 +303,7 @@ func (s *Service) Save(settings Settings, password string) error {
 // tidy trims what was typed and fills in the connection and the port an
 // SMTP server has by default.
 func (s Settings) tidy() Settings {
-	for _, field := range []*string{&s.Way, &s.From, &s.Host, &s.Security, &s.CA, &s.User} {
+	for _, field := range []*string{&s.Way, &s.From, &s.Host, &s.Security, &s.CA, &s.User, &s.Alerts} {
 		*field = strings.TrimSpace(*field)
 	}
 	if s.Security == "" {
@@ -322,6 +325,11 @@ func (s Settings) check(hasPassword bool) error {
 		return Problem("An address, a server name or an account is too long.")
 	case len(s.CA) > 64<<10:
 		return Problem("SMTP: the authority certificate is too large.")
+	}
+	if alerts, ok := visit.Email(s.Alerts); s.Alerts != "" && (!ok || alerts != s.Alerts) {
+		return Problem("The alerts address must be one email address, such as it@example.com.")
+	}
+	switch {
 	case s.Way == Off:
 		return nil
 	case s.Way != Graph && s.Way != SMTP:

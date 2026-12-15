@@ -209,16 +209,30 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		yes := form.USPerson == "yes"
 		answer = &yes
 	}
+	// Whoever enters their own guest is not told of it: they are told when
+	// the guest arrives. And while email is off, nobody is owed a message,
+	// then or once it is on.
+	self := person.Mail != "" && strings.EqualFold(person.Mail, user.Mail)
+	on := h.mail.On()
 	entered, err := h.store.Expect(r.Context(), store.Expected{
 		Site: site.Code, Day: form.Day, Name: detail.Name, Company: detail.Company, Email: detail.Email,
-		Host: detail.Host, Person: person, Purpose: detail.Purpose, USPerson: answer, EnteredBy: user.Name,
+		Host: detail.Host, Person: person, Purpose: detail.Purpose, USPerson: answer, EnteredBy: user.Name, Told: self || !on,
 	}, h.now())
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
 	web.Note(r.Context(), slog.String("expected", entered.ID), slog.String("site", entered.Site))
-	h.showExpected(w, r, user, http.StatusOK, "Guest registered.", nil)
+	said := "Guest registered."
+	switch {
+	case !on || person.Mail == "":
+	case self:
+		said += " You are told by email when the guest checks in."
+	default:
+		said += " " + person.Name + " is told by email now, and again when the guest checks in."
+		h.told()
+	}
+	h.showExpected(w, r, user, http.StatusOK, said, nil)
 }
 
 // removeExpected takes back an expected guest that was not used. One of a

@@ -22,7 +22,7 @@ The guide holds what the code cannot say for itself: the purpose, the boundaries
 
 Version 1 covers check-in, NDA acceptance, check-out, expected guests, and staff pages for lookup, export, backups and administration, across an organization's sites from one instance. Staff are Administrators, who reach everything, or Hosts, who reach the visits of the sites assigned to them. They sign in through Entra ID, through Active Directory, or with a local account.
 
-Out of scope for version 1: offline queuing, badge printing, photo capture, invitations sent to a guest, SAML, and any native Android code. Phase 2, outlined at the end, adds host notification and email delivery of alerts. Until then the one message the service sends is the test message of the Notifications page, and it sends no Teams messages.
+Out of scope for version 1: offline queuing, badge printing, photo capture, invitations sent to a guest, messages in Teams, SAML, and any native Android code.
 
 Principles, in priority order when they conflict:
 
@@ -80,7 +80,7 @@ A tablet in kiosk mode loads a web app from one unprivileged Alpine LXC containe
 - On SIGTERM it stops accepting, drains requests in flight, checkpoints the WAL and closes the database.
 - Startup is the only code that opens the database. It applies a pending restore or reset, then the migrations, then verifies the chain, and only then serves.
 - What an Administrator sets in the database is read through one package, `internal/settings`, and holds from the next request with no restart. Nothing of it is required to start: an installation with nothing set serves its staff pages and says on them what is undecided.
-- `/healthz` is the one status route: 200 while the process is up and the database is writable, 503 otherwise. Its JSON carries `status`, `version` (the build's tag and commit), `nda` (the id of the current text), `look` (the name of the stylesheets, which changes with the build and with everything an Administrator can put on a page), and `alerts`, a list of fixed codes: `chain_broken`, `update_failed`, `certificate_expiring`, `backup_failed`, `default_password`, `directory_failed`, `m365_certificate_expiring`. It returns no visitor data.
+- `/healthz` is the one status route: 200 while the process is up and the database is writable, 503 otherwise. Its JSON carries `status`, `version` (the build's tag and commit), `nda` (the id of the current text), `look` (the name of the stylesheets, which changes with the build and with everything an Administrator can put on a page), and `alerts`, a list of fixed codes: `chain_broken`, `update_failed`, `certificate_expiring`, `backup_failed`, `default_password`, `directory_failed`, `m365_certificate_expiring`, `mail_failed`. It returns no visitor data.
 
 ### Frontend rules (**must**)
 
@@ -149,6 +149,8 @@ A Host enters a guest ahead of the visit: site, day, name, company, the person v
 - An expected guest is not part of the record and is not in the chain. It is a form filled in early, and until it is used it can be removed and entered anew.
 - The person visited is chosen from the site's people. The form offers each by name and, beside it, their user principal name or else their address, which tells two people of one name apart, in a `datalist` that the browser filters with no script. The entry keeps who was chosen as they were then: the name, the address, the user principal name and the object ID in Entra ID. The record keeps the name, as it does of a name a guest types at the tablet. Words that are nobody's of the site's people are kept as a name, and a name that two of them have is refused until one is chosen.
 - The check-in names the expected guest it came from, and the server removes that row in the transaction that stores the visit. An unused row is removed after its day's midnight at its site.
+- Where the guest names at the tablet the person the entry holds, the same transaction keeps that person and who entered the guest beside the visit, in `visit_person`, for the message of the arrival. That row is no part of the record or of its chain, and is removed a day later.
+- While email is on, the person visited is told at once that a guest is scheduled, where the entry holds an address for them, and the page's answer says who is told ("Who is told"). The entry keeps that its message is owed until it left.
 - A check-in that sends no answer to the US person question has the answer of the entry it names, read in the transaction that stores the visit. Where the entry holds none, or is gone, the check-in is refused and the tablet asks the guest. An answer the guest gave is the visit's, whatever the entry holds. An entry gives its answer only to the name it holds: a form whose name was typed over is asked the question.
 - A check-in that names an entry and sends no email address has the entry's, read in the same transaction and given, as the answer is, only to the name the entry holds. An address the guest typed is the visit's. No kiosk route returns the entry's address: the form's field stays empty on the tablet.
 
@@ -164,10 +166,11 @@ The record is an append-only event log. Nothing is updated in place. `migrations
 | `kiosk` | Enrolled tablets: site, label, token hash, the public key of the tablet's browser, when enrolled and revoked |
 | `user`, `user_identity`, `user_site` | Everyone who may sign in, each directory's own name for a person, and the sites of a Host |
 | `site_person` | The people of each site as the last read of its groups found them: name, address, user principal name, object ID in Entra ID. `directory_person`, in which an earlier version kept the names alone, is read and written no longer |
-| `expected_guest` | Guests entered ahead of their visit, each with the person visited |
+| `expected_guest` | Guests entered ahead of their visit, each with the person visited and whether that person is still owed word of it |
+| `visit_person` | The person a Host picked for a guest who checked in, and who entered the guest, for a day |
 | `admin_session` | Signed-in staff, by the hash of the session id |
-| `site` | The sites: code, name, time zone |
-| `setting` | What an Administrator set, a line each |
+| `site` | The sites: code, name, time zone, the front desk's address |
+| `setting` | What an Administrator set, a line each, and while email is on what the service keeps for itself: how far it came in telling of arrivals, and the alerts it last told |
 
 Event types: `check_in`, `check_out`, `check_out_undone`, `staff_check_out`, `auto_close`, `purge`, `restore`, `reset`, `publish`.
 
@@ -227,8 +230,8 @@ The staff routes are one table, `routes` in `internal/admin`, where each names t
 | Users | Admin | Every account with its address, its sources and, under the name it is called by, the names it signs in with, which tells two people of one name apart. Create a local account; save every local role, every local account's address and every Host's sites at once; per account a new password, the second factor cleared, disable, enable; Sync directories while a directory is a source. An Administrator's own row is a row like any other |
 | Sign-in | Admin | Entra ID and Active Directory, each with its two groups and the group each site's tablet suggests from; Sync directories while a directory is a source |
 | Microsoft 365 | Admin | The one registration with Microsoft 365: the cloud, the tenant and the application; the certificate, made here, handed out for upload, and renewed; each permission the installation uses beside what the registration was granted; Check the registration |
-| Notifications | Admin | How a message leaves: not at all, through Microsoft 365 as one mailbox, or through an SMTP server; the address messages are from; a test message to an address typed, with what came of it |
-| Sites | Admin | Add a site, name it and set its time zone, remove one that no tablet is registered at |
+| Notifications | Admin | How a message leaves: not at all, through Microsoft 365 as one mailbox, or through an SMTP server; the address messages are from; the alerts address; a test message to an address typed, with what came of it |
+| Sites | Admin | Add a site, name it, set its time zone and its front desk's address, remove one that no tablet is registered at |
 | Settings | Admin | The organization's name, the public address, the retention period |
 | Appearance | Admin | The mode, a ready-made or custom theme, the welcome message, the background, the logos, each saved by itself |
 | Web Server | Admin | TLS versions, key exchange groups, cipher suites, HTTP/3, compression, the names it answers |
@@ -304,6 +307,7 @@ Paths are not settings: the socket is `/run/visitor/visitor.sock` and the data d
 | Dashboard | 50 lines of a kind, the rest counted |
 | Names a tablet suggests | 1,000 per site. A group of either directory with more people is not read, nor are a site's two groups with more together, and `directory_failed` says so |
 | Expected guests | The visit's own limits for name, company, email, the name of the person visited and purpose; a day from today to 90 days ahead; the US person question answered Yes or No, or left to the guest |
+| Telling | Within an hour of what a message tells, or not at all; the person picked for a guest is kept beside the visit for 24 hours |
 | A message | The HTML under 80 KB; a logo inside it of 200 KB at most, a PNG or a GIF; 30 seconds to leave by SMTP; through Microsoft 365, the 15 seconds of each call |
 
 ## Security requirements
@@ -417,6 +421,30 @@ Sessions and the log:
 - **Settings.** `mail/settings.json` and `mail/smtp-password` of the data directory, owned by the service user, mode 0600, written whole or not at all. The password is written once and never shown again, and goes when the account is emptied. No snapshot carries them, and a restore or a reset leaves them as they are. Settings that are not whole at startup leave email off and stop nothing.
 - **Never logged:** an address a message is for. A refusal of one message goes to the log as the server's number alone, since its words may name the address.
 
+### Who is told
+
+While email is on, the service tells people of three things, by email and by nothing else.
+
+| Message | When | To |
+| --- | --- | --- |
+| A guest is scheduled for you | A Host enters an expected guest | The person visited, where the entry holds an address for them and they are not the one who entered the guest |
+| Your guest has arrived | A check-in is committed | The person visited, or else the site's front desk |
+| An alert was raised or cleared | The list of alerts is not the one last told | The alerts address of the Notifications page |
+
+- **The person visited is no role.** They sign in to nothing and have no account: they are one of a site's people, with the address a directory's read brought. Administrator and Host stay the two roles.
+- **Whom an arrival is told to,** the first of these that holds:
+  1. The person a Host picked for the entry, where the guest names that person at the tablet and the entry holds their address.
+  2. The one of the site's people who has exactly the name the guest gave, where that is one person and has an address.
+  3. The site's front desk, an address of the Sites page, in a message that says whom the guest asked for.
+  4. Nobody.
+- **What a message says.** The guest's name and company, the site, the day or the time by the site's clock, and who registered the guest. Never the guest's address, the answer to the US person question or the purpose of the visit. A message of the alerts says what was raised, what was cleared and what still stands, each in the words of its banner.
+- **The record is the queue (must).** Nothing is queued anywhere. The check-ins are read from the record in its order, from a place the service keeps among the settings; an expected guest's entry says by itself whether its message is owed; the alerts are compared with the list last told. A check-in, a saved entry and a save of the Notifications page wake the delivery, which no request waits for, and the scheduler tries again each minute. One delivery runs at a time.
+- **Within the hour or not at all.** A message leaves within an hour of what it tells. An arrival or an entry that waited longer is passed over.
+- **A way out that fails holds the line.** A refusal of one message is that message's, and the next is tried. While the way out itself fails, nothing behind the message leaves, `mail_failed` stands, and each minute tries again. The first message that leaves clears the alert.
+- **While email is off nothing is owed, then or later.** The service keeps no place, and an entry made meanwhile counts as told. Turned on, it starts at the end of the record and with the alerts as they stand. A restore and a reset start it the same way: what they brought is told to nobody.
+- **The alerts.** Their list is compared after the scheduler's other jobs of the minute, and a change is one message. The first look, and every look while there is no alerts address, keeps the list and tells nobody. `mail_failed` is never mailed: it says that no mail leaves.
+- **The log** names each message that left, was refused or could not be sent by its kind, its visit or entry and its site.
+
 ### Web hardening
 
 - Headers: `Strict-Transport-Security`, `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and a `Permissions-Policy` that denies camera, microphone and geolocation.
@@ -521,14 +549,14 @@ A broken system package has no automatic way back: Alpine keeps only the newest 
 
 ### Alerts
 
-Version 1 pushes an alert to no one. An alert is a code in `/healthz`, a banner on every Administrator's page that renders the same list, and an error in the log. A monitor can be pointed at `/healthz` at any time with no change to the code.
+An alert is a code in `/healthz`, a banner on every Administrator's page that renders the same list, and an error in the log. While email is on and the Notifications page has an alerts address, a change of the list is mailed there ("Who is told"). A container that is down, or whose mail does not leave, mails nothing: a monitor can be pointed at `/healthz` at any time with no change to the code.
 
 ## Operations
 
 - **Provisioning.** `deploy/provision/` is one idempotent script that takes an empty Alpine container to a serving kiosk; running it twice changes nothing. The container keeps no clock of its own: it shares the host's. The script installs the packages, creates the users and the data directory, notes the repository it was cloned from as the one the kiosk follows, installs what the operator brought in an optional root-only seed folder (a certificate with its key, the settings file, another repository's address, a deploy key), makes a self-signed certificate where none was brought, and runs the update script once, which builds the first release exactly as it will build every later one and puts the minute run into root's crontab.
 - **Rebuild.** Create a container from the empty template, provision it, sign in as the first account, and restore the newest snapshot, which brings the users and the kiosks back; then set up the registration with Microsoft 365 and the sign-in sources again, which no snapshot carries. That loses the visits since the snapshot. When the old container's disk can still be read, nothing is lost: copy `/var/lib/visitor/` into the new container before its service first starts. `deploy/README.md` has the steps.
 - **Logging.** The service's log is `/var/log/visitor/visitor.log`, rotated weekly and kept for two years. Fields: time, level, request id, route, status, duration, kiosk id or user id, visit id, and of a tablet's request that brought a cookie the service does not know, that it did: a cookie that was ended here is so told from one that was lost in the browser. Caddy keeps no access log, since a search's URL can hold a visitor's name. Forwarding to the SIEM is a later addition and must not require code changes.
-- **Retention.** The scheduler purges `visitor_detail` rows older than the configured period, within a minute of their passing it or of the period being shortened. A purged visit's details live on in the scheduled snapshots for seven more days, in a safety copy for up to seven, in any file an Administrator downloaded, and at the backup destination for as long as that place keeps its own history. The documented retention period has to account for the longest of these.
+- **Retention.** The scheduler purges `visitor_detail` rows older than the configured period, within a minute of their passing it or of the period being shortened. A purged visit's details live on in the scheduled snapshots for seven more days, in a safety copy for up to seven, in any file an Administrator downloaded, by name and company in the mailbox of whoever was told of the visit, and at the backup destination for as long as that place keeps its own history. The documented retention period has to account for the longest of these.
 - **Export.** The CSV export of a date range, an Administrator's for every site and a Host's for their own, is the evidence of visitor and physical access logs that an assessment asks for.
 - **Tablet replacement.** Revoke the old kiosk, enroll the new one. No data moves, because nothing of the record lives on the tablet.
 - **Certificate.** Issued by the organization's own authority and imported on the TLS Certificate page, as whatever files the authority or Windows gave. The page can also generate the private key and the CSR, so that no key travels. Renewal is the same import.
@@ -575,7 +603,8 @@ One repository holds the service, the frontend, the deployment scripts and the l
 | `system`, `apply` | What an Administrator asks of the container, and root's own run that decides it |
 | `media` | The uploaded logo and background: checked, kept as files, served as images |
 | `web` | Middleware, the health route, the alerts, the theme and its stylesheets |
-| `sched`, `notify` | The scheduler, and the Notifier seam |
+| `sched` | The scheduler |
+| `notify` | Who is told of what: follows the record's check-ins, the expected guests and the alerts, and hands each letter to `email` |
 | `oidctest`, `ldaptest`, `smtptest`, `browsertest` | Stand-ins and the browser driver for the tests and the lab; never in the binary |
 
 Code standards (**must**):
@@ -599,6 +628,7 @@ Done means demonstrated (**must**): a requirement of this guide counts as met wh
 - the handler budget, timed against a record of 5,000 visits;
 - every form a certificate comes in, with fixtures the tests make and never commit;
 - a message to the byte, every letter against the rules of its HTML, and each way out with what its server refuses;
+- who is told: each rule of whom an arrival is for, a way out that fails and comes back, email turned off and on, and a restore;
 - both pages' scripts, played in the browser, and each script's line budget;
 - the deployment itself, by the end-to-end run below.
 
@@ -617,14 +647,15 @@ The harness has API access to a lab Proxmox host and uses it to create, test and
 | `scripts/lab/show` | Leaves one kiosk running with the working tree's build: provisioned once, then brought to each new build by its own update run, with its record, users and settings kept. `--new` starts it over |
 | `scripts/lab/reap` | Destroys any harness container older than 24 hours, and with `--all` every one |
 
-The end-to-end run provisions each of its kiosks from an empty template with the script an operator runs. The builder plays everything around them: a bare Git repository in place of GitHub, a throwaway certificate authority, a stand-in for Entra ID and the tenant behind it, a stand-in Active Directory over LDAPS, and a small Go program, `scripts/lab/driver`, as a staff browser and a lobby tablet. A second container offers an SSH account and an SMB share that requires encryption. The run tells four stories at one time, each on a kiosk of its own: the updates, a day of work, the rebuild from a backup, and the setup from a clone alone. A story waits for another only where it needs what the other made. Together they show:
+The end-to-end run provisions each of its kiosks from an empty template with the script an operator runs. The builder plays everything around them: a bare Git repository in place of GitHub, a throwaway certificate authority, a stand-in for Entra ID and the tenant behind it, its mailbox included, a stand-in Active Directory over LDAPS, a stand-in mail server over STARTTLS, and a small Go program, `scripts/lab/driver`, as a staff browser and a lobby tablet. A second container offers an SSH account and an SMB share that requires encryption. The run tells four stories at one time, each on a kiosk of its own: the updates, a day of work, the rebuild from a backup, and the setup from a clone alone. A story waits for another only where it needs what the other made. Together they show:
 
 1. **Updates:** a good tag deployed; a broken one rolled back, not built again, and the alert raised; a tag that is not on `main` ignored; a fixed tag deployed and the alert cleared; a rebuild for a changed Go.
 2. **A visit and the transport:** a check-in and a check-out over HTTPS, the chain verified, and the container as it is meant to be: TLS 1.3 only, the redirect, no forged client address, no secret or log the service's user can reach, nothing listening but Caddy.
 3. **Staff:** the first account held to its password change, the registration with Microsoft 365 set up with a certificate the kiosk made, both directories turned on, a person of both as one account, a Host who sees their own site and is refused another, an expected guest checked in from the tablet, the site's groups of both directories among the suggestions.
-4. **Backup and rebuild:** a snapshot arriving over SSH and SMB, the kiosk destroyed, a new one provisioned and restored, and the chain verified against the head recorded on the first.
-5. **Again, and the budgets:** provisioning once more changes nothing; a reset; memory at rest and a cold start held to their budgets.
-6. **Setup as the main page says:** a kiosk set up from a clone alone, with no key, certificate or settings.
+4. **Who is told:** by SMTP, a test message, the person visited told of a scheduled guest and of the arrival, and a front desk told of a guest for nobody the site knows; through Microsoft 365, a test message, the person a walk-in names, and the alerts address told of an alert raised and cleared.
+5. **Backup and rebuild:** a snapshot arriving over SSH and SMB, the kiosk destroyed, a new one provisioned and restored, and the chain verified against the head recorded on the first.
+6. **Again, and the budgets:** provisioning once more changes nothing; a reset; memory at rest and a cold start held to their budgets.
+7. **Setup as the main page says:** a kiosk set up from a clone alone, with no key, certificate or settings.
 
 Guardrails (**must**):
 
@@ -636,14 +667,3 @@ Guardrails (**must**):
 - Proxmox's Alpine template has no SSH server, so the harness makes its own lab template once: the official file, held to the checksum Proxmox publishes, plus an SSH server and nothing else. It is the one file the harness keeps on the host's template storage. A production kiosk is made from the official template.
 - Lab runs never use production secrets.
 - Whoever works on the code runs `scripts/lab/check` before any commit that changes code, `scripts/lab/e2e` before any commit that changes `deploy/`, and `scripts/lab/show` after every commit.
-
-## Host notification (phase 2)
-
-Version 1 ships only the seam: after a visit commits, check-in calls a small `Notifier` interface, whose one implementation writes a log line naming the visit by id. The host is text in version 1.
-
-Phase 2 gets its own design pass before it is built. Its outline:
-
-- The suggested names gain the address of the person behind each, read from the directory with the name. A host who matches nobody is announced to the site's channel without a mention.
-- Check-in commits the visit and an `outbox` row in one transaction, then answers the kiosk. A background worker delivers the notification, so a notification problem never delays the guest.
-- Preferred transport: an Adaptive Card posted to one Teams channel through a Workflows webhook, naming the guest, company, site and time, and mentioning the host. It carries no email address and no US person status. After 10 minutes of failed retries the worker emails the host through the SMTP relay and alerts IT once. IT alerts are delivered by email.
-- **Verify before writing any Teams code.** Workflows webhooks are not offered in every Microsoft cloud. Confirm in the tenant that a channel's Workflows menu has the "Send webhook alerts to a channel" template. If it is absent, the fallback is a Microsoft Graph call from the service, which needs its own decision because of the permissions involved.

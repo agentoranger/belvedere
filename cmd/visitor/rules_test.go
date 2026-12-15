@@ -56,7 +56,7 @@ func TestImportDirection(t *testing.T) {
 		"system":      {"internal/certs"},
 		"apply":       {"internal/brand", "internal/certs", "internal/system"},
 		"store":       {"internal/brand", "internal/visit", "migrations"},
-		"notify":      {},
+		"notify":      {"internal/brand", "internal/email", "internal/settings", "internal/store", "internal/web"},
 		"sched":       {},
 		"oidctest":    {},
 		"ldaptest":    {},

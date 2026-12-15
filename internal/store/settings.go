@@ -15,6 +15,8 @@ type Site struct {
 	Code string
 	Name string
 	Zone string
+	// DeskMail is the address of the site's front desk, or empty.
+	DeskMail string
 }
 
 // ErrInUse is the answer for something that cannot go while something else
@@ -23,10 +25,10 @@ var ErrInUse = errors.New("in use")
 
 // Sites returns the sites in the order they were added.
 func (s *Store) Sites(ctx context.Context) ([]Site, error) {
-	rows, err := s.read.QueryContext(ctx, `SELECT code, name, zone FROM site ORDER BY position, code`)
+	rows, err := s.read.QueryContext(ctx, `SELECT code, name, zone, desk_mail FROM site ORDER BY position, code`)
 	list, err := collect(rows, err, func(row scanner) (Site, error) {
 		var site Site
-		err := row.Scan(&site.Code, &site.Name, &site.Zone)
+		err := row.Scan(&site.Code, &site.Name, &site.Zone, &site.DeskMail)
 		return site, err
 	})
 	if err != nil {
@@ -36,13 +38,14 @@ func (s *Store) Sites(ctx context.Context) ([]Site, error) {
 }
 
 // PutSite adds a site after the ones there are, or gives the site of that
-// code its new name and zone and leaves its place as it is.
+// code its new name, zone and front desk address and leaves its place as it
+// is.
 func (s *Store) PutSite(ctx context.Context, site Site) error {
 	_, err := s.write.ExecContext(ctx, `
-		INSERT INTO site (code, name, zone, position)
-		VALUES (?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM site))
-		ON CONFLICT (code) DO UPDATE SET name = excluded.name, zone = excluded.zone`,
-		site.Code, site.Name, site.Zone)
+		INSERT INTO site (code, name, zone, desk_mail, position)
+		VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM site))
+		ON CONFLICT (code) DO UPDATE SET name = excluded.name, zone = excluded.zone, desk_mail = excluded.desk_mail`,
+		site.Code, site.Name, site.Zone, site.DeskMail)
 	if err != nil {
 		return fmt.Errorf("put site: %w", err)
 	}

@@ -7,6 +7,7 @@
 package smtptest
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -15,8 +16,14 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
+	"io"
 	"math/big"
+	"mime"
+	"mime/multipart"
+	"mime/quotedprintable"
 	"net"
+	"net/mail"
 	"net/textproto"
 	"slices"
 	"strings"
@@ -152,6 +159,34 @@ func (s *Server) Messages() []Message {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.messages)
+}
+
+// Read returns a message's subject and its plain text, as a mail reader
+// that shows no HTML has them: the subject's encoding undone, and the first
+// part of plain text with its own.
+func Read(message []byte) (subject, text string, err error) {
+	m, err := mail.ReadMessage(bytes.NewReader(message))
+	if err != nil {
+		return "", "", err
+	}
+	if subject, err = new(mime.WordDecoder).DecodeHeader(m.Header.Get("Subject")); err != nil {
+		return "", "", err
+	}
+	_, params, err := mime.ParseMediaType(m.Header.Get("Content-Type"))
+	if err != nil {
+		return "", "", err
+	}
+	for reader := multipart.NewReader(m.Body, params["boundary"]); ; {
+		part, err := reader.NextRawPart()
+		if err != nil {
+			return "", "", errors.New("smtptest: the message has no part of plain text")
+		}
+		if kind, _, _ := mime.ParseMediaType(part.Header.Get("Content-Type")); kind != "text/plain" {
+			continue
+		}
+		body, err := io.ReadAll(quotedprintable.NewReader(part))
+		return subject, string(body), err
+	}
 }
 
 func (s *Server) accept() {

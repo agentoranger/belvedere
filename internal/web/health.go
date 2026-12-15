@@ -9,7 +9,8 @@ import (
 )
 
 // The alert codes. An alert is a code in the health route, a banner on every
-// admin page, and an error in the log; version 1 pushes it to no one.
+// admin page, and an error in the log, and a change of their list is mailed
+// to the alerts address where there is one.
 const (
 	ChainBroken         = "chain_broken"
 	UpdateFailed        = "update_failed"
@@ -20,6 +21,8 @@ const (
 	// The certificate of the registration with Microsoft 365, which is not
 	// the one the web server serves.
 	M365CertificateExpiring = "m365_certificate_expiring"
+	// A message could not be sent, and none leaves until that is put right.
+	MailFailed = "mail_failed"
 )
 
 // Alerts is the set of alerts that are raised now. The zero value is ready.

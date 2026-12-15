@@ -80,6 +80,10 @@ type Site struct {
 	Code string
 	Name string
 	Zone *time.Location
+	// Desk is the address of the site's front desk, which is told of a guest
+	// whose person visited is nobody the site knows by that name. Empty
+	// where the site has none.
+	Desk string
 }
 
 // Label is how a site is shown where there is room for one line.
@@ -236,7 +240,7 @@ func (l *Live) reload(ctx context.Context) error {
 		if err != nil {
 			zone = time.UTC
 		}
-		c.Sites = append(c.Sites, Site{Code: site.Code, Name: site.Name, Zone: zone})
+		c.Sites = append(c.Sites, Site{Code: site.Code, Name: site.Name, Zone: zone, Desk: site.DeskMail})
 	}
 	if address, err := parseAddress(values[keyAddress]); err == nil {
 		c.Address = address
@@ -336,10 +340,11 @@ func parseRetention(text string) (string, error) {
 	return strconv.Itoa(days), nil
 }
 
-// SaveSite adds a site, or gives the site of that code its new name and
-// zone. A site's code is never changed: the record names it.
-func (l *Live) SaveSite(ctx context.Context, code, name, zone string) error {
-	code, zone = strings.TrimSpace(code), strings.TrimSpace(zone)
+// SaveSite adds a site, or gives the site of that code its new name, zone
+// and front desk address, which may be empty. A site's code is never
+// changed: the record names it.
+func (l *Live) SaveSite(ctx context.Context, code, name, zone, desk string) error {
+	code, zone, desk = strings.TrimSpace(code), strings.TrimSpace(zone), strings.TrimSpace(desk)
 	if !ValidCode(code) {
 		return Problem("A site code must be 2 to 8 capital letters or digits, such as HQ.")
 	}
@@ -353,11 +358,18 @@ func (l *Live) SaveSite(ctx context.Context, code, name, zone string) error {
 	if _, err := parseZone(zone); err != nil {
 		return err
 	}
+	if desk != "" {
+		address, ok := visit.Email(desk)
+		if !ok {
+			return Problem("The front desk's address must be one email address, such as frontdesk@example.com.")
+		}
+		desk = address
+	}
 	if _, known := l.Get().Site(code); !known && len(l.Get().Sites) >= MaxSites {
 		return Problem(fmt.Sprintf("The limit of %d sites is reached.", MaxSites))
 	}
 	return l.change(ctx, func() error {
-		return l.store.PutSite(ctx, store.Site{Code: code, Name: name, Zone: zone})
+		return l.store.PutSite(ctx, store.Site{Code: code, Name: name, Zone: zone, DeskMail: desk})
 	})
 }
 
@@ -538,7 +550,7 @@ func (l *Live) Seed(ctx context.Context, getenv func(string) string) (took []str
 	if raw := strings.TrimSpace(getenv("VISITOR_SITES")); raw != "" && len(c.Sites) == 0 && !ever("sites") {
 		for _, part := range strings.Split(raw, ",") {
 			code, zone, _ := strings.Cut(strings.TrimSpace(part), "=")
-			if err := l.SaveSite(ctx, code, "", zone); err != nil {
+			if err := l.SaveSite(ctx, code, "", zone, ""); err != nil {
 				errs = append(errs, fmt.Errorf("VISITOR_SITES: %q: %w", part, err))
 				continue
 			}

@@ -272,9 +272,24 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	ctx, restart := context.WithCancel(ctx)
 	defer restart()
 
+	// Who is told of a guest, and of the alerts. The words of an alert are
+	// the staff pages' own, which are made after this.
+	var adminRoutes *admin.Handler
+	telling, err := notify.New(notify.Options{Store: db, Mail: mail, Settings: live, Alerts: alerts, Logger: logger, Now: time.Now,
+		Words: func(code string) string { return adminRoutes.AlertSays(code) }})
+	if err != nil {
+		return err
+	}
+	// What a restore or a reset brought is told to nobody.
+	if replaced != nil {
+		if err := telling.Skip(ctx); err != nil {
+			return err
+		}
+	}
+
 	kioskRoutes, err := kiosk.New(kiosk.Options{
 		Store:     db,
-		Notifier:  notify.Log{Logger: logger},
+		Notifier:  telling,
 		Settings:  live,
 		Now:       time.Now,
 		Version:   build,
@@ -284,11 +299,12 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	if err != nil {
 		return err
 	}
-	adminRoutes, err := admin.New(admin.Options{
+	adminRoutes, err = admin.New(admin.Options{
 		Store:     db,
 		Sources:   sources,
 		M365:      registration,
 		Mail:      mail,
+		Told:      telling.Wake,
 		Passwords: p.passwords,
 		Backup:    backups,
 		System:    desk,
@@ -341,8 +357,9 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 
 	var work sync.WaitGroup
 	work.Go(func() {
-		sched.Run(ctx, logger, time.Minute, jobs(logger, live, db, backups, alerts, desk, registration, adminRoutes.ReadDirectory)...)
+		sched.Run(ctx, logger, time.Minute, jobs(logger, live, db, backups, alerts, desk, registration, adminRoutes.ReadDirectory, telling)...)
 	})
+	work.Go(func() { telling.Follow(ctx) })
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
 	logger.Info("serving", slog.String("version", build), slog.String("socket", p.socket),
@@ -374,7 +391,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 // jobs is everything the scheduler runs. Each brings its state up to now and
 // is safe to run twice, so all of them run at startup and at every tick.
 func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *backup.Service, alerts *web.Alerts, desk *system.Desk,
-	registration *m365.Service, readDirectory func(context.Context) (admin.Directory, error)) []sched.Job {
+	registration *m365.Service, readDirectory func(context.Context) (admin.Directory, error), telling *notify.Service) []sched.Job {
 	var logged time.Time    // when the head of the chain last went to the log
 	var directory time.Time // when the directories are read next
 	return []sched.Job{
@@ -475,6 +492,8 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 			logged = now
 			return nil
 		}},
+		// Last, so that it sees the alerts as the jobs before it left them.
+		{Name: "tell whoever is owed a message", Run: telling.Deliver},
 	}
 }
 

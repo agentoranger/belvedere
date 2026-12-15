@@ -58,7 +58,7 @@ func (h *Handler) saveNotifications(w http.ResponseWriter, r *http.Request, user
 	field := func(name string) string { return strings.TrimSpace(r.PostFormValue(name)) }
 	settings := email.Settings{
 		Way: field("way"), From: field("from"), Host: field("smtp_host"), Security: field("smtp_security"),
-		CA: field("smtp_ca"), User: field("smtp_user"),
+		CA: field("smtp_ca"), User: field("smtp_user"), Alerts: field("alerts"),
 	}
 	// No port is the usual one of the connection; one that is no number is
 	// refused as out of range.
@@ -79,6 +79,8 @@ func (h *Handler) saveNotifications(w http.ResponseWriter, r *http.Request, user
 		h.fail(w, r, err)
 		return
 	}
+	// Whoever tells people starts where the record is now.
+	h.told()
 	done := "Settings saved."
 	if h.mail.On() {
 		done += " Send a test message to see that email leaves."

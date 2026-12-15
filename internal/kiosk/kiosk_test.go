@@ -81,7 +81,7 @@ func build(t *testing.T, nda bool) *fixture {
 		t.Fatal(err)
 	}
 	for _, code := range []string{"NYC", "PIT"} {
-		if err := live.SaveSite(ctx, code, "", "America/New_York"); err != nil {
+		if err := live.SaveSite(ctx, code, "", "America/New_York", ""); err != nil {
 			t.Fatal(err)
 		}
 	}

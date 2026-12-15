@@ -3,6 +3,7 @@
 //
 //	driver idp                          the stand-in for Entra ID, until stopped
 //	driver directory                    the stand-in for Active Directory, until stopped
+//	driver mail                         the stand-in for an SMTP server, until stopped
 //	driver repository                   the repository over HTTP, for whoever asks, until stopped
 //	driver play SCENE KIOSK [ARGUMENT ...]  an admin's browser and a lobby tablet
 //
@@ -37,6 +38,7 @@ import (
 
 	"github.com/agentoranger/belvedere/internal/ldaptest"
 	"github.com/agentoranger/belvedere/internal/oidctest"
+	"github.com/agentoranger/belvedere/internal/smtptest"
 )
 
 // The lab's fixed names. scripts/lab/e2e-builder.sh makes what they point at.
@@ -64,10 +66,12 @@ func main() {
 		repository()
 	case len(os.Args) == 2 && os.Args[1] == "directory":
 		directory()
+	case len(os.Args) == 2 && os.Args[1] == "mail":
+		mailServer()
 	case len(os.Args) >= 4 && os.Args[1] == "play":
 		play(os.Args[2], os.Args[3], os.Args[4:])
 	default:
-		fail("usage: driver idp | driver directory | driver repository | driver play SCENE KIOSK [ARGUMENT ...]")
+		fail("usage: driver idp | driver directory | driver mail | driver repository | driver play SCENE KIOSK [ARGUMENT ...]")
 	}
 }
 
@@ -125,6 +129,17 @@ func idp() {
 	provider.User = entraAdmin
 	provider.Name = "Lab Admin"
 	provider.Permissions = []string{oidctest.GroupMemberReadAll, oidctest.UserReadBasicAll}
+	// Exchange Online lets the registration send as the one mailbox, and
+	// what it takes is kept for the scenes.
+	provider.Mailboxes = map[string]bool{mailFrom: true}
+	go func() {
+		for seen := 0; ; time.Sleep(200 * time.Millisecond) {
+			for _, m := range provider.Mail()[seen:] {
+				took(graphSink, m.To, m.Message)
+				seen++
+			}
+		}
+	}()
 	provider.Certificate = func() []byte {
 		uploaded, err := os.ReadFile(filepath.Join(lab, "state", entraCertificate))
 		if err != nil {
@@ -198,6 +213,72 @@ func directory() {
 		person("nora", "Nora Nobody"),
 	)
 	select {}
+}
+
+// The lab's mail: the name of its SMTP server, which listens on the port of
+// STARTTLS, the mailbox messages are from, the alerts address, the front
+// desk of LAB, and the two files the stand-ins keep what they took in.
+const (
+	mailHost   = "mail.lab.test"
+	mailFrom   = "visitors@lab.test"
+	mailAlerts = "it@lab.test"
+	mailDesk   = "frontdesk@lab.test"
+	smtpSink   = "mail-smtp"
+	graphSink  = "mail-graph"
+)
+
+// taken is a message a stand-in took, as a scene reads it: whom it is for,
+// its subject, and its plain text.
+type taken struct {
+	To, Subject, Text string
+}
+
+// took adds a message a stand-in took to the file the scenes read, a line
+// each.
+func took(sink, to string, message []byte) {
+	subject, text, err := smtptest.Read(message)
+	must(err)
+	line, err := json.Marshal(taken{To: to, Subject: subject, Text: text})
+	must(err)
+	file, err := os.OpenFile(filepath.Join(lab, "state", sink), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	must(err)
+	_, err = file.Write(append(line, '\n'))
+	must(err)
+	must(file.Close())
+}
+
+// told waits for a message that a stand-in took for an address, with a
+// subject that holds some words, and returns it.
+func told(sink, to, subject string) taken {
+	var found taken
+	eventually(2*time.Minute, func() bool {
+		body, _ := os.ReadFile(filepath.Join(lab, "state", sink))
+		for line := range strings.Lines(string(body)) {
+			var m taken
+			if json.Unmarshal([]byte(line), &m) == nil && m.To == to && strings.Contains(m.Subject, subject) {
+				found = m
+				return true
+			}
+		}
+		return false
+	}, func() string { return fmt.Sprintf("no message for %s about %q reached %s", to, subject, sink) })
+	return found
+}
+
+// mailServer serves the stand-in for an SMTP server, over STARTTLS, with a
+// certificate of an authority of its own, which it keeps for the scene that
+// pastes it into the Notifications page. What it takes is kept for the
+// scenes.
+func mailServer() {
+	server, err := smtptest.Start(":587", smtptest.StartTLS, mailHost)
+	must(err)
+	keep("mail-ca.pem", string(server.CA()))
+	for seen := 0; ; time.Sleep(200 * time.Millisecond) {
+		for _, m := range server.Messages()[seen:] {
+			took(smtpSink, m.To[0], m.Data)
+			seen++
+		}
+	}
 }
 
 // browser is one device: an admin's browser, which follows redirects, or a
@@ -538,6 +619,8 @@ func play(scene, kiosk string, args []string) {
 		sources(admin, kiosk)
 	case "first":
 		first(admin, tablet, kiosk, argument)
+	case "told":
+		notices(admin, kiosk)
 	case "ssh":
 		// The key is on the target now: turning the schedule on makes the
 		// first backup within a minute.
@@ -834,6 +917,17 @@ func registration(admin *browser) {
 	say("the kiosk made its certificate, and the tenant takes it once it is uploaded")
 }
 
+// sourcesForm is the Sign-in page's form with both of the lab's directories
+// on.
+func sourcesForm() url.Values {
+	return url.Values{
+		"oidc_on": {"on"}, "oidc_admins": {entraAdmins}, "oidc_hosts": {entraHosts}, "oidc_suggest_LAB": {entraSite},
+		"ldap_on": {"on"}, "ldap_host": {adServer}, "ldap_security": {"ldaps"}, "ldap_ca": {readFile(filepath.Join(lab, "pki", "ca.pem"))},
+		"ldap_bind": {adReader}, "ldap_password": {state("reader-password")}, "ldap_base": {adBase},
+		"ldap_admins": {adAdmins}, "ldap_hosts": {adHosts}, "ldap_suggest_LAB": {adSite},
+	}
+}
+
 // sources turns on both sign-in sources through their page, as an
 // Administrator would, and signs in through each.
 func sources(admin *browser, kiosk string) {
@@ -841,18 +935,10 @@ func sources(admin *browser, kiosk string) {
 	p := newBrowser(kiosk, false).get("/admin/login")
 	want(p.StatusCode == http.StatusOK && !strings.Contains(p.body, "Microsoft"), "a new installation offers a sign-in through Microsoft")
 	registration(admin)
-	form := url.Values{
-		"oidc_on": {"on"}, "oidc_admins": {entraAdmins}, "oidc_hosts": {entraHosts}, "oidc_suggest_LAB": {entraSite},
-		"ldap_on": {"on"}, "ldap_host": {adServer}, "ldap_security": {"ldaps"}, "ldap_ca": {readFile(filepath.Join(lab, "pki", "ca.pem"))},
-		"ldap_bind": {adReader}, "ldap_password": {state("reader-password")}, "ldap_base": {adBase},
-		"ldap_admins": {adAdmins}, "ldap_hosts": {adHosts}, "ldap_suggest_LAB": {adSite},
-	}
+	form := sourcesForm()
 
 	// A directory that does not answer is saved, said, and locks nobody out.
-	wrong := url.Values{}
-	for name, values := range form {
-		wrong[name] = values
-	}
+	wrong := sourcesForm()
 	wrong.Set("ldap_password", "not the reader's password")
 	p = admin.post("/admin/sources", wrong)
 	want(p.StatusCode == http.StatusBadGateway && strings.Contains(p.body, `<p class="problem" role="alert">Settings saved. `) && strings.Contains(p.body, "Active Directory sign-in is unavailable"),
@@ -884,6 +970,104 @@ func sources(admin *browser, kiosk string) {
 	want(p.StatusCode == http.StatusOK && p.Request.URL.Path == "/admin/" && strings.Contains(p.body, `href="/admin/users"`),
 		"the directory Administrator's sign-in ended at %s with %d: %s", p.Request.URL, p.StatusCode, p.body)
 	say("Entra ID and the directory are on, and an Administrator signed in through the directory over LDAPS")
+}
+
+// notices is who is told of what, by both ways out. Through the SMTP
+// server: a test message, the person a Host picked when the guest is
+// entered and again when the guest checks in, and the front desk for a
+// guest who names nobody the site knows. Through Microsoft 365: a test
+// message, the person a walk-in names, and the alerts address when an alert
+// is raised and when it is cleared. It leaves email off and keeps the head
+// of the chain anew, since it wrote to the record.
+func notices(admin *browser, kiosk string) {
+	admin.signIn()
+	sent := func(what string, form url.Values, said string) {
+		p := admin.post("/admin/notifications"+what, form)
+		want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `role="status">`+said), "%s on the Notifications page answers %d: %s", said, p.StatusCode, p.body)
+	}
+	tablet := newBrowser(kiosk, false)
+	name, value, _ := strings.Cut(state("tablet"), "=")
+	tablet.client.Jar.SetCookies(&url.URL{Scheme: "https", Host: kioskHost, Path: "/"},
+		[]*http.Cookie{{Name: name, Value: value, Path: "/", Secure: true}})
+	h, ok := admin.ask()
+	want(ok && h.NDA != 0, "the status route names no agreement: %+v", h)
+	arrive := func(guest, visiting, entry string) {
+		form := map[string]any{"nda": h.NDA, "name": guest, "company": "Flight Research", "email": "", "host": visiting, "purpose": "A review"}
+		if entry == "" {
+			form["us_person"] = true
+		} else {
+			form["expected"] = entry
+		}
+		p := tablet.json(http.MethodPut, "/api/visits/"+visitID(), form)
+		want(p.StatusCode == http.StatusCreated, "the check-in of %s answers %d: %s", guest, p.StatusCode, p.body)
+	}
+
+	// Through the SMTP server, whose authority the page is given.
+	sent("", url.Values{"way": {"smtp"}, "from": {mailFrom}, "smtp_host": {mailHost}, "smtp_security": {"starttls"},
+		"smtp_ca": {state("mail-ca.pem")}, "alerts": {mailAlerts}}, "Settings saved. Send a test message to see that email leaves.")
+	sent("/test", url.Values{"to": {entraAdmin}}, "The test message was sent to "+entraAdmin+".")
+	m := told(smtpSink, entraAdmin, "A test message from")
+	want(strings.Contains(m.Text, "Email is working"), "the test message reads:\n%s", m.Text)
+	p := admin.post("/admin/sites", url.Values{"code": {"LAB"}, "name": {"The Lab"}, "zone": {zone}, "desk": {mailDesk}})
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Site LAB saved."), "giving the site a front desk answers %d: %s", p.StatusCode, p.body)
+
+	// The Host enters a guest for one of the site's people, who is told at
+	// once, and again when the guest checks in.
+	host := newBrowser(kiosk, false)
+	p = host.post("/admin/login", url.Values{"name": {adHost}, "password": {state("directory-password")}})
+	want(p.StatusCode == http.StatusSeeOther, "the directory Host's sign-in answers %d: %s", p.StatusCode, p.body)
+	p = host.get("/admin/expected")
+	day := find(p.body, `name="day" required min="(\d{4}-\d{2}-\d{2})"`, "today on the Expected page")[1]
+	p = host.post("/admin/expected", url.Values{"site": {"LAB"}, "day": {day}, "name": {"Annie Easley"},
+		"company": {"Flight Research"}, "host": {entraOnly}, "purpose": {"A review"}, "us_person": {"yes"}})
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Guest registered. "+entraOnly+" is told by email now, and again when the guest checks in."),
+		"expecting a guest for one of the site's people answers %d: %s", p.StatusCode, p.body)
+	m = told(smtpSink, "dorothy@lab.test", "Annie Easley is scheduled to visit you")
+	want(strings.Contains(m.Text, "Registered by: "+adHostIs) && strings.Contains(m.Text, "Site: The Lab"), "the message of a scheduled guest reads:\n%s", m.Text)
+	p = tablet.get("/api/expected")
+	entry := find(p.body, `\{"id":"([A-Z2-7]{26})","first":"Annie","initial":"E"\}`, "the expected guest on the tablet")[1]
+	arrive("Annie Easley", entraOnly, entry)
+	m = told(smtpSink, "dorothy@lab.test", "Annie Easley has arrived")
+	want(strings.Contains(m.Text, "Registered by: "+adHostIs) && strings.Contains(m.Text, "Company: Flight Research"), "the message of the arrival reads:\n%s", m.Text)
+
+	// A guest who names nobody the site knows is told to its front desk.
+	arrive("Mary Jackson", "Charles Babbage", "")
+	m = told(smtpSink, mailDesk, "Mary Jackson has arrived to visit Charles Babbage")
+	want(strings.Contains(m.Text, "Visiting: Charles Babbage"), "the message to the front desk reads:\n%s", m.Text)
+
+	// Through Microsoft 365, as the one mailbox Exchange Online lets the
+	// registration send as. A walk-in names one of the site's people, whom
+	// both directories know as one.
+	sent("", url.Values{"way": {"graph"}, "from": {mailFrom}, "alerts": {mailAlerts}}, "Settings saved. Send a test message to see that email leaves.")
+	sent("/test", url.Values{"to": {entraAdmin}}, "The test message was sent to "+entraAdmin+".")
+	told(graphSink, entraAdmin, "A test message from")
+	arrive("Christine Darden", "Alan Turing", "")
+	m = told(graphSink, "alan@lab.test", "Christine Darden has arrived")
+	want(strings.Contains(m.Text, "You are told because the guest named you"), "the message to the person a walk-in named reads:\n%s", m.Text)
+
+	// An alert that is raised is mailed to the alerts address at the next
+	// minute, and so is its clearing.
+	wrong := sourcesForm()
+	wrong.Set("ldap_password", "not the reader's password")
+	p = admin.post("/admin/sources", wrong)
+	want(p.StatusCode == http.StatusBadGateway, "a wrong reading password answers %d: %s", p.StatusCode, p.body)
+	admin.until(time.Minute, "with the directory's alert", func(h health) bool { return slices.Contains(h.Alerts, "directory_failed") })
+	m = told(graphSink, mailAlerts, "an alert was raised")
+	want(strings.Contains(m.Text, "Raised: The last read of"), "the message of an alert reads:\n%s", m.Text)
+	p = admin.post("/admin/sources", sourcesForm())
+	want(p.StatusCode == http.StatusOK, "saving the sources again answers %d: %s", p.StatusCode, p.body)
+	admin.until(time.Minute, "without the directory's alert", func(h health) bool { return !slices.Contains(h.Alerts, "directory_failed") })
+	m = told(graphSink, mailAlerts, "an alert was cleared")
+	want(strings.Contains(m.Text, "Cleared: The last read of"), "the message of a cleared alert reads:\n%s", m.Text)
+
+	// Email is off again for the scenes that follow, and no alert stands.
+	sent("", url.Values{"alerts": {mailAlerts}}, "Settings saved.</p>")
+	admin.until(time.Minute, "without alerts", func(h health) bool { return len(h.Alerts) == 0 })
+	p = admin.post("/admin/verify", url.Values{})
+	want(strings.Contains(p.body, "The record is whole"), "the record is not whole:\n%s", p.body)
+	seq, hash := head(p.body)
+	keep("head", fmt.Sprintf("%d %s", seq, hash))
+	say("a person was told of a scheduled guest and of the arrival, a front desk of a guest for nobody it knows, and the alerts address of an alert, by SMTP and through Microsoft 365")
 }
 
 // restore puts the snapshot that reached the backup target into a kiosk

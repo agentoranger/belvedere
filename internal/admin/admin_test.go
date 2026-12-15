@@ -75,6 +75,8 @@ type fixture struct {
 	backups   *backup.Service
 	programs  []string
 	copyFails error
+	// told counts how often whoever tells people was woken.
+	told int
 	// restarts counts how often the service was asked to restart.
 	restarts int
 	// settings are what an Administrator set: two sites, the address, a year.
@@ -208,6 +210,7 @@ func install(t *testing.T, registered bool) *fixture {
 		Sources:   f.sources,
 		M365:      f.m365,
 		Mail:      f.mail,
+		Told:      func() { f.told++ },
 		Passwords: auth.Passwords{Rounds: 1000},
 		Backup:    f.backups,
 		System:    f.system,

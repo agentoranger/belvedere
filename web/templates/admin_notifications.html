@@ -1,5 +1,5 @@
 {{define "content"}}
-<p class="lead">Every message this installation sends leaves from one address, through Microsoft 365 or through an SMTP server. Nothing is ever sent to a guest.</p>
+<p class="lead">Every message this installation sends leaves from one address, through Microsoft 365 or through an SMTP server. The person a guest visits is told when the guest is registered and again when the guest checks in, and the alerts address is told when an alert is raised or cleared. Nothing is ever sent to a guest.</p>
 
 <form method="post" action="/admin/notifications" class="cards" data-guard>
   <div class="flow">
@@ -15,6 +15,8 @@
   <label>From address <input type="email" name="from" value="{{.From}}" maxlength="254" placeholder="visitors@example.com" autocomplete="off" spellcheck="false"></label>
   {{if and (eq .Way "graph") (not .Registered)}}<p class="notice">Microsoft 365 is reached through this installation's registration, which is not set up. Until it is, on the <a href="/admin/m365">Microsoft 365</a> page, no message leaves.</p>{{end}}
   <p class="note">Through Microsoft 365, the address is a mailbox of the tenant, and a shared mailbox needs no license. The registration is given Exchange Online's role Application Mail.Send for that one mailbox. It is not given the Microsoft Graph permission Mail.Send, which would let it send as everyone in the tenant.</p>
+  <label>Alerts address, for whoever looks after this installation <input type="email" name="alerts" value="{{.Alerts}}" maxlength="254" placeholder="it@example.com" autocomplete="off" spellcheck="false"></label>
+  <p class="note">The person visited is one of a site's people, with the address the directory has for them. A guest who names somebody the site has no address for is told to the site's front desk, where the <a href="/admin/sites">Sites</a> page has an address for it. A message is sent within the hour of what it tells, or not at all.</p>
   </section>
 
   <section class="card stack wide">

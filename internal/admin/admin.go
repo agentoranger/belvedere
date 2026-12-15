@@ -100,6 +100,10 @@ type Options struct {
 	M365 *m365.Service
 	// Mail is how this installation's messages leave.
 	Mail *email.Service
+	// Told wakes whoever tells people: once a guest is entered whose person
+	// visited is owed a message, and once how messages leave is saved. None
+	// is nothing to wake.
+	Told func()
 	// Passwords hashes and checks the local accounts' passwords.
 	Passwords auth.Passwords
 	// Settings are what an Administrator set on the staff pages: the sites,
@@ -135,6 +139,7 @@ type Handler struct {
 	sources   *auth.Sources
 	m365      *m365.Service
 	mail      *email.Service
+	told      func()
 	passwords auth.Passwords
 	// faulty names the directories the last read failed for, in the words
 	// of the alert that says so.
@@ -171,6 +176,9 @@ func New(o Options) (*Handler, error) {
 	if o.Mail == nil {
 		return nil, errors.New("admin: no way for a message to leave")
 	}
+	if o.Told == nil {
+		o.Told = func() {}
+	}
 	h := &Handler{
 		store:     o.Store,
 		backup:    o.Backup,
@@ -179,6 +187,7 @@ func New(o Options) (*Handler, error) {
 		sources:   o.Sources,
 		m365:      o.M365,
 		mail:      o.Mail,
+		told:      o.Told,
 		passwords: o.Passwords,
 		byName:    web.NewLimiter(signInsPerName, signInWindow),
 		byAddress: web.NewLimiter(signInsPerAddress, signInWindow),
@@ -427,10 +436,12 @@ var alertWords = map[string]string{
 	web.BackupFailed:            "The last backup failed. See the Backups page.",
 	web.DefaultPassword:         "An Administrator account still has its initial password. It must be changed at the next sign-in.",
 	web.M365CertificateExpiring: "The Microsoft 365 certificate expires within 30 days. Make the next one on the Microsoft 365 page.",
+	web.MailFailed:              "A message could not be sent, and no email leaves until that is put right. Send a test message on the Notifications page to see why.",
 }
 
-// alertSays returns the banner's words for an alert.
-func (h *Handler) alertSays(code string) string {
+// AlertSays returns the banner's words for an alert, which are also the
+// words a message of the alerts has for it.
+func (h *Handler) AlertSays(code string) string {
 	if code != web.DirectoryFailed {
 		return alertWords[code]
 	}
@@ -480,7 +491,7 @@ func (h *Handler) show(w http.ResponseWriter, r *http.Request, code int, name, t
 		v.Notice = h.backup.Notice()
 		v.Undecided = undecided(now)
 		for _, alert := range h.alerts.List() {
-			v.Alerts = append(v.Alerts, h.alertSays(alert))
+			v.Alerts = append(v.Alerts, h.AlertSays(alert))
 		}
 	}
 	err := h.pages.Write(w, code, func(out io.Writer) error {

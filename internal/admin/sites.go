@@ -22,7 +22,7 @@ type sitesPage struct {
 	Rows  []siteRow
 	Zones []string
 	// The form to add a site, as it was sent when it was refused.
-	Code, Name, Zone string
+	Code, Name, Zone, Desk string
 }
 
 // zones are the time zones the page offers by name. Any other zone of the
@@ -74,16 +74,17 @@ func (h *Handler) sitesPage(w http.ResponseWriter, r *http.Request, user store.U
 	h.showSites(w, r, user, http.StatusOK, "", nil)
 }
 
-// saveSite adds a site, or renames one and sets its zone: the form of a
-// site that exists carries its code.
+// saveSite adds a site, or renames one and sets its zone and its front
+// desk's address: the form of a site that exists carries its code.
 func (h *Handler) saveSite(w http.ResponseWriter, r *http.Request, user store.User) {
 	code, name, zone := strings.ToUpper(strings.TrimSpace(r.PostFormValue("code"))), r.PostFormValue("name"), r.PostFormValue("zone")
+	desk := r.PostFormValue("desk")
 	_, known := h.site(code)
-	err := h.settings.SaveSite(r.Context(), code, name, zone)
+	err := h.settings.SaveSite(r.Context(), code, name, zone, desk)
 	if problem, ok := problemOf(err); ok {
 		h.showSites(w, r, user, http.StatusBadRequest, problem, func(p *sitesPage) {
 			if !known {
-				p.Code, p.Name, p.Zone = code, name, zone
+				p.Code, p.Name, p.Zone, p.Desk = code, name, zone, desk
 			}
 		})
 		return

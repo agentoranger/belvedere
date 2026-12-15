@@ -47,10 +47,10 @@ func TestAChangeIsReadBack(t *testing.T) {
 	live, db := load(t)
 	before := live.Get()
 
-	if err := live.SaveSite(ctx, "NYC", "", "America/New_York"); err != nil {
+	if err := live.SaveSite(ctx, "NYC", "", "America/New_York", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := live.SaveSite(ctx, "STL", " Saint   Louis ", " America/Chicago "); err != nil {
+	if err := live.SaveSite(ctx, "STL", " Saint   Louis ", " America/Chicago ", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := live.SaveGeneral(ctx, "Example Aerospace", "https://visitor.example.com/", "90"); err != nil {
@@ -136,15 +136,15 @@ func TestWhatCannotBeASettingIsAProblemInWords(t *testing.T) {
 	ctx := t.Context()
 	live, db := load(t)
 	problems := map[string]error{
-		"a code in small letters": live.SaveSite(ctx, "nyc", "", "America/New_York"),
-		"a code of one letter":    live.SaveSite(ctx, "P", "", "America/New_York"),
-		"a code of nine":          live.SaveSite(ctx, "NEWYORKNY", "", "America/New_York"),
-		"a code with a quote":     live.SaveSite(ctx, `P"H`, "", "America/New_York"),
-		"no zone":                 live.SaveSite(ctx, "NYC", "", ""),
-		"the server's own zone":   live.SaveSite(ctx, "NYC", "", "Local"),
-		"a zone that is none":     live.SaveSite(ctx, "NYC", "", "America/Gotham"),
-		"a long name":             live.SaveSite(ctx, "NYC", strings.Repeat("n", MaxName+1), "UTC"),
-		"a name with a bell":      live.SaveSite(ctx, "NYC", "New\aYork", "UTC"),
+		"a code in small letters": live.SaveSite(ctx, "nyc", "", "America/New_York", ""),
+		"a code of one letter":    live.SaveSite(ctx, "P", "", "America/New_York", ""),
+		"a code of nine":          live.SaveSite(ctx, "NEWYORKNY", "", "America/New_York", ""),
+		"a code with a quote":     live.SaveSite(ctx, `P"H`, "", "America/New_York", ""),
+		"no zone":                 live.SaveSite(ctx, "NYC", "", "", ""),
+		"the server's own zone":   live.SaveSite(ctx, "NYC", "", "Local", ""),
+		"a zone that is none":     live.SaveSite(ctx, "NYC", "", "America/Gotham", ""),
+		"a long name":             live.SaveSite(ctx, "NYC", strings.Repeat("n", MaxName+1), "UTC", ""),
+		"a name with a bell":      live.SaveSite(ctx, "NYC", "New\aYork", "UTC", ""),
 		"a name that is no text":  live.SaveGeneral(ctx, "Example\xff", "", ""),
 		"a welcome with a bell":   live.SaveWelcome(ctx, "Wel\acome"),
 		"a heading with a bell":   live.SaveHeading(ctx, "Agree\ament"),
@@ -173,15 +173,15 @@ func TestWhatCannotBeASettingIsAProblemInWords(t *testing.T) {
 
 	// There is room for fifty sites.
 	for i := range MaxSites {
-		if err := live.SaveSite(ctx, fmt.Sprintf("S%02d", i), "", "UTC"); err != nil {
+		if err := live.SaveSite(ctx, fmt.Sprintf("S%02d", i), "", "UTC", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
 	var problem Problem
-	if err := live.SaveSite(ctx, "ONEMORE", "", "UTC"); !errors.As(err, &problem) {
+	if err := live.SaveSite(ctx, "ONEMORE", "", "UTC", ""); !errors.As(err, &problem) {
 		t.Errorf("a site past the limit: %v", err)
 	}
-	if err := live.SaveSite(ctx, "S00", "Renamed", "UTC"); err != nil {
+	if err := live.SaveSite(ctx, "S00", "Renamed", "UTC", ""); err != nil {
 		t.Errorf("renaming a site at the limit: %v", err)
 	}
 }

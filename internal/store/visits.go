@@ -57,7 +57,10 @@ func (s *Store) tx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 // The detail's salt is made here. ndaVersion is the version the guest was
 // shown, and has to be the current one. expected is the id of the expected
 // guest the form was filled in from, or empty: that row is removed in the
-// transaction that stores the visit.
+// transaction that stores the visit. Where a Host picked the person visited
+// for that guest and the guest names the same person, who was picked is
+// kept beside the visit, outside the record, for whoever tells them of the
+// arrival.
 //
 // answered says that the guest answered the US person question, and the
 // detail holds that answer. A guest who was not asked has the answer their
@@ -81,12 +84,17 @@ func (s *Store) CheckIn(ctx context.Context, k Kiosk, d visit.Detail, ndaVersion
 		if !current.Valid || current.Int64 != ndaVersion {
 			return ErrStaleNDA
 		}
+		// Whom the entry names as the person visited, and who entered it.
+		var picked Person
+		var enteredBy string
 		if expected != "" || !answered {
 			// What the host entered ahead, for the guest the entry names. An
 			// entry that is gone, or is another name's, gives nothing.
 			var us sql.NullBool
 			var email sql.NullString
-			err := tx.QueryRowContext(ctx, "SELECT us_person, email FROM expected_guest WHERE id = ? AND site = ? AND name = ?", expected, k.Site, d.Name).Scan(&us, &email)
+			err := tx.QueryRowContext(ctx, `SELECT us_person, email, host, host_mail, host_upn, host_entra, entered_by
+				FROM expected_guest WHERE id = ? AND site = ? AND name = ?`, expected, k.Site, d.Name).
+				Scan(&us, &email, &picked.Name, &picked.Mail, &picked.UPN, &picked.Entra, &enteredBy)
 			switch {
 			case err != nil && !errors.Is(err, sql.ErrNoRows):
 				return err
@@ -120,6 +128,13 @@ func (s *Store) CheckIn(ctx context.Context, k Kiosk, d visit.Detail, ndaVersion
 		})
 		if err != nil {
 			return err
+		}
+		// A person is picked where the entry holds more of them than a name.
+		if picked.Name == d.Host && picked != (Person{Name: picked.Name}) {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO visit_person (visit_id, name, mail, upn, entra, entered_by, at)
+				VALUES (?, ?, ?, ?, ?, ?, ?)`, d.VisitID, picked.Name, picked.Mail, picked.UPN, picked.Entra, enteredBy, formatTime(now)); err != nil {
+				return fmt.Errorf("keep the person visited: %w", err)
+			}
 		}
 		if expected != "" {
 			if _, err := tx.ExecContext(ctx, "DELETE FROM expected_guest WHERE id = ? AND site = ?", expected, k.Site); err != nil {
