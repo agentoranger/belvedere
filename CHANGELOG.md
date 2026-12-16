@@ -29,11 +29,12 @@ What each release changed, for whoever runs a kiosk. The newest release is first
 - **Notifications:** A user that Teams rejects because the app is not installed for them does not delay other notifications and raises no alert. The page shows the number of users Teams rejected in the last seven days. While Teams is unreachable or rejects Belvedere, an alert banner is shown, the alert email address is notified, email delivery continues, and delivery is retried every minute.
 - **Notifications:** A notification is sent within one hour of the event or discarded, and nothing from a period while email was disabled is sent later. A message the server rejects for its recipient is skipped. While the server is unreachable or rejects Belvedere, no email is sent, an alert banner is shown on every Administrator's pages, and delivery is retried every minute.
 - **Expected Guests:** The Host is selected from the people at the site. The form lists each person by name with their username or email address, so that two people with the same name can be distinguished, and the list shows the selected Host. A name that matches no one at the site is saved as entered. A name that matches two people is rejected until one is selected from the list.
-- **Users:** Every account shows its email address. A directory account has the directory's address, synchronized daily. A local account has the address an Administrator enters when adding the account or in the User Accounts table.
+- **Users:** Every account shows its email address. A directory account has the directory's address, synchronized daily. A local account has the address an Administrator enters when adding the account or under Edit in the User Accounts table.
 - **Authentication:** Entra ID has a suggestion group per site, by object ID, whose members that site's kiosk suggests as hosts. A site with a suggestion group in both directories suggests the members of both, and a person in both once.
 
 ### Changed
 
+- **Account:** The current password or a verification code can be checked 5 times in 10 minutes on the Account page, the same limit as at sign-in. The limit was 20. A new password that is rejected for its length or because the two entries differ does not count.
 - **Staff pages:** All staff pages, messages and notification emails use standard administrative terminology. Three pages are renamed: Sign-in is now Authentication, Verify is now Visit Log Integrity (Integrity in the navigation), and Your Account is now Account. The navigation groups are Check-in, Data, Access, Integrations, General and System; Check-in was Lobby, Data was Record and General was Installation. Page addresses are unchanged.
 - **Expected Guests:** The employee a guest visits is labeled Host on every form, list, export and message.
 - **Authentication:** Entra ID assigns roles by membership of two groups, entered by object ID, as Active Directory does. Nested group members are included, and a member of both groups is an Administrator.
@@ -63,12 +64,16 @@ What each release changed, for whoever runs a kiosk. The newest release is first
 - **Updates:** Last Update shows when the update ended, in the date format of the other pages. Next scheduled update and its random delay are separate lines.
 - **Updates:** Check for updates ends with Update check completed when it finds a release that failed previously. It ended with a failure before, although the check itself had succeeded.
 - **Dashboard, Users:** The Dashboard list shows a visit of today by its time and an earlier visit by its date. The Users list shows the date of the last sign-in. The visit record and the log have the full time.
-- **Users:** The new password field and Set are shown for local accounts only.
+- **Users:** Edit, which opens the email address and the new password of an account, is shown for local accounts only.
+- **Users:** The User Accounts table is redesigned and fits a window 1,366 pixels wide without scrolling sideways. A role or a Host's sites are saved as soon as they change, and the table's Save button is removed. The username, sign-in method, email address and last sign-in are listed under the account's name. Two-factor shows On with a Reset button, or Off. Disable and Enable take one click. Edit opens the email address and a new password field beside the row.
+- **Users:** The table has a search box that filters accounts by name, username, or email address. A change made in a filtered table keeps the filter.
 - **Log:** A sign-out is logged with the account that signed out.
 - **Provisioning:** The messages of `provision.sh` about a certificate without its key, a mismatched pair, an unknown time zone and a failed first update are shorter.
 
 ### Fixed
 
+- **Check-in:** A check-in could wait up to the lock wait time (5 seconds by default) when Verify, the integrity check, or a large export ran in the same minute. The checkpoint that caused the wait ran every minute; it now runs only after visit details are purged.
+- **Database:** Compact reported file sizes as if the write-ahead log had been emptied when it was still in use. It now reports that the log was in use and that Checkpoint completes the operation.
 - **Sites:** Add site with the code of an existing site overwrote that site's name and time zone. The form now rejects an existing code.
 - **Service:** A fault in a scheduled job, for example while processing a response from a directory, could end the service at every start. The job is now logged as failed and run again one minute later.
 - **Authentication:** A connection to Active Directory ends when the request that opened it ends.
