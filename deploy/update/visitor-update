@@ -19,6 +19,14 @@
 # notes for a person, and on a line of its own each alert the run raises.
 # Everything it writes as it goes is in a second file there, which the
 # Updates page shows while the run works, and is added to the log at its end.
+#
+# What the run writes is read by an Administrator on that page, in a console
+# that holds 80 characters on a small screen, so no line of the run's own
+# passes 60 behind its time. A line a step, a step as what is being done
+# (Building v1.2.3), an outcome as a sentence (Built v1.2.3 in 40 seconds.),
+# a release by its tag, and the step a run stopped at headed ERROR. The
+# run's last line is one of four, which the page takes for its end: Update
+# completed, Update failed, Update check completed, Update check failed.
 set -eu
 umask 022
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -31,7 +39,21 @@ certificate=/etc/visitor/tls/cert.pem
 mode=${1:-}
 # A look is a run that acts on nothing it finds.
 look=
-[ "$mode" != --check ] || look=1
+kind='Update'
+case $mode in
+--check)
+  look=1
+  kind='Update check'
+  headline="$kind started"
+  ;;
+--now) headline="$kind started (manual)" ;;
+--scheduled) headline="$kind started (scheduled)" ;;
+'') headline="$kind started (processor level changed)" ;;
+*)
+  echo 'usage: visitor-update [--now | --check | --scheduled [MINUTES]]' >&2
+  exit 2
+  ;;
+esac
 repo=$state/repo.git
 url=https://github.com/agentoranger/belvedere.git
 if [ -f /etc/visitor/repository ]; then
@@ -87,17 +109,16 @@ say() {
 
 # A scheduled run waits a random time first, so that the installations of
 # one release do not all reach the mirrors at once: up to the minutes the
-# schedule names, and up to half an hour where it is given none.
-case $mode in
---now | --check) ;;
-*)
+# schedule names, and up to half an hour where it is given none. No other
+# run waits: one asked for by hand is watched, and the one that builds for
+# another processor has a service that does not start.
+if [ "$mode" = --scheduled ]; then
   delay=${2:-30}
   case $delay in
   '' | *[!0-9]*) delay=30 ;;
   esac
   [ "$delay" -eq 0 ] || sleep $(($(od -An -N2 -tu2 /dev/urandom) % (delay * 60)))
-  ;;
-esac
+fi
 
 # One run at a time: a run started by hand never meets a scheduled one.
 # Root's minute run holds the same lock for a moment each minute, and for
@@ -109,7 +130,8 @@ exec 9>/run/visitor-update.lock
 waited=0
 until flock -n 9; do
   if [ "$waited" -ge 300 ]; then
-    say 'another run is under way'
+    # The page shows the other run's output: this line is the log's alone.
+    say 'Another update is in progress. Nothing done.'
     exit 0
   fi
   waited=$((waited + 2))
@@ -125,7 +147,7 @@ exec >>"$state/log" 2>&1
 # a step that stops it needs no handling of its own.
 failed=1
 expiring=
-step='starting'
+step='Starting'
 notes=''
 
 note() {
@@ -139,7 +161,7 @@ finish() {
   # megabytes that would fill the disk the next run needs.
   rm -rf "$work"
   if [ -n "$step" ]; then
-    say "the run did not get past: $step"
+    say "ERROR: Failed step: $step"
   fi
   # A look leaves the outcome of the last run as it is.
   if [ -z "$look" ]; then
@@ -147,7 +169,7 @@ finish() {
       date '+%Y-%m-%d %H:%M:%S %z'
       printf '%s' "$notes"
       if [ -n "$step" ]; then
-        echo "the run did not get past: $step"
+        echo "Failed step: $step."
       fi
       if [ -n "$failed" ]; then
         echo update_failed
@@ -160,14 +182,14 @@ finish() {
     mv -f "$state/status.new" "$state/status"
   fi
   # The page takes this line for the end of the run.
-  say "the run ended, $([ -n "$failed" ] && echo 'failed' || echo 'well')"
+  say "$kind $([ -n "$failed" ] && echo 'failed' || echo 'completed')"
   cat "$state/log" >>/var/log/visitor-update.log
 }
 trap finish EXIT
 # The shell runs that at its own exit and not at a signal's: a stop of the
 # container in the middle of a run is an exit like any other.
 trap 'exit 1' HUP INT TERM
-say "the run starts ($*)"
+say "$headline"
 
 # begin WHAT: names the step the run is at, for whoever watches it and for
 # the outcome, should the run stop there.
@@ -232,7 +254,6 @@ restart() {
 # run, which writes it down: the one the web server is held to, where an
 # Administrator held it to names; else localhost, which a web server that
 # answers every name answers too.
-begin 'read the name to ask under'
 host=
 if [ -f /etc/visitor/web/host ]; then
   host=$(head -n 1 /etc/visitor/web/host | tr -cd 'A-Za-z0-9.-')
@@ -243,34 +264,46 @@ fi
 # server and starts this run on its schedule. The first run of an
 # installation gives it its line in root's crontab here.
 if [ -z "$look" ] && ! crontab -l 2>/dev/null | grep -q '/usr/local/bin/visitor system'; then
-  begin 'see to the minute run'
+  begin 'Installing the system task'
   {
     crontab -l 2>/dev/null || true
     echo '*	*	*	*	*	/usr/local/bin/visitor system'
   } | crontab -
-  note 'added the minute run to root'\''s crontab'
+  note 'System task added to the root crontab.'
 fi
 
 # The certificate comes first: its alert has to survive a run that stops.
-begin 'check the certificate'
+begin 'Checking the TLS certificate'
 if ! openssl x509 -in "$certificate" -noout -checkend $((30 * 86400)) >/dev/null; then
   expiring=1
-  note "the certificate ends within 30 days: $(openssl x509 -in "$certificate" -noout -enddate 2>&1)"
+  # A file that cannot be read has said why in the line above, and does not
+  # stop the run: the alert is what there is to say of it.
+  if ends=$(openssl x509 -in "$certificate" -noout -enddate 2>/dev/null); then
+    note "TLS certificate expires ${ends#notAfter=}."
+  else
+    note 'TLS certificate cannot be read.'
+  fi
 fi
 
 # A look asks what an upgrade would bring, and brings nothing. Whether an
 # upgrade put another Caddy in the program's place is told by the file, not
 # by reading it: its 60 MB, read twice, would cost every run two thirds of a
 # second.
-begin "$([ -n "$look" ] && echo 'look for newer packages' || echo 'upgrade the packages')"
+begin "$([ -n "$look" ] && echo 'Checking for package upgrades' || echo 'Upgrading system packages')"
 caddy_was=$(stat -c '%i %s %Y' /usr/sbin/caddy)
-apk update
+# What the mirrors were asked for is not the run's to tell: what is
+# upgraded is, and what went wrong.
+apk update --quiet
 apk upgrade --available ${look:+--simulate}
 if [ "$(stat -c '%i %s %Y' /usr/sbin/caddy)" != "$caddy_was" ]; then
   # Started again here and now: a run that stops further down would leave
   # the old program serving, and the next run would see nothing to do.
-  note 'the Caddy package changed'
-  rc-service caddy restart 9>&- || true
+  # Whether it serves is the health check's to say.
+  if rc-service caddy restart 9>&-; then
+    note 'Web server upgraded and restarted.'
+  else
+    note 'Web server upgraded. Its restart failed.'
+  fi
 fi
 # What a release is built with, which the name of its folder ends in: the Go
 # package and, on x86-64, this processor's level.
@@ -283,7 +316,7 @@ level=$(processor_level)
 # anyone may read is read over HTTPS and needs no key. One that is read
 # over SSH is read with the deploy key and with nothing else of root's,
 # from a host whose key is known. Nothing is ever asked for at a prompt.
-begin 'fetch the repository'
+begin 'Fetching the repository'
 [ -d "$repo" ] || git init --quiet --bare "$repo"
 if [ -f /etc/visitor/deploy_key ]; then
   GIT_SSH_COMMAND="ssh -F none -i /etc/visitor/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes \
@@ -307,7 +340,7 @@ fi
 # The target: the highest release tag on main that is higher than the
 # running release and did not fail here before. A tag that is on no commit
 # of main is not a release, whoever pushed it.
-begin 'pick the target'
+begin 'Selecting the release'
 running=
 if [ -L "$releases/current" ]; then
   running=$(basename "$(readlink "$releases/current")")
@@ -319,7 +352,7 @@ for tag in $(git -C "$repo" tag --list 'v*' --merged refs/heads/main |
   grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1.2,1nr -k2,2nr -k3,3nr); do
   higher "$tag" "$running_tag" || break
   if failed_before "$tag"; then
-    note "$tag failed here before and is not tried again"
+    note "$tag failed previously and is skipped."
     skipped=1
     continue
   fi
@@ -331,38 +364,41 @@ done
 # of another level than the release was built for does the same.
 if [ -z "$target" ] && [ -n "$running" ] && [ "${running##*-}" != "$go" ]; then
   if failed_before "$running_tag" "$go"; then
-    note "$running_tag built with $go failed here before and is not tried again"
+    note "$running_tag ($go) failed previously and is skipped."
     skipped=1
   else
     target=$running_tag
   fi
 fi
 if [ -z "$target" ] && [ -z "$running" ]; then
-  note 'main holds no release tag to build'
+  note 'No release found in the repository.'
   exit 1
 fi
+say "Installed: ${running:-none}"
 
 if [ -z "$target" ]; then
-  begin 'check the service'
+  begin 'Checking the service'
   if ! healthy "${running%-*}"; then
-    note "$running does not answer healthy"
+    note "$running_tag failed its health check."
     exit 1
   fi
-  note "$running is running, and there is nothing newer to build"
+  note "No newer release. $running_tag is running."
 elif [ -n "$look" ]; then
   if [ "$target" = "$running_tag" ]; then
-    say "$target would be built again, with $go"
+    say "Rebuild available: $target with $go."
   else
-    say "$target is there to build: Update now brings it"
+    say "Update available: $target."
   fi
+  say 'Select Update now to install it.'
 else
   # Built from a clean export and nothing else: no module is downloaded
   # (GOPROXY=off), no other Go is fetched (GOTOOLCHAIN=local), and with cgo
   # off the build runs no code of the modules it compiles. The build user
   # reaches nothing of the service's.
-  begin "build $target"
+  begin "Building $target"
   commit=$(git -C "$repo" rev-parse --short=12 "$target^{commit}")
   name=$target-$commit-$go
+  say "Build: $name"
   rm -rf "$work"
   install -d -o visitor-build -g visitor-build -m 0700 "$work" "$work/src" "$work/out" \
     "$work/home/.config/go/telemetry"
@@ -381,9 +417,9 @@ else
     GOCACHE=$work/cache GOPATH=$work/go ${level:+GOAMD64=$level} \
     go build -v -trimpath -ldflags '-s -w -X main.version=$target -X main.commit=$commit' \
     -o $work/out/visitor ./cmd/visitor"
-  note "built $name in $(($(date +%s) - started)) seconds"
+  note "Built $target in $(($(date +%s) - started)) seconds."
 
-  begin "install $name"
+  begin "Installing $target"
   rm -rf "${releases:?}/$name"
   install -d -m 0755 "$releases/$name"
   install -m 0755 "$work/out/visitor" "$releases/$name/visitor"
@@ -397,7 +433,7 @@ else
     "caddy validate --config $releases/$name/Caddyfile --adapter caddyfile" 2>&1); then
     printf '%s\n' "$refusal"
     rm -rf "${releases:?}/$name"
-    note "Caddy refuses the configuration of $name"
+    note "Web server configuration of $target is invalid."
     exit 1
   fi
   # Neither does a script the shell cannot read: the proof below starts the
@@ -407,16 +443,16 @@ else
     if ! refusal=$(sh -n "$releases/$name/$script" 2>&1); then
       printf '%s\n' "$refusal"
       rm -rf "${releases:?}/$name"
-      note "the shell refuses $script of $name"
+      note "Script $script of $target has a syntax error."
       exit 1
     fi
   done
 
-  begin "switch to $name"
+  begin "Starting $target"
   switch "$name"
   restart "${running:-$name}" "$name"
   if healthy "$target-$commit"; then
-    note "$name is running"
+    note "$target is running."
     # The release before this one stays, and every older one goes.
     for old in "$releases"/v*; do
       case $(basename "$old") in
@@ -425,30 +461,35 @@ else
       esac
     done
   elif [ -z "$running" ]; then
-    note "$name did not answer healthy, and there is no release to return to"
+    note "$target failed its health check."
+    note 'No earlier release to restore.'
     exit 1
   else
-    note "$name did not answer healthy"
-    begin "return to $running"
+    note "$target failed its health check."
+    begin "Rolling back to $running_tag"
     switch "$running"
     restart "$name" "$running"
     rm -rf "${releases:?}/$name"
     if healthy "${running%-*}"; then
       # Only a higher tag, or for a rebuild another Go, is tried after this.
       echo "$target $go" >>"$state/failed"
-      note "$running is running again, and $target built with $go is recorded as failed"
+      note "Rolled back to $running_tag."
+      note "$target ($go) is marked as failed."
       # The way back was gone: what the run did not get past is the release.
-      step="switch to $name"
+      step="Starting $target"
     else
       # The release that ran until now fails the same check, so the cause
       # is a system package. That has no automatic way back.
-      note "$running does not answer healthy either: a system package is the cause"
+      note "$running_tag also failed its health check."
+      note 'A system package is the likely cause.'
     fi
     exit 1
   fi
 fi
 
 # A release that failed stays an alert until a higher one runs: the newest
-# code is not what is serving. A look ends with the word a run would.
+# code is not what is serving, and the run ends as failed. A look raises
+# nothing: one that got here has done what it was asked.
 step=
 failed=$skipped
+[ -z "$look" ] || failed=

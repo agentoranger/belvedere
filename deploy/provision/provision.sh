@@ -175,7 +175,7 @@ if [ -f "$seed/cert.pem" ] || [ -f "$seed/key.pem" ] || [ -f /etc/visitor/tls/ce
   pair_key=/etc/visitor/tls/key.pem
   if [ -f "$seed/cert.pem" ]; then pair_cert=$seed/cert.pem; fi
   if [ -f "$seed/key.pem" ]; then pair_key=$seed/key.pem; fi
-  { [ -f "$pair_cert" ] && [ -f "$pair_key" ]; } || die 'the certificate needs its key, and the key its certificate: cert.pem and key.pem'
+  { [ -f "$pair_cert" ] && [ -f "$pair_key" ]; } || die 'cert.pem and key.pem are both required'
   # Each side is read by itself: two files that cannot be read are no pair,
   # and a key under a password is refused and not asked about.
   cert_key=$(openssl x509 -in "$pair_cert" -noout -pubkey 2>/dev/null) ||
@@ -184,7 +184,7 @@ if [ -f "$seed/cert.pem" ] || [ -f "$seed/key.pem" ] || [ -f /etc/visitor/tls/ce
     die 'key.pem is not a private key in PEM without a password'
   [ "$(printf '%s\n' "$cert_key" | openssl pkey -pubin -outform DER | sha256sum)" = \
     "$(printf '%s\n' "$key_key" | openssl pkey -pubin -outform DER | sha256sum)" ] ||
-    die 'cert.pem and key.pem are not one pair: the key belongs to another certificate'
+    die 'cert.pem and key.pem do not match'
   seeded cert.pem /etc/visitor/tls/cert.pem root:caddy 0640
   seeded key.pem /etc/visitor/tls/key.pem root:caddy 0640
 else
@@ -243,7 +243,7 @@ fi
 zone=$(sed -n 's/^VISITOR_SITES=[^=]*=\([^,]*\).*/\1/p' /etc/visitor/visitor.env)
 if [ -n "$zone" ]; then
   [ -f "/usr/share/zoneinfo/$zone" ] ||
-    die "VISITOR_SITES in visitor.env names a time zone that Alpine does not know"
+    die 'VISITOR_SITES in visitor.env names an unknown time zone'
   before=$changes
   link "/usr/share/zoneinfo/$zone" /etc/localtime
   if [ "$changes" != "$before" ] && rc-service crond status >/dev/null 2>&1; then
@@ -276,7 +276,7 @@ update=$releases/current/visitor-update
 [ -x "$update" ] || update=$here/../update/visitor-update
 if ! sh "$update" --now; then
   tail -n 30 /var/log/visitor-update.log >&2
-  die 'the update run failed: the lines above are the end of /var/log/visitor-update.log'
+  die 'the update run failed: /var/log/visitor-update.log ends as above'
 fi
 
 enabled crond

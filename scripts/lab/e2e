@@ -299,7 +299,7 @@ story_updates() {
   play still
   play health v0.1.0 none
   build_peak=$(in_kiosk 'cat /sys/fs/cgroup/memory.peak')
-  build_seconds=$(in_kiosk "sed -n 's/.*built v0\.1\.0.* in \([0-9]*\) seconds/\1/p' /var/log/visitor-update.log")
+  build_seconds=$(in_kiosk "sed -n 's/.*Built v0\.1\.0 in \([0-9]*\) seconds.*/\1/p' /var/log/visitor-update.log")
   measure build_peak "$build_peak"
   measure build_seconds "$build_seconds"
   in_kiosk 'run-parts --test /etc/periodic/daily' | grep -q visitor-update ||
@@ -323,17 +323,19 @@ story_updates() {
 
   step 'the next run does not build it again, and the alert stays'
   in_kiosk "$update --now" || no 'the update run fails with nothing to do'
-  [ "$(in_kiosk 'grep -c "built v0\.2\.0" /var/log/visitor-update.log')" = 1 ] || no 'v0.2.0 was built a second time'
-  in_kiosk 'grep -q "v0\.2\.0 failed here before and is not tried again" /var/log/visitor-update.log' ||
+  [ "$(in_kiosk 'grep -c "Built v0\.2\.0" /var/log/visitor-update.log')" = 1 ] || no 'v0.2.0 was built a second time'
+  in_kiosk 'grep -q "v0\.2\.0 failed previously and is skipped" /var/log/visitor-update.log' ||
     no 'the run does not say that it left v0.2.0 alone'
   # A look goes the way that run went: it says what the run said, line for
-  # line, but for the name of the step that would have upgraded.
+  # line, but for the name of the step that would have upgraded and for its
+  # last line: the run ends as failed, for the release it left alone, and
+  # the look has only looked.
   said() {
     in_kiosk "sed -n -e 1d -e 's/^[0-9-]* [0-9:]* //p' /var/lib/visitor-update/log"
   }
   ran=$(said)
   in_kiosk "$update --check" || no 'a look fails with nothing to do'
-  [ "$(said | sed 's/^look for newer packages$/upgrade the packages/')" = "$ran" ] ||
+  [ "$(said | sed -e 's/^Checking for package upgrades$/Upgrading system packages/' -e 's/^Update check completed$/Update failed/')" = "$ran" ] ||
     no 'a look and a run with nothing to do do not go the same way'
   play health v0.1.0 update_failed
 
@@ -509,7 +511,7 @@ story_restore() {
   # memory, which shows that a release builds in it.
   kiosk_up short
   provision
-  small_seconds=$(in_kiosk "sed -n 's/.*built v0\.2\.1.* in \([0-9]*\) seconds/\1/p' /var/log/visitor-update.log")
+  small_seconds=$(in_kiosk "sed -n 's/.*Built v0\.2\.1 in \([0-9]*\) seconds.*/\1/p' /var/log/visitor-update.log")
   measure small_seconds "$small_seconds"
   # This kiosk's certificate ends in ten days, which the update run flags.
   play health v0.2.1 certificate_expiring,default_password
@@ -554,7 +556,7 @@ story_bare() {
     no 'the bare kiosk does not follow the repository it was cloned from'
   in_kiosk 'test ! -e /etc/visitor/deploy_key' || no 'the bare kiosk holds a deploy key'
   # Its own update run reads the repository again, and finds nothing newer.
-  in_kiosk '/etc/periodic/daily/visitor-update --now && grep -q "nothing newer to build" /var/lib/visitor-update/status' ||
+  in_kiosk '/etc/periodic/daily/visitor-update --now && grep -q "No newer release" /var/lib/visitor-update/status' ||
     no 'the bare kiosk cannot run its update'
   in_kiosk 'curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz' | grep -q '"alerts":\["default_password"\]' ||
     no 'the bare kiosk does not answer healthy'

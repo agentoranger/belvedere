@@ -295,7 +295,7 @@ func TestTheServicesSide(t *testing.T) {
 	for name, body := range map[string]string{
 		StatusFile: `{"serial":1,"at":"2026-12-10T10:00:00Z","caddy":"v2.11.9","problem":"refused"}`,
 		ServedFile: string(certificate),
-		UpdateFile: "2026-12-10 02:11:40 -0800\nbuilt v0.4.0 in 35 seconds\n\nv0.4.0 is running\n",
+		UpdateFile: "2026-12-10 02:11:40 -0800\nBuilt v0.4.0 in 35 seconds.\n\nv0.4.0 is running.\n",
 	} {
 		if err := os.WriteFile(filepath.Join(answers, name), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
@@ -307,7 +307,7 @@ func TestTheServicesSide(t *testing.T) {
 	if leaf, chain := desk.Served(); leaf == nil || !leaf.Equal(bundle.Leaf) || len(chain) != 0 {
 		t.Error("the served certificate")
 	}
-	if notes, err := desk.UpdateNotes(); err != nil || len(notes) != 3 || notes[2] != "v0.4.0 is running" {
+	if notes, err := desk.UpdateNotes(); err != nil || len(notes) != 3 || notes[2] != "v0.4.0 is running." {
 		t.Errorf("the update's notes: %q, %v", notes, err)
 	}
 	// Notes that are a link out of the folder are not followed, and are no
@@ -381,27 +381,27 @@ func TestWhereARunStands(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	output("12:00:01 fetch the repository\n", time.Second)
-	if p := desk.Progress(now); !p.Busy || p.Starting || p.Output != "12:00:01 fetch the repository" {
+	output("12:00:01 Fetching the repository\n", time.Second)
+	if p := desk.Progress(now); !p.Busy || p.Starting || p.Output != "12:00:01 Fetching the repository" {
 		t.Errorf("under way: %+v", p)
 	}
-	output("12:00:01 fetch the repository\n12:00:09 "+RunEnded+", well\n", time.Second)
-	if p := desk.Progress(now); p.Busy || p.Starting || !strings.Contains(p.Output, "fetch the repository") {
+	output("12:00:01 Fetching the repository\n12:00:09 Update completed\n", time.Second)
+	if p := desk.Progress(now); p.Busy || p.Starting || !strings.Contains(p.Output, "Fetching the repository") {
 		t.Errorf("ended: %+v", p)
 	}
 	// A run that wrote more than is shown is shown by its end, and has ended.
-	long := strings.Repeat("12:00:02 a line of the build\n", MaxFile/20) + "12:00:09 " + RunEnded + ", failed\n"
+	long := strings.Repeat("12:00:02 a line of the build\n", MaxFile/20) + "12:00:09 Update failed\n"
 	output(long, time.Second)
-	if p := desk.Progress(now); p.Busy || len(p.Output) > MaxFile || !strings.HasPrefix(p.Output, "12:00:02 a line") || !strings.HasSuffix(p.Output, RunEnded+", failed") {
+	if p := desk.Progress(now); p.Busy || len(p.Output) > MaxFile || !strings.HasPrefix(p.Output, "12:00:02 a line") || !strings.HasSuffix(p.Output, "Update failed") {
 		t.Errorf("a long run: busy %v, %d bytes", p.Busy, len(p.Output))
 	}
-	output("12:00:01 fetch the repository\n", Silence+time.Second)
+	output("12:00:01 Fetching the repository\n", Silence+time.Second)
 	if p := desk.Progress(now); p.Busy || p.Output == "" {
 		t.Errorf("silent without an end: %+v", p)
 	}
 	// Asked for again: the next run is on its way, and what the last wrote
 	// is not shown as its own.
-	output("12:00:01 fetch the repository\n12:00:09 "+RunEnded+", well\n", time.Second)
+	output("12:00:01 Fetching the repository\n12:00:09 Update completed\n", time.Second)
 	if err := desk.UpdateNow(); err != nil {
 		t.Fatal(err)
 	}
@@ -417,9 +417,22 @@ func TestTheUpdateRunWritesWhatTheServiceReads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`exec >>"$state/` + OutputFile + `"`, `say "` + RunEnded + `, `, `>"$state/` + UpdateFile + `.new"`} {
+	for _, want := range []string{`exec >>"$state/` + OutputFile + `"`, `kind='Update'`, `kind='Update check'`,
+		`say "$kind $([ -n "$failed" ] && echo 'failed' || echo 'completed')"`, `>"$state/` + UpdateFile + `.new"`} {
 		if !strings.Contains(string(script), want) {
 			t.Errorf("deploy/update/visitor-update lacks %s", want)
+		}
+	}
+	// The four endings of a run, and the two a release before 0.17 wrote,
+	// whose script is what brings this release in. A line that only holds
+	// such words is a line of the run.
+	for line, want := range map[string]bool{
+		"12:00:09 Update completed": true, "12:00:09 Update failed": true, "12:00:09 Update check completed": true, "12:00:09 Update check failed": true,
+		"12:00:09 the run ended, well": true, "12:00:09 the run ended, failed": true, "12:00:09 Update started (manual)": false,
+		"12:00:09 Built v1.2.3 in 40 seconds.": false, "12:00:09 ERROR: Failed step: Starting v1.2.3": false, "vendor/Update completed.go": false, "": false,
+	} {
+		if Ended(line) != want {
+			t.Errorf("Ended(%q) is %v", line, !want)
 		}
 	}
 }

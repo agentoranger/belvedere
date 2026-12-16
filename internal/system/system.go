@@ -44,7 +44,7 @@ type Option struct {
 // server prefers them: the post-quantum hybrid, then the classical groups
 // from the fastest to the slowest.
 var Groups = []Option{
-	{"x25519mlkem768", "X25519 with ML-KEM-768", "Recommended. Post-quantum hybrid. Supported by current versions of Chrome, Edge, Firefox, and Safari."},
+	{"x25519mlkem768", "X25519 with ML-KEM-768", "Recommended. Post-quantum hybrid. Supported by current browsers."},
 	{"x25519", "X25519", "Classical. Fast. Supported by all current browsers."},
 	{"secp256r1", "P-256", "For clients that do not support X25519."},
 	{"secp384r1", "P-384", "Slower. Required by some compliance profiles."},
@@ -392,9 +392,18 @@ const (
 	OutputFile = "log"
 )
 
-// RunEnded is in the line an update run ends its output with. A run whose
-// output lacks it is under way, or stopped without a word.
-const RunEnded = "the run ended"
+// runEnded is what the line an update run ends its output with ends in,
+// behind its time: one of the four a run of this release writes, or of the
+// two a run of a release before 0.17 wrote, which is the run that brings
+// this release in. A run whose output lacks it is under way, or stopped
+// without a word.
+var runEnded = []string{" Update completed", " Update failed", " Update check completed", " Update check failed",
+	" the run ended, well", " the run ended, failed"}
+
+// Ended reports whether a line of an update run's output is its last.
+func Ended(line string) bool {
+	return slices.ContainsFunc(runEnded, func(end string) bool { return strings.HasSuffix(line, end) })
+}
 
 // Silence is how long a run that is under way goes without writing a line,
 // at the very most: its longest quiet step is the minute it waits for a
@@ -692,7 +701,7 @@ func (d *Desk) Progress(now time.Time) Progress {
 	// The output is still the run's before, or this run's: then the run is
 	// under way until it wrote its end, or went silent.
 	before := info.ModTime().Before(status.Started)
-	writing := !before && !strings.Contains(last, RunEnded) && now.Sub(info.ModTime()) < Silence
+	writing := !before && !Ended(last) && now.Sub(info.ModTime()) < Silence
 	p.Busy = p.Busy || writing || before && starting
 	p.Starting = p.Busy && (!writing || p.Output == "")
 	if p.Starting {
