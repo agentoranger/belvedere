@@ -390,7 +390,7 @@ story_day() {
   play sources
   play first "$target"
 
-  step 'who is told: a scheduled guest, an arrival and an alert, by SMTP and through Microsoft 365'
+  step 'who is told: a scheduled guest, an arrival and an alert, by SMTP, through Microsoft 365 and in Teams'
   play told
 
   step 'the web server takes its choices and its certificate from the staff pages'

@@ -210,26 +210,35 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		answer = &yes
 	}
 	// Whoever enters their own guest is not told of it: they are told when
-	// the guest arrives. And while email is off, nobody is owed a message,
-	// then or once it is on.
-	self := person.Mail != "" && strings.EqualFold(person.Mail, user.Mail)
-	on := h.mail.On()
+	// the guest arrives. And a way that is off, or does not reach the
+	// person, owes them nothing, then or once it is on.
+	self := person.Mail != "" && strings.EqualFold(person.Mail, user.Mail) || person.Entra != "" && user.Is(store.SourceOIDC, person.Entra)
+	byMail := h.mail.On() && person.Mail != ""
+	byTeams := h.teams() && (person.Entra != "" || person.UPN != "")
 	entered, err := h.store.Expect(r.Context(), store.Expected{
 		Site: site.Code, Day: form.Day, Name: detail.Name, Company: detail.Company, Email: detail.Email,
-		Host: detail.Host, Person: person, Purpose: detail.Purpose, USPerson: answer, EnteredBy: user.Name, Told: self || !on,
+		Host: detail.Host, Person: person, Purpose: detail.Purpose, USPerson: answer, EnteredBy: user.Name, Told: self || !byMail, ToldTeams: self || !byTeams,
 	}, h.now())
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
 	web.Note(r.Context(), slog.String("expected", entered.ID), slog.String("site", entered.Site))
-	said := "Guest registered."
+	said, how := "Guest registered.", ""
 	switch {
-	case !on || person.Mail == "":
+	case byMail && byTeams:
+		how = "by email and in Teams"
+	case byMail:
+		how = "by email"
+	case byTeams:
+		how = "in Teams"
+	}
+	switch {
+	case how == "":
 	case self:
-		said += " You are told by email when the guest checks in."
+		said += " You are told " + how + " when the guest checks in."
 	default:
-		said += " " + person.Name + " is told by email now, and again when the guest checks in."
+		said += " " + person.Name + " is told " + how + " now, and again when the guest checks in."
 		h.told()
 	}
 	h.showExpected(w, r, user, http.StatusOK, said, nil)

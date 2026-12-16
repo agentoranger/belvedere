@@ -275,7 +275,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	// Who is told of a guest, and of the alerts. The words of an alert are
 	// the staff pages' own, which are made after this.
 	var adminRoutes *admin.Handler
-	telling, err := notify.New(notify.Options{Store: db, Mail: mail, Settings: live, Alerts: alerts, Logger: logger, Now: time.Now,
+	telling, err := notify.New(notify.Options{Store: db, Mail: mail, M365: registration, Settings: live, Alerts: alerts, Logger: logger, Now: time.Now,
 		Words: func(code string) string { return adminRoutes.AlertSays(code) }})
 	if err != nil {
 		return err
@@ -305,6 +305,8 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 		M365:      registration,
 		Mail:      mail,
 		Told:      telling.Wake,
+		Teams:     telling.TeamsOn,
+		Missed:    telling.Missed,
 		Passwords: p.passwords,
 		Backup:    backups,
 		System:    desk,

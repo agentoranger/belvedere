@@ -351,6 +351,14 @@ func (s *Service) Registration() (issuer, client string, ok bool) {
 	return login + "/" + s.settings.Tenant + "/v2.0", s.settings.ClientID, true
 }
 
+// HasTeams reports whether a person can be told in Teams: the registration
+// is entered, has its certificate, and its cloud's Teams is known.
+func (s *Service) HasTeams() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.settings.entered() && s.current != nil && s.settings.teams() != ""
+}
+
 // Certificates returns the certificate the registration proves itself with
 // and the one that waits to take its place, each nil where there is none.
 func (s *Service) Certificates() (current, next *x509.Certificate) {

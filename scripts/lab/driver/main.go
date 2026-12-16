@@ -140,6 +140,18 @@ func idp() {
 			}
 		}
 	}()
+	// The Teams app is installed for the lab's admin and for one of the
+	// site's people, as a setup policy of the tenant would have it, and
+	// what Teams takes is kept for the scenes.
+	provider.Installed = map[string]bool{entraAdmin: true, "alan@lab.test": true}
+	go func() {
+		for seen := 0; ; time.Sleep(200 * time.Millisecond) {
+			for _, activity := range provider.Activities()[seen:] {
+				record(teamsSink, activity)
+				seen++
+			}
+		}
+	}()
 	provider.Certificate = func() []byte {
 		uploaded, err := os.ReadFile(filepath.Join(lab, "state", entraCertificate))
 		if err != nil {
@@ -217,7 +229,8 @@ func directory() {
 
 // The lab's mail: the name of its SMTP server, which listens on the port of
 // STARTTLS, the mailbox messages are from, the alerts address, the front
-// desk of LAB, and the two files the stand-ins keep what they took in.
+// desk of LAB, and the files the stand-ins keep what they took in: two of
+// messages, and one of the notifications in Teams.
 const (
 	mailHost   = "mail.lab.test"
 	mailFrom   = "visitors@lab.test"
@@ -225,6 +238,7 @@ const (
 	mailDesk   = "frontdesk@lab.test"
 	smtpSink   = "mail-smtp"
 	graphSink  = "mail-graph"
+	teamsSink  = "teams-told"
 )
 
 // taken is a message a stand-in took, as a scene reads it: whom it is for,
@@ -233,18 +247,41 @@ type taken struct {
 	To, Subject, Text string
 }
 
-// took adds a message a stand-in took to the file the scenes read, a line
+// record adds what a stand-in took to the file the scenes read, a line
 // each.
-func took(sink, to string, message []byte) {
-	subject, text, err := smtptest.Read(message)
-	must(err)
-	line, err := json.Marshal(taken{To: to, Subject: subject, Text: text})
+func record(sink string, taken any) {
+	line, err := json.Marshal(taken)
 	must(err)
 	file, err := os.OpenFile(filepath.Join(lab, "state", sink), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	must(err)
 	_, err = file.Write(append(line, '\n'))
 	must(err)
 	must(file.Close())
+}
+
+// took records a message a stand-in took.
+func took(sink, to string, message []byte) {
+	subject, text, err := smtptest.Read(message)
+	must(err)
+	record(sink, taken{To: to, Subject: subject, Text: text})
+}
+
+// noted waits for a notification the tenant's Teams took for a person, of
+// a kind and, where one is named, about a guest, and returns it.
+func noted(person, kind, guest string) oidctest.Activity {
+	var found oidctest.Activity
+	eventually(2*time.Minute, func() bool {
+		body, _ := os.ReadFile(filepath.Join(lab, "state", teamsSink))
+		for line := range strings.Lines(string(body)) {
+			var a oidctest.Activity
+			if json.Unmarshal([]byte(line), &a) == nil && a.Person == person && a.Kind == kind && (guest == "" || a.Values["guest"] == guest) {
+				found = a
+				return true
+			}
+		}
+		return false
+	}, func() string { return fmt.Sprintf("no notification of the kind %s for %s reached Teams", kind, person) })
+	return found
 }
 
 // told waits for a message that a stand-in took for an address, with a
@@ -886,11 +923,11 @@ func first(admin, tablet *browser, kiosk, target string) {
 
 // registration sets up the kiosk's one registration with Microsoft 365
 // through its page, as an Administrator would: the tenant in a cloud of the
-// stand-in's two addresses, a certificate made on the kiosk, and its upload,
-// before which the tenant gives the kiosk nothing.
+// stand-in's three addresses, a certificate made on the kiosk, and its
+// upload, before which the tenant gives the kiosk nothing.
 func registration(admin *browser) {
 	p := admin.post("/admin/m365", url.Values{
-		"cloud": {"other"}, "tenant": {entraTenant}, "client": {entraClient}, "login": {entraAddress}, "graph": {entraAddress + "/graph"},
+		"cloud": {"other"}, "tenant": {entraTenant}, "client": {entraClient}, "login": {entraAddress}, "graph": {entraAddress + "/graph"}, "teams": {entraAddress + "/teams"},
 	})
 	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `role="status">Settings saved.</p>`) && strings.Contains(p.body, "No certificate has been made"),
 		"saving the registration answers %d: %s", p.StatusCode, p.body)
@@ -977,8 +1014,11 @@ func sources(admin *browser, kiosk string) {
 // entered and again when the guest checks in, and the front desk for a
 // guest who names nobody the site knows. Through Microsoft 365: a test
 // message, the person a walk-in names, and the alerts address when an alert
-// is raised and when it is cleared. It leaves email off and keeps the head
-// of the chain anew, since it wrote to the record.
+// is raised and when it is cleared. In Teams, beside that email: a test
+// notification, the person a walk-in names, and a person the app is not
+// installed for, who is counted and told by email all the same. It leaves
+// email and Teams off and keeps the head of the chain anew, since it wrote
+// to the record.
 func notices(admin *browser, kiosk string) {
 	admin.signIn()
 	sent := func(what string, form url.Values, said string) {
@@ -1060,14 +1100,45 @@ func notices(admin *browser, kiosk string) {
 	m = told(graphSink, mailAlerts, "an alert was cleared")
 	want(strings.Contains(m.Text, "Cleared: The last read of"), "the message of a cleared alert reads:\n%s", m.Text)
 
-	// Email is off again for the scenes that follow, and no alert stands.
+	// In Teams, beside the email. The kiosk hands out the app for its
+	// registration, and the test notification goes to whoever asks: an
+	// Administrator who signed in through Microsoft.
+	p = admin.get("/admin/m365/teams.zip")
+	want(p.StatusCode == http.StatusOK && strings.HasPrefix(p.body, "PK"), "the Teams app answers %d", p.StatusCode)
+	sent("", url.Values{"way": {"graph"}, "from": {mailFrom}, "alerts": {mailAlerts}, "teams": {"on"}}, "Settings saved. Send a test message to see that email leaves.")
+	p = admin.post("/admin/notifications/teams", url.Values{})
+	want(p.StatusCode == http.StatusBadRequest && strings.Contains(p.body, "This account is not one Teams knows"), "a local account's test notification answers %d: %s", p.StatusCode, p.body)
+	entra := newBrowser(kiosk, true)
+	entra.signInWithMicrosoft()
+	p = entra.post("/admin/notifications/teams", url.Values{})
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `role="status">The test notification was sent to your Teams.`), "the test notification answers %d: %s", p.StatusCode, p.body)
+	noted(entraAdmin, "testNotification", "")
+
+	// A walk-in names one of the site's people, who is told both ways. The
+	// app is not installed for the next person named: the email reaches
+	// her, Teams refuses her, and that is counted and raises nothing.
+	arrive("Katherine Johnson", "Alan Turing", "")
+	a := noted("alan@lab.test", "guestArrived", "Katherine Johnson")
+	want(a.Topic == "The Lab" && strings.Contains(a.Preview, "Katherine Johnson of Flight Research checked in at The Lab"), "the notification of an arrival reads: %+v", a)
+	told(graphSink, "alan@lab.test", "Katherine Johnson has arrived")
+	arrive("Gladys West", entraOnly, "")
+	told(graphSink, "dorothy@lab.test", "Gladys West has arrived")
+	eventually(time.Minute, func() bool {
+		p = admin.get("/admin/notifications")
+		return strings.Contains(p.body, "Teams refused a notification for 1 person in the last week")
+	}, func() string { return "the Notifications page does not count the person Teams refused:\n" + p.body })
+	h, ok = admin.ask()
+	want(ok && len(h.Alerts) == 0, "a person Teams refused raised an alert: %+v", h)
+
+	// Email and Teams are off again for the scenes that follow, and no
+	// alert stands.
 	sent("", url.Values{"alerts": {mailAlerts}}, "Settings saved.</p>")
 	admin.until(time.Minute, "without alerts", func(h health) bool { return len(h.Alerts) == 0 })
 	p = admin.post("/admin/verify", url.Values{})
 	want(strings.Contains(p.body, "The record is whole"), "the record is not whole:\n%s", p.body)
 	seq, hash := head(p.body)
 	keep("head", fmt.Sprintf("%d %s", seq, hash))
-	say("a person was told of a scheduled guest and of the arrival, a front desk of a guest for nobody it knows, and the alerts address of an alert, by SMTP and through Microsoft 365")
+	say("a person was told of a scheduled guest and of the arrival, a front desk of a guest for nobody it knows, and the alerts address of an alert, by SMTP and through Microsoft 365, and a person was told in Teams")
 }
 
 // restore puts the snapshot that reached the backup target into a kiosk

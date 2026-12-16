@@ -85,6 +85,10 @@ type Settings struct {
 	// Alerts is the address that is told when the installation's alerts
 	// change, or empty where nobody is.
 	Alerts string `json:"alerts"`
+	// Teams is true where people are told in Teams as well, through the
+	// registration with Microsoft 365. It is kept here, with everything else
+	// of who is told how, and no message of this package depends on it.
+	Teams bool `json:"teams,omitempty"`
 }
 
 // Problem is why a setting an Administrator entered is not stored, in words

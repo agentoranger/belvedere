@@ -445,6 +445,10 @@ func (p *Provider) notify(w http.ResponseWriter, r *http.Request) {
 	if !p.allowed(w, r) {
 		return
 	}
+	if p.Busy {
+		refuseGraph(w, http.StatusTooManyRequests, "TooManyRequests", "Too many requests.")
+		return
+	}
 	named := r.PathValue("person")
 	var person *Member
 	for _, group := range p.Groups {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -54,17 +55,44 @@ func (s *Store) ForgetArrivals(ctx context.Context, before time.Time) error {
 	return err
 }
 
-// Untold lists the expected guests entered since a time whose person
-// visited has an address and was not sent the message that the guest is
-// scheduled, the oldest entry first.
-func (s *Store) Untold(ctx context.Context, since time.Time) ([]Expected, error) {
-	return s.expected(ctx, "WHERE host_told = '' AND host_mail <> '' AND entered_at >= ? ORDER BY entered_at, id", formatTime(since))
+// The ways a person is told.
+const (
+	ByMail  = "mail"
+	ByTeams = "teams"
+)
+
+// told returns, for a way, the column that holds when an entry's person was
+// told that way, and what an entry has to hold of the person for the way to
+// reach them.
+func told(way string) (column, reaches string, err error) {
+	switch way {
+	case ByMail:
+		return "host_told", "host_mail <> ''", nil
+	case ByTeams:
+		return "host_told_teams", "(host_entra <> '' OR host_upn <> '')", nil
+	}
+	return "", "", fmt.Errorf("store: %q is no way a person is told", way)
 }
 
-// Told stores that the message of an expected guest is settled: sent, or
-// refused for that address. An entry that is gone meanwhile is no error.
-func (s *Store) Told(ctx context.Context, id string, now time.Time) error {
-	_, err := s.write.ExecContext(ctx, "UPDATE expected_guest SET host_told = ? WHERE id = ?", formatTime(now), id)
+// Untold lists the expected guests entered since a time whose person
+// visited a way reaches and was not told that way that the guest is
+// scheduled, the oldest entry first.
+func (s *Store) Untold(ctx context.Context, way string, since time.Time) ([]Expected, error) {
+	column, reaches, err := told(way)
+	if err != nil {
+		return nil, err
+	}
+	return s.expected(ctx, "WHERE "+column+" = '' AND "+reaches+" AND entered_at >= ? ORDER BY entered_at, id", formatTime(since))
+}
+
+// Told stores that a way's message of an expected guest is settled: sent,
+// or refused for that person. An entry that is gone meanwhile is no error.
+func (s *Store) Told(ctx context.Context, way, id string, now time.Time) error {
+	column, _, err := told(way)
+	if err != nil {
+		return err
+	}
+	_, err = s.write.ExecContext(ctx, "UPDATE expected_guest SET "+column+" = ? WHERE id = ?", formatTime(now), id)
 	return err
 }
 

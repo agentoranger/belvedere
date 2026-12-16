@@ -12,8 +12,9 @@ The steps are the same in every cloud. Commercial and GCC tenants use the Entra 
 | `GroupMember.Read.All` | Microsoft Graph, application | Entra ID sign-in and sync | Who is in a group. No group's content. |
 | `User.ReadBasic.All` | Microsoft Graph, application | Entra ID sign-in and sync | The name, the sign-in name and the address of a person. Nothing else of them. |
 | `Application Mail.Send` | Exchange Online, a role with a scope of one mailbox | Email through Microsoft 365 | Sending as that one mailbox. No other mailbox, and reading none. |
+| `TeamsActivity.Send.User` | Teams, a right of the Teams app, given by installing the app for a person | Notifications in Teams | A notification in the activity feed of that person. It reads nothing, and reaches nobody the app is not installed for. |
 
-It never needs, and should never be given: `Directory.Read.All`, `User.Read.All`, `Group.Read.All`, `User.Read` or any other delegated permission, `offline_access`, the Microsoft Graph permission `Mail.Send`, which allows sending as every mailbox of the tenant, or a client secret.
+It never needs, and should never be given: `Directory.Read.All`, `User.Read.All`, `Group.Read.All`, `User.Read` or any other delegated permission, `offline_access`, the Microsoft Graph permission `Mail.Send`, which allows sending as every mailbox of the tenant, the Microsoft Graph permission `TeamsActivity.Send`, which allows a notification to everyone of the tenant, or a client secret.
 
 ## 1. Register the application
 
@@ -107,6 +108,29 @@ Test-ServicePrincipalAuthorization -Identity 11111111-1111-1111-1111-11111111111
 A new grant takes between 30 minutes and two hours to apply, though the test of step 4 shows it at once. Until then the test message answers that Microsoft refused to send as the mailbox. The Microsoft 365 page does not list this role, since no token names it: the test message is the check.
 
 Open the test message in each mail reader the organization uses, on a computer and on a phone, in light and in dark. A message carries the logo only where the logo of the light pages is a PNG or a GIF of at most 200 KB. Some readers show a picture inside a message only after it is allowed, and the organization's name stands in its place until then.
+
+## Notifications in Teams
+
+Skip this where nobody is to be told in Teams. A person is told by a notification under Activity in Teams, with a banner, and by email as well where email is on.
+
+The right to notify is not a permission of Microsoft Graph either. It belongs to a Teams app that Belvedere makes for its registration, and a person gives it by having the app installed, which a Teams administrator does for them. Nothing is added under API permissions, and nothing is consented to in Entra ID.
+
+1. On Belvedere's Microsoft 365 page choose Download the Teams app. The file names the registration, so it is downloaded after step 2 of the setup and again if the application ID ever changes.
+2. As a Teams administrator, open the Teams admin center (`admin.teams.microsoft.com`; for GCC High `admin.teams.microsoft.us`), and under Teams apps, Manage apps, upload the file as a new app of the organization. The app is named Belvedere. Custom apps have to be allowed for the organization, in the org-wide app settings of the same page.
+3. Under Teams apps, Setup policies, add Belvedere to the Installed apps of a policy that the people to be told have: the global policy for everyone, or a policy of their own for a group of them. Only they can be told in Teams.
+4. Wait. A setup policy can take some hours to reach a person, and a day in a large tenant.
+5. In Belvedere open Notifications, choose Tell people in Teams, and save. Then, signed in with Microsoft as yourself, choose Send a test notification to my Teams.
+
+What the test answers:
+
+- Sent: look under Activity in Teams, on a computer and on a phone.
+- Teams refused the notification for you: the app is not installed for you yet. See that the policy of step 3 is yours, and wait.
+- Teams does not know your account: the account you signed in with is not one of this tenant's Teams.
+- Microsoft refused the notification, with another word: the app was not uploaded for this registration, or the tenant does not let an app take rights from the people it is installed for. Teams has a setting for that, the resource-specific consent of apps, which has to be on for personal apps.
+
+The Notifications page counts the people Teams refused a notification for in the last week. They are the people of step 3 the policy has not reached, or does not hold. Each of them is told by email all the same, where email is on.
+
+A phone shows a notification only where the tenant's Teams allows it for the organization's own apps. Try the test on a phone before relying on it.
 
 ## One person, one account
 

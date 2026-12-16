@@ -91,7 +91,7 @@ func TestAnEntrySaysWhetherItsMessageIsOwed(t *testing.T) {
 	pat := Person{Name: "Pat Smith", Mail: "pat@example.com"}
 	enter := func(name string, person Person, told bool, at time.Time) Expected {
 		t.Helper()
-		e, err := f.Expect(ctx, Expected{Site: f.kiosk.Site, Day: "2026-12-11", Name: name, Host: "Pat Smith", Person: person, Purpose: "Meeting", EnteredBy: "Hal Host", Told: told}, at)
+		e, err := f.Expect(ctx, Expected{Site: f.kiosk.Site, Day: "2026-12-11", Name: name, Host: "Pat Smith", Person: person, Purpose: "Meeting", EnteredBy: "Hal Host", Told: told, ToldTeams: true}, at)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -105,7 +105,7 @@ func TestAnEntrySaysWhetherItsMessageIsOwed(t *testing.T) {
 
 	names := func(since time.Time) (list []string) {
 		t.Helper()
-		untold, err := f.Untold(ctx, since)
+		untold, err := f.Untold(ctx, ByMail, since)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -124,7 +124,7 @@ func TestAnEntrySaysWhetherItsMessageIsOwed(t *testing.T) {
 		t.Errorf("owed within three hours: %v", got)
 	}
 	for _, e := range []Expected{owed, old} {
-		if err := f.Told(ctx, e.ID, t0); err != nil {
+		if err := f.Told(ctx, ByMail, e.ID, t0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -135,11 +135,58 @@ func TestAnEntrySaysWhetherItsMessageIsOwed(t *testing.T) {
 	if err := f.RemoveExpected(ctx, later.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Told(ctx, later.ID, t0); err != nil {
+	if err := f.Told(ctx, ByMail, later.ID, t0); err != nil {
 		t.Errorf("telling of an entry that is gone: %v", err)
 	}
+	// In Teams a person is reached by their name there, with or without an
+	// address, and each way keeps its own word of an entry.
+	inTeams := func() (list []string) {
+		t.Helper()
+		untold, err := f.Untold(ctx, ByTeams, t0.Add(-3*time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range untold {
+			list = append(list, e.Name)
+		}
+		return list
+	}
+	if got := inTeams(); len(got) != 0 {
+		t.Errorf("owed in Teams, of entries made as told there: %v", got)
+	}
+	// A minute apart, so that the oldest is the first.
+	for i, e := range []Expected{
+		{Name: "Eve Entra", Person: Person{Name: "Pat Smith", Entra: "0b1f"}},
+		{Name: "Fay Named", Person: Person{Name: "Pat Smith", UPN: "pat@example.com"}},
+		{Name: "Guy Nobody", Person: Person{Name: "Pat Smith", Mail: "pat@example.com"}},
+	} {
+		e.Site, e.Day, e.Host, e.Purpose, e.EnteredBy, e.Told = f.kiosk.Site, "2026-12-11", "Pat Smith", "Meeting", "Hal Host", true
+		if _, err := f.Expect(ctx, e, t0.Add(time.Duration(i)*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := inTeams(); len(got) != 2 || got[0] != "Eve Entra" || got[1] != "Fay Named" {
+		t.Errorf("owed in Teams: %v", got)
+	}
+	if entries, err := f.Untold(ctx, ByTeams, t0.Add(-3*time.Hour)); err != nil {
+		t.Fatal(err)
+	} else if err := f.Told(ctx, ByTeams, entries[0].ID, t0); err != nil {
+		t.Fatal(err)
+	}
+	if got := inTeams(); len(got) != 1 || got[0] != "Fay Named" {
+		t.Errorf("owed in Teams once one was told: %v", got)
+	}
+	if got := names(t0.Add(-3 * time.Hour)); len(got) != 0 {
+		t.Errorf("owed by email after the entries for Teams: %v", got)
+	}
+	if _, err := f.Untold(ctx, "pigeon", t0); err == nil {
+		t.Error("a way that is none was asked without an error")
+	}
+	if err := f.Told(ctx, "pigeon", owed.ID, t0); err == nil {
+		t.Error("a way that is none was told without an error")
+	}
 	// Told or not, an entry is listed as it was.
-	if list, err := f.ExpectedGuests(ctx, nil); err != nil || len(list) != 4 {
+	if list, err := f.ExpectedGuests(ctx, nil); err != nil || len(list) != 7 {
 		t.Errorf("the entries: %+v, %v", list, err)
 	}
 }

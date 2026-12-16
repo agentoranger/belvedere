@@ -72,6 +72,8 @@ type Provider struct {
 	// Installed are the people the registration's Teams app is installed
 	// for, by their user principal names in small letters.
 	Installed map[string]bool
+	// Busy is true while Teams answers that it is asked too often.
+	Busy bool
 
 	// The ways the next ID token can be wrong, for the tests of each check.
 	Audience  string // in place of the client's id

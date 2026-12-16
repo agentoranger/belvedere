@@ -86,7 +86,7 @@ func TestWhoIsToldIsSetOnThePages(t *testing.T) {
 	}
 	owed := func() (names []string) {
 		t.Helper()
-		list, err := f.store.Untold(ctx, f.now.Add(-1))
+		list, err := f.store.Untold(ctx, store.ByMail, f.now.Add(-1))
 		if err != nil {
 			t.Fatal(err)
 		}

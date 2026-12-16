@@ -30,8 +30,9 @@ type Expected struct {
 	Purpose string
 	// Told is true, when an entry is made, where the person visited is not
 	// owed the message that the guest is scheduled: they entered the guest
-	// themselves.
-	Told bool
+	// themselves, or nobody is told by email then. ToldTeams is the same of
+	// the notification in Teams.
+	Told, ToldTeams bool
 	// USPerson is the host's answer to the US person question, where the
 	// host gave one: the guest is then not asked it. Nil leaves the question
 	// to the guest.
@@ -85,14 +86,16 @@ func (s *Store) Expect(ctx context.Context, e Expected, now time.Time) (Expected
 	if e.USPerson != nil {
 		us = *e.USPerson
 	}
-	told := ""
-	if e.Told {
-		told = formatTime(now)
+	when := func(told bool) string {
+		if told {
+			return formatTime(now)
+		}
+		return ""
 	}
-	_, err := s.write.ExecContext(ctx, `INSERT INTO expected_guest (`+expectedColumns+`, host_told)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := s.write.ExecContext(ctx, `INSERT INTO expected_guest (`+expectedColumns+`, host_told, host_told_teams)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		e.ID, e.Site, e.Day, e.Name, e.Company, e.Host, e.Purpose, e.EnteredBy, formatTime(now), us, textOrNull(e.Email),
-		e.Person.Mail, e.Person.UPN, e.Person.Entra, told)
+		e.Person.Mail, e.Person.UPN, e.Person.Entra, when(e.Told), when(e.ToldTeams))
 	return e, err
 }
 

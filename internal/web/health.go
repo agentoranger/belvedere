@@ -23,6 +23,9 @@ const (
 	M365CertificateExpiring = "m365_certificate_expiring"
 	// A message could not be sent, and none leaves until that is put right.
 	MailFailed = "mail_failed"
+	// A notification could not be sent to Teams, and none leaves until that
+	// is put right.
+	TeamsFailed = "teams_failed"
 )
 
 // Alerts is the set of alerts that are raised now. The zero value is ready.

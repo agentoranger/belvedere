@@ -5,6 +5,7 @@ import (
 	"context"
 	"io/fs"
 	"log/slog"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,8 @@ import (
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/email"
+	"github.com/agentoranger/belvedere/internal/m365"
+	"github.com/agentoranger/belvedere/internal/oidctest"
 	"github.com/agentoranger/belvedere/internal/settings"
 	"github.com/agentoranger/belvedere/internal/smtptest"
 	"github.com/agentoranger/belvedere/internal/store"
@@ -34,12 +37,15 @@ const (
 )
 
 // fixture is the service over a database of two sites, one with a front
-// desk's address, and a mail server that takes what leaves.
+// desk's address, a mail server that takes what leaves, and a tenant with
+// a Teams.
 type fixture struct {
 	t       *testing.T
 	store   *store.Store
 	live    *settings.Live
 	mail    *email.Service
+	m365    *m365.Service
+	tenant  *oidctest.Provider
 	server  *smtptest.Server
 	alerts  *web.Alerts
 	service *Service
@@ -84,16 +90,43 @@ func setup(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 
-	root, err := os.OpenRoot(t.TempDir())
+	// The tenant, and a registration in it with the certificate it was
+	// given.
+	const tenant, client = "5f0f5a4e-0a44-4f2e-9d0c-1d3b6c7e8f90", "9b1c2d3e-4f50-4a6b-8c7d-0e1f2a3b4c5d"
+	if f.tenant, err = oidctest.New(tenant, client, ""); err != nil {
+		t.Fatal(err)
+	}
+	cloud := httptest.NewTLSServer(f.tenant.Handler())
+	t.Cleanup(cloud.Close)
+	f.tenant.Base = cloud.URL
+	pair, err := oidctest.Credential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.tenant.Certificate = func() []byte { return pair }
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "m365"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "m365", "credential.pem"), pair, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { root.Close() })
+	if f.m365, err = m365.Open(m365.Options{Root: root, Client: cloud.Client()}); err != nil || f.m365.Fault() != nil {
+		t.Fatal(err, f.m365.Fault())
+	}
+	if err := f.m365.Save(m365.Settings{Cloud: m365.Other, Tenant: tenant, ClientID: client, Login: f.tenant.Login(), Graph: f.tenant.Graph(), Teams: f.tenant.Teams()}); err != nil {
+		t.Fatal(err)
+	}
 	templates, err := fs.Sub(frontend.Files, "templates")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.mail, err = email.Open(email.Options{Root: root, Templates: templates, Now: func() time.Time { return f.now }}); err != nil {
+	if f.mail, err = email.Open(email.Options{Root: root, M365: f.m365, Templates: templates, Now: func() time.Time { return f.now }}); err != nil {
 		t.Fatal(err)
 	}
 	if f.server, err = smtptest.Start("127.0.0.1:0", smtptest.StartTLS); err != nil {
@@ -103,7 +136,7 @@ func setup(t *testing.T) *fixture {
 	f.email(it)
 
 	f.service, err = New(Options{
-		Store: f.store, Mail: f.mail, Settings: f.live, Alerts: f.alerts, Now: func() time.Time { return f.now },
+		Store: f.store, Mail: f.mail, M365: f.m365, Settings: f.live, Alerts: f.alerts, Now: func() time.Time { return f.now },
 		Words:  func(code string) string { return "Words of " + code + "." },
 		Logger: slog.New(slog.NewJSONHandler(f.logs, nil)),
 	})
@@ -406,7 +439,7 @@ func TestAWayOutThatFailsHoldsTheLine(t *testing.T) {
 	if got := f.took(&seen); len(got) != 1 || got[0].subject != "Bob Two has arrived" || len(f.alerts.List()) != 0 {
 		t.Errorf("after a refused address: %+v, alerts %v", got, f.alerts.List())
 	}
-	if untold, err := f.store.Untold(ctx, f.now.Add(-Fresh)); err != nil || len(untold) != 0 {
+	if untold, err := f.store.Untold(ctx, store.ByMail, f.now.Add(-Fresh)); err != nil || len(untold) != 0 {
 		t.Errorf("an entry whose address was refused is still owed: %+v, %v", untold, err)
 	}
 	logs := f.logs.String()

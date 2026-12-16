@@ -240,6 +240,11 @@ func refusal(status int, code, detail string) error {
 func (s *Service) send(request *http.Request, into any) (int, error) {
 	response, err := s.client.Do(request)
 	if err != nil {
+		// The error names the address asked, which can hold a person's name
+		// in the directory: what went wrong is kept, and the address is not.
+		if asked, is := errors.AsType[*url.Error](err); is {
+			err = fmt.Errorf("%s: %w", asked.Op, asked.Err)
+		}
 		return 0, unavailable(err)
 	}
 	defer response.Body.Close()

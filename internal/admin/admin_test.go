@@ -75,8 +75,9 @@ type fixture struct {
 	backups   *backup.Service
 	programs  []string
 	copyFails error
-	// told counts how often whoever tells people was woken.
-	told int
+	// told counts how often whoever tells people was woken, and missed is
+	// for how many people it says Teams refused a notification.
+	told, missed int
 	// restarts counts how often the service was asked to restart.
 	restarts int
 	// settings are what an Administrator set: two sites, the address, a year.
@@ -211,6 +212,8 @@ func install(t *testing.T, registered bool) *fixture {
 		M365:      f.m365,
 		Mail:      f.mail,
 		Told:      func() { f.told++ },
+		Teams:     func() bool { return f.mail.Settings().Teams && f.m365.HasTeams() },
+		Missed:    func(context.Context) int { return f.missed },
 		Passwords: auth.Passwords{Rounds: 1000},
 		Backup:    f.backups,
 		System:    f.system,
@@ -614,6 +617,7 @@ var adminRoutes = []struct {
 	{"GET", "/admin/notifications", "/admin/notifications", admin},
 	{"POST", "/admin/notifications", "/admin/notifications", admin},
 	{"POST", "/admin/notifications/test", "/admin/notifications/test", admin},
+	{"POST", "/admin/notifications/teams", "/admin/notifications/teams", admin},
 	{"GET", "/admin/sites", "/admin/sites", admin},
 	{"POST", "/admin/sites", "/admin/sites", admin},
 	{"POST", "/admin/sites/{code}/remove", "/admin/sites/STL/remove", admin},

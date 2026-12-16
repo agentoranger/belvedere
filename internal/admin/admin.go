@@ -104,6 +104,11 @@ type Options struct {
 	// visited is owed a message, and once how messages leave is saved. None
 	// is nothing to wake.
 	Told func()
+	// Teams reports whether people are told in Teams, and Missed for how
+	// many of them Teams refused a notification within the last week. None
+	// is no Teams.
+	Teams  func() bool
+	Missed func(context.Context) int
 	// Passwords hashes and checks the local accounts' passwords.
 	Passwords auth.Passwords
 	// Settings are what an Administrator set on the staff pages: the sites,
@@ -140,6 +145,8 @@ type Handler struct {
 	m365      *m365.Service
 	mail      *email.Service
 	told      func()
+	teams     func() bool
+	missed    func(context.Context) int
 	passwords auth.Passwords
 	// faulty names the directories the last read failed for, in the words
 	// of the alert that says so.
@@ -179,6 +186,12 @@ func New(o Options) (*Handler, error) {
 	if o.Told == nil {
 		o.Told = func() {}
 	}
+	if o.Teams == nil {
+		o.Teams = func() bool { return false }
+	}
+	if o.Missed == nil {
+		o.Missed = func(context.Context) int { return 0 }
+	}
 	h := &Handler{
 		store:     o.Store,
 		backup:    o.Backup,
@@ -188,6 +201,8 @@ func New(o Options) (*Handler, error) {
 		m365:      o.M365,
 		mail:      o.Mail,
 		told:      o.Told,
+		teams:     o.Teams,
+		missed:    o.Missed,
 		passwords: o.Passwords,
 		byName:    web.NewLimiter(signInsPerName, signInWindow),
 		byAddress: web.NewLimiter(signInsPerAddress, signInWindow),
@@ -284,6 +299,7 @@ func (h *Handler) routes() []route {
 		{pattern: "GET /admin/notifications", needs: admin, run: h.notificationsPage},
 		{pattern: "POST /admin/notifications", needs: admin, run: h.saveNotifications},
 		{pattern: "POST /admin/notifications/test", needs: admin, run: h.testNotifications},
+		{pattern: "POST /admin/notifications/teams", needs: admin, run: h.testTeams},
 		{pattern: "GET /admin/sites", needs: admin, run: h.sitesPage},
 		{pattern: "POST /admin/sites", needs: admin, run: h.saveSite},
 		{pattern: "POST /admin/sites/{code}/remove", needs: admin, run: h.removeSite},
@@ -438,6 +454,7 @@ var alertWords = map[string]string{
 	web.DefaultPassword:         "An Administrator account still has its initial password. It must be changed at the next sign-in.",
 	web.M365CertificateExpiring: "The Microsoft 365 certificate expires within 30 days. Make the next one on the Microsoft 365 page.",
 	web.MailFailed:              "A message could not be sent, and no email leaves until that is put right. Send a test message on the Notifications page to see why.",
+	web.TeamsFailed:             "A notification could not be sent to Teams, and none leaves until that is put right. Send a test notification on the Notifications page to see why.",
 }
 
 // AlertSays returns the banner's words for an alert, which are also the

@@ -1,5 +1,5 @@
 {{define "content"}}
-<p class="lead">Every message this installation sends leaves from one address, through Microsoft 365 or through an SMTP server. The person a guest visits is told when the guest is registered and again when the guest checks in, and the alerts address is told when an alert is raised or cleared. Nothing is ever sent to a guest.</p>
+<p class="lead">The person a guest visits is told when the guest is registered and again when the guest checks in: by email, in Teams, or both. Every message leaves from one address, through Microsoft 365 or through an SMTP server, and the alerts address is told when an alert is raised or cleared. Nothing is ever sent to a guest.</p>
 
 <form method="post" action="/admin/notifications" class="cards" data-guard>
   <div class="flow">
@@ -17,6 +17,14 @@
   <p class="note">Through Microsoft 365, the address is a mailbox of the tenant, and a shared mailbox needs no license. The registration is given Exchange Online's role Application Mail.Send for that one mailbox. It is not given the Microsoft Graph permission Mail.Send, which would let it send as everyone in the tenant.</p>
   <label>Alerts address, for whoever looks after this installation <input type="email" name="alerts" value="{{.Alerts}}" maxlength="254" placeholder="it@example.com" autocomplete="off" spellcheck="false"></label>
   <p class="note">The person visited is one of a site's people, with the address the directory has for them. A guest who names somebody the site has no address for is told to the site's front desk, where the <a href="/admin/sites">Sites</a> page has an address for it. A message is sent within the hour of what it tells, or not at all.</p>
+  </section>
+
+  <section class="card stack wide">
+  <h2>Teams</h2>
+  <label class="choice"><input type="checkbox" name="teams"{{if .Teams}} checked{{end}}> Tell people in Teams</label>
+  {{if and .Teams (not .HasTeams)}}<p class="notice">People are told in Teams through this installation's registration, which is not set up{{if .Registered}} for Teams: its cloud's Teams address is not entered{{end}}. Until it is, on the <a href="/admin/m365">Microsoft 365</a> page, nobody is told in Teams.</p>{{end}}
+  <p class="note">A person gets a notification under Activity in Teams, with a banner. It reaches those the Teams app of the <a href="/admin/m365">Microsoft 365</a> page is installed for, and email, where it is on, reaches a person with or without the app. The front desk and the alerts address are told by email alone.</p>
+  {{if .Missed}}<p class="notice">Teams refused a notification for {{.Missed}} {{if eq .Missed 1}}person{{else}}people{{end}} in the last week: the app is not installed for them, or Teams does not know them.</p>{{end}}
   </section>
 
   <section class="card stack wide">
@@ -53,6 +61,18 @@
 <p class="note">The message is sent as the settings are stored, so save a change first. It shows how every message looks where it is read.</p>
 {{else}}
 <p class="note">Email is off. Once it is on, a test message can be sent from here.</p>
+{{end}}
+</section>
+
+<section class="card">
+<h2>Test Notification</h2>
+{{if .InTeams}}
+<form method="post" action="/admin/notifications/teams" class="filters">
+  <button>{{icon "email"}}<span>Send a test notification to my Teams</span></button>
+</form>
+<p class="note">It goes to the account you are signed in with, and shows whether the Teams app is installed for you.</p>
+{{else}}
+<p class="note">Nobody is told in Teams. Once that is on, a test notification can be sent from here.</p>
 {{end}}
 </section>
 {{end}}
