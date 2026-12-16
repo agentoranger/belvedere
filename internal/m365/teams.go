@@ -44,9 +44,9 @@ var activities = []struct {
 	Description string `json:"description"`
 	Template    string `json:"templateText"`
 }{
-	{GuestScheduled, "A guest is scheduled for you", "{guest} is scheduled to visit you on {day}"},
-	{GuestArrived, "Your guest has arrived", "{guest} has arrived"},
-	{TeamsTest, "A test notification", "Notifications from {organization} reach you here"},
+	{GuestScheduled, "Guest scheduled", "{guest} is scheduled to visit you on {day}"},
+	{GuestArrived, "Guest arrived", "{guest} has arrived"},
+	{TeamsTest, "Test notification", "Test notification from {organization}"},
 }
 
 // teamsVersion is the version of the package. Teams takes a package as an
@@ -196,8 +196,8 @@ func (s *Service) TeamsApp(name, organization, site string) ([]byte, error) {
 		Version: teamsVersion, ID: client,
 		Name: words{name, name + " visitor notifications"},
 		Description: words{
-			"Tells you when a guest is scheduled for you and when your guest arrives.",
-			"The visitor kiosk of your organization tells you here when somebody registers a guest for you, and again when your guest checks in at the lobby. It reads nothing of yours and sends nothing else.",
+			"Notifies you when a guest is scheduled to visit you and when the guest arrives.",
+			"Your organization's visitor management system sends a notification when a guest is registered to visit you and again when the guest checks in. The app has no access to your data and sends no other notifications.",
 		},
 		Accent: teamsAccent, Scope: "personal", Domains: []string{},
 	}

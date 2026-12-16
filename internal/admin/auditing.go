@@ -4,10 +4,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/agentoranger/belvedere/internal/audit"
-	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/web"
 )
@@ -49,12 +47,7 @@ func (h *Handler) auditingData(settings audit.Settings) auditingPage {
 	if !page.Listing.Since.IsZero() {
 		page.Held = page.Listing.Since.In(zone).Format(timeLayout)
 	}
-	if _, list, err := certs.Authorities([]byte(settings.Syslog.CA), h.now()); err == nil {
-		for _, authority := range list {
-			info := certs.Describe(authority, nil)
-			page.Authorities = append(page.Authorities, trusted{Subject: info.Subject, Until: info.Until.In(zone).Format(dateLayout)})
-		}
-	}
+	page.Authorities = h.authorities(settings.Syslog.CA)
 	if port := settings.Syslog.Port; port != 0 && port != audit.Usual(settings.Syslog.Way) {
 		page.Port = strconv.Itoa(port)
 	}
@@ -75,19 +68,12 @@ func (h *Handler) saveAuditing(w http.ResponseWriter, r *http.Request, user stor
 	// A list that is new to this installation is found at Microsoft 365
 	// before anything is stored.
 	bePatient(w)
-	field := func(name string) string { return strings.TrimSpace(r.PostFormValue(name)) }
 	was := h.audit.Settings()
 	settings := audit.Settings{
-		Syslog:     audit.Syslog{Way: field("syslog_way"), Host: field("syslog_host"), CA: field("syslog_ca")},
-		SharePoint: audit.SharePoint{On: r.PostFormValue("sharepoint") != "", Site: field("sharepoint_site"), List: field("sharepoint_list")},
+		Syslog:     audit.Syslog{Way: formValue(r, "syslog_way"), Host: formValue(r, "syslog_host"), CA: formValue(r, "syslog_ca")},
+		SharePoint: audit.SharePoint{On: r.PostFormValue("sharepoint") != "", Site: formValue(r, "sharepoint_site"), List: formValue(r, "sharepoint_list")},
 	}
-	// No port is the usual one of the way; one that is no number is refused
-	// as out of range.
-	if port := field("syslog_port"); port != "" {
-		if settings.Syslog.Port, _ = strconv.Atoi(port); settings.Syslog.Port == 0 {
-			settings.Syslog.Port = -1
-		}
-	}
+	settings.Syslog.Port = port(r, "syslog_port")
 	web.Note(r.Context(), slog.String("auditing", "save"), slog.String("syslog", settings.Syslog.Way),
 		slog.Bool("plain_syslog", settings.Syslog.Way == audit.TCP || settings.Syslog.Way == audit.UDP), slog.Bool("sharepoint", settings.SharePoint.On))
 	err := h.audit.Save(r.Context(), settings)
@@ -100,13 +86,14 @@ func (h *Handler) saveAuditing(w http.ResponseWriter, r *http.Request, user stor
 		h.fail(w, r, err)
 		return
 	}
+	changed(r, "auditing")
 	now := h.audit.Settings()
 	done := "Settings saved."
 	if now.Syslog.Way != audit.Off {
-		done += " The log is forwarded from its next line on. Reload this page to see whether the collector takes it."
+		done += " Forwarding starts with the next log line. Reload this page to check the connection."
 	}
 	if now.SharePoint.On && now.SharePoint != was.SharePoint {
-		done += " The list was found and has every column. Every visit from now on is written to it."
+		done += " List verified. New visits are written to the list."
 	}
 	h.reply(w, r, http.StatusOK, "auditing", user, h.auditingData(now), done)
 }
@@ -127,5 +114,5 @@ func (h *Handler) findList(w http.ResponseWriter, r *http.Request, user store.Us
 		return
 	}
 	h.reply(w, r, http.StatusOK, "auditing", user, h.auditingData(h.audit.Settings()),
-		"The list was found and has every column. Whether it takes a visit shows at the next one, or within a minute for one that waits.")
+		"List verified. The write status is updated at the next visit, or within one minute if visits are pending.")
 }

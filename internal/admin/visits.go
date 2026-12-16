@@ -173,12 +173,12 @@ type recordPage struct {
 
 // The events in an admin's words.
 var eventWords = map[visit.EventType]string{
-	visit.CheckIn:        "Checked in and agreed to the NDA",
+	visit.CheckIn:        "Checked in; agreed to the NDA",
 	visit.CheckOut:       "Checked out",
 	visit.CheckOutUndone: "Check-out undone",
-	visit.StaffCheckOut:  "Closed by staff, for a guest who left without checking out",
+	visit.StaffCheckOut:  "Closed by staff (guest left without checking out)",
 	visit.AutoClose:      "Closed by system",
-	visit.Purge:          "Details purged at the end of the retention period",
+	visit.Purge:          "Guest details purged (retention period ended)",
 }
 
 // record is the visit record view, styled for print: printing it to PDF
@@ -201,7 +201,7 @@ func (h *Handler) showRecord(w http.ResponseWriter, r *http.Request, user store.
 		err = store.ErrNotFound
 	}
 	if errors.Is(err, store.ErrNotFound) {
-		h.say(w, r, http.StatusNotFound, user, "Visit Not Found", message{Text: "No visit has that ID.", Link: "/admin/visits", LinkText: "Back to the visits"})
+		h.say(w, r, http.StatusNotFound, user, "Visit Not Found", message{Text: "No visit with this ID was found.", Link: "/admin/visits", LinkText: "Back to Visits"})
 		return
 	}
 	if err != nil {
@@ -222,7 +222,7 @@ func (h *Handler) showRecord(w http.ResponseWriter, r *http.Request, user store.
 		who += " of " + v.Detail.Company
 	}
 	if v.Purged {
-		who = "A guest whose details were since purged"
+		who = "A guest (details purged)"
 	}
 	page.Statement = fmt.Sprintf("%s agreed to NDA version %d at %s on %s.", who, v.NDAVersion, v.Site, page.When)
 	for _, ev := range rec.Events {
@@ -248,12 +248,12 @@ func (h *Handler) checkOut(w http.ResponseWriter, r *http.Request, user store.Us
 	if visit.ValidID(id) {
 		err = h.store.StaffCheckOut(r.Context(), id, user, h.now())
 	}
-	code, said := http.StatusOK, "Visit closed. The record shows that staff closed it."
+	code, said := http.StatusOK, "Guest checked out. The visit is recorded as closed by staff."
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		// The record says itself that there is no such visit.
 	case errors.Is(err, store.ErrNotOpen):
-		code, said = http.StatusConflict, "That visit is already closed."
+		code, said = http.StatusConflict, "Visit is already closed."
 	case err != nil:
 		h.fail(w, r, err)
 		return
@@ -274,7 +274,7 @@ func cmpLabel(label string, id int64) string {
 	if label == "" {
 		return "Kiosk " + strconv.FormatInt(id, 10)
 	}
-	return fmt.Sprintf("%s (kiosk %d)", label, id)
+	return fmt.Sprintf("%s (Kiosk %d)", label, id)
 }
 
 // cell makes a value safe in a spreadsheet. Everything a guest typed is
@@ -298,7 +298,7 @@ func (h *Handler) export(w http.ResponseWriter, r *http.Request, user store.User
 	bePatient(w)
 	s, f, err := h.filter(r, user)
 	if err != nil {
-		h.say(w, r, http.StatusBadRequest, user, "Export Failed", message{Text: "Invalid search: " + err.Error() + ".", Link: "/admin/visits", LinkText: "Back to the visits"})
+		h.say(w, r, http.StatusBadRequest, user, "Export Failed", message{Text: "Invalid search: " + err.Error() + ".", Link: "/admin/visits", LinkText: "Back to Visits"})
 		return
 	}
 	list, err := h.store.Visits(r.Context(), f)

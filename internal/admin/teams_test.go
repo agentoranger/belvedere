@@ -27,33 +27,33 @@ func TestPeopleAreToldInTeamsAsTheNotificationsPageSays(t *testing.T) {
 	const test = "/admin/notifications/teams"
 
 	page := f.request("GET", "/admin/notifications", session, nil).Body.String()
-	for _, want := range []string{"<h2>Teams</h2>", `<input type="checkbox" name="teams"> Tell people in Teams`, "<h2>Test Notification</h2>", "Nobody is told in Teams. Once that is on, a test notification can be sent from here."} {
+	for _, want := range []string{"<h2>Teams</h2>", `<input type="checkbox" name="teams"> Enable Teams notifications`, "<h2>Test Teams Notification</h2>", "Teams notifications are disabled or not configured. A test notification can be sent once they are enabled and configured."} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
-	if strings.Contains(page, test) || strings.Contains(page, "Teams refused") || strings.Contains(page, "is not set up") {
+	if strings.Contains(page, test) || strings.Contains(page, "Teams rejected") || strings.Contains(page, "app registration is not configured") {
 		t.Errorf("while nobody is told in Teams the page offers the test, or warns: %s", page)
 	}
-	if code, body := post(test, session, nil); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Nobody is told in Teams. Turn it on, and save.`) {
+	if code, body := post(test, session, nil); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Teams notifications are disabled or not configured. Enable them and save.`) {
 		t.Errorf("a test while Teams is off: %d %s", code, body)
 	}
 
 	// Turned on, with email off: the choice is kept by itself, and whoever
 	// tells people is woken.
 	code, body := post("/admin/notifications", session, url.Values{"teams": {"on"}})
-	if code != http.StatusOK || !f.mail.Settings().Teams || f.mail.On() || f.told != 1 || !strings.Contains(body, `name="teams" checked> Tell people in Teams`) ||
-		!strings.Contains(body, `action="`+test+`"`) || strings.Contains(body, "is not set up") || !strings.Contains(f.logs.String(), `"teams":true`) {
+	if code != http.StatusOK || !f.mail.Settings().Teams || f.mail.On() || f.told != 1 || !strings.Contains(body, `name="teams" checked> Enable Teams notifications`) ||
+		!strings.Contains(body, `action="`+test+`"`) || strings.Contains(body, "app registration is not configured") || !strings.Contains(f.logs.String(), `"teams":true`) {
 		t.Fatalf("turning Teams on: %d, woken %d times, %+v: %s", code, f.told, f.mail.Settings(), body)
 	}
 
 	// The app is not installed for whoever asks: the answer says so, and the
 	// log has Microsoft's number and not its words.
 	code, body = post(test, session, nil)
-	if code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Teams refused the notification for you. The app of the Microsoft 365 page is not installed for you, or not yet`) {
+	if code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Teams rejected the notification. The Teams app is not installed for this account.`) {
 		t.Errorf("a test without the app: %d %s", code, body)
 	}
-	if logs := f.logs.String(); !strings.Contains(logs, `"notifications":"test notification"`) || !strings.Contains(logs, `"teams_error":"403 Forbidden"`) ||
+	if logs := f.logs.String(); !strings.Contains(logs, `"notifications":"test notification"`) || !strings.Contains(logs, `"teams_error":"Microsoft returned 403 Forbidden"`) ||
 		strings.Contains(logs, "not authorized") || strings.Contains(logs, me.ID) {
 		t.Errorf("the log of a refused test: %s", logs)
 	}
@@ -62,22 +62,22 @@ func TestPeopleAreToldInTeamsAsTheNotificationsPageSays(t *testing.T) {
 	f.provider.Installed = map[string]bool{me.UPN: true}
 	code, body = post(test, session, nil)
 	told := f.provider.Activities()
-	if code != http.StatusOK || !strings.Contains(body, `role="status">The test notification was sent to your Teams. Look under Activity.`) || len(told) != 1 {
+	if code != http.StatusOK || !strings.Contains(body, `role="status">Test notification sent. Check Activity in Teams.`) || len(told) != 1 {
 		t.Fatalf("a test with the app: %d, %+v: %s", code, told, body)
 	}
 	organization := f.settings.Get().Headline()
 	if got := told[0]; got.Person != me.UPN || got.Kind != m365.TeamsTest || len(got.Values) != 1 || got.Values["organization"] != organization || got.Topic != organization ||
-		got.Preview != "If you can read this, Belvedere can tell you of your guests here." {
+		got.Preview != "This is a test notification from Belvedere. Guest notifications appear here." {
 		t.Errorf("the test notification: %+v", got)
 	}
 	// Teams is busy, and then does not know the account.
 	f.provider.Busy = true
-	if code, body := post(test, session, nil); code != http.StatusBadGateway || !strings.Contains(body, `role="alert">Microsoft did not answer. Nothing was sent.`) {
+	if code, body := post(test, session, nil); code != http.StatusBadGateway || !strings.Contains(body, `role="alert">Microsoft did not respond. The test notification was not sent.`) {
 		t.Errorf("a test while Teams is busy: %d %s", code, body)
 	}
 	f.provider.Busy = false
 	f.provider.Groups[adminGroup] = nil
-	if code, body := post(test, session, nil); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Teams does not know your account.`) {
+	if code, body := post(test, session, nil); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Teams rejected the notification. This account was not found in Teams.`) {
 		t.Errorf("a test for an account Teams does not know: %d %s", code, body)
 	}
 	if len(f.provider.Activities()) != 1 {
@@ -85,12 +85,12 @@ func TestPeopleAreToldInTeamsAsTheNotificationsPageSays(t *testing.T) {
 	}
 	// A local account is nobody in Teams.
 	f.local("boss", store.RoleAdministrator)
-	if code, body := post(test, f.as("boss"), nil); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">This account is not one Teams knows`) {
+	if code, body := post(test, f.as("boss"), nil); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">This account has no Entra ID or Active Directory identity`) {
 		t.Errorf("a test for a local account: %d %s", code, body)
 	}
 
 	// For how many people Teams refused a notification is on the page.
-	for missed, want := range map[int]string{1: "Teams refused a notification for 1 person in the last week", 3: "Teams refused a notification for 3 people in the last week"} {
+	for missed, want := range map[int]string{1: "Teams rejected notifications for 1 user in the last seven days", 3: "Teams rejected notifications for 3 users in the last seven days"} {
 		f.missed = missed
 		if page := f.request("GET", "/admin/notifications", session, nil).Body.String(); !strings.Contains(page, want) {
 			t.Errorf("with %d missed the page lacks %q", missed, want)
@@ -98,7 +98,7 @@ func TestPeopleAreToldInTeamsAsTheNotificationsPageSays(t *testing.T) {
 	}
 
 	// A save without the choice turns Teams off, and the count goes with it.
-	if code, body := post("/admin/notifications", session, url.Values{}); code != http.StatusOK || f.mail.Settings().Teams || strings.Contains(body, "Teams refused") || strings.Contains(body, test) {
+	if code, body := post("/admin/notifications", session, url.Values{}); code != http.StatusOK || f.mail.Settings().Teams || strings.Contains(body, "Teams rejected") || strings.Contains(body, test) {
 		t.Errorf("turning Teams off: %d %s", code, body)
 	}
 
@@ -111,7 +111,7 @@ func TestPeopleAreToldInTeamsAsTheNotificationsPageSays(t *testing.T) {
 	}
 	code, body = post("/admin/notifications", session, url.Values{"teams": {"on"}})
 	if code != http.StatusOK || !f.mail.Settings().Teams || strings.Contains(body, test) ||
-		!strings.Contains(body, `which is not set up for Teams: its cloud's Teams address is not entered. Until it is, on the <a href="/admin/m365">Microsoft 365</a> page, nobody is told in Teams.`) {
+		!strings.Contains(body, `The Microsoft 365 app registration is not configured for Teams: the Teams endpoint is not entered. No Teams notifications are sent until it is configured on the <a href="/admin/m365">Microsoft 365</a> page.`) {
 		t.Errorf("Teams chosen in a cloud without its address: %d %s", code, body)
 	}
 }
@@ -122,7 +122,7 @@ func TestTeamsNeedsTheRegistration(t *testing.T) {
 	f.local("boss", store.RoleAdministrator)
 	w := f.request("POST", "/admin/notifications", f.as("boss"), url.Values{"teams": {"on"}})
 	if body := w.Body.String(); w.Code != http.StatusOK || !f.mail.Settings().Teams || strings.Contains(body, "/admin/notifications/teams") ||
-		!strings.Contains(body, `through this installation's registration, which is not set up. Until it is, on the <a href="/admin/m365">Microsoft 365</a> page, nobody is told in Teams.`) {
+		!strings.Contains(body, `The Microsoft 365 app registration is not configured. No Teams notifications are sent until it is configured on the <a href="/admin/m365">Microsoft 365</a> page.`) {
 		t.Errorf("Teams chosen without a registration: %d %s", w.Code, body)
 	}
 }
@@ -182,10 +182,10 @@ func TestAnEntrySaysByWhichWaysThePersonIsTold(t *testing.T) {
 	save(url.Values{"teams": {"on"}})
 	woken := f.told
 	for _, c := range []struct{ guest, visiting, said string }{
-		{"Ann One", "Alan Turing", "Guest registered. Alan Turing is told in Teams now, and again when the guest checks in."},
-		{"Bob Two", "Grace Hopper", "Guest registered. Grace Hopper is told in Teams now, and again when the guest checks in."},
+		{"Ann One", "Alan Turing", "Guest registered. Alan Turing is notified in Teams now, and again when the guest checks in."},
+		{"Bob Two", "Grace Hopper", "Guest registered. Grace Hopper is notified in Teams now, and again when the guest checks in."},
 		{"Cat Three", "Mail Only", "Guest registered."},
-		{"Dan Four", "Admin Self", "Guest registered. You are told in Teams when the guest checks in."},
+		{"Dan Four", "Admin Self", "Guest registered. You are notified in Teams when the guest checks in."},
 		{"Eve Five", "Somebody Else", "Guest registered."},
 	} {
 		if said := enter(c.guest, c.visiting); said != c.said {
@@ -199,9 +199,9 @@ func TestAnEntrySaysByWhichWaysThePersonIsTold(t *testing.T) {
 	// Both ways: each reaches whom it can.
 	save(url.Values{"way": {"graph"}, "from": {"visitors@example.com"}, "teams": {"on"}})
 	for _, c := range []struct{ guest, visiting, said string }{
-		{"Fay Six", "Alan Turing", "Guest registered. Alan Turing is told by email and in Teams now, and again when the guest checks in."},
-		{"Gus Seven", "Grace Hopper", "Guest registered. Grace Hopper is told in Teams now, and again when the guest checks in."},
-		{"Hal Eight", "Mail Only", "Guest registered. Mail Only is told by email now, and again when the guest checks in."},
+		{"Fay Six", "Alan Turing", "Guest registered. Alan Turing is notified by email and in Teams now, and again when the guest checks in."},
+		{"Gus Seven", "Grace Hopper", "Guest registered. Grace Hopper is notified in Teams now, and again when the guest checks in."},
+		{"Hal Eight", "Mail Only", "Guest registered. Mail Only is notified by email now, and again when the guest checks in."},
 	} {
 		if said := enter(c.guest, c.visiting); said != c.said {
 			t.Errorf("%s visiting %s, both ways: %q", c.guest, c.visiting, said)

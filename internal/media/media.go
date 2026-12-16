@@ -108,9 +108,9 @@ type place struct {
 }
 
 var places = map[string]place{
-	Logo:       {[]string{"png", "svg", "gif"}, "A logo is a PNG, an SVG or a GIF file."},
-	LogoDark:   {[]string{"png", "svg", "gif"}, "A logo is a PNG, an SVG or a GIF file."},
-	Background: {[]string{"png", "jpg", "gif", "mp4", "webm"}, "A background is a PNG, JPEG or GIF picture, or an MP4 or WebM video."},
+	Logo:       {[]string{"png", "svg", "gif"}, "Invalid file type. A logo must be a PNG, SVG, or GIF file."},
+	LogoDark:   {[]string{"png", "svg", "gif"}, "Invalid file type. A logo must be a PNG, SVG, or GIF file."},
+	Background: {[]string{"png", "jpg", "gif", "mp4", "webm"}, "Invalid file type. A background must be a PNG, JPEG, or GIF image, or an MP4 or WebM video."},
 }
 
 // limit is the most bytes a file of a kind may have in a place.
@@ -246,7 +246,7 @@ func (l *Library) Put(slot string, upload io.Reader) (File, error) {
 		return File{}, err
 	}
 	if size == 0 {
-		return File{}, Problem("Choose a file to upload.")
+		return File{}, Problem("Select a file to upload.")
 	}
 	head := make([]byte, 512)
 	n, _ := tmp.ReadAt(head, 0)
@@ -255,7 +255,7 @@ func (l *Library) Put(slot string, upload io.Reader) (File, error) {
 		return File{}, p.wants
 	}
 	if most, words := limit(slot, k); size > most {
-		return File{}, Problem("The file is larger than " + words + ".")
+		return File{}, Problem("The file exceeds the maximum size of " + words + ".")
 	}
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
 		return File{}, fmt.Errorf("media: %w", err)
@@ -338,10 +338,10 @@ func sniff(head []byte) string {
 func checkPicture(r io.Reader) error {
 	config, _, err := image.DecodeConfig(bufio.NewReader(r))
 	if err != nil {
-		return Problem("The picture is damaged or not in the format it claims to be.")
+		return Problem("The image is corrupt or does not match its file type.")
 	}
 	if config.Width > maxSide || config.Height > maxSide {
-		return Problem(fmt.Sprintf("The picture is %d by %d pixels. The maximum is %d on a side.", config.Width, config.Height, maxSide))
+		return Problem(fmt.Sprintf("The image is %d x %d pixels. The maximum is %d pixels per side.", config.Width, config.Height, maxSide))
 	}
 	return nil
 }
@@ -360,22 +360,22 @@ func checkSVG(r io.Reader) error {
 			break
 		}
 		if err != nil {
-			return Problem("The SVG is not valid XML. Save it as UTF-8.")
+			return Problem("The SVG file is not valid XML. Save it with UTF-8 encoding.")
 		}
 		switch t := token.(type) {
 		case xml.Directive:
 			if bytes.Contains(bytes.ToUpper(t), []byte("ENTITY")) {
-				return Problem("The SVG declares its own entities, which are not accepted. Export it as a plain SVG.")
+				return Problem("SVG files that declare XML entities are not accepted. Export the file as plain SVG.")
 			}
 		case xml.StartElement:
 			if !root && (t.Name.Local != "svg" || t.Name.Space != svgSpace) {
-				return Problem("The file is XML, but not an SVG.")
+				return Problem("The file is XML but not an SVG file.")
 			}
 			root = true
 		}
 	}
 	if !root {
-		return Problem("The file is not an SVG.")
+		return Problem("The file is not an SVG file.")
 	}
 	return nil
 }

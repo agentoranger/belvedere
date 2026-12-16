@@ -61,7 +61,8 @@ form, where a refused sign-in is looked for. */}}
 {{define "answer"}}
 {{if .Waiting}}<p id="answer" data-live="2" hidden></p>
 {{end}}{{if .Problem}}<p class="problem" role="alert">{{.Problem}}{{with .When}} <small>({{.}})</small>{{end}}</p>
-{{else if .Never}}<p class="notice">The container's own run has not answered yet. On a new installation it does within a minute. On one that came from an earlier release it starts with the next update run, and until then a change made here waits.</p>
+{{else if .Never}}<p class="notice">Status is not available yet. On a new installation, the system service reports within one minute. On an installation upgraded from an earlier release, it reports after the next update; until then, changes made on this page are pending.</p>
 {{end}}
 {{end}}
+{{define "trusted"}}{{if .}}<p class="note">Trusted CA certificates: {{range $i, $a := .}}{{if $i}}; {{end}}{{$a.Subject}} (expires {{$a.Until}}){{end}}.</p>{{end}}{{end}}
 {{define "copy"}}<button type="button" data-copy="{{.}}">{{icon "duplicate"}}<span aria-live="polite">Copy</span></button>{{end}}

@@ -345,17 +345,17 @@ func TestSharePointThatFailsHoldsTheLine(t *testing.T) {
 	f.site.Grant = "read"
 	f.checkIn(3, "Katherine Johnson")
 	f.follow()
-	if standing := f.audit.Listing(); !f.failing || standing.Fault != "Microsoft answered 403 accessDenied" {
+	if standing := f.audit.Listing(); !f.failing || standing.Fault != "Microsoft returned 403 accessDenied" {
 		t.Errorf("a list that may not be written: failing %v, %+v", f.failing, standing)
 	}
-	if logs := f.logs.String(); !strings.Contains(logs, `"sharepoint_error":"Microsoft answered 403 accessDenied"`) || strings.Contains(logs, "Access denied") || strings.Contains(logs, "Johnson") {
+	if logs := f.logs.String(); !strings.Contains(logs, `"sharepoint_error":"Microsoft returned 403 accessDenied"`) || strings.Contains(logs, "Access denied") || strings.Contains(logs, "Johnson") {
 		t.Errorf("the log of a refusal: %s", logs)
 	}
 	// A column that went missing after the save is such a refusal too.
 	f.site.Grant = "write"
 	delete(f.list.Columns, "VisitPurpose")
 	f.follow()
-	if standing := f.audit.Listing(); !f.failing || standing.Fault != "Microsoft answered 400 invalidRequest" || f.item(3) != nil {
+	if standing := f.audit.Listing(); !f.failing || standing.Fault != "Microsoft returned 400 invalidRequest" || f.item(3) != nil {
 		t.Errorf("a list that lost a column: failing %v, %+v", f.failing, standing)
 	}
 	f.list.Columns["VisitPurpose"] = oidctest.TextColumn
@@ -404,15 +404,15 @@ func TestTheListIsFoundAtTheSave(t *testing.T) {
 		to   SharePoint
 		want string
 	}{
-		"no site":                {SharePoint{On: true, List: "Visitor Log"}, "SharePoint: the site's address is required, as a browser shows it."},
-		"a site by its name":     {SharePoint{On: true, Site: "desk", List: "Visitor Log"}, "SharePoint: the site's address is required, as a browser shows it."},
-		"a site with a query":    {SharePoint{On: true, Site: desk + "?web=1", List: "Visitor Log"}, "SharePoint: a site is named by its address, which starts with https://."},
-		"no list":                {SharePoint{On: true, Site: desk}, "SharePoint: the list's name is required."},
-		"a site that is none":    {SharePoint{On: true, Site: "https://example.sharepoint.com/sites/nowhere", List: "Visitor Log"}, "SharePoint: the site or the list was not found."},
-		"a list that is none":    {SharePoint{On: true, Site: desk, List: "Visitors"}, "SharePoint: the site or the list was not found."},
-		"a site without a grant": {SharePoint{On: true, Site: "https://example.sharepoint.com/sites/hr", List: "Visitor Log"}, "SharePoint: Microsoft refused the registration (403 accessDenied). It needs the permission Sites.Selected"},
-		"a list without columns": {SharePoint{On: true, Site: desk, List: "Guests"}, "SharePoint: the list lacks columns, named here as SharePoint keeps their names: CheckedIn (date and time), VisitorName (single line of text), "},
-		"an address too long":    {SharePoint{Site: "https://" + strings.Repeat("a", 400)}, "SharePoint: the site's address is too long."},
+		"no site":                {SharePoint{On: true, List: "Visitor Log"}, "SharePoint: Site URL is required and must start with https://."},
+		"a site by its name":     {SharePoint{On: true, Site: "desk", List: "Visitor Log"}, "SharePoint: Site URL is required and must start with https://."},
+		"a site with a query":    {SharePoint{On: true, Site: desk + "?web=1", List: "Visitor Log"}, "SharePoint: Site URL must start with https://."},
+		"no list":                {SharePoint{On: true, Site: desk}, "SharePoint: List name is required."},
+		"a site that is none":    {SharePoint{On: true, Site: "https://example.sharepoint.com/sites/nowhere", List: "Visitor Log"}, "SharePoint: Site or list not found."},
+		"a list that is none":    {SharePoint{On: true, Site: desk, List: "Visitors"}, "SharePoint: Site or list not found."},
+		"a site without a grant": {SharePoint{On: true, Site: "https://example.sharepoint.com/sites/hr", List: "Visitor Log"}, "SharePoint: Access denied (403 accessDenied). The app registration requires the Sites.Selected permission"},
+		"a list without columns": {SharePoint{On: true, Site: desk, List: "Guests"}, "SharePoint: Missing or invalid columns (internal names): CheckedIn (Date and time), VisitorName (Single line of text), "},
+		"an address too long":    {SharePoint{Site: "https://" + strings.Repeat("a", 400)}, "SharePoint: Site URL is too long."},
 	} {
 		err := f.audit.Save(ctx, Settings{SharePoint: c.to})
 		if problem, is := errors.AsType[Problem](err); !is || !strings.HasPrefix(string(problem), c.want) {
@@ -421,11 +421,11 @@ func TestTheListIsFoundAtTheSave(t *testing.T) {
 	}
 	// A column of another kind is named with what it has to be.
 	err := f.audit.Save(ctx, Settings{SharePoint: SharePoint{On: true, Site: desk, List: "Guests"}})
-	if problem, _ := errors.AsType[Problem](err); !strings.Contains(string(problem), "VisitEnded (it is there, and is no date and time column)") || strings.Contains(string(problem), "VisitSite") {
+	if problem, _ := errors.AsType[Problem](err); !strings.Contains(string(problem), "VisitEnded (wrong type, must be Date and time)") || strings.Contains(string(problem), "VisitSite") {
 		t.Errorf("a column of another kind: %v", err)
 	}
 	f.provider.Down = true
-	if problem, _ := errors.AsType[Problem](f.audit.Save(ctx, Settings{SharePoint: SharePoint{On: true, Site: desk, List: "Visitor Log"}})); !strings.HasPrefix(string(problem), "SharePoint: Microsoft 365 could not be asked for the list.") {
+	if problem, _ := errors.AsType[Problem](f.audit.Save(ctx, Settings{SharePoint: SharePoint{On: true, Site: desk, List: "Visitor Log"}})); !strings.HasPrefix(string(problem), "SharePoint: Microsoft 365 did not respond.") {
 		t.Errorf("SharePoint is away at the save: %v", problem)
 	}
 	f.provider.Down = false
@@ -465,7 +465,7 @@ func TestTheListIsFoundAtTheSave(t *testing.T) {
 		t.Errorf("the list as it was stored: %v", err)
 	}
 	delete(f.list.Columns, "KioskID")
-	if problem, _ := errors.AsType[Problem](f.audit.Find(ctx)); !strings.Contains(string(problem), "the list lacks columns, named here as SharePoint keeps their names: KioskID (number).") {
+	if problem, _ := errors.AsType[Problem](f.audit.Find(ctx)); !strings.Contains(string(problem), "Missing or invalid columns (internal names): KioskID (Number).") {
 		t.Errorf("a list that lost a column: %v", problem)
 	}
 	f.list.Columns["KioskID"] = oidctest.NumberColumn
@@ -488,13 +488,13 @@ func TestTheListIsFoundAtTheSave(t *testing.T) {
 	if again.Fault() == nil || again.Settings() != (Settings{}) {
 		t.Errorf("a file without the list: %+v, %v", again.Settings(), again.Fault())
 	}
-	if problem, _ := errors.AsType[Problem](again.Find(ctx)); problem != "SharePoint: the visitor log is off." {
+	if problem, _ := errors.AsType[Problem](again.Find(ctx)); problem != "SharePoint: The visitor log is disabled." {
 		t.Errorf("a list asked for while the visitor log is off: %v", problem)
 	}
 
 	// Without a registration there is nobody to ask.
 	bare := listed(t, false)
-	if problem, _ := errors.AsType[Problem](bare.audit.Save(ctx, Settings{SharePoint: SharePoint{On: true, Site: desk, List: "Visitor Log"}})); problem != "SharePoint: the Microsoft 365 registration is not set up. See the Microsoft 365 page." {
+	if problem, _ := errors.AsType[Problem](bare.audit.Save(ctx, Settings{SharePoint: SharePoint{On: true, Site: desk, List: "Visitor Log"}})); problem != "SharePoint: The Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page." {
 		t.Errorf("without a registration: %v", problem)
 	}
 }

@@ -103,11 +103,11 @@ func TestSourcesStartOffAndKeepWhatIsSaved(t *testing.T) {
 		LDAP: LDAP{Suggest: map[string]string{"NYC": "CN=Staff,DC=example,DC=com"}},
 	}
 	for want, edit := range map[string]func(*OIDC){
-		"the Administrators' group is required": func(o *OIDC) { o.AdminGroup = "" },
-		"by its object ID":                      func(o *OIDC) { o.AdminGroup = "Kiosk Admins" },
-		"the Hosts' group must be an object ID": func(o *OIDC) { o.HostGroup = entraHosts[1:] },
-		"the two groups must differ":            func(o *OIDC) { o.HostGroup = strings.ToUpper(entraAdmins) },
-		"the group suggested at NYC must be":    func(o *OIDC) { o.Suggest = map[string]string{"NYC": "CN=Staff,DC=example,DC=com"} },
+		"Administrators group object ID is required":                    func(o *OIDC) { o.AdminGroup = "" },
+		"in the form 00000000-0000-0000-0000-000000000000":              func(o *OIDC) { o.AdminGroup = "Kiosk Admins" },
+		"Hosts group object ID must be a valid object ID":               func(o *OIDC) { o.HostGroup = entraHosts[1:] },
+		"Administrators group and Hosts group must be different groups": func(o *OIDC) { o.HostGroup = strings.ToUpper(entraAdmins) },
+		"Suggestion group object ID for NYC must be":                    func(o *OIDC) { o.Suggest = map[string]string{"NYC": "CN=Staff,DC=example,DC=com"} },
 	} {
 		wrong := on
 		edit(&wrong.OIDC)

@@ -38,11 +38,11 @@ type mediaPlace struct {
 func mediaPlaces(shown media.Shown) []mediaPlace {
 	places := []mediaPlace{
 		{Slot: media.Logo, Title: "Logo (Light Mode)", Accept: ".png,.svg,.gif", File: shown.Logo,
-			Note: "A PNG, an SVG or a GIF of 1 MB at most, shown at the top of the kiosk's first page in place of the words. It is shown exactly as it is: the look colors nothing in it."},
+			Note: "Displayed at the top of the kiosk's start page in place of the heading text. PNG, SVG, or GIF, maximum 1 MB. The file is displayed as uploaded; theme colors are not applied."},
 		{Slot: media.LogoDark, Title: "Logo (Dark Mode)", Accept: ".png,.svg,.gif", Dark: true, File: shown.LogoDark,
-			Note: "Optional. The logo for a page that is dark, where one drawn for a light page would not show. Without it the one logo is used on both."},
+			Note: "Optional. Used in dark mode. If none is uploaded, the light mode logo is used in both modes."},
 		{Slot: media.Background, Title: "Background", Accept: ".png,.jpg,.jpeg,.gif,.mp4,.webm", File: shown.Background,
-			Note: "Optional. A PNG or JPEG picture of 8 MB at most, or a GIF, which may be animated, or an MP4 or WebM video, of 64 MB at most, behind every screen of the kiosk, with each screen as a card on it. A video plays without sound and starts again when it ends. A file chosen below becomes the background."},
+			Note: "Optional. Displayed behind every kiosk screen. PNG or JPEG, maximum 8 MB; GIF (including animated), MP4, or WebM, maximum 64 MB. Videos play muted and loop. An uploaded file becomes the background."},
 	}
 	for i, place := range places {
 		if size := place.File.Size; size >= 1<<20 {
@@ -63,7 +63,7 @@ func (h *Handler) appearanceChanged(w http.ResponseWriter, r *http.Request, user
 	case refused:
 		problem = words
 	case errors.As(err, &tooLarge):
-		code, problem = http.StatusRequestEntityTooLarge, "The file is larger than 64 MB."
+		code, problem = http.StatusRequestEntityTooLarge, "The file exceeds the maximum size of 64 MB."
 	case errors.Is(err, io.ErrUnexpectedEOF):
 		// The file ended before its form did: the browser's doing.
 		problem = incomplete
@@ -82,9 +82,9 @@ func (h *Handler) appearanceChanged(w http.ResponseWriter, r *http.Request, user
 
 func (h *Handler) saveWelcome(w http.ResponseWriter, r *http.Request, user store.User) {
 	err := h.settings.SaveWelcome(r.Context(), r.PostFormValue("welcome"))
-	done := "Welcome message saved. Kiosks update within a minute."
+	done := "Welcome message saved. Kiosks update within one minute."
 	if err == nil && h.settings.Get().Welcome == "" {
-		done = "Welcome message removed. Kiosks update within a minute."
+		done = "Welcome message removed. Kiosks update within one minute."
 	}
 	h.appearanceChanged(w, r, user, err, "welcome message", done)
 }
@@ -96,18 +96,18 @@ func (h *Handler) uploadMedia(w http.ResponseWriter, r *http.Request, user store
 	bePatient(w)
 	form, err := newUpload(r)
 	if err != nil {
-		h.appearanceChanged(w, r, user, settings.Problem("The upload could not be read. Try again."), "", "")
+		h.appearanceChanged(w, r, user, settings.Problem("Unable to read the upload. Try again."), "", "")
 		return
 	}
 	switch file, err := form.file(); {
 	case errors.Is(err, io.EOF):
-		h.appearanceChanged(w, r, user, settings.Problem("Choose a file to upload."), "", "")
+		h.appearanceChanged(w, r, user, settings.Problem("Select a file to upload."), "", "")
 	case err != nil:
 		h.unread(w, r, user, err)
 	default:
 		slot := form.fields["slot"]
 		err = h.settings.PutMedia(r.Context(), slot, file)
-		h.appearanceChanged(w, r, user, err, "media "+slot, "File uploaded. Kiosks update within a minute.")
+		h.appearanceChanged(w, r, user, err, "media "+slot, "File uploaded. Kiosks update within one minute.")
 	}
 }
 
@@ -129,28 +129,28 @@ func (h *Handler) saveBackground(w http.ResponseWriter, r *http.Request, user st
 	if !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") {
 		// The same form without its file field.
 		err := h.settings.SaveBackground(r.Context(), r.PostFormValue("background"), r.PostFormValue("color"))
-		h.appearanceChanged(w, r, user, err, "background", "Background saved. Kiosks update within a minute.")
+		h.appearanceChanged(w, r, user, err, "background", "Background saved. Kiosks update within one minute.")
 		return
 	}
 	form, err := newUpload(r)
 	if err != nil {
-		h.appearanceChanged(w, r, user, settings.Problem("The upload could not be read. Try again."), "", "")
+		h.appearanceChanged(w, r, user, settings.Problem("Unable to read the upload. Try again."), "", "")
 		return
 	}
 	switch file, err := form.file(); {
 	case errors.Is(err, io.EOF):
 		err = h.settings.SaveBackground(r.Context(), form.fields["background"], form.fields["color"])
-		h.appearanceChanged(w, r, user, err, "background", "Background saved. Kiosks update within a minute.")
+		h.appearanceChanged(w, r, user, err, "background", "Background saved. Kiosks update within one minute.")
 	case err != nil:
 		h.unread(w, r, user, err)
 	default:
 		err = h.settings.PutMedia(r.Context(), media.Background, file)
-		h.appearanceChanged(w, r, user, err, "media background", "Background uploaded. Kiosks update within a minute.")
+		h.appearanceChanged(w, r, user, err, "media background", "Background uploaded. Kiosks update within one minute.")
 	}
 }
 
 func (h *Handler) removeMedia(w http.ResponseWriter, r *http.Request, user store.User) {
 	slot := r.PostFormValue("slot")
 	err := h.settings.RemoveMedia(r.Context(), slot)
-	h.appearanceChanged(w, r, user, err, "media "+slot+" removed", "File removed. Kiosks update within a minute.")
+	h.appearanceChanged(w, r, user, err, "media "+slot+" removed", "File removed. Kiosks update within one minute.")
 }

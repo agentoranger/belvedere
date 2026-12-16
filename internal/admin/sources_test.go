@@ -82,7 +82,7 @@ func (f *fixture) directory() (*ldaptest.Server, map[string]string) {
 	f.local("boss", store.RoleAdministrator)
 	session := f.as("boss")
 	w := f.request("POST", "/admin/sources", session, f.directoryForm(server.Port(), authority))
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Connected to Active Directory. Found under the search base: Administrators 2, Hosts 2.") {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Connected to Active Directory. Found under the Base DN: Administrators 2, Hosts 2.") {
 		f.t.Fatalf("turning the directory on: %d %s", w.Code, w.Body)
 	}
 	return server, session
@@ -125,13 +125,13 @@ func TestTheSourcesPage(t *testing.T) {
 	defer server.Close()
 
 	page := f.request("GET", "/admin/sources", session, nil).Body.String()
-	for _, want := range []string{`href="/admin/m365"`, "LDAPS, port 636 (recommended)", `name="oidc_admins" value="` + adminGroup + `"`, `name="oidc_hosts" value="` + hostGroup + `"`,
-		`name="oidc_suggest_NYC" value=""`, `name="oidc_on" checked`, "locks nobody out"} {
+	for _, want := range []string{`href="/admin/m365"`, "LDAPS (port 636, recommended)", `name="oidc_admins" value="` + adminGroup + `"`, `name="oidc_hosts" value="` + hostGroup + `"`,
+		`name="oidc_suggest_NYC" value=""`, `name="oidc_on" checked`, "can always sign in regardless of these settings"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
-	if strings.Contains(page, "which is not set up") || strings.Contains(page, "public address, and none is set") || strings.Contains(page, `name="ldap_on" checked`) || strings.Contains(page, "in the clear") {
+	if strings.Contains(page, "app registration is not configured") || strings.Contains(page, "The public address is not configured") || strings.Contains(page, `name="ldap_on" checked`) || strings.Contains(page, "in plain text") {
 		t.Errorf("the page says of a registration that is set up that it is not, or shows a directory that is not set up: %s", page)
 	}
 
@@ -139,22 +139,22 @@ func TestTheSourcesPage(t *testing.T) {
 	before := f.sources.Settings()
 	good := func() url.Values { return f.directoryForm(server.Port(), authority) }
 	for want, edit := range map[string]func(url.Values){
-		"the Administrators&#39; group is required, by its object ID": func(v url.Values) { v.Set("oidc_admins", "Kiosk Admins") },
-		"Entra ID: the Administrators&#39; group is required":         func(v url.Values) { v.Set("oidc_admins", "") },
-		"Entra ID: the Hosts&#39; group must be an object ID":         func(v url.Values) { v.Set("oidc_hosts", "Kiosk Hosts") },
-		"Entra ID: the two groups must differ":                        func(v url.Values) { v.Set("oidc_hosts", strings.ToUpper(adminGroup)) },
-		"Entra ID: the group suggested at NYC must be an object ID":   func(v url.Values) { v.Set("oidc_suggest_NYC", "New York Staff") },
-		"the server name is required":                                 func(v url.Values) { v.Set("ldap_host", "dc1 example") },
-		"the port must be between 1 and 65535":                        func(v url.Values) { v.Set("ldap_port", "ldaps") },
-		"LDAPS requires the certificate of the authority":             func(v url.Values) { v.Set("ldap_ca", "") },
-		"LDAPS requires the certificate":                              func(v url.Values) { v.Set("ldap_ca", "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----") },
-		"the reading account&#39;s distinguished name is required":    func(v url.Values) { v.Set("ldap_bind", "svc-visitor") },
-		"the reading account&#39;s password is required":              func(v url.Values) { v.Set("ldap_password", "") },
-		"the search base&#39;s distinguished name is required":        func(v url.Values) { v.Set("ldap_base", "") },
-		"the Administrators&#39; group must be a distinguished name":  func(v url.Values) { v.Set("ldap_admins", "Kiosk Admins") },
-		"the Hosts&#39; group must be a distinguished name":           func(v url.Values) { v.Set("ldap_hosts", "Kiosk Hosts") },
-		"the two groups must differ":                                  func(v url.Values) { v.Set("ldap_hosts", strings.ToLower(admins)) },
-		"A password must be one line":                                 func(v url.Values) { v.Set("ldap_password", "two\nlines") },
+		"Administrators group object ID is required, in the form":                 func(v url.Values) { v.Set("oidc_admins", "Kiosk Admins") },
+		"Entra ID: Administrators group object ID is required":                    func(v url.Values) { v.Set("oidc_admins", "") },
+		"Entra ID: Hosts group object ID must be a valid object ID":               func(v url.Values) { v.Set("oidc_hosts", "Kiosk Hosts") },
+		"Entra ID: Administrators group and Hosts group must be different groups": func(v url.Values) { v.Set("oidc_hosts", strings.ToUpper(adminGroup)) },
+		"Entra ID: Suggestion group object ID for NYC must be a valid object ID":  func(v url.Values) { v.Set("oidc_suggest_NYC", "New York Staff") },
+		"A valid hostname is required":                                            func(v url.Values) { v.Set("ldap_host", "dc1 example") },
+		"Port must be between 1 and 65535":                                        func(v url.Values) { v.Set("ldap_port", "ldaps") },
+		"CA certificate (PEM) is required for LDAPS":                              func(v url.Values) { v.Set("ldap_ca", "") },
+		"Invalid CA certificate":                                                  func(v url.Values) { v.Set("ldap_ca", "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----") },
+		"Bind DN is required":                                                     func(v url.Values) { v.Set("ldap_bind", "svc-visitor") },
+		"Bind password is required":                                               func(v url.Values) { v.Set("ldap_password", "") },
+		"Base DN is required":                                                     func(v url.Values) { v.Set("ldap_base", "") },
+		"Administrators group DN must be a valid distinguished name":              func(v url.Values) { v.Set("ldap_admins", "Kiosk Admins") },
+		"Hosts group DN must be a valid distinguished name":                       func(v url.Values) { v.Set("ldap_hosts", "Kiosk Hosts") },
+		"Administrators group and Hosts group must be different groups":           func(v url.Values) { v.Set("ldap_hosts", strings.ToLower(admins)) },
+		"Bind password must be a single line":                                     func(v url.Values) { v.Set("ldap_password", "two\nlines") },
 	} {
 		form := good()
 		edit(form)
@@ -174,7 +174,7 @@ func TestTheSourcesPage(t *testing.T) {
 	// A good form is stored, and both sources are tried at once.
 	w := f.request("POST", "/admin/sources", session, good())
 	body := w.Body.String()
-	for _, want := range []string{"Settings saved. Connected to Entra ID. Found in the groups: Administrators 1, Hosts 0. Connected to Active Directory. Found under the search base: Administrators 2, Hosts 2.",
+	for _, want := range []string{"Settings saved. Connected to Entra ID. Found in the groups: Administrators 1, Hosts 0. Connected to Active Directory. Found under the Base DN: Administrators 2, Hosts 2.",
 		`name="ldap_on" checked`, `name="ldap_port" value="` + strconv.Itoa(server.Port()) + `"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the saved page lacks %q: %s", want, body)
@@ -277,10 +277,10 @@ func TestSourcesThatDoNotAnswerAreSavedAndSaidSo(t *testing.T) {
 		return w.Body.String()
 	}
 	for want, edit := range map[string]func(url.Values){
-		"it rejected the reading account&#39;s name or password":   func(v url.Values) { v.Set("ldap_password", "not the password") },
-		"its certificate is not signed by the pasted authority":    func(v url.Values) { v.Set("ldap_ca", otherAuthority) },
-		"it could not be reached or refused the search":            func(v url.Values) { v.Set("ldap_port", strconv.Itoa(other.Port())) },
-		"its certificate is not signed by the pasted authority or": func(v url.Values) { v.Set("ldap_host", "localhost") },
+		"the server rejected the Bind DN or Bind password":                   func(v url.Values) { v.Set("ldap_password", "not the password") },
+		"the server&#39;s certificate is not issued by the configured CA":    func(v url.Values) { v.Set("ldap_ca", otherAuthority) },
+		"the server is unreachable or rejected the search":                   func(v url.Values) { v.Set("ldap_port", strconv.Itoa(other.Port())) },
+		"the server&#39;s certificate is not issued by the configured CA or": func(v url.Values) { v.Set("ldap_host", "localhost") },
 	} {
 		body := save(http.StatusBadGateway, edit)
 		if !strings.Contains(body, want) {
@@ -291,7 +291,7 @@ func TestSourcesThatDoNotAnswerAreSavedAndSaidSo(t *testing.T) {
 		}
 		// The alert is on an Administrator's pages, in words that name the
 		// directory. The other directory was read all the same.
-		if page := f.request("GET", "/admin/visits", session, nil).Body.String(); !strings.Contains(page, `role="alert">The last read of Active Directory failed, or a server did not answer. Sync directories on the Sign-in page to try again.`) {
+		if page := f.request("GET", "/admin/visits", session, nil).Body.String(); !strings.Contains(page, `role="alert">The last synchronization of Active Directory failed, or a server did not respond. Select Sync directories on the Authentication page to retry.`) {
 			t.Errorf("%q: the banner is not shown", want)
 		}
 		if !strings.Contains(body, "Connected to Entra ID. Found in the groups: Administrators 1, Hosts 0.") {
@@ -314,7 +314,7 @@ func TestSourcesThatDoNotAnswerAreSavedAndSaidSo(t *testing.T) {
 		crowd = append(crowd, person(fmt.Sprintf("extra%d", i), fmt.Sprintf("Extra %d", i), hosts))
 	}
 	server.Set(crowd...)
-	if body := save(http.StatusBadGateway, func(url.Values) {}); !strings.Contains(body, "a group has more than 1000 members") {
+	if body := save(http.StatusBadGateway, func(url.Values) {}); !strings.Contains(body, "A group has more than 1000 members") {
 		t.Errorf("a group too large: %s", body)
 	}
 	if users, _ := f.store.Users(t.Context()); len(users) > 10 {
@@ -398,11 +398,11 @@ func TestSignInThroughTheDirectory(t *testing.T) {
 		t.Error("a Host with the site does not see its visit")
 	}
 	// The password and the role of such an account are the directory's.
-	if w := f.request("POST", "/admin/users", admin, url.Values{"action": {"save"}, fmt.Sprintf("role-%d", halUser.ID): {"administrator"}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "is managed by its sign-in source") {
+	if w := f.request("POST", "/admin/users", admin, url.Values{"action": {"save"}, fmt.Sprintf("role-%d", halUser.ID): {"administrator"}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "is managed by the directory") {
 		t.Errorf("the role of a directory account: %d", w.Code)
 	}
 	for want, form := range map[string]url.Values{
-		"password is managed by its sign-in source": {"action": {"password"}, "password": {"a password from here"}},
+		"password of this account is managed by the directory": {"action": {"password"}, "password": {"a password from here"}},
 	} {
 		if w := f.request("POST", fmt.Sprintf("/admin/users/%d", halUser.ID), admin, form); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) {
 			t.Errorf("%q: %d", want, w.Code)
@@ -422,7 +422,7 @@ func TestSignInThroughTheDirectory(t *testing.T) {
 	}
 	for name, try := range refused {
 		w := f.post(try[0], try[1], "")
-		if w.Code != http.StatusUnauthorized || cookie(w, "__Host-admin") != nil || !strings.Contains(w.Body.String(), "Incorrect username, password or code.") {
+		if w.Code != http.StatusUnauthorized || cookie(w, "__Host-admin") != nil || !strings.Contains(w.Body.String(), "Incorrect username, password, or verification code.") {
 			t.Errorf("%s: %d %s", name, w.Code, w.Body)
 		}
 	}
@@ -519,7 +519,7 @@ func TestPlainLDAPIsPossibleAndSaidOnThePage(t *testing.T) {
 		if target == "GET" {
 			page = f.request("GET", "/admin/sources", session, nil).Body.String()
 		}
-		if !strings.Contains(page, "crosses the network in the clear") || !strings.Contains(page, `<option value="plain" selected>`) {
+		if !strings.Contains(page, "are transmitted in plain text") || !strings.Contains(page, `<option value="plain" selected>`) {
 			t.Errorf("%s: the page does not warn of plain LDAP", target)
 		}
 	}
@@ -539,7 +539,7 @@ func TestPlainLDAPIsPossibleAndSaidOnThePage(t *testing.T) {
 	}
 	form.Set("ldap_security", "ldaps")
 	form.Set("ldap_ca", mustAuthority(t))
-	if w := f.request("POST", "/admin/sources", session, form); w.Code != http.StatusBadGateway || f.sources.Settings().LDAP.Port != auth.PortLDAPS || strings.Contains(w.Body.String(), "in the clear") {
+	if w := f.request("POST", "/admin/sources", session, form); w.Code != http.StatusBadGateway || f.sources.Settings().LDAP.Port != auth.PortLDAPS || strings.Contains(w.Body.String(), "in plain text") {
 		t.Errorf("LDAPS without a port: %d, port %d", w.Code, f.sources.Settings().LDAP.Port)
 	}
 }
@@ -565,7 +565,7 @@ func TestARequiredSecondFactorHoldsAnAccountToItsPage(t *testing.T) {
 	// the password it signs in with.
 	page := f.request("GET", "/admin/account", hal, nil).Body.String()
 	shown := keyOnPage.FindStringSubmatch(page)
-	if shown == nil || !qrOnPage.MatchString(page) || strings.Contains(page, "<h2>Change Password</h2>") || !strings.Contains(page, `<label>Username <input name="name" required`) || strings.Contains(page, "requires a second factor") {
+	if shown == nil || !qrOnPage.MatchString(page) || strings.Contains(page, "<h2>Change Password</h2>") || !strings.Contains(page, `<label>Username <input name="name" required`) || strings.Contains(page, "Two-factor authentication is required for all accounts") {
 		t.Fatalf("the account page of a directory account: %s", page)
 	}
 
@@ -581,7 +581,7 @@ func TestARequiredSecondFactorHoldsAnAccountToItsPage(t *testing.T) {
 			t.Errorf("%s without a second factor: %d to %q", who, w.Code, w.Header().Get("Location"))
 		}
 		page := f.request("GET", "/admin/account", session, nil).Body.String()
-		if !strings.Contains(page, "requires a second factor") || strings.Contains(page, "<nav") || !keyOnPage.MatchString(page) {
+		if !strings.Contains(page, "Two-factor authentication is required for all accounts") || strings.Contains(page, "<nav") || !keyOnPage.MatchString(page) {
 			t.Errorf("%s: the account page does not say what is owed: %s", who, page)
 		}
 	}
@@ -652,15 +652,15 @@ func TestTheSecondaryServerAnswersWhenTheFirstDoesNot(t *testing.T) {
 		return w.Code, w.Body.String()
 	}
 	for secondary, want := range map[string]string{
-		"127.0.0.1": "the secondary server must differ from the first",
-		"dc 2":      "the secondary server must be a server name",
+		"127.0.0.1": "Secondary hostname must differ from the hostname",
+		"dc 2":      "Secondary hostname must be a valid hostname",
 	} {
 		if code, body := save(secondary); code != http.StatusBadRequest || !strings.Contains(body, want) {
 			t.Errorf("a secondary server %q: %d %s", secondary, code, body)
 		}
 	}
-	const found = "Connected to Active Directory. Found under the search base: Administrators 2, Hosts 2."
-	if code, body := save("127.0.0.2"); code != http.StatusOK || !strings.Contains(body, found) || strings.Contains(body, "did not answer") ||
+	const found = "Connected to Active Directory. Found under the Base DN: Administrators 2, Hosts 2."
+	if code, body := save("127.0.0.2"); code != http.StatusOK || !strings.Contains(body, found) || strings.Contains(body, "did not respond") ||
 		!strings.Contains(body, `name="ldap_secondary" value="127.0.0.2"`) {
 		t.Fatalf("saving two servers: %d %s", code, body)
 	}
@@ -681,8 +681,8 @@ func TestTheSecondaryServerAnswersWhenTheFirstDoesNot(t *testing.T) {
 	}
 	second.Set(append(directoryEntries(), person("hana", "Hana Host", reception))...)
 	code, body := sync()
-	if code != http.StatusBadGateway || !strings.Contains(body, "Found under the search base: Administrators 2, Hosts 3.") ||
-		!strings.Contains(body, "The server 127.0.0.1 did not answer: it could not be reached") || !strings.Contains(body, "<strong>Hana Host</strong>") {
+	if code != http.StatusBadGateway || !strings.Contains(body, "Found under the Base DN: Administrators 2, Hosts 3.") ||
+		!strings.Contains(body, "Server 127.0.0.1 failed: the server is unreachable") || !strings.Contains(body, "<strong>Hana Host</strong>") {
 		t.Errorf("a read with the first server gone: %d %s", code, body)
 	}
 	if !slices.Contains(f.alerts.List(), web.DirectoryFailed) {
@@ -691,14 +691,14 @@ func TestTheSecondaryServerAnswersWhenTheFirstDoesNot(t *testing.T) {
 
 	// The first is back and the second goes: the first answers again.
 	first = listen("127.0.0.1:" + port)
-	if code, body := sync(); code != http.StatusOK || strings.Contains(body, "did not answer") || slices.Contains(f.alerts.List(), web.DirectoryFailed) {
+	if code, body := sync(); code != http.StatusOK || strings.Contains(body, "did not respond") || slices.Contains(f.alerts.List(), web.DirectoryFailed) {
 		t.Errorf("a read with both servers back: %d, alerts %v, %s", code, f.alerts.List(), body)
 	}
 	second.Close()
 	if w := f.post("holly", dirPass, ""); w.Code != http.StatusSeeOther {
 		t.Errorf("a sign-in with the second server gone: %d", w.Code)
 	}
-	if code, body := sync(); code != http.StatusBadGateway || !strings.Contains(body, "The server 127.0.0.2 did not answer") {
+	if code, body := sync(); code != http.StatusBadGateway || !strings.Contains(body, "Server 127.0.0.2 failed") {
 		t.Errorf("a read with the second server gone: %d %s", code, body)
 	}
 
@@ -728,7 +728,7 @@ func TestSyncReadsTheDirectoryNow(t *testing.T) {
 		joined := fmt.Sprintf("Joined %d", i)
 		server.Set(append(directoryEntries(), person(strings.ToLower(strings.ReplaceAll(joined, " ", "")), joined, reception))...)
 		w := f.request("POST", path, session, url.Values{"action": {"sync"}})
-		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Connected to Active Directory. Found under the search base: Administrators 2, Hosts 3.") {
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Connected to Active Directory. Found under the Base DN: Administrators 2, Hosts 3.") {
 			t.Errorf("a sync from %s: %d %s", path, w.Code, w.Body)
 		}
 		if page := f.request("GET", "/admin/users", session, nil).Body.String(); !strings.Contains(page, "<strong>"+joined+"</strong>") {
@@ -762,7 +762,7 @@ func TestSyncReadsTheDirectoryNow(t *testing.T) {
 			t.Errorf("%s offers a sync of a directory that is off", path)
 		}
 		w := f.request("POST", path, session, url.Values{"action": {"sync"}})
-		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "No directory is on.") {
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "No directory is enabled.") {
 			t.Errorf("a sync from %s with the directory off: %d %s", path, w.Code, w.Body)
 		}
 	}
@@ -916,7 +916,7 @@ func TestTheNamesATabletSuggestsComeFromItsSitesGroup(t *testing.T) {
 
 	// A group that is no distinguished name is refused with its site.
 	if w := f.request("POST", "/admin/sources", session, form("New York Staff")); w.Code != http.StatusBadRequest ||
-		!strings.Contains(w.Body.String(), "the group suggested at NYC must be a distinguished name") ||
+		!strings.Contains(w.Body.String(), "Suggestion group DN for NYC must be a valid distinguished name") ||
 		!strings.Contains(w.Body.String(), `name="ldap_suggest_NYC" value="New York Staff"`) {
 		t.Fatalf("a group that is no distinguished name: %d %s", w.Code, w.Body)
 	}
@@ -924,7 +924,7 @@ func TestTheNamesATabletSuggestsComeFromItsSitesGroup(t *testing.T) {
 	// Saved, the group is read at once: its enabled people, nested groups
 	// included, by display name. A site that is not configured gets none.
 	w := f.request("POST", "/admin/sources", session, form(staff))
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Members of the suggestion groups: NYC 2.") ||
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Suggestion group members: NYC 2.") ||
 		!strings.Contains(w.Body.String(), `name="ldap_suggest_NYC" value="`+staff+`"`) || !strings.Contains(w.Body.String(), `name="ldap_suggest_STL" value=""`) {
 		t.Fatalf("the saved group: %d %s", w.Code, w.Body)
 	}
@@ -971,7 +971,7 @@ func TestTheNamesATabletSuggestsComeFromItsSitesGroup(t *testing.T) {
 	if got := suggested("NYC"); got != "Alan Turing; Grace Hopper; Hal Host; Katherine Johnson" {
 		t.Errorf("after a read that failed NYC suggests %q", got)
 	}
-	if w := f.request("POST", "/admin/sources", session, form(staff)); w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "a group has more than 1000 members") || strings.Contains(w.Body.String(), "sign-in is unavailable") {
+	if w := f.request("POST", "/admin/sources", session, form(staff)); w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "A group has more than 1000 members") || strings.Contains(w.Body.String(), "sign-in is unavailable") {
 		t.Errorf("the page about the crowd: %d %s", w.Code, w.Body)
 	}
 
@@ -1029,7 +1029,7 @@ func TestAFormLargerThanAFormGetsSwitchesNothingOff(t *testing.T) {
 	// Read with its error passed over, a form over the limit is one with
 	// every box empty: both sources off, and saved as that.
 	w := f.request("POST", "/admin/sources", session, url.Values{"ldap_ca": {strings.Repeat("A", web.MaxBody)}})
-	if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "Nothing Was Changed") {
+	if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "No Changes Saved") {
 		t.Errorf("a form over the limit: %d", w.Code)
 	}
 	if !reflect.DeepEqual(f.sources.Settings(), before) || !before.OIDC.On {
@@ -1099,7 +1099,7 @@ func TestAPersonOfBothSourcesIsOneRow(t *testing.T) {
 		t.Error("the log does not name the row that went")
 	}
 	// The directory's next read finds each of them as before and joins nobody.
-	if w := f.request("POST", "/admin/users", session, url.Values{"action": {"sync"}}); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "Joined with") {
+	if w := f.request("POST", "/admin/users", session, url.Values{"action": {"sync"}}); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "Accounts linked across directories") {
 		t.Errorf("a read after the joins: %d %s", w.Code, w.Body)
 	}
 	for _, name := range []string{"Hal Host", "Ann Admin", "Holly Host"} {
@@ -1152,9 +1152,9 @@ func TestBothDirectoriesAreReadAsOne(t *testing.T) {
 	}
 
 	w := f.request("POST", "/admin/sources", session, form)
-	const entra, directory = "Connected to Entra ID. Found in the groups: Administrators 1, Hosts 2.", "Connected to Active Directory. Found under the search base: Administrators 2, Hosts 2."
-	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, "Settings saved. "+entra+" "+directory+" Members of the suggestion groups: NYC 3.") ||
-		!strings.Contains(body, `name="oidc_suggest_NYC" value="`+nycGroup+`"`) || strings.Contains(body, "Joined with") {
+	const entra, directory = "Connected to Entra ID. Found in the groups: Administrators 1, Hosts 2.", "Connected to Active Directory. Found under the Base DN: Administrators 2, Hosts 2."
+	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, "Settings saved. "+entra+" "+directory+" Suggestion group members: NYC 3.") ||
+		!strings.Contains(body, `name="oidc_suggest_NYC" value="`+nycGroup+`"`) || strings.Contains(body, "Accounts linked across directories") {
 		t.Fatalf("saving both directories: %d %s", w.Code, body)
 	}
 	// One person of two directories is one row, and one suggestion.
@@ -1209,13 +1209,13 @@ func TestBothDirectoriesAreReadAsOne(t *testing.T) {
 	// same, the site keeps the names it had, and the alert names Entra ID.
 	delete(f.provider.Groups, nycGroup)
 	code, body := sync()
-	if code != http.StatusBadGateway || !strings.Contains(body, "Entra ID could not be read: the tenant has no group of that object ID.") || !strings.Contains(body, directory) {
+	if code != http.StatusBadGateway || !strings.Contains(body, "Entra ID synchronization failed: no group with that object ID exists in the tenant.") || !strings.Contains(body, directory) {
 		t.Errorf("a read without the site's group: %d %s", code, body)
 	}
 	if got := suggested(); got != "Alan Turing; Dorothy Vaughan; Grace Hopper" || !slices.Contains(f.alerts.List(), web.DirectoryFailed) {
 		t.Errorf("after a read that failed NYC suggests %q, alerts %v", got, f.alerts.List())
 	}
-	if page := f.request("GET", "/admin/visits", session, nil).Body.String(); !strings.Contains(page, `role="alert">The last read of Entra ID failed, or a server did not answer.`) {
+	if page := f.request("GET", "/admin/visits", session, nil).Body.String(); !strings.Contains(page, `role="alert">The last synchronization of Entra ID failed, or a server did not respond.`) {
 		t.Errorf("the banner does not name Entra ID: %s", page)
 	}
 	// The people of the two groups were read before that, and are known.
@@ -1229,7 +1229,7 @@ func TestBothDirectoriesAreReadAsOne(t *testing.T) {
 	if err := f.m365.Check(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if code, body := sync(); code != http.StatusBadGateway || !strings.Contains(body, "Entra ID could not be read: the registration lacks a permission. See the Microsoft 365 page.") || !strings.Contains(body, directory) {
+	if code, body := sync(); code != http.StatusBadGateway || !strings.Contains(body, "Entra ID synchronization failed: the app registration is missing a permission. See the Microsoft 365 page.") || !strings.Contains(body, directory) {
 		t.Errorf("a read without the permission: %d %s", code, body)
 	}
 	if len(rowsOf(t, f, "Erin Entra")) != 1 || suggested() != "Alan Turing; Dorothy Vaughan; Grace Hopper" {
@@ -1246,7 +1246,7 @@ func TestBothDirectoriesAreReadAsOne(t *testing.T) {
 		crowd = append(crowd, oidctest.Person(fmt.Sprintf("p%d@example.com", i), fmt.Sprintf("Person %04d", i)))
 	}
 	f.provider.Groups[nycGroup] = crowd
-	if code, body := sync(); code != http.StatusBadGateway || !strings.Contains(body, "Connected to Entra ID, but a group has more than 1000 members. Its previous list is kept.") {
+	if code, body := sync(); code != http.StatusBadGateway || !strings.Contains(body, "Connected to Entra ID. A group has more than 1000 members and was not synchronized; the previous list is kept.") {
 		t.Errorf("a group of the tenant too large: %d %s", code, body)
 	}
 	if got := suggested(); got != "Alan Turing; Dorothy Vaughan; Grace Hopper" {
@@ -1261,7 +1261,7 @@ func TestBothDirectoriesAreReadAsOne(t *testing.T) {
 	}
 	server.Set(many...)
 	f.provider.Groups[nycGroup] = crowd[:600]
-	if code, body := sync(); code != http.StatusBadGateway || strings.Count(body, "but the groups of a site have more than 1000 people together. The site&#39;s previous list is kept.") != 2 {
+	if code, body := sync(); code != http.StatusBadGateway || strings.Count(body, "The suggestion groups of a site have more than 1000 members combined and were not synchronized; the previous list is kept.") != 2 {
 		t.Errorf("two groups too large together: %d %s", code, body)
 	}
 	if got := suggested(); got != "Alan Turing; Dorothy Vaughan; Grace Hopper" {
@@ -1273,10 +1273,10 @@ func TestBothDirectoriesAreReadAsOne(t *testing.T) {
 	// Both fail, and the alert names both.
 	server.Close()
 	delete(f.provider.Groups, adminGroup)
-	if code, body := sync(); code != http.StatusBadGateway || !strings.Contains(body, "Entra ID could not be read") || !strings.Contains(body, "Active Directory sign-in is unavailable") {
+	if code, body := sync(); code != http.StatusBadGateway || !strings.Contains(body, "Entra ID synchronization failed") || !strings.Contains(body, "Active Directory sign-in is unavailable") {
 		t.Errorf("a read with both directories wrong: %d %s", code, body)
 	}
-	if page := f.request("GET", "/admin/visits", session, nil).Body.String(); !strings.Contains(page, `role="alert">The last read of Active Directory and Entra ID failed`) {
+	if page := f.request("GET", "/admin/visits", session, nil).Body.String(); !strings.Contains(page, `role="alert">The last synchronization of Active Directory and Entra ID failed`) {
 		t.Errorf("the banner does not name both: %s", page)
 	}
 	f.provider.Groups[adminGroup] = []oidctest.Member{oidctest.Person("admin@example.com", "")}
@@ -1284,7 +1284,7 @@ func TestBothDirectoriesAreReadAsOne(t *testing.T) {
 	// Entra ID alone is a directory to sync: the button stays, the read finds
 	// its people, and the site suggests the tenant's group alone.
 	form.Del("ldap_on")
-	if w := f.request("POST", "/admin/sources", session, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Settings saved. "+entra+" Members of the suggestion groups: NYC 2.") ||
+	if w := f.request("POST", "/admin/sources", session, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Settings saved. "+entra+" Suggestion group members: NYC 2.") ||
 		!strings.Contains(w.Body.String(), `<button name="action" value="sync" form="sync">`) || !strings.Contains(w.Body.String(), "<span>Sync directories</span>") {
 		t.Fatalf("Entra ID alone: %d %s", w.Code, w.Body)
 	}

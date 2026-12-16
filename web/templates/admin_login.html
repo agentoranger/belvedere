@@ -2,7 +2,7 @@
 <form method="post" action="/admin/login" class="stack">
   <label>Username <input name="name" value="{{.Name}}" required maxlength="254" autocomplete="username" autocapitalize="none" spellcheck="false" autofocus></label>
   <label>Password <input type="password" name="password" required maxlength="128" autocomplete="current-password"></label>
-  <label><span>Authenticator code <small>(if required)</small></span>
+  <label><span>Verification code <small>(if required)</small></span>
     <input name="code" inputmode="numeric" maxlength="7" autocomplete="one-time-code"></label>
   <button class="primary">{{icon "sign-in"}}<span>Sign in</span></button>
 </form>

@@ -147,7 +147,7 @@ func (s *Store) Verify(ctx context.Context, recorded *Head) (Report, error) {
 func verify(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 	report, err := walk(ctx, db, recorded)
 	if err != nil && ctx.Err() == nil {
-		report.problem("the record could not be read to its end: %v", err)
+		report.problem("Unable to read the visit log to the end: %v", err)
 		err = nil
 	}
 	return report, err
@@ -182,7 +182,7 @@ func walk(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 			return report, err
 		}
 		if err := visit.CheckLink(report.Head.Seq, report.Head.Hash, ev); err != nil {
-			report.problem("%v", err)
+			report.problem("Visit log: %v", err)
 		}
 		report.Head = Head{Seq: ev.Seq, Hash: ev.RowHash}
 		report.Events++
@@ -196,7 +196,7 @@ func walk(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 		switch ev.Type {
 		case visit.CheckIn:
 			if _, twice := digests[ev.VisitID]; twice {
-				report.problem("visit %s has a second check-in event, %d", ev.VisitID, ev.Seq)
+				report.problem("Visit %s: duplicate check-in event (event %d)", ev.VisitID, ev.Seq)
 			} else {
 				digests[ev.VisitID] = ev.DetailDigest
 			}
@@ -204,7 +204,7 @@ func walk(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 			purged[ev.VisitID] = true
 		case visit.Publish:
 			if _, twice := published[ev.NDAVersion]; twice {
-				report.problem("NDA version %d has a second publish event, %d", ev.NDAVersion, ev.Seq)
+				report.problem("NDA version %d: duplicate publish event (event %d)", ev.NDAVersion, ev.Seq)
 			} else {
 				published[ev.NDAVersion] = ev.DetailDigest
 			}
@@ -216,7 +216,7 @@ func walk(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 	if recorded != nil {
 		report.Recorded = &found
 		if !found {
-			report.problem("the chain does not contain the recorded head %d %s: the record was rewritten or cut short since that head was written down, or the head entered is not the one that was", recorded.Seq, recorded.Hash)
+			report.problem("Recorded chain head not found (event %d, hash %s): the visit log was rewritten or truncated after the chain head was recorded, or the entered values are incorrect", recorded.Seq, recorded.Hash)
 		}
 	}
 
@@ -235,11 +235,11 @@ func walk(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 		present[d.VisitID] = true
 		switch digest, ok := digests[d.VisitID]; {
 		case !ok:
-			report.problem("visit %s has details and no check-in event", d.VisitID)
+			report.problem("Visit %s: guest details present without a check-in event", d.VisitID)
 		case digest != visit.DetailDigest(d):
-			report.problem("the details of visit %s were changed after check-in", d.VisitID)
+			report.problem("Visit %s: guest details modified after check-in", d.VisitID)
 		case purged[d.VisitID]:
-			report.problem("visit %s has a purge event and still has details", d.VisitID)
+			report.problem("Visit %s: guest details present after a purge event", d.VisitID)
 		}
 	}
 	if err := details.Err(); err != nil {
@@ -247,7 +247,7 @@ func walk(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 	}
 	for _, id := range slices.Sorted(maps.Keys(digests)) {
 		if !present[id] && !purged[id] {
-			report.problem("the details of visit %s are gone and no purge event says why", id)
+			report.problem("Visit %s: guest details missing without a purge event", id)
 		}
 	}
 
@@ -260,14 +260,14 @@ func walk(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 	for _, id := range slices.Sorted(maps.Keys(texts)) {
 		switch digest, ok := published[id]; {
 		case !ok && len(published) > 0:
-			report.problem("NDA version %d has no publish event", id)
+			report.problem("NDA version %d: no publish event", id)
 		case ok && digest != texts[id]:
-			report.problem("the text of NDA version %d was changed after it was published", id)
+			report.problem("NDA version %d: text modified after publication", id)
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(published)) {
 		if _, ok := texts[id]; !ok {
-			report.problem("NDA version %d has a publish event and its text is gone", id)
+			report.problem("NDA version %d: text missing despite a publish event", id)
 		}
 	}
 	return report, nil

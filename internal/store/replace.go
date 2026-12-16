@@ -115,7 +115,7 @@ func (s *Store) ExpireSafetyCopies(now time.Time) error {
 		case err != nil:
 			errs = append(errs, err)
 		case now.Sub(info.ModTime()) > SafetyCopyLife:
-			errs = append(errs, s.dir.Remove(name))
+			errs = append(errs, removeDatabase(s.dir, name))
 		}
 	}
 	return errors.Join(errs...)
@@ -238,7 +238,7 @@ func check(ctx context.Context, path string) error {
 	case version < 1:
 		return Refused("The file has no " + brand.Name + " schema.")
 	case version > len(list):
-		return Refused(fmt.Sprintf("The file's schema is version %d, newer than this kiosk's version %d. Update the kiosk, then restore.", version, len(list)))
+		return Refused(fmt.Sprintf("The file's schema version %d is newer than the installed version %d. Update %s, then restore.", version, len(list), brand.Name))
 	}
 
 	// Tables, indexes and triggers exactly as the migrations make them for
@@ -272,7 +272,7 @@ func check(ctx context.Context, path string) error {
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case !report.OK():
-		return Refused("The file's record failed verification: " + report.Problems[0] + ".")
+		return Refused("The file's visit log failed verification: " + report.Problems[0] + ".")
 	}
 	return nil
 }
@@ -529,6 +529,20 @@ func replace(ctx context.Context, dir *os.Root, path string, note []byte, now ti
 		return nil, errors.Join(err, removeDatabase(dir, aside))
 	}
 	if err := dir.Rename(aside, copyName); err != nil {
+		return nil, err
+	}
+	// A database that was closed has no write-ahead log left. One that could
+	// not be read may, and what was committed into it is in no other place:
+	// it is kept beside the copy, under the name SQLite pairs with it.
+	if err := dir.Remove(copyName + "-wal"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	switch log, err := dir.Open(filepath.Base(path) + "-wal"); {
+	case err == nil:
+		if err := errors.Join(writeFile(dir, copyName+"-wal", log), log.Close()); err != nil {
+			return nil, errors.Join(err, dir.Remove(copyName+"-wal"))
+		}
+	case !errors.Is(err, fs.ErrNotExist):
 		return nil, err
 	}
 

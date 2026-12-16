@@ -30,11 +30,11 @@ func TestWhoIsToldIsSetOnThePages(t *testing.T) {
 	site := url.Values{"code": {"NYC"}, "name": {"New York"}, "zone": {"America/New_York"}, "desk": {" FrontDesk@example.com "}}
 	code, body := post("/admin/sites", session, site)
 	if now, _ := f.settings.Get().Site("NYC"); code != http.StatusOK || now.Desk != "FrontDesk@example.com" ||
-		!strings.Contains(body, `name="desk" value="FrontDesk@example.com"`) || !strings.Contains(body, `name="desk" value="" maxlength="254" placeholder="No front desk address"`) {
+		!strings.Contains(body, `name="desk" value="FrontDesk@example.com"`) || !strings.Contains(body, `name="desk" value="" maxlength="254" placeholder="No front desk email address"`) {
 		t.Errorf("a front desk's address: %d %+v %s", code, now, body)
 	}
 	site.Set("desk", "the front desk")
-	if code, body := post("/admin/sites", session, site); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">The front desk&#39;s address must be one email address`) {
+	if code, body := post("/admin/sites", session, site); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Front desk email address must be a single email address`) {
 		t.Errorf("a front desk's address that is none: %d %s", code, body)
 	}
 	added := url.Values{"code": {"LAX"}, "zone": {"America/Gotham"}, "desk": {"lax@example.com"}}
@@ -55,7 +55,7 @@ func TestWhoIsToldIsSetOnThePages(t *testing.T) {
 		t.Errorf("the alerts address: %d %+v %s", code, f.mail.Settings(), body)
 	}
 	if code, body := post("/admin/notifications", session, url.Values{"alerts": {"it and ops"}}); code != http.StatusBadRequest ||
-		!strings.Contains(body, `role="alert">The alerts address must be one email address`) || f.mail.Settings().Alerts != "it@example.com" {
+		!strings.Contains(body, `role="alert">Alert email address must be a single email address`) || f.mail.Settings().Alerts != "it@example.com" {
 		t.Errorf("an alerts address that is none: %d %s", code, body)
 	}
 
@@ -115,10 +115,10 @@ func TestWhoIsToldIsSetOnThePages(t *testing.T) {
 	if code, body := post("/admin/notifications", session, smtp); code != http.StatusOK || !f.mail.On() || f.told != 2 {
 		t.Fatalf("turning email on: %d, woken %d times: %s", code, f.told, body)
 	}
-	if said := enter("Bea Arthur", "Alan Turing"); said != "Guest registered. Alan Turing is told by email now, and again when the guest checks in." || f.told != 3 {
+	if said := enter("Bea Arthur", "Alan Turing"); said != "Guest registered. Alan Turing is notified by email now, and again when the guest checks in." || f.told != 3 {
 		t.Errorf("a person with an address: %q, woken %d times", said, f.told)
 	}
-	if said := enter("Cy Young", "The here"); said != "Guest registered. You are told by email when the guest checks in." || f.told != 3 {
+	if said := enter("Cy Young", "The here"); said != "Guest registered. You are notified by email when the guest checks in." || f.told != 3 {
 		t.Errorf("the Host's own guest: %q, woken %d times", said, f.told)
 	}
 	for guest, visiting := range map[string]string{"Di Lane": "No Address", "Ed Wynn": "Somebody Else"} {
@@ -139,7 +139,7 @@ func TestWhoIsToldIsSetOnThePages(t *testing.T) {
 	// message of the alerts would have for it.
 	f.alerts.Set(web.MailFailed, true)
 	page := f.request("GET", "/admin/notifications", session, nil).Body.String()
-	if words := f.admin.AlertSays(web.MailFailed); !strings.HasPrefix(words, "A message could not be sent, and no email leaves until that is put right.") || !strings.Contains(page, words) {
+	if words := f.admin.AlertSays(web.MailFailed); !strings.HasPrefix(words, "Email delivery failed. No email is sent until delivery succeeds.") || !strings.Contains(page, words) {
 		t.Errorf("the alert's words %q are not on the page: %s", words, page)
 	}
 }

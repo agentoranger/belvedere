@@ -42,9 +42,9 @@ func TestANewInstallationSetsUpItsRegistration(t *testing.T) {
 	// Nothing is entered. The page says what to register and offers a
 	// certificate to be made, and Microsoft is asked nothing.
 	page := f.request("GET", "/admin/m365", session, nil).Body.String()
-	for _, want := range []string{"<h1>Microsoft 365</h1>", `<option value="commercial" selected>`, `name="tenant" value=""`, "No certificate has been made.",
-		"<span>Make certificate</span>", "<td>Needed once Entra ID is on</td>", "Microsoft has not been asked since the service started.",
-		`<code id="redirect">` + origin + `/admin/callback</code>`, "It holds no client secret"} {
+	for _, want := range []string{"<h1>Microsoft 365</h1>", `<option value="commercial" selected>`, `name="tenant" value=""`, "No certificate has been generated.",
+		"<span>Generate certificate</span>", "<td>Required when Entra ID is enabled</td>", "Not verified since the service started.",
+		`<code id="redirect">` + origin + `/admin/callback</code>`, "no client secret is used"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page of a new installation lacks %q", want)
 		}
@@ -55,14 +55,14 @@ func TestANewInstallationSetsUpItsRegistration(t *testing.T) {
 	if w := f.request("GET", "/admin/m365/certificate.cer", session, nil); w.Code != http.StatusNotFound {
 		t.Errorf("the download of a certificate that was not made: %d", w.Code)
 	}
-	if w := f.request("POST", "/admin/m365/check", session, url.Values{}); w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "The registration needs its tenant ID") {
+	if w := f.request("POST", "/admin/m365/check", session, url.Values{}); w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "The app registration is not configured. A directory (tenant) ID") {
 		t.Errorf("a check of nothing: %d %s", w.Code, w.Body)
 	}
 	// Entra ID has nothing to be reached through: it cannot be turned on, and
 	// nobody is offered it.
 	entra := url.Values{"oidc_on": {"on"}, "oidc_admins": {adminGroup}, "oidc_hosts": {hostGroup}}
 	w := f.request("POST", "/admin/sources", session, entra)
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "set up the registration on the Microsoft 365 page first") || !strings.Contains(w.Body.String(), "which is not set up") {
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "The app registration is not configured. Configure it on the Microsoft 365 page") || !strings.Contains(w.Body.String(), "The Microsoft 365 app registration is not configured. Sign in with Microsoft cannot be enabled") {
 		t.Errorf("Entra ID without a registration: %d %s", w.Code, w.Body)
 	}
 	if page := f.request("GET", "/admin/login", nil, nil).Body.String(); strings.Contains(page, "Microsoft") {
@@ -77,12 +77,12 @@ func TestANewInstallationSetsUpItsRegistration(t *testing.T) {
 		return url.Values{"cloud": {"other"}, "tenant": {" " + strings.ToUpper(tenantID) + " "}, "client": {clientID}, "login": {f.provider.Login() + "/"}, "graph": {f.provider.Graph()}}
 	}
 	for want, edit := range map[string]func(url.Values){
-		"Choose the cloud the tenant is in.":                  func(v url.Values) { v.Set("cloud", "moon") },
-		"The tenant ID is required":                           func(v url.Values) { v.Set("tenant", "example.onmicrosoft.com") },
-		"The application (client) ID is required":             func(v url.Values) { v.Set("client", "") },
-		"Another cloud needs its sign-in address and its":     func(v url.Values) { v.Set("login", "http://login.example.com") },
-		"its Microsoft Graph address, each starting with":     func(v url.Values) { v.Del("graph") },
-		"Another cloud needs its sign-in address and its Mic": func(v url.Values) { v.Set("graph", f.provider.Graph()+"?tenant=x") },
+		"Cloud is required.":                                    func(v url.Values) { v.Set("cloud", "moon") },
+		"Directory (tenant) ID is required":                     func(v url.Values) { v.Set("tenant", "example.onmicrosoft.com") },
+		"Application (client) ID is required":                   func(v url.Values) { v.Set("client", "") },
+		"Sign-in endpoint and Microsoft Graph endpoint are":     func(v url.Values) { v.Set("login", "http://login.example.com") },
+		"Microsoft Graph endpoint are required for the Other":   func(v url.Values) { v.Del("graph") },
+		"Sign-in endpoint and Microsoft Graph endpoint are req": func(v url.Values) { v.Set("graph", f.provider.Graph()+"?tenant=x") },
 	} {
 		form := good()
 		edit(form)
@@ -112,8 +112,8 @@ func TestANewInstallationSetsUpItsRegistration(t *testing.T) {
 	// The certificate is made here. Until it is uploaded, Microsoft does not
 	// know it, which the check says.
 	w = f.request("POST", "/admin/m365/certificate", session, url.Values{})
-	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, "The certificate was made. Download it, upload it to the registration, and check the registration.") ||
-		!strings.Contains(body, "SHA-256 Fingerprint") || !strings.Contains(body, `href="/admin/m365/certificate.cer"`) || !strings.Contains(body, "<span>Make the next certificate</span>") {
+	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, "Certificate generated. Download it, upload it to the app registration, then test the connection.") ||
+		!strings.Contains(body, "SHA-256 Fingerprint") || !strings.Contains(body, `href="/admin/m365/certificate.cer"`) || !strings.Contains(body, "<span>Generate new certificate</span>") {
 		t.Fatalf("making the certificate: %d %s", w.Code, body)
 	}
 	key, err := os.ReadFile(filepath.Join(f.dir, "m365", "credential.pem"))
@@ -122,7 +122,7 @@ func TestANewInstallationSetsUpItsRegistration(t *testing.T) {
 		t.Errorf("the key's file: %v, %v, %v", info, err, statErr)
 	}
 	w = f.request("POST", "/admin/m365/check", session, url.Values{})
-	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), `role="alert">Microsoft does not know this certificate for the registration.`) {
+	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), `role="alert">Connection failed: the certificate is not registered for this application.`) {
 		t.Errorf("a check before the upload: %d %s", w.Code, w.Body)
 	}
 	// What the page hands out is the certificate, and never the key.
@@ -134,8 +134,8 @@ func TestANewInstallationSetsUpItsRegistration(t *testing.T) {
 	}
 	f.registers(certificate)
 	w = f.request("POST", "/admin/m365/check", session, url.Values{})
-	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, `role="status">Microsoft accepted the certificate.`) ||
-		strings.Count(body, "<td>Granted, and not needed while Entra ID is off</td>") != 2 || !strings.Contains(body, "Microsoft last named them on") {
+	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, `role="status">Connection succeeded. The certificate was accepted.`) ||
+		strings.Count(body, "<td>Granted. Not required while Entra ID is disabled.</td>") != 2 || !strings.Contains(body, "Last verified:") {
 		t.Fatalf("a check after the upload: %d %s", w.Code, body)
 	}
 
@@ -185,13 +185,13 @@ func TestTheRegistrationSaysWhatItWasGranted(t *testing.T) {
 
 	page := f.request("GET", "/admin/m365", session, nil).Body.String()
 	for _, want := range []string{`<option value="other" selected>`, `name="tenant" value="` + tenantID + `"`, `name="client" value="` + clientID + `"`,
-		`name="login" value="` + f.provider.Login() + `"`, "<td><code>GroupMember.Read.All</code></td>", "<td><code>User.ReadBasic.All</code></td>", "<span>Check the registration</span>"} {
+		`name="login" value="` + f.provider.Login() + `"`, "<td><code>GroupMember.Read.All</code></td>", "<td><code>User.ReadBasic.All</code></td>", "<span>Test connection</span>"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
 	// Before Microsoft was asked, the page lists what is needed.
-	if strings.Count(page, "<td>Needed for Entra ID</td>") != 2 || strings.Contains(page, "PRIVATE KEY") {
+	if strings.Count(page, "<td>Required for Entra ID</td>") != 2 || strings.Contains(page, "PRIVATE KEY") {
 		t.Errorf("the permissions before a check: %s", page)
 	}
 	if code, body := check(); code != http.StatusOK || strings.Count(body, "<td>Granted</td>") != 2 || strings.Contains(body, `class="tag off"`) {
@@ -203,15 +203,15 @@ func TestTheRegistrationSaysWhatItWasGranted(t *testing.T) {
 
 	// One permission was not granted.
 	f.provider.Permissions = []string{oidctest.UserReadBasicAll}
-	if code, body := check(); code != http.StatusOK || strings.Count(body, `<td><span class="tag off">Missing. Grant it with admin consent.</span></td>`) != 1 || strings.Count(body, "<td>Granted</td>") != 1 {
+	if code, body := check(); code != http.StatusOK || strings.Count(body, `<td><span class="tag off">Missing. Grant admin consent.</span></td>`) != 1 || strings.Count(body, "<td>Granted</td>") != 1 {
 		t.Errorf("a registration that lacks a permission: %d %s", code, body)
 	}
 	// More was granted than anything here uses: the least privilege is the
 	// two, and the page says of every other that it should go.
 	f.provider.Permissions = []string{oidctest.GroupMemberReadAll, oidctest.UserReadBasicAll, "Directory.Read.All", "Mail.Send"}
 	code, body := check()
-	if code != http.StatusOK || strings.Count(body, "<td>Granted</td>") != 2 || strings.Count(body, "uses. Remove it from the registration.</span></td>") != 2 ||
-		!strings.Contains(body, "<td><code>Directory.Read.All</code></td>") || !strings.Contains(body, "<td>Nothing here uses it.</td>") {
+	if code != http.StatusOK || strings.Count(body, "<td>Granted</td>") != 2 || strings.Count(body, "Not required. Remove it from the app registration.</span></td>") != 2 ||
+		!strings.Contains(body, "<td><code>Directory.Read.All</code></td>") || !strings.Contains(body, "<td>Not used by Belvedere.</td>") {
 		t.Errorf("a registration with more than it needs: %d %s", code, body)
 	}
 	// With Entra ID off, nothing is needed, and what is granted is said so.
@@ -220,11 +220,11 @@ func TestTheRegistrationSaysWhatItWasGranted(t *testing.T) {
 	if err := f.sources.Save(auth.Settings{}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if code, body := check(); code != http.StatusOK || strings.Count(body, "<td>Granted, and not needed while Entra ID is off</td>") != 2 {
+	if code, body := check(); code != http.StatusOK || strings.Count(body, "<td>Granted. Not required while Entra ID is disabled.</td>") != 2 {
 		t.Errorf("a registration while Entra ID is off: %d %s", code, body)
 	}
 	f.provider.Permissions = nil
-	if code, body := check(); code != http.StatusOK || strings.Count(body, "<td>Needed once Entra ID is on</td>") != 2 {
+	if code, body := check(); code != http.StatusOK || strings.Count(body, "<td>Required when Entra ID is enabled</td>") != 2 {
 		t.Errorf("a registration with nothing granted while Entra ID is off: %d %s", code, body)
 	}
 	f.provider.Permissions = []string{oidctest.GroupMemberReadAll, oidctest.UserReadBasicAll}
@@ -239,7 +239,7 @@ func TestTheRegistrationSaysWhatItWasGranted(t *testing.T) {
 	}
 	const another = "7e57ab1e-0000-4000-8000-0000000000ff"
 	w := f.request("POST", "/admin/m365", session, form(another, clientID))
-	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), `role="alert">Settings saved. Microsoft refused the registration (invalid_request). Check the cloud, the tenant ID and the application (client) ID.`) ||
+	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), `role="alert">Settings saved. Connection failed (invalid_request). Verify the cloud, the directory (tenant) ID, and the application (client) ID.`) ||
 		f.m365.Settings().Tenant != another {
 		t.Errorf("another tenant's ID: %d %s", w.Code, w.Body)
 	}
@@ -247,22 +247,22 @@ func TestTheRegistrationSaysWhatItWasGranted(t *testing.T) {
 		t.Errorf("a sign-in at a tenant that is not there: %d", w.Code)
 	}
 	w = f.request("POST", "/admin/m365", session, form(tenantID, another))
-	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "Settings saved. Microsoft does not know this certificate for the registration.") {
+	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "Settings saved. Connection failed: the certificate is not registered for this application.") {
 		t.Errorf("another application's ID: %d %s", w.Code, w.Body)
 	}
 	// What the last token named is not the new registration's.
-	if strings.Contains(w.Body.String(), "<td>Granted</td>") || !strings.Contains(w.Body.String(), "Microsoft has not been asked since the service started.") {
+	if strings.Contains(w.Body.String(), "<td>Granted</td>") || !strings.Contains(w.Body.String(), "Not verified since the service started.") {
 		t.Errorf("the page keeps what another registration was granted: %s", w.Body)
 	}
 	w = f.request("POST", "/admin/m365", session, form(tenantID, clientID))
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Settings saved. Microsoft accepted the certificate.`) || strings.Count(w.Body.String(), "<td>Granted</td>") != 2 {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Settings saved. Connection succeeded. The certificate was accepted.`) || strings.Count(w.Body.String(), "<td>Granted</td>") != 2 {
 		t.Errorf("the registration set right again: %d %s", w.Code, w.Body)
 	}
 	f.signIn()
 
 	// A tenant that does not answer is said as that, and nothing is lost.
 	f.idp.Close()
-	if code, body := check(); code != http.StatusBadGateway || !strings.Contains(body, "Microsoft did not answer.") {
+	if code, body := check(); code != http.StatusBadGateway || !strings.Contains(body, "Connection failed: Microsoft did not respond.") {
 		t.Errorf("a check while Microsoft is away: %d %s", code, body)
 	}
 	if stored := f.m365.Settings(); stored.Tenant != tenantID || !f.sources.Registered() {
@@ -289,12 +289,12 @@ func TestTheNextCertificateTakesOverOnceMicrosoftTakesIt(t *testing.T) {
 		}
 		return w.Body.Bytes()
 	}
-	const waits = "A new certificate waits to take over"
+	const waits = "Pending certificate, valid until"
 	first := download()
 	inUse, _ := f.m365.Certificates()
 
 	code, body := post("/admin/m365/certificate")
-	if code != http.StatusOK || !strings.Contains(body, "The certificate was made.") || !strings.Contains(body, waits) || !strings.Contains(body, "<span>Discard the next certificate</span>") {
+	if code != http.StatusOK || !strings.Contains(body, "Certificate generated.") || !strings.Contains(body, waits) || !strings.Contains(body, "<span>Discard pending certificate</span>") {
 		t.Fatalf("making the next certificate: %d %s", code, body)
 	}
 	// The download is the one to upload now. Until it is, the one in use
@@ -303,7 +303,7 @@ func TestTheNextCertificateTakesOverOnceMicrosoftTakesIt(t *testing.T) {
 	if bytes.Equal(next, first) {
 		t.Fatal("the download is still the certificate in use")
 	}
-	if code, body := post("/admin/m365/check"); code != http.StatusOK || !strings.Contains(body, "Microsoft accepted the certificate.") || !strings.Contains(body, waits) {
+	if code, body := post("/admin/m365/check"); code != http.StatusOK || !strings.Contains(body, "Connection succeeded. The certificate was accepted.") || !strings.Contains(body, waits) {
 		t.Errorf("a check before the next certificate is uploaded: %d %s", code, body)
 	}
 	f.signIn()
@@ -313,7 +313,7 @@ func TestTheNextCertificateTakesOverOnceMicrosoftTakesIt(t *testing.T) {
 
 	// Discarded, the next one and its key are gone, and the download is the
 	// one in use again.
-	if code, body := post("/admin/m365/certificate/remove"); code != http.StatusOK || !strings.Contains(body, "The certificate that waited was discarded.") || strings.Contains(body, waits) {
+	if code, body := post("/admin/m365/certificate/remove"); code != http.StatusOK || !strings.Contains(body, "Pending certificate discarded.") || strings.Contains(body, waits) {
 		t.Errorf("discarding the next certificate: %d %s", code, body)
 	}
 	if _, err := os.Stat(filepath.Join(f.dir, "m365", "next.pem")); !os.IsNotExist(err) || !bytes.Equal(download(), first) {
@@ -327,7 +327,7 @@ func TestTheNextCertificateTakesOverOnceMicrosoftTakesIt(t *testing.T) {
 	}
 	next = download()
 	f.registers(first, next)
-	if code, body := post("/admin/m365/check"); code != http.StatusOK || !strings.Contains(body, "Microsoft accepted the certificate.") || strings.Contains(body, waits) {
+	if code, body := post("/admin/m365/check"); code != http.StatusOK || !strings.Contains(body, "Connection succeeded. The certificate was accepted.") || strings.Contains(body, waits) {
 		t.Errorf("the check that takes the next certificate: %d %s", code, body)
 	}
 	now, waiting := f.m365.Certificates()
@@ -360,7 +360,7 @@ func TestTheBannerNamesTheCertificateForMicrosoft365(t *testing.T) {
 		t.Fatal(f.alerts.List())
 	}
 	page := f.request("GET", "/admin/visits", f.as("boss"), nil).Body.String()
-	if !strings.Contains(page, `role="alert">The Microsoft 365 certificate expires within 30 days. Make the next one on the Microsoft 365 page.</p>`) {
+	if !strings.Contains(page, `role="alert">The Microsoft 365 certificate expires within 30 days. Generate a new certificate on the Microsoft 365 page.</p>`) {
 		t.Errorf("the banner: %s", page)
 	}
 	if page := f.request("GET", "/admin/visits", f.as("jo"), nil).Body.String(); strings.Contains(page, "Microsoft 365") {
@@ -375,17 +375,17 @@ func TestTheTeamsAppIsHandedOutForTheRegistration(t *testing.T) {
 	f.local("boss", store.RoleAdministrator)
 	session := f.as("boss")
 	page := f.request("GET", "/admin/m365", session, nil).Body.String()
-	if !strings.Contains(page, "<h2>Teams App</h2>") || !strings.Contains(page, "Once the application (client) ID is entered above") || strings.Contains(page, "teams.zip") {
+	if !strings.Contains(page, "<h2>Teams App</h2>") || !strings.Contains(page, "once the application (client) ID is saved") || strings.Contains(page, "teams.zip") {
 		t.Errorf("the page of a new installation offers an app that names nothing: %s", page)
 	}
-	if w := f.request("GET", "/admin/m365/teams.zip", session, nil); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "its application (client) ID is not entered") {
+	if w := f.request("GET", "/admin/m365/teams.zip", session, nil); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "The application (client) ID is not configured.") {
 		t.Errorf("the app without a registration: %d %s", w.Code, w.Body)
 	}
 
 	g := setup(t)
 	session = g.signIn()
 	page = g.request("GET", "/admin/m365", session, nil).Body.String()
-	if !strings.Contains(page, `href="/admin/m365/teams.zip"`) || strings.Contains(page, "its Teams address is not among them") || !strings.Contains(page, `name="teams" value="`+g.provider.Teams()+`"`) {
+	if !strings.Contains(page, `href="/admin/m365/teams.zip"`) || strings.Contains(page, "The Teams endpoint is not configured for this cloud") || !strings.Contains(page, `name="teams" value="`+g.provider.Teams()+`"`) {
 		t.Errorf("the page of a registration: %s", page)
 	}
 	w := g.request("GET", "/admin/m365/teams.zip", session, nil)
@@ -415,11 +415,11 @@ func TestTheTeamsAppIsHandedOutForTheRegistration(t *testing.T) {
 	g.provider.Permissions = append(g.provider.Permissions, oidctest.TeamsActivitySend)
 	without := url.Values{"cloud": {"other"}, "tenant": {tenantID}, "client": {clientID}, "login": {g.provider.Login()}, "graph": {g.provider.Graph()}}
 	w = g.request("POST", "/admin/m365", session, without)
-	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, "its Teams address is not among them") || !strings.Contains(body, "Notifying everyone in the tenant&#39;s Teams.") {
+	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, "The Teams endpoint is not configured for this cloud") || !strings.Contains(body, "Send Teams notifications to any user in the tenant.") {
 		t.Errorf("a cloud without its Teams address: %d %s", w.Code, body)
 	}
 	without.Set("teams", "teams.example.com")
-	if w = g.request("POST", "/admin/m365", session, without); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Teams address starts with https://") {
+	if w = g.request("POST", "/admin/m365", session, without); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Teams endpoint must be an https:// URL.") {
 		t.Errorf("a Teams address that is none: %d %s", w.Code, w.Body)
 	}
 }

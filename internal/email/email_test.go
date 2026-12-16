@@ -444,17 +444,17 @@ func TestTheSettingsAreChecked(t *testing.T) {
 	server, good := f.server(StartTLS)
 	good.User = "relay"
 	for want, edit := range map[string]func(*Settings){
-		"Choose how email is sent.":                           func(s *Settings) { s.Way = "pigeon" },
-		"The address messages are sent from is required":      func(s *Settings) { s.From = "" },
-		"The address messages are sent from is required,":     func(s *Settings) { s.From = "Visitors <visitors@example.com>" },
-		"SMTP: the server name is required":                   func(s *Settings) { s.Host = "" },
-		"SMTP: the server name is required,":                  func(s *Settings) { s.Host = "mail server" },
-		"SMTP: choose STARTTLS, TLS or no encryption.":        func(s *Settings) { s.Security = "ssl" },
-		"SMTP: the port must be between 1 and 65535.":         func(s *Settings) { s.Port = 70000 },
-		"SMTP: the authority's certificate was not taken.":    func(s *Settings) { s.CA = "not a certificate" },
-		"SMTP: the account must be one line.":                 func(s *Settings) { s.User = "re\x00lay" },
-		"SMTP: an account's password is not sent without":     func(s *Settings) { s.Security = Plain },
-		"An address, a server name or an account is too long": func(s *Settings) { s.User = strings.Repeat("u", 300) },
+		"Delivery method is required.":                                          func(s *Settings) { s.Way = "pigeon" },
+		"From address is required":                                              func(s *Settings) { s.From = "" },
+		"From address is required,":                                             func(s *Settings) { s.From = "Visitors <visitors@example.com>" },
+		"SMTP: A valid hostname is required":                                    func(s *Settings) { s.Host = "" },
+		"SMTP: A valid hostname is required.":                                   func(s *Settings) { s.Host = "mail server" },
+		"SMTP: Encryption is required. Select STARTTLS, implicit TLS, or None.": func(s *Settings) { s.Security = "ssl" },
+		"SMTP: Port must be between 1 and 65535.":                               func(s *Settings) { s.Port = 70000 },
+		"SMTP: Invalid CA certificate.":                                         func(s *Settings) { s.CA = "not a certificate" },
+		"SMTP: Username must be a single line.":                                 func(s *Settings) { s.User = "re\x00lay" },
+		"SMTP: Authentication requires encryption.":                             func(s *Settings) { s.Security = Plain },
+		"From address, SMTP hostname, or SMTP username is too long":             func(s *Settings) { s.User = strings.Repeat("u", 300) },
 	} {
 		settings := good
 		edit(&settings)
@@ -463,10 +463,10 @@ func TestTheSettingsAreChecked(t *testing.T) {
 			t.Errorf("%q: %v", want, err)
 		}
 	}
-	if err := f.mail.Save(good, ""); !strings.Contains(errorText(err), "SMTP: the account's password is required.") {
+	if err := f.mail.Save(good, ""); !strings.Contains(errorText(err), "SMTP: Password is required when a username is entered.") {
 		t.Errorf("an account without a password: %v", err)
 	}
-	if err := f.mail.Save(good, "two\nlines"); !strings.Contains(errorText(err), "A password must be one line") {
+	if err := f.mail.Save(good, "two\nlines"); !strings.Contains(errorText(err), "SMTP: Password must be a single line") {
 		t.Errorf("a password of two lines: %v", err)
 	}
 	if f.mail.On() || f.mail.HasPassword() {
@@ -517,7 +517,7 @@ func TestTheSettingsAreChecked(t *testing.T) {
 		t.Errorf("through Microsoft 365: %v", err)
 	}
 	bare := &fixture{t: t, dir: t.TempDir(), idp: f.idp}
-	if err := bare.open().Save(Settings{Way: Graph, From: mailbox}, ""); !strings.Contains(errorText(err), "set up the registration on the Microsoft 365 page first") {
+	if err := bare.open().Save(Settings{Way: Graph, From: mailbox}, ""); !strings.Contains(errorText(err), "The Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page before selecting Microsoft 365 delivery.") {
 		t.Errorf("through a registration that is not set up: %v", err)
 	}
 
@@ -597,7 +597,7 @@ func TestWhatAnSMTPServerRefuses(t *testing.T) {
 	// The recipient: passed over, and the log gets the number alone.
 	server.Refuse("sam@example.com", "550 5.1.1 <sam@example.com>: Recipient address rejected: User unknown")
 	failed := send()
-	if !failed.Recipient || failed.Words != "The SMTP server refused the recipient. It said: 550 5.1.1 <sam@example.com>: Recipient address rejected: User unknown" ||
+	if !failed.Recipient || failed.Words != "The SMTP server rejected the recipient. Server response: 550 5.1.1 <sam@example.com>: Recipient address rejected: User unknown" ||
 		failed.Error() != "the message was refused (550)" {
 		t.Errorf("a recipient the server does not know: %+v, %v", failed, failed)
 	}
@@ -605,14 +605,14 @@ func TestWhatAnSMTPServerRefuses(t *testing.T) {
 	// message off is asked again.
 	for _, line := range []string{"554 5.7.1 <sam@example.com>: Relay access denied", "451 4.3.0 Try again later"} {
 		server.Refuse("sam@example.com", line)
-		if failed := send(); failed.Recipient || !strings.HasPrefix(failed.Words, "The SMTP server did not take a message for the recipient. It said: "+line[:3]) {
+		if failed := send(); failed.Recipient || !strings.HasPrefix(failed.Words, "The SMTP server did not accept the recipient. Server response: "+line[:3]) {
 			t.Errorf("%s: %+v", line, failed)
 		}
 	}
 	server.Refuse("sam@example.com", "")
 	// The message itself.
 	server.RefuseAll("552 5.3.4 Message size exceeds fixed limit")
-	if failed := send(); !failed.Recipient || !strings.HasPrefix(failed.Words, "The SMTP server refused the message. It said: 552") {
+	if failed := send(); !failed.Recipient || !strings.HasPrefix(failed.Words, "The SMTP server rejected the message. Server response: 552") {
 		t.Errorf("a message the server refuses: %+v", failed)
 	}
 	server.RefuseAll("")
@@ -622,14 +622,14 @@ func TestWhatAnSMTPServerRefuses(t *testing.T) {
 
 	// The account.
 	save(settings, "another password")
-	if failed := send(); failed.Recipient || !strings.HasPrefix(failed.Words, "The SMTP server did not accept the account. It said: 535") {
+	if failed := send(); failed.Recipient || !strings.HasPrefix(failed.Words, "The SMTP server rejected the credentials. Server response: 535") {
 		t.Errorf("a wrong password: %+v", failed)
 	}
 	// No account where the server asks for one: it does not take the sender.
 	open := settings
 	open.User = ""
 	save(open, "")
-	if failed := send(); failed.Recipient || !strings.HasPrefix(failed.Words, "The SMTP server did not accept the sender. It said: 530") {
+	if failed := send(); failed.Recipient || !strings.HasPrefix(failed.Words, "The SMTP server rejected the sender. Server response: 530") {
 		t.Errorf("no account: %+v", failed)
 	}
 	// A certificate of another authority, and one for another name.
@@ -637,26 +637,26 @@ func TestWhatAnSMTPServerRefuses(t *testing.T) {
 	wrong := settings
 	wrong.CA = string(other.CA())
 	save(wrong, "the relay's password")
-	if failed := send(); failed.Recipient || !strings.HasPrefix(failed.Words, "The SMTP server's certificate was not accepted.") {
+	if failed := send(); failed.Recipient || !strings.HasPrefix(failed.Words, "The SMTP server's certificate was rejected.") {
 		t.Errorf("another authority's certificate: %+v", failed)
 	}
 	// A server that offers no STARTTLS is told nothing, the account least.
 	bare, plain := f.server(Plain)
 	plain.Security = StartTLS
 	save(plain, "")
-	if failed := send(); failed.Recipient || failed.Words != "The SMTP server does not offer STARTTLS." || len(bare.Messages()) != 0 {
+	if failed := send(); failed.Recipient || failed.Words != "The SMTP server does not support STARTTLS." || len(bare.Messages()) != 0 {
 		t.Errorf("a server without STARTTLS: %+v", failed)
 	}
 	// TLS from the first byte to a server that begins in the clear.
 	plain.Security = TLS
 	save(plain, "")
-	if failed := send(); failed.Recipient || failed.Words != "The SMTP server did not answer as one does over this kind of connection." {
+	if failed := send(); failed.Recipient || failed.Words != "The SMTP server returned an unexpected response for this encryption setting." {
 		t.Errorf("TLS to a server that speaks in the clear: %+v", failed)
 	}
 	// Nobody there.
 	server.Close()
 	save(settings, "the relay's password")
-	if failed := send(); failed.Recipient || failed.Words != "The SMTP server did not answer." {
+	if failed := send(); failed.Recipient || failed.Words != "The SMTP server did not respond." {
 		t.Errorf("a server that is not there: %+v", failed)
 	}
 }
@@ -691,24 +691,24 @@ func TestAMessageLeavesThroughMicrosoft365(t *testing.T) {
 
 	// An address Exchange Online takes nothing for is that message's alone.
 	f.provider.Undeliverable = "sam@example.com"
-	if failed := failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived)); !failed.Recipient || failed.Words != "Microsoft refused the message (ErrorInvalidRecipients)." ||
+	if failed := failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived)); !failed.Recipient || failed.Words != "Microsoft Graph rejected the message (ErrorInvalidRecipients)." ||
 		failed.Error() != "the message was refused (400)" {
 		t.Errorf("a recipient Microsoft refuses: %+v, %v", failed, failed)
 	}
 	f.provider.Undeliverable = ""
 	// A mailbox the registration was not given, and one the tenant lacks.
 	save("ceo@example.com")
-	if failed := failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived)); failed.Recipient || !strings.HasPrefix(failed.Words, "Microsoft refused to send as ceo@example.com. The registration needs Exchange Online's role Application Mail.Send") {
+	if failed := failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived)); failed.Recipient || !strings.HasPrefix(failed.Words, "Microsoft Graph denied sending as ceo@example.com. The app registration requires the Exchange Online application role Application Mail.Send") {
 		t.Errorf("a mailbox without the role: %+v", failed)
 	}
 	save("nobody@example.com")
-	if failed := failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived)); failed.Recipient || failed.Words != "Microsoft knows no mailbox nobody@example.com in the tenant." {
+	if failed := failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived)); failed.Recipient || failed.Words != "Mailbox nobody@example.com was not found in the tenant." {
 		t.Errorf("a mailbox the tenant lacks: %+v", failed)
 	}
 	// Microsoft away.
 	save(mailbox)
 	f.idp.Close()
-	if failed := failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived)); failed.Recipient || failed.Words != "Microsoft did not answer." {
+	if failed := failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived)); failed.Recipient || failed.Words != "Microsoft did not respond." {
 		t.Errorf("Microsoft away: %+v", failed)
 	}
 	if len(f.provider.Mail()) != 1 {

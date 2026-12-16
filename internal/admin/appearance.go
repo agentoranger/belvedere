@@ -85,5 +85,5 @@ func (h *Handler) saveAppearance(w http.ResponseWriter, r *http.Request, user st
 	changed(r, "appearance")
 	// The page that answers is already drawn in the new look.
 	h.reply(w, r, http.StatusOK, "appearance", user, h.appearanceData(h.settings.Get().Theme),
-		"Theme saved. Kiosks update within a minute.")
+		"Theme saved. Kiosks update within one minute.")
 }

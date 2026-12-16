@@ -74,7 +74,7 @@ func TestAPersonIsToldInTeamsAndByEmail(t *testing.T) {
 	f.deliver()
 	told := f.notified(&feeds)
 	if len(told) != 1 || told[0].Person != ada.UPN || told[0].Kind != m365.GuestScheduled || told[0].Values["guest"] != "Jane Doe" ||
-		told[0].Values["day"] != "Friday, December 11, 2026" || told[0].Topic != "Head Office" || told[0].Preview != "Hal Host registered Jane Doe of Acme Tooling as your guest at Head Office." {
+		told[0].Values["day"] != "Friday, December 11, 2026" || told[0].Topic != "Head Office" || told[0].Preview != "Hal Host registered Jane Doe from Acme Tooling as your guest at Head Office." {
 		t.Fatalf("the notification of a guest who is scheduled: %+v", told)
 	}
 	if got := f.took(&mails); len(got) != 1 || got[0].to != ada.Mail || !strings.HasPrefix(got[0].subject, "Jane Doe is scheduled to visit you") {
@@ -92,7 +92,7 @@ func TestAPersonIsToldInTeamsAndByEmail(t *testing.T) {
 	f.deliver()
 	told = f.notified(&feeds)
 	if len(told) != 1 || told[0].Person != ada.UPN || told[0].Kind != m365.GuestArrived || len(told[0].Values) != 1 || told[0].Values["guest"] != "Jane Doe" ||
-		told[0].Topic != "Head Office" || told[0].Preview != "Jane Doe of Acme Tooling checked in at Head Office at 10:10 AM." {
+		told[0].Topic != "Head Office" || told[0].Preview != "Jane Doe from Acme Tooling checked in at Head Office at 10:10 AM." {
 		t.Fatalf("the notification of the arrival: %+v", told)
 	}
 	if got := f.took(&mails); len(got) != 1 || got[0].subject != "Jane Doe has arrived" {
@@ -110,14 +110,14 @@ func TestAPersonIsToldInTeamsAndByEmail(t *testing.T) {
 		t.Errorf("after a person Teams refused: %+v", told)
 	}
 	got := f.took(&mails)
-	if len(got) != 3 || got[0].to != bob.Mail || got[1].to != desk || got[1].subject != "Nobody's Guest has arrived to visit Charles Babbage" || got[2].to != ada.Mail {
+	if len(got) != 3 || got[0].to != bob.Mail || got[1].to != desk || got[1].subject != "Nobody's Guest has arrived for Charles Babbage" || got[2].to != ada.Mail {
 		t.Errorf("the messages of three arrivals: %+v", got)
 	}
 	if list := f.alerts.List(); len(list) != 0 || f.service.Missed(ctx) != 1 {
 		t.Errorf("after a refusal the alerts are %v and Teams missed %d", list, f.service.Missed(ctx))
 	}
 	logs := f.logs.String()
-	if !has(logs, `"msg":"a message was refused, and the next is tried"`, `"by":"teams"`, `"teams_error":"403 Forbidden"`, `"by":"mail"`) ||
+	if !has(logs, `"msg":"a message was refused, and the next is tried"`, `"by":"teams"`, `"teams_error":"Microsoft returned 403 Forbidden"`, `"by":"mail"`) ||
 		strings.Contains(logs, bob.UPN) || strings.Contains(logs, "not authorized") {
 		t.Errorf("the log of a refusal: %s", logs)
 	}
@@ -169,7 +169,7 @@ func TestTeamsThatFailsHoldsItsOwnLineAlone(t *testing.T) {
 	f.tenant.Busy = true
 	f.arrive("NYC", "First Guest", ada.Name, "")
 	f.deliver()
-	if got := f.took(&mails); len(got) != 2 || got[0].to != ada.Mail || got[1].to != it || got[1].subject != "Belvedere: an alert was raised" || !has(got[1].text, "Raised: Words of teams_failed.") {
+	if got := f.took(&mails); len(got) != 2 || got[0].to != ada.Mail || got[1].to != it || got[1].subject != "Belvedere: alert raised" || !has(got[1].text, "Raised: Words of teams_failed.") {
 		t.Errorf("while Teams fails: %+v", got)
 	}
 	if list := f.alerts.List(); len(list) != 1 || list[0] != web.TeamsFailed || len(f.notified(&feeds)) != 0 {
@@ -182,7 +182,7 @@ func TestTeamsThatFailsHoldsItsOwnLineAlone(t *testing.T) {
 	if kept := f.kept(); kept[placeKey] == kept[teamsKey] || kept[placeKey] == "" || kept[teamsKey] == "" {
 		t.Errorf("the two ways stand at %q and %q of %d", kept[placeKey], kept[teamsKey], head.Seq)
 	}
-	if logs := f.logs.String(); !has(logs, `"msg":"a message could not be sent, and none leaves until that is put right"`, `"by":"teams"`, `"teams_error":"`, `Microsoft answered 429 TooManyRequests`) {
+	if logs := f.logs.String(); !has(logs, `"msg":"a message could not be sent, and none leaves until that is put right"`, `"by":"teams"`, `"teams_error":"`, `Microsoft returned 429 TooManyRequests`) {
 		t.Errorf("the log of Teams failing: %s", logs)
 	}
 
@@ -195,7 +195,7 @@ func TestTeamsThatFailsHoldsItsOwnLineAlone(t *testing.T) {
 	if len(told) != 2 || told[0].Values["guest"] != "First Guest" || told[1].Values["guest"] != "Second Guest" {
 		t.Errorf("once Teams answers: %+v", told)
 	}
-	if got := f.took(&mails); len(got) != 2 || got[0].subject != "Second Guest has arrived" || got[1].subject != "Belvedere: an alert was cleared" {
+	if got := f.took(&mails); len(got) != 2 || got[0].subject != "Second Guest has arrived" || got[1].subject != "Belvedere: alert cleared" {
 		t.Errorf("the messages once Teams answers: %+v", got)
 	}
 	if kept := f.kept(); len(f.alerts.List()) != 0 || kept[placeKey] != kept[teamsKey] {

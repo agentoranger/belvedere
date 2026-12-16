@@ -14,7 +14,6 @@ import (
 	htmltemplate "html/template"
 	"io/fs"
 	"os"
-	"regexp"
 	"strings"
 	"sync"
 	texttemplate "text/template"
@@ -109,19 +108,22 @@ type Failure struct {
 	// Words say what happened, for an Administrator. They may hold what the
 	// server said, which may name the address, and are for a page alone.
 	Words string
-	// code is the server's number for its refusal, where it gave one.
+	// code is the server's number for its refusal, where it gave one, and
+	// plain the words without the server's own.
 	code  int
+	plain string
 	cause error
 }
 
-// Error is the failure for the log. Of a refusal of one message it holds
-// the server's number and never its words, which may name whom the message
-// was for.
+// Error is the failure for the log. Of a server's answer it holds the number
+// and never the words, which may name whom the message was for.
 func (f *Failure) Error() string {
-	if f.Recipient {
+	switch {
+	case f.Recipient:
 		return fmt.Sprintf("the message was refused (%d)", f.code)
-	}
-	if f.cause == nil {
+	case f.plain != "":
+		return fmt.Sprintf("%s (%d)", strings.TrimSuffix(f.plain, "."), f.code)
+	case f.cause == nil:
 		return f.Words
 	}
 	return f.Words + " " + f.cause.Error()
@@ -261,14 +263,14 @@ func (s *Service) Save(settings Settings, password string) error {
 	defer s.saving.Unlock()
 	settings = settings.tidy()
 	if len(password) > 1024 || !utf8.ValidString(password) || strings.ContainsFunc(password, unicode.IsControl) {
-		return Problem("A password must be one line of at most 1,024 characters.")
+		return Problem("SMTP: Password must be a single line of at most 1,024 characters.")
 	}
 	// The authority's certificate is taken as it comes out of any tool, and
 	// stored as plain PEM.
 	if settings.CA != "" {
 		clean, _, err := certs.Authorities([]byte(settings.CA), s.now())
 		if err != nil {
-			return Problem("SMTP: the authority's certificate was not taken. " + err.Error())
+			return Problem("SMTP: Invalid CA certificate. " + err.Error())
 		}
 		settings.CA = strings.TrimSpace(clean)
 	}
@@ -278,7 +280,7 @@ func (s *Service) Save(settings Settings, password string) error {
 	// Through Microsoft 365, there has to be something to go through.
 	if settings.Way == Graph {
 		if _, _, ready := s.m365.Registration(); !ready {
-			return Problem("Email through Microsoft 365: set up the registration on the Microsoft 365 page first.")
+			return Problem("The Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page before selecting Microsoft 365 delivery.")
 		}
 	}
 	switch {
@@ -319,58 +321,48 @@ func (s Settings) tidy() Settings {
 	return s
 }
 
-var hostName = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
-
 // check says what is wrong with the settings. While email is off they may
 // be half filled in: only the way that is chosen has to be whole.
 func (s Settings) check(hasPassword bool) error {
 	switch {
 	case len(s.From) > visit.MaxEmail || len(s.Host) > 253 || len(s.User) > 255:
-		return Problem("An address, a server name or an account is too long.")
+		return Problem("From address, SMTP hostname, or SMTP username is too long.")
 	case len(s.CA) > 64<<10:
-		return Problem("SMTP: the authority certificate is too large.")
+		return Problem("SMTP: CA certificate is too large.")
 	}
 	if alerts, ok := visit.Email(s.Alerts); s.Alerts != "" && (!ok || alerts != s.Alerts) {
-		return Problem("The alerts address must be one email address, such as it@example.com.")
+		return Problem("Alert email address must be a single email address, for example it@example.com.")
 	}
 	switch {
 	case s.Way == Off:
 		return nil
 	case s.Way != Graph && s.Way != SMTP:
-		return Problem("Choose how email is sent.")
+		return Problem("Delivery method is required.")
 	}
 	if from, ok := visit.Email(s.From); !ok || from != s.From {
-		return Problem("The address messages are sent from is required, such as visitors@example.com.")
+		return Problem("From address is required, for example visitors@example.com.")
 	}
 	if s.Way == Graph {
 		return nil
 	}
 	_, known := usual[s.Security]
 	switch {
-	case !hostName.MatchString(s.Host):
-		return Problem("SMTP: the server name is required, as on its certificate.")
+	case !certs.HostName(s.Host):
+		return Problem("SMTP: A valid hostname is required.")
 	case !known:
-		return Problem("SMTP: choose STARTTLS, TLS or no encryption.")
+		return Problem("SMTP: Encryption is required. Select STARTTLS, implicit TLS, or None.")
 	case s.Port < 1 || s.Port > 65535:
-		return Problem("SMTP: the port must be between 1 and 65535.")
-	case s.CA != "" && !certificates(s.CA):
-		return Problem("SMTP: the authority's certificate must be PEM.")
+		return Problem("SMTP: Port must be between 1 and 65535.")
+	case s.CA != "" && !certs.Readable(s.CA):
+		return Problem("SMTP: CA certificate must be in PEM format.")
 	case !utf8.ValidString(s.User) || strings.ContainsFunc(s.User, unicode.IsControl):
-		return Problem("SMTP: the account must be one line.")
+		return Problem("SMTP: Username must be a single line.")
 	case s.User != "" && s.Security == Plain:
-		return Problem("SMTP: an account's password is not sent without encryption. Choose STARTTLS or TLS, or leave the account empty.")
+		return Problem("SMTP: Authentication requires encryption. Select STARTTLS or implicit TLS, or leave the username blank.")
 	case s.User != "" && !hasPassword:
-		return Problem("SMTP: the account's password is required.")
+		return Problem("SMTP: Password is required when a username is entered.")
 	}
 	return nil
-}
-
-// certificates reports whether a text holds a certificate that can be read.
-// What is saved here is what certs made of a paste, so this guards a
-// settings file that was edited by hand.
-func certificates(text string) bool {
-	_, err := certs.ReadChain([]byte(text))
-	return err == nil
 }
 
 // Send writes a letter to one address and sends it the way that is set.
@@ -384,7 +376,7 @@ func (s *Service) Send(ctx context.Context, to string, letter Letter) error {
 	}
 	address, ok := visit.Email(to)
 	if !ok {
-		return &Failure{Recipient: true, Words: "That is not an email address."}
+		return &Failure{Recipient: true, Words: "Invalid email address."}
 	}
 	message, err := s.compose(settings.From, address, letter)
 	if err != nil {

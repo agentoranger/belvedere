@@ -51,7 +51,7 @@ func (u *upload) file() (*multipart.Part, error) {
 func uploadProblem(err error) (code int, problem string) {
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
-		return http.StatusRequestEntityTooLarge, "The upload is too large."
+		return http.StatusRequestEntityTooLarge, "The upload exceeds the maximum size."
 	}
 	return http.StatusBadRequest, incomplete
 }

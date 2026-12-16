@@ -1,5 +1,5 @@
 {{define "content"}}
-<p class="lead">The look of the staff pages and of every kiosk: three colors for light, three for dark, and a few choices of style. Every other color on a page is mixed from those three. Below them, what the kiosk's first page shows: your logo, a welcome message and a background. The pages around the sign-in keep {{application}}'s own colors on every installation, and take the mode and the corners from here.</p>
+<p class="lead">Configure the theme of the staff pages and kiosks, and the kiosk's logo, welcome message, and background. Sign-in pages always use the {{application}} colors, with the mode and corner style selected on this page.</p>
 
 <section class="card">
 <h2>Themes</h2>
@@ -27,6 +27,7 @@
 <section class="card">
 <h2>Custom Theme</h2>
 <form method="post" action="/admin/appearance" class="stack wide" data-now>
+  <p class="note">Three colors for light mode and three for dark mode. All other colors are derived from them.</p>
   <div class="columns">
     <fieldset class="look-light sample">
       <legend>Light</legend>
@@ -36,7 +37,7 @@
         <label>Surface <input type="color" name="light_surface" value="{{.Theme.Light.Surface}}"></label>
       </div>
       <div class="preview" aria-hidden="true">
-        <p><strong>Welcome</strong> <span class="note">as it is saved now</span></p>
+        <p><strong>Welcome</strong> <span class="note">Saved theme</span></p>
         <p>{{range .Icons}}{{icon .}}{{end}}</p>
         <p><span class="button primary">Check in</span> <span class="button">Check out</span></p>
       </div>
@@ -49,7 +50,7 @@
         <label>Surface <input type="color" name="dark_surface" value="{{.Theme.Dark.Surface}}"></label>
       </div>
       <div class="preview" aria-hidden="true">
-        <p><strong>Welcome</strong> <span class="note">as it is saved now</span></p>
+        <p><strong>Welcome</strong> <span class="note">Saved theme</span></p>
         <p>{{range .Icons}}{{icon .}}{{end}}</p>
         <p><span class="button primary">Check in</span> <span class="button">Check out</span></p>
       </div>
@@ -68,8 +69,8 @@
       </label>
       <label>Icons
         <select name="icons">
-          <option value="duotone"{{if eq .Theme.Icons "duotone"}} selected{{end}}>Two colors: ink and accent</option>
-          <option value="mono"{{if eq .Theme.Icons "mono"}} selected{{end}}>One color: ink alone</option>
+          <option value="duotone"{{if eq .Theme.Icons "duotone"}} selected{{end}}>Two colors (ink and accent)</option>
+          <option value="mono"{{if eq .Theme.Icons "mono"}} selected{{end}}>One color (ink)</option>
         </select>
       </label>
       <label>Icon fill opacity (0-40%) <input type="number" name="tint" min="0" max="40" required value="{{.Theme.Tint}}"></label>
@@ -83,8 +84,8 @@
 <section class="card">
 <h2>Welcome Message</h2>
 <form method="post" action="/admin/appearance/welcome" class="stack wide" data-guard>
-  <label>The line under the logo on the kiosk's first page <input name="welcome" value="{{.Welcome}}" maxlength="200" autocomplete="off"></label>
-  <p class="note">Leave it empty for none: the page then shows no line and keeps no room for one.</p>
+  <label>Message (optional) <input name="welcome" value="{{.Welcome}}" maxlength="200" autocomplete="off"></label>
+  <p class="note">Displayed below the logo on the kiosk's start page. Maximum 200 characters. If blank, no message is displayed.</p>
   <button class="primary">{{icon "save"}}<span>Save message</span></button>
 </form>
 </section>
@@ -93,7 +94,7 @@
 {{range .Media}}<section class="card">
 <h2>{{.Title}}</h2>
 {{if .File.Name}}
-<p class="media {{if .Dark}}look-dark{{else}}look-light{{end}}">{{if .File.Video}}<video src="{{.File.URL}}" autoplay muted loop playsinline aria-label="The background video"></video>{{else}}<img src="{{.File.URL}}" alt="{{.Title}}, as it is in use">{{end}}</p>
+<p class="media {{if .Dark}}look-dark{{else}}look-light{{end}}">{{if .File.Video}}<video src="{{.File.URL}}" autoplay muted loop playsinline aria-label="Background video"></video>{{else}}<img src="{{.File.URL}}" alt="{{.Title}} (current)">{{end}}</p>
 {{end}}
 {{if eq .Slot "background"}}
 {{if .File.Name}}<p class="note">{{.File.Type}}, {{.Size}}</p>
@@ -101,11 +102,11 @@
 <form method="post" action="/admin/appearance/background" enctype="multipart/form-data" class="stack wide">
   <fieldset>
     <legend>Kiosk Background</legend>
-    <label class="choice"><input type="radio" name="background" value="none"{{if eq $.Background "none"}} checked{{end}}> Nothing: the look's own page</label>
-    <label class="choice"><input type="radio" name="background" value="color"{{if eq $.Background "color"}} checked{{end}}> A solid color <input type="color" name="color" value="{{$.Backdrop}}" aria-label="The background color"></label>
-    <label class="choice"><input type="radio" name="background" value="media"{{if eq $.Background "media"}} checked{{end}}> {{if .File.Name}}The picture or video above{{else}}A picture or a video{{end}}</label>
+    <label class="choice"><input type="radio" name="background" value="none"{{if eq $.Background "none"}} checked{{end}}> None</label>
+    <label class="choice"><input type="radio" name="background" value="color"{{if eq $.Background "color"}} checked{{end}}> Solid color <input type="color" name="color" value="{{$.Backdrop}}" aria-label="Background color"></label>
+    <label class="choice"><input type="radio" name="background" value="media"{{if eq $.Background "media"}} checked{{end}}> {{if .File.Name}}Uploaded image or video{{else}}Image or video{{end}}</label>
   </fieldset>
-  <label>{{if .File.Name}}Another picture or video, to take its place{{else}}The picture or video{{end}} <input type="file" name="file" accept="{{.Accept}}"></label>
+  <label>{{if .File.Name}}Replacement file (optional){{else}}Image or video file{{end}} <input type="file" name="file" accept="{{.Accept}}"></label>
   <button class="primary">{{icon "save"}}<span>Save background</span></button>
 </form>
 {{else}}
@@ -113,7 +114,7 @@
 <form method="post" action="/admin/appearance/media/remove" class="filters">
   <input type="hidden" name="slot" value="{{.Slot}}">
   <span class="note">{{.File.Type}}, {{.Size}}</span>
-  <button data-confirm="Remove this file? The kiosks stop showing it within a minute.">{{icon "deny"}}<span>Remove</span></button>
+  <button data-confirm="Remove this file? Kiosks stop displaying it within one minute.">{{icon "deny"}}<span>Remove</span></button>
 </form>
 {{end}}
 <p class="note">{{.Note}}</p>

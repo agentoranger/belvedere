@@ -99,7 +99,7 @@ func (h *Handler) usersData(r *http.Request, self store.User) (usersPage, error)
 		case !row.Host:
 			row.SitesLabel = "All sites"
 		case len(on) == 0:
-			row.SitesLabel = "No site"
+			row.SitesLabel = "No sites"
 		default:
 			row.SitesLabel = strings.Join(on, ", ")
 		}
@@ -180,13 +180,13 @@ func (h *Handler) saveUsers(w http.ResponseWriter, r *http.Request, user store.U
 		if role := r.PostFormValue("role-" + id); role != "" && role != u.Role {
 			switch {
 			case u.Source != store.SourceLocal:
-				problems = append(problems, "The role of "+u.Name+" is managed by its sign-in source.")
+				problems = append(problems, "The role of "+u.Name+" is managed by the directory.")
 			case roleWords[role] == "":
-				problems = append(problems, "Choose a role for "+u.Name+".")
+				problems = append(problems, "Select a role for "+u.Name+".")
 			default:
 				err := h.store.SetUserRole(ctx, u.ID, role)
 				if errors.Is(err, store.ErrLastAdministrator) {
-					problems = append(problems, u.Name+" was not changed: at least one local Administrator is required.")
+					problems = append(problems, u.Name+" was not changed. At least one enabled local Administrator is required.")
 					break
 				}
 				if err != nil {
@@ -202,7 +202,7 @@ func (h *Handler) saveUsers(w http.ResponseWriter, r *http.Request, user store.U
 		if sent, named := r.PostForm["mail-"+id]; named && u.Source == store.SourceLocal && strings.TrimSpace(sent[0]) != u.Mail {
 			mail, ok := visit.Email(sent[0])
 			if !ok && strings.TrimSpace(sent[0]) != "" {
-				problems = append(problems, "The email address of "+u.Name+" is not valid.")
+				problems = append(problems, "Invalid email address for "+u.Name+".")
 			} else {
 				if err := h.store.SetUserMail(ctx, u.ID, mail); err != nil {
 					h.fail(w, r, err)
@@ -256,13 +256,13 @@ func (h *Handler) createUser(w http.ResponseWriter, r *http.Request, user store.
 	problem := ""
 	switch {
 	case typed != "" && !addressed:
-		problem = "The email address is not valid."
+		problem = "Invalid email address."
 	case !signInName.MatchString(signIn):
-		problem = "The sign-in name may contain only lowercase letters, digits, dots, hyphens and underscores, up to 64 characters."
+		problem = "Username must be 1 to 64 characters: lowercase letters, digits, periods, hyphens, and underscores, starting with a letter or digit."
 	case !clean || name == "" || utf8.RuneCountInString(name) > visit.MaxName:
-		problem = "The name must be 1 to 100 characters."
+		problem = "Display name must be 1 to 100 characters."
 	case roleWords[role] == "":
-		problem = "Choose a role."
+		problem = "Select a role."
 	}
 	if problem != "" {
 		h.usersAnswer(w, r, user, http.StatusBadRequest, problem, back)
@@ -283,12 +283,12 @@ func (h *Handler) createUser(w http.ResponseWriter, r *http.Request, user store.
 	}
 	switch {
 	case errors.Is(err, store.ErrTaken):
-		h.usersAnswer(w, r, user, http.StatusBadRequest, "That sign-in name is already taken.", back)
+		h.usersAnswer(w, r, user, http.StatusBadRequest, "Username is already in use.", back)
 	case err != nil:
 		h.fail(w, r, err)
 	default:
 		web.Note(r.Context(), slog.Int64("made_user", made.ID), slog.String("role", role))
-		h.usersAnswer(w, r, user, http.StatusOK, "Account "+signIn+" created. A new password must be chosen at first sign-in.", nil)
+		h.usersAnswer(w, r, user, http.StatusOK, "Account "+signIn+" created. The password must be changed at first sign-in.", nil)
 	}
 }
 
@@ -302,7 +302,7 @@ func (h *Handler) changeUser(w http.ResponseWriter, r *http.Request, user store.
 		target, found = h.store.User(ctx, id)
 	}
 	if errors.Is(found, store.ErrNotFound) {
-		h.usersAnswer(w, r, user, http.StatusNotFound, "That user no longer exists.", nil)
+		h.usersAnswer(w, r, user, http.StatusNotFound, "User not found.", nil)
 		return
 	}
 	if found != nil {
@@ -316,28 +316,28 @@ func (h *Handler) changeUser(w http.ResponseWriter, r *http.Request, user store.
 	case "password":
 		var stored string
 		if target.Source != store.SourceLocal {
-			problem = "That account's password is managed by its sign-in source."
+			problem = "The password of this account is managed by the directory."
 		} else if stored, problem, err = h.givenPassword(r.PostFormValue("password")); err == nil && problem == "" {
 			// The Administrator's own session stays; every other of the
 			// account ends.
 			err = h.store.SetUserPassword(ctx, id, stored, true, web.Cookie(r, sessionCookie))
-			done = "Password set for " + target.Name + ". A new one must be chosen at the next sign-in."
+			done = "Password set for " + target.Name + ". The password must be changed at the next sign-in."
 		}
 	case "factor-off":
 		err = h.store.SetUserTOTP(ctx, id, nil, 0)
-		done = "Two-factor authentication is off for " + target.Name + "."
+		done = "Two-factor authentication reset for " + target.Name + "."
 	case "disable", "enable":
 		if action == "disable" && id == user.ID {
 			problem = "You cannot disable your own account."
 		} else {
 			err = h.store.SetUserDisabled(ctx, id, action == "disable")
-			done = target.Name + " is " + action + "d."
+			done = target.Name + " " + action + "d."
 		}
 	default:
 		problem = "Unknown action."
 	}
 	if errors.Is(err, store.ErrLastAdministrator) {
-		problem, err = "Not changed: at least one local Administrator is required.", nil
+		problem, err = "Not changed. At least one enabled local Administrator is required.", nil
 	}
 	if err != nil {
 		h.fail(w, r, err)

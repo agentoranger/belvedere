@@ -44,11 +44,11 @@ type Option struct {
 // server prefers them: the post-quantum hybrid, then the classical groups
 // from the fastest to the slowest.
 var Groups = []Option{
-	{"x25519mlkem768", "X25519 with ML-KEM-768", "Post-quantum hybrid. Current Chrome, Edge, Firefox and Safari use it."},
-	{"x25519", "X25519", "The fast classical group every current browser has."},
-	{"secp256r1", "P-256", "For clients that have no X25519."},
-	{"secp384r1", "P-384", "Slower. Asked for by some compliance profiles."},
-	{"secp521r1", "P-521", "Slowest. Rarely needed."},
+	{"x25519mlkem768", "X25519 with ML-KEM-768", "Recommended. Post-quantum hybrid. Supported by current versions of Chrome, Edge, Firefox, and Safari."},
+	{"x25519", "X25519", "Classical. Fast. Supported by all current browsers."},
+	{"secp256r1", "P-256", "For clients that do not support X25519."},
+	{"secp384r1", "P-384", "Slower. Required by some compliance profiles."},
+	{"secp521r1", "P-521", "Slowest. Rarely required."},
 }
 
 // Suites are the cipher suites of TLS 1.2 that Caddy 2.11 takes: forward
@@ -65,8 +65,8 @@ var Suites = []Option{
 
 // Encodings are the ways the web server may compress an answer, best first.
 var Encodings = []Option{
-	{"zstd", "Zstandard", "Smallest and fastest, for the browsers that have it."},
-	{"gzip", "gzip", "What every browser has."},
+	{"zstd", "Zstandard", "Smallest output and fastest. Used by browsers that support it."},
+	{"gzip", "gzip", "Supported by all browsers."},
 }
 
 // Days are the days of the week, as the schedule names them.
@@ -117,7 +117,7 @@ const Format = 0
 // ErrNewer is a request in a form newer than Format: an installation that
 // was set back to an older release. It holds someone's choices, and this
 // release cannot read them, so neither side does anything with it.
-const ErrNewer = Problem("These choices were last saved by a newer release than the one installed here. Nothing is changed, and no update starts by itself, until the installation is updated.")
+const ErrNewer = Problem("These settings were saved by a newer release of Belvedere than the one installed. No changes are applied and automatic updates are suspended until Belvedere is updated.")
 
 // Request is everything that is asked of root, as one file.
 type Request struct {
@@ -183,13 +183,13 @@ func (w Web) Clean() (Web, error) {
 		return w, Problem("Unknown key exchange group.")
 	}
 	if len(w.Groups) == 0 {
-		return w, Problem("At least one key exchange group must stay on.")
+		return w, Problem("At least one key exchange group must be enabled.")
 	}
 	if w.Suites, ok = pick(Suites, w.Suites); !ok {
 		return w, Problem("Unknown cipher suite.")
 	}
 	if w.TLS12 && len(w.Suites) == 0 {
-		return w, Problem("With TLS 1.2 on, at least one of its cipher suites must stay on.")
+		return w, Problem("At least one TLS 1.2 cipher suite must be enabled when TLS 1.2 is enabled.")
 	}
 	if w.Compress, ok = pick(Encodings, w.Compress); !ok {
 		return w, Problem("Unknown compression method.")
@@ -201,17 +201,17 @@ func (w Web) Clean() (Web, error) {
 			continue
 		}
 		if !ValidName(name) {
-			return w, Problem("\"" + name + "\" is not a valid host name or IPv4 address. Omit https:// and any path, as in visitor.example.com.")
+			return w, Problem("Invalid hostname or IPv4 address: \"" + name + "\". Omit https:// and any path, for example visitor.example.com.")
 		}
 		names = append(names, name)
 		// Counted as they come: a list of any length costs no more than this.
 		if len(names) > MaxNames {
-			return w, Problem("Enter at most 16 names.")
+			return w, Problem("A maximum of 16 hostnames and addresses is allowed.")
 		}
 	}
 	w.Names = names
 	if w.Restrict && len(names) == 0 {
-		return w, Problem("Enter at least one name to restrict the web server to.")
+		return w, Problem("At least one hostname or address is required to restrict access.")
 	}
 	return w, nil
 }
@@ -232,13 +232,13 @@ func (u Updates) Clean() (Updates, error) {
 		return u, Problem("Unknown day of the week.")
 	}
 	if u.Hour < 0 || u.Hour > 23 {
-		return u, Problem("The hour must be between 0 and 23.")
+		return u, Problem("Invalid start time.")
 	}
 	if !slices.Contains(Delays, u.Delay) {
 		return u, Problem("Unknown random delay.")
 	}
 	if u.Automatic && len(u.Days) == 0 {
-		return u, Problem("Choose at least one day for automatic updates.")
+		return u, Problem("At least one day is required for automatic updates.")
 	}
 	return u, nil
 }
@@ -253,7 +253,7 @@ func (r Request) Clean() (Request, error) {
 		return r, err
 	}
 	if r.Version < 0 || r.Version > Format || r.Serial < 0 || r.UpdateNow < 0 || r.UpdateNow > r.Serial || r.Check < 0 || r.Check > r.Serial {
-		return r, Problem("The request's numbers are not in order.")
+		return r, Problem("Invalid request file: serial numbers are out of order.")
 	}
 	return r, nil
 }
@@ -442,10 +442,10 @@ func ReadRequest(text []byte) (Request, error) {
 	decoder := json.NewDecoder(bytes.NewReader(text))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&request); err != nil {
-		return Request{}, Problem("The request file is not what the service writes.")
+		return Request{}, Problem("Invalid request file.")
 	}
 	if _, err := decoder.Token(); err != io.EOF {
-		return Request{}, Problem("The request file is not what the service writes.")
+		return Request{}, Problem("Invalid request file.")
 	}
 	return request.Clean()
 }

@@ -148,7 +148,7 @@ func RowHash(ev Event) string {
 }
 
 // ErrChain is the error of every broken link, for errors.Is.
-var ErrChain = errors.New("the chain is broken")
+var ErrChain = errors.New("hash chain broken")
 
 // CheckLink verifies one event against the one before it: its sequence
 // number follows, its previous hash is the earlier row's hash, and its own
@@ -157,11 +157,11 @@ var ErrChain = errors.New("the chain is broken")
 func CheckLink(prevSeq int64, prevHash string, ev Event) error {
 	switch {
 	case ev.Seq != prevSeq+1:
-		return fmt.Errorf("%w: event %d follows event %d", ErrChain, ev.Seq, prevSeq)
+		return fmt.Errorf("%w: event %d is out of sequence after event %d", ErrChain, ev.Seq, prevSeq)
 	case ev.PrevHash != prevHash:
-		return fmt.Errorf("%w: event %d does not continue from the row before it", ErrChain, ev.Seq)
+		return fmt.Errorf("%w: event %d does not link to the preceding event", ErrChain, ev.Seq)
 	case ev.RowHash != RowHash(ev):
-		return fmt.Errorf("%w: event %d was changed after it was written", ErrChain, ev.Seq)
+		return fmt.Errorf("%w: event %d was modified after it was written", ErrChain, ev.Seq)
 	}
 	return nil
 }

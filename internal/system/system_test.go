@@ -67,13 +67,13 @@ func TestTheChoicesAndWhatTheyMake(t *testing.T) {
 
 	base := Defaults().Web
 	for want, edit := range map[string]func(*Web){
-		"Unknown key exchange group":      func(w *Web) { w.Groups = []string{"x25519", "sect571r1"} },
-		"At least one key exchange group": func(w *Web) { w.Groups = nil },
-		"Unknown cipher suite":            func(w *Web) { w.Suites = []string{"TLS_RSA_WITH_AES_128_CBC_SHA"} },
-		"at least one of its cipher":      func(w *Web) { w.TLS12, w.Suites = true, nil },
-		"Unknown compression method":      func(w *Web) { w.Compress = []string{"br"} },
-		"Enter at least one name":         func(w *Web) { w.Restrict = true },
-		"Enter at most 16 names": func(w *Web) {
+		"Unknown key exchange group":                   func(w *Web) { w.Groups = []string{"x25519", "sect571r1"} },
+		"At least one key exchange group":              func(w *Web) { w.Groups = nil },
+		"Unknown cipher suite":                         func(w *Web) { w.Suites = []string{"TLS_RSA_WITH_AES_128_CBC_SHA"} },
+		"At least one TLS 1.2 cipher suite":            func(w *Web) { w.TLS12, w.Suites = true, nil },
+		"Unknown compression method":                   func(w *Web) { w.Compress = []string{"br"} },
+		"At least one hostname or address is required": func(w *Web) { w.Restrict = true },
+		"A maximum of 16 hostnames and addresses": func(w *Web) {
 			for i := range MaxNames + 1 {
 				w.Names = append(w.Names, string(rune('a'+i))+".example")
 			}
@@ -89,7 +89,7 @@ func TestTheChoicesAndWhatTheyMake(t *testing.T) {
 	for _, name := range []string{"a b", "a.example {", "a.example\nabort", "https://a.example", "a.example/x", "*.example.com", "::1", "a_b.example", "{$HOME}", "a.example;"} {
 		w := base
 		w.Names = []string{name}
-		if _, err := w.Clean(); !strings.Contains(problem(err), "is not a valid host name") {
+		if _, err := w.Clean(); !strings.Contains(problem(err), "Invalid hostname or IPv4 address") {
 			t.Errorf("the name %q: %v", name, err)
 		}
 	}
@@ -129,10 +129,10 @@ func TestTheSchedule(t *testing.T) {
 		}
 	}
 	for want, updates := range map[string]Updates{
-		"Unknown day of the week": {Automatic: true, Days: []string{"someday"}},
-		"between 0 and 23":        {Automatic: true, Hour: 24, Days: []string{"mon"}},
-		"at least one day":        {Automatic: true, Hour: 2},
-		"Unknown random delay":    {Automatic: true, Hour: 2, Delay: 45, Days: []string{"mon"}},
+		"Unknown day of the week":      {Automatic: true, Days: []string{"someday"}},
+		"Invalid start time":           {Automatic: true, Hour: 24, Days: []string{"mon"}},
+		"At least one day is required": {Automatic: true, Hour: 2},
+		"Unknown random delay":         {Automatic: true, Hour: 2, Delay: 45, Days: []string{"mon"}},
 	} {
 		if _, err := updates.Clean(); !strings.Contains(problem(err), want) {
 			t.Errorf("%s: %v", want, err)

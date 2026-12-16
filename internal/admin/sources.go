@@ -14,7 +14,6 @@ import (
 	"strings"
 
 	"github.com/agentoranger/belvedere/internal/auth"
-	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/visit"
@@ -52,21 +51,12 @@ type siteGroup struct {
 	Group string
 }
 
-// trusted is one authority the directory's certificate is held to, and the
-// last day of its own validity.
-type trusted struct{ Subject, Until string }
-
 func (h *Handler) sourcesData(settings auth.Settings) sourcesPage {
 	page := sourcesPage{
 		Settings: settings, HasPassword: h.sources.HasPassword(),
 		Registered: h.sources.Registered(), Returns: h.sources.RedirectURL() != "", Sync: len(h.directories()) > 0,
 	}
-	if _, list, err := certs.Authorities([]byte(settings.LDAP.CA), h.now()); err == nil {
-		for _, authority := range list {
-			info := certs.Describe(authority, nil)
-			page.Authorities = append(page.Authorities, trusted{Subject: info.Subject, Until: info.Until.In(h.settings.Get().Zone()).Format(dateLayout)})
-		}
-	}
+	page.Authorities = h.authorities(settings.LDAP.CA)
 	for _, site := range h.settings.Get().Sites {
 		page.Suggest = append(page.Suggest, siteGroup{Site: site.Code, Entra: settings.OIDC.Suggest[site.Code], Group: settings.LDAP.Suggest[site.Code]})
 	}
@@ -97,29 +87,22 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 	}
 	bePatient(w)
 	ctx := r.Context()
-	field := func(name string) string { return strings.TrimSpace(r.PostFormValue(name)) }
 	settings := auth.Settings{
-		RequireFactor: field("factor") != "",
-		OIDC:          auth.OIDC{On: field("oidc_on") != "", AdminGroup: field("oidc_admins"), HostGroup: field("oidc_hosts")},
+		RequireFactor: formValue(r, "factor") != "",
+		OIDC:          auth.OIDC{On: formValue(r, "oidc_on") != "", AdminGroup: formValue(r, "oidc_admins"), HostGroup: formValue(r, "oidc_hosts")},
 		LDAP: auth.LDAP{
-			On: field("ldap_on") != "", Host: field("ldap_host"), Secondary: field("ldap_secondary"), Plain: field("ldap_security") == "plain",
-			CA: field("ldap_ca"), BindDN: field("ldap_bind"), BaseDN: field("ldap_base"),
-			AdminGroup: field("ldap_admins"), HostGroup: field("ldap_hosts"),
+			On: formValue(r, "ldap_on") != "", Host: formValue(r, "ldap_host"), Secondary: formValue(r, "ldap_secondary"), Plain: formValue(r, "ldap_security") == "plain",
+			CA: formValue(r, "ldap_ca"), BindDN: formValue(r, "ldap_bind"), BaseDN: formValue(r, "ldap_base"),
+			AdminGroup: formValue(r, "ldap_admins"), HostGroup: formValue(r, "ldap_hosts"),
 		},
 	}
 	// A group of each directory for each configured site, and for no other.
 	settings.OIDC.Suggest, settings.LDAP.Suggest = map[string]string{}, map[string]string{}
 	for _, site := range h.settings.Get().Sites {
-		settings.OIDC.Suggest[site.Code] = field("oidc_suggest_" + site.Code)
-		settings.LDAP.Suggest[site.Code] = field("ldap_suggest_" + site.Code)
+		settings.OIDC.Suggest[site.Code] = formValue(r, "oidc_suggest_"+site.Code)
+		settings.LDAP.Suggest[site.Code] = formValue(r, "ldap_suggest_"+site.Code)
 	}
-	// No port is the usual one of the connection; one that is no number is
-	// refused as out of range.
-	if port := field("ldap_port"); port != "" {
-		if settings.LDAP.Port, _ = strconv.Atoi(port); settings.LDAP.Port == 0 {
-			settings.LDAP.Port = -1
-		}
-	}
+	settings.LDAP.Port = port(r, "ldap_port")
 	web.Note(ctx, slog.String("sources", "save"), slog.Bool("entra_id", settings.OIDC.On),
 		slog.Bool("active_directory", settings.LDAP.On), slog.Bool("plain_ldap", settings.LDAP.On && settings.LDAP.Plain),
 		slog.Bool("require_factor", settings.RequireFactor))
@@ -134,6 +117,7 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 		h.fail(w, r, err)
 		return
 	}
+	changed(r, "authentication")
 
 	// The save tries the sources, and what it learned is part of its answer:
 	// a source that did not answer makes the answer a problem, though the
@@ -168,17 +152,17 @@ func (h *Handler) directorySaid(ctx context.Context) ([]string, bool) {
 	}
 	if read.Joined > 0 {
 		web.Note(ctx, slog.Int("joined_users", read.Joined))
-		said = append(said, fmt.Sprintf("Joined with the account the same person has from the other directory: %d.", read.Joined))
+		said = append(said, fmt.Sprintf("Accounts linked across directories: %d.", read.Joined))
 	}
 	if len(read.Suggested) > 0 {
 		groups := make([]string, len(read.Suggested))
 		for i, site := range read.Suggested {
 			groups[i] = fmt.Sprintf("%s %d", site.Site, site.People)
 		}
-		said = append(said, "Members of the suggestion groups: "+strings.Join(groups, ", ")+".")
+		said = append(said, "Suggestion group members: "+strings.Join(groups, ", ")+".")
 	}
 	for _, server := range slices.Sorted(maps.Keys(read.Silent)) {
-		said = append(said, "The server "+server+" did not answer: "+whyNot(read.Silent[server]))
+		said = append(said, "Server "+server+" failed: "+whyNot(read.Silent[server]))
 	}
 	return said, err == nil
 }
@@ -188,7 +172,7 @@ func (h *Handler) directorySaid(ctx context.Context) ([]string, bool) {
 // itself.
 func (h *Handler) syncDirectory(w http.ResponseWriter, r *http.Request) (int, string) {
 	if len(h.directories()) == 0 {
-		return http.StatusConflict, "No directory is on."
+		return http.StatusConflict, "No directory is enabled."
 	}
 	bePatient(w)
 	web.Note(r.Context(), slog.String("sources", "sync"))
@@ -202,17 +186,17 @@ func (h *Handler) syncDirectory(w http.ResponseWriter, r *http.Request) (int, st
 // words says what a read of one directory came to, for the page. What the
 // directory itself said is in the log.
 func (s SourceRead) words() string {
-	found := "under the search base"
+	found := "under the Base DN"
 	if s.Source == store.SourceOIDC {
 		found = "in the groups"
 	}
 	switch {
 	case errors.Is(s.Err, errTogether):
-		return fmt.Sprintf("Connected to %s, but the groups of a site have more than %d people together. The site's previous list is kept.", s.Label, store.MaxSuggested)
+		return fmt.Sprintf("Connected to %s. The suggestion groups of a site have more than %d members combined and were not synchronized; the previous list is kept.", s.Label, store.MaxSuggested)
 	case errors.Is(s.Err, auth.ErrTooMany):
-		return fmt.Sprintf("Connected to %s, but a group has more than %d members. Its previous list is kept.", s.Label, auth.MaxPeople)
+		return fmt.Sprintf("Connected to %s. A group has more than %d members and was not synchronized; the previous list is kept.", s.Label, auth.MaxPeople)
 	case s.Err != nil && s.Source == store.SourceOIDC:
-		return "Entra ID could not be read: " + whyNotMicrosoft(s.Err)
+		return "Entra ID synchronization failed: " + whyNotMicrosoft(s.Err)
 	case s.Err != nil:
 		return "Active Directory sign-in is unavailable: " + whyNot(s.Err)
 	case s.HostGroup:
@@ -225,11 +209,11 @@ func (s SourceRead) words() string {
 func whyNot(err error) string {
 	switch {
 	case errors.Is(err, auth.ErrReader):
-		return "it rejected the reading account's name or password."
+		return "the server rejected the Bind DN or Bind password."
 	case errors.Is(err, auth.ErrCertificate):
-		return "its certificate is not signed by the pasted authority or is for another server name."
+		return "the server's certificate is not issued by the configured CA or does not match the hostname."
 	}
-	return "it could not be reached or refused the search."
+	return "the server is unreachable or rejected the search."
 }
 
 // whyNotMicrosoft says why a group of the tenant was not read.
@@ -237,15 +221,15 @@ func whyNotMicrosoft(err error) string {
 	refused, isRefused := errors.AsType[*m365.Refused](err)
 	switch {
 	case errors.Is(err, auth.ErrOff):
-		return "the registration on the Microsoft 365 page is not set up."
+		return "the app registration is not configured on the Microsoft 365 page."
 	case isRefused && refused.Status == http.StatusForbidden:
-		return "the registration lacks a permission. See the Microsoft 365 page."
+		return "the app registration is missing a permission. See the Microsoft 365 page."
 	case isRefused && refused.Status == http.StatusNotFound:
-		return "the tenant has no group of that object ID."
+		return "no group with that object ID exists in the tenant."
 	case isRefused:
-		return "Microsoft refused the registration. See the Microsoft 365 page."
+		return "Microsoft rejected the app registration. See the Microsoft 365 page."
 	}
-	return "Microsoft did not answer."
+	return "Microsoft did not respond."
 }
 
 // errTogether: the groups a site has in the two directories hold more

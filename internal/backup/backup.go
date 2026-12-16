@@ -99,29 +99,29 @@ func allowed(s string, folder bool) bool {
 // chosen destination needs.
 func (s Settings) check() error {
 	if s.Schedule != Off && s.Schedule != Daily {
-		return Problem("Choose a schedule.")
+		return Problem("Schedule is required.")
 	}
 	if _, err := time.Parse("15:04", s.Time); err != nil {
-		return Problem("The time of day must be hours and minutes, such as 02:30.")
+		return Problem("Time must be in HH:MM format, for example 02:30.")
 	}
 	if !slices.Contains([]string{Local, SSH, SMB}, s.Destination) {
-		return Problem("Choose a destination.")
+		return Problem("Destination is required.")
 	}
 	if s.SSHPort < 1 || s.SSHPort > 65535 {
-		return Problem("The SSH port must be between 1 and 65535.")
+		return Problem("SSH port must be between 1 and 65535.")
 	}
 	fields := []struct {
 		label, value   string
 		folder, needed bool
 	}{
-		{"The SSH host", s.SSHHost, false, s.Destination == SSH},
-		{"The SSH user", s.SSHUser, false, s.Destination == SSH},
-		{"The SSH folder", s.SSHFolder, true, false},
-		{"The SMB server", s.SMBServer, false, s.Destination == SMB},
-		{"The SMB share", s.SMBShare, false, s.Destination == SMB},
-		{"The SMB folder", s.SMBFolder, true, false},
-		{"The SMB user", s.SMBUser, false, s.Destination == SMB},
-		{"The SMB domain", s.SMBDomain, false, false},
+		{"SSH hostname", s.SSHHost, false, s.Destination == SSH},
+		{"SSH username", s.SSHUser, false, s.Destination == SSH},
+		{"SSH folder", s.SSHFolder, true, false},
+		{"SMB server", s.SMBServer, false, s.Destination == SMB},
+		{"SMB share", s.SMBShare, false, s.Destination == SMB},
+		{"SMB folder", s.SMBFolder, true, false},
+		{"SMB username", s.SMBUser, false, s.Destination == SMB},
+		{"SMB domain", s.SMBDomain, false, false},
 	}
 	for _, f := range fields {
 		switch {
@@ -129,9 +129,9 @@ func (s Settings) check() error {
 			return Problem(f.label + " is required.")
 		case f.value == "":
 		case !allowed(f.value, f.folder) && f.folder:
-			return Problem(f.label + " may contain only letters, digits, dots, hyphens, underscores and slashes, and must not start with a hyphen.")
+			return Problem(f.label + " may contain only letters, digits, periods, hyphens, underscores, and forward slashes, and must not start with a hyphen.")
 		case !allowed(f.value, f.folder):
-			return Problem(f.label + " may contain only letters, digits, dots, hyphens and underscores, and must not start with a hyphen.")
+			return Problem(f.label + " may contain only letters, digits, periods, hyphens, and underscores, and must not start with a hyphen.")
 		}
 	}
 	return nil
@@ -141,7 +141,7 @@ func (s Settings) check() error {
 // file is read a line at a time, and the spaces around a value are dropped.
 func checkPassword(p string) error {
 	if len(p) > 255 || !utf8.ValidString(p) || p != strings.TrimSpace(p) || strings.ContainsFunc(p, unicode.IsControl) {
-		return Problem("The SMB password must be at most 255 characters, with no line break and no leading or trailing space.")
+		return Problem("SMB password must be at most 255 characters, with no line breaks and no leading or trailing spaces.")
 	}
 	return nil
 }
@@ -368,9 +368,9 @@ func (s *Service) Failed() bool {
 func (s *Service) Notice() string {
 	switch settings := s.Settings(); {
 	case settings.Schedule == Off:
-		return "Backups are disabled. Visit records are stored locally only."
+		return "Scheduled backups are disabled. Visit data is stored only on this server."
 	case settings.Destination == Local:
-		return "Visit records and backups are stored locally only."
+		return "Backups are stored only on this server. Configure an SSH or SMB destination on the Backups page."
 	}
 	return ""
 }
@@ -391,7 +391,7 @@ func (s *Service) Save(ctx context.Context, settings Settings, password string, 
 		password = s.password()
 	}
 	if settings.Destination == SMB && password == "" {
-		return Problem("The SMB password is required.")
+		return Problem("SMB password is required.")
 	}
 	if settings.SMBUser != "" && password != "" {
 		// smbclient reads the account from this file, so the password is on

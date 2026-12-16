@@ -128,7 +128,7 @@ func TestStageRestoreRefuses(t *testing.T) {
 		}, "not a Belvedere database"},
 		{"a schema newer than this kiosk knows", func(t *testing.T, path string) {
 			edit(t, path, "PRAGMA user_version = 99")
-		}, "version 99, newer than this kiosk's version"},
+		}, "version 99 is newer than the installed version"},
 		{"a schema without one of its triggers", func(t *testing.T, path string) {
 			edit(t, path, "DROP TRIGGER event_no_delete")
 		}, "the trigger event_no_delete is missing"},
@@ -145,13 +145,13 @@ func TestStageRestoreRefuses(t *testing.T) {
 		}, "the trigger sqlite_extra is unexpected"},
 		{"an event that cannot be read", func(t *testing.T, path string) {
 			past(t, path, "event_no_update", "UPDATE event SET at = 'never' WHERE seq = 1")
-		}, "failed verification: the record could not be read to its end"},
+		}, "failed verification: Unable to read the visit log to the end"},
 		{"an event that was edited", func(t *testing.T, path string) {
 			past(t, path, "event_no_update", "UPDATE event SET site = 'STL' WHERE seq = 1")
-		}, "failed verification: the chain is broken: event 1 was changed after it was written"},
+		}, "failed verification: Visit log: hash chain broken: event 1 was modified after it was written"},
 		{"a visitor's details that were edited", func(t *testing.T, path string) {
 			past(t, path, "visitor_detail_no_update", "UPDATE visitor_detail SET name = 'Somebody Else'")
-		}, "failed verification: the details of visit " + id(1) + " were changed after check-in"},
+		}, "failed verification: Visit " + id(1) + ": guest details modified after check-in"},
 		{"a chain cut short", func(t *testing.T, path string) {
 			past(t, path, "event_no_delete", "DELETE FROM event WHERE seq = 1")
 		}, "failed verification"},

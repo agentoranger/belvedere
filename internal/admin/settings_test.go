@@ -20,7 +20,7 @@ func TestSites(t *testing.T) {
 	}
 
 	page := f.request("GET", "/admin/sites", session, nil).Body.String()
-	for _, want := range []string{`<strong>NYC</strong> <span class="note">first</span>`, `<strong>STL</strong>`, `value="America/Chicago"`, `<option value="Europe/London">`, "Thu 12:00 PM EST"} {
+	for _, want := range []string{`<strong>NYC</strong> <span class="note">Primary</span>`, `<strong>STL</strong>`, `value="America/Chicago"`, `<option value="Europe/London">`, "Thu 12:00 PM EST"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %s", want)
 		}
@@ -46,11 +46,11 @@ func TestSites(t *testing.T) {
 		form url.Values
 		want string
 	}{
-		{url.Values{"code": {"P"}, "name": {"Too short"}, "zone": {"America/New_York"}}, "A site code must be 2 to 8 capital letters or digits"},
-		{url.Values{"code": {"A B"}, "zone": {"America/New_York"}}, "A site code must be 2 to 8 capital letters or digits"},
+		{url.Values{"code": {"P"}, "name": {"Too short"}, "zone": {"America/New_York"}}, "Site code must be 2 to 8 uppercase letters or digits"},
+		{url.Values{"code": {"A B"}, "zone": {"America/New_York"}}, "Site code must be 2 to 8 uppercase letters or digits"},
 		{url.Values{"code": {"NYC"}, "name": {"New York"}, "zone": {"America/Gotham"}}, "Unknown time zone &#34;America/Gotham&#34;."},
 		{url.Values{"code": {"NYC"}, "zone": {"Local"}}, "Unknown time zone"},
-		{url.Values{"code": {"NYC"}, "name": {strings.Repeat("n", 61)}, "zone": {"America/New_York"}}, "A name must be at most 60 characters."},
+		{url.Values{"code": {"NYC"}, "name": {strings.Repeat("n", 61)}, "zone": {"America/New_York"}}, "Site name must be at most 60 characters."},
 	} {
 		code, body := post("/admin/sites", test.form)
 		if code != http.StatusBadRequest || !strings.Contains(body, test.want) || !strings.Contains(body, `name="code" value="`+test.form.Get("code")+`"`) {
@@ -59,6 +59,16 @@ func TestSites(t *testing.T) {
 	}
 	if n := len(f.settings.Get().Sites); n != 3 {
 		t.Errorf("%d sites after the refusals", n)
+	}
+
+	// The form that adds a site changes none: a code typed twice is refused,
+	// and the form comes back as it was sent.
+	code, body = post("/admin/sites", url.Values{"add": {"1"}, "code": {"nyc"}, "name": {"Typed Twice"}, "zone": {"America/Denver"}})
+	if code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Site NYC already exists. Edit it in the list.`) || !strings.Contains(body, `value="Typed Twice"`) {
+		t.Errorf("adding a site that exists: %d %s", code, body)
+	}
+	if first := f.settings.Get().Sites[0]; first.Code != "NYC" || first.Name == "Typed Twice" {
+		t.Errorf("the first site after that: %+v", first)
 	}
 
 	// A site that exists gets its new name and zone, and keeps its place.
@@ -74,7 +84,7 @@ func TestSites(t *testing.T) {
 	// assignment along.
 	there := f.local("there", store.RoleHost, "STL")
 	code, body = post("/admin/sites/NYC/remove", nil)
-	if code != http.StatusConflict || !strings.Contains(body, "A kiosk is still registered at NYC.") {
+	if code != http.StatusConflict || !strings.Contains(body, "Site NYC has a registered kiosk and cannot be removed.") {
 		t.Errorf("removing a site with a tablet: %d", code)
 	}
 	code, body = post("/admin/sites/STL/remove", nil)
@@ -97,7 +107,7 @@ func TestSettings(t *testing.T) {
 	session := f.signIn()
 	page := f.request("GET", "/admin/settings", session, nil).Body.String()
 	for _, want := range []string{`name="address" value="https://visitor.example.com"`, `name="retention" value="365"`, `name="organization" value=""`,
-		`<code>https://visitor.example.com/admin/callback</code>`, "<title>Settings - Belvedere</title>", "While it is empty, they say Belvedere."} {
+		`<code>https://visitor.example.com/admin/callback</code>`, "<title>Settings - Belvedere</title>", "If blank, Belvedere is displayed."} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %s", want)
 		}
@@ -126,13 +136,13 @@ func TestSettings(t *testing.T) {
 		form url.Values
 		want string
 	}{
-		{url.Values{"address": {"http://desk.example.com"}, "retention": {"90"}}, "The public address must be an https address without a path"},
-		{url.Values{"address": {"https://desk.example.com/kiosk"}, "retention": {"90"}}, "The public address must be an https address without a path"},
-		{url.Values{"address": {"https://user@desk.example.com"}}, "The public address must be an https address without a path"},
-		{url.Values{"retention": {"0"}}, "The retention period must be a whole number of days, 1 to 36500."},
-		{url.Values{"retention": {"a year"}}, "The retention period must be a whole number of days"},
-		{url.Values{"retention": {"36501"}}, "The retention period must be a whole number of days"},
-		{url.Values{"organization": {strings.Repeat("n", 61)}}, "A name must be at most 60 characters."},
+		{url.Values{"address": {"http://desk.example.com"}, "retention": {"90"}}, "Public address must be an HTTPS URL without a path"},
+		{url.Values{"address": {"https://desk.example.com/kiosk"}, "retention": {"90"}}, "Public address must be an HTTPS URL without a path"},
+		{url.Values{"address": {"https://user@desk.example.com"}}, "Public address must be an HTTPS URL without a path"},
+		{url.Values{"retention": {"0"}}, "Retention period must be a whole number of days from 1 to 36500."},
+		{url.Values{"retention": {"a year"}}, "Retention period must be a whole number of days"},
+		{url.Values{"retention": {"36501"}}, "Retention period must be a whole number of days"},
+		{url.Values{"organization": {strings.Repeat("n", 61)}}, "Organization name must be at most 60 characters."},
 	} {
 		w := f.request("POST", "/admin/settings", session, test.form)
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), test.want) {
@@ -151,7 +161,7 @@ func TestSettings(t *testing.T) {
 	if now := f.settings.Get(); now.Organization != "" || now.Address != nil || now.Retention != 0 {
 		t.Errorf("the emptied settings: %+v", now)
 	}
-	undecided := "No retention period is set, so no guest&#39;s details are ever purged."
+	undecided := "No retention period configured. Guest details are not deleted automatically."
 	if page := f.request("GET", "/admin/visits", session, nil).Body.String(); !strings.Contains(page, undecided) {
 		t.Error("an Administrator's page does not say that nothing is purged")
 	}
@@ -233,15 +243,15 @@ func TestAppearance(t *testing.T) {
 		form url.Values
 		want string
 	}{
-		{edit("light_ink", "#EEEEEE"), "in the light palette the ink is too close to the surface"},
-		{edit("dark_accent", "#202424"), "in the dark palette the accent is too close to the surface"},
-		{edit("dark_surface", "red"), "every color of the dark palette must be written as #RRGGBB"},
-		{edit("dark_surface", "#12345G"), "every color of the dark palette must be written as #RRGGBB"},
-		{edit("mode", "sepia"), "the mode must be auto, light or dark"},
-		{edit("corners", "9px;background:url(//example.com)"), "the corners must be square, soft or round"},
-		{edit("icons", "none"), "the icons must be duotone or mono"},
-		{edit("tint", "41"), "the tint must be 0 to 40 percent"},
-		{edit("tint", ""), "the tint must be 0 to 40 percent"},
+		{edit("light_ink", "#EEEEEE"), "Light ink has insufficient contrast with the surface"},
+		{edit("dark_accent", "#202424"), "Dark accent has insufficient contrast with the surface"},
+		{edit("dark_surface", "red"), "Dark colors must be in the format #RRGGBB"},
+		{edit("dark_surface", "#12345G"), "Dark colors must be in the format #RRGGBB"},
+		{edit("mode", "sepia"), "Mode must be Auto, Light, or Dark"},
+		{edit("corners", "9px;background:url(//example.com)"), "Corners must be Square, Soft, or Round"},
+		{edit("icons", "none"), "Icons must be Two colors or One color"},
+		{edit("tint", "41"), "Icon fill opacity must be between 0 and 40 percent"},
+		{edit("tint", ""), "Icon fill opacity must be between 0 and 40 percent"},
 	} {
 		w := f.request("POST", "/admin/appearance", session, test.form)
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), test.want) {
@@ -262,7 +272,7 @@ func TestTheHomePage(t *testing.T) {
 	f.local("nowhere", store.RoleHost)
 
 	page := f.request("GET", "/admin/", session, nil).Body.String()
-	for _, want := range []string{"<strong>1</strong><span>Currently on site</span>", "<strong>1</strong><span>Checked in today</span>", "<strong>0</strong><span>Still expected today</span>",
+	for _, want := range []string{"<strong>1</strong><span>Currently on site</span>", "<strong>1</strong><span>Checked in today</span>", "<strong>0</strong><span>Expected today</span>",
 		"Jane Doe", `<span class="tag">On site</span>`, "Dec 10, 2026", "<td>NYC</td><td>1</td><td>1</td><td>0</td>", "<td>STL</td><td>0</td><td>0</td><td>0</td>",
 		// An Administrator is shown the way to a working lobby, and what of it is done.
 		"Setup Checklist", "4 of 6 steps completed.", "Configure external backups", `action="/admin/setup/dismiss"`, `<a href="/admin/settings">Settings</a>`, `<a href="/admin/" aria-current="page">`} {
@@ -277,11 +287,11 @@ func TestTheHomePage(t *testing.T) {
 		t.Error("the home page of the Host of the site")
 	}
 	there := f.request("GET", "/admin/", f.as("there"), nil).Body.String()
-	if strings.Contains(there, "Jane Doe") || strings.Contains(there, "NYC") || !strings.Contains(there, "<strong>0</strong><span>Currently on site</span>") || !strings.Contains(there, "No visits or expected guests yet.") {
+	if strings.Contains(there, "Jane Doe") || strings.Contains(there, "NYC") || !strings.Contains(there, "<strong>0</strong><span>Currently on site</span>") || !strings.Contains(there, "No visits or expected guests.") {
 		t.Error("the home page of the Host of another site")
 	}
 	nowhere := f.request("GET", "/admin/", f.as("nowhere"), nil).Body.String()
-	if strings.Contains(nowhere, "Jane Doe") || !strings.Contains(nowhere, "No site is assigned to you yet.") {
+	if strings.Contains(nowhere, "Jane Doe") || !strings.Contains(nowhere, "No sites are assigned to your account.") {
 		t.Error("the home page of a Host without a site")
 	}
 }

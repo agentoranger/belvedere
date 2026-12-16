@@ -7,10 +7,10 @@
 <h2>Deployment Status</h2>
 <dl>
   <dt>Release</dt><dd><code>{{.Version}}</code></dd>
-  <dt>Next scheduled run</dt><dd>{{if .Next}}{{.Next}}{{with .Later}}, or up to {{.}} later{{end}}{{else}}None is scheduled{{end}}</dd>
-  <dt>Last run started</dt><dd>{{if .Busy}}<strong class="running" role="status">Running now</strong>{{else if .Started}}{{.Started}}{{else}}Not yet{{end}}</dd>
+  <dt>Next scheduled update</dt><dd>{{if .Next}}{{.Next}}{{with .Later}} (random delay up to {{.}}){{end}}{{else}}Not scheduled{{end}}</dd>
+  <dt>Last update started</dt><dd>{{if .Busy}}<strong class="running" role="status">In progress</strong>{{else if .Started}}{{.Started}}{{else}}Never{{end}}</dd>
 </dl>
-<p class="note">An update run upgrades the system's packages, the web server among them, and then builds the newest release from the repository and starts it. A release that does not answer healthy is taken out again by the same run. Check for updates only looks, and changes nothing.</p>
+<p class="note">An update upgrades the system packages, including the web server, then builds and starts the latest release from the repository. A release that fails its health check is rolled back. Check for updates makes no changes.</p>
 <div class="actions">
   <form method="post" action="/admin/updates/run"><button class="primary"{{if .Busy}} disabled{{end}}>{{icon "sync"}}<span>Update now</span></button></form>
   <form method="post" action="/admin/updates/check"><button{{if .Busy}} disabled{{end}}>{{icon "search"}}<span>Check for updates</span></button></form>
@@ -20,13 +20,13 @@
 <section class="card">
 <h2>Last Update</h2>
 {{if .Notes}}
-{{if .Failed}}<p class="problem">It failed.</p>{{end}}
+{{if .Failed}}<p class="problem">The last update failed.</p>{{end}}
 <ul>
 {{range .Notes}}<li>{{.}}</li>
-{{end}}{{with .Changelog}}<li><a href="{{.}}" rel="noreferrer">Changelog of {{$.Tag}} on GitHub</a></li>
+{{end}}{{with .Changelog}}<li><a href="{{.}}" rel="noreferrer">{{$.Tag}} changelog on GitHub</a></li>
 {{end}}</ul>
 {{else}}
-<p class="note">No run has left its notes yet.</p>
+<p class="note">No update results yet.</p>
 {{end}}
 </section>
 </div>
@@ -35,8 +35,8 @@
 {{if or .Output .Busy}}
 <section class="card">
 <h2>Update Output</h2>
-<p class="note">What the last run, or the last look, wrote as it went, the newest line last.</p>
-<div class="output"><pre id="output" data-tail{{if .Busy}} data-live="1"{{end}}>{{.Output}}{{if .Starting}}Update requested, starting.{{end}}</pre></div>
+<p class="note">Output of the current or most recent update or update check.</p>
+<div class="output"><pre id="output" data-tail{{if .Busy}} data-live="1"{{end}}>{{.Output}}{{if .Starting}}Update requested. Starting.{{end}}</pre></div>
 <p class="actions">{{template "copy" "output"}}</p>
 </section>
 {{end}}
@@ -44,21 +44,22 @@
 <section class="card">
 <h2>Update Schedule</h2>
 <form method="post" action="/admin/updates" class="stack wide" data-guard>
-  <label class="choice"><input type="checkbox" name="automatic"{{if .Updates.Automatic}} checked{{end}}> Update automatically <small>Recommended. With this off nothing is updated, security fixes included, until someone presses Update now.</small></label>
+  <label class="choice"><input type="checkbox" name="automatic"{{if .Updates.Automatic}} checked{{end}}> Enable automatic updates <small>Recommended. When disabled, no updates are installed, including security updates, until Update now is selected.</small></label>
   <div class="fields">
-  <label>Start after, on the clock of {{.Zone}}
+  <label>Start time ({{.Zone}})
     <select name="hour">{{range .Hours}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
   <label>Random delay
     <select name="delay">{{range .Delays}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
   </div>
   <fieldset>
-    <legend>On</legend>
+    <legend>Days</legend>
     <div class="fields short">
     {{range .Days}}<label class="choice"><input type="checkbox" name="day" value="{{.Value}}"{{if .On}} checked{{end}}> {{.Label}}</label>
     {{end}}
     </div>
   </fieldset>
-  <p class="note">A scheduled run starts after a random delay of up to the time chosen, so that installations do not all reach the mirrors at once. A release restarts the service once, which a kiosk rides out: a request waits for the new start and is answered by it.</p>
+  <p class="note">Scheduled updates start after a random delay of up to the selected time, to spread the load on package mirrors. Default: 2:00 AM daily, random delay up to 30 minutes.</p>
+  <p class="note">Installing a new release restarts the service once. Kiosk requests made during the restart are held and completed after it.</p>
   <p><button class="primary">{{icon "save"}}<span>Save</span></button></p>
 </form>
 </section>

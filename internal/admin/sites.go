@@ -75,15 +75,22 @@ func (h *Handler) sitesPage(w http.ResponseWriter, r *http.Request, user store.U
 }
 
 // saveSite adds a site, or renames one and sets its zone and its front
-// desk's address: the form of a site that exists carries its code.
+// desk's address: the form of a site that exists carries its code, and the
+// form that adds one says so, so that a code typed twice changes no site.
 func (h *Handler) saveSite(w http.ResponseWriter, r *http.Request, user store.User) {
 	code, name, zone := strings.ToUpper(strings.TrimSpace(r.PostFormValue("code"))), r.PostFormValue("name"), r.PostFormValue("zone")
 	desk := r.PostFormValue("desk")
 	_, known := h.site(code)
-	err := h.settings.SaveSite(r.Context(), code, name, zone, desk)
-	if problem, ok := problemOf(err); ok {
+	adding := r.PostFormValue("add") != ""
+	problem, refused := "Site "+code+" already exists. Edit it in the list.", adding && known
+	var err error
+	if !refused {
+		err = h.settings.SaveSite(r.Context(), code, name, zone, desk)
+		problem, refused = problemOf(err)
+	}
+	if refused {
 		h.showSites(w, r, user, http.StatusBadRequest, problem, func(p *sitesPage) {
-			if !known {
+			if adding || !known {
 				p.Code, p.Name, p.Zone, p.Desk = code, name, zone, desk
 			}
 		})
@@ -108,11 +115,11 @@ func (h *Handler) removeSite(w http.ResponseWriter, r *http.Request, user store.
 	case ok:
 		h.showSites(w, r, user, http.StatusConflict, problem, nil)
 	case errors.Is(err, store.ErrNotFound):
-		h.showSites(w, r, user, http.StatusNotFound, "That site no longer exists.", nil)
+		h.showSites(w, r, user, http.StatusNotFound, "Site not found.", nil)
 	case err != nil:
 		h.fail(w, r, err)
 	default:
 		changed(r, "site "+code+" removed")
-		h.showSites(w, r, user, http.StatusOK, "Site "+code+" removed. Its visits stay in the record.", nil)
+		h.showSites(w, r, user, http.StatusOK, "Site "+code+" removed. Its visits remain in the visit log.", nil)
 	}
 }

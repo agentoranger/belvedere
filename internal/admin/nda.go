@@ -80,11 +80,11 @@ func (h *Handler) publishNDA(w http.ResponseWriter, r *http.Request, user store.
 		h.fail(w, r, err)
 		return
 	case text == "":
-		problem = "The text cannot be empty."
+		problem = "Text is required."
 	case !utf8.ValidString(text):
-		problem = "The text contains invalid characters."
+		problem = "Text contains invalid characters."
 	case err == nil && current.Body == text:
-		problem = "This text is already published."
+		problem = "This text is already the current NDA version."
 	}
 	if problem != "" {
 		// A refused text comes back to the form; a published one leaves it empty.
@@ -97,7 +97,7 @@ func (h *Handler) publishNDA(w http.ResponseWriter, r *http.Request, user store.
 		return
 	}
 	web.Note(r.Context(), slog.Int64("nda", published.ID))
-	h.showNDA(w, r, user, http.StatusOK, "Version "+strconv.FormatInt(published.ID, 10)+" published. Kiosks update within a minute.", nil)
+	h.showNDA(w, r, user, http.StatusOK, "NDA version "+strconv.FormatInt(published.ID, 10)+" published. Kiosks update within one minute.", nil)
 }
 
 // saveHeading stores what stands over the agreement on the kiosk. An empty
@@ -114,5 +114,5 @@ func (h *Handler) saveHeading(w http.ResponseWriter, r *http.Request, user store
 		return
 	}
 	changed(r, "agreement heading")
-	h.showNDA(w, r, user, http.StatusOK, "Heading saved. Kiosks update within a minute.", nil)
+	h.showNDA(w, r, user, http.StatusOK, "Heading saved. Kiosks update within one minute.", nil)
 }

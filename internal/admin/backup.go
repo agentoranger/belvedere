@@ -62,7 +62,7 @@ type backupPage struct {
 }
 
 var destinationWords = map[string]string{
-	backup.Local: "This container only",
+	backup.Local: "Local only",
 	backup.SSH:   "SSH",
 	backup.SMB:   "SMB",
 }
@@ -93,14 +93,13 @@ func (h *Handler) backupPage(w http.ResponseWriter, r *http.Request, user store.
 // saveBackup stores the schedule and the destination. Every field is held
 // to the backup package's allow-list before anything is written.
 func (h *Handler) saveBackup(w http.ResponseWriter, r *http.Request, user store.User) {
-	value := func(name string) string { return strings.TrimSpace(r.PostFormValue(name)) }
 	settings := backup.Settings{
-		Schedule: value("schedule"), Time: value("time"), Destination: value("destination"),
-		SSHHost: value("ssh_host"), SSHPort: 22, SSHUser: value("ssh_user"), SSHFolder: value("ssh_folder"),
-		SMBServer: value("smb_server"), SMBShare: value("smb_share"), SMBFolder: value("smb_folder"),
-		SMBUser: value("smb_user"), SMBDomain: value("smb_domain"),
+		Schedule: formValue(r, "schedule"), Time: formValue(r, "time"), Destination: formValue(r, "destination"),
+		SSHHost: formValue(r, "ssh_host"), SSHPort: 22, SSHUser: formValue(r, "ssh_user"), SSHFolder: formValue(r, "ssh_folder"),
+		SMBServer: formValue(r, "smb_server"), SMBShare: formValue(r, "smb_share"), SMBFolder: formValue(r, "smb_folder"),
+		SMBUser: formValue(r, "smb_user"), SMBDomain: formValue(r, "smb_domain"),
 	}
-	if port := value("ssh_port"); port != "" {
+	if port := formValue(r, "ssh_port"); port != "" {
 		// A port that is no number is zero, which the check refuses.
 		settings.SSHPort, _ = strconv.Atoi(port)
 	}
@@ -109,12 +108,14 @@ func (h *Handler) saveBackup(w http.ResponseWriter, r *http.Request, user store.
 	err := h.backup.Save(r.Context(), settings, r.PostFormValue("smb_password"), r.PostFormValue("forget") != "")
 	switch problem, refused := wordsOf[backup.Problem](err); {
 	case refused:
+		web.Note(r.Context(), slog.String("refused", problem))
 		page := h.backupData(r)
 		page.Settings = settings
 		h.reply(w, r, http.StatusBadRequest, "backup", user, page, problem)
 	case err != nil:
 		h.fail(w, r, err)
 	default:
+		changed(r, "backup settings")
 		h.reply(w, r, http.StatusOK, "backup", user, h.backupData(r), "Backup settings saved.")
 	}
 }
@@ -130,9 +131,9 @@ func (h *Handler) runBackup(w http.ResponseWriter, r *http.Request, user store.U
 		h.reply(w, r, http.StatusConflict, "backup", user, h.backupData(r), "A backup is already running.")
 	case err != nil:
 		web.Note(r.Context(), slog.String("error", err.Error()))
-		h.reply(w, r, http.StatusInternalServerError, "backup", user, h.backupData(r), "Backup failed. See the details below.")
+		h.reply(w, r, http.StatusInternalServerError, "backup", user, h.backupData(r), "Backup failed. Details are shown under Last Backup.")
 	default:
-		h.reply(w, r, http.StatusOK, "backup", user, h.backupData(r), "Backup complete. See the details below.")
+		h.reply(w, r, http.StatusOK, "backup", user, h.backupData(r), "Backup complete.")
 	}
 }
 
@@ -174,7 +175,7 @@ func (h *Handler) restore(w http.ResponseWriter, r *http.Request, user store.Use
 	bePatient(w)
 	form, err := newUpload(r)
 	if err != nil {
-		h.reply(w, r, http.StatusBadRequest, "backup", user, h.backupData(r), "The upload could not be read. Try again.")
+		h.reply(w, r, http.StatusBadRequest, "backup", user, h.backupData(r), "Unable to read the upload. Try again.")
 		return
 	}
 	// The form sends the confirmation before the file, so that a file is
@@ -182,12 +183,12 @@ func (h *Handler) restore(w http.ResponseWriter, r *http.Request, user store.Use
 	file, err := form.file()
 	switch {
 	case errors.Is(err, io.EOF):
-		h.reply(w, r, http.StatusBadRequest, "backup", user, h.backupData(r), "Choose a snapshot file to restore.")
+		h.reply(w, r, http.StatusBadRequest, "backup", user, h.backupData(r), "Select a snapshot file to restore.")
 	case err != nil:
 		code, problem := uploadProblem(err)
 		h.reply(w, r, code, "backup", user, h.backupData(r), problem)
 	case !h.confirmed(r, form.fields["confirm"]):
-		h.reply(w, r, http.StatusBadRequest, "backup", user, h.backupData(r), "Not restored. Type "+h.hostName(r)+" to confirm.")
+		h.reply(w, r, http.StatusBadRequest, "backup", user, h.backupData(r), "Database not restored. Type "+h.hostName(r)+" to confirm.")
 	default:
 		h.replaced(w, r, user, "restore", h.store.StageRestore(r.Context(), file, user.Name, h.now()))
 	}
@@ -197,7 +198,7 @@ func (h *Handler) restore(w http.ResponseWriter, r *http.Request, user store.Use
 // kiosks. It exists to clear test data before going live.
 func (h *Handler) reset(w http.ResponseWriter, r *http.Request, user store.User) {
 	if !h.confirmed(r, r.PostFormValue("confirm")) {
-		h.reply(w, r, http.StatusBadRequest, "backup", user, h.backupData(r), "Not reset. Type "+h.hostName(r)+" to confirm.")
+		h.reply(w, r, http.StatusBadRequest, "backup", user, h.backupData(r), "Database not reset. Type "+h.hostName(r)+" to confirm.")
 		return
 	}
 	h.replaced(w, r, user, "reset", h.store.StageReset(r.Context(), user.Name, h.now()))
@@ -212,21 +213,21 @@ func (h *Handler) replaced(w http.ResponseWriter, r *http.Request, user store.Us
 	switch {
 	case errors.As(err, &refused):
 		web.Note(r.Context(), slog.String("refused", string(refused)))
-		h.reply(w, r, http.StatusUnprocessableEntity, "backup", user, h.backupData(r), "Not restored. "+string(refused))
+		h.reply(w, r, http.StatusUnprocessableEntity, "backup", user, h.backupData(r), "Database not restored. "+string(refused))
 	case errors.As(err, &tooLarge):
-		h.reply(w, r, http.StatusRequestEntityTooLarge, "backup", user, h.backupData(r), "Not restored. The file is larger than 64 MB.")
+		h.reply(w, r, http.StatusRequestEntityTooLarge, "backup", user, h.backupData(r), "Database not restored. The file exceeds the maximum size of 64 MB.")
 	case errors.Is(err, store.ErrPending):
 		h.reply(w, r, http.StatusConflict, "backup", user, h.backupData(r), "A restore or reset is already pending.")
 	case err != nil:
 		h.fail(w, r, err)
 	default:
 		web.Note(r.Context(), slog.String("staged", kind))
-		again := "Everyone must sign in again."
+		again := "All users must sign in again."
 		if kind == "reset" {
-			again = "All accounts were removed. Sign in as admin with the password \"password\", then choose a new one."
+			again = "All accounts were removed. Sign in as admin with the password \"password\", then set a new password."
 		}
-		h.say(w, r, http.StatusAccepted, store.User{}, "Replacing the Database", message{
-			Text: "The service is restarting with the new database. The previous one is kept for seven days. " + again,
+		h.say(w, r, http.StatusAccepted, store.User{}, "Replacing Database", message{
+			Text: "The service is restarting with the new database. The previous database is retained for seven days. " + again,
 			Link: "/admin/login", LinkText: "Sign in",
 		})
 		h.restart()

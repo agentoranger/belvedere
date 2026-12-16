@@ -388,17 +388,17 @@ func logged(words string) syslogtest.Line {
 func forwarded(admin *browser) {
 	admin.signIn()
 	p := admin.post("/admin/auditing", url.Values{"syslog_way": {"tls"}, "syslog_host": {syslogHost}, "syslog_ca": {state("syslog-ca.pem")}})
-	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `role="status">Settings saved. The log is forwarded from its next line on.`),
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `role="status">Settings saved. Forwarding starts with the next log line.`),
 		"forwarding the log answers %d: %s", p.StatusCode, p.body)
 	line := logged(`"auditing":"save"`)
 	want(line.Host == kioskHost && line.App == "belvedere" && line.Secure && line.Priority == 134 && strings.HasPrefix(line.Text, `{"time":"`),
 		"the line of the save arrived as %+v", line)
 	eventually(time.Minute, func() bool {
 		p = admin.get("/admin/auditing")
-		return strings.Contains(p.body, "The collector takes the log.")
+		return strings.Contains(p.body, "Status: Connected.")
 	}, func() string { return "the Auditing page does not say that the collector takes the log:\n" + p.body })
 	p = admin.post("/admin/verify", url.Values{})
-	want(strings.Contains(p.body, "The record is whole"), "the record is not whole:\n%s", p.body)
+	want(strings.Contains(p.body, "Verification succeeded."), "the record is not whole:\n%s", p.body)
 	logged("/admin/verify")
 
 	p = admin.post("/admin/auditing", url.Values{"syslog_host": {syslogHost}})
@@ -452,13 +452,13 @@ func listed(admin *browser, kiosk string) {
 
 	site := "https://" + listHost + listPath
 	p := admin.post("/admin/auditing", url.Values{"sharepoint": {"on"}, "sharepoint_site": {site}, "sharepoint_list": {"Guest Book"}})
-	want(p.StatusCode == http.StatusBadRequest && strings.Contains(p.body, `role="alert">SharePoint: the site or the list was not found.`),
+	want(p.StatusCode == http.StatusBadRequest && strings.Contains(p.body, `role="alert">SharePoint: Site or list not found.`),
 		"a list that is not there answers %d: %s", p.StatusCode, p.body)
 	p = admin.post("/admin/auditing", url.Values{"sharepoint": {"on"}, "sharepoint_site": {site}, "sharepoint_list": {listName}})
-	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `role="status">Settings saved. The list was found and has every column.`),
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `role="status">Settings saved. List verified.`),
 		"turning the visitor log on answers %d: %s", p.StatusCode, p.body)
 	p = admin.get("/admin/m365")
-	want(strings.Count(p.body, "<td>Granted</td>") == 3 && !strings.Contains(p.body, "Missing") && !strings.Contains(p.body, "More than"),
+	want(strings.Count(p.body, "<td>Granted</td>") == 3 && !strings.Contains(p.body, "Missing") && !strings.Contains(p.body, "Not required. Remove it"),
 		"the registration's permissions with the visitor log on:\n%s", p.body)
 
 	id := visitID()
@@ -484,16 +484,16 @@ func listed(admin *browser, kiosk string) {
 	})
 	want(len(closed.Fields) == 3 && closed.Fields["VisitEnded"] != nil && closed.Fields["DetailsPurged"] == false, "the check-out changed the item by %+v", closed)
 	p = admin.get("/admin/auditing")
-	want(strings.Contains(p.body, "SharePoint has refused no visit."), "the Auditing page does not say that SharePoint takes the visits:\n%s", p.body)
+	want(strings.Contains(p.body, "Status: No errors."), "the Auditing page does not say that SharePoint takes the visits:\n%s", p.body)
 	p = admin.post("/admin/auditing/list", nil)
-	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `role="status">The list was found and has every column.`), "checking the list answers %d: %s", p.StatusCode, p.body)
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `role="status">List verified.`), "checking the list answers %d: %s", p.StatusCode, p.body)
 
 	p = admin.post("/admin/auditing", url.Values{"sharepoint_site": {site}, "sharepoint_list": {listName}})
 	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `role="status">Settings saved.</p>`), "turning the visitor log off answers %d: %s", p.StatusCode, p.body)
 	h, ok = admin.ask()
 	want(ok && len(h.Alerts) == 0, "after the visitor log an alert stands: %+v", h)
 	p = admin.post("/admin/verify", url.Values{})
-	want(strings.Contains(p.body, "The record is whole"), "the record is not whole:\n%s", p.body)
+	want(strings.Contains(p.body, "Verification succeeded."), "the record is not whole:\n%s", p.body)
 	seq, hash := head(p.body)
 	keep("head", fmt.Sprintf("%d %s", seq, hash))
 	say("a visit was written to the list in SharePoint at its check-in, and its item followed the check-out")
@@ -748,7 +748,7 @@ func find(body, pattern, what string) []string {
 
 // head reads the head of the chain from the Verify page.
 func head(body string) (seq int64, hash string) {
-	m := find(body, `<dt>Event</dt><dd><code>(\d+)</code></dd>\s*<dt>Hash</dt><dd><code id="head">([0-9a-f]{64})</code>`, "the head of the chain")
+	m := find(body, `<dt>Sequence number</dt><dd><code>(\d+)</code></dd>\s*<dt>Hash</dt><dd><code id="head">([0-9a-f]{64})</code>`, "the head of the chain")
 	seq, err := strconv.ParseInt(m[1], 10, 64)
 	must(err)
 	return seq, m[2]
@@ -777,10 +777,10 @@ func (b *browser) backedUp(destination string, patience time.Duration) {
 	eventually(patience, func() bool {
 		p := b.get("/admin/backup")
 		want(p.StatusCode == http.StatusOK, "the backup page answers %d", p.StatusCode)
-		if strings.Contains(p.body, "It failed:") {
-			fail("the backup failed: %s", find(p.body, `It failed: ([^<]*)`, "the reason")[1])
+		if strings.Contains(p.body, "<dd>Failed: ") {
+			fail("the backup failed: %s", find(p.body, `<dd>Failed: ([^<]*)`, "the reason")[1])
 		}
-		return strings.Contains(p.body, "It worked.") &&
+		return strings.Contains(p.body, "<dd>Succeeded</dd>") &&
 			strings.Contains(strings.ToLower(find(p.body, `<dt>Destination</dt><dd>([^<]*)</dd>`, "the destination")[1]), destination)
 	}, func() string {
 		return fmt.Sprintf("after %s the scheduler made no backup to %s", patience, destination)
@@ -826,7 +826,7 @@ func play(scene, kiosk string, args []string) {
 		p := admin.get("/admin/updates")
 		want(strings.Contains(p.body, `name="automatic" checked`), "a new installation does not update automatically:\n%s", p.body)
 		p = admin.post("/admin/updates", url.Values{"hour": {"2"}, "delay": {"30"}, "day": {"mon"}})
-		want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Nothing updates"), "turning the schedule off answers %d", p.StatusCode)
+		want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "No updates are installed, including security updates"), "turning the schedule off answers %d", p.StatusCode)
 		say("the kiosk does not update by itself")
 	case "web":
 		webServer(admin, kiosk)
@@ -856,7 +856,7 @@ func play(scene, kiosk string, args []string) {
 		admin.backedUp("ssh", 100*time.Second)
 		p = admin.get("/admin/backup")
 		want(strings.Contains(p.body, "<code>"+argument+" ") && strings.Contains(p.body, " SHA256:"), "the page does not show the target's host key:\n%s", p.body)
-		want(!strings.Contains(p.body, "Backups are disabled") && !strings.Contains(p.body, "Visit records and backups are stored locally only"),
+		want(!strings.Contains(p.body, "Scheduled backups are disabled") && !strings.Contains(p.body, "Backups are stored only on this server"),
 			"the notice is still shown with a destination set")
 		say("a scheduled backup went to %s over SSH", argument)
 	case "smb":
@@ -899,7 +899,7 @@ func play(scene, kiosk string, args []string) {
 		admin.until(time.Minute, "with an empty record", func(h health) bool { return h.NDA == 0 })
 		admin.signIn()
 		p = admin.post("/admin/verify", url.Values{})
-		want(strings.Contains(p.body, "The record is whole"), "after the reset the record is not whole:\n%s", p.body)
+		want(strings.Contains(p.body, "Verification succeeded."), "after the reset the record is not whole:\n%s", p.body)
 		seq, _ := head(p.body)
 		want(seq == 1, "after the reset the chain holds %d events, not the one that says it happened", seq)
 		say("the reset left one event, and the service came back by itself")
@@ -954,7 +954,7 @@ func first(admin, tablet *browser, kiosk, target string) {
 	admin = newBrowser(kiosk, true)
 	admin.signIn()
 	p = admin.get("/admin/visits")
-	want(strings.Contains(p.body, "Backups are disabled. Visit records are stored locally only."), "a new installation does not say that backups are off")
+	want(strings.Contains(p.body, "Scheduled backups are disabled. Visit data is stored only on this server."), "a new installation does not say that backups are off")
 	p = admin.post("/admin/nda", url.Values{"text": {ndaText}})
 	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "agreement"), "publishing the agreement answers %d: %s", p.StatusCode, p.body)
 	p = admin.post("/admin/kiosks", url.Values{"site": {"LAB"}, "label": {"Front lobby"}})
@@ -993,7 +993,7 @@ func first(admin, tablet *browser, kiosk, target string) {
 	p = admin.get("/admin/export.csv?q=Lovelace")
 	want(strings.Contains(p.Header.Get("Content-Type"), "text/csv") && strings.Contains(p.body, guest), "the export does not hold the visit: %s", p.body)
 	p = admin.post("/admin/verify", url.Values{})
-	want(strings.Contains(p.body, "The record is whole"), "the record is not whole:\n%s", p.body)
+	want(strings.Contains(p.body, "Verification succeeded."), "the record is not whole:\n%s", p.body)
 	keep("visit", id)
 	cookies := tablet.client.Jar.Cookies(&url.URL{Scheme: "https", Host: kioskHost, Path: "/"})
 	want(len(cookies) == 1, "the tablet holds %d cookies", len(cookies))
@@ -1057,7 +1057,7 @@ func first(admin, tablet *browser, kiosk, target string) {
 
 	// The guest leaves without the tablet, and the Host closes the visit.
 	p = host.post("/admin/visits/"+second+"/checkout", url.Values{})
-	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Visit closed."), "the Host's check-out answers %d: %s", p.StatusCode, p.body)
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Guest checked out."), "the Host's check-out answers %d: %s", p.StatusCode, p.body)
 	p = host.get("/admin/visits/" + second)
 	want(strings.Contains(p.body, "Closed by staff"), "the record does not say that staff closed the visit")
 	p = tablet.get("/api/visits/open")
@@ -1076,7 +1076,7 @@ func first(admin, tablet *browser, kiosk, target string) {
 
 	// The head of the chain, after everything this scene wrote.
 	p = admin.post("/admin/verify", url.Values{})
-	want(strings.Contains(p.body, "The record is whole"), "the record is not whole:\n%s", p.body)
+	want(strings.Contains(p.body, "Verification succeeded."), "the record is not whole:\n%s", p.body)
 	seq, hash := head(p.body)
 	keep("head", fmt.Sprintf("%d %s", seq, hash))
 
@@ -1114,17 +1114,17 @@ func registration(admin *browser) {
 	p := admin.post("/admin/m365", url.Values{
 		"cloud": {"other"}, "tenant": {entraTenant}, "client": {entraClient}, "login": {entraAddress}, "graph": {entraAddress + "/graph"}, "teams": {entraAddress + "/teams"},
 	})
-	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `role="status">Settings saved.</p>`) && strings.Contains(p.body, "No certificate has been made"),
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `role="status">Settings saved.</p>`) && strings.Contains(p.body, "No certificate has been generated"),
 		"saving the registration answers %d: %s", p.StatusCode, p.body)
 	// Entra ID has nothing to be reached through yet.
 	p = admin.post("/admin/sources", url.Values{"oidc_on": {"on"}, "oidc_admins": {entraAdmins}})
-	want(p.StatusCode == http.StatusBadRequest && strings.Contains(p.body, "set up the registration on the Microsoft 365 page first"),
+	want(p.StatusCode == http.StatusBadRequest && strings.Contains(p.body, "Entra ID: The app registration is not configured. Configure it on the Microsoft 365 page."),
 		"Entra ID without a certificate answers %d: %s", p.StatusCode, p.body)
 
 	p = admin.post("/admin/m365/certificate", nil)
-	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "The certificate was made."), "making the certificate answers %d: %s", p.StatusCode, p.body)
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Certificate generated."), "making the certificate answers %d: %s", p.StatusCode, p.body)
 	p = admin.post("/admin/m365/check", nil)
-	want(p.StatusCode == http.StatusBadGateway && strings.Contains(p.body, "Microsoft does not know this certificate"),
+	want(p.StatusCode == http.StatusBadGateway && strings.Contains(p.body, "the certificate is not registered for this application"),
 		"a certificate the tenant was not given answers %d: %s", p.StatusCode, p.body)
 
 	// The upload: what the page hands out is a certificate and no key.
@@ -1133,8 +1133,8 @@ func registration(admin *browser) {
 		"the certificate's download answers %d: %s", p.StatusCode, p.body)
 	keep(entraCertificate, p.body)
 	p = admin.post("/admin/m365/check", nil)
-	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Microsoft accepted the certificate.") &&
-		strings.Contains(p.body, "Granted, and not needed while Entra ID is off") && !strings.Contains(p.body, "More than"),
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Connection succeeded. The certificate was accepted.") &&
+		strings.Contains(p.body, "Granted. Not required while Entra ID is disabled.") && !strings.Contains(p.body, "Not required. Remove it"),
 		"the uploaded certificate answers %d: %s", p.StatusCode, p.body)
 	say("the kiosk made its certificate, and the tenant takes it once it is uploaded")
 }
@@ -1172,7 +1172,7 @@ func sources(admin *browser, kiosk string) {
 	// groups, and the one both list is one name.
 	p = admin.post("/admin/sources", form)
 	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Settings saved. Connected to Entra ID. Found in the groups: Administrators 1, Hosts 1. "+
-		"Connected to Active Directory. Found under the search base: Administrators 1, Hosts 2. Members of the suggestion groups: LAB 3."),
+		"Connected to Active Directory. Found under the Base DN: Administrators 1, Hosts 2. Suggestion group members: LAB 3."),
 		"saving the sources answers %d: %s", p.StatusCode, p.body)
 	want(!strings.Contains(p.body, state("reader-password")), "the page shows a secret")
 	admin.until(time.Minute, "without the directory's alert", func(h health) bool { return !slices.Contains(h.Alerts, "directory_failed") })
@@ -1180,7 +1180,7 @@ func sources(admin *browser, kiosk string) {
 	// The registration holds what the sign-in needs and nothing more, and a
 	// person of both directories is one account.
 	p = admin.get("/admin/m365")
-	want(strings.Count(p.body, "<td>Granted</td>") == 2 && !strings.Contains(p.body, "Missing") && !strings.Contains(p.body, "More than"),
+	want(strings.Count(p.body, "<td>Granted</td>") == 2 && !strings.Contains(p.body, "Missing") && !strings.Contains(p.body, "Not required. Remove it"),
 		"the registration's permissions:\n%s", p.body)
 	p = admin.get("/admin/users")
 	want(strings.Count(p.body, "<strong>"+adHostIs+"</strong>") == 1 && strings.Contains(p.body, "<td>Active Directory, Entra ID</td>"),
@@ -1229,10 +1229,10 @@ func notices(admin *browser, kiosk string) {
 
 	// Through the SMTP server, whose authority the page is given.
 	sent("", url.Values{"way": {"smtp"}, "from": {mailFrom}, "smtp_host": {mailHost}, "smtp_security": {"starttls"},
-		"smtp_ca": {state("mail-ca.pem")}, "alerts": {mailAlerts}}, "Settings saved. Send a test message to see that email leaves.")
-	sent("/test", url.Values{"to": {entraAdmin}}, "The test message was sent to "+entraAdmin+".")
-	m := told(smtpSink, entraAdmin, "A test message from")
-	want(strings.Contains(m.Text, "Email is working"), "the test message reads:\n%s", m.Text)
+		"smtp_ca": {state("mail-ca.pem")}, "alerts": {mailAlerts}}, "Settings saved. Send a test email to verify delivery.")
+	sent("/test", url.Values{"to": {entraAdmin}}, "Test email sent to "+entraAdmin+".")
+	m := told(smtpSink, entraAdmin, "Test email from")
+	want(strings.Contains(m.Text, "Email delivery is working"), "the test message reads:\n%s", m.Text)
 	p := admin.post("/admin/sites", url.Values{"code": {"LAB"}, "name": {"The Lab"}, "zone": {zone}, "desk": {mailDesk}})
 	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Site LAB saved."), "giving the site a front desk answers %d: %s", p.StatusCode, p.body)
 
@@ -1245,7 +1245,7 @@ func notices(admin *browser, kiosk string) {
 	day := find(p.body, `name="day" required min="(\d{4}-\d{2}-\d{2})"`, "today on the Expected page")[1]
 	p = host.post("/admin/expected", url.Values{"site": {"LAB"}, "day": {day}, "name": {"Annie Easley"},
 		"company": {"Flight Research"}, "host": {entraOnly}, "purpose": {"A review"}, "us_person": {"yes"}})
-	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Guest registered. "+entraOnly+" is told by email now, and again when the guest checks in."),
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Guest registered. "+entraOnly+" is notified by email now, and again when the guest checks in."),
 		"expecting a guest for one of the site's people answers %d: %s", p.StatusCode, p.body)
 	m = told(smtpSink, "dorothy@lab.test", "Annie Easley is scheduled to visit you")
 	want(strings.Contains(m.Text, "Registered by: "+adHostIs) && strings.Contains(m.Text, "Site: The Lab"), "the message of a scheduled guest reads:\n%s", m.Text)
@@ -1257,18 +1257,18 @@ func notices(admin *browser, kiosk string) {
 
 	// A guest who names nobody the site knows is told to its front desk.
 	arrive("Mary Jackson", "Charles Babbage", "")
-	m = told(smtpSink, mailDesk, "Mary Jackson has arrived to visit Charles Babbage")
-	want(strings.Contains(m.Text, "Visiting: Charles Babbage"), "the message to the front desk reads:\n%s", m.Text)
+	m = told(smtpSink, mailDesk, "Mary Jackson has arrived for Charles Babbage")
+	want(strings.Contains(m.Text, "Host: Charles Babbage"), "the message to the front desk reads:\n%s", m.Text)
 
 	// Through Microsoft 365, as the one mailbox Exchange Online lets the
 	// registration send as. A walk-in names one of the site's people, whom
 	// both directories know as one.
-	sent("", url.Values{"way": {"graph"}, "from": {mailFrom}, "alerts": {mailAlerts}}, "Settings saved. Send a test message to see that email leaves.")
-	sent("/test", url.Values{"to": {entraAdmin}}, "The test message was sent to "+entraAdmin+".")
-	told(graphSink, entraAdmin, "A test message from")
+	sent("", url.Values{"way": {"graph"}, "from": {mailFrom}, "alerts": {mailAlerts}}, "Settings saved. Send a test email to verify delivery.")
+	sent("/test", url.Values{"to": {entraAdmin}}, "Test email sent to "+entraAdmin+".")
+	told(graphSink, entraAdmin, "Test email from")
 	arrive("Christine Darden", "Alan Turing", "")
 	m = told(graphSink, "alan@lab.test", "Christine Darden has arrived")
-	want(strings.Contains(m.Text, "You are told because the guest named you"), "the message to the person a walk-in named reads:\n%s", m.Text)
+	want(strings.Contains(m.Text, "You received this notification because the guest entered your name"), "the message to the person a walk-in named reads:\n%s", m.Text)
 
 	// An alert that is raised is mailed to the alerts address at the next
 	// minute, and so is its clearing.
@@ -1277,26 +1277,26 @@ func notices(admin *browser, kiosk string) {
 	p = admin.post("/admin/sources", wrong)
 	want(p.StatusCode == http.StatusBadGateway, "a wrong reading password answers %d: %s", p.StatusCode, p.body)
 	admin.until(time.Minute, "with the directory's alert", func(h health) bool { return slices.Contains(h.Alerts, "directory_failed") })
-	m = told(graphSink, mailAlerts, "an alert was raised")
-	want(strings.Contains(m.Text, "Raised: The last read of"), "the message of an alert reads:\n%s", m.Text)
+	m = told(graphSink, mailAlerts, "alert raised")
+	want(strings.Contains(m.Text, "Raised: The last synchronization of"), "the message of an alert reads:\n%s", m.Text)
 	p = admin.post("/admin/sources", sourcesForm())
 	want(p.StatusCode == http.StatusOK, "saving the sources again answers %d: %s", p.StatusCode, p.body)
 	admin.until(time.Minute, "without the directory's alert", func(h health) bool { return !slices.Contains(h.Alerts, "directory_failed") })
-	m = told(graphSink, mailAlerts, "an alert was cleared")
-	want(strings.Contains(m.Text, "Cleared: The last read of"), "the message of a cleared alert reads:\n%s", m.Text)
+	m = told(graphSink, mailAlerts, "alert cleared")
+	want(strings.Contains(m.Text, "Cleared: The last synchronization of"), "the message of a cleared alert reads:\n%s", m.Text)
 
 	// In Teams, beside the email. The kiosk hands out the app for its
 	// registration, and the test notification goes to whoever asks: an
 	// Administrator who signed in through Microsoft.
 	p = admin.get("/admin/m365/teams.zip")
 	want(p.StatusCode == http.StatusOK && strings.HasPrefix(p.body, "PK"), "the Teams app answers %d", p.StatusCode)
-	sent("", url.Values{"way": {"graph"}, "from": {mailFrom}, "alerts": {mailAlerts}, "teams": {"on"}}, "Settings saved. Send a test message to see that email leaves.")
+	sent("", url.Values{"way": {"graph"}, "from": {mailFrom}, "alerts": {mailAlerts}, "teams": {"on"}}, "Settings saved. Send a test email to verify delivery.")
 	p = admin.post("/admin/notifications/teams", url.Values{})
-	want(p.StatusCode == http.StatusBadRequest && strings.Contains(p.body, "This account is not one Teams knows"), "a local account's test notification answers %d: %s", p.StatusCode, p.body)
+	want(p.StatusCode == http.StatusBadRequest && strings.Contains(p.body, "This account has no Entra ID or Active Directory identity"), "a local account's test notification answers %d: %s", p.StatusCode, p.body)
 	entra := newBrowser(kiosk, true)
 	entra.signInWithMicrosoft()
 	p = entra.post("/admin/notifications/teams", url.Values{})
-	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `role="status">The test notification was sent to your Teams.`), "the test notification answers %d: %s", p.StatusCode, p.body)
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `role="status">Test notification sent.`), "the test notification answers %d: %s", p.StatusCode, p.body)
 	noted(entraAdmin, "testNotification", "")
 
 	// A walk-in names one of the site's people, who is told both ways. The
@@ -1304,13 +1304,13 @@ func notices(admin *browser, kiosk string) {
 	// her, Teams refuses her, and that is counted and raises nothing.
 	arrive("Katherine Johnson", "Alan Turing", "")
 	a := noted("alan@lab.test", "guestArrived", "Katherine Johnson")
-	want(a.Topic == "The Lab" && strings.Contains(a.Preview, "Katherine Johnson of Flight Research checked in at The Lab"), "the notification of an arrival reads: %+v", a)
+	want(a.Topic == "The Lab" && strings.Contains(a.Preview, "Katherine Johnson from Flight Research checked in at The Lab"), "the notification of an arrival reads: %+v", a)
 	told(graphSink, "alan@lab.test", "Katherine Johnson has arrived")
 	arrive("Gladys West", entraOnly, "")
 	told(graphSink, "dorothy@lab.test", "Gladys West has arrived")
 	eventually(time.Minute, func() bool {
 		p = admin.get("/admin/notifications")
-		return strings.Contains(p.body, "Teams refused a notification for 1 person in the last week")
+		return strings.Contains(p.body, "Teams rejected notifications for 1 user in the last seven days")
 	}, func() string { return "the Notifications page does not count the person Teams refused:\n" + p.body })
 	h, ok = admin.ask()
 	want(ok && len(h.Alerts) == 0, "a person Teams refused raised an alert: %+v", h)
@@ -1320,7 +1320,7 @@ func notices(admin *browser, kiosk string) {
 	sent("", url.Values{"alerts": {mailAlerts}}, "Settings saved.</p>")
 	admin.until(time.Minute, "without alerts", func(h health) bool { return len(h.Alerts) == 0 })
 	p = admin.post("/admin/verify", url.Values{})
-	want(strings.Contains(p.body, "The record is whole"), "the record is not whole:\n%s", p.body)
+	want(strings.Contains(p.body, "Verification succeeded."), "the record is not whole:\n%s", p.body)
 	seq, hash := head(p.body)
 	keep("head", fmt.Sprintf("%d %s", seq, hash))
 	say("a person was told of a scheduled guest and of the arrival, a front desk of a guest for nobody it knows, and the alerts address of an alert, by SMTP and through Microsoft 365, and a person was told in Teams")
@@ -1354,7 +1354,7 @@ func restore(admin *browser, kiosk, file string) {
 	_, err := fmt.Sscanf(state("head"), "%d %s", &seq, &hash)
 	must(err)
 	p = admin.post("/admin/verify", url.Values{"seq": {strconv.FormatInt(seq, 10)}, "hash": {hash}})
-	want(strings.Contains(p.body, "The record is whole") && strings.Contains(p.body, "It still contains the recorded head."),
+	want(strings.Contains(p.body, "Verification succeeded.") && strings.Contains(p.body, "The recorded chain head is present."),
 		"the restored record does not verify against the head recorded on the first kiosk:\n%s", p.body)
 	now, _ := head(p.body)
 	want(now == seq+1, "the restored chain ends at event %d, not at the restore event %d", now, seq+1)
@@ -1411,7 +1411,7 @@ func (b *browser) applied(path string) {
 	// of seconds.
 	eventually(30*time.Second, func() bool {
 		p, err := b.try(http.MethodGet, path, "", nil)
-		if err != nil || p.StatusCode != http.StatusOK || strings.Contains(p.body, `id="answer"`) || strings.Contains(p.body, "has not answered yet") {
+		if err != nil || p.StatusCode != http.StatusOK || strings.Contains(p.body, `id="answer"`) || strings.Contains(p.body, "Status is not available yet") {
 			return false
 		}
 		// The layout's notice has its place whether it says anything or not.
@@ -1435,7 +1435,7 @@ func webServer(admin *browser, kiosk string) {
 		"a new installation agreed TLS %x with the group %v, not TLS 1.3 with X25519MLKEM768", agreed.Version, agreed.CurveID)
 	want(answers(kiosk, kiosk), "a new installation does not answer under its address")
 	p := admin.get("/admin/web")
-	want(strings.Contains(p.body, `name="tls" value="1.3" checked`) && strings.Contains(p.body, "You are using <code>"+kioskHost+"</code>"),
+	want(strings.Contains(p.body, `name="tls" value="1.3" checked`) && strings.Contains(p.body, "Current hostname: <code>"+kioskHost+"</code>"),
 		"the Web server page does not show the defaults:\n%s", p.body)
 
 	// Nobody shuts themselves out; then TLS 1.2 on, and this name alone.
@@ -1491,7 +1491,7 @@ func updates(admin *browser, version string) {
 	admin.signIn()
 	// A look names the release that waits, and builds nothing.
 	p := admin.post("/admin/updates/check", url.Values{})
-	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Running now"), "asking for a look answers %d: %s", p.StatusCode, p.body)
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "In progress"), "asking for a look answers %d: %s", p.StatusCode, p.body)
 	// shows asks for the page until it holds what is wanted.
 	shows := func(patience time.Duration, failure string, wanted func() bool) {
 		eventually(patience, func() bool { p = admin.get("/admin/updates"); return wanted() },
@@ -1501,10 +1501,10 @@ func updates(admin *browser, version string) {
 		return strings.Contains(p.body, "look for newer packages")
 	})
 	shows(2*time.Minute, "the Updates page does not show what the look found", func() bool {
-		return strings.Contains(p.body, version+" is there to build") && !strings.Contains(p.body, "Running now")
+		return strings.Contains(p.body, version+" is there to build") && !strings.Contains(p.body, "In progress")
 	})
 	p = admin.post("/admin/updates/run", url.Values{})
-	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Running now"), "asking for an update answers %d: %s", p.StatusCode, p.body)
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "In progress"), "asking for an update answers %d: %s", p.StatusCode, p.body)
 	// Root's run takes it within seconds, not at the next minute, and the page
 	// shows the run's own lines while it works.
 	shows(20*time.Second, "the update run did not start within seconds", func() bool {

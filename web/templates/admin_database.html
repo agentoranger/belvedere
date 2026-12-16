@@ -7,7 +7,7 @@
   <dt>SQLite</dt><dd>{{.Facts.SQLite}}</dd>
   <dt>File</dt><dd><code>{{.Facts.File}}</code></dd>
   <dt>Size</dt><dd>{{.SizeKB}} KB in {{.Facts.Pages}} pages of {{.Facts.PageSize}} bytes</dd>
-  <dt>Free inside it</dt><dd>{{.FreeKB}} KB</dd>
+  <dt>Free space</dt><dd>{{.FreeKB}} KB</dd>
   <dt>Write-ahead log</dt><dd>{{.LogKB}} KB</dd>
   <dt>Schema</dt><dd>Migration {{.Facts.Schema}}</dd>
 </dl>
@@ -15,7 +15,7 @@
 
 <section class="card">
 <h2>Maintenance</h2>
-<p class="note">None of this is needed day to day: the service checkpoints as it goes and at every stop. None of it changes what the record holds.</p>
+<p class="note">Not required for routine operation. The service checkpoints automatically and at every shutdown. These actions do not change the contents of the visit log.</p>
 <form method="post" action="/admin/database/run" class="filters">
   <button name="action" value="check">{{icon "verified"}}<span>Integrity check</span></button>
   <button name="action" value="checkpoint">{{icon "storage"}}<span>Checkpoint</span></button>
@@ -23,35 +23,36 @@
   <button name="action" value="compact">{{icon "storage"}}<span>Compact</span></button>
 </form>
 {{with .Damage}}<p class="problem">{{.}}</p>
-{{end}}<p class="note">Integrity check has SQLite read every page and index for damage; <a href="/admin/verify">Verify</a> checks the record's own chain. Compact rebuilds the file without its free pages and holds every write while it does, which is a moment at this size.</p>
+{{end}}<p class="note">Integrity check reads every page and index for corruption (<code>PRAGMA integrity_check</code>). The hash chain of the visit log is verified on the <a href="/admin/verify">Visit Log Integrity</a> page. Checkpoint writes the write-ahead log into the database file and truncates it. Optimize runs <code>PRAGMA optimize</code> to update query planner statistics. Compact rebuilds the file without free pages (<code>VACUUM</code>); writes are blocked until it completes.</p>
 </section>
 </div>
 
 <section class="card">
 <h2>Performance Tuning</h2>
-<p class="note">Four settings that trade speed against memory and, in one case, against how sure a write is. The defaults suit a lobby, and nothing here needs changing. A change takes effect at the service's next start.</p>
+<p class="note">SQLite settings that trade performance against memory use and durability. The defaults are suitable for most installations. Changes take effect when the service restarts.</p>
 <form method="post" action="/admin/database" class="stack wide" data-guard>
   <fieldset>
-    <legend>How sure a write is before it is answered (synchronous)</legend>
-    <label class="choice"><input type="radio" name="synchronous" value="FULL"{{if eq .Next.Synchronous "FULL"}} checked{{end}}> FULL <small>Recommended. Every check-in is on the disk before the kiosk says so.</small></label>
-    <label class="choice"><input type="radio" name="synchronous" value="EXTRA"{{if eq .Next.Synchronous "EXTRA"}} checked{{end}}> EXTRA <small>As FULL, and the folder is synced as well. Slightly slower, for a file system that is not trusted to do it.</small></label>
-    <label class="choice"><input type="radio" name="synchronous" value="NORMAL"{{if eq .Next.Synchronous "NORMAL"}} checked{{end}}> NORMAL <small>Faster. A power cut can lose the last moments of visits, though it never damages the file.</small></label>
+    <legend>Synchronous</legend>
+    <label class="choice"><input type="radio" name="synchronous" value="FULL"{{if eq .Next.Synchronous "FULL"}} checked{{end}}> FULL <small>Recommended. Every transaction is written to disk before it is confirmed; committed transactions survive a power loss.</small></label>
+    <label class="choice"><input type="radio" name="synchronous" value="EXTRA"{{if eq .Next.Synchronous "EXTRA"}} checked{{end}}> EXTRA <small>As FULL, and the directory is also synced. Slightly slower. For file systems that do not guarantee durability of directory entries.</small></label>
+    <label class="choice"><input type="radio" name="synchronous" value="NORMAL"{{if eq .Next.Synchronous "NORMAL"}} checked{{end}}> NORMAL <small>Faster. The most recent transactions can be lost on power loss. The database is not corrupted.</small></label>
   </fieldset>
   <div class="fields">
-    <label>Page cache for each connection
+    <label>Cache size per connection
       <select name="cache">{{range .Caches}}<option value="{{.}}"{{if eq . $.Next.CacheMB}} selected{{end}}>{{.}} MB</option>{{end}}</select></label>
-    <label>Seconds a statement waits for a lock <input name="busy" value="{{.Next.BusySeconds}}" inputmode="numeric" maxlength="2" size="3" autocomplete="off"></label>
-    <label>Checkpoint the log at
+    <label>Busy timeout (seconds) <input name="busy" value="{{.Next.BusySeconds}}" inputmode="numeric" maxlength="2" size="3" autocomplete="off"></label>
+    <label>WAL autocheckpoint
       <select name="checkpoint">{{range .Checkpoints}}<option value="{{.}}"{{if eq . $.Next.CheckpointPages}} selected{{end}}>{{.}} pages</option>{{end}}</select></label>
   </div>
+  <p class="note">Defaults: FULL, 2 MB cache, 5-second busy timeout, autocheckpoint at 1,000 pages. Busy timeout: the time a statement waits for a lock before it fails, 1 to 60 seconds. WAL autocheckpoint: the write-ahead log size, in pages, at which the log is written into the database file.</p>
   <p>
     <button class="primary">{{icon "save"}}<span>Save</span></button>
-    <button name="defaults" value="1">{{icon "sync"}}<span>Back to the defaults</span></button>
+    <button name="defaults" value="1">{{icon "sync"}}<span>Restore defaults</span></button>
   </p>
 </form>
 {{if .Differs}}
-<p class="notice">What is saved differs from what the database is open with. It takes effect when the service starts again.</p>
-<form method="post" action="/admin/database/restart"><button data-confirm="Restart the service now? Staff pages and kiosks wait a few seconds for it.">{{icon "sync"}}<span>Restart the service now</span></button></form>
+<p class="notice">The saved settings differ from the active settings. They take effect when the service restarts.</p>
+<form method="post" action="/admin/database/restart"><button data-confirm="Restart the service? Requests from staff pages and kiosks are delayed for a few seconds.">{{icon "sync"}}<span>Restart service</span></button></form>
 {{end}}
 </section>
 
@@ -62,19 +63,19 @@
   <dt>Journal</dt><dd>{{.Facts.Journal}}</dd>
   <dt>Synchronous</dt><dd>{{.Facts.Synchronous}}</dd>
   <dt>Page cache</dt><dd>{{.Facts.CacheKB}} KB</dd>
-  <dt>Wait for a lock</dt><dd>{{.Facts.BusyTimeout}} ms</dd>
-  <dt>Checkpoint at</dt><dd>{{.Facts.CheckpointPages}} pages</dd>
-  <dt>Automatic vacuum</dt><dd>{{.Facts.AutoVacuum}}</dd>
+  <dt>Busy timeout</dt><dd>{{.Facts.BusyTimeout}} ms</dd>
+  <dt>WAL autocheckpoint</dt><dd>{{.Facts.CheckpointPages}} pages</dd>
+  <dt>Auto-vacuum</dt><dd>{{.Facts.AutoVacuum}}</dd>
 </dl>
 </section>
 
 <section class="card">
 <h2>Fixed Configuration</h2>
 <dl>
-  <dt>Write-ahead log</dt><dd>{{if eq .Facts.Journal "WAL"}}On{{else}}{{.Facts.Journal}}{{end}}. Reads never wait for a write, and a snapshot is taken while the lobby works.</dd>
-  <dt>Secure delete</dt><dd>{{if .Facts.SecureDelete}}On{{else}}Off{{end}}. A purged guest's details are overwritten in the file, not only unlinked. The retention promise depends on it.</dd>
-  <dt>Foreign keys</dt><dd>{{if .Facts.ForeignKeys}}On{{else}}Off{{end}}. A user's sites and sessions go when the user does.</dd>
-  <dt>One writer</dt><dd>All writes queue on one connection inside the service, so none ever meets a lock.</dd>
+  <dt>Write-ahead log</dt><dd>{{if eq .Facts.Journal "WAL"}}Enabled{{else}}{{.Facts.Journal}}{{end}}. Reads do not wait for writes, and backups run without interrupting operation.</dd>
+  <dt>Secure delete</dt><dd>{{if .Facts.SecureDelete}}Enabled{{else}}Disabled{{end}}. Deleted guest details are overwritten in the database file. Required for data retention.</dd>
+  <dt>Foreign keys</dt><dd>{{if .Facts.ForeignKeys}}Enabled{{else}}Disabled{{end}}. Deleting a user deletes the user's site assignments and sessions.</dd>
+  <dt>Single writer</dt><dd>All writes are serialized on one connection in the service, which prevents lock contention between writes.</dd>
 </dl>
 </section>
 </div>

@@ -78,7 +78,7 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 			return
 		case errors.Is(err, auth.ErrUnavailable):
 			web.Note(ctx, slog.String("error", err.Error()))
-			h.reply(w, r, http.StatusServiceUnavailable, "login", store.User{}, page, "Active Directory is unavailable. Try again, or use a local account.")
+			h.reply(w, r, http.StatusServiceUnavailable, "login", store.User{}, page, "Active Directory is unavailable. Try again later or sign in with a local account.")
 			return
 		case err != nil:
 			h.fail(w, r, err)
@@ -108,7 +108,7 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 	}
 	if why != "" {
 		web.Note(ctx, slog.String("refused", why))
-		h.reply(w, r, http.StatusUnauthorized, "login", store.User{}, page, "Incorrect username, password or code.")
+		h.reply(w, r, http.StatusUnauthorized, "login", store.User{}, page, "Incorrect username, password, or verification code.")
 		return
 	}
 	h.begin(w, r, user)

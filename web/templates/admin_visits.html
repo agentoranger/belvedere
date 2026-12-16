@@ -10,7 +10,7 @@
       {{end}}
     </select>
   </label>
-  <label class="grow">Guest, company or host <input type="search" name="q" value="{{.Search.Query}}" maxlength="100"></label>
+  <label class="grow">Guest, company, or host <input type="search" name="q" value="{{.Search.Query}}" maxlength="100"></label>
   <button class="primary">{{icon "search"}}<span>Search</span></button>
 </form>
 </section>
@@ -18,7 +18,7 @@
 {{if .Rows}}
 <section class="card">
 <p class="actions"><a class="button" href="{{.Export}}">{{icon "export"}}<span>Export CSV</span></a></p>
-{{if .More}}<p class="note">These are the newest 500. The export holds them all; a narrower search shows the rest.</p>{{end}}
+{{if .More}}<p class="note">Showing the 500 most recent matching visits. The CSV export includes all matching visits. Narrow the search to display older visits.</p>{{end}}
 <div class="scroll">
 <table>
   <thead>
@@ -39,6 +39,6 @@
 </div>
 </section>
 {{else if .Export}}
-<section class="card empty">{{icon "visitor-log"}}<p class="note">No visits match.</p></section>
+<section class="card empty">{{icon "visitor-log"}}<p class="note">No matching visits.</p></section>
 {{end}}
 {{end}}

@@ -48,13 +48,13 @@ func DefaultTuning() Tuning {
 func (t Tuning) Valid() error {
 	switch {
 	case !slices.Contains(SynchronousModes, t.Synchronous):
-		return Refused("The synchronous setting must be FULL, EXTRA or NORMAL.")
+		return Refused("Synchronous must be FULL, EXTRA, or NORMAL.")
 	case !slices.Contains(CacheSizes, t.CacheMB):
 		return Refused("Unknown cache size.")
 	case t.BusySeconds < 1 || t.BusySeconds > 60:
-		return Refused("The lock wait must be between 1 and 60 seconds.")
+		return Refused("Busy timeout must be between 1 and 60 seconds.")
 	case !slices.Contains(CheckpointSizes, t.CheckpointPages):
-		return Refused("Unknown checkpoint size.")
+		return Refused("Unknown WAL autocheckpoint size.")
 	}
 	return nil
 }
@@ -203,7 +203,7 @@ func (s *Store) Maintain(ctx context.Context, action string) (string, error) {
 			return "", err
 		}
 		if busy != 0 {
-			return "Checkpoint incomplete: a reader held the write-ahead log. It is safe to try again.", nil
+			return "Checkpoint incomplete: the write-ahead log was in use. Try again.", nil
 		}
 		return "Checkpoint complete.", nil
 	case Optimize:
@@ -221,7 +221,7 @@ func (s *Store) Maintain(ctx context.Context, action string) (string, error) {
 		if len(found) == 1 && found[0] == "ok" {
 			return "Integrity check passed.", nil
 		}
-		return "", Refused("Integrity check failed: " + strings.Join(found, "; ") + ". Restore the newest snapshot that verifies.")
+		return "", Refused("Integrity check failed: " + strings.Join(found, "; ") + ". Restore the most recent backup that passes verification.")
 	case Compact:
 		before, err := s.Database(ctx)
 		if err != nil {

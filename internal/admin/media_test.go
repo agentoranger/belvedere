@@ -90,11 +90,11 @@ func TestTheTabletsFirstPageFromTheAppearancePage(t *testing.T) {
 		slot, want string
 		file       []byte
 	}{
-		{media.Logo, "A logo is a PNG, an SVG or a GIF file.", []byte("MZ, not a picture")},
-		{media.LogoDark, "The file is XML, but not an SVG.", []byte(`<html xmlns="http://www.w3.org/1999/xhtml"><script>alert(1)</script></html>`)},
-		{media.Background, "A background is a PNG, JPEG or GIF picture", []byte(testLogo)},
+		{media.Logo, "A logo must be a PNG, SVG, or GIF file.", []byte("MZ, not a picture")},
+		{media.LogoDark, "The file is XML but not an SVG file.", []byte(`<html xmlns="http://www.w3.org/1999/xhtml"><script>alert(1)</script></html>`)},
+		{media.Background, "A background must be a PNG, JPEG, or GIF image", []byte(testLogo)},
 		{"../logo", "Unknown upload target.", []byte(testLogo)},
-		{media.Logo, "Choose a file to upload.", nil},
+		{media.Logo, "Select a file to upload.", nil},
 	} {
 		w := f.sendMedia(session, test.slot, test.file)
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), test.want) {
@@ -133,7 +133,7 @@ func TestTheTabletsFirstPageFromTheAppearancePage(t *testing.T) {
 		}
 	}
 	// More than the route lets through is said in words.
-	if w := f.sendBackground(session, "media", "", make([]byte, 3<<20)); w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "larger than 64 MB") {
+	if w := f.sendBackground(session, "media", "", make([]byte, 3<<20)); w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "exceeds the maximum size of 64 MB") {
 		t.Errorf("an upload over the limit: %d", w.Code)
 	}
 
@@ -142,7 +142,7 @@ func TestTheTabletsFirstPageFromTheAppearancePage(t *testing.T) {
 		t.Errorf("after the upload the background is %q", now.Background)
 	}
 	w = f.request("POST", "/admin/appearance/background", session, url.Values{"background": {"color"}, "color": {"#3355aa"}})
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `value="color" checked> A solid color <input type="color" name="color" value="#3355AA"`) ||
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `value="color" checked> Solid color <input type="color" name="color" value="#3355AA"`) ||
 		f.settings.Get().Background != settings.BackgroundColor {
 		t.Errorf("a color as the background: %d", w.Code)
 	}

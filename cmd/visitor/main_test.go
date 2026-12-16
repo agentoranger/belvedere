@@ -364,7 +364,7 @@ func TestRunStartsOnARecordThatCannotBeRead(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatalf("shutdown: %v", err)
 	}
-	for _, want := range []string{`"msg":"the record failed its check at startup"`, "the record could not be read to its end", `"msg":"serving"`} {
+	for _, want := range []string{`"msg":"the record failed its check at startup"`, "Unable to read the visit log to the end", `"msg":"serving"`} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("the log lacks %s:\n%s", want, logs)
 		}

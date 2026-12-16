@@ -1,5 +1,5 @@
 {{define "content"}}
-{{if .Held}}<p class="notice">This account has a password it was given. Choose your own to go on.</p>{{end}}
+{{if .Held}}<p class="notice">A temporary password is in use. Change the password to continue.</p>{{end}}
 
 <div class="columns">
 {{if .Local}}
@@ -9,9 +9,9 @@
   <input type="hidden" name="action" value="password">
   <input type="hidden" name="username" value="{{.Subject}}" autocomplete="username">
   <label>Current password <input type="password" name="current" required maxlength="128" autocomplete="current-password"></label>
-  <label>New password, {{.MinPass}} characters or more <input type="password" name="new" required minlength="{{.MinPass}}" maxlength="128" autocomplete="new-password"></label>
-  <label>The new password again <input type="password" name="again" required minlength="{{.MinPass}}" maxlength="128" autocomplete="new-password"></label>
-  <button class="primary">{{icon "key"}}<span>Change the password</span></button>
+  <label>New password (minimum {{.MinPass}} characters) <input type="password" name="new" required minlength="{{.MinPass}}" maxlength="128" autocomplete="new-password"></label>
+  <label>Confirm new password <input type="password" name="again" required minlength="{{.MinPass}}" maxlength="128" autocomplete="new-password"></label>
+  <button class="primary">{{icon "key"}}<span>Change password</span></button>
 </form>
 </section>
 {{end}}
@@ -20,38 +20,38 @@
 {{if .Password}}
 <h2>Two-Factor Authentication</h2>
 {{if .Factor}}
-<p>The second factor is on: the sign-in asks for a code from your authenticator app.</p>
+<p>Two-factor authentication is enabled. A verification code from your authenticator app is required at each sign-in.</p>
 <form method="post" action="/admin/account" class="stack">
   <input type="hidden" name="action" value="factor-off">
-  <label>A code from the app, to turn it off <input name="code" required inputmode="numeric" maxlength="7" autocomplete="one-time-code"></label>
-  <button>Turn the second factor off</button>
+  <label>Verification code <input name="code" required inputmode="numeric" maxlength="7" autocomplete="one-time-code"></label>
+  <button>Disable two-factor authentication</button>
 </form>
 {{else if not .Held}}
-{{if .Required}}<p class="notice">An Administrator requires a second factor of every account that signs in with a password. Set yours up to go on.</p>{{end}}
-<p>A second factor is a six-digit code from an authenticator app or a password manager, asked for at every sign-in beside the password. It is the best protection this account can have, and it takes a minute to set up.</p>
+{{if .Required}}<p class="notice">Two-factor authentication is required for all accounts that sign in with a password. Set it up to continue.</p>{{end}}
+<p>Two-factor authentication requires a six-digit verification code from an authenticator app or password manager at each sign-in, in addition to the password.</p>
 <ol>
-  <li>Scan this code with the app, or enter the key by hand.</li>
-  <li>Enter the code the app then shows and your password, and turn the second factor on.</li>
+  <li>Scan the QR code with the authenticator app, or enter the key manually.</li>
+  <li>Enter the verification code shown in the app and your password, then select Enable two-factor authentication.</li>
 </ol>
-<svg class="qr" viewBox="0 0 {{.QRSize}} {{.QRSize}}" role="img" aria-label="The key as a QR code"><rect width="{{.QRSize}}" height="{{.QRSize}}"/><path d="{{.QR}}"/></svg>
-<p>The key: <code class="key">{{.Key}}</code></p>
-<p class="note">Time-based, SHA-1, 6 digits, 30 seconds: what every app expects.</p>
+<svg class="qr" viewBox="0 0 {{.QRSize}} {{.QRSize}}" role="img" aria-label="QR code of the key"><rect width="{{.QRSize}}" height="{{.QRSize}}"/><path d="{{.QR}}"/></svg>
+<p>Key: <code class="key">{{.Key}}</code></p>
+<p class="note">TOTP, SHA-1, 6 digits, 30-second interval.</p>
 <form method="post" action="/admin/account" class="stack">
   <input type="hidden" name="action" value="factor-on">
   <input type="hidden" name="key" value="{{.Key}}">
-  <label>The code the app shows <input name="code" required inputmode="numeric" maxlength="7" autocomplete="one-time-code"></label>
+  <label>Verification code <input name="code" required inputmode="numeric" maxlength="7" autocomplete="one-time-code"></label>
   {{if .Local}}<input type="hidden" name="username" value="{{.Subject}}" autocomplete="username">
   <label>Current password <input type="password" name="current" required maxlength="128" autocomplete="current-password"></label>
   {{else}}<label>Username <input name="name" required maxlength="254" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
   <label>Password <input type="password" name="current" required maxlength="128" autocomplete="current-password"></label>
-  {{end}}<button class="primary">{{icon "lock"}}<span>Turn the second factor on</span></button>
+  {{end}}<button class="primary">{{icon "lock"}}<span>Enable two-factor authentication</span></button>
 </form>
 {{else}}
-<p class="note">The second factor is set up once the password is your own.</p>
+<p class="note">Two-factor authentication can be set up after the temporary password is changed.</p>
 {{end}}
 {{else}}
 <h2>Single Sign-On</h2>
-<p>You sign in through Microsoft. Your password and second factor are kept there.</p>
+<p>This account signs in with Microsoft. The password and two-factor authentication are managed in Microsoft Entra ID.</p>
 {{end}}
 </section>
 </div>

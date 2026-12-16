@@ -74,10 +74,16 @@ const (
 	ModeAuto  = "auto"
 )
 
+// refusal is what keeps a look from being used, in the words of the
+// Appearance page, which name a field as its label does.
+type refusal string
+
+func (r refusal) Error() string { return string(r) }
+
 // ValidMode reports what keeps a mode from being used.
 func ValidMode(mode string) error {
 	if mode != ModeLight && mode != ModeDark && mode != ModeAuto {
-		return errors.New("the mode must be auto, light or dark")
+		return refusal("Mode must be Auto, Light, or Dark")
 	}
 	return nil
 }
@@ -118,30 +124,30 @@ const (
 func (t Theme) Valid() error {
 	var errs []error
 	if t.Corners != "square" && t.Corners != "soft" && t.Corners != "round" {
-		errs = append(errs, errors.New("the corners must be square, soft or round"))
+		errs = append(errs, refusal("Corners must be Square, Soft, or Round"))
 	}
 	if t.Icons != "duotone" && t.Icons != "mono" {
-		errs = append(errs, errors.New("the icons must be duotone or mono"))
+		errs = append(errs, refusal("Icons must be Two colors or One color"))
 	}
 	if t.Tint < 0 || t.Tint > 40 {
-		errs = append(errs, errors.New("the tint must be 0 to 40 percent"))
+		errs = append(errs, refusal("Icon fill opacity must be between 0 and 40 percent"))
 	}
 	for _, p := range []struct {
 		name string
 		Palette
-	}{{"light", t.Light}, {"dark", t.Dark}} {
+	}{{"Light", t.Light}, {"Dark", t.Dark}} {
 		ink, ok1 := parseColor(p.Ink)
 		accent, ok2 := parseColor(p.Accent)
 		surface, ok3 := parseColor(p.Surface)
 		if !ok1 || !ok2 || !ok3 {
-			errs = append(errs, fmt.Errorf("every color of the %s palette must be written as #RRGGBB", p.name))
+			errs = append(errs, fmt.Errorf("%s colors must be in the format #RRGGBB", p.name))
 			continue
 		}
 		if c := contrast(ink, surface); c < inkContrast {
-			errs = append(errs, fmt.Errorf("in the %s palette the ink is too close to the surface: contrast %.1f, text needs %.1f", p.name, c, inkContrast))
+			errs = append(errs, fmt.Errorf("%s ink has insufficient contrast with the surface (%.1f, minimum %.1f)", p.name, c, inkContrast))
 		}
 		if c := contrast(accent, surface); c < accentContrast {
-			errs = append(errs, fmt.Errorf("in the %s palette the accent is too close to the surface: contrast %.1f, it needs %.0f", p.name, c, float64(accentContrast)))
+			errs = append(errs, fmt.Errorf("%s accent has insufficient contrast with the surface (%.1f, minimum %.0f)", p.name, c, float64(accentContrast)))
 		}
 	}
 	return errors.Join(errs...)

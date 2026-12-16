@@ -2,33 +2,34 @@
 <section class="card">
 <h2>Chain Head</h2>
 <dl>
-  <dt>Event</dt><dd><code>{{.Head.Seq}}</code></dd>
+  <dt>Sequence number</dt><dd><code>{{.Head.Seq}}</code></dd>
   <dt>Hash</dt><dd><code id="head">{{.Head.Hash}}</code> {{template "copy" "head"}}</dd>
 </dl>
-<p class="note">Every event's hash covers the one before it, so these two values stand for the whole record up to now. Someone who can write the database file could rebuild the chain after a change; a head written down where this server cannot reach it is what shows that. The service also logs the head once a day.</p>
+<p class="note">Each event's hash includes the hash of the previous event, so the chain head represents the entire visit log. Record the chain head outside this server: a user with write access to the database file could rebuild the chain after a modification, and only an externally recorded head detects it. The service also writes the chain head to its log once a day.</p>
 </section>
 
 <section class="card">
 <h2>Verify Integrity</h2>
 <form method="post" action="/admin/verify" class="stack wide">
-  <p class="note">Verify checks every link of the chain, every guest's details against their check-in, that details are missing only where a purge says so, and every NDA text against the event of its publishing. To compare with a head recorded earlier, enter it; otherwise leave both empty.</p>
+  <p class="note">Verifies every link of the hash chain, the guest details of every visit against its check-in event, that guest details are missing only where a purge event records their deletion, and the text of every NDA version against its publish event.</p>
+  <p class="note">To verify that the visit log still contains a previously recorded chain head, enter its sequence number and hash (optional).</p>
   <div class="filters">
-    <label>Recorded event <input name="seq" inputmode="numeric" value="{{.Seq}}"></label>
-    <label class="grow">Recorded hash <input name="hash" size="64" maxlength="64" spellcheck="false" value="{{.Hash}}"></label>
+    <label>Sequence number <input name="seq" inputmode="numeric" value="{{.Seq}}"></label>
+    <label class="grow">Hash <input name="hash" size="64" maxlength="64" spellcheck="false" value="{{.Hash}}"></label>
     <button class="primary">{{icon "verified"}}<span>Verify</span></button>
   </div>
 </form>
 {{if .Ran}}
 {{if .Report.OK}}
-<p class="ok" role="status">The record is whole: {{.Report.Events}} events, every link of the chain and every guest's details as they were written.{{if .Recorded}} It still contains the recorded head.{{end}}</p>
+<p class="ok" role="status">Verification succeeded. {{.Report.Events}} events checked; the hash chain and all guest details are intact.{{if .Recorded}} The recorded chain head is present.{{end}}</p>
 {{else}}
 <div class="problem" role="alert">
-  <p>The record failed verification: {{.Report.Total}} {{if eq .Report.Total 1}}problem{{else}}problems{{end}} in {{.Report.Events}} events.</p>
+  <p>Verification failed. {{.Report.Total}} {{if eq .Report.Total 1}}problem{{else}}problems{{end}} found in {{.Report.Events}} events.</p>
   <ul>
     {{range .Report.Problems}}<li>{{.}}</li>
     {{end}}
   </ul>
-  {{if gt .Report.Total (len .Report.Problems)}}<p>Only the first {{len .Report.Problems}} are listed.</p>{{end}}
+  {{if gt .Report.Total (len .Report.Problems)}}<p>Only the first {{len .Report.Problems}} problems are listed.</p>{{end}}
 </div>
 {{end}}
 {{end}}

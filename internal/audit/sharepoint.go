@@ -80,7 +80,7 @@ func Columns() []m365.Column {
 
 // kinds are the kinds of column in the words SharePoint has for them where
 // a column is made.
-var kinds = map[string]string{m365.Text: "single line of text", m365.Moment: "date and time", m365.Number: "number", m365.Boolean: "yes/no"}
+var kinds = map[string]string{m365.Text: "Single line of text", m365.Moment: "Date and time", m365.Number: "Number", m365.Boolean: "Yes/No"}
 
 // KindWords returns what SharePoint calls a kind of column.
 func KindWords(kind string) string {
@@ -90,13 +90,15 @@ func KindWords(kind string) string {
 // The key the list's place in the record is kept under, among the settings.
 const placeKey = "audit_sharepoint"
 
-// batch is how many changes one read of the record brings, and round how
-// many one run brings over at most: what is left waits for the next minute,
-// so that a purge of a year of visits does not hold up everything else the
-// minute does.
+// batch is how many changes one read of the record brings, round how many
+// one run brings over at most, and span for how long one run starts on
+// another visit: what is left waits for the next minute, so that neither a
+// purge of a year of visits nor a SharePoint that is slow holds up
+// everything else the minute does.
 const (
 	batch = 50
 	round = 200
+	span  = 20 * time.Second
 )
 
 // check says what is wrong with the list as it was entered. While the
@@ -104,15 +106,15 @@ const (
 func (to SharePoint) check() error {
 	switch {
 	case len(to.Site) > 400:
-		return Problem("SharePoint: the site's address is too long.")
+		return Problem("SharePoint: Site URL is too long.")
 	case len(to.List) > 255:
-		return Problem("SharePoint: the list's name is too long.")
+		return Problem("SharePoint: List name is too long.")
 	case !to.On:
 		return nil
 	case !strings.HasPrefix(to.Site, "https://"):
-		return Problem("SharePoint: the site's address is required, as a browser shows it. It starts with https://.")
+		return Problem("SharePoint: Site URL is required and must start with https://.")
 	case to.List == "":
-		return Problem("SharePoint: the list's name is required.")
+		return Problem("SharePoint: List name is required.")
 	}
 	return nil
 }
@@ -122,17 +124,17 @@ func unfound(err error) error {
 	refused, is := errors.AsType[*m365.Refused](err)
 	switch {
 	case errors.Is(err, m365.ErrNotSetUp):
-		return Problem("SharePoint: the Microsoft 365 registration is not set up. See the Microsoft 365 page.")
+		return Problem("SharePoint: The Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page.")
 	case !is:
-		return Problem("SharePoint: Microsoft 365 could not be asked for the list. " + err.Error() + ".")
+		return Problem("SharePoint: Microsoft 365 did not respond.")
 	case refused.Code == "not_a_site" || refused.Code == "not_a_list":
 		return Problem("SharePoint: " + refused.Detail + ".")
 	case refused.Status == http.StatusNotFound:
-		return Problem("SharePoint: the site or the list was not found. Enter the site's address as a browser shows it, and the list's name as the site shows it.")
+		return Problem("SharePoint: Site or list not found. Enter the site URL as shown in the browser and the list name as shown on the site.")
 	case refused.Status == http.StatusUnauthorized || refused.Status == http.StatusForbidden:
-		return Problem("SharePoint: Microsoft refused the registration (" + strconv.Itoa(refused.Status) + " " + refused.Code + "). It needs the permission " + m365.SitesSelected + ", with an administrator's consent, and a grant to write on this site.")
+		return Problem("SharePoint: Access denied (" + strconv.Itoa(refused.Status) + " " + refused.Code + "). The app registration requires the " + m365.SitesSelected + " permission with admin consent, and a write grant on this site.")
 	}
-	return Problem("SharePoint: Microsoft answered " + strconv.Itoa(refused.Status) + " " + refused.Code + ".")
+	return Problem("SharePoint: Microsoft Graph returned " + strconv.Itoa(refused.Status) + " " + refused.Code + ".")
 }
 
 // lacking names the columns a list does not have as the visitor log needs
@@ -145,7 +147,7 @@ func lacking(has []m365.Column) []string {
 		case at < 0:
 			lacks = append(lacks, need.Name+" ("+kinds[need.Kind]+")")
 		case has[at].Kind != need.Kind:
-			lacks = append(lacks, need.Name+" (it is there, and is no "+kinds[need.Kind]+" column)")
+			lacks = append(lacks, need.Name+" (wrong type, must be "+kinds[need.Kind]+")")
 		}
 	}
 	return lacks
@@ -156,10 +158,12 @@ func lacking(has []m365.Column) []string {
 func (s *Service) find(ctx context.Context, to SharePoint) (m365.List, error) {
 	list, has, err := s.m365.FindList(ctx, to.Site, to.List)
 	if err != nil {
+		// The page gets words of its own, and the log what was answered.
+		s.logger.WarnContext(ctx, "the visitor log's list in SharePoint was not found", slog.String("sharepoint_error", said(err)))
 		return m365.List{}, unfound(err)
 	}
 	if lacks := lacking(has); len(lacks) > 0 {
-		return m365.List{}, Problem("SharePoint: the list lacks columns, named here as SharePoint keeps their names: " + strings.Join(lacks, ", ") + ". Make them as the guide has them.")
+		return m365.List{}, Problem("SharePoint: Missing or invalid columns (internal names): " + strings.Join(lacks, ", ") + ". Add or correct them in the list.")
 	}
 	return list, nil
 }
@@ -173,7 +177,7 @@ func (s *Service) Find(ctx context.Context) error {
 	defer s.saving.Unlock()
 	settings := s.Settings()
 	if !settings.SharePoint.On {
-		return Problem("SharePoint: the visitor log is off.")
+		return Problem("SharePoint: The visitor log is disabled.")
 	}
 	found, err := s.find(ctx, settings.SharePoint)
 	if err != nil || found == settings.SharePoint.Found {
@@ -279,6 +283,8 @@ func (s *Service) Follow(ctx context.Context, now time.Time) error {
 		kept = now
 		return s.store.Keep(ctx, placeKey, now)
 	}
+	started := time.Now()
+rounds:
 	for left := round; left > 0; {
 		changes, err := s.store.Changes(ctx, place, min(batch, left))
 		if err != nil {
@@ -288,6 +294,9 @@ func (s *Service) Follow(ctx context.Context, now time.Time) error {
 		// change this read brought: once is enough for all of them.
 		written := map[string]bool{}
 		for _, c := range changes {
+			if time.Since(started) > span {
+				break rounds
+			}
 			if !written[c.VisitID] {
 				v, err := s.store.Visit(ctx, c.VisitID)
 				if err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -314,7 +323,7 @@ func (s *Service) Follow(ctx context.Context, now time.Time) error {
 		}
 	}
 	s.works(ctx)
-	return nil
+	return at()
 }
 
 // list makes a visit's item or brings it up to how the visit stands.
@@ -360,11 +369,10 @@ func stamp(t time.Time) string {
 }
 
 // said is what the log and the page get of why SharePoint did not take a
-// visit. Of a refusal that is Microsoft's status and its word for it, and
-// never what it wrote beside them, which may quote what was sent.
+// visit: of a refusal, the refusal alone.
 func said(err error) string {
 	if refused, is := errors.AsType[*m365.Refused](err); is {
-		return "Microsoft answered " + strconv.Itoa(refused.Status) + " " + refused.Code
+		err = refused
 	}
 	return strings.TrimSuffix(err.Error(), ".")
 }

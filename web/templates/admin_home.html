@@ -2,7 +2,7 @@
 {{if .Steps}}
 <section class="card">
 <h2>Setup Checklist</h2>
-<p class="note">{{.StepsDone}} of {{len .Steps}} steps completed. This checklist is dismissed once all steps are complete.</p>
+<p class="note">{{.StepsDone}} of {{len .Steps}} steps completed. The checklist is hidden when all steps are complete.</p>
 <ol class="steps">
   {{range .Steps}}<li{{if .Done}} class="done"{{end}}>{{if .Done}}{{icon "complete"}}{{else}}{{icon "wait"}}{{end}}<span>{{.Text}}</span>{{if not .Done}} <a href="{{.Link}}">{{.LinkText}}</a>{{end}}</li>
   {{end}}
@@ -12,14 +12,14 @@
 {{end}}
 
 {{if .NoSites}}
-{{if .Unassigned}}<section class="card empty">{{icon "location"}}<p class="note">No site is assigned to you yet. An Administrator assigns a Host's sites on the Users page.</p></section>{{end}}
+{{if .Unassigned}}<section class="card empty">{{icon "location"}}<p class="note">No sites are assigned to your account. An Administrator assigns sites to Hosts on the Users page.</p></section>{{end}}
 {{else}}
 <div class="cards" id="day" data-live="30">
 <p class="lead">{{.Day}}</p>
 <div class="tiles">
   <a class="tile" href="/admin/visits">{{icon "occupancy"}}<strong>{{.Here}}</strong><span>Currently on site</span></a>
   <a class="tile" href="/admin/visits">{{icon "visitors"}}<strong>{{.Today}}</strong><span>Checked in today</span></a>
-  <a class="tile" href="/admin/expected">{{icon "expected"}}<strong>{{.Expected}}</strong><span>Still expected today</span></a>
+  <a class="tile" href="/admin/expected">{{icon "expected"}}<strong>{{.Expected}}</strong><span>Expected today</span></a>
 </div>
 
 <div class="columns">
@@ -29,7 +29,7 @@
 <div class="scroll">
 <table>
   <thead>
-    <tr><th>Guest</th><th>Host</th><th>When</th><th>Status</th></tr>
+    <tr><th>Guest</th><th>Host</th><th>Time</th><th>Status</th></tr>
   </thead>
   <tbody>
     {{range .Rows}}
@@ -45,7 +45,7 @@
 {{with .Cut}}<p class="note">{{.}}</p>{{end}}
 <p class="actions"><a href="/admin/visits">View all visits</a></p>
 {{else}}
-<p class="note">No visits or expected guests yet.</p>
+<p class="note">No visits or expected guests.</p>
 {{end}}
 </section>
 

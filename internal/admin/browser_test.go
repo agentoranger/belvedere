@@ -51,7 +51,7 @@ func TestTheStaffPagesInABrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.Open(server.URL + "/admin/updates")
-	b.Wait("the page of a run that was asked for", loaded+` && document.querySelector('#output')?.textContent === 'Update requested, starting.'`, patience)
+	b.Wait("the page of a run that was asked for", loaded+` && document.querySelector('#output')?.textContent === 'Update requested. Starting.'`, patience)
 	b.Do(`window.kept = true`)
 	output := func(lines int, end string) {
 		t.Helper()

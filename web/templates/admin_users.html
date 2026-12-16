@@ -3,19 +3,19 @@
 <section class="card">
 <h2>Add Local Account</h2>
 <form method="post" action="/admin/users" class="fields">
-  <label>Sign-in name <input name="signin" value="{{.SignIn}}" required maxlength="64" pattern="[a-z0-9][a-z0-9._\-]*" autocapitalize="none" spellcheck="false" autocomplete="off"></label>
-  <label>Name <input name="name" value="{{.Name}}" required maxlength="100" autocomplete="off"></label>
-  <label>Email, optional <input type="email" name="mail" value="{{.Mail}}" maxlength="254" autocomplete="off"></label>
+  <label>Username <input name="signin" value="{{.SignIn}}" required maxlength="64" pattern="[a-z0-9][a-z0-9._\-]*" autocapitalize="none" spellcheck="false" autocomplete="off"></label>
+  <label>Display name <input name="name" value="{{.Name}}" required maxlength="100" autocomplete="off"></label>
+  <label>Email (optional) <input type="email" name="mail" value="{{.Mail}}" maxlength="254" autocomplete="off"></label>
   <label>Role
     <select name="role">
       <option value="host"{{if eq .Role "host"}} selected{{end}}>Host</option>
       <option value="administrator"{{if eq .Role "administrator"}} selected{{end}}>Administrator</option>
     </select>
   </label>
-  <label>Temporary password, {{.MinPass}} characters or more <input type="password" name="password" required minlength="{{.MinPass}}" maxlength="128" autocomplete="new-password"></label>
+  <label>Temporary password (minimum {{.MinPass}} characters) <input type="password" name="password" required minlength="{{.MinPass}}" maxlength="128" autocomplete="new-password"></label>
   <button class="primary">{{icon "add"}}<span>Add account</span></button>
 </form>
-<p class="note">The account changes that password at its first sign-in. A Host sees nothing until it has a site.</p>
+<p class="note">Username: lowercase letters, digits, periods, hyphens, and underscores. The password must be changed at first sign-in. A Host has no access until a site is assigned.</p>
 </section>
 
 <section class="card">
@@ -23,7 +23,7 @@
 <div class="scroll">
 <table class="even">
   <thead>
-    <tr><th>Name</th><th>Email</th><th>Sign-in method</th><th>Role</th><th>Sites</th><th>Two-factor</th><th>Last sign-in</th><th>Password and access</th></tr>
+    <tr><th>Name</th><th>Email</th><th>Sign-in method</th><th>Role</th><th>Sites</th><th>Two-factor</th><th>Last sign-in</th><th>Actions</th></tr>
   </thead>
   <tbody>
     {{range .Rows}}
@@ -49,17 +49,17 @@
       </td>
       <td>
         <form method="post" action="/admin/users/{{.ID}}">
-          <span class="state">{{if .Factor}}On{{else}}Off{{end}}</span>
-          <button name="action" value="factor-off"{{if not .Factor}} disabled{{end}} aria-label="Reset the second factor of {{.Name}}" data-confirm="Reset the second factor of {{.Name}}? The codes of their authenticator app stop working for this account.">Reset</button>
+          <span class="state">{{if .Factor}}Enabled{{else}}Disabled{{end}}</span>
+          <button name="action" value="factor-off"{{if not .Factor}} disabled{{end}} aria-label="Reset two-factor authentication for {{.Name}}" data-confirm="Reset two-factor authentication for {{.Name}}? Codes from the account's current authenticator app are no longer accepted.">Reset</button>
         </form>
       </td>
       <td>{{.Seen}}</td>
       <td>
         <form method="post" action="/admin/users/{{.ID}}">
-          <input type="password" name="password" required minlength="{{$.MinPass}}" maxlength="128" autocomplete="new-password" aria-label="A new password for {{.Name}}" placeholder="{{if .Local}}New password{{else}}Kept where it signs in{{end}}"{{if not .Local}} disabled{{end}}>
-          <button name="action" value="password"{{if not .Local}} disabled{{end}}>Set</button>
-          {{if .Disabled}}<button name="action" value="enable" formnovalidate>Enable</button>
-          {{else}}<button name="action" value="disable" formnovalidate{{if .Self}} disabled{{end}}>Disable</button>{{end}}
+          <input type="password" name="password" required minlength="{{$.MinPass}}" maxlength="128" autocomplete="new-password" aria-label="New password for {{.Name}}" placeholder="{{if .Local}}New password{{else}}Managed by directory{{end}}"{{if not .Local}} disabled{{end}}>
+          <button name="action" value="password"{{if not .Local}} disabled{{end}} aria-label="Set password for {{.Name}}">Set</button>
+          {{if .Disabled}}<button name="action" value="enable" formnovalidate aria-label="Enable {{.Name}}">Enable</button>
+          {{else}}<button name="action" value="disable" formnovalidate{{if .Self}} disabled{{end}} aria-label="Disable {{.Name}}">Disable</button>{{end}}
         </form>
       </td>
     </tr>
@@ -70,7 +70,7 @@
 <form id="save" method="post" action="/admin/users" class="actions" data-guard>
   <button class="primary" name="action" value="save">{{icon "save"}}<span>Save</span></button>
   {{if .Sync}}<button name="action" value="sync" form="sync">{{icon "sync"}}<span>Sync directories</span></button>
-  {{end}}<span class="note">Saves the roles, the email addresses and the sites of every row. Set, Reset, Disable and Enable act at once, on their own row.</span>
+  {{end}}<span class="note">Save applies role, email, and site changes in all rows. Set, Reset, Disable, and Enable apply immediately to their row.</span>
 </form>
 {{if .Sync}}<form id="sync" method="post" action="/admin/users" hidden></form>
 {{end}}

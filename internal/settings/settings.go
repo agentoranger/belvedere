@@ -304,7 +304,7 @@ func ValidCode(code string) bool {
 func parseZone(name string) (*time.Location, error) {
 	zone, err := time.LoadLocation(name)
 	if err != nil || name == "" || name == "Local" {
-		return nil, Problem(fmt.Sprintf("Unknown time zone %q. Use a name such as America/New_York.", name))
+		return nil, Problem(fmt.Sprintf("Unknown time zone %q. Enter an IANA time zone name, for example America/New_York.", name))
 	}
 	return zone, nil
 }
@@ -312,7 +312,7 @@ func parseZone(name string) (*time.Location, error) {
 func parseAddress(text string) (*url.URL, error) {
 	u, err := url.Parse(text)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
-		return nil, Problem("The public address must be an https address without a path, such as https://visitor.example.com.")
+		return nil, Problem("Public address must be an HTTPS URL without a path, for example https://visitor.example.com.")
 	}
 	u.Path = ""
 	return u, nil
@@ -335,7 +335,7 @@ func line(what, text string, most int) (string, error) {
 func parseRetention(text string) (string, error) {
 	days, err := strconv.Atoi(text)
 	if err != nil || days < 1 || days > MaxRetention {
-		return "", Problem(fmt.Sprintf("The retention period must be a whole number of days, 1 to %d.", MaxRetention))
+		return "", Problem(fmt.Sprintf("Retention period must be a whole number of days from 1 to %d.", MaxRetention))
 	}
 	return strconv.Itoa(days), nil
 }
@@ -346,9 +346,9 @@ func parseRetention(text string) (string, error) {
 func (l *Live) SaveSite(ctx context.Context, code, name, zone, desk string) error {
 	code, zone, desk = strings.TrimSpace(code), strings.TrimSpace(zone), strings.TrimSpace(desk)
 	if !ValidCode(code) {
-		return Problem("A site code must be 2 to 8 capital letters or digits, such as HQ.")
+		return Problem("Site code must be 2 to 8 uppercase letters or digits, for example HQ.")
 	}
-	name, err := line("A name", name, MaxName)
+	name, err := line("Site name", name, MaxName)
 	if err != nil {
 		return err
 	}
@@ -361,12 +361,12 @@ func (l *Live) SaveSite(ctx context.Context, code, name, zone, desk string) erro
 	if desk != "" {
 		address, ok := visit.Email(desk)
 		if !ok {
-			return Problem("The front desk's address must be one email address, such as frontdesk@example.com.")
+			return Problem("Front desk email address must be a single email address, for example frontdesk@example.com.")
 		}
 		desk = address
 	}
 	if _, known := l.Get().Site(code); !known && len(l.Get().Sites) >= MaxSites {
-		return Problem(fmt.Sprintf("The limit of %d sites is reached.", MaxSites))
+		return Problem(fmt.Sprintf("Maximum number of sites (%d) reached.", MaxSites))
 	}
 	return l.change(ctx, func() error {
 		return l.store.PutSite(ctx, store.Site{Code: code, Name: name, Zone: zone, DeskMail: desk})
@@ -379,7 +379,7 @@ func (l *Live) RemoveSite(ctx context.Context, code string, now time.Time) error
 	return l.change(ctx, func() error {
 		err := l.store.RemoveSite(ctx, code, now)
 		if errors.Is(err, store.ErrInUse) {
-			return Problem("A kiosk is still registered at " + code + ". Revoke it on the Kiosks page first.")
+			return Problem("Site " + code + " has a registered kiosk and cannot be removed. Revoke the kiosk on the Kiosks page first.")
 		}
 		return err
 	})
@@ -388,7 +388,7 @@ func (l *Live) RemoveSite(ctx context.Context, code string, now time.Time) error
 // SaveGeneral stores the organization's name, the public address and the
 // retention period, each as it was typed. An empty one is undecided again.
 func (l *Live) SaveGeneral(ctx context.Context, organization, address, retention string) error {
-	organization, err := line("A name", organization, MaxName)
+	organization, err := line("Organization name", organization, MaxName)
 	if err != nil {
 		return err
 	}
@@ -452,18 +452,18 @@ func (l *Live) UseMedia(ctx context.Context, library *media.Library) error {
 // SaveWelcome stores the line under the logo on the tablet's first page.
 // An empty one means there is none.
 func (l *Live) SaveWelcome(ctx context.Context, text string) error {
-	return l.saveLine(ctx, keyWelcome, "welcome message", text, MaxWelcome)
+	return l.saveLine(ctx, keyWelcome, "Welcome message", text, MaxWelcome)
 }
 
 // SaveHeading stores what stands over the agreement on the tablet. An
 // empty one brings the default back.
 func (l *Live) SaveHeading(ctx context.Context, text string) error {
-	return l.saveLine(ctx, keyHeading, "heading", text, MaxHeading)
+	return l.saveLine(ctx, keyHeading, "Heading", text, MaxHeading)
 }
 
 // saveLine stores one line of what the tablet says, under its key.
 func (l *Live) saveLine(ctx context.Context, key, name, text string, most int) error {
-	text, err := line("The "+name, text, most)
+	text, err := line(name, text, most)
 	if err != nil {
 		return err
 	}
@@ -513,15 +513,15 @@ func (l *Live) SaveBackground(ctx context.Context, mode, color string) error {
 	case BackgroundColor:
 		color = strings.ToUpper(strings.TrimSpace(color))
 		if !web.ValidColor(color) {
-			return Problem("The background color must be written as #RRGGBB.")
+			return Problem("Background color must be in the format #RRGGBB.")
 		}
 		change[keyBackdrop] = color
 	case BackgroundMedia:
 		if l.Get().Media.Background.Name == "" {
-			return Problem("Upload a picture or video first.")
+			return Problem("No background image or video uploaded. Upload a file first.")
 		}
 	default:
-		return Problem("The background must be none, a color, or the uploaded picture or video.")
+		return Problem("Invalid background. Select None, Solid color, or the uploaded image or video.")
 	}
 	return l.change(ctx, func() error {
 		return l.store.PutSettings(ctx, change)

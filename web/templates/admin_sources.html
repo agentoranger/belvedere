@@ -1,50 +1,57 @@
 {{define "content"}}
-<p class="lead">Local accounts always sign in, whatever this page holds, so a wrong setting here locks nobody out. They are made on the <a href="/admin/users">Users</a> page. A name is looked for among them first.</p>
+<p class="lead">Configure two-factor authentication and sign-in with Microsoft Entra ID and Active Directory. Local accounts, managed on the <a href="/admin/users">Users</a> page, can always sign in regardless of these settings, and a username is matched against local accounts first.</p>
 
 <form method="post" action="/admin/sources" class="cards" data-guard>
   <div class="flow">
   <section class="card stack wide">
   <h2>Two-Factor Authentication</h2>
-  <label class="choice"><input type="checkbox" name="factor"{{if .RequireFactor}} checked{{end}}> Require a second factor of every account that signs in with a password, local or Active Directory</label>
-  <p class="note">While this is off, each account decides on its own account page. Once it is on, an account without a second factor reaches only that page until it has set one up, yours included. For sign-ins through Microsoft the second factor is Conditional Access, in Entra ID.</p>
+  <label class="choice"><input type="checkbox" name="factor"{{if .RequireFactor}} checked{{end}}> Require two-factor authentication <small>Applies to local and Active Directory accounts.</small></label>
+  <p class="note">When disabled, two-factor authentication is optional and is configured by each user on the Account page. When enabled, an account without two-factor authentication, including the current one, can access only the Account page until it is configured. For Sign in with Microsoft, two-factor authentication is enforced by Conditional Access in Entra ID.</p>
   </section>
 
   <section class="card stack wide switched">
-  <h2>Entra ID</h2>
-  <label class="choice"><input type="checkbox" name="oidc_on"{{if .OIDC.On}} checked{{end}}> Sign in with Microsoft</label>
-  {{if not .Registered}}<p class="notice">Entra ID is reached through this installation's registration with Microsoft 365, which is not set up. Until it is, on the <a href="/admin/m365">Microsoft 365</a> page, Entra ID cannot be turned on.</p>
-  {{else if not .Returns}}<p class="notice">Entra ID sends a sign-in back to this installation's public address, and none is set. Until it is set on the <a href="/admin/settings">Settings</a> page, nobody is offered Sign in with Microsoft.</p>{{end}}
-  <label>Administrators' group, by its object ID <input name="oidc_admins" value="{{.OIDC.AdminGroup}}" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false"></label>
-  <label>Hosts' group, by its object ID <input name="oidc_hosts" value="{{.OIDC.HostGroup}}" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false"></label>
-  <p class="note">The tenant and the app registration are set on the <a href="/admin/m365">Microsoft 365</a> page. Members of groups inside these groups count. Someone in both groups is an Administrator. A Host's sites are assigned on the Users page.</p>
-  {{range .Suggest}}<label>Group whose people the kiosk at {{.Site}} suggests, by its object ID <input name="oidc_suggest_{{.Site}}" value="{{.Entra}}" maxlength="36" autocomplete="off" spellcheck="false"></label>
-  {{end}}<p class="note">The people of these groups are suggested as those of the Active Directory groups below are, and someone both directories list is suggested once. The people are read once a day, and whenever this page is saved.</p>
+  <h2>Microsoft Entra ID</h2>
+  <label class="choice"><input type="checkbox" name="oidc_on"{{if .OIDC.On}} checked{{end}}> Enable Sign in with Microsoft</label>
+  {{if not .Registered}}<p class="notice">The Microsoft 365 app registration is not configured. Sign in with Microsoft cannot be enabled until it is configured on the <a href="/admin/m365">Microsoft 365</a> page.</p>
+  {{else if not .Returns}}<p class="notice">The public address is not configured. Sign in with Microsoft is not offered until it is configured on the <a href="/admin/settings">Settings</a> page.</p>{{end}}
+  <label>Administrators group object ID <input name="oidc_admins" value="{{.OIDC.AdminGroup}}" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false"></label>
+  <label>Hosts group object ID (optional) <input name="oidc_hosts" value="{{.OIDC.HostGroup}}" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false"></label>
+  <p class="note">The tenant and app registration are configured on the <a href="/admin/m365">Microsoft 365</a> page. Nested group members are included. A member of both groups is an Administrator. A Host's sites are assigned on the Users page.</p>
+  {{range .Suggest}}<label>Suggestion group object ID for {{.Site}} (optional) <input name="oidc_suggest_{{.Site}}" value="{{.Entra}}" maxlength="36" autocomplete="off" spellcheck="false"></label>
+  {{end}}<p class="note">Members of a site's suggestion group are suggested as hosts at that site's kiosk, together with the members of its Active Directory suggestion group. A person listed in both directories is suggested once.</p>
+  <p class="note">Groups of more than 1,000 members are not synchronized. Synchronized daily and when this page is saved.</p>
   </section>
 
   <section class="card stack wide switched">
   <h2>Active Directory</h2>
-  <label class="choice"><input type="checkbox" name="ldap_on"{{if .LDAP.On}} checked{{end}}> Sign in with an Active Directory name and password</label>
-  <label>Server, by the name its certificate carries <input name="ldap_host" value="{{.LDAP.Host}}" maxlength="253" placeholder="dc1.example.com" autocomplete="off" spellcheck="false"></label>
-  <label>Secondary server, optional: either answers while the other is down <input name="ldap_secondary" value="{{.LDAP.Secondary}}" maxlength="253" placeholder="dc2.example.com" autocomplete="off" spellcheck="false"></label>
-  <label>Connection
+  <label class="choice"><input type="checkbox" name="ldap_on"{{if .LDAP.On}} checked{{end}}> Enable Active Directory sign-in</label>
+  <label>Hostname <input name="ldap_host" value="{{.LDAP.Host}}" maxlength="253" placeholder="dc1.example.com" autocomplete="off" spellcheck="false"></label>
+  <p class="note">Must match the server's TLS certificate.</p>
+  <label>Secondary hostname (optional) <input name="ldap_secondary" value="{{.LDAP.Secondary}}" maxlength="253" placeholder="dc2.example.com" autocomplete="off" spellcheck="false"></label>
+  <p class="note">Either server is used when the other is unavailable. The port, connection security, and CA certificate apply to both servers.</p>
+  <label>Connection security
     <select name="ldap_security">
-      <option value="ldaps">LDAPS, port 636 (recommended)</option>
-      <option value="plain"{{if .LDAP.Plain}} selected{{end}}>LDAP without encryption, port 389</option>
+      <option value="ldaps">LDAPS (port 636, recommended)</option>
+      <option value="plain"{{if .LDAP.Plain}} selected{{end}}>LDAP (port 389, unencrypted)</option>
     </select>
   </label>
-  {{if .LDAP.Plain}}<p class="problem">LDAP without encryption is chosen. Every name and password that signs in through the directory, the reading account's included, crosses the network in the clear. Choose LDAPS wherever the directory offers it.</p>{{end}}
-  <label>Port, where it is not the usual one <input name="ldap_port" value="{{.Port}}" inputmode="numeric" maxlength="5" autocomplete="off"></label>
-  <label>For LDAPS, the certificate of the authority that signed the server's. Paste the file's text as it is: several certificates, any line endings and whatever a tool wrote around them are fine
+  {{if .LDAP.Plain}}<p class="problem">Encryption is disabled. Usernames and passwords, including the bind account's, are transmitted in plain text. Select LDAPS if the server supports it.</p>{{end}}
+  <label>Port (optional) <input name="ldap_port" value="{{.Port}}" inputmode="numeric" maxlength="5" autocomplete="off"></label>
+  <p class="note">Default: 636 for LDAPS, 389 for LDAP.</p>
+  <label>CA certificate (PEM)
     <textarea name="ldap_ca" rows="6" maxlength="40000" spellcheck="false" autocomplete="off">{{.LDAP.CA}}</textarea></label>
-  {{if .Authorities}}<p class="note">Trusted now: {{range $i, $a := .Authorities}}{{if $i}}; {{end}}{{$a.Subject}}, until {{$a.Until}}{{end}}.</p>{{end}}
-  <label>Reading account, by its distinguished name <input name="ldap_bind" value="{{.LDAP.BindDN}}" maxlength="512" placeholder="CN=svc-visitor,OU=Service,DC=example,DC=com" autocomplete="off" spellcheck="false"></label>
-  <label>Its password{{if .HasPassword}}: one is stored, and a new one replaces it{{end}} <input type="password" name="ldap_password" maxlength="1024" autocomplete="off"></label>
-  <label>Base to search <input name="ldap_base" value="{{.LDAP.BaseDN}}" maxlength="512" placeholder="DC=example,DC=com" autocomplete="off" spellcheck="false"></label>
-  <label>Administrators' group, by its distinguished name <input name="ldap_admins" value="{{.LDAP.AdminGroup}}" maxlength="512" autocomplete="off" spellcheck="false"></label>
-  <label>Hosts' group, by its distinguished name <input name="ldap_hosts" value="{{.LDAP.HostGroup}}" maxlength="512" autocomplete="off" spellcheck="false"></label>
-  <p class="note">Members of groups inside these groups count. The reading account needs to read and nothing more. Someone in both groups is an Administrator. A Host's sites are assigned on the Users page.</p>
-  {{range .Suggest}}<label>Group whose people the kiosk at {{.Site}} suggests, by its distinguished name <input name="ldap_suggest_{{.Site}}" value="{{.Group}}" maxlength="512" autocomplete="off" spellcheck="false"></label>
-  {{end}}<p class="note">A guest who types into Who are you visiting is offered the names of that group's people and of the site's Hosts, and can still write any other name. Being in such a group lets nobody sign in. A group of more than 1,000 people is not read. The names are read once a day, and whenever this page is saved.</p>
+  <p class="note">Required for LDAPS. Paste one or more PEM-encoded certificates; surrounding text and any line endings are accepted.</p>
+  {{template "trusted" .Authorities}}
+  <label>Bind DN <input name="ldap_bind" value="{{.LDAP.BindDN}}" maxlength="512" placeholder="CN=svc-visitor,OU=Service,DC=example,DC=com" autocomplete="off" spellcheck="false"></label>
+  <label>Bind password <input type="password" name="ldap_password" maxlength="1024" autocomplete="off"></label>
+  {{if .HasPassword}}<p class="note">A password is saved. Leave blank to keep it.</p>{{end}}
+  <label>Base DN <input name="ldap_base" value="{{.LDAP.BaseDN}}" maxlength="512" placeholder="DC=example,DC=com" autocomplete="off" spellcheck="false"></label>
+  <label>Administrators group DN <input name="ldap_admins" value="{{.LDAP.AdminGroup}}" maxlength="512" autocomplete="off" spellcheck="false"></label>
+  <label>Hosts group DN (optional) <input name="ldap_hosts" value="{{.LDAP.HostGroup}}" maxlength="512" autocomplete="off" spellcheck="false"></label>
+  <p class="note">Nested group members are included. The bind account requires read access only. A member of both groups is an Administrator. A Host's sites are assigned on the Users page.</p>
+  {{range .Suggest}}<label>Suggestion group DN for {{.Site}} (optional) <input name="ldap_suggest_{{.Site}}" value="{{.Group}}" maxlength="512" autocomplete="off" spellcheck="false"></label>
+  {{end}}<p class="note">When a guest answers "Who are you visiting?", the kiosk suggests the members of the site's suggestion groups and the site's Hosts. Any other name can still be entered. Membership of a suggestion group does not grant sign-in.</p>
+  <p class="note">Groups of more than 1,000 members are not synchronized. Synchronized daily and when this page is saved.</p>
   </section>
   </div>
 

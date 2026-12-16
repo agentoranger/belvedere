@@ -1,17 +1,17 @@
 {{define "content"}}
-<p class="lead">A site is one building with a lobby. Its code is what the record, a kiosk and a Host's access name it by, and its time zone decides when its day begins and ends. Its front desk's address is told of a guest whose person visited is nobody the site has an address for.</p>
+<p class="lead">Configure the sites where guests check in. A site's time zone determines when its day begins and ends.</p>
 
 <section class="card">
 <h2>Add Site</h2>
 <form method="post" action="/admin/sites" class="fields">
-  <label>Code, 2 to 8 letters or digits <input name="code" value="{{.Code}}" required minlength="2" maxlength="8" pattern="[A-Za-z0-9]{2,8}" placeholder="HQ" autocapitalize="characters" spellcheck="false" autocomplete="off"></label>
-  <label>Name <input name="name" value="{{.Name}}" maxlength="60" placeholder="Head office" autocomplete="off"></label>
+  <label>Site code <input name="code" value="{{.Code}}" required minlength="2" maxlength="8" pattern="[A-Za-z0-9]{2,8}" placeholder="HQ" autocapitalize="characters" spellcheck="false" autocomplete="off"></label>
+  <label>Name (optional) <input name="name" value="{{.Name}}" maxlength="60" placeholder="Head office" autocomplete="off"></label>
   <label>Time zone <input name="zone" value="{{.Zone}}" required maxlength="64" list="zones" placeholder="America/New_York" spellcheck="false" autocomplete="off"></label>
-  <label>Front desk's email address, if it has one <input type="email" name="desk" value="{{.Desk}}" maxlength="254" placeholder="frontdesk@example.com" spellcheck="false" autocomplete="off"></label>
-  <button class="primary">{{icon "add"}}<span>Add the site</span></button>
+  <label>Front desk email address (optional) <input type="email" name="desk" value="{{.Desk}}" maxlength="254" placeholder="frontdesk@example.com" spellcheck="false" autocomplete="off"></label>
+  <button class="primary" name="add" value="1">{{icon "add"}}<span>Add site</span></button>
 </form>
 <datalist id="zones">{{range .Zones}}<option value="{{.}}">{{end}}</datalist>
-<p class="note">The code cannot be changed later, because the record names it. Any zone of the time zone database can be typed, such as Europe/Vienna.</p>
+<p class="note">Site code: 2 to 8 letters or digits; cannot be changed after the site is created. Name: if left blank, the site code is used. Time zone: any IANA time zone name, for example Europe/Vienna. The front desk email address receives check-in notifications for guests whose host has no known email address.</p>
 </section>
 
 <section class="card">
@@ -20,32 +20,32 @@
 <div class="scroll">
 <table>
   <thead>
-    <tr><th>Code</th><th>Name, time zone and front desk's address</th><th>Local time</th><th>Kiosks</th><th></th></tr>
+    <tr><th>Code</th><th>Name, time zone, and front desk email address</th><th>Local time</th><th>Kiosks</th><th>Actions</th></tr>
   </thead>
   <tbody>
     {{range .Rows}}
     <tr>
-      <td><strong>{{.Code}}</strong>{{if .First}} <span class="note">first</span>{{end}}</td>
+      <td><strong>{{.Code}}</strong>{{if .First}} <span class="note">Primary</span>{{end}}</td>
       <td>
         <form method="post" action="/admin/sites">
           <input type="hidden" name="code" value="{{.Code}}">
           <input name="name" value="{{.Name}}" maxlength="60" autocomplete="off" aria-label="Name of {{.Code}}">
           <input name="zone" value="{{.ZoneName}}" required maxlength="64" list="zones" spellcheck="false" autocomplete="off" aria-label="Time zone of {{.Code}}">
-          <input type="email" name="desk" value="{{.Desk}}" maxlength="254" placeholder="No front desk address" spellcheck="false" autocomplete="off" aria-label="Front desk's email address of {{.Code}}">
-          <button>Save</button>
+          <input type="email" name="desk" value="{{.Desk}}" maxlength="254" placeholder="No front desk email address" spellcheck="false" autocomplete="off" aria-label="Front desk email address of {{.Code}}">
+          <button aria-label="Save site {{.Code}}">Save</button>
         </form>
       </td>
       <td>{{.Clock}}</td>
       <td>{{.Tablets}}</td>
-      <td><form method="post" action="/admin/sites/{{.Code}}/remove"><button class="danger" data-confirm="Remove the site {{.Code}}? Its expected guests go with it, and so does every Host's assignment to it.">Remove</button></form></td>
+      <td><form method="post" action="/admin/sites/{{.Code}}/remove"><button class="danger" aria-label="Remove site {{.Code}}" data-confirm="Remove site {{.Code}}? Its expected guests and all Host assignments to it are deleted.">Remove</button></form></td>
     </tr>
     {{end}}
   </tbody>
 </table>
 </div>
-<p class="note">The first site's clock is the one the backup schedule runs on. A site with a registered kiosk cannot be removed. Removing a site keeps its visits in the record, and takes away its expected guests and every Host's assignment to it.</p>
+<p class="note">The backup schedule uses the time zone of the primary site (the first site). A site with a registered kiosk cannot be removed. When a site is removed, its visits remain in the visit log and open visits are closed; its expected guests and Host assignments are deleted.</p>
 {{else}}
-<p class="note">There is no site yet. Until there is one, no kiosk can be registered and nobody can check in.</p>
+<p class="note">No sites configured. A site is required to register a kiosk and to check in guests.</p>
 {{end}}
 </section>
 {{end}}

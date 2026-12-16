@@ -1,45 +1,50 @@
 {{define "content"}}
-<p class="lead">What happened here is kept in two places this installation cannot change afterwards. Every line of its log is forwarded to a syslog collector as it is written: every sign-in, every action of the staff and, each day, the head of the record, and never a visitor's name. And every visit is written to a list in SharePoint, which keeps it by the tenant's own rules.</p>
+<p class="lead">Configure syslog forwarding and the SharePoint Online visitor log. Both store audit records where {{application}} cannot modify them.</p>
 
 <form method="post" action="/admin/auditing" class="cards" data-guard>
   <div class="flow">
   <section class="card stack wide">
-  <h2>Syslog</h2>
-  <label>The log is forwarded
+  <h2>Syslog Forwarding</h2>
+  <label>Protocol
     <select name="syslog_way">
-      <option value="">Nowhere: forwarding is off</option>
-      <option value="tls"{{if eq .Syslog.Way "tls"}} selected{{end}}>Over TLS, port 6514 (recommended)</option>
-      <option value="tcp"{{if eq .Syslog.Way "tcp"}} selected{{end}}>Over TCP without encryption, port 514</option>
-      <option value="udp"{{if eq .Syslog.Way "udp"}} selected{{end}}>As UDP datagrams without encryption, port 514</option>
+      <option value="">Disabled</option>
+      <option value="tls"{{if eq .Syslog.Way "tls"}} selected{{end}}>TLS (port 6514, recommended)</option>
+      <option value="tcp"{{if eq .Syslog.Way "tcp"}} selected{{end}}>TCP (port 514, unencrypted)</option>
+      <option value="udp"{{if eq .Syslog.Way "udp"}} selected{{end}}>UDP (port 514, unencrypted)</option>
     </select>
   </label>
-  {{if or (eq .Syslog.Way "tcp") (eq .Syslog.Way "udp")}}<p class="problem">No encryption is chosen. Every line crosses the network to the collector in the clear, and nothing shows the collector to be the one that is meant. Choose TLS wherever the collector offers it.</p>{{end}}
-  <label>Collector, by the name its certificate carries <input name="syslog_host" value="{{.Syslog.Host}}" maxlength="253" placeholder="logs.example.com" autocomplete="off" spellcheck="false"></label>
-  <label>Port, where it is not the usual one <input name="syslog_port" value="{{.Port}}" inputmode="numeric" maxlength="5" autocomplete="off"></label>
-  <label>The certificate of the authority that signed the collector's, where it is a private one. Paste the file's text as it is: several certificates, any line endings and whatever a tool wrote around them are fine
+  {{if or (eq .Syslog.Way "tcp") (eq .Syslog.Way "udp")}}<p class="problem">Encryption is disabled. Log messages are transmitted in plain text, and the syslog server's identity is not verified. Select TLS if the server supports it.</p>{{end}}
+  <label>Hostname <input name="syslog_host" value="{{.Syslog.Host}}" maxlength="253" placeholder="logs.example.com" autocomplete="off" spellcheck="false"></label>
+  <p class="note">Must match the server's TLS certificate.</p>
+  <label>Port (optional) <input name="syslog_port" value="{{.Port}}" inputmode="numeric" maxlength="5" autocomplete="off"></label>
+  <p class="note">Default: 6514 for TLS, 514 for TCP and UDP.</p>
+  <label>CA certificate (PEM, optional)
     <textarea name="syslog_ca" rows="6" maxlength="40000" spellcheck="false" autocomplete="off">{{.Syslog.CA}}</textarea></label>
-  {{if .Authorities}}<p class="note">Trusted now, and nothing else: {{range $i, $a := .Authorities}}{{if $i}}; {{end}}{{$a.Subject}}, until {{$a.Until}}{{end}}.</p>{{end}}
+  <p class="note">Required only if the server's certificate is issued by a private CA. Paste one or more PEM-encoded certificates.</p>
+  {{template "trusted" .Authorities}}
   {{if .Forwarding.On}}
-  {{if .Away}}<p class="problem">The collector has taken no line since {{.Away}}. {{.Forwarding.Fault}}. Lines waiting for it: {{.Forwarding.Waiting}}.</p>
-  {{else if eq .Syslog.Way "udp"}}<p class="note">The log is sent as datagrams, which no collector confirms. Look at the collector to see that it takes them.</p>
-  {{else if .Forwarding.Connected}}<p class="note">The collector takes the log.</p>
-  {{else}}<p class="note">The collector is being reached. Reload this page to see whether it takes the log.</p>{{end}}
-  {{if .Forwarding.Lost}}<p class="notice">Lines that were not forwarded since the service started, because the collector was away for longer than {{.Most}} lines: {{.Forwarding.Lost}}. The collector was told how many it did not get, and the log on this installation has them.</p>{{end}}
+  {{if .Away}}<p class="problem">Not connected since {{.Away}}. Last error: {{.Forwarding.Fault}}. Queued messages: {{.Forwarding.Waiting}}.</p>
+  {{else if eq .Syslog.Way "udp"}}<p class="note">Status: Sending. UDP delivery is not acknowledged; verify receipt on the syslog server.</p>
+  {{else if .Forwarding.Connected}}<p class="note">Status: Connected.</p>
+  {{else}}<p class="note">Status: Connecting. Reload this page to check the connection.</p>{{end}}
+  {{if .Forwarding.Lost}}<p class="notice">Messages dropped since the service started: {{.Forwarding.Lost}}. They exceeded the queue limit of {{.Most}} messages while the syslog server was unreachable. The syslog server receives a message stating the number dropped, and the local service log is complete.</p>{{end}}
   {{end}}
-  <p class="note">A line is sent as a message of RFC 5424, under the facility local0, with the log's own line as its text. While the collector is away, the last {{.Most}} lines wait for it, and a banner says so after five minutes. The log on this installation stays whole either way.</p>
+  <p class="note">Every service log line is sent as an RFC 5424 message (facility local0). The log includes sign-ins, staff actions, and a daily record of the visit log's latest hash; it contains no guest names. While the syslog server is unreachable, up to {{.Most}} messages are queued and the oldest are dropped first; an alert is raised after five minutes. The local service log is not affected.</p>
   </section>
 
   <section class="card stack wide">
   <h2>SharePoint Visitor Log</h2>
-  <label class="choice"><input type="checkbox" name="sharepoint"{{if .SharePoint.On}} checked{{end}}> Write every visit to a list in SharePoint</label>
-  <label>Site, by its address as a browser shows it <input name="sharepoint_site" value="{{.SharePoint.Site}}" maxlength="400" placeholder="https://example.sharepoint.com/sites/frontdesk" autocomplete="off" spellcheck="false"></label>
-  <label>List, by its name <input name="sharepoint_list" value="{{.SharePoint.List}}" maxlength="255" placeholder="Visitor Log" autocomplete="off"></label>
+  <label class="choice"><input type="checkbox" name="sharepoint"{{if .SharePoint.On}} checked{{end}}> Enable SharePoint visitor log</label>
+  <label>Site URL <input name="sharepoint_site" value="{{.SharePoint.Site}}" maxlength="400" placeholder="https://example.sharepoint.com/sites/frontdesk" autocomplete="off" spellcheck="false"></label>
+  <p class="note">Enter the site address as shown in the browser.</p>
+  <label>List name <input name="sharepoint_list" value="{{.SharePoint.List}}" maxlength="255" placeholder="Visitor Log" autocomplete="off"></label>
   {{if .Listing.On}}
-  {{if .Held}}<p class="problem">SharePoint has taken no visit since {{.Held}}. {{.Listing.Fault}}. Every visit since then waits, in order, and is written once this is put right.</p>
-  {{else}}<p class="note">SharePoint has refused no visit. A visit is written within a minute of what happened to it.</p>{{end}}
+  {{if .Held}}<p class="problem">No visits written since {{.Held}}. Last error: {{.Listing.Fault}}. Every later visit is pending and is written in order once the error is resolved.</p>
+  {{else}}<p class="note">Status: No errors. Visit changes are written within one minute.</p>{{end}}
   {{end}}
-  <p class="note">A visit gets an item when the guest checks in, with what the export of the visits has: the guest's name, company and email address, the person visited, the purpose, the answer to the US person question, the agreement's version, the site and the tablet. The item follows the visit as it is checked out or closed. Nothing is ever removed from the list from here: when a visit's details are purged on this installation, its item is marked and keeps its text, and how long SharePoint keeps it is the tenant's to decide. Visits from before this was turned on are not written.</p>
-  <p class="note">The list is made in SharePoint, as the guide says, with these columns, named here as SharePoint keeps their names: {{range $i, $c := .Columns}}{{if $i}}; {{end}}<code>{{$c.Name}}</code>, {{$c.Kind}}{{end}}. The registration of the Microsoft 365 page needs the permission <code>Sites.Selected</code> and a grant to write on this one site.</p>
+  <p class="note">One list item is created per visit at check-in, with the fields of the visits export: guest name, company, email address, host, purpose, U.S. person status, NDA version, site, and kiosk. The item is updated at check-out or closure.</p>
+  <p class="note">{{application}} never deletes list items: when a visit's details are purged locally, the item is flagged and keeps its values. Retention in SharePoint follows the tenant's policies. Visits from before the visitor log was enabled are not written.</p>
+  <p class="note">Create the list in SharePoint with these columns (internal names): {{range $i, $c := .Columns}}{{if $i}}; {{end}}<code>{{$c.Name}}</code>, {{$c.Kind}}{{end}}. The app registration on the Microsoft 365 page requires the <code>Sites.Selected</code> permission and a write grant on this site.</p>
   </section>
   </div>
 
@@ -48,10 +53,10 @@
 
 {{if .Listing.On}}
 <section class="card">
-<h2>Check the List</h2>
-<p class="note">Microsoft 365 is asked for the list as it is stored, and the answer says whether it is there with every column. Use it after the list was given a column, was made again under its name, or refused a visit.</p>
+<h2>Verify List</h2>
+<p class="note">Verifies that the list exists and has every required column. Use after adding a column, after recreating the list, or after SharePoint rejects a visit.</p>
 <form method="post" action="/admin/auditing/list" class="actions">
-  <button>{{icon "sync"}}<span>Check the list</span></button>
+  <button>{{icon "sync"}}<span>Verify list</span></button>
 </form>
 </section>
 {{end}}

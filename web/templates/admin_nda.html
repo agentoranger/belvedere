@@ -1,35 +1,36 @@
 {{define "content"}}
 {{with .Current}}
 <section class="card">
-<h2>Current Version: {{.ID}}</h2>
-<p class="note">Published {{.Published}} by {{.By}}. SHA-256 of the text: <code>{{.SHA256}}</code></p>
+<h2>NDA Version {{.ID}} (Current)</h2>
+<p class="note">Published {{.Published}} by {{.By}}. SHA-256: <code>{{.SHA256}}</code></p>
 <div class="nda">
   {{range $.Text}}<p>{{.}}</p>
   {{end}}
 </div>
-<p class="note">This is the text as a guest reads it on the kiosk, line for line.</p>
+<p class="note">The kiosk displays this text exactly as shown.</p>
 </section>
 {{else}}
 <section class="card">
-<p class="problem" role="alert">No NDA text is published. Until one is, every kiosk shows its attention page and nobody can check in.</p>
+<p class="problem" role="alert">No NDA is published. Kiosks display the "This kiosk needs attention" page and guests cannot check in. Publish the NDA below.</p>
 </section>
 {{end}}
 
 <section class="card">
 <h2>Kiosk Heading</h2>
 <form method="post" action="/admin/nda/heading" class="stack wide" data-guard>
-  <label>The heading above the agreement on the kiosk <input name="heading" value="{{.Heading}}" maxlength="80" autocomplete="off"></label>
-  <p class="note">Leave it empty for the default. A heading is not part of a version: guests agree to the text.</p>
+  <label>Heading (optional) <input name="heading" value="{{.Heading}}" maxlength="80" autocomplete="off"></label>
+  <p class="note">Displayed above the NDA on the kiosk. Default: Our confidentiality agreement. The heading is not part of the NDA version.</p>
   <button class="primary">{{icon "save"}}<span>Save heading</span></button>
 </form>
 </section>
 
 <section class="card">
 <h2>Publish New Version</h2>
-<p class="note">The new text is what guests agree to from then on, and every idle kiosk shows it within a minute. Earlier visits keep the text they agreed to. A published text cannot be changed or removed. Leave an empty line between paragraphs; a single line break stays a line break.</p>
+<p class="note">A new version applies to every check-in after it is published. Idle kiosks display it within one minute. Earlier visits retain the version agreed to at check-in. A published version cannot be changed or deleted.</p>
+<p class="note">Separate paragraphs with a blank line; a single line break is preserved.</p>
 <form method="post" action="/admin/nda" class="stack wide" data-guard>
   <label class="full">Text <textarea name="text" rows="16" required>{{.Draft}}</textarea></label>
-  <button class="primary" data-confirm="Publish this text? Guests agree to it from now on, and a published text cannot be changed or removed.">{{icon "agreement"}}<span>Publish</span></button>
+  <button class="primary" data-confirm="Publish this NDA version? It applies to every check-in from now on and cannot be changed or deleted.">{{icon "agreement"}}<span>Publish</span></button>
 </form>
 </section>
 
@@ -39,7 +40,7 @@
 <div class="scroll">
 <table>
   <thead>
-    <tr><th>Version</th><th>Published</th><th>By</th><th>SHA-256</th></tr>
+    <tr><th>Version</th><th>Published</th><th>Published by</th><th>SHA-256</th></tr>
   </thead>
   <tbody>
     {{range .History}}

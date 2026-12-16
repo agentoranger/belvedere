@@ -136,11 +136,11 @@ func TestEverythingIsOffUntilAnAdminTurnsItOn(t *testing.T) {
 	if f.Due(start) || f.Failed() || !f.Last().At.IsZero() || f.PublicKey() != "" || f.HostKeys() != nil || f.HasPassword() {
 		t.Error("a new install is not quiet")
 	}
-	if got := f.Notice(); got != "Backups are disabled. Visit records are stored locally only." {
+	if got := f.Notice(); got != "Scheduled backups are disabled. Visit data is stored only on this server." {
 		t.Errorf("the notice: %q", got)
 	}
 	f.save(Settings{Schedule: Daily, Time: "02:00", Destination: Local, SSHPort: 22}, "")
-	if got := f.Notice(); got != "Visit records and backups are stored locally only." {
+	if got := f.Notice(); got != "Backups are stored only on this server. Configure an SSH or SMB destination on the Backups page." {
 		t.Errorf("the notice of a schedule without a destination: %q", got)
 	}
 	f.save(overSSH, "")
@@ -167,13 +167,13 @@ func TestSaveRefusesWhatIsOutsideTheAllowList(t *testing.T) {
 		set    func(*Settings, string)
 		folder bool
 	}{
-		{"SSH host", overSSH, func(s *Settings, v string) { s.SSHHost = v }, false},
-		{"SSH user", overSSH, func(s *Settings, v string) { s.SSHUser = v }, false},
+		{"SSH hostname", overSSH, func(s *Settings, v string) { s.SSHHost = v }, false},
+		{"SSH username", overSSH, func(s *Settings, v string) { s.SSHUser = v }, false},
 		{"SSH folder", overSSH, func(s *Settings, v string) { s.SSHFolder = v }, true},
 		{"SMB server", overSMB, func(s *Settings, v string) { s.SMBServer = v }, false},
 		{"SMB share", overSMB, func(s *Settings, v string) { s.SMBShare = v }, false},
 		{"SMB folder", overSMB, func(s *Settings, v string) { s.SMBFolder = v }, true},
-		{"SMB user", overSMB, func(s *Settings, v string) { s.SMBUser = v }, false},
+		{"SMB username", overSMB, func(s *Settings, v string) { s.SMBUser = v }, false},
 		{"SMB domain", overSMB, func(s *Settings, v string) { s.SMBDomain = v }, false},
 	}
 	f := setup(t)

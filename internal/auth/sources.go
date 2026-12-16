@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
-	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -145,7 +144,8 @@ type Options struct {
 	// Redirect returns this service's /admin/callback, as registered. It is
 	// asked at every use, so it follows the public address; nil is none.
 	Redirect func() string
-	// Client makes the requests to Entra ID; one with a timeout when nil.
+	// Client makes the requests to Entra ID; the one every call to Microsoft
+	// is made with when nil.
 	Client *http.Client
 }
 
@@ -186,7 +186,7 @@ func New(o Options) (*Sources, error) {
 		s.redirect = func() string { return "" }
 	}
 	if s.client == nil {
-		s.client = &http.Client{Timeout: 15 * time.Second}
+		s.client = m365.NewClient()
 	}
 	s.settings.LDAP.Port = PortLDAPS
 	if err := s.root.MkdirAll(home, 0o700); err != nil {
@@ -276,14 +276,14 @@ func (s *Sources) Save(settings Settings, password string) error {
 	defer s.saving.Unlock()
 	settings = settings.tidy()
 	if len(password) > 1024 || !utf8.ValidString(password) || strings.ContainsFunc(password, unicode.IsControl) {
-		return Problem("A password must be one line of at most 1,024 characters.")
+		return Problem("Active Directory: Bind password must be a single line of at most 1,024 characters.")
 	}
 	// The authority's certificate is taken as it comes out of any tool, with
 	// its line endings and its bag attributes, and stored as plain PEM.
 	if settings.LDAP.CA != "" {
 		clean, _, err := certs.Authorities([]byte(settings.LDAP.CA), time.Now())
 		if err != nil {
-			return Problem("Active Directory: LDAPS requires the certificate of the authority that signed the server's. " + err.Error())
+			return Problem("Active Directory: Invalid CA certificate. " + err.Error())
 		}
 		settings.LDAP.CA = strings.TrimSpace(clean)
 	}
@@ -292,7 +292,7 @@ func (s *Sources) Save(settings Settings, password string) error {
 	}
 	// Turned on, Entra ID has to have something to be reached through.
 	if settings.OIDC.On && !s.Registered() {
-		return Problem("Entra ID: set up the registration on the Microsoft 365 page first.")
+		return Problem("Entra ID: The app registration is not configured. Configure it on the Microsoft 365 page.")
 	}
 	if password != "" {
 		if err := s.write(passwordFile, []byte(password)); err != nil {
@@ -351,69 +351,59 @@ func (s Settings) tidy() Settings {
 	return s
 }
 
-var hostName = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
-
 // check says what is wrong with the settings. A source that is off may be
 // half filled in: only what is on has to be whole.
 func (s Settings) check(hasPassword bool) error {
 	if o := s.OIDC; o.On {
 		switch {
 		case !m365.Identifier(o.AdminGroup):
-			return Problem("Entra ID: the Administrators' group is required, by its object ID: 32 letters and digits in five groups.")
+			return Problem("Entra ID: Administrators group object ID is required, in the form 00000000-0000-0000-0000-000000000000.")
 		case o.HostGroup != "" && !m365.Identifier(o.HostGroup):
-			return Problem("Entra ID: the Hosts' group must be an object ID.")
+			return Problem("Entra ID: Hosts group object ID must be a valid object ID.")
 		case o.HostGroup == o.AdminGroup:
-			return Problem("Entra ID: the two groups must differ.")
+			return Problem("Entra ID: Administrators group and Hosts group must be different groups.")
 		}
 		for site, group := range o.Suggest {
 			if !m365.Identifier(group) {
-				return Problem("Entra ID: the group suggested at " + site + " must be an object ID.")
+				return Problem("Entra ID: Suggestion group object ID for " + site + " must be a valid object ID.")
 			}
 		}
 	}
 	if l := s.LDAP; l.On {
 		switch {
-		case !hostName.MatchString(l.Host):
-			return Problem("Active Directory: the server name is required, as on its certificate.")
-		case l.Secondary != "" && !hostName.MatchString(l.Secondary):
-			return Problem("Active Directory: the secondary server must be a server name, as on its certificate.")
+		case !certs.HostName(l.Host):
+			return Problem("Active Directory: A valid hostname is required.")
+		case l.Secondary != "" && !certs.HostName(l.Secondary):
+			return Problem("Active Directory: Secondary hostname must be a valid hostname.")
 		case strings.EqualFold(l.Secondary, l.Host):
-			return Problem("Active Directory: the secondary server must differ from the first.")
+			return Problem("Active Directory: Secondary hostname must differ from the hostname.")
 		case l.Port < 1 || l.Port > 65535:
-			return Problem("Active Directory: the port must be between 1 and 65535.")
-		case !l.Plain && !certificates(l.CA):
-			return Problem("Active Directory: LDAPS requires the certificate of the authority that signed the server's, as PEM.")
+			return Problem("Active Directory: Port must be between 1 and 65535.")
+		case !l.Plain && !certs.Readable(l.CA):
+			return Problem("Active Directory: CA certificate (PEM) is required for LDAPS.")
 		case !distinguished(l.BindDN):
-			return Problem("Active Directory: the reading account's distinguished name is required, such as CN=svc-visitor,OU=Service,DC=example,DC=com.")
+			return Problem("Active Directory: Bind DN is required, for example CN=svc-visitor,OU=Service,DC=example,DC=com.")
 		case !hasPassword:
-			return Problem("Active Directory: the reading account's password is required.")
+			return Problem("Active Directory: Bind password is required.")
 		case !distinguished(l.BaseDN):
-			return Problem("Active Directory: the search base's distinguished name is required, such as DC=example,DC=com.")
+			return Problem("Active Directory: Base DN is required, for example DC=example,DC=com.")
 		case !distinguished(l.AdminGroup):
-			return Problem("Active Directory: the Administrators' group must be a distinguished name.")
+			return Problem("Active Directory: Administrators group DN must be a valid distinguished name.")
 		case l.HostGroup != "" && !distinguished(l.HostGroup):
-			return Problem("Active Directory: the Hosts' group must be a distinguished name.")
+			return Problem("Active Directory: Hosts group DN must be a valid distinguished name.")
 		case strings.EqualFold(l.HostGroup, l.AdminGroup):
-			return Problem("Active Directory: the two groups must differ.")
+			return Problem("Active Directory: Administrators group and Hosts group must be different groups.")
 		}
 		for site, group := range l.Suggest {
 			if !distinguished(group) {
-				return Problem("Active Directory: the group suggested at " + site + " must be a distinguished name.")
+				return Problem("Active Directory: Suggestion group DN for " + site + " must be a valid distinguished name.")
 			}
 		}
 	}
 	if len(s.LDAP.CA) > 64<<10 {
-		return Problem("Active Directory: the authority certificate is too large.")
+		return Problem("Active Directory: CA certificate is too large.")
 	}
 	return nil
-}
-
-// certificates reports whether a text holds a certificate that can be read.
-// What is saved here is what certs made of a paste, so this guards a
-// settings file that was edited by hand.
-func certificates(text string) bool {
-	_, err := certs.ReadChain([]byte(text))
-	return err == nil
 }
 
 // distinguished reports whether a text is a distinguished name.

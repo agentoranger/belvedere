@@ -95,7 +95,7 @@ func TestTeamsTakesANotificationForAPersonTheAppIsInstalledFor(t *testing.T) {
 		t.Errorf("without a Teams address: %v", err)
 	}
 	settings.Teams = "teams.example.com"
-	if problem, ok := errors.AsType[Problem](f.service.Save(settings)); !ok || !strings.Contains(string(problem), "Teams address starts with https://") {
+	if problem, ok := errors.AsType[Problem](f.service.Save(settings)); !ok || !strings.Contains(string(problem), "Teams endpoint must be an https:// URL") {
 		t.Errorf("a Teams address that is none: %v", problem)
 	}
 	// The clouds in the list have theirs.

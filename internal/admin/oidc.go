@@ -30,13 +30,13 @@ func (h *Handler) notSignedIn(w http.ResponseWriter, r *http.Request, code int, 
 
 func (h *Handler) providerDown(w http.ResponseWriter, r *http.Request, err error) {
 	web.Note(r.Context(), slog.String("error", err.Error()))
-	h.notSignedIn(w, r, http.StatusServiceUnavailable, "Microsoft sign-in is unavailable. Try again, or use a local account.")
+	h.notSignedIn(w, r, http.StatusServiceUnavailable, "Microsoft sign-in is unavailable. Try again later or sign in with a local account.")
 }
 
 // sourceOff answers a sign-in through Entra ID while that source is off.
 func (h *Handler) sourceOff(w http.ResponseWriter, r *http.Request) {
 	web.Note(r.Context(), slog.String("refused", "sign-in through Entra ID is off"))
-	h.notSignedIn(w, r, http.StatusNotFound, "Microsoft sign-in is turned off.")
+	h.notSignedIn(w, r, http.StatusNotFound, "Microsoft sign-in is disabled.")
 }
 
 // login starts the sign-in through Entra ID. The state, the nonce and the
@@ -97,8 +97,8 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, auth.ErrNoRole):
 		web.Note(ctx, slog.String("admin", id.Name), slog.String("refused", "in neither group"))
-		h.say(w, r, http.StatusForbidden, store.User{}, "Not Allowed",
-			message{Text: "Your account has no role in " + brand.Name + ".", Link: "/admin/login", LinkText: "Sign in"})
+		h.say(w, r, http.StatusForbidden, store.User{}, "Access Denied",
+			message{Text: "Your account is not assigned a role in " + brand.Name + ".", Link: "/admin/login", LinkText: "Sign in"})
 		return
 	case err != nil:
 		h.providerDown(w, r, err)
@@ -114,7 +114,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	noteJoined(ctx, joined)
 	if user.Disabled {
 		web.Note(ctx, slog.String("refused", "the account is disabled"))
-		h.say(w, r, http.StatusForbidden, store.User{}, "Not Allowed",
+		h.say(w, r, http.StatusForbidden, store.User{}, "Access Denied",
 			message{Text: "Your account is disabled in " + brand.Name + ".", Link: "/admin/login", LinkText: "Sign in"})
 		return
 	}

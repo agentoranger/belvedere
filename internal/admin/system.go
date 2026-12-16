@@ -131,8 +131,8 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 	// Nobody locks themselves out: the names are taken only from a browser
 	// that reached this page under one of them.
 	if clean.Restrict && !slices.Contains(clean.Names, hostOf(r)) {
-		refuse("Not saved. This page was opened as " + hostOf(r) + ", which is not one of the names. Add " +
-			hostOf(r) + " to the names, or open this page under one of them.")
+		refuse("Settings not saved. This page was opened as " + hostOf(r) + ", which is not a listed hostname. Add " +
+			hostOf(r) + " to the list, or open this page under a listed hostname.")
 		return
 	}
 	err = h.system.SaveWeb(clean)
@@ -145,7 +145,7 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 		return
 	}
 	changed(r, "web server")
-	said := "Settings saved. The web server restarts within a minute. " +
+	said := "Settings saved. The web server restarts within one minute. " +
 		"If it fails to start, the previous settings are restored."
 	if leaf, _ := h.system.Served(); leaf != nil && clean.Restrict {
 		var bare []string
@@ -155,7 +155,7 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 			}
 		}
 		if len(bare) > 0 {
-			said += " The certificate does not cover " + strings.Join(bare, ", ") + ", so browsers will warn there."
+			said += " The certificate does not cover " + strings.Join(bare, ", ") + ". Browsers display a security warning for these hostnames."
 		}
 	}
 	h.reply(w, r, http.StatusOK, "web", user, h.webData(r, clean), said)
@@ -223,7 +223,7 @@ func (h *Handler) offer(w http.ResponseWriter, r *http.Request, user store.User,
 		return false
 	}
 	changed(r, "certificate "+certs.Describe(bundle.Leaf, bundle.Chain).Fingerprint)
-	said := append([]string{what, "The web server restarts within a minute."}, notes...)
+	said := append([]string{what, "The web server restarts within one minute."}, notes...)
 	h.reply(w, r, http.StatusOK, "certificate", user, h.certificateData(r), strings.Join(said, " "))
 	return true
 }
@@ -237,7 +237,7 @@ func (h *Handler) uploadCertificate(w http.ResponseWriter, r *http.Request, user
 	}
 	form, err := newUpload(r)
 	if err != nil {
-		refuse(http.StatusBadRequest, "The upload could not be read. Try again.")
+		refuse(http.StatusBadRequest, "Unable to read the upload. Try again.")
 		return
 	}
 	var files [][]byte
@@ -352,7 +352,7 @@ func (h *Handler) dropRequest(w http.ResponseWriter, r *http.Request, user store
 func (h *Handler) downloadRequest(w http.ResponseWriter, r *http.Request, user store.User) {
 	request, _, ok := h.system.Pending()
 	if !ok {
-		h.say(w, r, http.StatusNotFound, user, "No CSR", message{Text: "No CSR is pending.", Link: CertificatePath, LinkText: "Back to the certificate"})
+		h.say(w, r, http.StatusNotFound, user, "No CSR", message{Text: "No CSR is pending.", Link: CertificatePath, LinkText: "Back to TLS Certificate"})
 		return
 	}
 	w.Header().Set("Content-Type", "application/pkcs10")
@@ -480,7 +480,7 @@ func (h *Handler) saveUpdates(w http.ResponseWriter, r *http.Request, user store
 	changed(r, "update schedule")
 	said := "Schedule saved."
 	if !wanted.Automatic {
-		said = "Automatic updates are off. Nothing updates, system packages included, until Update now is pressed."
+		said = "Automatic updates disabled. No updates are installed, including security updates, until Update now is selected."
 	}
 	h.reply(w, r, http.StatusOK, "updates", user, h.updatesData(h.system.Request().Updates), said)
 }
@@ -490,17 +490,17 @@ func (h *Handler) saveUpdates(w http.ResponseWriter, r *http.Request, user store
 // Updates page then follows it. While one is under way a second is not asked
 // for: it would only start when the first is done.
 func (h *Handler) updateNow(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.startRun(w, r, user, h.system.UpdateNow, "update now", "Update started. This page shows its progress.")
+	h.startRun(w, r, user, h.system.UpdateNow, "update now", "Update started. Progress is displayed on this page.")
 }
 
 func (h *Handler) checkForUpdates(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.startRun(w, r, user, h.system.CheckNow, "check for updates", "Checking for updates. This page shows the progress.")
+	h.startRun(w, r, user, h.system.CheckNow, "check for updates", "Update check started. Progress is displayed on this page.")
 }
 
 func (h *Handler) startRun(w http.ResponseWriter, r *http.Request, user store.User, ask func() error, what, said string) {
 	code := http.StatusOK
 	if h.system.Progress(h.now()).Busy {
-		code, said = http.StatusConflict, "A run is already in progress."
+		code, said = http.StatusConflict, "An update or update check is already in progress."
 	} else if err := ask(); errors.Is(err, system.ErrNewer) {
 		code, said = http.StatusConflict, err.Error()
 	} else if err != nil {
@@ -570,7 +570,7 @@ func (h *Handler) saveDatabase(w http.ResponseWriter, r *http.Request, user stor
 		return
 	}
 	changed(r, "database tuning")
-	h.showDatabase(w, r, user, http.StatusOK, "Settings saved. They apply at the next service restart.", nil)
+	h.showDatabase(w, r, user, http.StatusOK, "Settings saved. Changes take effect when the service restarts.", nil)
 }
 
 func (h *Handler) maintainDatabase(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -597,9 +597,9 @@ func (h *Handler) maintainDatabase(w http.ResponseWriter, r *http.Request, user 
 // again, which is when a new tuning takes effect.
 func (h *Handler) restartService(w http.ResponseWriter, r *http.Request, user store.User) {
 	changed(r, "restart")
-	h.say(w, r, http.StatusAccepted, user, "The Service Is Restarting", message{
-		Text: "It will be back in a few seconds. Sessions and kiosks are not affected.",
-		Link: "/admin/database", LinkText: "Back to the database",
+	h.say(w, r, http.StatusAccepted, user, "Service Restarting", message{
+		Text: "The service is restarting and will be available in a few seconds. Sessions and kiosks are not affected.",
+		Link: "/admin/database", LinkText: "Back to Database",
 	})
 	h.restart()
 }

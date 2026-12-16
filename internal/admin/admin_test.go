@@ -429,7 +429,7 @@ func TestTheSignInPage(t *testing.T) {
 	for _, want := range []string{`<body class="door">`, `/bridge-panel.svg" alt="Belvedere. At your service" width="640" height="840">`,
 		`<h1>Staff Sign-in</h1></hgroup>`, `<title>Staff Sign-in - `,
 		`<label>Username <input name="name"`, `autocomplete="username"`, `autocomplete="current-password"`,
-		`<label><span>Authenticator code <small>(if required)</small></span>`, `autocomplete="one-time-code"`} {
+		`<label><span>Verification code <small>(if required)</small></span>`, `autocomplete="one-time-code"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %s", want)
 		}
@@ -878,7 +878,7 @@ func TestSearch(t *testing.T) {
 				t.Errorf("%s: %s listed is %v", target, name, got)
 			}
 		}
-		if len(want) == 0 && !strings.Contains(body, "No visits match") {
+		if len(want) == 0 && !strings.Contains(body, "No matching visits") {
 			t.Errorf("%s: no word that nothing matched", target)
 		}
 	}
@@ -919,10 +919,10 @@ func TestTheVisitRecord(t *testing.T) {
 		"Jane Doe of Acme agreed to NDA version 1 at NYC on Dec 10, 2026, 12:00:00 PM EST.",
 		"<p>Keep it confidential.</p>", "<p>All of it.</p>",
 		f.nda.SHA256, "first@example.com",
-		"guest@example.org", "Sam Host", "Meeting", "Front lobby (kiosk 1)",
+		"guest@example.org", "Sam Host", "Meeting", "Front lobby (Kiosk 1)",
 		"Checked out, Dec 10, 2026, 2:00:00 PM EST",
 		record.Events[0].RowHash, record.Events[1].RowHash, record.Events[0].DetailDigest,
-		"Checked in and agreed to the NDA",
+		"Checked in; agreed to the NDA",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the record lacks %q", want)
@@ -949,7 +949,7 @@ func TestTheVisitRecord(t *testing.T) {
 	if strings.Contains(purged, "Jane") || strings.Contains(purged, "Acme") || strings.Contains(purged, "guest@example.org") {
 		t.Errorf("a purged record names the guest: %s", purged)
 	}
-	for _, want := range []string{"A guest whose details were since purged agreed to NDA version 1", "Details purged at the end of the retention period", record.Events[0].RowHash} {
+	for _, want := range []string{"A guest (details purged) agreed to NDA version 1", "Guest details purged (retention period ended)", record.Events[0].RowHash} {
 		if !strings.Contains(purged, want) {
 			t.Errorf("the purged record lacks %q", want)
 		}
@@ -1042,7 +1042,7 @@ func TestTheAgreementsHeadingIsSet(t *testing.T) {
 		t.Error("the kiosks are not told of the heading")
 	}
 	if w := f.request("POST", "/admin/nda/heading", session, url.Values{"heading": {strings.Repeat("a", 81)}}); w.Code != http.StatusBadRequest ||
-		!strings.Contains(w.Body.String(), `role="alert">The heading must be at most 80 characters.`) {
+		!strings.Contains(w.Body.String(), `role="alert">Heading must be at most 80 characters.`) {
 		t.Errorf("a heading that is too long: %d", w.Code)
 	}
 	if w := f.request("POST", "/admin/nda/heading", session, url.Values{"heading": {" "}}); w.Code != http.StatusOK || f.settings.Get().Heading != settings.DefaultHeading {
@@ -1057,13 +1057,13 @@ func TestPublishingAnNDAText(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 	page := f.request("GET", "/admin/nda", session, nil).Body.String()
-	if !strings.Contains(page, "Current Version: 1") || !strings.Contains(page, "<p>All of it.</p>") || !strings.Contains(page, f.nda.SHA256) {
+	if !strings.Contains(page, "NDA Version 1 (Current)") || !strings.Contains(page, "<p>All of it.</p>") || !strings.Contains(page, f.nda.SHA256) {
 		t.Errorf("the page: %s", page)
 	}
 
 	refused := map[string]string{
-		"   \r\n ": "The text cannot be empty",
-		"Keep it confidential.\r\n\r\nAll of it.\r\n": "This text is already published",
+		"   \r\n ": "Text is required",
+		"Keep it confidential.\r\n\r\nAll of it.\r\n": "This text is already the current NDA version",
 	}
 	for text, want := range refused {
 		w := f.request("POST", "/admin/nda", session, url.Values{"text": {text}})
@@ -1074,7 +1074,7 @@ func TestPublishingAnNDAText(t *testing.T) {
 
 	f.now = start.Add(10 * time.Minute)
 	w := f.request("POST", "/admin/nda", session, url.Values{"text": {"  A newer text.\r\n\r\n<i>Second</i> paragraph.  "}})
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Version 2 published.`) {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">NDA version 2 published.`) {
 		t.Fatalf("publish: %d %s", w.Code, w.Body)
 	}
 	current, err := f.store.CurrentNDA(t.Context())
@@ -1082,7 +1082,7 @@ func TestPublishingAnNDAText(t *testing.T) {
 		t.Errorf("stored: %+v, %v", current, err)
 	}
 	page = f.request("GET", "/admin/nda", session, nil).Body.String()
-	for _, want := range []string{"Current Version: 2", "&lt;i&gt;Second&lt;/i&gt; paragraph.", "first@example.com", "admin@example.com", f.nda.SHA256, current.SHA256} {
+	for _, want := range []string{"NDA Version 2 (Current)", "&lt;i&gt;Second&lt;/i&gt; paragraph.", "first@example.com", "admin@example.com", f.nda.SHA256, current.SHA256} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q", want)
 		}
@@ -1092,7 +1092,7 @@ func TestPublishingAnNDAText(t *testing.T) {
 	}
 	// A text over the request limit is refused whole, not cut.
 	long := f.request("POST", "/admin/nda", session, url.Values{"text": {strings.Repeat("a", web.MaxBody)}})
-	if long.Code != http.StatusRequestEntityTooLarge || !strings.Contains(long.Body.String(), "Nothing Was Changed") {
+	if long.Code != http.StatusRequestEntityTooLarge || !strings.Contains(long.Body.String(), "No Changes Saved") {
 		t.Errorf("a text over the limit: %d", long.Code)
 	}
 	if list, _ := f.store.NDAs(t.Context()); len(list) != 2 {
@@ -1112,7 +1112,7 @@ func TestKiosks(t *testing.T) {
 	code := found[1]
 	// The code is on that one answer and nowhere after it.
 	list := f.request("GET", "/admin/kiosks", session, nil).Body.String()
-	if strings.Contains(list, code) || strings.Contains(f.logs.String(), code) || !strings.Contains(list, "Waiting for its code until Dec 10, 2026, 11:10:00 AM CST") {
+	if strings.Contains(list, code) || strings.Contains(f.logs.String(), code) || !strings.Contains(list, "Pending enrollment (code expires Dec 10, 2026, 11:10:00 AM CST)") {
 		t.Errorf("the list: %s", list)
 	}
 	token, err := f.store.Enroll(t.Context(), code, f.now)
@@ -1175,16 +1175,16 @@ func TestVerifyAndTheAlertBanner(t *testing.T) {
 		w := f.request("POST", "/admin/verify", session, form)
 		return w.Code, w.Body.String()
 	}
-	if code, body := verify(url.Values{}); code != http.StatusOK || !strings.Contains(body, "The record is whole: 4 events") {
+	if code, body := verify(url.Values{}); code != http.StatusOK || !strings.Contains(body, "Verification succeeded. 4 events checked") {
 		t.Errorf("verify: %d %s", code, body)
 	}
-	if code, body := verify(url.Values{"seq": {"3"}, "hash": {" " + strings.ToUpper(head.Hash) + " "}}); code != http.StatusOK || !strings.Contains(body, "It still contains the recorded head") {
+	if code, body := verify(url.Values{"seq": {"3"}, "hash": {" " + strings.ToUpper(head.Hash) + " "}}); code != http.StatusOK || !strings.Contains(body, "The recorded chain head is present") {
 		t.Errorf("verify against a recorded head: %d %s", code, body)
 	}
 	for _, form := range []url.Values{
 		{"seq": {"2"}}, {"hash": {head.Hash}}, {"seq": {"two"}, "hash": {head.Hash}}, {"seq": {"2"}, "hash": {"xyz"}}, {"seq": {"0"}, "hash": {head.Hash}},
 	} {
-		if code, body := verify(form); code != http.StatusBadRequest || !strings.Contains(body, "Enter an event number") {
+		if code, body := verify(form); code != http.StatusBadRequest || !strings.Contains(body, "Enter both a sequence number") {
 			t.Errorf("%v: %d", form, code)
 		}
 	}
@@ -1196,7 +1196,7 @@ func TestVerifyAndTheAlertBanner(t *testing.T) {
 	// cut short since, or so this recorded head says.
 	wrong := strings.Repeat("ab", 32)
 	code, body := verify(url.Values{"seq": {"2"}, "hash": {wrong}})
-	if code != http.StatusOK || !strings.Contains(body, "The record failed verification: 1 problem in 4 events") || !strings.Contains(body, "does not contain the recorded head 2 "+wrong) {
+	if code != http.StatusOK || !strings.Contains(body, "Verification failed. 1 problem found in 4 events") || !strings.Contains(body, "Recorded chain head not found (event 2, hash "+wrong) {
 		t.Errorf("verify against a head that is not there: %d %s", code, body)
 	}
 	if list := f.alerts.List(); len(list) != 1 || list[0] != web.ChainBroken {
@@ -1204,7 +1204,7 @@ func TestVerifyAndTheAlertBanner(t *testing.T) {
 	}
 	// The banner is on every page, in words, and only for a signed-in admin.
 	for _, target := range []string{"/admin/visits", "/admin/nda", "/admin/kiosks", "/admin/verify", "/admin/backup"} {
-		if page := f.request("GET", target, session, nil).Body.String(); !strings.Contains(page, `class="alert"`) || !strings.Contains(page, "The record failed verification. Run Verify") {
+		if page := f.request("GET", target, session, nil).Body.String(); !strings.Contains(page, `class="alert"`) || !strings.Contains(page, "The visit log failed verification. See the Visit Log Integrity page") {
 			t.Errorf("%s shows no banner", target)
 		}
 	}
@@ -1221,7 +1221,7 @@ func TestVerifyAndTheAlertBanner(t *testing.T) {
 
 	// A Verify that passes clears the alert.
 	session = f.signIn()
-	if _, body := verify(url.Values{}); !strings.Contains(body, "The record is whole") {
+	if _, body := verify(url.Values{}); !strings.Contains(body, "Verification succeeded") {
 		t.Errorf("verify: %s", body)
 	}
 	if slices.Contains(f.alerts.List(), web.ChainBroken) {

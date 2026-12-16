@@ -61,12 +61,12 @@ func TestWhereTheLogGoesIsStored(t *testing.T) {
 		to   Syslog
 		want string
 	}{
-		"a way that is none":        {Syslog{Way: "smoke", Host: "logs.example.com"}, "Syslog: choose TLS, TCP or UDP."},
-		"no collector":              {Syslog{Way: TLS}, "Syslog: the collector's name is required, as on its certificate."},
-		"a name that is none":       {Syslog{Way: TCP, Host: "logs example"}, "Syslog: the collector's name is required, as on its certificate."},
-		"a name with an option":     {Syslog{Way: TCP, Host: "-logs"}, "Syslog: the collector's name is required, as on its certificate."},
-		"a port that is none":       {Syslog{Way: UDP, Host: "logs.example.com", Port: 70000}, "Syslog: the port must be between 1 and 65535."},
-		"an authority that is none": {Syslog{Way: TLS, Host: "logs.example.com", CA: "not a certificate"}, "Syslog: the authority's certificate was not taken."},
+		"a way that is none":        {Syslog{Way: "smoke", Host: "logs.example.com"}, "Syslog: Protocol is required. Select TLS, TCP, or UDP."},
+		"no collector":              {Syslog{Way: TLS}, "Syslog: A valid hostname is required."},
+		"a name that is none":       {Syslog{Way: TCP, Host: "logs example"}, "Syslog: A valid hostname is required."},
+		"a name with an option":     {Syslog{Way: TCP, Host: "-logs"}, "Syslog: A valid hostname is required."},
+		"a port that is none":       {Syslog{Way: UDP, Host: "logs.example.com", Port: 70000}, "Syslog: Port must be between 1 and 65535."},
+		"an authority that is none": {Syslog{Way: TLS, Host: "logs.example.com", CA: "not a certificate"}, "Syslog: Invalid CA certificate."},
 	} {
 		err := s.Save(t.Context(), Settings{Syslog: c.to})
 		if problem, is := errors.AsType[Problem](err); !is || !strings.HasPrefix(string(problem), c.want) {

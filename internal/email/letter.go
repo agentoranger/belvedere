@@ -67,14 +67,14 @@ type Letter struct {
 // how a message looks where it is read.
 func Test() Letter {
 	return Letter{
-		Subject: "A test message from " + brand.Name,
-		Preview: "Email is set up and working.",
-		Heading: "Email is working",
+		Subject: "Test email from " + brand.Name,
+		Preview: "Email delivery is configured and working.",
+		Heading: "Email delivery is working",
 		Lines: []string{
-			"This is a test message. An Administrator sent it from the Notifications page to see that messages leave, and how they look where they are read.",
+			"This is a test email. An Administrator sent it from the Notifications page to verify email delivery and formatting.",
 		},
-		Facts: []Fact{{"Sent by", brand.Name}, {"Asked for", "A test from the Notifications page"}},
-		Note:  "Nothing needs to be done.",
+		Facts: []Fact{{"Sent by", brand.Name}, {"Reason", "Test from the Notifications page"}},
+		Note:  "No action is required.",
 	}
 }
 

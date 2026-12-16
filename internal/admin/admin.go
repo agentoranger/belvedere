@@ -382,12 +382,12 @@ func (h *Handler) signedIn(needs int, run func(http.ResponseWriter, *http.Reques
 			http.Redirect(w, r, "/admin/account", http.StatusSeeOther)
 		case needs == admin && !user.Administrator():
 			web.Note(r.Context(), slog.String("refused", "not an Administrator"))
-			h.say(w, r, http.StatusForbidden, user, "Not Allowed", message{Text: "This page is for Administrators only.", Link: "/admin/visits", LinkText: "Back to the visits"})
+			h.say(w, r, http.StatusForbidden, user, "Access Denied", message{Text: "This page requires the Administrator role.", Link: "/admin/visits", LinkText: "Back to Visits"})
 		case r.Method == http.MethodPost && !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") && r.ParseForm() != nil:
 			// A form that is cut short or larger than a form gets would read as
 			// one with every box empty and every switch off, and be saved as that.
 			web.Note(r.Context(), slog.String("refused", "the form did not arrive whole"))
-			h.say(w, r, http.StatusRequestEntityTooLarge, user, "Nothing Was Changed", message{Text: "The form was incomplete or too large. Go back and try again.", Link: "/admin/", LinkText: "Back to the start"})
+			h.say(w, r, http.StatusRequestEntityTooLarge, user, "No Changes Saved", message{Text: "The form submission was incomplete or exceeded the maximum size. Go back and try again.", Link: "/admin/", LinkText: "Back to Dashboard"})
 		default:
 			run(w, r, user)
 		}
@@ -458,16 +458,16 @@ type view struct {
 // The banner's words for each alert code but the directories', which names
 // the directory.
 var alertWords = map[string]string{
-	web.ChainBroken:             "The record failed verification. Run Verify for details.",
+	web.ChainBroken:             "The visit log failed verification. See the Visit Log Integrity page.",
 	web.UpdateFailed:            "The last update failed. See the Updates page.",
-	web.CertificateExpiring:     "The certificate expires within 30 days. Replace it on the TLS Certificate page.",
+	web.CertificateExpiring:     "The TLS certificate expires within 30 days. Replace it on the TLS Certificate page.",
 	web.BackupFailed:            "The last backup failed. See the Backups page.",
 	web.DefaultPassword:         "An Administrator account still has its initial password. It must be changed at the next sign-in.",
-	web.M365CertificateExpiring: "The Microsoft 365 certificate expires within 30 days. Make the next one on the Microsoft 365 page.",
-	web.MailFailed:              "A message could not be sent, and no email leaves until that is put right. Send a test message on the Notifications page to see why.",
-	web.TeamsFailed:             "A notification could not be sent to Teams, and none leaves until that is put right. Send a test notification on the Notifications page to see why.",
-	web.SyslogFailed:            "The collector of the log has taken no line for five minutes. See the Auditing page.",
-	web.SharePointFailed:        "SharePoint did not take a visit for the visitor log, and takes none until that is put right. See the Auditing page.",
+	web.M365CertificateExpiring: "The Microsoft 365 certificate expires within 30 days. Generate a new certificate on the Microsoft 365 page.",
+	web.MailFailed:              "Email delivery failed. No email is sent until delivery succeeds. Send a test email on the Notifications page for details.",
+	web.TeamsFailed:             "Teams notification delivery failed. No Teams notifications are sent until delivery succeeds. Send a test notification on the Notifications page for details.",
+	web.SyslogFailed:            "The syslog server has not accepted messages for five minutes. See the Auditing page.",
+	web.SharePointFailed:        "A visit could not be written to the SharePoint list. No visits are written to the list until the error is resolved. See the Auditing page.",
 }
 
 // AlertSays returns the banner's words for an alert, which are also the
@@ -480,7 +480,7 @@ func (h *Handler) AlertSays(code string) string {
 	if which == "" {
 		which = "a directory"
 	}
-	return "The last read of " + which + " failed, or a server did not answer. Sync directories on the Sign-in page to try again."
+	return "The last synchronization of " + which + " failed, or a server did not respond. Select Sync directories on the Authentication page to retry."
 }
 
 // render writes a page that was asked for, under the title the table of
@@ -530,7 +530,7 @@ func (h *Handler) show(w http.ResponseWriter, r *http.Request, code int, name, t
 	})
 	if err != nil {
 		web.Note(r.Context(), slog.String("error", err.Error()))
-		http.Error(w, "The page could not be shown.", http.StatusInternalServerError)
+		http.Error(w, "The page could not be displayed.", http.StatusInternalServerError)
 	}
 }
 
@@ -557,8 +557,8 @@ func (h *Handler) elsewhere(w http.ResponseWriter, r *http.Request, user store.U
 		return false
 	}
 	web.Note(r.Context(), slog.String("refused", "a download asked for by another site"))
-	h.say(w, r, http.StatusForbidden, user, "Not Allowed",
-		message{Text: "A download starts from these pages.", Link: "/admin/", LinkText: "Back to the start"})
+	h.say(w, r, http.StatusForbidden, user, "Access Denied",
+		message{Text: "Downloads must be started from the staff pages. Links from other sites are not accepted.", Link: "/admin/", LinkText: "Back to Dashboard"})
 	return true
 }
 
@@ -566,8 +566,8 @@ func (h *Handler) elsewhere(w http.ResponseWriter, r *http.Request, user store.U
 // that reach it are the service's own, the database's first of all.
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	web.Note(r.Context(), slog.String("error", err.Error()))
-	h.say(w, r, http.StatusInternalServerError, store.User{}, "Something Went Wrong",
-		message{Text: "The request could not be completed. See the service log for details.", Link: "/admin/", LinkText: "Back to the start"})
+	h.say(w, r, http.StatusInternalServerError, store.User{}, "Error",
+		message{Text: "The request could not be completed. See the service log for details.", Link: "/admin/", LinkText: "Back to Dashboard"})
 }
 
 // site returns the site with the given code.

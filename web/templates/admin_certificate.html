@@ -17,7 +17,7 @@
 </dl>
 {{if not $.Covered}}<p class="problem">This certificate does not cover <code>{{$.Here}}</code>. Browsers display a security warning.</p>{{end}}
 {{else}}
-<p class="note">No certificate has been read yet. The active certificate is displayed here within a minute.</p>
+<p class="note">No certificate has been read yet. The active certificate is displayed here within one minute.</p>
 {{end}}
 </section>
 
@@ -36,7 +36,7 @@
 <section class="card">
 <h2>Certificate Signing Request (CSR)</h2>
 {{if .Pending}}
-<p class="note">Submit this CSR to your certificate authority, then import the issued certificate. The private key is stored locally and does not need to be uploaded.</p>
+<p class="note">Submit this CSR to the certificate authority, then import the issued certificate. The private key is stored locally and does not need to be uploaded.</p>
 <textarea id="request" rows="10" readonly spellcheck="false" aria-label="CSR">{{.Pending}}</textarea>
 <div class="filters">
   <a class="button" href="/admin/certificate/request.csr">{{icon "download"}}<span>Download CSR</span></a>
@@ -44,7 +44,7 @@
   <form method="post" action="/admin/certificate/request/remove"><button data-confirm="Discard the CSR? Its private key is deleted, and a certificate issued for it can no longer be imported.">{{icon "deny"}}<span>Discard CSR</span></button></form>
 </div>
 {{else}}
-<p class="note">Generate a private key and a CSR. The private key is stored locally. Submit the CSR to your certificate authority, then import the issued certificate.</p>
+<p class="note">Generate a private key and a CSR. The private key is stored locally. Submit the CSR to the certificate authority, then import the issued certificate.</p>
 <form method="post" action="/admin/certificate/request" class="stack wide">
   <label>Hostnames and IP addresses (one per line)
     <textarea name="names" rows="3" maxlength="4096" spellcheck="false" autocomplete="off">{{.Names}}</textarea></label>
@@ -61,7 +61,7 @@
 
 <section class="card">
 <h2>Self-Signed Certificate</h2>
-<p class="note">Generate a self-signed certificate valid for two years. Browsers will display a security warning until the certificate is trusted.</p>
+<p class="note">Generate a self-signed certificate valid for two years. Browsers display a security warning until the certificate is trusted.</p>
 <form method="post" action="/admin/certificate/self" class="stack wide">
   <label>Hostnames and IP addresses (one per line)
     <textarea name="names" rows="3" maxlength="4096" spellcheck="false" autocomplete="off">{{.Names}}</textarea></label>

@@ -50,10 +50,10 @@ func (h *Handler) kiosksData(r *http.Request) (kiosksPage, error) {
 		case !k.EnrolledAt.IsZero():
 			row.State = "Enrolled " + h.when(k.Site, k.EnrolledAt)
 		case k.CodeExpiresAt.After(now):
-			row.State = "Waiting for its code until " + h.when(k.Site, k.CodeExpiresAt)
+			row.State = "Pending enrollment (code expires " + h.when(k.Site, k.CodeExpiresAt) + ")"
 			page.Waiting = true
 		default:
-			row.State = "Its code expired unused"
+			row.State = "Enrollment code expired"
 		}
 		page.Rows = append(page.Rows, row)
 	}
@@ -88,10 +88,10 @@ func (h *Handler) createKiosk(w http.ResponseWriter, r *http.Request, user store
 	name, ok := visit.Line(r.PostFormValue("label"))
 	switch {
 	case !known:
-		h.showKiosks(w, r, user, http.StatusBadRequest, "Choose a site.", nil)
+		h.showKiosks(w, r, user, http.StatusBadRequest, "Select a site.", nil)
 		return
 	case !ok || name == "" || utf8.RuneCountInString(name) > maxLabel:
-		h.showKiosks(w, r, user, http.StatusBadRequest, "The label must be 1 to 50 characters.", nil)
+		h.showKiosks(w, r, user, http.StatusBadRequest, "Label must be 1 to 50 characters.", nil)
 		return
 	}
 	k, code, err := h.store.CreateKiosk(r.Context(), site.Code, name, h.now())
@@ -100,7 +100,7 @@ func (h *Handler) createKiosk(w http.ResponseWriter, r *http.Request, user store
 		return
 	}
 	web.Note(r.Context(), slog.Int64("kiosk", k.ID))
-	h.showKiosks(w, r, user, http.StatusOK, "Kiosk registered. Its enrollment code is below.", func(p *kiosksPage) {
+	h.showKiosks(w, r, user, http.StatusOK, "Kiosk registered. The enrollment code is displayed below.", func(p *kiosksPage) {
 		p.Code, p.CodeSite, p.CodeLabel = code, site.Code, name
 	})
 }
@@ -112,10 +112,10 @@ func (h *Handler) revokeKiosk(w http.ResponseWriter, r *http.Request, user store
 		web.Note(r.Context(), slog.Int64("kiosk", id))
 		err = h.store.RevokeKiosk(r.Context(), id, h.now())
 	}
-	status, said := http.StatusOK, "Kiosk revoked. Its device can no longer connect."
+	status, said := http.StatusOK, "Kiosk revoked. The device can no longer connect."
 	switch {
 	case errors.Is(err, store.ErrNotFound) || errors.Is(err, strconv.ErrSyntax) || errors.Is(err, strconv.ErrRange):
-		status, said = http.StatusNotFound, "That kiosk does not exist or is already revoked."
+		status, said = http.StatusNotFound, "Kiosk not found or already revoked."
 	case err != nil:
 		h.fail(w, r, err)
 		return

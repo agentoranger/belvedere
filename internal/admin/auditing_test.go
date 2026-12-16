@@ -52,23 +52,23 @@ func TestTheLogIsForwardedAsTheAuditingPageSays(t *testing.T) {
 	}
 
 	page := f.request("GET", "/admin/auditing", session, nil).Body.String()
-	for _, want := range []string{"<h1>Auditing</h1>", `href="/admin/auditing"`, `<option value="">Nowhere: forwarding is off</option>`, `<option value="tls">Over TLS, port 6514 (recommended)</option>`, "<h2>Syslog</h2>"} {
+	for _, want := range []string{"<h1>Auditing</h1>", `href="/admin/auditing"`, `<option value="">Disabled</option>`, `<option value="tls">TLS (port 6514, recommended)</option>`, "<h2>Syslog Forwarding</h2>"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
-	if strings.Contains(page, "The collector") || strings.Contains(page, "No encryption") {
+	if strings.Contains(page, "Status:") || strings.Contains(page, "Not connected since") || strings.Contains(page, "Encryption is disabled") {
 		t.Errorf("while forwarding is off the page speaks of a collector: %s", page)
 	}
 
 	// What is refused is shown again as it was typed.
 	code, body := post(url.Values{"syslog_way": {"tls"}, "syslog_host": {"logs example"}, "syslog_port": {"six"}})
-	if code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Syslog: the collector&#39;s name is required, as on its certificate.`) ||
+	if code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Syslog: A valid hostname is required.`) ||
 		!strings.Contains(body, `name="syslog_host" value="logs example"`) || f.audit.Settings().Syslog.Way != audit.Off {
 		t.Errorf("a collector's name that is none: %d %s", code, body)
 	}
 	if code, body := post(url.Values{"syslog_way": {"tls"}, "syslog_host": {"logs.example.com"}, "syslog_port": {"six"}}); code != http.StatusBadRequest ||
-		!strings.Contains(body, `role="alert">Syslog: the port must be between 1 and 65535.`) {
+		!strings.Contains(body, `role="alert">Syslog: Port must be between 1 and 65535.`) {
 		t.Errorf("a port that is none: %d %s", code, body)
 	}
 
@@ -81,15 +81,15 @@ func TestTheLogIsForwardedAsTheAuditingPageSays(t *testing.T) {
 	address := url.Values{"syslog_host": {server.Host()}, "syslog_port": {strconv.Itoa(server.Port())}}
 	form := url.Values{"syslog_way": {"tls"}, "syslog_host": address["syslog_host"], "syslog_port": address["syslog_port"], "syslog_ca": {string(server.CA())}}
 	code, body = post(form)
-	if code != http.StatusOK || !strings.Contains(body, `role="status">Settings saved. The log is forwarded from its next line on.`) ||
-		!strings.Contains(body, `<option value="tls" selected>`) || !strings.Contains(body, "Trusted now, and nothing else: a syslog collector, until") ||
+	if code != http.StatusOK || !strings.Contains(body, `role="status">Settings saved. Forwarding starts with the next log line.`) ||
+		!strings.Contains(body, `<option value="tls" selected>`) || !strings.Contains(body, "Trusted CA certificates: a syslog collector (expires") ||
 		!strings.Contains(body, `name="syslog_port" value="`+strconv.Itoa(server.Port())+`"`) {
 		t.Fatalf("forwarding over TLS: %d %s", code, body)
 	}
 	if logs := f.logs.String(); !strings.Contains(logs, `"auditing":"save"`) || !strings.Contains(logs, `"syslog":"tls"`) || !strings.Contains(logs, `"plain_syslog":false`) {
 		t.Errorf("the log of the save: %s", logs)
 	}
-	shows("The collector takes the log.")
+	shows("Status: Connected.")
 	if _, err := f.forward.Write([]byte(`{"time":"2026-12-11T15:00:00Z","level":"INFO","msg":"a line"}` + "\n")); err != nil {
 		t.Fatal(err)
 	}
@@ -102,34 +102,34 @@ func TestTheLogIsForwardedAsTheAuditingPageSays(t *testing.T) {
 	// The collector goes: the page says since when, and how many lines
 	// wait and were lost. The alert's words are a banner on every page.
 	server.Close()
-	shows("The collector has taken no line since Dec 10, 2026, 12:00:00 PM EST.")
+	shows("Not connected since Dec 10, 2026, 12:00:00 PM EST.")
 	for range audit.Waiting + 3 {
 		if _, err := f.forward.Write([]byte("a line\n")); err != nil {
 			t.Fatal(err)
 		}
 	}
-	page = shows("Lines that were not forwarded since the service started, because the collector was away for longer than 1000 lines: 3.")
-	if !strings.Contains(page, "Lines waiting for it: 1000.") {
+	page = shows("Messages dropped since the service started: 3. They exceeded the queue limit of 1000 messages")
+	if !strings.Contains(page, "Queued messages: 1000.") {
 		t.Errorf("the page of a collector that is away: %s", page)
 	}
 	f.alerts.Set(web.SyslogFailed, true)
 	page = f.request("GET", "/admin/visits", session, nil).Body.String()
-	if words := f.admin.AlertSays(web.SyslogFailed); words != "The collector of the log has taken no line for five minutes. See the Auditing page." || !strings.Contains(page, words) {
+	if words := f.admin.AlertSays(web.SyslogFailed); words != "The syslog server has not accepted messages for five minutes. See the Auditing page." || !strings.Contains(page, words) {
 		t.Errorf("the alert's words %q are not on a page: %s", words, page)
 	}
 
 	// Without encryption the page warns, and the log of the save says so.
 	// The port is the way's own again where none is typed.
 	code, body = post(url.Values{"syslog_way": {"udp"}, "syslog_host": {"logs.example.com"}})
-	if code != http.StatusOK || !strings.Contains(body, `<p class="problem">No encryption is chosen.`) || !strings.Contains(body, `name="syslog_port" value=""`) ||
-		!strings.Contains(body, "The log is sent as datagrams, which no collector confirms.") || f.audit.Settings().Syslog.Port != 514 ||
+	if code != http.StatusOK || !strings.Contains(body, `<p class="problem">Encryption is disabled.`) || !strings.Contains(body, `name="syslog_port" value=""`) ||
+		!strings.Contains(body, "Status: Sending. UDP delivery is not acknowledged") || f.audit.Settings().Syslog.Port != 514 ||
 		!strings.Contains(f.logs.String(), `"plain_syslog":true`) {
 		t.Errorf("forwarding as datagrams: %d %+v %s", code, f.audit.Settings(), body)
 	}
 
 	// Off again, the page says nothing of a collector, and keeps its name.
 	code, body = post(url.Values{"syslog_host": {"logs.example.com"}})
-	if code != http.StatusOK || !strings.Contains(body, `role="status">Settings saved.</p>`) || strings.Contains(body, "has taken no line since") || strings.Contains(body, "takes the log") || strings.Contains(body, "No encryption") ||
+	if code != http.StatusOK || !strings.Contains(body, `role="status">Settings saved.</p>`) || strings.Contains(body, "Not connected since") || strings.Contains(body, "Status:") || strings.Contains(body, "Encryption is disabled") ||
 		!strings.Contains(body, `name="syslog_host" value="logs.example.com"`) || f.audit.Forwarding().On {
 		t.Errorf("forwarding turned off: %d %s", code, body)
 	}
@@ -157,33 +157,33 @@ func TestTheVisitsAreWrittenAsTheAuditingPageSays(t *testing.T) {
 	const address = "https://example.sharepoint.com/sites/desk"
 
 	page := f.request("GET", "/admin/auditing", session, nil).Body.String()
-	for _, want := range []string{"<h2>SharePoint Visitor Log</h2>", `<input type="checkbox" name="sharepoint">`, "<code>Title</code>, single line of text; <code>VisitSite</code>, single line of text; <code>CheckedIn</code>, date and time;",
-		"<code>USPerson</code>, yes/no; <code>NDAVersion</code>, number;", "<code>Sites.Selected</code>"} {
+	for _, want := range []string{"<h2>SharePoint Visitor Log</h2>", `<input type="checkbox" name="sharepoint">`, "<code>Title</code>, Single line of text; <code>VisitSite</code>, Single line of text; <code>CheckedIn</code>, Date and time;",
+		"<code>USPerson</code>, Yes/No; <code>NDAVersion</code>, Number;", "<code>Sites.Selected</code>"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
-	if strings.Contains(page, "Check the List") || strings.Contains(page, "SharePoint has") {
+	if strings.Contains(page, "Verify List") || strings.Contains(page, "Status:") || strings.Contains(page, "No visits written since") {
 		t.Errorf("while the visitor log is off the page speaks of its list: %s", page)
 	}
 	if registration := f.request("GET", "/admin/m365", session, nil).Body.String(); !strings.Contains(registration, "<td><code>Sites.Selected</code></td>") ||
-		!strings.Contains(registration, "<td>Granted, and not needed while the SharePoint visitor log is off</td>") {
+		!strings.Contains(registration, "<td>Granted. Not required while the SharePoint visitor log is disabled.</td>") {
 		t.Errorf("the registration's page before the visitor log is on: %s", registration)
 	}
-	if code, body := post("/admin/auditing/list", nil); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">SharePoint: the visitor log is off.`) {
+	if code, body := post("/admin/auditing/list", nil); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">SharePoint: The visitor log is disabled.`) {
 		t.Errorf("the list asked for while the visitor log is off: %d %s", code, body)
 	}
 
 	// A list that is not found stores nothing, and is shown as it was typed.
 	code, body := post("/admin/auditing", url.Values{"sharepoint": {"on"}, "sharepoint_site": {address}, "sharepoint_list": {"Guests"}})
-	if code != http.StatusBadRequest || !strings.Contains(body, `role="alert">SharePoint: the site or the list was not found.`) ||
+	if code != http.StatusBadRequest || !strings.Contains(body, `role="alert">SharePoint: Site or list not found.`) ||
 		!strings.Contains(body, `name="sharepoint" checked`) || !strings.Contains(body, `name="sharepoint_list" value="Guests"`) || f.audit.Settings().SharePoint.On {
 		t.Errorf("a list that is not there: %d %s", code, body)
 	}
 	on := url.Values{"sharepoint": {"on"}, "sharepoint_site": {" " + address + " "}, "sharepoint_list": {"Visitor Log"}}
 	code, body = post("/admin/auditing", on)
-	if code != http.StatusOK || !strings.Contains(body, `role="status">Settings saved. The list was found and has every column. Every visit from now on is written to it.</p>`) ||
-		!strings.Contains(body, `name="sharepoint_site" value="`+address+`"`) || !strings.Contains(body, "SharePoint has refused no visit.") || !strings.Contains(body, "<h2>Check the List</h2>") {
+	if code != http.StatusOK || !strings.Contains(body, `role="status">Settings saved. List verified. New visits are written to the list.</p>`) ||
+		!strings.Contains(body, `name="sharepoint_site" value="`+address+`"`) || !strings.Contains(body, "Status: No errors.") || !strings.Contains(body, "<h2>Verify List</h2>") {
 		t.Fatalf("the visitor log turned on: %d %s", code, body)
 	}
 	if logs := f.logs.String(); !strings.Contains(logs, `"sharepoint":true`) {
@@ -196,7 +196,7 @@ func TestTheVisitsAreWrittenAsTheAuditingPageSays(t *testing.T) {
 		t.Errorf("a second save: %d %s", code, body)
 	}
 	if registration := f.request("GET", "/admin/m365", session, nil).Body.String(); !strings.Contains(registration, "<td><code>Sites.Selected</code></td>") ||
-		strings.Contains(registration, "the SharePoint visitor log is off") {
+		strings.Contains(registration, "the SharePoint visitor log is disabled") {
 		t.Errorf("the registration's page while the visitor log is on: %s", registration)
 	}
 
@@ -217,11 +217,11 @@ func TestTheVisitsAreWrittenAsTheAuditingPageSays(t *testing.T) {
 		t.Fatal(err)
 	}
 	page = f.request("GET", "/admin/auditing", session, nil).Body.String()
-	if !strings.Contains(page, `<p class="problem">SharePoint has taken no visit since Dec 10, 2026, 12:00:00 PM EST. Microsoft answered 403 accessDenied. Every visit since then waits`) {
+	if !strings.Contains(page, `<p class="problem">No visits written since Dec 10, 2026, 12:00:00 PM EST. Last error: Microsoft returned 403 accessDenied. Every later visit is pending`) {
 		t.Errorf("the page of a list that refuses: %s", page)
 	}
 	page = f.request("GET", "/admin/visits", session, nil).Body.String()
-	if words := f.admin.AlertSays(web.SharePointFailed); words != "SharePoint did not take a visit for the visitor log, and takes none until that is put right. See the Auditing page." || !strings.Contains(page, words) {
+	if words := f.admin.AlertSays(web.SharePointFailed); words != "A visit could not be written to the SharePoint list. No visits are written to the list until the error is resolved. See the Auditing page." || !strings.Contains(page, words) {
 		t.Errorf("the alert's words %q are not on a page: %s", words, page)
 	}
 	if logs := f.logs.String(); strings.Contains(logs, "Lovelace") || strings.Contains(logs, "Hopper") {
@@ -231,11 +231,11 @@ func TestTheVisitsAreWrittenAsTheAuditingPageSays(t *testing.T) {
 	// The list is asked for once more: it lacks a column, and then it does
 	// not.
 	delete(list.Columns, "VisitHost")
-	if code, body := post("/admin/auditing/list", nil); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">SharePoint: the list lacks columns, named here as SharePoint keeps their names: VisitHost (single line of text).`) {
+	if code, body := post("/admin/auditing/list", nil); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">SharePoint: Missing or invalid columns (internal names): VisitHost (Single line of text).`) {
 		t.Errorf("a list that lost a column: %d %s", code, body)
 	}
 	list.Columns["VisitHost"] = oidctest.TextColumn
-	if code, body := post("/admin/auditing/list", nil); code != http.StatusOK || !strings.Contains(body, `role="status">The list was found and has every column.`) {
+	if code, body := post("/admin/auditing/list", nil); code != http.StatusOK || !strings.Contains(body, `role="status">List verified.`) {
 		t.Errorf("the list as it should be: %d %s", code, body)
 	}
 	site.Grant = "write"
@@ -248,7 +248,7 @@ func TestTheVisitsAreWrittenAsTheAuditingPageSays(t *testing.T) {
 
 	// Off again, the page keeps the list's name and says nothing of it.
 	code, body = post("/admin/auditing", url.Values{"sharepoint_site": {address}, "sharepoint_list": {"Visitor Log"}})
-	if code != http.StatusOK || !strings.Contains(body, `role="status">Settings saved.</p>`) || strings.Contains(body, "Check the List") || strings.Contains(body, "SharePoint has") ||
+	if code != http.StatusOK || !strings.Contains(body, `role="status">Settings saved.</p>`) || strings.Contains(body, "Verify List") || strings.Contains(body, "Status:") || strings.Contains(body, "No visits written since") ||
 		!strings.Contains(body, `name="sharepoint_list" value="Visitor Log"`) || f.audit.Listing().On {
 		t.Errorf("the visitor log turned off: %d %s", code, body)
 	}

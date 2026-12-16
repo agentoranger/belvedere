@@ -357,47 +357,47 @@ func TestVerifyDetectsForcedEdits(t *testing.T) {
 		{
 			"an edited event",
 			[]string{"DROP TRIGGER event_no_update", "UPDATE event SET site = 'PIT' WHERE seq = 1"},
-			"event 1 was changed",
+			"event 1 was modified",
 		},
 		{
 			"a deleted event",
 			[]string{"DROP TRIGGER event_no_delete", "DELETE FROM event WHERE seq = 2"},
-			"event 3 follows event 1",
+			"event 3 is out of sequence after event 1",
 		},
 		{
 			"an edited detail row",
 			[]string{"DROP TRIGGER visitor_detail_no_update", "UPDATE visitor_detail SET name = 'Someone Else' WHERE visit_id = '" + id(1) + "'"},
-			"were changed after check-in",
+			"guest details modified after check-in",
 		},
 		{
 			"a detail row deleted without a purge event",
 			[]string{"DELETE FROM visitor_detail WHERE visit_id = '" + id(1) + "'"},
-			"no purge event says why",
+			"guest details missing without a purge event",
 		},
 		{
 			"an event whose time is no time",
 			[]string{"DROP TRIGGER event_no_update", "UPDATE event SET at = 'never' WHERE seq = 2"},
-			"could not be read to its end",
+			"Unable to read the visit log to the end",
 		},
 		{
 			"a detail row whose salt is no salt",
 			[]string{"DROP TRIGGER visitor_detail_no_update", "UPDATE visitor_detail SET salt = 'salt' WHERE visit_id = '" + id(1) + "'"},
-			"could not be read to its end",
+			"Unable to read the visit log to the end",
 		},
 		{
 			"an edited NDA text",
 			[]string{"DROP TRIGGER nda_version_no_update", "UPDATE nda_version SET body = 'Tell everyone.' WHERE id = 1"},
-			"the text of NDA version 1 was changed after it was published",
+			"NDA version 1: text modified after publication",
 		},
 		{
 			"an NDA text put in beside the chain",
 			[]string{olderText("Tell everyone.")},
-			"NDA version 2 has no publish event",
+			"NDA version 2: no publish event",
 		},
 		{
 			"a deleted NDA text",
 			[]string{"DROP TRIGGER nda_version_no_delete", "DELETE FROM nda_version"},
-			"NDA version 1 has a publish event and its text is gone",
+			"NDA version 1: text missing despite a publish event",
 		},
 	}
 	for _, tt := range tests {
@@ -440,15 +440,15 @@ func TestVerifyTakesTheFirstEventOfItsKind(t *testing.T) {
 	}
 	said := strings.Join(f.verify(t, nil).Problems, "\n")
 	for _, want := range []string{
-		"NDA version 1 has a second publish event",
-		"the text of NDA version 1 was changed after it was published",
-		"visit " + id(1) + " has a second check-in event",
+		"NDA version 1: duplicate publish event",
+		"NDA version 1: text modified after publication",
+		"Visit " + id(1) + ": duplicate check-in event",
 	} {
 		if !strings.Contains(said, want) {
 			t.Errorf("Verify says %q, and not %q", said, want)
 		}
 	}
-	if strings.Contains(said, "were changed after check-in") {
+	if strings.Contains(said, "guest details modified after check-in") {
 		t.Errorf("the second check-in event was taken for the visit's: %q", said)
 	}
 }
@@ -513,7 +513,7 @@ func TestRecordNDAs(t *testing.T) {
 	if texts, err := f.RecordNDAs(ctx, t0); err != nil || texts != 0 {
 		t.Errorf("recorded %d texts, %v, want none", texts, err)
 	}
-	if report := f.verify(t, nil); report.OK() || !strings.Contains(strings.Join(report.Problems, "\n"), "NDA version 3 has no publish event") {
+	if report := f.verify(t, nil); report.OK() || !strings.Contains(strings.Join(report.Problems, "\n"), "NDA version 3: no publish event") {
 		t.Errorf("a text beside the chain: %+v", report)
 	}
 }
@@ -872,9 +872,21 @@ func TestASearchByDateReadsItsSpanAlone(t *testing.T) {
 			t.Errorf("%s: the search does not start from the check-ins of its span:\n%s", name, got)
 		}
 	}
-	for name, filter := range map[string]Filter{"every site": {Limit: 51}, "one site": {Site: "NYC", Limit: 51}} {
-		if got := plan(filter); strings.Contains(got, "event_check_in_at") || strings.Contains(got, "event_check_in_every_site") || strings.Contains(got, "TEMP B-TREE") {
-			t.Errorf("%s: the page of the newest visits is not read from the record's end:\n%s", name, got)
+	// A page of the newest visits is read from the newest check-in back, in
+	// the order an index has them, and nothing is sorted: a site with few
+	// visits does not have the record read to its start for them.
+	for name, c := range map[string]struct {
+		filter Filter
+		want   string
+	}{
+		"every site":         {Filter{Limit: 51}, "SCAN c USING INDEX event_check_in_every_site"},
+		"one site":           {Filter{Site: "NYC", Limit: 51}, "SEARCH c USING INDEX event_check_in_at (site=?)"},
+		"a Host of one site": {Filter{Sites: []string{"NYC"}, Limit: 51}, "SEARCH c USING INDEX event_check_in_at (site=?)"},
+		"a Host of two":      {Filter{Sites: []string{"NYC", "LON"}, Limit: 51}, "SCAN c USING INDEX event_check_in_every_site"},
+		"one of a Host's":    {Filter{Site: "NYC", Sites: []string{"NYC", "LON"}, Limit: 51}, "SEARCH c USING INDEX event_check_in_at (site=?)"},
+	} {
+		if got := plan(c.filter); !strings.Contains(got, c.want) || strings.Contains(got, "TEMP B-TREE") {
+			t.Errorf("%s: the page of the newest visits is not read in the order of an index:\n%s", name, got)
 		}
 	}
 }

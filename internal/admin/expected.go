@@ -146,11 +146,11 @@ func (h *Handler) expected(w http.ResponseWriter, r *http.Request, user store.Us
 
 // The form's fields in the words that start a reason for refusing one.
 var expectedFields = map[string]string{
-	"name":    "The guest's name",
-	"company": "The company",
-	"email":   "The email address",
-	"host":    "The name of the person visited",
-	"purpose": "The purpose",
+	"name":    "Guest name",
+	"company": "Company",
+	"email":   "Email",
+	"host":    "Host",
+	"purpose": "Purpose",
 }
 
 // expect enters a guest ahead of the visit, for one of the user's own sites
@@ -168,7 +168,7 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 	// The person visited is one of the site's people where the form's words
 	// are one of theirs, and the record then keeps that person's name.
 	// Anything else is a name, as a guest at the tablet may type one.
-	host, person, several := form.Host, store.Person{}, false
+	host, person, several, elsewhere := form.Host, store.Person{}, false, ""
 	if typed, ok := visit.Line(form.Host); ok && typed != "" && known {
 		people, err := h.store.People(r.Context(), site.Code)
 		if err != nil {
@@ -178,25 +178,43 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		if person, several = pick(people, typed); person.Name != "" {
 			host = person.Name
 		}
+		// The form offers the people of every site of the user's. The words
+		// it offers for one of another site hold what tells that person
+		// apart, an address: kept as a name, the tablet would show it.
+		for _, other := range h.sitesOf(user) {
+			if person.Name != "" || several || other.Code == site.Code {
+				continue
+			}
+			others, err := h.store.People(r.Context(), other.Code)
+			if err != nil {
+				h.fail(w, r, err)
+				return
+			}
+			if p, _ := pick(others, typed); p.Name != "" && !strings.EqualFold(typed, p.Name) {
+				elsewhere = other.Code
+			}
+		}
 	}
 	detail, err := visit.Form{Name: form.Name, Company: form.Company, Email: form.Email, Host: host, Purpose: form.Purpose}.Ahead()
 	var field *visit.FieldError
 	switch {
 	case !known:
-		problem = "Choose one of your sites."
+		problem = "Select one of your sites."
 	case several:
-		problem = "More than one person at " + site.Code + " has that name. Choose the person visited from the list."
+		problem = "More than one person at " + site.Code + " has that name. Select the host from the list."
+	case elsewhere != "":
+		problem = "The selected host is listed at " + elsewhere + ", not at " + site.Code + ". Select a host at " + site.Code + ", or enter the name only."
 	case errors.As(err, &field):
 		problem = expectedFields[field.Field] + " " + field.Problem + "."
 	case err != nil:
 		problem = "The form is invalid. Reload the page and try again."
 	case !slices.Contains([]string{"", "yes", "no"}, form.USPerson):
-		problem = "The U.S. person answer must be Yes, No or left to the guest."
+		problem = "U.S. person must be Ask at check-in, Yes, or No."
 	default:
 		// Days in this form sort as they follow each other.
 		first, last := days(site, h.now())
 		if _, err := time.Parse(time.DateOnly, form.Day); err != nil || form.Day < first || form.Day > last {
-			problem = "The visit date must be between today and 90 days from now."
+			problem = "Visit date must be between today and 90 days from today."
 		}
 	}
 	if problem != "" {
@@ -236,9 +254,9 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 	switch {
 	case how == "":
 	case self:
-		said += " You are told " + how + " when the guest checks in."
+		said += " You are notified " + how + " when the guest checks in."
 	default:
-		said += " " + person.Name + " is told " + how + " now, and again when the guest checks in."
+		said += " " + person.Name + " is notified " + how + " now, and again when the guest checks in."
 		h.told()
 	}
 	h.showExpected(w, r, user, http.StatusOK, said, nil)
@@ -259,10 +277,10 @@ func (h *Handler) removeExpected(w http.ResponseWriter, r *http.Request, user st
 	if err == nil {
 		err = h.store.RemoveExpected(r.Context(), id)
 	}
-	code, said := http.StatusOK, "Registration removed."
+	code, said := http.StatusOK, "Expected guest removed."
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		code, said = http.StatusNotFound, "That guest is no longer expected."
+		code, said = http.StatusNotFound, "Expected guest not found."
 	case err != nil:
 		h.fail(w, r, err)
 		return

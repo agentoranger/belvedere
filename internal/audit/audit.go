@@ -14,7 +14,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -214,7 +213,7 @@ func (s *Service) Save(ctx context.Context, settings Settings) error {
 	if to.CA != "" {
 		clean, _, err := certs.Authorities([]byte(to.CA), s.now())
 		if err != nil {
-			return Problem("Syslog: the authority's certificate was not taken. " + err.Error())
+			return Problem("Syslog: Invalid CA certificate. " + err.Error())
 		}
 		to.CA = strings.TrimSpace(clean)
 	}
@@ -259,8 +258,6 @@ func (to Syslog) tidy() Syslog {
 	return to
 }
 
-var hostName = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
-
 // check says what is wrong with settings as they are stored. A visitor log
 // that is on has its list, which a save found.
 func (s Settings) check() error {
@@ -271,7 +268,7 @@ func (s Settings) check() error {
 		return err
 	}
 	if s.SharePoint.On && s.SharePoint.Found == (m365.List{}) {
-		return Problem("SharePoint: the list was never found.")
+		return Problem("SharePoint: The list has not been verified.")
 	}
 	return nil
 }
@@ -281,30 +278,22 @@ func (s Settings) check() error {
 func (to Syslog) check() error {
 	switch {
 	case len(to.Host) > 253:
-		return Problem("Syslog: the collector's name is too long.")
+		return Problem("Syslog: Hostname is too long.")
 	case len(to.CA) > 64<<10:
-		return Problem("Syslog: the authority certificate is too large.")
+		return Problem("Syslog: CA certificate is too large.")
 	case to.Way == Off:
 		return nil
 	}
 	_, known := usual[to.Way]
 	switch {
 	case !known:
-		return Problem("Syslog: choose TLS, TCP or UDP.")
-	case !hostName.MatchString(to.Host):
-		return Problem("Syslog: the collector's name is required, as on its certificate.")
+		return Problem("Syslog: Protocol is required. Select TLS, TCP, or UDP.")
+	case !certs.HostName(to.Host):
+		return Problem("Syslog: A valid hostname is required.")
 	case to.Port < 1 || to.Port > 65535:
-		return Problem("Syslog: the port must be between 1 and 65535.")
-	case to.CA != "" && !certificates(to.CA):
-		return Problem("Syslog: the authority's certificate must be PEM.")
+		return Problem("Syslog: Port must be between 1 and 65535.")
+	case to.CA != "" && !certs.Readable(to.CA):
+		return Problem("Syslog: CA certificate must be in PEM format.")
 	}
 	return nil
-}
-
-// certificates reports whether a text holds a certificate that can be read.
-// What is saved here is what certs made of a paste, so this guards a
-// settings file that was edited by hand.
-func certificates(text string) bool {
-	_, err := certs.ReadChain([]byte(text))
-	return err == nil
 }

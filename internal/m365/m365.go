@@ -15,6 +15,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/url"
@@ -135,20 +136,20 @@ func address(text string) bool {
 // yet, is whole: it is a registration that is not entered.
 func (s Settings) check() error {
 	if _, listed := clouds[s.Cloud]; !listed && s.Cloud != Other {
-		return Problem("Choose the cloud the tenant is in.")
+		return Problem("Cloud is required.")
 	}
 	if s.Tenant == "" && s.ClientID == "" && s.Login == "" && s.Graph == "" && s.Teams == "" {
 		return nil
 	}
 	switch {
 	case !Identifier(s.Tenant):
-		return Problem("The tenant ID is required, as the registration's overview shows it: 32 letters and digits in five groups.")
+		return Problem("Directory (tenant) ID is required. Enter the GUID shown on the app registration's Overview page.")
 	case !Identifier(s.ClientID):
-		return Problem("The application (client) ID is required, as the registration's overview shows it: 32 letters and digits in five groups.")
+		return Problem("Application (client) ID is required. Enter the GUID shown on the app registration's Overview page.")
 	case s.Cloud == Other && (!address(s.Login) || !address(s.Graph)):
-		return Problem("Another cloud needs its sign-in address and its Microsoft Graph address, each starting with https://.")
+		return Problem("Sign-in endpoint and Microsoft Graph endpoint are required for the Other cloud. Each must be an https:// URL.")
 	case s.Teams != "" && !address(s.Teams):
-		return Problem("Another cloud's Teams address starts with https://.")
+		return Problem("Teams endpoint must be an https:// URL.")
 	}
 	return nil
 }
@@ -171,12 +172,14 @@ func unavailable(err error) error {
 type Refused struct {
 	Status int
 	// Code is Microsoft's word for why, and Detail the first line of what it
-	// wrote beside it, for the log.
+	// wrote beside it. The detail may quote what was sent, a person's name
+	// or address among it, so the error leaves it out: whoever wants it
+	// reads it by name.
 	Code, Detail string
 }
 
 func (r *Refused) Error() string {
-	return fmt.Sprintf("Microsoft answered %d %s: %s", r.Status, r.Code, r.Detail)
+	return fmt.Sprintf("Microsoft returned %d %s", r.Status, r.Code)
 }
 
 // credential is a key and the certificate that names it.
@@ -189,8 +192,7 @@ type credential struct {
 type Options struct {
 	// Root is the data directory.
 	Root *os.Root
-	// Client makes the requests to Microsoft 365; one with a timeout that
-	// follows no redirect when nil.
+	// Client makes the requests to Microsoft 365; NewClient's when nil.
 	Client *http.Client
 	// Now is the clock; the computer's when nil.
 	Now func() time.Time
@@ -219,13 +221,38 @@ type Service struct {
 	grant Grant
 }
 
+// NewClient returns the client every call to Microsoft is made with. It waits
+// 15 seconds. It follows no redirect: Microsoft's answers are answers, and one
+// that sends a token elsewhere is not followed. And it hands over 4 MiB of
+// an answer and no more.
+func NewClient() *http.Client {
+	return &http.Client{
+		Timeout:       15 * time.Second,
+		Transport:     capped{http.DefaultTransport},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+// capped ends every answer after maxAnswer and one byte more, by which
+// whoever counts can tell an answer that was too long.
+type capped struct{ http.RoundTripper }
+
+func (c capped) RoundTrip(request *http.Request) (*http.Response, error) {
+	response, err := c.RoundTripper.RoundTrip(request)
+	if err == nil {
+		response.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.LimitReader(response.Body, maxAnswer+1), response.Body}
+	}
+	return response, err
+}
+
 // Open reads the stored registration, or starts with none.
 func Open(o Options) (*Service, error) {
 	s := &Service{root: o.Root, client: o.Client, now: o.Now}
 	if s.client == nil {
-		// Microsoft's answers are answers; one that sends the token elsewhere
-		// is not followed.
-		s.client = &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		s.client = NewClient()
 	}
 	if s.now == nil {
 		s.now = time.Now

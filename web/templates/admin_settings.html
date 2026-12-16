@@ -5,19 +5,21 @@
   <section class="card stack wide">
   <h2>Organization</h2>
   <label>Name <input name="organization" value="{{.Organization}}" maxlength="60" placeholder="Example Aerospace" autocomplete="organization"></label>
-  <p class="note">The kiosk welcomes guests to this name, and the staff pages carry it. While it is empty, they say {{application}}.</p>
+  <p class="note">Displayed on the kiosk and on the staff pages. If blank, {{application}} is displayed.</p>
   </section>
 
   <section class="card stack wide">
   <h2>Public Address</h2>
   <label>Address <input type="url" name="address" value="{{.Address}}" maxlength="255" placeholder="{{.Here}}" spellcheck="false" autocomplete="off"></label>
-  <p class="note">The HTTPS address at which staff and kiosks reach this installation, without a path. You are using <code>{{.Here}}</code> now. Entra ID sends a sign-in back to this address{{with .Callback}}, at <code>{{.}}</code>{{end}}, so Sign in with Microsoft is offered only once it is set. A restore and a reset ask for its host name.</p>
+  <p class="note">The HTTPS address that staff and kiosks use to reach {{application}}, without a path. Current address: <code>{{.Here}}</code>.</p>
+  <p class="note">Required for Sign in with Microsoft.{{with .Callback}} Entra ID redirect URI: <code>{{.}}</code>.{{end}} Restore and reset require the hostname of this address as confirmation.</p>
   </section>
 
   <section class="card stack wide">
   <h2>Data Retention</h2>
-  <label>Days a guest's details are kept <input name="retention" value="{{.Retention}}" inputmode="numeric" maxlength="5" placeholder="365" autocomplete="off"></label>
-  <p class="note">Once a visit is that many days old, the guest's details are purged: name, company, email, host, purpose and the U.S. person answer. The visit's events stay in the record and still show that it took place. While this is empty, nothing is ever purged. A purge cannot be undone, so a shorter period takes away details for good within a minute of being saved.</p>
+  <label>Retention period (days, optional) <input name="retention" value="{{.Retention}}" inputmode="numeric" maxlength="5" autocomplete="off"></label>
+  <p class="note">Guest details (name, company, email, host, purpose, and U.S. person answer) are permanently deleted from visits older than this period. The visit's events remain in the visit log. If blank, guest details are not deleted automatically. Maximum: 36,500.</p>
+  <p class="note">Shortening the period deletes the details of older visits within one minute. Deleted details cannot be recovered.</p>
   </section>
   </div>
 
@@ -27,13 +29,13 @@
 <section class="card">
 <h2>Other Settings</h2>
 <dl>
-  <dt>Buildings and time zones</dt><dd><a href="/admin/sites">Sites</a></dd>
-  <dt>Colors and style</dt><dd><a href="/admin/appearance">Appearance</a></dd>
-  <dt>Who may sign in, and how</dt><dd><a href="/admin/users">Users</a> and <a href="/admin/sources">Sign-in</a></dd>
-  <dt>Backups, restore and reset</dt><dd><a href="/admin/backup">Backups</a></dd>
-  <dt>TLS, names and the certificate</dt><dd><a href="/admin/web">Web Server</a> and <a href="/admin/certificate">TLS Certificate</a></dd>
-  <dt>When the installation updates</dt><dd><a href="/admin/updates">Updates</a></dd>
-  <dt>The database file</dt><dd><a href="/admin/database">Database</a></dd>
+  <dt>Sites and time zones</dt><dd><a href="/admin/sites">Sites</a></dd>
+  <dt>Theme, logo, and background</dt><dd><a href="/admin/appearance">Appearance</a></dd>
+  <dt>User accounts and authentication</dt><dd><a href="/admin/users">Users</a> and <a href="/admin/sources">Authentication</a></dd>
+  <dt>Backup, restore, and reset</dt><dd><a href="/admin/backup">Backups</a></dd>
+  <dt>TLS settings, hostnames, and certificate</dt><dd><a href="/admin/web">Web Server</a> and <a href="/admin/certificate">TLS Certificate</a></dd>
+  <dt>Update schedule</dt><dd><a href="/admin/updates">Updates</a></dd>
+  <dt>Database maintenance</dt><dd><a href="/admin/database">Database</a></dd>
 </dl>
 </section>
 {{end}}

@@ -60,24 +60,24 @@ var graphUses = []struct {
 	name, what, feature string
 	on                  func(*Handler) bool
 }{
-	{"GroupMember.Read.All", "Who is in a group. No group's content.", "Entra ID", (*Handler).entraOn},
-	{"User.ReadBasic.All", "The name, the sign-in name and the address of a person. Nothing else of them.", "Entra ID", (*Handler).entraOn},
-	{m365.SitesSelected, "By itself nothing. With a grant to write on one SharePoint site: that site's lists.", "the SharePoint visitor log", (*Handler).listOn},
+	{"GroupMember.Read.All", "Read group memberships. No access to group content.", "Entra ID", (*Handler).entraOn},
+	{"User.ReadBasic.All", "Read basic user profiles: display name, user principal name, and email address.", "Entra ID", (*Handler).entraOn},
+	{m365.SitesSelected, "Grants no access by itself. With a write grant on one SharePoint site, grants access to that site's lists.", "the SharePoint visitor log", (*Handler).listOn},
 }
 
 // tooMuch is what the page says of a permission that nothing here uses and
 // that a registration is likely to have been given for something this
 // installation does another way.
 var tooMuch = map[string]string{
-	"Mail.Send":             "Sending as every mailbox of the tenant. Email here takes Exchange Online's role for one mailbox instead.",
-	m365.TeamsActivitySend:  "Notifying everyone in the tenant's Teams. Teams here takes the right of the app below, for the people it is installed for.",
+	"Mail.Send":             "Send mail as any mailbox in the tenant. Not used: email is sent with an Exchange Online application role scoped to one mailbox.",
+	m365.TeamsActivitySend:  "Send Teams notifications to any user in the tenant. Not used: notifications are sent by the Teams app to the users it is installed for.",
 	"Sites.Read.All":        everySite,
 	"Sites.ReadWrite.All":   everySite,
 	"Sites.Manage.All":      everySite,
 	"Sites.FullControl.All": everySite,
 }
 
-const everySite = "Every SharePoint site of the tenant. The visitor log takes " + m365.SitesSelected + " and a grant on one site instead."
+const everySite = "Access to every SharePoint site in the tenant. Not used: the visitor log uses " + m365.SitesSelected + " with a grant on one site."
 
 func (h *Handler) entraOn() bool {
 	return h.sources.Settings().OIDC.On
@@ -113,17 +113,17 @@ func (h *Handler) registrationData(settings m365.Settings) registrationPage {
 		on, held := use.on(h), slices.Contains(grant.Permissions, use.name)
 		switch {
 		case !known && on:
-			p.State = "Needed for " + use.feature
+			p.State = "Required for " + use.feature
 		case !known:
-			p.State = "Needed once " + use.feature + " is on"
+			p.State = "Required when " + use.feature + " is enabled"
 		case on && held:
 			p.State = "Granted"
 		case on:
-			p.State, p.Wrong = "Missing. Grant it with admin consent.", true
+			p.State, p.Wrong = "Missing. Grant admin consent.", true
 		case held:
-			p.State = "Granted, and not needed while " + use.feature + " is off"
+			p.State = "Granted. Not required while " + use.feature + " is disabled."
 		default:
-			p.State = "Needed once " + use.feature + " is on"
+			p.State = "Required when " + use.feature + " is enabled"
 		}
 		page.Permissions = append(page.Permissions, p)
 	}
@@ -134,12 +134,12 @@ func (h *Handler) registrationData(settings m365.Settings) registrationPage {
 		}) bool {
 			return use.name == name
 		}) {
-			what := "Nothing here uses it."
+			what := "Not used by " + application() + "."
 			if words, known := tooMuch[name]; known {
 				what = words
 			}
 			page.Permissions = append(page.Permissions, permission{
-				Name: name, For: what, State: "More than " + application() + " uses. Remove it from the registration.", Wrong: true,
+				Name: name, For: what, State: "Not required. Remove it from the app registration.", Wrong: true,
 			})
 		}
 	}
@@ -155,21 +155,25 @@ func (h *Handler) registrationPage(w http.ResponseWriter, r *http.Request, user 
 // the registration.
 func (h *Handler) registrationSaid(r *http.Request) (string, bool) {
 	err := h.m365.Check(r.Context())
-	if err != nil {
-		web.Note(r.Context(), slog.String("m365_error", err.Error()))
-	}
 	refused, isRefused := errors.AsType[*m365.Refused](err)
 	switch {
-	case err == nil:
-		return "Microsoft accepted the certificate.", true
-	case errors.Is(err, m365.ErrNotSetUp):
-		return "The registration needs its tenant ID, its application (client) ID and a certificate before Microsoft can be asked.", false
-	case isRefused && refused.Code == "invalid_client":
-		return "Microsoft does not know this certificate for the registration. Upload it under Certificates & secrets, and check that the application (client) ID is the registration's.", false
 	case isRefused:
-		return "Microsoft refused the registration (" + refused.Code + "). Check the cloud, the tenant ID and the application (client) ID.", false
+		// A refused token names the registration and nobody else.
+		web.Note(r.Context(), slog.String("m365_error", err.Error()), slog.String("m365_detail", refused.Detail))
+	case err != nil:
+		web.Note(r.Context(), slog.String("m365_error", err.Error()))
 	}
-	return "Microsoft did not answer. What is stored here stays, and is tried again when it is used.", false
+	switch {
+	case err == nil:
+		return "Connection succeeded. The certificate was accepted.", true
+	case errors.Is(err, m365.ErrNotSetUp):
+		return "The app registration is not configured. A directory (tenant) ID, an application (client) ID, and a certificate are required.", false
+	case isRefused && refused.Code == "invalid_client":
+		return "Connection failed: the certificate is not registered for this application. Upload it under Certificates & secrets, and verify the application (client) ID.", false
+	case isRefused:
+		return "Connection failed (" + refused.Code + "). Verify the cloud, the directory (tenant) ID, and the application (client) ID.", false
+	}
+	return "Connection failed: Microsoft did not respond. The settings are saved, and the connection is retried at the next use.", false
 }
 
 // answerRegistration answers an action of the page with the page, and with
@@ -191,8 +195,7 @@ func (h *Handler) answerRegistration(w http.ResponseWriter, r *http.Request, use
 // whether they lead anywhere. A registration Microsoft does not take is
 // stored all the same: it may be the certificate that is not uploaded yet.
 func (h *Handler) saveRegistration(w http.ResponseWriter, r *http.Request, user store.User) {
-	field := func(name string) string { return strings.TrimSpace(r.PostFormValue(name)) }
-	settings := m365.Settings{Cloud: field("cloud"), Tenant: field("tenant"), ClientID: field("client"), Login: field("login"), Graph: field("graph"), Teams: field("teams")}
+	settings := m365.Settings{Cloud: formValue(r, "cloud"), Tenant: formValue(r, "tenant"), ClientID: formValue(r, "client"), Login: formValue(r, "login"), Graph: formValue(r, "graph"), Teams: formValue(r, "teams")}
 	web.Note(r.Context(), slog.String("m365", "save"), slog.String("cloud", settings.Cloud))
 	err := h.m365.Save(settings)
 	if problem, ok := wordsOf[m365.Problem](err); ok {
@@ -204,6 +207,7 @@ func (h *Handler) saveRegistration(w http.ResponseWriter, r *http.Request, user 
 		h.fail(w, r, err)
 		return
 	}
+	changed(r, "microsoft 365")
 	h.answerRegistration(w, r, user, "Settings saved.")
 }
 
@@ -227,8 +231,9 @@ func (h *Handler) makeProof(w http.ResponseWriter, r *http.Request, user store.U
 		h.fail(w, r, err)
 		return
 	}
+	changed(r, "microsoft 365 certificate")
 	h.reply(w, r, http.StatusOK, "m365", user, h.registrationData(h.m365.Settings()),
-		"The certificate was made. Download it, upload it to the registration, and check the registration.")
+		"Certificate generated. Download it, upload it to the app registration, then test the connection.")
 }
 
 // dropProof discards the certificate that waits to take over.
@@ -238,7 +243,8 @@ func (h *Handler) dropProof(w http.ResponseWriter, r *http.Request, user store.U
 		h.fail(w, r, err)
 		return
 	}
-	h.reply(w, r, http.StatusOK, "m365", user, h.registrationData(h.m365.Settings()), "The certificate that waited was discarded.")
+	changed(r, "microsoft 365 certificate discarded")
+	h.reply(w, r, http.StatusOK, "m365", user, h.registrationData(h.m365.Settings()), "Pending certificate discarded.")
 }
 
 // downloadProof hands out the certificate to upload to the registration:
@@ -246,7 +252,7 @@ func (h *Handler) dropProof(w http.ResponseWriter, r *http.Request, user store.U
 func (h *Handler) downloadProof(w http.ResponseWriter, r *http.Request, user store.User) {
 	file := h.m365.Upload()
 	if file == nil {
-		h.say(w, r, http.StatusNotFound, user, "No Certificate", message{Text: "No certificate has been made.", Link: "/admin/m365", LinkText: "Back to Microsoft 365"})
+		h.say(w, r, http.StatusNotFound, user, "No Certificate", message{Text: "No certificate has been generated.", Link: "/admin/m365", LinkText: "Back to Microsoft 365"})
 		return
 	}
 	w.Header().Set("Content-Type", "application/x-pem-file")
@@ -265,7 +271,7 @@ func (h *Handler) downloadTeamsApp(w http.ResponseWriter, r *http.Request, user 
 	}
 	file, err := h.m365.TeamsApp(application(), now.Organization, site)
 	if errors.Is(err, m365.ErrNotSetUp) {
-		h.say(w, r, http.StatusNotFound, user, "No Teams App", message{Text: "The Teams app names the registration, and its application (client) ID is not entered.", Link: "/admin/m365", LinkText: "Back to Microsoft 365"})
+		h.say(w, r, http.StatusNotFound, user, "No Teams App", message{Text: "The application (client) ID is not configured. It is required to generate the Teams app.", Link: "/admin/m365", LinkText: "Back to Microsoft 365"})
 		return
 	}
 	if err != nil {

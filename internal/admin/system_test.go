@@ -78,7 +78,7 @@ func TestTheWebServerPage(t *testing.T) {
 	body := w.Body.String()
 	for _, want := range []string{
 		`name="tls" value="1.3" checked`, `name="group" value="x25519mlkem768" checked`, `name="group" value="secp521r1">`,
-		`name="compress" value="zstd" checked`, `You are using <code>visitor.example.com</code> now`, "has not answered yet",
+		`name="compress" value="zstd" checked`, `Current hostname: <code>visitor.example.com</code>`, "Status is not available yet",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
@@ -95,7 +95,7 @@ func TestTheWebServerPage(t *testing.T) {
 		len(request.Web.Suites) != 1 || strings.Join(request.Web.Compress, " ") != "gzip" || request.Serial != 1 {
 		t.Errorf("saved: %d %+v", w.Code, request)
 	}
-	if !strings.Contains(w.Body.String(), "The web server restarts within a minute") || !strings.Contains(w.Body.String(), waits) ||
+	if !strings.Contains(w.Body.String(), "The web server restarts within one minute") || !strings.Contains(w.Body.String(), waits) ||
 		!strings.Contains(w.Body.String(), `<noscript><meta http-equiv="refresh" content="2; url=/admin/web"></noscript>`) ||
 		!strings.Contains(f.logs.String(), `"changed":"web server"`) {
 		t.Errorf("the answer: %s", w.Body)
@@ -112,11 +112,11 @@ func TestTheWebServerPage(t *testing.T) {
 
 	// What is not one of the lists changes nothing.
 	for want, edit := range map[string]url.Values{
-		"Unknown key exchange group": {"tls": {"1.3"}, "group": {"x25519", "ffdhe2048"}},
-		"At least one key exchange":  {"tls": {"1.3"}},
-		"at least one of its cipher": {"tls": {"1.2"}, "group": {"x25519"}},
-		"is not a valid host name":   {"tls": {"1.3"}, "group": {"x25519"}, "names": {"visitor.example.com {\nabort"}},
-		"Enter at least one name":    {"tls": {"1.3"}, "group": {"x25519"}, "restrict": {"on"}},
+		"Unknown key exchange group":                   {"tls": {"1.3"}, "group": {"x25519", "ffdhe2048"}},
+		"At least one key exchange":                    {"tls": {"1.3"}},
+		"At least one TLS 1.2 cipher suite":            {"tls": {"1.2"}, "group": {"x25519"}},
+		"Invalid hostname or IPv4 address":             {"tls": {"1.3"}, "group": {"x25519"}, "names": {"visitor.example.com {\nabort"}},
+		"At least one hostname or address is required": {"tls": {"1.3"}, "group": {"x25519"}, "restrict": {"on"}},
 	} {
 		if w := f.request("POST", "/admin/web", session, edit); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) || f.system.Request().Serial != 1 {
 			t.Errorf("%s: %d", want, w.Code)
@@ -126,7 +126,7 @@ func TestTheWebServerPage(t *testing.T) {
 	// The names: nobody shuts out the browser they are saving from.
 	names := url.Values{"tls": {"1.3"}, "group": {"x25519"}, "names": {"other.example.com, 192.0.2.5"}, "restrict": {"on"}}
 	w = f.request("POST", "/admin/web", session, names)
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "This page was opened as visitor.example.com, which is not one of the names") || f.system.Request().Web.Restrict {
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "This page was opened as visitor.example.com, which is not a listed hostname") || f.system.Request().Web.Restrict {
 		t.Errorf("names without this one: %d", w.Code)
 	}
 	// Without the restriction the names are only kept.
@@ -159,7 +159,7 @@ func TestTheCertificatePage(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 
-	if body := f.request("GET", CertificatePath, session, nil).Body.String(); !strings.Contains(body, "is displayed here within a minute") || strings.Contains(body, "<dt>Subject</dt>") {
+	if body := f.request("GET", CertificatePath, session, nil).Body.String(); !strings.Contains(body, "is displayed here within one minute") || strings.Contains(body, "<dt>Subject</dt>") {
 		t.Error("the page before root showed a certificate")
 	}
 	// What is served, as root's run copied it.
@@ -323,8 +323,8 @@ func TestTheUpdatesPage(t *testing.T) {
 	for _, want := range []string{
 		"<code>" + version + "</code>", `name="automatic" checked`, `<option value="2" selected>2:00 AM</option>`, `name="day" value="sun" checked`,
 		// Noon on Thursday in New York: the next run is that night.
-		"Friday, December 11 at 2:00 AM EST", "<li>v1.2.3 is running</li>", "on the clock of America/New_York",
-		`<li><a href="https://github.com/example/visitor-kiosk/releases/tag/v1.2.3" rel="noreferrer">Changelog of v1.2.3 on GitHub</a></li>`,
+		"Friday, December 11 at 2:00 AM EST", "<li>v1.2.3 is running</li>", "Start time (America/New_York)",
+		`<li><a href="https://github.com/example/visitor-kiosk/releases/tag/v1.2.3" rel="noreferrer">v1.2.3 changelog on GitHub</a></li>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
@@ -332,15 +332,15 @@ func TestTheUpdatesPage(t *testing.T) {
 	}
 
 	w := f.request("POST", "/admin/updates", session, url.Values{"automatic": {"on"}, "hour": {"23"}, "delay": {"120"}, "day": {"sat", "sun"}})
-	if got := f.system.Request().Updates; w.Code != http.StatusOK || got.Hour != 23 || got.Delay != 120 || !strings.Contains(w.Body.String(), "or up to 2 hours later") || strings.Join(got.Days, " ") != "sat sun" ||
+	if got := f.system.Request().Updates; w.Code != http.StatusOK || got.Hour != 23 || got.Delay != 120 || !strings.Contains(w.Body.String(), "(random delay up to 2 hours)") || strings.Join(got.Days, " ") != "sat sun" ||
 		!strings.Contains(w.Body.String(), "Saturday, December 12 at 11:00 PM EST") {
 		t.Errorf("the schedule: %d %+v", w.Code, got)
 	}
 	for want, form := range map[string]url.Values{
-		"at least one day":     {"automatic": {"on"}, "hour": {"2"}, "delay": {"30"}},
-		"between 0 and 23":     {"automatic": {"on"}, "hour": {"noon"}, "delay": {"30"}, "day": {"mon"}},
-		"Unknown day":          {"automatic": {"on"}, "hour": {"2"}, "delay": {"30"}, "day": {"someday"}},
-		"Unknown random delay": {"automatic": {"on"}, "hour": {"2"}, "delay": {"45"}, "day": {"mon"}},
+		"At least one day is required": {"automatic": {"on"}, "hour": {"2"}, "delay": {"30"}},
+		"Invalid start time":           {"automatic": {"on"}, "hour": {"noon"}, "delay": {"30"}, "day": {"mon"}},
+		"Unknown day":                  {"automatic": {"on"}, "hour": {"2"}, "delay": {"30"}, "day": {"someday"}},
+		"Unknown random delay":         {"automatic": {"on"}, "hour": {"2"}, "delay": {"45"}, "day": {"mon"}},
 	} {
 		if w := f.request("POST", "/admin/updates", session, form); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) {
 			t.Errorf("%s: %d", want, w.Code)
@@ -348,7 +348,7 @@ func TestTheUpdatesPage(t *testing.T) {
 	}
 	// Off, and said plainly.
 	w = f.request("POST", "/admin/updates", session, url.Values{"hour": {"2"}, "delay": {"0"}, "day": {"mon"}})
-	if w.Code != http.StatusOK || f.system.Request().Updates.Automatic || !strings.Contains(w.Body.String(), "Nothing updates") || !strings.Contains(w.Body.String(), "None is scheduled") {
+	if w.Code != http.StatusOK || f.system.Request().Updates.Automatic || !strings.Contains(w.Body.String(), "No updates are installed, including security updates") || !strings.Contains(w.Body.String(), "Not scheduled") {
 		t.Errorf("turned off: %d", w.Code)
 	}
 
@@ -379,8 +379,8 @@ func TestTheUpdatesPage(t *testing.T) {
 			}
 		}
 	}
-	follows("asked for", `<strong class="running" role="status">Running now</strong>`, `data-live="1">Update requested, starting.</pre>`)
-	if w = f.request("POST", "/admin/updates/check", session, url.Values{}); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `role="alert">A run is already in progress.`) || f.system.Request().Serial != after.Serial {
+	follows("asked for", `<strong class="running" role="status">In progress</strong>`, `data-live="1">Update requested. Starting.</pre>`)
+	if w = f.request("POST", "/admin/updates/check", session, url.Values{}); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `role="alert">An update or update check is already in progress.`) || f.system.Request().Serial != after.Serial {
 		t.Errorf("a look while a run is asked for: %d", w.Code)
 	}
 	f.rootAnswers("", nil)
@@ -401,7 +401,7 @@ func TestTheUpdatesPage(t *testing.T) {
 	} {
 		write()
 		w = f.request("GET", "/admin/updates", session, nil)
-		if strings.Contains(w.Body.String(), reload) || strings.Contains(w.Body.String(), "data-live") || strings.Contains(w.Body.String(), "Running now") ||
+		if strings.Contains(w.Body.String(), reload) || strings.Contains(w.Body.String(), "data-live") || strings.Contains(w.Body.String(), "In progress") ||
 			!strings.Contains(w.Body.String(), "fetch the repository") || strings.Contains(w.Body.String(), " disabled>") {
 			t.Errorf("a run that %s is still followed, or its output is gone", what)
 		}
@@ -409,7 +409,7 @@ func TestTheUpdatesPage(t *testing.T) {
 	// A look at what a run would bring is asked for the same way.
 	before = f.system.Request()
 	w = f.request("POST", "/admin/updates/check", session, url.Values{})
-	if after := f.system.Request(); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Checking for updates.`) || after.Check != before.Serial+1 || after.UpdateNow != before.UpdateNow ||
+	if after := f.system.Request(); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Update check started.`) || after.Check != before.Serial+1 || after.UpdateNow != before.UpdateNow ||
 		!strings.Contains(f.logs.String(), `"changed":"check for updates"`) {
 		t.Errorf("check for updates: %d %+v", w.Code, after)
 	}
@@ -418,7 +418,7 @@ func TestTheUpdatesPage(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.answers, system.UpdateFile), []byte("the run did not get past: fetch the repository\nupdate_failed\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if body := f.request("GET", "/admin/updates", session, nil).Body.String(); !strings.Contains(body, "It failed.") || strings.Contains(body, "<li>update_failed</li>") {
+	if body := f.request("GET", "/admin/updates", session, nil).Body.String(); !strings.Contains(body, `<p class="problem">The last update failed.</p>`) || strings.Contains(body, "<li>update_failed</li>") {
 		t.Error("a failed run on the page")
 	}
 }
@@ -429,12 +429,12 @@ func TestTheDatabasePage(t *testing.T) {
 	f.checkIn(1, "Jane Doe", "Acme", f.now)
 
 	body := f.request("GET", "/admin/database", session, nil).Body.String()
-	for _, want := range []string{"<dt>Journal</dt><dd>WAL</dd>", "<dt>Synchronous</dt><dd>FULL</dd>", "<dt>Secure delete</dt><dd>On.", "<dt>Wait for a lock</dt><dd>5000 ms</dd>", `value="FULL" checked`, "THREADSAFE"} {
+	for _, want := range []string{"<dt>Journal</dt><dd>WAL</dd>", "<dt>Synchronous</dt><dd>FULL</dd>", "<dt>Secure delete</dt><dd>Enabled.", "<dt>Busy timeout</dt><dd>5000 ms</dd>", `value="FULL" checked`, "THREADSAFE"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
-	if strings.Contains(body, "Restart the service now") {
+	if strings.Contains(body, "Restart service") {
 		t.Error("a restart is offered with nothing to take effect")
 	}
 
@@ -456,14 +456,14 @@ func TestTheDatabasePage(t *testing.T) {
 	w := f.request("POST", "/admin/database", session, tuning)
 	open, next := f.store.Tuning()
 	if w.Code != http.StatusOK || open != store.DefaultTuning() || next != (store.Tuning{Synchronous: "NORMAL", CacheMB: 32, BusySeconds: 10, CheckpointPages: 4000}) ||
-		!strings.Contains(w.Body.String(), "Restart the service now") {
+		!strings.Contains(w.Body.String(), "Restart service") {
 		t.Errorf("the tuning: %d %+v", w.Code, next)
 	}
 	for want, edit := range map[string][2]string{
-		"must be FULL, EXTRA or NORMAL": {"synchronous", "OFF"},
-		"cache size":                    {"cache", "4096"},
-		"between 1 and 60":              {"busy", "0"},
-		"checkpoint size":               {"checkpoint", "1"},
+		"must be FULL, EXTRA, or NORMAL": {"synchronous", "OFF"},
+		"cache size":                     {"cache", "4096"},
+		"between 1 and 60":               {"busy", "0"},
+		"checkpoint size":                {"checkpoint", "1"},
 	} {
 		form := url.Values{"synchronous": {"FULL"}, "cache": {"2"}, "busy": {"5"}, "checkpoint": {"1000"}}
 		form.Set(edit[0], edit[1])

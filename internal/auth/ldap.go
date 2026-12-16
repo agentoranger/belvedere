@@ -202,7 +202,7 @@ func person(entry *ldap.Entry) Person {
 // A person answers to two names, so the tries at one person's password are
 // counted by who was found and not by what was typed: try is asked with the
 // person's subject before their password is sent, and its no is ErrLimited.
-func (s *Sources) Directory(_ context.Context, name, password string, try func(subject string) bool) (Identity, error) {
+func (s *Sources) Directory(ctx context.Context, name, password string, try func(subject string) bool) (Identity, error) {
 	l := s.Settings().LDAP
 	if !l.On {
 		return Identity{}, ErrOff
@@ -216,6 +216,8 @@ func (s *Sources) Directory(_ context.Context, name, password string, try func(s
 	if err != nil {
 		return Identity{}, err
 	}
+	// A stop of the service, or of the request, ends the conversation.
+	defer context.AfterFunc(ctx, func() { conn.Close() })()
 	defer conn.Close()
 
 	typed := ldap.EscapeFilter(name)
@@ -261,7 +263,7 @@ func (s *Sources) Directory(_ context.Context, name, password string, try func(s
 }
 
 // Members lists the enabled people of a group, nested groups included.
-func (s *Sources) Members(_ context.Context, group string) ([]Person, error) {
+func (s *Sources) Members(ctx context.Context, group string) ([]Person, error) {
 	l := s.Settings().LDAP
 	if !l.On {
 		return nil, ErrOff
@@ -270,6 +272,8 @@ func (s *Sources) Members(_ context.Context, group string) ([]Person, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A stop of the service, or of the request, ends the conversation.
+	defer context.AfterFunc(ctx, func() { conn.Close() })()
 	defer conn.Close()
 	// One more than is taken, to tell a group of exactly that many from a
 	// larger one. Active Directory itself answers a search without paging

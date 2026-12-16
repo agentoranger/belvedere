@@ -1,5 +1,5 @@
 {{define "content"}}
-<p class="actions screen"><a href="/admin/visits">Back to the visits</a> <span class="note">Print this page to PDF for a file copy.</span></p>
+<p class="actions screen"><a href="/admin/visits">Back to Visits</a> <span class="note">Print this page to PDF to create a file copy.</span></p>
 
 <p class="statement">{{.Statement}}</p>
 
@@ -15,8 +15,8 @@
 </dl>
 {{if .Open}}
 <form method="post" action="/admin/visits/{{.ID}}/checkout" class="screen">
-  <button>{{icon "sign-out"}}<span>Check this guest out</span></button>
-  <span class="note">For a guest who left without checking out. The record will say that staff closed the visit.</span>
+  <button>{{icon "sign-out"}}<span>Check out guest</span></button>
+  <span class="note">For a guest who left without checking out. The visit is recorded as closed by staff.</span>
 </form>
 {{end}}
 </section>
@@ -24,7 +24,7 @@
 <section class="card">
 <h2>Guest</h2>
 {{if .Purged}}
-<p class="note">The guest's details were purged at the end of the retention period. The events below show that the visit took place.</p>
+<p class="note">Guest details were purged at the end of the retention period. The audit trail below records that the visit took place.</p>
 {{else}}
 <dl>
   <dt>Name</dt><dd>{{.Detail.Name}}</dd>
@@ -49,11 +49,11 @@
 
 <section class="card">
 <h2>Audit Trail</h2>
-<p class="note">Each event's hash covers the event and the hash before it. The check-in commits to the guest's details through their digest{{with .Digest}}: <code>{{.}}</code>{{end}}</p>
+<p class="note">Each event's hash covers the event and the hash of the preceding event in the visit log. The check-in event includes a digest of the guest's details{{with .Digest}}: <code>{{.}}</code>{{end}}.</p>
 <div class="scroll">
 <table>
   <thead>
-    <tr><th>Event</th><th>What</th><th>When</th><th>Kiosk</th><th>Hash</th></tr>
+    <tr><th>Event</th><th>Description</th><th>Time</th><th>Kiosk</th><th>Hash</th></tr>
   </thead>
   <tbody>
     {{range .Events}}

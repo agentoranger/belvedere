@@ -210,15 +210,15 @@ func (h *Handler) steps(r *http.Request, user store.User) ([]todo, error) {
 	}
 	enrolled := slices.ContainsFunc(tablets, func(k store.Kiosk) bool { return !k.EnrolledAt.IsZero() && k.RevokedAt.IsZero() })
 	steps := []todo{
-		{Text: "Configure your organization name", Link: "/admin/settings", LinkText: "Settings", Done: now.Organization != ""},
-		{Text: "Configure a site and its time zone", Link: "/admin/sites", LinkText: "Sites", Done: len(now.Sites) > 0},
-		{Text: "Publish the guest agreement", Link: "/admin/nda", LinkText: "Agreements", Done: published},
-		{Text: "Register and enroll a kiosk device", Link: "/admin/kiosks", LinkText: "Kiosks", Done: enrolled},
-		{Text: "Configure the guest data retention policy", Link: "/admin/settings", LinkText: "Settings", Done: now.Retention > 0},
+		{Text: "Set the organization name", Link: "/admin/settings", LinkText: "Settings", Done: now.Organization != ""},
+		{Text: "Add a site", Link: "/admin/sites", LinkText: "Sites", Done: len(now.Sites) > 0},
+		{Text: "Publish the NDA", Link: "/admin/nda", LinkText: "Agreements", Done: published},
+		{Text: "Register and enroll a kiosk", Link: "/admin/kiosks", LinkText: "Kiosks", Done: enrolled},
+		{Text: "Set the retention period", Link: "/admin/settings", LinkText: "Settings", Done: now.Retention > 0},
 		{Text: "Configure external backups", Link: "/admin/backup", LinkText: "Backups", Done: h.backup.Notice() == ""},
 	}
 	if user.SignsInWithAPassword() {
-		steps = append(steps, todo{Text: "Enable two-factor authentication for your account", Link: "/admin/account", LinkText: "Your Account", Done: len(user.TOTPKey) > 0})
+		steps = append(steps, todo{Text: "Enable two-factor authentication for your account", Link: "/admin/account", LinkText: "Account", Done: len(user.TOTPKey) > 0})
 	}
 	return steps, nil
 }

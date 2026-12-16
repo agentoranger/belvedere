@@ -122,12 +122,12 @@ func TestTheRegistrationIsEnteredAndKept(t *testing.T) {
 		want     string
 		settings Settings
 	}{
-		{"Choose the cloud", Settings{Cloud: "moon", Tenant: tenant, ClientID: client}},
-		{"The tenant ID is required", Settings{Cloud: Commercial, Tenant: "example.onmicrosoft.com", ClientID: client}},
-		{"The application (client) ID", Settings{Cloud: GCCHigh, Tenant: tenant}},
-		{"Another cloud needs", Settings{Cloud: Other, Tenant: tenant, ClientID: client, Login: "http://login.example.com", Graph: "https://graph.example.com"}},
-		{"Another cloud needs", Settings{Cloud: Other, Tenant: tenant, ClientID: client, Login: "https://login.example.com", Graph: "https://graph.example.com/?to=elsewhere"}},
-		{"Another cloud needs", Settings{Cloud: Other, Tenant: tenant, ClientID: client, Login: "https://login.example.com"}},
+		{"Cloud is required", Settings{Cloud: "moon", Tenant: tenant, ClientID: client}},
+		{"Directory (tenant) ID is required", Settings{Cloud: Commercial, Tenant: "example.onmicrosoft.com", ClientID: client}},
+		{"Application (client) ID is required", Settings{Cloud: GCCHigh, Tenant: tenant}},
+		{"Sign-in endpoint and Microsoft Graph endpoint are required", Settings{Cloud: Other, Tenant: tenant, ClientID: client, Login: "http://login.example.com", Graph: "https://graph.example.com"}},
+		{"Sign-in endpoint and Microsoft Graph endpoint are required", Settings{Cloud: Other, Tenant: tenant, ClientID: client, Login: "https://login.example.com", Graph: "https://graph.example.com/?to=elsewhere"}},
+		{"Sign-in endpoint and Microsoft Graph endpoint are required", Settings{Cloud: Other, Tenant: tenant, ClientID: client, Login: "https://login.example.com"}},
 	} {
 		err := fresh.Save(no.settings)
 		if problem, ok := errors.AsType[Problem](err); !ok || !strings.Contains(string(problem), no.want) {

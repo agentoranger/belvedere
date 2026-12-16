@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/settings"
 	"github.com/agentoranger/belvedere/internal/web"
 )
@@ -35,23 +36,23 @@ var pages = []page{
 	{name: "visits", title: "Visits", path: "/admin/visits", icon: "visitor-log"},
 	{name: "record", title: "Visit Record", under: "visits"},
 	{name: "expected", title: "Expected Guests", path: "/admin/expected", icon: "expected", label: "Expected"},
-	{name: "sites", title: "Sites", path: "/admin/sites", icon: "location", group: "Lobby"},
-	{name: "kiosks", title: "Kiosks", path: "/admin/kiosks", icon: "kiosk", group: "Lobby"},
-	{name: "nda", title: "Agreements", path: "/admin/nda", icon: "agreement", group: "Lobby"},
-	{name: "verify", title: "Verify", path: "/admin/verify", icon: "verified", group: "Record"},
-	{name: "backup", title: "Backups", path: "/admin/backup", icon: "backup", group: "Record"},
+	{name: "sites", title: "Sites", path: "/admin/sites", icon: "location", group: "Check-in"},
+	{name: "kiosks", title: "Kiosks", path: "/admin/kiosks", icon: "kiosk", group: "Check-in"},
+	{name: "nda", title: "Agreements", path: "/admin/nda", icon: "agreement", group: "Check-in"},
+	{name: "verify", title: "Visit Log Integrity", path: "/admin/verify", icon: "verified", label: "Log Integrity", group: "Data"},
+	{name: "backup", title: "Backups", path: "/admin/backup", icon: "backup", group: "Data"},
 	{name: "users", title: "Users", path: "/admin/users", icon: "roles", group: "Access"},
-	{name: "sources", title: "Sign-in", path: "/admin/sources", icon: "sso", group: "Access"},
+	{name: "sources", title: "Authentication", path: "/admin/sources", icon: "sso", group: "Access"},
 	{name: "m365", title: "Microsoft 365", path: "/admin/m365", icon: "integrations", group: "Integrations"},
 	{name: "notifications", title: "Notifications", path: "/admin/notifications", icon: "notify", group: "Integrations"},
 	{name: "auditing", title: "Auditing", path: "/admin/auditing", icon: "audit-log", group: "Integrations"},
-	{name: "settings", title: "Settings", path: "/admin/settings", icon: "settings", group: "Installation"},
-	{name: "appearance", title: "Appearance", path: "/admin/appearance", icon: "branding", group: "Installation"},
+	{name: "settings", title: "Settings", path: "/admin/settings", icon: "settings", group: "General"},
+	{name: "appearance", title: "Appearance", path: "/admin/appearance", icon: "branding", group: "General"},
 	{name: "web", title: "Web Server", path: "/admin/web", icon: "api", group: "System"},
 	{name: "certificate", title: "TLS Certificate", path: "/admin/certificate", icon: "lock", group: "System"},
 	{name: "updates", title: "Updates", path: "/admin/updates", icon: "sync", group: "System"},
 	{name: "database", title: "Database", path: "/admin/database", icon: "storage", group: "System"},
-	{name: "account", title: "Your Account"},
+	{name: "account", title: "Account"},
 	{name: "login", title: "Staff Sign-in"},
 	{name: "message"},
 }
@@ -107,10 +108,10 @@ type todo struct {
 func undecided(now *settings.Current) []todo {
 	var list []todo
 	if len(now.Sites) == 0 {
-		list = append(list, todo{Text: "There is no site yet, so no kiosk can be registered and nobody can check in.", Link: "/admin/sites", LinkText: "Add a site"})
+		list = append(list, todo{Text: "No sites configured. A site is required to register a kiosk and to check in guests.", Link: "/admin/sites", LinkText: "Add site"})
 	}
 	if now.Retention == 0 {
-		list = append(list, todo{Text: "No retention period is set, so no guest's details are ever purged.", Link: "/admin/settings", LinkText: "Decide it"})
+		list = append(list, todo{Text: "No retention period configured. Guest details are not deleted automatically.", Link: "/admin/settings", LinkText: "Configure retention"})
 	}
 	return list
 }
@@ -149,6 +150,43 @@ func wordsOf[P interface {
 
 // problemOf returns the words of a change the settings refused.
 func problemOf(err error) (string, bool) { return wordsOf[settings.Problem](err) }
+
+// formValue is a form's field without the spaces around it.
+func formValue(r *http.Request, name string) string {
+	return strings.TrimSpace(r.PostFormValue(name))
+}
+
+// port is a form's port. None is zero, which stands for the usual one of
+// the connection, and one that is no number is -1, which is refused as out
+// of range.
+func port(r *http.Request, name string) int {
+	text := formValue(r, name)
+	if text == "" {
+		return 0
+	}
+	if n, _ := strconv.Atoi(text); n != 0 {
+		return n
+	}
+	return -1
+}
+
+// trusted is one CA certificate a server's own is held to, and the last day
+// of its validity.
+type trusted struct{ Subject, Until string }
+
+// authorities are the CA certificates of a setting as a page names them.
+func (h *Handler) authorities(ca string) []trusted {
+	_, list, err := certs.Authorities([]byte(ca), h.now())
+	if err != nil {
+		return nil
+	}
+	zone := h.settings.Get().Zone()
+	var all []trusted
+	for _, authority := range list {
+		all = append(all, trusted{Subject: certs.Describe(authority, nil).Subject, Until: authority.NotAfter.In(zone).Format(dateLayout)})
+	}
+	return all
+}
 
 // number is a form's field as a number, or -1, which no field here takes.
 func number(r *http.Request, name string) int {

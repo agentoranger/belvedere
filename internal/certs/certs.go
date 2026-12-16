@@ -91,7 +91,7 @@ func Parse(files [][]byte, password string, now time.Time) (*Bundle, []string, e
 	}
 	switch {
 	case len(all.certs) == 0 && len(all.keys) == 0:
-		return nil, nil, Problem("No certificate or private key was found. Import PEM, DER or PKCS #12 (PFX) files.")
+		return nil, nil, Problem("No certificate or private key was found. Import PEM, DER, or PKCS #12 (PFX) files.")
 	case len(all.certs) == 0:
 		return nil, nil, Problem("A private key was found, but no certificate.")
 	case len(all.keys) == 0:
@@ -194,7 +194,7 @@ func assemble(all found, now time.Time) (*Bundle, []string, error) {
 		// trust anyway; it is sent only where it issued the certificate
 		// itself, since a stapled answer is checked against the issuer.
 		if selfSigned(at) && len(b.Chain) > 0 {
-			notes = append(notes, "The root certificate "+name(at)+" was omitted from the certificate chain: clients already have it.")
+			notes = append(notes, "The root certificate "+name(at)+" was omitted from the certificate chain. Root certificates are not served.")
 			break
 		}
 		b.Chain = append(b.Chain, at)
@@ -221,11 +221,11 @@ func (b *Bundle) check(now time.Time) ([]string, error) {
 		}
 	case *ecdsa.PublicKey:
 		if key.Curve != elliptic.P256() && key.Curve != elliptic.P384() && key.Curve != elliptic.P521() {
-			return nil, Problem("The certificate's public key uses an unsupported curve. Use P-256, P-384 or P-521.")
+			return nil, Problem("The certificate's public key uses an unsupported curve. Use P-256, P-384, or P-521.")
 		}
 	case ed25519.PublicKey:
 	default:
-		return nil, Problem("The certificate's public key type is not supported. Use RSA, ECDSA or Ed25519.")
+		return nil, Problem("The certificate's public key type is not supported. Use RSA, ECDSA, or Ed25519.")
 	}
 	switch leaf.SignatureAlgorithm {
 	case x509.MD2WithRSA, x509.MD5WithRSA, x509.SHA1WithRSA, x509.DSAWithSHA1, x509.ECDSAWithSHA1:
@@ -252,7 +252,7 @@ func (b *Bundle) check(now time.Time) ([]string, error) {
 		notes = append(notes, "The certificate expires on "+leaf.NotAfter.UTC().Format(dayLayout)+", within 30 days.")
 	}
 	if !selfSigned(leaf) && len(b.Chain) == 0 {
-		notes = append(notes, "The issuer certificate, "+issuer(leaf)+", was not included. Browsers without it will warn, and OCSP stapling is unavailable. Import the full certificate chain.")
+		notes = append(notes, "The issuer certificate, "+issuer(leaf)+", was not included. Some browsers display a security warning, and OCSP stapling is unavailable. Import the full certificate chain.")
 	}
 	for _, cert := range b.Chain {
 		if now.After(cert.NotAfter) {
@@ -326,10 +326,10 @@ func Authorities(text []byte, now time.Time) (clean string, list []*x509.Certifi
 	var out bytes.Buffer
 	for _, cert := range all.certs {
 		if !cert.IsCA {
-			return "", nil, Problem(name(cert) + " is not a CA certificate. Paste the certificate of the authority that signed the server's.")
+			return "", nil, Problem(name(cert) + " is not a CA certificate. Paste the CA certificate that issued the server's certificate.")
 		}
 		if now.After(cert.NotAfter) {
-			return "", nil, Problem("The authority's certificate " + name(cert) + " expired on " + cert.NotAfter.UTC().Format(dayLayout) + ".")
+			return "", nil, Problem("The CA certificate " + name(cert) + " expired on " + cert.NotAfter.UTC().Format(dayLayout) + ".")
 		}
 		if slices.ContainsFunc(list, cert.Equal) {
 			continue
@@ -417,7 +417,7 @@ func (f *found) readPEM(text []byte, password string) error {
 			}
 			key, err := parseKey(der)
 			if err != nil {
-				return Problem("A private key in the file is damaged, incomplete or of an unsupported type.")
+				return Problem("A private key in the file is damaged, incomplete, or of an unsupported type.")
 			}
 			f.keys = append(f.keys, key)
 		case "ENCRYPTED PRIVATE KEY":
@@ -583,17 +583,31 @@ func Hosts(entered []string) (names []string, addresses []net.IP, err error) {
 			continue
 		}
 		if !ValidName(host) {
-			return nil, nil, Problem(fmt.Sprintf("%q is not a valid hostname or IP address. Example: visitor.example.com.", host))
+			return nil, nil, Problem(fmt.Sprintf("%q is not a valid hostname or IP address, for example visitor.example.com.", host))
 		}
 		names = append(names, host)
 	}
 	if len(names)+len(addresses) == 0 {
-		return nil, nil, Problem("Enter at least one hostname or IP address.")
+		return nil, nil, Problem("At least one hostname or IP address is required.")
 	}
 	if len(names)+len(addresses) > 20 {
-		return nil, nil, Problem("Enter at most 20 hostnames and IP addresses.")
+		return nil, nil, Problem("A maximum of 20 hostnames and IP addresses is allowed.")
 	}
 	return names, addresses, nil
+}
+
+// HostName reports whether text names a server to connect to: a DNS host
+// name in either case, or an IPv4 address, and no wildcard.
+func HostName(host string) bool {
+	return !strings.HasPrefix(host, "*.") && ValidName(strings.ToLower(host))
+}
+
+// Readable reports whether a text holds certificates that can be read. What
+// a settings file holds is what Authorities made of a paste, so this guards
+// a file that was edited by hand.
+func Readable(text string) bool {
+	_, err := ReadChain([]byte(text))
+	return err == nil
 }
 
 // ValidName reports whether text is a DNS host name: labels of lower-case

@@ -600,19 +600,27 @@ func visitsQuery(f Filter) (string, []any) {
 		query += " AND c.at < ?"
 		args = append(args, formatTime(f.To))
 	}
-	// A page of the newest visits is read from the end of the record until
-	// it is full. The index of a site's check-ins by time would bring every
-	// visit of the site to be sorted first, so it is kept out of that: the
-	// plus sign is how SQLite is told.
-	site := "c.site"
-	if f.Limit > 0 && f.From.IsZero() && f.To.IsZero() {
-		site = "+c.site"
-	}
+	// The newest first is the order of the two indexes of check-ins by time,
+	// so a page of the newest visits is read from the newest check-in back
+	// until it is full, and nothing is sorted: a site's own index where one
+	// site is asked for, and the index of every site's otherwise. Several
+	// sites have no index that holds their visits in one order, and SQLite
+	// would sort every visit of theirs to show a page: the plus sign keeps
+	// it to the index of every site.
 	if f.Site != "" {
-		query += " AND " + site + " = ?"
+		query += " AND c.site = ?"
 		args = append(args, f.Site)
 	}
-	if f.Sites != nil {
+	switch {
+	case f.Sites == nil:
+	case len(f.Sites) == 1:
+		query += " AND c.site = ?"
+		args = append(args, f.Sites[0])
+	default:
+		site := "c.site"
+		if f.Limit > 0 && f.Site == "" && f.From.IsZero() && f.To.IsZero() {
+			site = "+c.site"
+		}
 		in, sites := among(f.Sites)
 		query += " AND " + site + " " + in
 		args = append(args, sites...)
@@ -629,7 +637,7 @@ func visitsQuery(f Filter) (string, []any) {
 	if f.Ended {
 		query += " AND NOT (" + isOpen + ")"
 	}
-	query += " ORDER BY c.seq DESC"
+	query += " ORDER BY c.at DESC, c.seq DESC"
 	if f.Limit > 0 {
 		query += " LIMIT ?"
 		args = append(args, f.Limit)

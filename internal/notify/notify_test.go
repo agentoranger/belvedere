@@ -236,8 +236,8 @@ func TestThePersonPickedIsToldTwice(t *testing.T) {
 	}
 	got := f.took(&seen)
 	if len(got) != 1 || got[0].to != pat || got[0].subject != "Jane Doe is scheduled to visit you on Friday, December 11, 2026" ||
-		!has(got[0].text, "A guest is scheduled for you", "Jane Doe of Acme Tooling is expected at Head Office on Friday, December 11, 2026.",
-			"Guest: Jane Doe", "Company: Acme Tooling", "Site: Head Office", "Registered by: Hal Host", "You are told again when the guest checks in.") {
+		!has(got[0].text, "A guest is scheduled for you", "Jane Doe from Acme Tooling is expected at Head Office on Friday, December 11, 2026.",
+			"Guest: Jane Doe", "Company: Acme Tooling", "Site: Head Office", "Registered by: Hal Host", "You will be notified again when the guest checks in.") {
 		t.Fatalf("the message of a guest who is scheduled: %+v", got)
 	}
 
@@ -250,7 +250,7 @@ func TestThePersonPickedIsToldTwice(t *testing.T) {
 	got = f.took(&seen)
 	if len(got) != 2 || got[0].to != pat || got[0].subject != "Jane Doe has arrived" ||
 		!has(got[0].text, "Your guest checked in at Head Office at 10:10 AM.", "Guest: Jane Doe", "Company: Acme Tooling", "Site: Head Office",
-			"Checked in: Dec 10, 2026, 10:10 AM EST", "Registered by: Hal Host", "You are told because you were named as the person this guest is visiting.") {
+			"Checked in: Dec 10, 2026, 10:10 AM EST", "Registered by: Hal Host", "You received this notification because you are the host for this visit.") {
 		t.Errorf("the message of a guest who arrived: %+v", got)
 	}
 	if len(got) == 2 && (got[1].to != "hal@example.com" || got[1].subject != "Own Guest has arrived") {
@@ -313,14 +313,14 @@ func TestAWalkInIsToldToWhoeverHasTheName(t *testing.T) {
 	if want := []string{pat, desk, desk, desk, pat, pat, desk}; !slices.Equal(to, want) {
 		t.Fatalf("told: %v, not %v", to, want)
 	}
-	if got[0].subject != "Ada One has arrived" || !has(got[0].text, "You are told because the guest named you as the person they are visiting.") || strings.Contains(got[0].text, "Registered by") {
+	if got[0].subject != "Ada One has arrived" || !has(got[0].text, "You received this notification because the guest entered your name as their host.") || strings.Contains(got[0].text, "Registered by") {
 		t.Errorf("the message to the person a walk-in named: %+v", got[0])
 	}
-	if got[1].subject != "Bob Two has arrived to visit Lee Wong" ||
-		!has(got[1].text, "A guest checked in at Head Office at 10:00 AM to visit Lee Wong.", "Visiting: Lee Wong", "The front desk is told because the person visited is nobody this site has an address for.") {
+	if got[1].subject != "Bob Two has arrived for Lee Wong" ||
+		!has(got[1].text, "A guest for Lee Wong checked in at Head Office at 10:00 AM.", "Host: Lee Wong", "The front desk received this notification because the host could not be matched to an email address at this site.") {
 		t.Errorf("the message to the front desk: %+v", got[1])
 	}
-	if !has(got[4].text, "Your guest checked in at The Works") || !has(got[5].text, "Registered by: Hal Host") || !has(got[6].text, "Visiting: Somebody Else") {
+	if !has(got[4].text, "Your guest checked in at The Works") || !has(got[5].text, "Registered by: Hal Host") || !has(got[6].text, "Host: Somebody Else") {
 		t.Errorf("the other messages: %+v", got[4:])
 	}
 }
@@ -458,8 +458,11 @@ func TestAWayOutThatFailsHoldsTheLine(t *testing.T) {
 	if got := f.took(&seen); len(got) != 0 || !slices.Equal(f.alerts.List(), []string{web.BackupFailed, web.MailFailed}) {
 		t.Errorf("while the server takes nothing: %+v, alerts %v", got, f.alerts.List())
 	}
-	if !strings.Contains(f.logs.String(), `"msg":"a message could not be sent, and none leaves until that is put right"`) {
-		t.Errorf("the log of a way out that fails: %s", f.logs.String())
+	// The log has the server's number and never its words, which can name
+	// whom a message was for.
+	if logs := f.logs.String(); !has(logs, `"msg":"a message could not be sent, and none leaves until that is put right"`, `"mail_error":"The SMTP server did not accept the message (451)"`) ||
+		strings.Contains(logs, "Try again later") {
+		t.Errorf("the log of a way out that fails: %s", logs)
 	}
 
 	f.server.RefuseAll("")
@@ -470,7 +473,7 @@ func TestAWayOutThatFailsHoldsTheLine(t *testing.T) {
 	for _, m := range got {
 		subjects = append(subjects, m.subject)
 	}
-	want := []string{"Dee Four has arrived", "Eve Five has arrived", "Fay Six is scheduled to visit you on Friday, December 11, 2026", "Belvedere: an alert was raised"}
+	want := []string{"Dee Four has arrived", "Eve Five has arrived", "Fay Six is scheduled to visit you on Friday, December 11, 2026", "Belvedere: alert raised"}
 	if !slices.Equal(subjects, want) || !slices.Equal(f.alerts.List(), []string{web.BackupFailed}) {
 		t.Errorf("once the server takes messages again: %v, alerts %v", subjects, f.alerts.List())
 	}
@@ -503,16 +506,16 @@ func TestTheAlertsAddressIsToldOfAChange(t *testing.T) {
 		f.deliver()
 	}
 	got := f.took(&seen)
-	if len(got) != 1 || got[0].to != it || got[0].subject != "Belvedere: an alert was raised" ||
-		!has(got[0].text, "An alert was raised", "Raised: Words of backup_failed.", "it is the alerts address of the Notifications page") {
+	if len(got) != 1 || got[0].to != it || got[0].subject != "Belvedere: alert raised" ||
+		!has(got[0].text, "Alert raised", "Raised: Words of backup_failed.", "this address is the alert email address on the Notifications page") {
 		t.Fatalf("an alert that was raised: %+v", got)
 	}
 
 	f.alerts.Set(web.ChainBroken, true)
 	f.alerts.Set(web.UpdateFailed, true)
 	f.deliver()
-	if got = f.took(&seen); len(got) != 1 || got[0].subject != "Belvedere: 2 alerts were raised" ||
-		!has(got[0].text, "Raised: Words of chain_broken.", "Raised: Words of update_failed.", "Still raised: Words of backup_failed.") {
+	if got = f.took(&seen); len(got) != 1 || got[0].subject != "Belvedere: 2 alerts raised" ||
+		!has(got[0].text, "Raised: Words of chain_broken.", "Raised: Words of update_failed.", "Still active: Words of backup_failed.") {
 		t.Errorf("two more: %+v", got)
 	}
 
@@ -520,8 +523,8 @@ func TestTheAlertsAddressIsToldOfAChange(t *testing.T) {
 	f.alerts.Set(web.DefaultPassword, true)
 	f.alerts.Set(web.MailFailed, true)
 	f.deliver()
-	if got = f.took(&seen); len(got) != 1 || got[0].subject != "Belvedere: the alerts changed" || strings.Contains(got[0].text, web.MailFailed) ||
-		!has(got[0].text, "Raised: Words of default_password.", "Cleared: Words of backup_failed.", "Still raised: Words of chain_broken.") {
+	if got = f.took(&seen); len(got) != 1 || got[0].subject != "Belvedere: alerts updated" || strings.Contains(got[0].text, web.MailFailed) ||
+		!has(got[0].text, "Raised: Words of default_password.", "Cleared: Words of backup_failed.", "Still active: Words of chain_broken.") {
 		t.Errorf("one raised and one cleared: %+v", got)
 	}
 
@@ -529,7 +532,7 @@ func TestTheAlertsAddressIsToldOfAChange(t *testing.T) {
 		f.alerts.Set(code, false)
 	}
 	f.deliver()
-	if got = f.took(&seen); len(got) != 1 || got[0].subject != "Belvedere: 3 alerts were cleared" || strings.Contains(got[0].text, "Raised") {
+	if got = f.took(&seen); len(got) != 1 || got[0].subject != "Belvedere: 3 alerts cleared" || strings.Contains(got[0].text, "Raised") {
 		t.Errorf("all cleared: %+v", got)
 	}
 
@@ -544,7 +547,7 @@ func TestTheAlertsAddressIsToldOfAChange(t *testing.T) {
 	}
 	f.alerts.Set(web.BackupFailed, false)
 	f.deliver()
-	if got = f.took(&seen); len(got) != 1 || got[0].subject != "Belvedere: an alert was cleared" {
+	if got = f.took(&seen); len(got) != 1 || got[0].subject != "Belvedere: alert cleared" {
 		t.Errorf("its clearing: %+v", got)
 	}
 
@@ -568,7 +571,7 @@ func TestTheAlertsAddressIsToldOfAChange(t *testing.T) {
 	}
 	f.alerts.Set(web.ChainBroken, false)
 	f.deliver()
-	if got = f.took(&seen); len(got) != 1 || got[0].subject != "Belvedere: an alert was cleared" || !has(got[0].text, "Cleared: Words of chain_broken.") {
+	if got = f.took(&seen); len(got) != 1 || got[0].subject != "Belvedere: alert cleared" || !has(got[0].text, "Cleared: Words of chain_broken.") {
 		t.Errorf("the clearing of an alert from while email was off: %+v", got)
 	}
 }

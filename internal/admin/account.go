@@ -115,7 +115,7 @@ func (h *Handler) confirm(r *http.Request, user store.User) (string, error) {
 	switch {
 	case errors.Is(err, auth.ErrUnavailable):
 		web.Note(r.Context(), slog.String("error", err.Error()))
-		return "Active Directory is unavailable. Try again.", nil
+		return "Active Directory is unavailable. Try again later.", nil
 	case errors.Is(err, auth.ErrOff), errors.Is(err, auth.ErrRefused), errors.Is(err, auth.ErrNoRole):
 		return "Incorrect username or password.", nil
 	case err != nil:
@@ -158,7 +158,7 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 			if stored, err = h.passwords.Hash(password); err == nil {
 				err = h.store.SetUserPassword(ctx, user.ID, stored, false, web.Cookie(r, sessionCookie))
 			}
-			done = "Password changed. Your other sessions were signed out."
+			done = "Password changed. All other sessions were signed out."
 		}
 	// An account still held to choose its password is not offered a second
 	// factor, so it cannot turn one on either. Turning one on takes the
@@ -168,14 +168,14 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 		var step int64
 		var ok bool
 		if key, err = auth.ParseKey(r.PostFormValue("key")); err != nil {
-			key, err, problem = nil, nil, "The form has expired. Use the key shown now."
+			key, err, problem = nil, nil, "The form has expired. Use the key shown on this page."
 		} else if problem, err = h.confirm(r, user); problem != "" || err != nil {
 			// Said as it is, with the key kept on the page.
 		} else if step, ok = auth.Verify(key, r.PostFormValue("code"), h.now(), 0); !ok {
-			problem = "Incorrect code. Enter the code your app shows now."
+			problem = "Incorrect verification code. Enter the code currently shown in the app."
 		} else {
 			err = h.store.SetUserTOTP(ctx, user.ID, key, step)
-			done = "Two-factor authentication is on. Sign-in now asks for a code."
+			done = "Two-factor authentication enabled. A verification code is required at each sign-in."
 		}
 	case action == "factor-off" && len(user.TOTPKey) != 0:
 		ok, failed := h.secondFactor(r, user)
@@ -183,10 +183,10 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 		case failed != nil:
 			err = failed
 		case !ok:
-			problem = "Incorrect code."
+			problem = "Incorrect verification code."
 		default:
 			err = h.store.SetUserTOTP(ctx, user.ID, nil, 0)
-			done = "Two-factor authentication is off."
+			done = "Two-factor authentication disabled."
 		}
 	default:
 		problem = "That action is not available for this account."
@@ -200,11 +200,14 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 	} else {
 		h.raiseDefaultPassword(r)
 	}
-	// The page shows the account as it is after the change.
+	// The page shows the account as it is after the change, signed in the
+	// way it was.
+	via := user.Via
 	if user, err = h.store.User(ctx, user.ID); err != nil {
 		h.fail(w, r, err)
 		return
 	}
+	user.Via = via
 	page, err := h.accountData(user, key)
 	if err != nil {
 		h.fail(w, r, err)

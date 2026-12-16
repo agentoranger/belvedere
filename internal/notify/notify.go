@@ -117,10 +117,8 @@ type way struct {
 	reach func(store.Person) string
 	send  func(ctx context.Context, to string, n notice) error
 	// own reports whether an error refuses this one message, or whom it is
-	// for, where anything else is the way failing, and said is what the log
-	// gets of such a refusal: never words that may name the person.
-	own  func(error) bool
-	said func(error) string
+	// for, where anything else is the way failing.
+	own func(error) bool
 }
 
 // notice is one thing to tell, in each way's form.
@@ -148,7 +146,6 @@ func New(o Options) (*Service, error) {
 			failure, known := errors.AsType[*email.Failure](err)
 			return known && failure.Recipient
 		},
-		said: func(err error) string { return err.Error() },
 	}, {
 		name: store.ByTeams, place: teamsKey, keys: []string{teamsKey, missedKey}, failed: web.TeamsFailed, fault: "teams_error",
 		on: s.TeamsOn,
@@ -166,10 +163,6 @@ func New(o Options) (*Service, error) {
 		own: func(err error) bool {
 			refused, known := errors.AsType[*m365.Refused](err)
 			return known && (refused.Status == http.StatusForbidden || refused.Status == http.StatusNotFound)
-		},
-		said: func(err error) string {
-			refused, _ := errors.AsType[*m365.Refused](err)
-			return strconv.Itoa(refused.Status) + " " + refused.Code
 		},
 	}}
 	return s, nil
@@ -402,10 +395,11 @@ func (s *Service) send(ctx context.Context, w way, to string, n notice, about ..
 		s.logger.InfoContext(ctx, "a message was sent", about...)
 		s.reached(ctx, w, to, true)
 		return true
-	case errors.Is(err, email.ErrOff) || errors.Is(err, m365.ErrNotSetUp) || errors.Is(err, m365.ErrNoTeams):
+	case errors.Is(err, email.ErrOff) || !w.on():
+		// The way was turned off meanwhile: nothing is owed.
 		return false
 	case w.own(err):
-		s.logger.WarnContext(ctx, "a message was refused, and the next is tried", append(about, slog.String(w.fault, w.said(err)))...)
+		s.logger.WarnContext(ctx, "a message was refused, and the next is tried", append(about, slog.String(w.fault, err.Error()))...)
 		s.reached(ctx, w, to, false)
 		return true
 	}
@@ -513,7 +507,7 @@ func of(name, company string) string {
 	if company == "" {
 		return name
 	}
-	return name + " of " + company
+	return name + " from " + company
 }
 
 // facts are the particulars of a letter, as label and value by turns: each
@@ -543,7 +537,7 @@ func (s *Service) arrival(ctx context.Context, w way, a store.Arrival) (to strin
 		Heading: a.Name + " has arrived",
 		Lines:   []string{"Your guest checked in at " + site + " at " + at.Format(hourLayout) + "."},
 		Facts:   facts("Guest", a.Name, "Company", a.Company, "Site", site, "Checked in", at.Format(timeLayout), "Registered by", a.EnteredBy),
-		Note:    "You are told because you were named as the person this guest is visiting.",
+		Note:    "You received this notification because you are the host for this visit.",
 	}, activity: m365.Activity{Kind: m365.GuestArrived, Values: map[string]string{"guest": a.Name}, Topic: site, Preview: checked}}
 	if to = w.reach(a.Person); to != "" {
 		return to, n, nil
@@ -554,7 +548,7 @@ func (s *Service) arrival(ctx context.Context, w way, a store.Arrival) (to strin
 	}
 	named := slices.DeleteFunc(people, func(p store.Person) bool { return !strings.EqualFold(p.Name, a.Host) })
 	if len(named) == 1 && w.reach(named[0]) != "" {
-		n.letter.Note = "You are told because the guest named you as the person they are visiting."
+		n.letter.Note = "You received this notification because the guest entered your name as their host."
 		return w.reach(named[0]), n, nil
 	}
 	if !w.desk {
@@ -564,10 +558,10 @@ func (s *Service) arrival(ctx context.Context, w way, a store.Arrival) (to strin
 	if known, ok := s.settings.Get().Site(a.Site); ok {
 		desk = known.Desk
 	}
-	n.letter.Subject = a.Name + " has arrived to visit " + a.Host
-	n.letter.Lines = []string{"A guest checked in at " + site + " at " + at.Format(hourLayout) + " to visit " + a.Host + "."}
-	n.letter.Facts = facts("Guest", a.Name, "Company", a.Company, "Visiting", a.Host, "Site", site, "Checked in", at.Format(timeLayout), "Registered by", a.EnteredBy)
-	n.letter.Note = "The front desk is told because the person visited is nobody this site has an address for."
+	n.letter.Subject = a.Name + " has arrived for " + a.Host
+	n.letter.Lines = []string{"A guest for " + a.Host + " checked in at " + site + " at " + at.Format(hourLayout) + "."}
+	n.letter.Facts = facts("Guest", a.Name, "Company", a.Company, "Host", a.Host, "Site", site, "Checked in", at.Format(timeLayout), "Registered by", a.EnteredBy)
+	n.letter.Note = "The front desk received this notification because the host could not be matched to an email address at this site."
 	return desk, n, nil
 }
 
@@ -586,7 +580,7 @@ func (s *Service) scheduled(e store.Expected) notice {
 		Heading: "A guest is scheduled for you",
 		Lines:   []string{of(e.Name, e.Company) + " is expected at " + site + " on " + day + "."},
 		Facts:   facts("Guest", e.Name, "Company", e.Company, "Site", site, "Date", day, "Registered by", e.EnteredBy),
-		Note:    "You are told because you were named as the person this guest is visiting. You are told again when the guest checks in.",
+		Note:    "You received this notification because you are the host for this visit. You will be notified again when the guest checks in.",
 	}, activity: m365.Activity{Kind: m365.GuestScheduled, Values: map[string]string{"guest": e.Name, "day": day}, Topic: site, Preview: registered}}
 }
 
@@ -608,11 +602,11 @@ func (s *Service) alert(before, now []string) notice {
 	}
 	count := func(n int, what string) string {
 		if n == 1 {
-			return "An alert was " + what
+			return "Alert " + what
 		}
-		return strconv.Itoa(n) + " alerts were " + what
+		return strconv.Itoa(n) + " alerts " + what
 	}
-	heading := "The alerts changed"
+	heading := "Alerts updated"
 	switch {
 	case len(cleared) == 0:
 		heading = count(len(raised), "raised")
@@ -621,15 +615,15 @@ func (s *Service) alert(before, now []string) notice {
 	}
 	letter := email.Letter{
 		Subject: brand.Name + ": " + strings.ToLower(heading[:1]) + heading[1:],
-		Preview: heading + " at this installation.",
+		Preview: heading + " in " + brand.Name + ".",
 		Heading: heading,
-		Lines:   []string{"The alerts of this installation are not what they were. Each stands on every page of the staff side until it is cleared."},
-		Note:    "This address is told because it is the alerts address of the Notifications page.",
+		Lines:   []string{"The alert status of " + brand.Name + " has changed. Active alerts are displayed to Administrators on every staff page until they are cleared."},
+		Note:    "You received this email because this address is the alert email address on the Notifications page.",
 	}
 	for _, group := range []struct {
 		label string
 		codes []string
-	}{{"Raised", raised}, {"Cleared", cleared}, {"Still raised", standing}} {
+	}{{"Raised", raised}, {"Cleared", cleared}, {"Still active", standing}} {
 		for _, code := range group.codes {
 			letter.Facts = append(letter.Facts, email.Fact{Label: group.label, Value: s.words(code)})
 		}

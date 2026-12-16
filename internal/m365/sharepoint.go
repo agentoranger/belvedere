@@ -47,7 +47,7 @@ func part(id string) bool {
 
 func (l List) address() (string, error) {
 	if !part(l.Site) || !part(l.ID) {
-		return "", &Refused{Status: http.StatusBadRequest, Code: "not_a_list", Detail: "a list is named by the IDs of its site and of itself"}
+		return "", &Refused{Status: http.StatusBadRequest, Code: "not_a_list", Detail: "A site ID and a list ID are required"}
 	}
 	return "/sites/" + l.Site + "/lists/" + l.ID, nil
 }
@@ -58,10 +58,10 @@ func (l List) address() (string, error) {
 func (s *Service) FindList(ctx context.Context, address, name string) (List, []Column, error) {
 	site, err := url.Parse(strings.TrimSpace(address))
 	if err != nil || site.Scheme != "https" || site.Hostname() == "" || site.Port() != "" || site.RawQuery != "" || site.Fragment != "" || site.User != nil {
-		return List{}, nil, &Refused{Status: http.StatusBadRequest, Code: "not_a_site", Detail: "a site is named by its address, which starts with https://"}
+		return List{}, nil, &Refused{Status: http.StatusBadRequest, Code: "not_a_site", Detail: "Site URL must start with https://"}
 	}
 	if name = strings.TrimSpace(name); name == "" || strings.ContainsAny(name, "/\\?#%") {
-		return List{}, nil, &Refused{Status: http.StatusBadRequest, Code: "not_a_list", Detail: "a list is named by its name"}
+		return List{}, nil, &Refused{Status: http.StatusBadRequest, Code: "not_a_list", Detail: "List name is required"}
 	}
 	// The root site is asked for by its host, and a site below it by its
 	// path after a colon.
@@ -166,7 +166,7 @@ func (s *Service) SetListItem(ctx context.Context, list List, item string, field
 		return err
 	}
 	if !part(item) {
-		return &Refused{Status: http.StatusBadRequest, Code: "not_an_item", Detail: "an item is named by its ID"}
+		return &Refused{Status: http.StatusBadRequest, Code: "not_an_item", Detail: "An item ID is required"}
 	}
 	return s.graph(ctx, http.MethodPatch, address+"/items/"+item+"/fields", fields, nil)
 }
