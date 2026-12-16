@@ -42,7 +42,8 @@ start_pre() {
 	# it stands and is never run as shell. An installation that was set up
 	# on its staff pages has an empty file, or none.
 	if [ -f /etc/visitor/visitor.env ]; then
-		while IFS= read -r line; do
+		# The last line counts without a line break after it.
+		while IFS= read -r line || [ -n "$line" ]; do
 			case $line in
 			VISITOR_*=*)
 				# A line whose name is no variable's would end this

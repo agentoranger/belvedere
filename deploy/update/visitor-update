@@ -164,6 +164,9 @@ finish() {
   cat "$state/log" >>/var/log/visitor-update.log
 }
 trap finish EXIT
+# The shell runs that at its own exit and not at a signal's: a stop of the
+# container in the middle of a run is an exit like any other.
+trap 'exit 1' HUP INT TERM
 say "the run starts ($*)"
 
 # begin WHAT: names the step the run is at, for whoever watches it and for
@@ -205,8 +208,11 @@ healthy() {
   return 1
 }
 
-# switch NAME: makes a release the current one, in one rename.
+# switch NAME: makes a release the current one, in one rename. What the
+# release is made of is on the disk first: a power cut after the rename finds
+# a program behind the name, not an empty file.
 switch() {
+  sync
   ln -sfn "$1" "$releases/current.new"
   mv -Tf "$releases/current.new" "$releases/current"
 }
@@ -282,11 +288,14 @@ begin 'fetch the repository'
 if [ -f /etc/visitor/deploy_key ]; then
   GIT_SSH_COMMAND="ssh -F none -i /etc/visitor/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes \
 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/visitor/known_hosts \
-  -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=20"
+  -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
   export GIT_SSH_COMMAND
 fi
 fetched=0
-said=$(GIT_TERMINAL_PROMPT=0 git -c credential.helper= -C "$repo" fetch --no-tags "$url" \
+# A connection that goes silent ends within a minute, over HTTPS and over
+# SSH: the run holds the lock root's minute run waits for.
+said=$(GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 \
+  -C "$repo" fetch --no-tags "$url" \
   'refs/heads/main:refs/heads/main' 'refs/tags/v*:refs/tags/v*' 2>&1 9>&-) || fetched=$?
 # What git says names the address, and an address can hold a password, which
 # a file the service reads is no place for.
@@ -361,7 +370,11 @@ else
   # count stays on the machine by default, and here it is not kept at all.
   echo off >"$work/home/.config/go/telemetry/mode"
   chown -R visitor-build:visitor-build "$work"
-  git -C "$repo" archive "$target" | su -s /bin/sh visitor-build -c "tar -x -C $work/src"
+  # Not in a pipe, where an archive that stopped halfway would pass for one
+  # that ended.
+  git -C "$repo" archive -o "$work/src.tar" "$target"
+  su -s /bin/sh visitor-build -c "tar -x -C $work/src -f $work/src.tar"
+  rm -f "$work/src.tar"
   started=$(date +%s)
   su -s /bin/sh visitor-build -c "cd $work/src && exec env -i HOME=$work/home PATH=/usr/bin:/bin \
     CGO_ENABLED=0 GOPROXY=off GOTOOLCHAIN=local GOFLAGS=-mod=vendor \
@@ -387,6 +400,17 @@ else
     note "Caddy refuses the configuration of $name"
     exit 1
   fi
+  # Neither does a script the shell cannot read: the proof below starts the
+  # service's and never the update's, which the next night would be the
+  # first to run.
+  for script in visitor-update visitor.initd; do
+    if ! refusal=$(sh -n "$releases/$name/$script" 2>&1); then
+      printf '%s\n' "$refusal"
+      rm -rf "${releases:?}/$name"
+      note "the shell refuses $script of $name"
+      exit 1
+    fi
+  done
 
   begin "switch to $name"
   switch "$name"
