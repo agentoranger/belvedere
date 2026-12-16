@@ -2,7 +2,7 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
-## Unreleased
+## v0.17.0 (2026-12-16)
 
 **Sign in with Microsoft is disabled after this update until it is configured again.** Entra ID authentication now uses an app registration that authenticates with a certificate, and roles are assigned by membership of two groups. The issuer, client ID, client secret and the two app role values on the Authentication page are no longer used, and the stored client secret is deleted. Local accounts and Active Directory accounts can sign in throughout. To enable Sign in with Microsoft again, configure the app registration on the new Microsoft 365 page, then enter the two group object IDs on the Authentication page. `docs/MICROSOFT365.md` describes the steps in the tenant.
 
