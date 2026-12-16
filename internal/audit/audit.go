@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/atomicfile"
 	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/store"
@@ -167,22 +168,6 @@ func (s *Service) Forwarding() Status {
 	return s.forward.Status()
 }
 
-// write replaces a file in one step, readable by the service alone.
-func (s *Service) write(name string, body []byte) error {
-	fresh := name + ".new"
-	// On the disk before it has its name: a file a power cut left short
-	// would be read at the next start.
-	file, err := s.root.OpenFile(fresh, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = file.Write(body)
-	if err = errors.Join(err, file.Sync(), file.Close()); err != nil {
-		return err
-	}
-	return s.root.Rename(fresh, name)
-}
-
 // put stores the settings whole, which the caller has checked, and holds
 // them from then on.
 func (s *Service) put(settings Settings) error {
@@ -190,7 +175,7 @@ func (s *Service) put(settings Settings) error {
 	if err != nil {
 		return err
 	}
-	if err := s.write(settingsFile, body); err != nil {
+	if err := atomicfile.Write(s.root, settingsFile, body); err != nil {
 		return fmt.Errorf("audit: store the settings: %w", err)
 	}
 	s.mu.Lock()

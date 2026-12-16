@@ -35,6 +35,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/agentoranger/belvedere/internal/atomicfile"
 )
 
 // The schedules and the destinations an Administrator chooses from.
@@ -305,22 +307,6 @@ func (s *Service) read(name string, into any) error {
 	return nil
 }
 
-// write replaces a file in one step, readable by the service alone.
-func (s *Service) write(name string, body []byte) error {
-	fresh := name + ".new"
-	// On the disk before it has its name: a file a power cut left short
-	// would be read at the next start.
-	file, err := s.root.OpenFile(fresh, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = file.Write(body)
-	if err = errors.Join(err, file.Sync(), file.Close()); err != nil {
-		return err
-	}
-	return s.root.Rename(fresh, name)
-}
-
 // abs is the path a program is given for a file of the data directory.
 func (s *Service) abs(name string) string {
 	return filepath.Join(s.root.Name(), filepath.FromSlash(name))
@@ -397,7 +383,7 @@ func (s *Service) Save(ctx context.Context, settings Settings, password string, 
 		// smbclient reads the account from this file, so the password is on
 		// no command line.
 		body := "username = " + settings.SMBUser + "\npassword = " + password + "\ndomain = " + settings.SMBDomain + "\n"
-		if err := s.write(credsFile, []byte(body)); err != nil {
+		if err := atomicfile.Write(s.root, credsFile, []byte(body)); err != nil {
 			return fmt.Errorf("backup: store the SMB credentials: %w", err)
 		}
 	}
@@ -415,7 +401,7 @@ func (s *Service) Save(ctx context.Context, settings Settings, password string, 
 	if err != nil {
 		return err
 	}
-	if err := s.write(settingsFile, body); err != nil {
+	if err := atomicfile.Write(s.root, settingsFile, body); err != nil {
 		return fmt.Errorf("backup: store the settings: %w", err)
 	}
 	s.mu.Lock()
@@ -561,7 +547,7 @@ func (s *Service) Run(ctx context.Context, now time.Time) error {
 
 	body, jsonErr := json.MarshalIndent(result, "", "  ")
 	if jsonErr == nil {
-		jsonErr = s.write(lastFile, body)
+		jsonErr = atomicfile.Write(s.root, lastFile, body)
 	}
 	return errors.Join(err, jsonErr)
 }

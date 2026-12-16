@@ -27,6 +27,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/atomicfile"
 	"github.com/agentoranger/belvedere/internal/certs"
 )
 
@@ -480,19 +481,10 @@ func (d *Desk) read(name string) ([]byte, error) {
 	return d.root.ReadFile(filepath.Join(Folder, name))
 }
 
-// write puts a file in place whole or not at all, and on the disk before it
-// has its name: a file cut short by a power cut would read as no request.
+// write replaces a file of the folder whole. A file cut short by a power
+// cut would read as no request.
 func (d *Desk) write(name string, body []byte) error {
-	path := filepath.Join(Folder, name)
-	file, err := d.root.OpenFile(path+".new", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = file.Write(body)
-	if err = errors.Join(err, file.Sync(), file.Close()); err != nil {
-		return err
-	}
-	return d.root.Rename(path+".new", path)
+	return atomicfile.Write(d.root, filepath.Join(Folder, name), body)
 }
 
 // Request returns what is asked for now. With no request, or one that

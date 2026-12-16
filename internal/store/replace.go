@@ -15,6 +15,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/atomicfile"
 	"github.com/agentoranger/belvedere/internal/brand"
 	"github.com/agentoranger/belvedere/internal/visit"
 )
@@ -129,11 +130,7 @@ func (s *Store) stage(kind visit.EventType, by string, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	fresh := pendingNote + ".new"
-	if err := s.dir.WriteFile(fresh, body, 0o600); err != nil {
-		return err
-	}
-	return s.dir.Rename(fresh, pendingNote)
+	return atomicfile.Write(s.dir, pendingNote, body)
 }
 
 func (s *Store) notPending() error {

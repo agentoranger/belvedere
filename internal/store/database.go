@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/agentoranger/belvedere/internal/atomicfile"
 )
 
 // Tuning is the few things about the database an Administrator may set.
@@ -94,10 +96,7 @@ func (s *Store) SaveTuning(tuning Tuning) error {
 	if err != nil {
 		return err
 	}
-	if err := s.dir.WriteFile(tuningFile+".new", append(text, '\n'), 0o600); err != nil {
-		return err
-	}
-	return s.dir.Rename(tuningFile+".new", tuningFile)
+	return atomicfile.Write(s.dir, tuningFile, append(text, '\n'))
 }
 
 // Facts is the database as it is open now.

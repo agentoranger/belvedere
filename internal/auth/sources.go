@@ -17,6 +17,7 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/agentoranger/belvedere/internal/atomicfile"
 	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/m365"
 )
@@ -253,22 +254,6 @@ func (s *Sources) HasPassword() bool {
 	return s.secret(passwordFile) != ""
 }
 
-// write replaces a file in one step, readable by the service alone.
-func (s *Sources) write(name string, body []byte) error {
-	fresh := name + ".new"
-	// On the disk before it has its name: a file a power cut left short
-	// would be read at the next start.
-	file, err := s.root.OpenFile(fresh, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = file.Write(body)
-	if err = errors.Join(err, file.Sync(), file.Close()); err != nil {
-		return err
-	}
-	return s.root.Rename(fresh, name)
-}
-
 // Save checks and stores the settings. The directory account's password is
 // stored when one is given, and the stored one stays when none is.
 func (s *Sources) Save(settings Settings, password string) error {
@@ -295,7 +280,7 @@ func (s *Sources) Save(settings Settings, password string) error {
 		return Problem("Entra ID: The app registration is not configured. Configure it on the Microsoft 365 page.")
 	}
 	if password != "" {
-		if err := s.write(passwordFile, []byte(password)); err != nil {
+		if err := atomicfile.Write(s.root, passwordFile, []byte(password)); err != nil {
 			return fmt.Errorf("sign-in sources: store the password: %w", err)
 		}
 	}
@@ -303,7 +288,7 @@ func (s *Sources) Save(settings Settings, password string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.write(settingsFile, body); err != nil {
+	if err := atomicfile.Write(s.root, settingsFile, body); err != nil {
 		return fmt.Errorf("sign-in sources: store the settings: %w", err)
 	}
 	s.mu.Lock()
