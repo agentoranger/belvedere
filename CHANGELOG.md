@@ -10,9 +10,10 @@ What each release changed, for whoever runs a kiosk. The newest release is first
 
 - **Microsoft 365:** New page for the single app registration that Belvedere uses to connect to Microsoft 365: the cloud (Commercial and GCC, GCC High, or Other with custom endpoints), the directory (tenant) ID and the application (client) ID.
 - **Microsoft 365:** The app registration uses no client secret. Generate certificate generates a private key, which never leaves the server, and a certificate valid for two years to download and upload to the app registration. Generate new certificate creates a pending certificate beside the active one, which becomes active at the first authentication Microsoft accepts it for, so a renewal has no gap. An alert banner is shown 30 days before the certificate expires.
-- **Microsoft 365:** The Permissions section lists the Microsoft Graph application permissions Belvedere uses, `GroupMember.Read.All` and `User.ReadBasic.All` for Entra ID, and shows whether each is granted to the app registration. A granted permission that Belvedere does not use is listed as Not required. Test connection queries Microsoft immediately.
+- **Microsoft 365:** The Permissions section lists the Microsoft Graph application permissions Belvedere uses, `GroupMember.Read.All` and `User.ReadBasic.All` for Entra ID, and shows whether each is granted to the app registration. A granted permission that Belvedere does not use has the status Remove. Test connection queries Microsoft immediately.
 - **Microsoft 365:** Download Teams app provides a Teams app package for the app registration, to upload in the Teams admin center. The app only posts notifications to the activity feed of the users it is installed for: it reads no data, has no tab and no bot, and requires no Entra ID permission. If the app registration holds the Microsoft Graph permission `TeamsActivity.Send`, which allows notifying any user in the tenant, the page shows a warning.
 - **Microsoft 365:** The Other cloud has a third endpoint, the Teams endpoint.
+- **Microsoft 365:** The page lists the steps that configure the app registration beside its form, under Microsoft Entra Setup: one line per step, in the navigation and labels of the Microsoft Entra admin center, with the redirect URI to copy and a link to the admin center of the selected cloud. The Teams App section lists the steps in the Teams admin center the same way.
 - **Notifications:** New page under Integrations that configures how Belvedere sends email: through Microsoft 365, from one mailbox in the tenant, or through an SMTP server over STARTTLS, implicit TLS or, for a relay that supports no encryption, unencrypted, with a username and password where the server requires authentication. Email is disabled until it is configured there.
 - **Notifications:** Send test email sends a message to the entered recipient and shows the result: sent, rejected for that address, or the reason no email is sent. Emails include the organization name, its accent color and, where the logo is a PNG or GIF of at most 200 KB, the logo. They are designed to display correctly in Outlook, Gmail, Apple Mail and other email clients, in light and dark mode.
 - **Microsoft 365:** Email requires no Microsoft Graph permission. The app registration is assigned the Exchange Online application role Application Mail.Send, scoped to the one mailbox email is sent from, and `docs/MICROSOFT365.md` has the commands that assign it. If the app registration holds the Microsoft Graph permission `Mail.Send`, which allows sending as any mailbox, the page shows a warning.
@@ -33,7 +34,7 @@ What each release changed, for whoever runs a kiosk. The newest release is first
 
 ### Changed
 
-- **Staff pages:** All staff pages, messages and notification emails use standard administrative terminology. Three pages are renamed: Sign-in is now Authentication, Verify is now Visit Log Integrity (Log Integrity in the navigation), and Your Account is now Account. The navigation groups are Check-in, Data, Access, Integrations, General and System; Check-in was Lobby, Data was Record and General was Installation. Page addresses are unchanged.
+- **Staff pages:** All staff pages, messages and notification emails use standard administrative terminology. Three pages are renamed: Sign-in is now Authentication, Verify is now Visit Log Integrity (Integrity in the navigation), and Your Account is now Account. The navigation groups are Check-in, Data, Access, Integrations, General and System; Check-in was Lobby, Data was Record and General was Installation. Page addresses are unchanged.
 - **Expected Guests:** The employee a guest visits is labeled Host on every form, list, export and message.
 - **Authentication:** Entra ID assigns roles by membership of two groups, entered by object ID, as Active Directory does. Nested group members are included, and a member of both groups is an Administrator.
 - **Users, Authentication:** Members of the two Entra ID groups are listed on the Users page before their first sign-in, as Active Directory members are, so sites can be assigned to a Host in advance. They are synchronized daily, when the Authentication page is saved, and with the Sync directories button, which replaces Sync Active Directory and synchronizes every enabled directory. A directory that fails does not stop synchronization of the other.
@@ -54,6 +55,17 @@ What each release changed, for whoever runs a kiosk. The newest release is first
 - **Auditing:** A connection that the syslog server closes within five seconds counts as a failed attempt, so a server that accepts every connection and closes it is retried at most every 30 seconds and raises the alert after five minutes. One round of the SharePoint visitor log is limited to 20 seconds.
 - **Notifications:** Email set to Microsoft 365 without a configured app registration raises the `mail_failed` alert. A successful Send test email or Send test notification clears the corresponding alert at once.
 - **Expected Guests:** A person of another site selected from the Host list is rejected with a message that names both sites.
+- **Staff pages:** Text stays on one line. Column headings, table cells, labels, tags and buttons no longer wrap, and help text is shortened to one sentence per line. A table wider than its card scrolls sideways. A label names the setting only: Temporary password, Front desk email (optional).
+- **Backups:** The notice that visit data is stored only on this server, and the setup checklist step Configure external backups or auditing, are cleared by an SSH or SMB backup destination or by auditing: syslog forwarding or the SharePoint visitor log.
+- **Microsoft 365:** The Permissions table has a column for the feature that uses each permission, a column for the access it grants, and a one-word status: Granted, Missing, Required, Remove, Granted, not in use, or Not in use.
+- **Auditing:** The required columns of the SharePoint list are shown as a tree under the list name, one column per line: internal name, type, and content.
+- **Updates:** The update output is rewritten for reading. A step is one line (`Building v1.2.3`), a result is a sentence (`Built v1.2.3 in 40 seconds.`), a stopped update names its step after `ERROR:`, and the last line is Update completed, Update failed, Update check completed, or Update check failed. No line of the update itself exceeds 80 characters, and the package index download is no longer listed.
+- **Updates:** Last Update shows when the update ended, in the date format of the other pages. Next scheduled update and its random delay are separate lines.
+- **Updates:** Check for updates ends with Update check completed when it finds a release that failed previously. It ended with a failure before, although the check itself had succeeded.
+- **Dashboard, Users:** The Dashboard list shows a visit of today by its time and an earlier visit by its date. The Users list shows the date of the last sign-in. The visit record and the log have the full time.
+- **Users:** The new password field and Set are shown for local accounts only.
+- **Log:** A sign-out is logged with the account that signed out.
+- **Provisioning:** The messages of `provision.sh` about a certificate without its key, a mismatched pair, an unknown time zone and a failed first update are shorter.
 
 ### Fixed
 
@@ -63,6 +75,12 @@ What each release changed, for whoever runs a kiosk. The newest release is first
 - **Backups:** When a restore or reset replaces a database that could not be read, the safety copy now includes the write-ahead log, which can hold visits that are in no other file.
 - **Kiosk:** A tablet that cannot reach the server asks again every minute and reloads only after the server answers. The agreement buttons do not respond twice while a signature is being sent.
 - **Service:** The service start script ignored the last line of its environment file when the line did not end with a line break.
+- **TLS Certificate:** Importing or generating a certificate while the stored settings were saved by a newer release showed an error page. The page now shows the reason, as the other pages do.
+- **Notifications:** Send test notification rejected an Active Directory account whose username is not a user principal name, with a message that the account has no directory identity. The account is now found in Teams by the user principal name the directory provides.
+- **Appearance:** Selecting a mode was confirmed as Theme saved. It is now confirmed as Mode saved.
+- **Updates:** The daily start that rebuilds a release for another processor level waited up to 30 minutes while the service was down. It starts at once. An unknown argument to `visitor-update` was run as a scheduled update and is now rejected.
+- **Auditing:** A purpose of more than 255 UTF-16 units, possible only with characters such as emoji, was rejected by SharePoint and held back every later visit. It is shortened for the list; the visit log keeps it whole.
+- **Backups:** A snapshot that could not be moved into its place left its file in the snapshots folder.
 
 ## v0.16.0 (2026-12-15)
 

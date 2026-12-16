@@ -32,7 +32,7 @@ Seed files are optional. To have an installation fully configured before the fir
 
 ### A private repository
 
-A kiosk reads a public repository over HTTPS without credentials. To follow a private fork on GitHub, add a read-only deploy key to the fork and place three files in the seed folder: `repository` with the SSH address (`git@github.com:<owner>/<name>.git`), `deploy_key` with the private key, and, for a host other than GitHub, `known_hosts` with that host's key. The container cannot clone a private repository before it has the key, so copy the repository's `deploy/` folder into the container instead (with `pct push`, or from a clone made elsewhere) and run `sh deploy/provision/provision.sh` from there.
+A kiosk reads a public repository over HTTPS without credentials. To follow a private fork on GitHub, add a read-only deploy key to the fork and place three files in the seed folder: `repository` with the SSH address (`git@github.com:<owner>/<name>.git`), `deploy_key` with the private key, and, for a host other than GitHub, `known_hosts` with that host's key. The container cannot clone a private repository before it has the key, so copy the repository's `deploy/` folder into the container instead (as an archive with `pct push`, or from a clone made elsewhere) and run `sh deploy/provision/provision.sh` from there.
 
 ## Scheduled tasks
 

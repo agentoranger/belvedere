@@ -2,7 +2,9 @@
 
 Belvedere connects to Microsoft 365 through a single app registration in Microsoft Entra ID. This guide describes the one-time configuration that a tenant administrator performs, and what each step grants. Every step follows the principle of least privilege: the app registration holds only the permissions that the enabled features require. The Microsoft 365 page in Belvedere shows which application permissions are granted to the app registration, and flags any permission that is not required.
 
-The steps are the same in every cloud. Commercial and GCC tenants use the Microsoft Entra admin center at `entra.microsoft.com`; GCC High tenants use `entra.microsoft.us`.
+The steps are the same in every cloud. Commercial and GCC tenants use the Microsoft Entra admin center at `entra.microsoft.com`; GCC High tenants use `entra.microsoft.us`. The Microsoft 365 page in Belvedere lists the same steps beside its form, with a link to the admin center of the selected cloud.
+
+Registering the application requires the Application Administrator or Cloud Application Administrator role. Granting admin consent for Microsoft Graph application permissions requires the Privileged Role Administrator role.
 
 ## Required permissions
 
@@ -19,11 +21,11 @@ Never grant the following: `Directory.Read.All`, `User.Read.All`, `Group.Read.Al
 
 ## 1. Register the application
 
-1. In the Microsoft Entra admin center, open App registrations and select New registration.
-2. Enter a name, for example `Belvedere`.
-3. Supported account types: select accounts in this organizational directory only (single tenant).
-4. Leave the redirect URI empty for now, and select Register.
-5. On the app registration's Overview page, copy the Directory (tenant) ID and the Application (client) ID.
+1. In the Microsoft Entra admin center, go to **Entra ID** > **App registrations** and select **New registration**.
+2. **Name**: enter a name, for example `Belvedere`.
+3. **Supported account types**: select **Single tenant only**.
+4. Leave **Redirect URI** empty for now, and select **Register**.
+5. On the app registration's **Overview** page, copy the **Directory (tenant) ID** and the **Application (client) ID**.
 
 ## 2. Configure Belvedere
 
@@ -33,27 +35,27 @@ Never grant the following: `Directory.Read.All`, `User.Read.All`, `Group.Read.Al
 
 ## 3. Upload the certificate
 
-1. In the app registration, open Certificates & secrets, select the Certificates tab, and select Upload certificate.
-2. Upload the downloaded file.
+1. In the app registration, go to **Certificates & secrets** > **Certificates** and select **Upload certificate**.
+2. Select the downloaded file, and select **Add**.
 3. Do not add a client secret. If the app registration has one, delete it.
 
 ## 4. Add the redirect URI
 
 1. The Microsoft 365 page in Belvedere shows the redirect URI: the public address of the installation followed by `/admin/callback`. The public address is configured on the Settings page.
-2. In the app registration, open Authentication, add a platform of type Web, and enter the redirect URI.
-3. Leave both check boxes under Implicit grant and hybrid flows cleared.
+2. In the app registration, go to **Authentication**, select **Add Redirect URI**, select **Web**, enter the redirect URI, and select **Configure**.
+3. Leave both check boxes under **Implicit grant and hybrid flows** cleared.
 
 ## 5. Add the API permissions
 
-1. In the app registration, open API permissions.
-2. Remove `User.Read`, the delegated permission that a new app registration includes by default. Sign-in does not use it.
-3. Select Add a permission, Microsoft Graph, Delegated permissions, and under OpenId permissions add `openid` and `profile`. Sign-in requires no other delegated permissions.
-4. Select Add a permission, Microsoft Graph, Application permissions, and add `GroupMember.Read.All` and `User.ReadBasic.All`.
-5. Select Grant admin consent for the tenant. Users are then not prompted for consent at sign-in.
+1. In the app registration, go to **API permissions**.
+2. Select **Add a permission** > **Microsoft Graph** > **Application permissions**, select `GroupMember.Read.All` and `User.ReadBasic.All`, and select **Add permissions**.
+3. Select **Add a permission** > **Microsoft Graph** > **Delegated permissions**, select `openid` and `profile` under **OpenId permissions**, and select **Add permissions**. Sign-in requires no other delegated permissions.
+4. Select **Grant admin consent for** the tenant, and confirm with **Yes**. Users are then not prompted for consent at sign-in.
+5. Remove `User.Read`, the delegated permission that a new app registration includes by default: select the three dots at the end of its row, and **Remove permission**. Sign-in does not use it.
 
 ## 6. Add optional claims
 
-In the app registration, open Token configuration, select Add optional claim, select the token type ID, and add:
+In the app registration, go to **Token configuration**, select **Add optional claim**, select the token type **ID**, select the two claims, and select **Add**:
 
 - `onprem_sid`: the security identifier of the Active Directory account from which an Entra ID account was synchronized. With this claim, a user who exists in both directories maps to one Belvedere account, even if the two directories use different names for that user.
 - `upn`: the user principal name.
@@ -76,8 +78,8 @@ If Active Directory is also an authentication source, use groups that are synchr
 On the Microsoft 365 page in Belvedere, select **Test connection**.
 
 - "Connection succeeded. The certificate was accepted.": the app registration, the tenant and the certificate match.
-- Every permission shows Granted. A permission that shows Missing was not added or not granted admin consent. A new grant can take several minutes to appear.
-- Remove from the app registration any permission whose status is "Not required. Remove it from the app registration."
+- Every permission of an enabled feature shows **Granted**. A permission that shows **Missing** was not added or not granted admin consent. A new grant can take several minutes to appear.
+- A permission that shows **Remove** is granted and not used by Belvedere: remove it from the app registration. **Granted, not in use** is a permission of a feature that is disabled, and **Not in use** one that is neither granted nor required.
 
 Then sign out, and sign in with Microsoft.
 
@@ -117,8 +119,8 @@ Skip this section if Teams notifications are not required. A recipient receives 
 The right to send notifications is not a Microsoft Graph permission either. It belongs to a Teams app that Belvedere generates for its app registration, and it is granted to a user by installing the app for that user, which a Teams administrator does. Nothing is added under API permissions, and no consent is granted in Entra ID.
 
 1. On the Microsoft 365 page in Belvedere, under Teams App, select **Download Teams app**. The package names the app registration, so download it after step 2 of the setup, and again if the application (client) ID changes.
-2. As a Teams administrator, open the Teams admin center (`admin.teams.microsoft.com`; for GCC High, `admin.teams.microsoft.us`). Under Teams apps, Manage apps, upload the package as a new custom app for the organization. The app is named Belvedere. Custom apps must be allowed for the organization in the org-wide app settings on the same page.
-3. Under Teams apps, Setup policies, add Belvedere to the installed apps of a policy assigned to the intended recipients: the global policy for all users, or a dedicated policy for a group of users. Only users with this policy can receive Teams notifications.
+2. As a Teams administrator, open the Teams admin center (`admin.teams.microsoft.com`; for GCC High, `admin.teams.microsoft.us`). Go to **Teams apps** > **Manage apps**, select **Actions** > **Upload new app**, and upload the package as a custom app for the organization. The app is named Belvedere. Custom apps must be allowed for the organization in the org-wide app settings on the same page.
+3. Go to **Teams apps** > **Setup policies** and select a policy assigned to the intended recipients: the global policy for all users, or a dedicated policy for a group of users. Under **Installed apps**, select **Add apps**, add Belvedere, and select **Save**. Only users with this policy can receive Teams notifications.
 4. Wait for the policy to apply. A setup policy can take several hours to reach a user, and up to a day in a large tenant.
 5. In Belvedere, open the Notifications page, select **Enable Teams notifications**, and select **Save**. Then, signed in with Microsoft as yourself, select **Send test notification** under Test Teams Notification.
 
@@ -139,7 +141,7 @@ Skip this section if visits are not to be written to SharePoint. When the ShareP
 
 The app registration receives the `Sites.Selected` permission, which grants no access to any site by itself, and a write grant on one site. Create a site dedicated to the visitor log: the grant applies to the whole site, and every member of the site can read the guests' names and email addresses.
 
-1. In the app registration, open API permissions, select Add a permission, Microsoft Graph, Application permissions, add `Sites.Selected`, and grant admin consent.
+1. In the app registration, go to **API permissions**, select **Add a permission** > **Microsoft Graph** > **Application permissions**, select `Sites.Selected`, select **Add permissions**, and grant admin consent.
 2. In SharePoint, create a site for the visitor log, for example `https://example.sharepoint.com/sites/frontdesk`, and add as members the users who need to read the list.
 3. As a SharePoint administrator, connect with Microsoft Graph PowerShell and create the list. The scope applies to your own session only and is not granted to the app registration. For GCC High, add `-Environment USGov` to the first line.
 
