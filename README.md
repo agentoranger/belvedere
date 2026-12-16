@@ -6,15 +6,15 @@
 Self-hosted guest management.<br>
 *At your service.*
 
-A visitor check-in kiosk for a lobby tablet. A guest signs in, reads and accepts the NDA, and checks out with two taps. Staff look up, export and manage visits in a browser.
+Belvedere is a visitor check-in kiosk for a lobby tablet. A guest checks in, reads and accepts the NDA, and checks out with two taps. Staff search, export and manage visits in a browser.
 
-One static Go binary behind Caddy in an unprivileged Alpine LXC container, with SQLite and a tamper-evident, append-only visit record. The container keeps itself current: it builds each new release from this repository and goes back to the one before when the new one does not answer healthy.
+Belvedere is a single static Go binary that runs behind Caddy in an unprivileged Alpine LXC container, with SQLite and a tamper-evident, append-only visit log. The container updates itself: it builds each new release from this repository and rolls back to the previous release if the new one fails its health check.
 
 ## Set up a kiosk
 
-You need a Proxmox host and a network from which the container reaches Alpine's package mirrors and `github.com` over HTTPS. Nothing else: no key, no certificate, no settings file.
+Requirements: a Proxmox host, and a network from which the container can reach the Alpine package mirrors and `github.com` over HTTPS. No key, certificate or settings file is required.
 
-**1. Create the container** on the Proxmox host, from the newest Alpine template it offers:
+**1. Create the container** on the Proxmox host from the latest Alpine template available:
 
 ```sh
 pct create <id> <storage>:vztmpl/<alpine template> --hostname visitor \
@@ -24,7 +24,7 @@ pct start <id>
 pct enter <id>
 ```
 
-**2. In the container**, as root:
+**2. In the container**, run as root:
 
 ```sh
 apk update && apk add git
@@ -33,44 +33,44 @@ sh /root/belvedere/deploy/provision/provision.sh
 rm -rf /root/belvedere
 ```
 
-The script installs what the kiosk needs, builds the newest release and starts it. It takes a few minutes, nearly all of it the build, and ends with the outcome of its first update run. Running it again changes nothing.
+The script installs the required packages, builds the latest release and starts it. It takes a few minutes, most of which is the build, and finishes by printing the result of the first update run. The script is idempotent: running it again changes nothing.
 
-**3. Sign in** at `https://<the container's name or address>/admin/` as `admin` with the password `password`. The browser warns once: the container made its own certificate. Then, in this order:
+**3. Sign in** at `https://<the container's name or address>/admin/` with the username `admin` and the password `password`. The browser shows a certificate warning once, because the container uses a self-generated certificate. Then complete these steps in order:
 
-1. Choose a password of your own. Nothing else is reachable until you have.
-2. Take the second factor the account page offers.
-3. **Sites**: add each site with its time zone. **Settings**: the organization's name, the public address, the retention period.
-4. **TLS Certificate**: import your own, or let the page generate the CSR for your authority.
-5. **Agreements**: publish the text guests agree to.
-6. **Kiosks**: make a one-time code and type it into each tablet's browser at `https://<the kiosk's address>/`.
-7. **Backups**: they are off until you choose a destination, and every page says so.
+1. Change the password. No other page is available until the password is changed.
+2. On the **Account** page, enable two-factor authentication.
+3. **Sites**: add each site with its time zone. **Settings**: enter the organization name, the public address and the retention period.
+4. **TLS Certificate**: import a certificate, or generate a CSR on the page for your certificate authority.
+5. **Agreements**: publish the NDA that guests accept.
+6. **Kiosks**: generate an enrollment code and enter it in each tablet's browser at `https://<the kiosk's address>/`.
+7. **Backups**: scheduled backups are disabled until a schedule is set, and backups are stored only on the server until an SSH or SMB destination is configured. A notice on every staff page states which of the two is missing.
 
-The Dashboard lists the steps that are still open. [deploy/README.md](deploy/README.md) is the operator's reference: what can be brought along for an installation that is complete before anyone signs in, where everything is, and what to do when a release failed, when nobody can sign in, and when a kiosk has to be rebuilt.
+The Setup Checklist on the Dashboard lists the remaining steps. [deploy/README.md](deploy/README.md) is the operator reference. It covers the files that can be provided for an installation that is fully configured before the first sign-in, the location of every file, and recovery procedures for a failed release, a lost Administrator sign-in and a kiosk rebuild.
 
 ## Updates
 
-A release is a version tag on `main`. Each kiosk looks for one every day after 02:00, or when an Administrator presses **Update now** on the Updates page, which also sets the days and the hour. A run upgrades the container's packages, builds the highest new tag from the vendored source, switches to it, and asks it for its health. A release that does not answer healthy is switched back and not tried again. Nothing about an update needs a person.
+A release is a version tag on `main`. Each kiosk checks for a new release daily after 02:00, or when an Administrator selects **Update now** on the Updates page, where the update days and start time are also configured. An update run upgrades the container's packages, builds the highest new tag from the vendored source, switches to it, and runs a health check. A release that fails the health check is rolled back and is not attempted again. Updates require no manual intervention.
 
-A kiosk follows the repository it was cloned from. To run your own copy, clone that copy in step 2. For a private copy, see "A private repository" in [deploy/README.md](deploy/README.md).
+A kiosk follows the repository it was cloned from. To run your own fork, clone the fork in step 2. For a private repository, see "A private repository" in [deploy/README.md](deploy/README.md).
 
 ## Development
 
-The workstation needs only git, a POSIX shell, SSH and curl. Everything is built and tested in a lab, on a Proxmox host named in a `.env.lab` file that is never committed.
+The workstation requires only git, a POSIX shell, SSH and curl. All builds and tests run in a lab, on a Proxmox host specified in a `.env.lab` file that is never committed.
 
-| Command | What it does |
+| Command | Description |
 | --- | --- |
-| `sh scripts/lab/check` | The quality gate: formatting, the linters, every test with the race detector, both pages' scripts in a headless browser, the handler time budget, govulncheck, a release build. About a minute. |
-| `sh scripts/lab/e2e` | The whole deployment in fresh containers, from setup to a rebuild from a snapshot, as the design's "Lab test harness" describes. About seven minutes. |
-| `sh scripts/lab/show` | Leaves one kiosk running with the working tree's build and prints its address. |
-| `sh scripts/release.sh vX.Y.Z` | Refuses unless [CHANGELOG.md](CHANGELOG.md) begins with the release's section, runs the first two, then tags the commit and pushes the tag, and makes the release's page on GitHub with that section. Every kiosk builds it on its next run. Nothing else makes a release. |
+| `sh scripts/lab/check` | The quality gate: formatting, the linters, every test with the race detector, the scripts of both pages in a headless browser, the handler time budget, govulncheck, and a release build. Takes about one minute. |
+| `sh scripts/lab/e2e` | Runs the complete deployment in fresh containers, from setup to a rebuild from a snapshot, as described in "Lab test harness" in the design. Takes about seven minutes. |
+| `sh scripts/lab/show` | Leaves one kiosk running with a build of the working tree and prints its address. |
+| `sh scripts/release.sh vX.Y.Z` | Fails unless [CHANGELOG.md](CHANGELOG.md) begins with the release's section. Runs the first two commands, tags the commit, pushes the tag, and creates the GitHub release page with that section. Every kiosk builds the release on its next update run. This is the only way to create a release. |
 
 | To | Read |
 | --- | --- |
 | Understand the design | [docs/DESIGN.md](docs/DESIGN.md) |
-| Know why it is the way it is, and what is still to settle before production | [docs/DECISIONS.md](docs/DECISIONS.md) |
-| Run a kiosk | [deploy/README.md](deploy/README.md) |
-| Set up the tenant for Sign in with Microsoft | [docs/MICROSOFT365.md](docs/MICROSOFT365.md) |
+| Understand the design decisions, and what remains to be settled before production | [docs/DECISIONS.md](docs/DECISIONS.md) |
+| Operate a kiosk | [deploy/README.md](deploy/README.md) |
+| Configure the tenant for Sign in with Microsoft | [docs/MICROSOFT365.md](docs/MICROSOFT365.md) |
 
 ## License
 
-Apache License 2.0 with the Commons Clause, in [LICENSE](LICENSE): use it, change it and share it, in a business too. Selling it is the one thing the license does not grant, and that includes selling hosting or support whose value comes mainly from it.
+Apache License 2.0 with the Commons Clause, in [LICENSE](LICENSE). The license permits use, modification and sharing of the software, including in a business. The license does not grant the right to sell it, including the sale of hosting or support whose value derives mainly from the software.
