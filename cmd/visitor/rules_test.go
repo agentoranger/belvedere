@@ -57,15 +57,17 @@ func TestImportDirection(t *testing.T) {
 		"apply":       {"internal/brand", "internal/certs", "internal/system"},
 		"store":       {"internal/brand", "internal/visit", "migrations"},
 		"notify":      {"internal/brand", "internal/email", "internal/m365", "internal/settings", "internal/store", "internal/web"},
+		"audit":       {"internal/certs"},
 		"sched":       {},
 		"oidctest":    {},
 		"ldaptest":    {},
 		"smtptest":    {},
+		"syslogtest":  {},
 		"browsertest": {},
 		"media":       {},
 		"settings":    {"internal/brand", "internal/visit", "internal/store", "internal/web", "internal/media"},
 		"kiosk":       {"internal/brand", "internal/visit", "internal/store", "internal/notify", "internal/web", "internal/settings", "internal/media"},
-		"admin":       {"internal/brand", "internal/visit", "internal/store", "internal/web", "internal/backup", "internal/auth", "internal/settings", "internal/certs", "internal/system", "internal/media", "internal/m365", "internal/email"},
+		"admin":       {"internal/brand", "internal/visit", "internal/store", "internal/web", "internal/backup", "internal/auth", "internal/settings", "internal/certs", "internal/system", "internal/media", "internal/m365", "internal/email", "internal/audit"},
 	}
 	dirs, err := os.ReadDir("../../internal")
 	if err != nil {

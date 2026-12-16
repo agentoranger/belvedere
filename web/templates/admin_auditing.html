@@ -1,0 +1,35 @@
+{{define "content"}}
+<p class="lead">Every line of this installation's log is forwarded to a syslog collector as it is written, so that the account of who did what here is kept where this installation cannot change it afterwards. The log has every sign-in, every action of the staff and, each day, the head of the record. It never has a visitor's name.</p>
+
+<form method="post" action="/admin/auditing" class="cards" data-guard>
+  <div class="flow">
+  <section class="card stack wide">
+  <h2>Syslog</h2>
+  <label>The log is forwarded
+    <select name="syslog_way">
+      <option value="">Nowhere: forwarding is off</option>
+      <option value="tls"{{if eq .Syslog.Way "tls"}} selected{{end}}>Over TLS, port 6514 (recommended)</option>
+      <option value="tcp"{{if eq .Syslog.Way "tcp"}} selected{{end}}>Over TCP without encryption, port 514</option>
+      <option value="udp"{{if eq .Syslog.Way "udp"}} selected{{end}}>As UDP datagrams without encryption, port 514</option>
+    </select>
+  </label>
+  {{if or (eq .Syslog.Way "tcp") (eq .Syslog.Way "udp")}}<p class="problem">No encryption is chosen. Every line crosses the network to the collector in the clear, and nothing shows the collector to be the one that is meant. Choose TLS wherever the collector offers it.</p>{{end}}
+  <label>Collector, by the name its certificate carries <input name="syslog_host" value="{{.Syslog.Host}}" maxlength="253" placeholder="logs.example.com" autocomplete="off" spellcheck="false"></label>
+  <label>Port, where it is not the usual one <input name="syslog_port" value="{{.Port}}" inputmode="numeric" maxlength="5" autocomplete="off"></label>
+  <label>The certificate of the authority that signed the collector's, where it is a private one. Paste the file's text as it is: several certificates, any line endings and whatever a tool wrote around them are fine
+    <textarea name="syslog_ca" rows="6" maxlength="40000" spellcheck="false" autocomplete="off">{{.Syslog.CA}}</textarea></label>
+  {{if .Authorities}}<p class="note">Trusted now, and nothing else: {{range $i, $a := .Authorities}}{{if $i}}; {{end}}{{$a.Subject}}, until {{$a.Until}}{{end}}.</p>{{end}}
+  {{if .Forwarding.On}}
+  {{if .Away}}<p class="problem">The collector has taken no line since {{.Away}}. {{.Forwarding.Fault}}. Lines waiting for it: {{.Forwarding.Waiting}}.</p>
+  {{else if eq .Syslog.Way "udp"}}<p class="note">The log is sent as datagrams, which no collector confirms. Look at the collector to see that it takes them.</p>
+  {{else if .Forwarding.Connected}}<p class="note">The collector takes the log.</p>
+  {{else}}<p class="note">The collector is being reached. Reload this page to see whether it takes the log.</p>{{end}}
+  {{if .Forwarding.Lost}}<p class="notice">Lines that were not forwarded since the service started, because the collector was away for longer than {{.Most}} lines: {{.Forwarding.Lost}}. The collector was told how many it did not get, and the log on this installation has them.</p>{{end}}
+  {{end}}
+  <p class="note">A line is sent as a message of RFC 5424, under the facility local0, with the log's own line as its text. While the collector is away, the last {{.Most}} lines wait for it, and a banner says so after five minutes. The log on this installation stays whole either way.</p>
+  </section>
+  </div>
+
+  <p class="save actions"><button class="primary">{{icon "save"}}<span>Save</span></button></p>
+</form>
+{{end}}

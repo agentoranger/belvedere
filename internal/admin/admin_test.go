@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/audit"
 	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/backup"
 	"github.com/agentoranger/belvedere/internal/email"
@@ -59,6 +60,8 @@ type fixture struct {
 	sources  *auth.Sources
 	m365     *m365.Service
 	mail     *email.Service
+	audit    *audit.Service
+	forward  *audit.Forwarder
 	handler  http.Handler
 	now      time.Time
 	provider *oidctest.Provider
@@ -206,11 +209,17 @@ func install(t *testing.T, registered bool) *fixture {
 	if err != nil || f.mail.Fault() != nil {
 		t.Fatal(err, f.mail.Fault())
 	}
+	// Where the log goes: nowhere, and no test's log is written to it.
+	f.forward = audit.NewForwarder("belvedere", func() time.Time { return f.now })
+	if f.audit, err = audit.Open(audit.Options{Root: root, Forward: f.forward, Now: func() time.Time { return f.now }}); err != nil || f.audit.Fault() != nil {
+		t.Fatal(err, f.audit.Fault())
+	}
 	h, err := New(Options{
 		Store:     s,
 		Sources:   f.sources,
 		M365:      f.m365,
 		Mail:      f.mail,
+		Audit:     f.audit,
 		Told:      func() { f.told++ },
 		Teams:     func() bool { return f.mail.Settings().Teams && f.m365.HasTeams() },
 		Missed:    func(context.Context) int { return f.missed },
@@ -618,6 +627,8 @@ var adminRoutes = []struct {
 	{"POST", "/admin/notifications", "/admin/notifications", admin},
 	{"POST", "/admin/notifications/test", "/admin/notifications/test", admin},
 	{"POST", "/admin/notifications/teams", "/admin/notifications/teams", admin},
+	{"GET", "/admin/auditing", "/admin/auditing", admin},
+	{"POST", "/admin/auditing", "/admin/auditing", admin},
 	{"GET", "/admin/sites", "/admin/sites", admin},
 	{"POST", "/admin/sites", "/admin/sites", admin},
 	{"POST", "/admin/sites/{code}/remove", "/admin/sites/STL/remove", admin},

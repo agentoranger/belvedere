@@ -80,7 +80,7 @@ A tablet in kiosk mode loads a web app from one unprivileged Alpine LXC containe
 - On SIGTERM it stops accepting, drains requests in flight, checkpoints the WAL and closes the database.
 - Startup is the only code that opens the database. It applies a pending restore or reset, then the migrations, then verifies the chain, and only then serves.
 - What an Administrator sets in the database is read through one package, `internal/settings`, and holds from the next request with no restart. Nothing of it is required to start: an installation with nothing set serves its staff pages and says on them what is undecided.
-- `/healthz` is the one status route: 200 while the process is up and the database is writable, 503 otherwise. Its JSON carries `status`, `version` (the build's tag and commit), `nda` (the id of the current text), `look` (the name of the stylesheets, which changes with the build and with everything an Administrator can put on a page), and `alerts`, a list of fixed codes: `chain_broken`, `update_failed`, `certificate_expiring`, `backup_failed`, `default_password`, `directory_failed`, `m365_certificate_expiring`, `mail_failed`, `teams_failed`. It returns no visitor data.
+- `/healthz` is the one status route: 200 while the process is up and the database is writable, 503 otherwise. Its JSON carries `status`, `version` (the build's tag and commit), `nda` (the id of the current text), `look` (the name of the stylesheets, which changes with the build and with everything an Administrator can put on a page), and `alerts`, a list of fixed codes: `chain_broken`, `update_failed`, `certificate_expiring`, `backup_failed`, `default_password`, `directory_failed`, `m365_certificate_expiring`, `mail_failed`, `teams_failed`, `syslog_failed`. It returns no visitor data.
 
 ### Frontend rules (**must**)
 
@@ -231,6 +231,7 @@ The staff routes are one table, `routes` in `internal/admin`, where each names t
 | Sign-in | Admin | Entra ID and Active Directory, each with its two groups and the group each site's tablet suggests from; Sync directories while a directory is a source |
 | Microsoft 365 | Admin | The one registration with Microsoft 365: the cloud, the tenant and the application; the certificate, made here, handed out for upload, and renewed; each permission the installation uses beside what the registration was granted; Check the registration; the Teams app, to download |
 | Notifications | Admin | How a message leaves: not at all, through Microsoft 365 as one mailbox, or through an SMTP server; the address messages are from; the alerts address; a test message to an address typed, with what came of it. Whether people are told in Teams, for how many people Teams refused a notification within the week, and a test notification to one's own Teams |
+| Auditing | Admin | Where the log is forwarded to: nowhere, or a syslog collector over TLS, over TCP or as UDP datagrams, with the collector's name, its port and the authority of its certificate; whether the collector takes the log, since when it does not and why, how many lines wait and how many were not forwarded |
 | Sites | Admin | Add a site, name it, set its time zone and its front desk's address, remove one that no tablet is registered at |
 | Settings | Admin | The organization's name, the public address, the retention period |
 | Appearance | Admin | The mode, a ready-made or custom theme, the welcome message, the background, the logos, each saved by itself |
@@ -264,7 +265,7 @@ Five more are an Administrator's and are not in the database, because they are a
 | Database tuning | Database | A file beside the database, read when it is opened. |
 | Logo and background | Appearance | Files in `media/` of the data directory. A backup does not hold them. |
 
-The first three are asked of root's own run through `system/` of the data directory, and hold within seconds, or once an update run that is under way has ended, or are refused with the reason ("Host and process"). The backup settings, the sign-in sources, the registration with Microsoft 365 and the email settings are files of their own in the data directory, because they hold secrets.
+The first three are asked of root's own run through `system/` of the data directory, and hold within seconds, or once an update run that is under way has ended, or are refused with the reason ("Host and process"). The backup settings, the sign-in sources, the registration with Microsoft 365 and the email settings and the auditing settings are files of their own in the data directory, because they hold secrets or name what this container reaches on its network.
 
 What stays root's to write: the web server's configuration, the certificate and its key, the update run's schedule, and the repository the kiosk follows, with a deploy key where that repository is private. For the first three a page asks and root's run decides. The repository and its key no page touches.
 
@@ -308,6 +309,7 @@ Paths are not settings: the socket is `/run/visitor/visitor.sock` and the data d
 | Names a tablet suggests | 1,000 per site. A group of either directory with more people is not read, nor are a site's two groups with more together, and `directory_failed` says so |
 | Expected guests | The visit's own limits for name, company, email, the name of the person visited and purpose; a day from today to 90 days ahead; the US person question answered Yes or No, or left to the guest |
 | Telling | Within an hour of what a message tells, or not at all; the person picked for a guest is kept beside the visit for 24 hours; a person Teams refused is counted for a week, and 200 of them at most |
+| Forwarding the log | 1,000 lines wait for a collector that is away; the collector is asked again at most 30 seconds apart; `syslog_failed` after five minutes; three seconds for what waits at the stop; a datagram of at most 8,192 bytes |
 | A message | The HTML under 80 KB; a logo inside it of 200 KB at most, a PNG or a GIF; 30 seconds to leave by SMTP; through Microsoft 365, the 15 seconds of each call |
 
 ## Security requirements
@@ -454,6 +456,19 @@ The service tells people of three things, by two ways: an email, and a notificat
 - **The test notification** goes to the Teams of the Administrator who asks for it: to their object ID in Entra ID, or else to a name they sign in with that is a user principal name. A local account has neither and is told so. The answer says what Teams made of it, which is the trial of the app: uploaded, installed for this person, and let through.
 - **The log** names each message that left, was refused or could not be sent by its kind, its way, its visit or entry and its site. It never names whom a message was for.
 
+### Auditing
+
+The service's log is this installation's account of itself: every request of the staff with who made it, every sign-in and every one that was refused, what the scheduler did, and once a day the head of the record. It never holds a visitor's name. The Auditing page forwards it to a syslog collector, where the installation cannot rewrite it afterwards.
+
+- **Every line is forwarded (must),** as it is written to the file and with the same text. Nothing chooses among the lines, and no line is written for the collector alone.
+- **The form.** A line is a message of RFC 5424: the facility local0, the severity of the line's level (an error 3, a warning 4, anything else 6), the time the line was written, the host of the installation's public address, the application's name in lower case, the process ID, no message ID, no structured data, and then the line of the log itself, which is JSON.
+- **Three ways.** Over TLS (RFC 5425, port 6514): the collector's certificate has to be good for the name entered, by the authority that was pasted and no other, or else by one the system trusts, and TLS 1.2 is the least. Over TCP or as UDP datagrams (port 514), for a collector that offers nothing else: the page says, for as long as that stands, that every line crosses the network in the clear. Over a connection a message has its length in octets ahead of it. A datagram is the message alone, cut at 8,192 bytes.
+- **It never slows a request (must).** Writing a line puts it in a queue and returns. One sender empties the queue in order. While the collector is away the last 1,000 lines wait: a line more drops the oldest, which is counted. The collector is asked again after a second and then at most 30 seconds apart, and once it is back it is told first how many lines it did not get. A line leaves the queue when it was written to the connection, so a line may arrive twice and none is lost without a count.
+- **The file stays the whole log.** Forwarding takes nothing from it, and what the collector missed is in it.
+- **`syslog_failed`** is raised once the collector has taken no line for five minutes, and cleared when it takes one. The log says each once. The page says since when no line was taken and why, how many lines wait, and how many were not forwarded since the service started.
+- **A start and a stop.** The lines of a start wait until the settings are read, so the first line a collector gets of a run is the run's first. At the stop, what still waits has three seconds to leave.
+- **Settings.** `audit/settings.json` of the data directory, owned by the service user, mode 0600, written whole or not at all. No snapshot carries it, and a restore or a reset leaves it as it is. Settings that are not whole at startup forward nothing and stop nothing.
+
 ### Web hardening
 
 - Headers: `Strict-Transport-Security`, `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and a `Permissions-Policy` that denies camera, microphone and geolocation.
@@ -563,8 +578,8 @@ An alert is a code in `/healthz`, a banner on every Administrator's page that re
 ## Operations
 
 - **Provisioning.** `deploy/provision/` is one idempotent script that takes an empty Alpine container to a serving kiosk; running it twice changes nothing. The container keeps no clock of its own: it shares the host's. The script installs the packages, creates the users and the data directory, notes the repository it was cloned from as the one the kiosk follows, installs what the operator brought in an optional root-only seed folder (a certificate with its key, the settings file, another repository's address, a deploy key), makes a self-signed certificate where none was brought, and runs the update script once, which builds the first release exactly as it will build every later one and puts the minute run into root's crontab.
-- **Rebuild.** Create a container from the empty template, provision it, sign in as the first account, and restore the newest snapshot, which brings the users and the kiosks back; then set up the registration with Microsoft 365 and the sign-in sources again, which no snapshot carries. That loses the visits since the snapshot. When the old container's disk can still be read, nothing is lost: copy `/var/lib/visitor/` into the new container before its service first starts. `deploy/README.md` has the steps.
-- **Logging.** The service's log is `/var/log/visitor/visitor.log`, rotated weekly and kept for two years. Fields: time, level, request id, route, status, duration, kiosk id or user id, visit id, and of a tablet's request that brought a cookie the service does not know, that it did: a cookie that was ended here is so told from one that was lost in the browser. Caddy keeps no access log, since a search's URL can hold a visitor's name. Forwarding to the SIEM is a later addition and must not require code changes.
+- **Rebuild.** Create a container from the empty template, provision it, sign in as the first account, and restore the newest snapshot, which brings the users and the kiosks back; then set up the registration with Microsoft 365, the sign-in sources, the backups, how messages leave and where the log is forwarded to again, which no snapshot carries. That loses the visits since the snapshot. When the old container's disk can still be read, nothing is lost: copy `/var/lib/visitor/` into the new container before its service first starts. `deploy/README.md` has the steps.
+- **Logging.** The service's log is `/var/log/visitor/visitor.log`, rotated weekly and kept for two years. Fields: time, level, request id, route, status, duration, kiosk id or user id, visit id, and of a tablet's request that brought a cookie the service does not know, that it did: a cookie that was ended here is so told from one that was lost in the browser. Caddy keeps no access log, since a search's URL can hold a visitor's name. Every line is also forwarded to a syslog collector, where the Auditing page names one ("Auditing").
 - **Retention.** The scheduler purges `visitor_detail` rows older than the configured period, within a minute of their passing it or of the period being shortened. A purged visit's details live on in the scheduled snapshots for seven more days, in a safety copy for up to seven, in any file an Administrator downloaded, by name and company in the mailbox of whoever was told of the visit, and at the backup destination for as long as that place keeps its own history. The documented retention period has to account for the longest of these.
 - **Export.** The CSV export of a date range, an Administrator's for every site and a Host's for their own, is the evidence of visitor and physical access logs that an assessment asks for.
 - **Tablet replacement.** Revoke the old kiosk, enroll the new one. No data moves, because nothing of the record lives on the tablet.
@@ -614,7 +629,8 @@ One repository holds the service, the frontend, the deployment scripts and the l
 | `web` | Middleware, the health route, the alerts, the theme and its stylesheets |
 | `sched` | The scheduler |
 | `notify` | Who is told of what: follows the record's check-ins, the expected guests and the alerts, and hands each letter to `email` and each notification to `m365` |
-| `oidctest`, `ldaptest`, `smtptest`, `browsertest` | Stand-ins and the browser driver for the tests and the lab; never in the binary |
+| `audit` | Where the log is forwarded to, and the sender that takes every line of it to a syslog collector |
+| `oidctest`, `ldaptest`, `smtptest`, `syslogtest`, `browsertest` | Stand-ins and the browser driver for the tests and the lab; never in the binary |
 
 Code standards (**must**):
 
@@ -662,8 +678,9 @@ The end-to-end run provisions each of its kiosks from an empty template with the
 2. **A visit and the transport:** a check-in and a check-out over HTTPS, the chain verified, and the container as it is meant to be: TLS 1.3 only, the redirect, no forged client address, no secret or log the service's user can reach, nothing listening but Caddy.
 3. **Staff:** the first account held to its password change, the registration with Microsoft 365 set up with a certificate the kiosk made, both directories turned on, a person of both as one account, a Host who sees their own site and is refused another, an expected guest checked in from the tablet, the site's groups of both directories among the suggestions.
 4. **Who is told:** by SMTP, a test message, the person visited told of a scheduled guest and of the arrival, and a front desk told of a guest for nobody the site knows; through Microsoft 365, a test message, the person a walk-in names, and the alerts address told of an alert raised and cleared; in Teams, a test notification to an Administrator of Entra ID, the person a walk-in names told beside the email, and a person the app is not installed for, who is counted, raises no alert and is told by email all the same.
-5. **Backup and rebuild:** a snapshot arriving over SSH and SMB, the kiosk destroyed, a new one provisioned and restored, and the chain verified against the head recorded on the first.
-6. **Again, and the budgets:** provisioning once more changes nothing; a reset; memory at rest and a cold start held to their budgets.
+5. **The log forwarded:** over TLS to a collector of a private authority, the line of the save itself arriving under the kiosk's name, and what an Administrator does next a moment later.
+6. **Backup and rebuild:** a snapshot arriving over SSH and SMB, the kiosk destroyed, a new one provisioned and restored, and the chain verified against the head recorded on the first.
+7. **Again, and the budgets:** provisioning once more changes nothing; a reset; memory at rest and a cold start held to their budgets.
 7. **Setup as the main page says:** a kiosk set up from a clone alone, with no key, certificate or settings.
 
 Guardrails (**must**):

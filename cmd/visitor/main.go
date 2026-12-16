@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -16,6 +17,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -25,8 +27,10 @@ import (
 
 	"github.com/agentoranger/belvedere/internal/admin"
 	"github.com/agentoranger/belvedere/internal/apply"
+	"github.com/agentoranger/belvedere/internal/audit"
 	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/backup"
+	"github.com/agentoranger/belvedere/internal/brand"
 	"github.com/agentoranger/belvedere/internal/email"
 	"github.com/agentoranger/belvedere/internal/kiosk"
 	"github.com/agentoranger/belvedere/internal/m365"
@@ -95,7 +99,17 @@ func main() {
 		fmt.Fprintln(os.Stderr, "       visitor system     root's run, which cron starts each minute")
 		os.Exit(2)
 	}
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	// Every line of the log goes to the file and to whatever forwards it to
+	// a collector, which sends from the first line of the start to the last
+	// of the stop.
+	forward := audit.NewForwarder(strings.ToLower(brand.Name), time.Now)
+	logger := slog.New(slog.NewJSONHandler(io.MultiWriter(os.Stdout, forward), nil))
+	sending, sent := context.WithCancel(context.Background())
+	left := make(chan struct{})
+	go func() {
+		forward.Run(sending)
+		close(left)
+	}()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	// From the first signal on, a second one ends the process at once.
 	context.AfterFunc(ctx, stop)
@@ -103,10 +117,15 @@ func main() {
 		socket:  system.Socket,
 		data:    apply.Production.Data,
 		answers: apply.Production.Answers,
+		forward: forward,
 	})
 	stop()
 	if err != nil {
 		logger.Error("the service stopped", slog.String("error", err.Error()))
+	}
+	sent()
+	<-left
+	if err != nil {
 		os.Exit(1)
 	}
 }
@@ -120,6 +139,9 @@ type paths struct {
 	// passwords hashes the local accounts' passwords. The zero value does
 	// the full work; the tests do less.
 	passwords auth.Passwords
+	// forward is what the log is also written to, which forwards it. A run
+	// without one forwards nothing.
+	forward *audit.Forwarder
 }
 
 // run is the whole service. It returns when ctx is done and everything has
@@ -251,6 +273,27 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 		logger.Error("the stored email settings were not taken, and email is off", slog.String("error", err.Error()))
 	}
 
+	// Where the log is forwarded to, which carries the name this
+	// installation is reached by. Settings that are not whole forward
+	// nothing and stop nothing.
+	if p.forward == nil {
+		p.forward = audit.NewForwarder(strings.ToLower(brand.Name), time.Now)
+	}
+	p.forward.Named(func() string {
+		if address := live.Get().Address; address != nil {
+			return address.Hostname()
+		}
+		name, _ := os.Hostname()
+		return name
+	})
+	auditing, err := audit.Open(audit.Options{Root: root, Forward: p.forward})
+	if err != nil {
+		return err
+	}
+	if err := auditing.Fault(); err != nil {
+		logger.Error("the stored auditing settings were not taken, and the log is forwarded nowhere", slog.String("error", err.Error()))
+	}
+
 	// The schedule's time of day is read on the clock of the first site, as
 	// the settings name it at that moment.
 	backups, err := backup.New(backup.Options{Root: root, Snapshot: db.Snapshot, Zone: func() *time.Location { return live.Get().Zone() }})
@@ -304,6 +347,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 		Sources:   sources,
 		M365:      registration,
 		Mail:      mail,
+		Audit:     auditing,
 		Told:      telling.Wake,
 		Teams:     telling.TeamsOn,
 		Missed:    telling.Missed,
@@ -359,7 +403,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 
 	var work sync.WaitGroup
 	work.Go(func() {
-		sched.Run(ctx, logger, time.Minute, jobs(logger, live, db, backups, alerts, desk, registration, adminRoutes.ReadDirectory, telling)...)
+		sched.Run(ctx, logger, time.Minute, jobs(logger, live, db, backups, alerts, desk, registration, adminRoutes.ReadDirectory, telling, p.forward)...)
 	})
 	work.Go(func() { telling.Follow(ctx) })
 	served := make(chan error, 1)
@@ -393,9 +437,10 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 // jobs is everything the scheduler runs. Each brings its state up to now and
 // is safe to run twice, so all of them run at startup and at every tick.
 func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *backup.Service, alerts *web.Alerts, desk *system.Desk,
-	registration *m365.Service, readDirectory func(context.Context) (admin.Directory, error), telling *notify.Service) []sched.Job {
+	registration *m365.Service, readDirectory func(context.Context) (admin.Directory, error), telling *notify.Service, forward *audit.Forwarder) []sched.Job {
 	var logged time.Time    // when the head of the chain last went to the log
 	var directory time.Time // when the directories are read next
+	var away bool           // whether the log's collector was last found away
 	return []sched.Job{
 		{Name: "close the visits still open at midnight", Run: func(ctx context.Context, now time.Time) error {
 			var errs []error
@@ -492,6 +537,21 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 			}
 			logger.InfoContext(ctx, "chain head", slog.Int64("event", head.Seq), slog.String("hash", head.Hash))
 			logged = now
+			return nil
+		}},
+		// The file has every line. What the collector missed is said there
+		// once, and to the collector itself when it is back.
+		{Name: "say whether the collector of the log is away", Run: func(ctx context.Context, _ time.Time) error {
+			failing := forward.Failing()
+			alerts.Set(web.SyslogFailed, failing)
+			switch status := forward.Status(); {
+			case failing && !away:
+				logger.ErrorContext(ctx, "the collector of the log has taken no line for a while, and lines wait for it",
+					slog.String("syslog_error", status.Fault), slog.Int("waiting", status.Waiting), slog.Int64("lost", status.Lost))
+			case away && !failing:
+				logger.InfoContext(ctx, "the collector of the log takes lines again", slog.Int64("lost", status.Lost))
+			}
+			away = failing
 			return nil
 		}},
 		// Last, so that it sees the alerts as the jobs before it left them.

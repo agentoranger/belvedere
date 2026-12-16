@@ -185,7 +185,7 @@ kiosk_up() {
     in_kiosk "mkdir -p /usr/local/share/ca-certificates &&
       cat >/usr/local/share/ca-certificates/lab.crt &&
       apk add --quiet ca-certificates && update-ca-certificates 2>/dev/null &&
-      echo '$builder idp.lab.test ad.lab.test mail.lab.test' >>/etc/hosts"
+      echo '$builder idp.lab.test ad.lab.test mail.lab.test syslog.lab.test' >>/etc/hosts"
   [ "$1" != none ] || return 0
   (cd "$LAB_ROOT" && tar --owner=0 --group=0 -cf - deploy) | in_kiosk 'tar -xf - -C /root'
   # The certificate takes its name in the seed folder on the way, and the
@@ -392,6 +392,9 @@ story_day() {
 
   step 'who is told: a scheduled guest, an arrival and an alert, by SMTP, through Microsoft 365 and in Teams'
   play told
+
+  step 'the log reaches a syslog collector over TLS'
+  play forwarded
 
   step 'the web server takes its choices and its certificate from the staff pages'
   play web

@@ -3,8 +3,8 @@
 # plays everything around the kiosk: GitHub (a bare repository that one key
 # can read over SSH and never write, and that anyone can read over HTTP),
 # the internal PKI (a throwaway authority), Entra ID (the stand-in
-# provider), a mail server (the stand-in that keeps what it takes), and the
-# people (the driver).
+# provider), a mail server and a syslog collector (the stand-ins that keep
+# what they take), and the people (the driver).
 #
 #   e2e-builder.sh prepare ADDRESS     everything above, with v0.1.0 on main
 #   e2e-builder.sh broken TAG          a release on main that cannot start
@@ -32,7 +32,7 @@ stop() {
   # A scene the run ended without: its driver would ask a kiosk that is gone
   # for as long as its patience lasts.
   pkill -f "$lab/driver play" || true
-  for part in idp directory mail repository; do
+  for part in idp directory mail syslog repository; do
     if [ -f "$lab/$part.pid" ]; then
       kill "$(cat "$lab/$part.pid")" 2>/dev/null || true
       rm -f "$lab/$part.pid"
@@ -117,6 +117,8 @@ EOF
   echo $! >"$lab/directory.pid"
   setsid "$lab/driver" mail >"$lab/mail.log" 2>&1 </dev/null &
   echo $! >"$lab/mail.pid"
+  setsid "$lab/driver" syslog >"$lab/syslog.log" 2>&1 </dev/null &
+  echo $! >"$lab/syslog.pid"
   setsid "$lab/driver" repository >"$lab/repository.log" 2>&1 </dev/null &
   echo $! >"$lab/repository.pid"
   ;;

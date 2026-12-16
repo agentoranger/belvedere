@@ -26,6 +26,9 @@ const (
 	// A notification could not be sent to Teams, and none leaves until that
 	// is put right.
 	TeamsFailed = "teams_failed"
+	// The collector the log is forwarded to has taken no line for longer
+	// than an installation waits.
+	SyslogFailed = "syslog_failed"
 )
 
 // Alerts is the set of alerts that are raised now. The zero value is ready.

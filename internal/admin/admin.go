@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/audit"
 	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/backup"
 	"github.com/agentoranger/belvedere/internal/brand"
@@ -100,6 +101,8 @@ type Options struct {
 	M365 *m365.Service
 	// Mail is how this installation's messages leave.
 	Mail *email.Service
+	// Audit is where this installation's account of itself goes.
+	Audit *audit.Service
 	// Told wakes whoever tells people: once a guest is entered whose person
 	// visited is owed a message, and once how messages leave is saved. None
 	// is nothing to wake.
@@ -144,6 +147,7 @@ type Handler struct {
 	sources   *auth.Sources
 	m365      *m365.Service
 	mail      *email.Service
+	audit     *audit.Service
 	told      func()
 	teams     func() bool
 	missed    func(context.Context) int
@@ -183,6 +187,9 @@ func New(o Options) (*Handler, error) {
 	if o.Mail == nil {
 		return nil, errors.New("admin: no way for a message to leave")
 	}
+	if o.Audit == nil {
+		return nil, errors.New("admin: nowhere for the log to go")
+	}
 	if o.Told == nil {
 		o.Told = func() {}
 	}
@@ -200,6 +207,7 @@ func New(o Options) (*Handler, error) {
 		sources:   o.Sources,
 		m365:      o.M365,
 		mail:      o.Mail,
+		audit:     o.Audit,
 		told:      o.Told,
 		teams:     o.Teams,
 		missed:    o.Missed,
@@ -300,6 +308,8 @@ func (h *Handler) routes() []route {
 		{pattern: "POST /admin/notifications", needs: admin, run: h.saveNotifications},
 		{pattern: "POST /admin/notifications/test", needs: admin, run: h.testNotifications},
 		{pattern: "POST /admin/notifications/teams", needs: admin, run: h.testTeams},
+		{pattern: "GET /admin/auditing", needs: admin, run: h.auditingPage},
+		{pattern: "POST /admin/auditing", needs: admin, run: h.saveAuditing},
 		{pattern: "GET /admin/sites", needs: admin, run: h.sitesPage},
 		{pattern: "POST /admin/sites", needs: admin, run: h.saveSite},
 		{pattern: "POST /admin/sites/{code}/remove", needs: admin, run: h.removeSite},
@@ -455,6 +465,7 @@ var alertWords = map[string]string{
 	web.M365CertificateExpiring: "The Microsoft 365 certificate expires within 30 days. Make the next one on the Microsoft 365 page.",
 	web.MailFailed:              "A message could not be sent, and no email leaves until that is put right. Send a test message on the Notifications page to see why.",
 	web.TeamsFailed:             "A notification could not be sent to Teams, and none leaves until that is put right. Send a test notification on the Notifications page to see why.",
+	web.SyslogFailed:            "The collector of the log has taken no line for five minutes. See the Auditing page.",
 }
 
 // AlertSays returns the banner's words for an alert, which are also the

@@ -39,6 +39,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/ldaptest"
 	"github.com/agentoranger/belvedere/internal/oidctest"
 	"github.com/agentoranger/belvedere/internal/smtptest"
+	"github.com/agentoranger/belvedere/internal/syslogtest"
 )
 
 // The lab's fixed names. scripts/lab/e2e-builder.sh makes what they point at.
@@ -68,6 +69,8 @@ func main() {
 		directory()
 	case len(os.Args) == 2 && os.Args[1] == "mail":
 		mailServer()
+	case len(os.Args) == 2 && os.Args[1] == "syslog":
+		collector()
 	case len(os.Args) >= 4 && os.Args[1] == "play":
 		play(os.Args[2], os.Args[3], os.Args[4:])
 	default:
@@ -316,6 +319,76 @@ func mailServer() {
 			seen++
 		}
 	}
+}
+
+// The lab's collector of logs: its name, and the file it keeps what it took
+// in.
+const (
+	syslogHost = "syslog.lab.test"
+	syslogSink = "syslog-took"
+)
+
+// collector serves the stand-in for a syslog collector, over TLS on the
+// port of RFC 5425, with a certificate of an authority of its own, which it
+// keeps for the scene that pastes it into the Auditing page. What it takes
+// is kept for the scenes.
+func collector() {
+	server, err := syslogtest.Start(":6514", syslogtest.TLS, syslogHost)
+	must(err)
+	keep("syslog-ca.pem", string(server.CA()))
+	for seen := 0; ; time.Sleep(200 * time.Millisecond) {
+		for _, line := range server.Lines()[seen:] {
+			record(syslogSink, line)
+			seen++
+		}
+		want(len(server.Bad()) == 0, "the collector refused what it was sent: %v", server.Bad())
+	}
+}
+
+// logged waits for a line of the kiosk's log that the collector took and
+// that holds some words, and returns it.
+func logged(words string) syslogtest.Line {
+	var found syslogtest.Line
+	eventually(2*time.Minute, func() bool {
+		body, _ := os.ReadFile(filepath.Join(lab, "state", syslogSink))
+		for text := range strings.Lines(string(body)) {
+			var line syslogtest.Line
+			if json.Unmarshal([]byte(text), &line) == nil && strings.Contains(line.Text, words) {
+				found = line
+				return true
+			}
+		}
+		return false
+	}, func() string { return fmt.Sprintf("no line of the log with %s reached the collector", words) })
+	return found
+}
+
+// forwarded is the kiosk's log on its way to a collector: set on the
+// Auditing page, over TLS, to a collector of a private authority. The line
+// of the save itself is the first that arrives, under the kiosk's name, and
+// what an Administrator does next is in the collector's hands a moment
+// later. It leaves forwarding off.
+func forwarded(admin *browser) {
+	admin.signIn()
+	p := admin.post("/admin/auditing", url.Values{"syslog_way": {"tls"}, "syslog_host": {syslogHost}, "syslog_ca": {state("syslog-ca.pem")}})
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `role="status">Settings saved. The log is forwarded from its next line on.`),
+		"forwarding the log answers %d: %s", p.StatusCode, p.body)
+	line := logged(`"auditing":"save"`)
+	want(line.Host == kioskHost && line.App == "belvedere" && line.Secure && line.Priority == 134 && strings.HasPrefix(line.Text, `{"time":"`),
+		"the line of the save arrived as %+v", line)
+	eventually(time.Minute, func() bool {
+		p = admin.get("/admin/auditing")
+		return strings.Contains(p.body, "The collector takes the log.")
+	}, func() string { return "the Auditing page does not say that the collector takes the log:\n" + p.body })
+	p = admin.post("/admin/verify", url.Values{})
+	want(strings.Contains(p.body, "The record is whole"), "the record is not whole:\n%s", p.body)
+	logged("/admin/verify")
+
+	p = admin.post("/admin/auditing", url.Values{"syslog_host": {syslogHost}})
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `role="status">Settings saved.</p>`), "turning the forwarding off answers %d: %s", p.StatusCode, p.body)
+	h, ok := admin.ask()
+	want(ok && len(h.Alerts) == 0, "after the log was forwarded an alert stands: %+v", h)
+	say("the log reached a collector over TLS, line by line, under the kiosk's name")
 }
 
 // browser is one device: an admin's browser, which follows redirects, or a
@@ -658,6 +731,8 @@ func play(scene, kiosk string, args []string) {
 		first(admin, tablet, kiosk, argument)
 	case "told":
 		notices(admin, kiosk)
+	case "forwarded":
+		forwarded(admin)
 	case "ssh":
 		// The key is on the target now: turning the schedule on makes the
 		// first backup within a minute.
