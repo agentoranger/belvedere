@@ -224,8 +224,8 @@ func TestTheSourcesPage(t *testing.T) {
 	}
 	// The Users page says the name each signs in with under the name they
 	// are called by, which tells two people of one name apart.
-	if page := f.request("GET", "/admin/users", session, nil).Body.String(); !strings.Contains(page, "<strong>Hal Host</strong><small>hal</small>") ||
-		!strings.Contains(page, "<strong>Ann Admin</strong><small>ann</small>") {
+	if page := f.request("GET", "/admin/users", session, nil).Body.String(); !strings.Contains(page, `<strong>Hal Host</strong><small class="facts"><span>hal</span><span>Active Directory</span>`) ||
+		!strings.Contains(page, `<strong>Ann Admin</strong><small class="facts"><span>ann</span><span>Active Directory</span>`) {
 		t.Errorf("the Users page does not name the directory's sign-in names: %s", page)
 	}
 
@@ -391,14 +391,14 @@ func TestSignInThroughTheDirectory(t *testing.T) {
 	if halUser.Source != store.SourceLDAP || halUser.Role != store.RoleHost || halUser.Password != "" || halUser.SeenAt.IsZero() {
 		t.Fatalf("Hal's user: %+v", halUser)
 	}
-	if w := f.request("POST", "/admin/users", admin, url.Values{"action": {"save"}, fmt.Sprintf("host-%d", halUser.ID): {"1"}, fmt.Sprintf("site-%d", halUser.ID): {"NYC"}}); w.Code != http.StatusOK {
+	if w := f.request("POST", fmt.Sprintf("/admin/users/%d", halUser.ID), admin, url.Values{"action": {"edit"}, "host": {"1"}, "site": {"NYC"}}); w.Code != http.StatusOK {
 		t.Fatalf("Hal's sites: %d", w.Code)
 	}
 	if page := f.request("GET", "/admin/visits", hal, nil).Body.String(); !strings.Contains(page, "Jane Doe") {
 		t.Error("a Host with the site does not see its visit")
 	}
 	// The password and the role of such an account are the directory's.
-	if w := f.request("POST", "/admin/users", admin, url.Values{"action": {"save"}, fmt.Sprintf("role-%d", halUser.ID): {"administrator"}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "is managed by the directory") {
+	if w := f.request("POST", fmt.Sprintf("/admin/users/%d", halUser.ID), admin, url.Values{"action": {"edit"}, "role": {"administrator"}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "is managed by the directory") {
 		t.Errorf("the role of a directory account: %d", w.Code)
 	}
 	for want, form := range map[string]url.Values{
@@ -1064,7 +1064,7 @@ func TestAPersonOfBothSourcesIsOneRow(t *testing.T) {
 		t.Fatalf("Hal after a sign-in through Entra ID: %+v", rows)
 	}
 	page := f.request("GET", "/admin/users", session, nil).Body.String()
-	if !strings.Contains(page, "<strong>Hal Host</strong><small>hal, hal@lab.test</small></td>") || !strings.Contains(page, "<td>Active Directory, Entra ID</td>") {
+	if !strings.Contains(page, `<strong>Hal Host</strong><small class="facts"><span>hal, hal@lab.test</span><span>Active Directory, Entra ID</span><span>Last sign-in `) {
 		t.Errorf("the Users page does not show Hal as one person of two sources: %s", page)
 	}
 	// That session typed no password here, so the account page offers it no
@@ -1162,7 +1162,7 @@ func TestBothDirectoriesAreReadAsOne(t *testing.T) {
 		t.Errorf("Hal, whom both directories list: %+v", rows)
 	}
 	page := f.request("GET", "/admin/users", session, nil).Body.String()
-	for _, want := range []string{"<strong>Hal Host</strong><small>hal, hal@lab.test</small></td>", "<td>Active Directory, Entra ID</td>", "<strong>Erin Entra</strong><small>erin@example.com</small></td>"} {
+	for _, want := range []string{`<strong>Hal Host</strong><small class="facts"><span>hal, hal@lab.test</span><span>Active Directory, Entra ID</span><span>Never signed in</span>`, `<strong>Erin Entra</strong><small class="facts"><span>erin@example.com</span><span>Entra ID</span>`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the Users page lacks %s", want)
 		}
@@ -1181,8 +1181,9 @@ func TestBothDirectoriesAreReadAsOne(t *testing.T) {
 	if err != nil || !slices.Equal(people, want) {
 		t.Errorf("NYC's people: %+v, %v", people, err)
 	}
-	// And so are those who may sign in: the Users page shows the address.
-	if rows := rowsOf(t, f, "Hal Host"); len(rows) != 1 || rows[0].Mail != "hal@lab.test" || !strings.Contains(page, "<td>hal@lab.test</td>") {
+	// And so are those who may sign in. The Users page shows the address once:
+	// here it is also a name Hal signs in with.
+	if rows := rowsOf(t, f, "Hal Host"); len(rows) != 1 || rows[0].Mail != "hal@lab.test" || strings.Count(page, "hal@lab.test") != 1 {
 		t.Errorf("Hal's address: %+v", rows)
 	}
 

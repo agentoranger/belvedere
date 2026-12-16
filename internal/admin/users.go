@@ -1,10 +1,10 @@
 package admin
 
 import (
-	"cmp"
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -42,6 +42,7 @@ type userRow struct {
 	SignIn   string // the names the account signs in with, where they are not the name it is called by
 	Source   string
 	Mail     string
+	MailFact bool // the address is said under the name: it is none of the names beside it
 	Local    bool
 	Host     bool
 	Disabled bool
@@ -52,6 +53,9 @@ type userRow struct {
 	// SitesLabel is the Host's sites in one line, as the closed list says them.
 	SitesLabel string
 	Self       bool
+	// Action is the address the row's forms post to. It carries the search,
+	// so that the answer shows the same list.
+	Action string
 }
 
 type usersPage struct {
@@ -61,19 +65,31 @@ type usersPage struct {
 	SignIn, Name, Role, Mail string
 	// Sync is true while a directory is on and can be read.
 	Sync bool
+	// Find is the search text, and Query the same as a query string
+	// ("?q=...") or empty.
+	Find, Query string
 }
 
 func (h *Handler) usersData(r *http.Request, self store.User) (usersPage, error) {
 	page := usersPage{MinPass: auth.MinPassword, Role: store.RoleHost, Sync: len(h.directories()) > 0}
+	// The search is read from the address, also for a post: a row's forms
+	// post to an address that carries it.
+	if page.Find = strings.TrimSpace(r.URL.Query().Get("q")); page.Find != "" {
+		page.Query = "?" + url.Values{"q": {page.Find}}.Encode()
+	}
 	list, err := h.store.Users(r.Context())
 	if err != nil {
 		return page, err
 	}
 	for _, u := range list {
+		if !matches(u, page.Find) {
+			continue
+		}
 		row := userRow{
 			ID: u.ID, Name: u.Name, Source: sourceWords[u.Source], Mail: u.Mail,
 			Local: u.Source == store.SourceLocal, Host: !u.Administrator(), Disabled: u.Disabled,
 			Given: u.MustChange, Factor: len(u.TOTPKey) != 0, Seen: h.day(u.SeenAt), Self: u.ID == self.ID,
+			Action: "/admin/users/" + strconv.FormatInt(u.ID, 10) + page.Query,
 		}
 		if row.Local {
 			row.SignIn = u.Subject
@@ -88,6 +104,9 @@ func (h *Handler) usersData(r *http.Request, self store.User) (usersPage, error)
 			}
 			row.Source, row.SignIn = strings.Join(sources, ", "), strings.Join(names, ", ")
 		}
+		row.MailFact = u.Mail != "" && !slices.ContainsFunc(strings.Split(row.SignIn, ", "), func(name string) bool {
+			return strings.EqualFold(name, u.Mail)
+		})
 		var on []string
 		for _, site := range h.settings.Get().Sites {
 			row.Sites = append(row.Sites, siteBox{Code: site.Code, On: slices.Contains(u.Sites, site.Code)})
@@ -106,6 +125,20 @@ func (h *Handler) usersData(r *http.Request, self store.User) (usersPage, error)
 		page.Rows = append(page.Rows, row)
 	}
 	return page, nil
+}
+
+// matches reports whether a user's name, a name they sign in with, or their
+// email address contains the search text. Case is ignored, and an empty
+// search matches everyone.
+func matches(u store.User, find string) bool {
+	find = strings.ToLower(find)
+	fields := []string{u.Name, u.Subject, u.Mail}
+	for _, id := range u.Identities {
+		fields = append(fields, id.SignIn, id.UPN)
+	}
+	return slices.ContainsFunc(fields, func(field string) bool {
+		return strings.Contains(strings.ToLower(field), find)
+	})
 }
 
 func (h *Handler) users(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -149,8 +182,6 @@ func (h *Handler) givenPassword(password string) (stored, problem string, err er
 // user: the new account, the Save of the table, and the directory's read.
 func (h *Handler) changeUsers(w http.ResponseWriter, r *http.Request, user store.User) {
 	switch r.PostFormValue("action") {
-	case "save":
-		h.saveUsers(w, r, user)
 	case "sync":
 		code, said := h.syncDirectory(w, r)
 		h.usersAnswer(w, r, user, code, said, nil)
@@ -159,90 +190,65 @@ func (h *Handler) changeUsers(w http.ResponseWriter, r *http.Request, user store
 	}
 }
 
-// saveUsers takes the table as it was sent: the role and the address of
-// every local account and the sites of every Host, and changes what
-// differs. An account the form does not name is left as it is.
-func (h *Handler) saveUsers(w http.ResponseWriter, r *http.Request, user store.User) {
+// editUser applies what one row of the list sent: the role and the email
+// address of a local account, and the sites of a Host. It changes only what
+// differs. It returns what was refused and what was changed, a sentence
+// each.
+func (h *Handler) editUser(r *http.Request, u store.User) (problems, done []string, err error) {
 	ctx := r.Context()
-	list, err := h.store.Users(ctx)
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	// An account that becomes an Administrator does so before another stops
-	// being one, so that the two can trade places in one step.
-	slices.SortStableFunc(list, func(a, b store.User) int {
-		return cmp.Compare(r.PostFormValue("role-"+strconv.FormatInt(a.ID, 10)), r.PostFormValue("role-"+strconv.FormatInt(b.ID, 10)))
-	})
-	var problems, done []string
-	for _, u := range list {
-		id := strconv.FormatInt(u.ID, 10)
-		if role := r.PostFormValue("role-" + id); role != "" && role != u.Role {
-			switch {
-			case u.Source != store.SourceLocal:
-				problems = append(problems, "The role of "+u.Name+" is managed by the directory.")
-			case roleWords[role] == "":
-				problems = append(problems, "Select a role for "+u.Name+".")
-			default:
-				err := h.store.SetUserRole(ctx, u.ID, role)
-				if errors.Is(err, store.ErrLastAdministrator) {
-					problems = append(problems, u.Name+" was not changed. At least one enabled local Administrator is required.")
-					break
-				}
-				if err != nil {
-					h.fail(w, r, err)
-					return
-				}
-				web.Note(ctx, slog.Int64("changed_user", u.ID), slog.String("role", role))
-				done = append(done, u.Name+" is now "+article(roleWords[role])+".")
+	if role := r.PostFormValue("role"); role != "" && role != u.Role {
+		switch {
+		case u.Source != store.SourceLocal:
+			problems = append(problems, "The role of "+u.Name+" is managed by the directory.")
+		case roleWords[role] == "":
+			problems = append(problems, "Select a role for "+u.Name+".")
+		default:
+			err := h.store.SetUserRole(ctx, u.ID, role)
+			if errors.Is(err, store.ErrLastAdministrator) {
+				problems = append(problems, u.Name+" was not changed. At least one enabled local Administrator is required.")
+				break
 			}
-		}
-		// A local account's address is an Administrator's to enter; anyone
-		// else's is the directory's.
-		if sent, named := r.PostForm["mail-"+id]; named && u.Source == store.SourceLocal && strings.TrimSpace(sent[0]) != u.Mail {
-			mail, ok := visit.Email(sent[0])
-			if !ok && strings.TrimSpace(sent[0]) != "" {
-				problems = append(problems, "Invalid email address for "+u.Name+".")
-			} else {
-				if err := h.store.SetUserMail(ctx, u.ID, mail); err != nil {
-					h.fail(w, r, err)
-					return
-				}
-				web.Note(ctx, slog.Int64("changed_user", u.ID), slog.Bool("mail", mail != ""))
-				done = append(done, "Email saved for "+u.Name+".")
+			if err != nil {
+				return nil, nil, err
 			}
+			web.Note(ctx, slog.String("role", role))
+			done = append(done, u.Name+" is now "+article(roleWords[role])+".")
 		}
-		// The form names every Host whose sites it holds: a Host with no site
-		// ticked sends none of them.
-		if r.PostFormValue("host-"+id) == "" {
-			continue
-		}
-		var sites []string
-		for _, site := range h.settings.Get().Sites {
-			if slices.Contains(r.PostForm["site-"+id], site.Code) {
-				sites = append(sites, site.Code)
+	}
+	// An Administrator enters the email address of a local account. The
+	// address of anyone else comes from the directory.
+	if sent, named := r.PostForm["mail"]; named && u.Source == store.SourceLocal && strings.TrimSpace(sent[0]) != u.Mail {
+		mail, ok := visit.Email(sent[0])
+		if !ok && strings.TrimSpace(sent[0]) != "" {
+			problems = append(problems, "Invalid email address for "+u.Name+".")
+		} else {
+			if err := h.store.SetUserMail(ctx, u.ID, mail); err != nil {
+				return nil, nil, err
 			}
+			web.Note(ctx, slog.Bool("mail", mail != ""))
+			done = append(done, "Email saved for "+u.Name+".")
 		}
-		had := slices.DeleteFunc(slices.Clone(u.Sites), func(code string) bool { _, ok := h.site(code); return !ok })
-		if slices.Equal(slices.Sorted(slices.Values(sites)), slices.Sorted(slices.Values(had))) {
-			continue
+	}
+	// The row of a Host sends "host" with its sites. Without it, a row with
+	// no site selected could not be told from a row that has no site list.
+	if r.PostFormValue("host") == "" {
+		return problems, done, nil
+	}
+	var sites []string
+	for _, site := range h.settings.Get().Sites {
+		if slices.Contains(r.PostForm["site"], site.Code) {
+			sites = append(sites, site.Code)
 		}
-		if err := h.store.SetUserSites(ctx, u.ID, sites); err != nil {
-			h.fail(w, r, err)
-			return
-		}
-		web.Note(ctx, slog.Int64("changed_user", u.ID), slog.String("sites", strings.Join(sites, " ")))
-		done = append(done, "Sites saved for "+u.Name+".")
 	}
-	if len(problems) == 0 && len(done) == 0 {
-		done = []string{"No changes to save."}
+	had := slices.DeleteFunc(slices.Clone(u.Sites), func(code string) bool { _, ok := h.site(code); return !ok })
+	if slices.Equal(slices.Sorted(slices.Values(sites)), slices.Sorted(slices.Values(had))) {
+		return problems, done, nil
 	}
-	// One notice says what was refused and, beside it, what was changed.
-	code := http.StatusOK
-	if len(problems) > 0 {
-		code = http.StatusBadRequest
+	if err := h.store.SetUserSites(ctx, u.ID, sites); err != nil {
+		return nil, nil, err
 	}
-	h.usersAnswer(w, r, user, code, strings.Join(append(problems, done...), " "), nil)
+	web.Note(ctx, slog.String("sites", strings.Join(sites, " ")))
+	return problems, append(done, "Sites saved for "+u.Name+"."), nil
 }
 
 // createUser makes a local account.
@@ -313,6 +319,20 @@ func (h *Handler) changeUser(w http.ResponseWriter, r *http.Request, user store.
 	web.Note(ctx, slog.Int64("changed_user", id), slog.String("change", action))
 	problem, done := "", ""
 	switch action {
+	case "edit":
+		var problems, changes []string
+		if problems, changes, err = h.editUser(r, target); err != nil {
+			break
+		}
+		// One notice says what was refused and, after it, what was changed.
+		switch {
+		case len(problems) > 0:
+			problem = strings.Join(append(problems, changes...), " ")
+		case len(changes) > 0:
+			done = strings.Join(changes, " ")
+		default:
+			done = "No changes to save."
+		}
 	case "password":
 		var stored string
 		if target.Source != store.SourceLocal {

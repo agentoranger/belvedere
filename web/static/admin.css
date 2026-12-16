@@ -767,6 +767,60 @@ td small {
   }
 }
 
+/* The facts under an account's name, with a dot after each but the last.
+   Each is a box, so that a line breaks only between two of them. */
+.facts span {
+  display: inline-block;
+
+  &:not(:last-child)::after {
+    margin-inline: .45em;
+    content: "\00B7";
+  }
+}
+
+/* The Users table fits a 1366 pixel window without scrolling sideways. Its
+   fields are narrower than those of other tables, the facts under a name
+   wrap between two of them, and the last column's buttons end at one edge. */
+.users {
+  & .facts span,
+  & .tag {
+    white-space: nowrap;
+  }
+
+  & td > select {
+    min-inline-size: 8.5rem;
+  }
+
+  & .pick {
+    min-inline-size: 7.5rem;
+  }
+
+  & form.end {
+    justify-content: flex-end;
+  }
+}
+
+/* A button in a table's row that opens a panel beside it. */
+.opens {
+  anchor-name: --pick;
+}
+
+/* A panel holds a form on each line: a field under its label, then its
+   button. It opens under its button and extends toward the row's start, as
+   its button is at the row's end. */
+.menu.panel {
+  position-area: block-end span-inline-start;
+  inline-size: 21rem;
+
+  & form {
+    align-items: end;
+  }
+
+  & label {
+    flex: 1;
+  }
+}
+
 .tag {
   display: inline-block;
   padding: 0 .5rem;
@@ -787,7 +841,7 @@ td small {
    field, and the list it opens, which the browser lays over the page beside
    the button and closes at a click anywhere else. The button's words are the
    server's, so a list that was changed and is not yet saved says so. */
-td:has(> .pick) {
+td:has(> .pick, .opens) {
   anchor-scope: --pick;
 }
 

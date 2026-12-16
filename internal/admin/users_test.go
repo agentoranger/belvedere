@@ -650,7 +650,7 @@ func TestTheUsersPage(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(body, "Account jo.host created") || !strings.Contains(body, "Jo &lt;b&gt;Host&lt;/b&gt;") || strings.Contains(body, "<b>Host") {
 		t.Fatalf("the new account: %d %s", code, body)
 	}
-	for _, want := range []string{"Temporary password", "Entra ID", "pat@example.com", "Local account", "<small>jo.host</small>", `<span class="tag">You</span>`} {
+	for _, want := range []string{"Temporary password", "Entra ID", "pat@example.com", "Local account", "<span>jo.host</span>", "Never signed in", `<span class="tag">You</span>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
@@ -669,16 +669,14 @@ func TestTheUsersPage(t *testing.T) {
 		w := f.request("POST", fmt.Sprintf("/admin/users/%d", id), session, form)
 		return w.Code, w.Body.String()
 	}
-	// The table's Save: the roles and the sites of every row it names, in one
-	// step, and nothing for a row that is as it was.
-	save := func(form url.Values) (int, string) {
+	// A row saves itself: its role, its email address and its sites, and
+	// nothing when the row is as it was.
+	edit := func(id int64, form url.Values) (int, string) {
 		t.Helper()
-		form.Set("action", "save")
-		w := f.request("POST", "/admin/users", session, form)
-		return w.Code, w.Body.String()
+		form.Set("action", "edit")
+		return change(id, form)
 	}
-	of := func(field string, id int64) string { return fmt.Sprintf("%s-%d", field, id) }
-	if code, body := save(url.Values{of("host", jo.ID): {"1"}, of("site", jo.ID): {"STL", "XYZ"}}); code != http.StatusOK || !strings.Contains(body, "Sites saved for Jo") {
+	if code, body := edit(jo.ID, url.Values{"host": {"1"}, "site": {"STL", "XYZ"}}); code != http.StatusOK || !strings.Contains(body, "Sites saved for Jo") {
 		t.Errorf("sites: %d %s", code, body)
 	}
 	if jo, _ = f.store.User(ctx, jo.ID); !slices.Equal(jo.Sites, []string{"STL"}) {
@@ -716,16 +714,16 @@ func TestTheUsersPage(t *testing.T) {
 	}
 
 	// Role, disabled and enabled.
-	if code, body := save(url.Values{of("role", jo.ID): {"host"}, of("role", boss.ID): {"administrator"}}); code != http.StatusOK || !strings.Contains(body, "No changes to save") {
-		t.Errorf("a table that is as it was: %d %s", code, body)
+	if code, body := edit(jo.ID, url.Values{"role": {"host"}, "host": {"1"}, "site": {"STL"}}); code != http.StatusOK || !strings.Contains(body, "No changes to save") {
+		t.Errorf("a row that is as it was: %d %s", code, body)
 	}
-	if code, _ := save(url.Values{of("role", jo.ID): {"administrator"}}); code != http.StatusOK {
-		t.Errorf("a promotion: %d", code)
+	if code, body := edit(jo.ID, url.Values{"role": {"administrator"}}); code != http.StatusOK || !strings.Contains(body, " is now an Administrator.") {
+		t.Errorf("a promotion: %d %s", code, body)
 	}
 	if list := f.alerts.List(); !slices.Equal(list, []string{web.DefaultPassword}) {
 		t.Errorf("an Administrator with a given password raises the alert: %v", list)
 	}
-	if code, _ := save(url.Values{of("role", jo.ID): {"host"}}); code != http.StatusOK || len(f.alerts.List()) != 0 {
+	if code, _ := edit(jo.ID, url.Values{"role": {"host"}}); code != http.StatusOK || len(f.alerts.List()) != 0 {
 		t.Errorf("a demotion: %d, alerts %v", code, f.alerts.List())
 	}
 	if code, body := change(jo.ID, url.Values{"action": {"disable"}}); code != http.StatusOK || !strings.Contains(body, `<span class="tag off">Disabled</span>`) {
@@ -752,14 +750,21 @@ func TestTheUsersPage(t *testing.T) {
 			t.Errorf("%q: %d %s", want, code, body)
 		}
 	}
-	for want, form := range map[string]url.Values{
-		"At least one enabled local Administrator is required": {of("role", boss.ID): {"host"}},
-		"is managed by the directory":                          {of("role", entra.ID): {"host"}},
-		"Select a role for":                                    {of("role", jo.ID): {"owner"}},
+	for want, id := range map[string]int64{
+		"At least one enabled local Administrator is required": boss.ID,
+		"is managed by the directory":                          entra.ID,
 	} {
-		if code, body := save(form); code != http.StatusBadRequest || !strings.Contains(body, want) {
+		if code, body := edit(id, url.Values{"role": {"host"}}); code != http.StatusBadRequest || !strings.Contains(body, want) {
 			t.Errorf("%q: %d %s", want, code, body)
 		}
+	}
+	if code, body := edit(jo.ID, url.Values{"role": {"owner"}}); code != http.StatusBadRequest || !strings.Contains(body, "Select a role for") {
+		t.Errorf("a role that is none: %d %s", code, body)
+	}
+	// The table's old Save is gone: what it sent now adds an account, and is
+	// refused for the fields an account needs.
+	if w := f.request("POST", "/admin/users", session, url.Values{"action": {"save"}, fmt.Sprintf("role-%d", jo.ID): {"administrator"}}); w.Code != http.StatusBadRequest {
+		t.Errorf("the old Save: %d", w.Code)
 	}
 	for _, target := range []string{"/admin/users/999", "/admin/users/jo"} {
 		if w := f.request("POST", target, session, url.Values{"action": {"disable"}}); w.Code != http.StatusNotFound {
@@ -882,15 +887,18 @@ func TestTheAddressOfALocalAccount(t *testing.T) {
 		t.Errorf("an account with what is no address: %d, %v", w.Code, err)
 	}
 
-	// The table's Save changes it, takes it away, and refuses what is none.
+	// The row shows it under the name, and its Edit panel changes it, takes
+	// it away, and refuses what is none.
 	id := strconv.FormatInt(hedy.ID, 10)
 	page := f.request("GET", "/admin/users", session, nil).Body.String()
-	if !strings.Contains(page, `<input type="email" name="mail-`+id+`" value="hedy@example.com"`) {
+	if !strings.Contains(page, `<span>hedy@example.com</span>`) ||
+		!strings.Contains(page, `<div class="menu panel" id="account-`+id+`" popover>`) ||
+		!strings.Contains(page, `<input type="email" name="mail" value="hedy@example.com" maxlength="254" autocomplete="off">`) {
 		t.Fatalf("the row lacks the address: %s", page)
 	}
 	save := func(typed string) (int, string) {
 		t.Helper()
-		w := f.request("POST", "/admin/users", session, url.Values{"action": {"save"}, "mail-" + id: {typed}})
+		w := f.request("POST", "/admin/users/"+id, session, url.Values{"action": {"edit"}, "mail": {typed}})
 		return w.Code, w.Body.String()
 	}
 	if code, body := save("hedy.host@example.com"); code != http.StatusOK || mail(hedy.ID) != "hedy.host@example.com" || !strings.Contains(body, "Email saved for Hedy Host.") {
@@ -911,9 +919,42 @@ func TestTheAddressOfALocalAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w = f.request("POST", "/admin/users", session, url.Values{"action": {"save"}, "mail-" + strconv.FormatInt(pat.ID, 10): {"other@example.com"}})
-	if w.Code != http.StatusOK || mail(pat.ID) != "pat@example.com" || !strings.Contains(w.Body.String(), "<td>pat@example.com</td>") ||
-		strings.Contains(w.Body.String(), `name="mail-`+strconv.FormatInt(pat.ID, 10)+`"`) {
+	w = f.request("POST", "/admin/users/"+strconv.FormatInt(pat.ID, 10), session, url.Values{"action": {"edit"}, "mail": {"other@example.com"}})
+	if w.Code != http.StatusOK || mail(pat.ID) != "pat@example.com" || !strings.Contains(w.Body.String(), "<span>pat@example.com</span>") ||
+		strings.Contains(w.Body.String(), `id="account-`+strconv.FormatInt(pat.ID, 10)+`"`) {
 		t.Errorf("the address of a person of a directory: %d %q", w.Code, mail(pat.ID))
+	}
+}
+
+// The list is searched by name, username and email address, and a change
+// made in a searched list is answered with the same list.
+func TestTheUsersListIsSearched(t *testing.T) {
+	f := setup(t)
+	session := f.signIn()
+	f.local("boss", store.RoleAdministrator)
+	hedy := f.local("hedy", store.RoleHost)
+	if err := f.store.SetUserMail(t.Context(), hedy.ID, "lamarr@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	grace := f.local("grace", store.RoleHost)
+	rows := func(page string) int { return strings.Count(page, `data-now>`) }
+	for find, want := range map[string]int{"": 4, "HEDY": 1, "lamarr@": 1, "grace": 1, "nobody at all": 0} {
+		page := f.request("GET", "/admin/users?"+url.Values{"q": {find}}.Encode(), session, nil).Body.String()
+		if rows(page) != want {
+			t.Errorf("a search for %q lists %d accounts, want %d", find, rows(page), want)
+		}
+	}
+	if page := f.request("GET", "/admin/users?q=nobody+at+all", session, nil).Body.String(); !strings.Contains(page, "No accounts match the search.") {
+		t.Error("a search that finds nobody does not say so")
+	}
+	// A row of a searched list posts to an address that carries the search.
+	page := f.request("GET", "/admin/users?q=grace", session, nil).Body.String()
+	action := fmt.Sprintf(`action="/admin/users/%d?q=grace"`, grace.ID)
+	if !strings.Contains(page, action) {
+		t.Fatalf("the row's forms do not carry the search: %s", page)
+	}
+	w := f.request("POST", fmt.Sprintf("/admin/users/%d?q=grace", grace.ID), session, url.Values{"action": {"disable"}})
+	if w.Code != http.StatusOK || rows(w.Body.String()) != 1 || !strings.Contains(w.Body.String(), `value="grace"`) {
+		t.Errorf("the answer to a change in a searched list: %d, %d rows", w.Code, rows(w.Body.String()))
 	}
 }

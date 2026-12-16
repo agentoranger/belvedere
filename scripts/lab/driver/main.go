@@ -1003,7 +1003,7 @@ func first(admin, tablet *browser, kiosk, target string) {
 	// and none of an Administrator's pages.
 	p = admin.get("/admin/users")
 	hostUser := find(p.body, regexp.QuoteMeta(adHostIs)+`[\s\S]*?action="/admin/users/(\d+)"`, "the directory's Host among the users")[1]
-	p = admin.post("/admin/users", url.Values{"action": {"save"}, "host-" + hostUser: {"1"}, "site-" + hostUser: {"ANNEX"}})
+	p = admin.post("/admin/users/"+hostUser, url.Values{"action": {"edit"}, "host": {"1"}, "site": {"ANNEX"}})
 	want(p.StatusCode == http.StatusOK, "giving the Host a site answers %d: %s", p.StatusCode, p.body)
 	host := newBrowser(kiosk, false)
 	p = host.post("/admin/login", url.Values{"name": {adHost}, "password": {"not the password"}})
@@ -1022,7 +1022,7 @@ func first(admin, tablet *browser, kiosk, target string) {
 		p = host.get(path)
 		want(p.StatusCode == http.StatusForbidden, "a Host gets %d from %s", p.StatusCode, path)
 	}
-	p = admin.post("/admin/users", url.Values{"action": {"save"}, "host-" + hostUser: {"1"}, "site-" + hostUser: {"LAB", "ANNEX"}})
+	p = admin.post("/admin/users/"+hostUser, url.Values{"action": {"edit"}, "host": {"1"}, "site": {"LAB", "ANNEX"}})
 	want(p.StatusCode == http.StatusOK, "giving the Host this site answers %d", p.StatusCode)
 	p = host.get("/admin/visits?q=Lovelace")
 	want(strings.Contains(p.body, guest), "a Host of this site does not find the visit:\n%s", p.body)
@@ -1183,7 +1183,7 @@ func sources(admin *browser, kiosk string) {
 	want(strings.Count(p.body, "<td>Granted</td>") == 2 && !strings.Contains(p.body, `class="tag off"`),
 		"the registration's permissions:\n%s", p.body)
 	p = admin.get("/admin/users")
-	want(strings.Count(p.body, "<strong>"+adHostIs+"</strong>") == 1 && strings.Contains(p.body, "<td>Active Directory, Entra ID</td>"),
+	want(strings.Count(p.body, "<strong>"+adHostIs+"</strong>") == 1 && strings.Contains(p.body, "<span>Active Directory, Entra ID</span>"),
 		"a Host of both directories is not one account:\n%s", p.body)
 
 	// An Administrator of the directory, through a group inside the group.

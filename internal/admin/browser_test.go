@@ -7,7 +7,8 @@ package admin
 // script, so this test is what proves what it adds: the console that
 // follows a run, the list that renews itself, the question before a button
 // that cannot be taken back, the form that is not left behind unasked, the
-// Copy button, and the answer to a post, shown where the page stands.
+// Copy button, the answer to a post, shown where the page stands, and the
+// Users list, whose rows are saved as they change.
 //
 //	go test -tags browser -run InABrowser ./internal/admin
 
@@ -18,12 +19,15 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/browsertest"
+	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/system"
 )
 
@@ -182,12 +186,61 @@ func TestTheStaffPagesInABrowser(t *testing.T) {
 		t.Errorf("the organization is %q", f.settings.Get().Organization)
 	}
 
-	// A post is answered where the page stands. The page is not loaded
-	// again, stays where it was read, keeps the cursor on the button and
-	// what was typed into another form, and has the new look.
 	typed := func(field, text string) string {
 		return `(() => { const field = document.querySelector('` + field + `'); field.value = '` + text + `'; field.dispatchEvent(new Event('input', { bubbles: true })); })()`
 	}
+
+	// The Users list. A Host's sites and role are saved as they change, and
+	// the list of sites stays open while its boxes are ticked. The table fits
+	// the window, so that no action is off the screen. The Edit panel saves
+	// an email address with its own button and stays open too.
+	jo := f.local("jo", store.RoleHost)
+	id := strconv.FormatInt(jo.ID, 10)
+	stored := func() store.User {
+		t.Helper()
+		user, err := f.store.User(t.Context(), jo.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return user
+	}
+	said := func(words string) string {
+		return `document.querySelector('body > .ok').textContent.startsWith('` + words + `') && window.kept === true`
+	}
+	b.Open(server.URL + "/admin/users")
+	b.Wait("the users", loaded+` && !!document.querySelector('#edit-`+id+`')`, patience)
+	b.Do(`window.kept = true`)
+	if fits := b.Do(`(() => { const box = document.querySelector('.scroll'); return box.scrollWidth <= box.clientWidth; })()`); fits != true {
+		t.Error("the Users table is wider than the window")
+	}
+	if shown := b.Do(`getComputedStyle(document.querySelector('#edit-` + id + ` > button')).display`); shown != "none" {
+		t.Errorf("the row's Save button is shown as %v where the script runs", shown)
+	}
+	b.Click(`[popovertarget="sites-` + id + `"]`)
+	b.Click(`#sites-` + id + ` input[value=STL]`)
+	b.Wait("the site saved", said("Sites saved for The jo.")+` && document.querySelector('#sites-`+id+`').matches(':popover-open') &&
+		document.querySelector('#sites-`+id+` input[value=STL]').checked && document.querySelector('[popovertarget="sites-`+id+`"]').textContent.trim() === 'STL'`, patience)
+	if sites := stored().Sites; !slices.Equal(sites, []string{"STL"}) {
+		t.Errorf("the Host's sites are %v", sites)
+	}
+	b.Click(`[popovertarget="account-` + id + `"]`)
+	b.Do(typed("#account-"+id+" input[name=mail]", "jo@example.com"))
+	b.Click(`#account-` + id + ` button[value=edit]`)
+	b.Wait("the address saved", said("Email saved for The jo.")+` && document.querySelector('#account-`+id+`').matches(':popover-open') &&
+		document.querySelector('#account-`+id+` input[name=mail]').value === 'jo@example.com'`, patience)
+	if mail := stored().Mail; mail != "jo@example.com" {
+		t.Errorf("the address is %q", mail)
+	}
+	b.Do(`(() => { const field = document.querySelector('select[form="edit-` + id + `"]'); field.value = 'administrator'; field.dispatchEvent(new Event('change', { bubbles: true })); })()`)
+	b.Wait("the role saved", said("The jo is now an Administrator.")+` && !document.querySelector('#sites-`+id+`') &&
+		document.querySelector('select[form="edit-`+id+`"]').value === 'administrator'`, patience)
+	if role := stored().Role; role != store.RoleAdministrator {
+		t.Errorf("the role is %q", role)
+	}
+
+	// A post is answered where the page stands. The page is not loaded
+	// again, stays where it was read, keeps the cursor on the button and
+	// what was typed into another form, and has the new look.
 	dark := `document.querySelector('button[name=mode][value=dark]')`
 	b.Open(server.URL + "/admin/appearance")
 	b.Wait("the appearance", loaded+` && !!`+dark, patience)
