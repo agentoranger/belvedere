@@ -1,7 +1,8 @@
 #!/bin/sh
 # Runs inside the builder: makes the lab's Alpine template from the official
 # one, which it downloads from Proxmox and holds to the checksum Proxmox
-# publishes for it. The only difference is an SSH server, started at boot.
+# publishes for it. The differences are an SSH server, started at boot, and
+# the identifier its DHCP client asks for a lease by.
 #
 #   template-build.sh <official file name> <lab file name>
 set -eu
@@ -41,6 +42,18 @@ cp /etc/resolv.conf "$work/root/etc/resolv.conf"
 chroot "$work/root" /sbin/apk add --no-cache openssh-server >/dev/null
 chroot "$work/root" /sbin/rc-update add sshd default >/dev/null
 rm -f "$work/root/etc/resolv.conf"
+
+# The template's DHCP client names itself to the server by an identifier it
+# makes at its first start, from the card's address and the time, and the
+# server gives a lease to the identifier and not to the address. Every
+# container made would hold a lease of its own until it ran out, whatever
+# the address of its card. `duid ll` makes the identifier from the address
+# alone, so a container made again under a VMID asks as the one before it.
+sed -i 's/^duid$/duid ll/' "$work/root/etc/dhcpcd.conf"
+grep -qx 'duid ll' "$work/root/etc/dhcpcd.conf" || {
+  echo "template: $official has no dhcpcd.conf with a duid line" >&2
+  exit 1
+}
 
 tar -cJf "/tmp/$name" -C "$work/root" --numeric-owner .
 rm -rf "$work"

@@ -177,7 +177,7 @@ measured() {
 # ID's certificate comes from a public one) and the provider's name.
 kiosk_up() {
   read -r kiosk_id task <"$run/$story.container"
-  wait_task "$task"
+  lab_made "$kiosk_id" "$task"
   kiosk=$(lab_address "$kiosk_id")
   printf '%s\n' "$kiosk" >"$run/$story.address"
   lab_wait_ssh "$kiosk"
@@ -276,7 +276,7 @@ EOF
 story_target() {
   step 'a second container takes the backups'
   read -r target_id task <"$run/target.container"
-  wait_task "$task"
+  lab_made "$target_id" "$task"
   target=$(lab_address "$target_id")
   lab_wait_ssh "$target"
   lab_ssh "$target" "sh -s $(quote "$smb_password")" <"$LAB_ROOT/scripts/lab/e2e-target.sh"

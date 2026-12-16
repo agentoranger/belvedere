@@ -152,7 +152,10 @@ lab_free_vmid() {
 # for a VMID, so that a container made again under it is given the lease of
 # the one before. With an address Proxmox picks at random, every container
 # made would hold a lease of its own until it ran out, and the pool with it.
-# The first byte marks the address as locally administered.
+# The first byte marks the address as locally administered. The address is
+# half of it: the lab template's DHCP client asks by an identifier made from
+# the address alone (template-build.sh), where the official template's makes
+# a new one in every container.
 lab_mac() {
   printf '02:56:4B:00:%02X:%02X\n' $(($1 / 256)) $(($1 % 256))
 }
@@ -200,11 +203,20 @@ lab_make() {
   printf '%s %s\n' "$create_id" "$(printf '%s' "$upid" | json_field data)"
 }
 
+# lab_made VMID TASK: waits until the container is made, and holds it to the
+# MAC address of its VMID. With any other its lease is not the VMID's, and
+# the run stops before it takes more of them.
+lab_made() {
+  wait_task "$2"
+  api GET "/nodes/$LAB_NODE/lxc/$1/config" | grep -qiF "hwaddr=$(lab_mac "$1")" ||
+    die "container $1 has not the MAC address of its VMID"
+}
+
 # lab_create ROLE TEMPLATE MEMORY_MB DISK_GB CORES: creates and starts such
 # a container, and waits until it is made. Prints its VMID.
 lab_create() {
   create_made=$(lab_make "$@")
-  wait_task "${create_made#* }"
+  lab_made "${create_made%% *}" "${create_made#* }"
   printf '%s\n' "${create_made%% *}"
 }
 
@@ -220,12 +232,20 @@ lab_destroy() {
 }
 
 # lab_address VMID: waits for the container's IPv4 address and prints it.
+# The address is kept in .lab/addresses, and a VMID that comes back with
+# another one is reported: it was given a new lease, which is what the MAC
+# address and the DHCP identifier are there to prevent.
 lab_address() {
   tries=0
   while [ "$tries" -lt 60 ]; do
     address=$(api GET "/nodes/$LAB_NODE/lxc/$1/interfaces" 2>/dev/null |
       grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | grep -v '^127\.' | head -n 1) || true
     if [ -n "$address" ]; then
+      mkdir -p "$LAB_STATE/addresses"
+      if [ -f "$LAB_STATE/addresses/$1" ] && [ "$(cat "$LAB_STATE/addresses/$1")" != "$address" ]; then
+        say "container $1 has a new address: it did not get the lease of the one before"
+      fi
+      printf '%s\n' "$address" >"$LAB_STATE/addresses/$1"
       printf '%s\n' "$address"
       return 0
     fi
