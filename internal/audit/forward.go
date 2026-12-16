@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -31,9 +32,16 @@ const (
 	// The collector is asked again after a second, and then at most this far
 	// apart.
 	longest = 30 * time.Second
+	// A connection the collector ends within this of taking it was refused.
+	brief = 5 * time.Second
 	// A datagram holds a line up to this many bytes. A longer line is cut.
 	datagram = 8192
 )
+
+// errEnded is the fault of a collector that takes a connection and ends it:
+// one that asks for a client certificate, or stands behind a balancer with
+// nothing behind it.
+var errEnded = errors.New("connection closed by the syslog server immediately after connecting")
 
 // The facility every line is sent under: local use 0.
 const facility = 16
@@ -74,9 +82,10 @@ type Forwarder struct {
 	// and lost every line that ever did.
 	dropped, lost int64
 	// away is since when the collector does not take a line, or zero, and
-	// fault why.
-	away  time.Time
-	fault string
+	// fault why. was is what away was before a connection was made that has
+	// yet to stand: a connection that is ended at once ends no absence.
+	away, was time.Time
+	fault     string
 	// connected is true while a connection stands, and live is that
 	// connection.
 	connected bool
@@ -136,7 +145,7 @@ func (f *Forwarder) Set(to Syslog) {
 	defer f.mu.Unlock()
 	f.held, f.to = false, to
 	f.turn++
-	f.away, f.fault, f.dropped = time.Time{}, "", 0
+	f.away, f.was, f.fault, f.dropped = time.Time{}, time.Time{}, "", 0
 	if to.Way == Off {
 		f.queue = nil
 	}
@@ -182,8 +191,20 @@ func (f *Forwarder) failed(turn int, err error) {
 	f.connected = false
 	if f.away.IsZero() {
 		f.away = f.now()
+		if !f.was.IsZero() {
+			f.away = f.was
+		}
 	}
 	f.fault = err.Error()
+}
+
+// stood notes that the connection held: the absence before it is over.
+func (f *Forwarder) stood(turn int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if turn == f.turn {
+		f.was = time.Time{}
+	}
 }
 
 // Run sends what is written until the context ends, and then what still
@@ -193,6 +214,10 @@ func (f *Forwarder) Run(ctx context.Context) {
 		conn  net.Conn
 		turn  int
 		pause time.Duration
+		// up is when the connection was made, and shaky is true from a
+		// connection that was ended as soon as it was made until one stood.
+		up    time.Time
+		shaky bool
 	)
 	hang := func() {
 		if conn != nil {
@@ -211,11 +236,23 @@ func (f *Forwarder) Run(ctx context.Context) {
 		f.mu.Unlock()
 		if now != turn {
 			hang()
-			turn, pause = now, 0
+			turn, pause, shaky, gone = now, 0, false, false
 		}
-		// The collector ended the connection: it is asked for another.
+		// The collector ended the connection. One that stood a while is
+		// asked for another at once. One that was ended as soon as it was
+		// made was refused, whatever was written into it meanwhile: a failed
+		// try like any other, with the pause of one, and the collector is
+		// away since when it was before.
+		refused := gone && time.Since(up) < brief
 		if gone {
 			hang()
+		}
+		if refused {
+			shaky = true
+			f.failed(turn, errEnded)
+		} else if gone || conn != nil && time.Since(up) >= brief {
+			shaky = false
+			f.stood(turn)
 		}
 		// The lines of the stop itself are sent after the context ended,
 		// and have a short while for it.
@@ -225,12 +262,16 @@ func (f *Forwarder) Run(ctx context.Context) {
 		}
 		sent := false
 		if !held && to.Way != Off {
-			if conn == nil {
+			if conn == nil && !refused {
 				var err error
 				if conn, err = connect(context.WithoutCancel(ctx), to, f.now(), within); err != nil {
 					f.failed(turn, err)
 				} else {
+					up = time.Now()
 					f.mu.Lock()
+					if f.was.IsZero() {
+						f.was = f.away
+					}
 					f.connected, f.live, f.away, f.fault = true, conn, time.Time{}, ""
 					f.mu.Unlock()
 					// A collector says nothing. Whatever ends the read ended
@@ -269,7 +310,7 @@ func (f *Forwarder) Run(ctx context.Context) {
 			pause = min(max(2*pause, time.Second), longest)
 			timer = time.NewTimer(pause)
 			again = timer.C
-		} else {
+		} else if !shaky {
 			pause = 0
 		}
 	wait:
@@ -315,11 +356,11 @@ func (f *Forwarder) drain(conn net.Conn, turn int, until time.Time) error {
 		if dropped > 0 {
 			gap := line{severity: 4, at: next.at, text: []byte(`{"time":"` + next.at.UTC().Format(time.RFC3339Nano) +
 				`","level":"WARN","msg":"lines of the log were not forwarded: the collector was away","lines":` + strconv.FormatInt(dropped, 10) + `}`)}
-			if err := f.write(conn, host, gap); err != nil {
+			if err := f.write(conn, host, gap, until); err != nil {
 				return err
 			}
 		}
-		if err := f.write(conn, host, next); err != nil {
+		if err := f.write(conn, host, next, until); err != nil {
 			return err
 		}
 		f.mu.Lock()
@@ -337,8 +378,8 @@ func (f *Forwarder) drain(conn net.Conn, turn int, until time.Time) error {
 
 // write sends one line as a message of RFC 5424. Over a connection it is
 // counted in octets ahead of itself (RFC 5425, RFC 6587), and a datagram is
-// the message alone (RFC 5426).
-func (f *Forwarder) write(conn net.Conn, host string, l line) error {
+// the message alone (RFC 5426). It has until the time given, where one is.
+func (f *Forwarder) write(conn net.Conn, host string, l line, until time.Time) error {
 	message := fmt.Appendf(nil, "<%d>1 %s %s %s %d - - ", facility*8+l.severity, l.at.UTC().Format("2006-01-02T15:04:05.000000Z"),
 		word(host, 255), f.app, os.Getpid())
 	message = append(message, l.text...)
@@ -347,7 +388,11 @@ func (f *Forwarder) write(conn net.Conn, host string, l line) error {
 	} else {
 		message = append(fmt.Appendf(nil, "%d ", len(message)), message...)
 	}
-	if err := conn.SetWriteDeadline(time.Now().Add(hurry)); err != nil {
+	deadline := time.Now().Add(hurry)
+	if !until.IsZero() && until.Before(deadline) {
+		deadline = until
+	}
+	if err := conn.SetWriteDeadline(deadline); err != nil {
 		return err
 	}
 	_, err := conn.Write(message)

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -273,5 +274,54 @@ func TestALineHasTheSeverityOfItsLevel(t *testing.T) {
 		if got := word(name, 255); got != want {
 			t.Errorf("the name %q is written %q", name, got)
 		}
+	}
+}
+
+// A collector that takes a connection and ends it at once is away, however
+// often it takes one. It is asked again as one that takes none is, soon and
+// then less often, and its absence lasts until a connection stands.
+func TestACollectorThatEndsEveryConnectionIsAway(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	var taken atomic.Int32
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			taken.Add(1)
+			conn.Close()
+		}
+	}()
+	host, port, err := net.SplitHostPort(listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	number, err := strconv.Atoi(port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := start(t)
+	s.forward.Set(Syslog{Way: TCP, Host: host, Port: number})
+	s.logger.Info("a line")
+	eventually(t, "the collector is found to end what it takes", func() bool {
+		return strings.Contains(s.forward.Status().Fault, "closed by the syslog server")
+	})
+	// The next connection is made a second later, and the one after it two
+	// seconds after that: not one after another.
+	time.Sleep(1500 * time.Millisecond)
+	if asked := taken.Load(); asked < 2 || asked > 3 {
+		t.Errorf("the collector was asked %d times in a second and a half", asked)
+	}
+	if s.forward.Failing() {
+		t.Error("the collector counts as failing before an installation's patience is over")
+	}
+	s.clock.add(Patience)
+	if !s.forward.Failing() {
+		t.Errorf("a collector that ends every connection does not count as failing: %+v", s.forward.Status())
 	}
 }
