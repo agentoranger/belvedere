@@ -1,6 +1,6 @@
-# The service's log holds every admin action and the daily head of the
-# chain, so two years of it are kept. The supervisor holds the file open,
-# which is why it is copied and emptied instead of moved.
+# The service's log holds every admin action and the daily chain head, so
+# two years of it are kept. The supervisor keeps the file open, so the file
+# is copied and truncated instead of moved.
 /var/log/visitor/visitor.log {
 	weekly
 	rotate 104
@@ -11,8 +11,8 @@
 	notifempty
 }
 
-# The update run's own log, a year of it. A run adds what it wrote when it
-# ends, and the newest of the files set aside stays as it is for one round.
+# The update run's own log, kept for a year. A run appends its output when
+# it ends. The newest rotated file stays uncompressed for one rotation.
 /var/log/visitor-update.log {
 	monthly
 	rotate 12

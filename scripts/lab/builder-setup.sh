@@ -1,7 +1,8 @@
 #!/bin/sh
 # Runs inside the builder container, from /src: installs what scripts/check.sh
 # needs, and the newest patch release of the Go version that go.mod names.
-# Safe to run before every check: it does nothing once everything is there.
+# Safe to run before every check: it does nothing once everything is
+# installed.
 set -eu
 
 if ! command -v shellcheck >/dev/null 2>&1 || ! command -v gcc >/dev/null 2>&1 ||
@@ -9,8 +10,8 @@ if ! command -v shellcheck >/dev/null 2>&1 || ! command -v gcc >/dev/null 2>&1 |
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
   # gcc and libc6-dev are for the race detector, which needs cgo. The
-  # headless browser runs the kiosk page's own test, and the backup tests check
-  # their fingerprints against the real ssh-keygen.
+  # headless browser runs the kiosk page's test, and the backup tests check
+  # their key fingerprints against the real ssh-keygen.
   apt-get install -y -qq --no-install-recommends \
     ca-certificates curl gcc libc6-dev git shellcheck chromium-headless-shell \
     openssh-client >/dev/null

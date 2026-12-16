@@ -1,6 +1,6 @@
 #!/bin/sh
-# Runs one shell command in the lab's builder, in the working tree as it is
-# now, and brings nothing back: for a look at what a check alone does not
+# Runs one shell command in the lab's builder, in the current working tree,
+# and copies nothing back. Use it to inspect what a check alone does not
 # show.
 #
 #   scripts/lab/run 'go test -run TestVerify -v ./internal/store'

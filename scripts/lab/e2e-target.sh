@@ -1,7 +1,7 @@
 #!/bin/sh
-# Runs inside the end-to-end run's second container, which plays the place
-# an admin sends backups to: an SSH account that takes a key, and an SMB
-# share that insists on SMB 3 with encryption.
+# Runs inside the second container of the end-to-end run, which acts as the
+# destination an Administrator sends backups to: an SSH account that accepts
+# a key, and an SMB share that requires SMB 3 with encryption.
 #
 #   e2e-target.sh PASSWORD     the SMB account's password
 set -eu
@@ -9,9 +9,9 @@ password=$1
 
 apk add --quiet openssh-sftp-server samba
 
-# The account has no password for SSH, only the key the kiosk shows. A
-# locked account takes no sign-in at all, so its password is set to one that
-# nothing matches.
+# The account has no SSH password, only the key the kiosk shows. A locked
+# account accepts no sign-in at all, so instead its password hash is set to
+# a value that no password matches.
 adduser -D -s /bin/sh backup
 echo 'backup:*' | chpasswd -e 2>/dev/null
 mkdir -p /home/backup/.ssh /home/backup/backups /srv/share/from-kiosk

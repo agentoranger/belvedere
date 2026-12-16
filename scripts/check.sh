@@ -28,8 +28,8 @@ find scripts deploy -type f 2>/dev/null | while read -r file; do
   '#!/bin/sh') printf '%s\n' "$file" ;;
   esac
 done | xargs shellcheck --shell=sh --external-sources
-# A service script is sh that OpenRC reads: the variables it sets are OpenRC's
-# to use, which is all that SC2034 would say about them.
+# An OpenRC service script is sh that OpenRC reads. The variables it sets are
+# used by OpenRC, and SC2034 would report nothing else about them.
 find deploy -type f 2>/dev/null | while read -r file; do
   case $(head -c 18 "$file") in
   '#!/sbin/openrc-run') printf '%s\n' "$file" ;;
@@ -37,8 +37,8 @@ find deploy -type f 2>/dev/null | while read -r file; do
 done | xargs -r shellcheck --shell=sh --exclude=SC2034
 
 step 'no em or en dashes'
-# What xargs ends with says nothing here: it is 123 as soon as one of several
-# greps found no dash, whatever another found.
+# The exit status of xargs means nothing here: it is 123 as soon as one of
+# several grep runs found no dash, whatever the others found.
 dashed=$(find . -type f -not -path './vendor/*' -not -path './.git/*' -print0 |
   xargs -0 -r grep -l -e "$(printf '\342\200\224')" -e "$(printf '\342\200\223')" || true)
 if [ -n "$dashed" ]; then
@@ -47,14 +47,14 @@ if [ -n "$dashed" ]; then
   exit 1
 fi
 
-# The browser tag adds the test that plays a guest to the kiosk page in a
-# headless Chromium, which the builder has.
+# The browser tag adds the test that acts as a guest on the kiosk page in a
+# headless Chromium, which is installed in the builder.
 step 'tests, with the race detector and the browser'
 CGO_ENABLED=1 go test -race -count=1 -tags browser ./...
 
-# The budget for the handlers' time is absolute, with no stored baseline. It
-# is measured without the race detector, which is several times slower, and
-# with the database on the disk, since /tmp may be memory.
+# The handler time budget is absolute, with no stored baseline. It is
+# measured without the race detector, which is several times slower, and
+# with the database on disk, because /tmp may be in memory.
 step 'the handler time budget'
 if ! measured=$(TMPDIR=/var/tmp go test -count=1 -tags budget -run TestHandlerTimeBudget -v ./internal/kiosk ./internal/admin); then
   printf '%s\n' "$measured"

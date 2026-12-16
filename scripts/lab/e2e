@@ -1,22 +1,23 @@
 #!/bin/sh
-# Proves the whole deployment in fresh Alpine containers, then destroys
-# them. About seven minutes.
+# Tests the whole deployment in fresh Alpine containers, then destroys
+# them. Takes about seven minutes.
 #
 #   scripts/lab/e2e [--keep]
 #
-# The builder plays everything around a kiosk (e2e-builder.sh says what), a
-# second container takes the backups, and every kiosk is built by the same
-# provisioning script an operator runs, from an empty template.
+# The builder simulates everything around a kiosk (see e2e-builder.sh), a
+# second container receives the backups, and every kiosk is built from an
+# empty template by the same provisioning script an operator runs.
 #
-# The run tells four stories side by side, each on a kiosk of its own: the
+# The run executes four stories in parallel, each on its own kiosk: the
 # updates, a day of work, the rebuild from a backup, and the kiosk from a
-# clone alone. Most of what a story does is wait, for a build and for the
-# minute the service and root's run work by, so told one after another they
-# take twice as long and show nothing more. A story waits for another only
-# where it needs what the other made. What each one says is kept in a file
-# of its own under .lab/e2e while it is told, and printed whole at the end.
+# clone alone. A story spends most of its time waiting, for a build and for
+# the next full minute, on which the service and root's per-minute job act.
+# Run one after another, the stories would take twice as long and show
+# nothing more. A story waits for another only where it needs something the
+# other produces. Each story's output is written to its own file under
+# .lab/e2e while it runs, and printed in full at the end.
 #
-# With --keep the containers that stand at the end stay for a look inside;
+# With --keep the containers that remain at the end are kept for inspection;
 # `reap` removes them a day later.
 set -eu
 # shellcheck source=scripts/lab/lib.sh
@@ -27,7 +28,7 @@ set -eu
 . "$(dirname "$0")/template.sh"
 
 keep=${1:-}
-# Anything else is refused: a mistyped --keep would destroy what was to stay.
+# Reject anything else: a mistyped --keep would destroy what was to be kept.
 case $keep in
 '' | --keep) ;;
 *) die 'usage: scripts/lab/e2e [--keep]' ;;
@@ -43,7 +44,7 @@ story=
 kiosk=
 kiosk_id=
 
-# Each scene is headed by how long the run has gone, so that its output says
+# Each scene's heading shows the run's elapsed time, so that the output shows
 # where the minutes go.
 began=$(date +%s)
 step() {
@@ -61,15 +62,15 @@ cleanup() {
   [ "$code" = 0 ] || stop
   if [ "$keep" != --keep ]; then
     for name in $stories; do
-      # What a story destroyed itself is no longer there to destroy, and its
-      # VMID may be another's by now.
+      # A container that its story destroyed itself is gone, and its VMID
+      # may belong to another container by now.
       if [ ! -f "$run/$name.container" ] || [ -e "$run/$name.lost" ]; then
         continue
       fi
       read -r id task <"$run/$name.container" || continue
       {
-        # A container that is still being made carries no tag yet, and
-        # cannot be destroyed either: its making is waited for first.
+        # A container that is still being created has no tag yet, and
+        # cannot be destroyed either: wait for its creation task first.
         (wait_task "$task") >/dev/null 2>&1 || true
         if lab_owned "$id"; then
           (lab_destroy "$id") || true
@@ -105,15 +106,16 @@ in_kiosk() {
   lab_ssh "$kiosk" "$@"
 }
 
-# play SCENE [ARGUMENTS]: the driver, as an admin's browser and a tablet.
+# play SCENE [ARGUMENTS]: runs the driver, acting as an Administrator's
+# browser and as a tablet.
 play() {
   play_scene=$1
   shift
   lab_ssh "$builder" "/srv/e2e/driver play $play_scene $kiosk $(quote "$@")"
 }
 
-# stop: ends the stories that are still told, when the run has ended without
-# them. Each leaves the mark `stopped`.
+# stop: ends the stories that are still running when the run has ended
+# without them. Each leaves the mark `stopped`.
 stop() {
   : >"$run/stopped" 2>/dev/null || true
   for pid in $pids; do
@@ -121,21 +123,23 @@ stop() {
   done
 }
 
-# make ROLE STORY MEMORY DISK CORES: asks for the container a story is told
-# on, and notes it for the story and for the end of the run.
+# make ROLE STORY MEMORY DISK CORES: requests the container a story runs on,
+# and records it for the story and for the end of the run.
 make() {
   lab_make "$1" "$template" "$3" "$4" "$5" >"$run/$2.container"
 }
 
-# tell STORY: starts a story beside the others, with what it says in a file
-# of its own. It leaves the mark `ended` when it got to its end and `failed`
-# when it did not, which is what the run and the other stories wait for.
+# tell STORY: starts a story in parallel with the others, with its output in
+# its own file. It leaves the mark `ended` when it reached its end and
+# `failed` when it did not. The run and the other stories wait for these
+# marks.
 tell() {
-  # A story takes its name with it: what stands here when it starts.
+  # The story's subshell keeps the value this variable has when it starts.
   story=$1
   (
-    # A story that is ended by a signal leaves with the status of the last
-    # command that ended, which says nothing: it has ended when it says so.
+    # A story ended by a signal exits with the status of the last command
+    # that finished, which means nothing: a story has ended only when it
+    # records that it has.
     told=
     trap 'if [ -e "$run/stopped" ]; then mark stopped; elif [ -n "$told" ]; then mark ended; else mark failed; fi' EXIT
     "story_$1"
@@ -144,13 +148,13 @@ tell() {
   pids="$pids $!"
 }
 
-# mark NAME: what a story leaves behind for the others to go on from.
+# mark NAME: leaves a mark that other stories can wait for.
 mark() {
   : >"$run/$story.$1"
 }
 
-# after STORY MARK: waits for what another story leaves behind, and gives up
-# when that story failed, since nothing would come.
+# after STORY MARK: waits for a mark that another story leaves, and gives up
+# if that story failed, since the mark would never come.
 after() {
   waited=0
   until [ -e "$run/$1.$2" ]; do
@@ -161,7 +165,7 @@ after() {
   done
 }
 
-# measure NAME VALUE: a number for the last lines of the run.
+# measure NAME VALUE: records a number for the summary at the end of the run.
 measure() {
   printf '%s\n' "$2" >"$run/measured.$1"
 }
@@ -170,11 +174,12 @@ measured() {
   cat "$run/measured.$1"
 }
 
-# kiosk_up CERTIFICATE: waits for the story's container, and brings it what
-# an operator brings to one, which is the deploy folder and the seed folder
-# with the certificate named, or for `none` nothing at all, and the two
-# things only the lab needs: its authority among the trusted ones (Entra
-# ID's certificate comes from a public one) and the provider's name.
+# kiosk_up CERTIFICATE: waits for the story's container, and gives it what an
+# operator gives a kiosk: the deploy folder and the seed folder with the
+# named certificate, or nothing at all for `none`. It also adds the two
+# things only the lab needs: the lab's certificate authority among the
+# trusted ones (Entra ID's certificate comes from a public authority), and
+# the provider's host name.
 kiosk_up() {
   read -r kiosk_id task <"$run/$story.container"
   lab_made "$kiosk_id" "$task"
@@ -188,8 +193,9 @@ kiosk_up() {
       echo '$builder idp.lab.test ad.lab.test mail.lab.test syslog.lab.test' >>/etc/hosts"
   [ "$1" != none ] || return 0
   (cd "$LAB_ROOT" && tar --owner=0 --group=0 -cf - deploy) | in_kiosk 'tar -xf - -C /root'
-  # The certificate takes its name in the seed folder on the way, and the
-  # builder's folder stays as it is: two stories ask for it at one moment.
+  # The certificate is renamed into the seed folder in transit, and the
+  # builder's folder stays unchanged: two stories request it at the same
+  # moment.
   lab_ssh "$builder" "cd /srv/e2e && tar -cf - --transform 's,^pki/visitor-$1.pem,seed/cert.pem,' \
     --transform 's,^pki/visitor-$1.key,seed/key.pem,' seed pki/visitor-$1.pem pki/visitor-$1.key" |
     in_kiosk 'tar -xf - -C /root && mv /root/seed /root/visitor-seed'
@@ -199,17 +205,17 @@ provision() {
   in_kiosk 'sh /root/deploy/provision/provision.sh'
 }
 
-# root_answers: waits for the first answer of root's minute run, which cron
-# starts with the next minute of the clock: up to a minute after a kiosk is
-# provisioned, nothing is there to take what a staff page asks for.
+# root_answers: waits for the first result of root's per-minute job, which
+# cron starts at the next full minute. For up to a minute after a kiosk is
+# provisioned, nothing processes the requests a staff page makes.
 root_answers() {
   in_kiosk "for try in \$(seq 30); do [ -f /var/lib/visitor-update/system.json ] && exit 0; sleep 3; done; exit 1"
 }
 
-# The state a second provisioning must leave as it is: every file and link
-# of the configuration and the releases, by content, owner and mode, and the
-# two processes. The update run's status file and its output are new each
-# time, and so is the answer of root's minute run.
+# The state that a second provisioning must leave unchanged: every file and
+# link of the configuration and the releases, by content, owner and mode,
+# and the two processes. The update run's status file and its output are new
+# each time, and so is the result of root's per-minute job.
 state() {
   in_kiosk 'sh -s' <<'EOF'
 find /etc /usr/local /var/lib/visitor-update \( -type f -o -type l \) \
@@ -220,22 +226,23 @@ find /etc /usr/local /var/lib/visitor-update \( -type f -o -type l \) \
     echo "$file $(stat -c '%a %U:%G' "$file") $(sha256sum <"$file")"
   fi
 done
-# The service by its whole command line: root's minute run is the same
-# program, and is there for most of each minute.
+# Match the service by its full command line: root's per-minute job runs the
+# same program, and is running for most of each minute.
 pgrep -x -f /usr/local/bin/visitor
 pidof caddy
 EOF
 }
 
-# looked_at: the kiosk from inside, for what no page shows: what listens,
-# whose files lie where, who may write what, and who runs as whom.
+# looked_at: inspects the kiosk from inside, for what no page shows: what
+# listens, who owns which files, who may write what, and which user each
+# process runs as.
 looked_at() {
   listening=$(in_kiosk "netstat -ltun | awk 'NR > 2 { print \$1 \":\" \$4 }' | sed 's/:.*:/:/' | sort -u | tr '\n' ' '" |
     sed 's/udp:546 //; s/udp:68 //')
-  # Port 22 is the lab template's SSH server, which the harness works through,
-  # and the two UDP ports taken out above are the lab's DHCP clients.
+  # Port 22 is the lab template's SSH server, which the harness uses, and the
+  # two UDP ports removed above are the lab's DHCP clients.
   [ "$listening" = 'tcp:22 tcp:443 tcp:80 ' ] || no "the container listens on: $listening"
-  # Every line this prints is something wrong.
+  # Every line this prints is a problem.
   wrong=$(
     in_kiosk 'sh -s' <<'EOF'
 find / -xdev \( -user visitor -o -group visitor \) ! -path /var/lib/visitor ! -path '/var/lib/visitor/*' |
@@ -257,9 +264,9 @@ grep -q 'NoNewPrivs:.1' "/proc/$(pgrep -x -f /usr/local/bin/visitor)/status" || 
 EOF
   )
   [ -z "$wrong" ] || no "$wrong"
-  # The secrets that are not the service's, one file at a time: cat fails
-  # when any one of several cannot be read. The deploy key is there only
-  # where the seed brought one.
+  # Try the secrets that do not belong to the service one file at a time:
+  # cat fails when any one of several files cannot be read. The deploy key
+  # exists only where the seed provided one.
   for secret in /etc/visitor/visitor.env /etc/visitor/tls/key.pem /etc/visitor/repository /etc/visitor/deploy_key; do
     in_kiosk "test -f $secret" || {
       [ "$secret" = /etc/visitor/deploy_key ] || no "the secret $secret is not there to be tried"
@@ -283,19 +290,20 @@ story_target() {
   printf '%s\n' "$target" >"$run/target.address"
 }
 
-# The updates: a release deployed, a broken one rolled back, the one that
-# fixes it, and a rebuild for another Go. This story moves the repository,
-# which every kiosk of the run follows.
+# The updates: a release deployed, a broken one rolled back, the release that
+# fixes it, and a rebuild for another Go version. This story changes the
+# repository, which every kiosk in the run follows.
 story_updates() {
   step 'provisioning takes an empty container to a serving kiosk'
   kiosk_up long
   provision
-  # A new installation has one account, and says so until that account has
-  # chosen a password in place of the default.
+  # A new installation has one account, and reports this until that account
+  # has chosen a password to replace the default.
   play health v0.1.0 default_password
   play setup
-  # The schedule is not what this story is about either: a run that came due
-  # in these minutes would build what the story has not asked for yet.
+  # This story does not test the schedule either: a scheduled run that came
+  # due in these minutes would build a release the story has not requested
+  # yet.
   play still
   play health v0.1.0 none
   build_peak=$(in_kiosk 'cat /sys/fs/cgroup/memory.peak')
@@ -306,8 +314,8 @@ story_updates() {
     no 'the update script is not among the daily jobs'
   in_kiosk 'crontab -l' | grep -q '/usr/local/bin/visitor system' || no 'root has no minute run'
 
-  # The day's kiosk is built from the repository as it stands, and a release
-  # that cannot start is not what its story is about.
+  # The day story's kiosk is built from the repository as it is now, and that
+  # story does not test a release that cannot start.
   after day provisioned
   step 'a broken release is rolled back, and a tag that is not on main is ignored'
   in_builder broken v0.2.0
@@ -326,10 +334,10 @@ story_updates() {
   [ "$(in_kiosk 'grep -c "Built v0\.2\.0" /var/log/visitor-update.log')" = 1 ] || no 'v0.2.0 was built a second time'
   in_kiosk 'grep -q "v0\.2\.0 failed previously and is skipped" /var/log/visitor-update.log' ||
     no 'the run does not say that it left v0.2.0 alone'
-  # A look goes the way that run went: it says what the run said, line for
-  # line, but for the name of the step that would have upgraded and for its
-  # last line: the run ends as failed, for the release it left alone, and
-  # the look has only looked.
+  # A check (--check) follows the same steps as that run: it logs what the run
+  # logged, line for line, except for the name of the step that would have
+  # upgraded packages, and the last line. The run ends as failed because of
+  # the release it skipped, and the check only checked.
   said() {
     in_kiosk "sed -n -e 1d -e 's/^[0-9-]* [0-9:]* //p' /var/lib/visitor-update/log"
   }
@@ -341,8 +349,8 @@ story_updates() {
 
   step 'the release that fixes it is asked for on the Updates page, and the alert clears'
   in_builder fixed v0.2.1
-  # From here on the repository stands still, with a release that starts at
-  # its head: the two kiosks that are built from it now are waiting for this.
+  # From here on the repository does not change, and the release at its head
+  # starts: the two kiosks that are built from it now wait for this mark.
   mark fixed
   root_answers || no 'root does not answer on the first kiosk'
   play update v0.2.1
@@ -350,7 +358,7 @@ story_updates() {
   in_kiosk "ls $releases" | grep -q '^v0\.1\.0' || no 'the release before the running one is not kept'
 
   step 'a changed Go package rebuilds the running release'
-  # The running release's folder is renamed as if another Go had built it.
+  # Rename the running release's folder as if another Go version had built it.
   in_kiosk "cd $releases && now=\$(readlink current) && old=\${now%-go*}-go1.0.0 &&
     mv \"\$now\" \"\$old\" && ln -sfn \"\$old\" current.new && mv -Tf current.new current"
   in_kiosk "$update --now" || no 'the update run fails to rebuild the running release'
@@ -359,8 +367,8 @@ story_updates() {
   v0.2.1-*-go*) ;;
   *) no 'the rebuild left another release running' ;;
   esac
-  # A release is built for the level of the processor it runs on: its program
-  # says which, and its folder's name ends in it.
+  # A release is built for the microarchitecture level of the processor it
+  # runs on: its binary records the level, and its folder's name ends with it.
   built_for=$(in_kiosk "go version -m $releases/current/visitor | sed -n 's/.*GOAMD64=//p'")
   case $(in_kiosk "readlink $releases/current") in
   *-go*+"$built_for") ;;
@@ -373,16 +381,17 @@ story_updates() {
   looked_at
 }
 
-# A day of work, on a kiosk that stays with the release it was built from.
+# A day of work, on a kiosk that stays on the release it was built from.
 story_day() {
   step 'a kiosk for a day of work'
   kiosk_up long
   provision
   mark provisioned
-  # The repository moves under this kiosk while the updates are told, and a
-  # schedule that came due in these minutes would follow it: the kiosk is
-  # told not to update by itself. That scene signs in for the first time,
-  # as the first one of the updates does with every refusal on the way.
+  # The repository changes under this kiosk while the updates story runs,
+  # and a scheduled run that came due in these minutes would follow it, so
+  # the kiosk is set not to update by itself. That scene signs in for the
+  # first time, as the first scene of the updates story does with every
+  # rejection along the way.
   play still
   root_answers || no 'root does not answer on the new kiosk'
   after target ended
@@ -406,8 +415,9 @@ story_day() {
 
   step 'what a service that was taken over could hand to root is looked at and refused'
   certificate_before=$(in_kiosk 'sha256sum </etc/visitor/tls/cert.pem; sha256sum </etc/visitor/tls/key.pem')
-  # Text that is no certificate, a link out of the folder, and a pipe that would
-  # hold a reader for good: each in the one file root takes an offer from.
+  # Text that is not a certificate, a link out of the folder, and a pipe that
+  # would block a reader forever: each placed in the only file from which
+  # root accepts an offer.
   for offer in 'echo not-a-certificate >offer.pem' 'ln -s /etc/shadow offer.pem' 'mkfifo offer.pem'; do
     in_kiosk 'rm -f /var/lib/visitor-update/system.json'
     in_kiosk "su -s /bin/sh visitor -c 'cd /var/lib/visitor/system && $offer'"
@@ -434,8 +444,9 @@ story_day() {
   lab_ssh "$target" 'ls /srv/share/from-kiosk/visitor-*.db >/dev/null' || no 'no snapshot arrived over SMB'
   play download
 
-  # The last of the scenes that need the staff pages: with the request gone,
-  # the update schedule is a new installation's again.
+  # The last scene that needs the staff pages: removing the request returns
+  # the settings it held to a new installation's, and the web server answers
+  # under every name again.
   step 'root takes the names back'
   in_kiosk 'curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz >/dev/null' &&
     no 'the kiosk answers under an address while it is held to a name'
@@ -451,7 +462,7 @@ story_day() {
   disk_used=$(in_kiosk "df -hP / | awk 'NR==2 { print \$3 }'")
   binary_size=$(in_kiosk "wc -c <$releases/current/visitor")
   [ "$service_rss" -lt 51200 ] || no "the service holds $service_rss kB, over the budget of 50 MB"
-  # A cold start, from the supervisor's start to the first healthy answer.
+  # A cold start, from the supervisor's start to the first healthy response.
   cold_start=$(
     in_kiosk 'sh -s' <<'EOF'
 now() {
@@ -486,8 +497,8 @@ EOF
   in_kiosk "su -s /bin/sh visitor -c 'cat /etc/alpine-release' >/dev/null 2>&1" ||
     no 'nothing can be tried as the service: su ran no command as visitor'
   looked_at
-  # The container itself: unprivileged, with no feature such as nesting turned
-  # on and no folder of the host mounted.
+  # The container itself: unprivileged, with no feature such as nesting
+  # enabled and no host folder mounted.
   config=$(api GET "/nodes/$LAB_NODE/lxc/$kiosk_id/config")
   case $config in
   *'"unprivileged":1'*) ;;
@@ -503,17 +514,17 @@ EOF
   mark lost
 }
 
-# The rebuild: a new kiosk, and on it the record of the one that was lost.
+# The rebuild: a new kiosk, with the record of the kiosk that was lost.
 story_restore() {
   after updates fixed
   step 'a new kiosk is rebuilt from the snapshot at the target'
-  # This kiosk has the size the guide suggests, half the first one's
-  # memory, which shows that a release builds in it.
+  # This kiosk has the size the guide suggests, half the first kiosk's
+  # memory, which shows that a release can be built in it.
   kiosk_up short
   provision
   small_seconds=$(in_kiosk "sed -n 's/.*Built v0\.2\.1 in \([0-9]*\) seconds.*/\1/p' /var/log/visitor-update.log")
   measure small_seconds "$small_seconds"
-  # This kiosk's certificate ends in ten days, which the update run flags.
+  # This kiosk's certificate expires in ten days, which the update run flags.
   play health v0.2.1 certificate_expiring,default_password
   after day lost
   play restore /srv/e2e/state/restore.db
@@ -521,8 +532,8 @@ story_restore() {
   in_kiosk 'grep -q "the database was replaced" /var/log/visitor/visitor.log' || no 'the log does not say that the database was replaced'
 
   step 'provisioning again changes nothing'
-  # Root's first answer writes files this compares, a minute at most after
-  # the first provisioning.
+  # The first result of root's per-minute job writes files that this
+  # comparison covers, at most a minute after the first provisioning.
   root_answers || no 'root does not answer on the rebuilt kiosk'
   before=$(state)
   again=$(provision)
@@ -544,8 +555,9 @@ story_restore() {
   in_kiosk 'test -f /var/lib/visitor/before-reset.db' || no 'the database of before the reset is not kept'
 }
 
-# The main page's own instructions, on a container that was brought nothing:
-# a clone of a repository anyone may read, and the one script.
+# The instructions on the repository's main page, on a container that was
+# given nothing: a clone of a publicly readable repository, and the one
+# script.
 story_bare() {
   after updates fixed
   step 'a kiosk from a clone alone: no key, no certificate, no name, no settings'
@@ -579,10 +591,10 @@ template=$(lab_alpine_template "$builder")
 in_builder prepare "$builder"
 lab_ssh "$builder" "printf '%s' $(quote "$smb_password") >/srv/e2e/state/smb-password"
 
-# Asked for one after another, since two that looked for a free VMID at one
-# moment would find the same one, and made side by side. The first kiosk has
-# twice the memory the guide suggests, to show what a build takes; the others
-# have the guide's.
+# Requested one after another, because two requests that looked for a free
+# VMID at the same moment would find the same one, and created in parallel.
+# The first kiosk has twice the memory the guide suggests, to show what a
+# build needs; the others have the guide's size.
 step 'five containers: one takes the backups, and each kiosk has its own'
 make target target 512 2 1
 make kiosk updates 2048 4 2
@@ -594,8 +606,8 @@ step 'four stories, told side by side'
 for name in $stories; do
   tell "$name"
 done
-# The run waits until every story has ended, or until one has failed: the
-# others are stopped then, since the run has failed already.
+# The run waits until every story has ended, or until one has failed. In the
+# second case the others are stopped, since the run has already failed.
 failed=
 heard=
 while [ -z "$failed" ]; do

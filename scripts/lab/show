@@ -1,18 +1,18 @@
 #!/bin/sh
-# Leaves one kiosk running with the working tree's build, for a person to
-# look at in a browser.
+# Leaves one kiosk running with a build of the working tree, for a person to
+# try in a browser.
 #
 #   scripts/lab/show [--new]
 #
-# The first run makes the container and provisions it with the script an
-# operator runs. Every later run brings the same kiosk to the new build the
-# way a real one gets a release: the tree becomes the next tag of the kiosk's
-# repository, and the kiosk's own update run builds it. Its record, its users
-# and its settings stay as the person left them. --new destroys the kiosk
-# first, for an empty record and the first account.
+# The first run creates the container and provisions it with the script an
+# operator runs. Every later run updates the same kiosk to the new build the
+# way a real kiosk gets a release: the tree becomes the next tag of the
+# kiosk's repository, and the kiosk's own update run builds it. Its record,
+# its users and its settings stay as the person left them. --new destroys the
+# kiosk first, for an empty record and the first account.
 #
-# This is the one container besides the builder that stays between runs.
-# `reap` removes it like any other, and the next run makes a new one.
+# This is the only container besides the builder that is kept between runs.
+# `reap` removes it like any other, and the next run creates a new one.
 set -eu
 # shellcheck source=scripts/lab/lib.sh
 . "$(dirname "$0")/lib.sh"
@@ -49,8 +49,9 @@ if [ -n "$kiosk_id" ] && [ "${1:-}" = --new ]; then
   (lab_destroy "$kiosk_id")
   kiosk_id=
 fi
-# The builder holds the kiosk's repository and its authority. A builder that
-# was made after the kiosk has neither, and the kiosk cannot be brought on.
+# The builder holds the kiosk's repository and its certificate authority. A
+# builder created after the kiosk has neither, and the kiosk cannot be
+# updated.
 if [ -n "$kiosk_id" ] && [ "$(lab_ssh "$builder" 'cat /srv/show/kiosk 2>/dev/null || true')" != "$kiosk_id" ]; then
   say 'the builder does not have the repository of the kept kiosk, which is made anew'
   (lab_destroy "$kiosk_id")
@@ -59,43 +60,44 @@ fi
 
 if [ -z "$kiosk_id" ]; then
   template=$(lab_alpine_template "$builder")
-  # The size the guide suggests.
+  # The container size that the guide suggests.
   kiosk_id=$(lab_create show "$template" 1024 4 2)
   kiosk=$(lab_address "$kiosk_id")
   lab_wait_ssh "$kiosk"
-  # The name the lab's network gives the container is the name in its
-  # certificate and in its address, so a browser needs no hosts entry.
+  # The host name the lab's network gives the container is the name in its
+  # certificate and in its URL, so a browser needs no hosts file entry.
   name=$(in_kiosk 'hostname -f 2>/dev/null || hostname')
   in_builder prepare "$kiosk_id" "$builder" "$name"
   lab_ssh "$builder" 'cd /srv/show && tar -cf - seed' |
     in_kiosk 'tar -xf - -C /root && mv /root/seed /root/visitor-seed'
 else
-  # A kiosk that the host stopped, after a restart of its own, starts again.
+  # Start the kiosk in case the host stopped it when the host restarted.
   api POST "/nodes/$LAB_NODE/lxc/$kiosk_id/status/start" >/dev/null 2>&1 || true
   kiosk=$(lab_address "$kiosk_id")
   lab_wait_ssh "$kiosk"
   name=$(lab_ssh "$builder" 'cat /srv/show/name')
-  # A kiosk kept from before the seed was removed still has it. It goes
-  # before the script sees it.
+  # A kiosk kept from before the seed was removed still has the seed.
+  # Remove it before the provisioning script sees it.
   in_kiosk 'rm -rf /root/visitor-seed'
 fi
 
 tag=$(in_builder release)
 (cd "$LAB_ROOT" && tar --owner=0 --group=0 -cf - deploy) | in_kiosk 'rm -rf /root/deploy && tar -xf - -C /root'
 in_kiosk 'sh /root/deploy/provision/provision.sh' >&2
-# The seed is for the first provisioning and goes after it, as the guide
-# says: a later one that found it would put its certificate over the one
-# the TLS Certificate page installed.
+# The seed is for the first provisioning only and is removed after it, as
+# the guide says: a later provisioning that found it would replace the
+# certificate installed on the TLS Certificate page with the seed's.
 in_kiosk 'rm -rf /root/visitor-seed'
 
-# The kiosk is asked the way the person's browser will ask it: from here, by
-# its name, trusting the authority that signed its certificate.
+# Query the kiosk the way the person's browser will: from this machine, by
+# its host name, trusting the certificate authority that signed its
+# certificate.
 lab_ssh "$builder" 'cat /srv/show/pki/ca.pem' >"$LAB_STATE/show-ca.pem"
 tries=0
 answer=
 while [ "$tries" -lt 30 ]; do
-  # The lab's authority publishes no revocation list, which the Windows
-  # TLS library that Git's curl uses would otherwise ask for.
+  # The lab's certificate authority publishes no revocation list, which the
+  # Windows TLS library used by Git's curl would otherwise check.
   if answer=$(curl --silent --max-time 10 --ssl-no-revoke --cacert "$LAB_STATE/show-ca.pem" "https://$name/healthz"); then
     case $answer in
     *"\"version\":\"$tag-"*) break ;;
@@ -110,7 +112,7 @@ case $answer in
 esac
 
 say "the kiosk runs $tag: $answer"
-# The tag counts the builds shown here and is no release of the project.
+# The tag numbers the builds shown here and is not a release of the project.
 say "  $tag is the lab's own count of builds. The tree is $(cd "$LAB_ROOT" && git describe --tags --always --dirty) of the project."
 say "  staff:   https://$name/admin/"
 say "  tablet:  https://$name/  (enroll this browser with a code from the Kiosks page)"

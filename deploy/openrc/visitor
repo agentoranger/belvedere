@@ -1,33 +1,34 @@
 #!/sbin/openrc-run
-# Belvedere under OpenRC's supervisor: one process, as its own user,
-# started again whenever it ends. A restore or a reset ends it on purpose,
-# and the start that follows puts the new database in place.
+# Runs Belvedere under OpenRC's supervisor: one process, under its own user,
+# restarted whenever it exits. A restore or a reset stops it on purpose, and
+# the next start puts the new database in place.
 
 name="Belvedere"
 description="Belvedere, self-hosted guest management"
 
 supervisor=supervise-daemon
 
-# The supervisor starts the service as root, and su is what makes it the
-# user visitor. OpenRC's own way (command_user) would open the log as that
-# user as well, and the log is the one thing the service must not own.
+# The supervisor starts the service as root, and su switches it to the user
+# visitor. OpenRC's built-in option (command_user) would also open the log
+# as that user, and the service must not own the log.
 command=/bin/su
 command_args="-s /bin/sh visitor -c 'exec /usr/local/bin/visitor'"
 umask=027
 no_new_privs=yes
 
-# A stop waits for the service to drain, which it gives twenty seconds,
-# before anything is cut off.
+# A stop waits for the service to drain its requests (the service allows
+# twenty seconds for that) before it kills the process.
 retry="TERM/25/KILL/5"
 
-# It is started again two seconds after it ends, however often that is.
+# Restart the service two seconds after it exits, with no limit on restarts.
 respawn_delay=2
 respawn_max=0
 
-# The service writes JSON lines to its output, which is a pipe. Root's end of
-# the pipe appends them to the file, so the service can add a line and can
-# never change one: that is what makes the daily line with the head of the
-# chain, and every admin action, a record the service cannot rewrite.
+# The service writes JSON lines to its output, which is a pipe. A process
+# owned by root reads the pipe and appends the lines to the file, so the
+# service can add lines but can never change one. This makes the daily line
+# with the chain head, and the line for every admin action, a log that the
+# service cannot rewrite.
 output_logger="cat >>/var/log/visitor/visitor.log"
 error_logger="cat >>/var/log/visitor/visitor.log"
 
@@ -37,17 +38,19 @@ depend() {
 }
 
 start_pre() {
-	# The settings file is root's alone, KEY=value lines that reach the
-	# service as its environment, which takes them once. A line is taken as
-	# it stands and is never run as shell. An installation that was set up
-	# on its staff pages has an empty file, or none.
+	# The settings file is owned by root and readable only by root. Its
+	# KEY=value lines become the service's environment, which the service
+	# reads once at start. Each line is used literally and is never run as
+	# shell. An installation configured on its staff pages has an empty
+	# file, or none.
 	if [ -f /etc/visitor/visitor.env ]; then
-		# The last line counts without a line break after it.
+		# Also read a last line that has no trailing line break.
 		while IFS= read -r line || [ -n "$line" ]; do
 			case $line in
 			VISITOR_*=*)
-				# A line whose name is no variable's would end this
-				# script, and the service would not start.
+				# Exporting a name that is not a valid variable name
+				# would end this script, and the service would not
+				# start.
 				case ${line%%=*} in
 				*[!A-Z0-9_]*) ewarn "visitor.env: ${line%%=*} is no setting's name" ;;
 				*) export "${line?}" ;;
@@ -57,8 +60,8 @@ start_pre() {
 		done </etc/visitor/visitor.env
 	fi
 
-	# The socket's folder lets in the service and Caddy, which is in the
-	# service's group, and nobody else.
+	# Only the service and Caddy (a member of the service's group) can
+	# access the socket's directory.
 	checkpath --directory --owner visitor:visitor --mode 0750 /run/visitor
 	checkpath --directory --owner root:root --mode 0750 /var/log/visitor
 	checkpath --file --owner root:root --mode 0640 /var/log/visitor/visitor.log

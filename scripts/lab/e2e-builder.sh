@@ -1,16 +1,16 @@
 #!/bin/sh
 # Runs inside the builder, from /src, for the end-to-end run. The builder
-# plays everything around the kiosk: GitHub (a bare repository that one key
-# can read over SSH and never write, and that anyone can read over HTTP),
-# the internal PKI (a throwaway authority), Entra ID (the stand-in
-# provider), a mail server and a syslog collector (the stand-ins that keep
-# what they take), and the people (the driver).
+# simulates everything around the kiosk: GitHub (a bare repository that one
+# key can read but never write over SSH, and that anyone can read over HTTP),
+# the internal PKI (a disposable certificate authority), Entra ID (the
+# stand-in identity provider), a mail server and a syslog collector
+# (stand-ins that store what they receive), and the people (the driver).
 #
 #   e2e-builder.sh prepare ADDRESS     everything above, with v0.1.0 on main
 #   e2e-builder.sh broken TAG          a release on main that cannot start
-#   e2e-builder.sh fixed TAG           the commit before it again, on main
+#   e2e-builder.sh fixed TAG           a revert to the commit before it, on main
 #   e2e-builder.sh side TAG            a release tag that is on no commit of main
-#   e2e-builder.sh stop                ends the stand-in provider
+#   e2e-builder.sh stop                ends every stand-in and any running scene
 set -eu
 lab=/srv/e2e
 
@@ -18,8 +18,8 @@ as_git() {
   su git -s /bin/sh -c "cd $lab/work && $1"
 }
 
-# certificate NAME DAYS: a key and a certificate for NAME.lab.test, signed
-# by the lab's authority.
+# certificate NAME DAYS: creates a key and a certificate for NAME.lab.test,
+# signed by the lab's certificate authority.
 certificate() {
   openssl req -quiet -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
     -subj "/CN=$1.lab.test" -addext "subjectAltName=DNS:$1.lab.test" \
@@ -29,8 +29,8 @@ certificate() {
 }
 
 stop() {
-  # A scene the run ended without: its driver would ask a kiosk that is gone
-  # for as long as its patience lasts.
+  # A scene still running when the run ended: its driver would keep
+  # requesting a kiosk that no longer exists until its timeout.
   pkill -f "$lab/driver play" || true
   for part in idp directory mail syslog repository; do
     if [ -f "$lab/$part.pid" ]; then
@@ -52,16 +52,16 @@ prepare)
   certificate idp 3
   certificate ad 3
   certificate visitor 90
-  # A second certificate for the kiosk, close enough to its end to be flagged.
+  # A second certificate for the kiosk, close enough to expiry to be flagged.
   cp "$lab/pki/visitor.pem" "$lab/pki/visitor-long.pem"
   cp "$lab/pki/visitor.key" "$lab/pki/visitor-long.key"
   certificate visitor 10
   mv "$lab/pki/visitor.pem" "$lab/pki/visitor-short.pem"
   mv "$lab/pki/visitor.key" "$lab/pki/visitor-short.key"
 
-  # The same two certificates as an admin gets them from other tools: a PFX
-  # with a password, and a PEM file with the bag attributes OpenSSL writes
-  # around every part of one.
+  # The same two certificates in the formats an Administrator gets from other
+  # tools: a password-protected PFX, and a PEM file with the bag attributes
+  # that OpenSSL writes around each of its parts.
   printf '%s' "$(openssl rand -hex 12)" >"$lab/state/pfx-password"
   openssl pkcs12 -export -inkey "$lab/pki/visitor-short.key" -in "$lab/pki/visitor-short.pem" \
     -certfile "$lab/pki/ca.pem" -passout "file:$lab/state/pfx-password" -out "$lab/state/short.pfx"
@@ -70,8 +70,9 @@ prepare)
   openssl pkcs12 -in "$lab/state/long.pfx" -passin pass:x -nodes -out "$lab/state/long.pem" 2>/dev/null
   grep -q 'Bag Attributes' "$lab/state/long.pem"
 
-  # The repository, and the one key that reads it: whatever the key's holder
-  # asks for, the server runs git-upload-pack, which only ever sends.
+  # The repository, and the only key that can read it: whatever command the
+  # key's holder requests, the server runs git-upload-pack, which only ever
+  # sends.
   id git >/dev/null 2>&1 || useradd --create-home --shell /bin/sh git
   ssh-keygen -q -t ed25519 -N '' -C visitor-kiosk-lab-deploy -f "$lab/seed/deploy_key"
   mkdir -p /home/git/.ssh
@@ -82,8 +83,8 @@ prepare)
   cp -a /src/. "$lab/work/"
   chown -R git:git /home/git/.ssh "$lab/visitor.git" "$lab/work"
   chmod 700 /home/git/.ssh
-  # Read over HTTP, the repository is its files: each push writes the two
-  # lists a reader of files starts from.
+  # Over HTTP the repository is read as plain files: each push writes the two
+  # index files that such a client starts from.
   as_git "git init --quiet --bare --initial-branch=main $lab/visitor.git &&
     printf '#!/bin/sh\nexec git update-server-info\n' >$lab/visitor.git/hooks/post-update &&
     chmod +x $lab/visitor.git/hooks/post-update &&
@@ -99,8 +100,8 @@ prepare)
   printf 'git@%s:%s/visitor.git\n' "$2" "$lab" >"$lab/seed/repository"
   # The password the first account chooses in place of the default.
   printf '%s' "$(openssl rand -hex 12)" >"$lab/state/admin-password"
-  # The directory's people share a password; the account the kiosk reads
-  # the directory with has its own.
+  # The people in the directory share one password; the account the kiosk
+  # uses to read the directory has its own.
   printf '%s' "$(openssl rand -hex 12)" >"$lab/state/directory-password"
   printf '%s' "$(openssl rand -hex 12)" >"$lab/state/reader-password"
   cat >"$lab/seed/visitor.env" <<EOF

@@ -1,32 +1,35 @@
 #!/bin/sh
-# The update run. Root's own minute run (`visitor system`) starts it when the
-# schedule on the Updates page says so, with --scheduled and the most
-# minutes the run may wait before it starts, and when an
-# Administrator asks for it there, with --now; provisioning runs it once
-# with --now, and that run is what builds the first release. With --check
-# it only looks: it goes the way a run goes, step for step, says what a run
-# would bring, and changes nothing. So a run that finds nothing newer does
-# what a look does, and takes as long.
+# The update run. Root's per-minute job (`visitor system`) starts it in two
+# cases: when the schedule on the Updates page is due, with --scheduled and
+# the maximum number of minutes the run may wait before it starts, and when
+# an Administrator requests an update on that page, with --now.
+# Provisioning runs it once with --now, and that run builds the first
+# release. With --check it is a dry run: it performs every step of a run,
+# reports what a run would install, and changes nothing. A run that finds
+# no newer release therefore does the same work as a check, and takes as
+# long.
 #
 # A release is a folder, /usr/local/lib/visitor/<tag>-<commit>-<go version>,
-# with +<level> at its end where it was built for a level of x86-64, that
-# holds the binary and the four files of deploy/ that the system uses: the
-# Caddyfile, the service script, the log rotation and this script. The
-# system reaches all five through one link, `current`, so a release is
-# switched in, and switched back, by one rename.
+# with +<level> at the end if it was built for an x86-64 level. It holds
+# the binary and the four files of deploy/ that the system uses: the
+# Caddyfile, the service script, the logrotate configuration and this
+# script. The system reaches all five through one symlink, `current`, so a
+# single rename switches a release in or rolls it back.
 #
-# Whatever happens, the run leaves its outcome in a file the service reads:
-# notes for a person, and on a line of its own each alert the run raises.
-# Everything it writes as it goes is in a second file there, which the
-# Updates page shows while the run works, and is added to the log at its end.
+# Whatever happens, the run writes its outcome to a file the service reads:
+# notes for a person, and each alert the run raises on a line of its own.
+# All output written during the run goes to a second file in the same
+# folder. The Updates page shows that file while the run is in progress,
+# and the run appends it to the log when it ends.
 #
-# What the run writes is read by an Administrator on that page, in a console
-# that holds 80 characters on a small screen, so no line of the run's own
-# passes 60 behind its time. A line a step, a step as what is being done
-# (Building v1.2.3), an outcome as a sentence (Built v1.2.3 in 40 seconds.),
-# a release by its tag, and the step a run stopped at headed ERROR. The
-# run's last line is one of four, which the page takes for its end: Update
-# completed, Update failed, Update check completed, Update check failed.
+# An Administrator reads the run's output on that page, in a console 80
+# characters wide on a small screen, so no line the run writes is longer
+# than 60 characters after its timestamp. One line per step. A step reads
+# as the action in progress (Building v1.2.3), an outcome as a sentence
+# (Built v1.2.3 in 40 seconds.), a release is named by its tag, and the
+# step where a run stopped is prefixed ERROR. The run's last line is one of
+# four, which the page treats as the end of the run: Update completed,
+# Update failed, Update check completed, Update check failed.
 set -eu
 umask 022
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -37,7 +40,7 @@ state=/var/lib/visitor-update
 work=/var/lib/visitor-build/work
 certificate=/etc/visitor/tls/cert.pem
 mode=${1:-}
-# A look is a run that acts on nothing it finds.
+# A check (look) is a run that changes nothing it finds.
 look=
 kind='Update'
 case $mode in
@@ -60,10 +63,10 @@ if [ -f /etc/visitor/repository ]; then
   url=$(cat /etc/visitor/repository)
 fi
 
-# processor_level: the x86-64 level of this processor, v1 to v4, as the flags
-# the kernel names for it say, and nothing on another architecture. Go builds
-# for v1 unless it is told, and a program built for a level starts on no
-# processor below it.
+# processor_level: prints the x86-64 level of this processor, v1 to v4,
+# based on the CPU flags the kernel reports, and nothing on another
+# architecture. Go builds for v1 by default, and a program built for a
+# level does not start on a processor below that level.
 processor_level() {
   [ "$(go env GOARCH 2>/dev/null)" = amd64 ] || return 0
   flags=" $(sed -n 's/^flags[[:space:]]*: //p' /proc/cpuinfo | head -n 1) "
@@ -85,12 +88,12 @@ processor_level() {
   echo "$reached"
 }
 
-# Root's daily jobs hold a link to this script and start it with no
-# argument. Root's minute run keeps the schedule, so that start has nothing
-# to do, but for one case: a release built for a higher level than this
-# processor's, which a container moved to another host can meet. Such a
-# release does not start, root's minute run with it, and this start is then
-# the one that builds it again.
+# Root's daily periodic jobs include a symlink to this script and start it
+# with no argument. Root's per-minute job handles the schedule, so this
+# start normally has nothing to do. The one exception is a release built
+# for a higher level than this processor's, which happens when a container
+# moves to another host. Such a release does not start, and neither does
+# root's per-minute job, so this start rebuilds the release.
 if [ $# = 0 ]; then
   built=$(readlink "$releases/current" || true)
   built=${built##*+v}
@@ -107,11 +110,11 @@ say() {
   printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"
 }
 
-# A scheduled run waits a random time first, so that the installations of
-# one release do not all reach the mirrors at once: up to the minutes the
-# schedule names, and up to half an hour where it is given none. No other
-# run waits: one asked for by hand is watched, and the one that builds for
-# another processor has a service that does not start.
+# A scheduled run first waits a random delay, so that installations of the
+# same release do not all reach the mirrors at once. The delay is up to the
+# number of minutes the schedule gives, or up to half an hour if it gives
+# none. No other run waits: someone is watching a manual run, and the
+# service of a run that rebuilds for another processor cannot start.
 if [ "$mode" = --scheduled ]; then
   delay=${2:-30}
   case $delay in
@@ -120,17 +123,18 @@ if [ "$mode" = --scheduled ]; then
   [ "$delay" -eq 0 ] || sleep $(($(od -An -N2 -tu2 /dev/urandom) % (delay * 60)))
 fi
 
-# One run at a time: a run started by hand never meets a scheduled one.
-# Root's minute run holds the same lock for a moment each minute, and for
-# as long as it takes to change the web server, so this run waits for it:
-# a run that gave way to it would not be started again that day.
-# The lock is this run's alone: a service the run starts is given no hold on
-# it (9>&-), or the supervisor would keep it for as long as the service runs.
+# One run at a time: a manual run never overlaps a scheduled one. Root's
+# per-minute job holds the same lock briefly each minute, and for as long
+# as a web server change takes, so this run waits for the lock. A run that
+# gave up instead would not be started again that day.
+# Only this run holds the lock: a service the run starts does not inherit
+# it (9>&-), or the supervisor would hold it as long as the service runs.
 exec 9>/run/visitor-update.lock
 waited=0
 until flock -n 9; do
   if [ "$waited" -ge 300 ]; then
-    # The page shows the other run's output: this line is the log's alone.
+    # The page shows the other run's output, so this line goes only to
+    # the log.
     say 'Another update is in progress. Nothing done.'
     exit 0
   fi
@@ -138,13 +142,13 @@ until flock -n 9; do
   sleep 2
 done
 
-# From here on the run writes into the file the Updates page shows, which
-# holds this run and no other.
+# From here on the run writes to the file the Updates page shows. The file
+# holds the output of this run only.
 : >"$state/log"
 exec >>"$state/log" 2>&1
 
-# The outcome. The run counts as failed until it reaches its last line, so
-# a step that stops it needs no handling of its own.
+# The outcome. The run is treated as failed until it reaches its last line,
+# so a step that stops the run needs no error handling of its own.
 failed=1
 expiring=
 step='Starting'
@@ -157,13 +161,13 @@ note() {
 }
 
 finish() {
-  # A build that failed leaves its work behind, a cache of hundreds of
-  # megabytes that would fill the disk the next run needs.
+  # A failed build leaves its work folder behind, including a cache of
+  # hundreds of megabytes that would fill the disk space the next run needs.
   rm -rf "$work"
   if [ -n "$step" ]; then
     say "ERROR: Failed step: $step"
   fi
-  # A look leaves the outcome of the last run as it is.
+  # A check leaves the outcome of the last run unchanged.
   if [ -z "$look" ]; then
     {
       date '+%Y-%m-%d %H:%M:%S %z'
@@ -181,18 +185,19 @@ finish() {
     chmod 0644 "$state/status.new"
     mv -f "$state/status.new" "$state/status"
   fi
-  # The page takes this line for the end of the run.
+  # The page treats this line as the end of the run.
   say "$kind $([ -n "$failed" ] && echo 'failed' || echo 'completed')"
   cat "$state/log" >>/var/log/visitor-update.log
 }
 trap finish EXIT
-# The shell runs that at its own exit and not at a signal's: a stop of the
-# container in the middle of a run is an exit like any other.
+# The shell runs the EXIT trap when it exits, but not when a signal kills
+# it. Turning the signals into an exit makes a container stop in the middle
+# of a run an ordinary exit.
 trap 'exit 1' HUP INT TERM
 say "$headline"
 
-# begin WHAT: names the step the run is at, for whoever watches it and for
-# the outcome, should the run stop there.
+# begin WHAT: records the current step, for the person watching the run and
+# for the outcome if the run stops there.
 begin() {
   step=$1
   say "$1"
@@ -205,18 +210,19 @@ higher() {
   [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1.2,1n -k2,2n -k3,3n | tail -n 1)" = "$1" ]
 }
 
-# failed_before TAG [GO VERSION]: true when a release of that tag, built by
-# any Go or by that one, was switched in and did not answer healthy.
+# failed_before TAG [GO VERSION]: true when a release of that tag, built
+# with any Go version or with the given one, was switched in and failed its
+# health check.
 failed_before() {
   [ -f "$state/failed" ] || return 1
   awk -v tag="$1" -v go="${2:-}" \
     '$1 == tag && (go == "" || $2 == go) { found = 1 } END { exit !found }' "$state/failed"
 }
 
-# healthy VERSION: asks the service through Caddy, for up to a minute, until
-# it answers 200 as that version. The request never leaves the container,
-# whatever the name it is asked under, a name or an address, so the
-# certificate is not checked here: its own step looks at it.
+# healthy VERSION: polls the service through Caddy for up to a minute,
+# until it returns 200 and reports that version. The request never leaves
+# the container, whatever host name or address it uses, so the
+# certificate is not verified here: a separate step checks it.
 healthy() {
   end=$(($(date +%s) + 60))
   while [ "$(date +%s)" -lt "$end" ]; do
@@ -230,19 +236,19 @@ healthy() {
   return 1
 }
 
-# switch NAME: makes a release the current one, in one rename. What the
-# release is made of is on the disk first: a power cut after the rename finds
-# a program behind the name, not an empty file.
+# switch NAME: makes a release the current one, with one rename. The
+# release's files are synced to disk first, so that after a power cut
+# following the rename the link points to a program, not an empty file.
 switch() {
   sync
   ln -sfn "$1" "$releases/current.new"
   mv -Tf "$releases/current.new" "$releases/current"
 }
 
-# restart OLD NEW: starts the service again, and Caddy as well when it is
-# down or when the two releases differ in its configuration.
+# restart OLD NEW: restarts the service, and Caddy as well when Caddy is
+# down or when the two releases have different Caddy configurations.
 restart() {
-  # Whether the restart worked is the health check's to say.
+  # The health check decides whether the restart worked.
   rc-service visitor restart 9>&- || true
   if ! rc-service caddy status >/dev/null 2>&1 ||
     ! cmp -s "$releases/$1/Caddyfile" "$releases/$2/Caddyfile"; then
@@ -250,19 +256,20 @@ restart() {
   fi
 }
 
-# The name the health question is asked under, by the rule of root's minute
-# run, which writes it down: the one the web server is held to, where an
-# Administrator held it to names; else localhost, which a web server that
-# answers every name answers too.
+# The host name for the health check, chosen by the same rule as root's
+# per-minute job, which writes it to a file: the host name the web server
+# is restricted to, if an Administrator restricted it to host names;
+# otherwise localhost, which a web server that accepts every name also
+# accepts.
 host=
 if [ -f /etc/visitor/web/host ]; then
   host=$(head -n 1 /etc/visitor/web/host | tr -cd 'A-Za-z0-9.-')
 fi
 [ -n "$host" ] || host=localhost
 
-# Root's minute run applies what an Administrator asks for about the web
-# server and starts this run on its schedule. The first run of an
-# installation gives it its line in root's crontab here.
+# Root's per-minute job applies the web server settings an Administrator
+# saves, and starts this run on its schedule. The first run of an
+# installation adds that job's line to root's crontab here.
 if [ -z "$look" ] && ! crontab -l 2>/dev/null | grep -q '/usr/local/bin/visitor system'; then
   begin 'Installing the system task'
   {
@@ -272,12 +279,13 @@ if [ -z "$look" ] && ! crontab -l 2>/dev/null | grep -q '/usr/local/bin/visitor 
   note 'System task added to the root crontab.'
 fi
 
-# The certificate comes first: its alert has to survive a run that stops.
+# Check the certificate first, so that its alert is raised even if a later
+# step stops the run.
 begin 'Checking the TLS certificate'
 if ! openssl x509 -in "$certificate" -noout -checkend $((30 * 86400)) >/dev/null; then
   expiring=1
-  # A file that cannot be read has said why in the line above, and does not
-  # stop the run: the alert is what there is to say of it.
+  # For a file that cannot be read, the command above has already printed
+  # the reason. It does not stop the run: the alert is the only report.
   if ends=$(openssl x509 -in "$certificate" -noout -enddate 2>/dev/null); then
     note "TLS certificate expires ${ends#notAfter=}."
   else
@@ -285,37 +293,37 @@ if ! openssl x509 -in "$certificate" -noout -checkend $((30 * 86400)) >/dev/null
   fi
 fi
 
-# A look asks what an upgrade would bring, and brings nothing. Whether an
-# upgrade put another Caddy in the program's place is told by the file, not
-# by reading it: its 60 MB, read twice, would cost every run two thirds of a
-# second.
+# A check simulates the upgrade and installs nothing. Whether an upgrade
+# replaced the Caddy binary is detected from the file's metadata, not its
+# content: reading its 60 MB twice would add two thirds of a second to
+# every run.
 begin "$([ -n "$look" ] && echo 'Checking for package upgrades' || echo 'Upgrading system packages')"
 caddy_was=$(stat -c '%i %s %Y' /usr/sbin/caddy)
-# What the mirrors were asked for is not the run's to tell: what is
-# upgraded is, and what went wrong.
+# The run does not report the index fetch from the mirrors, only what is
+# upgraded and any errors.
 apk update --quiet
 apk upgrade --available ${look:+--simulate}
 if [ "$(stat -c '%i %s %Y' /usr/sbin/caddy)" != "$caddy_was" ]; then
-  # Started again here and now: a run that stops further down would leave
-  # the old program serving, and the next run would see nothing to do.
-  # Whether it serves is the health check's to say.
+  # Restart Caddy now: if a later step stopped the run, the old binary
+  # would keep serving, and the next run would find nothing to do. The
+  # health check decides whether it serves.
   if rc-service caddy restart 9>&-; then
     note 'Web server upgraded and restarted.'
   else
     note 'Web server upgraded. Its restart failed.'
   fi
 fi
-# What a release is built with, which the name of its folder ends in: the Go
-# package and, on x86-64, this processor's level.
+# What a release is built with, which forms the end of its folder name: the
+# Go version and, on x86-64, this processor's level.
 go=$(go env GOVERSION)
 level=$(processor_level)
 [ -z "$level" ] || go=$go+$level
 
-# The fetch never forces: main only moves forward, and a tag never moves. A
-# repository where either happened stops the run here. A repository that
-# anyone may read is read over HTTPS and needs no key. One that is read
-# over SSH is read with the deploy key and with nothing else of root's,
-# from a host whose key is known. Nothing is ever asked for at a prompt.
+# The fetch never forces: main only moves forward, and a tag never moves. If
+# either rule is broken in the repository, the run stops here. A public
+# repository is read over HTTPS and needs no key. A repository read over
+# SSH uses only the deploy key, none of root's other credentials, and only
+# a host whose key is known. The fetch never prompts for input.
 begin 'Fetching the repository'
 [ -d "$repo" ] || git init --quiet --bare "$repo"
 if [ -f /etc/visitor/deploy_key ]; then
@@ -325,21 +333,21 @@ if [ -f /etc/visitor/deploy_key ]; then
   export GIT_SSH_COMMAND
 fi
 fetched=0
-# A connection that goes silent ends within a minute, over HTTPS and over
-# SSH: the run holds the lock root's minute run waits for.
+# A stalled connection times out within a minute, over HTTPS and over SSH,
+# because the run holds the lock that root's per-minute job waits for.
 said=$(GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 \
   -C "$repo" fetch --no-tags "$url" \
   'refs/heads/main:refs/heads/main' 'refs/tags/v*:refs/tags/v*' 2>&1 9>&-) || fetched=$?
-# What git says names the address, and an address can hold a password, which
-# a file the service reads is no place for.
+# git's output includes the URL, and a URL can contain a password, which
+# must not appear in a file the service reads.
 if [ -n "$said" ]; then
   printf '%s\n' "$said" | sed 's|://[^/@ ]*@|://|g'
 fi
 [ "$fetched" = 0 ]
 
 # The target: the highest release tag on main that is higher than the
-# running release and did not fail here before. A tag that is on no commit
-# of main is not a release, whoever pushed it.
+# running release and has not failed here before. A tag that is not on a
+# commit of main is not a release, whoever pushed it.
 begin 'Selecting the release'
 running=
 if [ -L "$releases/current" ]; then
@@ -359,9 +367,10 @@ for tag in $(git -C "$repo" tag --list 'v*' --merged refs/heads/main |
   target=$tag
   break
 done
-# With no newer release, a Go package that changed means the standard
-# library did: the running release is built again with it. A processor
-# of another level than the release was built for does the same.
+# With no newer release, a changed Go package means the standard library
+# changed, so the running release is rebuilt with it. A processor level
+# that differs from the one the release was built for also causes a
+# rebuild.
 if [ -z "$target" ] && [ -n "$running" ] && [ "${running##*-}" != "$go" ]; then
   if failed_before "$running_tag" "$go"; then
     note "$running_tag ($go) failed previously and is skipped."
@@ -391,10 +400,10 @@ elif [ -n "$look" ]; then
   fi
   say 'Select Update now to install it.'
 else
-  # Built from a clean export and nothing else: no module is downloaded
-  # (GOPROXY=off), no other Go is fetched (GOTOOLCHAIN=local), and with cgo
-  # off the build runs no code of the modules it compiles. The build user
-  # reaches nothing of the service's.
+  # Build from a clean export only: no module is downloaded (GOPROXY=off),
+  # no other Go toolchain is fetched (GOTOOLCHAIN=local), and with cgo off
+  # the build runs no code from the modules it compiles. The build user
+  # has no access to the service's files.
   begin "Building $target"
   commit=$(git -C "$repo" rev-parse --short=12 "$target^{commit}")
   name=$target-$commit-$go
@@ -402,12 +411,12 @@ else
   rm -rf "$work"
   install -d -o visitor-build -g visitor-build -m 0700 "$work" "$work/src" "$work/out" \
     "$work/home/.config/go/telemetry"
-  # Go counts how its tools are used in a file under the user's home. The
-  # count stays on the machine by default, and here it is not kept at all.
+  # Go records tool usage counters in a file under the user's home. By
+  # default the counters stay on the machine; here they are turned off.
   echo off >"$work/home/.config/go/telemetry/mode"
   chown -R visitor-build:visitor-build "$work"
-  # Not in a pipe, where an archive that stopped halfway would pass for one
-  # that ended.
+  # Not in a pipe, where an archive that stopped halfway would look like a
+  # complete one.
   git -C "$repo" archive -o "$work/src.tar" "$target"
   su -s /bin/sh visitor-build -c "tar -x -C $work/src -f $work/src.tar"
   rm -f "$work/src.tar"
@@ -428,7 +437,7 @@ else
   install -m 0644 "$work/src/deploy/openrc/visitor.logrotate" "$releases/$name/visitor.logrotate"
   install -m 0755 "$work/src/deploy/update/visitor-update" "$releases/$name/visitor-update"
   rm -rf "$work"
-  # A configuration Caddy refuses never gets switched in.
+  # A release whose configuration Caddy rejects is never switched in.
   if ! refusal=$(su -s /bin/sh caddy -c \
     "caddy validate --config $releases/$name/Caddyfile --adapter caddyfile" 2>&1); then
     printf '%s\n' "$refusal"
@@ -436,9 +445,9 @@ else
     note "Web server configuration of $target is invalid."
     exit 1
   fi
-  # Neither does a script the shell cannot read: the proof below starts the
-  # service's and never the update's, which the next night would be the
-  # first to run.
+  # Neither is a release with a script the shell cannot parse. The start
+  # below tests the service script but never the update script, which
+  # would first run the next night.
   for script in visitor-update visitor.initd; do
     if ! refusal=$(sh -n "$releases/$name/$script" 2>&1); then
       printf '%s\n' "$refusal"
@@ -453,7 +462,7 @@ else
   restart "${running:-$name}" "$name"
   if healthy "$target-$commit"; then
     note "$target is running."
-    # The release before this one stays, and every older one goes.
+    # Keep the previous release and delete every older one.
     for old in "$releases"/v*; do
       case $(basename "$old") in
       "$name" | "$running") ;;
@@ -471,15 +480,17 @@ else
     restart "$name" "$running"
     rm -rf "${releases:?}/$name"
     if healthy "${running%-*}"; then
-      # Only a higher tag, or for a rebuild another Go, is tried after this.
+      # After this, only a higher tag, or a rebuild with another Go
+      # version, is tried.
       echo "$target $go" >>"$state/failed"
       note "Rolled back to $running_tag."
       note "$target ($go) is marked as failed."
-      # The way back was gone: what the run did not get past is the release.
+      # The rollback succeeded, so the step reported as failed is the
+      # start of the new release.
       step="Starting $target"
     else
-      # The release that ran until now fails the same check, so the cause
-      # is a system package. That has no automatic way back.
+      # The previous release fails the same check, so the cause is a
+      # system package. There is no automatic rollback for that.
       note "$running_tag also failed its health check."
       note 'A system package is the likely cause.'
     fi
@@ -487,9 +498,9 @@ else
   fi
 fi
 
-# A release that failed stays an alert until a higher one runs: the newest
-# code is not what is serving, and the run ends as failed. A look raises
-# nothing: one that got here has done what it was asked.
+# A failed release remains an alert until a higher release runs: the newest
+# code is not serving, so the run ends as failed. A check raises no alert:
+# a check that reached this point has done what was requested.
 step=
 failed=$skipped
 [ -z "$look" ] || failed=

@@ -2,20 +2,21 @@
 # The lab's Alpine template. Sourced after lib.sh and builder.sh.
 #
 # Proxmox's Alpine template has no SSH server, and the API cannot run a
-# command in a container, so the harness could do nothing in one. The lab
-# template is the official one plus an SSH server, with a DHCP client that
-# asks for its lease by the card's address alone: it is made in the builder
-# from the file Proxmox publishes, and uploaded to the lab host's template
-# storage under a name that carries the harness's tag. It is made once and
-# found again by its name.
+# command in a container, so the harness could not do anything inside one.
+# The lab template is the official one plus an SSH server, with a DHCP
+# client that requests its lease by the network card's MAC address only. It
+# is built in the builder from the file Proxmox publishes, and uploaded to
+# the lab host's template storage under a name that includes the harness's
+# tag. It is built once and found again by its name.
 
-# What template-build.sh makes is counted, since a template made before a
-# change there is not the one to use, and is found by its name all the same.
+# The version of what template-build.sh produces. It is part of the
+# template's name, because a template built before a change to that script
+# must not be used, yet would still be found by an unversioned name.
 # 2: the DHCP client's identifier.
 LAB_TEMPLATE_MADE=2
 
 # lab_alpine_template BUILDER_ADDRESS: prints the volume id of the lab
-# template, making and uploading it when the storage does not hold it yet.
+# template, building and uploading it if the storage does not have it yet.
 lab_alpine_template() {
   [ -n "${LAB_TEMPLATE_ALPINE:-}" ] || die "LAB_TEMPLATE_ALPINE is not set in .env.lab"
   template_storage=${LAB_TEMPLATE_ALPINE%%:*}
@@ -41,8 +42,9 @@ lab_alpine_template() {
   wait_task "$(printf '%s' "$upid" | json_field data)"
   rm -f "$LAB_STATE/$template_name"
 
-  # The harness keeps one file on the storage: those it made before go, each
-  # by its whole name. The first had no count in its name.
+  # The harness keeps one template file on the storage: it removes the ones
+  # it built before, each by its full name. The first version had no number
+  # in its name.
   template_count=1
   while [ "$template_count" -lt "$LAB_TEMPLATE_MADE" ]; do
     template_old=$template_storage:vztmpl/$LAB_TAG-$template_count-$template_official

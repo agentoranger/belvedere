@@ -1,8 +1,8 @@
 #!/bin/sh
-# Runs inside the builder: makes the lab's Alpine template from the official
-# one, which it downloads from Proxmox and holds to the checksum Proxmox
-# publishes for it. The differences are an SSH server, started at boot, and
-# the identifier its DHCP client asks for a lease by.
+# Runs inside the builder: builds the lab's Alpine template from the official
+# one, which it downloads from Proxmox and verifies against the checksum
+# Proxmox publishes for it. The differences are an SSH server, started at
+# boot, and the identifier its DHCP client uses to request a lease.
 #
 #   template-build.sh <official file name> <lab file name>
 set -eu
@@ -21,7 +21,7 @@ rm -rf "$work"
 mkdir -p "$work/root"
 curl -fsSL -o "$work/$official" "$mirror/system/$official"
 
-# Proxmox's index of templates names each file with its SHA-512.
+# Proxmox's template index lists each file with its SHA-512.
 want=$(curl -fsSL "$mirror/aplinfo-pve-9.dat" |
   awk -v file="system/$official" '
     $1 == "Location:" { found = ($2 == file) }
@@ -32,23 +32,24 @@ want=$(curl -fsSL "$mirror/aplinfo-pve-9.dat" |
 }
 echo "$want  $work/$official" | sha512sum -c - >/dev/null
 
-# Device nodes cannot be made in an unprivileged container, and a container
-# gets its own from the host anyway.
+# Device nodes cannot be created in an unprivileged container, and a
+# container gets its own from the host anyway.
 tar -xJf "$work/$official" -C "$work/root" --numeric-owner --exclude='./dev/*'
 
-# The template's own package manager installs the server from the release
-# the template is.
+# The template's own package manager installs the SSH server, so that it
+# comes from the template's Alpine release.
 cp /etc/resolv.conf "$work/root/etc/resolv.conf"
 chroot "$work/root" /sbin/apk add --no-cache openssh-server >/dev/null
 chroot "$work/root" /sbin/rc-update add sshd default >/dev/null
 rm -f "$work/root/etc/resolv.conf"
 
-# The template's DHCP client names itself to the server by an identifier it
-# makes at its first start, from the card's address and the time, and the
-# server gives a lease to the identifier and not to the address. Every
-# container made would hold a lease of its own until it ran out, whatever
-# the address of its card. `duid ll` makes the identifier from the address
-# alone, so a container made again under a VMID asks as the one before it.
+# The template's DHCP client identifies itself to the server with an
+# identifier it generates at first start from the MAC address and the time,
+# and the server assigns the lease to the identifier, not to the MAC
+# address. So every new container would hold its own lease until it
+# expired, whatever its MAC address. `duid ll` derives the identifier from
+# the MAC address alone, so a container re-created under the same VMID
+# requests the same lease as the one before it.
 sed -i 's/^duid$/duid ll/' "$work/root/etc/dhcpcd.conf"
 grep -qx 'duid ll' "$work/root/etc/dhcpcd.conf" || {
   echo "template: $official has no dhcpcd.conf with a duid line" >&2
