@@ -89,18 +89,34 @@ func TestOnlyTheLayoutSaysWhatAnActionCameTo(t *testing.T) {
 	}
 }
 
-// Each page's script is one module with a budget of lines: the kiosk page's,
-// the staff pages', and that of the page a device that is not enrolled
-// gets, which keeps the tablet's key. A script that grows past it is a
-// design that went wrong, and the answer is not a higher number here.
+// Each page's script is one module with a budget: the kiosk page's, the
+// staff pages', and that of the page a device gets before it is enrolled,
+// which keeps the tablet's key. The budget counts lines of code. Comment
+// lines and blank lines are free, so that explaining the code never competes
+// with writing it, and no line is wider than 100 characters, so that the
+// budget cannot be met by packing lines. A script that outgrows its budget
+// is a sign that the design went wrong; the answer is not a higher number.
 func TestTheScriptsKeepToTheirBudgets(t *testing.T) {
-	for name, budget := range map[string]int{"kiosk.js": 400, "admin.js": 150, "device.js": 70} {
+	for name, budget := range map[string]int{"kiosk.js": 320, "admin.js": 110, "device.js": 50} {
 		text, err := Files.ReadFile("static/" + name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if lines := strings.Count(string(text), "\n"); lines > budget {
-			t.Errorf("%s has %d lines, over its budget of %d", name, lines, budget)
+		code := 0
+		for i, line := range strings.Split(string(text), "\n") {
+			if len(line) > 100 {
+				t.Errorf("%s line %d is %d characters wide, over 100", name, i+1, len(line))
+			}
+			if trimmed := strings.TrimSpace(line); trimmed != "" && !strings.HasPrefix(trimmed, "//") {
+				code++
+			}
+		}
+		if code > budget {
+			t.Errorf("%s has %d lines of code, over its budget of %d", name, code, budget)
+		}
+		// The count takes a comment to be a line that starts with two slashes.
+		if strings.Contains(string(text), "/*") {
+			t.Errorf("%s holds a block comment, which the budget would count as code", name)
 		}
 		// A module asks for nothing from anywhere but the service itself.
 		for _, banned := range []string{"import(", "https://", "http://", "eval(", "innerHTML", "document.write"} {

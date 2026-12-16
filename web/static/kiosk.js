@@ -15,8 +15,11 @@ const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 // How long a screen waits without a touch before the kiosk starts over, so
 // that the next guest never sees the last one's details. The agreement gets
 // longer: a guest who reads carefully touches nothing while doing so.
-const IDLE = { about: 60_000, expected: 60_000, agreement: 300_000, checkout: 60_000, done: 10_000 };
+const IDLE = {
+  about: 60_000, expected: 60_000, agreement: 300_000, checkout: 60_000, done: 10_000,
+};
 const POLL = 30_000; // between looks at /healthz
+const TRY_AGAIN = 'That did not go through. Please try again.';
 const UNDO = 5_000; // how long the Done screen offers Undo
 const PATIENCE = 10_000; // before a request is given up
 const STALE = 3_600_000; // how old a page gets before it loads itself anew
@@ -163,7 +166,7 @@ function problem(result) {
   if (reason === 'unenrolled') {
     location.reload();
   } else if (reason === 'stale_nda') {
-    renewAgreement().then((renewed) => renewed || say('That did not go through. Please try again.'));
+    renewAgreement().then((renewed) => renewed || say(TRY_AGAIN));
   } else if (reason === 'invalid' && FIELDS[result.data.field]) {
     // An answer given ahead went with its entry: the guest is asked after all.
     if (result.data.field === 'us_person') from(expected);
@@ -171,7 +174,7 @@ function problem(result) {
   } else if (reason === 'rate_limited') {
     say('Please wait a moment, then try again.');
   } else {
-    say('That did not go through. Please try again.');
+    say(TRY_AGAIN);
   }
 }
 
@@ -193,7 +196,8 @@ function proceed() {
     us_person: question.disabled ? undefined : data.get('us_person') === 'yes',
     expected: expected || undefined,
   };
-  if (JSON.stringify(visit?.fields) !== JSON.stringify(fields)) visit = { id: crypto.randomUUID(), fields };
+  const same = JSON.stringify(visit?.fields) === JSON.stringify(fields);
+  if (!same) visit = { id: crypto.randomUUID(), fields };
   const { name, company } = fields;
   $('#who').textContent = company ? `${name}, ${company}` : name;
   show('agreement');
@@ -232,7 +236,8 @@ agree.addEventListener('click', async () => {
   agree.parentElement.inert = false;
   if (visit !== sent) return; // the kiosk started over meanwhile
   if (result.ok) {
-    finish(`Thank you, ${firstName(sent.fields.name)}.`, `You are checked in to see ${result.data.host}.`);
+    const thanks = `Thank you, ${firstName(sent.fields.name)}.`;
+    finish(thanks, `You are checked in to see ${result.data.host}.`);
     return;
   }
   agree.disabled = false;
@@ -244,7 +249,8 @@ agree.addEventListener('click', async () => {
 // search box past twelve. Two open visits with the same label also show
 // when they checked in.
 async function listNames(screen, path, key, tap) {
-  const [search, names, nobody] = ['input', '.names', '.lead'].map((s) => screens.get(screen).querySelector(s));
+  const parts = ['input', '.names', '.lead'];
+  const [search, names, nobody] = parts.map((s) => screens.get(screen).querySelector(s));
   search.value = '';
   search.hidden = true;
   nobody.hidden = true;
@@ -283,7 +289,9 @@ async function listNames(screen, path, key, tap) {
 for (const search of document.querySelectorAll('input[type=search]')) {
   search.addEventListener('input', () => {
     const wanted = search.value.trim().toLowerCase();
-    for (const button of search.nextElementSibling.children) button.hidden = !button.dataset.find.includes(wanted);
+    for (const button of search.nextElementSibling.children) {
+      button.hidden = !button.dataset.find.includes(wanted);
+    }
   });
 }
 
@@ -310,7 +318,9 @@ async function fillIn(guest) {
   const result = await call('GET', `/api/expected/${guest.id}`);
   if (current !== 'expected') return;
   if (result.ok) {
-    for (const field of ['name', 'company', 'host', 'purpose']) form.elements[field].value = result.data[field];
+    for (const field of ['name', 'company', 'host', 'purpose']) {
+      form.elements[field].value = result.data[field];
+    }
     from(guest.id, result.data.answered);
     if (result.data.answered) proceed();
     else show('about');

@@ -15,16 +15,18 @@ document.documentElement.classList.add('scripted');
 
 const live = () => document.querySelectorAll('[data-live][id]');
 const dialog = () => document.querySelector('dialog');
-const read = async (response) => new DOMParser().parseFromString(await response.text(), 'text/html');
+const read = async (answer) => new DOMParser().parseFromString(await answer.text(), 'text/html');
 
 // The forms something was typed into that was not sent. One that asks to be
 // guarded is not left behind unasked: by a link, by the window's close, or
 // by another form's post, which is then the browser's to send and to ask of.
 const touched = new WeakSet();
-const unsent = (but) => [...document.forms].some((form) => form !== but && touched.has(form) && 'guard' in form.dataset);
+const unsent = (but) =>
+  [...document.forms].some((form) => form !== but && touched.has(form) && 'guard' in form.dataset);
 addEventListener('beforeunload', (event) => unsent() && event.preventDefault());
 document.addEventListener('input', (event) => event.target.form && touched.add(event.target.form));
-document.addEventListener('change', (event) => event.target.form?.hasAttribute('data-now') && event.target.form.requestSubmit());
+document.addEventListener('change', ({ target }) =>
+  target.form?.hasAttribute('data-now') && target.form.requestSubmit());
 
 // renew makes an element what the server's is and touches nothing that is
 // so already: a box keeps its place, a button the cursor, a form what was
@@ -34,15 +36,20 @@ document.addEventListener('change', (event) => event.target.form?.hasAttribute('
 function renew(old, now) {
   if (!now) return old.remove();
   if (old.isEqualNode(now)) return;
-  if (old.nodeType !== 1 || old.nodeName !== now.nodeName || touched.has(old)) return old.replaceWith(now);
-  for (const name of old.getAttributeNames()) if (!now.hasAttribute(name)) old.removeAttribute(name);
-  for (const { name, value } of now.attributes) if (old.getAttribute(name) !== value) old.setAttribute(name, value);
+  const another = old.nodeType !== 1 || old.nodeName !== now.nodeName || touched.has(old);
+  if (another) return old.replaceWith(now);
+  for (const key of old.getAttributeNames()) if (!now.hasAttribute(key)) old.removeAttribute(key);
+  for (const { name, value } of now.attributes) {
+    if (old.getAttribute(name) !== value) old.setAttribute(name, value);
+  }
   if ('tail' in old.dataset) return grow(old, now.textContent);
   const was = [...old.childNodes];
   const is = [...now.childNodes];
   let [first, last, end] = [0, was.length, is.length];
   while (first < Math.min(last, end) && was[first].isEqualNode(is[first])) first++;
-  while (first < Math.min(last, end) && was[last - 1].isEqualNode(is[end - 1])) [last, end] = [last - 1, end - 1];
+  while (first < Math.min(last, end) && was[last - 1].isEqualNode(is[end - 1])) {
+    [last, end] = [last - 1, end - 1];
+  }
   const gone = was.slice(first, last);
   const come = is.slice(first, end);
   if (gone.length === come.length) return gone.forEach((node, i) => renew(node, come[i]));
@@ -69,7 +76,8 @@ function show(fresh) {
   if (has && has.href !== had.href) had.after(Object.assign(has, { onload: () => had.remove() }));
   document.title = fresh.title || document.title;
   renew(document.body, fresh.body);
-  for (const said of document.querySelectorAll('body > :is(.ok, .problem)')) said.replaceWith(said.cloneNode(true));
+  const notices = document.querySelectorAll('body > :is(.ok, .problem)');
+  for (const said of notices) said.replaceWith(said.cloneNode(true));
   follow();
 }
 
@@ -88,14 +96,16 @@ function follow() {
 async function look(mine = due) {
   // Nobody reads a hidden page, and nothing changes under a question.
   if (document.hidden || dialog()?.open) return follow();
-  const response = await fetch(location.href, { cache: 'no-store', signal: AbortSignal.timeout(10_000) }).catch(() => null);
+  const fresh10s = { cache: 'no-store', signal: AbortSignal.timeout(10_000) };
+  const response = await fetch(location.href, fresh10s).catch(() => null);
   const fresh = response && (await read(response).catch(() => null));
   if (mine !== due) return; // a post was answered meanwhile, and its page stands
   // No answer, or a server starting again: the next look. A refusal: none.
   if (!fresh || !response.ok) return (!fresh || response.status >= 500) && follow();
   // Signed out, or another release's page and script: the browser's to show.
   const script = fresh.querySelector('script')?.getAttribute('src');
-  if (response.redirected || new URL(script, location).href !== import.meta.url) return location.replace(response.url);
+  const elsewhere = response.redirected || new URL(script, location).href !== import.meta.url;
+  if (elsewhere) return location.replace(response.url);
   for (const old of live()) renew(old, fresh.getElementById(old.id)?.cloneNode(true));
   return live().length ? follow() : show(fresh);
 }
@@ -142,7 +152,8 @@ document.addEventListener('click', async (event) => {
   }
   const from = document.getElementById(button?.dataset.copy);
   // Where the browser does not allow it, the text is still there to select.
-  if (!from || (await navigator.clipboard.writeText(from.value ?? from.textContent).catch(() => true))) return;
+  const text = from?.value ?? from?.textContent;
+  if (!from || (await navigator.clipboard.writeText(text).catch(() => true))) return;
   const label = button.querySelector('span');
   const was = (label.dataset.was ??= label.textContent);
   label.textContent = 'Copied';

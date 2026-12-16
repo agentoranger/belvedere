@@ -26,13 +26,15 @@ function kept(mode, ask) {
   });
 }
 
-const publicKey = async (pair) => new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+const publicKey = async (pair) =>
+  new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
 
 // A new page each minute, once the server answers, unless a code is being typed.
 function again(seen = '') {
   setInterval(() => {
     const code = form.elements.code.value;
-    if (code === seen) fetch('/', { signal: AbortSignal.timeout(PATIENCE) }).then((r) => r.ok && location.reload(), () => {});
+    const patient = { signal: AbortSignal.timeout(PATIENCE) };
+    if (code === seen) fetch('/', patient).then((r) => r.ok && location.reload(), () => {});
     seen = code;
   }, AGAIN);
   return true;
