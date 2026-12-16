@@ -131,7 +131,24 @@ func idp() {
 	provider.Base = entraAddress
 	provider.User = entraAdmin
 	provider.Name = "Lab Admin"
-	provider.Permissions = []string{oidctest.GroupMemberReadAll, oidctest.UserReadBasicAll}
+	provider.Permissions = []string{oidctest.GroupMemberReadAll, oidctest.UserReadBasicAll, oidctest.SitesSelected}
+	// SharePoint has one site, which the registration was given a grant to
+	// write on, with the visitor log's list as the guide makes it: these
+	// columns, and an index on the title. What the list takes is kept for
+	// the scenes.
+	text, moment, number, yesNo := oidctest.TextColumn, oidctest.MomentColumn, oidctest.NumberColumn, oidctest.BooleanColumn
+	provider.Sites = []*oidctest.Site{{Host: listHost, Path: listPath, Grant: "write", Lists: []*oidctest.SiteList{{Name: listName, Indexed: true, Columns: map[string]string{
+		"VisitSite": text, "CheckedIn": moment, "VisitorName": text, "VisitorCompany": text, "VisitorEmail": text, "VisitHost": text, "VisitPurpose": text,
+		"USPerson": yesNo, "NDAVersion": number, "VisitState": text, "VisitEnded": moment, "KioskID": number, "DetailsPurged": yesNo,
+	}}}}}
+	go func() {
+		for seen := 0; ; time.Sleep(200 * time.Millisecond) {
+			for _, w := range provider.Writings()[seen:] {
+				record(listSink, w)
+				seen++
+			}
+		}
+	}()
 	// Exchange Online lets the registration send as the one mailbox, and
 	// what it takes is kept for the scenes.
 	provider.Mailboxes = map[string]bool{mailFrom: true}
@@ -389,6 +406,97 @@ func forwarded(admin *browser) {
 	h, ok := admin.ask()
 	want(ok && len(h.Alerts) == 0, "after the log was forwarded an alert stands: %+v", h)
 	say("the log reached a collector over TLS, line by line, under the kiosk's name")
+}
+
+// The lab's SharePoint: the site that has the visitor log, by the host and
+// the path of its address, the list's name, and the file the stand-in keeps
+// what the list took in.
+const (
+	listHost = "sharepoint.lab.test"
+	listPath = "/sites/reception"
+	listName = "Visitor Log"
+	listSink = "sharepoint-wrote"
+)
+
+// written waits for a writing to the visitor log's list that fits, and
+// returns it.
+func written(what string, fits func(oidctest.Written) bool) oidctest.Written {
+	var found oidctest.Written
+	eventually(2*time.Minute, func() bool {
+		body, _ := os.ReadFile(filepath.Join(lab, "state", listSink))
+		for line := range strings.Lines(string(body)) {
+			var w oidctest.Written
+			if json.Unmarshal([]byte(line), &w) == nil && fits(w) {
+				found = w
+				return true
+			}
+		}
+		return false
+	}, func() string { return "the list in SharePoint never took " + what })
+	return found
+}
+
+// listed is the visitor log in SharePoint: turned on on the Auditing page,
+// which finds the list before it stores anything. A guest who checks in has
+// an item within the minute, with what the export of the visits has, and
+// the item follows the check-out. It leaves the visitor log off and keeps
+// the head of the chain anew, since it wrote to the record.
+func listed(admin *browser, kiosk string) {
+	admin.signIn()
+	tablet := newBrowser(kiosk, false)
+	name, value, _ := strings.Cut(state("tablet"), "=")
+	tablet.client.Jar.SetCookies(&url.URL{Scheme: "https", Host: kioskHost, Path: "/"},
+		[]*http.Cookie{{Name: name, Value: value, Path: "/", Secure: true}})
+	h, ok := admin.ask()
+	want(ok && h.NDA != 0, "the status route names no agreement: %+v", h)
+
+	site := "https://" + listHost + listPath
+	p := admin.post("/admin/auditing", url.Values{"sharepoint": {"on"}, "sharepoint_site": {site}, "sharepoint_list": {"Guest Book"}})
+	want(p.StatusCode == http.StatusBadRequest && strings.Contains(p.body, `role="alert">SharePoint: the site or the list was not found.`),
+		"a list that is not there answers %d: %s", p.StatusCode, p.body)
+	p = admin.post("/admin/auditing", url.Values{"sharepoint": {"on"}, "sharepoint_site": {site}, "sharepoint_list": {listName}})
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `role="status">Settings saved. The list was found and has every column.`),
+		"turning the visitor log on answers %d: %s", p.StatusCode, p.body)
+	p = admin.get("/admin/m365")
+	want(strings.Count(p.body, "<td>Granted</td>") == 3 && !strings.Contains(p.body, "Missing") && !strings.Contains(p.body, "More than"),
+		"the registration's permissions with the visitor log on:\n%s", p.body)
+
+	id := visitID()
+	p = tablet.json(http.MethodPut, "/api/visits/"+id, map[string]any{
+		"nda": h.NDA, "name": "Mae Jemison", "company": "Flight Research", "email": "mae@example.com",
+		"host": "Alan Turing", "purpose": "A review", "us_person": true,
+	})
+	want(p.StatusCode == http.StatusCreated, "the check-in answers %d: %s", p.StatusCode, p.body)
+	made := written("the visit's item", func(w oidctest.Written) bool { return w.Made && w.Fields["Title"] == id })
+	for column, value := range map[string]any{
+		"VisitSite": "LAB", "VisitorName": "Mae Jemison", "VisitorCompany": "Flight Research", "VisitorEmail": "mae@example.com", "VisitHost": "Alan Turing",
+		"VisitPurpose": "A review", "USPerson": true, "NDAVersion": float64(h.NDA), "VisitState": "open", "DetailsPurged": false,
+	} {
+		want(made.Fields[column] == value, "the item's %s is %v: %+v", column, made.Fields[column], made)
+	}
+	_, ended := made.Fields["VisitEnded"]
+	want(made.List == listName && !ended && made.Fields["CheckedIn"] != nil && made.Fields["KioskID"] != nil, "the item was made as %+v", made)
+
+	p = tablet.do(http.MethodPost, "/api/visits/"+id+"/checkout", "", nil)
+	want(p.StatusCode/100 == 2, "the check-out answers %d: %s", p.StatusCode, p.body)
+	closed := written("the check-out", func(w oidctest.Written) bool {
+		return !w.Made && w.Item == made.Item && w.Fields["VisitState"] == "checked out"
+	})
+	want(len(closed.Fields) == 3 && closed.Fields["VisitEnded"] != nil && closed.Fields["DetailsPurged"] == false, "the check-out changed the item by %+v", closed)
+	p = admin.get("/admin/auditing")
+	want(strings.Contains(p.body, "SharePoint has refused no visit."), "the Auditing page does not say that SharePoint takes the visits:\n%s", p.body)
+	p = admin.post("/admin/auditing/list", nil)
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `role="status">The list was found and has every column.`), "checking the list answers %d: %s", p.StatusCode, p.body)
+
+	p = admin.post("/admin/auditing", url.Values{"sharepoint_site": {site}, "sharepoint_list": {listName}})
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `role="status">Settings saved.</p>`), "turning the visitor log off answers %d: %s", p.StatusCode, p.body)
+	h, ok = admin.ask()
+	want(ok && len(h.Alerts) == 0, "after the visitor log an alert stands: %+v", h)
+	p = admin.post("/admin/verify", url.Values{})
+	want(strings.Contains(p.body, "The record is whole"), "the record is not whole:\n%s", p.body)
+	seq, hash := head(p.body)
+	keep("head", fmt.Sprintf("%d %s", seq, hash))
+	say("a visit was written to the list in SharePoint at its check-in, and its item followed the check-out")
 }
 
 // browser is one device: an admin's browser, which follows redirects, or a
@@ -733,6 +841,8 @@ func play(scene, kiosk string, args []string) {
 		notices(admin, kiosk)
 	case "forwarded":
 		forwarded(admin)
+	case "listed":
+		listed(admin, kiosk)
 	case "ssh":
 		// The key is on the target now: turning the schedule on makes the
 		// first backup within a minute.

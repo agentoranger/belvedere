@@ -29,6 +29,9 @@ const (
 	// The collector the log is forwarded to has taken no line for longer
 	// than an installation waits.
 	SyslogFailed = "syslog_failed"
+	// SharePoint did not take a visit for its visitor log, and takes none
+	// until that is put right.
+	SharePointFailed = "sharepoint_failed"
 )
 
 // Alerts is the set of alerts that are raised now. The zero value is ready.

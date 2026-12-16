@@ -645,14 +645,39 @@ type Record struct {
 	Events []visit.Event
 }
 
-// Record returns one visit with its NDA text, its kiosk and all its events.
-func (s *Store) Record(ctx context.Context, id string) (Record, error) {
-	var r Record
+// Visit returns one visit as it stands now, or ErrNotFound.
+func (s *Store) Visit(ctx context.Context, id string) (Visit, error) {
 	v, err := scanVisit(s.read.QueryRowContext(ctx,
 		`SELECT `+visitColumns+visitFrom+` AND c.visit_id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
-		return r, ErrNotFound
+		return Visit{}, ErrNotFound
 	}
+	return v, err
+}
+
+// Change is an event of the record that made a visit, changed how it
+// stands, or removed its details.
+type Change struct {
+	// Seq is the event's place in the record.
+	Seq     int64
+	VisitID string
+}
+
+// Changes lists the changes of visits after a place in the record, in its
+// order, at most so many.
+func (s *Store) Changes(ctx context.Context, after int64, most int) ([]Change, error) {
+	rows, err := s.read.QueryContext(ctx, `SELECT seq, visit_id FROM event
+		WHERE seq > ? AND visit_id IS NOT NULL AND (type IN `+stands+` OR type = 'purge') ORDER BY seq LIMIT ?`, after, most)
+	return collect(rows, err, func(row scanner) (c Change, err error) {
+		err = row.Scan(&c.Seq, &c.VisitID)
+		return c, err
+	})
+}
+
+// Record returns one visit with its NDA text, its kiosk and all its events.
+func (s *Store) Record(ctx context.Context, id string) (Record, error) {
+	var r Record
+	v, err := s.Visit(ctx, id)
 	if err != nil {
 		return r, err
 	}

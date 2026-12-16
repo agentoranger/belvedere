@@ -28,8 +28,9 @@ import (
 // What the stand-in is of Microsoft 365 beside the sign-in: the check of
 // the proof a registration sends in place of a secret, the token for Graph
 // in the registration's own name, and the part of Microsoft Graph that says
-// who is in a group, the part that sends a message as a mailbox, and the
-// part that notifies a person in Teams. It refuses what Microsoft refuses,
+// who is in a group, the part that sends a message as a mailbox, the part
+// that notifies a person in Teams, and, in a file of its own, the part that
+// keeps the lists of SharePoint. It refuses what Microsoft refuses,
 // so that what works here is asked as Microsoft wants it asked.
 
 // Member is a person in a group of the stand-in's tenant.

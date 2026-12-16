@@ -310,6 +310,7 @@ func (h *Handler) routes() []route {
 		{pattern: "POST /admin/notifications/teams", needs: admin, run: h.testTeams},
 		{pattern: "GET /admin/auditing", needs: admin, run: h.auditingPage},
 		{pattern: "POST /admin/auditing", needs: admin, run: h.saveAuditing},
+		{pattern: "POST /admin/auditing/list", needs: admin, run: h.findList},
 		{pattern: "GET /admin/sites", needs: admin, run: h.sitesPage},
 		{pattern: "POST /admin/sites", needs: admin, run: h.saveSite},
 		{pattern: "POST /admin/sites/{code}/remove", needs: admin, run: h.removeSite},
@@ -466,6 +467,7 @@ var alertWords = map[string]string{
 	web.MailFailed:              "A message could not be sent, and no email leaves until that is put right. Send a test message on the Notifications page to see why.",
 	web.TeamsFailed:             "A notification could not be sent to Teams, and none leaves until that is put right. Send a test notification on the Notifications page to see why.",
 	web.SyslogFailed:            "The collector of the log has taken no line for five minutes. See the Auditing page.",
+	web.SharePointFailed:        "SharePoint did not take a visit for the visitor log, and takes none until that is put right. See the Auditing page.",
 }
 
 // AlertSays returns the banner's words for an alert, which are also the

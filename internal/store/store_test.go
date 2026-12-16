@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -875,5 +876,70 @@ func TestASearchByDateReadsItsSpanAlone(t *testing.T) {
 		if got := plan(filter); strings.Contains(got, "event_check_in_at") || strings.Contains(got, "event_check_in_every_site") || strings.Contains(got, "TEMP B-TREE") {
 			t.Errorf("%s: the page of the newest visits is not read from the record's end:\n%s", name, got)
 		}
+	}
+}
+
+// Whoever keeps a copy of the visits elsewhere reads what changed after a
+// place in the record: a check-in, a check-out and its undoing, a close and
+// a purge, in order, and nothing that is no visit's. A visit is read as it
+// stands now.
+func TestTheChangesOfVisitsAreReadInOrder(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	start, err := f.Head(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.checkIn(t, 1, "Old Guest", t0.Add(-48*time.Hour))
+	f.checkIn(t, 2, "New Guest", t0)
+	out := t0.Add(time.Hour)
+	if err := f.CheckOut(ctx, f.kiosk, id(2), midnight, out); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.UndoCheckOut(ctx, f.kiosk, id(2), out.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.PublishNDA(ctx, "Keep it more confidential.", "admin@example.com", out); err != nil {
+		t.Fatal(err)
+	}
+	if closed, err := f.AutoClose(ctx, "NYC", t0.Add(24*time.Hour), t0.Add(24*time.Hour)); err != nil || closed != 2 {
+		t.Fatalf("closed %d, %v", closed, err)
+	}
+	if purged, err := f.Purge(ctx, t0.Add(-24*time.Hour), t0.Add(25*time.Hour)); err != nil || purged != 1 {
+		t.Fatalf("purged %d, %v", purged, err)
+	}
+
+	changes, err := f.Changes(ctx, start.Seq, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for i, c := range changes {
+		if i > 0 && c.Seq <= changes[i-1].Seq {
+			t.Errorf("the changes are out of order: %+v", changes)
+		}
+		got = append(got, c.VisitID[len(c.VisitID)-1:])
+	}
+	// Two check-ins, a check-out and its undoing, two closes, a purge.
+	if !slices.Equal(got, []string{"1", "2", "2", "2", "1", "2", "1"}) && !slices.Equal(got, []string{"1", "2", "2", "2", "2", "1", "1"}) {
+		t.Errorf("the changes are of the visits %v", got)
+	}
+	if few, err := f.Changes(ctx, changes[1].Seq, 2); err != nil || len(few) != 2 || few[0] != changes[2] || few[1] != changes[3] {
+		t.Errorf("two changes after the second: %+v, %v", few, err)
+	}
+	if none, err := f.Changes(ctx, changes[len(changes)-1].Seq, 100); err != nil || len(none) != 0 {
+		t.Errorf("after the last change: %+v, %v", none, err)
+	}
+
+	old, err := f.Visit(ctx, id(1))
+	if err != nil || !old.Purged || old.State != StateClosedBySystem || old.Detail.Name != "" {
+		t.Errorf("the purged visit: %+v, %v", old, err)
+	}
+	fresh, err := f.Visit(ctx, id(2))
+	if err != nil || fresh.Purged || fresh.State != StateClosedBySystem || fresh.Detail.Name != "New Guest" || !fresh.Ended.Equal(t0.Add(24*time.Hour)) || fresh.KioskID != f.kiosk.ID {
+		t.Errorf("the visit that is kept: %+v, %v", fresh, err)
+	}
+	if _, err := f.Visit(ctx, id(3)); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a visit that is not there: %v", err)
 	}
 }

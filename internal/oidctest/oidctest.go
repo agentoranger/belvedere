@@ -2,7 +2,7 @@
 // 365 behind it, at the addresses Microsoft has them at: an OpenID Connect
 // provider that signs in whoever asks as the account it was told to, a token
 // endpoint that takes a registration's certificate in place of a secret,
-// and the part of Microsoft Graph that lists a group. The tests use it, and
+// and the parts of Microsoft Graph the kiosk asks. The tests use it, and
 // so does the lab's end-to-end run. It is never part of the kiosk's binary,
 // and it imports nothing else of this module.
 package oidctest
@@ -74,6 +74,10 @@ type Provider struct {
 	Installed map[string]bool
 	// Busy is true while Teams answers that it is asked too often.
 	Busy bool
+	// Sites are the tenant's SharePoint sites, and Down is true while
+	// SharePoint answers that it is not there.
+	Sites []*Site
+	Down  bool
 
 	// The ways the next ID token can be wrong, for the tests of each check.
 	Audience  string // in place of the client's id
@@ -94,10 +98,11 @@ type Provider struct {
 	seen   map[string]bool
 	tokens map[string][]string
 	asked  map[string]int
-	// sent are the messages Exchange Online was handed and took, and told
-	// the notifications Teams took.
-	sent []Sent
-	told []Activity
+	// sent are the messages Exchange Online was handed and took, told the
+	// notifications Teams took, and written what SharePoint's lists took.
+	sent    []Sent
+	told    []Activity
+	written []Written
 }
 
 // pending is a sign-in between the redirect and the exchange of its code.
@@ -162,6 +167,7 @@ func (p *Provider) Handler() http.Handler {
 	mux.HandleFunc("POST /graph/v1.0/users/{person}/checkMemberGroups", p.membership)
 	mux.HandleFunc("POST /graph/v1.0/users/{mailbox}/sendMail", p.sendMail)
 	mux.HandleFunc("POST /graph/v1.0/users/{person}/teamwork/sendActivityNotification", p.notify)
+	mux.HandleFunc("/graph/v1.0/sites/{rest...}", p.sharepoint)
 	return mux
 }
 

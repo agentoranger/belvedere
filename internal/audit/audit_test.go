@@ -2,15 +2,19 @@ package audit
 
 import (
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/agentoranger/belvedere/internal/m365"
+	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/syslogtest"
 )
 
-// open is auditing over a data directory, which outlives it.
+// open is auditing over a data directory, which outlives it, beside a
+// record of its own and a registration that was never entered.
 func open(t *testing.T, dir string) (*Service, *Forwarder) {
 	t.Helper()
 	root, err := os.OpenRoot(dir)
@@ -18,8 +22,17 @@ func open(t *testing.T, dir string) (*Service, *Forwarder) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { root.Close() })
+	record, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "visitor.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { record.Close() })
+	registration, err := m365.Open(m365.Options{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
 	forward := NewForwarder("belvedere", nil)
-	s, err := Open(Options{Root: root, Forward: forward})
+	s, err := Open(Options{Root: root, Forward: forward, Store: record, M365: registration, Alert: func(bool) {}, Logger: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +68,7 @@ func TestWhereTheLogGoesIsStored(t *testing.T) {
 		"a port that is none":       {Syslog{Way: UDP, Host: "logs.example.com", Port: 70000}, "Syslog: the port must be between 1 and 65535."},
 		"an authority that is none": {Syslog{Way: TLS, Host: "logs.example.com", CA: "not a certificate"}, "Syslog: the authority's certificate was not taken."},
 	} {
-		err := s.Save(Settings{Syslog: c.to})
+		err := s.Save(t.Context(), Settings{Syslog: c.to})
 		if problem, is := errors.AsType[Problem](err); !is || !strings.HasPrefix(string(problem), c.want) {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -70,7 +83,7 @@ func TestWhereTheLogGoesIsStored(t *testing.T) {
 	// What was typed is trimmed, the port is the way's own where none is
 	// given, and the authority is stored as plain PEM.
 	pasted := "Bag Attributes\r\n" + strings.ReplaceAll(string(server.CA()), "\n", "\r\n") + "\r\n"
-	if err := s.Save(Settings{Syslog: Syslog{Way: " tls ", Host: " logs.example.com ", CA: pasted}}); err != nil {
+	if err := s.Save(t.Context(), Settings{Syslog: Syslog{Way: " tls ", Host: " logs.example.com ", CA: pasted}}); err != nil {
 		t.Fatal(err)
 	}
 	want := Settings{Syslog: Syslog{Way: TLS, Host: "logs.example.com", Port: 6514, CA: strings.TrimSpace(string(server.CA()))}}
@@ -93,7 +106,7 @@ func TestWhereTheLogGoesIsStored(t *testing.T) {
 	}
 	// Off keeps what was entered, for the day it is turned on again.
 	want.Syslog.Way = Off
-	if err := again.Save(want); err != nil || again.Forwarding().On || again.Settings().Syslog.Host != "logs.example.com" {
+	if err := again.Save(t.Context(), want); err != nil || again.Forwarding().On || again.Settings().Syslog.Host != "logs.example.com" {
 		t.Errorf("turned off: %+v, %v", again.Settings(), err)
 	}
 }

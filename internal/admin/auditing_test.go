@@ -4,12 +4,14 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/audit"
+	"github.com/agentoranger/belvedere/internal/oidctest"
 	"github.com/agentoranger/belvedere/internal/syslogtest"
 	"github.com/agentoranger/belvedere/internal/web"
 )
@@ -130,5 +132,124 @@ func TestTheLogIsForwardedAsTheAuditingPageSays(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(body, `role="status">Settings saved.</p>`) || strings.Contains(body, "has taken no line since") || strings.Contains(body, "takes the log") || strings.Contains(body, "No encryption") ||
 		!strings.Contains(body, `name="syslog_host" value="logs.example.com"`) || f.audit.Forwarding().On {
 		t.Errorf("forwarding turned off: %d %s", code, body)
+	}
+}
+
+// The visitor log in SharePoint is turned on on the Auditing page, which
+// finds the list before it stores anything, says how the list stands, and
+// asks for it once more on request.
+func TestTheVisitsAreWrittenAsTheAuditingPageSays(t *testing.T) {
+	ctx := t.Context()
+	f := setup(t)
+	list := &oidctest.SiteList{Name: "Visitor Log", Columns: map[string]string{}}
+	for _, column := range audit.Columns()[1:] {
+		list.Columns[column.Name] = column.Kind
+	}
+	site := &oidctest.Site{Host: "example.sharepoint.com", Path: "/sites/desk", Grant: "write", Lists: []*oidctest.SiteList{list}}
+	f.provider.Sites = []*oidctest.Site{site}
+	f.provider.Permissions = append(f.provider.Permissions, oidctest.SitesSelected)
+	session := f.signIn()
+	post := func(target string, form url.Values) (int, string) {
+		t.Helper()
+		w := f.request("POST", target, session, form)
+		return w.Code, w.Body.String()
+	}
+	const address = "https://example.sharepoint.com/sites/desk"
+
+	page := f.request("GET", "/admin/auditing", session, nil).Body.String()
+	for _, want := range []string{"<h2>SharePoint Visitor Log</h2>", `<input type="checkbox" name="sharepoint">`, "<code>Title</code>, single line of text; <code>VisitSite</code>, single line of text; <code>CheckedIn</code>, date and time;",
+		"<code>USPerson</code>, yes/no; <code>NDAVersion</code>, number;", "<code>Sites.Selected</code>"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	if strings.Contains(page, "Check the List") || strings.Contains(page, "SharePoint has") {
+		t.Errorf("while the visitor log is off the page speaks of its list: %s", page)
+	}
+	if registration := f.request("GET", "/admin/m365", session, nil).Body.String(); !strings.Contains(registration, "<td><code>Sites.Selected</code></td>") ||
+		!strings.Contains(registration, "<td>Granted, and not needed while the SharePoint visitor log is off</td>") {
+		t.Errorf("the registration's page before the visitor log is on: %s", registration)
+	}
+	if code, body := post("/admin/auditing/list", nil); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">SharePoint: the visitor log is off.`) {
+		t.Errorf("the list asked for while the visitor log is off: %d %s", code, body)
+	}
+
+	// A list that is not found stores nothing, and is shown as it was typed.
+	code, body := post("/admin/auditing", url.Values{"sharepoint": {"on"}, "sharepoint_site": {address}, "sharepoint_list": {"Guests"}})
+	if code != http.StatusBadRequest || !strings.Contains(body, `role="alert">SharePoint: the site or the list was not found.`) ||
+		!strings.Contains(body, `name="sharepoint" checked`) || !strings.Contains(body, `name="sharepoint_list" value="Guests"`) || f.audit.Settings().SharePoint.On {
+		t.Errorf("a list that is not there: %d %s", code, body)
+	}
+	on := url.Values{"sharepoint": {"on"}, "sharepoint_site": {" " + address + " "}, "sharepoint_list": {"Visitor Log"}}
+	code, body = post("/admin/auditing", on)
+	if code != http.StatusOK || !strings.Contains(body, `role="status">Settings saved. The list was found and has every column. Every visit from now on is written to it.</p>`) ||
+		!strings.Contains(body, `name="sharepoint_site" value="`+address+`"`) || !strings.Contains(body, "SharePoint has refused no visit.") || !strings.Contains(body, "<h2>Check the List</h2>") {
+		t.Fatalf("the visitor log turned on: %d %s", code, body)
+	}
+	if logs := f.logs.String(); !strings.Contains(logs, `"sharepoint":true`) {
+		t.Errorf("the log of the save: %s", logs)
+	}
+	// A second save of the same says nothing of the list, which it did not
+	// ask for.
+	asked := f.provider.Asked("sharepoint")
+	if code, body := post("/admin/auditing", on); code != http.StatusOK || !strings.Contains(body, `role="status">Settings saved.</p>`) || f.provider.Asked("sharepoint") != asked {
+		t.Errorf("a second save: %d %s", code, body)
+	}
+	if registration := f.request("GET", "/admin/m365", session, nil).Body.String(); !strings.Contains(registration, "<td><code>Sites.Selected</code></td>") ||
+		strings.Contains(registration, "the SharePoint visitor log is off") {
+		t.Errorf("the registration's page while the visitor log is on: %s", registration)
+	}
+
+	// A visit is written at the minute's run.
+	f.checkIn(1, "Grace Hopper", "Acme", f.now)
+	if err := f.audit.Follow(ctx, f.now); err != nil {
+		t.Fatal(err)
+	}
+	if items := f.provider.Items(site, "Visitor Log"); len(items) != 1 || items[0]["VisitorName"] != "Grace Hopper" || items[0]["VisitState"] != "open" {
+		t.Fatalf("the list has %+v", items)
+	}
+
+	// SharePoint refuses the next one: the page says since when and why,
+	// and the alert's words are a banner on every page.
+	site.Grant = "read"
+	f.checkIn(2, "Ada Lovelace", "Acme", f.now)
+	if err := f.audit.Follow(ctx, f.now); err != nil {
+		t.Fatal(err)
+	}
+	page = f.request("GET", "/admin/auditing", session, nil).Body.String()
+	if !strings.Contains(page, `<p class="problem">SharePoint has taken no visit since Dec 10, 2026, 12:00:00 PM EST. Microsoft answered 403 accessDenied. Every visit since then waits`) {
+		t.Errorf("the page of a list that refuses: %s", page)
+	}
+	page = f.request("GET", "/admin/visits", session, nil).Body.String()
+	if words := f.admin.AlertSays(web.SharePointFailed); words != "SharePoint did not take a visit for the visitor log, and takes none until that is put right. See the Auditing page." || !strings.Contains(page, words) {
+		t.Errorf("the alert's words %q are not on a page: %s", words, page)
+	}
+	if logs := f.logs.String(); strings.Contains(logs, "Lovelace") || strings.Contains(logs, "Hopper") {
+		t.Errorf("the log names a guest: %s", logs)
+	}
+
+	// The list is asked for once more: it lacks a column, and then it does
+	// not.
+	delete(list.Columns, "VisitHost")
+	if code, body := post("/admin/auditing/list", nil); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">SharePoint: the list lacks columns, named here as SharePoint keeps their names: VisitHost (single line of text).`) {
+		t.Errorf("a list that lost a column: %d %s", code, body)
+	}
+	list.Columns["VisitHost"] = oidctest.TextColumn
+	if code, body := post("/admin/auditing/list", nil); code != http.StatusOK || !strings.Contains(body, `role="status">The list was found and has every column.`) {
+		t.Errorf("the list as it should be: %d %s", code, body)
+	}
+	site.Grant = "write"
+	if err := f.audit.Follow(ctx, f.now); err != nil {
+		t.Fatal(err)
+	}
+	if items := f.provider.Items(site, "Visitor Log"); len(items) != 2 || slices.Contains(f.alerts.List(), web.SharePointFailed) {
+		t.Errorf("once the grant is back: %+v, alerts %v", items, f.alerts.List())
+	}
+
+	// Off again, the page keeps the list's name and says nothing of it.
+	code, body = post("/admin/auditing", url.Values{"sharepoint_site": {address}, "sharepoint_list": {"Visitor Log"}})
+	if code != http.StatusOK || !strings.Contains(body, `role="status">Settings saved.</p>`) || strings.Contains(body, "Check the List") || strings.Contains(body, "SharePoint has") ||
+		!strings.Contains(body, `name="sharepoint_list" value="Visitor Log"`) || f.audit.Listing().On {
+		t.Errorf("the visitor log turned off: %d %s", code, body)
 	}
 }

@@ -62,18 +62,29 @@ var graphUses = []struct {
 }{
 	{"GroupMember.Read.All", "Who is in a group. No group's content.", "Entra ID", (*Handler).entraOn},
 	{"User.ReadBasic.All", "The name, the sign-in name and the address of a person. Nothing else of them.", "Entra ID", (*Handler).entraOn},
+	{m365.SitesSelected, "By itself nothing. With a grant to write on one SharePoint site: that site's lists.", "the SharePoint visitor log", (*Handler).listOn},
 }
 
 // tooMuch is what the page says of a permission that nothing here uses and
 // that a registration is likely to have been given for something this
 // installation does another way.
 var tooMuch = map[string]string{
-	"Mail.Send":            "Sending as every mailbox of the tenant. Email here takes Exchange Online's role for one mailbox instead.",
-	m365.TeamsActivitySend: "Notifying everyone in the tenant's Teams. Teams here takes the right of the app below, for the people it is installed for.",
+	"Mail.Send":             "Sending as every mailbox of the tenant. Email here takes Exchange Online's role for one mailbox instead.",
+	m365.TeamsActivitySend:  "Notifying everyone in the tenant's Teams. Teams here takes the right of the app below, for the people it is installed for.",
+	"Sites.Read.All":        everySite,
+	"Sites.ReadWrite.All":   everySite,
+	"Sites.Manage.All":      everySite,
+	"Sites.FullControl.All": everySite,
 }
+
+const everySite = "Every SharePoint site of the tenant. The visitor log takes " + m365.SitesSelected + " and a grant on one site instead."
 
 func (h *Handler) entraOn() bool {
 	return h.sources.Settings().OIDC.On
+}
+
+func (h *Handler) listOn() bool {
+	return h.audit.Settings().SharePoint.On
 }
 
 func (h *Handler) describe(cert *x509.Certificate) *proof {

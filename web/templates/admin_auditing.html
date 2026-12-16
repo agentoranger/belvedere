@@ -1,5 +1,5 @@
 {{define "content"}}
-<p class="lead">Every line of this installation's log is forwarded to a syslog collector as it is written, so that the account of who did what here is kept where this installation cannot change it afterwards. The log has every sign-in, every action of the staff and, each day, the head of the record. It never has a visitor's name.</p>
+<p class="lead">What happened here is kept in two places this installation cannot change afterwards. Every line of its log is forwarded to a syslog collector as it is written: every sign-in, every action of the staff and, each day, the head of the record, and never a visitor's name. And every visit is written to a list in SharePoint, which keeps it by the tenant's own rules.</p>
 
 <form method="post" action="/admin/auditing" class="cards" data-guard>
   <div class="flow">
@@ -28,8 +28,31 @@
   {{end}}
   <p class="note">A line is sent as a message of RFC 5424, under the facility local0, with the log's own line as its text. While the collector is away, the last {{.Most}} lines wait for it, and a banner says so after five minutes. The log on this installation stays whole either way.</p>
   </section>
+
+  <section class="card stack wide">
+  <h2>SharePoint Visitor Log</h2>
+  <label class="choice"><input type="checkbox" name="sharepoint"{{if .SharePoint.On}} checked{{end}}> Write every visit to a list in SharePoint</label>
+  <label>Site, by its address as a browser shows it <input name="sharepoint_site" value="{{.SharePoint.Site}}" maxlength="400" placeholder="https://example.sharepoint.com/sites/frontdesk" autocomplete="off" spellcheck="false"></label>
+  <label>List, by its name <input name="sharepoint_list" value="{{.SharePoint.List}}" maxlength="255" placeholder="Visitor Log" autocomplete="off"></label>
+  {{if .Listing.On}}
+  {{if .Held}}<p class="problem">SharePoint has taken no visit since {{.Held}}. {{.Listing.Fault}}. Every visit since then waits, in order, and is written once this is put right.</p>
+  {{else}}<p class="note">SharePoint has refused no visit. A visit is written within a minute of what happened to it.</p>{{end}}
+  {{end}}
+  <p class="note">A visit gets an item when the guest checks in, with what the export of the visits has: the guest's name, company and email address, the person visited, the purpose, the answer to the US person question, the agreement's version, the site and the tablet. The item follows the visit as it is checked out or closed. Nothing is ever removed from the list from here: when a visit's details are purged on this installation, its item is marked and keeps its text, and how long SharePoint keeps it is the tenant's to decide. Visits from before this was turned on are not written.</p>
+  <p class="note">The list is made in SharePoint, as the guide says, with these columns, named here as SharePoint keeps their names: {{range $i, $c := .Columns}}{{if $i}}; {{end}}<code>{{$c.Name}}</code>, {{$c.Kind}}{{end}}. The registration of the Microsoft 365 page needs the permission <code>Sites.Selected</code> and a grant to write on this one site.</p>
+  </section>
   </div>
 
   <p class="save actions"><button class="primary">{{icon "save"}}<span>Save</span></button></p>
 </form>
+
+{{if .Listing.On}}
+<section class="card">
+<h2>Check the List</h2>
+<p class="note">Microsoft 365 is asked for the list as it is stored, and the answer says whether it is there with every column. Use it after the list was given a column, was made again under its name, or refused a visit.</p>
+<form method="post" action="/admin/auditing/list" class="actions">
+  <button>{{icon "sync"}}<span>Check the list</span></button>
+</form>
+</section>
+{{end}}
 {{end}}

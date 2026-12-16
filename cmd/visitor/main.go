@@ -274,8 +274,9 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	}
 
 	// Where the log is forwarded to, which carries the name this
-	// installation is reached by. Settings that are not whole forward
-	// nothing and stop nothing.
+	// installation is reached by, and where the visits are written to.
+	// Settings that are not whole forward nothing, write nothing and stop
+	// nothing.
 	if p.forward == nil {
 		p.forward = audit.NewForwarder(strings.ToLower(brand.Name), time.Now)
 	}
@@ -286,12 +287,19 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 		name, _ := os.Hostname()
 		return name
 	})
-	auditing, err := audit.Open(audit.Options{Root: root, Forward: p.forward})
+	auditing, err := audit.Open(audit.Options{Root: root, Forward: p.forward, Store: db, M365: registration, Logger: logger,
+		Alert: func(failing bool) { alerts.Set(web.SharePointFailed, failing) }})
 	if err != nil {
 		return err
 	}
 	if err := auditing.Fault(); err != nil {
-		logger.Error("the stored auditing settings were not taken, and the log is forwarded nowhere", slog.String("error", err.Error()))
+		logger.Error("the stored auditing settings were not taken: the log is forwarded nowhere and no visit is written to SharePoint", slog.String("error", err.Error()))
+	}
+	// The visits a restore or a reset brought are not written to SharePoint.
+	if replaced != nil {
+		if err := auditing.Skip(ctx); err != nil {
+			return err
+		}
 	}
 
 	// The schedule's time of day is read on the clock of the first site, as
@@ -403,7 +411,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 
 	var work sync.WaitGroup
 	work.Go(func() {
-		sched.Run(ctx, logger, time.Minute, jobs(logger, live, db, backups, alerts, desk, registration, adminRoutes.ReadDirectory, telling, p.forward)...)
+		sched.Run(ctx, logger, time.Minute, jobs(logger, live, db, backups, alerts, desk, registration, adminRoutes.ReadDirectory, telling, p.forward, auditing)...)
 	})
 	work.Go(func() { telling.Follow(ctx) })
 	served := make(chan error, 1)
@@ -437,7 +445,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 // jobs is everything the scheduler runs. Each brings its state up to now and
 // is safe to run twice, so all of them run at startup and at every tick.
 func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *backup.Service, alerts *web.Alerts, desk *system.Desk,
-	registration *m365.Service, readDirectory func(context.Context) (admin.Directory, error), telling *notify.Service, forward *audit.Forwarder) []sched.Job {
+	registration *m365.Service, readDirectory func(context.Context) (admin.Directory, error), telling *notify.Service, forward *audit.Forwarder, auditing *audit.Service) []sched.Job {
 	var logged time.Time    // when the head of the chain last went to the log
 	var directory time.Time // when the directories are read next
 	var away bool           // whether the log's collector was last found away
@@ -554,6 +562,9 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 			away = failing
 			return nil
 		}},
+		// After the jobs that close and purge, so that what they did is in
+		// SharePoint within the same minute.
+		{Name: "write the visits to the SharePoint visitor log", Run: auditing.Follow},
 		// Last, so that it sees the alerts as the jobs before it left them.
 		{Name: "tell whoever is owed a message", Run: telling.Deliver},
 	}

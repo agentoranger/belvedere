@@ -396,6 +396,9 @@ story_day() {
   step 'the log reaches a syslog collector over TLS'
   play forwarded
 
+  step 'a visit is written to the visitor log in SharePoint, and its item follows the check-out'
+  play listed
+
   step 'the web server takes its choices and its certificate from the staff pages'
   play web
 

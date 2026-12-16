@@ -211,7 +211,8 @@ func install(t *testing.T, registered bool) *fixture {
 	}
 	// Where the log goes: nowhere, and no test's log is written to it.
 	f.forward = audit.NewForwarder("belvedere", func() time.Time { return f.now })
-	if f.audit, err = audit.Open(audit.Options{Root: root, Forward: f.forward, Now: func() time.Time { return f.now }}); err != nil || f.audit.Fault() != nil {
+	if f.audit, err = audit.Open(audit.Options{Root: root, Forward: f.forward, Store: s, M365: f.m365, Logger: slog.New(slog.NewJSONHandler(f.logs, nil)),
+		Alert: func(failing bool) { f.alerts.Set(web.SharePointFailed, failing) }, Now: func() time.Time { return f.now }}); err != nil || f.audit.Fault() != nil {
 		t.Fatal(err, f.audit.Fault())
 	}
 	h, err := New(Options{
@@ -629,6 +630,7 @@ var adminRoutes = []struct {
 	{"POST", "/admin/notifications/teams", "/admin/notifications/teams", admin},
 	{"GET", "/admin/auditing", "/admin/auditing", admin},
 	{"POST", "/admin/auditing", "/admin/auditing", admin},
+	{"POST", "/admin/auditing/list", "/admin/auditing/list", admin},
 	{"GET", "/admin/sites", "/admin/sites", admin},
 	{"POST", "/admin/sites", "/admin/sites", admin},
 	{"POST", "/admin/sites/{code}/remove", "/admin/sites/STL/remove", admin},

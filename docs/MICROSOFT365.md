@@ -13,8 +13,9 @@ The steps are the same in every cloud. Commercial and GCC tenants use the Entra 
 | `User.ReadBasic.All` | Microsoft Graph, application | Entra ID sign-in and sync | The name, the sign-in name and the address of a person. Nothing else of them. |
 | `Application Mail.Send` | Exchange Online, a role with a scope of one mailbox | Email through Microsoft 365 | Sending as that one mailbox. No other mailbox, and reading none. |
 | `TeamsActivity.Send.User` | Teams, a right of the Teams app, given by installing the app for a person | Notifications in Teams | A notification in the activity feed of that person. It reads nothing, and reaches nobody the app is not installed for. |
+| `Sites.Selected` | Microsoft Graph, application, with a grant to write on one SharePoint site | The visitor log in SharePoint | By itself nothing. With the grant: the lists of that one site. |
 
-It never needs, and should never be given: `Directory.Read.All`, `User.Read.All`, `Group.Read.All`, `User.Read` or any other delegated permission, `offline_access`, the Microsoft Graph permission `Mail.Send`, which allows sending as every mailbox of the tenant, the Microsoft Graph permission `TeamsActivity.Send`, which allows a notification to everyone of the tenant, or a client secret.
+It never needs, and should never be given: `Directory.Read.All`, `User.Read.All`, `Group.Read.All`, `User.Read` or any other delegated permission, `offline_access`, the Microsoft Graph permission `Mail.Send`, which allows sending as every mailbox of the tenant, the Microsoft Graph permission `TeamsActivity.Send`, which allows a notification to everyone of the tenant, `Sites.Read.All`, `Sites.ReadWrite.All`, `Sites.Manage.All` or `Sites.FullControl.All`, which reach every SharePoint site of the tenant, or a client secret.
 
 ## 1. Register the application
 
@@ -132,6 +133,70 @@ The Notifications page counts the people Teams refused a notification for in the
 
 A phone shows a notification only where the tenant's Teams allows it for the organization's own apps. Try the test on a phone before relying on it.
 
+## The visitor log in SharePoint
+
+Skip this where the visits are not to be written to SharePoint. With it, every visit has an item in one list: who came, from where, for whom, when, and how the visit ended. SharePoint keeps the items by the tenant's own retention, also after the installation has purged a visit's details, so the list is where the tenant decides how long a guest is kept and who reads it.
+
+The registration gets the permission `Sites.Selected`, which by itself reaches no site, and a grant to write on one site. Make a site for the visitor log alone: the grant is for the whole site, and whoever is a member of the site reads the guests' names and email addresses.
+
+1. In the registration open API permissions, choose Add a permission, Microsoft Graph, Application permissions, add `Sites.Selected`, and grant admin consent.
+2. In SharePoint make a site for the visitor log, for example `https://example.sharepoint.com/sites/frontdesk`, and give it the members who are to read the list.
+3. As a SharePoint administrator, connect with Microsoft Graph PowerShell and make the list. The scope is your own for this session and is not given to the registration. For GCC High add `-Environment USGov` to the first line.
+
+```powershell
+Connect-MgGraph -Scopes "Sites.FullControl.All"
+$site = Get-MgSite -SiteId "example.sharepoint.com:/sites/frontdesk"
+$text = @{ text = @{} }
+$list = New-MgSiteList -SiteId $site.Id -BodyParameter @{
+  displayName = "Visitor Log"
+  list = @{ template = "genericList" }
+  columns = @(
+    @{ name = "VisitSite"; displayName = "Site" } + $text
+    @{ name = "CheckedIn"; displayName = "Checked in"; dateTime = @{ format = "dateTime" } }
+    @{ name = "VisitorName"; displayName = "Name" } + $text
+    @{ name = "VisitorCompany"; displayName = "Company" } + $text
+    @{ name = "VisitorEmail"; displayName = "Email" } + $text
+    @{ name = "VisitHost"; displayName = "Person visited" } + $text
+    @{ name = "VisitPurpose"; displayName = "Purpose" } + $text
+    @{ name = "USPerson"; displayName = "US person"; boolean = @{} }
+    @{ name = "NDAVersion"; displayName = "NDA version"; number = @{ decimalPlaces = "none" } }
+    @{ name = "VisitState"; displayName = "State" } + $text
+    @{ name = "VisitEnded"; displayName = "Ended"; dateTime = @{ format = "dateTime" } }
+    @{ name = "KioskID"; displayName = "Kiosk"; number = @{ decimalPlaces = "none" } }
+    @{ name = "DetailsPurged"; displayName = "Details purged"; boolean = @{} }
+  )
+}
+```
+
+4. Give the title its index. The title of an item is the visit's ID, and the item of a visit is found by it:
+
+```powershell
+$title = Get-MgSiteListColumn -SiteId $site.Id -ListId $list.Id | Where-Object Name -eq "Title"
+Update-MgSiteListColumn -SiteId $site.Id -ListId $list.Id -ColumnDefinitionId $title.Id -BodyParameter @{ indexed = $true }
+```
+
+5. Give the registration its grant on this one site, with the application (client) ID in place of the example, and see what the site has given:
+
+```powershell
+New-MgSitePermission -SiteId $site.Id -BodyParameter @{
+  roles = @("write")
+  grantedToIdentities = @(@{ application = @{ id = "00000000-0000-0000-0000-000000000000"; displayName = "Belvedere" } })
+}
+Get-MgSitePermission -SiteId $site.Id | Format-List Id, Roles
+Disconnect-MgGraph
+```
+
+6. In Belvedere open Auditing, choose Write every visit to a list in SharePoint, enter the site's address as a browser shows it and the list's name, and save. The save finds the list. It answers which column the list lacks, by the name of the lines above, or that the site or the list was not found, or that Microsoft refused the registration, which is step 1 or step 5.
+7. Check a guest in. The item is in the list within a minute, and a check-out changes it within another. Then open the Microsoft 365 page and choose Check the registration: `Sites.Selected` reads Granted.
+
+What to know afterwards:
+
+- The headings of the columns, the views of the list and who may read it are SharePoint's and can be changed there. The names of the lines above are the ones the kiosk writes to, and stay.
+- The kiosk writes an item's state, when it ended and whether its details were purged again whenever the visit changes. What a person changes in those three columns does not last. It writes the other columns once.
+- Nothing is removed from the list by the kiosk. A retention policy or a retention label of the tenant decides how long an item stays.
+- Visits from before the visitor log was turned on are not written. The export of the Visits page has them, as a file SharePoint can take into the same list.
+- While SharePoint does not take a visit, a banner on every Administrator's page says so, the Auditing page says since when and with which answer of Microsoft's, and the visits wait in order. Check the list, on the same page, asks for the list again: after it was given a column, or was made anew under its name.
+
 ## One person, one account
 
 A person who is in Active Directory and in Entra ID is one account in Belvedere when the two directories agree on who they are:
@@ -152,4 +217,4 @@ The certificate is good for two years, and Belvedere's banner says so 30 days be
 
 ## After a rebuild
 
-A backup does not hold the registration or its key. On a rebuilt installation enter the two IDs again, make a certificate, upload it, and delete the old one from the registration.
+A backup does not hold the registration or its key. On a rebuilt installation enter the two IDs again, make a certificate, upload it, and delete the old one from the registration. Then turn the visitor log on again on the Auditing page: the list and its grant are the tenant's and are as they were.
