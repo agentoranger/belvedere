@@ -109,22 +109,22 @@ var (
 	// ErrOff: the source is turned off.
 	ErrOff = errors.New("the sign-in source is off")
 	// ErrRefused: the name or the password is wrong.
-	ErrRefused = errors.New("the name or the password is not right")
+	ErrRefused = errors.New("the name or the password is incorrect")
 	// ErrNoRole: the source knows the person, but the person has neither
 	// role.
-	ErrNoRole = errors.New("the account holds neither role")
+	ErrNoRole = errors.New("the account has neither role")
 	// ErrUnavailable: the source did not respond, or responded incorrectly.
 	ErrUnavailable = errors.New("the sign-in source is not available")
 	// ErrLimited: the caller's rate limit allows the person no further
 	// attempt for now.
-	ErrLimited = errors.New("the person has no try left")
+	ErrLimited = errors.New("the person has no attempts left")
 	// ErrTooMany: a group has more members than the read limit.
 	ErrTooMany = errors.New("the group has too many members")
 	// ErrReader and ErrCertificate give the reason the directory was
 	// unavailable, where it is known: the directory rejected the service
 	// account, or its certificate was not issued by the pasted authority or
 	// does not match its host name.
-	ErrReader      = errors.New("the directory refused the reading account")
+	ErrReader      = errors.New("the directory rejected the read-only account")
 	ErrCertificate = errors.New("the directory's certificate was not accepted")
 )
 

@@ -55,7 +55,7 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 	// is still within its limit. A client that is already rate-limited
 	// uses up no account's attempts and cannot add names to the limiter.
 	tooMany := func() {
-		web.Note(ctx, slog.String("refused", "too many sign-ins"))
+		web.Note(ctx, slog.String("refused", "too many sign-in attempts"))
 		h.reply(w, r, http.StatusTooManyRequests, "login", store.User{}, page, "Too many attempts. Try again in 10 minutes.")
 	}
 	if !h.byAddress.Allow(web.ClientAddr(r), now) || !h.byName.Allow(name, now) {

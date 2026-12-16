@@ -403,7 +403,7 @@ func (s *Service) failed(ctx context.Context, now time.Time, v store.Visit, err 
 	s.why = fault
 	s.mu.Unlock()
 	if first {
-		s.logger.ErrorContext(ctx, "the visitor log in SharePoint did not take a visit, and holds every visit after it",
+		s.logger.ErrorContext(ctx, "SharePoint rejected a visit for the visitor log, and every later visit waits behind it",
 			slog.String("visit", v.ID), slog.String("site", v.Site), slog.String("sharepoint_error", fault))
 	}
 	s.alert(true)
@@ -417,7 +417,7 @@ func (s *Service) works(ctx context.Context) {
 	s.since, s.why = time.Time{}, ""
 	s.mu.Unlock()
 	if was {
-		s.logger.InfoContext(ctx, "the visitor log in SharePoint takes visits again")
+		s.logger.InfoContext(ctx, "SharePoint is accepting visits for the visitor log again")
 	}
 	s.alert(false)
 }

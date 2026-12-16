@@ -266,5 +266,5 @@ func (s *Store) Maintain(ctx context.Context, action string) (string, error) {
 		}
 		return fmt.Sprintf("Database compacted: %d KB before, %d KB after.", before.Size/1024, after.Size/1024), nil
 	}
-	return "", errors.Join(ErrNotFound, errors.New("no such upkeep"))
+	return "", errors.Join(ErrNotFound, errors.New("unknown maintenance task"))
 }

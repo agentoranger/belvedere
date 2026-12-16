@@ -40,7 +40,7 @@ func KeyText(key []byte) string {
 func ParseKey(text string) ([]byte, error) {
 	key, err := keyText.DecodeString(strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(text), " ", "")))
 	if err != nil || len(key) != totpKeyLen {
-		return nil, fmt.Errorf("not a second factor's key")
+		return nil, fmt.Errorf("not a second-factor key")
 	}
 	return key, nil
 }

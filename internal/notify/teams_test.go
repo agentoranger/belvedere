@@ -120,7 +120,7 @@ func TestAPersonIsToldInTeamsAndByEmail(t *testing.T) {
 		t.Errorf("after a refusal the alerts are %v and Teams missed %d", list, f.service.Missed(ctx))
 	}
 	logs := f.logs.String()
-	if !has(logs, `"msg":"a message was refused, and the next is tried"`, `"by":"teams"`, `"teams_error":"Microsoft returned 403 Forbidden"`, `"by":"mail"`) ||
+	if !has(logs, `"msg":"a notification was rejected, and the next one is tried"`, `"by":"teams"`, `"teams_error":"Microsoft returned 403 Forbidden"`, `"by":"mail"`) ||
 		strings.Contains(logs, bob.UPN) || strings.Contains(logs, "not authorized") {
 		t.Errorf("the log of a refusal: %s", logs)
 	}
@@ -185,7 +185,7 @@ func TestTeamsThatFailsHoldsItsOwnLineAlone(t *testing.T) {
 	if kept := f.kept(); kept[placeKey] == kept[teamsKey] || kept[placeKey] == "" || kept[teamsKey] == "" {
 		t.Errorf("the two ways stand at %q and %q of %d", kept[placeKey], kept[teamsKey], head.Seq)
 	}
-	if logs := f.logs.String(); !has(logs, `"msg":"a message could not be sent, and none leaves until that is put right"`, `"by":"teams"`, `"teams_error":"`, `Microsoft returned 429 TooManyRequests`) {
+	if logs := f.logs.String(); !has(logs, `"msg":"a notification could not be sent, and none is sent until the problem is fixed"`, `"by":"teams"`, `"teams_error":"`, `Microsoft returned 429 TooManyRequests`) {
 		t.Errorf("the log of Teams failing: %s", logs)
 	}
 

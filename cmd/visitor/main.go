@@ -100,7 +100,7 @@ func main() {
 	if len(os.Args) > 1 || os.Geteuid() == 0 {
 		fmt.Fprintln(os.Stderr, "usage: visitor            the service, as its own user and never as root")
 		fmt.Fprintln(os.Stderr, "       visitor version    the build")
-		fmt.Fprintln(os.Stderr, "       visitor system     root's run, which cron starts each minute")
+		fmt.Fprintln(os.Stderr, "       visitor system     the root job, which cron starts each minute")
 		os.Exit(2)
 	}
 	// Every log line goes to the log file and to the forwarder that sends
@@ -184,7 +184,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 			slog.Int64("replaced_event", replaced.Replaced.Seq), slog.String("replaced_head", replaced.Replaced.Hash),
 			slog.Int64("event", replaced.Head.Seq), slog.String("head", replaced.Head.Hash))
 		if replaced.Unread != nil {
-			logger.Error("the replaced database could not be read: its head is not named, or its kiosks enroll again",
+			logger.Error("the replaced database could not be read: the new record does not name its chain head, or the kiosks must enroll again",
 				slog.String("error", replaced.Unread.Error()))
 		}
 	}
@@ -216,7 +216,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	}
 	alerts.Set(web.ChainBroken, !report.OK())
 	if !report.OK() {
-		logger.Error("the record failed its check at startup",
+		logger.Error("the visit log failed verification at startup",
 			slog.Int("problems", report.Total), slog.Any("first", report.Problems))
 	}
 
@@ -235,10 +235,10 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	}
 	took, wrong := live.Seed(ctx, getenv)
 	if len(took) > 0 {
-		logger.Info("settings taken from the settings file", slog.Any("taken", took))
+		logger.Info("settings imported from the settings file", slog.Any("taken", took))
 	}
 	for _, err := range wrong {
-		logger.Error("a value of the settings file was not taken", slog.String("error", err.Error()))
+		logger.Error("a value in the settings file was rejected", slog.String("error", err.Error()))
 	}
 
 	if err := firstUser(ctx, logger, root, db, p.passwords); err != nil {
@@ -253,7 +253,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 		return err
 	}
 	if err := registration.Fault(); err != nil {
-		logger.Error("the stored registration with Microsoft 365 was not taken", slog.String("error", err.Error()))
+		logger.Error("the stored Microsoft 365 registration could not be loaded", slog.String("error", err.Error()))
 	}
 
 	// The sign-in sources an Administrator configured. Incomplete settings
@@ -264,7 +264,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 		return err
 	}
 	if err := sources.Fault(); err != nil {
-		logger.Error("the stored sign-in sources were not taken, and both are off", slog.String("error", err.Error()))
+		logger.Error("the stored sign-in source settings could not be loaded, and both sources are off", slog.String("error", err.Error()))
 	}
 
 	// Email delivery, with the organization's name, accent color and logo as
@@ -278,7 +278,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 		return err
 	}
 	if err := mail.Fault(); err != nil {
-		logger.Error("the stored email settings were not taken, and email is off", slog.String("error", err.Error()))
+		logger.Error("the stored email settings could not be loaded, and email is off", slog.String("error", err.Error()))
 	}
 
 	// The log forwarding destination, which receives this installation's
@@ -300,7 +300,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 		return err
 	}
 	if err := auditing.Fault(); err != nil {
-		logger.Error("the stored auditing settings were not taken: the log is forwarded nowhere and no visit is written to SharePoint", slog.String("error", err.Error()))
+		logger.Error("the stored auditing settings could not be loaded: the log is not forwarded and no visit is written to SharePoint", slog.String("error", err.Error()))
 	}
 	// Visits that came with a restore or a reset are not written to
 	// SharePoint.
@@ -426,7 +426,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 		// another.
 		for ctx.Err() == nil {
 			if err := sched.Guard(func() error { telling.Follow(ctx); return nil }); err != nil {
-				logger.ErrorContext(ctx, "telling people failed", slog.String("error", err.Error()))
+				logger.ErrorContext(ctx, "sending notifications failed", slog.String("error", err.Error()))
 			}
 		}
 	})
@@ -452,7 +452,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	if err := server.Shutdown(patience); err != nil {
 		// Requests still in flight after the timeout are cut off, so that
 		// nothing reads a closed database.
-		logger.Warn("requests were still in flight at the stop", slog.String("error", err.Error()))
+		logger.Warn("requests were still in progress at shutdown", slog.String("error", err.Error()))
 		server.Close()
 	}
 	work.Wait()
@@ -478,12 +478,12 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 			}
 			return errors.Join(errs...)
 		}},
-		{Name: "remove the expected guests whose day has passed", Run: func(ctx context.Context, now time.Time) error {
+		{Name: "remove the expected guests whose date has passed", Run: func(ctx context.Context, now time.Time) error {
 			var errs []error
 			for _, site := range live.Get().Sites {
 				removed, err := db.ExpireExpected(ctx, site.Code, site.Day(now))
 				if removed > 0 {
-					logger.InfoContext(ctx, "expected guests removed after their day", slog.String("site", site.Code), slog.Int("guests", removed))
+					logger.InfoContext(ctx, "expected guests removed after their date", slog.String("site", site.Code), slog.Int("guests", removed))
 				}
 				errs = append(errs, err)
 			}
@@ -502,17 +502,17 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 			}
 			return err
 		}},
-		{Name: "remove the sessions that ended", Run: func(ctx context.Context, now time.Time) error {
+		{Name: "remove expired sessions", Run: func(ctx context.Context, now time.Time) error {
 			return db.ExpireSessions(ctx, now)
 		}},
-		{Name: "say whether an Administrator still has a password it was given", Run: func(ctx context.Context, _ time.Time) error {
+		{Name: "check whether an Administrator still has a temporary password", Run: func(ctx context.Context, _ time.Time) error {
 			given, err := db.GivenPasswords(ctx)
 			if err == nil {
 				alerts.Set(web.DefaultPassword, given)
 			}
 			return err
 		}},
-		{Name: "say whether the certificate for Microsoft 365 is about to end", Run: func(context.Context, time.Time) error {
+		{Name: "check whether the Microsoft 365 certificate is about to expire", Run: func(context.Context, time.Time) error {
 			alerts.Set(web.M365CertificateExpiring, registration.Expiring())
 			return nil
 		}},
@@ -525,13 +525,13 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 			alerts.Set(web.CertificateExpiring, slices.Contains(notes, web.CertificateExpiring))
 			return err
 		}},
-		{Name: "remove the safety copies past their seven days", Run: func(_ context.Context, now time.Time) error {
+		{Name: "remove safety copies older than seven days", Run: func(_ context.Context, now time.Time) error {
 			return db.ExpireSafetyCopies(now)
 		}},
 		// The chain head is logged at startup and once a day. A head recorded
 		// where the service cannot rewrite it later reveals a chain that was
 		// rewritten or truncated.
-		{Name: "log the head of the chain", Run: func(ctx context.Context, now time.Time) error {
+		{Name: "log the chain head", Run: func(ctx context.Context, now time.Time) error {
 			if now.Sub(logged) < 24*time.Hour {
 				return nil
 			}
@@ -546,15 +546,15 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 		// The log file has every line. Lines the collector missed are
 		// reported once in the file, and to the collector itself when it is
 		// reachable again.
-		{Name: "say whether the collector of the log is away", Run: func(ctx context.Context, _ time.Time) error {
+		{Name: "check whether the syslog collector is unreachable", Run: func(ctx context.Context, _ time.Time) error {
 			failing := forward.Failing()
 			alerts.Set(web.SyslogFailed, failing)
 			switch status := forward.Status(); {
 			case failing && !away:
-				logger.ErrorContext(ctx, "the collector of the log has taken no line for a while, and lines wait for it",
+				logger.ErrorContext(ctx, "the syslog collector is not accepting lines, and lines are queued",
 					slog.String("syslog_error", status.Fault), slog.Int("waiting", status.Waiting), slog.Int64("lost", status.Lost))
 			case away && !failing:
-				logger.InfoContext(ctx, "the collector of the log takes lines again", slog.Int64("lost", status.Lost))
+				logger.InfoContext(ctx, "the syslog collector is accepting lines again", slog.Int64("lost", status.Lost))
 			}
 			away = failing
 			return nil
@@ -566,7 +566,7 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 		{Name: "write the visits to the SharePoint visitor log", Run: auditing.Follow},
 		// Once a day, or an hour after a failed read, so a directory that is
 		// down is not queried every minute.
-		{Name: "read the people of the directories", Run: func(ctx context.Context, now time.Time) error {
+		{Name: "sync the directories", Run: func(ctx context.Context, now time.Time) error {
 			if now.Before(directory) {
 				return nil
 			}
@@ -591,7 +591,7 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 			return err
 		}},
 		// Last, so that it sees the alerts as the earlier jobs left them.
-		{Name: "tell whoever is owed a message", Run: telling.Deliver},
+		{Name: "send the notifications that are due", Run: telling.Deliver},
 	}
 }
 
@@ -624,13 +624,13 @@ func firstUser(ctx context.Context, logger *slog.Logger, root *os.Root, db *stor
 		if err := root.Remove(resetFile); err != nil {
 			return fmt.Errorf("reset the first account: %w", err)
 		}
-		logger.Warn("the first account was put back to its default password, as the file asked",
+		logger.Warn("the first account was reset to its default password, as the recovery file requested",
 			slog.String("account", auth.DefaultUser), slog.String("file", resetFile))
 		return nil
 	}
 	made, err := db.EnsureFirstUser(ctx, auth.DefaultUser, password, now)
 	if made {
-		logger.Warn("the database had no user: the first account was made, with the default password",
+		logger.Warn("the database had no user: the first account was created with the default password",
 			slog.String("account", auth.DefaultUser))
 	}
 	return err

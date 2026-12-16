@@ -69,7 +69,7 @@ var (
 
 // ErrNoTeams: the cloud was entered by its endpoints, and no Teams endpoint
 // was entered.
-var ErrNoTeams = errors.New("the cloud's Teams address is not entered")
+var ErrNoTeams = errors.New("the cloud has no Teams endpoint")
 
 var placeholder = regexp.MustCompile(`\{(\w+)\}`)
 

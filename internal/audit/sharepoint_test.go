@@ -339,7 +339,7 @@ func TestSharePointThatFailsHoldsTheLine(t *testing.T) {
 	if len(items) != 2 || items[0]["VisitorName"] != "Grace Hopper" || items[1]["VisitorName"] != "Ada Lovelace" {
 		t.Errorf("once SharePoint is back the list has %+v", items)
 	}
-	if standing := f.audit.Listing(); f.failing || !standing.Since.IsZero() || standing.Fault != "" || !strings.Contains(f.logs.String(), "takes visits again") {
+	if standing := f.audit.Listing(); f.failing || !standing.Since.IsZero() || standing.Fault != "" || !strings.Contains(f.logs.String(), "is accepting visits for the visitor log again") {
 		t.Errorf("SharePoint is back: failing %v, %+v, log %s", f.failing, standing, f.logs)
 	}
 

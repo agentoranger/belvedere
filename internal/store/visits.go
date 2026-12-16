@@ -486,7 +486,7 @@ func (s *Store) Purge(ctx context.Context, before, now time.Time) (int, error) {
 	heldUp, err := s.checkpoint(ctx)
 	if err == nil && heldUp {
 		// The checkpoint is still owed; the next run retries it.
-		err = errors.New("a reader held it up")
+		err = errors.New("a reader blocked it")
 	}
 	if err != nil {
 		return purged, fmt.Errorf("checkpoint after the purge: %w", err)

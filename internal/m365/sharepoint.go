@@ -91,7 +91,7 @@ func (s *Service) FindList(ctx context.Context, address, name string) (List, []C
 	next := "/sites/" + list.Site + "/lists/" + list.ID + "/columns"
 	for pages := 0; next != ""; pages++ {
 		if pages == maxPages {
-			return List{}, nil, unavailable(errors.New("a list of columns that does not end"))
+			return List{}, nil, unavailable(errors.New("a list of columns has too many pages"))
 		}
 		var page struct {
 			Value []struct {

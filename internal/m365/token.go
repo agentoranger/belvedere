@@ -216,7 +216,7 @@ func (s *Service) ask(ctx context.Context, settings Settings, c *credential) (st
 	case status != http.StatusOK:
 		return "", 0, refusal(status, answer.Error, answer.Description)
 	case answer.Token == "" || answer.Seconds <= 0:
-		return "", 0, unavailable(errors.New("the token endpoint answered without a token"))
+		return "", 0, unavailable(errors.New("the token endpoint returned no token"))
 	}
 	return answer.Token, time.Duration(answer.Seconds) * time.Second, nil
 }
@@ -257,7 +257,7 @@ func (s *Service) send(request *http.Request, into any) (int, error) {
 		return 0, unavailable(err)
 	}
 	if len(body) > maxAnswer {
-		return 0, unavailable(fmt.Errorf("an answer of more than %d bytes", maxAnswer))
+		return 0, unavailable(fmt.Errorf("a response larger than %d bytes", maxAnswer))
 	}
 	if body = bytes.TrimSpace(body); len(body) > 0 {
 		if err := json.Unmarshal(body, into); err != nil {
@@ -266,7 +266,7 @@ func (s *Service) send(request *http.Request, into any) (int, error) {
 			if response.StatusCode >= 400 {
 				return response.StatusCode, nil
 			}
-			return 0, unavailable(fmt.Errorf("an answer that is not JSON: %w", err))
+			return 0, unavailable(fmt.Errorf("a response that is not JSON: %w", err))
 		}
 	}
 	return response.StatusCode, nil

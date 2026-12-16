@@ -239,7 +239,7 @@ func whyNotMicrosoft(err error) string {
 
 // errTogether reports that a site's groups in the two directories have
 // more members combined than a tablet suggests.
-var errTogether = errors.New("the site's groups have too many people together")
+var errTogether = errors.New("the site's groups have too many members in total")
 
 // Directory is the result of a directory sync.
 type Directory struct {

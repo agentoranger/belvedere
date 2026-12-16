@@ -178,19 +178,19 @@ type Handler struct {
 // New returns the staff routes.
 func New(o Options) (*Handler, error) {
 	if o.System == nil {
-		return nil, errors.New("admin: nothing to ask root's run with")
+		return nil, errors.New("admin: the system client is missing")
 	}
 	if o.Sources == nil {
-		return nil, errors.New("admin: no sign-in sources")
+		return nil, errors.New("admin: the sign-in sources are missing")
 	}
 	if o.M365 == nil {
-		return nil, errors.New("admin: no registration with Microsoft 365")
+		return nil, errors.New("admin: the Microsoft 365 registration is missing")
 	}
 	if o.Mail == nil {
-		return nil, errors.New("admin: no way for a message to leave")
+		return nil, errors.New("admin: the email service is missing")
 	}
 	if o.Audit == nil {
-		return nil, errors.New("admin: nowhere for the log to go")
+		return nil, errors.New("admin: the auditing service is missing")
 	}
 	if o.Told == nil {
 		o.Told = func() {}
@@ -391,7 +391,7 @@ func (h *Handler) signedIn(needs int, run func(http.ResponseWriter, *http.Reques
 			// A form that is truncated or over the size limit would parse
 			// as one with every field empty and every switch off, and
 			// would be saved that way.
-			web.Note(r.Context(), slog.String("refused", "the form did not arrive whole"))
+			web.Note(r.Context(), slog.String("refused", "the form was incomplete or too large"))
 			h.say(w, r, http.StatusRequestEntityTooLarge, user, "No Changes Saved", message{Text: "The form submission was incomplete or exceeded the maximum size. Go back and try again.", Link: "/admin/", LinkText: "Back to Dashboard"})
 		default:
 			run(w, r, user)
@@ -563,7 +563,7 @@ func (h *Handler) elsewhere(w http.ResponseWriter, r *http.Request, user store.U
 	if r.Header.Get("Sec-Fetch-Site") != "cross-site" {
 		return false
 	}
-	web.Note(r.Context(), slog.String("refused", "a download asked for by another site"))
+	web.Note(r.Context(), slog.String("refused", "a download requested by another site"))
 	h.say(w, r, http.StatusForbidden, user, "Access Denied",
 		message{Text: "Downloads must be started from the staff pages. Links from other sites are not accepted.", Link: "/admin/", LinkText: "Back to Dashboard"})
 	return true

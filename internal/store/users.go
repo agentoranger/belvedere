@@ -29,7 +29,7 @@ const (
 // ErrLastAdministrator is returned for a change that would leave no enabled
 // local Administrator: that account is the way in when every other source
 // fails.
-var ErrLastAdministrator = errors.New("the last local Administrator stays as it is")
+var ErrLastAdministrator = errors.New("the last local Administrator cannot be disabled, demoted or removed")
 
 // ErrTaken is returned for a local account whose name is already in use.
 var ErrTaken = errors.New("that name is taken")

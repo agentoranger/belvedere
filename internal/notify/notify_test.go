@@ -258,7 +258,7 @@ func TestThePersonPickedIsToldTwice(t *testing.T) {
 	}
 
 	logs := f.logs.String()
-	if !has(logs, `"msg":"a message was sent"`, `"message":"scheduled"`, `"expected":"`+entry.ID+`"`, `"message":"arrival"`, `"visit":"`+arrived+`"`, `"site":"NYC"`) {
+	if !has(logs, `"msg":"a notification was sent"`, `"message":"scheduled"`, `"expected":"`+entry.ID+`"`, `"message":"arrival"`, `"visit":"`+arrived+`"`, `"site":"NYC"`) {
 		t.Errorf("the log does not say what was sent: %s", logs)
 	}
 	for _, private := range []string{pat, "Pat Smith", "Jane Doe", "hal@example.com"} {
@@ -443,7 +443,7 @@ func TestAWayOutThatFailsHoldsTheLine(t *testing.T) {
 		t.Errorf("an entry whose address was refused is still owed: %+v, %v", untold, err)
 	}
 	logs := f.logs.String()
-	if !has(logs, `"msg":"a message was refused, and the next is tried"`, `"mail_error":"the message was refused (550)"`) || strings.Contains(logs, "gone@example.com") {
+	if !has(logs, `"msg":"a notification was rejected, and the next one is tried"`, `"mail_error":"the message was refused (550)"`) || strings.Contains(logs, "gone@example.com") {
 		t.Errorf("the log of a refused address: %s", logs)
 	}
 
@@ -460,7 +460,7 @@ func TestAWayOutThatFailsHoldsTheLine(t *testing.T) {
 	}
 	// The log has the server's reply code and never its text, which can
 	// contain the recipient.
-	if logs := f.logs.String(); !has(logs, `"msg":"a message could not be sent, and none leaves until that is put right"`, `"mail_error":"The SMTP server did not accept the message (451)"`) ||
+	if logs := f.logs.String(); !has(logs, `"msg":"a notification could not be sent, and none is sent until the problem is fixed"`, `"mail_error":"The SMTP server did not accept the message (451)"`) ||
 		strings.Contains(logs, "Try again later") {
 		t.Errorf("the log of a way out that fails: %s", logs)
 	}

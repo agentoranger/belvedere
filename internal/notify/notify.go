@@ -198,7 +198,7 @@ func (s *Service) Follow(ctx context.Context) {
 		case <-s.wake:
 		}
 		if err := s.deliver(ctx, s.now(), false); err != nil && ctx.Err() == nil {
-			s.logger.ErrorContext(ctx, "telling people failed", slog.String("error", err.Error()))
+			s.logger.ErrorContext(ctx, "sending notifications failed", slog.String("error", err.Error()))
 		}
 	}
 }
@@ -395,19 +395,19 @@ func (s *Service) send(ctx context.Context, w way, to string, n notice, about ..
 	switch {
 	case err == nil:
 		s.alerts.Set(w.failed, false)
-		s.logger.InfoContext(ctx, "a message was sent", about...)
+		s.logger.InfoContext(ctx, "a notification was sent", about...)
 		s.reached(ctx, w, to, true)
 		return true
 	case errors.Is(err, email.ErrOff) || !w.on():
 		// The channel was turned off meanwhile: nothing is owed.
 		return false
 	case w.own(err):
-		s.logger.WarnContext(ctx, "a message was refused, and the next is tried", append(about, slog.String(w.fault, err.Error()))...)
+		s.logger.WarnContext(ctx, "a notification was rejected, and the next one is tried", append(about, slog.String(w.fault, err.Error()))...)
 		s.reached(ctx, w, to, false)
 		return true
 	}
 	s.alerts.Set(w.failed, true)
-	s.logger.ErrorContext(ctx, "a message could not be sent, and none leaves until that is put right", append(about, slog.String(w.fault, err.Error()))...)
+	s.logger.ErrorContext(ctx, "a notification could not be sent, and none is sent until the problem is fixed", append(about, slog.String(w.fault, err.Error()))...)
 	return false
 }
 
@@ -468,7 +468,7 @@ func (s *Service) reached(ctx context.Context, w way, person string, took bool) 
 		text = string(list)
 	}
 	if err := s.store.Keep(ctx, missedKey, text); err != nil {
-		s.logger.ErrorContext(ctx, "the people Teams refused could not be kept", slog.String("error", err.Error()))
+		s.logger.ErrorContext(ctx, "the list of people Teams rejected could not be stored", slog.String("error", err.Error()))
 	}
 }
 

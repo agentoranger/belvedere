@@ -142,7 +142,7 @@ func TestRun(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the service did not shut down")
 	}
-	for _, want := range []string{`"msg":"serving"`, `"msg":"chain head"`, `"msg":"shutting down"`, `the first account was made, with the default password`} {
+	for _, want := range []string{`"msg":"serving"`, `"msg":"chain head"`, `"msg":"shutting down"`, `the first account was created with the default password`} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("the log lacks %s: %s", want, logs)
 		}
@@ -215,7 +215,7 @@ func TestRunTakesTheSettingsFileOnceAndStartsWithoutIt(t *testing.T) {
 	}
 	wrong["VISITOR_BASE_URL"] = "http://visitor.example.com"
 	logs := start(wrong)
-	if !strings.Contains(logs, "VISITOR_BASE_URL") || !strings.Contains(logs, "a value of the settings file was not taken") || !strings.Contains(logs, "settings taken from the settings file") {
+	if !strings.Contains(logs, "VISITOR_BASE_URL") || !strings.Contains(logs, "a value in the settings file was rejected") || !strings.Contains(logs, "settings imported from the settings file") {
 		t.Errorf("the log of a start with a wrong address: %s", logs)
 	}
 	if sites, values := stored(); sites != 2 || values["retention_days"] != "365" || values["address"] != "" {
@@ -241,7 +241,7 @@ func TestRunTakesTheSettingsFileOnceAndStartsWithoutIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if logs := start(seed); strings.Contains(logs, "settings taken from the settings file") {
+	if logs := start(seed); strings.Contains(logs, "settings imported from the settings file") {
 		t.Errorf("a start after the retention period was cleared took from the file: %s", logs)
 	}
 	if _, values := stored(); values["retention_days"] != "" {
@@ -368,7 +368,7 @@ func TestRunStartsOnARecordThatCannotBeRead(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatalf("shutdown: %v", err)
 	}
-	for _, want := range []string{`"msg":"the record failed its check at startup"`, "Unable to read the visit log to the end", `"msg":"serving"`} {
+	for _, want := range []string{`"msg":"the visit log failed verification at startup"`, "Unable to read the visit log to the end", `"msg":"serving"`} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("the log lacks %s:\n%s", want, logs)
 		}
@@ -421,7 +421,7 @@ func TestTheFirstAccountAndTheWayBackIn(t *testing.T) {
 	if again := start(); again.Password != own || again.MustChange {
 		t.Fatalf("a second start changed the account: %+v", again)
 	}
-	if strings.Count(logs.String(), "the first account was made") != 1 {
+	if strings.Count(logs.String(), "the first account was created") != 1 {
 		t.Errorf("the log: %s", logs)
 	}
 
@@ -435,7 +435,7 @@ func TestTheFirstAccountAndTheWayBackIn(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, resetFile)); !os.IsNotExist(err) {
 		t.Errorf("the file is still there: %v", err)
 	}
-	if !strings.Contains(logs.String(), "put back to its default password") {
+	if !strings.Contains(logs.String(), "reset to its default password") {
 		t.Errorf("the log: %s", logs)
 	}
 	// The reset happens once, not at every later startup.

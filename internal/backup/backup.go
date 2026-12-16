@@ -174,7 +174,7 @@ type Runner func(ctx context.Context, dir, program string, args ...string) ([]by
 // no shell.
 func Exec(ctx context.Context, dir, program string, args ...string) ([]byte, error) {
 	if !filepath.IsAbs(program) {
-		return nil, fmt.Errorf("%s is not the whole path of a program", program)
+		return nil, fmt.Errorf("%s is not the absolute path of a program", program)
 	}
 	cmd := exec.CommandContext(ctx, program, args...)
 	cmd.Dir = dir

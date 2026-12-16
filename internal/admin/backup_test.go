@@ -391,7 +391,7 @@ func TestADownloadStartsFromThesePages(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(f.logs.String(), `"refused":"a download asked for by another site"`) {
+	if !strings.Contains(f.logs.String(), `"refused":"a download requested by another site"`) {
 		t.Error("the log does not say what was refused")
 	}
 }

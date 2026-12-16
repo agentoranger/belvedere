@@ -360,7 +360,7 @@ func TestTheCheckpointRunsOnlyWhenOwed(t *testing.T) {
 		t.Fatal(err)
 	}
 	purged, err := f.Purge(ctx, t0.Add(-24*time.Hour), t0)
-	if purged != 1 || err == nil || !strings.Contains(err.Error(), "a reader held it up") || !owed() {
+	if purged != 1 || err == nil || !strings.Contains(err.Error(), "a reader blocked it") || !owed() {
 		t.Fatalf("a purge behind a reader: purged %d, owed %v, %v", purged, owed(), err)
 	}
 	if err := reader.Rollback(); err != nil {

@@ -44,7 +44,7 @@ func (s *Service) graph(ctx context.Context, method, target string, body, into a
 	case strings.HasPrefix(target, "/"):
 		target = base + "/v1.0" + target
 	case !strings.HasPrefix(target, base+"/"):
-		return unavailable(errors.New("a list's next page is not at Microsoft Graph"))
+		return unavailable(errors.New("the next page of a list is not on Microsoft Graph"))
 	}
 	var sent *bytes.Reader
 	kind := "application/json"
@@ -114,7 +114,7 @@ func (s *Service) Members(ctx context.Context, group string, limit int) ([]Perso
 	var people []Person
 	for pages := 0; next != ""; pages++ {
 		if pages == maxPages {
-			return nil, unavailable(errors.New("a list of members that does not end"))
+			return nil, unavailable(errors.New("a list of members has too many pages"))
 		}
 		var page struct {
 			Value []struct {

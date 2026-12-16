@@ -72,7 +72,7 @@ func told(way string) (column, reaches string, err error) {
 	case ByTeams:
 		return "host_told_teams", "(host_entra <> '' OR host_upn <> '')", nil
 	}
-	return "", "", fmt.Errorf("store: %q is no way a person is told", way)
+	return "", "", fmt.Errorf("store: %q is not a notification channel", way)
 }
 
 // Untold lists the expected guests entered since the given time whose

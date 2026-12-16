@@ -347,7 +347,7 @@ func TestSignInsAreLimitedPerNameAndPerAddress(t *testing.T) {
 	if code := try("another", chosen, "192.0.2.7"); code != http.StatusTooManyRequests {
 		t.Errorf("the twenty-first try from an address: %d", code)
 	}
-	if !strings.Contains(f.logs.String(), `"refused":"too many sign-ins"`) {
+	if !strings.Contains(f.logs.String(), `"refused":"too many sign-in attempts"`) {
 		t.Errorf("the log: %s", f.logs)
 	}
 	// Ten minutes later the name can sign in.
