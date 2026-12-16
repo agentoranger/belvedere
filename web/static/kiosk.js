@@ -102,7 +102,8 @@ function startOver() {
   checkedOut = null;
   from();
   for (const list of document.querySelectorAll('.names')) list.replaceChildren();
-  $('#who').textContent = '';
+  for (const search of document.querySelectorAll('input[type=search]')) search.value = '';
+  $('#who').textContent = $('#done-title').textContent = $('#done-text').textContent = '';
   clearTimeout(undoTimer);
   show('welcome');
 }
@@ -224,9 +225,11 @@ function watchEndOfText() {
 
 agree.addEventListener('click', async () => {
   agree.disabled = true;
+  agree.parentElement.inert = true; // no way back while the check-in is out
   say('');
   const sent = visit;
   const result = await call('PUT', `/api/visits/${sent.id}`, sent.fields);
+  agree.parentElement.inert = false;
   if (visit !== sent) return; // the kiosk started over meanwhile
   if (result.ok) {
     finish(`Thank you, ${firstName(sent.fields.name)}.`, `You are checked in to see ${result.data.host}.`);
@@ -368,7 +371,7 @@ setInterval(async () => {
   const text = String(data.nda) !== page.nda;
   if (current === 'welcome') {
     if (build || text || Date.now() - loaded > STALE) location.reload();
-  } else if (text && !build) {
+  } else if (text && data.version === page.version) {
     renewAgreement();
   }
 }, POLL);

@@ -124,7 +124,7 @@ func TestStaticIsImmutableUnderItsVersion(t *testing.T) {
 		!strings.Contains(w.Header().Get("Content-Type"), "javascript") {
 		t.Errorf("the file: %d %v", w.Code, w.Header())
 	}
-	for _, path := range []string{"/static/v1.2.2/kiosk.js", "/static/v1.2.3/nothing.js", "/static/v1.2.3/"} {
+	for _, path := range []string{"/static/v1.2.2/kiosk.js", "/static/v1.2.3/nothing.js", "/static/v1.2.3/", "/static/v1.2.3/%2F%2F", "/static/v1.2.3/kiosk.js%2F"} {
 		if w := get(path); w.Code != 404 {
 			t.Errorf("%s: %d", path, w.Code)
 		}

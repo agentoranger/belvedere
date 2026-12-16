@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -122,7 +123,9 @@ const StaticPattern = "GET /static/{version}/{file}"
 func Static(version string, files fs.FS) http.Handler {
 	server := http.FileServerFS(files)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.PathValue("version") != version {
+		// A name with a slash in it, which an encoded one brings, is no file
+		// of this folder: the file server would answer it with a listing.
+		if r.PathValue("version") != version || strings.Contains(r.PathValue("file"), "/") {
 			http.NotFound(w, r)
 			return
 		}
