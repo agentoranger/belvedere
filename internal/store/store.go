@@ -53,6 +53,11 @@ type Store struct {
 	sweeping sync.Mutex
 	swept    map[string]swept
 	kept     string
+	// owed is true while the write-ahead log may still hold details that a
+	// purge deleted: from a purge until a checkpoint empties the log. It
+	// starts true, because the service may have stopped between the two.
+	// Guarded by sweeping.
+	owed bool
 	// tuning is what the database was opened with.
 	tuning Tuning
 }
@@ -79,7 +84,7 @@ func openFile(ctx context.Context, path string, keepCopy bool) (*Store, error) {
 	}
 	write.SetMaxOpenConns(1)
 
-	s := &Store{write: write, path: path, dir: dir, tuning: tuning, swept: map[string]swept{}}
+	s := &Store{write: write, path: path, dir: dir, tuning: tuning, swept: map[string]swept{}, owed: true}
 	list, err := loadMigrations()
 	if err == nil {
 		err = s.migrate(ctx, list, keepCopy)

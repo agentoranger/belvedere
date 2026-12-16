@@ -194,15 +194,33 @@ const (
 	Compact = "compact"
 )
 
+// checkpoint writes the write-ahead log back into the database file and
+// empties the log. It waits for readers for as long as the busy timeout
+// allows. heldUp reports that a reader outlasted the wait, in which case the
+// log was not emptied. SQLite reports that in its answer, not as an error.
+func (s *Store) checkpoint(ctx context.Context) (heldUp bool, err error) {
+	var busy, frames, moved int64
+	if err := s.write.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &frames, &moved); err != nil {
+		return false, err
+	}
+	if busy != 0 {
+		return true, nil
+	}
+	s.sweeping.Lock()
+	s.owed = false
+	s.sweeping.Unlock()
+	return false, nil
+}
+
 // Maintain runs one kind of upkeep and says what it did.
 func (s *Store) Maintain(ctx context.Context, action string) (string, error) {
 	switch action {
 	case Checkpoint:
-		var busy, log, done int64
-		if err := s.write.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &log, &done); err != nil {
+		heldUp, err := s.checkpoint(ctx)
+		if err != nil {
 			return "", err
 		}
-		if busy != 0 {
+		if heldUp {
 			return "Checkpoint incomplete: the write-ahead log was in use. Try again.", nil
 		}
 		return "Checkpoint complete.", nil
@@ -230,8 +248,13 @@ func (s *Store) Maintain(ctx context.Context, action string) (string, error) {
 		if _, err := s.write.ExecContext(ctx, "VACUUM"); err != nil {
 			return "", err
 		}
-		if _, err := s.write.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		heldUp, err := s.checkpoint(ctx)
+		if err != nil {
 			return "", err
+		}
+		if heldUp {
+			// The rebuilt pages are still in the log, so the file has not shrunk yet.
+			return "Database compacted. The write-ahead log was in use: run Checkpoint to finish.", nil
 		}
 		after, err := s.Database(ctx)
 		if err != nil {

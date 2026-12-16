@@ -421,14 +421,18 @@ func (s *Store) due(ctx context.Context, before string) (bool, error) {
 // Purge deletes the details of every visit checked in before the given time
 // and appends a purge event for each, in one transaction, and returns how
 // many. The chain stays whole and shows that a record existed and was purged
-// on schedule. The write-ahead log is then emptied, so that the file beside
-// the database does not go on holding the rows as they were: on every
-// call, so that a checkpoint a reader held up is made up for by the next.
+// on schedule.
 //
-// It is asked every minute, so it looks on the read pool, reads the details
-// there only when the oldest of them is due, and opens its transaction only
-// when there is something to purge. The checkpoint is all it asks of the
-// write connection each minute.
+// After a purge the write-ahead log is emptied, so that the file beside the
+// database does not keep the rows as they were. The checkpoint that does
+// this waits for readers, and check-ins wait behind it, so it runs only when
+// it is owed: after a purge, after a checkpoint that a reader held up, and
+// once after the service starts.
+//
+// Purge is called every minute. It looks on the read pool, reads the details
+// only when the oldest of them is due, and opens its transaction only when
+// there is something to purge. In a minute with nothing to purge and no
+// checkpoint owed, it asks nothing of the write connection.
 func (s *Store) Purge(ctx context.Context, before, now time.Time) (int, error) {
 	purged := 0
 	due, err := s.due(ctx, formatTime(before))
@@ -465,11 +469,16 @@ func (s *Store) Purge(ctx context.Context, before, now time.Time) (int, error) {
 			return 0, err
 		}
 	}
-	// The checkpoint waits for the readers as long as the busy timeout allows,
-	// and says in its answer, not as an error, when one outlasted it.
-	var busy, frames, moved int
-	err = s.write.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &frames, &moved)
-	if err == nil && busy != 0 {
+	s.sweeping.Lock()
+	s.owed = s.owed || purged > 0
+	owed := s.owed
+	s.sweeping.Unlock()
+	if !owed {
+		return purged, nil
+	}
+	heldUp, err := s.checkpoint(ctx)
+	if err == nil && heldUp {
+		// The checkpoint stays owed, and the next minute tries again.
 		err = errors.New("a reader held it up")
 	}
 	if err != nil {

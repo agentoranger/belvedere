@@ -327,6 +327,53 @@ func TestPurgeLeavesTheChainWhole(t *testing.T) {
 	}
 }
 
+// The checkpoint after a purge waits for readers, so it runs only when one
+// is owed: once after the store opens, after a purge, and again after a
+// checkpoint that a reader held up.
+func TestTheCheckpointRunsOnlyWhenOwed(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	owed := func() bool {
+		f.sweeping.Lock()
+		defer f.sweeping.Unlock()
+		return f.owed
+	}
+	if !owed() {
+		t.Fatal("a store that was just opened owes no checkpoint")
+	}
+	f.checkIn(t, 1, "Old Guest", t0.Add(-48*time.Hour))
+	if _, err := f.Purge(ctx, t0.Add(-72*time.Hour), t0); err != nil || owed() {
+		t.Fatalf("the first call, with nothing to purge: owed %v, %v", owed(), err)
+	}
+
+	// A reader that began before the purge holds the checkpoint up.
+	if _, err := f.write.Exec("PRAGMA busy_timeout = 100"); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := f.read.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := reader.QueryRow("SELECT COUNT(*) FROM event").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	purged, err := f.Purge(ctx, t0.Add(-24*time.Hour), t0)
+	if purged != 1 || err == nil || !strings.Contains(err.Error(), "a reader held it up") || !owed() {
+		t.Fatalf("a purge behind a reader: purged %d, owed %v, %v", purged, owed(), err)
+	}
+	if err := reader.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	// The next call purges nothing and makes up for the checkpoint.
+	if purged, err := f.Purge(ctx, t0.Add(-24*time.Hour), t0); purged != 0 || err != nil || owed() {
+		t.Fatalf("the call after the reader left: purged %d, owed %v, %v", purged, owed(), err)
+	}
+	if log, err := os.Stat(f.path + "-wal"); err != nil || log.Size() != 0 {
+		t.Errorf("the write-ahead log after the checkpoint: %v, %v", log, err)
+	}
+}
+
 func TestTriggersRejectChanges(t *testing.T) {
 	f := setup(t)
 	f.checkIn(t, 1, "Jane Doe", t0)
