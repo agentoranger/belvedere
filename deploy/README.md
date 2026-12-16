@@ -1,6 +1,6 @@
 # Running a kiosk
 
-This is the operator reference. The three setup steps are on the [main page](../README.md), and the design is in [docs/DESIGN.md](../docs/DESIGN.md). The lab's end-to-end test (`scripts/lab/e2e`) covers setup, the update run and its rollback, the removal of the web server settings, and a rebuild from a backup.
+This is the operator reference. The three setup steps are on the [main page](../README.md), and the design is in [docs/DESIGN.md](../docs/DESIGN.md). The lab's end-to-end test (`scripts/lab/e2e`) covers setup, the update run and its rollback, the removal of the web server settings, and a rebuild from a snapshot.
 
 | File | Description |
 | --- | --- |
@@ -9,7 +9,7 @@ This is the operator reference. The three setup steps are on the [main page](../
 | `update/visitor-update` | The update run: packages, the latest release, the health check and the rollback. |
 | `openrc/visitor` | The service script. |
 | `openrc/visitor.logrotate` | Log rotation for the service log and the update run log. |
-| `caddy/Caddyfile` | The default Caddy configuration. It names no host, so it is identical on every installation, and it remains in use until a change is made on the Web Server or TLS Certificate page. |
+| `caddy/Caddyfile` | The default Caddy configuration. It names no host, so it is identical on every installation. It remains in use until a change is made on the Web Server or TLS Certificate page. |
 
 ## Setup
 
@@ -26,7 +26,7 @@ Seed files are optional. To have an installation fully configured before the fir
 | File | Content |
 | --- | --- |
 | `cert.pem`, `key.pem` | The certificate for the kiosk's hostname, followed by its chain, and its private key. The script verifies that the two form a key pair before replacing anything. |
-| `visitor.env` | `VISITOR_BASE_URL`, `VISITOR_SITES` and `VISITOR_RETENTION_DAYS`, one `KEY=value` per line, as described in "Configuration" in the design. Values are used literally: no quotes, and no expansion. The service applies each value once, for any setting an Administrator has not yet set; after that, these settings are changed on the Sites and Settings pages. The time zone of the first site becomes the container's time zone. |
+| `visitor.env` | `VISITOR_BASE_URL`, `VISITOR_SITES` and `VISITOR_RETENTION_DAYS`, one `KEY=value` per line, as described in "Configuration" in the design. Values are used literally: no quotes, and no expansion. The service applies each value once, and only to a setting that an Administrator has not yet set. After that, these settings are changed on the Sites and Settings pages. The time zone of the first site becomes the container's time zone. |
 | `repository` | The URL of the repository to follow, on one line, if it differs from the repository the script was cloned from. |
 | `deploy_key`, `known_hosts` | For a private repository; see below. |
 
@@ -36,9 +36,9 @@ A kiosk reads a public repository over HTTPS without credentials. To follow a pr
 
 ## Scheduled tasks
 
-- **Every minute**, from root's crontab: `visitor system`, which runs as root. It applies the changes an Administrator requested on the Web Server, TLS Certificate and Updates pages, reverts a change that Caddy rejects or after which the service does not respond, and starts the update run when it is due. It continues to watch for requests for the rest of the minute, so a change requested on a page starts within seconds. It reports back to the pages through `/var/lib/visitor-update/system.json`.
-- **Daily after 02:00** in the container's time zone, plus a random delay of up to 30 minutes, unless the Updates page specifies other days, another start time, another delay, or disables automatic updates: `visitor-update`, whose steps are described in "Update run" in the design. It upgrades the packages, builds the highest release tag on `main` that is newer than the running release, switches to it, and requests `/healthz` through Caddy. A release that fails the health check is rolled back, and its tag is recorded in `/var/lib/visitor-update/failed` and not attempted again. The exception: if the previously running release fails the same check, the cause is likely a system package, and the run reports this and stops. If the Go package changed and there is no newer release, the running release is rebuilt.
-- **The result** is written to `/var/lib/visitor-update/status`: the time, a few notes, and an `update_failed` or `certificate_expiring` line while that alert is raised. Only an update run raises or clears these alerts, so `certificate_expiring` is raised and cleared only when runs take place: with automatic updates enabled, or when Update now is selected. The service reads the file every minute and shows the alerts in `/healthz` and on every Administrator's page. The step-by-step output of a run is in `/var/lib/visitor-update/log`, which holds one run (the current or the most recent) and which the Updates page displays as it is written.
+- **Every minute**, from root's crontab: `visitor system`, the root job (the only part of the binary that runs as root). It applies the changes an Administrator requested on the Web Server, TLS Certificate and Updates pages, reverts a change that Caddy rejects or after which the service does not respond, and starts the update run when it is due. It continues to watch for requests for the rest of the minute, so a change requested on a page starts within seconds. It returns its results to the pages through `/var/lib/visitor-update/system.json`.
+- **Daily after 02:00** in the container's time zone, plus a random delay of up to 30 minutes, unless the Updates page specifies other days, another start time, another delay, or disables automatic updates: `visitor-update`, whose steps are described in "Update run" in the design. It upgrades the packages, builds the highest release tag on `main` that is newer than the running release, switches to it, and requests `/healthz` through Caddy. A release that fails the health check is rolled back, and its tag is recorded in `/var/lib/visitor-update/failed` and not attempted again. The exception: if the previously running release also fails the same check, the cause is likely a system package, so the run reports this and stops. If the Go package changed and there is no newer release, the running release is rebuilt.
+- **The result** is written to `/var/lib/visitor-update/status`: the time, a few notes, and an `update_failed` or `certificate_expiring` line while that alert is raised. Only an update run raises or clears these alerts, so `certificate_expiring` is raised and cleared only when runs take place: with automatic updates enabled, or when Update now is selected. The service reads the file every minute and shows the alerts in `/healthz` and on every Administrator's page. The step-by-step output of a run is in `/var/lib/visitor-update/log`. This file holds one run (the current or the most recent), and the Updates page displays it as it is written.
 
 To start an update immediately, select Update now on the Updates page, or run `/etc/periodic/daily/visitor-update --now`. To check for newer packages and a newer release without changing anything, select Check for updates on the same page, or run the script with `--check`.
 
@@ -50,8 +50,8 @@ To start an update immediately, select Update now on the Updates page, or run `/
 | `/usr/local/lib/visitor/current` | A link to the running release. Only the update run changes it. |
 | `/usr/local/bin/visitor`, `/etc/init.d/visitor`, `/etc/caddy/Caddyfile`, `/etc/logrotate.d/visitor`, `/etc/periodic/daily/visitor-update` | Links into `current`, created once during provisioning |
 | `/etc/visitor/` | The certificate, the repository address, the settings file, the deploy key if one was provided, and in `web/` the web server configuration after it has been changed on a page |
-| `/var/lib/visitor/` | The database, the snapshots, the backup settings, the authentication source settings, the database tuning, in `system/` the requests from the pages to root's run, and in `media/` the uploaded logo and background. This is the only folder that needs to be preserved. |
-| `/var/lib/visitor-update/` | The fetched repository, the status file, the output of the last run, the list of failed releases, and root's responses to the pages |
+| `/var/lib/visitor/` | The database, the snapshots, the backup settings, the authentication source settings, the database tuning, in `system/` the requests from the pages to the root job, and in `media/` the uploaded logo and background. This is the only folder that needs to be preserved. |
+| `/var/lib/visitor-update/` | The fetched repository, the status file, the output of the last run, the list of failed releases, and the root job's responses to the pages |
 | `/var/log/` | `visitor/visitor.log`, the service log in JSON lines, written by the supervisor and not writable by the service; `visitor-update.log`, the output of every update run; `caddy/caddy.log`, Caddy's own log, which is not an access log |
 
 ## Recover from a failed release
@@ -67,11 +67,11 @@ ln -sfn <the older folder> current.new && mv -Tf current.new current
 rc-service visitor restart && rc-service caddy restart
 ```
 
-The next run updates to the newer release again unless that release is recorded in `failed`. To hold it back, add a line `<tag> <go version>`, as given in the release folder's name.
+The next run updates to the newer release again unless that release is recorded in `failed`. To hold it back, add the line `<tag> <go version>` to `failed`, with the values from the release folder's name.
 
 ## Move the container to another host
 
-On x86-64, a release is built for the processor of the host it was built on, and its folder name ends with the microarchitecture level (`+v3`). On a host whose processor supports only a lower level, neither the service nor root's minute run starts. The daily job detects this and rebuilds the release within one day. To rebuild immediately:
+On x86-64, a release is built for the processor of the host it was built on, and its folder name ends with the microarchitecture level (`+v3`). On a host whose processor supports only a lower level, neither the service nor the root job starts. The daily job detects this and rebuilds the release within one day. To rebuild immediately:
 
 ```sh
 /etc/periodic/daily/visitor-update --now
@@ -90,13 +90,13 @@ At startup, the service restores the `admin` account to its initial state: enabl
 
 ## Renew the certificate
 
-Import the certificate on the TLS Certificate page, in the files the certificate authority or Windows provided (PEM, DER or PFX, with its password if it has one). Root's run validates the certificate against its private key, its validity dates and its names, installs it and restarts Caddy within seconds. If the certificate is rejected or Caddy does not accept it, nothing is changed. The page can also generate the private key and the CSR, so that only the certificate the certificate authority issues needs to be imported.
+Import the certificate on the TLS Certificate page, using the files that the certificate authority or Windows provided (PEM, DER or PFX, with its password if it has one). The root job validates the certificate against its private key, its validity dates and its names, installs it and restarts Caddy within seconds. If the certificate is rejected or Caddy does not accept it, nothing is changed. The page can also generate the private key and the CSR, so that only the certificate the certificate authority issues needs to be imported.
 
 To renew manually, as root: replace the two files in `/etc/visitor/tls/` (owner `root:caddy`, mode 0640) and run `rc-service caddy restart`. Caddy's admin endpoint is disabled, so a reload is not possible; the restart takes less than a second. `certificate_expiring` clears with the next update run.
 
 ## Recover from a web server lockout
 
-The Web Server page accepts a hostname restriction only from a browser that opened the page under one of the listed hostnames, and root's run reverts a change after which the service does not respond. If the settings still block access on the network, run as root in the container: `rm /var/lib/visitor/system/request.json`. Within one minute the defaults are restored: every hostname is accepted, only TLS 1.3 is enabled, and the default update schedule applies.
+The Web Server page accepts a hostname restriction only from a browser that opened the page under one of the listed hostnames, and the root job reverts a change after which the service does not respond. If the settings still block access on the network, run as root in the container: `rm /var/lib/visitor/system/request.json`. Within one minute the defaults are restored: every hostname is accepted, only TLS 1.3 is enabled, and the default update schedule applies.
 
 ## Rebuild a kiosk
 

@@ -67,11 +67,11 @@ Neither claim requires a permission beyond those added in step 5. If the portal 
 Belvedere assigns roles by group membership. Nested group members are included.
 
 1. Select or create two security groups: one for Administrators and one for Hosts. A member of both groups is an Administrator.
-2. Optionally, for each site, select a group whose members that site's kiosk suggests to a guest as the host. Membership of this group does not grant sign-in.
+2. Optionally, select a group for each site. The site's kiosk suggests the members of that group to a guest as the host. Membership of this group does not grant sign-in.
 3. Copy each group's Object ID from its Overview page.
 4. In Belvedere, open the Authentication page, select **Enable Sign in with Microsoft**, enter the object IDs in **Administrators group object ID**, **Hosts group object ID (optional)** and, for each site, the site's suggestion group object ID field, and select **Save**. The confirmation message shows the number of Administrators and Hosts found.
 
-If Active Directory is also an authentication source, use groups that are synchronized from Active Directory, the same two groups in both sections, so that a user has the same role regardless of the sign-in method.
+If Active Directory is also an authentication source, use groups that are synchronized from Active Directory, and enter the same two groups in both sections, so that a user has the same role regardless of the sign-in method.
 
 ## 8. Test the connection
 
@@ -79,7 +79,7 @@ On the Microsoft 365 page in Belvedere, select **Test connection**.
 
 - "Connection succeeded. The certificate was accepted.": the app registration, the tenant and the certificate match.
 - Every permission of an enabled feature shows **Granted**. A permission that shows **Missing** was not added or not granted admin consent. A new grant can take several minutes to appear.
-- A permission that shows **Remove** is granted and not used by Belvedere: remove it from the app registration. **Granted, not in use** is a permission of a feature that is disabled, and **Not in use** one that is neither granted nor required.
+- A permission that shows **Remove** is granted and not used by Belvedere: remove it from the app registration. **Granted, not in use** is a permission of a feature that is disabled, and **Not in use** is a permission that is neither granted nor required.
 
 Then sign out, and sign in with Microsoft.
 
@@ -116,7 +116,7 @@ Open the test email in each email client the organization uses, on a computer an
 
 Skip this section if Teams notifications are not required. A recipient receives a notification under Activity in Teams, with a banner, and also by email if email is enabled.
 
-The right to send notifications is not a Microsoft Graph permission either. It belongs to a Teams app that Belvedere generates for its app registration, and it is granted to a user by installing the app for that user, which a Teams administrator does. Nothing is added under API permissions, and no consent is granted in Entra ID.
+The right to send notifications is not a Microsoft Graph permission either. It belongs to a Teams app that Belvedere generates for its app registration. A Teams administrator grants it to a user by installing the app for that user. Nothing is added under API permissions, and no consent is granted in Entra ID.
 
 1. On the Microsoft 365 page in Belvedere, under Teams App, select **Download Teams app**. The package names the app registration, so download it after step 2 of the setup, and again if the application (client) ID changes.
 2. As a Teams administrator, open the Teams admin center (`admin.teams.microsoft.com`; for GCC High, `admin.teams.microsoft.us`). Go to **Teams apps** > **Manage apps**, select **Actions** > **Upload new app**, and upload the package as a custom app for the organization. The app is named Belvedere. Custom apps must be allowed for the organization in the org-wide app settings on the same page.
@@ -204,7 +204,7 @@ Notes:
 A user who exists in both Active Directory and Entra ID maps to one Belvedere account when the two directories identify the user consistently:
 
 - Use the same user principal name in both directories. It links the two accounts before the user's first sign-in.
-- Add the `onprem_sid` claim from step 6. It links the two accounts exactly at the user's first sign-in through Entra ID, even if the user principal names differ.
+- Add the `onprem_sid` claim from step 6. It links the two accounts precisely, by security identifier, at the user's first sign-in through Entra ID, even if the user principal names differ.
 
 An email address or a display name does not link accounts.
 
