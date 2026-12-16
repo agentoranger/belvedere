@@ -157,8 +157,8 @@ type Handler struct {
 	faulty atomic.Value
 	// byName and byAddress count the sign-ins with a password.
 	byName, byAddress *web.Limiter
-	// byAccount counts what a signed-in account tries that needs its password
-	// or a code again.
+	// byAccount counts how often a signed-in account has its password or a
+	// verification code checked again on the Account page.
 	byAccount       *web.Limiter
 	settings        *settings.Live
 	alerts          *web.Alerts
@@ -214,7 +214,7 @@ func New(o Options) (*Handler, error) {
 		passwords: o.Passwords,
 		byName:    web.NewLimiter(signInsPerName, signInWindow),
 		byAddress: web.NewLimiter(signInsPerAddress, signInWindow),
-		byAccount: web.NewLimiter(signInsPerAddress, signInWindow),
+		byAccount: web.NewLimiter(signInsPerName, signInWindow),
 		settings:  o.Settings,
 		alerts:    o.Alerts,
 		now:       o.Now,

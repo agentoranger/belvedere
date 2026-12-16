@@ -355,6 +355,40 @@ func TestSignInsAreLimitedPerNameAndPerAddress(t *testing.T) {
 	}
 }
 
+// The Account page allows five checks of the current password in ten
+// minutes, the same number a name gets at sign-in. A new password that is
+// refused for its own sake checks nothing and is not counted.
+func TestTheAccountPageLimitsPasswordChecks(t *testing.T) {
+	f := setup(t)
+	hash, _ := passwords.Hash(auth.DefaultPassword)
+	if made, err := f.store.EnsureFirstUser(t.Context(), auth.DefaultUser, hash, f.now); err != nil || !made {
+		t.Fatal(made, err)
+	}
+	session := map[string]string{"__Host-admin": cookie(f.post("admin", "password", ""), "__Host-admin").Value}
+	change := func(current, password string) (int, string) {
+		t.Helper()
+		w := f.request("POST", "/admin/account", session, url.Values{"action": {"password"}, "current": {current}, "new": {password}, "again": {password}})
+		return w.Code, w.Body.String()
+	}
+	for range 10 {
+		if code, body := change("password", "short"); code != http.StatusBadRequest || !strings.Contains(body, "at least 12 characters") {
+			t.Fatalf("a new password that is too short: %d %s", code, body)
+		}
+	}
+	for i := range 5 {
+		if code, body := change("a wrong password", chosen); code != http.StatusBadRequest || !strings.Contains(body, "The current password is incorrect") {
+			t.Fatalf("wrong password %d: %d %s", i+1, code, body)
+		}
+	}
+	if code, body := change("password", chosen); code != http.StatusBadRequest || !strings.Contains(body, "Too many attempts. Try again in 10 minutes.") {
+		t.Fatalf("the sixth check, with the right password: %d %s", code, body)
+	}
+	f.now = f.now.Add(10 * time.Minute)
+	if code, body := change("password", chosen); code != http.StatusOK || !strings.Contains(body, "Password changed") {
+		t.Errorf("after ten minutes: %d %s", code, body)
+	}
+}
+
 func TestAGivenPasswordOpensOnlyTheAccountPage(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()

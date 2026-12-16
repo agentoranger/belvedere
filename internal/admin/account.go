@@ -137,23 +137,30 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 		problem, done string
 		err           error
 	)
+	// Each check of the current password or of a verification code counts
+	// against the account, with the same limit as a sign-in: someone using a
+	// session that was left open does not get unlimited guesses. A request
+	// that is refused before anything is checked does not count.
+	const tooMany = "Too many attempts. Try again in 10 minutes."
+	allowed := func() bool { return h.byAccount.Allow(strconv.FormatInt(user.ID, 10), h.now()) }
 	switch {
-	// What needs the current password or a code is counted, as a sign-in is:
-	// a session someone borrowed does not get to guess either.
-	case (action == "password" || action == "factor-on" || action == "factor-off") && !h.byAccount.Allow(strconv.FormatInt(user.ID, 10), h.now()):
-		problem = "Too many attempts. Try again in 10 minutes."
 	case action == "password" && user.Source == store.SourceLocal:
 		password := r.PostFormValue("new")
-		switch wrong, _ := h.confirm(r, user); {
-		case wrong != "":
-			problem = wrong
+		// The new password is validated first, so that a mistake in it does
+		// not use up an attempt.
+		switch {
 		case password != r.PostFormValue("again"):
 			problem = "The new passwords do not match."
 		case auth.Acceptable(password) != "":
 			problem = auth.Acceptable(password)
 		case password == r.PostFormValue("current"):
 			problem = "The new password must differ from the current one."
+		case !allowed():
+			problem = tooMany
 		default:
+			if problem, _ = h.confirm(r, user); problem != "" {
+				break
+			}
 			var stored string
 			if stored, err = h.passwords.Hash(password); err == nil {
 				err = h.store.SetUserPassword(ctx, user.ID, stored, false, web.Cookie(r, sessionCookie))
@@ -169,6 +176,8 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 		var ok bool
 		if key, err = auth.ParseKey(r.PostFormValue("key")); err != nil {
 			key, err, problem = nil, nil, "The form has expired. Use the key shown on this page."
+		} else if !allowed() {
+			problem = tooMany
 		} else if problem, err = h.confirm(r, user); problem != "" || err != nil {
 			// Said as it is, with the key kept on the page.
 		} else if step, ok = auth.Verify(key, r.PostFormValue("code"), h.now(), 0); !ok {
@@ -177,6 +186,8 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 			err = h.store.SetUserTOTP(ctx, user.ID, key, step)
 			done = "Two-factor authentication enabled. A verification code is required at each sign-in."
 		}
+	case action == "factor-off" && len(user.TOTPKey) != 0 && !allowed():
+		problem = tooMany
 	case action == "factor-off" && len(user.TOTPKey) != 0:
 		ok, failed := h.secondFactor(r, user)
 		switch {
