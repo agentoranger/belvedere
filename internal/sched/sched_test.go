@@ -82,3 +82,39 @@ func TestRunRunsAtStartupAndAtEveryTick(t *testing.T) {
 		}
 	})
 }
+
+// A job that panics has failed like any other: the log says where, the jobs
+// after it run, and so does the next tick.
+func TestAJobThatPanicsStopsNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		s := &seen{}
+		start := time.Now()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			Run(ctx, slog.New(slog.NewTextHandler(s, nil)), time.Minute,
+				Job{Name: "panics", Run: func(context.Context, time.Time) error {
+					panic("a job that cannot go on")
+				}},
+				Job{Name: "counts", Run: func(_ context.Context, now time.Time) error {
+					s.mu.Lock()
+					defer s.mu.Unlock()
+					s.runs = append(s.runs, now.Sub(start))
+					return nil
+				}},
+			)
+		}()
+		time.Sleep(90 * time.Second)
+		synctest.Wait()
+		runs, _, logs := s.read()
+		if len(runs) != 2 {
+			t.Errorf("the job after one that panics ran %d times in two ticks", len(runs))
+		}
+		if strings.Count(logs, "a scheduled job failed") != 2 || !strings.Contains(logs, "job=panics") || !strings.Contains(logs, "a job that cannot go on") || !strings.Contains(logs, "sched_test.go") {
+			t.Errorf("the log of a job that panics: %s", logs)
+		}
+		cancel()
+		<-done
+	})
+}

@@ -10,7 +10,9 @@ package sched
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"time"
 )
 
@@ -21,8 +23,21 @@ type Job struct {
 	Run func(ctx context.Context, now time.Time) error
 }
 
+// Guard runs a piece of work and answers a panic in it as its error, with
+// where it happened: work that runs beside the requests fails by itself, and
+// the service goes on.
+func Guard(work func() error) (err error) {
+	defer func() {
+		if fault := recover(); fault != nil {
+			err = fmt.Errorf("panic: %v\n%s", fault, debug.Stack())
+		}
+	}()
+	return work()
+}
+
 // Run runs the jobs now and at every tick until ctx is done. A job that
-// fails is logged and run again at the next tick; it never stops the others.
+// fails, a panic included, is logged and run again at the next tick; it never
+// stops the others.
 func Run(ctx context.Context, logger *slog.Logger, every time.Duration, jobs ...Job) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
@@ -32,7 +47,7 @@ func Run(ctx context.Context, logger *slog.Logger, every time.Duration, jobs ...
 			if ctx.Err() != nil {
 				return
 			}
-			if err := job.Run(ctx, now); err != nil && ctx.Err() == nil {
+			if err := Guard(func() error { return job.Run(ctx, now) }); err != nil && ctx.Err() == nil {
 				logger.ErrorContext(ctx, "a scheduled job failed", slog.String("job", job.Name), slog.String("error", err.Error()))
 			}
 		}

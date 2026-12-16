@@ -413,7 +413,14 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	work.Go(func() {
 		sched.Run(ctx, logger, time.Minute, jobs(logger, live, db, backups, alerts, desk, registration, adminRoutes.ReadDirectory, telling, p.forward, auditing)...)
 	})
-	work.Go(func() { telling.Follow(ctx) })
+	work.Go(func() {
+		// A panic ends one delivery, and the next wake starts another.
+		for ctx.Err() == nil {
+			if err := sched.Guard(func() error { telling.Follow(ctx); return nil }); err != nil {
+				logger.ErrorContext(ctx, "telling people failed", slog.String("error", err.Error()))
+			}
+		}
+	})
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
 	logger.Info("serving", slog.String("version", build), slog.String("socket", p.socket),
@@ -494,22 +501,9 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 			}
 			return err
 		}},
-		// Once a day, and an hour after a read that failed: a directory that
-		// is down is not asked every minute.
 		{Name: "say whether the certificate for Microsoft 365 is about to end", Run: func(context.Context, time.Time) error {
 			alerts.Set(web.M365CertificateExpiring, registration.Expiring())
 			return nil
-		}},
-		{Name: "read the people of the directories", Run: func(ctx context.Context, now time.Time) error {
-			if now.Before(directory) {
-				return nil
-			}
-			directory = now.Add(24 * time.Hour)
-			_, err := readDirectory(ctx)
-			if err != nil {
-				directory = now.Add(time.Hour)
-			}
-			return err
 		}},
 		{Name: "read the outcome of the last update run", Run: func(context.Context, time.Time) error {
 			// One alert code to a line, for the two alerts that run can raise. A
@@ -517,16 +511,6 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 			notes, err := desk.UpdateNotes()
 			alerts.Set(web.UpdateFailed, err != nil || slices.Contains(notes, web.UpdateFailed))
 			alerts.Set(web.CertificateExpiring, slices.Contains(notes, web.CertificateExpiring))
-			return err
-		}},
-		// The alert follows the last backup, scheduled or by hand: a failure
-		// raises it and the next success clears it.
-		{Name: "back up the database when it is due", Run: func(ctx context.Context, now time.Time) error {
-			var err error
-			if backups.Due(now) {
-				err = backups.Run(ctx, now)
-			}
-			alerts.Set(web.BackupFailed, backups.Failed())
 			return err
 		}},
 		{Name: "remove the safety copies past their seven days", Run: func(_ context.Context, now time.Time) error {
@@ -562,9 +546,37 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 			away = failing
 			return nil
 		}},
-		// After the jobs that close and purge, so that what they did is in
-		// SharePoint within the same minute.
+		// The jobs from here on ask another computer and can take as long as
+		// it does not answer: they come after the ones that do not. SharePoint
+		// is first of them, so that what the jobs that close and purge did is
+		// there within the same minute.
 		{Name: "write the visits to the SharePoint visitor log", Run: auditing.Follow},
+		// Once a day, and an hour after a read that failed: a directory that
+		// is down is not asked every minute.
+		{Name: "read the people of the directories", Run: func(ctx context.Context, now time.Time) error {
+			if now.Before(directory) {
+				return nil
+			}
+			directory = now.Add(24 * time.Hour)
+			_, err := readDirectory(ctx)
+			if err != nil {
+				directory = now.Add(time.Hour)
+			}
+			return err
+		}},
+		// The alert follows the last backup, scheduled or by hand: a failure
+		// raises it and the next success clears it. One that is due while
+		// another runs is that one.
+		{Name: "back up the database when it is due", Run: func(ctx context.Context, now time.Time) error {
+			var err error
+			if backups.Due(now) {
+				if err = backups.Run(ctx, now); errors.Is(err, backup.ErrRunning) {
+					err = nil
+				}
+			}
+			alerts.Set(web.BackupFailed, backups.Failed())
+			return err
+		}},
 		// Last, so that it sees the alerts as the jobs before it left them.
 		{Name: "tell whoever is owed a message", Run: telling.Deliver},
 	}
