@@ -53,9 +53,9 @@
 </body>
 </html>
 {{end}}
-{{/* What the last action came to. For someone who is signed in it lies over
-the window's corner. For someone who is not it stands in the page, over the
-form, where a refused sign-in is looked for. */}}
+{{/* The outcome of the last action. For a signed-in user it floats over the
+corner of the window. For a user who is not signed in it is part of the page,
+above the form, where a user looks for the reason a sign-in failed. */}}
 {{define "said"}}<p class="problem" role="alert">{{.Problem}}</p>
 <p class="ok" role="status">{{.Done}}</p>{{end}}
 {{define "answer"}}

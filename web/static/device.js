@@ -1,18 +1,20 @@
-// The tablet's key. A tablet's enrollment rides in a cookie, and a browser
-// can lose a cookie alone. So the browser also holds a key pair whose private
-// half no script can read out, this one included, and the kiosk's row holds
-// the public half: a signature gets the tablet a new cookie. This module is
-// the script of the page a device that is not enrolled gets. A browser that
-// holds a pair asks for the cookie with it. One that holds none makes one,
-// which the enrolling form sends along with the code.
+// The tablet's key. A tablet's enrollment is stored in a cookie, and a browser
+// can lose that cookie by itself. So the browser also holds a key pair whose
+// private key no script can export, including this one, and the kiosk's row
+// stores the public key. A valid signature gets the tablet a new cookie.
+// This module is the script of the page that a device gets before it is
+// enrolled. A browser that holds a key pair uses it to request the cookie.
+// A browser that holds none generates a pair, and the enrollment form sends
+// the public key along with the enrollment code.
 
-const PATIENCE = 10_000; // before a request is given up
-const AGAIN = 60_000; // between two tries to get the cookie back
+const PATIENCE = 10_000; // request timeout
+const AGAIN = 60_000; // interval between attempts to recover the cookie
 
 const form = document.querySelector('form');
 
-// One request of the one place the pair is kept. IndexedDB takes a key as it
-// is; storage that holds text could only keep one that can be read out.
+// Runs one request against the IndexedDB store that holds the key pair.
+// IndexedDB stores a key object as it is. Storage that holds only text could
+// store only a key that can be exported.
 function kept(mode, ask) {
   return new Promise((resolve, reject) => {
     const open = indexedDB.open('device', 1);
@@ -29,7 +31,7 @@ function kept(mode, ask) {
 const publicKey = async (pair) =>
   new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
 
-// A new page each minute, once the server answers, unless a code is being typed.
+// Reloads the page every minute once the server responds, unless a code is being typed.
 function again(seen = '') {
   setInterval(() => {
     const code = form.elements.code.value;
@@ -40,10 +42,11 @@ function again(seen = '') {
   return true;
 }
 
-// Signs the page's challenge and asks for the cookie, with which the kiosk's
-// page comes up. It answers whether the pair is still a kiosk's: one that is
-// not (the tablet was revoked, the record reset) makes way for a new one.
-// Any other failure is tried again: one try to a page and a minute.
+// Signs the page's challenge and requests the cookie, which brings up the
+// kiosk page. Returns whether the key pair still belongs to a kiosk. A pair
+// that does not (the tablet was revoked, or the record was reset) is replaced
+// by a new one. Any other failure is retried, at most once per page load and
+// once per minute.
 async function recover(pair) {
   if (Date.now() - sessionStorage.getItem('asked') < AGAIN) return again();
   sessionStorage.setItem('asked', Date.now());
@@ -68,5 +71,6 @@ try {
   }
   form.elements.key.value = btoa(String.fromCharCode(...(await publicKey(pair))));
 } catch {
-  // A browser without the means is no error: it has the cookie alone.
+  // A browser that lacks support for the key pair is not an error: it relies
+  // on the cookie alone.
 }

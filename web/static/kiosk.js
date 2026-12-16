@@ -1,6 +1,6 @@
-// The kiosk page: every screen is in the one document, moving between them
-// asks the server for nothing, and a check-in is one request at the end.
-// Nothing a guest types is kept anywhere but in the form.
+// The kiosk page. Every screen is in one document, switching screens makes
+// no request to the server, and a check-in is a single request at the end.
+// Nothing a guest types is stored anywhere except in the form.
 
 const page = document.body.dataset; // the version and NDA id of what the page shows
 const screens = new Map([...document.querySelectorAll('main > section')].map((s) => [s.id, s]));
@@ -13,19 +13,19 @@ const notice = $('#notice');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 // How long a screen waits without a touch before the kiosk starts over, so
-// that the next guest never sees the last one's details. The agreement gets
-// longer: a guest who reads carefully touches nothing while doing so.
+// that the next guest never sees the previous guest's details. The agreement
+// waits longer: a guest who reads carefully touches nothing while reading.
 const IDLE = {
   about: 60_000, expected: 60_000, agreement: 300_000, checkout: 60_000, done: 10_000,
 };
-const POLL = 30_000; // between looks at /healthz
+const POLL = 30_000; // interval between polls of /healthz
 const TRY_AGAIN = 'That did not go through. Please try again.';
 const UNDO = 5_000; // how long the Done screen offers Undo
-const PATIENCE = 10_000; // before a request is given up
-const STALE = 3_600_000; // how old a page gets before it loads itself anew
+const PATIENCE = 10_000; // request timeout
+const STALE = 3_600_000; // page age after which the page reloads itself
 
-// The form's fields as the server names them, in the words that start its
-// reason for refusing one.
+// The form's fields by the names the server uses, with the words that begin
+// the message shown when the server rejects one.
 const FIELDS = {
   name: 'Your name',
   company: 'The company',
@@ -50,8 +50,9 @@ function say(text) {
   notice.hidden = !text;
 }
 
-// The expected guest the form is filled in from, and whether that guest's
-// host answered the US person question ahead: the guest is then not asked.
+// Sets the expected guest the form is filled in from, and whether that
+// guest's host already answered the US person question, in which case the
+// guest is not asked.
 function from(id = '', answered = false) {
   expected = id;
   question.disabled = question.hidden = answered;
@@ -62,17 +63,17 @@ function arm() {
   if (IDLE[current]) idleTimer = setTimeout(startOver, IDLE[current]);
 }
 
-// A touch, a key or a scroll keeps the screen. The Done screen leaves on
-// its own time whatever is touched.
+// A touch, a key press or a scroll restarts the idle timer. The Done screen
+// leaves on its own schedule, whatever is touched.
 function touched() {
   if (current !== 'done') arm();
 }
 
-// What a screen does when it comes up.
+// What each screen does when it is shown.
 const entering = {
   // A form that was filled in for the guest is read first: no keyboard yet.
   about: () => expected || form.elements.name.focus(),
-  // Whoever opens the list has not said yet which entry is theirs.
+  // A guest who opens the list has not yet chosen an entry.
   expected: () => {
     from();
     listNames('expected', '/api/expected', 'guests', fillIn);
@@ -81,7 +82,7 @@ const entering = {
   checkout: () => listNames('checkout', '/api/visits/open', 'visits', checkOut),
 };
 
-// text is what the screen has to say as it comes up, when it has something.
+// text is the notice the screen shows when it comes up, if any.
 function show(name, text = '') {
   const swap = () => {
     for (const [id, section] of screens) {
@@ -111,8 +112,8 @@ function startOver() {
   show('welcome');
 }
 
-// One request. The answer is always an object: ok, the status, and the body
-// when there is one. A request that got no answer has status 0.
+// Makes one request. The result is always an object: ok, the status, and the
+// body if there is one. A request that got no response has status 0.
 async function call(method, path, body) {
   try {
     const response = await fetch(path, {
@@ -129,10 +130,10 @@ async function call(method, path, body) {
   }
 }
 
-// The newest NDA text, put into the page without loading it anew, so that a
-// guest who is partway through keeps what they typed. It comes from the
-// page itself, asked for again: the server has no route for the text alone.
-// It answers whether the page now holds what the server has.
+// Puts the newest NDA text into the page without reloading it, so that a
+// guest who is partway through keeps what they typed. The text comes from a
+// new request for the page itself: the server has no route for the text
+// alone. Returns whether the page now matches what the server has.
 async function renewAgreement() {
   let fresh;
   try {
@@ -144,7 +145,7 @@ async function renewAgreement() {
   }
   const text = fresh.querySelector('#nda');
   if (!text || fresh.body.dataset.version !== page.version) {
-    location.reload(); // the attention page, or another build's page
+    location.reload(); // the attention page, or a page from another build
     return true;
   }
   if (fresh.body.dataset.nda === page.nda) return true;
@@ -158,7 +159,7 @@ async function renewAgreement() {
   return true;
 }
 
-// What to do about a refusal. A kiosk that is no longer enrolled needs the
+// Handles a rejected request. A kiosk that is no longer enrolled needs the
 // page the server would send now, and an NDA text that was replaced needs
 // the new text.
 function problem(result) {
@@ -168,7 +169,7 @@ function problem(result) {
   } else if (reason === 'stale_nda') {
     renewAgreement().then((renewed) => renewed || say(TRY_AGAIN));
   } else if (reason === 'invalid' && FIELDS[result.data.field]) {
-    // An answer given ahead went with its entry: the guest is asked after all.
+    // The host's advance answer went away with its entry: ask the guest after all.
     if (result.data.field === 'us_person') from(expected);
     show('about', `${FIELDS[result.data.field]} ${result.data.message}.`);
   } else if (reason === 'rate_limited') {
@@ -179,10 +180,10 @@ function problem(result) {
 }
 
 // About you, then the agreement. The visit gets its id here, so that a
-// retry of the request sends the same visit and the server stores it once.
-// The same form again is the same visit: Back and Continue is no second one.
-// A guest who is not asked the US person question sends no answer: the
-// server has the one their host gave.
+// retried request sends the same visit and the server stores it only once.
+// The same form submitted again is the same visit: going Back and then
+// Continue does not create a second one. A guest who is not asked the US
+// person question sends no answer: the server uses the one their host gave.
 function proceed() {
   const data = new FormData(form);
   const text = (key) => data.get(key).trim();
@@ -208,8 +209,8 @@ form.addEventListener('submit', (event) => {
   proceed();
 });
 
-// I agree works once the end of the text has been on screen, which is at
-// once when the text fits without scrolling.
+// I agree is enabled once the end of the text has been on screen, which is
+// immediately when the text fits without scrolling.
 let endOfText = null;
 function watchEndOfText() {
   agree.disabled = true;
@@ -229,7 +230,7 @@ function watchEndOfText() {
 
 agree.addEventListener('click', async () => {
   agree.disabled = true;
-  agree.parentElement.inert = true; // no way back while the check-in is out
+  agree.parentElement.inert = true; // no way back while the check-in is pending
   say('');
   const sent = visit;
   const result = await call('PUT', `/api/visits/${sent.id}`, sent.fields);
@@ -244,10 +245,10 @@ agree.addEventListener('click', async () => {
   problem(result);
 });
 
-// A list of people to tap, as the check-out and the I am expected screens
-// show one: first name and last initial, in the server's order, with a
-// search box past twelve. Two open visits with the same label also show
-// when they checked in.
+// Shows a list of people to tap, as on the check-out and I am expected
+// screens: first name and last initial, in the server's order, with a search
+// box when there are more than twelve. When two open visits have the same
+// label, each also shows its check-in time.
 async function listNames(screen, path, key, tap) {
   const parts = ['input', '.names', '.lead'];
   const [search, names, nobody] = parts.map((s) => screens.get(screen).querySelector(s));
@@ -255,7 +256,8 @@ async function listNames(screen, path, key, tap) {
   search.hidden = true;
   nobody.hidden = true;
   const result = await call('GET', path);
-  // Emptied only now: two calls that overlap each fill the list once.
+  // Cleared only after the response, so that two overlapping calls do not
+  // both add their names to the list.
   names.replaceChildren();
   if (current !== screen) return;
   if (!result.ok) {
@@ -295,8 +297,9 @@ for (const search of document.querySelectorAll('input[type=search]')) {
   });
 }
 
-// A tap on a name checks out at once. A visit that someone else closed a
-// moment ago is closed all the same, so the guest gets the same goodbye.
+// A tap on a name checks the guest out immediately. A visit that someone else
+// closed a moment ago is closed all the same, so the guest gets the same
+// goodbye.
 async function checkOut(v) {
   const result = await call('POST', `/api/visits/${v.id}/checkout`);
   if (current !== 'checkout') return;
@@ -309,11 +312,11 @@ async function checkOut(v) {
   }
 }
 
-// I am expected: a tap on a name fills the form in with what the guest's
-// host entered ahead of the visit. The guest reads it over, answers the
-// rest and goes on, and the check-in says which entry it used. A guest
-// whose host answered the US person question too has nothing left to
-// answer, and goes straight to the agreement.
+// I am expected: a tap on a name fills in the form with what the guest's
+// host entered before the visit. The guest reviews it, answers the rest and
+// continues, and the check-in records which entry it used. A guest whose
+// host also answered the US person question has nothing left to answer and
+// goes straight to the agreement.
 async function fillIn(guest) {
   const result = await call('GET', `/api/expected/${guest.id}`);
   if (current !== 'expected') return;
@@ -367,13 +370,14 @@ for (const type of ['pointerdown', 'keydown', 'input']) {
 }
 addEventListener('scroll', touched, { passive: true, capture: true }); // a scroll does not bubble
 
-// The kiosk asks which build, look and NDA text the server has. While nobody is
-// using it, it loads itself anew when one of them is not what it shows, or when
-// the page is an hour old: the names it suggests came with the page. While
-// a guest is partway through, only a new NDA text is brought in, in place.
+// The kiosk polls for the build, look and NDA text the server has. While
+// nobody is using it, it reloads when one of them differs from what it shows,
+// or when the page is an hour old, because the names it suggests came with
+// the page. While a guest is partway through, only a new NDA text is loaded,
+// in place.
 setInterval(async () => {
-  // A server that answers with a problem of its own says nothing about what
-  // this page should show: the page stays, and asks again.
+  // An error response says nothing about what this page should show: the
+  // page stays, and polls again.
   const { ok, data } = await call('GET', '/healthz');
   if (!ok || !data?.version) return;
   // Another build, or another look: its colors, or the name on Welcome.

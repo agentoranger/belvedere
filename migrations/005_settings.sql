@@ -1,7 +1,7 @@
--- The sites, which an Administrator keeps on the Sites page. A site is a
--- building: its code, which visits, tablets and a Host's sites name, the
--- name people know it by, and the time zone its day is counted in. The
--- first site by position is the one whose clock a backup schedule is read on.
+-- The sites, which an Administrator manages on the Sites page. A site is a
+-- building. A row holds its code (which visits, tablets and a Host's site
+-- list refer to), its display name, and the time zone that defines its day.
+-- The backup schedule uses the time zone of the first site by position.
 CREATE TABLE site (
   code     TEXT PRIMARY KEY,
   name     TEXT NOT NULL,
@@ -9,9 +9,9 @@ CREATE TABLE site (
   position INTEGER NOT NULL
 ) STRICT, WITHOUT ROWID;
 
--- What else an Administrator sets on a page of the staff side: the
--- organization's name, the public address, the retention period, the look.
--- A key that has no row is a setting nobody decided yet.
+-- The other settings an Administrator sets on the staff pages, such as the
+-- organization's name, the public address, the retention period and the
+-- appearance. A key with no row is a setting that has not been set yet.
 CREATE TABLE setting (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL

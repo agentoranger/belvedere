@@ -1,7 +1,7 @@
 -- Everyone who may sign in to the staff pages: an Administrator or a Host.
--- A person comes from one of three sources. `subject` is that source's own
--- name for them: a local account's sign-in name, the subject of an Entra ID
--- token, a directory entry's objectGUID.
+-- Each person comes from one of three sources. `subject` is the identifier
+-- that source uses for the person: a local account's sign-in name, the
+-- subject of an Entra ID token, or a directory entry's objectGUID.
 CREATE TABLE user (
   id          INTEGER PRIMARY KEY,
   source      TEXT NOT NULL,
@@ -31,6 +31,6 @@ CREATE TABLE user_site (
   PRIMARY KEY (user_id, site)
 ) STRICT, WITHOUT ROWID;
 
--- A session names its user. One without belongs to a release that had no
--- users, and no longer signs anyone in.
+-- The user a session belongs to. A session without one was created by a
+-- release that had no users, and is no longer valid for sign-in.
 ALTER TABLE admin_session ADD COLUMN user_id INTEGER REFERENCES user (id) ON DELETE CASCADE;

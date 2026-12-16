@@ -1,7 +1,8 @@
--- The first schema. Migrations only add: nothing here is ever renamed,
--- dropped or retyped by a later file.
+-- The initial schema. Migrations only add to the schema: a later migration
+-- never renames, drops or changes the type of anything defined here.
 
--- Every NDA text ever published. A visit points at the text it agreed to.
+-- Every NDA text ever published. Each visit references the text the guest
+-- agreed to.
 CREATE TABLE nda_version (
   id           INTEGER PRIMARY KEY,
   body         TEXT NOT NULL,
@@ -10,8 +11,8 @@ CREATE TABLE nda_version (
   published_by TEXT NOT NULL
 ) STRICT;
 
--- Enrolled tablets. A row is made by an admin with a one-time code; the
--- tablet trades the code for a token, of which only the hash is kept.
+-- Enrolled tablets. An Administrator creates a row with a one-time code. The
+-- tablet exchanges the code for a token, and only the token's hash is stored.
 CREATE TABLE kiosk (
   id              INTEGER PRIMARY KEY,
   site            TEXT NOT NULL,
@@ -27,8 +28,8 @@ CREATE TABLE kiosk (
 CREATE UNIQUE INDEX kiosk_token ON kiosk (token_hash) WHERE token_hash IS NOT NULL;
 CREATE UNIQUE INDEX kiosk_code ON kiosk (code_hash) WHERE code_hash IS NOT NULL;
 
--- The personal data of one visit: written once at check-in, deleted once by
--- the retention purge. The salt goes with it.
+-- The personal data of one visit: written once at check-in and deleted once
+-- by the retention purge. The salt is deleted with it.
 CREATE TABLE visitor_detail (
   visit_id  TEXT PRIMARY KEY,
   salt      TEXT NOT NULL,
@@ -40,9 +41,9 @@ CREATE TABLE visitor_detail (
   us_person INTEGER NOT NULL CHECK (us_person IN (0, 1))
 ) STRICT, WITHOUT ROWID;
 
--- The append-only log. A visit is its events. The order of the columns from
--- seq to replaced_head, after prev_hash, is the order of the canonical
--- serialization (internal/visit/canonical.go).
+-- The append-only log. A visit consists of its events. The canonical
+-- serialization (internal/visit/canonical.go) writes prev_hash first, then
+-- the columns from seq to replaced_head in the order they have here.
 CREATE TABLE event (
   seq            INTEGER PRIMARY KEY,
   visit_id       TEXT,
@@ -57,11 +58,11 @@ CREATE TABLE event (
   row_hash       TEXT NOT NULL
 ) STRICT;
 
--- One check-in per visit id: this is what makes a repeated check-in harmless.
+-- One check-in per visit id. This index makes a repeated check-in harmless.
 CREATE UNIQUE INDEX event_check_in ON event (visit_id) WHERE type = 'check_in';
 CREATE INDEX event_visit ON event (visit_id, seq);
 
--- Signed-in admins. No visit history.
+-- Sessions of signed-in admins. They hold no visit history.
 CREATE TABLE admin_session (
   id_hash      TEXT PRIMARY KEY,
   user         TEXT NOT NULL,

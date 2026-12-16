@@ -1,6 +1,7 @@
 -- Guests a Host entered ahead of their visit. A row is not part of the
--- record and not in the chain: it is a form filled in early. The check-in
--- that uses it removes it, and so does the day after its own.
+-- record and not in the hash chain: it is a form filled in early. The
+-- check-in that uses a row deletes it; otherwise it is deleted on the day
+-- after its visit day.
 CREATE TABLE expected_guest (
   id         TEXT PRIMARY KEY,
   site       TEXT NOT NULL,

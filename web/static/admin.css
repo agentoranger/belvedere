@@ -1,7 +1,7 @@
-/* The staff pages. Every color, corner and shadow here is one of the
-   theme's custom properties, which the server writes in front of this
-   file: an Administrator's palette reaches every rule. The one thing here
-   with colors of its own is the QR code, which a camera has to read. */
+/* The staff pages. Every color, corner radius and shadow here is one of the
+   theme's custom properties, which the server prepends to this file, so an
+   Administrator's palette applies to every rule. The only element with its
+   own colors is the QR code, which a camera has to read. */
 
 *,
 *::before,
@@ -60,7 +60,7 @@ code {
   overflow-wrap: anywhere;
 }
 
-/* An icon's size. Its colors are the theme's. */
+/* An icon's size. Its colors come from the theme. */
 .icon {
   flex: none;
   inline-size: 1.35rem;
@@ -107,8 +107,8 @@ code {
   }
 }
 
-/* The application's logo is shown as it was drawn: nothing of the look is
-   applied to it, and the look's mode chooses between its two drawings. */
+/* The application's logo is shown as it was drawn: no styling of the look is
+   applied to it, and the look's mode selects one of its two versions. */
 .belvedere {
   display: block;
   inline-size: auto;
@@ -172,9 +172,9 @@ code {
   padding-block-start: .8rem;
   border-block-start: 1px solid var(--line);
 
-  /* A track is as wide as the longest word in it unless what lies in it may
-     be narrower: without this a long name is never cut short, and the
-     navigation scrolls sideways. */
+  /* A grid track is at least as wide as the longest word in it unless its
+     items may shrink. Without this rule a long name is never truncated, and
+     the navigation scrolls sideways. */
   & > * {
     min-inline-size: 0;
   }
@@ -199,22 +199,23 @@ code {
   margin-block-end: 1.2rem;
 }
 
-/* A page fills the window beside the navigation, up to a width past which
-   a table's columns drift apart. Running text keeps to a line a person
-   reads comfortably, however wide its card is. */
+/* A page fills the window beside the navigation, up to a maximum width
+   beyond which a table's columns spread too far apart. Running text keeps
+   a comfortable line length, however wide its card is. */
 main,
 .cards {
   display: grid;
-  /* The one column is as wide as the page and no wider, whatever a card
-     holds. */
+  /* The single column is as wide as the page and no wider, whatever a card
+     contains. */
   grid-template-columns: minmax(0, 1fr);
   gap: 1.1rem;
   max-inline-size: 112rem;
 }
 
-/* A form of several cards flows them into two columns where there is room:
-   a card goes under the one before it until the columns are level, so that a
-   short card leaves no hole beside a tall one. Its Save lies below them all. */
+/* A form with several cards flows them into two columns where there is
+   room. Each card goes under the previous one until the columns are
+   balanced, so that a short card leaves no gap beside a tall one. The
+   form's Save button is below all of them. */
 .flow {
   columns: 2 28rem;
   column-gap: 1.1rem;
@@ -285,7 +286,7 @@ p.note,
   max-inline-size: 78rem;
 }
 
-/* What a page has to say before anything else. */
+/* Alerts and notices, which a page shows before anything else. */
 
 .alert,
 .notice,
@@ -330,12 +331,12 @@ p.note,
   margin-block: .4rem;
 }
 
-/* What a page says of the last thing done is the layout's to say, once for
-   every page, and has its place whether it says anything or not. It lies
-   over the window's corner and not in the page: it is in sight wherever
-   the page is read, and moves nothing when it comes. It goes by itself
-   after a quarter of a minute, which waits while the pointer rests on it.
-   What is to stay is said inside the page. */
+/* The notice about the outcome of the last action belongs to the layout,
+   once for every page, and is present whether it is empty or not. It floats
+   over the corner of the window, not inside the page, so it is visible
+   wherever the page is scrolled to and moves nothing when it appears. It
+   hides itself after 15 seconds, and the timer pauses while the pointer
+   rests on it. A message that must stay is shown inside the page. */
 .problem:empty,
 .ok:empty {
   display: none;
@@ -362,19 +363,19 @@ body > .ok {
   }
 }
 
-/* What the layout says above every page is one box of the page, and lies
-   as if it were none. */
+/* The layout's notices above every page are wrapped in one element, which
+   takes no part in the layout itself. */
 .said {
   display: contents;
 }
 
-/* A form that is sent as its fields change needs its button only where no
-   script runs. */
+/* A form that is submitted when its fields change needs its button only
+   where the script does not run. */
 .scripted [data-now] > button {
   display: none;
 }
 
-/* A form whose answer has yet to come. */
+/* A form waiting for the response to its submission. */
 form[aria-busy] {
   cursor: progress;
 
@@ -384,7 +385,7 @@ form[aria-busy] {
   }
 }
 
-/* Forms: a label stands above its field. */
+/* Forms: a label sits above its field. */
 
 label {
   display: grid;
@@ -425,8 +426,8 @@ textarea {
   }
 }
 
-/* A list that opens is drawn as the other fields are, in every browser,
-   with an arrow of the theme's own: two halves of a triangle. */
+/* A drop-down list is drawn like the other fields in every browser, with an
+   arrow in the theme's colors made of two halves of a triangle. */
 select {
   padding-inline-end: 2.1rem;
   appearance: none;
@@ -453,8 +454,8 @@ input[type="radio"] {
   padding: 0;
   accent-color: var(--accent);
 
-  /* A box has no edge of its own to turn to the accent, as a field has, so
-     its ring is the accent itself. */
+  /* A checkbox has no border of its own that can change to the accent, as a
+     field has, so its focus ring uses the accent itself. */
   &:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
@@ -470,8 +471,8 @@ input[type="file"] {
   padding: .35rem;
 }
 
-/* A choice is its box and its words on a line, and what explains it on the
-   line below, under the words. */
+/* A choice is its box and its label on one line, with its explanation on the
+   line below, under the label. */
 label.choice {
   display: flex;
   flex-wrap: wrap;
@@ -481,7 +482,7 @@ label.choice {
   font-size: 1rem;
   font-weight: 400;
 
-  /* Words longer than the line wrap beside the box, not under it. */
+  /* A label longer than the line wraps beside the box, not under it. */
   &:not(:has(> small)) {
     flex-wrap: nowrap;
   }
@@ -516,8 +517,8 @@ legend {
   }
 }
 
-/* A wide form takes its card's width: its fieldsets and grids fill it, and a
-   single field keeps to a width that suits what is typed into it. */
+/* A wide form uses its card's full width: its fieldsets and grids fill it,
+   and a single field keeps a width that suits what is typed into it. */
 .stack.wide {
   max-inline-size: none;
 
@@ -535,7 +536,7 @@ legend {
   }
 }
 
-/* A choice of a few short words, the days of a week, takes narrower columns. */
+/* Choices with short labels, such as the days of a week, use narrower columns. */
 .fields.short {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.5rem), 1fr));
 }
@@ -589,8 +590,9 @@ button,
   }
 }
 
-/* What cannot be used here and now stays in its place, so that every row of
-   a table has the same controls, and says so by its look. */
+/* A control that cannot be used right now stays in place, so that every row
+   of a table has the same controls, and its style shows that it is
+   disabled. */
 button:disabled,
 input:disabled,
 select:disabled {
@@ -607,8 +609,8 @@ select:disabled:hover {
   border-color: transparent;
 }
 
-/* The one thing a card is for. Its icon is drawn in the button's own
-   color, since the accent is what it lies on. */
+/* The main action of a card. Its icon is drawn in the button's text color,
+   because the button's background is the accent. */
 .primary {
   border-color: var(--accent);
   color: var(--on-accent);
@@ -636,8 +638,8 @@ button.danger {
   }
 }
 
-/* The one button of a card that replaces what cannot be brought back is
-   filled, and red whatever the accent is. */
+/* A card's main button, when it replaces something that cannot be restored,
+   is filled and red, whatever the accent is. */
 .primary.danger {
   border-color: var(--danger);
   color: var(--on-danger);
@@ -695,8 +697,9 @@ th {
   text-transform: uppercase;
 }
 
-/* A row of a table is one line: a heading, a name, a time and a status do
-   not wrap. The one column that holds running text may, and says so. */
+/* A table row is one line: a heading, a name, a time and a status do not
+   wrap. The one column that holds running text may wrap, and is marked with
+   the text class. */
 th,
 td {
   white-space: nowrap;
@@ -706,7 +709,7 @@ td.text {
   min-inline-size: 12rem;
   white-space: normal;
 
-  /* A hash is the longest thing a row holds. */
+  /* A hash is the longest value in a row. */
   & code {
     font-size: .8em;
   }
@@ -719,7 +722,8 @@ tbody tr:last-child td {
 tbody tr:hover {
   background: var(--field);
 
-  /* A field is drawn in the same color, and keeps an edge on such a row. */
+  /* A field has the same background color, so it gets a border on a
+     hovered row. */
   & :is(input, select, .pick) {
     border-color: var(--line);
   }
@@ -751,7 +755,7 @@ td small {
   color: var(--muted);
 }
 
-/* A table whose rows all hold the same controls, each on one line. */
+/* A table whose rows all have the same controls, each row on one line. */
 .even td {
   & form {
     flex-wrap: nowrap;
@@ -767,8 +771,9 @@ td small {
   }
 }
 
-/* The facts under an account's name, with a dot after each but the last.
-   Each is a box, so that a line breaks only between two of them. */
+/* The details under an account's name, with a dot after each except the
+   last. Each is an inline block, so a line breaks only between two of
+   them. */
 .facts span {
   display: inline-block;
 
@@ -779,8 +784,9 @@ td small {
 }
 
 /* The Users table fits a 1366 pixel window without scrolling sideways. Its
-   fields are narrower than those of other tables, the facts under a name
-   wrap between two of them, and the last column's buttons end at one edge. */
+   fields are narrower than those of other tables, the details under a name
+   wrap only between two details, and the last column's buttons are aligned
+   to its end edge. */
 .users {
   & .facts span,
   & .tag {
@@ -805,9 +811,9 @@ td small {
   anchor-name: --pick;
 }
 
-/* A panel holds a form on each line: a field under its label, then its
-   button. It opens under its button and extends toward the row's start, as
-   its button is at the row's end. */
+/* A panel holds a form on each line: a field under its label, then the
+   form's button. The panel opens below the button that opens it and extends
+   toward the start of the row, because that button is at the row's end. */
 .menu.panel {
   position-area: block-end span-inline-start;
   inline-size: 21rem;
@@ -837,10 +843,11 @@ td small {
   }
 }
 
-/* Several of a list, chosen in a list that opens: a button that looks like a
-   field, and the list it opens, which the browser lays over the page beside
-   the button and closes at a click anywhere else. The button's words are the
-   server's, so a list that was changed and is not yet saved says so. */
+/* A multiple-choice drop-down: a button that looks like a field, and the
+   list it opens, which the browser shows over the page beside the button and
+   closes on a click anywhere else. The button's text is rendered by the
+   server from the saved state, so the stylesheet marks a list that was
+   changed and not yet saved. */
 td:has(> .pick, .opens) {
   anchor-scope: --pick;
 }
@@ -876,7 +883,7 @@ td:has(> .pick, .opens) {
   }
 }
 
-/* A choice in a table's row that differs from what is stored. */
+/* A selection in a table row that differs from the saved value. */
 td > select:has(option:checked:not([selected])) {
   border-color: var(--accent);
 }
@@ -910,8 +917,8 @@ dl {
   gap: .5rem 1.2rem;
 }
 
-/* A run that is under way is said where its start is, in the one strong
-   color of the page, so that nothing moves when it begins or ends. */
+/* A run in progress is shown in place of its start time, in the page's one
+   strong color, so that nothing moves when the run begins or ends. */
 .running {
   color: var(--danger);
 }
@@ -984,8 +991,8 @@ dd {
   }
 }
 
-/* The steps of a task in another product: each a title and, a line each,
-   the way there in that product's own names. */
+/* The steps of a task in another product: each step has a title, then one
+   line per part of the navigation path, in that product's own labels. */
 .guide {
   display: grid;
   gap: .75rem;
@@ -1007,8 +1014,8 @@ dd {
   }
 }
 
-/* What a thing is made of, as a tree: the thing, and under it a line for
-   each part, its columns level with those of the parts beside it. */
+/* An item and its parts, drawn as a tree: the item, and under it one line
+   per part, with its columns aligned with those of the other parts. */
 .tree {
   & ul {
     display: grid;
@@ -1029,7 +1036,7 @@ dd {
     font-size: .93rem;
     white-space: nowrap;
 
-    /* The branch to a part, and the trunk on to the next one. */
+    /* The branch line to a part, and the trunk line down to the next one. */
     &::before {
       position: absolute;
       inset-block: 0 50%;
@@ -1055,10 +1062,11 @@ dd {
   }
 }
 
-/* The pages' own pieces. */
+/* Elements specific to particular pages. */
 
-/* The NDA text as the tablet shows it: the same box, and the same lines, so
-   that what an Administrator reads here is what a guest reads there. */
+/* The NDA text as the tablet shows it, in the same box and with the same
+   line breaks, so that an Administrator reads here what a guest reads on
+   the kiosk. */
 .nda {
   max-block-size: 28rem;
   padding: 1rem 1.25rem;
@@ -1076,8 +1084,9 @@ dd {
   }
 }
 
-/* What a run wrote as it went, as a terminal would show it, with its newest
-   line in view: a column laid out from its end keeps its scroll there. */
+/* A run's output as it is written, shown as a terminal would show it, with
+   the newest line in view: a column laid out from its end keeps its scroll
+   position there. */
 .output {
   display: flex;
   flex-direction: column-reverse;
@@ -1112,7 +1121,7 @@ code.key {
   letter-spacing: .06em;
 }
 
-/* A QR code is dark on light whatever the look, or no camera reads it. */
+/* A QR code is dark on light whatever the look, or cameras cannot read it. */
 .qr {
   inline-size: 11rem;
   block-size: 11rem;
@@ -1151,7 +1160,7 @@ code.key {
   }
 }
 
-/* One palette shown in a box, whatever the page's own is. */
+/* A sample of one palette in a box, independent of the page's own palette. */
 .sample {
   color: var(--ink);
   background: var(--surface);
@@ -1182,11 +1191,11 @@ code.key {
   }
 }
 
-/* The sign-in, and every page shown to someone who is not signed in: the
-   page, a form's width and with no card around it, and beside it the
-   application's picture. Each has half the window. The colors here are the
-   application's own, which the server writes for a page that holds this
-   class, in the mode and with the corners an Administrator chose. */
+/* The sign-in page, and every page shown to a user who is not signed in:
+   the page content, one form wide and without a card around it, and beside
+   it the application's picture. Each takes half the window. The colors are
+   the application's own, which the server sets for a page with this class,
+   in the mode and with the corner radii an Administrator chose. */
 
 .door {
   display: grid;
@@ -1202,8 +1211,8 @@ code.key {
     padding: 3rem clamp(1.3rem, 6.4vw, 2.5rem);
   }
 
-  /* The picture bears the logo, so the logo stands only where the picture
-     does not. */
+  /* The picture includes the logo, so the logo is shown only where the
+     picture is not. */
   & picture {
     display: none;
   }
@@ -1247,9 +1256,9 @@ code.key {
     }
   }
 
-  /* A field here lies on the page itself: it is the surface, with an edge
-     of its own. Under 16 pixels a phone's browser enlarges the page to type
-     into it. */
+  /* A field here sits directly on the page, so it uses the surface color
+     and has its own border. With a font size under 16 pixels, a phone's
+     browser zooms the page in when the field is focused. */
   & input {
     min-block-size: 3.2rem;
     background: var(--surface);
@@ -1282,10 +1291,9 @@ code.key {
   }
 }
 
-/* The picture is given the whole of its half. A drawing keeps its shape in
-   whatever box it is given and lies in the middle of it, so all of it
-   shows, and this one paints its own ground past its edges: no color is
-   named here. */
+/* The picture fills its half of the window. An SVG drawing keeps its aspect
+   ratio in any box and is centered in it, so all of it shows. This drawing
+   paints its own background beyond its edges, so no color is set here. */
 .art {
   position: relative;
 
@@ -1297,8 +1305,9 @@ code.key {
   }
 }
 
-/* A window too narrow or too low for the picture: the logo stands over the
-   page, which begins at the top, where a keyboard leaves it in reach. */
+/* A window too narrow or too short for the picture: the logo is shown above
+   the page content, which starts at the top, where an on-screen keyboard
+   does not cover it. */
 
 @media (width < 55rem), (height <= 35rem) {
   .door {
@@ -1328,7 +1337,7 @@ code.key {
   }
 }
 
-/* A narrow window: the navigation lies across the top. */
+/* A narrow window: the navigation runs across the top. */
 
 @media (max-width: 56rem) {
   .app {
@@ -1361,7 +1370,7 @@ code.key {
 /* The record of a visit prints as a document. */
 
 @media print {
-  /* Paper has no way to scroll: a row takes the lines it needs. */
+  /* Paper cannot scroll, so a row wraps onto as many lines as it needs. */
   th,
   td {
     white-space: normal;
@@ -1396,8 +1405,8 @@ code.key {
   }
 }
 
-/* An uploaded logo or background as it is in use, on the palette it is
-   shown on. */
+/* An uploaded logo or background as it is used, on the palette it is shown
+   on. */
 .media {
   padding: 1rem;
   border: 1px solid var(--line);
@@ -1420,9 +1429,9 @@ code.key {
   margin-inline-start: .5rem;
 }
 
-/* What only the script can do is offered only where it runs. A Copy button
-   is small beside the value it copies, and in a row of buttons it is one of
-   them. */
+/* A feature that needs the script is shown only where the script runs. A
+   Copy button is small beside the value it copies, and full size in a row
+   of buttons. */
 [data-copy] {
   display: none;
 
@@ -1443,8 +1452,8 @@ code.key {
   }
 }
 
-/* The one question the script asks before a button that cannot be taken
-   back does its work. */
+/* The confirmation dialog the script shows before a button whose action
+   cannot be undone takes effect. */
 dialog {
   max-inline-size: min(30rem, calc(100vw - 2rem));
   padding: 1.25rem 1.35rem;
@@ -1469,8 +1478,8 @@ dialog {
 }
 
 /* A source that is switched off keeps its fields, and so does the list of
-   suites while TLS 1.2 is off: they are saved all the same, and shown as
-   what they are, not in use. */
+   cipher suites while TLS 1.2 is off. The fields are still saved, and are
+   dimmed to show that they are not in use. */
 .switched:has(> label.choice:first-of-type > input:not(:checked)) > label:not(.choice),
 .stack:not(:has(option[value="other"]:checked)) > fieldset.other,
 form:has(input[name="tls"][value="1.3"]:checked) .card:has(input[name="suite"]) > label {

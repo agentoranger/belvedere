@@ -1,12 +1,12 @@
 /* The kiosk page and its attention page. Written for current Chrome on the
    managed tablet. */
 
-/* The colors and the corners are the theme's: its rules stand in front of
-   this file when it is served. */
+/* The colors and the corner radii come from the theme: its rules are
+   prepended to this file when it is served. */
 :root {
   --radius: calc(var(--corner) * 1.2);
   --tap: 2.75rem;
-  /* A name of one long word breaks where it must, and widens nothing. */
+  /* A long single-word name breaks where it must, and widens nothing. */
   overflow-wrap: anywhere;
   font-family: system-ui, sans-serif;
   font-size: clamp(1.125rem, 0.9rem + 0.9vmin, 1.5rem);
@@ -20,7 +20,7 @@
   margin: 0;
 }
 
-/* What is hidden is not shown, whatever its own rule lays it out as. */
+/* A hidden element stays hidden, whatever display its own rule sets. */
 [hidden] {
   display: none !important;
 }
@@ -38,9 +38,9 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
-/* A tablet lying on its side in a browser's tab leaves a screen some 620
-   pixels of height: every screen but the agreement and a long list of names
-   is whole in them, with nothing to scroll. */
+/* A tablet in landscape, with the page in a browser tab, has a viewport
+   about 620 pixels high. Every screen except the agreement and a long list
+   of names fits in that height, with nothing to scroll. */
 main {
   display: grid;
   min-block-size: 0;
@@ -80,8 +80,8 @@ small,
   color: var(--muted);
 }
 
-/* An icon is drawn in the color of the words beside it, and its second
-   color is the accent. On the accent itself that would not show. */
+/* An icon is drawn in the color of the text beside it, and its second
+   color is the accent. On an accent background the accent would not show. */
 .icon {
   flex: none;
   inline-size: 1.5em;
@@ -135,8 +135,8 @@ button,
   gap: 1rem;
 }
 
-/* The logo is the Administrator's own file, shown as it is: nothing of
-   the look is applied to it. */
+/* The logo is the file the Administrator uploaded, shown as it is: no
+   styling of the look is applied to it. */
 .logo {
   display: block;
   inline-size: auto;
@@ -146,8 +146,9 @@ button,
   object-fit: contain;
 }
 
-/* A background lies behind every screen, and each screen is then a card
-   on it, so that the words are read on the surface they were chosen for. */
+/* A background image sits behind every screen, and each screen is then a
+   card on it, so that the text is read on the surface its colors were chosen
+   for. */
 .backdrop {
   position: fixed;
   inset: 0;
@@ -157,17 +158,19 @@ button,
   object-fit: cover;
 }
 
-/* Nothing lies behind the screens unless the look's data names a color:
-   its rule stands in front of this file, and this one gives way to it. */
+/* The backdrop is transparent unless the look's data sets a color. That rule
+   is prepended to this file, and this zero-specificity default yields to
+   it. */
 :where(:root) {
   --backdrop: transparent;
 }
 
 .backed {
-  /* A solid color is the look's data, as its palettes are. */
+  /* A solid background color is part of the look's data, like its
+     palettes. */
   background: var(--backdrop);
 
-  /* A card has an edge of its own, so less of the window's lies around it. */
+  /* A card has its own edge, so it needs less margin from the window. */
   & main {
     padding-block: clamp(0.5rem, 2vmin, 3rem);
   }
@@ -227,8 +230,9 @@ form {
   padding: 0.25rem;
 }
 
-/* The guest's form is two fields wide where the screen is, and one where it
-   is not. What is no single field takes the whole width. */
+/* The guest's form has two columns where the screen is wide enough, and one
+   where it is not. Anything that is not a single field spans the full
+   width. */
 #about form {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
@@ -267,10 +271,10 @@ input:not([type="radio"]) {
   }
 }
 
-/* A screen's title, and beside it what the screen offers in place of its
-   form: I am expected, after its one line of what it is for. The title
-   stands over the fields' own edge: a form keeps room for the ring of the
-   field that has the keyboard. */
+/* A screen's title, with the alternative to the screen's form beside it:
+   I am expected, after a one-line explanation of it. The title is aligned
+   with the edge of the fields, which are inset because the form keeps room
+   for the focus ring of the field that has the keyboard. */
 header {
   display: flex;
   flex-wrap: wrap;
@@ -298,9 +302,10 @@ header {
   }
 }
 
-/* The question and its two answers are one line. A legend is laid out with
-   what follows it only where it floats: otherwise it is drawn into the
-   fieldset's upper edge, and the answers would stand under it. */
+/* The question and its two answers are on one line. A legend is laid out
+   together with the content after it only when it floats. Otherwise it is
+   drawn into the fieldset's top border, and the answers would sit below
+   it. */
 fieldset {
   display: flex;
   flex-wrap: wrap;
@@ -362,7 +367,8 @@ legend {
     margin-block-end: 0.75em;
   }
 
-  /* The mark at the end of the text: I agree works once it was on screen. */
+  /* The marker at the end of the text: I agree is enabled once it has been
+     on screen. */
   & #nda-end {
     display: block;
     block-size: 1px;
@@ -412,13 +418,13 @@ legend {
   border-radius: var(--radius);
   background: var(--surface);
   text-align: center;
-  /* It lies over the screen's lower edge, where the buttons are: a tap goes
-     through it to whatever is underneath. */
+  /* The notice covers the bottom of the screen, where the buttons are, so a
+     tap passes through it to whatever is underneath. */
   pointer-events: none;
 }
 
-/* The site's code lies in the window's corner, outside the screens, and
-   takes no height from them. */
+/* The site's code sits in the corner of the window, outside the screens,
+   and takes no height from them. */
 footer {
   position: fixed;
   inset-block-end: 0;
@@ -429,9 +435,10 @@ footer {
   pointer-events: none;
 }
 
-/* The page that enrolls a tablet is the application's own: its logo, shown
-   as it was drawn, its colors, which the theme writes for a page that holds
-   .door, and one field for the code, in letters that are told apart. */
+/* The page that enrolls a tablet uses the application's own branding: its
+   logo, shown as it was drawn; its colors, which the theme sets for a page
+   that contains .door; and one field for the code, in characters that are
+   easy to tell apart. */
 .door section {
   inline-size: min(100%, 26rem);
   text-align: center;
@@ -453,8 +460,8 @@ input[name="code"] {
   text-transform: uppercase;
 }
 
-/* A screen follows another in a short fade. The script starts none where
-   the device asks for less motion. */
+/* Screens change with a short fade. The script starts no transition when
+   the device prefers reduced motion. */
 ::view-transition-old(root),
 ::view-transition-new(root) {
   animation-duration: 160ms;

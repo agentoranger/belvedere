@@ -1,25 +1,27 @@
-// The staff pages' one script. Every page is whole without it, and the
-// server knows no other kind: a post is answered by a whole page. The script
-// makes the page that asked into the one that answers, where it stands, so
-// that nothing moves that did not change. The rest is asked for by attribute.
+// The single script of the staff pages. Every page works fully without it,
+// and the server renders only full pages: it responds to a POST with a full
+// page. The script updates the current page in place to match the response,
+// so that nothing moves that did not change. Other behavior is enabled per
+// element by attribute:
 //
-//   data-live="5"    the element is asked for again every five seconds
-//   data-tail        and its text only grows: what is new is added at its end
-//   data-confirm     a button's question, asked before its form is sent
-//   data-copy="id"   a button that copies the text of that element
-//   data-guard       a form whose changes are not left behind unasked
-//   data-now         a form that is sent as soon as a field of it changes
+//   data-live="5"    the element is polled every five seconds
+//   data-tail        its text only grows: new text is appended at the end
+//   data-confirm     a button's confirmation question, asked before its form is submitted
+//   data-copy="id"   a button that copies the text of the element with that id
+//   data-guard       a form with unsubmitted changes is not left without confirmation
+//   data-now         a form that is submitted as soon as one of its fields changes
 
-// A page says by this class what only the script can do.
+// The stylesheet uses this class for what only works with the script.
 document.documentElement.classList.add('scripted');
 
 const live = () => document.querySelectorAll('[data-live][id]');
 const dialog = () => document.querySelector('dialog');
 const read = async (answer) => new DOMParser().parseFromString(await answer.text(), 'text/html');
 
-// The forms something was typed into that was not sent. One that asks to be
-// guarded is not left behind unasked: by a link, by the window's close, or
-// by another form's post, which is then the browser's to send and to ask of.
+// The forms with typed input that was not submitted. A form marked data-guard
+// is not left without confirmation: not by a link, not by closing the window,
+// and not by submitting another form. In the last case the script leaves the
+// submission to the browser, which asks for the confirmation.
 const touched = new WeakSet();
 const unsent = (but) =>
   [...document.forms].some((form) => form !== but && touched.has(form) && 'guard' in form.dataset);
@@ -28,11 +30,12 @@ document.addEventListener('input', (event) => event.target.form && touched.add(e
 document.addEventListener('change', ({ target }) =>
   target.form?.hasAttribute('data-now') && target.form.requestSubmit());
 
-// renew makes an element what the server's is and touches nothing that is
-// so already: a box keeps its place, a button the cursor, a form what was
-// typed into it. Children that are the same at either end stay. Between
-// them, as many are renewed one for one, and any other number is replaced.
-// A form that was typed into and differs is another form, replaced whole.
+// renew updates an element to match the server's version and leaves alone
+// everything that already matches: a box keeps its scroll position, a button
+// keeps the focus, and a form keeps what was typed into it. Matching children
+// at the start and the end stay. Between them, if both sides have the same
+// number of children, each is renewed one for one; otherwise they are
+// replaced. A form that was typed into and differs is replaced whole.
 function renew(old, now) {
   if (!now) return old.remove();
   if (old.isEqualNode(now)) return;
@@ -57,8 +60,8 @@ function renew(old, now) {
   for (const node of gone) node.remove();
 }
 
-// Text that only grows lies in a box laid out from its end, which keeps to
-// the newest line by itself. A reader who scrolled back keeps their place.
+// Text that only grows sits in a box laid out from its end, which keeps the
+// newest line in view by itself. A reader who scrolled back keeps their place.
 function grow(old, has) {
   const box = old.parentElement;
   const place = box.scrollTop && box.scrollHeight + box.scrollTop;
@@ -67,9 +70,10 @@ function grow(old, has) {
   if (place) box.scrollTop = place - box.scrollHeight;
 }
 
-// show makes the page into another. A new look is added behind the one it
-// replaces, which goes when the new one is there: no moment is without one.
-// What the page says of the last thing done is said anew, for its while.
+// show replaces the page with another. A new stylesheet is inserted after the
+// one it replaces, and the old one is removed once the new one has loaded, so
+// the page is never unstyled. The notice about the last action is inserted
+// again, so that it is shown again for its full duration.
 function show(fresh) {
   const had = [...document.querySelectorAll('link[rel=stylesheet]')].at(-1);
   const has = fresh.querySelector('link[rel=stylesheet]');
@@ -81,10 +85,11 @@ function show(fresh) {
   follow();
 }
 
-// The live elements are the page itself, asked for again at its address:
-// the server has no second way of saying what a page holds. Each is renewed
-// from a copy, since renewing takes what it needs, and one that left the page
-// leaves this one. Once none is left, the whole page is renewed from it.
+// The live elements are polled by requesting the whole page at its URL: the
+// server has no other way to return part of a page. Each element is renewed
+// from a copy, because renew moves the nodes it uses. An element that is no
+// longer in the response is removed from this page. Once no live element is
+// left, the whole page is renewed from the response.
 let due;
 
 function follow() {
@@ -94,15 +99,16 @@ function follow() {
 }
 
 async function look(mine = due) {
-  // Nobody reads a hidden page, and nothing changes under a question.
+  // Nobody reads a hidden page, and nothing changes while a dialog is open.
   if (document.hidden || dialog()?.open) return follow();
   const fresh10s = { cache: 'no-store', signal: AbortSignal.timeout(10_000) };
   const response = await fetch(location.href, fresh10s).catch(() => null);
   const fresh = response && (await read(response).catch(() => null));
-  if (mine !== due) return; // a post was answered meanwhile, and its page stands
-  // No answer, or a server starting again: the next look. A refusal: none.
+  if (mine !== due) return; // a POST completed meanwhile, and its page wins
+  // No response, or a 5xx from a restarting server: poll again. Any other
+  // error status: stop polling.
   if (!fresh || !response.ok) return (!fresh || response.status >= 500) && follow();
-  // Signed out, or another release's page and script: the browser's to show.
+  // Signed out, or a page with another release's script: the browser loads it.
   const script = fresh.querySelector('script')?.getAttribute('src');
   const elsewhere = response.redirected || new URL(script, location).href !== import.meta.url;
   if (elsewhere) return location.replace(response.url);
@@ -112,13 +118,14 @@ async function look(mine = due) {
 
 follow();
 
-// A post is sent from here as the form would send it, and its answer shown
-// in place. A field may bear a form's own names: its attributes are read.
+// A POST form is submitted from here as the browser would submit it, and the
+// response is shown in place. A field's name can shadow a property of the
+// form, so the form's attributes are read instead.
 document.addEventListener('submit', async (event) => {
   const form = event.target;
   if (form.getAttribute('method') !== 'post' || unsent(form)) return;
   event.preventDefault();
-  if (form.hasAttribute('aria-busy')) return; // one answer at a time
+  if (form.hasAttribute('aria-busy')) return; // one request at a time
   const sent = new FormData(form, event.submitter);
   form.setAttribute('aria-busy', 'true');
   try {
@@ -126,19 +133,20 @@ document.addEventListener('submit', async (event) => {
     const response = await fetch(form.getAttribute('action'), { method: 'post', body });
     const fresh = await read(response);
     if (response.redirected) history.replaceState(null, '', response.url);
-    // The form shows what the server answers, not what was typed into it.
+    // The form shows the server's values, not what was typed into it.
     HTMLFormElement.prototype.reset.call(form);
     touched.delete(form);
     show(fresh);
   } catch {
-    // No answer: the page, asked for again, says what holds.
+    // No response: reload the page to show the current state.
     form.removeAttribute('aria-busy');
     location.reload();
   }
 });
 
-// A button that cannot be taken back asks first, in the layout's one
-// dialog, where Cancel comes first: it is what Enter and Escape choose.
+// A button whose action cannot be undone asks for confirmation first, in the
+// layout's single dialog. Cancel is the first button there, because Enter and
+// Escape select it.
 document.addEventListener('click', async (event) => {
   const button = event.target.closest?.('[data-confirm], [data-copy]');
   if (button?.dataset.confirm && button.form.checkValidity()) {
@@ -151,7 +159,7 @@ document.addEventListener('click', async (event) => {
     return asks.showModal();
   }
   const from = document.getElementById(button?.dataset.copy);
-  // Where the browser does not allow it, the text is still there to select.
+  // Where the browser does not allow copying, the text is still there to select.
   const text = from?.value ?? from?.textContent;
   if (!from || (await navigator.clipboard.writeText(text).catch(() => true))) return;
   const label = button.querySelector('span');

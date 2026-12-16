@@ -1,11 +1,11 @@
--- The people of a site: who its tablet suggests as the person a guest is
--- visiting, and who a Host picks as that person for an expected guest. A
--- row is one person as the last read of the site's directory groups found
--- them. person is what makes two rows two people: the user principal name
--- in lower case, which one person has in both directories, and for someone
--- without one the directory and its own name for them. A tablet is given
--- the names of a site's rows and nothing else of them. Each read replaces
--- the site's rows. directory_person is written no longer.
+-- The people of a site: the names its tablet suggests for the person a guest
+-- is visiting, and the people a Host can pick for an expected guest. A row
+-- is one person as found by the last sync of the site's directory groups.
+-- person is the key that tells two people apart: the user principal name in
+-- lower case, which is the same in both directories, or, for a person
+-- without one, the directory plus that directory's identifier for them. A
+-- tablet receives only the name column of a site's rows. Each sync replaces
+-- the site's rows. directory_person is no longer written.
 CREATE TABLE site_person (
   site   TEXT NOT NULL,
   person TEXT NOT NULL,
@@ -19,18 +19,18 @@ CREATE TABLE site_person (
   PRIMARY KEY (site, person)
 ) STRICT, WITHOUT ROWID;
 
--- Until its first read, a site suggests the names it had.
+-- Until its first sync, a site keeps suggesting the names it already had.
 INSERT INTO site_person (site, person, name)
   SELECT site, 'name:' || name, name FROM directory_person;
 
--- The address of someone who may sign in: the directory's for a person of
--- one, and what an Administrator entered for a local account.
+-- The email address of a user: the directory's value for a directory
+-- person, or the address an Administrator entered for a local account.
 ALTER TABLE user ADD COLUMN mail TEXT NOT NULL DEFAULT '';
 
--- The one of the site's people a Host picked as the person an expected
--- guest visits, as they were when the guest was entered. All three are
--- empty where the host's name is nobody's of the site's people: host is
--- then text, as it is in the record.
+-- The person of the site whom a Host picked as the person an expected
+-- guest visits, as that person's row was when the guest was entered. All
+-- three are empty if the host name matches none of the site's people; host
+-- is then free text, as it is in the record.
 ALTER TABLE expected_guest ADD COLUMN host_mail TEXT NOT NULL DEFAULT '';
 ALTER TABLE expected_guest ADD COLUMN host_upn TEXT NOT NULL DEFAULT '';
 ALTER TABLE expected_guest ADD COLUMN host_entra TEXT NOT NULL DEFAULT '';
