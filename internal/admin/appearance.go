@@ -52,10 +52,11 @@ func (h *Handler) appearancePage(w http.ResponseWriter, r *http.Request, user st
 // the form's own choices. A mode is a choice of its own: it changes nothing
 // of the look, and no look changes it.
 func (h *Handler) saveAppearance(w http.ResponseWriter, r *http.Request, user store.User) {
-	theme := h.settings.Get().Theme
+	theme, saved := h.settings.Get().Theme, "Theme saved."
 	save := func() error { return h.settings.SaveTheme(r.Context(), theme) }
 	switch mode, name := r.PostFormValue("mode"), r.PostFormValue("preset"); {
 	case mode != "":
+		saved = "Mode saved."
 		save = func() error { return h.settings.SaveMode(r.Context(), mode) }
 	case name != "":
 		i := slices.IndexFunc(web.Presets, func(p web.Preset) bool { return p.Name == name })
@@ -85,5 +86,5 @@ func (h *Handler) saveAppearance(w http.ResponseWriter, r *http.Request, user st
 	changed(r, "appearance")
 	// The page that answers is already drawn in the new look.
 	h.reply(w, r, http.StatusOK, "appearance", user, h.appearanceData(h.settings.Get().Theme),
-		"Theme saved. Kiosks update within one minute.")
+		saved+" Kiosks update within one minute.")
 }

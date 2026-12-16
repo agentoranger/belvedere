@@ -32,11 +32,11 @@ type auditingPage struct {
 	Listing audit.Listing
 	Held    string
 	// Columns are the columns the list has to have: the name SharePoint
-	// keeps for each, and its kind in SharePoint's words.
+	// keeps for each, its kind in SharePoint's words, and what it holds.
 	Columns []listColumn
 }
 
-type listColumn struct{ Name, Kind string }
+type listColumn struct{ Name, Kind, Holds string }
 
 func (h *Handler) auditingData(settings audit.Settings) auditingPage {
 	page := auditingPage{Settings: settings, Forwarding: h.audit.Forwarding(), Most: audit.Waiting, Listing: h.audit.Listing()}
@@ -52,7 +52,7 @@ func (h *Handler) auditingData(settings audit.Settings) auditingPage {
 		page.Port = strconv.Itoa(port)
 	}
 	for _, column := range audit.Columns() {
-		page.Columns = append(page.Columns, listColumn{Name: column.Name, Kind: audit.KindWords(column.Kind)})
+		page.Columns = append(page.Columns, listColumn{Name: column.Name, Kind: audit.KindWords(column.Kind), Holds: audit.Holds(column.Name)})
 	}
 	return page
 }

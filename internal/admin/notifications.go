@@ -118,12 +118,17 @@ func (h *Handler) testNotifications(w http.ResponseWriter, r *http.Request, user
 }
 
 // inTeams returns the name Teams knows a signed-in person by: their object
-// ID in Entra ID, else a name they sign in with that is a user principal
-// name. A local account has neither.
+// ID in Entra ID, else the user principal name a directory said of them,
+// else a name they sign in with that is one. A local account has none.
 func inTeams(user store.User) string {
 	for _, id := range user.Identities {
 		if id.Source == store.SourceOIDC {
 			return id.Subject
+		}
+	}
+	for _, id := range user.Identities {
+		if id.UPN != "" {
+			return id.UPN
 		}
 	}
 	for _, id := range user.Identities {

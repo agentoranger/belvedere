@@ -27,7 +27,7 @@ func TestPeopleAreToldInTeamsAsTheNotificationsPageSays(t *testing.T) {
 	const test = "/admin/notifications/teams"
 
 	page := f.request("GET", "/admin/notifications", session, nil).Body.String()
-	for _, want := range []string{"<h2>Teams</h2>", `<input type="checkbox" name="teams"> Enable Teams notifications`, "<h2>Test Teams Notification</h2>", "Teams notifications are disabled or not configured. A test notification can be sent once they are enabled and configured."} {
+	for _, want := range []string{"<h2>Teams</h2>", `<input type="checkbox" name="teams"> Enable Teams notifications`, "<h2>Test Teams Notification</h2>", `<p class="note">Teams notifications are disabled or not configured.</p>`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q", want)
 		}
@@ -90,7 +90,7 @@ func TestPeopleAreToldInTeamsAsTheNotificationsPageSays(t *testing.T) {
 	}
 
 	// For how many people Teams refused a notification is on the page.
-	for missed, want := range map[int]string{1: "Teams rejected notifications for 1 user in the last seven days", 3: "Teams rejected notifications for 3 users in the last seven days"} {
+	for missed, want := range map[int]string{1: "Rejected by Teams in the last seven days: 1 user.", 3: "Rejected by Teams in the last seven days: 3 users."} {
 		f.missed = missed
 		if page := f.request("GET", "/admin/notifications", session, nil).Body.String(); !strings.Contains(page, want) {
 			t.Errorf("with %d missed the page lacks %q", missed, want)
@@ -111,7 +111,7 @@ func TestPeopleAreToldInTeamsAsTheNotificationsPageSays(t *testing.T) {
 	}
 	code, body = post("/admin/notifications", session, url.Values{"teams": {"on"}})
 	if code != http.StatusOK || !f.mail.Settings().Teams || strings.Contains(body, test) ||
-		!strings.Contains(body, `The Microsoft 365 app registration is not configured for Teams: the Teams endpoint is not entered. No Teams notifications are sent until it is configured on the <a href="/admin/m365">Microsoft 365</a> page.`) {
+		!strings.Contains(body, `No Teams notifications are sent. Enter the Teams endpoint on the <a href="/admin/m365">Microsoft 365</a> page.`) {
 		t.Errorf("Teams chosen in a cloud without its address: %d %s", code, body)
 	}
 }
@@ -122,7 +122,7 @@ func TestTeamsNeedsTheRegistration(t *testing.T) {
 	f.local("boss", store.RoleAdministrator)
 	w := f.request("POST", "/admin/notifications", f.as("boss"), url.Values{"teams": {"on"}})
 	if body := w.Body.String(); w.Code != http.StatusOK || !f.mail.Settings().Teams || strings.Contains(body, "/admin/notifications/teams") ||
-		!strings.Contains(body, `The Microsoft 365 app registration is not configured. No Teams notifications are sent until it is configured on the <a href="/admin/m365">Microsoft 365</a> page.`) {
+		!strings.Contains(body, `No Teams notifications are sent. Configure the app registration on the <a href="/admin/m365">Microsoft 365</a> page.`) {
 		t.Errorf("Teams chosen without a registration: %d %s", w.Code, body)
 	}
 }
@@ -209,5 +209,22 @@ func TestAnEntrySaysByWhichWaysThePersonIsTold(t *testing.T) {
 	}
 	if teams, mail := owed(store.ByTeams), owed(store.ByMail); teams != "Ann One, Bob Two, Fay Six, Gus Seven" || mail != "Fay Six, Hal Eight" {
 		t.Errorf("with both ways the entries owe Teams %q and email %q", teams, mail)
+	}
+}
+
+// A person is found in Teams by what Entra ID calls them, and one that only
+// Active Directory knows by the user principal name it said, whatever the
+// name they sign in with.
+func TestWhoAPersonIsInTeams(t *testing.T) {
+	directory := store.Identity{Source: store.SourceLDAP, Subject: "guid-pat", SignIn: "pat", UPN: "pat@example.com"}
+	for want, identities := range map[string][]store.Identity{
+		"object-pat":       {directory, {Source: store.SourceOIDC, Subject: "object-pat", SignIn: "pat@example.com", UPN: "pat@example.com"}},
+		"pat@example.com":  {directory},
+		"pat@corp.example": {{Source: store.SourceLDAP, Subject: "guid-pat", SignIn: "pat@corp.example"}},
+		"":                 {{Source: store.SourceLDAP, Subject: "guid-pat", SignIn: "pat"}},
+	} {
+		if got := inTeams(store.User{Identities: identities}); got != want {
+			t.Errorf("%+v is %q in Teams, not %q", identities, got, want)
+		}
 	}
 }

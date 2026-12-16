@@ -78,7 +78,7 @@ func TestTheWebServerPage(t *testing.T) {
 	body := w.Body.String()
 	for _, want := range []string{
 		`name="tls" value="1.3" checked`, `name="group" value="x25519mlkem768" checked`, `name="group" value="secp521r1">`,
-		`name="compress" value="zstd" checked`, `Current hostname: <code>visitor.example.com</code>`, "Status is not available yet",
+		`name="compress" value="zstd" checked`, `Current: <code>visitor.example.com</code>`, "Status is not available yet",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
@@ -315,7 +315,7 @@ func TestTheCertificatePage(t *testing.T) {
 func TestTheUpdatesPage(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
-	if err := os.WriteFile(filepath.Join(f.answers, system.UpdateFile), []byte("2026-12-10 02:11:40 -0500\nbuilt v1.2.3 in 35 seconds\nv1.2.3 is running\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(f.answers, system.UpdateFile), []byte("2026-12-10 02:11:40 -0500\nBuilt v1.2.3 in 35 seconds.\nv1.2.3 is running.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	f.rootAnswers("", nil)
@@ -323,7 +323,8 @@ func TestTheUpdatesPage(t *testing.T) {
 	for _, want := range []string{
 		"<code>" + version + "</code>", `name="automatic" checked`, `<option value="2" selected>2:00 AM</option>`, `name="day" value="sun" checked`,
 		// Noon on Thursday in New York: the next run is that night.
-		"Friday, December 11 at 2:00 AM EST", "<li>v1.2.3 is running</li>", "Start time (America/New_York)",
+		"<dd>Fri, Dec 11, 2:00 AM EST</dd>", "<dt>Random delay</dt><dd>Up to 30 minutes</dd>", "<li>v1.2.3 is running.</li>", "Start time (America/New_York)",
+		`<p class="note">Ended Dec 10, 2026, 2:11:40 AM EST.</p>`, "<ul>\n<li>Built v1.2.3 in 35 seconds.</li>",
 		`<li><a href="https://github.com/example/visitor-kiosk/releases/tag/v1.2.3" rel="noreferrer">v1.2.3 changelog on GitHub</a></li>`,
 	} {
 		if !strings.Contains(body, want) {
@@ -332,8 +333,8 @@ func TestTheUpdatesPage(t *testing.T) {
 	}
 
 	w := f.request("POST", "/admin/updates", session, url.Values{"automatic": {"on"}, "hour": {"23"}, "delay": {"120"}, "day": {"sat", "sun"}})
-	if got := f.system.Request().Updates; w.Code != http.StatusOK || got.Hour != 23 || got.Delay != 120 || !strings.Contains(w.Body.String(), "(random delay up to 2 hours)") || strings.Join(got.Days, " ") != "sat sun" ||
-		!strings.Contains(w.Body.String(), "Saturday, December 12 at 11:00 PM EST") {
+	if got := f.system.Request().Updates; w.Code != http.StatusOK || got.Hour != 23 || got.Delay != 120 || !strings.Contains(w.Body.String(), "<dt>Random delay</dt><dd>Up to 2 hours</dd>") || strings.Join(got.Days, " ") != "sat sun" ||
+		!strings.Contains(w.Body.String(), "<dd>Sat, Dec 12, 11:00 PM EST</dd>") {
 		t.Errorf("the schedule: %d %+v", w.Code, got)
 	}
 	for want, form := range map[string]url.Values{
@@ -391,18 +392,18 @@ func TestTheUpdatesPage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	output("12:00:01 the run starts (--now)\n12:00:02 fetch the <repository>\n", time.Second)
-	follows("under way", "12:00:02 fetch the &lt;repository&gt;</pre>")
+	output("12:00:01 Update started (manual)\n12:00:02 Fetching the <repository>\n", time.Second)
+	follows("under way", "12:00:02 Fetching the &lt;repository&gt;</pre>")
 	// A run that ended is no longer followed, and neither is one that went
 	// silent without an end. What it wrote stays on the page.
 	for what, write := range map[string]func(){
-		"ended":   func() { output("12:00:02 fetch the repository\n12:03:10 the run ended, well\n", time.Second) },
-		"stopped": func() { output("12:00:02 fetch the repository\n", system.Silence+time.Second) },
+		"ended":   func() { output("12:00:02 Fetching the repository\n12:03:10 Update completed\n", time.Second) },
+		"stopped": func() { output("12:00:02 Fetching the repository\n", system.Silence+time.Second) },
 	} {
 		write()
 		w = f.request("GET", "/admin/updates", session, nil)
 		if strings.Contains(w.Body.String(), reload) || strings.Contains(w.Body.String(), "data-live") || strings.Contains(w.Body.String(), "In progress") ||
-			!strings.Contains(w.Body.String(), "fetch the repository") || strings.Contains(w.Body.String(), " disabled>") {
+			!strings.Contains(w.Body.String(), "Fetching the repository") || strings.Contains(w.Body.String(), " disabled>") {
 			t.Errorf("a run that %s is still followed, or its output is gone", what)
 		}
 	}
@@ -415,7 +416,7 @@ func TestTheUpdatesPage(t *testing.T) {
 	}
 
 	// A run that failed says so.
-	if err := os.WriteFile(filepath.Join(f.answers, system.UpdateFile), []byte("the run did not get past: fetch the repository\nupdate_failed\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(f.answers, system.UpdateFile), []byte("Failed step: Fetching the repository.\nupdate_failed\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if body := f.request("GET", "/admin/updates", session, nil).Body.String(); !strings.Contains(body, `<p class="problem">The last update failed.</p>`) || strings.Contains(body, "<li>update_failed</li>") {
@@ -502,5 +503,19 @@ func TestAnUploadOfMoreFilesThanACertificateComesIn(t *testing.T) {
 	w := f.sendFiles(session, "", files...)
 	if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "at most 8 files") {
 		t.Errorf("nine files: %d", w.Code)
+	}
+}
+
+// A request that a newer release wrote refuses a certificate as it refuses
+// a save: with its reason, and with nothing offered.
+func TestANewerRequestRefusesACertificate(t *testing.T) {
+	f := setup(t)
+	session := f.signIn()
+	if err := os.WriteFile(filepath.Join(f.dir, system.Folder, system.RequestFile), []byte(`{"version":99,"serial":9}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w := f.request("POST", "/admin/certificate/self", session, url.Values{"names": {"visitor.example.com"}})
+	if got, _ := f.offered(); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `role="alert">These settings were saved by a newer release`) || got != nil {
+		t.Errorf("a certificate beside a newer request: %d %s", w.Code, w.Body)
 	}
 }

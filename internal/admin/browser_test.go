@@ -56,7 +56,7 @@ func TestTheStaffPagesInABrowser(t *testing.T) {
 	output := func(lines int, end string) {
 		t.Helper()
 		text := &strings.Builder{}
-		text.WriteString("12:00:01 the run starts (--now)\n")
+		text.WriteString("12:00:01 Update started (manual)\n")
 		for n := range lines {
 			fmt.Fprintf(text, "12:00:02 line %d\n", n+1)
 		}
@@ -92,8 +92,8 @@ func TestTheStaffPagesInABrowser(t *testing.T) {
 	}
 	// The run ends: the page is renewed whole, where it stands, and follows
 	// nothing.
-	output(260, "12:03:10 the run ended, well\n")
-	b.Wait("the page of a run that ended", loaded+` && window.kept === true && !document.querySelector('[data-live]') && !document.querySelector('button[disabled]') && `+ends("the run ended, well"), patience)
+	output(260, "12:03:10 Update completed\n")
+	b.Wait("the page of a run that ended", loaded+` && window.kept === true && !document.querySelector('[data-live]') && !document.querySelector('button[disabled]') && `+ends("Update completed"), patience)
 	asked := looks.Load()
 	time.Sleep(500 * time.Millisecond)
 	if looks.Load() != asked {
@@ -194,7 +194,7 @@ func TestTheStaffPagesInABrowser(t *testing.T) {
 	b.Do(typed("input[name=color]", "#123456"))
 	b.Do(`(() => { window.kept = true; scrollTo(0, 300); window.place = scrollY; ` + dark + `.focus(); })()`)
 	b.Click(`button[name=mode][value=dark]`)
-	b.Wait("the dark mode", dark+`.classList.contains('on') && document.querySelector('body > .ok').textContent.startsWith('Theme saved.') &&
+	b.Wait("the dark mode", dark+`.classList.contains('on') && document.querySelector('body > .ok').textContent.startsWith('Mode saved.') &&
 		getComputedStyle(document.documentElement).colorScheme === 'dark' && document.querySelectorAll('link[rel=stylesheet]').length === 1`, patience)
 	for what, holds := range map[string]string{
 		"the page was loaded again":                `window.kept === true`,

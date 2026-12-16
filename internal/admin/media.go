@@ -26,7 +26,8 @@ const (
 type mediaPlace struct {
 	Slot  string
 	Title string
-	Note  string
+	// Notes say what the place takes, a line each.
+	Notes []string
 	// Accept is what the file field offers to choose from.
 	Accept string
 	// Dark is true where the file is shown on the dark palette.
@@ -38,11 +39,11 @@ type mediaPlace struct {
 func mediaPlaces(shown media.Shown) []mediaPlace {
 	places := []mediaPlace{
 		{Slot: media.Logo, Title: "Logo (Light Mode)", Accept: ".png,.svg,.gif", File: shown.Logo,
-			Note: "Displayed at the top of the kiosk's start page in place of the heading text. PNG, SVG, or GIF, maximum 1 MB. The file is displayed as uploaded; theme colors are not applied."},
+			Notes: []string{"Replaces the heading on the start page.", "PNG, SVG, or GIF. Maximum 1 MB.", "Theme colors are not applied."}},
 		{Slot: media.LogoDark, Title: "Logo (Dark Mode)", Accept: ".png,.svg,.gif", Dark: true, File: shown.LogoDark,
-			Note: "Optional. Used in dark mode. If none is uploaded, the light mode logo is used in both modes."},
+			Notes: []string{"Optional. Used in dark mode.", "Default: the light mode logo."}},
 		{Slot: media.Background, Title: "Background", Accept: ".png,.jpg,.jpeg,.gif,.mp4,.webm", File: shown.Background,
-			Note: "Optional. Displayed behind every kiosk screen. PNG or JPEG, maximum 8 MB; GIF (including animated), MP4, or WebM, maximum 64 MB. Videos play muted and loop. An uploaded file becomes the background."},
+			Notes: []string{"Optional. Behind every kiosk screen.", "PNG or JPEG: maximum 8 MB.", "GIF, MP4, or WebM: maximum 64 MB.", "A video plays muted and loops."}},
 	}
 	for i, place := range places {
 		if size := place.File.Size; size >= 1<<20 {

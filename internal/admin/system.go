@@ -218,7 +218,12 @@ const maxCertificateFiles = 8
 // offer hands a certificate that passed its checks to root's run, and
 // reports whether it did. What the checks noted of it is part of the answer.
 func (h *Handler) offer(w http.ResponseWriter, r *http.Request, user store.User, bundle *certs.Bundle, notes []string, what string) bool {
-	if err := h.system.Offer(bundle); err != nil {
+	err := h.system.Offer(bundle)
+	if problem, ok := wordsOf[certs.Problem](err); ok {
+		h.reply(w, r, http.StatusBadRequest, "certificate", user, h.certificateData(r), problem)
+		return false
+	}
+	if err != nil {
 		h.fail(w, r, err)
 		return false
 	}
@@ -376,8 +381,10 @@ type updatesPage struct {
 	// Tag is the running release, and Changelog the address of what it
 	// changed, where the update run follows a repository on GitHub.
 	Tag, Changelog string
-	// Notes is what the last run left, and Failed whether it failed.
+	// Notes is what the last run left, Ended when it left it, and Failed
+	// whether it failed.
 	Notes  []string
+	Ended  string
 	Failed bool
 	// Output is what the run under way, or the last one, wrote as it went.
 	// Busy is a run that is under way or about to start: the page then
@@ -439,7 +446,7 @@ func (h *Handler) updatesData(updates system.Updates) updatesPage {
 		page.Later = minutesWords(updates.Delay)
 	}
 	if next, ok := updates.Next(h.now().In(zone)); ok {
-		page.Next = next.Format("Monday, January 2 at 3:04 PM MST")
+		page.Next = next.Format("Mon, Jan 2, 3:04 PM MST")
 	}
 	if !status.Started.IsZero() {
 		page.Started = status.Started.In(zone).Format(timeLayout)
@@ -449,6 +456,13 @@ func (h *Handler) updatesData(updates system.Updates) updatesPage {
 	page.Failed = slices.Contains(page.Notes, web.UpdateFailed)
 	// The alert codes are the service's to read, not a person's.
 	page.Notes = slices.DeleteFunc(page.Notes, func(line string) bool { return line == web.UpdateFailed || line == web.CertificateExpiring })
+	// The run heads what it leaves with when it ended, which the page says
+	// in its own form of a moment.
+	if len(page.Notes) > 0 {
+		if ended, err := time.Parse("2006-01-02 15:04:05 -0700", page.Notes[0]); err == nil {
+			page.Ended, page.Notes = ended.In(zone).Format(timeLayout), page.Notes[1:]
+		}
+	}
 	return page
 }
 

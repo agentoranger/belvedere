@@ -27,7 +27,7 @@
   <button class="primary">{{icon "invite"}}<span>Register guest</span></button>
 </form>
 <datalist id="people">{{range .People}}<option value="{{.}}">{{end}}</datalist>
-<p class="note">Visit date: today to 90 days ahead. Host: select a name from the site's directory, or enter any name. A name that matches no one in the directory is saved as entered.</p>
+<p class="note">Visit date: today to 90 days ahead. Host: a name from the site's directory, or any other name, which is saved as entered.</p>
 {{else if .Unassigned}}
 <p class="note">No sites are assigned to your account. An Administrator assigns sites to Hosts on the Users page.</p>
 {{else}}
@@ -46,7 +46,7 @@
   <tbody>
     {{range .Rows}}
     <tr>
-      <td>{{.Date}}</td><td>{{.Site}}</td><td>{{.Name}}</td><td>{{.Company}}</td><td>{{.Email}}</td><td>{{.Host}}{{with .Person.Hint}}<small>{{.}}</small>{{end}}</td><td>{{.Purpose}}</td><td>{{.Answer}}</td><td>{{.EnteredBy}}</td>
+      <td>{{.Date}}</td><td>{{.Site}}</td><td>{{.Name}}</td><td>{{.Company}}</td><td>{{.Email}}</td><td>{{.Host}}{{with .Person.Hint}}<small>{{.}}</small>{{end}}</td><td class="text">{{.Purpose}}</td><td>{{.Answer}}</td><td>{{.EnteredBy}}</td>
       <td><form method="post" action="/admin/expected/{{.ID}}/remove"><button class="danger" aria-label="Remove expected guest {{.Name}}">Remove</button></form></td>
     </tr>
     {{end}}

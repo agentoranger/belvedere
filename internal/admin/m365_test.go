@@ -43,8 +43,9 @@ func TestANewInstallationSetsUpItsRegistration(t *testing.T) {
 	// certificate to be made, and Microsoft is asked nothing.
 	page := f.request("GET", "/admin/m365", session, nil).Body.String()
 	for _, want := range []string{"<h1>Microsoft 365</h1>", `<option value="commercial" selected>`, `name="tenant" value=""`, "No certificate has been generated.",
-		"<span>Generate certificate</span>", "<td>Required when Entra ID is enabled</td>", "Not verified since the service started.",
-		`<code id="redirect">` + origin + `/admin/callback</code>`, "no client secret is used"} {
+		"<span>Generate certificate</span>", "<td>Entra ID</td>", "<td>Not in use</td>", "Not verified since the service started.", "<h2>Microsoft Entra Setup</h2>",
+		`<a href="https://entra.microsoft.com" rel="noreferrer" target="_blank">Microsoft Entra admin center</a>`, "<b>Entra ID</b> &gt; <b>App registrations</b> &gt; <b>New registration</b>",
+		`<code id="redirect">` + origin + `/admin/callback</code>`, "No client secret is used."} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page of a new installation lacks %q", want)
 		}
@@ -62,7 +63,7 @@ func TestANewInstallationSetsUpItsRegistration(t *testing.T) {
 	// nobody is offered it.
 	entra := url.Values{"oidc_on": {"on"}, "oidc_admins": {adminGroup}, "oidc_hosts": {hostGroup}}
 	w := f.request("POST", "/admin/sources", session, entra)
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "The app registration is not configured. Configure it on the Microsoft 365 page") || !strings.Contains(w.Body.String(), "The Microsoft 365 app registration is not configured. Sign in with Microsoft cannot be enabled") {
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "The app registration is not configured. Configure it on the Microsoft 365 page") || !strings.Contains(w.Body.String(), `Configure the app registration on the <a href="/admin/m365">Microsoft 365</a> page first.`) {
 		t.Errorf("Entra ID without a registration: %d %s", w.Code, w.Body)
 	}
 	if page := f.request("GET", "/admin/login", nil, nil).Body.String(); strings.Contains(page, "Microsoft") {
@@ -135,7 +136,7 @@ func TestANewInstallationSetsUpItsRegistration(t *testing.T) {
 	f.registers(certificate)
 	w = f.request("POST", "/admin/m365/check", session, url.Values{})
 	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, `role="status">Connection succeeded. The certificate was accepted.`) ||
-		strings.Count(body, "<td>Granted. Not required while Entra ID is disabled.</td>") != 2 || !strings.Contains(body, "Last verified:") {
+		strings.Count(body, "<td>Granted, not in use</td>") != 2 || !strings.Contains(body, "Last verified:") {
 		t.Fatalf("a check after the upload: %d %s", w.Code, body)
 	}
 
@@ -191,7 +192,7 @@ func TestTheRegistrationSaysWhatItWasGranted(t *testing.T) {
 		}
 	}
 	// Before Microsoft was asked, the page lists what is needed.
-	if strings.Count(page, "<td>Required for Entra ID</td>") != 2 || strings.Contains(page, "PRIVATE KEY") {
+	if strings.Count(page, "<td>Required</td>") != 2 || strings.Contains(page, "PRIVATE KEY") {
 		t.Errorf("the permissions before a check: %s", page)
 	}
 	if code, body := check(); code != http.StatusOK || strings.Count(body, "<td>Granted</td>") != 2 || strings.Contains(body, `class="tag off"`) {
@@ -203,15 +204,15 @@ func TestTheRegistrationSaysWhatItWasGranted(t *testing.T) {
 
 	// One permission was not granted.
 	f.provider.Permissions = []string{oidctest.UserReadBasicAll}
-	if code, body := check(); code != http.StatusOK || strings.Count(body, `<td><span class="tag off">Missing. Grant admin consent.</span></td>`) != 1 || strings.Count(body, "<td>Granted</td>") != 1 {
+	if code, body := check(); code != http.StatusOK || strings.Count(body, `<td><span class="tag off">Missing</span></td>`) != 1 || strings.Count(body, "<td>Granted</td>") != 1 {
 		t.Errorf("a registration that lacks a permission: %d %s", code, body)
 	}
 	// More was granted than anything here uses: the least privilege is the
 	// two, and the page says of every other that it should go.
 	f.provider.Permissions = []string{oidctest.GroupMemberReadAll, oidctest.UserReadBasicAll, "Directory.Read.All", "Mail.Send"}
 	code, body := check()
-	if code != http.StatusOK || strings.Count(body, "<td>Granted</td>") != 2 || strings.Count(body, "Not required. Remove it from the app registration.</span></td>") != 2 ||
-		!strings.Contains(body, "<td><code>Directory.Read.All</code></td>") || !strings.Contains(body, "<td>Not used by Belvedere.</td>") {
+	if code != http.StatusOK || strings.Count(body, "<td>Granted</td>") != 2 || strings.Count(body, `<td><span class="tag off">Remove</span></td>`) != 2 ||
+		!strings.Contains(body, "<td><code>Directory.Read.All</code></td>") || strings.Count(body, "<td>Not used</td>") != 2 || !strings.Contains(body, "<td>Every mailbox in the tenant</td>") {
 		t.Errorf("a registration with more than it needs: %d %s", code, body)
 	}
 	// With Entra ID off, nothing is needed, and what is granted is said so.
@@ -220,11 +221,11 @@ func TestTheRegistrationSaysWhatItWasGranted(t *testing.T) {
 	if err := f.sources.Save(auth.Settings{}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if code, body := check(); code != http.StatusOK || strings.Count(body, "<td>Granted. Not required while Entra ID is disabled.</td>") != 2 {
+	if code, body := check(); code != http.StatusOK || strings.Count(body, "<td>Granted, not in use</td>") != 2 {
 		t.Errorf("a registration while Entra ID is off: %d %s", code, body)
 	}
 	f.provider.Permissions = nil
-	if code, body := check(); code != http.StatusOK || strings.Count(body, "<td>Required when Entra ID is enabled</td>") != 2 {
+	if code, body := check(); code != http.StatusOK || strings.Count(body, "<td>Not in use</td>") != 3 || strings.Contains(body, "<td>Granted") {
 		t.Errorf("a registration with nothing granted while Entra ID is off: %d %s", code, body)
 	}
 	f.provider.Permissions = []string{oidctest.GroupMemberReadAll, oidctest.UserReadBasicAll}
@@ -385,7 +386,7 @@ func TestTheTeamsAppIsHandedOutForTheRegistration(t *testing.T) {
 	g := setup(t)
 	session = g.signIn()
 	page = g.request("GET", "/admin/m365", session, nil).Body.String()
-	if !strings.Contains(page, `href="/admin/m365/teams.zip"`) || strings.Contains(page, "The Teams endpoint is not configured for this cloud") || !strings.Contains(page, `name="teams" value="`+g.provider.Teams()+`"`) {
+	if !strings.Contains(page, `href="/admin/m365/teams.zip"`) || strings.Contains(page, "The Teams endpoint is not configured.") || !strings.Contains(page, `name="teams" value="`+g.provider.Teams()+`"`) {
 		t.Errorf("the page of a registration: %s", page)
 	}
 	w := g.request("GET", "/admin/m365/teams.zip", session, nil)
@@ -415,7 +416,7 @@ func TestTheTeamsAppIsHandedOutForTheRegistration(t *testing.T) {
 	g.provider.Permissions = append(g.provider.Permissions, oidctest.TeamsActivitySend)
 	without := url.Values{"cloud": {"other"}, "tenant": {tenantID}, "client": {clientID}, "login": {g.provider.Login()}, "graph": {g.provider.Graph()}}
 	w = g.request("POST", "/admin/m365", session, without)
-	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, "The Teams endpoint is not configured for this cloud") || !strings.Contains(body, "Send Teams notifications to any user in the tenant.") {
+	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, "The Teams endpoint is not configured. No Teams notifications are sent.") || !strings.Contains(body, "<td>The Teams activity feed of every user</td>") {
 		t.Errorf("a cloud without its Teams address: %d %s", w.Code, body)
 	}
 	without.Set("teams", "teams.example.com")

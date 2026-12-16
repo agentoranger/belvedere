@@ -1,5 +1,5 @@
 {{define "content"}}
-<p class="lead">Configure the theme of the staff pages and kiosks, and the kiosk's logo, welcome message, and background. Sign-in pages always use the {{application}} colors, with the mode and corner style selected on this page.</p>
+<p class="lead">Configure the theme, and the kiosk's logo, welcome message, and background. Sign-in pages keep the {{application}} colors.</p>
 
 <section class="card">
 <h2>Themes</h2>
@@ -85,7 +85,7 @@
 <h2>Welcome Message</h2>
 <form method="post" action="/admin/appearance/welcome" class="stack wide" data-guard>
   <label>Message (optional) <input name="welcome" value="{{.Welcome}}" maxlength="200" autocomplete="off"></label>
-  <p class="note">Displayed below the logo on the kiosk's start page. Maximum 200 characters. If blank, no message is displayed.</p>
+  <p class="note">Displayed below the logo on the kiosk's start page. Maximum 200 characters.</p>
   <button class="primary">{{icon "save"}}<span>Save message</span></button>
 </form>
 </section>
@@ -98,7 +98,8 @@
 {{end}}
 {{if eq .Slot "background"}}
 {{if .File.Name}}<p class="note">{{.File.Type}}, {{.Size}}</p>
-{{end}}<p class="note">{{.Note}}</p>
+{{end}}{{range .Notes}}<p class="note">{{.}}</p>
+{{end}}
 <form method="post" action="/admin/appearance/background" enctype="multipart/form-data" class="stack wide">
   <fieldset>
     <legend>Kiosk Background</legend>
@@ -117,8 +118,8 @@
   <button data-confirm="Remove this file? Kiosks stop displaying it within one minute.">{{icon "deny"}}<span>Remove</span></button>
 </form>
 {{end}}
-<p class="note">{{.Note}}</p>
-<form method="post" action="/admin/appearance/media" enctype="multipart/form-data" class="stack wide">
+{{range .Notes}}<p class="note">{{.}}</p>
+{{end}}<form method="post" action="/admin/appearance/media" enctype="multipart/form-data" class="stack wide">
   <input type="hidden" name="slot" value="{{.Slot}}">
   <label>File <input type="file" name="file" required accept="{{.Accept}}"></label>
   <button class="primary">{{icon "upload"}}<span>{{if .File.Name}}Replace logo{{else}}Upload logo{{end}}</span></button>

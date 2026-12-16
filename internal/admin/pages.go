@@ -39,7 +39,7 @@ var pages = []page{
 	{name: "sites", title: "Sites", path: "/admin/sites", icon: "location", group: "Check-in"},
 	{name: "kiosks", title: "Kiosks", path: "/admin/kiosks", icon: "kiosk", group: "Check-in"},
 	{name: "nda", title: "Agreements", path: "/admin/nda", icon: "agreement", group: "Check-in"},
-	{name: "verify", title: "Visit Log Integrity", path: "/admin/verify", icon: "verified", label: "Log Integrity", group: "Data"},
+	{name: "verify", title: "Visit Log Integrity", path: "/admin/verify", icon: "verified", label: "Integrity", group: "Data"},
 	{name: "backup", title: "Backups", path: "/admin/backup", icon: "backup", group: "Data"},
 	{name: "users", title: "Users", path: "/admin/users", icon: "roles", group: "Access"},
 	{name: "sources", title: "Authentication", path: "/admin/sources", icon: "sso", group: "Access"},

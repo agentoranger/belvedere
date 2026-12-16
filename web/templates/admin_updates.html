@@ -7,10 +7,13 @@
 <h2>Deployment Status</h2>
 <dl>
   <dt>Release</dt><dd><code>{{.Version}}</code></dd>
-  <dt>Next scheduled update</dt><dd>{{if .Next}}{{.Next}}{{with .Later}} (random delay up to {{.}}){{end}}{{else}}Not scheduled{{end}}</dd>
+  <dt>Next scheduled update</dt><dd>{{if .Next}}{{.Next}}{{else}}Not scheduled{{end}}</dd>
+  {{if and .Next .Later}}<dt>Random delay</dt><dd>Up to {{.Later}}</dd>{{end}}
   <dt>Last update started</dt><dd>{{if .Busy}}<strong class="running" role="status">In progress</strong>{{else if .Started}}{{.Started}}{{else}}Never{{end}}</dd>
 </dl>
-<p class="note">An update upgrades the system packages, including the web server, then builds and starts the latest release from the repository. A release that fails its health check is rolled back. Check for updates makes no changes.</p>
+<p class="note">Upgrades system packages, then builds and starts the release.</p>
+<p class="note">A release that fails its health check is rolled back.</p>
+<p class="note">Check for updates makes no changes.</p>
 <div class="actions">
   <form method="post" action="/admin/updates/run"><button class="primary"{{if .Busy}} disabled{{end}}>{{icon "sync"}}<span>Update now</span></button></form>
   <form method="post" action="/admin/updates/check"><button{{if .Busy}} disabled{{end}}>{{icon "search"}}<span>Check for updates</span></button></form>
@@ -19,8 +22,9 @@
 
 <section class="card">
 <h2>Last Update</h2>
-{{if .Notes}}
+{{if or .Notes .Ended}}
 {{if .Failed}}<p class="problem">The last update failed.</p>{{end}}
+{{with .Ended}}<p class="note">Ended {{.}}.</p>{{end}}
 <ul>
 {{range .Notes}}<li>{{.}}</li>
 {{end}}{{with .Changelog}}<li><a href="{{.}}" rel="noreferrer">{{$.Tag}} changelog on GitHub</a></li>
@@ -58,8 +62,9 @@
     {{end}}
     </div>
   </fieldset>
-  <p class="note">Scheduled updates start after a random delay of up to the selected time, to spread the load on package mirrors. Default: 2:00 AM daily, random delay up to 30 minutes.</p>
-  <p class="note">Installing a new release restarts the service once. Kiosk requests made during the restart are held and completed after it.</p>
+  <p class="note">The random delay spreads the load on package mirrors.</p>
+  <p class="note">Default: 2:00 AM daily, random delay up to 30 minutes.</p>
+  <p class="note">A new release restarts the service once. Kiosk requests wait and complete after it.</p>
   <p><button class="primary">{{icon "save"}}<span>Save</span></button></p>
 </form>
 </section>

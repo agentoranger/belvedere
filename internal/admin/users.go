@@ -73,7 +73,7 @@ func (h *Handler) usersData(r *http.Request, self store.User) (usersPage, error)
 		row := userRow{
 			ID: u.ID, Name: u.Name, Source: sourceWords[u.Source], Mail: u.Mail,
 			Local: u.Source == store.SourceLocal, Host: !u.Administrator(), Disabled: u.Disabled,
-			Given: u.MustChange, Factor: len(u.TOTPKey) != 0, Seen: h.when("", u.SeenAt), Self: u.ID == self.ID,
+			Given: u.MustChange, Factor: len(u.TOTPKey) != 0, Seen: h.day(u.SeenAt), Self: u.ID == self.ID,
 		}
 		if row.Local {
 			row.SignIn = u.Subject

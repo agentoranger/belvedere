@@ -7,11 +7,12 @@
   <label>Site code <input name="code" value="{{.Code}}" required minlength="2" maxlength="8" pattern="[A-Za-z0-9]{2,8}" placeholder="HQ" autocapitalize="characters" spellcheck="false" autocomplete="off"></label>
   <label>Name (optional) <input name="name" value="{{.Name}}" maxlength="60" placeholder="Head office" autocomplete="off"></label>
   <label>Time zone <input name="zone" value="{{.Zone}}" required maxlength="64" list="zones" placeholder="America/New_York" spellcheck="false" autocomplete="off"></label>
-  <label>Front desk email address (optional) <input type="email" name="desk" value="{{.Desk}}" maxlength="254" placeholder="frontdesk@example.com" spellcheck="false" autocomplete="off"></label>
+  <label>Front desk email (optional) <input type="email" name="desk" value="{{.Desk}}" maxlength="254" placeholder="frontdesk@example.com" spellcheck="false" autocomplete="off"></label>
   <button class="primary" name="add" value="1">{{icon "add"}}<span>Add site</span></button>
 </form>
 <datalist id="zones">{{range .Zones}}<option value="{{.}}">{{end}}</datalist>
-<p class="note">Site code: 2 to 8 letters or digits; cannot be changed after the site is created. Name: if left blank, the site code is used. Time zone: any IANA time zone name, for example Europe/Vienna. The front desk email address receives check-in notifications for guests whose host has no known email address.</p>
+<p class="note">Site code: 2 to 8 letters or digits, permanent. Name: defaults to the site code. Time zone: an IANA name such as Europe/Vienna.</p>
+<p class="note">The front desk is notified of a check-in whose host has no known email address.</p>
 </section>
 
 <section class="card">
@@ -20,7 +21,7 @@
 <div class="scroll">
 <table>
   <thead>
-    <tr><th>Code</th><th>Name, time zone, and front desk email address</th><th>Local time</th><th>Kiosks</th><th>Actions</th></tr>
+    <tr><th>Code</th><th>Name, time zone, front desk email</th><th>Local time</th><th>Kiosks</th><th>Actions</th></tr>
   </thead>
   <tbody>
     {{range .Rows}}
@@ -31,7 +32,7 @@
           <input type="hidden" name="code" value="{{.Code}}">
           <input name="name" value="{{.Name}}" maxlength="60" autocomplete="off" aria-label="Name of {{.Code}}">
           <input name="zone" value="{{.ZoneName}}" required maxlength="64" list="zones" spellcheck="false" autocomplete="off" aria-label="Time zone of {{.Code}}">
-          <input type="email" name="desk" value="{{.Desk}}" maxlength="254" placeholder="No front desk email address" spellcheck="false" autocomplete="off" aria-label="Front desk email address of {{.Code}}">
+          <input type="email" name="desk" value="{{.Desk}}" maxlength="254" placeholder="No front desk email" spellcheck="false" autocomplete="off" aria-label="Front desk email address of {{.Code}}">
           <button aria-label="Save site {{.Code}}">Save</button>
         </form>
       </td>
@@ -43,7 +44,8 @@
   </tbody>
 </table>
 </div>
-<p class="note">The backup schedule uses the time zone of the primary site (the first site). A site with a registered kiosk cannot be removed. When a site is removed, its visits remain in the visit log and open visits are closed; its expected guests and Host assignments are deleted.</p>
+<p class="note">The backup schedule uses the time zone of the first site (Primary). A site with a registered kiosk cannot be removed.</p>
+<p class="note">Removing a site closes its open visits and deletes its expected guests and Host assignments. Its visits remain in the visit log.</p>
 {{else}}
 <p class="note">No sites configured. A site is required to register a kiosk and to check in guests.</p>
 {{end}}

@@ -23,8 +23,8 @@
 
 <section class="card">
 <h2>Import Certificate</h2>
-<p class="note">Select the certificate, private key, and any intermediate certificates together. Files can be selected in any order. The certificate is validated before installation.</p>
-<p class="note">Supported formats: PEM, DER, and PKCS #12 (PFX).</p>
+<p class="note">Select the certificate, its private key, and any intermediate certificates together, in any order.</p>
+<p class="note">Supported formats: PEM, DER, and PKCS #12 (PFX). The certificate is validated before installation.</p>
 <form method="post" action="/admin/certificate" enctype="multipart/form-data" class="stack wide">
   <label>Certificate files <input type="file" name="file" multiple required accept=".pem,.crt,.cer,.key,.pfx,.p12,.der,.p7b,.txt"></label>
   <label>Password (if required) <input type="password" name="password" maxlength="1024" autocomplete="off"></label>
@@ -36,7 +36,8 @@
 <section class="card">
 <h2>Certificate Signing Request (CSR)</h2>
 {{if .Pending}}
-<p class="note">Submit this CSR to the certificate authority, then import the issued certificate. The private key is stored locally and does not need to be uploaded.</p>
+<p class="note">Submit this CSR to the CA, then import the issued certificate.</p>
+<p class="note">The private key stays on the server.</p>
 <textarea id="request" rows="10" readonly spellcheck="false" aria-label="CSR">{{.Pending}}</textarea>
 <div class="filters">
   <a class="button" href="/admin/certificate/request.csr">{{icon "download"}}<span>Download CSR</span></a>
@@ -44,7 +45,8 @@
   <form method="post" action="/admin/certificate/request/remove"><button data-confirm="Discard the CSR? Its private key is deleted, and a certificate issued for it can no longer be imported.">{{icon "deny"}}<span>Discard CSR</span></button></form>
 </div>
 {{else}}
-<p class="note">Generate a private key and a CSR. The private key is stored locally. Submit the CSR to the certificate authority, then import the issued certificate.</p>
+<p class="note">Generates a private key and a CSR. The key stays on the server.</p>
+<p class="note">Submit the CSR to the CA, then import the issued certificate.</p>
 <form method="post" action="/admin/certificate/request" class="stack wide">
   <label>Hostnames and IP addresses (one per line)
     <textarea name="names" rows="3" maxlength="4096" spellcheck="false" autocomplete="off">{{.Names}}</textarea></label>
@@ -61,7 +63,7 @@
 
 <section class="card">
 <h2>Self-Signed Certificate</h2>
-<p class="note">Generate a self-signed certificate valid for two years. Browsers display a security warning until the certificate is trusted.</p>
+<p class="note">Valid for two years. Browsers warn until it is trusted.</p>
 <form method="post" action="/admin/certificate/self" class="stack wide">
   <label>Hostnames and IP addresses (one per line)
     <textarea name="names" rows="3" maxlength="4096" spellcheck="false" autocomplete="off">{{.Names}}</textarea></label>

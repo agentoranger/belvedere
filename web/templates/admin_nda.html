@@ -2,7 +2,8 @@
 {{with .Current}}
 <section class="card">
 <h2>NDA Version {{.ID}} (Current)</h2>
-<p class="note">Published {{.Published}} by {{.By}}. SHA-256: <code>{{.SHA256}}</code></p>
+<p class="note">Published {{.Published}} by {{.By}}.</p>
+<p class="note">SHA-256: <code>{{.SHA256}}</code></p>
 <div class="nda">
   {{range $.Text}}<p>{{.}}</p>
   {{end}}
@@ -19,14 +20,16 @@
 <h2>Kiosk Heading</h2>
 <form method="post" action="/admin/nda/heading" class="stack wide" data-guard>
   <label>Heading (optional) <input name="heading" value="{{.Heading}}" maxlength="80" autocomplete="off"></label>
-  <p class="note">Displayed above the NDA on the kiosk. Default: Our confidentiality agreement. The heading is not part of the NDA version.</p>
+  <p class="note">Displayed above the NDA on the kiosk. Default: Our confidentiality agreement.</p>
+  <p class="note">Not part of the NDA version.</p>
   <button class="primary">{{icon "save"}}<span>Save heading</span></button>
 </form>
 </section>
 
 <section class="card">
 <h2>Publish New Version</h2>
-<p class="note">A new version applies to every check-in after it is published. Idle kiosks display it within one minute. Earlier visits retain the version agreed to at check-in. A published version cannot be changed or deleted.</p>
+<p class="note">Applies to every check-in from publication. Idle kiosks display it within one minute.</p>
+<p class="note">Earlier visits keep the version agreed to. A published version cannot be changed or deleted.</p>
 <p class="note">Separate paragraphs with a blank line; a single line break is preserved.</p>
 <form method="post" action="/admin/nda" class="stack wide" data-guard>
   <label class="full">Text <textarea name="text" rows="16" required>{{.Draft}}</textarea></label>
@@ -44,7 +47,7 @@
   </thead>
   <tbody>
     {{range .History}}
-    <tr><td>{{.ID}}</td><td>{{.Published}}</td><td>{{.By}}</td><td><code>{{.SHA256}}</code></td></tr>
+    <tr><td>{{.ID}}</td><td>{{.Published}}</td><td>{{.By}}</td><td class="text"><code>{{.SHA256}}</code></td></tr>
     {{end}}
   </tbody>
 </table>

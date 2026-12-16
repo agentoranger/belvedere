@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentoranger/belvedere/internal/audit"
 	"github.com/agentoranger/belvedere/internal/backup"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/visit"
@@ -117,6 +118,29 @@ func TestTheBackupNoticeIsOnEveryPageWhileNoBackupLeavesTheContainer(t *testing.
 	f.save(session, with(sshForm, "schedule", "off"))
 	shows(off)
 
+	// The log at a collector is kept elsewhere too: forwarding it ends the
+	// notice as a destination does, and does the checklist's step.
+	step := func() string {
+		home := f.request("GET", "/admin/", session, nil).Body.String()
+		_, rest, _ := strings.Cut(home, "Configure external backups or auditing")
+		line, _, _ := strings.Cut(rest, "</li>")
+		return line
+	}
+	if !strings.Contains(step(), `<a href="/admin/backup">Backups</a>`) {
+		t.Error("the checklist's step is done while nothing is kept elsewhere")
+	}
+	if err := f.audit.Save(t.Context(), audit.Settings{Syslog: audit.Syslog{Way: audit.UDP, Host: "127.0.0.1", Port: 514}}); err != nil {
+		t.Fatal(err)
+	}
+	shows("")
+	if strings.Contains(step(), "<a ") {
+		t.Error("the checklist's step is not done while the log is forwarded")
+	}
+	if err := f.audit.Save(t.Context(), audit.Settings{}); err != nil {
+		t.Fatal(err)
+	}
+	shows(off)
+
 	// Only a signed-in admin is told.
 	f.request("POST", "/admin/logout", session, url.Values{})
 	if out := f.request("GET", "/admin/login", session, nil).Body.String(); !strings.Contains(out, "Sign in") || strings.Contains(out, "Scheduled backups are disabled") {
@@ -132,7 +156,7 @@ func TestBackupSettings(t *testing.T) {
 	page := f.backupPage(session)
 	for _, want := range []string{
 		"No backups yet.", `value="off" checked`, `value="local" checked`, `name="time" required value="01:00"`,
-		"Time (America/New_York)", "The key pair is generated when SSH is saved as the destination",
+		"Time (America/New_York)", "The public key is displayed here once SSH is saved as the destination",
 		`<code>visitor.example.com</code>`, `pattern="visitor\.example\.com"`,
 	} {
 		if !strings.Contains(page, want) {

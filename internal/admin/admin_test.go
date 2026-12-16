@@ -743,6 +743,12 @@ func TestSignOut(t *testing.T) {
 	if again := f.request("GET", "/admin/visits", session, nil); again.Code != http.StatusSeeOther {
 		t.Errorf("the old cookie still works: %d", again.Code)
 	}
+	// The log says who signed out.
+	for line := range strings.SplitSeq(f.logs.String(), "\n") {
+		if strings.Contains(line, "/admin/logout") && !strings.Contains(line, `"admin":"admin@example.com"`) {
+			t.Errorf("the log of the sign-out names nobody: %s", line)
+		}
+	}
 }
 
 func TestACrossSiteRequestIsRefused(t *testing.T) {

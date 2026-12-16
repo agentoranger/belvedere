@@ -1,5 +1,5 @@
 {{define "content"}}
-<p class="lead">Configure syslog forwarding and the SharePoint Online visitor log. Both store audit records where {{application}} cannot modify them.</p>
+<p class="lead">Configure syslog forwarding and the SharePoint visitor log. Both keep audit records where {{application}} cannot modify them.</p>
 
 <form method="post" action="/admin/auditing" class="cards" data-guard>
   <div class="flow">
@@ -13,38 +13,49 @@
       <option value="udp"{{if eq .Syslog.Way "udp"}} selected{{end}}>UDP (port 514, unencrypted)</option>
     </select>
   </label>
-  {{if or (eq .Syslog.Way "tcp") (eq .Syslog.Way "udp")}}<p class="problem">Encryption is disabled. Log messages are transmitted in plain text, and the syslog server's identity is not verified. Select TLS if the server supports it.</p>{{end}}
+  {{if or (eq .Syslog.Way "tcp") (eq .Syslog.Way "udp")}}<p class="problem">Not encrypted. The server's identity is not verified.</p>{{end}}
   <label>Hostname <input name="syslog_host" value="{{.Syslog.Host}}" maxlength="253" placeholder="logs.example.com" autocomplete="off" spellcheck="false"></label>
   <p class="note">Must match the server's TLS certificate.</p>
   <label>Port (optional) <input name="syslog_port" value="{{.Port}}" inputmode="numeric" maxlength="5" autocomplete="off"></label>
   <p class="note">Default: 6514 for TLS, 514 for TCP and UDP.</p>
   <label>CA certificate (PEM, optional)
     <textarea name="syslog_ca" rows="6" maxlength="40000" spellcheck="false" autocomplete="off">{{.Syslog.CA}}</textarea></label>
-  <p class="note">Required only if the server's certificate is issued by a private CA. Paste one or more PEM-encoded certificates.</p>
+  <p class="note">Required only for a certificate issued by a private CA.</p>
   {{template "trusted" .Authorities}}
   {{if .Forwarding.On}}
   {{if .Away}}<p class="problem">Not connected since {{.Away}}. Last error: {{.Forwarding.Fault}}. Queued messages: {{.Forwarding.Waiting}}.</p>
-  {{else if eq .Syslog.Way "udp"}}<p class="note">Status: Sending. UDP delivery is not acknowledged; verify receipt on the syslog server.</p>
+  {{else if eq .Syslog.Way "udp"}}<p class="note">Status: Sending. UDP delivery is not acknowledged.</p>
   {{else if .Forwarding.Connected}}<p class="note">Status: Connected.</p>
-  {{else}}<p class="note">Status: Connecting. Reload this page to check the connection.</p>{{end}}
-  {{if .Forwarding.Lost}}<p class="notice">Messages dropped since the service started: {{.Forwarding.Lost}}. They exceeded the queue limit of {{.Most}} messages while the syslog server was unreachable. The syslog server receives a message stating the number dropped, and the local service log is complete.</p>{{end}}
+  {{else}}<p class="note">Status: Connecting. Reload the page to check.</p>{{end}}
+  {{if .Forwarding.Lost}}<p class="notice">Messages dropped since the service started: {{.Forwarding.Lost}}. The local service log is complete.</p>{{end}}
   {{end}}
-  <p class="note">Every service log line is sent as an RFC 5424 message (facility local0). The log includes sign-ins, staff actions, and a daily record of the visit log's latest hash; it contains no guest names. While the syslog server is unreachable, up to {{.Most}} messages are queued and the oldest are dropped first; an alert is raised after five minutes. The local service log is not affected.</p>
+  <p class="note">Sends every service log line as RFC 5424 (facility local0).</p>
+  <p class="note">Sign-ins, staff actions, and the daily log hash. No guest names.</p>
+  <p class="note">While unreachable: {{.Most}} messages queued, oldest dropped first.</p>
+  <p class="note">An alert is raised after five minutes unreachable.</p>
   </section>
 
   <section class="card stack wide">
   <h2>SharePoint Visitor Log</h2>
   <label class="choice"><input type="checkbox" name="sharepoint"{{if .SharePoint.On}} checked{{end}}> Enable SharePoint visitor log</label>
   <label>Site URL <input name="sharepoint_site" value="{{.SharePoint.Site}}" maxlength="400" placeholder="https://example.sharepoint.com/sites/frontdesk" autocomplete="off" spellcheck="false"></label>
-  <p class="note">Enter the site address as shown in the browser.</p>
   <label>List name <input name="sharepoint_list" value="{{.SharePoint.List}}" maxlength="255" placeholder="Visitor Log" autocomplete="off"></label>
   {{if .Listing.On}}
-  {{if .Held}}<p class="problem">No visits written since {{.Held}}. Last error: {{.Listing.Fault}}. Every later visit is pending and is written in order once the error is resolved.</p>
-  {{else}}<p class="note">Status: No errors. Visit changes are written within one minute.</p>{{end}}
+  {{if .Held}}<p class="problem">No visits written since {{.Held}}. Last error: {{.Listing.Fault}}. Later visits are pending and are written in order.</p>
+  {{else}}<p class="note">Status: No errors. Changes are written within one minute.</p>{{end}}
   {{end}}
-  <p class="note">One list item is created per visit at check-in, with the fields of the visits export: guest name, company, email address, host, purpose, U.S. person status, NDA version, site, and kiosk. The item is updated at check-out or closure.</p>
-  <p class="note">{{application}} never deletes list items: when a visit's details are purged locally, the item is flagged and keeps its values. Retention in SharePoint follows the tenant's policies. Visits from before the visitor log was enabled are not written.</p>
-  <p class="note">Create the list in SharePoint with these columns (internal names): {{range $i, $c := .Columns}}{{if $i}}; {{end}}<code>{{$c.Name}}</code>, {{$c.Kind}}{{end}}. The app registration on the Microsoft 365 page requires the <code>Sites.Selected</code> permission and a write grant on this site.</p>
+  <p class="note">Requires <code>Sites.Selected</code> and a write grant on this site.</p>
+  <p class="note">Required list columns: internal name, type, and content.</p>
+  <div class="tree">
+    <b>{{if .SharePoint.List}}{{.SharePoint.List}}{{else}}Visitor Log{{end}}</b>
+    <ul>
+      {{range .Columns}}<li><code>{{.Name}}</code><span>{{.Kind}}</span><span>{{.Holds}}</span></li>
+      {{end}}
+    </ul>
+  </div>
+  <p class="note">One item per visit: created at check-in, updated when it ends.</p>
+  <p class="note">Items are never deleted. A purged visit is flagged, not cleared.</p>
+  <p class="note">Visits from before the log was enabled are not written.</p>
   </section>
   </div>
 
@@ -54,7 +65,7 @@
 {{if .Listing.On}}
 <section class="card">
 <h2>Verify List</h2>
-<p class="note">Verifies that the list exists and has every required column. Use after adding a column, after recreating the list, or after SharePoint rejects a visit.</p>
+<p class="note">Verifies that the list exists and has every required column.</p>
 <form method="post" action="/admin/auditing/list" class="actions">
   <button>{{icon "sync"}}<span>Verify list</span></button>
 </form>

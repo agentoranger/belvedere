@@ -14,9 +14,9 @@
   <dt>Status</dt><dd>{{.State}}{{with .Ended}}, {{.}}{{end}}</dd>
 </dl>
 {{if .Open}}
+<p class="note screen">For a guest who left without checking out:</p>
 <form method="post" action="/admin/visits/{{.ID}}/checkout" class="screen">
   <button>{{icon "sign-out"}}<span>Check out guest</span></button>
-  <span class="note">For a guest who left without checking out. The visit is recorded as closed by staff.</span>
 </form>
 {{end}}
 </section>
@@ -24,7 +24,8 @@
 <section class="card">
 <h2>Guest</h2>
 {{if .Purged}}
-<p class="note">Guest details were purged at the end of the retention period. The audit trail below records that the visit took place.</p>
+<p class="note">Guest details were purged at the end of the retention period.</p>
+<p class="note">The audit trail below records the visit.</p>
 {{else}}
 <dl>
   <dt>Name</dt><dd>{{.Detail.Name}}</dd>
@@ -40,7 +41,8 @@
 
 <section class="card">
 <h2>Agreement: NDA Version {{.NDA.ID}}</h2>
-<p class="note">Published {{.Published}} by {{.NDA.PublishedBy}}. SHA-256 of the text: <code>{{.NDA.SHA256}}</code></p>
+<p class="note">Published {{.Published}} by {{.NDA.PublishedBy}}.</p>
+<p class="note">SHA-256 of the text: <code>{{.NDA.SHA256}}</code></p>
 <div class="nda">
   {{range .Text}}<p>{{.}}</p>
   {{end}}
@@ -49,7 +51,8 @@
 
 <section class="card">
 <h2>Audit Trail</h2>
-<p class="note">Each event's hash covers the event and the hash of the preceding event in the visit log. The check-in event includes a digest of the guest's details{{with .Digest}}: <code>{{.}}</code>{{end}}.</p>
+<p class="note">Each event's hash covers the event and the preceding event's hash. The check-in event includes a digest of the guest's details.</p>
+{{with .Digest}}<p class="note">Digest: <code>{{.}}</code></p>{{end}}
 <div class="scroll">
 <table>
   <thead>
@@ -57,7 +60,7 @@
   </thead>
   <tbody>
     {{range .Events}}
-    <tr><td>{{.Seq}}</td><td>{{.What}}</td><td>{{.When}}</td><td>{{.Kiosk}}</td><td><code>{{.Hash}}</code></td></tr>
+    <tr><td>{{.Seq}}</td><td>{{.What}}</td><td>{{.When}}</td><td>{{.Kiosk}}</td><td class="text"><code>{{.Hash}}</code></td></tr>
     {{end}}
   </tbody>
 </table>

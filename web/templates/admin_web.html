@@ -6,27 +6,29 @@
   <section class="card stack wide">
   <h2>TLS Versions</h2>
   <label class="choice"><input type="radio" name="tls" value="1.3"{{if not .Web.TLS12}} checked{{end}}> TLS 1.3 only <small>Recommended. Supported by all browsers released since 2018.</small></label>
-  <label class="choice"><input type="radio" name="tls" value="1.2"{{if .Web.TLS12}} checked{{end}}> TLS 1.3 and TLS 1.2 <small>For legacy clients that do not support TLS 1.3. TLS 1.1 and 1.0 are not supported.</small></label>
+  <label class="choice"><input type="radio" name="tls" value="1.2"{{if .Web.TLS12}} checked{{end}}> TLS 1.3 and TLS 1.2 <small>For legacy clients. TLS 1.1 and 1.0 are not supported.</small></label>
   </section>
 
   <section class="card stack wide">
   <h2>Key Exchange</h2>
-  <p class="note">Key exchange groups offered to clients, in order of server preference. The post-quantum hybrid group protects recorded traffic against future decryption by quantum computers. At least one group must be enabled.</p>
+  <p class="note">Offered to clients in this order. At least one is required.</p>
   {{range .Groups}}<label class="choice"><input type="checkbox" name="group" value="{{.Value}}"{{if .On}} checked{{end}}> {{.Label}} <small>{{.Note}}</small></label>
   {{end}}
   </section>
 
   <section class="card stack wide">
   <h2>TLS 1.2 Cipher Suites</h2>
-  <p class="note">Used only when TLS 1.2 is enabled. All listed suites provide forward secrecy and authenticated encryption; weaker suites are not available. TLS 1.3 cipher suites are fixed by the web server and cannot be configured.</p>
+  <p class="note">Used only with TLS 1.2. TLS 1.3 suites are fixed.</p>
+  <p class="note">Every suite has forward secrecy and authenticated encryption.</p>
   {{range .Suites}}<label class="choice"><input type="checkbox" name="suite" value="{{.Value}}"{{if .On}} checked{{end}}> {{.Label}} <small><code>{{.Value}}</code></small></label>
   {{end}}
   </section>
 
   <section class="card stack wide">
   <h2>HTTP</h2>
-  <p class="note">HTTP/1.1 and HTTP/2 are always enabled. Requests to port 80 are redirected to HTTPS.</p>
-  <label class="choice"><input type="checkbox" name="http3"{{if .Web.HTTP3}} checked{{end}}> Enable HTTP/3 <small>Opens UDP port 443. Chrome does not use HTTP/3 with a certificate issued by a private CA, so HTTP/3 is effective only with a publicly trusted certificate.</small></label>
+  <p class="note">HTTP/1.1 and HTTP/2 are always enabled.</p>
+  <p class="note">Requests to port 80 are redirected to HTTPS.</p>
+  <label class="choice"><input type="checkbox" name="http3"{{if .Web.HTTP3}} checked{{end}}> Enable HTTP/3 <small>Opens UDP port 443. Chrome uses it only with a public certificate.</small></label>
   <fieldset>
     <legend>Compression</legend>
     {{range .Compress}}<label class="choice"><input type="checkbox" name="compress" value="{{.Value}}"{{if .On}} checked{{end}}> {{.Label}} <small>{{.Note}}</small></label>
@@ -36,10 +38,13 @@
 
   <section class="card stack wide">
   <h2>Hostnames</h2>
-  <p class="note">By default, the web server responds to requests for any hostname or IP address. Current hostname: <code>{{.Here}}</code>.</p>
-  <label>Hostnames and IPv4 addresses (one per line, maximum 16)
+  <p class="note">Default: any hostname or IP address. Current: <code>{{.Here}}</code>.</p>
+  <label>Hostnames and IPv4 addresses (one per line)
     <textarea name="names" rows="4" maxlength="4096" spellcheck="false" autocomplete="off" placeholder="visitor.example.com">{{.Names}}</textarea></label>
-  <label class="choice"><input type="checkbox" name="restrict"{{if .Web.Restrict}} checked{{end}}> Restrict to listed hostnames <small>Requests for any other hostname or address are dropped. Can be saved only when this page is opened under one of the listed hostnames. To recover from a lockout, delete <code>/var/lib/visitor/system/request.json</code> on the container as root. Within one minute, the web server and update settings return to their defaults and all hostnames are accepted.</small></label>
+  <label class="choice"><input type="checkbox" name="restrict"{{if .Web.Restrict}} checked{{end}}> Restrict to listed hostnames <small>Requests for any other hostname are dropped.</small></label>
+  <p class="note">Maximum 16. Save from a page opened under a listed hostname.</p>
+  <p class="note">Lockout: as root, delete <code>/var/lib/visitor/system/request.json</code>.</p>
+  <p class="note">Web server and update settings reset within one minute.</p>
   </section>
   </div>
 
@@ -52,8 +57,8 @@
 <section class="card">
 <h2>Fixed Configuration</h2>
 <dl>
-  <dt>Security headers</dt><dd>Set by the service on every response: strict Content Security Policy, framing denied, content type sniffing disabled.</dd>
-  <dt>Access log</dt><dd>Disabled. Request URLs can contain search terms such as guest names. The service log records the route and the user.</dd>
+  <dt>Security headers</dt><dd>Strict Content Security Policy, framing denied, content type sniffing disabled.</dd>
+  <dt>Access log</dt><dd>Disabled: a URL can contain a guest name. The service log records route and user.</dd>
   <dt>Admin API</dt><dd>Disabled. The web server is configured only by the system service.</dd>
   <dt>Certificate</dt><dd><a href="/admin/certificate">TLS Certificate</a></dd>
   {{with .Answer.Caddy}}<dt>Web server</dt><dd>Caddy {{.}}</dd>{{end}}

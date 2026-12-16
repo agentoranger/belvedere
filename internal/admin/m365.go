@@ -36,6 +36,18 @@ type registrationPage struct {
 	Permissions []permission
 	// HasTeams is false for a cloud whose Teams address is not entered.
 	HasTeams bool
+	// Portal and TeamsAdmin are Microsoft's two admin centers in the
+	// registration's cloud, and empty for a cloud this service does not
+	// know them of.
+	Portal, TeamsAdmin string
+}
+
+// portals are the Microsoft Entra admin center and the Teams admin center
+// of each cloud Microsoft runs. Nothing here calls them: they are where the
+// page's steps send an Administrator.
+var portals = map[string][2]string{
+	m365.Commercial: {"https://entra.microsoft.com", "https://admin.teams.microsoft.com"},
+	m365.GCCHigh:    {"https://entra.microsoft.us", "https://admin.teams.microsoft.us"},
 }
 
 // proof is a certificate of the registration in the page's words.
@@ -45,12 +57,12 @@ type proof struct {
 	Fingerprint string
 }
 
-// permission is one application permission of Microsoft Graph: what it is
-// for here, and how the registration stands with it. Wrong marks the two
-// states an Administrator acts on.
+// permission is one application permission of Microsoft Graph: the feature
+// that uses it, what it reaches, and how the registration stands with it.
+// Wrong marks the two states an Administrator acts on, Missing and Remove.
 type permission struct {
-	Name, For, State string
-	Wrong            bool
+	Name, By, For, State string
+	Wrong                bool
 }
 
 // graphUses is every application permission of Microsoft Graph that a
@@ -60,24 +72,24 @@ var graphUses = []struct {
 	name, what, feature string
 	on                  func(*Handler) bool
 }{
-	{"GroupMember.Read.All", "Read group memberships. No access to group content.", "Entra ID", (*Handler).entraOn},
-	{"User.ReadBasic.All", "Read basic user profiles: display name, user principal name, and email address.", "Entra ID", (*Handler).entraOn},
-	{m365.SitesSelected, "Grants no access by itself. With a write grant on one SharePoint site, grants access to that site's lists.", "the SharePoint visitor log", (*Handler).listOn},
+	{"GroupMember.Read.All", "Group memberships", "Entra ID", (*Handler).entraOn},
+	{"User.ReadBasic.All", "Name, UPN, and email address of users", "Entra ID", (*Handler).entraOn},
+	{m365.SitesSelected, "The one SharePoint site it is granted", "SharePoint visitor log", (*Handler).listOn},
 }
 
-// tooMuch is what the page says of a permission that nothing here uses and
-// that a registration is likely to have been given for something this
+// tooMuch is what a permission reaches that nothing here uses and that a
+// registration is likely to have been given for something this
 // installation does another way.
 var tooMuch = map[string]string{
-	"Mail.Send":             "Send mail as any mailbox in the tenant. Not used: email is sent with an Exchange Online application role scoped to one mailbox.",
-	m365.TeamsActivitySend:  "Send Teams notifications to any user in the tenant. Not used: notifications are sent by the Teams app to the users it is installed for.",
+	"Mail.Send":             "Every mailbox in the tenant",
+	m365.TeamsActivitySend:  "The Teams activity feed of every user",
 	"Sites.Read.All":        everySite,
 	"Sites.ReadWrite.All":   everySite,
 	"Sites.Manage.All":      everySite,
 	"Sites.FullControl.All": everySite,
 }
 
-const everySite = "Access to every SharePoint site in the tenant. Not used: the visitor log uses " + m365.SitesSelected + " with a grant on one site."
+const everySite = "Every SharePoint site in the tenant"
 
 func (h *Handler) entraOn() bool {
 	return h.sources.Settings().OIDC.On
@@ -100,6 +112,7 @@ func (h *Handler) describe(cert *x509.Certificate) *proof {
 
 func (h *Handler) registrationData(settings m365.Settings) registrationPage {
 	page := registrationPage{Settings: settings, Redirect: h.sources.RedirectURL(), HasTeams: settings.Cloud != m365.Other || settings.Teams != ""}
+	page.Portal, page.TeamsAdmin = portals[settings.Cloud][0], portals[settings.Cloud][1]
 	active, next := h.m365.Certificates()
 	page.Active, page.Next = h.describe(active), h.describe(next)
 	grant := h.m365.Grant()
@@ -109,21 +122,19 @@ func (h *Handler) registrationData(settings m365.Settings) registrationPage {
 	}
 	known := checked && grant.Named
 	for _, use := range graphUses {
-		p := permission{Name: use.name, For: use.what}
-		on, held := use.on(h), slices.Contains(grant.Permissions, use.name)
+		p := permission{Name: use.name, By: use.feature, For: use.what}
+		on, held := use.on(h), known && slices.Contains(grant.Permissions, use.name)
 		switch {
-		case !known && on:
-			p.State = "Required for " + use.feature
-		case !known:
-			p.State = "Required when " + use.feature + " is enabled"
 		case on && held:
 			p.State = "Granted"
+		case on && known:
+			p.State, p.Wrong = "Missing", true
 		case on:
-			p.State, p.Wrong = "Missing. Grant admin consent.", true
+			p.State = "Required"
 		case held:
-			p.State = "Granted. Not required while " + use.feature + " is disabled."
+			p.State = "Granted, not in use"
 		default:
-			p.State = "Required when " + use.feature + " is enabled"
+			p.State = "Not in use"
 		}
 		page.Permissions = append(page.Permissions, p)
 	}
@@ -134,13 +145,7 @@ func (h *Handler) registrationData(settings m365.Settings) registrationPage {
 		}) bool {
 			return use.name == name
 		}) {
-			what := "Not used by " + application() + "."
-			if words, known := tooMuch[name]; known {
-				what = words
-			}
-			page.Permissions = append(page.Permissions, permission{
-				Name: name, For: what, State: "Not required. Remove it from the app registration.", Wrong: true,
-			})
+			page.Permissions = append(page.Permissions, permission{Name: name, By: "Not used", For: tooMuch[name], State: "Remove", Wrong: true})
 		}
 	}
 	return page

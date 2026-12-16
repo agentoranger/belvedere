@@ -30,7 +30,7 @@ func TestWhoIsToldIsSetOnThePages(t *testing.T) {
 	site := url.Values{"code": {"NYC"}, "name": {"New York"}, "zone": {"America/New_York"}, "desk": {" FrontDesk@example.com "}}
 	code, body := post("/admin/sites", session, site)
 	if now, _ := f.settings.Get().Site("NYC"); code != http.StatusOK || now.Desk != "FrontDesk@example.com" ||
-		!strings.Contains(body, `name="desk" value="FrontDesk@example.com"`) || !strings.Contains(body, `name="desk" value="" maxlength="254" placeholder="No front desk email address"`) {
+		!strings.Contains(body, `name="desk" value="FrontDesk@example.com"`) || !strings.Contains(body, `name="desk" value="" maxlength="254" placeholder="No front desk email"`) {
 		t.Errorf("a front desk's address: %d %+v %s", code, now, body)
 	}
 	site.Set("desk", "the front desk")

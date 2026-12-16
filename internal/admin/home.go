@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/audit"
 	"github.com/agentoranger/belvedere/internal/store"
 )
 
@@ -119,11 +120,21 @@ func (h *Handler) showHome(w http.ResponseWriter, r *http.Request, user store.Us
 // the given time, the guests expected on their site's day, of today, and
 // what fills a short list.
 func (h *Handler) list(ctx context.Context, page *homePage, sites []string, since time.Time, today map[string]string) error {
+	// The list is the day's, so a visit of its site's today reads by its
+	// time of day, and an earlier one by its day. The visit's own page has
+	// the moment.
+	when := func(v store.Visit) string {
+		at := v.CheckedIn.In(h.zone(v.Site))
+		if at.Format(time.DateOnly) == today[v.Site] {
+			return at.Format("3:04 PM")
+		}
+		return at.Format(dateLayout)
+	}
 	visits := func(f store.Filter) (int, error) {
 		list, err := h.store.Visits(ctx, f)
 		for _, v := range list {
 			page.Rows = append(page.Rows, homeRow{Link: "/admin/visits/" + v.ID, Name: v.Detail.Name, Host: v.Detail.Host,
-				When: h.when(v.Site, v.CheckedIn), State: stateWords(v), Here: v.State == store.StateOpen, Purged: v.Purged})
+				When: when(v), State: stateWords(v), Here: v.State == store.StateOpen, Purged: v.Purged})
 		}
 		return len(list), err
 	}
@@ -215,10 +226,20 @@ func (h *Handler) steps(r *http.Request, user store.User) ([]todo, error) {
 		{Text: "Publish the NDA", Link: "/admin/nda", LinkText: "Agreements", Done: published},
 		{Text: "Register and enroll a kiosk", Link: "/admin/kiosks", LinkText: "Kiosks", Done: enrolled},
 		{Text: "Set the retention period", Link: "/admin/settings", LinkText: "Settings", Done: now.Retention > 0},
-		{Text: "Configure external backups", Link: "/admin/backup", LinkText: "Backups", Done: h.backup.Notice() == ""},
+		{Text: "Configure external backups or auditing", Link: "/admin/backup", LinkText: "Backups", Done: h.unkept() == ""},
 	}
 	if user.SignsInWithAPassword() {
 		steps = append(steps, todo{Text: "Enable two-factor authentication for your account", Link: "/admin/account", LinkText: "Account", Done: len(user.TOTPKey) > 0})
 	}
 	return steps, nil
+}
+
+// unkept is the notice every Administrator's page carries while nothing of
+// the visits leaves this server: no scheduled backup to another place, and
+// no auditing. Either one clears it.
+func (h *Handler) unkept() string {
+	if audited := h.audit.Settings(); audited.Syslog.Way != audit.Off || audited.SharePoint.On {
+		return ""
+	}
+	return h.backup.Notice()
 }

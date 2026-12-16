@@ -141,6 +141,10 @@ func roleOf(id auth.Identity) string {
 // sign the admin out of the provider, which other applications share.
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	if id := web.Cookie(r, sessionCookie); id != "" {
+		// Whose session it was, for the log: a look that is no use of it.
+		if user, err := h.store.Watching(r.Context(), id, h.now()); err == nil {
+			web.Note(r.Context(), slog.String("admin", user.Name), slog.Int64("user", user.ID))
+		}
 		if err := h.store.DeleteSession(r.Context(), id); err != nil {
 			h.fail(w, r, err)
 			return

@@ -32,7 +32,7 @@ func TestMessagesLeaveAsTheNotificationsPageSays(t *testing.T) {
 	// test message.
 	page := f.request("GET", "/admin/notifications", session, nil).Body.String()
 	for _, want := range []string{"<h1>Notifications</h1>", `href="/admin/notifications"`, `<option value="">Disabled</option>`, `<option value="graph">Microsoft 365 (Microsoft Graph)</option>`,
-		`name="smtp_port" value=""`, "Email is disabled. Select a delivery method and save to send a test email.", "Exchange Online application role Application Mail.Send"} {
+		`name="smtp_port" value=""`, "Email is disabled. Select a delivery method and save to send a test email.", "Exchange Online role <code>Application Mail.Send</code>, this mailbox only."} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page of a new installation lacks %q", want)
 		}
@@ -127,7 +127,7 @@ func TestMessagesLeaveAsTheNotificationsPageSays(t *testing.T) {
 	// Without encryption the page says so for as long as it stands, and
 	// takes no account.
 	plain := url.Values{"way": {"smtp"}, "from": {"visitors@example.com"}, "smtp_host": {"mail.example.com"}, "smtp_security": {"plain"}}
-	if code, body := post("/admin/notifications", plain); code != http.StatusOK || !strings.Contains(body, `<p class="problem">Encryption is disabled.`) || !strings.Contains(body, `name="smtp_port" value=""`) ||
+	if code, body := post("/admin/notifications", plain); code != http.StatusOK || !strings.Contains(body, `<p class="problem">Not encrypted.`) || !strings.Contains(body, `name="smtp_port" value=""`) ||
 		strings.Contains(body, "A password is saved") {
 		t.Errorf("SMTP without encryption: %d %s", code, body)
 	}
@@ -171,8 +171,8 @@ func TestThePermissionToSendAsEveryoneIsTooMuch(t *testing.T) {
 	session := f.signIn()
 	f.provider.Permissions = append(f.provider.Permissions, oidctest.MailSend)
 	w := f.request("POST", "/admin/m365/check", session, url.Values{})
-	for _, want := range []string{"<td><code>Mail.Send</code></td>", "Send mail as any mailbox in the tenant. Not used: email is sent with an Exchange Online application role scoped to one mailbox.",
-		`<span class="tag off">Not required. Remove it from the app registration.</span>`} {
+	for _, want := range []string{"<td><code>Mail.Send</code></td>", "<td>Not used</td>", "<td>Every mailbox in the tenant</td>",
+		`<span class="tag off">Remove</span>`} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Errorf("the page lacks %q: %s", want, w.Body)
 		}

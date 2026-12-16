@@ -78,7 +78,7 @@ func TestAHostAnswersTheUSPersonQuestionAhead(t *testing.T) {
 		}
 	}
 	page := f.request("GET", "/admin/expected", here, nil).Body.String()
-	for _, want := range []string{"<td>A demonstration</td><td></td>", "<td>A demonstration</td><td>Yes</td>", "<td>A demonstration</td><td>No</td>",
+	for _, want := range []string{`<td class="text">A demonstration</td><td></td>`, `<td class="text">A demonstration</td><td>Yes</td>`, `<td class="text">A demonstration</td><td>No</td>`,
 		`<option value="" selected>Ask at check-in</option>`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %s", want)

@@ -693,11 +693,23 @@ th {
   font-weight: 600;
   letter-spacing: .05em;
   text-transform: uppercase;
+}
+
+/* A row of a table is one line: a heading, a name, a time and a status do
+   not wrap. The one column that holds running text may, and says so. */
+th,
+td {
   white-space: nowrap;
 }
 
-td a {
-  white-space: nowrap;
+td.text {
+  min-inline-size: 12rem;
+  white-space: normal;
+
+  /* A hash is the longest thing a row holds. */
+  & code {
+    font-size: .8em;
+  }
 }
 
 tbody tr:last-child td {
@@ -741,8 +753,6 @@ td small {
 
 /* A table whose rows all hold the same controls, each on one line. */
 .even td {
-  white-space: nowrap;
-
   & form {
     flex-wrap: nowrap;
   }
@@ -765,6 +775,7 @@ td small {
   background: var(--accent-soft);
   font-size: .75rem;
   font-weight: 650;
+  white-space: nowrap;
 
   &.off {
     color: var(--danger);
@@ -853,6 +864,7 @@ dl {
 
 dt {
   color: var(--muted);
+  white-space: nowrap;
 }
 
 dd {
@@ -915,6 +927,77 @@ dd {
 
   & .done {
     color: var(--muted);
+  }
+}
+
+/* The steps of a task in another product: each a title and, a line each,
+   the way there in that product's own names. */
+.guide {
+  display: grid;
+  gap: .75rem;
+  padding-inline-start: 1.5rem;
+
+  & li::marker {
+    font-weight: 650;
+  }
+
+  & span {
+    display: block;
+    color: var(--muted);
+    font-size: .93rem;
+  }
+
+  & b {
+    color: var(--ink);
+    font-weight: 600;
+  }
+}
+
+/* What a thing is made of, as a tree: the thing, and under it a line for
+   each part, its columns level with those of the parts beside it. */
+.tree {
+  & ul {
+    display: grid;
+    grid-template-columns: repeat(3, max-content);
+    gap: 0 1.2rem;
+    margin: 0;
+    padding-inline-start: .45rem;
+    list-style: none;
+  }
+
+  & li {
+    position: relative;
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-column: 1 / -1;
+    padding: .12rem 0 .12rem 1.3rem;
+    color: var(--muted);
+    font-size: .93rem;
+    white-space: nowrap;
+
+    /* The branch to a part, and the trunk on to the next one. */
+    &::before {
+      position: absolute;
+      inset-block: 0 50%;
+      inset-inline-start: 0;
+      inline-size: .9rem;
+      border-block-end: 1px solid var(--muted);
+      border-inline-start: 1px solid var(--muted);
+      content: "";
+    }
+
+    &:not(:last-child)::after {
+      position: absolute;
+      inset-block: 50% 0;
+      inset-inline-start: 0;
+      border-inline-start: 1px solid var(--muted);
+      content: "";
+    }
+  }
+
+  & code,
+  & b {
+    color: var(--ink);
   }
 }
 
@@ -1224,6 +1307,12 @@ code.key {
 /* The record of a visit prints as a document. */
 
 @media print {
+  /* Paper has no way to scroll: a row takes the lines it needs. */
+  th,
+  td {
+    white-space: normal;
+  }
+
   .side,
   .screen,
   .alert,
@@ -1329,6 +1418,7 @@ dialog {
    suites while TLS 1.2 is off: they are saved all the same, and shown as
    what they are, not in use. */
 .switched:has(> label.choice:first-of-type > input:not(:checked)) > label:not(.choice),
+.stack:not(:has(option[value="other"]:checked)) > fieldset.other,
 form:has(input[name="tls"][value="1.3"]:checked) .card:has(input[name="suite"]) > label {
   opacity: .55;
 }

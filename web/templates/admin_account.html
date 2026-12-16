@@ -20,18 +20,18 @@
 {{if .Password}}
 <h2>Two-Factor Authentication</h2>
 {{if .Factor}}
-<p>Two-factor authentication is enabled. A verification code from your authenticator app is required at each sign-in.</p>
+<p>Enabled. Each sign-in requires a verification code.</p>
 <form method="post" action="/admin/account" class="stack">
   <input type="hidden" name="action" value="factor-off">
   <label>Verification code <input name="code" required inputmode="numeric" maxlength="7" autocomplete="one-time-code"></label>
   <button>Disable two-factor authentication</button>
 </form>
 {{else if not .Held}}
-{{if .Required}}<p class="notice">Two-factor authentication is required for all accounts that sign in with a password. Set it up to continue.</p>{{end}}
-<p>Two-factor authentication requires a six-digit verification code from an authenticator app or password manager at each sign-in, in addition to the password.</p>
+{{if .Required}}<p class="notice">Two-factor authentication is required. Set it up to continue.</p>{{end}}
+<p>Adds a six-digit code from an authenticator app to each sign-in.</p>
 <ol>
-  <li>Scan the QR code with the authenticator app, or enter the key manually.</li>
-  <li>Enter the verification code shown in the app and your password, then select Enable two-factor authentication.</li>
+  <li>Scan the QR code with the app, or enter the key.</li>
+  <li>Enter the app's code and your password below.</li>
 </ol>
 <svg class="qr" viewBox="0 0 {{.QRSize}} {{.QRSize}}" role="img" aria-label="QR code of the key"><rect width="{{.QRSize}}" height="{{.QRSize}}"/><path d="{{.QR}}"/></svg>
 <p>Key: <code class="key">{{.Key}}</code></p>
@@ -47,11 +47,12 @@
   {{end}}<button class="primary">{{icon "lock"}}<span>Enable two-factor authentication</span></button>
 </form>
 {{else}}
-<p class="note">Two-factor authentication can be set up after the temporary password is changed.</p>
+<p class="note">Available once the temporary password is changed.</p>
 {{end}}
 {{else}}
 <h2>Single Sign-On</h2>
-<p>This account signs in with Microsoft. The password and two-factor authentication are managed in Microsoft Entra ID.</p>
+<p>This account signs in with Microsoft.</p>
+<p class="note">Password and two-factor authentication: Microsoft Entra ID.</p>
 {{end}}
 </section>
 </div>

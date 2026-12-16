@@ -458,7 +458,7 @@ func listed(admin *browser, kiosk string) {
 	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `role="status">Settings saved. List verified.`),
 		"turning the visitor log on answers %d: %s", p.StatusCode, p.body)
 	p = admin.get("/admin/m365")
-	want(strings.Count(p.body, "<td>Granted</td>") == 3 && !strings.Contains(p.body, "Missing") && !strings.Contains(p.body, "Not required. Remove it"),
+	want(strings.Count(p.body, "<td>Granted</td>") == 3 && !strings.Contains(p.body, `class="tag off"`),
 		"the registration's permissions with the visitor log on:\n%s", p.body)
 
 	id := visitID()
@@ -1134,7 +1134,7 @@ func registration(admin *browser) {
 	keep(entraCertificate, p.body)
 	p = admin.post("/admin/m365/check", nil)
 	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Connection succeeded. The certificate was accepted.") &&
-		strings.Contains(p.body, "Granted. Not required while Entra ID is disabled.") && !strings.Contains(p.body, "Not required. Remove it"),
+		strings.Contains(p.body, "<td>Granted, not in use</td>") && !strings.Contains(p.body, "<td>Granted</td>") && !strings.Contains(p.body, `class="tag off"`),
 		"the uploaded certificate answers %d: %s", p.StatusCode, p.body)
 	say("the kiosk made its certificate, and the tenant takes it once it is uploaded")
 }
@@ -1180,7 +1180,7 @@ func sources(admin *browser, kiosk string) {
 	// The registration holds what the sign-in needs and nothing more, and a
 	// person of both directories is one account.
 	p = admin.get("/admin/m365")
-	want(strings.Count(p.body, "<td>Granted</td>") == 2 && !strings.Contains(p.body, "Missing") && !strings.Contains(p.body, "Not required. Remove it"),
+	want(strings.Count(p.body, "<td>Granted</td>") == 2 && !strings.Contains(p.body, `class="tag off"`),
 		"the registration's permissions:\n%s", p.body)
 	p = admin.get("/admin/users")
 	want(strings.Count(p.body, "<strong>"+adHostIs+"</strong>") == 1 && strings.Contains(p.body, "<td>Active Directory, Entra ID</td>"),
@@ -1310,7 +1310,7 @@ func notices(admin *browser, kiosk string) {
 	told(graphSink, "dorothy@lab.test", "Gladys West has arrived")
 	eventually(time.Minute, func() bool {
 		p = admin.get("/admin/notifications")
-		return strings.Contains(p.body, "Teams rejected notifications for 1 user in the last seven days")
+		return strings.Contains(p.body, "Rejected by Teams in the last seven days: 1 user.")
 	}, func() string { return "the Notifications page does not count the person Teams refused:\n" + p.body })
 	h, ok = admin.ask()
 	want(ok && len(h.Alerts) == 0, "a person Teams refused raised an alert: %+v", h)
@@ -1435,7 +1435,7 @@ func webServer(admin *browser, kiosk string) {
 		"a new installation agreed TLS %x with the group %v, not TLS 1.3 with X25519MLKEM768", agreed.Version, agreed.CurveID)
 	want(answers(kiosk, kiosk), "a new installation does not answer under its address")
 	p := admin.get("/admin/web")
-	want(strings.Contains(p.body, `name="tls" value="1.3" checked`) && strings.Contains(p.body, "Current hostname: <code>"+kioskHost+"</code>"),
+	want(strings.Contains(p.body, `name="tls" value="1.3" checked`) && strings.Contains(p.body, "Current: <code>"+kioskHost+"</code>"),
 		"the Web server page does not show the defaults:\n%s", p.body)
 
 	// Nobody shuts themselves out; then TLS 1.2 on, and this name alone.
@@ -1498,24 +1498,24 @@ func updates(admin *browser, version string) {
 			func() string { return failure + ":\n" + p.body })
 	}
 	shows(20*time.Second, "the look did not start within seconds", func() bool {
-		return strings.Contains(p.body, "look for newer packages")
+		return strings.Contains(p.body, "Checking for package upgrades")
 	})
 	shows(2*time.Minute, "the Updates page does not show what the look found", func() bool {
-		return strings.Contains(p.body, version+" is there to build") && !strings.Contains(p.body, "In progress")
+		return strings.Contains(p.body, "Update available: "+version+".") && !strings.Contains(p.body, "In progress")
 	})
 	p = admin.post("/admin/updates/run", url.Values{})
 	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "In progress"), "asking for an update answers %d: %s", p.StatusCode, p.body)
 	// Root's run takes it within seconds, not at the next minute, and the page
 	// shows the run's own lines while it works.
 	shows(20*time.Second, "the update run did not start within seconds", func() bool {
-		return strings.Contains(p.body, "upgrade the packages")
+		return strings.Contains(p.body, "Upgrading system packages")
 	})
 	h := admin.until(10*time.Minute, "as "+version, func(h health) bool { return strings.HasPrefix(h.Version, version+"-") })
 	// The run writes its notes after the release answers.
 	shows(2*time.Minute, "the Updates page does not show the run's outcome", func() bool {
-		return strings.Contains(p.body, "<code>"+h.Version+"</code>") && strings.Contains(p.body, " is running</li>")
+		return strings.Contains(p.body, "<code>"+h.Version+"</code>") && strings.Contains(p.body, " is running.</li>")
 	})
 	// The console holds one run: what the look before it wrote is gone.
-	want(!strings.Contains(p.body, version+" is there to build"), "the console still shows what the look before the run wrote:\n%s", p.body)
+	want(!strings.Contains(p.body, "Update available: "), "the console still shows what the look before the run wrote:\n%s", p.body)
 	say("the Updates page started a run that brought %s", h.Version)
 }

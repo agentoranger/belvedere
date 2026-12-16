@@ -107,7 +107,7 @@ func TestSettings(t *testing.T) {
 	session := f.signIn()
 	page := f.request("GET", "/admin/settings", session, nil).Body.String()
 	for _, want := range []string{`name="address" value="https://visitor.example.com"`, `name="retention" value="365"`, `name="organization" value=""`,
-		`<code>https://visitor.example.com/admin/callback</code>`, "<title>Settings - Belvedere</title>", "If blank, Belvedere is displayed."} {
+		`<code>https://visitor.example.com/admin/callback</code>`, "<title>Settings - Belvedere</title>", "Default: Belvedere."} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %s", want)
 		}

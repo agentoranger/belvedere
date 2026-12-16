@@ -1,25 +1,31 @@
 {{define "content"}}
-<p class="lead">Configure two-factor authentication and sign-in with Microsoft Entra ID and Active Directory. Local accounts, managed on the <a href="/admin/users">Users</a> page, can always sign in regardless of these settings, and a username is matched against local accounts first.</p>
+<p class="lead">Configure two-factor authentication and directory sign-in. Local accounts can always sign in and are matched first.</p>
 
 <form method="post" action="/admin/sources" class="cards" data-guard>
   <div class="flow">
   <section class="card stack wide">
   <h2>Two-Factor Authentication</h2>
   <label class="choice"><input type="checkbox" name="factor"{{if .RequireFactor}} checked{{end}}> Require two-factor authentication <small>Applies to local and Active Directory accounts.</small></label>
-  <p class="note">When disabled, two-factor authentication is optional and is configured by each user on the Account page. When enabled, an account without two-factor authentication, including the current one, can access only the Account page until it is configured. For Sign in with Microsoft, two-factor authentication is enforced by Conditional Access in Entra ID.</p>
+  <p class="note">Disabled: optional, configured by each user on the Account page.</p>
+  <p class="note">Enabled: an account without it can open only the Account page.</p>
+  <p class="note">Microsoft accounts: enforced by Conditional Access in Entra ID.</p>
   </section>
 
   <section class="card stack wide switched">
   <h2>Microsoft Entra ID</h2>
   <label class="choice"><input type="checkbox" name="oidc_on"{{if .OIDC.On}} checked{{end}}> Enable Sign in with Microsoft</label>
-  {{if not .Registered}}<p class="notice">The Microsoft 365 app registration is not configured. Sign in with Microsoft cannot be enabled until it is configured on the <a href="/admin/m365">Microsoft 365</a> page.</p>
-  {{else if not .Returns}}<p class="notice">The public address is not configured. Sign in with Microsoft is not offered until it is configured on the <a href="/admin/settings">Settings</a> page.</p>{{end}}
+  {{if not .Registered}}<p class="notice">Configure the app registration on the <a href="/admin/m365">Microsoft 365</a> page first.</p>
+  {{else if not .Returns}}<p class="notice">Configure the public address on the <a href="/admin/settings">Settings</a> page first.</p>{{end}}
   <label>Administrators group object ID <input name="oidc_admins" value="{{.OIDC.AdminGroup}}" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false"></label>
   <label>Hosts group object ID (optional) <input name="oidc_hosts" value="{{.OIDC.HostGroup}}" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false"></label>
-  <p class="note">The tenant and app registration are configured on the <a href="/admin/m365">Microsoft 365</a> page. Nested group members are included. A member of both groups is an Administrator. A Host's sites are assigned on the Users page.</p>
+  <p class="note">Nested group members are included.</p>
+  <p class="note">A member of both groups is an Administrator.</p>
+  <p class="note">Sites are assigned to a Host on the <a href="/admin/users">Users</a> page.</p>
   {{range .Suggest}}<label>Suggestion group object ID for {{.Site}} (optional) <input name="oidc_suggest_{{.Site}}" value="{{.Entra}}" maxlength="36" autocomplete="off" spellcheck="false"></label>
-  {{end}}<p class="note">Members of a site's suggestion group are suggested as hosts at that site's kiosk, together with the members of its Active Directory suggestion group. A person listed in both directories is suggested once.</p>
-  <p class="note">Groups of more than 1,000 members are not synchronized. Synchronized daily and when this page is saved.</p>
+  {{end}}<p class="note">Members are suggested as hosts at the site's kiosk.</p>
+  <p class="note">A person in both directories is suggested once.</p>
+  <p class="note">Groups of more than 1,000 members are not synchronized.</p>
+  <p class="note">Synchronized daily and when this page is saved.</p>
   </section>
 
   <section class="card stack wide switched">
@@ -28,30 +34,36 @@
   <label>Hostname <input name="ldap_host" value="{{.LDAP.Host}}" maxlength="253" placeholder="dc1.example.com" autocomplete="off" spellcheck="false"></label>
   <p class="note">Must match the server's TLS certificate.</p>
   <label>Secondary hostname (optional) <input name="ldap_secondary" value="{{.LDAP.Secondary}}" maxlength="253" placeholder="dc2.example.com" autocomplete="off" spellcheck="false"></label>
-  <p class="note">Either server is used when the other is unavailable. The port, connection security, and CA certificate apply to both servers.</p>
+  <p class="note">Either server is used when the other is unavailable.</p>
+  <p class="note">Port, security, and CA certificate apply to both servers.</p>
   <label>Connection security
     <select name="ldap_security">
       <option value="ldaps">LDAPS (port 636, recommended)</option>
       <option value="plain"{{if .LDAP.Plain}} selected{{end}}>LDAP (port 389, unencrypted)</option>
     </select>
   </label>
-  {{if .LDAP.Plain}}<p class="problem">Encryption is disabled. Usernames and passwords, including the bind account's, are transmitted in plain text. Select LDAPS if the server supports it.</p>{{end}}
+  {{if .LDAP.Plain}}<p class="problem">Not encrypted. Passwords are transmitted in plain text.</p>{{end}}
   <label>Port (optional) <input name="ldap_port" value="{{.Port}}" inputmode="numeric" maxlength="5" autocomplete="off"></label>
   <p class="note">Default: 636 for LDAPS, 389 for LDAP.</p>
   <label>CA certificate (PEM)
     <textarea name="ldap_ca" rows="6" maxlength="40000" spellcheck="false" autocomplete="off">{{.LDAP.CA}}</textarea></label>
-  <p class="note">Required for LDAPS. Paste one or more PEM-encoded certificates; surrounding text and any line endings are accepted.</p>
+  <p class="note">Required for LDAPS. One or more PEM-encoded certificates.</p>
   {{template "trusted" .Authorities}}
   <label>Bind DN <input name="ldap_bind" value="{{.LDAP.BindDN}}" maxlength="512" placeholder="CN=svc-visitor,OU=Service,DC=example,DC=com" autocomplete="off" spellcheck="false"></label>
   <label>Bind password <input type="password" name="ldap_password" maxlength="1024" autocomplete="off"></label>
   {{if .HasPassword}}<p class="note">A password is saved. Leave blank to keep it.</p>{{end}}
+  <p class="note">The bind account requires read access only.</p>
   <label>Base DN <input name="ldap_base" value="{{.LDAP.BaseDN}}" maxlength="512" placeholder="DC=example,DC=com" autocomplete="off" spellcheck="false"></label>
   <label>Administrators group DN <input name="ldap_admins" value="{{.LDAP.AdminGroup}}" maxlength="512" autocomplete="off" spellcheck="false"></label>
   <label>Hosts group DN (optional) <input name="ldap_hosts" value="{{.LDAP.HostGroup}}" maxlength="512" autocomplete="off" spellcheck="false"></label>
-  <p class="note">Nested group members are included. The bind account requires read access only. A member of both groups is an Administrator. A Host's sites are assigned on the Users page.</p>
+  <p class="note">Nested group members are included.</p>
+  <p class="note">A member of both groups is an Administrator.</p>
+  <p class="note">Sites are assigned to a Host on the <a href="/admin/users">Users</a> page.</p>
   {{range .Suggest}}<label>Suggestion group DN for {{.Site}} (optional) <input name="ldap_suggest_{{.Site}}" value="{{.Group}}" maxlength="512" autocomplete="off" spellcheck="false"></label>
-  {{end}}<p class="note">When a guest answers "Who are you visiting?", the kiosk suggests the members of the site's suggestion groups and the site's Hosts. Any other name can still be entered. Membership of a suggestion group does not grant sign-in.</p>
-  <p class="note">Groups of more than 1,000 members are not synchronized. Synchronized daily and when this page is saved.</p>
+  {{end}}<p class="note">The kiosk suggests these members and the site's Hosts as hosts.</p>
+  <p class="note">Any other name can be entered. Membership grants no sign-in.</p>
+  <p class="note">Groups of more than 1,000 members are not synchronized.</p>
+  <p class="note">Synchronized daily and when this page is saved.</p>
   </section>
   </div>
 

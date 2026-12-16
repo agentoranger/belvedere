@@ -61,7 +61,7 @@ form, where a refused sign-in is looked for. */}}
 {{define "answer"}}
 {{if .Waiting}}<p id="answer" data-live="2" hidden></p>
 {{end}}{{if .Problem}}<p class="problem" role="alert">{{.Problem}}{{with .When}} <small>({{.}})</small>{{end}}</p>
-{{else if .Never}}<p class="notice">Status is not available yet. On a new installation, the system service reports within one minute. On an installation upgraded from an earlier release, it reports after the next update; until then, changes made on this page are pending.</p>
+{{else if .Never}}<p class="notice">Status is not available yet. The system service reports within one minute; after an upgrade, at the next update. Changes are pending.</p>
 {{end}}
 {{end}}
 {{define "trusted"}}{{if .}}<p class="note">Trusted CA certificates: {{range $i, $a := .}}{{if $i}}; {{end}}{{$a.Subject}} (expires {{$a.Until}}){{end}}.</p>{{end}}{{end}}

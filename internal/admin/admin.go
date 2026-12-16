@@ -519,7 +519,7 @@ func (h *Handler) show(w http.ResponseWriter, r *http.Request, code int, name, t
 	}
 	// The backups and the alerts are an Administrator's to act on.
 	if user.Administrator() && !held {
-		v.Notice = h.backup.Notice()
+		v.Notice = h.unkept()
 		v.Undecided = undecided(now)
 		for _, alert := range h.alerts.List() {
 			v.Alerts = append(v.Alerts, h.AlertSays(alert))
@@ -604,6 +604,15 @@ func (h *Handler) when(site string, t time.Time) string {
 		return ""
 	}
 	return t.In(h.zone(site)).Format(timeLayout)
+}
+
+// day is the day of a moment on the installation's clock, for a list that
+// has no room for the moment.
+func (h *Handler) day(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.In(h.zone("")).Format(dateLayout)
 }
 
 // sitesOf returns the sites a user reaches, in their configured order.

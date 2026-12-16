@@ -12,10 +12,11 @@
       <option value="administrator"{{if eq .Role "administrator"}} selected{{end}}>Administrator</option>
     </select>
   </label>
-  <label>Temporary password (minimum {{.MinPass}} characters) <input type="password" name="password" required minlength="{{.MinPass}}" maxlength="128" autocomplete="new-password"></label>
+  <label>Temporary password <input type="password" name="password" required minlength="{{.MinPass}}" maxlength="128" autocomplete="new-password"></label>
   <button class="primary">{{icon "add"}}<span>Add account</span></button>
 </form>
-<p class="note">Username: lowercase letters, digits, periods, hyphens, and underscores. The password must be changed at first sign-in. A Host has no access until a site is assigned.</p>
+<p class="note">Username: lowercase letters, digits, periods, hyphens, and underscores. Password: minimum {{.MinPass}} characters, changed at first sign-in.</p>
+<p class="note">A Host has no access until a site is assigned.</p>
 </section>
 
 <section class="card">
@@ -56,9 +57,9 @@
       <td>{{.Seen}}</td>
       <td>
         <form method="post" action="/admin/users/{{.ID}}">
-          <input type="password" name="password" required minlength="{{$.MinPass}}" maxlength="128" autocomplete="new-password" aria-label="New password for {{.Name}}" placeholder="{{if .Local}}New password{{else}}Managed by directory{{end}}"{{if not .Local}} disabled{{end}}>
-          <button name="action" value="password"{{if not .Local}} disabled{{end}} aria-label="Set password for {{.Name}}">Set</button>
-          {{if .Disabled}}<button name="action" value="enable" formnovalidate aria-label="Enable {{.Name}}">Enable</button>
+          {{if .Local}}<input type="password" name="password" required minlength="{{$.MinPass}}" maxlength="128" autocomplete="new-password" aria-label="New password for {{.Name}}" placeholder="New password">
+          <button name="action" value="password" aria-label="Set password for {{.Name}}">Set</button>
+          {{end}}{{if .Disabled}}<button name="action" value="enable" formnovalidate aria-label="Enable {{.Name}}">Enable</button>
           {{else}}<button name="action" value="disable" formnovalidate{{if .Self}} disabled{{end}} aria-label="Disable {{.Name}}">Disable</button>{{end}}
         </form>
       </td>
@@ -70,7 +71,7 @@
 <form id="save" method="post" action="/admin/users" class="actions" data-guard>
   <button class="primary" name="action" value="save">{{icon "save"}}<span>Save</span></button>
   {{if .Sync}}<button name="action" value="sync" form="sync">{{icon "sync"}}<span>Sync directories</span></button>
-  {{end}}<span class="note">Save applies role, email, and site changes in all rows. Set, Reset, Disable, and Enable apply immediately to their row.</span>
+  {{end}}<span class="note">Save applies role, email, and site changes. Set, Reset, Disable, and Enable apply at once.</span>
 </form>
 {{if .Sync}}<form id="sync" method="post" action="/admin/users" hidden></form>
 {{end}}

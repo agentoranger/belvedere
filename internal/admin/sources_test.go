@@ -126,7 +126,7 @@ func TestTheSourcesPage(t *testing.T) {
 
 	page := f.request("GET", "/admin/sources", session, nil).Body.String()
 	for _, want := range []string{`href="/admin/m365"`, "LDAPS (port 636, recommended)", `name="oidc_admins" value="` + adminGroup + `"`, `name="oidc_hosts" value="` + hostGroup + `"`,
-		`name="oidc_suggest_NYC" value=""`, `name="oidc_on" checked`, "can always sign in regardless of these settings"} {
+		`name="oidc_suggest_NYC" value=""`, `name="oidc_on" checked`, "Local accounts can always sign in and are matched first."} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q", want)
 		}
@@ -565,7 +565,7 @@ func TestARequiredSecondFactorHoldsAnAccountToItsPage(t *testing.T) {
 	// the password it signs in with.
 	page := f.request("GET", "/admin/account", hal, nil).Body.String()
 	shown := keyOnPage.FindStringSubmatch(page)
-	if shown == nil || !qrOnPage.MatchString(page) || strings.Contains(page, "<h2>Change Password</h2>") || !strings.Contains(page, `<label>Username <input name="name" required`) || strings.Contains(page, "Two-factor authentication is required for all accounts") {
+	if shown == nil || !qrOnPage.MatchString(page) || strings.Contains(page, "<h2>Change Password</h2>") || !strings.Contains(page, `<label>Username <input name="name" required`) || strings.Contains(page, "Two-factor authentication is required. Set it up to continue.") {
 		t.Fatalf("the account page of a directory account: %s", page)
 	}
 
@@ -581,7 +581,7 @@ func TestARequiredSecondFactorHoldsAnAccountToItsPage(t *testing.T) {
 			t.Errorf("%s without a second factor: %d to %q", who, w.Code, w.Header().Get("Location"))
 		}
 		page := f.request("GET", "/admin/account", session, nil).Body.String()
-		if !strings.Contains(page, "Two-factor authentication is required for all accounts") || strings.Contains(page, "<nav") || !keyOnPage.MatchString(page) {
+		if !strings.Contains(page, "Two-factor authentication is required. Set it up to continue.") || strings.Contains(page, "<nav") || !keyOnPage.MatchString(page) {
 			t.Errorf("%s: the account page does not say what is owed: %s", who, page)
 		}
 	}
