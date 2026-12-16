@@ -12,25 +12,26 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// page is one staff page. A new page is a row here, a template and its
-// routes: the title and the navigation are made from this table.
+// page is one staff page. Adding a page takes a row here, a template and
+// its routes: page titles and the navigation are built from this table.
 type page struct {
-	// name is the page's template, admin_<name>.html.
+	// name selects the page's template, admin_<name>.html.
 	name string
-	// title is the page's heading. The message page has none of its own.
+	// title is the page's heading. The message page has no fixed title.
 	title string
-	// path and icon are the page's entry in the navigation, when it has
-	// one, and label its words there where they are not the title.
+	// path and icon define the page's navigation entry, if it has one.
+	// label is the entry's text when it differs from the title.
 	path, icon, label string
-	// group is the heading the entry stands under. An entry without one is
-	// every staff member's; the others are an Administrator's.
+	// group is the navigation heading the entry belongs to. Entries
+	// without a group are for all staff; the others are for
+	// Administrators.
 	group string
-	// under is the page whose entry is marked while this one shows, where
-	// that is not its own.
+	// under is the page whose navigation entry is highlighted while this
+	// page is shown, when that is not this page's own entry.
 	under string
 }
 
-// The pages, in the order of the navigation.
+// pages lists the pages in navigation order.
 var pages = []page{
 	{name: "home", title: "Dashboard", path: "/admin/", icon: "home"},
 	{name: "visits", title: "Visits", path: "/admin/visits", icon: "visitor-log"},
@@ -57,18 +58,19 @@ var pages = []page{
 	{name: "message"},
 }
 
-// navGroup is the entries of the navigation under one heading.
+// navGroup holds the navigation entries under one heading.
 type navGroup struct {
 	Heading string
 	Links   []navLink
 }
 
-// navLink is one entry: Section is the page it leads to.
+// navLink is one navigation entry. Section is the page it links to.
 type navLink struct {
 	Section, Path, Icon, Label string
 }
 
-// navigation is the pages' entries, grouped as the table orders them.
+// navigation returns the pages' navigation entries, grouped in table
+// order.
 func navigation() []navGroup {
 	var groups []navGroup
 	for _, p := range pages {
@@ -88,14 +90,14 @@ func navigation() []navGroup {
 	return groups
 }
 
-// notice is what a page says of the action it answers: what is wrong with
-// it, or what was done. The layout shows it, the same on every page.
+// notice is the result of the action a page responds to: the problem, or
+// what was done. The layout shows it the same way on every page.
 type notice struct {
 	Problem string
 	Done    string
 }
 
-// todo is one thing that is still to be done, with the page it is done on.
+// todo is one outstanding task, with the page where it is done.
 type todo struct {
 	Text     string
 	Link     string
@@ -103,8 +105,9 @@ type todo struct {
 	Done     bool
 }
 
-// undecided is what every Administrator's page says until it is set: the
-// two settings without which the installation does less than it seems to.
+// undecided returns the reminders shown on every Administrator page until
+// the settings are made: the two settings without which the installation
+// does less than it appears to.
 func undecided(now *settings.Current) []todo {
 	var list []todo
 	if len(now.Sites) == 0 {
@@ -116,9 +119,9 @@ func undecided(now *settings.Current) []todo {
 	return list
 }
 
-// hostName is the name a restore and a reset ask the Administrator to
-// type: the public address's, and until that is set the one this request
-// was sent to.
+// hostName returns the name that a restore or a reset asks the
+// Administrator to type: the host name of the public address or, until
+// that is set, the host this request was sent to.
 func (h *Handler) hostName(r *http.Request) string {
 	if address := h.settings.Get().Address; address != nil {
 		return address.Hostname()
@@ -126,20 +129,20 @@ func (h *Handler) hostName(r *http.Request) string {
 	return hostOf(r)
 }
 
-// microsoft reports whether the sign-in page offers Entra ID: the source is
-// on, there is a registration to reach it through, and there is a public
-// address for Entra ID to send the browser back to.
+// microsoft reports whether the sign-in page offers Entra ID: the source
+// is enabled, a registration exists to reach it through, and a public
+// address exists for Entra ID to redirect the browser back to.
 func (h *Handler) microsoft() bool {
 	return h.sources.Settings().OIDC.On && h.sources.Registered() && h.sources.RedirectURL() != ""
 }
 
-// changed puts a change of the settings on the request's log line.
+// changed adds a settings change to the request's log line.
 func changed(r *http.Request, what string) {
 	web.Note(r.Context(), slog.String("changed", what))
 }
 
-// wordsOf returns the words of a refusal of the kind asked for, and whether
-// the error was one: anything else is not the page's to say.
+// wordsOf returns the message of a validation error of type P, and whether
+// err is one. Any other error is not shown on the page.
 func wordsOf[P interface {
 	~string
 	error
@@ -148,17 +151,18 @@ func wordsOf[P interface {
 	return string(problem), ok
 }
 
-// problemOf returns the words of a change the settings refused.
+// problemOf returns the message of a settings change that the settings
+// rejected.
 func problemOf(err error) (string, bool) { return wordsOf[settings.Problem](err) }
 
-// formValue is a form's field without the spaces around it.
+// formValue returns a form field with surrounding white space removed.
 func formValue(r *http.Request, name string) string {
 	return strings.TrimSpace(r.PostFormValue(name))
 }
 
-// port is a form's port. None is zero, which stands for the usual one of
-// the connection, and one that is no number is -1, which is refused as out
-// of range.
+// port returns a form's port field. An empty field is zero, which means
+// the default port for the connection. A value that is not a number, or
+// a typed zero, is -1, which validation rejects as out of range.
 func port(r *http.Request, name string) int {
 	text := formValue(r, name)
 	if text == "" {
@@ -170,11 +174,12 @@ func port(r *http.Request, name string) int {
 	return -1
 }
 
-// trusted is one CA certificate a server's own is held to, and the last day
-// of its validity.
+// trusted is one CA certificate against which a server's certificate is
+// checked, and the last day of its validity.
 type trusted struct{ Subject, Until string }
 
-// authorities are the CA certificates of a setting as a page names them.
+// authorities returns the CA certificates of a setting, formatted for a
+// page.
 func (h *Handler) authorities(ca string) []trusted {
 	_, list, err := certs.Authorities([]byte(ca), h.now())
 	if err != nil {
@@ -188,7 +193,8 @@ func (h *Handler) authorities(ca string) []trusted {
 	return all
 }
 
-// number is a form's field as a number, or -1, which no field here takes.
+// number returns a form field as a number, or -1 if it is not a number.
+// No field here accepts -1.
 func number(r *http.Request, name string) int {
 	n, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue(name)))
 	if err != nil {

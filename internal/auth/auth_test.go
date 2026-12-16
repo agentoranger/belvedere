@@ -18,7 +18,7 @@ func TestAPasswordChecksAgainstItsHash(t *testing.T) {
 	if !p.Check(stored, "correct horse battery") {
 		t.Error("the password does not check")
 	}
-	// The rounds are the hash's own, whatever the checker would use now.
+	// Check uses the rounds stored in the hash, not its own setting.
 	if !(Passwords{Rounds: 5}).Check(stored, "correct horse battery") {
 		t.Error("a hash of other rounds does not check")
 	}
@@ -54,7 +54,8 @@ func TestAcceptable(t *testing.T) {
 	}
 }
 
-// The vectors of RFC 6238, appendix B, for SHA-1, cut to six digits.
+// The test vectors of RFC 6238, appendix B, for SHA-1, truncated to six
+// digits.
 func TestCodesAreRFC6238s(t *testing.T) {
 	key := []byte("12345678901234567890")
 	for at, want := range map[int64]string{

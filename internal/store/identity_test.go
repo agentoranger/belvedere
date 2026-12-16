@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// people counts the rows that are no local account.
+// people returns the users that are not local accounts.
 func people(t *testing.T, s *Store) []User {
 	t.Helper()
 	all, err := s.Users(t.Context())
@@ -18,7 +18,8 @@ func people(t *testing.T, s *Store) []User {
 	return slices.DeleteFunc(all, func(u User) bool { return u.Source == SourceLocal })
 }
 
-// sources names a person's directories in the order the store returns them.
+// sources lists the sources of a person's identities, in the order the
+// store returns them.
 func sources(u User) []string {
 	var list []string
 	for _, id := range u.Identities {
@@ -35,8 +36,8 @@ const (
 func TestAPersonOfTwoDirectoriesIsOneRow(t *testing.T) {
 	s := open(t)
 	ctx := t.Context()
-	// The directory's read lists Pat before anyone signed in, and an
-	// Administrator gives the row its site.
+	// The directory sync lists Pat before anyone has signed in, and an
+	// Administrator assigns the row a site.
 	joined, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{
 		"guid-pat": {Name: "Pat Host", SignIn: "pat", Role: RoleHost, UPN: "Pat@Example.com", SID: sidPat},
 	}, t0)
@@ -51,9 +52,10 @@ func TestAPersonOfTwoDirectoriesIsOneRow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Pat signs in through Entra ID, which knows the same user principal name
-	// in other letters and says nothing of an identifier: the same row, with
-	// the role this sign-in gave and the sites it had.
+	// Pat signs in through Entra ID, which has the same user principal name
+	// in a different case and provides no security identifier. The sign-in
+	// uses the same row, with the role from this sign-in and the sites the
+	// row already had.
 	pat, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-pat", Listed{Name: "Pat Host", SignIn: "pat@example.com", Role: RoleAdministrator, UPN: "pat@example.com"}, t0.Add(time.Hour))
 	if err != nil || went != 0 || pat.ID != listed[0].ID {
 		t.Fatalf("the sign-in: %+v, %d, %v", pat, went, err)
@@ -61,7 +63,7 @@ func TestAPersonOfTwoDirectoriesIsOneRow(t *testing.T) {
 	if !slices.Equal(sources(pat), []string{SourceLDAP, SourceOIDC}) || pat.SignIn != "pat" || !pat.Administrator() || !slices.Equal(pat.Sites, []string{"NYC"}) {
 		t.Errorf("the one row: %+v", pat)
 	}
-	// Each identity has the user principal name its directory said.
+	// Each identity keeps the user principal name its own source provided.
 	for _, id := range pat.Identities {
 		if !strings.EqualFold(id.UPN, "pat@example.com") {
 			t.Errorf("the identity at %s has the user principal name %q", id.Source, id.UPN)
@@ -70,7 +72,7 @@ func TestAPersonOfTwoDirectoriesIsOneRow(t *testing.T) {
 	if !pat.Is(SourceLDAP, "guid-pat") || !pat.Is(SourceOIDC, "oid-pat") || pat.Is(SourceLDAP, "oid-pat") {
 		t.Errorf("who the row is: %+v", pat.Identities)
 	}
-	// Each identity finds the row from then on, whatever the names become.
+	// From then on each identity finds the row, even after the names change.
 	again, _, err := s.SeeSourceUser(ctx, SourceLDAP, "guid-pat", Listed{Name: "Pat Host-Smith", SignIn: "pat.smith", Role: RoleHost, UPN: "pat.smith@example.com", SID: sidPat}, t0.Add(2*time.Hour))
 	if err != nil || again.ID != pat.ID || again.Name != "Pat Host-Smith" || again.Administrator() {
 		t.Errorf("a sign-in after a rename: %+v, %v", again, err)
@@ -83,12 +85,13 @@ func TestAPersonOfTwoDirectoriesIsOneRow(t *testing.T) {
 func TestTheIdentifierJoinsTwoRowsOfOnePerson(t *testing.T) {
 	s := open(t)
 	ctx := t.Context()
-	// A local Administrator, without whom nobody could be disabled.
+	// A local Administrator is needed: without one, no user could be
+	// disabled.
 	if _, err := s.EnsureFirstUser(ctx, "admin", "hash", t0); err != nil {
 		t.Fatal(err)
 	}
-	// The directory names Lee by a principal name that is not the address
-	// Entra ID knows, so a read of each makes a row of its own.
+	// The directory lists Lee under a principal name that differs from the
+	// one Entra ID has, so a sync of each source creates a separate row.
 	if _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{
 		"guid-lee": {Name: "Lee Host", SignIn: "lee", Role: RoleHost, UPN: "lee@corp.example.com", SID: sidLee},
 	}, t0); err != nil {
@@ -107,8 +110,8 @@ func TestTheIdentifierJoinsTwoRowsOfOnePerson(t *testing.T) {
 	if fromDirectory.Source != SourceLDAP {
 		fromDirectory, fromEntra = fromEntra, fromDirectory
 	}
-	// Each has a site, and the directory's row was disabled by an
-	// Administrator and has a session and a second factor.
+	// Each row has a site. The directory's row has a session and a second
+	// factor, and the Entra ID row was disabled by an Administrator.
 	if err := errors.Join(s.SetUserSites(ctx, fromDirectory.ID, []string{"NYC"}), s.SetUserSites(ctx, fromEntra.ID, []string{"SFO"}),
 		s.SetUserTOTP(ctx, fromDirectory.ID, []byte("a key"), 7)); err != nil {
 		t.Fatal(err)
@@ -121,9 +124,10 @@ func TestTheIdentifierJoinsTwoRowsOfOnePerson(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Lee's sign-in through Entra ID brings the identifier of the account in
-	// the directory: the two rows are one person. The row that signed in
-	// stays, with both identities, both sites, the factor, and the flag.
+	// Lee's sign-in through Entra ID provides the security identifier of the
+	// directory account, which shows that the two rows are one person. The
+	// row that signed in remains, with both identities, both sites, the
+	// second factor and the disabled flag.
 	lee, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-lee", Listed{Name: "Lee Host", SignIn: "lee@example.com", Role: RoleHost, UPN: "lee@example.com", SID: sidLee}, t0.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
@@ -138,7 +142,8 @@ func TestTheIdentifierJoinsTwoRowsOfOnePerson(t *testing.T) {
 	if len(people(t, s)) != 1 {
 		t.Errorf("rows after the join: %+v", people(t, s))
 	}
-	// The flag came with the join, so the session it had is nobody's.
+	// The disabled flag carried over in the join, so the row's existing
+	// session is no longer valid.
 	if _, err := s.Session(ctx, session, t0.Add(time.Minute)); !errors.Is(err, ErrNotFound) {
 		t.Errorf("the session of a row that is disabled now: %v", err)
 	}
@@ -147,8 +152,8 @@ func TestTheIdentifierJoinsTwoRowsOfOnePerson(t *testing.T) {
 func TestAReadJoinsTheRowsFromBeforeThereWereIdentities(t *testing.T) {
 	s := open(t)
 	ctx := t.Context()
-	// As a release before this one left them: a row for each source, of which
-	// only Entra ID's knows a principal name, since it signed in with it.
+	// The state an earlier release left: one row per source. Only the Entra
+	// ID row has a principal name, because the user signed in with it.
 	entra, _, err := s.SeeSourceUser(ctx, SourceOIDC, "sub-pat", Listed{Name: "Pat Host", SignIn: "pat@example.com", Role: RoleHost, UPN: "pat@example.com"}, t0)
 	if err != nil {
 		t.Fatal(err)
@@ -159,7 +164,8 @@ func TestAReadJoinsTheRowsFromBeforeThereWereIdentities(t *testing.T) {
 	if len(people(t, s)) != 2 {
 		t.Fatalf("two rows were expected: %+v", people(t, s))
 	}
-	// The next read learns the principal name, and the rows are one.
+	// The next directory sync supplies the principal name, and the two rows
+	// are joined into one.
 	joined, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{
 		"guid-pat": {Name: "Pat Host", SignIn: "pat", Role: RoleHost, UPN: "pat@example.com", SID: sidPat},
 	}, t0.Add(time.Hour))
@@ -172,9 +178,10 @@ func TestAReadJoinsTheRowsFromBeforeThereWereIdentities(t *testing.T) {
 	}
 }
 
-// An earlier version knew a person of Entra ID by the subject of their
-// token, which is theirs at one registration alone. A sign-in names the
-// account's lasting ID, and says the subject it was known by.
+// An earlier version identified an Entra ID user by the subject of their
+// token, which is specific to one app registration. A sign-in now provides
+// the account's permanent ID, and also the subject the user was known by
+// before.
 func TestAnIdentityIsKeptUnderTheSubjectOfNow(t *testing.T) {
 	s := open(t)
 	ctx := t.Context()
@@ -188,7 +195,8 @@ func TestAnIdentityIsKeptUnderTheSubjectOfNow(t *testing.T) {
 	if err := s.SetUserSites(ctx, old.ID, []string{"NYC"}); err != nil {
 		t.Fatal(err)
 	}
-	// The same row, under the subject of now and no longer under the old one.
+	// The same row, now under the current subject and no longer under the
+	// old one.
 	pat, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-pat", said("Pat Host", "pat@example.com", "sub-pat"), t0.Add(time.Hour))
 	if err != nil || went != 0 || pat.ID != old.ID || !slices.Equal(pat.Sites, []string{"NYC"}) {
 		t.Fatalf("the sign-in that names both subjects: %+v, %d, %v", pat, went, err)
@@ -199,16 +207,18 @@ func TestAnIdentityIsKeptUnderTheSubjectOfNow(t *testing.T) {
 	if found, err := s.UserBySubject(ctx, SourceOIDC, "oid-pat"); err != nil || found.ID != old.ID {
 		t.Errorf("the row by its subject of now: %+v, %v", found, err)
 	}
-	// Every later sign-in says the same, and has nothing left to move.
+	// Every later sign-in provides the same values and has nothing left to
+	// migrate.
 	if again, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-pat", said("Pat Host", "pat@example.com", "sub-pat"), t0.Add(2*time.Hour)); err != nil || went != 0 || again.ID != old.ID {
 		t.Errorf("the sign-in after: %+v, %d, %v", again, went, err)
 	}
 
-	// Lee signed in under the old subject as well. Before Lee signs in again,
-	// a read lists the account under its lasting ID: a row of its own, since
-	// a name alone never joins two identities of one directory. An
-	// Administrator gives that row a site. Lee's next sign-in says that the
-	// two are one account: one row, the one that signed in, with both sites.
+	// Lee also signed in under the old subject. Before Lee signs in again, a
+	// sync lists the account under its permanent ID. This creates a separate
+	// row, because a name alone never joins two identities of the same
+	// source. An Administrator assigns that row a site. Lee's next sign-in
+	// shows that the two are one account: one row remains (the row that
+	// signed in), with both sites.
 	lee, _, err := s.SeeSourceUser(ctx, SourceOIDC, "sub-lee", said("Lee Host", "lee@example.com", ""), t0)
 	if err != nil {
 		t.Fatal(err)
@@ -242,7 +252,7 @@ func TestAnIdentityIsKeptUnderTheSubjectOfNow(t *testing.T) {
 	if len(one.Identities) != 1 || !one.Is(SourceOIDC, "oid-lee") || len(people(t, s)) != 2 {
 		t.Errorf("Lee is %+v, among %+v", one.Identities, people(t, s))
 	}
-	// A subject that was nobody's is nothing to keep.
+	// An earlier subject that matches no row is ignored.
 	if kim, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-kim", said("Kim Host", "kim@example.com", "sub-kim"), t0.Add(5*time.Hour)); err != nil || went != 0 || len(kim.Identities) != 1 {
 		t.Errorf("a first sign-in that names an earlier subject: %+v, %d, %v", kim, went, err)
 	}
@@ -251,12 +261,12 @@ func TestAnIdentityIsKeptUnderTheSubjectOfNow(t *testing.T) {
 func TestWhoIsNeverJoined(t *testing.T) {
 	s := open(t)
 	ctx := t.Context()
-	// A local account whose sign-in name is somebody's principal name.
+	// A local account whose sign-in name equals someone's principal name.
 	if _, err := s.CreateLocalUser(ctx, "pat@example.com", "Pat Local", RoleAdministrator, "hash", t0); err != nil {
 		t.Fatal(err)
 	}
-	// Two people of one directory under one principal name, which a directory
-	// does not allow and a stand-in for one can say.
+	// Two people in one directory with the same principal name. A directory
+	// does not allow this, but a substitute for one can report it.
 	if _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{
 		"guid-1": {Name: "Sam One", SignIn: "sam1", Role: RoleHost, UPN: "sam@example.com"},
 		"guid-2": {Name: "Sam Two", SignIn: "sam2", Role: RoleHost, UPN: "sam@example.com"},
@@ -265,13 +275,14 @@ func TestWhoIsNeverJoined(t *testing.T) {
 		t.Fatal(err)
 	}
 	for subject, said := range map[string]Listed{
-		// The local account's name: a row of its own.
+		// The local account's name: a separate row.
 		"oid-pat": {Name: "Pat Host", Role: RoleHost, UPN: "pat@example.com"},
-		// A name two rows have names nobody.
+		// A name that two rows share matches neither row.
 		"oid-sam": {Name: "Sam", Role: RoleHost, UPN: "sam@example.com"},
-		// The same name with another account's identifier is another account.
+		// The same name with another account's identifier is a different
+		// account.
 		"oid-lee": {Name: "Lee", Role: RoleHost, UPN: "lee@example.com", SID: sidPat},
-		// No principal name and no identifier: nothing to go by.
+		// No principal name and no identifier: nothing to match on.
 		"oid-who": {Name: "Lee Host", Role: RoleHost},
 	} {
 		user, went, err := s.SeeSourceUser(ctx, SourceOIDC, subject, said, t0)
@@ -286,9 +297,10 @@ func TestWhoIsNeverJoined(t *testing.T) {
 	if err != nil || len(local.Identities) != 0 || local.Name != "Pat Local" {
 		t.Errorf("the local account: %+v, %v", local, err)
 	}
-	// Lee's own account of Entra ID is the directory's row by its identifier.
-	// A second account of Entra ID under that name is then a second person:
-	// two identities of one source are never one row.
+	// Lee's own Entra ID account matches the directory's row by its security
+	// identifier. A second Entra ID account under that name is then a second
+	// person: two identities of the same source are never joined into one
+	// row.
 	lee, _, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-lee-1", Listed{Name: "Lee Host", Role: RoleHost, UPN: "lee@example.com", SID: sidLee}, t0)
 	if err != nil || !slices.Equal(sources(lee), []string{SourceLDAP, SourceOIDC}) {
 		t.Fatalf("the account with the directory's identifier: %+v, %v", lee, err)
@@ -312,15 +324,17 @@ func TestAListForgetsAnIdentityAndThenThePerson(t *testing.T) {
 	if len(one) != 1 || len(one[0].Identities) != 2 {
 		t.Fatalf("one row of two identities was expected: %+v", one)
 	}
-	// The directory lists Pat no longer: the row stays as Entra ID's.
+	// The directory no longer lists Pat: the row remains, with only the
+	// Entra ID identity.
 	if _, err := s.KnowSourceUsers(ctx, SourceLDAP, nil, t0); err != nil {
 		t.Fatal(err)
 	}
 	if left := people(t, s); len(left) != 1 || left[0].ID != one[0].ID || !slices.Equal(sources(left[0]), []string{SourceOIDC}) {
 		t.Fatalf("after the directory forgot: %+v", left)
 	}
-	// The directory lists Pat again under another principal name, which ties
-	// the entry to nobody: it is the row that was made with it all the same.
+	// The directory lists Pat again under another principal name, which
+	// matches no row. The entry still returns to the row it was created
+	// with.
 	renamed := pat
 	renamed.UPN = "pat@corp.example.com"
 	if _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{"pat-of-" + SourceLDAP: renamed}, t0); err != nil {
@@ -329,7 +343,7 @@ func TestAListForgetsAnIdentityAndThenThePerson(t *testing.T) {
 	if back := people(t, s); len(back) != 1 || back[0].ID != one[0].ID || len(back[0].Identities) != 2 {
 		t.Fatalf("after the directory listed the entry again: %+v", back)
 	}
-	// Neither lists Pat: nobody is left to keep a row for.
+	// Neither source lists Pat, so the row is removed.
 	for _, source := range []string{SourceLDAP, SourceOIDC} {
 		if _, err := s.KnowSourceUsers(ctx, source, nil, t0); err != nil {
 			t.Fatal(err)
@@ -357,7 +371,8 @@ func TestASessionKeepsTheSourceItCameThrough(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// A session from before the source was kept is its user's own.
+		// A session created before sessions stored their source counts as
+		// one through the user's own source.
 		got, err := s.Session(ctx, session, t0)
 		if err != nil || got.SignsInWithAPassword() != password || via != "" && got.Via != via {
 			t.Errorf("a session through %q: via %q, a password %t, %v", via, got.Via, got.SignsInWithAPassword(), err)
@@ -365,9 +380,10 @@ func TestASessionKeepsTheSourceItCameThrough(t *testing.T) {
 	}
 }
 
-// A person's address is what a directory says it is. A read or a sign-in
-// that says none leaves the one there is, and of two rows that are one
-// person the row that stays takes the other's where it has none.
+// A person's email address comes from a directory. A sync or a sign-in
+// that provides no address keeps the existing one. When two rows are joined
+// as one person, the row that remains takes the other row's address if it
+// has none of its own.
 func TestAPersonsAddressFollowsTheDirectory(t *testing.T) {
 	s := open(t)
 	ctx := t.Context()
@@ -388,7 +404,7 @@ func TestAPersonsAddressFollowsTheDirectory(t *testing.T) {
 	if pat.Mail != "pat.host@example.com" {
 		t.Fatalf("after the read: %q", pat.Mail)
 	}
-	// A sign-in through Entra ID carries no address.
+	// A sign-in through Entra ID provides no address.
 	seen, _, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-pat", Listed{Name: "Pat Host", Role: RoleHost, UPN: "pat@example.com"}, t0)
 	if err != nil || seen.ID != pat.ID || seen.Mail != "pat.host@example.com" {
 		t.Fatalf("after a sign-in that says none: %+v, %v", seen, err)
@@ -402,9 +418,9 @@ func TestAPersonsAddressFollowsTheDirectory(t *testing.T) {
 		t.Errorf("after the directory changed it: %q", got)
 	}
 
-	// Lee is two rows until a sign-in brings the identifier that shows them
-	// to be one. The row that signed in has no address, and takes the
-	// other's.
+	// Lee has two rows until a sign-in provides the security identifier that
+	// shows they are one person. The row that signed in has no address, and
+	// takes the other row's.
 	if _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{
 		"guid-pat": {Name: "Pat Host", Role: RoleHost, UPN: "pat@example.com"},
 		"guid-lee": {Name: "Lee Host", Role: RoleHost, UPN: "lee@corp.example", SID: sidLee, Mail: "lee@example.com"},

@@ -13,7 +13,7 @@ import (
 type siteRow struct {
 	Site
 	ZoneName string
-	Clock    string // the time there now
+	Clock    string // the current time at the site
 	Tablets  int
 	First    bool
 }
@@ -21,12 +21,12 @@ type siteRow struct {
 type sitesPage struct {
 	Rows  []siteRow
 	Zones []string
-	// The form to add a site, as it was sent when it was refused.
+	// The values of the add-site form, as submitted, when it was rejected.
 	Code, Name, Zone, Desk string
 }
 
-// zones are the time zones the page offers by name. Any other zone of the
-// time zone database can be typed.
+// zones are the time zones the page lists. Any other zone in the time zone
+// database can be typed.
 var zones = []string{
 	"America/New_York", "America/Chicago", "America/Denver", "America/Phoenix", "America/Los_Angeles", "America/Anchorage",
 	"Pacific/Honolulu", "America/Toronto", "America/Vancouver", "America/Mexico_City", "America/Sao_Paulo", "America/Bogota",
@@ -56,8 +56,8 @@ func (h *Handler) sitesData(r *http.Request) (sitesPage, error) {
 	return page, nil
 }
 
-// showSites answers with the page as it is now and, after an action, what
-// the action came to.
+// showSites responds with the current page and, after an action, the
+// action's result.
 func (h *Handler) showSites(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, fill func(*sitesPage)) {
 	page, err := h.sitesData(r)
 	if err != nil {
@@ -74,9 +74,10 @@ func (h *Handler) sitesPage(w http.ResponseWriter, r *http.Request, user store.U
 	h.showSites(w, r, user, http.StatusOK, "", nil)
 }
 
-// saveSite adds a site, or renames one and sets its zone and its front
-// desk's address: the form of a site that exists carries its code, and the
-// form that adds one says so, so that a code typed twice changes no site.
+// saveSite adds a site, or renames an existing site and sets its time zone
+// and its front desk's address. The form of an existing site carries its
+// code, and the add-site form marks itself as an add, so that adding a
+// code that already exists does not change that site.
 func (h *Handler) saveSite(w http.ResponseWriter, r *http.Request, user store.User) {
 	code, name, zone := strings.ToUpper(strings.TrimSpace(r.PostFormValue("code"))), r.PostFormValue("name"), r.PostFormValue("zone")
 	desk := r.PostFormValue("desk")

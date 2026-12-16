@@ -14,9 +14,9 @@ import (
 	"github.com/agentoranger/belvedere/internal/oidctest"
 )
 
-// A person is told in Teams where the app is installed for them, by their
-// object ID or their user principal name, in a kind the app declares. The
-// token names no permission for it.
+// A user for whom the app is installed is notified in Teams, identified by
+// object ID or user principal name, with an activity type the app declares.
+// The token lists no permission for it.
 func TestTeamsTakesANotificationForAPersonTheAppIsInstalledFor(t *testing.T) {
 	ctx := t.Context()
 	f := setup(t, true)
@@ -47,22 +47,22 @@ func TestTeamsTakesANotificationForAPersonTheAppIsInstalledFor(t *testing.T) {
 		t.Errorf("a notification with two values: %+v", got)
 	}
 
-	// Somebody the app is not installed for, and somebody Teams does not
-	// know, are refused as themselves.
+	// A user the app is not installed for and a user unknown to Teams are
+	// rejected with distinct errors.
 	if err := f.service.Notify(ctx, bob.UPN, arrived); refused(err) != "Forbidden" {
 		t.Errorf("a person the app is not installed for: %v", err)
 	}
 	if r, ok := errors.AsType[*Refused](f.service.Notify(ctx, "nobody@example.com", arrived)); !ok || r.Status != 404 {
 		t.Errorf("a person Teams does not know: %+v", r)
 	}
-	// With Graph's permission for everyone, which the guide does not give,
-	// the same person is reached.
+	// With the tenant-wide Graph permission, which the guide does not
+	// grant, the same user is notified.
 	f.provider.Permissions = []string{TeamsActivitySend}
 	if err := f.service.Notify(ctx, bob.UPN, arrived); err != nil {
 		t.Errorf("with the permission for everyone: %v", err)
 	}
 
-	// What is no notification asks Teams nothing.
+	// An invalid notification is rejected without a request to Teams.
 	asked := f.provider.Asked("teams")
 	for word, wrong := range map[string]func(a *Activity, person *string){
 		"not_a_person":       func(_ *Activity, person *string) { *person = "" },
@@ -85,7 +85,7 @@ func TestTeamsTakesANotificationForAPersonTheAppIsInstalledFor(t *testing.T) {
 		t.Errorf("Teams was asked %d times more", f.provider.Asked("teams")-asked)
 	}
 
-	// A cloud that was entered without its Teams address tells nobody.
+	// A cloud entered without a Teams endpoint notifies nobody.
 	settings := f.service.Settings()
 	settings.Teams = ""
 	if err := f.service.Save(settings); err != nil {
@@ -98,7 +98,7 @@ func TestTeamsTakesANotificationForAPersonTheAppIsInstalledFor(t *testing.T) {
 	if problem, ok := errors.AsType[Problem](f.service.Save(settings)); !ok || !strings.Contains(string(problem), "Teams endpoint must be an https:// URL") {
 		t.Errorf("a Teams address that is none: %v", problem)
 	}
-	// The clouds in the list have theirs.
+	// The known clouds use their own Teams endpoints.
 	for cloud, teams := range map[string]string{Commercial: "https://teams.microsoft.com", GCCHigh: "https://gov.teams.microsoft.us"} {
 		if got := (Settings{Cloud: cloud, Teams: "https://teams.example.com"}).tidy().teams(); got != teams {
 			t.Errorf("the Teams of %s is %q", cloud, got)
@@ -106,9 +106,9 @@ func TestTeamsTakesANotificationForAPersonTheAppIsInstalledFor(t *testing.T) {
 	}
 }
 
-// The Teams app is a package Teams takes: a manifest that names the
-// registration, asks for the one right and declares every kind of
-// notification that is sent, and the two icons in the sizes Teams asks for.
+// The Teams app is a package Teams accepts: a manifest that names the
+// registration, requests the single permission and declares every activity
+// type that is sent, and the two icons in the sizes Teams requires.
 func TestTheTeamsAppNamesTheRegistrationAndAsksForOneRight(t *testing.T) {
 	f := setup(t, true)
 	file, err := f.service.TeamsApp("Belvedere", "An Organization With A Name Far Longer Than Teams Takes", "https://visitors.example.com")
@@ -175,9 +175,9 @@ func TestTheTeamsAppNamesTheRegistrationAndAsksForOneRight(t *testing.T) {
 		manifest.AccentColor != teamsAccent || manifest.ValidDomains == nil {
 		t.Errorf("the manifest's words: %+v %+v", manifest.Name, manifest.Description)
 	}
-	// Every kind that is sent is declared, with words whose values a
-	// notification of that kind brings, and nothing is declared that Teams
-	// keeps for itself.
+	// Every activity type that is sent is declared, with a template whose
+	// values a notification of that type supplies. No type reserved by
+	// Teams is declared.
 	var kinds []string
 	for _, kind := range manifest.Activities.ActivityTypes {
 		kinds = append(kinds, kind.Type)
@@ -188,7 +188,7 @@ func TestTheTeamsAppNamesTheRegistrationAndAsksForOneRight(t *testing.T) {
 	if !slices.Equal(kinds, []string{GuestScheduled, GuestArrived, TeamsTest}) {
 		t.Errorf("the kinds declared: %v", kinds)
 	}
-	// Nothing but the manifest's own keys: no bot, no tab, no domain.
+	// The manifest has only its own keys: no bot, no tab, no domain.
 	var keys map[string]json.RawMessage
 	if err := json.Unmarshal(parts["manifest.json"], &keys); err != nil {
 		t.Fatal(err)
@@ -199,8 +199,8 @@ func TestTheTeamsAppNamesTheRegistrationAndAsksForOneRight(t *testing.T) {
 		}
 	}
 
-	// The icons: one of 192 pixels a side that covers its square, and one
-	// of 32 that is white on nothing.
+	// The icons: a fully opaque 192x192 color icon, and a 32x32 white
+	// outline on a transparent background.
 	for name, side := range map[string]int{manifest.Icons.Color: 192, manifest.Icons.Outline: 32} {
 		picture, err := png.Decode(bytes.NewReader(parts[name]))
 		if err != nil {
@@ -225,7 +225,8 @@ func TestTheTeamsAppNamesTheRegistrationAndAsksForOneRight(t *testing.T) {
 		}
 	}
 
-	// Without a registration there is nothing for the app to name.
+	// The app requires a client ID but not a certificate. Without a
+	// registration there is no app.
 	if _, err := setup(t, false).service.TeamsApp("Belvedere", "An Organization", "https://visitors.example.com"); err != nil {
 		t.Errorf("a registration without a certificate has an app all the same: %v", err)
 	}
@@ -236,7 +237,8 @@ func TestTheTeamsAppNamesTheRegistrationAndAsksForOneRight(t *testing.T) {
 	if _, err := empty.service.TeamsApp("Belvedere", "An Organization", "https://visitors.example.com"); !errors.Is(err, ErrNotSetUp) {
 		t.Errorf("an app without a registration: %v", err)
 	}
-	// An organization without a name publishes in the product's.
+	// Without an organization name, the app is published under the
+	// product name.
 	if file, err = f.service.TeamsApp("Belvedere", "", "https://visitors.example.com"); err != nil || !bytes.Contains(file, []byte("manifest.json")) {
 		t.Errorf("without an organization's name: %v", err)
 	}

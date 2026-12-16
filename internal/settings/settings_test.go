@@ -57,8 +57,8 @@ func TestAChangeIsReadBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := live.Get()
-	// The settings of a moment are never changed: a reader that holds one
-	// goes on with it.
+	// A settings snapshot never changes: a reader that holds one keeps
+	// using it unchanged.
 	if len(before.Sites) != 0 || before.Organization != "" {
 		t.Errorf("the settings a reader held were changed under it: %+v", before)
 	}
@@ -75,8 +75,8 @@ func TestAChangeIsReadBack(t *testing.T) {
 	if got := stl.Midnight(noon).UTC(); got != time.Date(2026, 12, 10, 6, 0, 0, 0, time.UTC) {
 		t.Errorf("midnight at STL: %v", got)
 	}
-	// Havana's clock goes from midnight to one on the day its summer time
-	// starts. The day is still that day, and it starts at one.
+	// Havana's clock jumps from midnight to 1:00 on the day daylight saving
+	// time starts. The date is still that day, and the day starts at 1:00.
 	havana, err := time.LoadLocation("America/Havana")
 	if err != nil {
 		t.Fatal(err)
@@ -95,8 +95,8 @@ func TestAChangeIsReadBack(t *testing.T) {
 		t.Errorf("the day at STL: %s", got)
 	}
 
-	// The name of the stylesheets changes with what a page shows, and with
-	// nothing else.
+	// The stylesheets' name changes when something a page shows changes,
+	// and only then.
 	look := now.Look
 	if err := live.SaveGeneral(ctx, "Example Aerospace", "https://visitor.example.com", "30"); err != nil {
 		t.Fatal(err)
@@ -110,7 +110,8 @@ func TestAChangeIsReadBack(t *testing.T) {
 	if live.Get().Look == look || live.Get().Theme != web.Presets[2].Theme {
 		t.Error("the look's name did not change with the theme")
 	}
-	// The mode is a choice of its own: it leaves the theme, and the theme it.
+	// The mode is a separate setting: saving the mode leaves the theme
+	// unchanged, and saving the theme leaves the mode unchanged.
 	look = live.Get().Look
 	if err := errors.Join(live.SaveMode(ctx, web.ModeDark), live.SaveTheme(ctx, web.Presets[1].Theme)); err != nil {
 		t.Fatal(err)
@@ -119,7 +120,7 @@ func TestAChangeIsReadBack(t *testing.T) {
 		t.Errorf("the mode is %q and the theme %+v", now.Mode, now.Theme)
 	}
 
-	// Another start reads the same settings.
+	// A restart reads the same settings.
 	again, err := Load(ctx, db, "v1.2.3")
 	if err != nil {
 		t.Fatal(err)
@@ -171,7 +172,7 @@ func TestWhatCannotBeASettingIsAProblemInWords(t *testing.T) {
 		t.Errorf("a refused setting was stored: %v", stored)
 	}
 
-	// There is room for fifty sites.
+	// The limit is fifty sites.
 	for i := range MaxSites {
 		if err := live.SaveSite(ctx, fmt.Sprintf("S%02d", i), "", "UTC", ""); err != nil {
 			t.Fatal(err)
@@ -236,7 +237,8 @@ func TestTheSettingsFileSeedsWhatIsNotSet(t *testing.T) {
 		t.Errorf("after the seed: %+v", now)
 	}
 
-	// What is set is the Administrator's: a file never changes it.
+	// A value that is already set belongs to the Administrator: the file
+	// never changes it.
 	if err := live.SaveGeneral(ctx, "Example Aerospace", "", "90"); err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +253,8 @@ func TestTheSettingsFileSeedsWhatIsNotSet(t *testing.T) {
 		t.Errorf("a second file: took %v, %v, and left %+v", took, wrong, now)
 	}
 
-	// What an Administrator emptied stays empty: the file is no default.
+	// A value an Administrator cleared stays empty: the file does not act
+	// as a default.
 	if err := live.SaveGeneral(ctx, "Example Aerospace", "", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -264,9 +267,9 @@ func TestTheSettingsFileSeedsWhatIsNotSet(t *testing.T) {
 	}
 }
 
-// The heading over the agreement is the default until an Administrator
-// enters another, and an empty one brings the default back. It is part of
-// what the tablets show.
+// The heading above the agreement is the default until an Administrator
+// enters another, and an empty value restores the default. The heading is
+// part of what the tablets show.
 func TestTheAgreementsHeading(t *testing.T) {
 	ctx := t.Context()
 	live, _ := load(t)
@@ -293,12 +296,13 @@ func TestTheAgreementsHeading(t *testing.T) {
 }
 
 // The welcome message and the uploaded files are part of what the tablets
-// show, so each change of them gives the look another name.
+// show, so each change to them gives the look a new name.
 func TestTheWelcomeAndTheMediaAreShownAndRenameTheLook(t *testing.T) {
 	ctx := t.Context()
 	live, _ := load(t)
 	const logo = `<svg xmlns="http://www.w3.org/2000/svg"/>`
-	// Without a library there is nowhere to keep a file, and it says so.
+	// Without a library, there is nowhere to store a file, and PutMedia
+	// returns a Problem.
 	var problem Problem
 	if err := live.PutMedia(ctx, media.Logo, strings.NewReader(logo)); !errors.As(err, &problem) {
 		t.Errorf("a file without a library: %v", err)
@@ -338,8 +342,9 @@ func TestTheWelcomeAndTheMediaAreShownAndRenameTheLook(t *testing.T) {
 	if now := live.Get(); now.Welcome != "" || now.Media.Logo.URL() != "" || now.Media.LogoDark.URL() == "" {
 		t.Errorf("after the changes: %+v", now)
 	}
-	// The background is none, a color that reaches the stylesheet as data,
-	// or the uploaded file, which has to be there. An upload shows at once.
+	// The background is none, a color (which reaches the stylesheet only as
+	// validated data), or the uploaded file, which must exist. An uploaded
+	// background is shown immediately.
 	var photo bytes.Buffer
 	if err := png.Encode(&photo, image.NewGray(image.Rect(0, 0, 2, 2))); err != nil {
 		t.Fatal(err)

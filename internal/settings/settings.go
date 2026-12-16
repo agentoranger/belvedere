@@ -1,10 +1,10 @@
-// Package settings is what an Administrator decides on the staff pages and
-// every part of the service then reads: the sites, the organization's name,
-// the public address, the retention period, the look and the tablet's
-// welcome. They live in the database, but for the logo and the background,
-// which are files of the media library. This package checks a change before
-// it is stored, and keeps the settings of this moment in memory, so that
-// reading them costs a request nothing.
+// Package settings holds the settings an Administrator saves on the staff
+// pages and every part of the service reads: the sites, the organization's
+// name, the public address, the retention period, the look and the tablet's
+// welcome screen. They are stored in the database, except for the logo and
+// the background, which are files in the media library. This package
+// validates a change before it is stored, and keeps the current settings in
+// memory, so that reading them adds no cost to a request.
 package settings
 
 import (
@@ -27,7 +27,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// Store is the part of the database the settings are kept in.
+// Store is the part of the database that stores the settings.
 type Store interface {
 	Sites(ctx context.Context) ([]store.Site, error)
 	PutSite(ctx context.Context, site store.Site) error
@@ -36,7 +36,7 @@ type Store interface {
 	PutSettings(ctx context.Context, settings map[string]string) error
 }
 
-// The keys of the setting table.
+// Keys in the setting table.
 const (
 	keyOrganization = "organization"
 	keyAddress      = "address"
@@ -50,7 +50,7 @@ const (
 	keySeeded       = "seeded"
 )
 
-// The limits of what can be entered.
+// Input limits, and defaults.
 const (
 	MaxSites        = 50
 	MaxName         = 60
@@ -61,32 +61,32 @@ const (
 	defaultBackdrop = "#1F2933"
 )
 
-// What lies behind the tablet's screens.
+// Background options for the tablet's screens.
 const (
-	BackgroundNone  = "none"  // the look's own page
-	BackgroundColor = "color" // one color, with each screen a card on it
+	BackgroundNone  = "none"  // the look's own page background
+	BackgroundColor = "color" // a solid color, with each screen a card on it
 	BackgroundMedia = "media" // the uploaded picture or video, likewise
 )
 
-// Problem is a change that was not stored, in words for the page it was
-// entered on.
+// Problem is the reason a change was rejected, worded for display on the
+// page where it was entered.
 type Problem string
 
 func (p Problem) Error() string { return string(p) }
 
-// Site is one building: its code, which the record keeps, the name people
-// know it by, and the time zone its day is counted in.
+// Site is one building: its code (stored in the record), its display name,
+// and the time zone that defines its day.
 type Site struct {
 	Code string
 	Name string
 	Zone *time.Location
-	// Desk is the address of the site's front desk, which is told of a guest
-	// whose person visited is nobody the site knows by that name. Empty
-	// where the site has none.
+	// Desk is the email address of the site's front desk. The front desk is
+	// notified of a guest whose host does not match any person the site
+	// knows by that name. Empty if the site has none.
 	Desk string
 }
 
-// Label is how a site is shown where there is room for one line.
+// Label returns the site's name as shown on a single line.
 func (s Site) Label() string {
 	if s.Name == "" || s.Name == s.Code {
 		return s.Code
@@ -94,10 +94,10 @@ func (s Site) Label() string {
 	return s.Name + " (" + s.Code + ")"
 }
 
-// Midnight returns the start of the site's day that holds the given time. On
-// the day a zone's clock skips midnight, time.Date answers an hour that lies
-// in the evening before, and the day starts at the first moment that is its
-// own.
+// Midnight returns the start of the site's day that contains the given
+// time. On a day when the zone's clock skips midnight, time.Date returns a
+// time in the previous evening, so the day starts at the first moment that
+// belongs to it.
 func (s Site) Midnight(now time.Time) time.Time {
 	local := now.In(s.Zone)
 	start := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, s.Zone)
@@ -107,53 +107,53 @@ func (s Site) Midnight(now time.Time) time.Time {
 	return start
 }
 
-// Day returns the site's date at the given time, as an expected guest's row
-// names its day.
+// Day returns the site's date at the given time, in the format of an
+// expected guest's row.
 func (s Site) Day(now time.Time) string {
 	return now.In(s.Zone).Format(time.DateOnly)
 }
 
-// Current is the settings of one moment. It is never changed: a change
-// makes a new one.
+// Current is a snapshot of the settings at one moment. It is immutable: a
+// change creates a new Current.
 type Current struct {
-	// Sites are in the order they were added. The first one's clock is the
-	// one a backup schedule and a date without a site are read on.
+	// Sites are in the order they were added. The first site's time zone is
+	// used for the backup schedule and for a date that has no site.
 	Sites []Site
-	// Organization is the name on the tablet's welcome and on the staff
-	// pages; empty until an Administrator enters one.
+	// Organization is the name shown on the tablet's welcome screen and on
+	// the staff pages; empty until an Administrator enters one.
 	Organization string
-	// Address is the public HTTPS origin, which Entra ID sends a sign-in
-	// back to; nil until an Administrator enters one.
+	// Address is the public HTTPS origin, to which Entra ID redirects after
+	// a sign-in; nil until an Administrator enters one.
 	Address *url.URL
-	// Retention is how long a visitor's details are kept; zero until an
-	// Administrator decides, and nothing is purged until then.
+	// Retention is how long a visitor's details are kept. It is zero until
+	// an Administrator sets it, and nothing is purged until then.
 	Retention time.Duration
-	// Mode is which of the theme's two palettes a page uses.
+	// Mode selects which of the theme's two palettes a page uses.
 	Mode  string
 	Theme web.Theme
-	// Welcome is the line under the logo on the tablet's first page; empty
-	// when there is to be none.
+	// Welcome is the line under the logo on the tablet's first screen;
+	// empty for none.
 	Welcome string
-	// Heading is what stands over the agreement on the tablet: the
-	// default until an Administrator enters another.
+	// Heading is the heading above the agreement on the tablet: the default
+	// until an Administrator enters another.
 	Heading string
-	// Background is what lies behind the tablet's screens: one of the
-	// three above. Media without an uploaded file is none.
+	// Background is the background of the tablet's screens: one of the three
+	// Background constants. Media without an uploaded file counts as none.
 	Background string
-	// Backdrop is the color of a background that is one, as #RRGGBB.
-	// It is kept while another background is chosen.
+	// Backdrop is the background color, as #RRGGBB, used when Background is
+	// color. It is kept while another background is selected.
 	Backdrop string
-	// Media is the logo and the background that were uploaded.
+	// Media holds the uploaded logo and background.
 	Media media.Shown
-	// SetupDismissed is whether an Administrator dismissed the setup
-	// checklist of the Dashboard before every step of it was complete.
+	// SetupDismissed reports whether an Administrator dismissed the
+	// Dashboard's setup checklist before completing every step.
 	SetupDismissed bool
-	// seeded names which of the settings file's three were ever set, here
-	// or from the file. None of those is taken from the file again, so one
-	// that an Administrator emptied stays empty.
+	// seeded lists which of the three values from the settings file were
+	// ever set, here or from the file. None of them is read from the file
+	// again, so a value that an Administrator cleared stays empty.
 	seeded string
-	// Look names the stylesheets for this build and this theme, and
-	// changes with everything else a page shows that is set here.
+	// Look names the stylesheets for this build and this theme. It changes
+	// whenever any setting here that a page displays changes.
 	Look string
 }
 
@@ -167,8 +167,8 @@ func (c *Current) Site(code string) (Site, bool) {
 	return Site{}, false
 }
 
-// Zone is the installation's clock: the first site's, and UTC while there
-// is no site.
+// Zone returns the installation's time zone: the first site's, or UTC if
+// there is no site.
 func (c *Current) Zone() *time.Location {
 	if len(c.Sites) == 0 {
 		return time.UTC
@@ -176,7 +176,8 @@ func (c *Current) Zone() *time.Location {
 	return c.Sites[0].Zone
 }
 
-// Headline is the organization's name, or what stands in for it.
+// Headline returns the organization's name, or the application's name as a
+// fallback.
 func (c *Current) Headline() string {
 	if c.Organization == "" {
 		return brand.Name
@@ -184,13 +185,14 @@ func (c *Current) Headline() string {
 	return c.Organization
 }
 
-// RetentionDays is the retention period in days, zero while undecided.
+// RetentionDays returns the retention period in days, or zero if it is not
+// set.
 func (c *Current) RetentionDays() int {
 	return int(c.Retention / (24 * time.Hour))
 }
 
-// Callback is the address Entra ID sends a sign-in back to, empty while
-// the public address is not set.
+// Callback returns the URL to which Entra ID redirects after a sign-in, or
+// "" if the public address is not set.
 func (c *Current) Callback() string {
 	if c.Address == nil {
 		return ""
@@ -198,7 +200,8 @@ func (c *Current) Callback() string {
 	return c.Address.String() + "/admin/callback"
 }
 
-// Live holds the settings of this moment and is how they are changed.
+// Live holds the current settings and provides the methods that change
+// them.
 type Live struct {
 	store   Store
 	build   string
@@ -209,14 +212,14 @@ type Live struct {
 }
 
 // Load reads the settings. build is the build's version, which is part of
-// the stylesheets' name. A stored theme that this build does not take gives
-// way to the default one.
+// the stylesheets' name. If this build cannot parse the stored theme, the
+// default theme is used.
 func Load(ctx context.Context, db Store, build string) (*Live, error) {
 	l := &Live{store: db, build: build}
 	return l, l.reload(ctx)
 }
 
-// Get returns the settings of this moment.
+// Get returns the current settings.
 func (l *Live) Get() *Current {
 	return l.current.Load()
 }
@@ -233,9 +236,9 @@ func (l *Live) reload(ctx context.Context) error {
 	}
 	c := &Current{Organization: values[keyOrganization], Mode: web.ModeLight, Theme: web.DefaultTheme()}
 	for _, site := range stored {
-		// A zone this build's time zone data lacks is read as UTC: the site
-		// stays, and the Sites page shows UTC for it until a zone is entered
-		// again.
+		// A zone missing from this build's time zone data is read as UTC.
+		// The site is kept, and the Sites page shows UTC for it until a
+		// zone is entered again.
 		zone, err := time.LoadLocation(site.Zone)
 		if err != nil {
 			zone = time.UTC
@@ -262,8 +265,9 @@ func (l *Live) reload(ctx context.Context) error {
 	if !web.ValidColor(c.Backdrop) {
 		c.Backdrop = defaultBackdrop
 	}
-	// A background file with no stored choice is shown: an installation
-	// upgraded from a release that had no choice keeps its background.
+	// If a background file exists but no background option is stored, the
+	// file is shown. This way an installation upgraded from a release
+	// without the option keeps its background.
 	switch mode := values[keyBackground]; {
 	case mode == BackgroundColor:
 		c.Background = BackgroundColor
@@ -277,7 +281,7 @@ func (l *Live) reload(ctx context.Context) error {
 	return nil
 }
 
-// change runs one change under the lock and reads the result back.
+// change runs one write under the lock and then reloads the settings.
 func (l *Live) change(ctx context.Context, write func() error) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -318,8 +322,8 @@ func parseAddress(text string) (*url.URL, error) {
 	return u, nil
 }
 
-// line cleans one line of what an Administrator typed and holds it to its
-// length. what starts the sentence that refuses it.
+// line cleans one line of text that an Administrator typed and checks its
+// length. what is the field name that starts the error message.
 func line(what, text string, most int) (string, error) {
 	text, ok := visit.Line(text)
 	switch {
@@ -340,9 +344,9 @@ func parseRetention(text string) (string, error) {
 	return strconv.Itoa(days), nil
 }
 
-// SaveSite adds a site, or gives the site of that code its new name, zone
-// and front desk address, which may be empty. A site's code is never
-// changed: the record names it.
+// SaveSite adds a site, or updates the name, zone and front desk address
+// (which may be empty) of the site with that code. A site's code never
+// changes, because the record refers to it.
 func (l *Live) SaveSite(ctx context.Context, code, name, zone, desk string) error {
 	code, zone, desk = strings.TrimSpace(code), strings.TrimSpace(zone), strings.TrimSpace(desk)
 	if !ValidCode(code) {
@@ -373,8 +377,8 @@ func (l *Live) SaveSite(ctx context.Context, code, name, zone, desk string) erro
 	})
 }
 
-// RemoveSite removes a site. Its visits stay in the record, and those still
-// open are closed as of now.
+// RemoveSite removes a site. Its visits stay in the record, and any that
+// are still open are closed as of now.
 func (l *Live) RemoveSite(ctx context.Context, code string, now time.Time) error {
 	return l.change(ctx, func() error {
 		err := l.store.RemoveSite(ctx, code, now)
@@ -386,7 +390,7 @@ func (l *Live) RemoveSite(ctx context.Context, code string, now time.Time) error
 }
 
 // SaveGeneral stores the organization's name, the public address and the
-// retention period, each as it was typed. An empty one is undecided again.
+// retention period, each as typed. An empty value clears the setting.
 func (l *Live) SaveGeneral(ctx context.Context, organization, address, retention string) error {
 	organization, err := line("Organization name", organization, MaxName)
 	if err != nil {
@@ -418,8 +422,8 @@ func (l *Live) DismissSetup(ctx context.Context) error {
 	})
 }
 
-// SaveTheme stores the look. The mode is kept in the one text with it, and
-// stays as it is set.
+// SaveTheme stores the theme. The mode is stored in the same value and
+// keeps its current setting.
 func (l *Live) SaveTheme(ctx context.Context, theme web.Theme) error {
 	theme.Light, theme.Dark = upper(theme.Light), upper(theme.Dark)
 	if err := theme.Valid(); err != nil {
@@ -430,7 +434,8 @@ func (l *Live) SaveTheme(ctx context.Context, theme web.Theme) error {
 	})
 }
 
-// SaveMode stores which palette a page uses, and leaves the look as it is.
+// SaveMode stores which palette a page uses, and leaves the theme
+// unchanged.
 func (l *Live) SaveMode(ctx context.Context, mode string) error {
 	if err := web.ValidMode(mode); err != nil {
 		return Problem("Theme not saved: " + err.Error() + ".")
@@ -440,8 +445,8 @@ func (l *Live) SaveMode(ctx context.Context, mode string) error {
 	})
 }
 
-// UseMedia names the library the logo and the background are kept in.
-// Without one there are none.
+// UseMedia sets the library that stores the logo and the background.
+// Without a library, there is no logo and no background file.
 func (l *Live) UseMedia(ctx context.Context, library *media.Library) error {
 	return l.change(ctx, func() error {
 		l.media = library
@@ -449,19 +454,19 @@ func (l *Live) UseMedia(ctx context.Context, library *media.Library) error {
 	})
 }
 
-// SaveWelcome stores the line under the logo on the tablet's first page.
-// An empty one means there is none.
+// SaveWelcome stores the line under the logo on the tablet's first screen.
+// An empty value removes the line.
 func (l *Live) SaveWelcome(ctx context.Context, text string) error {
 	return l.saveLine(ctx, keyWelcome, "Welcome message", text, MaxWelcome)
 }
 
-// SaveHeading stores what stands over the agreement on the tablet. An
-// empty one brings the default back.
+// SaveHeading stores the heading above the agreement on the tablet. An
+// empty value restores the default.
 func (l *Live) SaveHeading(ctx context.Context, text string) error {
 	return l.saveLine(ctx, keyHeading, "Heading", text, MaxHeading)
 }
 
-// saveLine stores one line of what the tablet says, under its key.
+// saveLine stores one line of tablet text under its key.
 func (l *Live) saveLine(ctx context.Context, key, name, text string, most int) error {
 	text, err := line(name, text, most)
 	if err != nil {
@@ -472,12 +477,12 @@ func (l *Live) saveLine(ctx context.Context, key, name, text string, most int) e
 	})
 }
 
-// PutMedia keeps an uploaded logo or background in its place. A background
-// that was just uploaded is the one that shows.
+// PutMedia stores an uploaded logo or background in its slot. Uploading a
+// background also selects it as the background.
 func (l *Live) PutMedia(ctx context.Context, slot string, upload io.Reader) error {
-	// The file is read before the settings are held: an upload over a slow
-	// link would otherwise keep every other change waiting for as long as
-	// it takes.
+	// The file is read before the settings lock is taken. Otherwise an
+	// upload over a slow connection would block every other change until
+	// it finished.
 	_, err := l.media.Put(slot, upload)
 	var refused media.Problem
 	if errors.As(err, &refused) {
@@ -494,8 +499,9 @@ func (l *Live) PutMedia(ctx context.Context, slot string, upload io.Reader) erro
 	})
 }
 
-// CSS is the rules every stylesheet starts with: the theme's, and the
-// color behind the tablet's screens where the background is one.
+// CSS returns the rules every stylesheet starts with: the theme's rules,
+// and the background color of the tablet's screens when the background is
+// a color.
 func (c *Current) CSS() string {
 	css := c.Theme.CSS(c.Mode)
 	if c.Background == BackgroundColor {
@@ -504,8 +510,8 @@ func (c *Current) CSS() string {
 	return css
 }
 
-// SaveBackground chooses what lies behind the tablet's screens: nothing,
-// a color, or the uploaded file, which has to be there.
+// SaveBackground selects the background of the tablet's screens: none, a
+// color, or the uploaded file, which must exist.
 func (l *Live) SaveBackground(ctx context.Context, mode, color string) error {
 	change := map[string]string{keyBackground: mode}
 	switch mode {
@@ -528,7 +534,7 @@ func (l *Live) SaveBackground(ctx context.Context, mode, color string) error {
 	})
 }
 
-// RemoveMedia empties the place of a logo or of the background.
+// RemoveMedia deletes the file in a logo slot or the background slot.
 func (l *Live) RemoveMedia(ctx context.Context, slot string) error {
 	return l.change(ctx, func() error {
 		return l.media.Remove(slot)
@@ -539,11 +545,12 @@ func upper(p web.Palette) web.Palette {
 	return web.Palette{Ink: strings.ToUpper(p.Ink), Accent: strings.ToUpper(p.Accent), Surface: strings.ToUpper(p.Surface)}
 }
 
-// Seed takes VISITOR_BASE_URL, VISITOR_SITES and VISITOR_RETENTION_DAYS from
-// the settings file provisioning may be given, each for what nobody has ever
-// set, so that an installation with such a file starts set up, and a value
-// that was emptied since is not brought back at the next start. It returns
-// what it took, and the values it could not take, which stop nothing.
+// Seed reads VISITOR_BASE_URL, VISITOR_SITES and VISITOR_RETENTION_DAYS from
+// the optional provisioning settings file. Each value is applied only if its
+// setting has never been set, so that an installation with such a file
+// starts configured, and a value that was cleared later is not restored at
+// the next start. Seed returns the values it applied, and errors for the
+// values it could not apply; those errors do not stop the start.
 func (l *Live) Seed(ctx context.Context, getenv func(string) string) (took []string, errs []error) {
 	c := l.Get()
 	ever := func(name string) bool { return strings.Contains(c.seeded, name) }

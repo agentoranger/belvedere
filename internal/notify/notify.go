@@ -1,14 +1,15 @@
-// Package notify tells people what happened: the person a guest is
-// scheduled for, the person a guest arrived for, and whoever watches the
-// installation's alerts. A person is told by email and in Teams, each where
-// it is on, and neither waits for the other.
+// Package notify sends notifications: to the person a guest is scheduled
+// to visit, to the person a guest arrived for, and to the address that
+// receives the installation's alerts. A person is notified by email and in
+// Teams, each when enabled, and neither channel waits for the other.
 //
-// Nothing is queued. The record already holds every check-in in order, so
-// this package follows it: each way, while it is on, remembers the last
-// event it handled and walks on from there, and it starts at the end. An
-// expected guest's entry says by itself what is owed of it, and the alerts
-// are compared with the list last told. A check-in wakes the follower at
-// once, and the scheduler's minute is the retry.
+// There is no queue. The record already holds every check-in in order, so
+// this package follows it: each channel, while enabled, stores the sequence
+// number of the last event it handled and continues from there, starting at
+// the end of the record. An expected guest's entry records whether its
+// notification was sent, and the current alerts are compared with the list
+// last emailed. A check-in wakes the follower immediately, and the
+// per-minute job serves as the retry.
 package notify
 
 import (
@@ -31,28 +32,27 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// Notifier is told of a visit after its check-in is committed. It must not
-// block: a notification problem never delays the guest.
+// Notifier is called for a visit after its check-in is committed. It must
+// not block: a notification problem never delays the guest.
 type Notifier interface {
 	CheckedIn(ctx context.Context, visitID, site string)
 }
 
-// Fresh is for how long something that happened is still told. An arrival
-// or an entry older than this is passed over: a message that the way out
-// kept back for an hour is news to nobody.
+// Fresh is the maximum age of an event that is still notified. An arrival
+// or an entry older than this is skipped: a message delayed by an hour by
+// a delivery outage is no longer useful.
 const Fresh = time.Hour
 
-// Remembered is for how long the person picked for a guest stays beside
-// the visit.
+// Remembered is how long the person selected for a guest is kept with the
+// visit.
 const Remembered = 24 * time.Hour
 
-// Week is for how long a person Teams refused is counted among those it
-// does not reach.
+// Week is how long a user that Teams rejected is counted as unreachable.
 const Week = 7 * 24 * time.Hour
 
-// The keys this package keeps its places under, among the settings: how
-// far each way came in the record, the alerts last told, and the people
-// Teams refused.
+// The settings keys this package stores its state under: each channel's
+// position in the record, the alert list last emailed, and the users Teams
+// rejected.
 const (
 	placeKey  = "notify_mail"
 	teamsKey  = "notify_teams"
@@ -60,28 +60,27 @@ const (
 	missedKey = "notify_teams_missed"
 )
 
-// batch is how many check-ins one read of the record brings, and
-// mostMissed how many people Teams refused are kept at most.
+// batch is the number of check-ins read from the record at a time, and
+// mostMissed the maximum number of rejected Teams users that are stored.
 const (
 	batch      = 50
 	mostMissed = 200
 )
 
-// Options is what the service is made of.
+// Options configures a Service.
 type Options struct {
 	Store    *store.Store
 	Mail     *email.Service
 	M365     *m365.Service
 	Settings *settings.Live
 	Alerts   *web.Alerts
-	// Words returns what an alert says, as the banner of the staff pages
-	// has it.
+	// Words returns an alert's text, as the staff pages' banner shows it.
 	Words  func(code string) string
 	Logger *slog.Logger
 	Now    func() time.Time
 }
 
-// Service tells people. New makes one.
+// Service sends notifications. New creates one.
 type Service struct {
 	store    *store.Store
 	mail     *email.Service
@@ -93,35 +92,36 @@ type Service struct {
 	now      func() time.Time
 	ways     []way
 
-	// One delivery at a time: the minute's and a check-in's never overlap.
+	// One delivery at a time: the per-minute job and a check-in never
+	// overlap.
 	mu   sync.Mutex
 	wake chan struct{}
 }
 
-// way is one way a person is told.
+// way is one notification channel.
 type way struct {
-	// name is the store's word for the way and the log's, place the key its
-	// place in the record is kept under, and keys everything that is kept
-	// for it, which is forgotten while it is off.
+	// name is the channel's name in the store and in the log. place is the
+	// key its position in the record is stored under, and keys lists every
+	// key stored for it, all cleared while the channel is off.
 	name, place string
 	keys        []string
-	// failed is the alert that the way does not work, and fault the log's
-	// key for why.
+	// failed is the alert code raised when the channel fails, and fault is
+	// the log key for the reason.
 	failed, fault string
-	// desk is true where a guest for nobody the way reaches is told to the
-	// site's front desk.
+	// desk is true if a guest whose host the channel cannot reach is
+	// notified to the site's front desk instead.
 	desk bool
 	on   func() bool
-	// reach returns how the way names a person, and nothing where it has no
-	// name for them.
+	// reach returns the channel's address for a person, or "" if it has
+	// none.
 	reach func(store.Person) string
 	send  func(ctx context.Context, to string, n notice) error
-	// own reports whether an error refuses this one message, or whom it is
-	// for, where anything else is the way failing.
+	// own reports whether an error rejects only this message or its
+	// recipient. Any other error means the channel is failing.
 	own func(error) bool
 }
 
-// notice is one thing to tell, in each way's form.
+// notice is one notification, in the form for each channel.
 type notice struct {
 	kind     string
 	letter   email.Letter
@@ -149,8 +149,8 @@ func New(o Options) (*Service, error) {
 	}, {
 		name: store.ByTeams, place: teamsKey, keys: []string{teamsKey, missedKey}, failed: web.TeamsFailed, fault: "teams_error",
 		on: s.TeamsOn,
-		// Teams knows a person by their object ID, and one whom only Active
-		// Directory listed by the name both directories have for them.
+		// Teams identifies a user by object ID. A user listed only by Active
+		// Directory is identified by the UPN, which both directories share.
 		reach: func(p store.Person) string {
 			if p.Entra != "" {
 				return p.Entra
@@ -158,8 +158,8 @@ func New(o Options) (*Service, error) {
 			return p.UPN
 		},
 		send: func(ctx context.Context, to string, n notice) error { return s.m365.Notify(ctx, to, n.activity) },
-		// The app is not installed for the person, or Teams does not know
-		// them.
+		// The app is not installed for the user (403), or Teams does not
+		// know the user (404).
 		own: func(err error) bool {
 			refused, known := errors.AsType[*m365.Refused](err)
 			return known && (refused.Status == http.StatusForbidden || refused.Status == http.StatusNotFound)
@@ -168,8 +168,8 @@ func New(o Options) (*Service, error) {
 	return s, nil
 }
 
-// TeamsOn reports whether people are told in Teams: it is chosen, and the
-// registration and its cloud's Teams are there to tell them through.
+// TeamsOn reports whether people are notified in Teams: Teams is selected,
+// and the registration and its cloud's Teams endpoint are available.
 func (s *Service) TeamsOn() bool {
 	return s.mail.Settings().Teams && s.m365.HasTeams()
 }
@@ -179,8 +179,8 @@ func (s *Service) CheckedIn(context.Context, string, string) {
 	s.Wake()
 }
 
-// Wake says that something may be owed. It never blocks: a second call
-// before the follower looked is the same call.
+// Wake signals that a notification may be due. It never blocks: calls
+// made before the follower runs are coalesced into one.
 func (s *Service) Wake() {
 	select {
 	case s.wake <- struct{}{}:
@@ -188,8 +188,8 @@ func (s *Service) Wake() {
 	}
 }
 
-// Follow delivers whenever it is woken, until ctx is done. It leaves the
-// telling of alerts to the minute, which sees their list whole.
+// Follow delivers each time it is woken, until ctx is done. It leaves
+// alert emails to the per-minute job, which sees the complete alert list.
 func (s *Service) Follow(ctx context.Context) {
 	for {
 		select {
@@ -203,23 +203,24 @@ func (s *Service) Follow(ctx context.Context) {
 	}
 }
 
-// Deliver brings everybody up to now: the arrivals since the last one
-// handled, the expected guests whose message is owed, and the alerts where
-// their list changed. It is the scheduler's job, safe to run twice, and it
-// runs after the jobs that raise alerts.
+// Deliver sends everything that is due: the arrivals since the last one
+// handled, the expected-guest notifications not yet sent, and the alerts
+// if their list changed. The scheduler runs it after the jobs that raise
+// alerts, and it is safe to run twice.
 func (s *Service) Deliver(ctx context.Context, now time.Time) error {
 	return s.deliver(ctx, now, true)
 }
 
-// Skip forgets how far each way came, so that it starts anew at the end of
-// the record as it is: what a restore or a reset brought is told to nobody.
+// Skip clears each channel's stored position, so that it starts again at
+// the current end of the record. Events added by a restore or a reset are
+// not notified.
 func (s *Service) Skip(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.forget(ctx, placeKey, teamsKey, alertsKey, missedKey)
 }
 
-// forget removes what is kept under some keys, where anything is.
+// forget clears the value stored under each key that has one.
 func (s *Service) forget(ctx context.Context, keys ...string) error {
 	for _, key := range keys {
 		kept, err := s.store.Kept(ctx, key)
@@ -241,8 +242,8 @@ func (s *Service) deliver(ctx context.Context, now time.Time, minute bool) error
 	if err := s.store.ForgetArrivals(ctx, now.Add(-Remembered)); err != nil {
 		return err
 	}
-	// Each way walks by itself, at the same time: one whose server is slow
-	// to fail does not keep the other's people waiting.
+	// The channels run concurrently, so that a channel whose server is
+	// slow to fail does not delay the other channel's notifications.
 	leaves, failed := make([]bool, len(s.ways)), make([]error, len(s.ways))
 	var walks sync.WaitGroup
 	for i, w := range s.ways {
@@ -252,8 +253,8 @@ func (s *Service) deliver(ctx context.Context, now time.Time, minute bool) error
 	if err := errors.Join(failed...); err != nil {
 		return err
 	}
-	// The alerts are told by email. While it is off none is owed, then or
-	// later, and while it fails a message of them would fail too.
+	// Alerts are sent by email. While email is off, no alert email is owed,
+	// then or later. While email is failing, an alert email would fail too.
 	switch mail := s.ways[0]; {
 	case !mail.on():
 		return s.forget(ctx, alertsKey)
@@ -264,12 +265,13 @@ func (s *Service) deliver(ctx context.Context, now time.Time, minute bool) error
 	}
 }
 
-// walk tells, one way, of the check-ins since the last one that way handled
-// and of the expected guests whose message it owes. It reports whether the
-// way works: false where a message could not leave, which holds the line.
+// walk sends, on one channel, the notifications for the check-ins since
+// the last one the channel handled and for the expected guests not yet
+// notified. It reports whether the channel works: false if a message could
+// not be sent, which blocks every later notification.
 func (s *Service) walk(ctx context.Context, w way, now time.Time) (bool, error) {
-	// While a way is off nothing is owed, then or later, and nothing is
-	// kept: turned on, it starts at the end.
+	// While a channel is off, nothing is owed, then or later, and no state
+	// is stored: when turned on, it starts at the end.
 	if !w.on() {
 		s.alerts.Set(w.failed, false)
 		return false, s.forget(ctx, w.keys...)
@@ -282,13 +284,13 @@ func (s *Service) walk(ctx context.Context, w way, now time.Time) (bool, error) 
 	if err != nil {
 		return false, err
 	}
-	// Without a place, and with one beyond the end of the record, which a
-	// reset leaves, the way starts at the end.
+	// With no stored position, or one beyond the end of the record (as a
+	// reset leaves it), the channel starts at the end.
 	place, err := strconv.ParseInt(kept, 10, 64)
 	if err != nil || place > head.Seq {
 		place = head.Seq
 	}
-	// at keeps the place where it is not the one kept already.
+	// at stores the position if it differs from the stored one.
 	at := func(place int64) error {
 		now := strconv.FormatInt(place, 10)
 		if now == kept {
@@ -298,8 +300,8 @@ func (s *Service) walk(ctx context.Context, w way, now time.Time) (bool, error) 
 		return s.store.Keep(ctx, w.place, now)
 	}
 
-	// The check-ins, in the record's order. One the way fails on holds the
-	// line, and everything behind it.
+	// The check-ins, in record order. A check-in on which the channel
+	// fails blocks itself and every later one.
 	for more := true; more; {
 		arrivals, err := s.store.Arrivals(ctx, place, batch)
 		if err != nil {
@@ -326,7 +328,7 @@ func (s *Service) walk(ctx context.Context, w way, now time.Time) (bool, error) 
 		return false, err
 	}
 
-	// The guests entered ahead, whose person visited is told once.
+	// Expected guests: the person they will visit is notified once.
 	owed, err := s.store.Untold(ctx, w.name, now.Add(-Fresh))
 	if err != nil {
 		return false, err
@@ -342,15 +344,16 @@ func (s *Service) walk(ctx context.Context, w way, now time.Time) (bool, error) 
 	return true, nil
 }
 
-// nothing is the list of alerts that holds none, as it is kept: a list
-// that was never kept is empty.
+// nothing is the stored value for an empty alert list. An empty stored
+// value means no list was ever stored.
 const nothing = "none"
 
-// tell sends the alerts to an address where their list is not the one last
-// told, and keeps the list. The first look keeps what stands and tells
-// nobody, and so does every look while there is no address: what was raised
-// while nobody was told is not news later. After the first look only the
-// minute's run tells, which comes after the jobs that raise alerts.
+// tell emails the alerts to an address if their list differs from the one
+// last emailed, and stores the list. The first check stores the current
+// list and sends nothing, and so does every check while no address is set:
+// alerts raised while nobody was notified are not news later. After the
+// first check, only the per-minute job sends, because it runs after the
+// jobs that raise alerts.
 func (s *Service) tell(ctx context.Context, mail way, minute bool, to string) error {
 	told, err := s.store.Kept(ctx, alertsKey)
 	if err != nil {
@@ -376,16 +379,16 @@ func (s *Service) tell(ctx context.Context, mail way, minute bool, to string) er
 	return s.store.Keep(ctx, alertsKey, now)
 }
 
-// raised is the alerts that are told: all but the one that says no message
-// leaves, which a message cannot tell.
+// raised returns the alerts to email: all except the alert that email is
+// failing, which an email cannot deliver.
 func (s *Service) raised() []string {
 	return slices.DeleteFunc(s.alerts.List(), func(code string) bool { return code == web.MailFailed })
 }
 
-// send hands one notice to a way and says whether the line moves on: true
-// for one that left and for one that was refused for itself, false while
-// the way fails or is off. The log names what the notice was about and the
-// way, and never whom it was for.
+// send sends one notice on a channel and reports whether processing can
+// continue: true if it was sent or was rejected for itself alone, false
+// while the channel is failing or off. The log records the notice's kind
+// and the channel, and never the recipient.
 func (s *Service) send(ctx context.Context, w way, to string, n notice, about ...any) bool {
 	about = append([]any{slog.String("message", n.kind), slog.String("by", w.name)}, about...)
 	err := w.send(ctx, to, n)
@@ -396,7 +399,7 @@ func (s *Service) send(ctx context.Context, w way, to string, n notice, about ..
 		s.reached(ctx, w, to, true)
 		return true
 	case errors.Is(err, email.ErrOff) || !w.on():
-		// The way was turned off meanwhile: nothing is owed.
+		// The channel was turned off meanwhile: nothing is owed.
 		return false
 	case w.own(err):
 		s.logger.WarnContext(ctx, "a message was refused, and the next is tried", append(about, slog.String(w.fault, err.Error()))...)
@@ -408,8 +411,8 @@ func (s *Service) send(ctx context.Context, w way, to string, n notice, about ..
 	return false
 }
 
-// missed reads the people Teams refused, each with when it last did. What
-// cannot be read is nobody.
+// missed reads the users Teams rejected, each with the time of the last
+// rejection. An unreadable value counts as no users.
 func (s *Service) missed(ctx context.Context) (map[string]time.Time, error) {
 	kept, err := s.store.Kept(ctx, missedKey)
 	if err != nil {
@@ -422,10 +425,11 @@ func (s *Service) missed(ctx context.Context) (map[string]time.Time, error) {
 	return people, nil
 }
 
-// reached keeps whether Teams took a notification for a person: one it
-// refused is counted for a week, and one it took is counted no longer. A
-// refusal is no alert, since the app is installed for whom a Teams
-// administrator chose, so the count is how an Administrator learns of it.
+// reached records whether Teams accepted a notification for a user. A
+// rejected user is counted for a week, and an accepted one is no longer
+// counted. A rejection raises no alert, because a Teams administrator
+// chooses whom the app is installed for, so the count is how an
+// Administrator learns of rejections.
 func (s *Service) reached(ctx context.Context, w way, person string, took bool) {
 	if w.name != store.ByTeams {
 		return
@@ -468,8 +472,8 @@ func (s *Service) reached(ctx context.Context, w way, person string, took bool) 
 	}
 }
 
-// Missed returns how many people Teams refused a notification for within
-// the last week and has not taken one for since.
+// Missed returns the number of users for whom Teams rejected a
+// notification within the last week and has not accepted one since.
 func (s *Service) Missed(ctx context.Context) int {
 	people, err := s.missed(ctx)
 	if err != nil {
@@ -484,15 +488,15 @@ func (s *Service) Missed(ctx context.Context) int {
 	return count
 }
 
-// The layouts of a day and a time in a message.
+// The date and time formats used in messages.
 const (
 	dayLayout  = "Monday, January 2, 2006"
 	timeLayout = "Jan 2, 2006, 3:04 PM MST"
 	hourLayout = "3:04 PM"
 )
 
-// where returns a site's name and its clock. A site that was removed is
-// its code, on the installation's clock.
+// where returns a site's name and time zone. For a removed site, it
+// returns the site code and the installation's time zone.
 func (s *Service) where(code string) (string, *time.Location) {
 	now := s.settings.Get()
 	if site, ok := now.Site(code); ok {
@@ -501,8 +505,8 @@ func (s *Service) where(code string) (string, *time.Location) {
 	return code, now.Zone()
 }
 
-// of is a guest in a sentence: the name, and the company where there is
-// one.
+// of returns a guest's name for use in a sentence, followed by the company
+// if there is one.
 func of(name, company string) string {
 	if company == "" {
 		return name
@@ -510,8 +514,8 @@ func of(name, company string) string {
 	return name + " from " + company
 }
 
-// facts are the particulars of a letter, as label and value by turns: each
-// that has a value.
+// facts builds a letter's details from alternating labels and values,
+// omitting each pair whose value is empty.
 func facts(pairs ...string) []email.Fact {
 	var list []email.Fact
 	for i := 0; i+1 < len(pairs); i += 2 {
@@ -522,11 +526,12 @@ func facts(pairs ...string) []email.Fact {
 	return list
 }
 
-// arrival returns whom a way tells of a check-in, and the notice. The
-// person a Host picked for the guest is told; else the one of the site's
-// people who has exactly the name the guest gave; else, by a way that has
-// one, the site's front desk. Each only where the way reaches them. Nobody
-// is an empty name.
+// arrival returns the recipient of a check-in notification on a channel,
+// and the notice. The recipient is the person a Host selected for the
+// guest; otherwise the one person at the site whose name matches the name
+// the guest entered; otherwise, on a channel that supports it, the site's
+// front desk. Each applies only if the channel can reach that recipient.
+// An empty recipient means nobody is notified.
 func (s *Service) arrival(ctx context.Context, w way, a store.Arrival) (to string, n notice, err error) {
 	site, zone := s.where(a.Site)
 	at := a.At.In(zone)
@@ -565,8 +570,8 @@ func (s *Service) arrival(ctx context.Context, w way, a store.Arrival) (to strin
 	return desk, n, nil
 }
 
-// scheduled is the notice to the person a Host picked for an expected
-// guest.
+// scheduled returns the notice to the person a Host selected for an
+// expected guest.
 func (s *Service) scheduled(e store.Expected) notice {
 	site, _ := s.where(e.Site)
 	day := e.Day
@@ -584,8 +589,8 @@ func (s *Service) scheduled(e store.Expected) notice {
 	}, activity: m365.Activity{Kind: m365.GuestScheduled, Values: map[string]string{"guest": e.Name, "day": day}, Topic: site, Preview: registered}}
 }
 
-// alert is the notice of a list of alerts that changed: what was raised
-// since the last one, what was cleared, and what still stands.
+// alert returns the notice for a changed alert list: the alerts raised
+// since the last notice, those cleared, and those still active.
 func (s *Service) alert(before, now []string) notice {
 	var raised, cleared, standing []string
 	for _, code := range now {

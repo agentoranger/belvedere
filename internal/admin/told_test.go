@@ -12,9 +12,9 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// Who is told is set on three pages: a site's front desk on Sites, the
-// alerts address on Notifications, and the person visited on Expected
-// guests, whose answer says who is told.
+// Notification recipients are set on three pages: a site's front desk on
+// Sites, the alert address on Notifications, and the person visited on
+// Expected Guests, whose response says who is notified.
 func TestWhoIsToldIsSetOnThePages(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
@@ -25,8 +25,8 @@ func TestWhoIsToldIsSetOnThePages(t *testing.T) {
 		return w.Code, w.Body.String()
 	}
 
-	// A site's front desk has an address or none, and what is no address is
-	// refused.
+	// A site's front desk email address is optional, and an invalid address
+	// is rejected.
 	site := url.Values{"code": {"NYC"}, "name": {"New York"}, "zone": {"America/New_York"}, "desk": {" FrontDesk@example.com "}}
 	code, body := post("/admin/sites", session, site)
 	if now, _ := f.settings.Get().Site("NYC"); code != http.StatusOK || now.Desk != "FrontDesk@example.com" ||
@@ -48,8 +48,8 @@ func TestWhoIsToldIsSetOnThePages(t *testing.T) {
 		t.Errorf("the address stayed: %+v", now)
 	}
 
-	// The alerts address is kept whether email is on or off, and has to be
-	// one address.
+	// The alert address is saved whether email is on or off, and must be a
+	// single address.
 	if code, body := post("/admin/notifications", session, url.Values{"alerts": {" it@example.com "}}); code != http.StatusOK || f.mail.Settings().Alerts != "it@example.com" ||
 		!strings.Contains(body, `name="alerts" value="it@example.com"`) || f.mail.On() {
 		t.Errorf("the alerts address: %d %+v %s", code, f.mail.Settings(), body)
@@ -59,8 +59,8 @@ func TestWhoIsToldIsSetOnThePages(t *testing.T) {
 		t.Errorf("an alerts address that is none: %d %s", code, body)
 	}
 
-	// The person visited: one of the site's people with an address, the Host
-	// in person, and a name that is nobody's.
+	// The person visited: one of the site's people with an email address,
+	// the Host who enters the guest, and a name that matches no one.
 	here := f.local("here", store.RoleHost, "NYC")
 	if err := f.store.SetUserMail(ctx, here.ID, "Here@example.com"); err != nil {
 		t.Fatal(err)
@@ -96,8 +96,9 @@ func TestWhoIsToldIsSetOnThePages(t *testing.T) {
 		return names
 	}
 
-	// A save of how messages leave wakes whoever tells people. While email
-	// is off, a guest's entry promises nothing and wakes nobody.
+	// Saving the delivery settings wakes the notifier. While email is off,
+	// the response for a new expected guest promises no notification, and
+	// the notifier is not woken.
 	if f.told != 1 {
 		t.Errorf("the saves of the Notifications page woke %d times", f.told)
 	}
@@ -126,8 +127,9 @@ func TestWhoIsToldIsSetOnThePages(t *testing.T) {
 			t.Errorf("%s visiting %s: %q, woken %d times", guest, visiting, said, f.told)
 		}
 	}
-	// Owed the message that a guest is scheduled: the one entered while
-	// email is on for a person with an address who did not enter the guest.
+	// Only one entry has a pending "guest scheduled" email: the one entered
+	// while email was on, for a person with an address who did not enter the
+	// guest.
 	if names := owed(); len(names) != 1 || names[0] != "Bea Arthur" {
 		t.Errorf("owed a message: %v", names)
 	}
@@ -135,8 +137,8 @@ func TestWhoIsToldIsSetOnThePages(t *testing.T) {
 		t.Errorf("a page sent a message by itself: %+v", server.Messages())
 	}
 
-	// The alert that no message leaves stands on every page, in the words a
-	// message of the alerts would have for it.
+	// The email delivery alert appears on every page, with the same text
+	// that an alert email would use.
 	f.alerts.Set(web.MailFailed, true)
 	page := f.request("GET", "/admin/notifications", session, nil).Body.String()
 	if words := f.admin.AlertSays(web.MailFailed); !strings.HasPrefix(words, "Email delivery failed. No email is sent until delivery succeeds.") || !strings.Contains(page, words) {

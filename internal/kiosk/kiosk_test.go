@@ -23,7 +23,7 @@ import (
 // The handler tests run the routes behind the real middleware and against a
 // real database in a temporary file.
 
-// noon in New York on the test's day.
+// start is noon in New York on the test's day.
 var start = time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
 
 const version = "v1.2.3-abc1234"
@@ -51,8 +51,8 @@ func setup(t *testing.T) *fixture {
 	return build(t, true)
 }
 
-// setupWithout is a kiosk enrolled before any NDA text is published, which
-// is also what a reset leaves.
+// setupWithout returns a kiosk enrolled before any NDA text is published,
+// which is also the state after a reset.
 func setupWithout(t *testing.T) *fixture {
 	t.Helper()
 	return build(t, false)
@@ -114,7 +114,7 @@ func build(t *testing.T, nda bool) *fixture {
 	return f
 }
 
-// enroll registers a kiosk for a site and enrolls it through the route.
+// enroll creates a kiosk for a site and enrolls it through the route.
 func (f *fixture) enroll(site string) string {
 	f.t.Helper()
 	_, code, err := f.store.CreateKiosk(f.t.Context(), site, "Lobby", f.now)
@@ -132,7 +132,7 @@ func (f *fixture) enroll(site string) string {
 	return cookies[0].Value
 }
 
-// request sends one request as a browser on the kiosk's own page would.
+// request sends one request as a browser on the kiosk page would.
 func (f *fixture) request(method, path, token, contentType, body string, edit ...func(*http.Request)) *httptest.ResponseRecorder {
 	f.t.Helper()
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -181,7 +181,7 @@ func (f *fixture) checkIn(n int, name string) {
 	}
 }
 
-// reason reads the refusal of an API answer.
+// reason decodes the error body of an API response.
 func reason(t *testing.T, w *httptest.ResponseRecorder) failure {
 	t.Helper()
 	var f failure
@@ -240,7 +240,7 @@ func TestEnrollmentSetsTheKiosksCookie(t *testing.T) {
 }
 
 func TestEnrollmentAttemptsAreLimitedPerAddress(t *testing.T) {
-	f := setup(t) // which made one attempt from this address
+	f := setup(t) // setup already made one attempt from this address
 	for range 4 {
 		if w := f.post("/enroll", "", url.Values{"code": {"WRONGCOD"}}); w.Header().Get("Location") != "/?enroll=failed" {
 			t.Fatalf("within the limit: to %q", w.Header().Get("Location"))
@@ -308,16 +308,16 @@ func TestCheckInAndItsRepeat(t *testing.T) {
 	if first.Code != http.StatusCreated || !strings.Contains(first.Body.String(), `"host":"Sam Host"`) {
 		t.Fatalf("first: %d %s", first.Code, first.Body)
 	}
-	// The retry of a dropped connection, and one that changed its content:
-	// both get the first answer, and neither changes the record.
+	// A retry after a dropped connection, and a retry with changed content:
+	// both get the first response, and neither changes the record.
 	for _, body := range []string{f.visitBody("Jane Doe"), f.visitBody("Someone Else")} {
 		again := f.send("PUT", "/api/visits/"+id(1), f.token, body)
 		if again.Code != http.StatusOK || again.Body.String() != first.Body.String() {
 			t.Errorf("repeat: %d %s", again.Code, again.Body)
 		}
 	}
-	// A request under the id of a stored visit learns nothing of that visit:
-	// its answer names the host it sent itself.
+	// A request with the id of a stored visit learns nothing about that
+	// visit: the response names the host that the request itself sent.
 	other := f.send("PUT", "/api/visits/"+id(1), f.token, strings.ReplaceAll(f.visitBody("Jane Doe"), "Sam Host", "Another Host"))
 	if other.Code != http.StatusOK || !strings.Contains(other.Body.String(), `"host":"Another Host"`) || strings.Contains(other.Body.String(), "Sam Host") {
 		t.Errorf("a repeat with another host: %d %s", other.Code, other.Body)
@@ -332,7 +332,7 @@ func TestCheckInAndItsRepeat(t *testing.T) {
 	if len(f.notified.visits) != 1 || f.notified.visits[0] != id(1) {
 		t.Errorf("notified: %v", f.notified.visits)
 	}
-	// The log names the visit by its id and never by the guest's name.
+	// The log identifies the visit by its id, never by the guest's name.
 	if logs := f.logs.String(); !strings.Contains(logs, id(1)) || strings.Contains(logs, "Jane") || strings.Contains(logs, "Sam Host") {
 		t.Errorf("log: %s", logs)
 	}
@@ -371,7 +371,7 @@ func TestCheckInRefuses(t *testing.T) {
 		{"a body over the limit", "/api/visits/" + id(1), edit("purpose", strings.Repeat("a", web.MaxBody)), 413, "too_large", ""},
 	}
 	for _, tt := range tests {
-		f.now = f.now.Add(time.Minute) // so that the limit of check-ins is not what refuses
+		f.now = f.now.Add(time.Minute) // keeps the check-in rate limit out of the way
 		w := f.send("PUT", tt.path, f.token, tt.body)
 		got := reason(t, w)
 		if w.Code != tt.code || got.Error != tt.reason || got.Field != tt.field {
@@ -385,7 +385,7 @@ func TestCheckInRefuses(t *testing.T) {
 
 func TestCheckInAgainstAReplacedNDA(t *testing.T) {
 	f := setup(t)
-	body := f.visitBody("Jane Doe") // names the text the guest read
+	body := f.visitBody("Jane Doe") // names the NDA version the guest read
 	if _, err := f.store.PublishNDA(t.Context(), "A newer text.", "admin@example.com", f.now); err != nil {
 		t.Fatal(err)
 	}
@@ -400,11 +400,12 @@ func TestCheckInsAreLimitedPerKiosk(t *testing.T) {
 	for n := range 10 {
 		f.checkIn(n, "Guest Number")
 	}
-	// The eleventh in a minute is refused, a retry of a stored visit too.
+	// The eleventh request in a minute is rejected, even a retry of a
+	// stored visit.
 	if w := f.send("PUT", "/api/visits/"+id(0), f.token, f.visitBody("Guest Number")); w.Code != http.StatusTooManyRequests {
 		t.Errorf("the eleventh: %d %s", w.Code, w.Body)
 	}
-	// Another kiosk has its own count.
+	// Each kiosk has its own count.
 	other := f.request("PUT", "/api/visits/3f2b8c1e-5d4a-4f6b-9a7c-0000000000aa", f.enrollFrom("PIT", "10.0.0.9"),
 		"application/json", f.visitBody("Other Site"))
 	if other.Code != http.StatusCreated {
@@ -416,8 +417,8 @@ func TestCheckInsAreLimitedPerKiosk(t *testing.T) {
 	}
 }
 
-// enrollFrom enrolls a kiosk from another address, so that the enrollment
-// limit of the fixture's own address is not what a test meets.
+// enrollFrom enrolls a kiosk from another address, so that a test does not
+// hit the enrollment rate limit of the fixture's own address.
 func (f *fixture) enrollFrom(site, address string) string {
 	f.t.Helper()
 	_, code, err := f.store.CreateKiosk(f.t.Context(), site, "Lobby", f.now)
@@ -437,7 +438,7 @@ func TestTheOpenListHoldsFourFieldsOfTodaysVisitsHere(t *testing.T) {
 	f := setup(t)
 	elsewhere := f.enrollFrom("PIT", "10.0.0.9")
 
-	// One visit yesterday evening, which nobody checked out.
+	// One visit from yesterday evening that was never checked out.
 	f.now = start.Add(-20 * time.Hour)
 	f.checkIn(1, "Yesterday Guest")
 	f.now = start
@@ -511,7 +512,7 @@ func TestCheckOutAndUndo(t *testing.T) {
 		t.Error("not listed after undo")
 	}
 
-	// A second check-out, from the other tablet of the site, undone too late.
+	// A second check-out, from the site's other tablet, undone too late.
 	if w := f.send("POST", out, second, ""); w.Code != http.StatusNoContent {
 		t.Fatalf("check-out from the second kiosk: %d", w.Code)
 	}
@@ -557,7 +558,8 @@ func TestACrossSiteRequestIsRefused(t *testing.T) {
 	if len(f.open(f.token)) != 1 {
 		t.Error("a cross-site request changed the record")
 	}
-	// An older browser sends no Sec-Fetch-Site: the Origin is compared.
+	// An older browser sends no Sec-Fetch-Site header, so the Origin header
+	// is checked instead.
 	w := f.request("POST", "/api/visits/"+id(1)+"/checkout", f.token, "", "", func(r *http.Request) {
 		r.Header.Del("Sec-Fetch-Site")
 		r.Header.Set("Origin", "https://evil.example")
@@ -593,7 +595,8 @@ func TestEveryAnswerCarriesTheSecurityHeaders(t *testing.T) {
 	}
 }
 
-// people is a site's people of whom a directory said the name alone.
+// people returns a site's people as a directory that provides only names
+// would list them.
 func people(names []string) []store.Person {
 	list := make([]store.Person, len(names))
 	for i, name := range names {

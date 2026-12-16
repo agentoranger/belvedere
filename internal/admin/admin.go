@@ -1,11 +1,12 @@
-// Package admin serves the staff pages under /admin: the sign-in, the
-// Dashboard, the search and the record view, the export, the expected
-// guests and one's own account, and for an Administrator every page that
-// sets the installation up and keeps it: the table in pages.go lists them.
+// Package admin serves the staff pages under /admin: sign-in, the
+// Dashboard, visit search and the record view, the export, expected guests
+// and the user's own account. For an Administrator it also serves every
+// configuration and maintenance page. The table in pages.go lists them.
 //
 // Every page is a server-rendered form or table that works with JavaScript
-// turned off. Every route names the role it needs, and the request log
-// names the user on every line, which is the log of staff actions.
+// turned off. Every route declares the role it requires. Every line of the
+// request log names the user, so the request log is the log of staff
+// actions.
 package admin
 
 import (
@@ -33,7 +34,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// Store is the part of the record the staff routes may use.
+// Store is the subset of the store that the staff routes use.
 type Store interface {
 	CreateSession(ctx context.Context, user store.User, now time.Time) (string, error)
 	Session(ctx context.Context, id string, now time.Time) (store.User, error)
@@ -88,49 +89,50 @@ type Store interface {
 	Maintain(ctx context.Context, action string) (string, error)
 }
 
-// Site is one building, as the settings hold it.
+// Site is one building, as stored in the settings.
 type Site = settings.Site
 
-// Options is what the staff routes are made of.
+// Options holds the dependencies of the staff routes.
 type Options struct {
 	Store Store
-	// Sources are the sign-in sources an Administrator sets up.
+	// Sources are the sign-in sources that an Administrator configures.
 	Sources *auth.Sources
-	// M365 is the one registration with Microsoft 365, which Entra ID is
-	// reached through.
+	// M365 is the single Microsoft 365 app registration, used to reach
+	// Entra ID.
 	M365 *m365.Service
-	// Mail is how this installation's messages leave.
+	// Mail sends this installation's email.
 	Mail *email.Service
-	// Audit is where this installation's account of itself goes.
+	// Audit receives this installation's audit log.
 	Audit *audit.Service
-	// Told wakes whoever tells people: once a guest is entered whose person
-	// visited is owed a message, and once how messages leave is saved. None
-	// is nothing to wake.
+	// Told wakes the notifier: after an expected guest is added whose
+	// person visited must be notified, and after the notification settings
+	// are saved. A nil Told does nothing.
 	Told func()
-	// Teams reports whether people are told in Teams, and Missed for how
-	// many of them Teams refused a notification within the last week. None
-	// is no Teams.
+	// Teams reports whether notifications are sent in Teams. Missed returns
+	// the number of people for whom Teams rejected a notification in the
+	// last week. Nil means no Teams.
 	Teams  func() bool
 	Missed func(context.Context) int
-	// Passwords hashes and checks the local accounts' passwords.
+	// Passwords hashes and checks the passwords of local accounts.
 	Passwords auth.Passwords
-	// Settings are what an Administrator set on the staff pages: the sites,
-	// the organization's name, the public address, the retention period
-	// and the look.
+	// Settings are the values an Administrator saves on the staff pages:
+	// the sites, the organization's name, the public address, the
+	// retention period and the look.
 	Settings *settings.Live
-	// System is what is asked of root's own run: the web server's choices,
-	// its certificate and the update schedule.
+	// System passes requests to the job that runs as root: the web server
+	// settings, its certificate and the update schedule.
 	System *system.Desk
-	// Backup is the backups of the data directory.
+	// Backup manages the backups of the data directory.
 	Backup *backup.Service
-	// Restart shuts the service down gracefully, for its supervisor to start
-	// it again: a staged restore or reset is put in place at startup.
+	// Restart shuts the service down gracefully so that its supervisor
+	// starts it again. A staged restore or reset is applied at startup.
 	Restart func()
-	// Alerts is the set the banner on every page shows.
+	// Alerts is the set of alerts that the banner on every page shows.
 	Alerts *web.Alerts
 	// Now is the clock.
 	Now func() time.Time
-	// Version is the build's version, under which the static files are.
+	// Version is the build's version. The static files are served under
+	// it.
 	Version string
 	// Templates holds the admin_*.html files.
 	Templates fs.FS
@@ -152,21 +154,21 @@ type Handler struct {
 	teams     func() bool
 	missed    func(context.Context) int
 	passwords auth.Passwords
-	// faulty names the directories the last read failed for, in the words
-	// of the alert that says so.
+	// faulty names the directories whose last sync failed, as the alert
+	// text names them.
 	faulty atomic.Value
-	// byName and byAddress count the sign-ins with a password.
+	// byName and byAddress rate-limit password sign-ins.
 	byName, byAddress *web.Limiter
-	// byAccount counts how often a signed-in account has its password or a
-	// verification code checked again on the Account page.
+	// byAccount rate-limits how often a signed-in account has its password
+	// or a verification code checked again on the Account page.
 	byAccount       *web.Limiter
 	settings        *settings.Live
 	alerts          *web.Alerts
 	now             func() time.Time
 	version, static string
-	// templates are the pages, each parsed together with the layout they
-	// share; info is each page's row of the table, and nav the navigation
-	// made from it.
+	// templates are the pages, each parsed together with the shared
+	// layout. info is each page's row of the pages table, and nav is the
+	// navigation built from that table.
 	templates map[string]*template.Template
 	info      map[string]page
 	nav       []navGroup
@@ -234,21 +236,22 @@ func New(o Options) (*Handler, error) {
 	return h, nil
 }
 
-// Who a route answers.
+// The access levels a route can require.
 const (
-	// anyone: the routes around the sign-in, which need no session.
+	// anyone: the sign-in routes, which need no session.
 	anyone = iota
-	// self: whoever is signed in, also while a change of password is owed.
+	// self: any signed-in user, including one who must still change their
+	// password.
 	self
-	// staff: a Host or an Administrator. A Host is answered for the sites
-	// assigned to them, which each such route sees to.
+	// staff: a Host or an Administrator. A Host gets data only for the
+	// sites assigned to them; each such route enforces that itself.
 	staff
-	// admin: an Administrator alone.
+	// admin: an Administrator only.
 	admin
 )
 
-// route is one route and who it answers. open is the handler of a route
-// for anyone, run that of every other.
+// route is one route and the access level it requires. open is the handler
+// of a route for anyone; run is the handler of every other route.
 type route struct {
 	pattern string
 	needs   int
@@ -352,14 +355,14 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	}
 }
 
-// signedIn wraps a route that needs a session. Without one the browser is
-// sent to sign in, whatever it asked for: no staff route answers a
-// stranger. The user is read anew for every request, so what an
-// Administrator changed about them holds from the next one on. A request
-// the page's script makes by itself, to renew what the page shows, is
-// answered and is no use of the session, so that a page left open signs
-// out as any idle one does. The browser says which request is which, in a
-// header no script can set.
+// signedIn wraps a route that needs a session. Without a session the
+// browser is redirected to the sign-in page, whatever it requested: no
+// staff route serves an anonymous user. The user is loaded again on every
+// request, so a change an Administrator makes to them applies from the
+// next request on. A background request that the page's script makes to
+// refresh its content is served but does not count as session activity,
+// so a page left open times out like any idle session. The browser marks
+// such requests in a header that no script can set.
 func (h *Handler) signedIn(needs int, run func(http.ResponseWriter, *http.Request, store.User)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		session := h.store.Session
@@ -377,15 +380,17 @@ func (h *Handler) signedIn(needs int, run func(http.ResponseWriter, *http.Reques
 		case err != nil:
 			h.fail(w, r, err)
 		case needs != self && h.owes(user):
-			// A password the account was given, or a second factor that is
-			// required and not set up, opens one page: the account's own.
+			// An account with an assigned password, or with a required
+			// second factor that is not set up, can open only its own
+			// Account page.
 			http.Redirect(w, r, "/admin/account", http.StatusSeeOther)
 		case needs == admin && !user.Administrator():
 			web.Note(r.Context(), slog.String("refused", "not an Administrator"))
 			h.say(w, r, http.StatusForbidden, user, "Access Denied", message{Text: "This page requires the Administrator role.", Link: "/admin/visits", LinkText: "Back to Visits"})
 		case r.Method == http.MethodPost && !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") && r.ParseForm() != nil:
-			// A form that is cut short or larger than a form gets would read as
-			// one with every box empty and every switch off, and be saved as that.
+			// A form that is truncated or over the size limit would parse
+			// as one with every field empty and every switch off, and
+			// would be saved that way.
 			web.Note(r.Context(), slog.String("refused", "the form did not arrive whole"))
 			h.say(w, r, http.StatusRequestEntityTooLarge, user, "No Changes Saved", message{Text: "The form submission was incomplete or exceeded the maximum size. Go back and try again.", Link: "/admin/", LinkText: "Back to Dashboard"})
 		default:
@@ -394,9 +399,9 @@ func (h *Handler) signedIn(needs int, run func(http.ResponseWriter, *http.Reques
 	}
 }
 
-// owes reports whether something keeps an account on its own page: a
-// password it was given and has yet to change, or a second factor that an
-// Administrator requires and the account has yet to set up.
+// owes reports whether an account is restricted to its own Account page:
+// it has an assigned password that it has not changed yet, or an
+// Administrator requires a second factor that it has not set up yet.
 func (h *Handler) owes(user store.User) bool {
 	return user.MustChange || h.factorOwed(user)
 }
@@ -405,58 +410,61 @@ func (h *Handler) factorOwed(user store.User) bool {
 	return h.sources.Settings().RequireFactor && user.SignsInWithAPassword() && len(user.TOTPKey) == 0
 }
 
-// application is the application's name, for a template to write.
+// application returns the application's name for the templates.
 func application() string { return brand.Name }
 
-// view is what every page is rendered with: what the layout shows, and the
-// page's own data.
+// view is the data every page is rendered with: the values the layout
+// shows, and the page's own data.
 type view struct {
 	Title  string
 	Static string
-	// Styles is where the stylesheet is, under the name of the look.
+	// Styles is the stylesheet's path, named after the look.
 	Styles string
-	// Organization is whose installation this is, or what stands in for it.
-	// Place is the name alone, empty where none is set: it stands under the
-	// application's logo, whose variant Mode chooses.
+	// Organization is the installation's owner, or a placeholder for it.
+	// Place is the organization's name only, empty when none is set. It is
+	// shown under the application's logo, and Mode selects the logo's
+	// variant.
 	Organization string
 	Place        string
 	Mode         string
-	// Nav is the navigation, and Section the entry that is marked: the
-	// page's own, or the one it stands under.
+	// Nav is the navigation. Section is the highlighted entry: the page's
+	// own, or the entry it belongs to.
 	Nav     []navGroup
 	Section string
-	// User is the name of whoever is signed in; empty on the pages around
-	// the sign-in.
+	// User is the name of the signed-in user. It is empty on the sign-in
+	// pages.
 	User string
-	// Administrator shows the pages a Host does not reach, and the alerts.
+	// Administrator shows the pages that a Host cannot open, and the
+	// alerts.
 	Administrator bool
-	// Account shows the link to the account page, which an account that
-	// signs in with a password has.
+	// Account shows the link to the Account page. Only an account that
+	// signs in with a password has one.
 	Account bool
-	// Held is an account that owes a change of its password or a second
-	// factor: it gets no navigation, since every other page would send it
-	// back.
+	// Held marks an account that must change its password or set up a
+	// second factor. It gets no navigation, because every other page would
+	// redirect it back.
 	Held bool
-	// Alerts are the raised alerts, in an Administrator's words.
+	// Alerts are the raised alerts, in the text shown to an Administrator.
 	Alerts []string
-	// Notice is the plain statement that no backup leaves the container,
-	// while that is so.
+	// Notice states plainly that no backup is copied out of the container,
+	// while that is the case.
 	Notice string
-	// Undecided is what an Administrator has yet to set, each with the
-	// page it is set on.
+	// Undecided lists the settings an Administrator has not set yet, each
+	// with the page where it is set.
 	Undecided []todo
-	// Reload is after how many seconds the page loads itself anew where no
-	// script renews it: zero for a page that stays as it is. Path is where
-	// it does, since an action's answer stands at the action's address.
+	// Reload is the number of seconds after which the page reloads itself
+	// when no script refreshes it, or zero for a static page. Path is the
+	// URL to reload, because the response to an action is served at the
+	// action's URL.
 	Reload int
 	Path   string
-	// The notice is what the action this page answers came to.
+	// notice is the result of the action this page responds to.
 	notice
 	Page any
 }
 
-// The banner's words for each alert code but the directories', which names
-// the directory.
+// alertWords holds the banner text for each alert code except the directory
+// sync alert, whose text names the directory.
 var alertWords = map[string]string{
 	web.ChainBroken:             "The visit log failed verification. See the Visit Log Integrity page.",
 	web.UpdateFailed:            "The last update failed. See the Updates page.",
@@ -470,8 +478,8 @@ var alertWords = map[string]string{
 	web.SharePointFailed:        "A visit could not be written to the SharePoint list. No visits are written to the list until the error is resolved. See the Auditing page.",
 }
 
-// AlertSays returns the banner's words for an alert, which are also the
-// words a message of the alerts has for it.
+// AlertSays returns the banner text for an alert. The alert email uses the
+// same text.
 func (h *Handler) AlertSays(code string) string {
 	if code != web.DirectoryFailed {
 		return alertWords[code]
@@ -483,16 +491,15 @@ func (h *Handler) AlertSays(code string) string {
 	return "The last synchronization of " + which + " failed, or a server did not respond. Select Sync directories on the Authentication page to retry."
 }
 
-// render writes a page that was asked for, under the title the table of
-// pages gives it.
+// render writes a requested page, with the title from the pages table.
 func (h *Handler) render(w http.ResponseWriter, r *http.Request, name string, user store.User, page any) {
 	h.reply(w, r, http.StatusOK, name, user, page, "")
 }
 
-// reply writes a page as the answer to an action, with what the action came
-// to: what is wrong with it where the code is a refusal's, else what was
-// done. Every action that has a page is answered here, and the layout says
-// it, so no page has a way of its own.
+// reply writes a page as the response to an action, with the action's
+// result: the problem when the status code is an error, otherwise what was
+// done. Every action that has a page responds through reply, and the
+// layout shows the result, so no page reports results in its own way.
 func (h *Handler) reply(w http.ResponseWriter, r *http.Request, code int, name string, user store.User, page any, said string) {
 	h.show(w, r, code, name, h.info[name].title, user, page, said)
 }
@@ -517,7 +524,7 @@ func (h *Handler) show(w http.ResponseWriter, r *http.Request, code int, name, t
 	if p, ok := page.(interface{ reload() int }); ok {
 		v.Reload = p.reload()
 	}
-	// The backups and the alerts are an Administrator's to act on.
+	// Only an Administrator can act on the backups and the alerts.
 	if user.Administrator() && !held {
 		v.Notice = h.unkept()
 		v.Undecided = undecided(now)
@@ -534,11 +541,11 @@ func (h *Handler) show(w http.ResponseWriter, r *http.Request, code int, name, t
 	}
 }
 
-// message is the page for everything that is one statement: not allowed, not
-// found, something failed.
+// message is the page for any single statement: access denied, not found,
+// something failed.
 type message struct {
 	Text string
-	// Link and LinkText offer the one thing to do next, when there is one.
+	// Link and LinkText offer the next step, when there is one.
 	Link     string
 	LinkText string
 }
@@ -547,11 +554,11 @@ func (h *Handler) say(w http.ResponseWriter, r *http.Request, code int, user sto
 	h.show(w, r, code, "message", title, user, m, "")
 }
 
-// elsewhere refuses a download that another site sent the browser for. The
-// session's cookie comes with a link from anywhere, so that a link to a
-// page works, and a snapshot of the database is not to land in a folder
-// because a page somewhere said so. A browser that does not say where a
-// request comes from is not refused.
+// elsewhere refuses a download that another site initiated. The session
+// cookie is sent with a link from any site, so that links to staff pages
+// work, but a snapshot of the database must not be saved to disk because
+// some other page requested it. A request from a browser that does not
+// send its origin is allowed.
 func (h *Handler) elsewhere(w http.ResponseWriter, r *http.Request, user store.User) bool {
 	if r.Header.Get("Sec-Fetch-Site") != "cross-site" {
 		return false
@@ -562,8 +569,8 @@ func (h *Handler) elsewhere(w http.ResponseWriter, r *http.Request, user store.U
 	return true
 }
 
-// fail answers 500 and puts the error on the request's log line. The errors
-// that reach it are the service's own, the database's first of all.
+// fail returns status 500 and adds the error to the request's log line.
+// The errors that reach it are internal ones, mostly from the database.
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	web.Note(r.Context(), slog.String("error", err.Error()))
 	h.say(w, r, http.StatusInternalServerError, store.User{}, "Error",
@@ -575,8 +582,9 @@ func (h *Handler) site(code string) (Site, bool) {
 	return h.settings.Get().Site(code)
 }
 
-// zone returns the time zone a site's times are shown in. A site that is no
-// longer configured still has records; they are shown in the first site's.
+// zone returns the time zone in which a site's times are shown. A site that
+// is no longer configured can still have records; they are shown in the
+// first site's time zone.
 func (h *Handler) zone(code string) *time.Location {
 	if s, ok := h.site(code); ok {
 		return s.Zone
@@ -584,14 +592,14 @@ func (h *Handler) zone(code string) *time.Location {
 	return h.settings.Get().Zone()
 }
 
-// The staff pages write a day one way and a moment one way, the moment
-// with its zone, since the sites need not share one.
+// The staff pages use one format for dates and one for times. Times include
+// the time zone, because sites can be in different time zones.
 const (
 	dateLayout = "Jan 2, 2006"
 	timeLayout = dateLayout + ", 3:04:05 PM MST"
 )
 
-// date writes a stored day, which is YYYY-MM-DD, as the pages write a day.
+// date formats a stored date (YYYY-MM-DD) in the pages' date format.
 func date(day string) string {
 	if at, err := time.Parse(time.DateOnly, day); err == nil {
 		return at.Format(dateLayout)
@@ -606,8 +614,8 @@ func (h *Handler) when(site string, t time.Time) string {
 	return t.In(h.zone(site)).Format(timeLayout)
 }
 
-// day is the day of a moment on the installation's clock, for a list that
-// has no room for the moment.
+// day returns the date of a time in the installation's time zone, for a
+// list that has no room for the full time.
 func (h *Handler) day(t time.Time) string {
 	if t.IsZero() {
 		return ""
@@ -615,7 +623,7 @@ func (h *Handler) day(t time.Time) string {
 	return t.In(h.zone("")).Format(dateLayout)
 }
 
-// sitesOf returns the sites a user reaches, in their configured order.
+// sitesOf returns the sites a user can access, in their configured order.
 func (h *Handler) sitesOf(user store.User) []Site {
 	var list []Site
 	for _, s := range h.settings.Get().Sites {

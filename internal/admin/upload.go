@@ -7,17 +7,17 @@ import (
 	"net/http"
 )
 
-// upload reads a form that carries files, part by part and in the form's
-// order, so that a file goes straight to whatever keeps it and is never
-// held whole in memory. The pages put their text fields before the file,
-// but for the certificate's, whose handler reads the form to its end.
+// upload reads a multipart form part by part, in the form's order, so that
+// a file is streamed directly to where it is stored and is never held
+// whole in memory. Every page puts its text fields before the file, except
+// the certificate page, whose handler reads the whole form.
 type upload struct {
 	parts *multipart.Reader
 	// fields are the text fields read so far, by name.
 	fields map[string]string
 }
 
-// maxField is the most a text field of such a form holds: a choice, a
+// maxField is the maximum size of a text field in such a form: a choice, a
 // name to confirm, a password.
 const maxField = 1 << 10
 
@@ -26,9 +26,9 @@ func newUpload(r *http.Request) (*upload, error) {
 	return &upload{parts: parts, fields: map[string]string{}}, err
 }
 
-// file returns the form's next file, having read the text fields before
-// it. A file field that was left empty arrives without a name and is passed
-// over. The error is io.EOF when the form holds no further file.
+// file returns the form's next file, after reading the text fields that
+// precede it. An empty file field arrives without a file name and is
+// skipped. The error is io.EOF when the form has no further file.
 func (u *upload) file() (*multipart.Part, error) {
 	for {
 		part, err := u.parts.NextPart()
@@ -46,8 +46,8 @@ func (u *upload) file() (*multipart.Part, error) {
 	}
 }
 
-// uploadProblem says, in words for the page, why an upload could not be
-// read to its end.
+// uploadProblem returns the status code and the page's message for an
+// upload that could not be read to the end.
 func uploadProblem(err error) (code int, problem string) {
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
@@ -56,5 +56,5 @@ func uploadProblem(err error) (code int, problem string) {
 	return http.StatusBadRequest, incomplete
 }
 
-// incomplete is said of an upload that ended before its form did.
+// incomplete is the message for an upload that ended before its form did.
 const incomplete = "The upload was incomplete. Try again."

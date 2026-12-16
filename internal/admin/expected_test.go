@@ -12,7 +12,8 @@ import (
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
-// day is a day on the calendar of NYC, counted from the test's own.
+// day returns a date in the NYC site's time zone (America/New_York): the
+// test clock's date plus the given number of days.
 func (f *fixture) day(ahead int) string {
 	f.t.Helper()
 	eastern, err := time.LoadLocation("America/New_York")
@@ -27,7 +28,7 @@ func guest(site, day, name string) url.Values {
 		"host": {"Sam Host"}, "purpose": {"A demonstration"}}
 }
 
-// A Host may enter the guest's email address, which the list then shows.
+// A Host can enter the guest's email address, and the list shows it.
 func TestAHostEntersAnExpectedGuestsEmail(t *testing.T) {
 	f := setup(t)
 	f.local("here", store.RoleHost, "NYC")
@@ -42,7 +43,8 @@ func TestAHostEntersAnExpectedGuestsEmail(t *testing.T) {
 	if !strings.Contains(w.Body.String(), "<td>Analytical Engines</td><td>ada@example.org</td><td>Sam Host</td>") {
 		t.Errorf("the list lacks the address: %s", w.Body)
 	}
-	// What is no address is refused, and the form keeps it for a correction.
+	// An invalid address is rejected, and the form keeps it so that it can
+	// be corrected.
 	form = guest("NYC", f.day(0), "Di Lane")
 	form.Set("email", "di at example.org")
 	w = f.request("POST", "/admin/expected", here, form)
@@ -51,7 +53,8 @@ func TestAHostEntersAnExpectedGuestsEmail(t *testing.T) {
 	}
 }
 
-// A Host may answer the US person question for the guest, or leave it.
+// A Host can answer the US person question for the guest, or leave it for
+// the guest to answer at check-in.
 func TestAHostAnswersTheUSPersonQuestionAhead(t *testing.T) {
 	f := setup(t)
 	f.local("here", store.RoleHost, "NYC")
@@ -84,7 +87,7 @@ func TestAHostAnswersTheUSPersonQuestionAhead(t *testing.T) {
 			t.Errorf("the page lacks %s", want)
 		}
 	}
-	// An answer that is none is refused, and the form keeps the rest.
+	// An invalid answer is rejected, and the form keeps the other fields.
 	form := guest("NYC", f.day(0), "Di Lane")
 	form.Set("us_person", "maybe")
 	w := f.request("POST", "/admin/expected", here, form)
@@ -110,8 +113,8 @@ func TestAHostExpectsAGuestAtItsOwnSite(t *testing.T) {
 		return list
 	}
 
-	// The form offers the Host's sites, names the Host as the host, and
-	// takes the days from today to 90 days ahead.
+	// The form offers the Host's sites, fills in the Host as the person
+	// visited, and accepts dates from today to 90 days ahead.
 	page := f.request("GET", "/admin/expected", here, nil)
 	body := page.Body.String()
 	if page.Code != http.StatusOK || !strings.Contains(body, `<option value="NYC"`) || strings.Contains(body, `<option value="STL"`) ||
@@ -155,7 +158,7 @@ func TestAHostExpectsAGuestAtItsOwnSite(t *testing.T) {
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), tt.says) {
 			t.Errorf("%s: %d, without %q", tt.why, w.Code, tt.says)
 		}
-		// What was typed is still in the form.
+		// The form keeps the submitted values.
 		if name := strings.TrimSpace(tt.form.Get("name")); name != "" && !strings.Contains(w.Body.String(), `value="`+name+`"`) {
 			t.Errorf("%s: the form lost the name", tt.why)
 		}
@@ -167,7 +170,7 @@ func TestAHostExpectsAGuestAtItsOwnSite(t *testing.T) {
 		t.Fatalf("after the refusals: %+v", list)
 	}
 
-	// A Host sees and removes the guests of its sites, and no other's.
+	// A Host sees and removes the expected guests of their own sites only.
 	if page := f.request("GET", "/admin/expected", here, nil); !strings.Contains(page.Body.String(), "Ada Lovelace") || !strings.Contains(page.Body.String(), `action="/admin/expected/`+ada.ID+`/remove"`) {
 		t.Errorf("the Host's own list: %s", page.Body)
 	}
@@ -192,7 +195,8 @@ func TestAHostExpectsAGuestAtItsOwnSite(t *testing.T) {
 	if w := f.request("POST", "/admin/expected/"+ada.ID+"/remove", boss, url.Values{}); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Expected guest removed.`) {
 		t.Errorf("removed: %d %s", w.Code, w.Body)
 	}
-	// What is no longer there is said on the page it was on.
+	// Removing a guest who is already gone shows the error on the Expected
+	// Guests page.
 	if w := f.request("POST", "/admin/expected/"+ada.ID+"/remove", here, url.Values{}); w.Code != http.StatusNotFound ||
 		!strings.Contains(w.Body.String(), `role="alert">Expected guest not found`) || !strings.Contains(w.Body.String(), "<h1>Expected Guests</h1>") {
 		t.Errorf("removed twice: %d", w.Code)
@@ -215,7 +219,8 @@ func TestStaffCheckAGuestOut(t *testing.T) {
 	if page := f.request("GET", record, here, nil); !strings.Contains(page.Body.String(), `action="`+close+`"`) {
 		t.Fatalf("the record offers no check-out: %s", page.Body)
 	}
-	// A Host of another site finds no such visit, and no visit has a made-up id.
+	// A Host of another site gets 404, and so does an unknown or malformed
+	// id.
 	for who, path := range map[string]string{
 		"another site's Host": close,
 		"a visit that is not": "/admin/visits/" + id(2) + "/checkout",
@@ -239,13 +244,13 @@ func TestStaffCheckAGuestOut(t *testing.T) {
 		rec.Events[len(rec.Events)-1].Type != visit.StaffCheckOut {
 		t.Fatalf("the visit: %+v, %v", rec, err)
 	}
-	// The log names who did it, and for which visit.
+	// The log records who checked the guest out, and the visit.
 	if !strings.Contains(f.logs.String(), `"route":"POST /admin/visits/{id}/checkout"`) || !strings.Contains(f.logs.String(), `"admin":"The here"`) || !strings.Contains(f.logs.String(), `"visit":"`+id(1)+`"`) {
 		t.Errorf("the log does not name who closed the visit: %s", f.logs)
 	}
 
-	// The pages and the export say that staff closed it, never that the
-	// guest checked out, and the record offers no second check-out.
+	// The pages and the export show that staff closed the visit, never that
+	// the guest checked out. The record offers no second check-out.
 	page := f.request("GET", record, here, nil).Body.String()
 	if !strings.Contains(page, "Closed by staff") || strings.Contains(page, `action="`+close+`"`) || strings.Contains(page, "Checked out") {
 		t.Errorf("the record after the check-out: %s", page)
@@ -266,8 +271,8 @@ func TestStaffCheckAGuestOut(t *testing.T) {
 	}
 }
 
-// The person a guest visits is one of the site's people where the form's
-// words are one of theirs: the entry keeps who, and the record their name.
+// When the host entered on the form matches one of the site's people, the
+// expected guest is linked to that person, and the entry stores their name.
 func TestThePersonVisitedIsOneOfTheSitesPeople(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
@@ -283,8 +288,9 @@ func TestThePersonVisitedIsOneOfTheSitesPeople(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The form offers the people of the Host's sites, each by name and what
-	// tells two of one name apart, the Host among them.
+	// The form offers the people of the Host's sites, including the Host.
+	// Each entry shows the name and, where needed, what tells two people of
+	// the same name apart.
 	page := f.request("GET", "/admin/expected", here, nil).Body.String()
 	offered := `<datalist id="people"><option value="Alan Turing (alan2@example.com)"><option value="Alan Turing (alan@example.com)">` +
 		`<option value="Grace Hopper (grace@example.com)"><option value="The here"></datalist>`
@@ -307,7 +313,7 @@ func TestThePersonVisitedIsOneOfTheSitesPeople(t *testing.T) {
 		}
 		return nil, w.Code, w.Body.String()
 	}
-	// As the list offers them, in whatever letters.
+	// An entry as the list offers it, in any letter case.
 	e, code, body := enter("Ada Lovelace", "alan turing (ALAN@example.com)")
 	alan.Key = ""
 	if code != http.StatusOK || e == nil || e.Host != "Alan Turing" || e.Person != alan {
@@ -316,42 +322,44 @@ func TestThePersonVisitedIsOneOfTheSitesPeople(t *testing.T) {
 	if !strings.Contains(body, "<td>Alan Turing<small>alan@example.com</small></td>") {
 		t.Errorf("the list does not say who: %s", body)
 	}
-	// By a name only one of them has.
+	// A name that only one person has.
 	e, code, _ = enter("Bea Arthur", "  Grace   Hopper ")
 	grace.Key = ""
 	if code != http.StatusOK || e == nil || e.Host != "Grace Hopper" || e.Person != grace {
 		t.Errorf("by the name: %d %+v", code, e)
 	}
-	// A name two of them have is nobody until one is chosen, and the form
-	// comes back as it was sent.
+	// A name that two people share is rejected until one of them is
+	// selected, and the form is returned as it was sent.
 	e, code, body = enter("Cy Young", "Alan Turing")
 	if code != http.StatusBadRequest || e != nil || !strings.Contains(body, `role="alert">More than one person at NYC has that name. Select the host from the list.`) ||
 		!strings.Contains(body, `list="people" autocomplete="off" value="Alan Turing"`) {
 		t.Errorf("a name two people have: %d %+v %s", code, e, body)
 	}
-	// Anything else is a name, as a guest at the tablet may type one: of
-	// nobody, or of someone of another site.
+	// Any other text is stored as a plain name, as a guest might type one
+	// at the tablet: a name that matches no one, or a person of another
+	// site.
 	for guest, host := range map[string]string{"Di Lane": "Somebody Else", "Ed Wynn": "Other Site"} {
 		e, code, _ = enter(guest, host)
 		if code != http.StatusOK || e == nil || e.Host != host || e.Person != (store.Person{}) {
 			t.Errorf("%s visiting %s: %d %+v", guest, host, code, e)
 		}
 	}
-	// The Host is one of the site's people too, and the form names them.
+	// The Host is also offered as the person visited, by name.
 	e, code, _ = enter("Flo Rida", "The here")
 	if code != http.StatusOK || e == nil || e.Host != "The here" || e.Person != (store.Person{}) {
 		t.Errorf("the Host as the person visited: %d %+v", code, e)
 	}
-	// Words that are longer than a name and nobody's are refused as a name.
+	// Text that matches no one and exceeds the name length limit is
+	// rejected.
 	e, code, body = enter("Gil Scott", strings.Repeat("x", 120))
 	if code != http.StatusBadRequest || e != nil || !strings.Contains(body, "Host must be at most 100 characters.") {
 		t.Errorf("words too long for a name: %d %+v", code, e)
 	}
 
-	// The form offers the people of every site of a Host's. One of another
-	// site, in the words the list has for them, is refused: kept as a name,
-	// those words would show an address on the tablet. By the name alone it
-	// is a name.
+	// The form offers the people of all of a Host's sites. A person of
+	// another site, entered as the list shows them, is rejected: stored as
+	// a plain name, that text would show an email address on the tablet.
+	// The name alone is accepted as a plain name.
 	if err := f.store.SetSitePeople(ctx, "STL", []store.Person{{Key: "eve@example.com", Name: "Eve Elsewhere", Mail: "eve@example.com"}}); err != nil {
 		t.Fatal(err)
 	}

@@ -17,7 +17,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/syslogtest"
 )
 
-// clock is a time that a test moves.
+// clock is a fake clock that a test advances.
 type clock struct {
 	mu  sync.Mutex
 	now time.Time
@@ -35,8 +35,8 @@ func (c *clock) add(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
-// sender is a forwarder that runs, the log that writes to it beside a
-// file, and the file.
+// sender is a running forwarder, a logger that writes to both the
+// forwarder and a file, and that file.
 type sender struct {
 	t       *testing.T
 	forward *Forwarder
@@ -66,12 +66,13 @@ func start(t *testing.T) *sender {
 	return s
 }
 
-// lines are the lines of the file, as they were written.
+// lines returns the lines of the file, as they were written.
 func (s *sender) lines() []string {
 	return strings.Split(strings.TrimRight(s.file.String(), "\n"), "\n")
 }
 
-// eventually waits for something the sender does by itself.
+// eventually waits up to 10 seconds for a condition that the sender's
+// goroutine brings about.
 func eventually(t *testing.T, what string, yes func() bool) {
 	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); !yes(); time.Sleep(5 * time.Millisecond) {
@@ -85,9 +86,9 @@ func to(server *syslogtest.Server, way string) Syslog {
 	return Syslog{Way: way, Host: server.Host(), Port: server.Port(), CA: string(server.CA())}
 }
 
-// Every line of the log reaches the collector as it reached the file: the
-// lines of the start, which waited until it was known where they go, and
-// each line after them, as a message of RFC 5424 over TLS.
+// Every log line reaches the collector exactly as it was written to the
+// file, as an RFC 5424 message over TLS. This includes the startup lines,
+// which are queued until a destination is set, and every line after them.
 func TestEveryLineOfTheLogReachesTheCollector(t *testing.T) {
 	server, err := syslogtest.Start("127.0.0.1:0", syslogtest.TLS)
 	if err != nil {
@@ -110,7 +111,7 @@ func TestEveryLineOfTheLogReachesTheCollector(t *testing.T) {
 		if got.Text != wrote[i] || got.Host != "visitors.example.com" || got.App != "belvedere" || !got.Secure || !got.At.Equal(s.clock.Now()) {
 			t.Errorf("line %d arrived as %+v, and the file has %s", i, got, wrote[i])
 		}
-		// Local use 0, and the level as syslog counts it.
+		// Facility local0, and the level as a syslog severity.
 		if want := []int{134, 132, 131, 134}[i]; got.Priority != want {
 			t.Errorf("line %d has the priority %d, not %d", i, got.Priority, want)
 		}
@@ -122,7 +123,7 @@ func TestEveryLineOfTheLogReachesTheCollector(t *testing.T) {
 		t.Errorf("while the collector takes every line: %+v", status)
 	}
 
-	// The lines of the stop leave too.
+	// The lines logged during shutdown are sent too.
 	s.logger.Info("shutting down")
 	s.stop()
 	eventually(t, "the line of the stop arrives", func() bool { return len(server.Lines()) == 5 })
@@ -131,8 +132,8 @@ func TestEveryLineOfTheLogReachesTheCollector(t *testing.T) {
 	}
 }
 
-// A collector whose certificate is not of the authority that was pasted
-// gets no line.
+// A collector whose certificate was not signed by the pasted CA receives
+// no lines.
 func TestACollectorOfAnotherAuthorityGetsNothing(t *testing.T) {
 	server, err := syslogtest.Start("127.0.0.1:0", syslogtest.TLS)
 	if err != nil {
@@ -153,14 +154,15 @@ func TestACollectorOfAnotherAuthorityGetsNothing(t *testing.T) {
 	if status := s.forward.Status(); status.Connected || status.Away.IsZero() || !strings.Contains(status.Fault, "certificate") || len(server.Lines()) != 0 {
 		t.Errorf("with a collector of another authority: %+v, and it took %+v", status, server.Lines())
 	}
-	// Told the right authority, the line that waited leaves.
+	// With the correct CA, the queued line is sent.
 	s.forward.Set(to(server, TLS))
 	eventually(t, "the line arrives", func() bool { return len(server.Lines()) == 1 })
 }
 
-// While the collector is away the lines wait, the oldest go where more are
-// written than can wait, and the collector is told first what it did not
-// get. Away for longer than an installation waits, that is an alert's.
+// While the collector is unreachable, lines are queued. When the queue is
+// full, the oldest lines are dropped, and on reconnection the collector is
+// first told how many were dropped. An outage longer than Patience counts
+// as failing, which raises an alert.
 func TestTheCollectorIsAwayAndComesBack(t *testing.T) {
 	server, err := syslogtest.Start("127.0.0.1:0", syslogtest.TCP)
 	if err != nil {
@@ -175,7 +177,8 @@ func TestTheCollectorIsAwayAndComesBack(t *testing.T) {
 		t.Error("a line over TCP counts as secure")
 	}
 
-	// The collector goes, which the sender sees without writing a line.
+	// The collector stops, and the sender detects it without writing a
+	// line.
 	server.Close()
 	eventually(t, "the collector is seen to be away", func() bool { return !s.forward.Status().Away.IsZero() })
 	if status := s.forward.Status(); status.Connected || status.Fault == "" || s.forward.Failing() {
@@ -196,7 +199,7 @@ func TestTheCollectorIsAwayAndComesBack(t *testing.T) {
 		t.Error("the collector does not count as failing after an installation's patience")
 	}
 
-	// It comes back where it was.
+	// The collector restarts at the same address.
 	back, err := syslogtest.Start(address, syslogtest.TCP)
 	if err != nil {
 		t.Fatal(err)
@@ -216,7 +219,7 @@ func TestTheCollectorIsAwayAndComesBack(t *testing.T) {
 	if status := s.forward.Status(); !status.Connected || !status.Away.IsZero() || status.Fault != "" || status.Waiting != 0 || status.Lost != 5 || s.forward.Failing() {
 		t.Errorf("once the collector is back: %+v", status)
 	}
-	// Nothing is told twice of what was dropped.
+	// The dropped-lines notice is not sent twice.
 	s.logger.Info("after")
 	eventually(t, "the next line arrives", func() bool { return len(back.Lines()) == Waiting+2 })
 	if last := back.Lines()[Waiting+1]; !strings.Contains(last.Text, `"msg":"after"`) {
@@ -224,7 +227,8 @@ func TestTheCollectorIsAwayAndComesBack(t *testing.T) {
 	}
 }
 
-// A datagram is a message alone, and a line too long for one is cut.
+// A datagram holds only the message, and a line too long for one is
+// truncated.
 func TestLinesGoAsDatagramsWhereNothingElseIsOffered(t *testing.T) {
 	server, err := syslogtest.Start("127.0.0.1:0", syslogtest.UDP)
 	if err != nil {
@@ -245,7 +249,7 @@ func TestLinesGoAsDatagramsWhereNothingElseIsOffered(t *testing.T) {
 	}
 }
 
-// Turned off, nothing waits and nothing is taken.
+// With forwarding off, nothing is queued and nothing is dropped.
 func TestForwardingThatIsOffKeepsNothing(t *testing.T) {
 	s := start(t)
 	s.logger.Info("a line of the start")
@@ -277,9 +281,10 @@ func TestALineHasTheSeverityOfItsLevel(t *testing.T) {
 	}
 }
 
-// A collector that takes a connection and ends it at once is away, however
-// often it takes one. It is asked again as one that takes none is, soon and
-// then less often, and its absence lasts until a connection stands.
+// A collector that accepts each connection and closes it immediately counts
+// as unreachable, however often it accepts. It is retried with the same
+// backoff as a collector that refuses connections, and the outage lasts
+// until a connection proves stable.
 func TestACollectorThatEndsEveryConnectionIsAway(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -311,8 +316,8 @@ func TestACollectorThatEndsEveryConnectionIsAway(t *testing.T) {
 	eventually(t, "the collector is found to end what it takes", func() bool {
 		return strings.Contains(s.forward.Status().Fault, "closed by the syslog server")
 	})
-	// The next connection is made a second later, and the one after it two
-	// seconds after that: not one after another.
+	// The next connection is made one second later, and the one after it
+	// two seconds after that, not in a tight loop.
 	time.Sleep(1500 * time.Millisecond)
 	if asked := taken.Load(); asked < 2 || asked > 3 {
 		t.Errorf("the collector was asked %d times in a second and a half", asked)

@@ -2,8 +2,8 @@
 
 package browsertest
 
-// The browser is driven over the DevTools protocol through a pipe, which
-// needs nothing but the standard library.
+// The browser is driven with the DevTools protocol over a pipe, which needs
+// only the standard library.
 
 import (
 	"bufio"
@@ -16,15 +16,16 @@ import (
 	"time"
 )
 
-// faster divides every timer of a page by ten, so that a wait of a minute is
-// tested in six seconds. It is loaded before the page's own script.
+// faster divides every timer delay of a page by ten, so that a one-minute
+// wait takes six seconds in a test. It is loaded before the page's own
+// script.
 const faster = `{
 	const timeout = window.setTimeout, interval = window.setInterval;
 	window.setTimeout = (fn, ms, ...rest) => timeout(fn, ms / 10, ...rest);
 	window.setInterval = (fn, ms, ...rest) => interval(fn, ms / 10, ...rest);
 }`
 
-// Browser is one headless Chromium and the one page it shows.
+// Browser is one headless Chromium process with a single page.
 type Browser struct {
 	t       *testing.T
 	to      *os.File
@@ -33,23 +34,26 @@ type Browser struct {
 	session string
 }
 
-// Start starts a browser that ends with the test. Its pages run their
-// timers ten times as fast as a person's browser does. The program is the
-// one CHROMIUM names, or chromium-headless-shell.
+// Start starts a browser that is stopped when the test ends. Its pages run
+// their timers ten times faster than a normal browser. The binary is the
+// one named by the CHROMIUM environment variable, or
+// chromium-headless-shell by default.
 func Start(t *testing.T) *Browser {
 	t.Helper()
 	path := os.Getenv("CHROMIUM")
 	if path == "" {
 		path = "chromium-headless-shell"
 	}
-	// The profile is not the test's own temporary folder: the browser's
-	// helpers still write to it for a moment after the browser is ended,
-	// and a folder that cannot be removed at once is no failure of the page.
+	// The profile does not use the test's own temporary directory (t.TempDir).
+	// The browser's helper processes still write to it for a moment after
+	// the browser is killed, and a directory that cannot be removed at once
+	// must not fail the test.
 	profile, err := os.MkdirTemp("", "browsertest")
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The browser reads commands on its descriptor 3 and answers on 4.
+	// The browser reads commands on file descriptor 3 and writes responses
+	// on file descriptor 4.
 	commandsOut, commandsIn, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +70,8 @@ func Start(t *testing.T) *Browser {
 	}
 	commandsOut.Close()
 	answersIn.Close()
-	// A browser that hangs is ended, which ends the read the test waits in.
+	// A watchdog kills a browser that hangs, which ends the blocked read in
+	// the test.
 	watchdog := time.AfterFunc(3*time.Minute, func() { cmd.Process.Kill() })
 	t.Cleanup(func() {
 		watchdog.Stop()
@@ -93,8 +98,8 @@ func Start(t *testing.T) *Browser {
 	return b
 }
 
-// Call sends one command of the DevTools protocol and waits for its answer,
-// passing over the events the browser sends in between.
+// Call sends one DevTools protocol command and waits for its response. It
+// skips any events and other messages that arrive before the response.
 func (b *Browser) Call(method string, params, result any) error {
 	b.t.Helper()
 	b.next++
@@ -140,9 +145,10 @@ func (b *Browser) Call(method string, params, result any) error {
 	}
 }
 
-// Cookie gives the browser a cookie as the service sets its own: for the
-// one host, over HTTPS only, out of a script's reach, and sent along from
-// another site only with an arrival at a page.
+// Cookie sets a cookie in the browser with the attributes the service uses
+// for its own cookies: scoped to one host, Secure, HttpOnly, and
+// SameSite=Lax (sent on a cross-site request only for a top-level
+// navigation).
 func (b *Browser) Cookie(name, value, origin string) {
 	b.t.Helper()
 	if err := b.Call("Network.setCookie", map[string]any{
@@ -153,7 +159,7 @@ func (b *Browser) Cookie(name, value, origin string) {
 	}
 }
 
-// Open goes to an address.
+// Open navigates the page to a URL.
 func (b *Browser) Open(address string) {
 	b.t.Helper()
 	if err := b.Call("Page.navigate", map[string]any{"url": address}, nil); err != nil {
@@ -161,8 +167,8 @@ func (b *Browser) Open(address string) {
 	}
 }
 
-// Eval runs an expression in the page and returns its value. A promise is
-// waited for.
+// Eval evaluates an expression in the page and returns its value. If the
+// value is a promise, Eval waits for it to settle.
 func (b *Browser) Eval(expression string) (any, error) {
 	b.t.Helper()
 	var out struct {
@@ -184,7 +190,7 @@ func (b *Browser) Eval(expression string) (any, error) {
 	return out.Result.Value, nil
 }
 
-// Do runs an expression that has to work.
+// Do evaluates an expression like Eval and fails the test on an error.
 func (b *Browser) Do(expression string) any {
 	b.t.Helper()
 	value, err := b.Eval(expression)
@@ -194,13 +200,13 @@ func (b *Browser) Do(expression string) any {
 	return value
 }
 
-// Wait waits until an expression is true, and fails the test with what the
-// page shows when it does not become so.
+// Wait polls until an expression is true. If it is not true before the
+// timeout, Wait fails the test and reports the visible text of the page.
 func (b *Browser) Wait(what, expression string, patience time.Duration) {
 	b.t.Helper()
 	deadline := time.Now().Add(patience)
 	for {
-		// An error here is a page between two documents: look again.
+		// An error here means the page is between two documents: retry.
 		if value, err := b.Eval(expression); err == nil && value == true {
 			return
 		}
@@ -212,13 +218,14 @@ func (b *Browser) Wait(what, expression string, patience time.Duration) {
 	}
 }
 
-// Click clicks the first element a selector finds.
+// Click clicks the first element that matches a selector.
 func (b *Browser) Click(selector string) {
 	b.t.Helper()
 	b.Do(`document.querySelector('` + selector + `').click()`)
 }
 
-// Text returns the text of the first element a selector finds.
+// Text returns the trimmed text of the first element that matches a
+// selector.
 func (b *Browser) Text(selector string) string {
 	b.t.Helper()
 	text, _ := b.Do(`document.querySelector('` + selector + `').textContent`).(string)

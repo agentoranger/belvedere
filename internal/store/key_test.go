@@ -6,8 +6,9 @@ import (
 	"testing"
 )
 
-// A tablet's browser holds a key. It is one browser's, it gets the tablet a
-// new token, and it ends with the tablet.
+// A tablet's browser holds a key. The key belongs to one browser only, it
+// lets the tablet obtain a new token, and it stops working when the tablet
+// is revoked.
 func TestATabletsKey(t *testing.T) {
 	s := open(t)
 	ctx := t.Context()
@@ -39,7 +40,7 @@ func TestATabletsKey(t *testing.T) {
 		t.Fatalf("the kiosk of the key: %+v, %v", k, err)
 	}
 
-	// A new token for the kiosk ends the one it had.
+	// A new token for the kiosk invalidates its previous token.
 	again, err := s.Reenroll(ctx, first.ID)
 	if err != nil || len(again) != 52 || again == token {
 		t.Fatalf("a new token: %q, %v", again, err)
@@ -51,7 +52,7 @@ func TestATabletsKey(t *testing.T) {
 		t.Errorf("the new token: %+v, %v", k, err)
 	}
 
-	// The same browser enrolled again: the key is the new row's alone.
+	// When the same browser enrolls again, only the new row holds the key.
 	second, _ := enroll("Lobby, again")
 	if err := s.SetKioskKey(ctx, second.ID, key); err != nil {
 		t.Fatal(err)
@@ -63,7 +64,7 @@ func TestATabletsKey(t *testing.T) {
 		t.Errorf("the row that held the key before: %+v, %v", k, err)
 	}
 
-	// A revoked tablet has no key, and nothing gets it a token.
+	// A revoked tablet has no key, and it cannot obtain a new token.
 	if err := s.RevokeKiosk(ctx, second.ID, t0); err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +77,7 @@ func TestATabletsKey(t *testing.T) {
 	if _, err := s.KioskByKey(ctx, nil); !errors.Is(err, ErrNotFound) {
 		t.Errorf("no key: %v", err)
 	}
-	// Neither does a tablet that still waits for its code.
+	// The same applies to a tablet that has not yet enrolled with its code.
 	waiting, _, err := s.CreateKiosk(ctx, "NYC", "Spare", t0)
 	if err != nil {
 		t.Fatal(err)

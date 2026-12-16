@@ -25,8 +25,8 @@ import (
 	"github.com/agentoranger/belvedere/internal/system"
 )
 
-// rootAnswers writes what root's run would: its answer to the request as it
-// is now, and the certificate the web server has.
+// rootAnswers writes the files that the root job would write: its status
+// for the current request, and the certificate that the web server serves.
 func (f *fixture) rootAnswers(problem string, served *certs.Bundle) {
 	f.t.Helper()
 	status := system.Status{Serial: f.system.Request().Serial, At: f.now, Problem: problem, Caddy: "v2.11.9", Zone: "America/New_York", Repository: "https://github.com/example/visitor-kiosk"}
@@ -45,8 +45,8 @@ func (f *fixture) rootAnswers(problem string, served *certs.Bundle) {
 	}
 }
 
-// offered is the certificate that waits for root's run in the data
-// directory, and whether its key waits with it.
+// offered returns the certificate in the data directory that waits for the
+// root job, and whether its private key is in the same file.
 func (f *fixture) offered() (*x509.Certificate, bool) {
 	f.t.Helper()
 	text, err := os.ReadFile(filepath.Join(f.dir, system.Folder, system.Offered))
@@ -85,8 +85,9 @@ func TestTheWebServerPage(t *testing.T) {
 		}
 	}
 
-	// A change is stored for root's run. The notice says it, and the page
-	// follows the wait without a word of its own, with script or without.
+	// A change is saved as a request for the root job. The notice says so.
+	// The page then polls until the job responds, with or without
+	// JavaScript, and shows no text of its own while it waits.
 	const waits = `<p id="answer" data-live="2" hidden></p>`
 	form := url.Values{"tls": {"1.2"}, "group": {"x25519", "x25519mlkem768"}, "suite": {"TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"}, "http3": {"on"}, "compress": {"gzip"}}
 	w = f.request("POST", "/admin/web", session, form)
@@ -100,7 +101,8 @@ func TestTheWebServerPage(t *testing.T) {
 		!strings.Contains(f.logs.String(), `"changed":"web server"`) {
 		t.Errorf("the answer: %s", w.Body)
 	}
-	// Root answered: the wait is over, and a refusal is shown in its words.
+	// The root job responded: the page stops waiting, and shows a refusal
+	// in the job's own words.
 	f.rootAnswers("", nil)
 	if body := f.request("GET", "/admin/web", session, nil).Body.String(); strings.Contains(body, waits) || !strings.Contains(body, "Caddy v2.11.9") {
 		t.Error("the page after root answered")
@@ -110,7 +112,7 @@ func TestTheWebServerPage(t *testing.T) {
 		t.Error("root's refusal is not on the page")
 	}
 
-	// What is not one of the lists changes nothing.
+	// An invalid value is rejected and changes nothing.
 	for want, edit := range map[string]url.Values{
 		"Unknown key exchange group":                   {"tls": {"1.3"}, "group": {"x25519", "ffdhe2048"}},
 		"At least one key exchange":                    {"tls": {"1.3"}},
@@ -123,13 +125,14 @@ func TestTheWebServerPage(t *testing.T) {
 		}
 	}
 
-	// The names: nobody shuts out the browser they are saving from.
+	// Host name restriction: an Administrator cannot lock out the browser
+	// that saves the setting.
 	names := url.Values{"tls": {"1.3"}, "group": {"x25519"}, "names": {"other.example.com, 192.0.2.5"}, "restrict": {"on"}}
 	w = f.request("POST", "/admin/web", session, names)
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "This page was opened as visitor.example.com, which is not a listed hostname") || f.system.Request().Web.Restrict {
 		t.Errorf("names without this one: %d", w.Code)
 	}
-	// Without the restriction the names are only kept.
+	// Without the restriction, the names are saved but not enforced.
 	names.Del("restrict")
 	if w := f.request("POST", "/admin/web", session, names); w.Code != http.StatusOK || f.system.Request().Web.Restrict || len(f.system.Request().Web.Names) != 2 {
 		t.Errorf("names kept for later: %d", w.Code)
@@ -149,7 +152,7 @@ func TestTheWebServerPage(t *testing.T) {
 		t.Error("a name the certificate lacks was not pointed out")
 	}
 
-	// And back to what is recommended, in one press.
+	// One button restores the recommended defaults.
 	if w := f.request("POST", "/admin/web", session, url.Values{"defaults": {"1"}}); w.Code != http.StatusOK || f.system.Request().Web.Restrict || f.system.Request().Web.TLS12 {
 		t.Errorf("back to the defaults: %d %+v", w.Code, f.system.Request().Web)
 	}
@@ -162,7 +165,7 @@ func TestTheCertificatePage(t *testing.T) {
 	if body := f.request("GET", CertificatePath, session, nil).Body.String(); !strings.Contains(body, "is displayed here within one minute") || strings.Contains(body, "<dt>Subject</dt>") {
 		t.Error("the page before root showed a certificate")
 	}
-	// What is served, as root's run copied it.
+	// The certificate being served, as copied by the root job.
 	served, err := certs.SelfSigned([]string{"old.example.com"}, f.now.AddDate(0, 0, -700))
 	if err != nil {
 		t.Fatal(err)
@@ -175,7 +178,8 @@ func TestTheCertificatePage(t *testing.T) {
 		}
 	}
 
-	// An authority, and a certificate it issued for this name.
+	// A certificate authority, and a certificate it issues for this host
+	// name.
 	rootKey, _, _ := certs.Request([]string{"ca.example.com"}, "", certs.KeyECDSA)
 	template := &x509.Certificate{
 		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Example Root"}, NotBefore: f.now.Add(-time.Hour), NotAfter: f.now.AddDate(5, 0, 0),
@@ -210,7 +214,7 @@ func TestTheCertificatePage(t *testing.T) {
 	leaf := issue(key.Public(), "visitor.example.com")
 	keyPEM, _ := certs.KeyPEM(key)
 
-	// As a PFX with a password.
+	// Upload as a password-protected PFX file.
 	pfx, err := pkcs12.Modern.Encode(key, leaf, []*x509.Certificate{authority}, "s3cret pass")
 	if err != nil {
 		t.Fatal(err)
@@ -228,20 +232,23 @@ func TestTheCertificatePage(t *testing.T) {
 	if got, withKey := f.offered(); w.Code != http.StatusOK || got == nil || !got.Equal(leaf) || !withKey || !strings.Contains(w.Body.String(), "Certificate imported.") {
 		t.Fatalf("the PFX: %d %s", w.Code, w.Body)
 	}
-	// Neither the password nor the key is in the log or on the page.
+	// Neither the password nor the private key appears in the log or on the
+	// page.
 	if strings.Contains(f.logs.String(), "s3cret") || strings.Contains(w.Body.String(), "PRIVATE KEY") || !strings.Contains(f.logs.String(), `"changed":"certificate `) {
 		t.Error("what the upload left in the log and on the page")
 	}
 
-	// As PEM files from Windows, in any order, without the chain: taken, and
-	// told what is missing.
+	// PEM files from Windows (CRLF line endings), in any order, without the
+	// chain: the upload is accepted, and the page names the missing
+	// certificate.
 	crlf := func(text []byte) []byte { return bytes.ReplaceAll(text, []byte("\n"), []byte("\r\n")) }
 	w = f.sendFiles(session, "", crlf(keyPEM), append([]byte("Bag Attributes\r\n    friendlyName: visitor\r\n"), crlf(asPEM(leaf))...))
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Example Root, was not included") {
 		t.Errorf("PEM without its chain: %d %s", w.Code, w.Body)
 	}
 
-	// What is not a pair changes nothing.
+	// An upload that is not a matching certificate and key is rejected and
+	// changes nothing.
 	otherKey, _, _ := certs.Request([]string{"x.example.com"}, "", certs.KeyECDSA)
 	otherPEM, _ := certs.KeyPEM(otherKey)
 	os.Remove(filepath.Join(f.dir, system.Folder, system.Offered))
@@ -258,7 +265,7 @@ func TestTheCertificatePage(t *testing.T) {
 		}
 	}
 
-	// A self-signed certificate, made here.
+	// A self-signed certificate, generated by the service.
 	w = f.request("POST", "/admin/certificate/self", session, url.Values{"names": {"visitor.example.com\n192.0.2.5"}})
 	if got, withKey := f.offered(); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Self-signed certificate generated.`) || got == nil || !withKey || !certs.Covers(got, "192.0.2.5") {
 		t.Errorf("self-signed: %d", w.Code)
@@ -267,8 +274,9 @@ func TestTheCertificatePage(t *testing.T) {
 		t.Errorf("self-signed for no name: %d", w.Code)
 	}
 
-	// A signing request: the key stays, the request is shown and downloads,
-	// and the authority's answer is joined to the key.
+	// A certificate signing request (CSR): the private key stays on the
+	// server, the page shows the CSR and offers it as a download, and the
+	// certificate the authority issues is paired with the key.
 	os.Remove(filepath.Join(f.dir, system.Folder, system.Offered))
 	if w := f.request("GET", "/admin/certificate/request.csr", session, nil); w.Code != http.StatusNotFound {
 		t.Errorf("a download with no request: %d", w.Code)
@@ -286,7 +294,7 @@ func TestTheCertificatePage(t *testing.T) {
 	if err != nil || csr.CheckSignature() != nil || csr.Subject.Organization[0] != "Example Aerospace" {
 		t.Fatalf("the request itself: %v", err)
 	}
-	// Another certificate is not the answer, and the request goes on waiting.
+	// A certificate for another key is rejected, and the CSR stays pending.
 	if w := f.sendFiles(session, "", asPEM(leaf, authority)); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "matches the CSR") {
 		t.Errorf("another certificate as the answer: %d", w.Code)
 	}
@@ -299,7 +307,7 @@ func TestTheCertificatePage(t *testing.T) {
 	if _, _, waiting := f.system.Pending(); waiting {
 		t.Error("the request still waits after its answer")
 	}
-	// A request can be dropped.
+	// A pending CSR can be removed.
 	f.request("POST", "/admin/certificate/request", session, url.Values{"names": {"visitor.example.com"}, "key": {"rsa"}})
 	if _, _, waiting := f.system.Pending(); !waiting {
 		t.Fatal("no request")
@@ -322,7 +330,8 @@ func TestTheUpdatesPage(t *testing.T) {
 	body := f.request("GET", "/admin/updates", session, nil).Body.String()
 	for _, want := range []string{
 		"<code>" + version + "</code>", `name="automatic" checked`, `<option value="2" selected>2:00 AM</option>`, `name="day" value="sun" checked`,
-		// Noon on Thursday in New York: the next run is that night.
+		// The test clock is noon on Thursday in New York, so the next run
+		// is that night.
 		"<dd>Fri, Dec 11, 2:00 AM EST</dd>", "<dt>Random delay</dt><dd>Up to 30 minutes</dd>", "<li>v1.2.3 is running.</li>", "Start time (America/New_York)",
 		`<p class="note">Ended Dec 10, 2026, 2:11:40 AM EST.</p>`, "<ul>\n<li>Built v1.2.3 in 35 seconds.</li>",
 		`<li><a href="https://github.com/example/visitor-kiosk/releases/tag/v1.2.3" rel="noreferrer">v1.2.3 changelog on GitHub</a></li>`,
@@ -347,20 +356,21 @@ func TestTheUpdatesPage(t *testing.T) {
 			t.Errorf("%s: %d", want, w.Code)
 		}
 	}
-	// Off, and said plainly.
+	// Automatic updates turned off, with a plain warning.
 	w = f.request("POST", "/admin/updates", session, url.Values{"hour": {"2"}, "delay": {"0"}, "day": {"mon"}})
 	if w.Code != http.StatusOK || f.system.Request().Updates.Automatic || !strings.Contains(w.Body.String(), "No updates are installed, including security updates") || !strings.Contains(w.Body.String(), "Not scheduled") {
 		t.Errorf("turned off: %d", w.Code)
 	}
 
-	// By hand: root's run is asked, and the page follows the run.
+	// A manual update: the page sends a request to the root job and then
+	// follows the update run.
 	before := f.system.Request()
 	w = f.request("POST", "/admin/updates/run", session, url.Values{})
 	after := f.system.Request()
-	// Until the run has ended the page follows it, by its script or, in a
-	// browser without one, by loading itself again at the page's own address,
-	// which the answer to the button does not stand at. It offers no second
-	// run: one that is asked for all the same changes nothing, and says so.
+	// Until the run ends, the page follows it with JavaScript. A browser
+	// without JavaScript reloads the page from its own URL, which is not the
+	// URL of the button's response. The page offers no second run. A second
+	// request sent anyway changes nothing, and the response says so.
 	const reload = `<noscript><meta http-equiv="refresh" content="2; url=/admin/updates"></noscript>`
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Update started.`) || !strings.Contains(w.Body.String(), reload) ||
 		after.UpdateNow != before.Serial+1 || !strings.Contains(f.logs.String(), `"changed":"update now"`) {
@@ -394,8 +404,8 @@ func TestTheUpdatesPage(t *testing.T) {
 	}
 	output("12:00:01 Update started (manual)\n12:00:02 Fetching the <repository>\n", time.Second)
 	follows("under way", "12:00:02 Fetching the &lt;repository&gt;</pre>")
-	// A run that ended is no longer followed, and neither is one that went
-	// silent without an end. What it wrote stays on the page.
+	// The page stops following a run that ended, and a run that went silent
+	// without an end. The run's output stays on the page.
 	for what, write := range map[string]func(){
 		"ended":   func() { output("12:00:02 Fetching the repository\n12:03:10 Update completed\n", time.Second) },
 		"stopped": func() { output("12:00:02 Fetching the repository\n", system.Silence+time.Second) },
@@ -407,7 +417,7 @@ func TestTheUpdatesPage(t *testing.T) {
 			t.Errorf("a run that %s is still followed, or its output is gone", what)
 		}
 	}
-	// A look at what a run would bring is asked for the same way.
+	// An update check is requested the same way.
 	before = f.system.Request()
 	w = f.request("POST", "/admin/updates/check", session, url.Values{})
 	if after := f.system.Request(); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Update check started.`) || after.Check != before.Serial+1 || after.UpdateNow != before.UpdateNow ||
@@ -415,7 +425,7 @@ func TestTheUpdatesPage(t *testing.T) {
 		t.Errorf("check for updates: %d %+v", w.Code, after)
 	}
 
-	// A run that failed says so.
+	// The page reports a failed run.
 	if err := os.WriteFile(filepath.Join(f.answers, system.UpdateFile), []byte("Failed step: Fetching the repository.\nupdate_failed\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -447,12 +457,13 @@ func TestTheDatabasePage(t *testing.T) {
 	if w := f.request("POST", "/admin/database/run", session, url.Values{"action": {"drop"}}); w.Code != http.StatusBadRequest {
 		t.Errorf("an upkeep that is none: %d", w.Code)
 	}
-	// The record is what it was.
+	// The record is unchanged.
 	if report, err := f.store.Verify(t.Context(), nil); err != nil || !report.OK() {
 		t.Errorf("the record after the upkeep: %+v %v", report, err)
 	}
 
-	// A tuning is stored for the next start, and only one of the choices.
+	// Tuning is saved for the next start, and only valid values are
+	// accepted.
 	tuning := url.Values{"synchronous": {"NORMAL"}, "cache": {"32"}, "busy": {"10"}, "checkpoint": {"4000"}}
 	w := f.request("POST", "/admin/database", session, tuning)
 	open, next := f.store.Tuning()
@@ -476,7 +487,7 @@ func TestTheDatabasePage(t *testing.T) {
 		t.Errorf("a refused tuning was stored: %+v", next)
 	}
 
-	// The restart, which is when it takes effect.
+	// The tuning takes effect at the restart.
 	if w := f.request("POST", "/admin/database/restart", session, url.Values{}); w.Code != http.StatusAccepted || f.restarts != 1 {
 		t.Errorf("the restart: %d, %d restarts", w.Code, f.restarts)
 	}
@@ -506,8 +517,8 @@ func TestAnUploadOfMoreFilesThanACertificateComesIn(t *testing.T) {
 	}
 }
 
-// A request that a newer release wrote refuses a certificate as it refuses
-// a save: with its reason, and with nothing offered.
+// A request file written by a newer release blocks a certificate as it
+// blocks a save: the page shows the reason, and no certificate is offered.
 func TestANewerRequestRefusesACertificate(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()

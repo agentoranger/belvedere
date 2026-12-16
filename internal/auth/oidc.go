@@ -15,20 +15,20 @@ import (
 	"github.com/agentoranger/belvedere/internal/m365"
 )
 
-// Login is one sign-in through Entra ID while it is under way: the state,
-// the nonce and the PKCE verifier, which ride in a short-lived cookie that
-// only the browser that started it holds.
+// Login holds the state of a sign-in through Entra ID that is in progress:
+// the state, the nonce and the PKCE verifier. They are carried in a
+// short-lived cookie held only by the browser that started the sign-in.
 type Login struct {
 	State, Nonce, Verifier string
 }
 
-// NewLogin makes the three values of a sign-in.
+// NewLogin generates the three values for a new sign-in.
 func NewLogin() Login {
 	return Login{State: rand.Text(), Nonce: rand.Text(), Verifier: oauth2.GenerateVerifier()}
 }
 
-// registration returns the tenant's issuer and the application's ID, and
-// whether the registration with Microsoft 365 can act at all.
+// registration returns the tenant's issuer and the application (client) ID,
+// and whether the Microsoft 365 app registration is usable.
 func (s *Sources) registration() (issuer, client string, ok bool) {
 	if s.m365 == nil {
 		return "", "", false
@@ -36,23 +36,23 @@ func (s *Sources) registration() (issuer, client string, ok bool) {
 	return s.m365.Registration()
 }
 
-// Registered reports whether there is a registration with Microsoft 365 for
-// Entra ID to be reached through.
+// Registered reports whether a usable Microsoft 365 app registration exists
+// for reaching Entra ID.
 func (s *Sources) Registered() bool {
 	_, _, ok := s.registration()
 	return ok
 }
 
-// discover reads the configuration of the registration's tenant when the
-// first user signs in through it, and not at startup: the lobby has to work
-// while Microsoft cannot be reached. A failure is not kept; the next sign-in
-// tries again. Entra ID without a registration that can act is Entra ID
-// turned off.
+// discover fetches the OIDC configuration of the registration's tenant when
+// the first user signs in through Entra ID, not at startup, because the
+// lobby must work while Microsoft is unreachable. A failure is not cached;
+// the next sign-in retries. Without a usable registration, Entra ID is
+// treated as turned off.
 func (s *Sources) discover(ctx context.Context) (*oidc.Provider, *oauth2.Config, OIDC, error) {
 	issuer, client, registered := s.registration()
 	s.mu.Lock()
 	o, provider, redirect := s.settings.OIDC, s.provider, s.redirect()
-	// Another tenant's configuration is not this one's.
+	// A cached configuration for a different tenant is discarded.
 	if s.issuer != issuer {
 		provider = nil
 	}
@@ -61,8 +61,9 @@ func (s *Sources) discover(ctx context.Context) (*oidc.Provider, *oauth2.Config,
 		return nil, nil, o, ErrOff
 	}
 	if provider == nil {
-		// Asked without the lock, which every staff page takes to read the
-		// settings: none of them waits for a provider that does not answer.
+		// The fetch runs without holding the lock, which every staff page
+		// takes to read the settings, so no page waits for a provider that
+		// does not respond.
 		var err error
 		if provider, err = oidc.NewProvider(oidc.ClientContext(ctx, s.client), issuer); err != nil {
 			return nil, nil, o, unavailable(err)
@@ -71,47 +72,49 @@ func (s *Sources) discover(ctx context.Context) (*oidc.Provider, *oauth2.Config,
 		s.provider, s.issuer = provider, issuer
 		s.mu.Unlock()
 	}
-	// The registration has no secret. A request names it, and Redeem adds the
-	// proof that it is the one asking.
+	// The registration has no client secret. A request sends the client ID
+	// in its parameters, and Redeem adds a client assertion that proves the
+	// caller's identity.
 	endpoint := provider.Endpoint()
 	endpoint.AuthStyle = oauth2.AuthStyleInParams
 	return provider, &oauth2.Config{
 		ClientID:    client,
 		Endpoint:    endpoint,
 		RedirectURL: redirect,
-		// The sign-in asks who the person is and nothing of their data.
+		// The sign-in requests only the person's identity, none of their
+		// data.
 		Scopes: []string{oidc.ScopeOpenID, "profile"},
 	}, o, nil
 }
 
-// Reach asks Entra ID for the tenant's configuration, to tell an
-// Administrator who just saved the settings whether they lead anywhere.
+// Reach fetches the tenant's configuration from Entra ID, so that an
+// Administrator who just saved the settings learns whether they work.
 func (s *Sources) Reach(ctx context.Context) error {
 	_, _, _, err := s.discover(ctx)
 	return err
 }
 
-// AuthCodeURL starts the authorization code flow with PKCE: it returns
-// where at Entra ID the browser goes.
+// AuthCodeURL starts the authorization code flow with PKCE. It returns the
+// Entra ID URL to redirect the browser to.
 func (s *Sources) AuthCodeURL(ctx context.Context, l Login) (string, error) {
 	_, config, _, err := s.discover(ctx)
 	if err != nil {
 		return "", err
 	}
-	// Without a public address there is nowhere for Entra ID to send the
-	// browser back to, which is the source turned off.
+	// Without a public address, Entra ID has no URL to redirect the browser
+	// back to, so the source is treated as turned off.
 	if config.RedirectURL == "" {
 		return "", ErrOff
 	}
 	return config.AuthCodeURL(l.State, oidc.Nonce(l.Nonce), oauth2.S256ChallengeOption(l.Verifier)), nil
 }
 
-// Redeem finishes the flow. It trades the code for an ID token, proving
-// itself with the registration's certificate, validates the token's
+// Redeem completes the flow. It exchanges the code for an ID token,
+// authenticating with the registration's certificate, validates the token's
 // signature, issuer, audience, expiry and nonce, and asks Microsoft Graph
-// which of the two groups hold the person, through however many groups
-// inside them. Someone in both is an Administrator. With ErrNoRole the
-// identity still names who was refused.
+// which of the two groups the person belongs to, at any depth of nesting. A
+// member of both is an Administrator. With ErrNoRole, the returned identity
+// still names the person who was refused.
 func (s *Sources) Redeem(ctx context.Context, l Login, code string) (Identity, error) {
 	provider, config, o, err := s.discover(ctx)
 	if err != nil {
@@ -120,7 +123,8 @@ func (s *Sources) Redeem(ctx context.Context, l Login, code string) (Identity, e
 	if config.RedirectURL == "" {
 		return Identity{}, ErrOff
 	}
-	// The proof is for the endpoint the code is redeemed at, and for once.
+	// The client assertion is bound to the token endpoint and is valid for
+	// one use.
 	proof, err := s.m365.Assertion(config.Endpoint.TokenURL)
 	if err != nil {
 		return Identity{}, unavailable(err)
@@ -129,9 +133,10 @@ func (s *Sources) Redeem(ctx context.Context, l Login, code string) (Identity, e
 	token, err := config.Exchange(ctx, code, oauth2.VerifierOption(l.Verifier),
 		oauth2.SetAuthURLParam("client_assertion_type", m365.AssertionType), oauth2.SetAuthURLParam("client_assertion", proof))
 	if err != nil {
-		// A code Entra ID does not take is this sign-in's fault. Anything else
-		// it refuses, a certificate it does not know first of all, is the
-		// registration's, and every sign-in's until it is put right.
+		// A rejected code (invalid_grant) is a problem of this sign-in only.
+		// Any other rejection, most often an unknown certificate, is a
+		// problem of the registration and affects every sign-in until it is
+		// fixed.
 		if refused, ok := errors.AsType[*oauth2.RetrieveError](err); ok && refused.ErrorCode == "invalid_grant" {
 			return Identity{}, Refusal("the provider refused the code")
 		}
@@ -152,27 +157,27 @@ func (s *Sources) Redeem(ctx context.Context, l Login, code string) (Identity, e
 		Object   string `json:"oid"`
 		Name     string `json:"name"`
 		Username string `json:"preferred_username"`
-		// Two claims a registration can add to its tokens: the user principal
-		// name, and the security identifier of the account in Active Directory
-		// that an Entra ID account was synchronized from.
+		// Two optional claims a registration can add to its tokens: the user
+		// principal name, and the security identifier of the Active
+		// Directory account that an Entra ID account was synchronized from.
 		UPN string `json:"upn"`
 		SID string `json:"onprem_sid"`
 	}
 	if err := idToken.Claims(&claims); err != nil {
 		return Identity{}, Refusal("the ID token's claims cannot be read")
 	}
-	// The object ID is the account's lasting name in the tenant: the same in
-	// every token and in every list of a group. The token's subject is the
-	// account's name for this one registration, which is how an earlier
-	// version knew it.
+	// The object ID is the account's stable identifier in the tenant: it is
+	// the same in every token and in every group member list. The token's
+	// subject identifies the account only for this registration; earlier
+	// versions used it as the identifier.
 	object := strings.ToLower(claims.Object)
 	if !m365.Identifier(object) {
 		return Identity{}, Refusal("the ID token names no object ID")
 	}
-	// The display name first, as the directory gives one: a Host's name is
-	// what a tablet suggests to a guest, and an address is not for a lobby.
-	// A work account's sign-in name is its user principal name, also where
-	// the token carries no claim of that name.
+	// The display name from the directory is preferred, because a tablet
+	// suggests a Host to a guest by name, and an email address should not be
+	// shown in a lobby. A work account's sign-in name is its user principal
+	// name, so it is used as the UPN even when the token has no upn claim.
 	id := Identity{Person: Person{
 		Subject: object, Was: idToken.Subject, Name: cmp.Or(strings.TrimSpace(claims.Name), claims.Username, object),
 		SignIn: claims.Username, UPN: cmp.Or(claims.UPN, claims.Username), SID: claims.SID,
@@ -195,9 +200,9 @@ func (s *Sources) Redeem(ctx context.Context, l Login, code string) (Identity, e
 	return id, nil
 }
 
-// EntraMembers lists the people of a group of the tenant, those of the
-// groups inside it included. A group of more than MaxPeople is not read:
-// the answer is ErrTooMany.
+// EntraMembers lists the people in a group of the tenant, including members
+// of nested groups. A group with more than MaxPeople members is not read,
+// and EntraMembers returns ErrTooMany.
 func (s *Sources) EntraMembers(ctx context.Context, group string) ([]Person, error) {
 	if !s.Registered() {
 		return nil, ErrOff

@@ -24,7 +24,8 @@ func TestWriteReplacesTheFileWhole(t *testing.T) {
 			t.Errorf("after writing %q the file holds %q, %v", body, got, err)
 		}
 	}
-	// The temporary file does not remain, and the file is the service's alone.
+	// No temporary file remains, and only the service account can access
+	// the file.
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 1 {
 		t.Errorf("the folder holds %d entries, %v", len(entries), err)
@@ -44,11 +45,11 @@ func TestWriteLeavesTheOldFileWhenItFails(t *testing.T) {
 	}
 	defer root.Close()
 
-	// A folder that does not exist: nothing can be written there.
+	// A write into a folder that does not exist fails.
 	if err := Write(root, "missing/settings.json", []byte("x")); err == nil {
 		t.Error("a write into a missing folder succeeded")
 	}
-	// A name that leads out of the root is refused by the root itself.
+	// The os.Root itself rejects a name that leads outside the root.
 	if err := Write(root, "../outside.json", []byte("x")); err == nil {
 		t.Error("a write outside the root succeeded")
 	}

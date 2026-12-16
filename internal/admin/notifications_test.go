@@ -16,8 +16,8 @@ import (
 	"github.com/agentoranger/belvedere/internal/store"
 )
 
-// An Administrator sets how messages leave, and sends one to see that they
-// do: through an SMTP server, and through Microsoft 365.
+// An Administrator configures email delivery and sends a test email to
+// verify it, through an SMTP server and through Microsoft 365.
 func TestMessagesLeaveAsTheNotificationsPageSays(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
@@ -28,8 +28,8 @@ func TestMessagesLeaveAsTheNotificationsPageSays(t *testing.T) {
 		return w.Code, w.Body.String()
 	}
 
-	// Email is off until it is set up: the page offers the two ways, and no
-	// test message.
+	// Email is off until it is configured: the page offers the two delivery
+	// methods, and no test email.
 	page := f.request("GET", "/admin/notifications", session, nil).Body.String()
 	for _, want := range []string{"<h1>Notifications</h1>", `href="/admin/notifications"`, `<option value="">Disabled</option>`, `<option value="graph">Microsoft 365 (Microsoft Graph)</option>`,
 		`name="smtp_port" value=""`, "Email is disabled. Select a delivery method and save to send a test email.", "Exchange Online role <code>Application Mail.Send</code>, this mailbox only."} {
@@ -44,7 +44,8 @@ func TestMessagesLeaveAsTheNotificationsPageSays(t *testing.T) {
 		t.Errorf("a test while email is off: %d", code)
 	}
 
-	// What is entered has to be whole, and the form comes back as it was sent.
+	// Every field must be complete and valid, and a rejected form is
+	// returned as it was sent.
 	code, body := post("/admin/notifications", url.Values{"way": {"smtp"}, "from": {"nobody"}, "smtp_host": {"mail.example.com"}, "smtp_port": {"twenty-five"}})
 	if code != http.StatusBadRequest || !strings.Contains(body, `role="alert">From address is required`) || !strings.Contains(body, `name="from" value="nobody"`) ||
 		!strings.Contains(body, `<option value="smtp" selected>`) || f.mail.On() {
@@ -55,8 +56,7 @@ func TestMessagesLeaveAsTheNotificationsPageSays(t *testing.T) {
 		t.Errorf("a port that is no number: %d", code)
 	}
 
-	// The organization's name, its accent and its logo are what a message
-	// is dressed in.
+	// Messages use the organization's name, accent color and logo.
 	if err := f.settings.SaveGeneral(ctx, "Acme Works", origin, "365"); err != nil {
 		t.Fatal(err)
 	}
@@ -68,8 +68,8 @@ func TestMessagesLeaveAsTheNotificationsPageSays(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// An SMTP server that asks for an account, over STARTTLS, with a
-	// certificate of its own authority.
+	// An SMTP server that requires authentication, over STARTTLS, with a
+	// certificate issued by its own private CA.
 	server, err := smtptest.Start("127.0.0.1:0", smtptest.StartTLS)
 	if err != nil {
 		t.Fatal(err)
@@ -104,8 +104,8 @@ func TestMessagesLeaveAsTheNotificationsPageSays(t *testing.T) {
 		}
 	}
 
-	// A recipient the server refuses is that message's alone, and the log
-	// names no address.
+	// A recipient rejected by the server fails only that message, and the
+	// log contains no email address.
 	server.Refuse("sam@example.com", "550 5.1.1 User unknown")
 	code, body = post("/admin/notifications/test", url.Values{"to": {"sam@example.com"}})
 	if code != http.StatusBadRequest || !strings.Contains(body, `role="alert">The SMTP server rejected the recipient. Server response: 550 5.1.1 User unknown`) {
@@ -118,14 +118,14 @@ func TestMessagesLeaveAsTheNotificationsPageSays(t *testing.T) {
 		!strings.Contains(logs, `"notifications":"test message"`) {
 		t.Errorf("the log: %s", logs)
 	}
-	// A server that is not there is every message's failure.
+	// An unreachable server fails every message.
 	server.Close()
 	if code, body := post("/admin/notifications/test", url.Values{"to": {"sam@example.com"}}); code != http.StatusBadGateway || !strings.Contains(body, `role="alert">The SMTP server did not respond.`) {
 		t.Errorf("a server that is not there: %d", code)
 	}
 
-	// Without encryption the page says so for as long as it stands, and
-	// takes no account.
+	// Without encryption the page shows a warning for as long as the
+	// setting is in effect, and rejects SMTP authentication.
 	plain := url.Values{"way": {"smtp"}, "from": {"visitors@example.com"}, "smtp_host": {"mail.example.com"}, "smtp_security": {"plain"}}
 	if code, body := post("/admin/notifications", plain); code != http.StatusOK || !strings.Contains(body, `<p class="problem">Not encrypted.`) || !strings.Contains(body, `name="smtp_port" value=""`) ||
 		strings.Contains(body, "A password is saved") {
@@ -136,7 +136,8 @@ func TestMessagesLeaveAsTheNotificationsPageSays(t *testing.T) {
 		t.Errorf("an account without encryption: %d", code)
 	}
 
-	// Through Microsoft 365: as the one mailbox the registration was given.
+	// Through Microsoft 365: sent as the one mailbox that the registration
+	// has access to.
 	f.provider.Mailboxes = map[string]bool{"visitors@example.com": true}
 	if code, body := post("/admin/notifications", url.Values{"way": {"graph"}, "from": {"visitors@example.com"}}); code != http.StatusOK || !strings.Contains(body, `<option value="graph" selected>`) {
 		t.Fatalf("through Microsoft 365: %d %s", code, body)
@@ -154,7 +155,7 @@ func TestMessagesLeaveAsTheNotificationsPageSays(t *testing.T) {
 	}
 }
 
-// Email through Microsoft 365 needs the registration to go through.
+// Email through Microsoft 365 requires the app registration.
 func TestEmailThroughMicrosoft365NeedsTheRegistration(t *testing.T) {
 	f := install(t, false)
 	f.local("boss", store.RoleAdministrator)
@@ -164,8 +165,9 @@ func TestEmailThroughMicrosoft365NeedsTheRegistration(t *testing.T) {
 	}
 }
 
-// A registration that was given Microsoft Graph's permission to send as
-// everyone is told what it has, and what email here takes in its place.
+// When a registration holds the Microsoft Graph permission to send as every
+// mailbox (Mail.Send), the page shows what that permission covers and marks
+// it for removal, because email here uses the Exchange Online role instead.
 func TestThePermissionToSendAsEveryoneIsTooMuch(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()

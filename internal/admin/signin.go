@@ -12,23 +12,23 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// How many sign-ins with a password are tried in ten minutes: for one
-// name, which is what guessing at one account's password takes, and from
-// one address, which may be a whole office behind one gateway. A person of
-// the directory answers to two names and has the one count all the same.
+// Rate limits for password sign-ins within ten minutes: per name, which is
+// what guessing one account's password requires, and per client address,
+// which may be a whole office behind one gateway. A directory user can
+// sign in with two names but has a single count.
 const (
 	signInsPerName    = 5
 	signInsPerAddress = 20
 	signInWindow      = 10 * time.Minute
-	// maxName is the longest name a sign-in is tried with: no account's is
-	// longer, in the service or in the directory.
+	// maxName is the longest name a sign-in is attempted with. No account
+	// name is longer, in the service or in the directory.
 	maxName = 254
 )
 
 type loginPage struct {
-	// Name brings the name back after a sign-in that was refused.
+	// Name returns the name to the form after a rejected sign-in.
 	Name string
-	// Microsoft offers the sign-in through Entra ID.
+	// Microsoft shows the Entra ID sign-in option.
 	Microsoft bool
 }
 
@@ -37,22 +37,23 @@ func (h *Handler) loginPage(w http.ResponseWriter, r *http.Request) {
 }
 
 // signIn checks a name, a password and, for an account that has a second
-// factor, its code. Whatever is wrong, the answer is the same, so that the
-// page tells nobody which names are accounts.
+// factor, its verification code. The response is the same whatever is
+// wrong, so that the page does not reveal which names are accounts.
 func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 	ctx, now := r.Context(), h.now()
 	name := strings.ToLower(strings.TrimSpace(r.PostFormValue("name")))
-	// A name longer than any account's is no name: every such try counts as
-	// one, and none of them is kept.
+	// A name longer than any account name cannot match. It is replaced
+	// with the empty name, so all such attempts share one rate-limit count
+	// and none of these names is stored.
 	if len(name) > maxName {
 		name = ""
 	}
 	password := r.PostFormValue("password")
 	page := loginPage{Name: name, Microsoft: h.microsoft()}
 
-	// The address is counted first, and the name only for an address that may
-	// still try: a stranger who is refused already uses up nobody's tries, and
-	// cannot make the count of names grow.
+	// The address is checked first, and the name only for an address that
+	// is still within its limit. A client that is already rate-limited
+	// uses up no account's attempts and cannot add names to the limiter.
 	tooMany := func() {
 		web.Note(ctx, slog.String("refused", "too many sign-ins"))
 		h.reply(w, r, http.StatusTooManyRequests, "login", store.User{}, page, "Too many attempts. Try again in 10 minutes.")
@@ -67,9 +68,10 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 	why := ""
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		// No local account of that name. It costs the work of one password
-		// check all the same, so that the time tells nobody which names are
-		// local accounts. A directory that is asked takes its own time on top.
+		// No local account has that name. The request still does the work
+		// of one password check, so that the response time does not reveal
+		// which names are local accounts. A directory lookup adds its own
+		// time on top.
 		h.passwords.Waste(password)
 		user, why, err = h.directory(r, name, password)
 		switch {
@@ -92,9 +94,9 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 	case user.Disabled:
 		why = "the account is disabled"
 	}
-	// The log names the account a try was for, refused or not. A name that
-	// is nobody's is not written down: it is as often a password typed into
-	// the wrong field.
+	// The log names the account of every attempt, successful or not. A name
+	// that matches no account is not logged, because it is often a password
+	// typed into the wrong field.
 	if user.ID != 0 {
 		web.Note(ctx, slog.String("admin", user.Name), slog.Int64("user", user.ID))
 	}
@@ -114,12 +116,13 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 	h.begin(w, r, user)
 }
 
-// directory checks a name and a password against Active Directory, and
-// records who it signed in. It returns the user, or why there is none.
+// directory checks a name and a password against Active Directory and
+// records the user who signed in. It returns the user, or the reason
+// there is none.
 func (h *Handler) directory(r *http.Request, name, password string) (store.User, string, error) {
 	ctx := r.Context()
-	// The person's tries are counted under a key no typed name is: a name is
-	// trimmed, and this one begins with a space.
+	// The user's attempts are counted under a key that no typed name can
+	// equal: typed names are trimmed, and this key begins with a space.
 	id, err := h.sources.Directory(ctx, name, password, func(subject string) bool {
 		return h.byName.Allow(" "+subject, h.now())
 	})
@@ -143,9 +146,10 @@ func (h *Handler) directory(r *http.Request, name, password string) (store.User,
 	return user, "", err
 }
 
-// secondFactor checks the code of an account that has a second factor. An
-// account without one passes. A code counts once: the step it belongs to is
-// stored, and a second request with the same code finds it used.
+// secondFactor checks the verification code of an account that has a
+// second factor. An account without one passes. Each code can be used
+// once: its time step is stored, and a second request with the same code
+// finds the step already used.
 func (h *Handler) secondFactor(r *http.Request, user store.User) (bool, error) {
 	if len(user.TOTPKey) == 0 {
 		return true, nil
@@ -157,8 +161,8 @@ func (h *Handler) secondFactor(r *http.Request, user store.User) (bool, error) {
 	return h.store.UseTOTPStep(r.Context(), user.ID, step)
 }
 
-// begin makes the session of a sign-in that checked out. The user's Via
-// names the source it came through.
+// begin creates the session for a successful sign-in. The user's Via names
+// the sign-in source.
 func (h *Handler) begin(w http.ResponseWriter, r *http.Request, user store.User) {
 	session, err := h.store.CreateSession(r.Context(), user, h.now())
 	if err != nil {

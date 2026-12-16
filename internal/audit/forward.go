@@ -18,36 +18,39 @@ import (
 	"github.com/agentoranger/belvedere/internal/certs"
 )
 
-// How the forwarder holds on while the collector is away.
+// Limits that apply while the collector is unreachable.
 const (
-	// Waiting is how many lines wait for the collector. When more are
-	// written, the oldest goes and is counted.
+	// Waiting is the queue size. When the queue is full, the oldest line
+	// is dropped and counted.
 	Waiting = 1000
-	// Patience is how long the collector may be away before that is an alert.
+	// Patience is how long the collector may be unreachable before an
+	// alert is raised.
 	Patience = 5 * time.Minute
-	// A connection is made, and a line written, within this or not at all.
+	// hurry is the timeout for making a connection and for writing a line.
 	hurry = 10 * time.Second
-	// At the stop, what still waits has this long to leave.
+	// parting is how long queued lines have to be sent at shutdown.
 	parting = 3 * time.Second
-	// The collector is asked again after a second, and then at most this far
-	// apart.
+	// longest is the maximum retry interval. The first retry is after one
+	// second.
 	longest = 30 * time.Second
-	// A connection the collector ends within this of taking it was refused.
+	// brief is the window after which a connection counts as stable. A
+	// connection the collector closes sooner counts as refused.
 	brief = 5 * time.Second
-	// A datagram holds a line up to this many bytes. A longer line is cut.
+	// datagram is the maximum size of a UDP message. A longer line is
+	// truncated.
 	datagram = 8192
 )
 
-// errEnded is the fault of a collector that takes a connection and ends it:
-// one that asks for a client certificate, or stands behind a balancer with
-// nothing behind it.
+// errEnded is the error for a collector that accepts a connection and
+// closes it immediately, for example one that requires a client
+// certificate, or a load balancer with no backend.
 var errEnded = errors.New("connection closed by the syslog server immediately after connecting")
 
-// The facility every line is sent under: local use 0.
+// facility is the syslog facility of every line: local0.
 const facility = 16
 
-// line is one line of the log on its way to the collector, numbered as
-// they were written.
+// line is one log line queued for the collector, numbered in the order the
+// lines were written.
 type line struct {
 	n        int64
 	severity int
@@ -55,11 +58,11 @@ type line struct {
 	text     []byte
 }
 
-// Forwarder sends every line of the service's log to a syslog collector, as
-// it is written to the file. It is a writer the log writes to beside the
-// file, and it never keeps that writer waiting: a line is put in a queue
-// and sent by one sender, and where the queue is full the oldest line goes
-// and is counted. It never writes to the log itself.
+// Forwarder sends every line of the service log to a syslog collector as it
+// is written to the file. The log writes to it in addition to the file, and
+// it never blocks that writer: each line is queued and sent by a single
+// sender goroutine. When the queue is full, the oldest line is dropped and
+// counted. The Forwarder never writes to the log itself.
 type Forwarder struct {
 	app  string
 	now  func() time.Time
@@ -68,32 +71,33 @@ type Forwarder struct {
 	mu sync.Mutex
 	// host returns the name of this installation.
 	host func() string
-	// held is true until somebody said where lines go: the lines of a start
-	// wait meanwhile.
+	// held is true until the first call to Set. Lines written during
+	// startup are queued until then.
 	held bool
 	to   Syslog
-	// turn changes whenever where lines go does, so that the sender leaves
-	// the connection it has.
+	// turn is incremented on every change of destination, so that the
+	// sender closes its current connection.
 	turn  int
 	queue []line
-	// written counts every line ever taken.
+	// written counts every line ever accepted.
 	written int64
-	// dropped counts the lines that went unsent since the last that left,
-	// and lost every line that ever did.
+	// dropped counts the lines dropped since the last line was sent, and
+	// lost counts every line ever dropped.
 	dropped, lost int64
-	// away is since when the collector does not take a line, or zero, and
-	// fault why. was is what away was before a connection was made that has
-	// yet to stand: a connection that is ended at once ends no absence.
+	// away is when the collector became unreachable, or zero, and fault is
+	// the reason. was is the value of away before the current connection was
+	// made, kept until that connection proves stable: a connection that is
+	// closed immediately does not end the outage.
 	away, was time.Time
 	fault     string
-	// connected is true while a connection stands, and live is that
+	// connected is true while a connection is open, and live is that
 	// connection.
 	connected bool
 	live      net.Conn
 }
 
-// NewForwarder returns a forwarder that holds what it is given until Set
-// says where it goes. app names the application in every line.
+// NewForwarder returns a forwarder that queues lines until Set gives it a
+// destination. app is the application name in every line.
 func NewForwarder(app string, now func() time.Time) *Forwarder {
 	if now == nil {
 		now = time.Now
@@ -101,15 +105,15 @@ func NewForwarder(app string, now func() time.Time) *Forwarder {
 	return &Forwarder{app: word(app, 48), host: func() string { return "" }, now: now, wake: make(chan struct{}, 1), held: true}
 }
 
-// Named says how the name of this installation is found, which every line
-// carries: it is asked when a line is sent.
+// Named sets the function that returns this installation's name, which
+// every line carries. It is called each time a line is sent.
 func (f *Forwarder) Named(host func() string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.host = host
 }
 
-// Write takes one line of the log. It always takes it, and at once.
+// Write accepts one log line. It always succeeds and never blocks.
 func (f *Forwarder) Write(p []byte) (int, error) {
 	text := bytes.TrimRight(p, "\r\n")
 	if len(text) == 0 {
@@ -131,7 +135,7 @@ func (f *Forwarder) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// nudge wakes the sender, which sleeps while it has nothing to do.
+// nudge wakes the sender, which sleeps while it is idle.
 func (f *Forwarder) nudge() {
 	select {
 	case f.wake <- struct{}{}:
@@ -139,7 +143,8 @@ func (f *Forwarder) nudge() {
 	}
 }
 
-// Set says where lines go from now on. Turned off, what waits is forgotten.
+// Set changes the destination for all later lines. Turning forwarding off
+// discards the queue.
 func (f *Forwarder) Set(to Syslog) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -152,36 +157,36 @@ func (f *Forwarder) Set(to Syslog) {
 	f.nudge()
 }
 
-// Status is how forwarding stands, for a page.
+// Status is the state of forwarding, for display on a page.
 type Status struct {
-	// On is true while lines are sent somewhere, and Connected while the
-	// collector is there to take them.
+	// On is true while forwarding is enabled, and Connected while a
+	// connection to the collector is open.
 	On, Connected bool
-	// Away is since when the collector takes no line, or zero, and Fault
-	// why, in words for an Administrator.
+	// Away is when the collector became unreachable, or zero, and Fault is
+	// the reason, worded for an Administrator.
 	Away  time.Time
 	Fault string
-	// Waiting is how many lines wait, and Lost how many were dropped since
-	// the service started because more than could wait were written.
+	// Waiting is the number of queued lines, and Lost the number dropped
+	// since the service started because the queue was full.
 	Waiting int
 	Lost    int64
 }
 
-// Status returns how forwarding stands.
+// Status returns the state of forwarding.
 func (f *Forwarder) Status() Status {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return Status{On: !f.held && f.to.Way != Off, Connected: f.connected, Away: f.away, Fault: f.fault, Waiting: len(f.queue), Lost: f.lost}
 }
 
-// Failing reports whether the collector has been away for longer than an
-// installation waits before it says so.
+// Failing reports whether the collector has been unreachable for at least
+// Patience.
 func (f *Forwarder) Failing() bool {
 	status := f.Status()
 	return status.On && !status.Away.IsZero() && f.now().Sub(status.Away) >= Patience
 }
 
-// failed notes that the collector did not take a line, and why.
+// failed records that sending to the collector failed, and why.
 func (f *Forwarder) failed(turn int, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -198,7 +203,8 @@ func (f *Forwarder) failed(turn int, err error) {
 	f.fault = err.Error()
 }
 
-// stood notes that the connection held: the absence before it is over.
+// stood records that the connection proved stable, so the earlier outage
+// is over.
 func (f *Forwarder) stood(turn int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -207,15 +213,15 @@ func (f *Forwarder) stood(turn int) {
 	}
 }
 
-// Run sends what is written until the context ends, and then what still
-// waits, for a short while. It is the one sender.
+// Run is the single sender. It sends lines as they are written until the
+// context is cancelled, and then sends the remaining queue for a short time.
 func (f *Forwarder) Run(ctx context.Context) {
 	var (
 		conn  net.Conn
 		turn  int
 		pause time.Duration
-		// up is when the connection was made, and shaky is true from a
-		// connection that was ended as soon as it was made until one stood.
+		// up is when the connection was made. shaky is true from a
+		// connection that was closed immediately until one proves stable.
 		up    time.Time
 		shaky bool
 	)
@@ -238,11 +244,11 @@ func (f *Forwarder) Run(ctx context.Context) {
 			hang()
 			turn, pause, shaky, gone = now, 0, false, false
 		}
-		// The collector ended the connection. One that stood a while is
-		// asked for another at once. One that was ended as soon as it was
-		// made was refused, whatever was written into it meanwhile: a failed
-		// try like any other, with the pause of one, and the collector is
-		// away since when it was before.
+		// The collector closed the connection. After a stable connection,
+		// reconnect immediately. A connection closed right after it was made
+		// counts as refused, even if lines were written to it: it is a
+		// failed attempt like any other, with the same backoff, and the
+		// outage keeps its earlier start time.
 		refused := gone && time.Since(up) < brief
 		if gone {
 			hang()
@@ -254,8 +260,8 @@ func (f *Forwarder) Run(ctx context.Context) {
 			shaky = false
 			f.stood(turn)
 		}
-		// The lines of the stop itself are sent after the context ended,
-		// and have a short while for it.
+		// The lines logged during shutdown are sent after the context is
+		// cancelled, within a short deadline.
 		within, until := hurry, time.Time{}
 		if last {
 			within, until = parting, time.Now().Add(parting)
@@ -274,10 +280,10 @@ func (f *Forwarder) Run(ctx context.Context) {
 					}
 					f.connected, f.live, f.away, f.fault = true, conn, time.Time{}, ""
 					f.mu.Unlock()
-					// A collector says nothing. Whatever ends the read ended
-					// the connection, and the sender is told at once: a line
-					// written into a connection that is gone would be lost
-					// without a word.
+					// A collector never sends data, so anything that ends
+					// the read means the connection closed. Wake the sender
+					// at once: a line written to a closed connection would
+					// be lost silently.
 					go func(conn net.Conn) {
 						_, _ = io.Copy(io.Discard, conn)
 						conn.Close()
@@ -302,8 +308,8 @@ func (f *Forwarder) Run(ctx context.Context) {
 		if last {
 			return
 		}
-		// After a failure the collector is asked again, soon and then less
-		// often. Otherwise the sender sleeps until a line is written.
+		// After a failure, retry with exponential backoff. Otherwise, sleep
+		// until a line is written.
 		var again <-chan time.Time
 		var timer *time.Timer
 		if !held && to.Way != Off && !sent {
@@ -317,14 +323,14 @@ func (f *Forwarder) Run(ctx context.Context) {
 		for {
 			select {
 			case <-ctx.Done():
-				// One more round, for the lines of the stop itself.
+				// One more round, for the lines logged during shutdown.
 				last = true
 				break wait
 			case <-again:
 				break wait
 			case <-f.wake:
-				// A line that is written while the collector is away does
-				// not hurry the next try. A change of where lines go does.
+				// A line written while the collector is unreachable does
+				// not shorten the backoff. A change of destination does.
 				f.mu.Lock()
 				moved := f.turn != turn
 				f.mu.Unlock()
@@ -339,9 +345,9 @@ func (f *Forwarder) Run(ctx context.Context) {
 	}
 }
 
-// drain sends what waits, in order, until a time where one is given. A line
-// leaves the queue once it was written, so one that failed is sent again:
-// twice is better than never.
+// drain sends the queued lines in order, until the deadline if one is
+// given. A line is removed from the queue only after it was written, so a
+// failed line is sent again: a duplicate is better than a lost line.
 func (f *Forwarder) drain(conn net.Conn, turn int, until time.Time) error {
 	for {
 		f.mu.Lock()
@@ -352,7 +358,7 @@ func (f *Forwarder) drain(conn net.Conn, turn int, until time.Time) error {
 		next, dropped, named := f.queue[0], f.dropped, f.host
 		f.mu.Unlock()
 		host := named()
-		// The collector is told first what it did not get.
+		// First tell the collector how many lines were dropped.
 		if dropped > 0 {
 			gap := line{severity: 4, at: next.at, text: []byte(`{"time":"` + next.at.UTC().Format(time.RFC3339Nano) +
 				`","level":"WARN","msg":"lines of the log were not forwarded: the collector was away","lines":` + strconv.FormatInt(dropped, 10) + `}`)}
@@ -366,7 +372,8 @@ func (f *Forwarder) drain(conn net.Conn, turn int, until time.Time) error {
 		f.mu.Lock()
 		if turn == f.turn {
 			f.dropped -= min(dropped, f.dropped)
-			// The queue moved on by itself where it was full meanwhile.
+			// If the queue filled up meanwhile, Write has already dropped
+			// this line.
 			if len(f.queue) > 0 && f.queue[0].n == next.n {
 				f.queue = f.queue[1:]
 			}
@@ -376,9 +383,10 @@ func (f *Forwarder) drain(conn net.Conn, turn int, until time.Time) error {
 	}
 }
 
-// write sends one line as a message of RFC 5424. Over a connection it is
-// counted in octets ahead of itself (RFC 5425, RFC 6587), and a datagram is
-// the message alone (RFC 5426). It has until the time given, where one is.
+// write sends one line as an RFC 5424 message. Over a stream connection
+// the message is prefixed with its length in octets (RFC 5425, RFC 6587).
+// A datagram holds the message alone (RFC 5426). The write must finish by
+// the deadline, if one is given.
 func (f *Forwarder) write(conn net.Conn, host string, l line, until time.Time) error {
 	message := fmt.Appendf(nil, "<%d>1 %s %s %s %d - - ", facility*8+l.severity, l.at.UTC().Format("2006-01-02T15:04:05.000000Z"),
 		word(host, 255), f.app, os.Getpid())
@@ -399,9 +407,9 @@ func (f *Forwarder) write(conn net.Conn, host string, l line, until time.Time) e
 	return err
 }
 
-// connect reaches the collector the way that is set. Over TLS its
-// certificate has to be good for its name, by the authority that was
-// pasted or else by one the system trusts.
+// connect connects to the collector with the configured protocol. Over
+// TLS, the collector's certificate must be valid for its host name and
+// signed by the pasted CA, or else by a CA the system trusts.
 func connect(ctx context.Context, to Syslog, now time.Time, within time.Duration) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, within)
 	defer cancel()
@@ -427,8 +435,8 @@ func connect(ctx context.Context, to Syslog, now time.Time, within time.Duration
 	return (&tls.Dialer{NetDialer: dialer, Config: secure}).DialContext(ctx, "tcp", address)
 }
 
-// severity reads a line's level, which the log writes near its start, as
-// syslog counts it: an error 3, a warning 4, a notice of what happened 6.
+// severity maps the line's level, which the log writes near the start of
+// the line, to a syslog severity: error 3, warning 4, info 6, debug 7.
 func severity(text []byte) int {
 	const key = `"level":"`
 	head := text[:min(len(text), 96)]
@@ -448,8 +456,8 @@ func severity(text []byte) int {
 	return 6
 }
 
-// word makes a name one a message's header takes: printable ASCII without
-// a space, of a length, and a hyphen where nothing is left.
+// word makes a name valid for a syslog header field: printable ASCII with
+// no spaces, at most most bytes, and "-" if nothing is left.
 func word(name string, most int) string {
 	name = strings.Map(func(r rune) rune {
 		if r <= ' ' || r > '~' {

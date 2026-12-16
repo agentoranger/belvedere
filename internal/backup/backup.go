@@ -1,18 +1,19 @@
-// Package backup makes the snapshots of the database and copies them to
-// where an Administrator chose: this container only, an SSH account or an
-// SMB share. Everything is off until an Administrator turns it on.
+// Package backup takes snapshots of the database and copies them to the
+// destination an Administrator chose: this container only, an SSH account
+// or an SMB share. Backups are off until an Administrator turns them on.
 //
-// It is the only package the service starts another program in. The copy is
-// done by the system's own scp or smbclient, each started by its fixed path
-// with a fixed list of arguments, an empty environment and a timeout, never
-// through a shell. Every value an Administrator entered passes an allow-list
-// before it is stored, so nothing typed on the page can become an option or
-// a command.
+// It is the only package in the service that starts external programs. The
+// copy is done by the system's scp or smbclient, each started by its fixed
+// path with a fixed argument list, an empty environment and a timeout, never
+// through a shell. Every value an Administrator enters must pass an
+// allow-list before it is stored, so no input on the page can become an
+// option or a command.
 //
-// Its settings, the SSH key pair, the recorded host key and the SMB
+// The settings, the SSH key pair, the recorded host key and the SMB
 // credentials are files in the backup folder of the data directory. They are
-// not in the database, so no snapshot carries them, and a restore or a reset
-// leaves them as they are. The package imports nothing else of this module.
+// not in the database, so snapshots do not include them, and a restore or a
+// reset leaves them unchanged. Of this module, the package imports only
+// internal/atomicfile.
 package backup
 
 import (
@@ -39,7 +40,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/atomicfile"
 )
 
-// The schedules and the destinations an Administrator chooses from.
+// The schedules and destinations an Administrator can choose.
 const (
 	Off   = "off"
 	Daily = "daily"
@@ -49,12 +50,13 @@ const (
 	SMB   = "smb"
 )
 
-// Settings is what the Backups page stores, but for the SMB password, which
-// has a file of its own and never leaves this package.
+// Settings is the data that the Backups page stores, except the SMB
+// password, which is stored in a separate file and never leaves this
+// package.
 type Settings struct {
 	Schedule string `json:"schedule"`
-	// Time is the time of day of the daily backup, as 15:04 on the clock of
-	// the first configured site.
+	// Time is the time of day of the daily backup, in 15:04 format, in the
+	// time zone of the first configured site.
 	Time        string `json:"time"`
 	Destination string `json:"destination"`
 
@@ -70,18 +72,18 @@ type Settings struct {
 	SMBDomain string `json:"smb_domain"`
 }
 
-// Problem is why a setting an Administrator entered is not stored, in words
-// for the page.
+// Problem is a validation error for settings entered by an Administrator,
+// worded for display on the page.
 type Problem string
 
 func (p Problem) Error() string { return string(p) }
 
-// ErrRunning is the answer to a backup asked for while one is running.
+// ErrRunning is returned when a backup is requested while one is running.
 var ErrRunning = errors.New("a backup is already running")
 
-// allowed is the allow-list: letters, digits, dot, hyphen and underscore,
-// and the forward slash where the value is a folder. A leading hyphen is
-// refused, since that is how a value would turn into an option.
+// allowed implements the allow-list: letters, digits, period, hyphen and
+// underscore, plus the forward slash when the value is a folder. A leading
+// hyphen is rejected, because it would turn the value into an option.
 func allowed(s string, folder bool) bool {
 	if s == "" || len(s) > 255 || s[0] == '-' {
 		return false
@@ -97,8 +99,8 @@ func allowed(s string, folder bool) bool {
 	return true
 }
 
-// check holds the settings to the allow-list, and asks for the fields the
-// chosen destination needs.
+// check validates the settings against the allow-list and requires the
+// fields that the chosen destination needs.
 func (s Settings) check() error {
 	if s.Schedule != Off && s.Schedule != Daily {
 		return Problem("Schedule is required.")
@@ -139,8 +141,9 @@ func (s Settings) check() error {
 	return nil
 }
 
-// checkPassword refuses what smbclient's credentials file cannot hold: the
-// file is read a line at a time, and the spaces around a value are dropped.
+// checkPassword rejects passwords that smbclient's credentials file cannot
+// hold: the file is read one line at a time, and spaces around a value are
+// stripped.
 func checkPassword(p string) error {
 	if len(p) > 255 || !utf8.ValidString(p) || p != strings.TrimSpace(p) || strings.ContainsFunc(p, unicode.IsControl) {
 		return Problem("SMB password must be at most 255 characters, with no line breaks and no leading or trailing spaces.")
@@ -148,25 +151,26 @@ func checkPassword(p string) error {
 	return nil
 }
 
-// Result is how the last backup went. File is where the backup lies at its
-// destination, or was to lie where the backup failed.
+// Result is the outcome of the last backup. File is the backup's location
+// at its destination, or its intended location if the backup failed.
 type Result struct {
-	// At is when it was tried; zero while none was.
+	// At is the time of the attempt; zero if no backup was attempted.
 	At          time.Time `json:"at"`
 	OK          bool      `json:"ok"`
 	Error       string    `json:"error,omitempty"`
 	File        string    `json:"file"`
 	Destination string    `json:"destination"`
-	// Succeeded is when a backup last worked, this one or an earlier one.
+	// Succeeded is the time of the last successful backup, this one or an
+	// earlier one.
 	Succeeded time.Time `json:"succeeded"`
 }
 
-// Runner starts one program in a folder and waits for it. It returns what
-// the program wrote.
+// Runner runs one program in a folder, waits for it, and returns its
+// output.
 type Runner func(ctx context.Context, dir, program string, args ...string) ([]byte, error)
 
-// Exec is the Runner of the service: the program by its whole path, which is
-// never looked for anywhere, exactly these arguments, an empty environment,
+// Exec is the service's Runner. It runs the program by its absolute path,
+// with no PATH lookup, exactly the given arguments, an empty environment and
 // no shell.
 func Exec(ctx context.Context, dir, program string, args ...string) ([]byte, error) {
 	if !filepath.IsAbs(program) {
@@ -175,20 +179,20 @@ func Exec(ctx context.Context, dir, program string, args ...string) ([]byte, err
 	cmd := exec.CommandContext(ctx, program, args...)
 	cmd.Dir = dir
 	cmd.Env = []string{}
-	// A program that leaves a child holding its output is not waited for
-	// beyond this.
+	// If the program leaves a child process holding its output open, Exec
+	// stops waiting after this delay.
 	cmd.WaitDelay = 5 * time.Second
 	return cmd.CombinedOutput()
 }
 
-// The programs, by their whole paths, as Exec wants them.
+// The external programs, by absolute path, as Exec requires.
 const (
 	scp       = "/usr/bin/scp"
 	sshKeygen = "/usr/bin/ssh-keygen"
 	smbclient = "/usr/bin/smbclient"
 )
 
-// The files, by their names inside the data directory.
+// The files, by their paths inside the data directory.
 const (
 	home         = "backup"
 	settingsFile = home + "/settings.json"
@@ -202,49 +206,50 @@ const (
 const (
 	// copyTimeout ends a copy that hangs. A snapshot is a few megabytes.
 	copyTimeout = 2 * time.Minute
-	// retryAfter is how long a failed scheduled backup waits before the
-	// next try, so that a destination that is down is asked once an hour and
-	// not once a minute.
+	// retryAfter is the delay before a failed scheduled backup is retried,
+	// so a destination that is down is tried once an hour, not once a
+	// minute.
 	retryAfter = time.Hour
 )
 
-// Options is what the service is made of.
+// Options configures New.
 type Options struct {
-	// Root is the data directory. Every file is reached through it.
+	// Root is the data directory. All file access goes through it.
 	Root *os.Root
 	// Snapshot writes a consistent copy of the database to a new file.
 	Snapshot func(ctx context.Context, path string) error
-	// Zone returns the time zone the schedule's time of day is read in, and
-	// the one the weekday of a snapshot's name is counted in. It is asked at
-	// every use, so it follows the first site.
+	// Zone returns the time zone for the schedule's time of day and for the
+	// weekday in a snapshot's file name. It is called on every use, so it
+	// follows changes to the first site.
 	Zone func() *time.Location
-	// Run starts the programs; Exec unless a test stands in for them.
+	// Run starts the programs. It defaults to Exec; tests replace it.
 	Run Runner
 }
 
-// Service is the backups of one data directory.
+// Service manages the backups of one data directory.
 type Service struct {
 	root     *os.Root
 	snapshot func(ctx context.Context, path string) error
 	zone     func() *time.Location
 	run      Runner
 
-	// running is held by the one backup that runs.
+	// running is held by the backup that is running.
 	running sync.Mutex
-	// saving is held by the one Save that writes. Two at one moment would
-	// write the same new file, and what is held here could end as one's
-	// while the file is the other's.
+	// saving serializes Save. Two concurrent saves would write the same
+	// temporary file, and the settings in memory could end up from one save
+	// while the file on disk is from the other.
 	saving sync.Mutex
 
 	mu       sync.Mutex
 	settings Settings
 	last     Result
-	// unread says that last is no backup's result but the report of stored
-	// settings that could not be read, which a Save ends.
+	// unread reports that last is not a backup result but the error report
+	// for stored settings that could not be read. The next Save clears it.
 	unread bool
 }
 
-// New reads the stored settings, or starts with everything off.
+// New loads the stored settings. Without stored settings, everything starts
+// turned off.
 func New(o Options) (*Service, error) {
 	s := &Service{root: o.Root, snapshot: o.Snapshot, zone: o.Zone, run: o.Run}
 	if s.zone == nil {
@@ -260,9 +265,10 @@ func New(o Options) (*Service, error) {
 			return nil, fmt.Errorf("backup: %w", err)
 		}
 	}
-	// Stored settings that cannot be read do not keep the lobby closed. The
-	// service starts with no backup scheduled and says so as a backup that
-	// failed, which is an alert until an Administrator saves the page.
+	// Stored settings that cannot be read do not prevent the lobby from
+	// opening. The service starts with no backup scheduled and reports this
+	// as a failed backup, which raises an alert until an Administrator saves
+	// the page.
 	err := s.read(settingsFile, &s.settings)
 	if err == nil {
 		err = s.settings.check()
@@ -271,12 +277,13 @@ func New(o Options) (*Service, error) {
 		s.settings, s.unread = unset, true
 		s.last = Result{At: time.Now(), Error: "The stored backup settings could not be read, so no backup is scheduled: " + err.Error()}
 	} else if s.read(lastFile, &s.last) != nil {
-		// How the last backup went is only a note: without it, none was tried.
+		// The last result is informational only. If it cannot be read, the
+		// service treats it as if no backup had been attempted.
 		s.last = Result{}
 	}
 
-	// Whatever else is in the snapshots folder is what a run that was cut
-	// short left behind.
+	// Any other file in the snapshots folder was left behind by an
+	// interrupted run, so it is removed.
 	entries, err := fs.ReadDir(s.root.FS(), snapshots)
 	if err != nil {
 		return nil, fmt.Errorf("backup: %w", err)
@@ -291,8 +298,8 @@ func New(o Options) (*Service, error) {
 	return s, nil
 }
 
-// read fills a value from a JSON file, and leaves it as it is when there is
-// no such file yet.
+// read decodes a JSON file into a value. If the file does not exist yet, it
+// leaves the value unchanged.
 func (s *Service) read(name string, into any) error {
 	body, err := s.root.ReadFile(name)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -307,14 +314,15 @@ func (s *Service) read(name string, into any) error {
 	return nil
 }
 
-// abs is the path a program is given for a file of the data directory.
+// abs returns the absolute path of a file in the data directory, for passing
+// to an external program.
 func (s *Service) abs(name string) string {
 	return filepath.Join(s.root.Name(), filepath.FromSlash(name))
 }
 
-// FileName is the name of the snapshot made at the given time: one for each
-// day of the week, so that seven are kept, each replacing the one of a week
-// before, with no clean-up code.
+// FileName returns the name of the snapshot taken at the given time. There
+// is one name per weekday, so seven snapshots are kept, and each replaces the
+// one from a week before without any cleanup code.
 func FileName(at time.Time) string {
 	return "visitor-" + strings.ToLower(at.Weekday().String()) + ".db"
 }
@@ -334,23 +342,23 @@ func (s *Service) Settings() Settings {
 	return s.settings
 }
 
-// Last returns how the last backup went.
+// Last returns the result of the last backup.
 func (s *Service) Last() Result {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.last
 }
 
-// Failed reports whether the last backup failed, which is the backup_failed
-// alert: it is raised by a failure and cleared by the next success.
+// Failed reports whether the last backup failed. It drives the
+// backup_failed alert, which a failure raises and the next success clears.
 func (s *Service) Failed() bool {
 	last := s.Last()
 	return !last.At.IsZero() && !last.OK
 }
 
-// Notice is the plain statement every admin page carries while no backup
-// leaves the container. It is a notice and not an alert: a choice, not a
-// fault.
+// Notice returns the statement that every admin page shows while no backup
+// leaves the container, or "". It is a notice, not an alert, because it
+// reflects a choice, not a fault.
 func (s *Service) Notice() string {
 	switch settings := s.Settings(); {
 	case settings.Schedule == Off:
@@ -361,9 +369,9 @@ func (s *Service) Notice() string {
 	return ""
 }
 
-// Save checks and stores the settings. A password is stored when one is
-// given, and the stored one stays when none is. forget drops the recorded
-// SSH host key, for a target that was rebuilt.
+// Save validates and stores the settings. If password is not empty, it
+// replaces the stored password; otherwise the stored password is kept.
+// forget deletes the recorded SSH host key, for a target that was rebuilt.
 func (s *Service) Save(ctx context.Context, settings Settings, password string, forget bool) error {
 	s.saving.Lock()
 	defer s.saving.Unlock()
@@ -380,8 +388,8 @@ func (s *Service) Save(ctx context.Context, settings Settings, password string, 
 		return Problem("SMB password is required.")
 	}
 	if settings.SMBUser != "" && password != "" {
-		// smbclient reads the account from this file, so the password is on
-		// no command line.
+		// smbclient reads the credentials from this file, so the password
+		// never appears on a command line.
 		body := "username = " + settings.SMBUser + "\npassword = " + password + "\ndomain = " + settings.SMBDomain + "\n"
 		if err := atomicfile.Write(s.root, credsFile, []byte(body)); err != nil {
 			return fmt.Errorf("backup: store the SMB credentials: %w", err)
@@ -413,8 +421,9 @@ func (s *Service) Save(ctx context.Context, settings Settings, password string, 
 	return nil
 }
 
-// password reads the stored SMB password back for a Save that changes the
-// account around it. Nothing outside this package ever gets it.
+// password reads the stored SMB password, for a Save that changes the other
+// account fields but not the password. No code outside this package can
+// read it.
 func (s *Service) password() string {
 	body, err := s.root.ReadFile(credsFile)
 	if err != nil {
@@ -433,13 +442,15 @@ func (s *Service) HasPassword() bool {
 	return s.password() != ""
 }
 
-// makeKey makes the service's own SSH key pair, once. The page shows the
-// public half to install on the target, so no secret is typed or shown.
+// makeKey generates the service's SSH key pair if it does not exist yet. The
+// page shows the public key for installation on the target, so no secret is
+// ever typed or shown.
 func (s *Service) makeKey(ctx context.Context) error {
 	if _, err := s.root.Stat(keyFile); err == nil {
 		return nil
 	}
-	// A half-made pair would be asked about; start from nothing.
+	// ssh-keygen would prompt about a partly created pair, so any leftover
+	// files are deleted first.
 	for _, name := range []string{keyFile, keyFile + ".pub"} {
 		if err := s.root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("backup: make the key pair: %w", err)
@@ -455,8 +466,8 @@ func (s *Service) makeKey(ctx context.Context) error {
 	return nil
 }
 
-// PublicKey returns the public half of the service's SSH key, or the empty
-// string while none was made.
+// PublicKey returns the service's SSH public key, or "" if no key pair has
+// been generated.
 func (s *Service) PublicKey() string {
 	body, err := s.root.ReadFile(keyFile + ".pub")
 	if err != nil {
@@ -466,8 +477,8 @@ func (s *Service) PublicKey() string {
 }
 
 // HostKeys returns the host keys recorded at the first connection to each
-// target, as the fingerprints ssh-keygen prints, for an Administrator to
-// compare. A target whose key changes afterwards fails its copy.
+// target, as ssh-keygen fingerprints, for an Administrator to compare. If a
+// target's key changes later, the copy to it fails.
 func (s *Service) HostKeys() []string {
 	body, err := s.root.ReadFile(hostsFile)
 	if err != nil {
@@ -480,7 +491,7 @@ func (s *Service) HostKeys() []string {
 			continue
 		}
 		key, err := base64.StdEncoding.DecodeString(fields[2])
-		// A key starts with its own kind, behind four bytes of length.
+		// A key blob starts with its key type, preceded by a 4-byte length.
 		if kind := fields[1]; err != nil || len(key) < 4+len(kind) || string(key[4:4+len(kind)]) != kind {
 			continue
 		}
@@ -490,10 +501,10 @@ func (s *Service) HostKeys() []string {
 	return list
 }
 
-// Due reports whether the scheduled backup is to run now: the schedule is
-// on, the newest scheduled time has passed without a backup that worked, and
-// a try that failed is long enough ago. A schedule that was just turned on is
-// therefore due at once, which is also its first test.
+// Due reports whether the scheduled backup should run now: the schedule is
+// on, no backup has succeeded since the most recent scheduled time, and any
+// failed attempt is at least retryAfter old. A schedule that was just turned
+// on is therefore due immediately, which also serves as its first test.
 func (s *Service) Due(now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -509,16 +520,15 @@ func (s *Service) Due(now time.Time) bool {
 	if slot.After(now) {
 		slot = slot.AddDate(0, 0, -1)
 	}
-	// Only a failure waits: a backup made by hand a moment before the day's
-	// time does not hold the scheduled one back.
+	// Only a failure delays the next run. A successful manual backup just
+	// before the scheduled time does not postpone the scheduled one.
 	waiting := !s.last.OK && !s.last.At.IsZero() && now.Sub(s.last.At) < retryAfter
 	return s.last.Succeeded.Before(slot) && !waiting
 }
 
-// Run is the one job that does every backup, scheduled or by hand: it
-// writes a snapshot to the file named for the weekday, then copies that file
-// to the destination under the same name. How it went is kept for the page
-// and for the alert.
+// Run performs every backup, scheduled or manual. It writes a snapshot to
+// the file named for the weekday, then copies that file to the destination
+// under the same name. The result is saved for the page and for the alert.
 func (s *Service) Run(ctx context.Context, now time.Time) error {
 	if !s.running.TryLock() {
 		return ErrRunning
@@ -528,8 +538,8 @@ func (s *Service) Run(ctx context.Context, now time.Time) error {
 	settings := s.Settings()
 	name := FileName(now.In(s.zone()))
 	err := s.backUp(ctx, settings, name)
-	// A run that was told to stop, by the service's stop or by a browser that
-	// left, did not fail: nothing is kept of it, and the backup is still due.
+	// A run canceled by a service shutdown or by a browser that disconnected
+	// did not fail. No result is saved, and the backup is still due.
 	if err != nil && ctx.Err() != nil {
 		return err
 	}
@@ -552,9 +562,9 @@ func (s *Service) Run(ctx context.Context, now time.Time) error {
 	return errors.Join(err, jsonErr)
 }
 
-// place is where a snapshot lies at its destination, as someone who goes
-// looking for it would write it: its path in this container, the form scp
-// takes, or the share's path as Windows writes it.
+// place returns a snapshot's location at its destination, in the form a
+// person looking for it would use: its path in this container, the scp
+// target form, or the share path in Windows UNC form.
 func (s *Service) place(settings Settings, name string) string {
 	switch settings.Destination {
 	case SSH:
@@ -565,15 +575,16 @@ func (s *Service) place(settings Settings, name string) string {
 	return s.abs(path.Join(snapshots, name))
 }
 
-// sshTarget is the file on the SSH target, in the account's own folder
-// where the settings name none.
+// sshTarget returns the file on the SSH target. If the settings name no
+// folder, the file goes to the account's home folder.
 func sshTarget(s Settings, name string) string {
 	return s.SSHUser + "@" + s.SSHHost + ":" + path.Join(s.SSHFolder, name)
 }
 
 func (s *Service) backUp(ctx context.Context, settings Settings, name string) error {
-	// VACUUM INTO refuses a file that exists, so the snapshot is written
-	// beside its place and then moved over the one of a week before.
+	// VACUUM INTO refuses to overwrite an existing file, so the snapshot is
+	// written to a temporary file and then renamed over the one from a week
+	// before.
 	fresh := path.Join(snapshots, "new-"+name)
 	if err := s.root.Remove(fresh); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -599,8 +610,8 @@ func (s *Service) backUp(ctx context.Context, settings Settings, name string) er
 	return nil
 }
 
-// program runs a copy from inside the snapshots folder, so that the file to
-// send is named without a path.
+// program runs a copy program in the snapshots folder, so the file to send
+// can be named without a path.
 func (s *Service) program(ctx context.Context, label, program string, args ...string) error {
 	out, err := s.run(ctx, s.abs(snapshots), program, args...)
 	if err != nil {
@@ -609,9 +620,9 @@ func (s *Service) program(ctx context.Context, label, program string, args ...st
 	return nil
 }
 
-// scpArgs is everything scp is started with. It reads no configuration file
-// and offers only the service's own key; the target's host key is recorded
-// at the first connection and has to match from then on.
+// scpArgs returns the complete argument list for scp. It reads no
+// configuration file and offers only the service's own key. The target's
+// host key is recorded at the first connection and must match afterwards.
 func scpArgs(s Settings, name, key, hosts string) []string {
 	return []string{
 		"-B", "-F", "none",
@@ -626,9 +637,9 @@ func scpArgs(s Settings, name, key, hosts string) []string {
 	}
 }
 
-// smbArgs is everything smbclient is started with. It needs no mount, which
-// an unprivileged container could not make. SMB 3 is the oldest protocol it
-// may speak, and the session has to be encrypted.
+// smbArgs returns the complete argument list for smbclient. smbclient needs
+// no mount, which an unprivileged container could not create. The minimum
+// protocol is SMB 3, and the session must be encrypted.
 func smbArgs(s Settings, name, credentials string) []string {
 	args := []string{
 		"//" + s.SMBServer + "/" + s.SMBShare,
@@ -644,7 +655,8 @@ func smbArgs(s Settings, name, credentials string) []string {
 	return append(args, "--command=put "+name)
 }
 
-// tail is the end of what a program wrote, short enough for a page.
+// tail returns the end of a program's output, short enough to show on a
+// page.
 func tail(out []byte) string {
 	text := strings.Join(strings.Fields(string(out)), " ")
 	if len(text) > 400 {
@@ -653,9 +665,9 @@ func tail(out []byte) string {
 	return strings.ToValidUTF8(text, "?")
 }
 
-// discard removes what a snapshot that failed had written, which SQLite
-// leaves where it is: guests' details in a file that is no backup. It
-// returns the snapshot's error.
+// discard deletes the partial file of a failed snapshot. SQLite leaves such
+// a file in place, and it holds guests' details without being a usable
+// backup. discard returns the snapshot's error.
 func (s *Service) discard(name string, err error) error {
 	if gone := s.root.Remove(name); gone != nil && !errors.Is(gone, fs.ErrNotExist) {
 		return errors.Join(err, gone)
@@ -663,8 +675,8 @@ func (s *Service) discard(name string, err error) error {
 	return err
 }
 
-// Download takes a fresh snapshot and returns it as an open file without a
-// name: it is gone once it is closed.
+// Download takes a new snapshot and returns it as an open, already deleted
+// file, so it is gone once it is closed.
 func (s *Service) Download(ctx context.Context) (*os.File, error) {
 	name := path.Join(snapshots, "download-"+rand.Text()+".db")
 	if err := s.snapshot(ctx, s.abs(name)); err != nil {

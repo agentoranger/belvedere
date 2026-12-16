@@ -12,8 +12,8 @@ import (
 	"testing"
 )
 
-// challenged loads the page as a browser without the cookie does, and
-// returns the challenge the page came with.
+// challenged loads the page as a browser without the cookie would, and
+// returns the challenge embedded in the page.
 func (f *fixture) challenged() string {
 	f.t.Helper()
 	_, page, _ := f.get("/", "")
@@ -24,9 +24,9 @@ func (f *fixture) challenged() string {
 	return found[1]
 }
 
-// A tablet's browser holds a key. Its public half comes with the code that
-// enrolls the tablet, and a signature gets the tablet a new cookie when the
-// one it had is gone.
+// A tablet's browser holds a key pair. The public key is sent with the
+// enrollment code, and a signature gets the tablet a new cookie when it has
+// lost the old one.
 func TestATabletsKeyBringsItsCookieBack(t *testing.T) {
 	f := setup(t)
 	public, private, err := ed25519.GenerateKey(nil)
@@ -54,7 +54,7 @@ func TestATabletsKeyBringsItsCookieBack(t *testing.T) {
 		}
 		return cookies[0].Value, k.Key
 	}
-	// A key that is none is left out, and the tablet is enrolled all the same.
+	// An invalid key is ignored, and the tablet is still enrolled.
 	if _, kept := enroll("No key", "not a key"); kept != nil {
 		t.Errorf("a key that is none was kept: %x", kept)
 	}
@@ -82,8 +82,8 @@ func TestATabletsKeyBringsItsCookieBack(t *testing.T) {
 		t.Fatalf("a refused answer ended the tablet's token: %+v, %v", k, err)
 	}
 
-	// The key's own signature: a new cookie for the same kiosk, and the end
-	// of the one it had.
+	// A valid signature with the kiosk's key: a new cookie for the same
+	// kiosk, and the old cookie stops working.
 	w := answer(public, private, challenge)
 	cookies := w.Result().Cookies()
 	if w.Code != http.StatusNoContent || len(cookies) != 1 {
@@ -106,11 +106,11 @@ func TestATabletsKeyBringsItsCookieBack(t *testing.T) {
 		t.Errorf("the log does not name the kiosk that got its cookie back: %s", f.logs)
 	}
 
-	// A minute later the challenge is no longer good.
+	// A minute later the challenge has expired.
 	f.now = f.now.Add(challengeLife)
 	refused("a challenge of a minute ago", answer(public, private, challenge), http.StatusBadRequest)
 
-	// A revoked kiosk's key is nobody's.
+	// A revoked kiosk's key no longer belongs to any kiosk.
 	if err := f.store.RevokeKiosk(t.Context(), 3, f.now); err != nil {
 		t.Fatal(err)
 	}

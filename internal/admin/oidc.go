@@ -22,8 +22,9 @@ const (
 	loginLife     = 10 * time.Minute
 )
 
-// notSignedIn answers a sign-in through Entra ID that came to no session:
-// the sign-in page, with why, as a sign-in with a password is refused.
+// notSignedIn responds to an Entra ID sign-in that did not produce a
+// session. It shows the sign-in page with the reason, in the same way as a
+// rejected password sign-in.
 func (h *Handler) notSignedIn(w http.ResponseWriter, r *http.Request, code int, why string) {
 	h.reply(w, r, code, "login", store.User{}, loginPage{Microsoft: h.microsoft()}, why)
 }
@@ -33,15 +34,15 @@ func (h *Handler) providerDown(w http.ResponseWriter, r *http.Request, err error
 	h.notSignedIn(w, r, http.StatusServiceUnavailable, "Microsoft sign-in is unavailable. Try again later or sign in with a local account.")
 }
 
-// sourceOff answers a sign-in through Entra ID while that source is off.
+// sourceOff responds to an Entra ID sign-in while that source is disabled.
 func (h *Handler) sourceOff(w http.ResponseWriter, r *http.Request) {
 	web.Note(r.Context(), slog.String("refused", "sign-in through Entra ID is off"))
 	h.notSignedIn(w, r, http.StatusNotFound, "Microsoft sign-in is disabled.")
 }
 
-// login starts the sign-in through Entra ID. The state, the nonce and the
-// PKCE verifier of this one sign-in ride in a short-lived cookie that only
-// this browser holds.
+// login starts an Entra ID sign-in. The state, the nonce and the PKCE
+// verifier of this sign-in are stored in a short-lived cookie that only
+// this browser has.
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	l := auth.NewLogin()
 	target, err := h.sources.AuthCodeURL(r.Context(), l)
@@ -57,16 +58,15 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, target, http.StatusFound)
 }
 
-// refuse ends a sign-in that did not check out. The page says little; the
-// log line says which check failed.
+// refuse ends a sign-in that failed validation. The page gives little
+// detail; the log line records which check failed.
 func (h *Handler) refuse(w http.ResponseWriter, r *http.Request, why string) {
 	web.Note(r.Context(), slog.String("refused", why))
 	h.notSignedIn(w, r, http.StatusBadRequest, "The sign-in was interrupted or timed out. Sign in again.")
 }
 
-// callback finishes the sign-in through Entra ID: it validates the state,
-// has the code redeemed for an identity with a role, and only then makes a
-// session.
+// callback completes an Entra ID sign-in: it validates the state, redeems
+// the code for an identity with a role, and only then creates a session.
 func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	parts := strings.Split(web.Cookie(r, loginCookie), ".")
@@ -121,15 +121,15 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	h.begin(w, r, user)
 }
 
-// noteJoined writes down the row that went when a sign-in showed two rows
-// to be one person.
+// noteJoined logs the ID of the user row that was removed when a sign-in
+// showed that two rows belonged to the same person.
 func noteJoined(ctx context.Context, joined int64) {
 	if joined != 0 {
 		web.Note(ctx, slog.Int64("joined_user", joined))
 	}
 }
 
-// roleOf is the role a source gave.
+// roleOf returns the role that a sign-in source assigned.
 func roleOf(id auth.Identity) string {
 	if id.Administrator {
 		return store.RoleAdministrator
@@ -137,11 +137,13 @@ func roleOf(id auth.Identity) string {
 	return store.RoleHost
 }
 
-// logout ends the session here and leads to the sign-in page. It does not
-// sign the admin out of the provider, which other applications share.
+// logout ends the local session and redirects to the sign-in page. It does
+// not sign the admin out of the identity provider, which other
+// applications share.
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	if id := web.Cookie(r, sessionCookie); id != "" {
-		// Whose session it was, for the log: a look that is no use of it.
+		// Look up the session's user for the log, without counting the
+		// lookup as session activity.
 		if user, err := h.store.Watching(r.Context(), id, h.now()); err == nil {
 			web.Note(r.Context(), slog.String("admin", user.Name), slog.Int64("user", user.ID))
 		}

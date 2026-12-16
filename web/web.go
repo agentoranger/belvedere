@@ -1,6 +1,6 @@
 // Package web holds the frontend: hand-written HTML templates, CSS and
 // JavaScript, and the icon library, with no third-party code and no build
-// step. The binary embeds them, so a release is one file.
+// step. The binary embeds them, so a release is a single file.
 package web
 
 import (
@@ -12,24 +12,25 @@ import (
 	"sync"
 )
 
-// Files holds three folders: "static", served as it is under the build's
-// version, "templates", the html/template files of the pages, and "icons",
-// the icon library's one sprite. The library's list is its test's to read.
+// Files holds three folders: "static", served unchanged under the build's
+// version; "templates", the html/template files of the pages; and "icons",
+// the icon library's single sprite. Only the test reads the library's
+// manifest, so it is not embedded.
 //
 //go:embed static templates icons/desk.svg
 var Files embed.FS
 
 var symbol = regexp.MustCompile(`<symbol id="desk-([a-z0-9-]+)" viewBox="0 0 32 32">(.*?)</symbol>`)
 
-// icons reads the sprite once: each symbol's drawing by its name.
+// icons reads the sprite once and returns each symbol's drawing by name.
 var icons = sync.OnceValues(func() (map[string]template.HTML, error) {
 	sprite, err := Files.ReadFile("icons/desk.svg")
 	if err != nil {
 		return nil, err
 	}
-	// The library sets a fill's strength in a style attribute, which the
-	// pages' content security policy does not allow anywhere. The same
-	// value works as the attribute of that name.
+	// The library sets a fill's opacity in a style attribute, which the
+	// pages' content security policy does not allow. The same value works
+	// as an opacity attribute.
 	drawn := strings.ReplaceAll(string(sprite), `style="opacity:var(--desk-tint, .15)"`, `opacity="var(--desk-tint, .15)"`)
 	set := map[string]template.HTML{}
 	for _, found := range symbol.FindAllStringSubmatch(drawn, -1) {
@@ -38,11 +39,12 @@ var icons = sync.OnceValues(func() (map[string]template.HTML, error) {
 	return set, nil
 })
 
-// Icon returns one icon of the library, to be written into a page as it
-// is. It is drawn in the colors of the page's theme, through the three
-// custom properties the library reads, and it says nothing to a screen
-// reader: the words beside it do. A name the library lacks is an error,
-// which stops the page that asked for it from being shown wrong.
+// Icon returns one icon from the library, ready to be written into a page
+// unchanged. It is drawn in the colors of the page's theme, through the
+// three custom properties the library reads, and it is hidden from screen
+// readers: the text beside it carries the meaning. A name the library
+// lacks is an error, so that the page that requested it fails instead of
+// rendering incorrectly.
 func Icon(name string) (template.HTML, error) {
 	set, err := icons()
 	if err != nil {

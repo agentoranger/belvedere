@@ -13,14 +13,16 @@ import (
 	"github.com/agentoranger/belvedere/internal/settings"
 )
 
-// sendMedia uploads a file to a place as the Appearance page's form does.
+// sendMedia uploads a file to a media slot, as the Appearance page's form
+// does.
 func (f *fixture) sendMedia(session map[string]string, slot string, file []byte) *httptest.ResponseRecorder {
 	f.t.Helper()
 	return f.sendForm(MediaPath, session, field("slot", slot), fileNamed("upload.exe", file))
 }
 
-// sendBackground sends the background's one form: the choice and, where
-// file is not nil, a file in its field, which is otherwise left empty.
+// sendBackground submits the single background form: the background choice,
+// the color, and the file field, which holds file when file is not nil and
+// is empty otherwise.
 func (f *fixture) sendBackground(session map[string]string, mode, color string, file []byte) *httptest.ResponseRecorder {
 	f.t.Helper()
 	name := ""
@@ -47,7 +49,7 @@ func TestTheTabletsFirstPageFromTheAppearancePage(t *testing.T) {
 	}
 	look := f.settings.Get().Look
 
-	// A welcome message is set, shown again, and unset.
+	// A welcome message is saved, shown in the form, and removed.
 	w := f.request("POST", "/admin/appearance/welcome", session, url.Values{"welcome": {"  Good to   see you. "}})
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `name="welcome" value="Good to see you."`) || f.settings.Get().Welcome != "Good to see you." {
 		t.Errorf("a welcome message: %d %q", w.Code, f.settings.Get().Welcome)
@@ -64,8 +66,8 @@ func TestTheTabletsFirstPageFromTheAppearancePage(t *testing.T) {
 		t.Errorf("no welcome message: %d %q", w.Code, f.settings.Get().Welcome)
 	}
 
-	// A logo is kept whatever the browser called it, shown on the page,
-	// and served as an image that can run nothing.
+	// A logo is stored regardless of the file name the browser sent, shown
+	// on the page, and served as an image that cannot run scripts.
 	look = f.settings.Get().Look
 	w = f.sendMedia(session, media.Logo, []byte(testLogo))
 	body := w.Body.String()
@@ -85,7 +87,7 @@ func TestTheTabletsFirstPageFromTheAppearancePage(t *testing.T) {
 		t.Errorf("the change was not logged: %s", f.logs)
 	}
 
-	// What is not a logo, and a place that is none, change nothing.
+	// An invalid file, and an unknown slot, change nothing.
 	for _, test := range []struct {
 		slot, want string
 		file       []byte
@@ -105,23 +107,25 @@ func TestTheTabletsFirstPageFromTheAppearancePage(t *testing.T) {
 		t.Errorf("a refused file was kept: %+v", now)
 	}
 
-	// The background has one form and one button: a file that is chosen in
-	// it is kept and shown whatever the choice beside it says, and the
-	// page then plays a video.
+	// The background has one form with one button. A file selected in it
+	// is stored and used whatever background choice is selected beside it,
+	// and the page then plays the video.
 	video := append([]byte("\x1a\x45\xdf\xa3\x9fB\x82\x84webm"), make([]byte, 100)...)
 	w = f.sendBackground(session, "none", "#000000", video)
 	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, `<video src="/media/background-`) || !strings.Contains(body, "Background uploaded.") ||
 		strings.Count(body, "<button") != strings.Count(page, "<button")+1 || f.settings.Get().Background != settings.BackgroundMedia {
 		t.Errorf("a video: %d", w.Code)
 	}
-	// Without a file the same form saves the choice, and the file stays.
+	// Without a file the same form saves the choice, and the stored file is
+	// kept.
 	if w := f.sendBackground(session, "none", "", nil); w.Code != http.StatusOK || f.settings.Get().Background != settings.BackgroundNone || !f.settings.Get().Media.Background.Video {
 		t.Errorf("no background, by the form: %d", w.Code)
 	}
 	if w := f.sendBackground(session, "media", "", nil); w.Code != http.StatusOK || f.settings.Get().Background != settings.BackgroundMedia {
 		t.Errorf("the file again, by the form: %d", w.Code)
 	}
-	// A form that ends inside its file is the browser's doing, said in words.
+	// A truncated multipart body comes from the browser, and the page shows
+	// a plain error message.
 	for _, path := range []string{MediaPath, BackgroundPath} {
 		cut := "--x\r\nContent-Disposition: form-data; name=\"slot\"\r\n\r\nlogo\r\n--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.svg\"\r\n\r\n<svg"
 		w := f.request("POST", path, session, nil, func(r *http.Request) {
@@ -132,12 +136,12 @@ func TestTheTabletsFirstPageFromTheAppearancePage(t *testing.T) {
 			t.Errorf("a form cut off in its file, to %s: %d", path, w.Code)
 		}
 	}
-	// More than the route lets through is said in words.
+	// An upload over the route's size limit gets a plain error message.
 	if w := f.sendBackground(session, "media", "", make([]byte, 3<<20)); w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "exceeds the maximum size of 64 MB") {
 		t.Errorf("an upload over the limit: %d", w.Code)
 	}
 
-	// The background is a choice of three, and the upload chose the file.
+	// The background has three choices, and the upload selected the file.
 	if now := f.settings.Get(); now.Background != settings.BackgroundMedia {
 		t.Errorf("after the upload the background is %q", now.Background)
 	}
@@ -155,7 +159,7 @@ func TestTheTabletsFirstPageFromTheAppearancePage(t *testing.T) {
 		t.Errorf("the file as the background again: %d", w.Code)
 	}
 
-	// Removed, the logo is gone from the page and from its address.
+	// A removed logo disappears from the page, and its URL returns 404.
 	w = f.request("POST", "/admin/appearance/media/remove", session, url.Values{"slot": {media.Logo}})
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "File removed.") || strings.Contains(w.Body.String(), address[1]) {
 		t.Errorf("removing the logo: %d", w.Code)

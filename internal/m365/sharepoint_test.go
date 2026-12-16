@@ -8,10 +8,9 @@ import (
 	"github.com/agentoranger/belvedere/internal/oidctest"
 )
 
-// A list is found by its site's address and its own name, with its columns,
-// and an item of it by its title. An item is made with the values of its
-// columns and changed by the ones named, with no more than a grant to write
-// on the one site.
+// A list is found, with its columns, by its site URL and its name, and an
+// item is found by its title. An item is created with its column values and
+// updated by the named columns, with only a write grant on the one site.
 func TestAListIsFoundAndItsItemsAreMadeAndChanged(t *testing.T) {
 	ctx := t.Context()
 	f := setup(t, true)
@@ -23,7 +22,7 @@ func TestAListIsFoundAndItsItemsAreMadeAndChanged(t *testing.T) {
 	root := &oidctest.Site{Host: "example.sharepoint.com", Grant: "read", Lists: []*oidctest.SiteList{{Name: "Visitor Log"}}}
 	other := &oidctest.Site{Host: "example.sharepoint.com", Path: "/sites/hr", Lists: []*oidctest.SiteList{{Name: "Visitor Log"}}}
 	f.provider.Sites = []*oidctest.Site{desk, root, other}
-	// The columns come a page at a time.
+	// Graph returns the columns in pages.
 	f.provider.PageSize = 3
 
 	list, columns, err := f.service.FindList(ctx, " https://example.sharepoint.com/sites/Front%20Desk/ ", " visitor log ")
@@ -42,7 +41,7 @@ func TestAListIsFoundAndItsItemsAreMadeAndChanged(t *testing.T) {
 		t.Errorf("the root site's list: %+v, %v", at, err)
 	}
 
-	// An item is looked for by its title, which may hold a quote.
+	// An item is looked up by its title, which may contain a quote.
 	const title = "01JD's-visit"
 	if item, err := f.service.ListItem(ctx, list, title); err != nil || item != "" {
 		t.Fatalf("an item that is not there: %q, %v", item, err)
@@ -69,7 +68,7 @@ func TestAListIsFoundAndItsItemsAreMadeAndChanged(t *testing.T) {
 		t.Errorf("SharePoint took %+v", wrote)
 	}
 
-	// What SharePoint refuses is refused as it words it.
+	// A request SharePoint rejects returns SharePoint's own error code.
 	for name, call := range map[string]func() error{
 		"a column the list lacks": func() error { return f.service.SetListItem(ctx, list, item, map[string]any{"Company": "Acme"}) },
 		"a value of another kind": func() error { return f.service.SetListItem(ctx, list, item, map[string]any{"KioskID": "seven"}) },
@@ -91,7 +90,7 @@ func TestAListIsFoundAndItsItemsAreMadeAndChanged(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	// A grant to read writes nothing.
+	// A read grant does not allow writes.
 	read, _, err := f.service.FindList(ctx, "https://example.sharepoint.com", "Visitor Log")
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +98,7 @@ func TestAListIsFoundAndItsItemsAreMadeAndChanged(t *testing.T) {
 	if err := f.service.AddListItem(ctx, read, map[string]any{"Title": "x"}); refused(err) != "accessDenied" {
 		t.Errorf("an item for a site the registration only reads: %v", err)
 	}
-	// Without the permission no site is reached.
+	// Without the permission, no site is accessible.
 	f.provider.Permissions = nil
 	f.service.forget()
 	if _, _, err := f.service.FindList(ctx, "https://example.sharepoint.com", "Visitor Log"); refused(err) != "Authorization_RequestDenied" {
@@ -108,7 +107,8 @@ func TestAListIsFoundAndItsItemsAreMadeAndChanged(t *testing.T) {
 	f.provider.Permissions = []string{SitesSelected}
 	f.service.forget()
 
-	// What names no site, no list and no item asks SharePoint nothing.
+	// An invalid site, list or item is rejected without a request to
+	// SharePoint.
 	asked := f.provider.Asked("sharepoint")
 	for name, address := range map[string]string{
 		"no scheme": "example.sharepoint.com/sites/desk", "plain": "http://example.sharepoint.com", "a port": "https://example.sharepoint.com:8443",
@@ -133,7 +133,7 @@ func TestAListIsFoundAndItsItemsAreMadeAndChanged(t *testing.T) {
 		t.Errorf("SharePoint was asked %d times for what names nothing", now-asked)
 	}
 
-	// SharePoint that is away is no refusal.
+	// An unreachable SharePoint is unavailable, not a rejection.
 	f.provider.Down = true
 	if _, err := f.service.ListItem(ctx, list, title); !errors.Is(err, ErrUnavailable) || refused(err) != "" {
 		t.Errorf("SharePoint that is away: %v", err)

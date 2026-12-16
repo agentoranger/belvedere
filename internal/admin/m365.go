@@ -15,59 +15,61 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// registrationPage is the page of the one registration with Microsoft 365.
-// It never holds a key: a certificate is public, and that is all of the
-// credential a page shows.
+// registrationPage is the page for the single Microsoft 365 app
+// registration. It never contains a private key: a certificate is public,
+// and it is the only part of the credential that a page shows.
 type registrationPage struct {
 	m365.Settings
-	// Redirect is the address to register for the sign-in, and empty while
+	// Redirect is the redirect URL to register for sign-in, or empty while
 	// the installation has no public address.
 	Redirect string
-	// Active is the certificate the registration proves itself with, and
-	// Next the one that waits to take its place.
+	// Active is the certificate the registration authenticates with. Next
+	// is the pending certificate that will replace it.
 	Active, Next *proof
-	// Checked is when Microsoft last gave the registration a token, and
-	// empty while it has not since the service started. Unnamed is a token
-	// that did not say what the registration was granted.
+	// Checked is the time Microsoft last issued the registration a token,
+	// or empty if it has not done so since the service started. Unnamed
+	// marks a token that did not list the registration's granted
+	// permissions.
 	Checked string
 	Unnamed bool
 	// Permissions are the application permissions this installation uses,
-	// and after them the ones the registration holds beyond those.
+	// followed by any additional ones the registration has.
 	Permissions []permission
-	// HasTeams is false for a cloud whose Teams address is not entered.
+	// HasTeams is false for a cloud whose Teams URL is not entered.
 	HasTeams bool
-	// Portal and TeamsAdmin are Microsoft's two admin centers in the
-	// registration's cloud, and empty for a cloud this service does not
-	// know them of.
+	// Portal and TeamsAdmin are the URLs of Microsoft's two admin centers
+	// in the registration's cloud, or empty for a cloud for which this
+	// service does not know them.
 	Portal, TeamsAdmin string
 }
 
 // portals are the Microsoft Entra admin center and the Teams admin center
-// of each cloud Microsoft runs. Nothing here calls them: they are where the
-// page's steps send an Administrator.
+// of each Microsoft cloud. The service never calls them: the page's
+// instructions link an Administrator to them.
 var portals = map[string][2]string{
 	m365.Commercial: {"https://entra.microsoft.com", "https://admin.teams.microsoft.com"},
 	m365.GCCHigh:    {"https://entra.microsoft.us", "https://admin.teams.microsoft.us"},
 }
 
-// proof is a certificate of the registration in the page's words.
+// proof is a certificate of the registration, formatted for the page.
 type proof struct {
 	Until       string
 	Days        int
 	Fingerprint string
 }
 
-// permission is one application permission of Microsoft Graph: the feature
-// that uses it, what it reaches, and how the registration stands with it.
-// Wrong marks the two states an Administrator acts on, Missing and Remove.
+// permission is one Microsoft Graph application permission: the feature
+// that uses it, what it grants access to, and its state on the
+// registration. Wrong marks the two states that need an Administrator's
+// action, Missing and Remove.
 type permission struct {
 	Name, By, For, State string
 	Wrong                bool
 }
 
-// graphUses is every application permission of Microsoft Graph that a
-// feature of this installation asks for: the least each needs. What a
-// registration holds beyond these, the page calls too much.
+// graphUses lists every Microsoft Graph application permission that a
+// feature of this installation requests: the minimum each feature needs.
+// The page flags any other permission the registration has as excessive.
 var graphUses = []struct {
 	name, what, feature string
 	on                  func(*Handler) bool
@@ -77,9 +79,9 @@ var graphUses = []struct {
 	{m365.SitesSelected, "The one SharePoint site it is granted", "SharePoint visitor log", (*Handler).listOn},
 }
 
-// tooMuch is what a permission reaches that nothing here uses and that a
-// registration is likely to have been given for something this
-// installation does another way.
+// tooMuch describes what each unused permission grants access to. These
+// are permissions a registration is likely to have been given for
+// something this installation does another way.
 var tooMuch = map[string]string{
 	"Mail.Send":             "Every mailbox in the tenant",
 	m365.TeamsActivitySend:  "The Teams activity feed of every user",
@@ -155,15 +157,16 @@ func (h *Handler) registrationPage(w http.ResponseWriter, r *http.Request, user 
 	h.render(w, r, "m365", user, h.registrationData(h.m365.Settings()))
 }
 
-// registrationSaid asks Microsoft for a token now and says what came of
-// it, in words for the page. Its second answer is whether Microsoft took
-// the registration.
+// registrationSaid requests a token from Microsoft now and returns the
+// result as text for the page. The second result reports whether Microsoft
+// accepted the registration.
 func (h *Handler) registrationSaid(r *http.Request) (string, bool) {
 	err := h.m365.Check(r.Context())
 	refused, isRefused := errors.AsType[*m365.Refused](err)
 	switch {
 	case isRefused:
-		// A refused token names the registration and nobody else.
+		// The detail of a rejected token request identifies only the
+		// registration, not any person.
 		web.Note(r.Context(), slog.String("m365_error", err.Error()), slog.String("m365_detail", refused.Detail))
 	case err != nil:
 		web.Note(r.Context(), slog.String("m365_error", err.Error()))
@@ -181,9 +184,9 @@ func (h *Handler) registrationSaid(r *http.Request) (string, bool) {
 	return "Connection failed: Microsoft did not respond. The settings are saved, and the connection is retried at the next use.", false
 }
 
-// answerRegistration answers an action of the page with the page, and with
-// what Microsoft says of the registration as it is now, where it can be
-// asked.
+// answerRegistration responds to an action on the page with the page and,
+// when the registration is complete enough to test, Microsoft's current
+// response to it.
 func (h *Handler) answerRegistration(w http.ResponseWriter, r *http.Request, user store.User, done string) {
 	code, said := http.StatusOK, []string{done}
 	if _, _, ready := h.m365.Registration(); ready {
@@ -195,10 +198,10 @@ func (h *Handler) answerRegistration(w http.ResponseWriter, r *http.Request, use
 	h.reply(w, r, code, "m365", user, h.registrationData(h.m365.Settings()), strings.TrimSpace(strings.Join(said, " ")))
 }
 
-// saveRegistration stores the cloud, the tenant and the application, and
-// then asks Microsoft for a token, so that the Administrator learns now
-// whether they lead anywhere. A registration Microsoft does not take is
-// stored all the same: it may be the certificate that is not uploaded yet.
+// saveRegistration saves the cloud, the tenant and the application, then
+// requests a token from Microsoft so that the Administrator learns at once
+// whether they work. A registration that Microsoft rejects is saved
+// anyway: the cause may be a certificate that is not uploaded yet.
 func (h *Handler) saveRegistration(w http.ResponseWriter, r *http.Request, user store.User) {
 	settings := m365.Settings{Cloud: formValue(r, "cloud"), Tenant: formValue(r, "tenant"), ClientID: formValue(r, "client"), Login: formValue(r, "login"), Graph: formValue(r, "graph"), Teams: formValue(r, "teams")}
 	web.Note(r.Context(), slog.String("m365", "save"), slog.String("cloud", settings.Cloud))
@@ -216,7 +219,7 @@ func (h *Handler) saveRegistration(w http.ResponseWriter, r *http.Request, user 
 	h.answerRegistration(w, r, user, "Settings saved.")
 }
 
-// checkRegistration is the page's Check button.
+// checkRegistration handles the page's Check button.
 func (h *Handler) checkRegistration(w http.ResponseWriter, r *http.Request, user store.User) {
 	web.Note(r.Context(), slog.String("m365", "check"))
 	words, taken := h.registrationSaid(r)
@@ -227,8 +230,8 @@ func (h *Handler) checkRegistration(w http.ResponseWriter, r *http.Request, user
 	h.reply(w, r, code, "m365", user, h.registrationData(h.m365.Settings()), words)
 }
 
-// makeProof makes the registration's certificate, or the one that takes
-// over from it. The key takes a moment.
+// makeProof generates the registration's certificate, or its replacement.
+// Generating the key takes a moment.
 func (h *Handler) makeProof(w http.ResponseWriter, r *http.Request, user store.User) {
 	bePatient(w)
 	web.Note(r.Context(), slog.String("m365", "certificate"))
@@ -241,7 +244,7 @@ func (h *Handler) makeProof(w http.ResponseWriter, r *http.Request, user store.U
 		"Certificate generated. Download it, upload it to the app registration, then test the connection.")
 }
 
-// dropProof discards the certificate that waits to take over.
+// dropProof discards the pending replacement certificate.
 func (h *Handler) dropProof(w http.ResponseWriter, r *http.Request, user store.User) {
 	web.Note(r.Context(), slog.String("m365", "discard the next certificate"))
 	if err := h.m365.DropNext(); err != nil {
@@ -252,8 +255,8 @@ func (h *Handler) dropProof(w http.ResponseWriter, r *http.Request, user store.U
 	h.reply(w, r, http.StatusOK, "m365", user, h.registrationData(h.m365.Settings()), "Pending certificate discarded.")
 }
 
-// downloadProof hands out the certificate to upload to the registration:
-// the one that waits, else the one in use.
+// downloadProof serves the certificate to upload to the registration: the
+// pending one if there is one, otherwise the one in use.
 func (h *Handler) downloadProof(w http.ResponseWriter, r *http.Request, user store.User) {
 	file := h.m365.Upload()
 	if file == nil {
@@ -265,9 +268,9 @@ func (h *Handler) downloadProof(w http.ResponseWriter, r *http.Request, user sto
 	_, _ = w.Write(file)
 }
 
-// downloadTeamsApp hands out the package to upload to the tenant's Teams.
-// The three links its manifest has to carry lead to this installation's
-// public address, and to the project's page while there is none.
+// downloadTeamsApp serves the app package to upload to the tenant's Teams.
+// The three links that its manifest requires point to this installation's
+// public address, or to the project's page while there is none.
 func (h *Handler) downloadTeamsApp(w http.ResponseWriter, r *http.Request, user store.User) {
 	now := h.settings.Get()
 	site := "https://github.com/agentoranger/belvedere"

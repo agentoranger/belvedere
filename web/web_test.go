@@ -10,8 +10,8 @@ import (
 	"testing"
 )
 
-// Every icon the library's list names can be written into a page, and none
-// carries what the content security policy would refuse.
+// Every icon in the library's manifest can be written into a page, and no
+// icon contains anything the content security policy would block.
 func TestEveryIconOfTheLibrary(t *testing.T) {
 	list, err := os.ReadFile("icons/manifest.json")
 	if err != nil {
@@ -47,8 +47,8 @@ func TestEveryIconOfTheLibrary(t *testing.T) {
 	}
 }
 
-// Every icon a template names is one the library has. A name it lacks would
-// stop the page that asked for it, for whoever got there first.
+// Every icon a template names exists in the library. A missing name would
+// make the page that uses it fail for the first person who opens it.
 func TestEveryIconATemplateNamesIsThere(t *testing.T) {
 	pages, err := fs.Glob(Files, "templates/*.html")
 	if err != nil || len(pages) == 0 {
@@ -68,8 +68,8 @@ func TestEveryIconATemplateNamesIsThere(t *testing.T) {
 	}
 }
 
-// What an action came to is the layout's to say, once for every staff page:
-// a page that printed a notice of its own would be a second way.
+// Only the layout shows the result of an action, once for every staff page.
+// A page that printed its own notice would be a second way of doing it.
 func TestOnlyTheLayoutSaysWhatAnActionCameTo(t *testing.T) {
 	pages, err := fs.Glob(Files, "templates/admin_*.html")
 	if err != nil || len(pages) == 0 {
@@ -89,13 +89,13 @@ func TestOnlyTheLayoutSaysWhatAnActionCameTo(t *testing.T) {
 	}
 }
 
-// Each page's script is one module with a budget: the kiosk page's, the
-// staff pages', and that of the page a device gets before it is enrolled,
-// which keeps the tablet's key. The budget counts lines of code. Comment
-// lines and blank lines are free, so that explaining the code never competes
-// with writing it, and no line is wider than 100 characters, so that the
+// Each page's script is one module with a size budget: the kiosk page's,
+// the staff pages', and the script of the enrollment page, which manages
+// the tablet's key. The budget counts lines of code. Comment lines and
+// blank lines do not count, so that explaining the code never competes
+// with writing it. No line may be wider than 100 characters, so that the
 // budget cannot be met by packing lines. A script that outgrows its budget
-// is a sign that the design went wrong; the answer is not a higher number.
+// is a sign of a design problem; the fix is not a higher number.
 func TestTheScriptsKeepToTheirBudgets(t *testing.T) {
 	for name, budget := range map[string]int{"kiosk.js": 320, "admin.js": 110, "device.js": 50} {
 		text, err := Files.ReadFile("static/" + name)
@@ -114,11 +114,12 @@ func TestTheScriptsKeepToTheirBudgets(t *testing.T) {
 		if code > budget {
 			t.Errorf("%s has %d lines of code, over its budget of %d", name, code, budget)
 		}
-		// The count takes a comment to be a line that starts with two slashes.
+		// The count treats only a line that starts with two slashes as a
+		// comment.
 		if strings.Contains(string(text), "/*") {
 			t.Errorf("%s holds a block comment, which the budget would count as code", name)
 		}
-		// A module asks for nothing from anywhere but the service itself.
+		// A module loads nothing from anywhere except the service itself.
 		for _, banned := range []string{"import(", "https://", "http://", "eval(", "innerHTML", "document.write"} {
 			if strings.Contains(string(text), banned) {
 				t.Errorf("%s holds %q", name, banned)
@@ -127,10 +128,11 @@ func TestTheScriptsKeepToTheirBudgets(t *testing.T) {
 	}
 }
 
-// The application's own drawings hold shapes and nothing a page's policy
-// would refuse. The picture of the sign-in page paints its ground past its
-// own edges, which is why the stylesheet names no color for the half it
-// stands in, and leaves it to the browser to lay it in the middle.
+// The application's own SVG drawings contain only shapes, and nothing a
+// page's content security policy would block. The sign-in page's picture
+// paints its background beyond its own edges. That is why the stylesheet
+// sets no color for the half of the page the picture is in, and leaves the
+// browser to center it.
 func TestTheApplicationsDrawings(t *testing.T) {
 	drawings, err := fs.Glob(Files, "static/*.svg")
 	if err != nil || len(drawings) != 5 {
@@ -157,9 +159,9 @@ func TestTheApplicationsDrawings(t *testing.T) {
 	}
 }
 
-// The stylesheets are written for the browsers of today, without a vendor's
-// prefix, but for the one the design names: the tablet's tap highlight, which
-// no standard property takes away.
+// The stylesheets are written for current browsers, without vendor
+// prefixes, except for the one the design names: the tablet's tap
+// highlight, which no standard property removes.
 func TestTheStylesheetsCarryNoVendorPrefix(t *testing.T) {
 	prefixed := regexp.MustCompile(`-(?:webkit|moz|ms|o|apple)-[a-z-]+`)
 	for name, allowed := range map[string][]string{"admin.css": nil, "kiosk.css": {"-webkit-tap-highlight-color"}} {

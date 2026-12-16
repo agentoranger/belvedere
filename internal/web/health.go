@@ -9,9 +9,9 @@ import (
 	"sync"
 )
 
-// The alert codes. An alert is a code in the health route, a banner on every
-// admin page, and an error in the log, and a change of their list is mailed
-// to the alerts address where there is one.
+// The alert codes. An alert appears as a code in the health route, a banner
+// on every admin page, and an error in the log. When the list of raised
+// alerts changes, it is emailed to the alerts address, if one is set.
 const (
 	ChainBroken         = "chain_broken"
 	UpdateFailed        = "update_failed"
@@ -19,23 +19,25 @@ const (
 	BackupFailed        = "backup_failed"
 	DefaultPassword     = "default_password"
 	DirectoryFailed     = "directory_failed"
-	// The certificate of the registration with Microsoft 365, which is not
-	// the one the web server serves.
+	// The certificate of the Microsoft 365 app registration, which is not
+	// the certificate the web server serves.
 	M365CertificateExpiring = "m365_certificate_expiring"
-	// A message could not be sent, and none leaves until that is put right.
+	// An email could not be sent, and no email is sent until the problem is
+	// fixed.
 	MailFailed = "mail_failed"
-	// A notification could not be sent to Teams, and none leaves until that
-	// is put right.
+	// A notification could not be sent to Teams, and no notification is
+	// sent until the problem is fixed.
 	TeamsFailed = "teams_failed"
-	// The collector the log is forwarded to has taken no line for longer
-	// than an installation waits.
+	// The syslog collector that receives the forwarded log has accepted no
+	// line for five minutes.
 	SyslogFailed = "syslog_failed"
-	// SharePoint did not take a visit for its visitor log, and takes none
-	// until that is put right.
+	// SharePoint rejected a visit for its visitor log, and accepts none
+	// until the problem is fixed.
 	SharePointFailed = "sharepoint_failed"
 )
 
-// Alerts is the set of alerts that are raised now. The zero value is ready.
+// Alerts is the set of currently raised alerts. The zero value is ready to
+// use.
 type Alerts struct {
 	mu     sync.Mutex
 	raised map[string]bool
@@ -55,7 +57,7 @@ func (a *Alerts) Set(code string, raised bool) {
 	}
 }
 
-// List returns the raised alerts in a fixed order, and never nil.
+// List returns the raised alerts in a fixed order. It never returns nil.
 func (a *Alerts) List() []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -67,19 +69,20 @@ func (a *Alerts) List() []string {
 	return list
 }
 
-// HealthPattern is the pattern of the one status route.
+// HealthPattern is the pattern of the health route, the only status route.
 const HealthPattern = "GET /healthz"
 
-// Health is the one status route. It answers 200 while the process is up and
-// the database takes a write, and 503 otherwise. It returns no visitor data.
+// Health is the health route, the only status route. It returns 200 while
+// the process is up and the database accepts writes, and 503 otherwise. It
+// returns no visitor data.
 type Health struct {
 	Version string
 	Alerts  *Alerts
-	// Writable reports whether the database takes a write.
+	// Writable reports whether the database accepts writes.
 	Writable func(ctx context.Context) error
-	// NDA returns the id of the current NDA text, zero while there is none.
+	// NDA returns the id of the current NDA text, or zero if there is none.
 	NDA func(ctx context.Context) (int64, error)
-	// Look returns the name of the look the pages have now.
+	// Look returns the name of the pages' current look.
 	Look func() string
 }
 
@@ -118,13 +121,14 @@ func (h Health) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 const StaticPattern = "GET /static/{version}/{file}"
 
 // Static serves the embedded files under the build's version, so that a new
-// release busts every cache with no hashing step: a file is immutable under
-// its version, and another version's path is not found.
+// release invalidates every cache without a hashing step: a file is
+// immutable under its version, and a path with another version returns 404.
 func Static(version string, files fs.FS) http.Handler {
 	server := http.FileServerFS(files)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// A name with a slash in it, which an encoded one brings, is no file
-		// of this folder: the file server would answer it with a listing.
+		// A name that contains a slash (which an encoded slash produces) is
+		// not a file in this folder, and the file server would respond to
+		// it with a directory listing.
 		if r.PathValue("version") != version || strings.Contains(r.PathValue("file"), "/") {
 			http.NotFound(w, r)
 			return

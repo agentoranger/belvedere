@@ -62,7 +62,8 @@ func setup(t *testing.T) fixture {
 	return fixture{Store: s, nda: nda, kiosk: kiosk, token: token}
 }
 
-// ids are valid version 4 UUIDs that differ in their last digit.
+// id returns a valid version 4 UUID; the ids differ only in their last
+// digit.
 func id(n int) string {
 	return "3f2b8c1e-5d4a-4f6b-9a7c-00000000000" + string(rune('0'+n))
 }
@@ -123,8 +124,8 @@ func TestCheckInAndRepeat(t *testing.T) {
 		t.Error("the first check-in was taken for a repeat")
 	}
 
-	// A retry with other content, a minute later: it is told that the visit
-	// is stored, and nothing changes.
+	// A retry with different content, a minute later: the call reports that
+	// the visit is already stored, and nothing changes.
 	again := detail(1, "Someone Else")
 	repeat, err := f.CheckIn(ctx, f.kiosk, again, f.nda.ID, "", true, t0.Add(time.Minute))
 	if err != nil {
@@ -275,8 +276,8 @@ func TestPurgeLeavesTheChainWhole(t *testing.T) {
 	f.checkIn(t, 1, "Old Guest", t0.Add(-48*time.Hour))
 	f.checkIn(t, 2, "New Guest", t0)
 
-	// files is the database as it lies on the disk, its write-ahead log
-	// included.
+	// files returns the database's bytes on disk, including its write-ahead
+	// log.
 	files := func() []byte {
 		t.Helper()
 		database, err := os.ReadFile(f.path)
@@ -311,9 +312,9 @@ func TestPurgeLeavesTheChainWhole(t *testing.T) {
 		t.Errorf("verify after a purge: %+v", report.Problems)
 	}
 
-	// Nothing that is left confirms a guess at the visitor: no column holds
-	// the name any more, and neither does a byte of the files, where a
-	// deleted row could live on in a free page or in the write-ahead log.
+	// Nothing that remains can confirm a guess at the visitor's identity. No
+	// column holds the name any more, and neither do the files' bytes, where
+	// a deleted row could survive in a free page or in the write-ahead log.
 	var hits int
 	err = f.read.QueryRow(`SELECT (SELECT COUNT(*) FROM visitor_detail WHERE name = 'Old Guest')
 		+ (SELECT COUNT(*) FROM event WHERE visit_id = ? AND detail_digest IS NULL AND type = 'check_in')`, id(1)).Scan(&hits)
@@ -328,8 +329,8 @@ func TestPurgeLeavesTheChainWhole(t *testing.T) {
 }
 
 // The checkpoint after a purge waits for readers, so it runs only when one
-// is owed: once after the store opens, after a purge, and again after a
-// checkpoint that a reader held up.
+// is due: once after the store opens, after a purge, and again after a
+// checkpoint that a reader blocked.
 func TestTheCheckpointRunsOnlyWhenOwed(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
@@ -346,7 +347,7 @@ func TestTheCheckpointRunsOnlyWhenOwed(t *testing.T) {
 		t.Fatalf("the first call, with nothing to purge: owed %v, %v", owed(), err)
 	}
 
-	// A reader that began before the purge holds the checkpoint up.
+	// A reader that started before the purge blocks the checkpoint.
 	if _, err := f.write.Exec("PRAGMA busy_timeout = 100"); err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +366,7 @@ func TestTheCheckpointRunsOnlyWhenOwed(t *testing.T) {
 	if err := reader.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	// The next call purges nothing and makes up for the checkpoint.
+	// The next call purges nothing and runs the missed checkpoint.
 	if purged, err := f.Purge(ctx, t0.Add(-24*time.Hour), t0); purged != 0 || err != nil || owed() {
 		t.Fatalf("the call after the reader left: purged %d, owed %v, %v", purged, owed(), err)
 	}
@@ -465,9 +466,10 @@ func TestVerifyDetectsForcedEdits(t *testing.T) {
 	}
 }
 
-// Whoever can write the file can append an event that is linked as the
-// chain wants it. One that names a version's text or a visit's details a
-// second time does not get to say what they are.
+// An attacker with write access to the database file can append an event
+// that is correctly linked into the hash chain. A second event for the same
+// NDA version's text or the same visit's details does not override the
+// first one: Verify uses the first event of each kind.
 func TestVerifyTakesTheFirstEventOfItsKind(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
@@ -516,8 +518,9 @@ func TestVerifyAgainstARecordedHead(t *testing.T) {
 		t.Fatalf("the untouched chain: %+v", report)
 	}
 
-	// Someone who can write the file cuts the chain back to its first check-in.
-	// What is left is a whole chain, and Verify alone would pass it.
+	// An attacker with write access to the database file truncates the chain
+	// after its first check-in. The remainder is a valid chain, and Verify
+	// alone would accept it.
 	edit(t, "file:"+f.path, "DROP TRIGGER event_no_delete",
 		"DELETE FROM event WHERE seq > 2",
 		"DELETE FROM visitor_detail WHERE visit_id <> '"+id(1)+"'")
@@ -530,14 +533,15 @@ func TestVerifyAgainstARecordedHead(t *testing.T) {
 	}
 }
 
-// olderText is the statement that stores an NDA text as a release from
-// before the chain held the texts did: the row, and no event.
+// olderText returns the statement that stores an NDA text the way releases
+// did before the hash chain covered the texts: the row, without an event.
 func olderText(body string) string {
 	return "INSERT INTO nda_version (body, body_sha256, published_at, published_by) VALUES ('" + body + "', '', '2026-12-01T00:00:00Z', 'admin@example.com')"
 }
 
-// A record from before the chain held the NDA texts gets a publish event for
-// each of them, once, and is held to them from then on.
+// A record created before the hash chain covered the NDA texts gets one
+// publish event for each text, once. From then on Verify checks the texts
+// against those events.
 func TestRecordNDAs(t *testing.T) {
 	f := fixture{Store: open(t)}
 	ctx := t.Context()
@@ -554,8 +558,8 @@ func TestRecordNDAs(t *testing.T) {
 		t.Errorf("the record afterwards: %+v", report)
 	}
 
-	// A text that comes in beside the chain later is a problem, and no start
-	// makes it a published one.
+	// A text added later outside the chain is reported as a problem, and a
+	// later start does not turn it into a published text.
 	edit(t, "file:"+f.path, olderText("Tell everyone."))
 	if texts, err := f.RecordNDAs(ctx, t0); err != nil || texts != 0 {
 		t.Errorf("recorded %d texts, %v, want none", texts, err)
@@ -594,7 +598,7 @@ func TestKioskEnrollment(t *testing.T) {
 		t.Fatalf("kiosk %+v, %v", k, err)
 	}
 
-	// Only the hash of the token is in the file.
+	// Only the hash of the token is stored in the database file.
 	var stored string
 	if err := s.read.QueryRow("SELECT token_hash FROM kiosk WHERE id = ?", k.ID).Scan(&stored); err != nil {
 		t.Fatal(err)
@@ -628,7 +632,8 @@ func TestSessionsExpire(t *testing.T) {
 	if user, err := s.Session(ctx, session, t0.Add(20*time.Minute)); err != nil || user.ID != admin.ID || user.Name != "admin@example.com" {
 		t.Fatalf("user %+v, %v", user, err)
 	}
-	// Seen at 20 minutes, so still alive at 45; idle from there on.
+	// The session was last used at 20 minutes, so it is still valid at 45;
+	// from then on it is idle.
 	if _, err := s.Session(ctx, session, t0.Add(45*time.Minute)); err != nil {
 		t.Errorf("a session in use expired: %v", err)
 	}
@@ -636,7 +641,7 @@ func TestSessionsExpire(t *testing.T) {
 		t.Errorf("an idle session: %v", err)
 	}
 
-	// A page that watches is answered, and keeps no session alive.
+	// A watching page gets a response, but does not keep the session alive.
 	watched, _ := s.CreateSession(ctx, admin, t0)
 	if user, err := s.Watching(ctx, watched, t0.Add(20*time.Minute)); err != nil || user.ID != admin.ID {
 		t.Errorf("a watched session: %+v, %v", user, err)
@@ -755,8 +760,9 @@ func TestMigrationsAreNumberedInOrder(t *testing.T) {
 	}
 }
 
-// A site that was looked through for a midnight is looked at again only for
-// what was written since, and a visit that opened again is still closed.
+// After the midnight close has scanned a site, later runs for the same
+// midnight check only the events written since. A visit that was reopened
+// in the meantime is still closed.
 func TestAutoCloseSeesWhatOpenedAgain(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
@@ -768,7 +774,7 @@ func TestAutoCloseSeesWhatOpenedAgain(t *testing.T) {
 	if closed, err := f.AutoClose(ctx, "NYC", midnight, midnight); err != nil || closed != 0 {
 		t.Fatalf("with nobody on site: closed %d, %v", closed, err)
 	}
-	// The guest takes the check-out back, after midnight and after the look.
+	// The guest undoes the check-out, after midnight and after the scan.
 	if err := f.UndoCheckOut(ctx, f.kiosk, id(1), out.Add(8*time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -778,7 +784,7 @@ func TestAutoCloseSeesWhatOpenedAgain(t *testing.T) {
 	if closed, err := f.AutoClose(ctx, "NYC", midnight, midnight.Add(2*time.Minute)); err != nil || closed != 0 {
 		t.Fatalf("a third look: closed %d, %v", closed, err)
 	}
-	// The next midnight is looked through in full again.
+	// For the next midnight the site is scanned in full again.
 	f.checkIn(t, 2, "Stayed", midnight.Add(time.Hour))
 	next := midnight.Add(24 * time.Hour)
 	if closed, err := f.AutoClose(ctx, "NYC", next, next); err != nil || closed != 1 {
@@ -808,11 +814,9 @@ func TestTodayCounts(t *testing.T) {
 	}
 }
 
-// The two looks the scheduler makes every minute are held to plans that do
-// not grow with the length of the record.
-// The purge reads the details once and then only when the oldest it found
-// is due. A check-in older than that one is not missed, and neither is a
-// retention period that was shortened.
+// The purge reads the details once, and after that only when the oldest
+// check-in it found is due. A check-in older than that one is not missed,
+// and neither is a retention period that was shortened.
 func TestThePurgeRemembersTheOldestKept(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
@@ -832,7 +836,7 @@ func TestThePurgeRemembersTheOldestKept(t *testing.T) {
 	f.checkIn(t, 2, "New Guest", t0)
 	purge(t0.Add(-3*day), 0, formatTime(t0.Add(-2*day)))
 
-	// A check-in older than what is remembered lowers it.
+	// A check-in older than the remembered value lowers it.
 	f.checkIn(t, 3, "Older Guest", t0.Add(-4*day))
 	if f.kept != formatTime(t0.Add(-4*day)) {
 		t.Errorf("after an older check-in the oldest kept is %q", f.kept)
@@ -846,6 +850,8 @@ func TestThePurgeRemembersTheOldestKept(t *testing.T) {
 	}
 }
 
+// The two queries the scheduler runs every minute use query plans whose cost
+// does not grow with the length of the record.
 func TestTheMinuteLooksStayShort(t *testing.T) {
 	f := setup(t)
 	plan := func(query string, args ...any) string {
@@ -865,17 +871,18 @@ func TestTheMinuteLooksStayShort(t *testing.T) {
 		}
 		return b.String()
 	}
-	// The purge starts from the details that are still there, and so does
-	// its look for the oldest of them.
+	// The purge starts from the details that still exist, and so does its
+	// query for the oldest of them.
 	if got := plan(purgeDue, formatTime(t0)); !strings.HasPrefix(got, "SCAN d") {
 		t.Errorf("the purge's look does not start from the details:\n%s", got)
 	}
-	// SQLite calls the walk through a table for a lone MIN a search.
+	// For a single MIN, SQLite reports the walk through the table as a
+	// SEARCH.
 	if got := plan(oldestKept); !strings.HasPrefix(got, "SEARCH d USING PRIMARY KEY\n") {
 		t.Errorf("the look for the oldest kept does not start from the details:\n%s", got)
 	}
-	// The close at midnight, once a site was looked through, starts from the
-	// events written since.
+	// Once a site has been scanned, the midnight close starts from the
+	// events written since the scan.
 	got := plan(openSince, "NYC", formatTime(t0), 0)
 	if !strings.Contains(got, "SEARCH n USING INTEGER PRIMARY KEY (rowid>?)") || !strings.Contains(got, "SEARCH c USING INDEX event_check_in (visit_id=?)") {
 		t.Errorf("the close at midnight does not start from the events written since:\n%s", got)
@@ -883,9 +890,9 @@ func TestTheMinuteLooksStayShort(t *testing.T) {
 	t.Logf("purge:\n%sclose:\n%s", plan(purgeDue, formatTime(t0)), got)
 }
 
-// A search by date reads the check-ins of its span and no others, whether it
-// names a site or not. The page of the newest visits, which names no date,
-// is read from the record's end and has nothing to sort.
+// A search by date reads only the check-ins in its date range, with or
+// without a site. The page of the newest visits, which has no date, is read
+// from the end of the record and needs no sort.
 func TestASearchByDateReadsItsSpanAlone(t *testing.T) {
 	f := setup(t)
 	const day = 24 * time.Hour
@@ -919,9 +926,9 @@ func TestASearchByDateReadsItsSpanAlone(t *testing.T) {
 			t.Errorf("%s: the search does not start from the check-ins of its span:\n%s", name, got)
 		}
 	}
-	// A page of the newest visits is read from the newest check-in back, in
-	// the order an index has them, and nothing is sorted: a site with few
-	// visits does not have the record read to its start for them.
+	// A page of the newest visits is read backward from the newest check-in,
+	// in index order, with no sort. For a site with few visits, the query
+	// does not have to read the record back to its start.
 	for name, c := range map[string]struct {
 		filter Filter
 		want   string
@@ -938,10 +945,10 @@ func TestASearchByDateReadsItsSpanAlone(t *testing.T) {
 	}
 }
 
-// Whoever keeps a copy of the visits elsewhere reads what changed after a
-// place in the record: a check-in, a check-out and its undoing, a close and
-// a purge, in order, and nothing that is no visit's. A visit is read as it
-// stands now.
+// A follower that keeps a copy of the visits elsewhere reads the changes
+// after a position in the record: check-ins, check-outs and their undos,
+// closes and purges, in order, and no events that do not belong to a visit.
+// A visit is read in its current state.
 func TestTheChangesOfVisitsAreReadInOrder(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
@@ -979,7 +986,7 @@ func TestTheChangesOfVisitsAreReadInOrder(t *testing.T) {
 		}
 		got = append(got, c.VisitID[len(c.VisitID)-1:])
 	}
-	// Two check-ins, a check-out and its undoing, two closes, a purge.
+	// Two check-ins, a check-out and its undo, two closes, and a purge.
 	if !slices.Equal(got, []string{"1", "2", "2", "2", "1", "2", "1"}) && !slices.Equal(got, []string{"1", "2", "2", "2", "2", "1", "1"}) {
 		t.Errorf("the changes are of the visits %v", got)
 	}

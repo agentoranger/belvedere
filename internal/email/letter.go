@@ -7,7 +7,7 @@ import (
 	"fmt"
 	htmltemplate "html/template"
 	"image"
-	// A logo is read for its kind and its size, and never drawn.
+	// A logo is decoded only for its format and dimensions, never rendered.
 	_ "image/gif"
 	_ "image/png"
 	"mime"
@@ -23,48 +23,49 @@ import (
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
-// Look is whose message it is and how it is dressed.
+// Look is the sender's branding for a message.
 type Look struct {
-	// Organization is the name a message is from; the application's where
-	// none is set.
+	// Organization is the sender name. If empty, the application name is
+	// used.
 	Organization string
-	// Accent is the organization's accent color, as #RRGGBB: the band a
-	// message opens with. The application's own where it is none.
+	// Accent is the organization's accent color, as #RRGGBB, used for the
+	// band at the top of a message. If empty, the application's color is
+	// used.
 	Accent string
-	// Logo is the organization's logo as its file holds it, or nothing. A
-	// PNG or a GIF of at most MaxLogo bytes rides inside the message; with
-	// anything else the name stands in type.
+	// Logo is the organization's logo file content, or nil. A PNG or GIF of
+	// at most MaxLogo bytes is embedded in the message. Otherwise the
+	// organization name is shown as text instead.
 	Logo []byte
 }
 
-// MaxLogo is the most bytes a logo may have to ride inside a message.
+// MaxLogo is the maximum size in bytes of a logo embedded in a message.
 const MaxLogo = 200 << 10
 
-// The box a logo is shown in, in pixels.
+// The maximum display size of a logo, in pixels.
 const logoWidth, logoHeight = 240, 48
 
-// Fact is one line of what a letter states: what it is, and what it is.
+// Fact is one labeled value in a letter.
 type Fact struct {
 	Label, Value string
 }
 
-// Letter is what one message says. The layout is the same for every
-// letter: only these words change.
+// Letter is the content of one message. Every letter uses the same layout:
+// only this text changes.
 type Letter struct {
-	// Subject is the subject line, and Preview the line a list of messages
-	// shows beside it.
+	// Subject is the subject line, and Preview the preview text that a
+	// message list shows next to it.
 	Subject string
 	Preview string
-	// Heading is the one line that says it, Lines the paragraphs under it,
-	// Facts the particulars, and Note a last, quieter line.
+	// Heading is the one-line summary, Lines the paragraphs below it, Facts
+	// the details, and Note a final, less prominent line.
 	Heading string
 	Lines   []string
 	Facts   []Fact
 	Note    string
 }
 
-// Test is the letter an Administrator sends to see that email works, and
-// how a message looks where it is read.
+// Test returns the letter an Administrator sends to verify that email
+// delivery works and to see how a message looks in the recipient's client.
 func Test() Letter {
 	return Letter{
 		Subject: "Test email from " + brand.Name,
@@ -78,26 +79,28 @@ func Test() Letter {
 	}
 }
 
-// The colors of a message that are not the organization's. None is pure
-// white or pure black, which a reader that turns colors around for the dark
-// leaves readable.
+// defaultAccent is the accent color of a message where the organization's
+// own is not a six-digit color. Like the other colors of a message, it is
+// neither pure white nor pure black, so that the message stays readable in
+// a client that inverts colors for dark mode.
 const defaultAccent = "#15364F"
 
 var color = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
 
-// What classic Outlook, which draws with Word's engine, is told in comments
-// only it reads: the scale of a pixel, and a table of a fixed width around
-// a layout whose own width it does not keep to. A template cannot hold
-// them, since a comment in one is dropped, so they are handed to it.
+// Conditional comments for classic Outlook, which renders with Word's
+// engine and is the only client that reads them: they set the pixel
+// density, and wrap the layout in a fixed-width table because Outlook
+// ignores the layout's own width. html/template drops comments, so these
+// are passed to the template as data.
 const (
 	outlookHead  = `<!--[if mso]><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><![endif]-->`
 	outlookOpen  = `<!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->`
 	outlookClose = `<!--[if mso]></td></tr></table><![endif]-->`
 )
 
-// picture is the logo inside a message.
+// picture is the logo embedded in a message.
 type picture struct {
-	// Source names the part of the message that holds it.
+	// Source is the cid: URL of the MIME part that holds the logo.
 	Source        htmltemplate.URL
 	Width, Height int
 
@@ -105,20 +108,20 @@ type picture struct {
 	body     []byte
 }
 
-// page is what the two templates are filled with.
+// page is the data for the two templates.
 type page struct {
 	Letter
 	Organization string
-	// Sender is who the last line says the message is from.
+	// Sender is the sender name shown in the last line.
 	Sender string
 	Accent string
 	Logo   *picture
-	// Head, Open and Close are Outlook's comments.
+	// Head, Open and Close are the Outlook conditional comments.
 	Head, Open, Close htmltemplate.HTML
 }
 
-// drawn returns a logo as a message can carry it, or nil: a PNG or a GIF
-// that is small enough, with the size it is shown at.
+// drawn returns the logo in a form a message can embed, or nil if it is
+// not a small enough PNG or GIF. The size is the display size.
 func drawn(logo []byte, id string) *picture {
 	if len(logo) == 0 || len(logo) > MaxLogo {
 		return nil
@@ -137,8 +140,8 @@ func drawn(logo []byte, id string) *picture {
 	return &picture{Source: htmltemplate.URL("cid:" + id), Width: width, Height: height, id: id, kind: kind, body: logo}
 }
 
-// line makes a text one line of a header: whatever cannot be seen is a
-// space.
+// line makes text a single header line: invalid UTF-8 and control
+// characters become spaces.
 func line(text string) string {
 	clean, ok := visit.Line(strings.ToValidUTF8(text, " "))
 	if !ok {
@@ -147,8 +150,9 @@ func line(text string) string {
 	return clean
 }
 
-// fold writes a header as lines of at most 76 characters where it has the
-// spaces for it. What follows a break begins with the space it broke at.
+// fold folds a header into lines of at most 76 characters where it has
+// spaces to break at. Each continuation line starts with the space where
+// the header was broken.
 func fold(header string) string {
 	var b strings.Builder
 	for len(header) > 76 {
@@ -167,14 +171,14 @@ func fold(header string) string {
 	return b.String()
 }
 
-// compose writes one message from an address to an address.
+// compose builds one message from one address to another.
 func (s *Service) compose(from, to string, letter Letter) ([]byte, error) {
 	return s.message(from, to, letter, s.look(), s.now(), strings.ToLower(rand.Text()))
 }
 
-// message is the message itself: its headers, the letter as plain text, the
-// letter as HTML and, where there is one that fits, the logo the HTML
-// shows. The id makes the message's own ID and the lines between its parts.
+// message builds the complete message: its headers, the letter as plain
+// text, the letter as HTML and, if there is a suitable one, the logo the
+// HTML shows. id is used for the Message-ID and the MIME boundaries.
 func (s *Service) message(from, to string, letter Letter, look Look, now time.Time, id string) ([]byte, error) {
 	if look.Organization = line(look.Organization); look.Organization == "" {
 		look.Organization = brand.Name
@@ -211,12 +215,12 @@ func (s *Service) message(from, to string, letter Letter, look Look, now time.Ti
 	header("Date", now.Format(time.RFC1123Z))
 	header("Message-ID", "<"+id+"@"+domain+">")
 	header("MIME-Version", "1.0")
-	// A machine's message: nobody's absence answers it.
+	// An automated message: no out-of-office reply should answer it.
 	header("Auto-Submitted", "auto-generated")
 	header("X-Auto-Response-Suppress", "All")
 
-	// The plain text first and the HTML last: a reader shows the last part
-	// it can. The logo belongs to the HTML and is wrapped with it.
+	// Plain text first and HTML last: a client shows the last part it
+	// supports. The logo belongs to the HTML and is wrapped with it.
 	whole := multipart.NewWriter(&b)
 	if err := whole.SetBoundary("=_a_" + id); err != nil {
 		return nil, err
@@ -230,7 +234,8 @@ func (s *Service) message(from, to string, letter Letter, look Look, now time.Ti
 		if err := printed(whole, "text/html", rich.Bytes()); err != nil {
 			return nil, err
 		}
-		// The last line is written by the close, so that comes first.
+		// Close writes the closing boundary, so call it before returning
+		// the buffer.
 		if err := whole.Close(); err != nil {
 			return nil, err
 		}
@@ -260,7 +265,8 @@ func (s *Service) message(from, to string, letter Letter, look Look, now time.Ti
 	if err := with.Close(); err != nil {
 		return nil, err
 	}
-	// The header is long, and broken here, since nothing else folds it.
+	// This header is long and is folded by hand, because nothing else
+	// folds it.
 	part, err = whole.CreatePart(textproto.MIMEHeader{"Content-Type": {`multipart/related; type="text/html";` + "\r\n" + ` boundary="` + with.Boundary() + `"`}})
 	if err != nil {
 		return nil, err
@@ -274,9 +280,9 @@ func (s *Service) message(from, to string, letter Letter, look Look, now time.Ti
 	return b.Bytes(), nil
 }
 
-// printed adds a part of text, in UTF-8 and quoted-printable: lines of at
-// most 76 characters that end as a message's lines do, whatever the text's
-// own were.
+// printed adds a text part in UTF-8 with quoted-printable encoding: lines
+// of at most 76 characters that end in CRLF, whatever the text's own line
+// endings were.
 func printed(to *multipart.Writer, kind string, text []byte) error {
 	part, err := to.CreatePart(textproto.MIMEHeader{"Content-Type": {kind + "; charset=utf-8"}, "Content-Transfer-Encoding": {"quoted-printable"}})
 	if err != nil {

@@ -17,19 +17,22 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// The pages for what is around the service: the web server, its
-// certificate, the update run and the database file. The first three ask
-// root's own run for a change and show what it answered (internal/system);
-// nothing here changes the container itself.
+// The pages for the service's environment: the web server, its
+// certificate, the update run and the database file. The first three send
+// a change request to the job that runs as root (the root job) and show
+// its response (internal/system). Nothing here changes the container
+// itself.
 
-// CertificatePath is where a certificate is uploaded, and MaxCertificate the
-// most such an upload holds: a few files of a few kilobytes each.
+// CertificatePath is the route to which a certificate is uploaded.
+// MaxCertificate is the maximum upload size: a few files of a few
+// kilobytes each.
 const (
 	CertificatePath = "/admin/certificate"
 	MaxCertificate  = 1 << 20
 )
 
-// hostOf is the name or address a request was sent to, without its port.
+// hostOf returns the host name or address a request was sent to, without
+// the port.
 func hostOf(r *http.Request) string {
 	if host, _, err := net.SplitHostPort(r.Host); err == nil {
 		return strings.ToLower(host)
@@ -37,11 +40,12 @@ func hostOf(r *http.Request) string {
 	return strings.ToLower(r.Host)
 }
 
-// answer is what root's run said, as the three pages that ask it show it.
+// answer is the root job's response, as shown on the three pages that send
+// it requests.
 type answer struct {
-	// Never is an installation whose root has not run yet.
+	// Never marks an installation where the root job has not run yet.
 	Never bool
-	// Waiting is a change root has yet to look at.
+	// Waiting marks a change the root job has not processed yet.
 	Waiting bool
 	Problem string
 	When    string
@@ -58,10 +62,10 @@ func (h *Handler) answer() answer {
 	return a
 }
 
-// reload has a browser without script load the page again every other
-// second while a change waits for root's run. With script the page follows
-// it by itself. The page says nothing of the wait: the notice of the action
-// that asked for the change already did.
+// reload makes a browser without JavaScript reload the page every two
+// seconds while a change waits for the root job. With JavaScript the page
+// updates itself. The page does not mention the wait, because the notice
+// of the action that requested the change already did.
 func (a answer) reload() int {
 	if a.Waiting {
 		return 2
@@ -69,7 +73,7 @@ func (a answer) reload() int {
 	return 0
 }
 
-// choice is one value of a fixed list, and whether it is on.
+// choice is one value of a fixed list, and whether it is selected.
 type choice struct {
 	system.Option
 	On bool
@@ -90,9 +94,9 @@ type webPage struct {
 	Groups   []choice
 	Suites   []choice
 	Compress []choice
-	// Names is the names, one to a line.
+	// Names holds the host names, one per line.
 	Names string
-	// Here is the name this request came under.
+	// Here is the host name this request was sent to.
 	Here   string
 	Answer answer
 }
@@ -128,8 +132,9 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 		refuse(problem)
 		return
 	}
-	// Nobody locks themselves out: the names are taken only from a browser
-	// that reached this page under one of them.
+	// Prevent an Administrator from locking themselves out: the list is
+	// accepted only from a browser that opened this page under one of its
+	// names.
 	if clean.Restrict && !slices.Contains(clean.Names, hostOf(r)) {
 		refuse("Settings not saved. This page was opened as " + hostOf(r) + ", which is not a listed hostname. Add " +
 			hostOf(r) + " to the list, or open this page under a listed hostname.")
@@ -164,19 +169,21 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 // The TLS Certificate page.
 
 type certificatePage struct {
-	// Served is the certificate the web server has, once root's run has
-	// shown it.
+	// Served is the web server's certificate, once the root job has
+	// reported it.
 	Served *certs.Info
-	// Until is the day it expires and Days how many are left. From is the
-	// day it starts, for one whose time has yet to come.
+	// Until is its expiry date and Days the number of days left. From is
+	// its start date, for a certificate that is not yet valid.
 	From, Until string
 	Days        int
-	// Covered is whether it holds the name this request came under.
+	// Covered reports whether it covers the host name this request was
+	// sent to.
 	Covered bool
 	Here    string
-	// Pending is a signing request that waits for its authority's answer.
+	// Pending is a signing request (CSR) that waits for the CA's response.
 	Pending string
-	// Names is what the two forms that make a certificate start with.
+	// Names is the initial value of the two forms that create a
+	// certificate.
 	Names        string
 	Organization string
 	Answer       answer
@@ -211,12 +218,13 @@ func (h *Handler) certificatePage(w http.ResponseWriter, r *http.Request, user s
 	h.render(w, r, "certificate", user, h.certificateData(r))
 }
 
-// The most files one upload holds: a certificate, its key, and a chain in a
-// few pieces.
+// maxCertificateFiles is the maximum number of files in one upload: a
+// certificate, its key, and a chain in a few pieces.
 const maxCertificateFiles = 8
 
-// offer hands a certificate that passed its checks to root's run, and
-// reports whether it did. What the checks noted of it is part of the answer.
+// offer passes a certificate that passed its checks to the root job, and
+// reports whether it succeeded. The checks' notes are included in the
+// response.
 func (h *Handler) offer(w http.ResponseWriter, r *http.Request, user store.User, bundle *certs.Bundle, notes []string, what string) bool {
 	err := h.system.Offer(bundle)
 	if problem, ok := wordsOf[certs.Problem](err); ok {
@@ -233,9 +241,9 @@ func (h *Handler) offer(w http.ResponseWriter, r *http.Request, user store.User,
 	return true
 }
 
-// uploadCertificate takes a certificate in whatever files it comes: PEM,
-// DER or PKCS #12, with the key or, for the answer to a signing request this
-// installation made, without.
+// uploadCertificate accepts a certificate in any of the supported file
+// formats: PEM, DER or PKCS #12. The key is included, except for a
+// certificate issued for a signing request that this installation made.
 func (h *Handler) uploadCertificate(w http.ResponseWriter, r *http.Request, user store.User) {
 	refuse := func(code int, problem string) {
 		h.reply(w, r, code, "certificate", user, h.certificateData(r), problem)
@@ -272,10 +280,10 @@ func (h *Handler) uploadCertificate(w http.ResponseWriter, r *http.Request, user
 		refuse(http.StatusBadRequest, "Select the certificate files to import.")
 		return
 	}
-	// A password is taken as it was typed, spaces and all.
+	// The password is used exactly as typed, including spaces.
 	bundle, notes, err := certs.Parse(files, form.fields["password"], h.now())
 	what := "Certificate imported."
-	// A certificate without a key is the answer to the request that waits.
+	// A certificate without a key is the response to the pending request.
 	paired := false
 	if errors.Is(err, certs.ErrNoKey) {
 		if _, key, ok := h.system.Pending(); ok {
@@ -295,18 +303,18 @@ func (h *Handler) uploadCertificate(w http.ResponseWriter, r *http.Request, user
 	if !h.offer(w, r, user, bundle, notes, what) || !paired {
 		return
 	}
-	// The request's key is dropped only now that root's run has its copy.
+	// The request's key is deleted only now that the root job has a copy.
 	if err := h.system.DropPending(); err != nil {
 		web.Note(r.Context(), slog.String("error", err.Error()))
 	}
 }
 
-// names reads the names a form's textarea holds.
+// names returns the host names in a form's textarea.
 func names(r *http.Request) []string {
 	return strings.FieldsFunc(r.PostFormValue("names"), func(c rune) bool { return c == ',' || c == ';' || c == ' ' || c == '\n' || c == '\r' || c == '\t' })
 }
 
-// selfSign makes a certificate that vouches for itself, for the names given.
+// selfSign generates a self-signed certificate for the given names.
 func (h *Handler) selfSign(w http.ResponseWriter, r *http.Request, user store.User) {
 	bundle, err := certs.SelfSigned(names(r), h.now())
 	if problem, ok := wordsOf[certs.Problem](err); ok {
@@ -320,8 +328,8 @@ func (h *Handler) selfSign(w http.ResponseWriter, r *http.Request, user store.Us
 	h.offer(w, r, user, bundle, nil, "Self-signed certificate generated.")
 }
 
-// requestCertificate makes a key that stays here and a request for an
-// authority to sign.
+// requestCertificate generates a private key, which stays on this server,
+// and a signing request (CSR) for a CA to sign.
 func (h *Handler) requestCertificate(w http.ResponseWriter, r *http.Request, user store.User) {
 	kind := certs.KeyECDSA
 	if r.PostFormValue("key") == certs.KeyRSA {
@@ -352,8 +360,8 @@ func (h *Handler) dropRequest(w http.ResponseWriter, r *http.Request, user store
 	h.reply(w, r, http.StatusOK, "certificate", user, h.certificateData(r), "CSR and private key discarded.")
 }
 
-// downloadRequest sends the signing request as a file, for an authority's
-// form that takes one.
+// downloadRequest serves the signing request as a file, for a CA's form
+// that accepts a file.
 func (h *Handler) downloadRequest(w http.ResponseWriter, r *http.Request, user store.User) {
 	request, _, ok := h.system.Pending()
 	if !ok {
@@ -373,37 +381,39 @@ type updatesPage struct {
 	Days    []choice
 	Hours   []numberChoice
 	Delays  []numberChoice
-	// Next is when the schedule next starts a run, Later the most its random
-	// delay adds to that, and Zone the clock that is read on.
+	// Next is the time the schedule next starts a run, Later the maximum
+	// random delay added to it, and Zone the time zone of both.
 	Next, Later, Zone string
-	// Started is when a run was last started from the schedule or this page.
+	// Started is the time a run was last started, by the schedule or from
+	// this page.
 	Started string
-	// Tag is the running release, and Changelog the address of what it
-	// changed, where the update run follows a repository on GitHub.
+	// Tag is the running release, and Changelog the URL of its changes,
+	// when the update run follows a repository on GitHub.
 	Tag, Changelog string
-	// Notes is what the last run left, Ended when it left it, and Failed
-	// whether it failed.
+	// Notes are the notes the last run left, Ended is the time it ended,
+	// and Failed reports whether it failed.
 	Notes  []string
 	Ended  string
 	Failed bool
-	// Output is what the run under way, or the last one, wrote as it went.
-	// Busy is a run that is under way or about to start: the page then
-	// follows it, and offers no second run. Starting is one that has yet to
-	// write a line.
+	// Output is the output of the current run, or of the last one. Busy
+	// marks a run that is in progress or about to start: the page then
+	// shows its progress and offers no second run. Starting marks a run
+	// that has not written any output yet.
 	Output   string
 	Busy     bool
 	Starting bool
 	Answer   answer
 }
 
-// numberChoice is one number of a list, in words, and whether it is the chosen one.
+// numberChoice is one number in a list, with its label, and whether it is
+// selected.
 type numberChoice struct {
 	Value int
 	Label string
 	On    bool
 }
 
-// minutesWords says a number of minutes as a person would.
+// minutesWords formats a number of minutes in plain words.
 func minutesWords(minutes int) string {
 	switch {
 	case minutes == 60:
@@ -416,12 +426,14 @@ func minutesWords(minutes int) string {
 
 func (h *Handler) updatesData(updates system.Updates) updatesPage {
 	status := h.system.Status()
-	// The schedule is read on the container's clock, which root's run names.
+	// The schedule uses the container's time zone, which the root job
+	// reports.
 	zone := h.settings.Get().Zone()
 	if named, err := time.LoadLocation(status.Zone); err == nil && status.Zone != "" && status.Zone != "Local" {
 		zone = named
 	}
-	// Notes that cannot be read raise the update's alert, and the page shows none.
+	// Notes that cannot be read raise the update alert, and the page shows
+	// none.
 	notes, _ := h.system.UpdateNotes()
 	page := updatesPage{
 		Version: h.version, Updates: updates, Days: choices(system.Days, updates.Days), Zone: zone.String(),
@@ -430,8 +442,8 @@ func (h *Handler) updatesData(updates system.Updates) updatesPage {
 	for value := range 24 {
 		page.Hours = append(page.Hours, numberChoice{Value: value, Label: time.Date(2000, 1, 1, value, 0, 0, 0, time.UTC).Format("3:04 PM"), On: value == updates.Hour})
 	}
-	// A release's changelog is its page on GitHub, which holds the release's
-	// section of the file.
+	// A release's changelog link points to its release page on GitHub,
+	// which contains the release's section of the changelog file.
 	if tag, _, _ := strings.Cut(h.version, "-"); status.Repository != "" && strings.HasPrefix(tag, "v") {
 		page.Tag, page.Changelog = tag, status.Repository+"/releases/tag/"+tag
 	}
@@ -454,10 +466,10 @@ func (h *Handler) updatesData(updates system.Updates) updatesPage {
 	progress := h.system.Progress(h.now())
 	page.Output, page.Busy, page.Starting = progress.Output, progress.Busy, progress.Starting
 	page.Failed = slices.Contains(page.Notes, web.UpdateFailed)
-	// The alert codes are the service's to read, not a person's.
+	// The alert codes are for the service, not for people.
 	page.Notes = slices.DeleteFunc(page.Notes, func(line string) bool { return line == web.UpdateFailed || line == web.CertificateExpiring })
-	// The run heads what it leaves with when it ended, which the page says
-	// in its own form of a moment.
+	// The first note is the time the run ended. The page shows it in its
+	// own time format.
 	if len(page.Notes) > 0 {
 		if ended, err := time.Parse("2006-01-02 15:04:05 -0700", page.Notes[0]); err == nil {
 			page.Ended, page.Notes = ended.In(zone).Format(timeLayout), page.Notes[1:]
@@ -466,9 +478,9 @@ func (h *Handler) updatesData(updates system.Updates) updatesPage {
 	return page
 }
 
-// reload has a browser without script load the page again every other
-// second while a run is under way. With script the page renews itself, and
-// keeps the reader's place in the output.
+// reload makes a browser without JavaScript reload the page every two
+// seconds while a run is in progress. With JavaScript the page updates
+// itself and keeps the reader's scroll position in the output.
 func (p updatesPage) reload() int {
 	if p.Busy {
 		return 2
@@ -499,10 +511,11 @@ func (h *Handler) saveUpdates(w http.ResponseWriter, r *http.Request, user store
 	h.reply(w, r, http.StatusOK, "updates", user, h.updatesData(h.system.Request().Updates), said)
 }
 
-// updateNow asks for an update run, and checkForUpdates for a look at what
-// one would bring. Root's run starts either within a second or two, and the
-// Updates page then follows it. While one is under way a second is not asked
-// for: it would only start when the first is done.
+// updateNow requests an update run, and checkForUpdates requests a check
+// for available updates. The root job starts either one within a second or
+// two, and the Updates page then shows its progress. While one is in
+// progress, a second is not requested, because it would only start after
+// the first one finished.
 func (h *Handler) updateNow(w http.ResponseWriter, r *http.Request, user store.User) {
 	h.startRun(w, r, user, h.system.UpdateNow, "update now", "Update started. Progress is displayed on this page.")
 }
@@ -530,20 +543,20 @@ func (h *Handler) startRun(w http.ResponseWriter, r *http.Request, user store.Us
 
 type databasePage struct {
 	Facts store.Facts
-	// Next is the tuning stored for the next start, and Differs whether a
-	// restart would change anything.
+	// Next is the tuning saved for the next start. Differs reports whether
+	// a restart would change anything.
 	Next        store.Tuning
 	Differs     bool
 	Caches      []int
 	Checkpoints []int
-	// SizeKB, LogKB and FreeKB are the file's sizes in whole kilobytes.
+	// SizeKB, LogKB and FreeKB are the file sizes in whole kilobytes.
 	SizeKB, LogKB, FreeKB int64
-	// Damage is what an integrity check found, which stays in the page.
+	// Damage is the damage an integrity check found, shown on the page.
 	Damage string
 }
 
-// showDatabase answers with the page as it is now and, after an action,
-// what the action came to.
+// showDatabase responds with the current page and, after an action, the
+// action's result.
 func (h *Handler) showDatabase(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, fill func(*databasePage)) {
 	facts, err := h.store.Database(r.Context())
 	if err != nil {
@@ -593,8 +606,9 @@ func (h *Handler) maintainDatabase(w http.ResponseWriter, r *http.Request, user 
 	said, err := h.store.Maintain(r.Context(), action)
 	switch found, refused := wordsOf[store.Refused](err); {
 	case refused:
-		// Damage that a check found is a failure of the database, as a backup
-		// that failed is one of its destination.
+		// Damage found by a check is a database failure (status 500), in
+		// the same way that a failed backup is a failure of its
+		// destination.
 		web.Note(r.Context(), slog.String("database", action), slog.String("found", found))
 		h.showDatabase(w, r, user, http.StatusInternalServerError, "Integrity check failed.", func(p *databasePage) { p.Damage = found })
 	case errors.Is(err, store.ErrNotFound):
@@ -607,8 +621,8 @@ func (h *Handler) maintainDatabase(w http.ResponseWriter, r *http.Request, user 
 	}
 }
 
-// restartService ends this run for the supervisor to start the service
-// again, which is when a new tuning takes effect.
+// restartService stops the service so that the supervisor starts it
+// again. A new tuning takes effect at that restart.
 func (h *Handler) restartService(w http.ResponseWriter, r *http.Request, user store.User) {
 	changed(r, "restart")
 	h.say(w, r, http.StatusAccepted, user, "Service Restarting", message{

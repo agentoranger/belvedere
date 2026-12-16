@@ -12,39 +12,40 @@ import (
 	"strings"
 )
 
-// Palette is the three colors a look is made of, each as #RRGGBB: the ink
-// that text and outlines are drawn in, the accent of everything that can be
-// pressed, and the surface both sit on. Every other color of a page is
-// mixed from these three.
+// Palette is the three colors of a look, each as #RRGGBB: the ink for text
+// and outlines, the accent for everything that can be pressed, and the
+// surface behind both. Every other color of a page is mixed from these
+// three.
 type Palette struct {
 	Ink     string `json:"ink"`
 	Accent  string `json:"accent"`
 	Surface string `json:"surface"`
 }
 
-// Theme is the look of every page, the staff's and the tablet's: one
-// palette for light and one for dark, and the few choices of style. Which
-// of the two palettes a page uses is the mode, a choice of its own.
+// Theme is the look of every page, both the staff pages and the tablet's:
+// one palette for light mode, one for dark mode, and a few style options.
+// Which of the two palettes a page uses is the mode, a separate setting.
 type Theme struct {
 	Light Palette `json:"light"`
 	Dark  Palette `json:"dark"`
-	// Tint is how strong the accent's fill inside an icon is, in percent.
+	// Tint is the opacity of the accent fill inside an icon, in percent.
 	Tint int `json:"tint"`
-	// Corners is how round boxes and buttons are: "square", "soft" or "round".
+	// Corners is the rounding of boxes and buttons: "square", "soft" or
+	// "round".
 	Corners string `json:"corners"`
-	// Icons is "duotone", ink with the accent, or "mono", ink alone.
+	// Icons is "duotone" (ink with the accent) or "mono" (ink only).
 	Icons string `json:"icons"`
 }
 
-// Preset is a theme with a name, for the Appearance page to offer.
+// Preset is a named theme that the Appearance page offers.
 type Preset struct {
 	Name  string
 	Theme Theme
 }
 
-// Presets are the looks the Appearance page offers. The first six are the
-// ones the icon library was drawn with, each with a palette for its other
-// mode.
+// Presets are the themes the Appearance page offers. The first six are the
+// color schemes the icon library was designed with, each completed with a
+// palette for the other mode.
 var Presets = []Preset{
 	{"Original", Theme{Palette{"#122B49", "#265DFA", "#FFFFFF"}, Palette{"#F4F7FB", "#7EA2FF", "#0F1B2D"}, 15, "soft", "duotone"}},
 	{"Teal", Theme{Palette{"#142D35", "#008477", "#F8FFFC"}, Palette{"#EFFBF8", "#69E5D0", "#0F2328"}, 15, "soft", "duotone"}},
@@ -60,27 +61,28 @@ var Presets = []Preset{
 	{"Slate", Theme{Palette{"#1F2933", "#475569", "#FAFBFC"}, Palette{"#EEF1F4", "#A8B4C4", "#161B22"}, 10, "square", "duotone"}},
 }
 
-// DefaultTheme is the look of an installation whose Administrator chose
-// none: the first.
+// DefaultTheme returns the theme used until an Administrator chooses one:
+// the first preset.
 func DefaultTheme() Theme {
 	return Presets[0].Theme
 }
 
-// The modes: which palette a page uses. Light and dark hold every device to
-// one, and auto follows the device. A new installation is light.
+// The modes, which select the palette a page uses. Light and dark force
+// every device to that palette, and auto follows the device's setting. A
+// new installation uses light.
 const (
 	ModeLight = "light"
 	ModeDark  = "dark"
 	ModeAuto  = "auto"
 )
 
-// refusal is what keeps a look from being used, in the words of the
-// Appearance page, which name a field as its label does.
+// refusal is the reason a look cannot be used, worded for the Appearance
+// page, which names each field by its label.
 type refusal string
 
 func (r refusal) Error() string { return string(r) }
 
-// ValidMode reports what keeps a mode from being used.
+// ValidMode returns an error if mode is not a valid mode.
 func ValidMode(mode string) error {
 	if mode != ModeLight && mode != ModeDark && mode != ModeAuto {
 		return refusal("Mode must be Auto, Light, or Dark")
@@ -88,14 +90,14 @@ func ValidMode(mode string) error {
 	return nil
 }
 
-// stored is a mode and a theme as one text, which is how they are kept.
+// stored is the storage format: a mode and a theme in one JSON value.
 type stored struct {
 	Mode string `json:"mode"`
 	Theme
 }
 
-// ParseLook reads a stored mode and theme. Text that is not both, whole and
-// valid, is an error, and the caller goes on with the defaults.
+// ParseLook reads a stored mode and theme. It returns an error unless the
+// text holds both, complete and valid; the caller then uses the defaults.
 func ParseLook(text string) (string, Theme, error) {
 	var s stored
 	if err := json.Unmarshal([]byte(text), &s); err != nil {
@@ -104,23 +106,23 @@ func ParseLook(text string) (string, Theme, error) {
 	return s.Mode, s.Theme, errors.Join(ValidMode(s.Mode), s.Theme.Valid())
 }
 
-// Stored is the theme and a mode as they are stored.
+// Stored returns the theme and a mode in their storage format.
 func (t Theme) Stored(mode string) string {
 	text, _ := json.Marshal(stored{mode, t})
 	return string(text)
 }
 
-// The least contrast a palette may have: body text against its surface, as
-// WCAG asks of it, and the accent, which is drawn as links, outlines and
-// large shapes, against the same surface.
+// The minimum contrast ratios of a palette: body text against its surface,
+// as WCAG requires, and the accent (used for links, outlines and large
+// shapes) against the same surface.
 const (
 	inkContrast    = 4.5
 	accentContrast = 3
 )
 
-// Valid reports what keeps a theme from being used, in words for the
-// Appearance page: a value that is no choice, a color that is not one, or
-// a palette nobody could read.
+// Valid returns the reasons a theme cannot be used, worded for the
+// Appearance page: an option value that does not exist, an invalid color,
+// or a palette with insufficient contrast.
 func (t Theme) Valid() error {
 	var errs []error
 	if t.Corners != "square" && t.Corners != "soft" && t.Corners != "round" {
@@ -153,7 +155,7 @@ func (t Theme) Valid() error {
 	return errors.Join(errs...)
 }
 
-// rgb is a color in sRGB, each part 0 to 255.
+// rgb is a color in sRGB, each channel 0 to 255.
 type rgb [3]float64
 
 func parseColor(text string) (rgb, bool) {
@@ -171,12 +173,12 @@ func (c rgb) String() string {
 	return fmt.Sprintf("#%02X%02X%02X", int(math.Round(c[0])), int(math.Round(c[1])), int(math.Round(c[2])))
 }
 
-// mix returns a with the given share of b in it.
+// mix returns a blended with b, where share is the proportion of b.
 func mix(a, b rgb, share float64) rgb {
 	return rgb{a[0] + (b[0]-a[0])*share, a[1] + (b[1]-a[1])*share, a[2] + (b[2]-a[2])*share}
 }
 
-// luminance and contrast are WCAG 2's.
+// luminance and contrast follow the WCAG 2 definitions.
 func luminance(c rgb) float64 {
 	part := func(v float64) float64 {
 		v /= 255
@@ -201,14 +203,15 @@ var (
 	black = rgb{0, 0, 0}
 )
 
-// softShare and warnShare are how much of a state's color its soft ground
-// holds, the rest being the surface.
+// softShare and warnShare are the proportions of a status color in its soft
+// background; the rest is the surface.
 const softShare, warnShare = 0.12, 0.14
 
 // tokens writes the custom properties of one palette: the three colors and
-// everything mixed from them. The stylesheets use these names and no color
-// of their own. A palette is dark when its surface is, whatever it is
-// called, so the mixes are right for a dark surface in the light slot too.
+// every color mixed from them. The stylesheets use only these names, never
+// colors of their own. A palette counts as dark when its surface is dark,
+// whichever slot it is in, so the mixes are also correct for a dark surface
+// in the light slot.
 func (t Theme) tokens(p Palette) string {
 	ink, _ := parseColor(p.Ink)
 	accent, _ := parseColor(p.Accent)
@@ -216,23 +219,25 @@ func (t Theme) tokens(p Palette) string {
 	dark := luminance(surface) < 0.2
 
 	scheme, page := "light", mix(surface, ink, 0.045)
-	// What a run wrote is shown as a terminal shows it, light on dark: the
-	// ink as the ground in a light palette, and in a dark one the page, which
-	// is darker than the card the box lies in.
+	// Output of an update run is shown as a terminal shows it, light text
+	// on a dark background. In a light palette the background is the ink;
+	// in a dark palette it is the page color, which is darker than the card
+	// that contains the box.
 	console, onConsole := ink, surface
 	danger, ok, warn := rgb{180, 35, 24}, rgb{6, 118, 71}, rgb{181, 71, 8}
 	shadow := "0 1px 2px rgb(0 0 0 / .06), 0 4px 16px rgb(0 0 0 / .05)"
 	if dark {
-		// On a dark surface a card is lighter than the page it lies on.
+		// With a dark surface, a card is lighter than the page behind it.
 		scheme, page = "dark", mix(surface, black, 0.3)
 		console, onConsole = page, ink
 		danger, ok, warn = rgb{255, 138, 128}, rgb{108, 233, 166}, rgb{253, 176, 34}
 		shadow = "0 1px 2px rgb(0 0 0 / .4), 0 4px 16px rgb(0 0 0 / .3)"
 	}
-	// A red, a green and an amber are chosen for the lightest and the darkest
-	// of surfaces, and a palette's own may lie between. Each takes as much of
-	// the ink as it needs to read on the surface and on its own soft ground.
-	// A color is written rounded, which the twentieth over the rule allows for.
+	// The red, green and amber above are chosen for the lightest and the
+	// darkest surfaces, and a palette's surface may lie in between. Each is
+	// mixed with as much ink as it needs to meet the contrast minimum on the
+	// surface and on its own soft background. Colors are written rounded,
+	// which the margin of 0.05 above the minimum allows for.
 	reads := func(c rgb, soft float64) rgb {
 		for share := 0.0; share < 1; share += 0.04 {
 			mixed := mix(c, ink, share)
@@ -243,9 +248,9 @@ func (t Theme) tokens(p Palette) string {
 		return ink
 	}
 	danger, ok, warn = reads(danger, softShare), reads(ok, softShare), reads(warn, warnShare)
-	// What is written on a filled button is white or near black, whichever
-	// reads better on its color: white on the red of a light palette, dark
-	// on the lighter red of a dark one.
+	// Text on a filled button is white or near-black, whichever has more
+	// contrast with the fill: white on the red of a light palette, dark on
+	// the lighter red of a dark palette.
 	on := func(fill rgb) rgb {
 		if contrast(white, fill) < contrast(rgb{16, 24, 40}, fill) {
 			return rgb{16, 24, 40}
@@ -266,9 +271,10 @@ func (t Theme) tokens(p Palette) string {
 		corner, small = "18px", "12px"
 	}
 
-	// Quiet words are the ink with as much of the surface in it as still
-	// reads on everything they lie on. The edge of a field that has no other
-	// boundary is the surface with as much ink in it as shows beside it.
+	// Muted text is the ink mixed with as much of the surface as still meets
+	// the text contrast minimum on every background it appears on. The
+	// border of a field that has no other boundary is the surface mixed with
+	// enough ink to meet the accent contrast minimum next to it.
 	field := mix(surface, ink, 0.055)
 	muted, edge := mix(ink, surface, 0.36), mix(surface, ink, 0.38)
 	for share := 0.34; share > 0 && min(contrast(muted, surface), contrast(muted, page), contrast(muted, field)) < inkContrast; share -= 0.02 {
@@ -291,7 +297,7 @@ func (t Theme) tokens(p Palette) string {
 	set("line", mix(surface, ink, 0.14))
 	set("edge", edge)
 	set("muted", muted)
-	// What lies over the page while the one question is asked.
+	// The backdrop over the page while a modal dialog is open.
 	set("scrim", fmt.Sprintf("rgb(%.0f %.0f %.0f / .45)", ink[0], ink[1], ink[2]))
 	set("on-accent", onAccent)
 	set("accent-soft", mix(surface, accent, 0.12))
@@ -307,25 +313,25 @@ func (t Theme) tokens(p Palette) string {
 	set("shadow", shadow)
 	set("corner", corner)
 	set("corner-small", small)
-	// What the icons are drawn with. Ink is the color of the text they
-	// stand in, so an icon in a button or a link is that button's color.
+	// The icon colors. The icon ink is the color of the surrounding text,
+	// so an icon in a button or a link has that button's or link's color.
 	set("desk-ink", "currentColor")
 	set("desk-accent", deskAccent)
 	set("desk-tint", tint)
 	return b.String()
 }
 
-// own is the application's own colors: the navy and the pale blue of its
-// picture. The pages around the sign-in, where that picture stands, wear
-// them on every installation.
+// own is the application's own color theme: the navy and pale blue of its
+// logo. The pages around the sign-in, which show that logo, use these
+// colors on every installation.
 var own = Theme{Palette{"#142B40", "#15364F", "#FFFFFF"}, Palette{"#F5F8FB", "#B3D4ED", "#19293A"}, 15, "soft", "duotone"}
 
-// CSS is the theme in a mode as a stylesheet's first rules. A page that
-// holds the door, which is what the pages around the sign-in are, gets the
-// application's own colors after them, in the same mode and with the
-// theme's corners. The classes look-light and look-dark give any box one
-// palette, whatever the page's own is, which is how the Appearance page
-// shows both side by side.
+// CSS returns the theme in a mode as a stylesheet's first rules. A page
+// that contains the .door element (the pages around the sign-in) gets the
+// application's own colors after those rules, in the same mode and with
+// the theme's corners. The classes look-light and look-dark apply one
+// palette to any box, whatever the page's palette is. The Appearance page
+// uses them to show both palettes side by side.
 func (t Theme) CSS(mode string) string {
 	light, dark := t.tokens(t.Light), t.tokens(t.Dark)
 	door := own
@@ -347,13 +353,15 @@ func (t Theme) CSS(mode string) string {
 	return b.String()
 }
 
-// LookPattern is the pattern of the two stylesheets as the pages link them:
-// under a name made from the build and the theme, so that a browser keeps
-// one for good and asks again as soon as either changes.
+// LookPattern is the route pattern of the two stylesheets as the pages link
+// them: under a name derived from the build and the theme, so that a
+// browser caches a stylesheet permanently and fetches it again as soon as
+// either changes.
 const LookPattern = "GET /look/{look}/{file}"
 
-// Look is the name the stylesheets are linked under for a build and a
-// theme, with whatever else the pages show that an Administrator can change.
+// Look returns the name the stylesheets are linked under for a build and a
+// theme, together with every other displayed value that an Administrator
+// can change.
 func Look(build string, shown ...string) string {
 	sum := sha256.New()
 	sum.Write([]byte(build))
@@ -364,18 +372,17 @@ func Look(build string, shown ...string) string {
 	return hex.EncodeToString(sum.Sum(nil))[:16]
 }
 
-// ValidColor reports whether text is a color as a theme writes one: #RRGGBB.
+// ValidColor reports whether text is a color in a theme's format: #RRGGBB.
 func ValidColor(text string) bool {
 	_, ok := parseColor(text)
 	return ok
 }
 
-// Styles serves a stylesheet of the static files with rules in front of it:
-// the theme's, and whatever else of the look is set as data, so that the
-// look costs a page no request of its own. look returns the look of this
-// moment: its name and its rules. The answer is the same under every look's
-// name, so a page that was rendered a moment before a change still gets a
-// stylesheet.
+// Styles serves a stylesheet from the static files, prefixed with rules:
+// the theme's, and any other part of the look that is set as data, so that
+// the look needs no extra request. look returns the current look: its name
+// and its rules. The response is the same under every look name, so a page
+// rendered just before a change still gets a stylesheet.
 func Styles(files fs.FS, look func() (name, rules string)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("file")
@@ -389,15 +396,16 @@ func Styles(files fs.FS, look func() (name, rules string)) http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
-		// Kept for good only under the name of the look it is: under any
-		// other name, what a page gets is not the look it asked for.
+		// The response is cached permanently only under the current look's
+		// name. Under any other name, the content is not the look the page
+		// requested.
 		name, rules := look()
 		if r.PathValue("look") == name {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		} else {
 			w.Header().Set("Cache-Control", "no-store")
 		}
-		// The writer's own error is the client's connection, which is gone.
+		// A write error means the client's connection is gone.
 		_, _ = w.Write(append([]byte(rules), body...))
 	})
 }

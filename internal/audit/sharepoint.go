@@ -15,30 +15,29 @@ import (
 	"github.com/agentoranger/belvedere/internal/store"
 )
 
-// The visitor log in SharePoint: a list that has an item for every visit,
-// with the columns the export of the visits has. Nothing is queued for it.
-// The record holds every change of a visit in order, so the list follows
-// the record: it remembers the last event it brought over and walks on from
-// there, and what it writes for a visit is the visit as it stands, so that
-// writing it twice changes nothing. SharePoint keeps what it was given: no
-// item is ever removed from here, and a purge of a visit's details here
-// marks the item and leaves its text.
+// The visitor log in SharePoint is a list with one item per visit and the
+// same columns as the visit export. There is no queue for it. The record
+// holds every change to a visit in order, so the list follows the record:
+// it stores the sequence number of the last event it copied and continues
+// from there. For each visit it writes the visit's current state, so
+// writing the same visit twice changes nothing. SharePoint retains what it
+// receives: this package never removes an item, and purging a visit's
+// details here marks the item as purged and leaves its text.
 
 // SharePoint is the list the visits are written to.
 type SharePoint struct {
 	On bool `json:"on"`
-	// Site is the address of the list's site, as a browser shows it, and
-	// List the list's name.
+	// Site is the URL of the list's site, as shown in a browser, and List
+	// is the list's name.
 	Site string `json:"site"`
 	List string `json:"list"`
-	// Found is the list as Microsoft Graph names it, as the last save found
-	// it.
+	// Found holds the list's Microsoft Graph IDs, as looked up by the last
+	// save.
 	Found m365.List `json:"found"`
 }
 
-// The columns of the list, by the names SharePoint keeps for them, which
-// are not the headings a person reads. The title of an item is the visit's
-// ID.
+// The list's columns, by their SharePoint internal names (not the display
+// names). An item's title is the visit ID.
 const (
 	colTitle   = "Title"
 	colSite    = "VisitSite"
@@ -73,49 +72,49 @@ var columns = []m365.Column{
 	{Name: colPurged, Kind: m365.Boolean},
 }
 
-// Columns returns the columns the list has to have, in the order of the
-// export.
+// Columns returns the columns the list must have, in export order.
 func Columns() []m365.Column {
 	return slices.Clone(columns)
 }
 
-// kinds are the kinds of column in the words SharePoint has for them where
-// a column is made.
+// kinds maps each column type to the name SharePoint shows for it when a
+// column is created.
 var kinds = map[string]string{m365.Text: "Single line of text", m365.Moment: "Date and time", m365.Number: "Number", m365.Boolean: "Yes/No"}
 
-// KindWords returns what SharePoint calls a kind of column.
+// KindWords returns SharePoint's name for a column type.
 func KindWords(kind string) string {
 	return kinds[kind]
 }
 
-// holds is what each column keeps of a visit, in the page's words.
+// holds describes, in the page's wording, what each column contains.
 var holds = map[string]string{
 	colTitle: "Visit ID", colSite: "Site", colIn: "Check-in time", colName: "Guest name", colCompany: "Company", colEmail: "Email address",
 	colHost: "Host", colPurpose: "Purpose", colUS: "U.S. person", colNDA: "NDA version", colState: "State", colEnded: "End time",
 	colKiosk: "Kiosk ID", colPurged: "Details purged",
 }
 
-// Holds returns what a column of the list keeps of a visit.
+// Holds returns a description of what a list column contains.
 func Holds(column string) string {
 	return holds[column]
 }
 
-// The key the list's place in the record is kept under, among the settings.
+// placeKey is the settings key under which the list's position in the
+// record is stored.
 const placeKey = "audit_sharepoint"
 
-// batch is how many changes one read of the record brings, round how many
-// one run brings over at most, and span for how long one run starts on
-// another visit: what is left waits for the next minute, so that neither a
-// purge of a year of visits nor a SharePoint that is slow holds up
-// everything else the minute does.
+// batch is the number of changes read from the record at a time, round is
+// the maximum number one run copies, and span is how long after its start a
+// run may begin another visit. The rest waits for the next minute, so that
+// neither a purge of a year of visits nor a slow SharePoint delays the
+// other work of the per-minute job.
 const (
 	batch = 50
 	round = 200
 	span  = 20 * time.Second
 )
 
-// check says what is wrong with the list as it was entered. While the
-// visitor log is off it may be half filled in.
+// check validates the list as entered. While the visitor log is off, the
+// fields may be incomplete.
 func (to SharePoint) check() error {
 	switch {
 	case len(to.Site) > 400:
@@ -132,7 +131,7 @@ func (to SharePoint) check() error {
 	return nil
 }
 
-// unfound says, in words for the page, why the list was not found.
+// unfound returns why the list was not found, worded for the page.
 func unfound(err error) error {
 	refused, is := errors.AsType[*m365.Refused](err)
 	switch {
@@ -150,8 +149,8 @@ func unfound(err error) error {
 	return Problem("SharePoint: Microsoft Graph returned " + strconv.Itoa(refused.Status) + " " + refused.Code + ".")
 }
 
-// lacking names the columns a list does not have as the visitor log needs
-// them.
+// lacking returns the required columns that a list is missing or has with
+// the wrong type.
 func lacking(has []m365.Column) []string {
 	var lacks []string
 	for _, need := range columns {
@@ -166,12 +165,13 @@ func lacking(has []m365.Column) []string {
 	return lacks
 }
 
-// find asks Microsoft 365 for the list, which has to be there with every
-// column. Why it is not comes back in words for the page.
+// find looks up the list in Microsoft 365. The list must exist and have
+// every column. Otherwise find returns a Problem worded for the page.
 func (s *Service) find(ctx context.Context, to SharePoint) (m365.List, error) {
 	list, has, err := s.m365.FindList(ctx, to.Site, to.List)
 	if err != nil {
-		// The page gets words of its own, and the log what was answered.
+		// The page shows its own message, and the log records Microsoft's
+		// response.
 		s.logger.WarnContext(ctx, "the visitor log's list in SharePoint was not found", slog.String("sharepoint_error", said(err)))
 		return m365.List{}, unfound(err)
 	}
@@ -181,9 +181,9 @@ func (s *Service) find(ctx context.Context, to SharePoint) (m365.List, error) {
 	return list, nil
 }
 
-// Find asks for the list that is stored once more: after it was given a
-// column it lacked, was made again under its name, or SharePoint refused a
-// visit, this says how it stands now. Nil is a list that is there with
+// Find looks up the stored list again, to report its current state after
+// a missing column was added, the list was recreated under the same name,
+// or SharePoint rejected a visit. It returns nil if the list exists with
 // every column.
 func (s *Service) Find(ctx context.Context) error {
 	s.saving.Lock()
@@ -196,25 +196,25 @@ func (s *Service) Find(ctx context.Context) error {
 	if err != nil || found == settings.SharePoint.Found {
 		return err
 	}
-	// A list that was made again has the name it had and another ID.
+	// A recreated list has the same name and a different ID.
 	s.following.Lock()
 	defer s.following.Unlock()
 	settings.SharePoint.Found = found
 	return s.put(settings)
 }
 
-// started keeps what a save of the visitor log leaves for the follower. The
-// caller holds the follower's lock.
+// started updates the follower's state after a save of the visitor log
+// settings. The caller holds the follower's lock.
 func (s *Service) started(ctx context.Context, was, to SharePoint) error {
 	if was == to {
 		return nil
 	}
-	// What stood in the way of the list before says nothing of this one.
+	// An earlier failure of the old list does not apply to the new one.
 	s.mu.Lock()
 	s.since, s.why = time.Time{}, ""
 	s.mu.Unlock()
-	// Turned on, the list starts at the end of the record as it is at this
-	// moment, and not at the follower's next run.
+	// When the visitor log is turned on, the list starts at the end of the
+	// record as it is now, not as it is at the follower's next run.
 	if !to.On || was.On {
 		return nil
 	}
@@ -225,24 +225,24 @@ func (s *Service) started(ctx context.Context, was, to SharePoint) error {
 	return s.store.Keep(ctx, placeKey, strconv.FormatInt(head.Seq, 10))
 }
 
-// Listing is how the visitor log stands.
+// Listing is the status of the visitor log.
 type Listing struct {
 	On bool
-	// Since is since when no item could be written, and Fault why. Since is
-	// zero while the list takes what it is given.
+	// Since is when writing items started to fail, and Fault is the reason.
+	// Since is zero while the list accepts items.
 	Since time.Time
 	Fault string
 }
 
-// Listing returns how the visitor log stands.
+// Listing returns the status of the visitor log.
 func (s *Service) Listing() Listing {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return Listing{On: s.settings.SharePoint.On, Since: s.since, Fault: s.why}
 }
 
-// Skip forgets how far the list came, so that it starts anew at the end of
-// the record as it is: the visits a restore or a reset brought are not
+// Skip clears the list's stored position, so that it starts again at the
+// current end of the record. Visits added by a restore or a reset are not
 // written.
 func (s *Service) Skip(ctx context.Context) error {
 	s.following.Lock()
@@ -258,17 +258,17 @@ func (s *Service) forget(ctx context.Context) error {
 	return s.store.Keep(ctx, placeKey, "")
 }
 
-// Follow brings the list up to the record: every visit that was made, that
-// ended or opened again, or whose details were purged since the last one it
-// brought over. It is the scheduler's job and safe to run twice. A visit
-// SharePoint does not take holds the line and everything behind it, raises
-// the alert, and is tried again at the next run.
+// Follow brings the list up to date with the record: every visit created,
+// ended, reopened or purged since the last change it copied. The scheduler
+// runs it, and it is safe to run twice. A visit that SharePoint rejects
+// blocks itself and every later change, raises the alert, and is retried
+// at the next run.
 func (s *Service) Follow(ctx context.Context, now time.Time) error {
 	s.following.Lock()
 	defer s.following.Unlock()
 	to := s.Settings().SharePoint
-	// While the visitor log is off nothing is owed, then or later, and
-	// nothing is kept: turned on, it starts at the end.
+	// While the visitor log is off, nothing is owed, then or later, and no
+	// position is stored: when turned on, it starts at the end.
 	if !to.On {
 		s.alert(false)
 		return s.forget(ctx)
@@ -281,13 +281,13 @@ func (s *Service) Follow(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	// Without a place, and with one beyond the end of the record, which a
-	// reset leaves, the list starts at the end.
+	// With no stored position, or one beyond the end of the record (as a
+	// reset leaves it), the list starts at the end.
 	place, err := strconv.ParseInt(kept, 10, 64)
 	if err != nil || place > head.Seq {
 		place = head.Seq
 	}
-	// at keeps the place where it is not the one kept already.
+	// at stores the position if it differs from the stored one.
 	at := func() error {
 		now := strconv.FormatInt(place, 10)
 		if now == kept {
@@ -303,8 +303,8 @@ rounds:
 		if err != nil {
 			return errors.Join(err, at())
 		}
-		// A visit is written as it stands, which is how it stands after every
-		// change this read brought: once is enough for all of them.
+		// A visit is written in its current state, which already includes
+		// every change in this batch, so one write covers all of them.
 		written := map[string]bool{}
 		for _, c := range changes {
 			if time.Since(started) > span {
@@ -317,7 +317,7 @@ rounds:
 				}
 				if err == nil {
 					if err := s.list(ctx, to.Found, v); err != nil {
-						// A run that is ending says nothing of SharePoint.
+						// A cancelled run says nothing about SharePoint.
 						if ctx.Err() == nil {
 							s.failed(ctx, now, v, err)
 						}
@@ -339,7 +339,7 @@ rounds:
 	return at()
 }
 
-// list makes a visit's item or brings it up to how the visit stands.
+// list creates a visit's item, or updates it to the visit's current state.
 func (s *Service) list(ctx context.Context, to m365.List, v store.Visit) error {
 	item, err := s.m365.ListItem(ctx, to, v.ID)
 	if err != nil {
@@ -350,11 +350,11 @@ func (s *Service) list(ctx context.Context, to m365.List, v store.Visit) error {
 		stands[colEnded] = stamp(v.Ended)
 	}
 	if item != "" {
-		// The item has the details it was made with, and they stay in it.
+		// The item keeps the details it was created with.
 		return s.m365.SetListItem(ctx, to, item, stands)
 	}
-	// A visit whose details are gone before it ever had an item has nothing
-	// for the list.
+	// A visit purged before it had an item has nothing to write to the
+	// list.
 	if v.Purged {
 		return nil
 	}
@@ -369,20 +369,21 @@ func (s *Service) list(ctx context.Context, to m365.List, v store.Visit) error {
 	stands[colUS] = v.Detail.USPerson
 	stands[colNDA] = v.NDAVersion
 	stands[colKiosk] = v.KioskID
-	// A column a new item has nothing for is left out, not emptied.
+	// A new item omits a column it has no value for, rather than clearing
+	// it.
 	if stands[colEnded] == nil {
 		delete(stands, colEnded)
 	}
 	return s.m365.AddListItem(ctx, to, stands)
 }
 
-// stamp is a moment as SharePoint takes it.
+// stamp formats a time as SharePoint expects it.
 func stamp(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
-// said is what the log and the page get of why SharePoint did not take a
-// visit: of a refusal, the refusal alone.
+// said returns the reason SharePoint did not accept a visit, for the log
+// and the page. For a *m365.Refused, only that error's text is used.
 func said(err error) string {
 	if refused, is := errors.AsType[*m365.Refused](err); is {
 		err = refused
@@ -390,8 +391,8 @@ func said(err error) string {
 	return strings.TrimSuffix(err.Error(), ".")
 }
 
-// failed notes that the list did not take a visit. The log says so once,
-// and the alert stands until the list takes it.
+// failed records that the list did not accept a visit. It logs this once,
+// and the alert stays raised until the list accepts the visit.
 func (s *Service) failed(ctx context.Context, now time.Time, v store.Visit, err error) {
 	fault := said(err)
 	s.mu.Lock()
@@ -408,7 +409,8 @@ func (s *Service) failed(ctx context.Context, now time.Time, v store.Visit, err 
 	s.alert(true)
 }
 
-// works notes that the list is up to the record, or on its way there.
+// works records that the list is up to date with the record, or catching
+// up without errors.
 func (s *Service) works(ctx context.Context) {
 	s.mu.Lock()
 	was := !s.since.IsZero()
@@ -420,11 +422,11 @@ func (s *Service) works(ctx context.Context) {
 	s.alert(false)
 }
 
-// oneLine is a text as a column of one line takes it. SharePoint counts 255
-// UTF-16 units and refuses an item that has more in one, and a visit it
-// refuses holds every later one back. Only a purpose written in characters
-// beyond the basic plane can be that long, and is cut for the list: the
-// record has it whole.
+// oneLine truncates text to fit a single-line text column. SharePoint
+// allows 255 UTF-16 code units and rejects an item with more in one column,
+// and a rejected visit blocks every later one. Only a purpose written in
+// characters outside the Basic Multilingual Plane can be that long. It is
+// truncated for the list, and the record keeps it in full.
 func oneLine(text string) string {
 	units := 0
 	for i, r := range text {

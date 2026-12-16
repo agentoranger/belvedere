@@ -16,11 +16,12 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// shown is how many visits the search page lists. The export has no limit.
+// shown is the maximum number of visits the search page lists. The export
+// has no limit.
 const shown = 500
 
-// search is the search form as it was sent: the page shows it again, and
-// the export link carries it on.
+// search holds the search form as submitted: the page shows it again, and
+// the export link passes it on.
 type search struct {
 	From  string
 	To    string
@@ -28,9 +29,9 @@ type search struct {
 	Query string
 }
 
-// filter reads the search form into a store filter. Its dates are days on
-// the chosen site's calendar, or the first site's when none is chosen, and
-// the range includes both.
+// filter converts the search form into a store filter. Its dates are on
+// the selected site's calendar, or the first site's when no site is
+// selected, and the range includes both dates.
 func (h *Handler) filter(r *http.Request, user store.User) (search, store.Filter, error) {
 	q := r.URL.Query()
 	s := search{
@@ -39,7 +40,8 @@ func (h *Handler) filter(r *http.Request, user store.User) (search, store.Filter
 		Site:  q.Get("site"),
 		Query: strings.TrimSpace(q.Get("q")),
 	}
-	// A Host's search stays within the Host's sites, whatever the form says.
+	// A Host's search is limited to the Host's sites, whatever the form
+	// contains.
 	f := store.Filter{Query: s.Query, Sites: reach(user)}
 	zone := h.settings.Get().Zone()
 	if s.Site != "" {
@@ -66,7 +68,7 @@ func (h *Handler) filter(r *http.Request, user store.User) (search, store.Filter
 	return s, f, nil
 }
 
-// visitRow is one line of the search page.
+// visitRow is one row of the search page.
 type visitRow struct {
 	ID       string
 	When     string
@@ -80,7 +82,7 @@ type visitRow struct {
 	Purged   bool
 }
 
-// visitRow is a visit as a table shows it.
+// visitRow formats a visit as a table row.
 func (h *Handler) visitRow(v store.Visit) visitRow {
 	return visitRow{
 		ID: v.ID, When: h.when(v.Site, v.CheckedIn), Site: v.Site,
@@ -93,13 +95,14 @@ type visitsPage struct {
 	Search search
 	Sites  []Site
 	Rows   []visitRow
-	More   bool   // there are more visits than the page lists
-	Export string // the export of the same search, where the search is valid
+	More   bool   // more visits match than the page lists
+	Export string // the export URL for the same search, when the search is valid
 }
 
-// stateWords are the states as the pages and the export show them. A visit
-// the service closed, at midnight or with its site, or staff closed by hand,
-// is never shown as a guest's own check-out.
+// stateWords returns a visit's state as the pages and the export show it.
+// A visit that the service closed (at midnight or when its site was
+// removed), or that staff closed manually, is never shown as the guest's
+// own check-out.
 func stateWords(v store.Visit) string {
 	switch v.State {
 	case store.StateCheckedOut:
@@ -139,7 +142,7 @@ func (h *Handler) visits(w http.ResponseWriter, r *http.Request, user store.User
 	h.render(w, r, "visits", user, page)
 }
 
-// eventRow is one event of a visit, with the hash that chains it.
+// eventRow is one event of a visit, with its hash in the hash chain.
 type eventRow struct {
 	Seq   int64
 	What  string
@@ -150,7 +153,7 @@ type eventRow struct {
 
 type recordPage struct {
 	ID string
-	// Statement says in plain words what the record proves.
+	// Statement states in plain words what the record proves.
 	Statement string
 	Purged    bool
 	Detail    visit.Detail
@@ -159,8 +162,8 @@ type recordPage struct {
 	Kiosk     string
 	When      string
 	State     string
-	// Open offers the check-out by hand, for a guest who left without the
-	// tablet.
+	// Open offers a manual check-out, for a guest who left without
+	// checking out at the tablet.
 	Open      bool
 	Ended     string
 	NDA       store.NDA
@@ -171,7 +174,7 @@ type recordPage struct {
 	Printed   string
 }
 
-// The events in an admin's words.
+// eventWords holds the display text for each event type.
 var eventWords = map[visit.EventType]string{
 	visit.CheckIn:        "Checked in; agreed to the NDA",
 	visit.CheckOut:       "Checked out",
@@ -181,14 +184,14 @@ var eventWords = map[visit.EventType]string{
 	visit.Purge:          "Guest details purged (retention period ended)",
 }
 
-// record is the visit record view, styled for print: printing it to PDF
-// from the browser is the file copy.
+// record serves the visit record view, styled for print. Printing it to
+// PDF from the browser produces the file copy.
 func (h *Handler) record(w http.ResponseWriter, r *http.Request, user store.User) {
 	h.showRecord(w, r, user, http.StatusOK, "")
 }
 
-// showRecord answers with the record as it is now and, after an action,
-// what the action came to.
+// showRecord responds with the current record and, after an action, the
+// action's result.
 func (h *Handler) showRecord(w http.ResponseWriter, r *http.Request, user store.User, code int, said string) {
 	id := r.PathValue("id")
 	rec, err := store.Record{}, store.ErrNotFound
@@ -196,7 +199,7 @@ func (h *Handler) showRecord(w http.ResponseWriter, r *http.Request, user store.
 		web.Note(r.Context(), slog.String("visit", id))
 		rec, err = h.store.Record(r.Context(), id)
 	}
-	// A visit of a site that is not the Host's is, to the Host, no visit.
+	// For a Host, a visit at a site not assigned to them is not found.
 	if err == nil && !user.Allows(rec.Visit.Site) {
 		err = store.ErrNotFound
 	}
@@ -238,10 +241,10 @@ func (h *Handler) showRecord(w http.ResponseWriter, r *http.Request, user store.
 	h.reply(w, r, code, "record", user, page, said)
 }
 
-// checkOut closes an open visit for a guest who left without the tablet.
-// The event says that staff closed it, and this request's line in the log
-// says who. A visit of a site that is not the Host's is, to the Host, no
-// visit.
+// checkOut closes an open visit for a guest who left without checking out
+// at the tablet. The event records that staff closed it, and this
+// request's log line records who. For a Host, a visit at a site not
+// assigned to them is not found.
 func (h *Handler) checkOut(w http.ResponseWriter, r *http.Request, user store.User) {
 	id := r.PathValue("id")
 	err := store.ErrNotFound
@@ -251,7 +254,7 @@ func (h *Handler) checkOut(w http.ResponseWriter, r *http.Request, user store.Us
 	code, said := http.StatusOK, "Guest checked out. The visit is recorded as closed by staff."
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		// The record says itself that there is no such visit.
+		// showRecord reports the missing visit itself.
 	case errors.Is(err, store.ErrNotOpen):
 		code, said = http.StatusConflict, "Visit is already closed."
 	case err != nil:
@@ -261,7 +264,7 @@ func (h *Handler) checkOut(w http.ResponseWriter, r *http.Request, user store.Us
 	h.showRecord(w, r, user, code, said)
 }
 
-// yesNo is a yes or a no as a page says it.
+// yesNo formats a boolean as "Yes" or "No" for a page.
 func yesNo(yes bool) string {
 	if yes {
 		return "Yes"
@@ -277,10 +280,10 @@ func cmpLabel(label string, id int64) string {
 	return fmt.Sprintf("%s (Kiosk %d)", label, id)
 }
 
-// cell makes a value safe in a spreadsheet. Everything a guest typed is
-// treated as hostile to one: a cell that starts with =, +, -, @, a tab or a
-// carriage return gets a leading apostrophe, so that nothing typed in the
-// lobby runs as a formula on an admin's computer.
+// cell makes a value safe to open in a spreadsheet. Everything a guest
+// typed is treated as potentially malicious: a cell that starts with =, +,
+// -, @, a tab or a carriage return gets a leading apostrophe, so that
+// nothing typed in the lobby runs as a formula on an admin's computer.
 func cell(value string) string {
 	if value != "" && strings.ContainsRune("=+-@\t\r", rune(value[0])) {
 		return "'" + value
@@ -289,12 +292,13 @@ func cell(value string) string {
 }
 
 // export sends the visits of a search as CSV, for assessors. Times are in
-// each visit's own site's zone, with the offset, so a line stands by itself.
+// the time zone of each visit's site, with the UTC offset, so each line is
+// unambiguous on its own.
 func (h *Handler) export(w http.ResponseWriter, r *http.Request, user store.User) {
 	if h.elsewhere(w, r, user) {
 		return
 	}
-	// Years of visits take longer to send than a page gets.
+	// Sending years of visits takes longer than a page's deadline allows.
 	bePatient(w)
 	s, f, err := h.filter(r, user)
 	if err != nil {
@@ -323,8 +327,8 @@ func (h *Handler) export(w http.ResponseWriter, r *http.Request, user store.User
 		}
 		return t.In(h.zone(site)).Format(time.RFC3339)
 	}
-	// A failed write is the client's connection, which is gone; the csv
-	// writer keeps the first error and Flush is then a no-op.
+	// A failed write means the client's connection is closed. The csv
+	// writer keeps the first error, and Flush is then a no-op.
 	_ = out.Write([]string{"visit id", "site", "checked in", "name", "company", "email", "host", "purpose",
 		"US person", "NDA version", "state", "ended", "kiosk", "details purged"})
 	for _, v := range list {
@@ -345,9 +349,9 @@ func (h *Handler) export(w http.ResponseWriter, r *http.Request, user store.User
 	out.Flush()
 }
 
-// reach is the sites a list is held to: nil for an Administrator, who
-// reaches every site, and otherwise the Host's own, which may be none and is
-// then still a list, not nil.
+// reach returns the sites a list is limited to: nil for an Administrator,
+// who can access every site, and otherwise the Host's own sites. A Host
+// with no sites gets an empty list, not nil.
 func reach(user store.User) []string {
 	if user.Administrator() {
 		return nil

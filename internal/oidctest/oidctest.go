@@ -1,10 +1,11 @@
-// Package oidctest is a stand-in for Entra ID and the tenant of Microsoft
-// 365 behind it, at the addresses Microsoft has them at: an OpenID Connect
-// provider that signs in whoever asks as the account it was told to, a token
-// endpoint that takes a registration's certificate in place of a secret,
-// and the parts of Microsoft Graph the kiosk asks. The tests use it, and
-// so does the lab's end-to-end run. It is never part of the kiosk's binary,
-// and it imports nothing else of this module.
+// Package oidctest is a stand-in for Entra ID and the Microsoft 365 tenant
+// behind it, at the same paths that Microsoft uses. It provides an OpenID
+// Connect provider that signs in every request as a configured account, a
+// token endpoint that authenticates an app registration by its certificate
+// instead of a client secret, and the parts of Microsoft Graph that the
+// kiosk calls. The tests and the lab's end-to-end run use it. It is never
+// part of the kiosk's binary, and it imports no other package of this
+// module.
 package oidctest
 
 import (
@@ -21,98 +22,101 @@ import (
 	"time"
 )
 
-// Provider is the stand-in. Its exported fields are read at each request, so
-// a test changes them between sign-ins to play another account, another
-// tenant or a provider that misbehaves.
+// Provider is the stand-in. Its exported fields are read on each request, so
+// a test can change them between sign-ins to simulate another account,
+// another tenant or a misbehaving provider.
 type Provider struct {
-	// Base is the address the stand-in is reached at, set once it is known.
-	// Login and Graph are the two addresses of its cloud.
+	// Base is the base URL of the stand-in, set once it is known. Login and
+	// Graph return the two endpoints of its cloud.
 	Base string
-	// Tenant is the ID of the stand-in's tenant, and ClientID that of the one
-	// registration in it.
+	// Tenant is the ID of the stand-in's tenant, and ClientID is the ID of
+	// the single app registration in it.
 	Tenant   string
 	ClientID string
-	// RedirectURL is the one redirect the registration has.
+	// RedirectURL is the registration's only redirect URI.
 	RedirectURL string
-	// Certificate returns, as PEM, the certificates that were uploaded to
-	// the registration. A key among them is passed over. Nil is none.
+	// Certificate returns, as PEM, the certificates uploaded to the
+	// registration. Any private key in the PEM is ignored. A nil function
+	// means no certificates.
 	Certificate func() []byte
-	// Permissions are the application permissions the registration was
-	// granted, which a token for Graph names.
+	// Permissions are the application permissions granted to the
+	// registration. A Graph token lists them in its roles claim.
 	Permissions []string
 
-	// User is the user principal name of the account the next sign-in is,
-	// and Name its display name, which a token carries only where one is set.
-	// Its object ID is ObjectID's for the name, which is how it is found in
-	// a group.
+	// User is the user principal name of the account for the next sign-in.
+	// Name is its display name; the token includes it only when it is set.
+	// The account's object ID is ObjectID(User), which is how the account is
+	// matched to group members.
 	User string
 	Name string
-	// SID is the security identifier of the account in Active Directory that
-	// the next sign-in's account was synchronized from. A token carries the
-	// claim only where one is set, as a registration has to ask for it.
+	// SID is the security identifier of the Active Directory account that the
+	// next sign-in's account was synchronized from. The token includes the
+	// claim only when it is set, because a registration must request it.
 	SID string
 
-	// Groups are the tenant's groups by their object IDs, each with its
-	// people, those of the groups inside it included.
+	// Groups maps a group's object ID to its members, including the members
+	// of nested groups.
 	Groups map[string][]Member
-	// PageSize is the most people one page of a list holds, where it is less
-	// than was asked for. NextLink takes the place of the address a list's
-	// first page gives for its second.
+	// PageSize is the maximum number of members on one page of a list, when
+	// it is smaller than the page size requested. NextLink, when set,
+	// replaces the next-page link of a list's first page.
 	PageSize int
 	NextLink string
-	// Now is the clock the registration's proof and its tokens for Graph are
-	// held to; the computer's when nil.
+	// Now is the clock used to validate the registration's client assertions
+	// and to issue Graph tokens. If nil, the system clock is used.
 	Now func() time.Time
-	// Mailboxes are the tenant's mailboxes by their addresses, in small
-	// letters: true for one the registration was given Exchange Online's
-	// role to send as. Undeliverable is an address Exchange Online takes no
-	// message for.
+	// Mailboxes maps lower-case mailbox addresses in the tenant to true for a
+	// mailbox the registration may send as through an Exchange Online role.
+	// Undeliverable is an address for which Exchange Online rejects every
+	// message.
 	Mailboxes     map[string]bool
 	Undeliverable string
-	// Installed are the people the registration's Teams app is installed
-	// for, by their user principal names in small letters.
+	// Installed lists the users, by lower-case user principal name, for whom
+	// the registration's Teams app is installed.
 	Installed map[string]bool
-	// Busy is true while Teams answers that it is asked too often.
+	// Busy makes Teams return 429 Too Many Requests while it is true.
 	Busy bool
-	// Sites are the tenant's SharePoint sites, and Down is true while
-	// SharePoint answers that it is not there.
+	// Sites are the tenant's SharePoint sites. Down makes SharePoint return
+	// 503 Service Unavailable while it is true.
 	Sites []*Site
 	Down  bool
 
-	// The ways the next ID token can be wrong, for the tests of each check.
-	Audience  string // in place of the client's id
-	Nonce     string // in place of the sign-in's own
-	IssuerNow string // in place of the tenant's issuer, in the token only
+	// Faults for the next ID token, one for each check the client makes.
+	Audience  string // replaces the client ID in aud
+	Nonce     string // replaces the sign-in's own nonce
+	IssuerNow string // replaces the tenant's issuer, in the token only
 	Expired   bool
 	Forged    bool // signed with a key the provider does not publish
-	Nameless  bool // without the account's object ID
+	Nameless  bool // omits the account's object ID
 
 	key    *rsa.PrivateKey
 	forged *rsa.PrivateKey
 
 	mu    sync.Mutex
 	codes map[string]pending
-	// seen are the IDs of the proofs that were taken, tokens the tokens for
-	// Graph that were given, each with the permissions it names, and asked
-	// the counts Asked returns.
+	// seen holds the IDs (jti) of the client assertions already accepted.
+	// tokens maps each Graph token issued to the permissions it carries.
+	// asked holds the counters that Asked returns.
 	seen   map[string]bool
 	tokens map[string][]string
 	asked  map[string]int
-	// sent are the messages Exchange Online was handed and took, told the
-	// notifications Teams took, and written what SharePoint's lists took.
+	// sent holds the messages Exchange Online accepted, told the
+	// notifications Teams accepted, and written the writes SharePoint lists
+	// accepted.
 	sent    []Sent
 	told    []Activity
 	written []Written
 }
 
-// pending is a sign-in between the redirect and the exchange of its code.
+// pending is a sign-in between the authorization redirect and the
+// redemption of its code.
 type pending struct {
 	nonce     string
 	challenge string
 }
 
-// keys makes the two key pairs once for the whole process: a test run makes
-// many providers, and a key pair takes a moment.
+// keys generates the two key pairs once per process, because a test run
+// creates many providers and RSA key generation is slow.
 var keys = sync.OnceValues(func() ([2]*rsa.PrivateKey, error) {
 	var pair [2]*rsa.PrivateKey
 	for i := range pair {
@@ -125,7 +129,7 @@ var keys = sync.OnceValues(func() ([2]*rsa.PrivateKey, error) {
 	return pair, nil
 })
 
-// New returns the provider of a tenant with one registration in it.
+// New returns a provider for a tenant with one app registration.
 func New(tenant, clientID, redirectURL string) (*Provider, error) {
 	pair, err := keys()
 	if err != nil {
@@ -138,25 +142,26 @@ func New(tenant, clientID, redirectURL string) (*Provider, error) {
 	}, nil
 }
 
-// Login is where the stand-in signs in, and Graph where its Microsoft Graph
-// is: the two addresses of a cloud.
+// Login returns the sign-in endpoint and Graph the Microsoft Graph endpoint:
+// the two endpoints that define a cloud.
 func (p *Provider) Login() string { return p.Base }
 func (p *Provider) Graph() string { return p.Base + "/graph" }
 
-// Teams is where the stand-in's Teams is: what a link into it starts with.
+// Teams returns the base URL of the stand-in's Teams, which every link into
+// Teams starts with.
 func (p *Provider) Teams() string { return p.Base + "/teams" }
 
-// Issuer is who the tenant's ID tokens are from.
+// Issuer returns the issuer of the tenant's ID tokens.
 func (p *Provider) Issuer() string {
 	return p.Base + "/" + p.Tenant + "/v2.0"
 }
 
-// tokenURL is where the tenant's tokens are given.
+// tokenURL returns the tenant's token endpoint.
 func (p *Provider) tokenURL() string {
 	return p.Base + "/" + p.Tenant + "/oauth2/v2.0/token"
 }
 
-// Handler returns the stand-in's routes.
+// Handler returns an HTTP handler for the stand-in's routes.
 func (p *Provider) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{tenant}/v2.0/.well-known/openid-configuration", p.configuration)
@@ -208,9 +213,9 @@ func (p *Provider) keys(w http.ResponseWriter, _ *http.Request) {
 	}}})
 }
 
-// authorize signs the browser in at once and sends it back with a code. It
-// insists on what a careful client sends: the registered redirect, a state,
-// a nonce and a PKCE challenge.
+// authorize signs the browser in immediately and redirects it back with an
+// authorization code. It requires everything a well-behaved client sends:
+// the registered redirect URI, a state, a nonce and a PKCE challenge.
 func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if r.PathValue("tenant") != p.Tenant || q.Get("client_id") != p.ClientID || q.Get("redirect_uri") != p.RedirectURL ||
@@ -227,16 +232,16 @@ func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, back, http.StatusFound)
 }
 
-// token gives the tenant's tokens to the registration that proves itself
-// with its certificate: an ID token for a sign-in's code, once, where the
-// PKCE verifier is the sign-in's, and a token for Graph in the
-// registration's own name.
+// token issues tokens to the registration after it authenticates with its
+// certificate. It issues an ID token for a sign-in's code (once per code,
+// and only with the sign-in's PKCE verifier), and an app-only Graph token
+// for the client credentials grant.
 func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	if r.PathValue("tenant") != p.Tenant {
 		p.refuseToken(w, http.StatusBadRequest, "invalid_request", "the tenant was not found")
 		return
 	}
-	// A secret is what this registration does not have.
+	// This registration has no client secret, so a request with one fails.
 	if _, _, basic := r.BasicAuth(); basic || r.PostFormValue("client_secret") != "" {
 		p.refuseToken(w, http.StatusUnauthorized, "invalid_client", "the registration has no secret")
 		return
@@ -255,7 +260,7 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// idToken trades a sign-in's code for its ID token.
+// idToken redeems a sign-in's authorization code for its ID token.
 func (p *Provider) idToken(w http.ResponseWriter, r *http.Request) {
 	code := r.PostFormValue("code")
 	p.mu.Lock()
@@ -310,7 +315,7 @@ func (p *Provider) idToken(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// sign256 makes a compact JWT signed with RS256.
+// sign256 returns a compact JWT signed with RS256.
 func sign256(key *rsa.PrivateKey, claims map[string]any) (string, error) {
 	header, err := json.Marshal(map[string]string{"alg": "RS256", "typ": "JWT", "kid": "stand-in"})
 	if err != nil {

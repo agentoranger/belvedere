@@ -21,44 +21,46 @@ type siteToday struct {
 	Expected int // expected today and not yet arrived
 }
 
-// The home page's list is the day as it stands: every guest on site, the
-// newest first, and every guest still expected today. Neither is cut short
-// but by listMost, which only an unusual day reaches. A list of fewer than
-// listRows lines is filled, so that a quiet day is not an empty page: with
-// the guests expected on the days ahead, listAhead of them at most, and then
-// with the latest visits that ended.
+// The home page's list shows the current day: every guest on site, newest
+// first, and every guest still expected today. Each part is truncated only
+// at listMost, which only an unusual day reaches. A list of fewer than
+// listRows rows is filled up so that a quiet day does not show an empty
+// page: first with guests expected on later days (at most listAhead), then
+// with the most recent visits that ended.
 const (
 	listMost  = 50
 	listAhead = 4
 	listRows  = 12
 )
 
-// homeRow is one line of the home page's list: a visit, or an expected
+// homeRow is one row of the home page's list: a visit, or an expected
 // guest.
 type homeRow struct {
 	Link, Name, Host, When, State string
-	// Here is a guest on site now, and Purged a visit whose details are gone.
+	// Here marks a guest who is on site now. Purged marks a visit whose
+	// details were purged.
 	Here, Purged bool
 }
 
 type homePage struct {
 	Sites []siteToday
-	// The three numbers over every site of the user.
+	// The three totals across all of the user's sites.
 	Here, Today, Expected int
-	// Rows is the list, and Cut what of the guests on site and of those
-	// expected today is beyond listMost.
+	// Rows is the list. Cut describes the guests on site and the guests
+	// expected today that exceed listMost.
 	Rows []homeRow
 	Cut  string
-	// Steps is the way from a new installation to a working lobby, for an
-	// Administrator, until every step is complete or one of them dismisses it.
+	// Steps is the setup checklist, from a new installation to a working
+	// lobby. It is shown to Administrators until every step is complete or
+	// an Administrator dismisses it.
 	Steps     []todo
 	StepsDone int
 	NoSites   bool
-	// Unassigned says whose page it is where there is no site: a Host's,
-	// to whom none is assigned. An Administrator has none because none
-	// exists yet, which the banner says.
+	// Unassigned explains an empty site list: for a Host, no site is
+	// assigned. For an Administrator, no site exists yet, which the banner
+	// states.
 	Unassigned bool
-	// Day is today, on the installation's clock.
+	// Day is today's date in the installation's time zone.
 	Day string
 }
 
@@ -66,15 +68,15 @@ func (h *Handler) home(w http.ResponseWriter, r *http.Request, user store.User) 
 	h.showHome(w, r, user, "")
 }
 
-// showHome answers with the page as it is now and, after an action, what
-// was done.
+// showHome responds with the current page and, after an action, what was
+// done.
 func (h *Handler) showHome(w http.ResponseWriter, r *http.Request, user store.User, said string) {
 	ctx, now := r.Context(), h.now()
 	sites := h.sitesOf(user)
 	page := homePage{NoSites: len(sites) == 0, Unassigned: !user.Administrator(), Day: now.In(h.settings.Get().Zone()).Format(dateLayout)}
-	// The list reads the open visits since the earliest midnight of the
-	// sites, and each site's own day says which of its expected guests
-	// come today.
+	// The list loads the open visits since the earliest midnight among the
+	// sites. Each site's own current date determines which of its expected
+	// guests are due today.
 	codes, today := make([]string, 0, len(sites)), map[string]string{}
 	var since time.Time
 	for _, site := range sites {
@@ -116,13 +118,13 @@ func (h *Handler) showHome(w http.ResponseWriter, r *http.Request, user store.Us
 	h.reply(w, r, http.StatusOK, "home", user, page, said)
 }
 
-// list fills the home page's list for the given sites: the visits open since
-// the given time, the guests expected on their site's day, of today, and
-// what fills a short list.
+// list fills the home page's list for the given sites: the visits open
+// since the given time, the guests expected today by their site's date,
+// and the rows that fill up a short list.
 func (h *Handler) list(ctx context.Context, page *homePage, sites []string, since time.Time, today map[string]string) error {
-	// The list is the day's, so a visit of its site's today reads by its
-	// time of day, and an earlier one by its day. The visit's own page has
-	// the moment.
+	// The list shows the current day, so a visit from today at its site
+	// shows the time of day, and an earlier visit shows the date. The
+	// visit's own page shows the full time.
 	when := func(v store.Visit) string {
 		at := v.CheckedIn.In(h.zone(v.Site))
 		if at.Format(time.DateOnly) == today[v.Site] {
@@ -146,8 +148,9 @@ func (h *Handler) list(ctx context.Context, page *homePage, sites []string, sinc
 	if err != nil {
 		return err
 	}
-	// A guest who did not come is removed at the site's midnight, and is not
-	// listed in the minute until that is done.
+	// An expected guest who did not arrive is removed at the site's
+	// midnight. In the minute between midnight and the removal, the guest
+	// is not listed.
 	var coming, ahead []store.Expected
 	for _, e := range expected {
 		switch day := today[e.Site]; {
@@ -168,8 +171,8 @@ func (h *Handler) list(ctx context.Context, page *homePage, sites []string, sinc
 	}
 	expect(coming, listMost)
 	expect(ahead, min(listAhead, listRows-len(page.Rows)))
-	// A search without a limit returns every visit, so a full list asks for
-	// none.
+	// A search without a limit returns every visit, so a full list does not
+	// search at all.
 	if room := listRows - len(page.Rows); room > 0 {
 		if _, err := visits(store.Filter{Sites: sites, Ended: true, Limit: room}); err != nil {
 			return err
@@ -186,7 +189,7 @@ func (h *Handler) list(ctx context.Context, page *homePage, sites []string, sinc
 	return nil
 }
 
-// additional says how many guests of a kind the list has no room for.
+// additional states how many guests of one kind do not fit in the list.
 func additional(count int, kind string) string {
 	guests := "guests"
 	if count == 1 {
@@ -195,8 +198,8 @@ func additional(count int, kind string) string {
 	return fmt.Sprintf("%d additional %s %s.", count, guests, kind)
 }
 
-// dismissSetup takes the setup checklist off the home page for good, for
-// an installation that leaves a step of it out on purpose.
+// dismissSetup removes the setup checklist from the home page permanently,
+// for an installation that skips one of its steps on purpose.
 func (h *Handler) dismissSetup(w http.ResponseWriter, r *http.Request, user store.User) {
 	if err := h.settings.DismissSetup(r.Context()); err != nil {
 		h.fail(w, r, err)
@@ -206,8 +209,8 @@ func (h *Handler) dismissSetup(w http.ResponseWriter, r *http.Request, user stor
 	h.showHome(w, r, user, "Setup checklist dismissed.")
 }
 
-// steps is what a new installation needs before its lobby works and its
-// record is safe, in the order it is done in.
+// steps returns the setup checklist: what a new installation needs before
+// its lobby works and its record is safe, in the order of completion.
 func (h *Handler) steps(r *http.Request, user store.User) ([]todo, error) {
 	now := h.settings.Get()
 	version, err := h.store.CurrentNDAID(r.Context())
@@ -234,9 +237,9 @@ func (h *Handler) steps(r *http.Request, user store.User) ([]todo, error) {
 	return steps, nil
 }
 
-// unkept is the notice every Administrator's page carries while nothing of
-// the visits leaves this server: no scheduled backup to another place, and
-// no auditing. Either one clears it.
+// unkept returns the notice shown on every Administrator page while no
+// visit data leaves this server: there is no scheduled backup to another
+// location and no auditing. Either one clears the notice.
 func (h *Handler) unkept() string {
 	if audited := h.audit.Settings(); audited.Syslog.Way != audit.Off || audited.SharePoint.On {
 		return ""

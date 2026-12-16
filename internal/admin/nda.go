@@ -22,14 +22,14 @@ type ndaRow struct {
 }
 
 type ndaPage struct {
-	// Current is nil until a text is published: the kiosks then show the
-	// attention page.
+	// Current is nil until a text is published. Until then the kiosks show
+	// the attention page.
 	Current *ndaRow
 	Text    []string
 	History []ndaRow
-	// Draft brings a refused text back to the form.
+	// Draft returns a rejected text to the form.
 	Draft string
-	// Heading stands over the text on the kiosk.
+	// Heading is shown above the text on the kiosk.
 	Heading string
 }
 
@@ -40,7 +40,7 @@ func (h *Handler) ndaData(r *http.Request) (ndaPage, error) {
 		return page, err
 	}
 	for i, n := range list {
-		// The NDA has no site: its times are shown in the first site's zone.
+		// The NDA has no site, so its times use the first site's zone.
 		row := ndaRow{ID: n.ID, Published: h.when("", n.PublishedAt), By: n.PublishedBy, SHA256: n.SHA256}
 		if i == 0 {
 			page.Current, page.Text = &row, visit.Paragraphs(n.Body)
@@ -50,8 +50,8 @@ func (h *Handler) ndaData(r *http.Request) (ndaPage, error) {
 	return page, nil
 }
 
-// showNDA answers with the page as it is now and, after an action, what the
-// action came to.
+// showNDA responds with the current page and, after an action, the
+// action's result.
 func (h *Handler) showNDA(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, fill func(*ndaPage)) {
 	page, err := h.ndaData(r)
 	if err != nil {
@@ -68,9 +68,9 @@ func (h *Handler) nda(w http.ResponseWriter, r *http.Request, user store.User) {
 	h.showNDA(w, r, user, http.StatusOK, "", nil)
 }
 
-// publishNDA makes a new text the current one. Earlier visits keep pointing
-// at the text they agreed to, and every idle kiosk loads the new one within
-// a minute.
+// publishNDA makes a new text the current NDA. Earlier visits keep
+// referring to the text that was agreed to, and every idle kiosk loads the
+// new text within a minute.
 func (h *Handler) publishNDA(w http.ResponseWriter, r *http.Request, user store.User) {
 	text := strings.TrimSpace(strings.ReplaceAll(r.PostFormValue("text"), "\r\n", "\n"))
 	problem := ""
@@ -87,7 +87,8 @@ func (h *Handler) publishNDA(w http.ResponseWriter, r *http.Request, user store.
 		problem = "This text is already the current NDA version."
 	}
 	if problem != "" {
-		// A refused text comes back to the form; a published one leaves it empty.
+		// A rejected text is returned to the form. After a publish the form
+		// is empty.
 		h.showNDA(w, r, user, http.StatusBadRequest, problem, func(p *ndaPage) { p.Draft = text })
 		return
 	}
@@ -100,8 +101,9 @@ func (h *Handler) publishNDA(w http.ResponseWriter, r *http.Request, user store.
 	h.showNDA(w, r, user, http.StatusOK, "NDA version "+strconv.FormatInt(published.ID, 10)+" published. Kiosks update within one minute.", nil)
 }
 
-// saveHeading stores what stands over the agreement on the kiosk. An empty
-// one brings the default back, and a refused one comes back to its field.
+// saveHeading saves the heading shown above the agreement on the kiosk. An
+// empty heading restores the default. A rejected heading is returned to
+// its field.
 func (h *Handler) saveHeading(w http.ResponseWriter, r *http.Request, user store.User) {
 	heading := r.PostFormValue("heading")
 	err := h.settings.SaveHeading(r.Context(), heading)

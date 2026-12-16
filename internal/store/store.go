@@ -2,12 +2,13 @@
 // append-only event log and its hash chain, and every query the handlers
 // need. It is the only package that imports the SQLite driver.
 //
-// The database is opened twice: one handle capped at a single connection for
-// writes, whose transactions begin immediate, and one read-only pool. All
-// writes therefore queue in this process and never meet a lock.
+// The database is opened twice: a write handle limited to one connection,
+// whose transactions use BEGIN IMMEDIATE, and a read-only connection pool.
+// All writes therefore queue inside this process and never wait on a
+// database lock.
 //
-// The canonical serialization that the hashes are computed over lives in
-// internal/visit; the event table's columns follow its field order.
+// The canonical serialization that the hashes are computed over is defined
+// in internal/visit; the columns of the event table follow its field order.
 package store
 
 import (
@@ -31,8 +32,8 @@ import (
 	"github.com/agentoranger/belvedere/migrations"
 )
 
-// ApplicationID marks a database file as the kiosk's own. A file offered for
-// a restore has to carry it.
+// ApplicationID identifies a database file as this service's database. A
+// file uploaded for a restore must carry it.
 const ApplicationID = 0x564b3031 // "VK01"
 
 // Store is an open database.
@@ -40,37 +41,39 @@ type Store struct {
 	write *sql.DB
 	read  *sql.DB
 	path  string
-	// dir is the folder the database file is in. Every file the store keeps
-	// beside the database (a safety copy, a staged replacement) is reached
-	// through it, so that no name leads anywhere else.
+	// dir is the directory that contains the database file. Every file the
+	// store keeps beside the database (a safety copy, a staged replacement)
+	// is opened through it, so that no file name can resolve to a path
+	// outside that directory.
 	dir *os.Root
 	// staging is held while a restore or a reset is being staged.
 	staging sync.Mutex
-	// sweeping guards what the two looks of every minute remember, so that
-	// each stays a short one: swept, how far each site was looked through
-	// for the close at midnight, and kept, the check-in time of the oldest
-	// visit whose details the purge found, empty until it has looked.
+	// sweeping guards the state cached by the two per-minute jobs, which
+	// keeps each job cheap. swept records how far each site's visits were
+	// scanned for the midnight auto-close. kept is the check-in time of the
+	// oldest visit whose details the purge found; it is empty until the
+	// purge has run its query.
 	sweeping sync.Mutex
 	swept    map[string]swept
 	kept     string
-	// owed is true while the write-ahead log may still hold details that a
-	// purge deleted: from a purge until a checkpoint empties the log. It
+	// owed is true while the write-ahead log may still contain details that
+	// a purge deleted: from the purge until a checkpoint empties the log. It
 	// starts true, because the service may have stopped between the two.
 	// Guarded by sweeping.
 	owed bool
-	// tuning is what the database was opened with.
+	// tuning holds the settings the database was opened with.
 	tuning Tuning
 }
 
-// Open opens the database file at path, creating it when there is none, and
-// brings its schema up to the newest migration. A database that is about to
-// be migrated is first copied to before-migration.db beside it.
+// Open opens the database file at path, creating it if it does not exist,
+// and migrates its schema to the newest migration. Before a database is
+// migrated, it is copied to before-migration.db in the same directory.
 func Open(ctx context.Context, path string) (*Store, error) {
 	return openFile(ctx, path, true)
 }
 
-// openFile is Open, with or without the safety copy before a migration: a file
-// that is itself an upload or a copy needs none.
+// openFile is Open with an optional safety copy before a migration: a file
+// that is itself an upload or a copy does not need one.
 func openFile(ctx context.Context, path string, keepCopy bool) (*Store, error) {
 	dir, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
@@ -111,10 +114,10 @@ func openFile(ctx context.Context, path string, keepCopy bool) (*Store, error) {
 	return s, nil
 }
 
-// dsn builds the connection string. Durability wins over write speed at this
-// volume: synchronous is FULL unless an Administrator chose otherwise.
-// secure_delete overwrites a purged row in the file, so that it does not
-// live on in a free page, and is nobody's choice.
+// dsn builds the connection string. At this volume durability matters more
+// than write speed: synchronous is FULL unless an Administrator chose
+// another setting. secure_delete overwrites a purged row in the file, so
+// that it does not remain in a free page; it is not configurable.
 func dsn(path string, readOnly bool, t Tuning) string {
 	q := url.Values{}
 	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", t.BusySeconds*1000))
@@ -148,7 +151,8 @@ func (s *Store) Close() error {
 	return errors.Join(errs...)
 }
 
-// Writable reports whether the database takes a write, for the health check.
+// Writable reports whether the database accepts a write transaction, for the
+// health check.
 func (s *Store) Writable(ctx context.Context) error {
 	tx, err := s.write.BeginTx(ctx, nil)
 	if err != nil {
@@ -164,8 +168,8 @@ type migration struct {
 	sql     string
 }
 
-// loadMigrations reads the embedded files, in the order of their numbers,
-// and refuses a gap or a repeat: the numbers are the schema's versions.
+// loadMigrations reads the embedded migration files in numeric order and
+// rejects a gap or a duplicate number: the numbers are the schema versions.
 func loadMigrations() ([]migration, error) {
 	names, err := fs.Glob(migrations.Files, "*.sql")
 	if err != nil {
@@ -191,15 +195,17 @@ func loadMigrations() ([]migration, error) {
 	return list, nil
 }
 
-// migrate applies every migration the file has not had yet, each in one
-// transaction with its version number. A file from a newer binary is left as
-// it is: migrations only add, so this binary can still work with it.
+// migrate applies every migration the file does not have yet, each in its
+// own transaction together with its version number. A file from a newer
+// binary is left unchanged: migrations only add, so this binary can still
+// use it.
 func (s *Store) migrate(ctx context.Context, list []migration, keepCopy bool) error {
 	var have int
 	if err := s.write.QueryRowContext(ctx, "PRAGMA user_version").Scan(&have); err != nil {
 		return fmt.Errorf("read schema version: %w", err)
 	}
-	// A database that holds a record is copied before its schema changes.
+	// An existing database, which may hold a record, is copied before its
+	// schema changes.
 	if keepCopy && have > 0 && have < len(list) {
 		if err := s.keep(ctx, beforeMigration); err != nil {
 			return fmt.Errorf("copy the database before its migration: %w", err)
@@ -226,7 +232,8 @@ func (m migration) apply(ctx context.Context, db *sql.DB) error {
 		tx.Rollback()
 		return fmt.Errorf("migration %s: %w", m.name, err)
 	}
-	// A pragma takes no parameter; both values are this package's own.
+	// PRAGMA does not accept bound parameters; both values come from this
+	// package, not from input.
 	pragmas := fmt.Sprintf("PRAGMA user_version = %d; PRAGMA application_id = %d", m.version, ApplicationID)
 	if _, err := tx.ExecContext(ctx, pragmas); err != nil {
 		tx.Rollback()
@@ -238,8 +245,8 @@ func (m migration) apply(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-// Times are stored as RFC 3339 text in UTC, to the second. Text in that one
-// form sorts as the times do, which the queries rely on.
+// Times are stored as RFC 3339 text in UTC, truncated to the second. Text in
+// this single format sorts in time order, and the queries rely on that.
 
 func formatTime(t time.Time) string {
 	return t.UTC().Truncate(time.Second).Format(time.RFC3339)

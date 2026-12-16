@@ -11,17 +11,17 @@ import (
 	"time"
 )
 
-// What the stand-in is of SharePoint: the part of Microsoft Graph that finds
-// a site by its address and a list by its name, says what columns a list
-// has, and finds, makes and changes the items of a list. A registration
-// reaches a site it was given a grant on and no other.
+// This file holds the SharePoint part of the stand-in: the Microsoft Graph
+// endpoints that look up a site by its URL and a list by its name, list a
+// list's columns, and find, create and update list items. A registration
+// can access only the sites it has a grant on.
 
-// SitesSelected is the permission of Microsoft Graph that lets a
-// registration into the sites it was given a grant on.
+// SitesSelected is the Microsoft Graph permission that gives a
+// registration access to the sites it has a grant on.
 const SitesSelected = "Sites.Selected"
 
-// The kinds of column a list of the stand-in has, as Microsoft Graph names
-// them.
+// The column types the stand-in's lists support, with their Microsoft Graph
+// names.
 const (
 	TextColumn    = "text"
 	MomentColumn  = "dateTime"
@@ -31,48 +31,49 @@ const (
 
 // Site is a SharePoint site of the stand-in's tenant.
 type Site struct {
-	// Host and Path are the site's address as a browser has it: the path is
-	// empty for the root site of the host.
+	// Host and Path form the site's URL as a browser shows it. Path is
+	// empty for the host's root site.
 	Host, Path string
-	// Grant is what the registration was given on the site: nothing, "read"
-	// or "write".
+	// Grant is the registration's access to the site: "" (none), "read" or
+	// "write".
 	Grant string
 	Lists []*SiteList
 }
 
-// SiteList is a list of a site. Beside its own columns it has the Title
-// every list has.
+// SiteList is a list in a site. In addition to its own columns, it has the
+// Title column that every list has.
 type SiteList struct {
 	Name string
-	// Columns are the list's own, by name, each with its kind.
+	// Columns maps the names of the list's own columns to their types.
 	Columns map[string]string
-	// Indexed is true where the Title has an index, and a search by it
-	// needs no word of warning.
+	// Indexed is true when the Title column is indexed, so that a query on
+	// it does not need the Prefer header that accepts the warning.
 	Indexed bool
 
 	items []map[string]any
 }
 
-// Written is one writing to a list: an item made, or the columns of one
-// that were changed.
+// Written is one write to a list: an item created, or the columns of an
+// item that were updated.
 type Written struct {
 	List, Item string
 	Made       bool
 	Fields     map[string]any
 }
 
-// ID is the site's ID, as Microsoft Graph has it: always the same one for
-// an address.
+// ID returns the site's ID in Microsoft Graph's format. It is derived from
+// the URL, so it is always the same for the same URL.
 func (s *Site) ID() string {
 	return s.Host + "," + ObjectID("site:"+s.Host+s.Path) + "," + ObjectID("web:"+s.Host+s.Path)
 }
 
-// listID is the ID of the site's list of a name.
+// listID returns the ID of the site's list with the given name.
 func (s *Site) listID(name string) string {
 	return ObjectID("list:" + s.Host + s.Path + ":" + strings.ToLower(name))
 }
 
-// Writings returns every writing to a list that SharePoint took, in order.
+// Writings returns every write to a list that SharePoint accepted, in
+// order.
 func (p *Provider) Writings() []Written {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -84,8 +85,8 @@ func (p *Provider) Writings() []Written {
 	return list
 }
 
-// Items returns the items of a list of a site as they are now, each with
-// the values of its columns, in the order they were made.
+// Items returns the current items of a site's list, each with its column
+// values, in order of creation.
 func (p *Provider) Items(site *Site, list string) []map[string]any {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -100,7 +101,7 @@ func (p *Provider) Items(site *Site, list string) []map[string]any {
 	return items
 }
 
-// sharepoint answers everything that is asked below Graph's sites.
+// sharepoint handles every request under Graph's /sites path.
 func (p *Provider) sharepoint(w http.ResponseWriter, r *http.Request) {
 	p.count("sharepoint")
 	if !p.allowed(w, r, SitesSelected) {
@@ -113,8 +114,8 @@ func (p *Provider) sharepoint(w http.ResponseWriter, r *http.Request) {
 	first, rest, _ := strings.Cut(r.PathValue("rest"), "/")
 	var site *Site
 	if host, byPath := strings.CutSuffix(first, ":"); byPath || rest == "" {
-		// A site by its address: the host alone is its root site, and a path
-		// follows the host after a colon.
+		// A site by its URL: the host alone means its root site, and a
+		// path follows the host after a colon.
 		path := ""
 		if byPath {
 			path, rest = "/"+strings.Trim(rest, "/"), ""
@@ -179,8 +180,8 @@ func (p *Provider) sharepoint(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// columns lists a list's columns, a page at a time: the Title, two that
-// SharePoint keeps for itself, and the list's own.
+// columns lists a list's columns, one page at a time: Title, two read-only
+// system columns, and the list's own columns.
 func (p *Provider) columns(w http.ResponseWriter, r *http.Request, list *SiteList) {
 	all := []map[string]any{
 		{"name": "Title", "displayName": "Title", "text": map[string]any{}},
@@ -206,9 +207,9 @@ func (p *Provider) columns(w http.ResponseWriter, r *http.Request, list *SiteLis
 	answer(w, http.StatusOK, page)
 }
 
-// find lists the items of a list that have a title. A search by a column
-// without an index is refused unless the warning that it may fail on a long
-// list is accepted.
+// find lists the items of a list that have a given title. A query on a
+// column without an index is rejected unless the request accepts the
+// warning that such a query may fail on a large list.
 func (p *Provider) find(w http.ResponseWriter, r *http.Request, list *SiteList) {
 	q := r.URL.Query()
 	title, quoted := strings.CutPrefix(q.Get("$filter"), "fields/Title eq '")
@@ -237,9 +238,9 @@ func (p *Provider) find(w http.ResponseWriter, r *http.Request, list *SiteList) 
 	answer(w, http.StatusOK, map[string]any{"value": found})
 }
 
-// write makes an item, or changes the columns named of the one with an ID.
-// It takes a value of the column's kind, and nothing for a column the list
-// does not have.
+// write creates an item, or updates the named columns of the item with an
+// ID. It accepts only values of each column's type, and rejects a column
+// the list does not have.
 func (p *Provider) write(w http.ResponseWriter, r *http.Request, site *Site, list *SiteList, item string) {
 	if site.Grant != "write" {
 		refuseGraph(w, http.StatusForbidden, "accessDenied", "Access denied.")

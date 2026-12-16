@@ -17,12 +17,12 @@ import (
 	"github.com/agentoranger/belvedere/internal/m365"
 )
 
-// patience is how long one message may take to leave by SMTP, from the
-// first byte of the connection to the server's last word.
+// patience is the timeout for sending one message by SMTP, from opening
+// the connection to the server's final reply.
 const patience = 30 * time.Second
 
-// viaGraph hands a message to Exchange Online, to be sent as the mailbox
-// the From address names.
+// viaGraph submits a message to Exchange Online, to be sent as the mailbox
+// in the From address.
 func (s *Service) viaGraph(ctx context.Context, settings Settings, message []byte) error {
 	err := s.m365.SendMail(ctx, settings.From, message)
 	if err == nil {
@@ -37,7 +37,8 @@ func (s *Service) viaGraph(ctx context.Context, settings Settings, message []byt
 	case isRefused && refused.Status == http.StatusNotFound:
 		return &Failure{cause: err, Words: "Mailbox " + settings.From + " was not found in the tenant."}
 	case isRefused && (refused.Status == http.StatusBadRequest || refused.Status == http.StatusRequestEntityTooLarge || refused.Status == http.StatusUnprocessableEntity):
-		// The message, or whom it is for: the next one may be taken.
+		// The message or its recipient was rejected: the next message may
+		// be accepted.
 		return &Failure{Recipient: true, code: refused.Status, cause: err, Words: "Microsoft Graph rejected the message (" + refused.Code + ")."}
 	case isRefused:
 		return &Failure{cause: err, Words: "Microsoft Graph failed to send the message (" + refused.Code + ")."}
@@ -45,9 +46,9 @@ func (s *Service) viaGraph(ctx context.Context, settings Settings, message []byt
 	return &Failure{Words: "Microsoft did not respond.", cause: err}
 }
 
-// answered is the failure of a step of the conversation. Where the server
-// answered with a line of its own, the words for a page end with it, and the
-// log gets its number alone.
+// answered builds the Failure for a failed step of the SMTP session. If
+// the server sent a reply line, the page text ends with that line, and the
+// log gets only the reply code.
 func answered(words string, err error) *Failure {
 	failure := &Failure{cause: err, Words: words}
 	if line, ok := errors.AsType[*textproto.Error](err); ok {
@@ -57,10 +58,11 @@ func answered(words string, err error) *Failure {
 	return failure
 }
 
-// refusal sorts a server's no to a recipient or to a message. A permanent
-// one is this message's alone, and the next is tried, unless the server
-// says it is about who is sending: a relay that does not relay for this
-// installation takes no message at all.
+// refusal classifies a server's rejection of a recipient or a message. A
+// permanent (5xx) rejection applies to this message only, and the next one
+// is tried, unless the enhanced status code is 5.7.x (a sender or policy
+// problem): a relay that does not relay for this installation accepts no
+// message at all.
 func refusal(words, otherwise string, err error) *Failure {
 	line, ok := errors.AsType[*textproto.Error](err)
 	if ok && line.Code >= 500 && !strings.HasPrefix(strings.TrimSpace(line.Msg), "5.7.") {
@@ -71,7 +73,7 @@ func refusal(words, otherwise string, err error) *Failure {
 	return answered(otherwise, err)
 }
 
-// viaSMTP hands a message to the SMTP server.
+// viaSMTP submits a message to the SMTP server.
 func (s *Service) viaSMTP(ctx context.Context, settings Settings, to string, message []byte) error {
 	ctx, cancel := context.WithTimeout(ctx, patience)
 	defer cancel()
@@ -80,8 +82,8 @@ func (s *Service) viaSMTP(ctx context.Context, settings Settings, to string, mes
 		return &Failure{Words: "The SMTP server did not respond.", cause: err}
 	}
 	defer conn.Close()
-	// A stop of the service ends the conversation where it stands: on the
-	// connection that was dialed, whatever is laid over it further down.
+	// A service shutdown ends the session immediately by closing the dialed
+	// connection, whatever TLS layer is later added over it.
 	dialed := conn
 	defer context.AfterFunc(ctx, func() { dialed.Close() })()
 	if deadline, ok := ctx.Deadline(); ok {
@@ -89,7 +91,7 @@ func (s *Service) viaSMTP(ctx context.Context, settings Settings, to string, mes
 	}
 	secure := &tls.Config{ServerName: settings.Host, MinVersion: tls.VersionTLS12}
 	if settings.CA != "" {
-		// The pasted authority is the only one trusted, as for the directory.
+		// The pasted CA is the only one trusted, as for the directory.
 		chain, err := certs.ReadChain([]byte(settings.CA))
 		if err != nil {
 			return &Failure{Words: "The saved CA certificate is invalid. Save the Notifications page again.", cause: err}
@@ -99,7 +101,7 @@ func (s *Service) viaSMTP(ctx context.Context, settings Settings, to string, mes
 			secure.RootCAs.AddCert(authority)
 		}
 	}
-	// What a handshake ends with when it does not end with a connection.
+	// untrusted builds the Failure for a failed TLS handshake.
 	untrusted := func(err error) *Failure {
 		if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
 			return &Failure{cause: err, Words: "The SMTP server's certificate was rejected. It must match the hostname and be issued by the configured CA certificate or, if none is configured, by a CA the system trusts."}
@@ -118,13 +120,13 @@ func (s *Service) viaSMTP(ctx context.Context, settings Settings, to string, mes
 		return &Failure{cause: err, Words: "The SMTP server returned an unexpected response for this encryption setting."}
 	}
 	defer client.Close()
-	// The server is greeted by the name of the address the messages are from.
+	// The EHLO name is the domain of the From address.
 	if err := client.Hello(settings.From[strings.LastIndexByte(settings.From, '@')+1:]); err != nil {
 		return answered("The SMTP server rejected the greeting.", err)
 	}
 	if settings.Security == StartTLS {
-		// A server that does not offer it is told nothing more: a message
-		// that was promised encryption does not leave without.
+		// If the server does not offer STARTTLS, nothing more is sent: a
+		// message configured for encryption is never sent without it.
 		if offered, _ := client.Extension("STARTTLS"); !offered {
 			return &Failure{Words: "The SMTP server does not support STARTTLS."}
 		}
@@ -153,7 +155,8 @@ func (s *Service) viaSMTP(ctx context.Context, settings Settings, to string, mes
 	if err := body.Close(); err != nil {
 		return refusal("The SMTP server rejected the message.", "The SMTP server did not accept the message.", err)
 	}
-	// The message is the server's now, whatever it makes of the goodbye.
+	// The server has accepted the message, so the result of QUIT does not
+	// matter.
 	_ = client.Quit()
 	return nil
 }

@@ -12,7 +12,8 @@ import (
 	"github.com/agentoranger/belvedere/internal/oidctest"
 )
 
-// A tenant, a registration in it and two of its groups, by their IDs.
+// The IDs of a test tenant, an app registration in it, and two of its
+// groups.
 const (
 	entraTenant = "7e57ab1e-0000-4000-8000-000000000001"
 	entraClient = "7e57ab1e-0000-4000-8000-000000000002"
@@ -20,8 +21,8 @@ const (
 	entraHosts  = "7e57ab1e-0000-4000-8000-00000000000b"
 )
 
-// sourcesIn starts the sources of a data directory, with or without a
-// registration with Microsoft 365 that has its tenant and its certificate.
+// sourcesIn creates the sources for a data directory, with or without a
+// Microsoft 365 app registration that has a tenant and a certificate.
 func sourcesIn(t *testing.T, dir string, registered bool) *Sources {
 	t.Helper()
 	root, err := os.OpenRoot(dir)
@@ -61,7 +62,7 @@ func TestSourcesStartOffAndKeepWhatIsSaved(t *testing.T) {
 	if got := s.Settings(); got.OIDC.On || got.LDAP.On || got.RequireFactor || got.LDAP.Port != PortLDAPS || s.Fault() != nil || s.Registered() {
 		t.Fatalf("a new installation: %+v, %v", got, s.Fault())
 	}
-	// Neither source answers anything while it is off.
+	// Both sources return ErrOff while they are off.
 	if _, err := s.Directory(t.Context(), "ann", "a password", func(string) bool { return true }); !errors.Is(err, ErrOff) {
 		t.Errorf("a directory that is off: %v", err)
 	}
@@ -72,9 +73,9 @@ func TestSourcesStartOffAndKeepWhatIsSaved(t *testing.T) {
 		t.Errorf("a group of Entra ID without a registration: %v", err)
 	}
 
-	// A source that is off may be half filled in, and what was typed is
-	// tidied: the spaces around it, and an object ID in small letters, as
-	// Microsoft answers with it.
+	// A source that is off may be partly filled in, and the entered values
+	// are tidied: surrounding spaces are trimmed, and object IDs are
+	// lowercased, as Microsoft returns them.
 	typed := map[string]string{"NYC": " CN=Staff,DC=example,DC=com ", "STL": "  "}
 	objects := map[string]string{"NYC": " " + strings.ToUpper(entraHosts) + " ", "STL": ""}
 	half := Settings{
@@ -87,8 +88,8 @@ func TestSourcesStartOffAndKeepWhatIsSaved(t *testing.T) {
 	if got := s.Settings(); got.OIDC.AdminGroup != entraAdmins || got.OIDC.HostGroup != "the hosts" || got.LDAP.Host != "dc1.example.com" || got.LDAP.Port != PortLDAP {
 		t.Errorf("the tidied settings: %+v", got)
 	}
-	// A site without a group is no entry, and the maps that were passed in
-	// are the caller's still.
+	// A site without a group gets no entry, and the maps passed in are not
+	// modified.
 	if got := s.Settings().LDAP.Suggest; len(got) != 1 || got["NYC"] != "CN=Staff,DC=example,DC=com" || len(typed) != 2 {
 		t.Errorf("the groups of the sites: %v, and the caller's %v", got, typed)
 	}
@@ -96,8 +97,8 @@ func TestSourcesStartOffAndKeepWhatIsSaved(t *testing.T) {
 		t.Errorf("Entra ID's groups of the sites: %v, and the caller's %v", got, objects)
 	}
 
-	// Turned on, Entra ID has to be whole: its groups are object IDs, and
-	// they are two.
+	// When Entra ID is on, its settings must be complete: the groups must be
+	// object IDs, and the two groups must differ.
 	on := Settings{
 		OIDC: OIDC{On: true, AdminGroup: entraAdmins, HostGroup: entraHosts, Suggest: map[string]string{"NYC": entraHosts}},
 		LDAP: LDAP{Suggest: map[string]string{"NYC": "CN=Staff,DC=example,DC=com"}},
@@ -116,7 +117,7 @@ func TestSourcesStartOffAndKeepWhatIsSaved(t *testing.T) {
 			t.Errorf("%q: %v", want, err)
 		}
 	}
-	// And it has to have something to be reached through.
+	// It also requires an app registration.
 	var problem Problem
 	if err := s.Save(on, ""); !errors.As(err, &problem) || !strings.Contains(string(problem), "the Microsoft 365 page") || s.Settings().OIDC.On {
 		t.Errorf("Entra ID without a registration: %v", err)
@@ -125,7 +126,7 @@ func TestSourcesStartOffAndKeepWhatIsSaved(t *testing.T) {
 	if err := s.Save(on, ""); err != nil || !s.Registered() {
 		t.Fatal(err)
 	}
-	// The Hosts' group may be left out: then nobody of Entra ID is a Host.
+	// The Hosts group is optional. Without it, no Entra ID user is a Host.
 	alone := on
 	alone.OIDC.HostGroup = ""
 	if err := s.Save(alone, ""); err != nil {
@@ -139,12 +140,12 @@ func TestSourcesStartOffAndKeepWhatIsSaved(t *testing.T) {
 		t.Errorf("the settings file: %v, %v", info, err)
 	}
 
-	// The next start reads them.
+	// The next startup loads the saved settings.
 	if again := sourcesIn(t, dir, true); !reflect.DeepEqual(again.Settings(), s.Settings()) || again.Fault() != nil {
 		t.Errorf("the settings a start reads: %+v, %v", again.Settings(), again.Fault())
 	}
-	// A start without the registration keeps what is stored, and Entra ID is
-	// off for as long as that lasts.
+	// A startup without the registration keeps the stored settings, and
+	// Entra ID is off until the registration is back.
 	without := sourcesIn(t, dir, false)
 	if _, err := without.AuthCodeURL(t.Context(), NewLogin()); !without.Settings().OIDC.On || without.Fault() != nil || !errors.Is(err, ErrOff) {
 		t.Errorf("a start without the registration: %+v, %v, %v", without.Settings(), without.Fault(), err)
@@ -170,17 +171,17 @@ func TestStoredSourcesThatAreNotWholeStopNoStart(t *testing.T) {
 		if again.Fault() == nil || again.Settings().OIDC.On || again.Settings().LDAP.On {
 			t.Errorf("%s: fault %v, settings %+v", name, again.Fault(), again.Settings())
 		}
-		// An Administrator saves the page again, and the source is back.
+		// Saving the page again turns the source back on.
 		if err := again.Save(on, ""); err != nil || !again.Settings().OIDC.On {
 			t.Errorf("%s: saving again: %v", name, err)
 		}
 	}
 }
 
-// A version before this one knew Entra ID by an issuer, a client secret and
-// two app roles. What it stored names no group: Entra ID is off until its
-// groups are named, Active Directory goes on as it was, and the secret,
-// which nothing uses any more, is removed.
+// An earlier version configured Entra ID by an issuer, a client secret and
+// two app roles. Its stored settings name no group, so Entra ID stays off
+// until its groups are set. Active Directory keeps working as before, and
+// the client secret, which is no longer used, is deleted.
 func TestAnEarlierVersionsEntraIDIsOffAndItsSecretIsRemoved(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "auth"), 0o700); err != nil {

@@ -22,35 +22,35 @@ import (
 
 // A restore replaces the whole database with a file an admin uploaded, and a
 // reset replaces it with an empty one. Both are staged while the service
-// runs and put in place by ApplyPending at the next start, so that no
-// database is ever swapped under running requests.
+// runs and moved into place by ApplyPending at the next start, so that a
+// database is never swapped out under running requests.
 //
-// The files of a replacement, beside the database:
+// The files of a replacement, stored beside the database:
 const (
-	uploadFile  = "upload.db"    // an upload, while it is checked
+	uploadFile  = "upload.db"    // an upload, while it is being checked
 	pendingFile = "pending.db"   // the database that takes over at the next start
-	pendingNote = "pending.json" // what it is, and who staged it
+	pendingNote = "pending.json" // the kind of replacement, and who staged it
 )
 
-// The safety copies: the database as it was before it was migrated, restored
-// over or reset. A newer copy of the same name replaces the older one.
+// The safety copies: the database as it was before a migration, a restore or
+// a reset. A newer copy with the same name replaces the older one.
 const (
 	beforeMigration = "before-migration.db"
 	beforeRestore   = "before-restore.db"
 	beforeReset     = "before-reset.db"
 )
 
-// SafetyCopyLife is how long a safety copy is kept. Until then, a wrong step
-// can be undone by someone with a shell on the container.
+// SafetyCopyLife is how long a safety copy is kept. Until it expires,
+// someone with a shell on the container can undo a mistaken step.
 const SafetyCopyLife = 7 * 24 * time.Hour
 
-// ErrPending is the answer to a restore or a reset while another one waits
-// for the restart that applies it.
+// ErrPending is returned for a restore or a reset while another one is
+// waiting for the restart that applies it.
 var ErrPending = errors.New("a restore or a reset is already waiting for the restart")
 
-// Refused is why the store does not do what an Administrator asked of it, in
-// words for the page: an uploaded file that is not restored, a tuning that
-// is no tuning, a check that found damage.
+// Refused is the reason the store rejected an Administrator's request,
+// written as text for the page: an uploaded file that cannot be restored,
+// an invalid tuning, an integrity check that found corruption.
 type Refused string
 
 func (r Refused) Error() string { return string(r) }
@@ -67,8 +67,8 @@ func (s *Store) sibling(name string) string {
 	return filepath.Join(filepath.Dir(s.path), name)
 }
 
-// removeDatabase removes a database file and whatever SQLite keeps beside
-// it. A file that is not there is no error.
+// removeDatabase deletes a database file and the files SQLite keeps beside
+// it. A missing file is not an error.
 func removeDatabase(dir *os.Root, name string) error {
 	var errs []error
 	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
@@ -79,8 +79,8 @@ func removeDatabase(dir *os.Root, name string) error {
 	return errors.Join(errs...)
 }
 
-// writeFile makes a new file of what a reader holds, and has it on the disk
-// before it returns.
+// writeFile creates a new file with the contents of a reader, and syncs it
+// to disk before it returns.
 func writeFile(dir *os.Root, name string, from io.Reader) error {
 	file, err := dir.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -123,7 +123,7 @@ func (s *Store) ExpireSafetyCopies(now time.Time) error {
 }
 
 // stage makes the staged database the one that takes over at the next start.
-// The note is written last and in one step: a staged file without its note
+// The note is written last and atomically: a staged file without its note
 // was never accepted.
 func (s *Store) stage(kind visit.EventType, by string, now time.Time) error {
 	body, err := json.Marshal(pending{Kind: kind, By: by, At: now.UTC()})
@@ -141,16 +141,16 @@ func (s *Store) notPending() error {
 }
 
 // StageRestore takes an uploaded database file, checks it, and stages it to
-// replace the database at the next start. Nothing changes before every
-// check has passed: a file that fails one is deleted, and the error is a
-// Refused that says which.
+// replace the database at the next start. Nothing changes until every check
+// has passed: a file that fails a check is deleted, and the error is a
+// Refused that describes the failure.
 func (s *Store) StageRestore(ctx context.Context, upload io.Reader, by string, now time.Time) error {
 	s.staging.Lock()
 	defer s.staging.Unlock()
 	if err := s.notPending(); err != nil {
 		return err
 	}
-	// Whatever is left of the upload when this returns is not wanted.
+	// Delete whatever remains of the upload when this function returns.
 	defer removeDatabase(s.dir, uploadFile)
 
 	if err := removeDatabase(s.dir, uploadFile); err != nil {
@@ -171,9 +171,10 @@ func (s *Store) StageRestore(ctx context.Context, upload io.Reader, by string, n
 	return s.stage(visit.Restore, by, now)
 }
 
-// StageReset stages an empty database to take this one's place at the next
-// start: no visits, no NDA text, no kiosks, and no account but the first.
-// The sites and the settings, the look among them, are carried over.
+// StageReset stages an empty database to replace this one at the next
+// start: no visits, no NDA text, no kiosks, and no account except the
+// first. The sites and the settings, including the appearance settings, are
+// carried over.
 func (s *Store) StageReset(ctx context.Context, by string, now time.Time) error {
 	s.staging.Lock()
 	defer s.staging.Unlock()
@@ -193,9 +194,9 @@ func (s *Store) StageReset(ctx context.Context, by string, now time.Time) error 
 	return s.stage(visit.Reset, by, now)
 }
 
-// check holds an uploaded file to every test a restore asks for. The file is
-// opened read-only and as one that nobody else writes, with nothing in its
-// schema trusted to run.
+// check runs every test that a restore requires on an uploaded file. The
+// file is opened read-only and as immutable (no other process writes it),
+// and nothing in its schema is trusted to run.
 func check(ctx context.Context, path string) error {
 	q := url.Values{}
 	q.Set("mode", "ro")
@@ -238,9 +239,9 @@ func check(ctx context.Context, path string) error {
 		return Refused(fmt.Sprintf("The file's schema version %d is newer than the installed version %d. Update %s, then restore.", version, len(list), brand.Name))
 	}
 
-	// Tables, indexes and triggers exactly as the migrations make them for
-	// that version: a file whose append-only triggers were removed is not a
-	// record.
+	// The tables, indexes and triggers must be exactly those the migrations
+	// create for that version: a file whose append-only triggers were
+	// removed is not a valid record.
 	want, err := madeSchema(ctx, list[:version])
 	if err != nil {
 		return err
@@ -263,7 +264,7 @@ func check(ctx context.Context, path string) error {
 		}
 	}
 
-	// A record that cannot be read is a problem of the report, with its cause.
+	// verify reports an unreadable record as a problem, with its cause.
 	report, _ := verify(ctx, db, nil)
 	switch {
 	case ctx.Err() != nil:
@@ -274,12 +275,13 @@ func check(ctx context.Context, path string) error {
 	return nil
 }
 
-// readSchema lists what a database's schema holds: each table, index and
-// trigger by its kind and name, with the statement that made it. Only
-// SQLite's two statistics tables are left out, by kind and whole name: they
-// appear once PRAGMA optimize has analyzed anything, and are no part of the
-// record. A name that starts with sqlite_ proves nothing, because whoever
-// holds the file can give a trigger or an index such a name.
+// readSchema lists the contents of a database's schema: each table, index
+// and trigger, keyed by its type and name, with the statement that created
+// it. Only SQLite's two statistics tables are excluded, matched by type and
+// full name: they appear once PRAGMA optimize has analyzed anything, and
+// are not part of the record. A name that starts with sqlite_ proves
+// nothing, because anyone who has the file can give a trigger or an index
+// such a name.
 func readSchema(ctx context.Context, db *sql.DB) (map[string]string, error) {
 	rows, err := db.QueryContext(ctx, "SELECT type, name, COALESCE(sql, '') FROM sqlite_schema WHERE NOT (type = 'table' AND name IN ('sqlite_stat1', 'sqlite_stat4'))")
 	if err != nil {
@@ -297,15 +299,16 @@ func readSchema(ctx context.Context, db *sql.DB) (map[string]string, error) {
 	return schema, rows.Err()
 }
 
-// madeSchema is the schema the given migrations make, read from a database
-// in memory that they were applied to.
+// madeSchema returns the schema the given migrations create, read from an
+// in-memory database that they were applied to.
 func madeSchema(ctx context.Context, list []migration) (map[string]string, error) {
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		return nil, err
 	}
 	defer db.Close()
-	// One connection: every other one would be another empty database.
+	// Use one connection: each additional connection would open a separate
+	// empty database.
 	db.SetMaxOpenConns(1)
 	for _, m := range list {
 		if err := m.apply(ctx, db); err != nil {
@@ -315,14 +318,14 @@ func madeSchema(ctx context.Context, list []migration) (map[string]string, error
 	return readSchema(ctx, db)
 }
 
-// tablet is a kiosk's whole row, as a restore carries it from the database
-// it replaces into the one that takes over.
+// tablet is a kiosk's full row, which a restore carries from the database
+// it replaces into the new one.
 type tablet struct {
 	id                                                  int64
 	site, label, created                                string
 	codeHash, codeExpires, tokenHash, enrolled, revoked sql.NullString
-	// key is the browser's public key, or nil where the row holds none: a
-	// nil that is written back as NULL, which an empty slice might not be.
+	// key is the browser's public key, or nil if the row holds none. A nil
+	// value is written back as NULL, which an empty slice might not be.
 	key any
 }
 
@@ -336,22 +339,23 @@ func (s *Store) tablets(ctx context.Context) ([]tablet, error) {
 	})
 }
 
-// keepTablets brings the installation's tablets into a restored database:
-// nobody enrolls a tablet again because the record was restored, and a
-// tablet that was revoked does not come back with an older snapshot. A
-// tablet the snapshot knows as well is as it is now. One that was enrolled
-// since the snapshot was taken is added under the next free number, since
-// the snapshot's events may name its old number for another tablet. A
-// tablet only the snapshot knows stays as the snapshot has it, but for the
-// key of a browser that is enrolled here: a key is one browser's, and the
-// row it has here is the one that browser's cookie names.
+// keepTablets copies the installation's tablets into a restored database:
+// a restore of the record does not force anyone to enroll a tablet again,
+// and a tablet that was revoked does not come back with an older snapshot.
+// A tablet that the snapshot also has is set to its current state. A tablet
+// enrolled since the snapshot was taken is added under the next free id,
+// because the snapshot's events may use its old id for a different tablet.
+// A tablet that only the snapshot has stays as the snapshot has it, except
+// for the key of a browser enrolled here: a key belongs to one browser, and
+// its row here is the one that browser's cookie refers to.
 func (s *Store) keepTablets(ctx context.Context, list []tablet) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		for _, t := range list {
 			if _, err := tx.ExecContext(ctx, `UPDATE kiosk SET device_key = NULL WHERE device_key = ?`, t.key); err != nil {
 				return err
 			}
-			// The same tablet is the same number, site and moment it was made.
+			// A row is the same tablet if its id, site and creation time
+			// match.
 			result, err := tx.ExecContext(ctx, `UPDATE OR IGNORE kiosk
 				SET label = ?, code_hash = ?, code_expires_at = ?, token_hash = ?, enrolled_at = ?, revoked_at = ?, device_key = ?
 				WHERE id = ? AND site = ? AND created_at = ?`,
@@ -363,7 +367,7 @@ func (s *Store) keepTablets(ctx context.Context, list []tablet) error {
 			if err != nil {
 				return err
 			}
-			// Of the others, only a tablet in use is worth a row.
+			// Of the other tablets, only one in use gets a row.
 			if same == 0 && t.tokenHash.Valid && !t.revoked.Valid {
 				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO kiosk (site, label, token_hash, created_at, enrolled_at, device_key)
 					VALUES (?, ?, ?, ?, ?, ?)`, t.site, t.label, t.tokenHash, t.created, t.enrolled, t.key); err != nil {
@@ -375,14 +379,14 @@ func (s *Store) keepTablets(ctx context.Context, list []tablet) error {
 	})
 }
 
-// markReplaced writes the first event of a database that takes another
-// one's place: a restore or reset event whose replaced head is the last row
-// hash of the chain it replaces, so that the chain itself shows that an
-// earlier record existed and where it ended. Every admin session the file
-// brought with it ends. Called twice for the same replacement, it writes
-// once, but over a database that was empty: its head is every empty one's,
-// so a snapshot that ends with such an event would otherwise pass for a
-// start that was cut short, and its restore would leave no event.
+// markReplaced writes the first event of a database that replaces another:
+// a restore or reset event whose replaced head is the last row hash of the
+// chain it replaces, so that the chain itself shows that an earlier record
+// existed and where it ended. Every admin session that came with the file
+// is ended. Called twice for the same replacement, it writes the event only
+// once, except over a database that was empty. Every empty database has the
+// same head, so a snapshot that ends with such an event would otherwise be
+// taken for an interrupted start, and its restore would leave no event.
 func (s *Store) markReplaced(ctx context.Context, kind visit.EventType, replaced string, now time.Time) (Head, error) {
 	var head Head
 	err := s.tx(ctx, func(tx *sql.Tx) error {
@@ -406,7 +410,7 @@ func (s *Store) markReplaced(ctx context.Context, kind visit.EventType, replaced
 	return head, err
 }
 
-// Replacement is what ApplyPending did.
+// Replacement describes what ApplyPending did.
 type Replacement struct {
 	// Kind is visit.Restore or visit.Reset.
 	Kind visit.EventType
@@ -418,19 +422,20 @@ type Replacement struct {
 	// Head is the head of the database that took over: the event that names
 	// Replaced.
 	Head Head
-	// Unread is why the replaced database's head or tablets could not be
-	// read, and are missing here; nil for a database that read.
+	// Unread is the error that prevented reading the replaced database's
+	// head or tablets, which are then missing here; nil if the database
+	// could be read.
 	Unread error
 }
 
-// ApplyPending puts a staged restore or reset in place. It runs at startup,
-// before the database at path is opened, and returns nil when nothing was
-// staged.
+// ApplyPending moves a staged restore or reset into place. It runs at
+// startup, before the database at path is opened, and returns nil if
+// nothing was staged.
 //
-// The database stays as it is until the last step, which is one rename, so a
-// start that is cut short anywhere is finished by the next one. A staged
-// database that cannot be applied is discarded with the error, and the
-// service goes on with the database it had.
+// The database is unchanged until the last step, which is a single rename,
+// so a start that is interrupted at any point is completed by the next one.
+// A staged database that cannot be applied is discarded and the error is
+// returned, and the service continues with the database it had.
 func ApplyPending(ctx context.Context, path string, now time.Time) (*Replacement, error) {
 	dir, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
@@ -439,7 +444,7 @@ func ApplyPending(ctx context.Context, path string, now time.Time) (*Replacement
 	defer dir.Close()
 	name := filepath.Base(path)
 
-	// An upload that was being checked when the service stopped.
+	// Delete an upload that was being checked when the service stopped.
 	if err := removeDatabase(dir, uploadFile); err != nil {
 		return nil, err
 	}
@@ -451,13 +456,13 @@ func ApplyPending(ctx context.Context, path string, now time.Time) (*Replacement
 		return nil, err
 	}
 	if _, err := dir.Stat(pendingFile); errors.Is(err, fs.ErrNotExist) {
-		// The swap was made and only the note is left.
+		// The rename was done and only the note is left.
 		return nil, dir.Remove(pendingNote)
 	}
 
 	replacement, err := replace(ctx, dir, path, body, now)
-	// A start that was told to stop was cut short, not refused: what is staged
-	// stays for the next one.
+	// A canceled start was interrupted, not rejected: the staged files are
+	// kept for the next start.
 	if err != nil && ctx.Err() != nil {
 		return nil, err
 	}
@@ -470,9 +475,9 @@ func ApplyPending(ctx context.Context, path string, now time.Time) (*Replacement
 	return replacement, errors.Join(dir.Remove(pendingNote), removeDatabase(dir, pendingFile))
 }
 
-// replace does everything of a replacement but the rename: the safety copy
-// of the old database, the tablets a restore keeps, and the first event of
-// the new one.
+// replace does every step of a replacement except the rename: the safety
+// copy of the old database, the tablets a restore keeps, and the first
+// event of the new database.
 func replace(ctx context.Context, dir *os.Root, path string, note []byte, now time.Time) (*Replacement, error) {
 	var staged pending
 	if err := json.Unmarshal(note, &staged); err != nil {
@@ -488,7 +493,7 @@ func replace(ctx context.Context, dir *os.Root, path string, note []byte, now ti
 	}
 	result := &Replacement{Kind: staged.Kind, By: staged.By}
 
-	// A restore changes the record, and not which tablets are enrolled.
+	// A restore changes the record, not which tablets are enrolled.
 	var tablets []tablet
 	old, err := openFile(ctx, path, false)
 	if err == nil {
@@ -503,15 +508,15 @@ func replace(ctx context.Context, dir *os.Root, path string, note []byte, now ti
 	if err != nil && ctx.Err() != nil {
 		return nil, err
 	}
-	// A database that no longer reads is what a restore is the remedy for. It
-	// is replaced all the same: the new record names no head where the old
-	// one could not be read, the tablets enroll again where the old ones
-	// could not, and the start says so.
+	// A restore is the remedy for a database that can no longer be read, so
+	// such a database is replaced anyway. If its head could not be read, the
+	// new record names no head; if its tablets could not be read, the
+	// tablets must enroll again; and the start reports this.
 	if err != nil {
 		result.Unread, tablets = err, nil
 	}
-	// The closed file is the whole database, and it is kept as it lies. A copy
-	// made through SQLite needs every page of it to read.
+	// The closed file is the whole database, and it is copied byte for byte.
+	// A copy made through SQLite would need every page to be readable.
 	aside := copyName + ".new"
 	if err := removeDatabase(dir, aside); err != nil {
 		return nil, err
@@ -521,16 +526,17 @@ func replace(ctx context.Context, dir *os.Root, path string, note []byte, now ti
 		return nil, err
 	}
 	if err := errors.Join(writeFile(dir, aside, file), file.Close()); err != nil {
-		// A copy that was cut short holds guests' details under a name that
-		// nothing expires.
+		// A partial copy holds guests' details under a file name that no
+		// expiry ever removes.
 		return nil, errors.Join(err, removeDatabase(dir, aside))
 	}
 	if err := dir.Rename(aside, copyName); err != nil {
 		return nil, err
 	}
 	// A database that was closed has no write-ahead log left. One that could
-	// not be read may, and what was committed into it is in no other place:
-	// it is kept beside the copy, under the name SQLite pairs with it.
+	// not be read may still have one, and the transactions committed to it
+	// exist nowhere else: the log is kept beside the copy, under the name
+	// SQLite pairs with the copy.
 	if err := dir.Remove(copyName + "-wal"); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}

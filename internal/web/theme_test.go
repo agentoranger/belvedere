@@ -11,9 +11,10 @@ import (
 	"testing/fstest"
 )
 
-// A palette of an Administrator's own may have a surface between the lightest
-// and the darkest, where the colors chosen for those two do not read. The
-// words of a refusal, and of the other two states, read there all the same.
+// A custom palette from an Administrator may have a surface between the
+// lightest and the darkest, where the status colors chosen for those two
+// lack contrast. The danger color, and the other two status colors, still
+// meet the contrast minimum there.
 func TestTheColorsOfAStateReadOnASurfaceInBetween(t *testing.T) {
 	for _, p := range []Palette{
 		{Ink: "#102027", Accent: "#0B3954", Surface: "#B0BEC5"},
@@ -41,14 +42,14 @@ func TestTheColorsOfAStateReadOnASurfaceInBetween(t *testing.T) {
 	}
 }
 
-// Every look the Appearance page offers can be read, in both of its
-// palettes, and is stored and read back as it is.
+// Every preset the Appearance page offers meets the contrast minimums in
+// both of its palettes, and survives a round trip through storage.
 func TestEveryPresetIsAThemeThatCanBeRead(t *testing.T) {
 	if DefaultTheme() != Presets[0].Theme {
 		t.Error("the default is not the first look")
 	}
-	// The mode and the theme are kept as one text, in which the mode comes
-	// first: an installation of any release reads its own again.
+	// The mode and the theme are stored as one JSON value, with the mode
+	// first, so that every release can read the value it stored.
 	if text := DefaultTheme().Stored(ModeAuto); !strings.HasPrefix(text, `{"mode":"auto","light":{"ink":"#122B49",`) {
 		t.Errorf("the look is stored as %s", text)
 	}
@@ -65,10 +66,11 @@ func TestEveryPresetIsAThemeThatCanBeRead(t *testing.T) {
 		if err != nil || mode != ModeDark || back != preset.Theme {
 			t.Errorf("%s read back: %+v, %v", preset.Name, back, err)
 		}
-		// What is mixed from the three colors can be read and seen too: a
-		// button's words on the accent, quiet words on all they lie on, the
-		// words of a refusal, and the edge of a field beside it. A color is
-		// written rounded, which the hundredth allows for.
+		// The colors mixed from the three base colors also meet the
+		// contrast minimums: button text on the accent, muted text on
+		// every background it appears on, the status colors, and a
+		// field's border next to it. Colors are written rounded, which
+		// the tolerance of 0.01 allows for.
 		for _, palette := range []Palette{preset.Theme.Light, preset.Theme.Dark} {
 			css := preset.Theme.tokens(palette)
 			token := func(name string) rgb {
@@ -131,8 +133,8 @@ func TestAThemeIsHeldToItsChoicesAndToContrast(t *testing.T) {
 			t.Errorf("%q was read as a mode and a theme", text)
 		}
 	}
-	// Black on white is the most contrast there is, and a color against
-	// itself the least.
+	// Black on white is the maximum contrast, and a color against itself
+	// the minimum.
 	if c := contrast(black, white); c < 20.9 || c > 21.1 {
 		t.Errorf("black on white: %.2f", c)
 	}
@@ -154,14 +156,14 @@ func TestTheThemeAsAStylesheet(t *testing.T) {
 			t.Errorf("the stylesheet lacks %s:\n%s", want, auto)
 		}
 	}
-	// A device is held to one palette where the Administrator said so.
+	// A fixed mode forces every device to one palette.
 	if dark := theme.CSS(ModeDark); !strings.HasPrefix(dark, ":root{color-scheme:dark;") || strings.Contains(dark, "@media") {
 		t.Errorf("always dark: %s", dark)
 	}
 	if light := theme.CSS(ModeLight); !strings.HasPrefix(light, ":root{color-scheme:light;") || strings.Contains(light, "@media") {
 		t.Errorf("always light: %s", light)
 	}
-	// One color, square: the icons are drawn in the ink alone.
+	// One color and square corners: the icons are drawn in the ink only.
 	theme.Icons, theme.Corners = "mono", "square"
 	if mono := theme.CSS(ModeAuto); !strings.Contains(mono, "--desk-accent:currentColor;--desk-tint:0;") || !strings.Contains(mono, "--corner:2px;") {
 		t.Errorf("mono and square: %s", mono)
@@ -170,9 +172,9 @@ func TestTheThemeAsAStylesheet(t *testing.T) {
 	if round := theme.CSS(ModeAuto); !strings.Contains(round, "--corner:18px;") {
 		t.Errorf("round: %s", round)
 	}
-	// The pages around the sign-in wear the application's own colors under
+	// The pages around the sign-in use the application's own colors under
 	// every theme, in the theme's mode and with its corners, and those
-	// colors are a palette that a theme could be.
+	// colors form a valid theme.
 	if err := own.Valid(); err != nil || luminance(rgb{0x19, 0x29, 0x3A}) >= 0.2 {
 		t.Errorf("the application's own colors: %v", err)
 	}
@@ -191,7 +193,7 @@ func TestTheThemeAsAStylesheet(t *testing.T) {
 			}
 		}
 	}
-	// Nothing a theme holds reaches the stylesheet but colors and numbers.
+	// Only colors and numbers from a theme reach the stylesheet.
 	for _, preset := range Presets {
 		if css := preset.Theme.CSS(ModeAuto); regexp.MustCompile(`[<>\\@]|url\(|expression`).MatchString(strings.ReplaceAll(css, "@media (prefers-color-scheme:dark)", "")) {
 			t.Errorf("%s: %s", preset.Name, css)
@@ -235,13 +237,13 @@ func TestTheStylesheetsCarryTheThemeAndAreKeptForGood(t *testing.T) {
 	if w := get("/look/0123456789abcdef/kiosk.css"); w.Code != 200 || !strings.HasSuffix(w.Body.String(), "main{color:var(--ink)}") {
 		t.Errorf("the tablet's stylesheet: %d", w.Code)
 	}
-	// The theme of this moment is served, under whatever name is asked for,
-	// and kept by nobody under a name that is not its own.
+	// The current theme is served under any requested name, but is not
+	// cacheable under a name other than its own.
 	theme = Presets[1].Theme
 	if w := get("/look/another/admin.css"); w.Code != 200 || !strings.Contains(w.Body.String(), "--accent:#008477;") || w.Header().Get("Cache-Control") != "no-store" {
 		t.Errorf("after a change of the theme: %d", w.Code)
 	}
-	// Nothing but the two stylesheets is served here.
+	// This route serves only the two stylesheets.
 	for _, path := range []string{"/look/x/kiosk.js", "/look/x/other.css", "/look/x/", "/look/admin.css", "/look/x/..%2Fadmin.css"} {
 		if w := get(path); w.Code != 404 {
 			t.Errorf("%s: %d", path, w.Code)
@@ -249,8 +251,9 @@ func TestTheStylesheetsCarryTheThemeAndAreKeptForGood(t *testing.T) {
 	}
 }
 
-// The stylesheets name no color of their own: an Administrator's palette
-// reaches every rule. The QR code alone is black on white, for the camera.
+// The stylesheets define no colors of their own, so an Administrator's
+// palette applies to every rule. Only the QR code is black on white, for
+// the camera.
 func TestTheStylesheetsDrawOnlyFromTheTheme(t *testing.T) {
 	color := regexp.MustCompile(`#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|oklch|oklab|lab|lch)\(`)
 	for _, name := range []string{"../../web/static/admin.css", "../../web/static/kiosk.css"} {

@@ -148,8 +148,8 @@ func TestLabel(t *testing.T) {
 	}
 }
 
-// FuzzNormalize checks that whatever a guest sends, an accepted form comes
-// out valid, within its limits, and unchanged by a second pass.
+// FuzzNormalize checks that, for any guest input, an accepted form is valid,
+// within its limits, and unchanged by a second pass.
 func FuzzNormalize(f *testing.F) {
 	f.Add("Jane Doe", "Acme", "jane@example.com", "Sam Host", "Meeting")
 	f.Add(" a ", "", "", "b", "c")

@@ -2,10 +2,11 @@
 
 package admin
 
-// The budget of internal/kiosk's test, held for the staff pages that count
-// and list visits and for the two looks the scheduler makes every minute,
-// against a record long enough to show a query that grows with it. The
-// check script runs it by itself, without the race detector:
+// This test applies the time budget of internal/kiosk's test to the staff
+// pages that count and list visits, and to the two checks that the scheduler
+// runs every minute. The record is large enough to expose a query whose cost
+// grows with it. The check script runs this test separately, without the
+// race detector:
 //
 //	go test -tags budget -run HandlerTime ./internal/admin
 
@@ -63,8 +64,8 @@ func TestHandlerTimeBudget(t *testing.T) {
 	measure("the home page", page("/admin/"))
 	measure("the visits", page("/admin/visits"))
 
-	// The first close at midnight looks through the whole record and closes
-	// what is open; every look after it is the one a minute brings.
+	// The first midnight auto-close scans the whole record and closes the
+	// open visits. Each later call is the check that runs every minute.
 	site, _ := f.settings.Get().Site("NYC")
 	midnight := site.Midnight(f.now)
 	if _, err := f.store.AutoClose(ctx, "NYC", midnight, f.now); err != nil {

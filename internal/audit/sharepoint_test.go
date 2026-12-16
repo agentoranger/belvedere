@@ -17,8 +17,8 @@ import (
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
-// The IDs of the tests' tenant and its registration, and the address of the
-// site that has the list.
+// The IDs of the test tenant and its registration, and the URL of the site
+// that has the list.
 const (
 	tenant = "11111111-2222-3333-4444-555555555555"
 	client = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
@@ -27,9 +27,9 @@ const (
 
 var t0 = time.Date(2026, 12, 10, 15, 0, 0, 0, time.UTC)
 
-// fixture is auditing over a record and a stand-in tenant whose SharePoint
-// has one site with the visitor log's list, which the registration may
-// write to.
+// fixture is auditing over a record and a fake tenant. The tenant's
+// SharePoint has one site with the visitor log's list, and the
+// registration has write access to it.
 type fixture struct {
 	t        *testing.T
 	dir      string
@@ -42,13 +42,14 @@ type fixture struct {
 	list     *oidctest.SiteList
 	m365     *m365.Service
 	audit    *Service
-	// failing is what the alert was last told, and logs the service's log.
+	// failing is the last value passed to Alert, and logs holds the
+	// service log.
 	failing bool
 	logs    *strings.Builder
 }
 
-// listed makes the fixture. Registered, the registration is set up and
-// holds the one permission the list takes.
+// listed builds the fixture. If registered is true, the registration is
+// set up and has the single permission the list requires.
 func listed(t *testing.T, registered bool) *fixture {
 	t.Helper()
 	ctx := t.Context()
@@ -116,7 +117,7 @@ func listed(t *testing.T, registered bool) *fixture {
 	return f
 }
 
-// open reads the data directory as a start of the service does.
+// open loads the data directory as the service does at startup.
 func (f *fixture) open() *Service {
 	f.t.Helper()
 	root, err := os.OpenRoot(f.dir)
@@ -137,7 +138,7 @@ func id(n int) string {
 	return "3f2b8c1e-5d4a-4f6b-9a7c-00000000000" + strconv.Itoa(n)
 }
 
-// checkIn is a guest's check-in at the fixture's moment.
+// checkIn checks in a guest at the fixture's current time.
 func (f *fixture) checkIn(n int, name string) {
 	f.t.Helper()
 	d := visit.Detail{VisitID: id(n), Name: name, Company: "Acme", Email: "guest@example.org", Host: "Sam Host", Purpose: "Meeting", USPerson: n%2 == 1}
@@ -146,7 +147,7 @@ func (f *fixture) checkIn(n int, name string) {
 	}
 }
 
-// follow is the scheduler's run a minute later.
+// follow runs the scheduler's job one minute later.
 func (f *fixture) follow() {
 	f.t.Helper()
 	f.now = f.now.Add(time.Minute)
@@ -163,7 +164,7 @@ func (f *fixture) on() {
 	}
 }
 
-// item returns the list's item of a visit, and nil where it has none.
+// item returns the list item of a visit, or nil if there is none.
 func (f *fixture) item(n int) map[string]any {
 	for _, item := range f.provider.Items(f.site, "Visitor Log") {
 		if item["Title"] == id(n) {
@@ -173,10 +174,10 @@ func (f *fixture) item(n int) map[string]any {
 	return nil
 }
 
-// Every visit from the moment the visitor log is turned on has an item in
-// the list, with the columns of the export, and the item follows the visit:
-// checked out, opened again, closed, and marked when the details are purged
-// here, which leaves SharePoint's copy as it is.
+// Every visit from the time the visitor log is turned on gets an item in
+// the list, with the export's columns, and the item follows the visit
+// through check-out, reopening and closing. When the details are purged
+// here, the item is marked and SharePoint's copy is left unchanged.
 func TestEveryVisitGoesToTheList(t *testing.T) {
 	ctx := t.Context()
 	f := listed(t, true)
@@ -208,15 +209,15 @@ func TestEveryVisitGoesToTheList(t *testing.T) {
 		t.Errorf("the item is %+v", got)
 	}
 
-	// A run with nothing new asks SharePoint nothing.
+	// A run with no new changes sends no request to SharePoint.
 	asked := f.provider.Asked("sharepoint")
 	f.follow()
 	if now := f.provider.Asked("sharepoint"); now != asked {
 		t.Errorf("a run with nothing new asked SharePoint %d times", now-asked)
 	}
 
-	// Checked out, and the check-out undone: two changes of one run are one
-	// writing, of the visit as it stands.
+	// Check-out, then the check-out undone: several changes to one visit in
+	// one run produce a single write of the visit's current state.
 	out := f.now.Add(time.Hour)
 	if err := f.store.CheckOut(ctx, f.kiosk, id(2), t0.Add(-time.Hour), out); err != nil {
 		t.Fatal(err)
@@ -245,8 +246,8 @@ func TestEveryVisitGoesToTheList(t *testing.T) {
 		t.Errorf("three changes of one visit were %d writings", now-wrote)
 	}
 
-	// The visit from before the visitor log was on gets its item when it
-	// ends, and both are closed at midnight.
+	// The visit from before the visitor log was turned on gets its item
+	// when it ends. Both visits are closed at midnight.
 	closing := f.now.Add(6 * time.Hour)
 	if closed, err := f.store.AutoClose(ctx, "NYC", closing, closing); err != nil || closed != 2 {
 		t.Fatalf("closed %d, %v", closed, err)
@@ -260,7 +261,8 @@ func TestEveryVisitGoesToTheList(t *testing.T) {
 		t.Errorf("after midnight: %+v", got)
 	}
 
-	// The purge here marks the item and leaves what SharePoint keeps.
+	// The local purge marks the item and leaves SharePoint's copy of the
+	// details.
 	if purged, err := f.store.Purge(ctx, f.now, f.now); err != nil || purged != 2 {
 		t.Fatalf("purged %d, %v", purged, err)
 	}
@@ -268,7 +270,7 @@ func TestEveryVisitGoesToTheList(t *testing.T) {
 	if got := f.item(2); got["DetailsPurged"] != true || got["VisitorName"] != "Grace Hopper" || got["VisitorEmail"] != "guest@example.org" || got["VisitState"] != "closed by the system" {
 		t.Errorf("after the purge: %+v", got)
 	}
-	// The list is where the record is.
+	// The list's position is the record's chain head.
 	head, err := f.store.Head(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -280,8 +282,9 @@ func TestEveryVisitGoesToTheList(t *testing.T) {
 		t.Errorf("a list that works: failing %v, %+v, log %s", f.failing, f.audit.Listing(), f.logs)
 	}
 
-	// Turned off, nothing is owed, then or later: turned on again, the list
-	// starts at that moment. What a restore brought is not written either.
+	// While the visitor log is off, nothing is owed, then or later: when it
+	// is turned on again, the list starts at that moment. Visits added by a
+	// restore are not written either.
 	if err := f.audit.Save(ctx, Settings{SharePoint: SharePoint{Site: desk, List: "Visitor Log"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -307,9 +310,10 @@ func TestEveryVisitGoesToTheList(t *testing.T) {
 	}
 }
 
-// A visit SharePoint does not take holds the line: everything behind it
-// waits in the record's order, the alert stands, the log says so once and
-// without a name, and of a refusal it has Microsoft's status and word alone.
+// A visit that SharePoint rejects blocks the list: every later change waits,
+// in record order. The alert stays raised, and the log records the failure
+// once, without a guest's name. For a rejection, the log contains only
+// Microsoft's status code and error code.
 func TestSharePointThatFailsHoldsTheLine(t *testing.T) {
 	f := listed(t, true)
 	f.on()
@@ -339,8 +343,8 @@ func TestSharePointThatFailsHoldsTheLine(t *testing.T) {
 		t.Errorf("SharePoint is back: failing %v, %+v, log %s", f.failing, standing, f.logs)
 	}
 
-	// The grant is taken away: a refusal, of which Microsoft's own words go
-	// nowhere.
+	// The write grant is removed: a rejection, whose error description from
+	// Microsoft is not shown or logged.
 	f.logs.Reset()
 	f.site.Grant = "read"
 	f.checkIn(3, "Katherine Johnson")
@@ -351,7 +355,7 @@ func TestSharePointThatFailsHoldsTheLine(t *testing.T) {
 	if logs := f.logs.String(); !strings.Contains(logs, `"sharepoint_error":"Microsoft returned 403 accessDenied"`) || strings.Contains(logs, "Access denied") || strings.Contains(logs, "Johnson") {
 		t.Errorf("the log of a refusal: %s", logs)
 	}
-	// A column that went missing after the save is such a refusal too.
+	// A column removed after the save also causes a rejection.
 	f.site.Grant = "write"
 	delete(f.list.Columns, "VisitPurpose")
 	f.follow()
@@ -364,8 +368,8 @@ func TestSharePointThatFailsHoldsTheLine(t *testing.T) {
 		t.Errorf("the column is back: failing %v, %+v", f.failing, f.audit.Listing())
 	}
 
-	// An item that was made, of which the answer was lost, is found at the
-	// next run and not made twice.
+	// An item that was created but whose response was lost is found at
+	// the next run and not created twice.
 	f.checkIn(4, "Mary Jackson")
 	f.follow()
 	if err := f.store.Keep(t.Context(), "audit_sharepoint", "0"); err != nil {
@@ -391,9 +395,9 @@ func TestSharePointThatFailsHoldsTheLine(t *testing.T) {
 	}
 }
 
-// The list is found when the page is saved: a site or a list that is not
-// there, a site the registration has no grant on, and a list that lacks a
-// column are said then, in words for the page, and nothing is stored.
+// The list is looked up when the page is saved. A missing site or list, a
+// site on which the registration has no grant, and a list that lacks a
+// column are reported then, worded for the page, and nothing is stored.
 func TestTheListIsFoundAtTheSave(t *testing.T) {
 	ctx := t.Context()
 	f := listed(t, true)
@@ -419,7 +423,7 @@ func TestTheListIsFoundAtTheSave(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	// A column of another kind is named with what it has to be.
+	// A column of the wrong type is reported with its required type.
 	err := f.audit.Save(ctx, Settings{SharePoint: SharePoint{On: true, Site: desk, List: "Guests"}})
 	if problem, _ := errors.AsType[Problem](err); !strings.Contains(string(problem), "VisitEnded (wrong type, must be Date and time)") || strings.Contains(string(problem), "VisitSite") {
 		t.Errorf("a column of another kind: %v", err)
@@ -436,8 +440,8 @@ func TestTheListIsFoundAtTheSave(t *testing.T) {
 		t.Errorf("a refused save left a file: %v", err)
 	}
 
-	// What is half filled in is kept while the visitor log is off, and the
-	// list's IDs are kept with it once it is on.
+	// Incomplete settings are stored while the visitor log is off, and the
+	// list's IDs are stored with them once it is on.
 	if err := f.audit.Save(ctx, Settings{SharePoint: SharePoint{Site: " " + desk + " "}}); err != nil || f.audit.Settings().SharePoint != (SharePoint{Site: desk}) {
 		t.Fatalf("half filled in: %+v, %v", f.audit.Settings(), err)
 	}
@@ -449,8 +453,8 @@ func TestTheListIsFoundAtTheSave(t *testing.T) {
 	if again := f.open(); again.Fault() != nil || again.Settings() != stored || !again.Listing().On {
 		t.Errorf("the next start has %+v, %v", again.Settings(), again.Fault())
 	}
-	// A save that leaves the list as it is asks SharePoint nothing, also
-	// while SharePoint is away.
+	// A save that leaves the list unchanged sends no request to
+	// SharePoint, even while SharePoint is unavailable.
 	f.provider.Down = true
 	asked := f.provider.Asked("sharepoint")
 	stored.Syslog.Host = "logs.example.com"
@@ -459,8 +463,8 @@ func TestTheListIsFoundAtTheSave(t *testing.T) {
 	}
 	f.provider.Down = false
 
-	// The list is asked for once more on request: it says what stands in
-	// its way now, and finds a list that was made again under its name.
+	// Find looks up the list again on request: it reports the current
+	// problem, and finds a list that was recreated under the same name.
 	if err := f.audit.Find(ctx); err != nil {
 		t.Errorf("the list as it was stored: %v", err)
 	}
@@ -479,8 +483,8 @@ func TestTheListIsFoundAtTheSave(t *testing.T) {
 		t.Errorf("the list beside another: %v", err)
 	}
 
-	// A file that has the visitor log on and no list stops no start, and
-	// turns nothing on.
+	// A settings file with the visitor log on and no list does not prevent
+	// startup, and turns nothing on.
 	if err := os.WriteFile(filepath.Join(f.dir, "audit", "settings.json"), []byte(`{"sharepoint":{"on":true,"site":"`+desk+`","list":"Visitor Log"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -492,15 +496,15 @@ func TestTheListIsFoundAtTheSave(t *testing.T) {
 		t.Errorf("a list asked for while the visitor log is off: %v", problem)
 	}
 
-	// Without a registration there is nobody to ask.
+	// Without a registration, the list cannot be looked up.
 	bare := listed(t, false)
 	if problem, _ := errors.AsType[Problem](bare.audit.Save(ctx, Settings{SharePoint: SharePoint{On: true, Site: desk, List: "Visitor Log"}})); problem != "SharePoint: The Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page." {
 		t.Errorf("without a registration: %v", problem)
 	}
 }
 
-// A column of one line takes 255 UTF-16 units, and what is longer is cut at
-// a character.
+// A single-line text column holds 255 UTF-16 code units. Longer text is
+// truncated at a character boundary.
 func TestATextIsCutToOneLine(t *testing.T) {
 	for text, want := range map[string]int{
 		"A demonstration":                       15,

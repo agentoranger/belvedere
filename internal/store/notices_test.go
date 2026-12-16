@@ -5,10 +5,10 @@ import (
 	"time"
 )
 
-// The person a Host picked rides beside the visit of the guest who names
-// them, outside the record, and is forgotten a day later. A guest who names
-// somebody else, or whose host is a name alone, has nobody beside the
-// visit.
+// The person a Host picked is stored with the visit of a guest who names
+// that person, outside the record, and is deleted a day later. A guest who
+// names somebody else, or whose host is only a typed name, has no person
+// stored with the visit.
 func TestThePersonPickedRidesWithTheVisit(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
@@ -58,11 +58,11 @@ func TestThePersonPickedRidesWithTheVisit(t *testing.T) {
 		t.Errorf("the last arrival is event %d of %d: %+v", arrivals[3].Seq, head.Seq, arrivals)
 	}
 
-	// From a place on, and so many at most.
+	// Arrivals after a given position, up to a maximum count.
 	if after, err := f.Arrivals(ctx, arrivals[1].Seq, 1); err != nil || len(after) != 1 || after[0].VisitID != id(3) {
 		t.Errorf("after the second, one: %+v, %v", after, err)
 	}
-	// A check-out is no arrival.
+	// A check-out is not an arrival.
 	if err := f.CheckOut(ctx, f.kiosk, id(4), midnight, t0.Add(4*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,8 @@ func TestThePersonPickedRidesWithTheVisit(t *testing.T) {
 		t.Errorf("after the last arrival: %+v, %v", after, err)
 	}
 
-	// A day later nobody is beside the visit, and the record is as it was.
+	// A day later no person is stored with the visit, and the record is
+	// unchanged.
 	if err := f.ForgetArrivals(ctx, t0.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -82,9 +83,10 @@ func TestThePersonPickedRidesWithTheVisit(t *testing.T) {
 	}
 }
 
-// An entry says by itself whether its message is owed: one whose person
-// visited has an address, until it is told, and not one that was entered
-// as told or is older than what is asked for.
+// The expected guest entry alone determines whether its notification is
+// still due. It is due when the person visited has an address, until the
+// notification is recorded as done. It is not due when the entry was created
+// as already notified, or when it is older than the requested time.
 func TestAnEntrySaysWhetherItsMessageIsOwed(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
@@ -131,15 +133,17 @@ func TestAnEntrySaysWhetherItsMessageIsOwed(t *testing.T) {
 	if got := names(t0.Add(-3 * time.Hour)); len(got) != 1 || got[0] != "Dee Later" {
 		t.Errorf("owed once two were told: %v", got)
 	}
-	// An entry that is gone meanwhile is nothing to tell, and no error.
+	// An entry that was removed in the meantime needs no notification, and
+	// marking it as notified is not an error.
 	if err := f.RemoveExpected(ctx, later.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.Told(ctx, ByMail, later.ID, t0); err != nil {
 		t.Errorf("telling of an entry that is gone: %v", err)
 	}
-	// In Teams a person is reached by their name there, with or without an
-	// address, and each way keeps its own word of an entry.
+	// In Teams a person is reached by their Teams identity, with or without
+	// an address. Each channel tracks its own notification state for an
+	// entry.
 	inTeams := func() (list []string) {
 		t.Helper()
 		untold, err := f.Untold(ctx, ByTeams, t0.Add(-3*time.Hour))
@@ -154,7 +158,8 @@ func TestAnEntrySaysWhetherItsMessageIsOwed(t *testing.T) {
 	if got := inTeams(); len(got) != 0 {
 		t.Errorf("owed in Teams, of entries made as told there: %v", got)
 	}
-	// A minute apart, so that the oldest is the first.
+	// The entries are created a minute apart, so that the oldest is listed
+	// first.
 	for i, e := range []Expected{
 		{Name: "Eve Entra", Person: Person{Name: "Pat Smith", Entra: "0b1f"}},
 		{Name: "Fay Named", Person: Person{Name: "Pat Smith", UPN: "pat@example.com"}},
@@ -185,14 +190,14 @@ func TestAnEntrySaysWhetherItsMessageIsOwed(t *testing.T) {
 	if err := f.Told(ctx, "pigeon", owed.ID, t0); err == nil {
 		t.Error("a way that is none was told without an error")
 	}
-	// Told or not, an entry is listed as it was.
+	// Whether notified or not, every entry is still listed.
 	if list, err := f.ExpectedGuests(ctx, nil); err != nil || len(list) != 7 {
 		t.Errorf("the entries: %+v, %v", list, err)
 	}
 }
 
-// What the service keeps for itself lies among the settings, and a site
-// keeps its front desk's address.
+// The service stores its internal state in the setting table, and a site
+// stores its front desk's email address.
 func TestWhatTheServiceKeepsForItself(t *testing.T) {
 	s := open(t)
 	ctx := t.Context()

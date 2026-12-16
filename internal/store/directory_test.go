@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// byName is people of whom a directory said the name alone.
+// byName returns people for whom a directory sync provided only a name.
 func byName(names ...string) []Person {
 	list := make([]Person, len(names))
 	for i, name := range names {
@@ -47,9 +47,10 @@ func TestTheNamesATabletSuggests(t *testing.T) {
 		t.Errorf("suggested before anything is known: %v", got)
 	}
 
-	// The directory's people of a site, and the enabled Hosts assigned to
-	// it: each once, by name whatever its case. An Administrator is no
-	// suggestion, and neither is a Host of another site or a disabled one.
+	// A site suggests the people the directory lists for it and the enabled
+	// Hosts assigned to it, each name once, sorted by name without regard to
+	// case. It does not suggest an Administrator, a Host of another site, or
+	// a disabled Host.
 	if err := f.SetSitePeople(ctx, "NYC", byName("Grace Hopper", "alan Turing", "Grace Hopper", "", "Host here")); err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +71,8 @@ func TestTheNamesATabletSuggests(t *testing.T) {
 		t.Errorf("STL suggests %v, want %v", got, want)
 	}
 
-	// A read replaces what the last one found, at that site alone.
+	// A directory sync replaces the result of the previous sync, for that
+	// site only.
 	if err := f.SetSitePeople(ctx, "NYC", byName("Ada Lovelace")); err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +89,7 @@ func TestTheNamesATabletSuggests(t *testing.T) {
 		t.Errorf("STL after NYC's reads: %v", got)
 	}
 
-	// A thousand at most, however many there are.
+	// A site suggests at most a thousand names, however many people it has.
 	var many []string
 	for i := range MaxSuggested + 5 {
 		many = append(many, fmt.Sprintf("Person %04d", i))
@@ -100,8 +102,9 @@ func TestTheNamesATabletSuggests(t *testing.T) {
 	}
 }
 
-// A site's people are those its groups gave and the Hosts assigned to it,
-// each person once, with what either knows of them.
+// A site's people are the members of its directory groups and the Hosts
+// assigned to it. Each person appears once, with the details from both
+// sources combined.
 func TestTheSitesPeople(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
@@ -117,9 +120,9 @@ func TestTheSitesPeople(t *testing.T) {
 		t.Errorf("people before anything is known: %+v", got)
 	}
 
-	// Two people of one name are two people, told apart by what is beside
-	// the name. Of two rows with one key the first is kept, and someone
-	// without a name or a key is nobody.
+	// Two people with the same name remain two people, distinguished by
+	// their other details. Of two rows with the same key, the first is kept.
+	// A row without a name or a key is dropped.
 	grace := Person{Key: "grace@example.com", Name: "Grace Hopper", Mail: "grace.hopper@example.com", UPN: "Grace@example.com", Entra: "oid-grace"}
 	alan := Person{Key: "alan@example.com", Name: "Alan Turing", UPN: "alan@example.com"}
 	other := Person{Key: "ldap:guid-alan", Name: "Alan Turing"}
@@ -137,10 +140,10 @@ func TestTheSitesPeople(t *testing.T) {
 		t.Error("what tells two people apart is the user principal name, else the address")
 	}
 
-	// A Host assigned to the site is one of its people: a local account by
-	// its name and the address an Administrator entered, a person of a
-	// directory under their user principal name, with their object ID where
-	// Entra ID knows them.
+	// A Host assigned to the site is one of its people. A local account
+	// appears with its name and the address an Administrator entered. A
+	// directory user appears under their user principal name, with their
+	// object ID if Entra ID has one for them.
 	if _, err := f.CreateLocalUser(ctx, "boss", "The boss", RoleAdministrator, "hash", t0); err != nil {
 		t.Fatal(err)
 	}
@@ -168,8 +171,9 @@ func TestTheSitesPeople(t *testing.T) {
 		t.Errorf("STL's people: %+v, want %+v", got, want)
 	}
 
-	// A Host who is in the site's group as well is one person: the group's
-	// read names them, and the account gives what the read did not say.
+	// A Host who is also in the site's group appears as one person. The name
+	// comes from the directory sync of the group, and the account supplies
+	// the details the sync did not provide.
 	if err := f.SetSitePeople(ctx, "STL", []Person{{Key: "pat@example.com", Name: "Patricia Host", UPN: "pat@example.com"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -178,8 +182,9 @@ func TestTheSitesPeople(t *testing.T) {
 		t.Errorf("STL's people with its group: %+v", got)
 	}
 
-	// A disabled Host is nobody's host, and an address that is entered for
-	// someone of a directory is refused: theirs is the directory's.
+	// A disabled Host is not one of the site's people. An address entered
+	// for a directory user is rejected, because the directory supplies that
+	// user's address.
 	if err := f.SetUserDisabled(ctx, local.ID, true); err != nil {
 		t.Fatal(err)
 	}
@@ -197,8 +202,9 @@ func TestTheSitesPeople(t *testing.T) {
 	}
 }
 
-// A site of an earlier version had names and nothing else. It suggests them
-// until this version's first read, which replaces them with its people.
+// In earlier versions a site stored only names. It keeps suggesting those
+// names until the first directory sync of this version replaces them with
+// the site's people.
 func TestASiteKeepsItsNamesUntilTheFirstRead(t *testing.T) {
 	ctx := t.Context()
 	list, err := loadMigrations()

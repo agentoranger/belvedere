@@ -21,7 +21,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/oidctest"
 )
 
-// The IDs of the tests' tenant, its registration and two of its groups.
+// The IDs of the test tenant, its registration and two of its groups.
 const (
 	tenant = "11111111-2222-3333-4444-555555555555"
 	client = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
@@ -29,8 +29,8 @@ const (
 	hosts  = "0a0a0a0a-0000-4000-8000-000000000002"
 )
 
-// fixture is a registration in a stand-in tenant, each with the clock the
-// test moves.
+// fixture is a registration in a fake tenant. The provider and the service
+// share a clock that the test controls.
 type fixture struct {
 	t        *testing.T
 	dir      string
@@ -40,10 +40,10 @@ type fixture struct {
 	service  *Service
 }
 
-// setup enters a registration in the stand-in's tenant. With a credential
-// it also has a key and a certificate that the tenant was given, written
-// in place of made, since a key of the size a registration makes takes
-// seconds.
+// setup enters a registration in the fake tenant. If credential is true,
+// it also writes a key and a certificate already known to the tenant. The
+// pair is written rather than generated, because generating a key of the
+// size a registration uses takes seconds.
 func setup(t *testing.T, credential bool) *fixture {
 	t.Helper()
 	f := &fixture{t: t, dir: t.TempDir(), now: time.Now()}
@@ -76,7 +76,7 @@ func setup(t *testing.T, credential bool) *fixture {
 	return f
 }
 
-// open reads the data directory as a start of the service does.
+// open loads the data directory as the service does at startup.
 func (f *fixture) open() *Service {
 	f.t.Helper()
 	root, err := os.OpenRoot(f.dir)
@@ -91,8 +91,8 @@ func (f *fixture) open() *Service {
 	return s
 }
 
-// refused returns Microsoft's word for why a call was refused, or nothing
-// where the error is no refusal.
+// refused returns Microsoft's error code for a rejected call, or "" if the
+// error is not a *Refused.
 func refused(err error) string {
 	if r, ok := errors.AsType[*Refused](err); ok {
 		return r.Code
@@ -117,7 +117,7 @@ func TestTheRegistrationIsEnteredAndKept(t *testing.T) {
 		t.Errorf("a proof without a registration: %v", err)
 	}
 
-	// What is not a registration is not stored.
+	// Invalid settings are not stored.
 	for _, no := range []struct {
 		want     string
 		settings Settings
@@ -138,8 +138,8 @@ func TestTheRegistrationIsEnteredAndKept(t *testing.T) {
 		t.Errorf("a refused save left %+v", got)
 	}
 
-	// The IDs are kept in small letters, and a listed cloud has its own
-	// addresses. A cloud alone is whole.
+	// The IDs are stored in lowercase, and a known cloud uses its own
+	// endpoints. A cloud with no IDs is valid.
 	if err := fresh.Save(Settings{Cloud: GCCHigh}); err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,8 @@ func TestTheRegistrationIsEnteredAndKept(t *testing.T) {
 	if login, graph := (Settings{Cloud: Commercial}).addresses(); login != "https://login.microsoftonline.com" || graph != "https://graph.microsoft.com" {
 		t.Errorf("the commercial cloud is at %s and %s", login, graph)
 	}
-	// Entered, and still nothing to act as: there is no certificate.
+	// The registration is entered but cannot be used: it has no
+	// certificate.
 	if _, _, ok := fresh.Registration(); ok {
 		t.Error("a registration without a certificate acts")
 	}
@@ -170,7 +171,8 @@ func TestTheRegistrationIsEnteredAndKept(t *testing.T) {
 		t.Errorf("read again: %+v, %v", got, again.Fault())
 	}
 
-	// A file that is not whole stops no start, and is no registration.
+	// An invalid settings file does not prevent startup, and gives no
+	// registration.
 	for _, text := range []string{"{", `{"cloud":"commercial","tenant":"somewhere"}`} {
 		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
 			t.Fatal(err)
@@ -199,7 +201,7 @@ func TestACertificateIsMadeAndRenewed(t *testing.T) {
 	if info, err := os.Stat(filepath.Join(f.dir, credentialFile)); err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("the credential's file: %v, %v", info, err)
 	}
-	// What is handed out is the certificate and no key.
+	// The upload contains the certificate and no key.
 	upload := f.service.Upload()
 	block, rest := pem.Decode(upload)
 	if block == nil || block.Type != "CERTIFICATE" || len(strings.TrimSpace(string(rest))) != 0 || !slices.Equal(block.Bytes, first.Raw) {
@@ -209,7 +211,8 @@ func TestACertificateIsMadeAndRenewed(t *testing.T) {
 		t.Errorf("the registration: %s, %s, %v", issuer, id, ok)
 	}
 
-	// Until the tenant has the certificate, Microsoft refuses.
+	// Microsoft rejects the token request until the certificate is
+	// uploaded to the tenant.
 	if _, err := f.service.Token(ctx); refused(err) != "invalid_client" || f.provider.Asked("refused") != 1 {
 		t.Fatalf("a token before the upload: %v", err)
 	}
@@ -219,8 +222,8 @@ func TestACertificateIsMadeAndRenewed(t *testing.T) {
 		t.Fatalf("a token after the upload: %v", err)
 	}
 
-	// The next certificate waits: the one in use goes on answering, and the
-	// upload is now the one that waits.
+	// The next certificate is pending: the current one keeps working, and
+	// the upload is now the pending one.
 	if err := f.service.MakeCertificate(); err != nil {
 		t.Fatal(err)
 	}
@@ -237,12 +240,13 @@ func TestACertificateIsMadeAndRenewed(t *testing.T) {
 	if current, _ := f.service.Certificates(); !current.Equal(first) {
 		t.Fatal("a certificate Microsoft refused took over")
 	}
-	// Both are there after a start.
+	// Both are loaded after a restart.
 	if current, waiting := f.open().Certificates(); current == nil || waiting == nil || !current.Equal(first) || !waiting.Equal(next) {
 		t.Fatal("a start lost a certificate")
 	}
 
-	// Uploaded, it takes over with the next token, in the file as well.
+	// Once uploaded, the pending certificate is promoted with the next
+	// token, on disk as well.
 	both := append(slices.Clone(uploaded), f.service.Upload()...)
 	f.provider.Certificate = func() []byte { return both }
 	if err := f.service.Check(ctx); err != nil {
@@ -257,14 +261,14 @@ func TestACertificateIsMadeAndRenewed(t *testing.T) {
 	if current, waiting := f.open().Certificates(); !current.Equal(next) || waiting != nil {
 		t.Fatal("a start does not find the certificate that took over")
 	}
-	// The old one can leave the registration now.
+	// The old certificate can now be removed from the registration.
 	latest := f.service.Upload()
 	f.provider.Certificate = func() []byte { return latest }
 	if err := f.service.Check(ctx); err != nil {
 		t.Fatalf("with the new certificate alone: %v", err)
 	}
 
-	// One that waits can be discarded.
+	// A pending certificate can be discarded.
 	if err := f.service.MakeCertificate(); err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +282,7 @@ func TestACertificateIsMadeAndRenewed(t *testing.T) {
 		t.Error("the discarded certificate is back after a start")
 	}
 
-	// A month before its end the pages are told.
+	// A month before expiry, the certificate reports as expiring.
 	f.now = next.NotAfter.Add(-29 * 24 * time.Hour)
 	if !f.service.Expiring() {
 		t.Error("a certificate with 29 days left is not expiring")
@@ -331,7 +335,7 @@ func TestTheProofIsWhatEntraAsksFor(t *testing.T) {
 	if err := rsa.VerifyPSS(cert.PublicKey.(*rsa.PublicKey), crypto.SHA256, digest[:], raw[2], &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash}); err != nil {
 		t.Errorf("the signature: %v", err)
 	}
-	// No two proofs are the same, so none can be sent twice.
+	// Each assertion is unique, so none can be replayed.
 	if again, _ := f.service.Assertion(audience); again == proof {
 		t.Error("two proofs are one")
 	}
@@ -355,7 +359,7 @@ func TestATokenIsAskedForOnceAndSaysWhatWasGranted(t *testing.T) {
 		t.Errorf("the grant: %+v, want %+v", grant, want)
 	}
 
-	// Five minutes before its end a token is no longer used.
+	// A token is no longer used five minutes before it expires.
 	f.now = f.now.Add(54 * time.Minute)
 	if _, err := f.service.Token(ctx); err != nil || f.provider.Asked("token") != 1 {
 		t.Errorf("a token with six minutes left was not used: %v", err)
@@ -365,7 +369,8 @@ func TestATokenIsAskedForOnceAndSaysWhatWasGranted(t *testing.T) {
 		t.Errorf("a token with five minutes left was used: %v", err)
 	}
 
-	// A check asks whatever the token's age, and shows what was granted since.
+	// Check requests a token regardless of the cached token's age, and
+	// shows permissions granted since the last token.
 	f.provider.Permissions = append(f.provider.Permissions, "Directory.Read.All")
 	if err := f.service.Check(ctx); err != nil || f.provider.Asked("token") != 3 {
 		t.Fatalf("a check: %v, %d tokens", err, f.provider.Asked("token"))
@@ -374,8 +379,8 @@ func TestATokenIsAskedForOnceAndSaysWhatWasGranted(t *testing.T) {
 		t.Errorf("the grant after the check: %v", grant.Permissions)
 	}
 
-	// Another registration is not offered this one's token, nor said to hold
-	// its permissions. A tenant the cloud does not know is refused.
+	// A changed registration does not reuse the previous token or report
+	// its permissions. A tenant unknown to the cloud is rejected.
 	settings := f.service.Settings()
 	settings.Tenant = "99999999-2222-3333-4444-555555555555"
 	if err := f.service.Save(settings); err != nil {
@@ -388,7 +393,7 @@ func TestATokenIsAskedForOnceAndSaysWhatWasGranted(t *testing.T) {
 		t.Errorf("a token in a tenant that is not there: %v", err)
 	}
 
-	// A cloud that does not answer is not a refusal.
+	// A cloud that does not respond is unavailable, not a rejection.
 	settings.Tenant = tenant
 	if err := f.service.Save(settings); err != nil {
 		t.Fatal(err)
@@ -408,12 +413,12 @@ func TestGraphListsAGroupAndAnswersForAPerson(t *testing.T) {
 		people = append(people, oidctest.Person(strings.ToLower(name)+"@example.com", name+" Host"))
 	}
 	people[4] = ann
-	// Not everyone has a mailbox, and Microsoft Graph then says null.
+	// Not every user has a mailbox. Microsoft Graph then returns null.
 	people[1].Mail = ""
 	const empty = "0a0a0a0a-0000-4000-8000-000000000003"
 	f.provider.Groups = map[string][]oidctest.Member{admins: {ann}, hosts: people, empty: {}}
 
-	// A list comes a page at a time, and is one list here.
+	// Graph returns the list in pages, and Members joins them.
 	f.provider.PageSize = 2
 	got, err := f.service.Members(ctx, hosts, 10)
 	if err != nil {
@@ -440,8 +445,8 @@ func TestGraphListsAGroupAndAnswersForAPerson(t *testing.T) {
 		t.Errorf("a group that is named by no ID: %v", err)
 	}
 
-	// The token goes to Microsoft Graph and nowhere a list points to, and a
-	// list that does not end is not read for ever.
+	// The token is sent only to Microsoft Graph, not to wherever a
+	// next-page link points, and an endless list is not read forever.
 	f.provider.NextLink = "https://graph.example.net/v1.0/groups/" + hosts + "/next"
 	if _, err := f.service.Members(ctx, hosts, 10); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("a next page somewhere else: %v", err)
@@ -452,7 +457,7 @@ func TestGraphListsAGroupAndAnswersForAPerson(t *testing.T) {
 	}
 	f.provider.NextLink = ""
 
-	// Who is in which of the groups asked about.
+	// Membership of each user in the given groups.
 	for person, want := range map[string][]string{
 		ann.ID:                                 {admins, hosts},
 		people[0].ID:                           {hosts},
@@ -467,7 +472,8 @@ func TestGraphListsAGroupAndAnswersForAPerson(t *testing.T) {
 		t.Errorf("a person who is named by no ID: %v", err)
 	}
 
-	// A registration that was not granted a permission is told so by Graph.
+	// Graph rejects a call that needs a permission the registration was
+	// not granted.
 	f.provider.Permissions = []string{oidctest.GroupMemberReadAll}
 	if err := f.service.Check(ctx); err != nil {
 		t.Fatal(err)
@@ -480,9 +486,9 @@ func TestGraphListsAGroupAndAnswersForAPerson(t *testing.T) {
 	}
 }
 
-// A message is handed to Exchange Online whole, to be sent as a mailbox.
-// The token names no permission for it: what the registration may send as
-// is Exchange Online's to say.
+// A complete message is submitted to Exchange Online, to be sent as a
+// mailbox. The token lists no permission for it: Exchange Online decides
+// which mailboxes the registration may send as.
 func TestGraphTakesAMessageToSendAsAMailbox(t *testing.T) {
 	ctx := t.Context()
 	f := setup(t, true)
@@ -496,18 +502,20 @@ func TestGraphTakesAMessageToSendAsAMailbox(t *testing.T) {
 	if len(sent) != 1 || sent[0].Mailbox != "visitors@example.com" || sent[0].To != "sam@example.com" || string(sent[0].Message) != string(message) {
 		t.Fatalf("Exchange Online took %+v", sent)
 	}
-	// A mailbox the registration was not given, and one the tenant lacks.
+	// A mailbox the registration has no role for, and one that does not
+	// exist in the tenant.
 	if err := f.service.SendMail(ctx, "ceo@example.com", message); refused(err) != "ErrorAccessDenied" {
 		t.Errorf("a mailbox without the role: %v", err)
 	}
 	if err := f.service.SendMail(ctx, "nobody@example.com", message); refused(err) != "ErrorInvalidUser" {
 		t.Errorf("a mailbox the tenant lacks: %v", err)
 	}
-	// What is no message is refused as one.
+	// Invalid MIME content is rejected.
 	if err := f.service.SendMail(ctx, "visitors@example.com", []byte("no header, no message")); refused(err) != "ErrorMimeContentInvalid" {
 		t.Errorf("what is no message: %v", err)
 	}
-	// What is no mailbox's name is no part of an address, and asks nothing.
+	// An invalid mailbox name is never put into a URL, and no request is
+	// sent.
 	asked := f.provider.Asked("mail")
 	for _, name := range []string{"", "visitors@example.com/messages", "a b@example.com", "x?y@example.com"} {
 		if err := f.service.SendMail(ctx, name, message); refused(err) != "not_a_mailbox" {

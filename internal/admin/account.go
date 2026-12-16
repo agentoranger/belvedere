@@ -17,28 +17,31 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// issuer is the name an authenticator app files the second factor under.
+// issuer is the name under which an authenticator app lists the second
+// factor.
 const issuer = brand.Name
 
-// accountPage is the page of one's own account: a local account's
-// password, and the second factor of any account that signs in with one.
+// accountPage is the user's own Account page: the password of a local
+// account, and the second factor of any account that signs in with a
+// password.
 type accountPage struct {
-	// Subject is the name the account signs in with, which a password
-	// manager files a new password under.
+	// Subject is the account's sign-in name, under which a password
+	// manager saves a new password.
 	Subject string
-	// Local accounts choose their password here. Held is one that has to,
-	// before any other page opens.
+	// Local accounts set their password here. Held marks an account that
+	// must set it before any other page opens.
 	Local bool
 	Held  bool
-	// Password is true where the account signs in with a password at all,
-	// and so can have a second factor here.
+	// Password is true when the account signs in with a password, and so
+	// can set up a second factor here.
 	Password bool
-	// Required is a second factor that an Administrator requires and this
-	// account has yet to set up: no other page opens until it has.
+	// Required is true when an Administrator requires a second factor and
+	// this account has not set one up yet. No other page opens until it
+	// does.
 	Required bool
-	// Factor says whether the second factor is on. While it is off the page
-	// offers a new key: as text, and as a QR code of QRSize modules a side
-	// whose dark modules are the path QR.
+	// Factor reports whether the second factor is enabled. While it is
+	// disabled, the page offers a new key, as text and as a QR code of
+	// QRSize modules per side whose dark modules are the SVG path QR.
 	Factor bool
 	Key    string
 	QRSize int
@@ -47,8 +50,8 @@ type accountPage struct {
 	MinPass int
 }
 
-// qrPath draws a text as a QR code: an SVG path of one square per dark
-// module, with the quiet zone of four modules around it.
+// qrPath encodes text as a QR code: an SVG path with one square per dark
+// module, surrounded by a quiet zone of four modules.
 func qrPath(text string) (size int, path string, err error) {
 	code, err := qr.Encode(text, qr.M)
 	if err != nil {
@@ -66,9 +69,9 @@ func qrPath(text string) (size int, path string, err error) {
 	return code.Size + 2*quiet, b.String(), nil
 }
 
-// accountData is the page for a user. A second factor that is off comes
-// with a key to turn it on with: key when the form brought one back, else a
-// new one.
+// accountData builds the Account page for a user. When the second factor
+// is disabled, the page includes a key to enable it with: key if the form
+// sent one back, otherwise a new key.
 func (h *Handler) accountData(user store.User, key []byte) (accountPage, error) {
 	page := accountPage{
 		Subject: user.Subject, Local: user.Source == store.SourceLocal, Held: user.MustChange,
@@ -96,11 +99,11 @@ func (h *Handler) account(w http.ResponseWriter, r *http.Request, user store.Use
 	h.render(w, r, "account", user, page)
 }
 
-// confirm checks that whoever sends a form is the account's owner, and not
-// someone at a desk that was left signed in. A local account sends its
-// password. An account of the directory sends the name and the password it
-// signs in with, which have to be that same person's. It returns what is
-// wrong with them, in the page's words.
+// confirm checks that the person submitting a form is the account's owner,
+// and not someone at a desk where a session was left open. A local account
+// submits its password. A directory account submits its sign-in name and
+// password, which must belong to the same account. confirm returns the
+// problem, if any, as text for the page.
 func (h *Handler) confirm(r *http.Request, user store.User) (string, error) {
 	password := r.PostFormValue("current")
 	if user.Source == store.SourceLocal {
@@ -109,7 +112,7 @@ func (h *Handler) confirm(r *http.Request, user store.User) (string, error) {
 		}
 		return "", nil
 	}
-	// The tries are counted by the account already, signed in as it is.
+	// The caller already rate-limits attempts per signed-in account.
 	name := strings.ToLower(strings.TrimSpace(r.PostFormValue("name")))
 	id, err := h.sources.Directory(r.Context(), name, password, func(string) bool { return true })
 	switch {
@@ -126,8 +129,8 @@ func (h *Handler) confirm(r *http.Request, user store.User) (string, error) {
 	return "", nil
 }
 
-// changeAccount is the account page's three forms: a new password, the
-// second factor turned on, the second factor turned off.
+// changeAccount handles the Account page's three forms: change the
+// password, enable the second factor, disable the second factor.
 func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user store.User) {
 	ctx := r.Context()
 	action := r.PostFormValue("action")
@@ -138,9 +141,9 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 		err           error
 	)
 	// Each check of the current password or of a verification code counts
-	// against the account, with the same limit as a sign-in: someone using a
-	// session that was left open does not get unlimited guesses. A request
-	// that is refused before anything is checked does not count.
+	// against the account's rate limit, which is the same as for sign-in,
+	// so someone using a session that was left open does not get unlimited
+	// guesses. A request rejected before any check does not count.
 	const tooMany = "Too many attempts. Try again in 10 minutes."
 	allowed := func() bool { return h.byAccount.Allow(strconv.FormatInt(user.ID, 10), h.now()) }
 	switch {
@@ -167,10 +170,10 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 			}
 			done = "Password changed. All other sessions were signed out."
 		}
-	// An account still held to choose its password is not offered a second
-	// factor, so it cannot turn one on either. Turning one on takes the
-	// account's password: whoever sits down at a session that was left open
-	// could otherwise enroll a phone of their own and lock the owner out.
+	// An account that must still change its password is not offered a
+	// second factor, so it cannot enable one either. Enabling one requires
+	// the account's password. Otherwise anyone at a session that was left
+	// open could enroll their own phone and lock the owner out.
 	case action == "factor-on" && !user.MustChange && user.SignsInWithAPassword() && len(user.TOTPKey) == 0:
 		var step int64
 		var ok bool
@@ -179,7 +182,7 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 		} else if !allowed() {
 			problem = tooMany
 		} else if problem, err = h.confirm(r, user); problem != "" || err != nil {
-			// Said as it is, with the key kept on the page.
+			// Report the problem as returned, and keep the key on the page.
 		} else if step, ok = auth.Verify(key, r.PostFormValue("code"), h.now(), 0); !ok {
 			problem = "Incorrect verification code. Enter the code currently shown in the app."
 		} else {
@@ -211,8 +214,8 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 	} else {
 		h.raiseDefaultPassword(r)
 	}
-	// The page shows the account as it is after the change, signed in the
-	// way it was.
+	// The page shows the account as it is after the change, with the same
+	// sign-in method as before.
 	via := user.Via
 	if user, err = h.store.User(ctx, user.ID); err != nil {
 		h.fail(w, r, err)
@@ -231,9 +234,9 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 	h.reply(w, r, code, "account", user, page, said)
 }
 
-// raiseDefaultPassword brings the default_password alert up to what the
-// users are now. The scheduler does the same every minute; this is so that
-// the banner is right on the very next page.
+// raiseDefaultPassword updates the default_password alert to match the
+// current users. The scheduler does the same every minute; this call makes
+// the banner correct on the very next page.
 func (h *Handler) raiseDefaultPassword(r *http.Request) {
 	given, err := h.store.GivenPasswords(r.Context())
 	if err != nil {

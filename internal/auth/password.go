@@ -1,9 +1,9 @@
-// Package auth holds what a sign-in is checked against: a local account's
-// password, the second factor of an account that signs in with a password,
-// and the sources an Administrator sets up.
+// Package auth verifies sign-in credentials: a local account's password, the
+// second factor of an account that signs in with a password, and the
+// identity sources an Administrator configures.
 //
-// It knows no user and no database. The staff pages hand it what was typed
-// and what is stored.
+// It has no notion of users and no database access. The staff pages pass it
+// the submitted input and the stored values.
 package auth
 
 import (
@@ -19,21 +19,22 @@ import (
 	"unicode/utf8"
 )
 
-// The limits of a password an account chooses.
+// MinPassword and MaxPassword are the length limits, in characters, of a
+// password that a user chooses.
 const (
 	MinPassword = 12
 	MaxPassword = 128
 )
 
-// DefaultUser and DefaultPassword are the first account of a fresh install.
-// Its first sign-in has to choose another password.
+// DefaultUser and DefaultPassword are the credentials of the first account
+// on a fresh install. The first sign-in with them must set a new password.
 const (
 	DefaultUser     = "admin"
 	DefaultPassword = "password"
 )
 
-// Rounds is the work a new hash costs: PBKDF2-HMAC-SHA256, at the count
-// OWASP recommends.
+// Rounds is the PBKDF2-HMAC-SHA256 iteration count for a new hash, the count
+// that OWASP recommends.
 const Rounds = 600_000
 
 const (
@@ -42,15 +43,15 @@ const (
 	keyLen  = 32
 )
 
-// Passwords hashes and checks passwords. The zero value does the full work;
-// a test sets fewer rounds.
+// Passwords hashes and checks passwords. The zero value uses the full
+// Rounds; a test sets fewer rounds.
 type Passwords struct {
 	Rounds int
 }
 
-// Hash returns a password's stored form, which names its own parameters:
-// pbkdf2-sha256$rounds$salt$hash. A hash made with other rounds therefore
-// still checks after the count is raised.
+// Hash returns the stored form of a password. The stored form records its
+// own parameters, pbkdf2-sha256$rounds$salt$hash, so a hash made with an
+// older iteration count still verifies after the count is raised.
 func (p Passwords) Hash(password string) (string, error) {
 	rounds := cmp.Or(p.Rounds, Rounds)
 	salt := make([]byte, saltLen)
@@ -63,8 +64,8 @@ func (p Passwords) Hash(password string) (string, error) {
 	return strings.Join([]string{scheme, strconv.Itoa(rounds), enc.EncodeToString(salt), enc.EncodeToString(key)}, "$"), nil
 }
 
-// Check reports whether a password is the one that was hashed. A stored
-// form that cannot be read is no match.
+// Check reports whether password matches the stored hash. A stored form
+// that cannot be parsed never matches.
 func (p Passwords) Check(stored, password string) bool {
 	parts := strings.Split(stored, "$")
 	if len(parts) != 4 || parts[0] != scheme {
@@ -84,16 +85,16 @@ func (p Passwords) Check(stored, password string) bool {
 	return err == nil && subtle.ConstantTimeCompare(got, want) == 1
 }
 
-// Waste does the work of one check and matches nothing. A sign-in for a
-// name that is no account calls it, so that the answer takes as long as a
-// wrong password's and says as little.
+// Waste does the work of one Check and matches nothing. A sign-in with an
+// unknown user name calls it, so that the response takes as long as for a
+// wrong password and reveals no more.
 func (p Passwords) Waste(password string) {
 	_, _ = pbkdf2.Key(sha256.New, password, make([]byte, saltLen), cmp.Or(p.Rounds, Rounds), keyLen)
 }
 
-// Acceptable says what is wrong with a password an account wants to choose,
-// in the words the page shows, or nothing. There is a length and no rule
-// about the kinds of characters.
+// Acceptable returns the error message, as the page shows it, for a
+// password that a user wants to set, or "" if the password is acceptable.
+// Only the length is checked; there are no character-class rules.
 func Acceptable(password string) string {
 	switch n := utf8.RuneCountInString(password); {
 	case !utf8.ValidString(password):

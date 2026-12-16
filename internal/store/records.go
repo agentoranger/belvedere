@@ -16,10 +16,10 @@ import (
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
-// hashSecret is how a token, a one-time code or a session id is kept: as its
-// SHA-256, so that a copy of the database signs nobody in. The secrets are
-// random and long, which is why a plain hash is enough. The digest of an NDA
-// text, which is no secret, is made the same way.
+// hashSecret is how a token, a one-time code or a session id is stored: as
+// its SHA-256 hash, so that a copy of the database cannot sign anyone in.
+// The secrets are long and random, so a plain hash is sufficient. The digest
+// of an NDA text, which is not secret, is computed the same way.
 func hashSecret(secret string) string {
 	sum := sha256.Sum256([]byte(secret))
 	return hex.EncodeToString(sum[:])
@@ -50,8 +50,8 @@ func scanNDA(row scanner) (NDA, error) {
 	return n, err
 }
 
-// PublishNDA stores a new NDA text, which is the current one from then on,
-// and appends the publish event that holds the chain to it. Earlier visits
+// PublishNDA stores a new NDA text, which becomes the current one, and
+// appends the publish event that binds the hash chain to it. Earlier visits
 // keep pointing at the text they agreed to.
 func (s *Store) PublishNDA(ctx context.Context, body, by string, now time.Time) (NDA, error) {
 	n := NDA{Body: body, SHA256: hashSecret(body), PublishedAt: now.UTC().Truncate(time.Second), PublishedBy: by}
@@ -73,9 +73,9 @@ func (s *Store) PublishNDA(ctx context.Context, body, by string, now time.Time) 
 	return n, nil
 }
 
-// ndaDigests returns the SHA-256 of every NDA text as it is stored now, by
-// its version. The digest is worked out from the text: the one the row keeps
-// beside it proves nothing to whoever can write the row.
+// ndaDigests returns the SHA-256 of every NDA text as currently stored,
+// keyed by version. The digest is computed from the text: the digest stored
+// in the row proves nothing against an attacker who can write the row.
 func ndaDigests(ctx context.Context, q queryer) (map[int64]string, error) {
 	rows, err := q.QueryContext(ctx, "SELECT id, body FROM nda_version")
 	if err != nil {
@@ -94,12 +94,12 @@ func ndaDigests(ctx context.Context, q queryer) (map[int64]string, error) {
 	return digests, rows.Err()
 }
 
-// RecordNDAs appends the publish event of every NDA text and returns how
-// many it appended. It does so only in a record that holds no publish event
-// at all: one from before the chain held the texts, at the first start that
-// knows of them, or a snapshot of such a record after its restore. Anywhere
-// else a text without its event is a problem for Verify to report, and is
-// left as it is.
+// RecordNDAs appends a publish event for every NDA text and returns the
+// number appended. It does this only for a record that has no publish event
+// at all: a record from before the chain covered the NDA texts, at the first
+// start of a version that supports them, or a snapshot of such a record
+// after it is restored. In any other record, a text without its publish
+// event is a problem for Verify to report, and is left unchanged.
 func (s *Store) RecordNDAs(ctx context.Context, now time.Time) (int, error) {
 	var count int
 	err := s.tx(ctx, func(tx *sql.Tx) error {
@@ -157,20 +157,21 @@ type Kiosk struct {
 	Label      string
 	EnrolledAt time.Time // zero until the code was entered
 	RevokedAt  time.Time // zero unless revoked
-	// CodeExpiresAt is when the one-time code stops working; zero once it
-	// was used.
+	// CodeExpiresAt is when the one-time code expires; zero once it has
+	// been used.
 	CodeExpiresAt time.Time
-	// Key is the public key the tablet's browser holds, which gets it a new
-	// token when its cookie is gone; nil until its page has sent one.
+	// Key is the public key held by the tablet's browser, which lets the
+	// tablet obtain a new token when its cookie is lost; nil until its page
+	// has sent one.
 	Key []byte
 }
 
 // CodeLifetime is how long a one-time enrollment code works.
 const CodeLifetime = 10 * time.Minute
 
-// codeLength is the length of a one-time code: 8 characters of
-// crypto/rand.Text's alphabet are 40 bits, behind a limit of five attempts
-// in ten minutes.
+// codeLength is the length of a one-time code: 8 characters from
+// crypto/rand.Text's alphabet give 40 bits, protected by a rate limit of
+// five attempts in ten minutes.
 const codeLength = 8
 
 const kioskColumns = "id, site, label, enrolled_at, revoked_at, code_expires_at, device_key"
@@ -216,9 +217,10 @@ func (s *Store) CreateKiosk(ctx context.Context, site, label string, now time.Ti
 	return k, code, err
 }
 
-// Enroll trades a one-time code for the kiosk's token. The code works once
-// and only until it expires; anything else is ErrNotFound. The token is 260
-// random bits, returned once: only its hash is stored.
+// Enroll exchanges a one-time code for the kiosk's token. The code works
+// once and only until it expires; in every other case Enroll returns
+// ErrNotFound. The token has 260 random bits and is returned once: only its
+// hash is stored.
 func (s *Store) Enroll(ctx context.Context, code string, now time.Time) (string, error) {
 	code = strings.ToUpper(strings.TrimSpace(code))
 	token := rand.Text() + rand.Text()
@@ -235,8 +237,8 @@ func (s *Store) Enroll(ctx context.Context, code string, now time.Time) (string,
 	return token, nil
 }
 
-// KioskByToken returns the enrolled kiosk that holds the token. An unknown
-// token and a revoked kiosk are both ErrNotFound.
+// KioskByToken returns the enrolled kiosk that holds the token. For an
+// unknown token or a revoked kiosk it returns ErrNotFound.
 func (s *Store) KioskByToken(ctx context.Context, token string) (Kiosk, error) {
 	if token == "" {
 		return Kiosk{}, ErrNotFound
@@ -245,8 +247,9 @@ func (s *Store) KioskByToken(ctx context.Context, token string) (Kiosk, error) {
 		WHERE token_hash = ? AND revoked_at IS NULL`, hashSecret(token)))
 }
 
-// RevokeKiosk ends a tablet's access at once: its token, and the key that
-// would get it another. Its row stays, since events name it.
+// RevokeKiosk ends a tablet's access immediately: it clears the token and
+// the key that could obtain a new one. The row is kept, because events
+// refer to it.
 func (s *Store) RevokeKiosk(ctx context.Context, id int64, now time.Time) error {
 	result, err := s.write.ExecContext(ctx, `UPDATE kiosk
 		SET revoked_at = ?, token_hash = NULL, code_hash = NULL, code_expires_at = NULL, device_key = NULL
@@ -260,9 +263,9 @@ func (s *Store) RevokeKiosk(ctx context.Context, id int64, now time.Time) error 
 	return nil
 }
 
-// SetKioskKey records the public key an enrolled tablet's browser holds. A
-// key is one browser's: a row that held it before, which is an earlier
-// enrollment of the same browser, gives it up.
+// SetKioskKey records the public key held by an enrolled tablet's browser.
+// A key belongs to one browser: any other row that held it, which is an
+// earlier enrollment of the same browser, loses it.
 func (s *Store) SetKioskKey(ctx context.Context, id int64, key []byte) error {
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE kiosk SET device_key = NULL WHERE device_key = ? AND id <> ?`, key, id); err != nil {
@@ -278,8 +281,8 @@ func (s *Store) SetKioskKey(ctx context.Context, id int64, key []byte) error {
 	return nil
 }
 
-// KioskByKey returns the enrolled kiosk whose browser holds the key. An
-// unknown key and a revoked kiosk are both ErrNotFound.
+// KioskByKey returns the enrolled kiosk whose browser holds the key. For an
+// unknown key or a revoked kiosk it returns ErrNotFound.
 func (s *Store) KioskByKey(ctx context.Context, key []byte) (Kiosk, error) {
 	if len(key) == 0 {
 		return Kiosk{}, ErrNotFound
@@ -288,9 +291,9 @@ func (s *Store) KioskByKey(ctx context.Context, key []byte) (Kiosk, error) {
 		WHERE device_key = ? AND token_hash IS NOT NULL AND revoked_at IS NULL`, key))
 }
 
-// Reenroll gives an enrolled kiosk a new token, which ends the one it had:
-// what a tablet gets for a signature of its key. A kiosk that is not
-// enrolled is ErrNotFound.
+// Reenroll gives an enrolled kiosk a new token, which invalidates its old
+// one. A tablet receives it in exchange for a signature made with its key.
+// For a kiosk that is not enrolled it returns ErrNotFound.
 func (s *Store) Reenroll(ctx context.Context, id int64) (string, error) {
 	token := rand.Text() + rand.Text()
 	result, err := s.write.ExecContext(ctx, `UPDATE kiosk SET token_hash = ?
@@ -311,7 +314,7 @@ func (s *Store) Kiosks(ctx context.Context) ([]Kiosk, error) {
 }
 
 // Snapshot writes a consistent copy of the whole database to a new file. It
-// never depends on a crash-consistent copy of a live write-ahead log, which
+// never relies on a crash-consistent copy of a live write-ahead log; that
 // is why every backup, and the copy before a migration, is made this way.
 func (s *Store) Snapshot(ctx context.Context, path string) error {
 	if _, err := s.write.ExecContext(ctx, "VACUUM INTO ?", path); err != nil {

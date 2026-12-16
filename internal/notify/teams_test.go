@@ -12,7 +12,8 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// inTeams chooses whether people are told in Teams, with email as it is.
+// inTeams sets whether people are notified in Teams, leaving the other
+// email settings unchanged.
 func (f *fixture) inTeams(on bool) {
 	f.t.Helper()
 	settings := f.mail.Settings()
@@ -22,7 +23,8 @@ func (f *fixture) inTeams(on bool) {
 	}
 }
 
-// notified returns what the tenant's Teams took since the last call.
+// notified returns the notifications the tenant's Teams accepted since the
+// last call.
 func (f *fixture) notified(seen *int) []oidctest.Activity {
 	all := f.tenant.Activities()
 	list := all[*seen:]
@@ -30,7 +32,7 @@ func (f *fixture) notified(seen *int) []oidctest.Activity {
 	return list
 }
 
-// kept returns what the service keeps among the settings, by key.
+// kept returns the values stored in the settings, by key.
 func (f *fixture) kept() map[string]string {
 	f.t.Helper()
 	all, err := f.store.Settings(f.t.Context())
@@ -40,18 +42,18 @@ func (f *fixture) kept() map[string]string {
 	return all
 }
 
-// A person is told by email and in Teams, of a scheduled guest and of the
-// arrival. Teams reaches whom the app is installed for: a person it refuses
-// is counted, raises no alert and holds nobody up, and the front desk is
-// told by email alone.
+// A person is notified by email and in Teams of a scheduled guest and of
+// the arrival. Teams reaches only the users the app is installed for. A
+// user that Teams rejects is counted, raises no alert and blocks nobody,
+// and the front desk is notified by email only.
 func TestAPersonIsToldInTeamsAndByEmail(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
 	ada, bob := oidctest.Person("ada@example.com", "Ada Lovelace"), oidctest.Person("bob@example.com", "Bob Typed")
 	f.tenant.Groups = map[string][]oidctest.Member{"0f0f0f0f-0000-4000-8000-000000000001": {ada, bob}}
 	f.tenant.Installed = map[string]bool{ada.UPN: true}
-	// Ada is known by her object ID, and Bob, whom only Active Directory
-	// listed, by the name both directories have for him.
+	// Ada is identified by her object ID. Bob, listed only by Active
+	// Directory, is identified by the UPN both directories share.
 	people := []store.Person{
 		{Key: ada.UPN, Name: ada.Name, Mail: ada.Mail, UPN: ada.UPN, Entra: ada.ID},
 		{Key: bob.UPN, Name: bob.Name, Mail: bob.Mail, UPN: bob.UPN},
@@ -99,9 +101,10 @@ func TestAPersonIsToldInTeamsAndByEmail(t *testing.T) {
 		t.Errorf("the message beside it: %+v", got)
 	}
 
-	// The app is not installed for Bob. Teams refuses him, which is his
-	// alone: the email reaches him, nothing is raised, the line moves on,
-	// and he is counted. The log has Microsoft's number and not its words.
+	// The app is not installed for Bob. Teams rejects him, which affects
+	// only him: the email reaches him, no alert is raised, later
+	// notifications proceed, and he is counted. The log has Microsoft's
+	// status code and not its error description.
 	f.arrive("NYC", "Walk In", "bob typed", "")
 	f.arrive("NYC", "Nobody's Guest", "Charles Babbage", "")
 	f.arrive("NYC", "Second Guest", ada.Name, "")
@@ -121,8 +124,8 @@ func TestAPersonIsToldInTeamsAndByEmail(t *testing.T) {
 		strings.Contains(logs, bob.UPN) || strings.Contains(logs, "not authorized") {
 		t.Errorf("the log of a refusal: %s", logs)
 	}
-	// Refused again, he is one person still. Once the app is installed for
-	// him he is told, and counted no longer.
+	// A second rejection still counts him once. Once the app is installed
+	// for him, he is notified and no longer counted.
 	f.arrive("NYC", "Third Guest", bob.Name, "")
 	f.deliver()
 	if f.service.Missed(ctx) != 1 || len(f.notified(&feeds)) != 0 {
@@ -137,7 +140,7 @@ func TestAPersonIsToldInTeamsAndByEmail(t *testing.T) {
 	if _, has := f.kept()[missedKey]; has {
 		t.Errorf("nobody is missed, and something is kept of it: %v", f.kept())
 	}
-	// A refusal is forgotten after a week.
+	// A rejection stops counting after a week.
 	delete(f.tenant.Installed, bob.UPN)
 	f.arrive("NYC", "Fifth Guest", bob.Name, "")
 	f.deliver()
@@ -150,9 +153,9 @@ func TestAPersonIsToldInTeamsAndByEmail(t *testing.T) {
 	}
 }
 
-// Neither way waits for the other. While Teams fails, the email leaves and
-// the alert stands, the alerts address is told of it, and the line in Teams
-// is held until Teams answers again.
+// Neither channel waits for the other. While Teams fails, the email is
+// sent, the alert stays raised, the alerts address is notified of it, and
+// Teams notifications wait until Teams responds again.
 func TestTeamsThatFailsHoldsItsOwnLineAlone(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
@@ -186,8 +189,8 @@ func TestTeamsThatFailsHoldsItsOwnLineAlone(t *testing.T) {
 		t.Errorf("the log of Teams failing: %s", logs)
 	}
 
-	// Teams answers again: what waited is told, in order, and the alert is
-	// cleared.
+	// Teams responds again: the waiting notifications are sent in order,
+	// and the alert is cleared.
 	f.arrive("NYC", "Second Guest", ada.Name, "")
 	f.tenant.Busy = false
 	f.deliver()
@@ -202,7 +205,8 @@ func TestTeamsThatFailsHoldsItsOwnLineAlone(t *testing.T) {
 		t.Errorf("once Teams answers the alerts are %v and the ways stand at %q and %q", f.alerts.List(), kept[placeKey], kept[teamsKey])
 	}
 
-	// Turned off, Teams keeps nothing, and its alert goes with it.
+	// With Teams turned off, nothing is stored for it, and its alert is
+	// cleared.
 	f.tenant.Busy = true
 	f.arrive("NYC", "Third Guest", ada.Name, "")
 	f.deliver()
@@ -213,8 +217,8 @@ func TestTeamsThatFailsHoldsItsOwnLineAlone(t *testing.T) {
 	}
 	f.tenant.Busy = false
 
-	// In Teams alone: email is off, and a person is told all the same. What
-	// happened while Teams was off is told to nobody.
+	// Teams only: email is off, and a person is still notified. Events
+	// from while Teams was off are not notified.
 	if err := f.mail.Save(email.Settings{Teams: true}, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +235,7 @@ func TestTeamsThatFailsHoldsItsOwnLineAlone(t *testing.T) {
 	if kept := f.kept(); len(f.took(&mails)) != 0 || kept[placeKey] != "" || kept[alertsKey] != "" || kept[teamsKey] == "" {
 		t.Errorf("in Teams alone a message left, or something is kept for email: %v", kept)
 	}
-	// After a restore every way starts at the end.
+	// After a restore, every channel starts at the end.
 	if err := f.service.Skip(ctx); err != nil {
 		t.Fatal(err)
 	}

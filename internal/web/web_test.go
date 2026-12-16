@@ -27,8 +27,8 @@ func TestLimiter(t *testing.T) {
 	if !l.Allow("b", now.Add(3*time.Second)) {
 		t.Error("another key was refused")
 	}
-	// The window slides: the first event leaves it after a minute, and a
-	// refused event took no place in it.
+	// The window slides: the first event leaves it after a minute, and the
+	// rejected event was never counted in it.
 	if !l.Allow("a", now.Add(time.Minute)) {
 		t.Error("refused after the first event left the window")
 	}
@@ -52,7 +52,7 @@ func TestLimiterForgetsQuietKeys(t *testing.T) {
 func TestClientAddr(t *testing.T) {
 	tests := []struct{ forwarded, remote, want string }{
 		{"10.0.0.7", "@", "10.0.0.7"},
-		{"1.2.3.4, 10.0.0.7", "@", "10.0.0.7"}, // only what Caddy appended counts
+		{"1.2.3.4, 10.0.0.7", "@", "10.0.0.7"}, // only the entry Caddy appended is used
 		{"", "192.0.2.1:5000", "192.0.2.1"},
 		{"", "@", "@"},
 	}

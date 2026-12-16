@@ -13,24 +13,25 @@ import (
 )
 
 // The logo, the welcome message and the background of the tablet's first
-// page, which the Appearance page holds beside the look.
+// screen. The Appearance page manages them alongside the look.
 
-// MediaPath is the route a logo or a background is uploaded to, and
-// MaxMedia the body it lets through: a video is larger than any form.
+// MediaPath is the route to which a logo or a background is uploaded.
+// MaxMedia is its request body limit, which is larger than any form's
+// because a video is larger.
 const (
 	MediaPath = "/admin/appearance/media"
 	MaxMedia  = media.MaxUpload
 )
 
-// mediaPlace is one place a file can be uploaded to, as the page shows it.
+// mediaPlace is one upload slot, as the page shows it.
 type mediaPlace struct {
 	Slot  string
 	Title string
-	// Notes say what the place takes, a line each.
+	// Notes describe what the slot accepts, one line each.
 	Notes []string
-	// Accept is what the file field offers to choose from.
+	// Accept lists the file types the file field offers.
 	Accept string
-	// Dark is true where the file is shown on the dark palette.
+	// Dark is true when the file is shown on the dark palette.
 	Dark bool
 	File media.File
 	Size string
@@ -55,8 +56,9 @@ func mediaPlaces(shown media.Shown) []mediaPlace {
 	return places
 }
 
-// appearanceChanged answers a change to what the Appearance page holds
-// beside the look: the page again, with the problem or with what was done.
+// appearanceChanged responds to a change to the Appearance page's settings
+// other than the look: it shows the page again, with the problem or with
+// what was done.
 func (h *Handler) appearanceChanged(w http.ResponseWriter, r *http.Request, user store.User, err error, what, done string) {
 	var tooLarge *http.MaxBytesError
 	code, problem := http.StatusBadRequest, ""
@@ -66,7 +68,7 @@ func (h *Handler) appearanceChanged(w http.ResponseWriter, r *http.Request, user
 	case errors.As(err, &tooLarge):
 		code, problem = http.StatusRequestEntityTooLarge, "The file exceeds the maximum size of 64 MB."
 	case errors.Is(err, io.ErrUnexpectedEOF):
-		// The file ended before its form did: the browser's doing.
+		// The file ended before the form did, which is a browser error.
 		problem = incomplete
 	case err != nil:
 		h.fail(w, r, err)
@@ -90,9 +92,9 @@ func (h *Handler) saveWelcome(w http.ResponseWriter, r *http.Request, user store
 	h.appearanceChanged(w, r, user, err, "welcome message", done)
 }
 
-// uploadMedia takes a logo or a background. The form sends the place
-// before the file, and the file is read straight into the library, which
-// looks at what it is before it keeps it.
+// uploadMedia accepts a logo or a background. The form sends the slot
+// before the file. The file is streamed directly into the media library,
+// which checks its type before it stores it.
 func (h *Handler) uploadMedia(w http.ResponseWriter, r *http.Request, user store.User) {
 	bePatient(w)
 	form, err := newUpload(r)
@@ -112,23 +114,24 @@ func (h *Handler) uploadMedia(w http.ResponseWriter, r *http.Request, user store
 	}
 }
 
-// unread answers an upload whose form could not be read as far as its file.
+// unread responds to an upload whose form could not be read up to the
+// file.
 func (h *Handler) unread(w http.ResponseWriter, r *http.Request, user store.User, err error) {
 	code, problem := uploadProblem(err)
 	h.reply(w, r, code, "appearance", user, h.appearanceData(h.settings.Get().Theme), problem)
 }
 
-// BackgroundPath is the route of the background's one form, which may
-// carry a picture or a video and so lets through what an upload does.
+// BackgroundPath is the route of the single background form. The form can
+// carry an image or a video, so it has the same body limit as an upload.
 const BackgroundPath = "/admin/appearance/background"
 
-// saveBackground chooses what lies behind the tablet's screens. The form
-// holds the choice and, after it, a file field: a file that was chosen is
-// kept and becomes the background, and without one the choice is saved.
+// saveBackground sets the background of the tablet's screens. The form
+// holds the choice, followed by a file field. If a file was selected, it
+// is stored and becomes the background. Otherwise the choice is saved.
 func (h *Handler) saveBackground(w http.ResponseWriter, r *http.Request, user store.User) {
 	bePatient(w)
 	if !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") {
-		// The same form without its file field.
+		// The same form, submitted without its file field.
 		err := h.settings.SaveBackground(r.Context(), r.PostFormValue("background"), r.PostFormValue("color"))
 		h.appearanceChanged(w, r, user, err, "background", "Background saved. Kiosks update within one minute.")
 		return

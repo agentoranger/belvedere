@@ -76,7 +76,7 @@ func (f *fixture) dataFile(name string) string {
 	return string(body)
 }
 
-// staged lists what waits in the data directory for the next start.
+// staged lists the files in the data directory that wait for the next start.
 func (f *fixture) staged() []string {
 	f.t.Helper()
 	var names []string
@@ -107,7 +107,7 @@ func TestTheBackupNoticeIsOnEveryPageWhileNoBackupLeavesTheContainer(t *testing.
 		}
 	}
 	shows(off)
-	// It is a notice and not an alert.
+	// The message is a notice, not an alert.
 	if list := f.alerts.List(); len(list) != 0 {
 		t.Errorf("alerts: %v", list)
 	}
@@ -118,8 +118,9 @@ func TestTheBackupNoticeIsOnEveryPageWhileNoBackupLeavesTheContainer(t *testing.
 	f.save(session, with(sshForm, "schedule", "off"))
 	shows(off)
 
-	// The log at a collector is kept elsewhere too: forwarding it ends the
-	// notice as a destination does, and does the checklist's step.
+	// Forwarding the log to a syslog collector also counts as an external
+	// copy: it removes the notice, as a backup destination does, and
+	// completes the checklist step.
 	step := func() string {
 		home := f.request("GET", "/admin/", session, nil).Body.String()
 		_, rest, _ := strings.Cut(home, "Configure external backups or auditing")
@@ -141,7 +142,7 @@ func TestTheBackupNoticeIsOnEveryPageWhileNoBackupLeavesTheContainer(t *testing.
 	}
 	shows(off)
 
-	// Only a signed-in admin is told.
+	// Only a signed-in Administrator sees the notice.
 	f.request("POST", "/admin/logout", session, url.Values{})
 	if out := f.request("GET", "/admin/login", session, nil).Body.String(); !strings.Contains(out, "Sign in") || strings.Contains(out, "Scheduled backups are disabled") {
 		t.Error("the sign-in page carries the notice")
@@ -152,7 +153,8 @@ func TestBackupSettings(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 
-	// A fresh install: everything off, nothing made, nothing started.
+	// A fresh install: backups are off, no key is generated and no program
+	// is started.
 	page := f.backupPage(session)
 	for _, want := range []string{
 		"No backups yet.", `value="off" checked`, `value="local" checked`, `name="time" required value="01:00"`,
@@ -173,7 +175,7 @@ func TestBackupSettings(t *testing.T) {
 		`value="daily" checked`, `value="ssh" checked`, `name="time" required value="02:30"`,
 		`name="ssh_host" maxlength="255" spellcheck="false" value="backup.example.com"`, `name="ssh_port" inputmode="numeric" size="5" value="2222"`,
 		`value="kiosk"`, `value="backups/visitor"`,
-		// The public half of the key the service made for itself.
+		// The public key of the key pair that the service generated.
 		`<code id="key">ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq belvedere</code>`,
 	} {
 		if !strings.Contains(page, want) {
@@ -191,8 +193,8 @@ func TestBackupSettings(t *testing.T) {
 		t.Errorf("the save is not logged with its admin: %s", f.logs)
 	}
 
-	// A field outside its allow-list: the page says so, shows what was
-	// typed, and stores nothing.
+	// A field value outside its allow-list: the page shows an error and the
+	// submitted value, and nothing is saved.
 	saved := f.backups.Settings()
 	refusals := map[string]url.Values{
 		"SSH hostname may contain only": with(sshForm, "ssh_host", "-oProxyCommand=id"),
@@ -225,8 +227,8 @@ func TestBackupSettings(t *testing.T) {
 		t.Errorf("a refused form started a program: %q", f.programs[1:])
 	}
 
-	// The recorded host key is shown as a fingerprint, and forgotten on
-	// request.
+	// The page shows the recorded host key as a fingerprint, and the forget
+	// option deletes it.
 	hosts := filepath.Join(f.dir, "backup", "known_hosts")
 	key := base64.StdEncoding.EncodeToString(append([]byte("\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20"), make([]byte, 32)...))
 	if err := os.WriteFile(hosts, []byte("[backup.example.com]:2222 ssh-ed25519 "+key+"\n"), 0o600); err != nil {
@@ -245,7 +247,7 @@ func TestBackupSettings(t *testing.T) {
 	}
 }
 
-// No page and no log line returns the SMB password.
+// No page and no log line contains the SMB password.
 func TestTheSMBPasswordIsStoredOnceAndNeverShown(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
@@ -255,13 +257,14 @@ func TestTheSMBPasswordIsStoredOnceAndNeverShown(t *testing.T) {
 	}
 	f.save(session, smbForm)
 
-	// A save without a password keeps it, around a changed share.
+	// A save with an empty password keeps the stored password while the
+	// share changes.
 	f.save(session, with(smbForm, "smb_password", "", "smb_share", "Archive"))
 	if got := f.dataFile("backup/smb.credentials"); got != "username = svc_kiosk\npassword = "+password+"\ndomain = EXAMPLE\n" {
 		t.Errorf("the credentials file: %q", got)
 	}
 
-	// A copy that works, and one that fails.
+	// One copy that succeeds and one that fails.
 	f.request("POST", "/admin/backup/run", session, url.Values{})
 	f.copyFails = errors.New("exit status 1")
 	failed := f.request("POST", "/admin/backup/run", session, url.Values{})
@@ -289,8 +292,8 @@ func TestTheSMBPasswordIsStoredOnceAndNeverShown(t *testing.T) {
 	}
 }
 
-// Back up now runs the job the schedule runs. A failed copy raises the
-// alert, and the next success clears it.
+// Back up now runs the same job as the schedule. A failed copy raises the
+// alert, and the next successful copy clears it.
 func TestBackUpNow(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
@@ -310,7 +313,7 @@ func TestBackUpNow(t *testing.T) {
 		!strings.HasSuffix(f.programs[1], " -- ./visitor-thursday.db kiosk@backup.example.com:backups/visitor/visitor-thursday.db") {
 		t.Errorf("programs: %q", f.programs)
 	}
-	// The snapshot is the database itself.
+	// The snapshot is a complete SQLite database.
 	if body := f.dataFile("snapshots/visitor-thursday.db"); !strings.HasPrefix(body, "SQLite format 3\x00") {
 		t.Error("the snapshot is no database")
 	}
@@ -371,8 +374,8 @@ func (f *fixture) download(session map[string]string) []byte {
 	return w.Body.Bytes()
 }
 
-// The session's cookie comes with a link from any site, and a download is
-// not what such a link gets.
+// The browser sends the session cookie with a link from any site, so a
+// download requested by another site is refused.
 func TestADownloadStartsFromThesePages(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
@@ -408,7 +411,7 @@ func TestDownload(t *testing.T) {
 	if query(t, path, "SELECT COUNT(*) FROM event", &events); events != 3 {
 		t.Errorf("the download holds %d events", events)
 	}
-	// A download is not a backup, and leaves nothing behind.
+	// A download does not count as a backup and leaves no files behind.
 	if !f.backups.Last().At.IsZero() {
 		t.Errorf("the download counted as a backup: %+v", f.backups.Last())
 	}
@@ -427,8 +430,8 @@ func (f *fixture) upload(session map[string]string, confirm string, file []byte)
 	return f.sendForm(RestorePath, session, field("confirm", confirm), fileNamed("visitor.db", file))
 }
 
-// backupFiles reads everything the backups keep, to compare before and
-// after.
+// backupFiles reads every file the backups keep, so that a test can compare
+// them before and after.
 func (f *fixture) backupFiles() map[string]string {
 	f.t.Helper()
 	files := map[string]string{}
@@ -496,7 +499,7 @@ func TestRestoreFromAFile(t *testing.T) {
 			t.Errorf("%s: left %v, %d restarts", tt.name, left, f.restarts)
 		}
 	}
-	// A form that is no upload at all.
+	// A form without a file upload.
 	if w := f.request("POST", RestorePath, session, url.Values{"confirm": {host}}); w.Code != http.StatusBadRequest || f.restarts != 0 {
 		t.Errorf("a form without a file: %d", w.Code)
 	}
@@ -504,8 +507,8 @@ func TestRestoreFromAFile(t *testing.T) {
 		t.Errorf("a refused upload changed the database: %+v", head)
 	}
 
-	// The snapshot itself is taken. The host name is no secret, and its
-	// case is not held against whoever types it.
+	// The unmodified snapshot is accepted. The host name is not a secret,
+	// so the confirmation ignores case.
 	w := f.upload(session, " Visitor.Example.COM ", snapshot)
 	if w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), "Replacing Database") || f.restarts != 1 {
 		t.Fatalf("the restore: %d, %d restarts: %s", w.Code, f.restarts, w.Body)
@@ -513,7 +516,7 @@ func TestRestoreFromAFile(t *testing.T) {
 	if !strings.Contains(f.logs.String(), `"admin":"admin@example.com","user":1,"staged":"restore"`) {
 		t.Errorf("the restore is not logged with its admin: %s", f.logs)
 	}
-	// Until the restart, nothing more is taken.
+	// Until the restart, another restore or a reset is refused.
 	if w := f.upload(session, host, snapshot); w.Code != http.StatusConflict || f.restarts != 1 {
 		t.Errorf("a second restore: %d, %d restarts", w.Code, f.restarts)
 	}
@@ -535,8 +538,8 @@ func TestRestoreFromAFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	// The new chain starts where the snapshot ended, with the event that
-	// names the old head.
+	// The chain continues from the end of the snapshot, with a restore
+	// event that records the old chain head.
 	var kind, head string
 	query(t, f.path, "SELECT type FROM event ORDER BY seq DESC LIMIT 1", &kind)
 	query(t, f.path, "SELECT replaced_head FROM event ORDER BY seq DESC LIMIT 1", &head)
@@ -556,7 +559,7 @@ func TestRestoreFromAFile(t *testing.T) {
 	if _, err := s.Session(ctx, session["__Host-admin"], f.now); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("the session after the restore: %v", err)
 	}
-	// The old database is kept aside, whole.
+	// The complete old database is kept in a separate file.
 	var events int
 	if query(t, filepath.Join(f.dir, "before-restore.db"), "SELECT COUNT(*) FROM event", &events); events != 3 {
 		t.Errorf("the database kept aside holds %d events", events)
@@ -566,7 +569,8 @@ func TestRestoreFromAFile(t *testing.T) {
 		t.Errorf("the database kept aside ends at %s", head)
 	}
 
-	// The backup settings are not in the database: they are as they were.
+	// The backup settings are not stored in the database, so the restore
+	// does not change them.
 	for name, before := range settings {
 		if after := f.dataFile("backup/" + name); after != before {
 			t.Errorf("backup/%s changed with the restore", name)
@@ -605,7 +609,7 @@ func TestReset(t *testing.T) {
 	if !strings.Contains(f.logs.String(), `"admin":"admin@example.com","user":1,"staged":"reset"`) {
 		t.Errorf("the reset is not logged with its admin: %s", f.logs)
 	}
-	// The record is whole until the restart.
+	// The record is unchanged until the restart.
 	if head, _ := f.store.Head(ctx); head != old {
 		t.Errorf("the reset changed the database before the restart: %+v", head)
 	}
@@ -651,7 +655,7 @@ func TestReset(t *testing.T) {
 			t.Errorf("backup/%s changed with the reset", name)
 		}
 	}
-	// The backups go on as they were set.
+	// Backups continue with the saved settings.
 	again, err := backup.New(backup.Options{Root: mustRoot(t, f.dir), Snapshot: s.Snapshot, Run: f.program, Zone: f.now.Location})
 	if err != nil {
 		t.Fatal(err)

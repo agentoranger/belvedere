@@ -1,14 +1,15 @@
-// Package system is what an Administrator may ask of the container around
-// the service: how the web server in front of it speaks TLS and which names
-// it answers, which certificate it serves, and when the update run starts.
+// Package system defines the container settings an Administrator can change
+// from the service: the TLS settings of the web server in front of it and
+// the host names it responds to, the certificate it serves, and when the
+// update run starts.
 //
-// The service is not root and changes none of that itself. It writes down
-// what is wanted, as a few choices out of fixed lists, in a folder of its
-// data directory. Root's own run (internal/apply, started by cron each
-// minute) reads the choices, checks every one of them again, makes the
-// configuration from them, and answers in a file the service reads. No text
-// an Administrator typed reaches the web server's configuration other than
-// a host name that passed ValidName.
+// The service does not run as root and changes none of these itself. It
+// writes the requested settings, as choices from fixed lists, to a folder
+// in its data directory. The root job (internal/apply, started by cron
+// every minute) reads the choices, validates each one again, generates the
+// configuration from them, and writes a status file that the service reads.
+// No text an Administrator typed reaches the web server's configuration,
+// except a host name that passed ValidName.
 package system
 
 import (
@@ -31,19 +32,21 @@ import (
 	"github.com/agentoranger/belvedere/internal/certs"
 )
 
-// Problem is a choice that was not taken, in words for the page.
+// Problem is the reason a choice was rejected, worded for display on the
+// page.
 type Problem = certs.Problem
 
-// Option is one value of a fixed list, with what the page says about it.
+// Option is one value of a fixed list, with the label and note the page
+// shows for it.
 type Option struct {
 	Value string
 	Label string
 	Note  string
 }
 
-// Groups are the key exchange groups Caddy 2.11 takes, in the order the web
-// server prefers them: the post-quantum hybrid, then the classical groups
-// from the fastest to the slowest.
+// Groups are the key exchange groups that Caddy 2.11 supports, in the web
+// server's order of preference: the post-quantum hybrid, then the classical
+// groups from fastest to slowest.
 var Groups = []Option{
 	{"x25519mlkem768", "X25519 with ML-KEM-768", "Recommended. Post-quantum hybrid. Supported by current browsers."},
 	{"x25519", "X25519", "Classical. Fast. Supported by all current browsers."},
@@ -52,9 +55,9 @@ var Groups = []Option{
 	{"secp521r1", "P-521", "Slowest. Rarely required."},
 }
 
-// Suites are the cipher suites of TLS 1.2 that Caddy 2.11 takes: forward
-// secret, authenticated encryption, nothing else. TLS 1.3 has three suites
-// of its own, all sound, which no server built with Go lets anyone choose.
+// Suites are the TLS 1.2 cipher suites that Caddy 2.11 supports, limited to
+// forward secrecy with authenticated encryption. TLS 1.3 has three suites
+// of its own, all secure, and no server built with Go allows choosing them.
 var Suites = []Option{
 	{"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "ECDHE-ECDSA with AES-128-GCM", ""},
 	{"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", "ECDHE-RSA with AES-128-GCM", ""},
@@ -64,74 +67,79 @@ var Suites = []Option{
 	{"TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256", "ECDHE-RSA with ChaCha20-Poly1305", ""},
 }
 
-// Encodings are the ways the web server may compress an answer, best first.
+// Encodings are the compression methods the web server may use for a
+// response, best first.
 var Encodings = []Option{
 	{"zstd", "Zstandard", "Smallest output and fastest. Used by browsers that support it."},
 	{"gzip", "gzip", "Supported by all browsers."},
 }
 
-// Days are the days of the week, as the schedule names them.
+// Days are the days of the week, with the values the schedule uses.
 var Days = []Option{
 	{"mon", "Monday", ""}, {"tue", "Tuesday", ""}, {"wed", "Wednesday", ""}, {"thu", "Thursday", ""},
 	{"fri", "Friday", ""}, {"sat", "Saturday", ""}, {"sun", "Sunday", ""},
 }
 
-// Delays are the most minutes a scheduled update run may wait before it
-// starts, for an Administrator to choose among.
+// Delays are the choices, in minutes, for the maximum random delay before a
+// scheduled update run starts.
 var Delays = []int{0, 15, 30, 60, 120}
 
-// Web is how the web server speaks and whom it answers.
+// Web holds the web server's protocol settings and the host names it
+// responds to.
 type Web struct {
-	// TLS12 also takes TLS 1.2. TLS 1.3 is always on.
+	// TLS12 enables TLS 1.2 as well. TLS 1.3 is always on.
 	TLS12 bool `json:"tls12"`
-	// Groups and Suites are values of the lists above, in the lists' order.
+	// Groups and Suites hold values from the lists above, in list order.
 	Groups []string `json:"groups"`
 	Suites []string `json:"suites"`
-	// HTTP3 also answers over QUIC, on UDP port 443.
+	// HTTP3 enables HTTP/3 over QUIC as well, on UDP port 443.
 	HTTP3    bool     `json:"http3"`
 	Compress []string `json:"compress"`
-	// Restrict answers only requests for one of Names. Without it the web
-	// server answers under every name and address that reaches it.
+	// Restrict limits responses to requests for one of Names. Without it,
+	// the web server responds to every name and address that reaches it.
 	Restrict bool     `json:"restrict"`
 	Names    []string `json:"names"`
 }
 
-// Updates is when the update run starts by itself.
+// Updates is the schedule for automatic update runs.
 type Updates struct {
 	Automatic bool `json:"automatic"`
-	// Hour is the hour of the day, on the container's clock, after which the
-	// run starts on each of Days.
+	// Hour is the hour of the day, in the container's time zone, after which
+	// the run starts on each of Days.
 	Hour int `json:"hour"`
-	// Delay is the most minutes a scheduled run waits before it starts. The
-	// run picks the time at random, so that the installations of one release
-	// do not all reach the mirrors at once. It is one of Delays.
+	// Delay is the maximum number of minutes a scheduled run waits before it
+	// starts. The run picks the delay at random, so the installations of one
+	// release do not all reach the mirrors at once. It is one of Delays.
 	Delay int      `json:"delay"`
 	Days  []string `json:"days"`
 }
 
-// Format is the form of the request this release writes and reads. A release
-// that gives the request something an older one would have to understand
-// raises it. The first form is 0 and is not written, so the releases from
-// before the request named its form read what this one writes.
+// Format is the request format version that this release reads and writes.
+// A release that adds something to the request that an older release would
+// need to understand increments it. The first format is 0 and is omitted
+// from the file, so releases from before the version field existed can read
+// what this release writes.
 const Format = 0
 
-// ErrNewer is a request in a form newer than Format: an installation that
-// was set back to an older release. It holds someone's choices, and this
-// release cannot read them, so neither side does anything with it.
+// ErrNewer is returned for a request in a format newer than Format, which
+// means the installation was rolled back to an older release. The request
+// holds an Administrator's choices that this release cannot read, so
+// neither the service nor root acts on it.
 const ErrNewer = Problem("These settings were saved by a newer release of Belvedere than the one installed. No changes are applied and automatic updates are suspended until Belvedere is updated.")
 
-// Request is everything that is asked of root, as one file.
+// Request holds everything the service requests from root, in one file.
 type Request struct {
-	// Version is the form the request is written in.
+	// Version is the format version of the request.
 	Version int `json:"version,omitempty"`
-	// Serial counts the changes, so that root's answer names what it answers.
+	// Serial counts the changes, so root's status can name the request it
+	// answers.
 	Serial  int64   `json:"serial"`
 	Web     Web     `json:"web"`
 	Updates Updates `json:"updates"`
-	// UpdateNow is the serial at which an update run was last asked for.
+	// UpdateNow is the serial at which an update run was last requested.
 	UpdateNow int64 `json:"update_now"`
-	// Check is the serial at which a look for a newer release, which changes
-	// nothing, was last asked for.
+	// Check is the serial at which a check for a newer release, which
+	// changes nothing, was last requested.
 	Check int64 `json:"check"`
 }
 
@@ -143,9 +151,10 @@ func values(options []Option) []string {
 	return list
 }
 
-// Defaults is an installation nobody has changed: TLS 1.3 alone, the
-// post-quantum hybrid ahead of the classical groups, HTTP/1.1 and HTTP/2,
-// every name answered, and an update run each night after two.
+// Defaults returns the request of an unchanged installation: TLS 1.3 only,
+// the post-quantum hybrid ahead of the classical groups, HTTP/1.1 and
+// HTTP/2, responses for every name, and an update run every night after
+// 02:00.
 func Defaults() Request {
 	return Request{
 		Web: Web{
@@ -157,8 +166,9 @@ func Defaults() Request {
 	}
 }
 
-// pick returns the chosen values that are in the list, in the list's order
-// and once each, and whether every chosen value was one of the list's.
+// pick returns the chosen values that are in the list, in list order and
+// without duplicates, and reports whether every chosen value was in the
+// list.
 func pick(options []Option, chosen []string) ([]string, bool) {
 	list := []string{}
 	for _, option := range options {
@@ -174,10 +184,11 @@ func pick(options []Option, chosen []string) ([]string, bool) {
 	return list, true
 }
 
-// MaxNames is how many names the web server can be held to.
+// MaxNames is the maximum number of names the web server can be restricted
+// to.
 const MaxNames = 16
 
-// Clean returns the choices in their one form, or what is wrong with them.
+// Clean returns the choices in canonical form, or the problem with them.
 func (w Web) Clean() (Web, error) {
 	var ok bool
 	if w.Groups, ok = pick(Groups, w.Groups); !ok {
@@ -205,7 +216,8 @@ func (w Web) Clean() (Web, error) {
 			return w, Problem("Invalid hostname or IPv4 address: \"" + name + "\". Omit https:// and any path, for example visitor.example.com.")
 		}
 		names = append(names, name)
-		// Counted as they come: a list of any length costs no more than this.
+		// The limit is checked inside the loop, so a list of any length
+		// costs no more work than this.
 		if len(names) > MaxNames {
 			return w, Problem("A maximum of 16 hostnames and addresses is allowed.")
 		}
@@ -217,8 +229,8 @@ func (w Web) Clean() (Web, error) {
 	return w, nil
 }
 
-// ValidName reports whether a text is a host name or an IPv4 address that
-// may stand in the web server's configuration.
+// ValidName reports whether name is a host name or an IPv4 address that may
+// appear in the web server's configuration.
 func ValidName(name string) bool {
 	if ip := net.ParseIP(name); ip != nil {
 		return ip.To4() != nil && !strings.Contains(name, ":")
@@ -226,7 +238,7 @@ func ValidName(name string) bool {
 	return certs.ValidName(name) && !strings.Contains(name, "*")
 }
 
-// Clean returns the schedule in its one form, or what is wrong with it.
+// Clean returns the schedule in canonical form, or the problem with it.
 func (u Updates) Clean() (Updates, error) {
 	var ok bool
 	if u.Days, ok = pick(Days, u.Days); !ok {
@@ -244,7 +256,7 @@ func (u Updates) Clean() (Updates, error) {
 	return u, nil
 }
 
-// Clean returns the whole request in its one form.
+// Clean returns the whole request in canonical form.
 func (r Request) Clean() (Request, error) {
 	var err error
 	if r.Web, err = r.Web.Clean(); err != nil {
@@ -260,15 +272,15 @@ func (r Request) Clean() (Request, error) {
 }
 
 // Due reports whether the schedule starts a run now: it is on, today is one
-// of its days, its hour has come, and no run was started for today yet.
-// started is the day of the last scheduled start, as 2006-01-02.
+// of its days, its hour has been reached, and no run has been started today.
+// started is the date of the last scheduled start, as 2006-01-02.
 func (u Updates) Due(now time.Time, started string) bool {
 	day := Days[(int(now.Weekday())+6)%7].Value
 	return u.Automatic && slices.Contains(u.Days, day) && now.Hour() >= u.Hour && started != now.Format(time.DateOnly)
 }
 
-// Next returns when the schedule next starts a run, and false when it never
-// does.
+// Next returns the time of the next scheduled run, or false if the schedule
+// never starts one.
 func (u Updates) Next(now time.Time) (time.Time, bool) {
 	if !u.Automatic {
 		return time.Time{}, false
@@ -283,17 +295,18 @@ func (u Updates) Next(now time.Time) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// Where the web server's files are, all three named by the configuration.
-// Root's run writes the certificate and the key; the socket is the service's.
+// The paths of the web server's files, all three named in the
+// configuration. The root job writes the certificate and the key; the service
+// creates the socket.
 const (
 	CertificateFile = "/etc/visitor/tls/cert.pem"
 	KeyFile         = "/etc/visitor/tls/key.pem"
 	Socket          = "/run/visitor/visitor.sock"
 )
 
-// Caddyfile returns the web server's whole configuration for these choices,
-// which have to be clean. deploy/caddy/Caddyfile is this text for the
-// defaults, and a test holds it to that.
+// Caddyfile returns the web server's complete configuration for these
+// choices, which must already be clean. deploy/caddy/Caddyfile is this text
+// for the defaults, and a test checks that they match.
 func (w Web) Caddyfile() string {
 	var b strings.Builder
 	b.WriteString(`# Caddy terminates TLS and hands every request to the service on its Unix
@@ -364,83 +377,86 @@ http:// {
 	return b.String()
 }
 
-// The files of the hand-over, in the folder Folder of the data directory.
+// The hand-over files, in the folder Folder of the data directory.
 const (
 	Folder      = "system"
 	RequestFile = "request.json"
 	// Offered is a certificate with its chain and its key, in one file, for
-	// root to take. Root removes it once it has looked at it, taken or not.
+	// root to install. Root deletes it after reading it, whether or not it
+	// was accepted.
 	Offered = "offer.pem"
-	// PendingKey and PendingCSR are a signing request that waits for its
-	// authority's answer. They never leave the folder.
+	// PendingKey and PendingCSR are a signing request that is waiting for
+	// the CA's certificate. They never leave the folder.
 	PendingKey = "pending.key"
 	PendingCSR = "pending.csr"
-	// MaxFile is the most any of them holds.
+	// MaxFile is the maximum size of any of these files.
 	MaxFile = 1 << 20
 )
 
-// The files of root's answer, in a folder the service may read and not
+// The files of root's response, in a folder the service can read but not
 // write.
 const (
 	StatusFile = "system.json"
-	// ServedFile is a copy of the certificate the web server has, without
+	// ServedFile is a copy of the certificate the web server serves, without
 	// its key.
 	ServedFile = "certificate.pem"
-	// UpdateFile is what the last update run left: its notes, line by line.
+	// UpdateFile holds the notes of the last update run, one per line.
 	UpdateFile = "status"
-	// OutputFile is everything the update run under way, or the last one,
-	// wrote as it went: the Updates page shows it while the run works.
+	// OutputFile holds the complete output of the running or the last update
+	// run, as it was written. The Updates page shows it while the run is in
+	// progress.
 	OutputFile = "log"
 )
 
-// runEnded is what the line an update run ends its output with ends in,
-// behind its time: one of the four a run of this release writes, or of the
-// two a run of a release before 0.17 wrote, which is the run that brings
-// this release in. A run whose output lacks it is under way, or stopped
-// without a word.
+// runEnded lists the suffixes, after the timestamp, of the last line of an
+// update run's output: the four that a run of this release writes, and the
+// two that a run of a release before 0.17 wrote (that run is the one that
+// installs this release). Output without such a line belongs to a run that
+// is in progress or that stopped without reporting.
 var runEnded = []string{" Update completed", " Update failed", " Update check completed", " Update check failed",
 	" the run ended, well", " the run ended, failed"}
 
-// Ended reports whether a line of an update run's output is its last.
+// Ended reports whether a line of an update run's output is its last line.
 func Ended(line string) bool {
 	return slices.ContainsFunc(runEnded, func(end string) bool { return strings.HasSuffix(line, end) })
 }
 
-// Silence is how long a run that is under way goes without writing a line,
-// at the very most: its longest quiet step is the minute it waits for a
-// release to answer. Output that is older and has no end is a run that
+// Silence is the longest a running update run can go without writing a
+// line: its longest quiet step is the minute it waits for a release server
+// to respond. Older output without a final line belongs to a run that
 // stopped.
 const Silence = 10 * time.Minute
 
-// Status is root's answer.
+// Status is root's response to a request.
 type Status struct {
-	// Serial is the request this answers.
+	// Serial is the serial of the request this status answers.
 	Serial int64 `json:"serial"`
-	// At is when root's run first gave this answer: a run that has nothing
-	// else to say leaves the file as it is.
+	// At is when the root job first wrote this status. A run with nothing new
+	// to report leaves the file unchanged.
 	At time.Time `json:"at"`
-	// Problem says why what was asked for is not in place. Root put back
-	// what there was before.
+	// Problem explains why the requested change is not in place. Root
+	// restored the previous state.
 	Problem string `json:"problem,omitempty"`
 	// Caddy is the web server's version.
 	Caddy string `json:"caddy,omitempty"`
-	// Zone is the container's clock, which the schedule is read on.
+	// Zone is the container's time zone, in which the schedule is read.
 	Zone string `json:"zone,omitempty"`
-	// Started is when an update run, or a look for an update, was last started
-	// from here.
+	// Started is when the root job last started an update run or an update
+	// check.
 	Started time.Time `json:"started,omitzero"`
 	// Repository is the web address of the repository the update run
-	// follows, where that is one on GitHub: a release's changelog is there.
+	// follows, if it is on GitHub, where a release's changelog can be found.
 	Repository string `json:"repository,omitempty"`
 }
 
-// ReadRequest reads a request, strictly: an unknown field, anything after
-// the request or a choice outside the lists is an error. Both sides read
-// with it. A request that names no delay has the default, the half hour:
-// zero would mean no delay at all.
+// ReadRequest parses a request strictly: an unknown field, any data after
+// the request, or a choice outside the lists is an error. Both the service
+// and root use it. A request that names no delay gets the default of 30
+// minutes, because zero would mean no delay at all.
 //
-// The form is read first and by itself. Of a newer one nothing else is
-// read, since what its fields mean is not known here: it is ErrNewer.
+// The format version is read first, on its own. A request in a newer format
+// is not read further, because the meaning of its fields is unknown here;
+// ReadRequest returns ErrNewer.
 func ReadRequest(text []byte) (Request, error) {
 	var form struct {
 		Version int `json:"version"`
@@ -464,12 +480,13 @@ func ReadRequest(text []byte) (Request, error) {
 type Desk struct {
 	root    *os.Root
 	answers string
-	// mu makes a change read, count and write as one.
+	// mu makes the read, serial increment and write of a change atomic.
 	mu sync.Mutex
 }
 
-// Open returns the service's side. root is the data directory, and answers
-// the folder root's run answers in.
+// Open returns the service's side of the hand-over. root is the data
+// directory, and answers is the folder where the root job writes its
+// responses.
 func Open(root *os.Root, answers string) (*Desk, error) {
 	if err := root.MkdirAll(Folder, 0o700); err != nil {
 		return nil, err
@@ -481,21 +498,21 @@ func (d *Desk) read(name string) ([]byte, error) {
 	return d.root.ReadFile(filepath.Join(Folder, name))
 }
 
-// write replaces a file of the folder whole. A file cut short by a power
-// cut would read as no request.
+// write replaces a file in the folder atomically. A file truncated by a
+// power failure would be read as no request.
 func (d *Desk) write(name string, body []byte) error {
 	return atomicfile.Write(d.root, filepath.Join(Folder, name), body)
 }
 
-// Request returns what is asked for now. With no request, or one that
-// cannot be read, that is the defaults: root's run reads it the same way.
+// Request returns the current request. If there is no request, or it cannot
+// be read, it returns the defaults, as the root job does.
 func (d *Desk) Request() Request {
 	request, _ := d.stored()
 	return request
 }
 
-// stored is the request and why it is the defaults, where it is those
-// because the file could not be read.
+// stored returns the request. If it returns the defaults because the file
+// could not be parsed, it also returns the reason.
 func (d *Desk) stored() (Request, error) {
 	text, err := d.read(RequestFile)
 	if err != nil {
@@ -508,18 +525,18 @@ func (d *Desk) stored() (Request, error) {
 	return request, nil
 }
 
-// Waiting reports whether root has yet to answer the request as it is now.
+// Waiting reports whether root has not yet answered the current request.
 func (d *Desk) Waiting() bool {
 	request := d.Request()
 	return request.Serial > 0 && d.Status().Serial < request.Serial
 }
 
-// change stores the request after edit changed it, under the next serial.
+// change applies edit to the request and stores it under the next serial.
 func (d *Desk) change(edit func(*Request) error) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	// A request this release cannot read for its age is not written over
-	// with the defaults and one change. A damaged one is.
+	// A request in a newer format is not overwritten with the defaults plus
+	// one change. A damaged request is.
 	request, err := d.stored()
 	if errors.Is(err, ErrNewer) {
 		return err
@@ -539,31 +556,30 @@ func (d *Desk) change(edit func(*Request) error) error {
 	return d.write(RequestFile, append(text, '\n'))
 }
 
-// SaveWeb asks for the web server's choices.
+// SaveWeb requests the given web server settings.
 func (d *Desk) SaveWeb(web Web) error {
 	return d.change(func(r *Request) error { r.Web = web; return nil })
 }
 
-// SaveUpdates asks for the schedule.
+// SaveUpdates requests the given update schedule.
 func (d *Desk) SaveUpdates(updates Updates) error {
 	return d.change(func(r *Request) error { r.Updates = updates; return nil })
 }
 
-// UpdateNow asks for an update run at once.
+// UpdateNow requests an immediate update run.
 func (d *Desk) UpdateNow() error {
 	return d.change(func(r *Request) error { r.UpdateNow = r.Serial + 1; return nil })
 }
 
-// CheckNow asks for a look at whether there is anything newer, which
-// changes nothing.
+// CheckNow requests a check for a newer release, which changes nothing.
 func (d *Desk) CheckNow() error {
 	return d.change(func(r *Request) error { r.Check = r.Serial + 1; return nil })
 }
 
-// Offer hands a certificate and its key to root, as one file, so that root
-// never finds the one without the other. The key is in the data directory,
-// which only the service reads, until root's run has taken it: seconds, or
-// as long as an update run that is under way takes.
+// Offer hands a certificate and its key to root in one file, so root never
+// finds one without the other. The key stays in the data directory, which
+// only the service can read, until the root job takes it: a few seconds, or as
+// long as a running update run takes.
 func (d *Desk) Offer(bundle *certs.Bundle) error {
 	certificate, key, err := bundle.PEM()
 	if err != nil {
@@ -574,8 +590,8 @@ func (d *Desk) Offer(bundle *certs.Bundle) error {
 	})
 }
 
-// Pending returns the signing request that waits for its answer, and its
-// key.
+// Pending returns the signing request that is waiting for the CA's
+// certificate, and its key.
 func (d *Desk) Pending() (request []byte, key crypto.Signer, ok bool) {
 	request, err := d.read(PendingCSR)
 	if err != nil {
@@ -589,7 +605,8 @@ func (d *Desk) Pending() (request []byte, key crypto.Signer, ok bool) {
 	return request, key, err == nil
 }
 
-// SetPending keeps a signing request and its key until the answer comes.
+// SetPending stores a signing request and its key until the CA's
+// certificate arrives.
 func (d *Desk) SetPending(key crypto.Signer, request []byte) error {
 	text, err := certs.KeyPEM(key)
 	if err != nil {
@@ -598,7 +615,7 @@ func (d *Desk) SetPending(key crypto.Signer, request []byte) error {
 	return errors.Join(d.write(PendingKey, text), d.write(PendingCSR, request))
 }
 
-// DropPending forgets the signing request and its key.
+// DropPending deletes the signing request and its key.
 func (d *Desk) DropPending() error {
 	var errs []error
 	for _, name := range []string{PendingKey, PendingCSR} {
@@ -609,7 +626,8 @@ func (d *Desk) DropPending() error {
 	return errors.Join(errs...)
 }
 
-// answer reads one of root's files. A link there leads nowhere else.
+// answer reads one of root's response files. A symbolic link cannot lead
+// outside the folder.
 func (d *Desk) answer(name string) ([]byte, error) {
 	file, err := os.OpenInRoot(d.answers, name)
 	if err != nil {
@@ -619,18 +637,19 @@ func (d *Desk) answer(name string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(file, MaxFile))
 }
 
-// Status returns root's answer. No answer yet is the zero value.
+// Status returns root's status. If there is none yet, it returns the zero
+// value.
 func (d *Desk) Status() Status {
 	var status Status
 	if text, err := d.answer(StatusFile); err == nil {
-		// A file that does not parse is no answer.
+		// A file that does not parse counts as no status.
 		_ = json.Unmarshal(text, &status)
 	}
 	return status
 }
 
-// Served returns the certificate the web server has, and the chain it sends
-// with it. Nothing is returned until root's run has copied it.
+// Served returns the certificate the web server serves, and the chain it
+// sends with it. It returns nothing until the root job has copied them.
 func (d *Desk) Served() (leaf *x509.Certificate, chain []*x509.Certificate) {
 	text, err := d.answer(ServedFile)
 	if err != nil {
@@ -643,26 +662,27 @@ func (d *Desk) Served() (leaf *x509.Certificate, chain []*x509.Certificate) {
 	return list[0], list[1:]
 }
 
-// Progress is where an update run, or a look for an update, stands.
+// Progress is the state of an update run or an update check.
 type Progress struct {
-	// Output is what the run under way, or the last one, wrote. A run that
-	// is on its way has written nothing yet: what is there is the last
-	// run's, and is not shown as this one's.
+	// Output is the output of the running or the last run. A run that is
+	// starting has written nothing yet; the existing output belongs to the
+	// previous run and is not shown as this run's.
 	Output string
-	// Busy is a run that was asked for and has yet to start, or one that is
-	// under way.
+	// Busy reports a run that was requested and has not started yet, or a
+	// run that is in progress.
 	Busy bool
-	// Starting is a run that is on its way and has yet to write a line.
+	// Starting reports a run that is starting and has not written a line
+	// yet.
 	Starting bool
 }
 
-// Progress reads the run's output and says whether a run is under way.
+// Progress reads the run's output and reports whether a run is in progress.
 func (d *Desk) Progress(now time.Time) Progress {
 	var p Progress
 	request, status := d.Request(), d.Status()
-	// Asked for, and root's run has yet to look.
+	// A run was requested, and the root job has not processed the request.
 	p.Busy = request.UpdateNow > status.Serial || request.Check > status.Serial
-	// Started a moment ago, the run has yet to begin its output.
+	// A run started a moment ago may not have begun its output yet.
 	starting := !status.Started.IsZero() && now.Sub(status.Started) < 10*time.Second
 	file, err := os.OpenInRoot(d.answers, OutputFile)
 	if err != nil {
@@ -675,8 +695,8 @@ func (d *Desk) Progress(now time.Time) Progress {
 	if err != nil {
 		return p
 	}
-	// A run that wrote more than a page holds is shown by its end, where
-	// the outcome is, from the first whole line on.
+	// For output larger than MaxFile, only the end is shown, because that
+	// is where the outcome is, starting at the first complete line.
 	cut := info.Size() > MaxFile
 	if cut {
 		if _, err := file.Seek(-MaxFile, io.SeekEnd); err != nil {
@@ -690,8 +710,9 @@ func (d *Desk) Progress(now time.Time) Progress {
 	}
 	p.Output = strings.TrimRight(string(text), "\n")
 	last := p.Output[strings.LastIndexByte(p.Output, '\n')+1:]
-	// The output is still the run's before, or this run's: then the run is
-	// under way until it wrote its end, or went silent.
+	// The output belongs either to the previous run or to this run. If it
+	// is this run's, the run is in progress until it writes its final line
+	// or goes silent.
 	before := info.ModTime().Before(status.Started)
 	writing := !before && !Ended(last) && now.Sub(info.ModTime()) < Silence
 	p.Busy = p.Busy || writing || before && starting
@@ -702,9 +723,9 @@ func (d *Desk) Progress(now time.Time) Progress {
 	return p
 }
 
-// UpdateNotes returns what the last update run left, line by line. No file
-// means that no run has finished yet. An error is a file that cannot be
-// read, which is not what a healthy update leaves.
+// UpdateNotes returns the notes of the last update run, one per line. No
+// file means that no run has finished yet. An error means the file cannot
+// be read, which a healthy update never leaves behind.
 func (d *Desk) UpdateNotes() ([]string, error) {
 	text, err := d.answer(UpdateFile)
 	if errors.Is(err, fs.ErrNotExist) {

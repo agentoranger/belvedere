@@ -13,32 +13,33 @@ import (
 	"strings"
 )
 
-// What a person is told in Teams is a notification of an app that is
-// installed for them: a line under the Activity bell, with a banner. The
-// installation hands out that app as a package for the tenant's Teams,
-// which names the registration and asks for one right, to notify the people
-// it is installed for. Installing it is what gives the right: Entra ID
-// grants nothing for it, and no token names it.
+// A Teams notification is an activity feed notification from an app that is
+// installed for the user: an entry in the Activity feed, with a banner. The
+// installation provides that app as a package for the tenant's Teams. The
+// package names the registration and requests one resource-specific
+// permission: to notify the users it is installed for. Installing the app
+// grants that permission. Entra ID grants nothing for it, and no token
+// lists it.
 
-// TeamsActivitySend is the permission of Microsoft Graph to notify
-// everyone in a tenant's Teams. A registration that follows the guide does
-// not hold it: the app's own right reaches the people it is installed for.
+// TeamsActivitySend is the Microsoft Graph permission to notify every user
+// in a tenant's Teams. A registration set up as the guide describes does not
+// have it: the app's own permission covers the users it is installed for.
 const TeamsActivitySend = "TeamsActivity.Send"
 
-// teamsRight is the one right the app asks for, of whoever it is installed
-// for.
+// teamsRight is the single resource-specific permission the app requests
+// for each user it is installed for.
 const teamsRight = "TeamsActivity.Send.User"
 
-// The kinds of notification the app declares.
+// The activity types the app declares.
 const (
 	GuestScheduled = "guestScheduled"
 	GuestArrived   = "guestArrived"
 	TeamsTest      = "testNotification"
 )
 
-// activities are the kinds with what Teams calls each in a person's
-// settings and the words it writes one in. A value stands in a template by
-// its name in braces.
+// activities lists each activity type with its description (shown in the
+// user's Teams settings) and its template text. A template refers to a
+// value by its name in braces.
 var activities = []struct {
 	Kind        string `json:"type"`
 	Description string `json:"description"`
@@ -49,16 +50,16 @@ var activities = []struct {
 	{TeamsTest, "Test notification", "Test notification from {organization}"},
 }
 
-// teamsVersion is the version of the package. Teams takes a package as an
-// update of the one it has only where this is higher, so it rises whenever
-// what the package says changes.
+// teamsVersion is the package version. Teams accepts a package as an update
+// only if its version is higher, so increase it whenever the package
+// content changes.
 const teamsVersion = "1.0.0"
 
-// teamsAccent is the ground the color icon stands on.
+// teamsAccent is the background color behind the color icon.
 const teamsAccent = "#15364F"
 
-// The icons Teams asks for: one in color, 192 pixels a side, and one that
-// is white on nothing, 32 pixels a side.
+// The icons Teams requires: a color icon of 192x192 pixels, and a white
+// outline icon on a transparent background of 32x32 pixels.
 var (
 	//go:embed teams/color.png
 	teamsColor []byte
@@ -66,27 +67,26 @@ var (
 	teamsOutline []byte
 )
 
-// ErrNoTeams: the cloud was entered by its addresses, and Teams' is not
-// among them.
+// ErrNoTeams: the cloud was entered by its endpoints, and no Teams endpoint
+// was entered.
 var ErrNoTeams = errors.New("the cloud's Teams address is not entered")
 
 var placeholder = regexp.MustCompile(`\{(\w+)\}`)
 
-// Activity is one notification in a person's Teams.
+// Activity is one Teams notification to a user.
 type Activity struct {
-	// Kind is one of the kinds the app declares, and Values what stands in
-	// its words, by name.
+	// Kind is one of the activity types the app declares. Values holds the
+	// template parameters, by name.
 	Kind   string
 	Values map[string]string
-	// Topic is what the notification is about, which Teams shows beside it,
-	// and Preview a line of what happened.
+	// Topic is the subject of the notification, which Teams shows with it.
+	// Preview is a one-line summary of what happened.
 	Topic, Preview string
 }
 
-// Notify puts a notification into the Teams of a person, who is named by
-// their object ID or their user principal name. Teams refuses it for a
-// person the app is not installed for (403) and for one it does not know
-// (404).
+// Notify sends a Teams notification to a user identified by object ID or
+// user principal name. Teams returns 403 for a user the app is not
+// installed for, and 404 for an unknown user.
 func (s *Service) Notify(ctx context.Context, person string, a Activity) error {
 	if person == "" || strings.ContainsAny(person, "/\\") {
 		return &Refused{Status: http.StatusBadRequest, Code: "not_a_person", Detail: "a person is named by their object ID or their user principal name"}
@@ -120,8 +120,8 @@ func (s *Service) Notify(ctx context.Context, person string, a Activity) error {
 	if !declared || a.Topic == "" || a.Preview == "" {
 		return &Refused{Status: http.StatusBadRequest, Code: "not_a_notification", Detail: "a notification has a declared kind, a topic and a preview"}
 	}
-	// A topic in words needs a link into Teams, and the app is what there is
-	// to link to.
+	// A text topic requires a link into Teams, and the app is the only
+	// thing to link to.
 	body := map[string]any{
 		"topic":              map[string]string{"source": "text", "value": a.Topic, "webUrl": teams + "/l/app/" + settings.ClientID},
 		"activityType":       a.Kind,
@@ -132,10 +132,10 @@ func (s *Service) Notify(ctx context.Context, person string, a Activity) error {
 }
 
 // TeamsApp returns the package to upload to the tenant's Teams: the
-// manifest and the two icons, zipped. The app has the name given, which is
-// the product's, and is published in the organization's; site is an https
-// address for the three links a manifest has to carry. The package of a registration is
-// the same whenever it is made.
+// manifest and the two icons in a zip file. The app takes the given name
+// (the product name) and is published under the organization's name. site
+// is an https URL used for the three links a manifest must contain. For a
+// given registration, the package is the same each time it is built.
 func (s *Service) TeamsApp(name, organization, site string) ([]byte, error) {
 	s.mu.Lock()
 	client := s.settings.ClientID
@@ -143,7 +143,7 @@ func (s *Service) TeamsApp(name, organization, site string) ([]byte, error) {
 	if client == "" {
 		return nil, ErrNotSetUp
 	}
-	// Teams takes a developer's name of 32 characters.
+	// Teams accepts a developer name of at most 32 characters.
 	if letters := []rune(organization); len(letters) > 32 {
 		organization = strings.TrimSpace(string(letters[:32]))
 	}
@@ -192,7 +192,7 @@ func (s *Service) TeamsApp(name, organization, site string) ([]byte, error) {
 		Domains []string `json:"validDomains"`
 	}{
 		Schema: "https://developer.microsoft.com/json-schemas/teams/v1.16/MicrosoftTeams.schema.json", Manifest: "1.16",
-		// The app's own ID is the registration's: one app for one registration.
+		// The app ID is the registration's ID: one app per registration.
 		Version: teamsVersion, ID: client,
 		Name: words{name, name + " visitor notifications"},
 		Description: words{

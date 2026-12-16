@@ -40,7 +40,8 @@ func TestTheFirstUserIsMadeOnceAndPutBack(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The operator's way back in: as a fresh install has it, and signed out.
+	// The operator's recovery path: the account is reset to its state after
+	// a fresh install, and its sessions are signed out.
 	if err := s.ResetFirstUser(ctx, "admin", "hash-default", t0); err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +69,8 @@ func TestLocalUsers(t *testing.T) {
 		t.Errorf("a second account of the name: %v", err)
 	}
 
-	// A Host reaches the sites assigned, an Administrator every site.
+	// A Host has access to the assigned sites, an Administrator to every
+	// site.
 	if host.Allows("NYC") || !admin.Allows("NYC") {
 		t.Error("who reaches NYC before any site is assigned")
 	}
@@ -102,7 +104,8 @@ func TestTheLastLocalAdministratorStays(t *testing.T) {
 		t.Fatal(err)
 	}
 	admin, _ := s.UserBySubject(ctx, SourceLocal, "admin")
-	// An Administrator from Entra ID is no way in when Entra ID is not.
+	// An Administrator from Entra ID does not count, because that account
+	// cannot sign in when Entra ID is unavailable.
 	if _, _, err := s.SeeSourceUser(ctx, SourceOIDC, "subject", Listed{Name: "someone@example.com", Role: RoleAdministrator}, t0); err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +160,7 @@ func TestADisabledUserIsSignedOutAndAChangedPasswordEndsTheOtherSessions(t *test
 		t.Errorf("after the change: %+v", changed)
 	}
 
-	// What an Administrator changes holds from the next request on.
+	// A change made by an Administrator takes effect from the next request.
 	if err := s.SetUserSites(ctx, host.ID, []string{"NYC"}); err != nil {
 		t.Fatal(err)
 	}
@@ -202,12 +205,13 @@ func TestASourcesUserFollowsTheSource(t *testing.T) {
 	if err := s.SetUserSites(ctx, first.ID, []string{"NYC"}); err != nil {
 		t.Fatal(err)
 	}
-	// The names and the role are the source's; the sites are the app's.
+	// The names and the role come from the source; the sites are managed in
+	// the app.
 	again, _, err := s.SeeSourceUser(ctx, SourceLDAP, "guid-1", Listed{Name: "Pat Host-Smith", SignIn: "pat.smith", Role: RoleAdministrator}, t0.Add(time.Hour))
 	if err != nil || again.ID != first.ID || again.Name != "Pat Host-Smith" || again.SignIn != "pat.smith" || !again.Administrator() || !slices.Equal(again.Sites, []string{"NYC"}) {
 		t.Errorf("the second sign-in: %+v, %v", again, err)
 	}
-	// A password is a local account's alone.
+	// Only a local account has a password.
 	if err := s.SetUserPassword(ctx, first.ID, "hash", true, ""); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a password for a directory user: %v", err)
 	}

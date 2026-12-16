@@ -8,27 +8,27 @@ import (
 	"time"
 )
 
-// Identity is one directory's own name for a person.
+// Identity is a person's identity in one directory.
 type Identity struct {
 	Source string
-	// Subject is the directory's lasting name for them, which no rename
-	// changes.
+	// Subject is the directory's permanent identifier for the person, which
+	// a rename does not change.
 	Subject string
-	// SignIn is the name they sign in with there, and UPN their user
-	// principal name, where the directory said one.
+	// SignIn is the name the person signs in with in that directory, and
+	// UPN is their user principal name, if the directory provided one.
 	SignIn string
 	UPN    string
 }
 
-// The separators of a person's identities as one query returns them: no
-// directory's name for anything holds either.
+// The separators between and within a person's identities in the text that
+// one query returns. Neither character occurs in any directory value.
 const (
 	betweenIdentities = "\x1e"
 	withinAnIdentity  = "\x1f"
 )
 
-// identities reads what the user columns' query made of a person's
-// identities.
+// identities parses the text that the user columns' query builds from a
+// person's identities.
 func identities(text string) []Identity {
 	if text == "" {
 		return nil
@@ -43,20 +43,21 @@ func identities(text string) []Identity {
 	return list
 }
 
-// place finds the row of the person a directory names, or makes it, and
-// brings the identity up to date. It is the one way a person of a directory
-// comes to a row, at a sign-in and at a read alike:
+// place finds the row of the person a directory names, or creates it, and
+// updates the identity. It is the only way a directory's person is matched
+// to a row, both at sign-in and during a directory sync:
 //
-//  1. An identity the record knows is its row's.
-//  2. One it does not know is the row's of whoever has the same account in
-//     Active Directory, by its security identifier.
-//  3. Else it is the row's of the one person with the same user principal
-//     name.
-//  4. Else it is a new row's.
+//  1. A known identity belongs to its existing row.
+//  2. An unknown identity belongs to the row of the person with the same
+//     Active Directory account, matched by security identifier.
+//  3. Otherwise it belongs to the row of the single person with the same
+//     user principal name.
+//  4. Otherwise it gets a new row.
 //
-// A known identity that turns out to be somebody the record keeps a second
-// row for is joined with that row, and joined says which row went. A local
-// account has no identity, so nothing is ever placed in one.
+// If a known identity turns out to belong to a person who also has a second
+// row, the two rows are merged, and joined returns the row that was
+// removed. A local account has no identity, so no identity is ever placed
+// in a local account's row.
 func place(ctx context.Context, tx *sql.Tx, source, subject string, said Listed, now time.Time) (id, joined int64, err error) {
 	upn := strings.ToLower(said.UPN)
 	if said.Was != "" && said.Was != subject {
@@ -80,8 +81,9 @@ func place(ctx context.Context, tx *sql.Tx, source, subject string, said Listed,
 	case other != 0:
 		id = other
 	case id == 0:
-		// The pair a row was made with stays the row's when its identity is
-		// forgotten, so an identity that comes back finds that row here.
+		// The source and subject a row was created with stay on the row when
+		// its identity is deleted, so an identity that returns finds that row
+		// here.
 		err = tx.QueryRowContext(ctx, `INSERT INTO user (source, subject, name, role, created_at) VALUES (?, ?, ?, ?, ?)
 			ON CONFLICT (source, subject) DO UPDATE SET name = excluded.name RETURNING id`,
 			source, subject, said.Name, said.Role, formatTime(now)).Scan(&id)
@@ -89,8 +91,8 @@ func place(ctx context.Context, tx *sql.Tx, source, subject string, said Listed,
 			return 0, 0, err
 		}
 	}
-	// A read that does not learn a name or an identifier leaves the one a
-	// sign-in brought.
+	// A directory sync that provides no user principal name or security
+	// identifier keeps the value that a sign-in stored.
 	_, err = tx.ExecContext(ctx, `INSERT INTO user_identity (source, subject, user_id, sign_in, upn, sid) VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT (source, subject) DO UPDATE SET user_id = excluded.user_id, sign_in = excluded.sign_in,
 			upn = CASE WHEN excluded.upn = '' THEN upn ELSE excluded.upn END,
@@ -102,11 +104,12 @@ func place(ctx context.Context, tx *sql.Tx, source, subject string, said Listed,
 	return id, joined, err
 }
 
-// adopt keeps an identity under the subject its source names the person by
-// now, where the record has it under the one an earlier version read. The
-// source itself says that the two are one account, so nothing is guessed.
-// Where a read has already listed the person under the new subject, in a
-// row of its own, the two rows are joined, and joined says which went.
+// adopt moves an identity to the subject its source now uses for the
+// person, when the record stores it under the subject an earlier version
+// read. The source itself states that the two subjects are one account, so
+// nothing is guessed. If a directory sync has already listed the person
+// under the new subject in a separate row, the two rows are merged, and
+// joined returns the row that was removed.
 func adopt(ctx context.Context, tx *sql.Tx, source, was, subject string) (joined int64, err error) {
 	var old, listed int64
 	err = tx.QueryRowContext(ctx, "SELECT user_id FROM user_identity WHERE source = ? AND subject = ?", source, was).Scan(&old)
@@ -128,20 +131,21 @@ func adopt(ctx context.Context, tx *sql.Tx, source, was, subject string) (joined
 	if err != nil {
 		return 0, err
 	}
-	// The pair the row was made with follows, so that it names an identity
-	// the row has. Where another row was made with the new pair, it stays as
-	// it is: it finds nothing, and is in nothing's way.
+	// Move the row's creation pair to the new subject too, so that it names
+	// an identity the row has. If another row was already created with the
+	// new pair, this row keeps the old pair, which then matches no identity
+	// and conflicts with nothing.
 	_, err = tx.ExecContext(ctx, "UPDATE OR IGNORE user SET subject = ? WHERE source = ? AND subject = ?", subject, source, was)
 	return joined, err
 }
 
-// samePerson returns the one other row that is the person a directory
-// names, or 0. The security identifier decides where both directories give
-// one; the user principal name where they do not, and never against two
-// identifiers that differ. A value that more than one row has names nobody.
-// The other row is one no identity of this directory belongs to, and with
-// own, the person's row so far, it shares no directory: two identities of
-// one directory are two people.
+// samePerson returns the single other row that is the person a directory
+// names, or 0. The security identifier decides where both directories
+// provide one. Otherwise the user principal name decides, but never against
+// two security identifiers that differ. A value that more than one row has
+// matches nobody. The other row must have no identity from this directory,
+// and must share no directory with own, the person's current row: two
+// identities in the same directory are two different people.
 func samePerson(ctx context.Context, tx *sql.Tx, source string, own int64, upn, sid string) (int64, error) {
 	for _, by := range []struct{ column, value string }{{"sid", sid}, {"upn", upn}} {
 		if by.value == "" {
@@ -176,12 +180,13 @@ func samePerson(ctx context.Context, tx *sql.Tx, source string, own int64, upn, 
 	return 0, nil
 }
 
-// join makes one row of two that are the same person, and returns the row
-// that stays and the one that went. The one that has signed in stays, and
-// of two alike the older. It takes the other's identities and sites, its
-// second factor and its address if it has none itself, and its disabled flag: an account an
-// Administrator disabled stays disabled under either name. The other row's
-// sessions end with it.
+// join merges two rows that are the same person into one, and returns the
+// row that is kept and the row that is deleted. The row that has signed in
+// is kept; if both or neither have, the older row is kept. The kept row
+// takes the other row's identities and sites, its second factor and its
+// email address if it has none of its own, and its disabled flag: an
+// account an Administrator disabled stays disabled under either name. The
+// other row's sessions end when it is deleted.
 func join(ctx context.Context, tx *sql.Tx, a, b int64) (keep, drop int64, err error) {
 	var seenA, seenB bool
 	err = tx.QueryRowContext(ctx, `SELECT (SELECT seen_at IS NOT NULL FROM user WHERE id = ?),

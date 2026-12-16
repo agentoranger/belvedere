@@ -1,8 +1,8 @@
 // Package syslogtest is a stand-in for a syslog collector, for the tests
-// and the lab: it takes messages of RFC 5424 over TLS, over TCP or as
-// datagrams, keeps them and stores nothing. It refuses what a collector
-// refuses, so that what arrives here is framed and written as one wants it.
-// It is never in the binary.
+// and the lab. It accepts RFC 5424 messages over TLS, over TCP or over UDP,
+// and keeps them in memory only. It rejects what a real collector rejects,
+// so that a sender that works against it also frames and formats its
+// messages correctly. It is never part of the binary.
 package syslogtest
 
 import (
@@ -25,23 +25,24 @@ import (
 	"time"
 )
 
-// The ways a collector listens, as the service names them.
+// The transports a collector listens on, with the names the service uses
+// for them.
 const (
 	TLS = "tls"
 	TCP = "tcp"
 	UDP = "udp"
 )
 
-// Line is one message the collector took.
+// Line is one message the collector accepted.
 type Line struct {
-	// Priority is the facility times eight and the severity.
+	// Priority is the facility times eight plus the severity.
 	Priority int
 	At       time.Time
 	Host     string
 	App      string
-	// Text is the message itself: a line of the service's log.
+	// Text is the message body: one line of the service's log.
 	Text string
-	// Secure is whether it came over TLS.
+	// Secure reports whether the message arrived over TLS.
 	Secure bool
 }
 
@@ -58,9 +59,9 @@ type Server struct {
 	bad   []string
 }
 
-// Start listens on an address, such as 127.0.0.1:0, and takes messages
-// until it is closed. Over TLS its certificate is its own authority's, good
-// for the names given and for the address it listens on.
+// Start listens on an address, such as 127.0.0.1:0, and accepts messages
+// until it is closed. Over TLS its certificate is self-signed and valid for
+// localhost, the given names, and the address it listens on.
 func Start(address, way string, names ...string) (*Server, error) {
 	s := &Server{way: way, conns: map[net.Conn]bool{}}
 	if way == UDP {
@@ -107,7 +108,7 @@ func Start(address, way string, names ...string) (*Server, error) {
 	return s, nil
 }
 
-// Close stops the collector, and ends every connection to it.
+// Close stops the collector and closes every open connection to it.
 func (s *Server) Close() error {
 	if s.packets != nil {
 		return s.packets.Close()
@@ -128,7 +129,7 @@ func (s *Server) address() net.Addr {
 	return s.listener.Addr()
 }
 
-// Host and Port are where the collector listens.
+// Host and Port return the address the collector listens on.
 func (s *Server) Host() string {
 	host, _, _ := net.SplitHostPort(s.address().String())
 	return host
@@ -140,21 +141,21 @@ func (s *Server) Port() int {
 	return n
 }
 
-// CA is the authority of the collector's certificate, as PEM. It is empty
-// where the collector does not speak TLS.
+// CA returns the CA certificate of the collector's certificate, as PEM. It
+// is empty when the collector does not use TLS.
 func (s *Server) CA() []byte {
 	return s.ca
 }
 
-// Lines returns the messages taken so far, in the order they came.
+// Lines returns the messages accepted so far, in order of arrival.
 func (s *Server) Lines() []Line {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.lines)
 }
 
-// Bad returns why each message that was refused was, in the order they
-// came. A sender that is right leaves it empty.
+// Bad returns the reason for each rejected message, in order of arrival.
+// For a correct sender it is empty.
 func (s *Server) Bad() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -174,8 +175,9 @@ func (s *Server) accept() {
 	}
 }
 
-// serve reads messages that are counted in octets ahead of themselves
-// (RFC 5425), and ends the connection at the first that is not.
+// serve reads messages with octet-counting framing (RFC 5425): each message
+// is preceded by its length. It closes the connection at the first message
+// that is not framed this way.
 func (s *Server) serve(conn net.Conn) {
 	defer func() {
 		conn.Close()
@@ -206,7 +208,7 @@ func (s *Server) serve(conn net.Conn) {
 	}
 }
 
-// receive reads messages that are a datagram each (RFC 5426).
+// receive reads messages sent as one UDP datagram each (RFC 5426).
 func (s *Server) receive() {
 	packet := make([]byte, 64<<10)
 	for {
@@ -224,9 +226,10 @@ func (s *Server) refuse(why string) {
 	s.bad = append(s.bad, why)
 }
 
-// take keeps a message that is one of RFC 5424: a priority, the version 1,
-// a time, a host, an application, a process, no message ID, no structured
-// data, and the text.
+// take stores a message if it is a valid RFC 5424 message with the fields
+// the service sends: a priority, version 1, a timestamp, a host name, an
+// app name, a process ID, no message ID, no structured data, and the text.
+// Otherwise it records the reason for rejecting it.
 func (s *Server) take(message string, secure bool) {
 	parts := strings.SplitN(message, " ", 8)
 	if len(parts) != 8 {

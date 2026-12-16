@@ -32,10 +32,10 @@ import (
 //
 // The fields of an event, in order: previous hash, sequence, visit id, type,
 // site, kiosk id, time, NDA version id, detail digest, replaced head. The
-// previous hash is the first field, which is what chains the rows.
+// previous hash comes first; it is what links each row to the one before.
 //
-// This format never changes. A new format would be "v2" beside it. The
-// golden vectors in canonical_test.go hold it in place.
+// This format never changes. A new format would be added beside it as "v2".
+// The golden vectors in canonical_test.go pin the format.
 
 // GenesisHash is the previous hash of the first event of a chain.
 var GenesisHash = strings.Repeat("0", sha256.Size*2)
@@ -115,8 +115,8 @@ func canonicalDetail(d Detail) []byte {
 	return e.buf
 }
 
-// canonicalEvent returns the canonical bytes of an event, previous hash
-// first. The row hash itself is not part of them.
+// canonicalEvent returns the canonical bytes of an event, starting with the
+// previous hash. The row hash itself is not included.
 func canonicalEvent(ev Event) []byte {
 	e := newEncoder()
 	e.text(ev.PrevHash)
@@ -133,7 +133,7 @@ func canonicalEvent(ev Event) []byte {
 }
 
 // DetailDigest is the SHA-256, in lowercase hex, of the canonical detail
-// row. A check-in event carries it, which commits the chain to what the
+// row. A check-in event stores it, so the chain commits to the details the
 // guest entered and agreed to.
 func DetailDigest(d Detail) string {
 	e := encoder{buf: canonicalDetail(d)}
@@ -147,13 +147,13 @@ func RowHash(ev Event) string {
 	return e.sum()
 }
 
-// ErrChain is the error of every broken link, for errors.Is.
+// ErrChain is wrapped by every broken-link error, for use with errors.Is.
 var ErrChain = errors.New("hash chain broken")
 
-// CheckLink verifies one event against the one before it: its sequence
-// number follows, its previous hash is the earlier row's hash, and its own
-// hash is right. For the first event of a chain, pass a zero prevSeq and
-// GenesisHash.
+// CheckLink verifies one event against the event before it: the sequence
+// number is the next one, the previous hash equals the earlier row's hash,
+// and the event's own hash is correct. For the first event of a chain, pass
+// a prevSeq of zero and GenesisHash.
 func CheckLink(prevSeq int64, prevHash string, ev Event) error {
 	switch {
 	case ev.Seq != prevSeq+1:

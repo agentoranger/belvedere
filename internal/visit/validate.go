@@ -8,15 +8,15 @@ import (
 	"unicode/utf8"
 )
 
-// The limits of the guide's interface specification.
+// The length limits from the interface specification in docs/DESIGN.md.
 const (
 	MaxName    = 100
 	MaxPurpose = 200
 	MaxEmail   = 254
 )
 
-// FieldError says which field of a guest's input was refused and why, in
-// words that can be shown on the kiosk.
+// FieldError reports which field of a guest's input was rejected and why,
+// in wording that can be shown on the kiosk.
 type FieldError struct {
 	Field   string
 	Problem string
@@ -26,7 +26,7 @@ func (e *FieldError) Error() string {
 	return fmt.Sprintf("%s: %s", e.Field, e.Problem)
 }
 
-// Form is what a guest enters on the About you screen, as the kiosk sent it.
+// Form is the guest's input on the About you screen, as sent by the kiosk.
 type Form struct {
 	Name     string
 	Company  string
@@ -36,10 +36,10 @@ type Form struct {
 	USPerson *bool // nil when the guest gave no answer
 }
 
-// Ahead validates the part of a form that a host can fill in before the
-// visit: the name, the company, the host, the purpose and the email. The
-// US person question is the guest's to answer, unless the host answered it
-// with the entry.
+// Ahead validates the fields of a form that a host can fill in before the
+// visit: name, company, host, purpose and email. It does not check the US
+// person answer: the guest gives it at check-in, unless the host gave it
+// with the expected guest entry.
 func (f Form) Ahead() (Detail, error) {
 	var d Detail
 	var err error
@@ -61,9 +61,9 @@ func (f Form) Ahead() (Detail, error) {
 	return d, nil
 }
 
-// Normalize validates a form and returns it cleaned: surrounding space
-// removed, and runs of inner space made one. It is the only way guest input
-// becomes a Detail. The visit id and the salt are the caller's to set.
+// Normalize validates a form and returns it cleaned, as Line cleans text.
+// It is the only path by which guest input becomes a Detail. The caller sets
+// the visit id and the salt.
 func (f Form) Normalize() (Detail, error) {
 	d, err := f.Ahead()
 	if err != nil {
@@ -76,10 +76,11 @@ func (f Form) Normalize() (Detail, error) {
 	return d, nil
 }
 
-// Line cleans one line of typed text: surrounding space removed, and runs of
-// inner space made one. It reports whether what is left is valid text of
-// printable characters. Every name, label and message a person types into a
-// form goes through it; how long one may be is the caller's to check.
+// Line cleans one line of typed text: it removes leading and trailing
+// whitespace and collapses each inner run of whitespace to one space. It
+// reports whether the result is valid UTF-8 of printable characters. Every
+// name, label and message that a person types into a form goes through Line.
+// The caller checks the length.
 func Line(s string) (string, bool) {
 	if !utf8.ValidString(s) {
 		return "", false
@@ -93,7 +94,7 @@ func Line(s string) (string, bool) {
 	return s, true
 }
 
-// cleanText cleans a field as a line and checks its length in characters.
+// cleanText cleans a field with Line and checks its length in characters.
 func cleanText(field, s string, least, most int) (string, error) {
 	s, ok := Line(s)
 	if !ok {
@@ -108,16 +109,17 @@ func cleanText(field, s string, least, most int) (string, error) {
 	return s, nil
 }
 
-// Email cleans an address as a form's is cleaned, and reports whether what
-// is left is one bare address. Nothing is none.
+// Email cleans an address in the same way as a form's email field, and
+// reports whether the result is one bare address. An empty address is
+// reported as not valid.
 func Email(s string) (string, bool) {
 	s, err := cleanEmail(s)
 	return s, err == nil && s != ""
 }
 
 // cleanEmail accepts an empty address, or one bare address and nothing else.
-// An address is a line of typed text like any other: a character that cannot
-// be seen, which an address may hold by its own rules, is refused.
+// An address is cleaned like any other line of typed text, so an invisible
+// character is rejected even where the address syntax allows it.
 func cleanEmail(s string) (string, error) {
 	s, ok := Line(s)
 	if !ok {
@@ -130,8 +132,8 @@ func cleanEmail(s string) (string, error) {
 		return "", &FieldError{"email", fmt.Sprintf("must be at most %d characters", MaxEmail)}
 	}
 	address, err := mail.ParseAddress(s)
-	// ParseAddress also takes "Name <address>"; only the bare form is a
-	// guest's email address, and its domain has a dot.
+	// ParseAddress also accepts "Name <address>". Only the bare form is
+	// accepted as a guest's email address, and its domain must contain a dot.
 	if err != nil || address.Address != s || !strings.Contains(s[strings.LastIndexByte(s, '@')+1:], ".") {
 		return "", &FieldError{"email", "is not valid"}
 	}
@@ -139,8 +141,8 @@ func cleanEmail(s string) (string, error) {
 }
 
 // ValidID reports whether s is a version 4 UUID in the lowercase form that
-// the browser's crypto.randomUUID makes. The kiosk chooses the visit id, and
-// the id is the visit's key, so nothing else is accepted.
+// the browser's crypto.randomUUID generates. The kiosk chooses the visit id,
+// and the id is the visit's key, so no other form is accepted.
 func ValidID(s string) bool {
 	if len(s) != 36 {
 		return false

@@ -26,7 +26,7 @@ func TestSites(t *testing.T) {
 		}
 	}
 
-	// A code is taken in either case and kept in capitals.
+	// A site code is accepted in any letter case and stored in uppercase.
 	code, body := post("/admin/sites", url.Values{"code": {" lax "}, "name": {"  Los   Angeles "}, "zone": {"America/Los_Angeles"}})
 	if code != http.StatusOK || !strings.Contains(body, "Site LAX added.") {
 		t.Errorf("adding a site: %d", code)
@@ -41,7 +41,8 @@ func TestSites(t *testing.T) {
 		t.Errorf("the change was not logged: %s", f.logs)
 	}
 
-	// What cannot be a site is refused in words, and the form keeps what was typed.
+	// An invalid site is rejected with an error message, and the form keeps
+	// the submitted values.
 	for _, test := range []struct {
 		form url.Values
 		want string
@@ -61,8 +62,8 @@ func TestSites(t *testing.T) {
 		t.Errorf("%d sites after the refusals", n)
 	}
 
-	// The form that adds a site changes none: a code typed twice is refused,
-	// and the form comes back as it was sent.
+	// The add form never changes an existing site: an existing code is
+	// rejected, and the form is returned as it was sent.
 	code, body = post("/admin/sites", url.Values{"add": {"1"}, "code": {"nyc"}, "name": {"Typed Twice"}, "zone": {"America/Denver"}})
 	if code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Site NYC already exists. Edit it in the list.`) || !strings.Contains(body, `value="Typed Twice"`) {
 		t.Errorf("adding a site that exists: %d %s", code, body)
@@ -71,7 +72,8 @@ func TestSites(t *testing.T) {
 		t.Errorf("the first site after that: %+v", first)
 	}
 
-	// A site that exists gets its new name and zone, and keeps its place.
+	// Editing an existing site saves its new name and time zone, and the
+	// site keeps its position in the list.
 	code, body = post("/admin/sites", url.Values{"code": {"NYC"}, "name": {"New York"}, "zone": {"America/Detroit"}})
 	if code != http.StatusOK || !strings.Contains(body, "Site NYC saved.") {
 		t.Errorf("renaming a site: %d", code)
@@ -80,8 +82,8 @@ func TestSites(t *testing.T) {
 		t.Errorf("the first site: %+v", first)
 	}
 
-	// A site with a tablet stays. One without goes, and takes its Hosts'
-	// assignment along.
+	// A site with a registered kiosk cannot be removed. A site without one
+	// can, and its Hosts lose their assignment to it.
 	there := f.local("there", store.RoleHost, "STL")
 	code, body = post("/admin/sites/NYC/remove", nil)
 	if code != http.StatusConflict || !strings.Contains(body, "Site NYC has a registered kiosk and cannot be removed.") {
@@ -127,7 +129,7 @@ func TestSettings(t *testing.T) {
 	if now.Look == look {
 		t.Error("the look's name did not change with the organization's, so a tablet would not load its page again")
 	}
-	// A restore and a reset ask for the new name.
+	// The restore and reset confirmations ask for the new host name.
 	if backups := f.request("GET", "/admin/backup", session, nil).Body.String(); !strings.Contains(backups, "<code>desk.example.com</code>") {
 		t.Error("the backup page does not ask for the new host name")
 	}
@@ -153,8 +155,9 @@ func TestSettings(t *testing.T) {
 		t.Errorf("a refused form changed the settings: %+v", now)
 	}
 
-	// Emptied, each is undecided again, and every page of an Administrator
-	// says what that means. A Host is not told.
+	// Clearing the fields returns each setting to unset, and every page an
+	// Administrator sees explains the effect. A Host does not see the
+	// message.
 	if w := f.request("POST", "/admin/settings", session, url.Values{}); w.Code != http.StatusOK {
 		t.Errorf("emptying: %d", w.Code)
 	}
@@ -169,7 +172,8 @@ func TestSettings(t *testing.T) {
 	if page := f.request("GET", "/admin/visits", f.as("here"), nil).Body.String(); strings.Contains(page, undecided) {
 		t.Error("a Host is told of a setting that is an Administrator's")
 	}
-	// Without an address the pages ask for the name the request came to.
+	// Without a public address, the pages ask for the host name of the
+	// request.
 	if backups := f.request("GET", "/admin/backup", session, nil).Body.String(); !strings.Contains(backups, "<code>visitor.example.com</code>") {
 		t.Error("without a public address, the backup page does not ask for the name of the request")
 	}
@@ -187,7 +191,8 @@ func TestAppearance(t *testing.T) {
 	}
 	look := f.settings.Get().Look
 
-	// A ready-made look is taken at once, and the answer is already drawn in it.
+	// A preset theme takes effect at once, and the response page already
+	// uses it.
 	w := f.request("POST", "/admin/appearance", session, url.Values{"preset": {"Violet"}})
 	body := w.Body.String()
 	if w.Code != http.StatusOK || !strings.Contains(body, "Theme saved.") || !strings.Contains(body, `value="Violet" class="on"`) {
@@ -201,8 +206,8 @@ func TestAppearance(t *testing.T) {
 		t.Errorf("a look that is none: %d", w.Code)
 	}
 
-	// The mode is a choice of its own: it is saved by its button alone, the
-	// look stays the one it was, and a look chosen afterwards is taken in it.
+	// The mode is a separate setting: its button saves only the mode, the
+	// theme stays the same, and a theme chosen later keeps the mode.
 	w = f.request("POST", "/admin/appearance", session, url.Values{"mode": {"dark"}})
 	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, `value="dark" class="on"`) || !strings.Contains(body, `value="Violet" class="on"`) {
 		t.Errorf("choosing a mode: %d", w.Code)
@@ -230,7 +235,8 @@ func TestAppearance(t *testing.T) {
 		t.Errorf("the change was not logged: %s", f.logs)
 	}
 
-	// A look nobody could read, and a form that is not the page's, change nothing.
+	// A theme with unreadable contrast, and a form with values the page
+	// cannot send, change nothing.
 	edit := func(key, value string) url.Values {
 		form := url.Values{}
 		for k, v := range own {
@@ -274,14 +280,14 @@ func TestTheHomePage(t *testing.T) {
 	page := f.request("GET", "/admin/", session, nil).Body.String()
 	for _, want := range []string{"<strong>1</strong><span>Currently on site</span>", "<strong>1</strong><span>Checked in today</span>", "<strong>0</strong><span>Expected today</span>",
 		"Jane Doe", `<span class="tag">On site</span>`, "Dec 10, 2026", "<td>NYC</td><td>1</td><td>1</td><td>0</td>", "<td>STL</td><td>0</td><td>0</td><td>0</td>",
-		// An Administrator is shown the way to a working lobby, and what of it is done.
+		// An Administrator sees the setup checklist and its progress.
 		"Setup Checklist", "4 of 6 steps completed.", "Configure external backups", `action="/admin/setup/dismiss"`, `<a href="/admin/settings">Settings</a>`, `<a href="/admin/" aria-current="page">`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the Administrator's home page lacks %s", want)
 		}
 	}
 
-	// A Host sees its own sites and no list of an Administrator's work.
+	// A Host sees only their own sites and no setup checklist.
 	here := f.request("GET", "/admin/", f.as("here"), nil).Body.String()
 	if !strings.Contains(here, "Jane Doe") || !strings.Contains(here, "<span>Currently on site</span>") || strings.Contains(here, "STL") || strings.Contains(here, "Setup Checklist") {
 		t.Error("the home page of the Host of the site")
@@ -296,9 +302,9 @@ func TestTheHomePage(t *testing.T) {
 	}
 }
 
-// The home page's list: every guest on site and every guest expected today.
-// A short list is filled with the guests of the days ahead and the latest
-// visits that ended, and a long one drops only those.
+// The home page list shows every guest on site and every guest expected
+// today. A short list is filled with guests expected on later days and the
+// most recent ended visits. A long list drops only those extra rows.
 func TestTheHomePagesList(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
@@ -334,8 +340,9 @@ func TestTheHomePagesList(t *testing.T) {
 		t.Errorf("the order of the list: on site at %d, expected at %d, ended at %d", on, expected, ended)
 	}
 
-	// A full day: nobody on site and nobody expected today gives way, and
-	// only a day beyond the list's most is counted and not listed.
+	// A full day: guests on site and guests expected today are never dropped
+	// for other rows. Only guests beyond the list's maximum are counted
+	// instead of listed.
 	for n := 6; n <= 53; n++ {
 		f.checkIn(n, "Crowd Member", "Acme", f.now)
 	}

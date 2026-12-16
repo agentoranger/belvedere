@@ -17,7 +17,8 @@ func TestSitesKeepTheirOrderAndGoOnlyWithoutATablet(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// A site that is put again keeps its place: the first stays the first.
+	// Saving an existing site again keeps its position: the first site stays
+	// first.
 	nyc.Name, nyc.Zone = "New York office", "America/Detroit"
 	if err := f.PutSite(ctx, nyc); err != nil {
 		t.Fatal(err)
@@ -27,7 +28,7 @@ func TestSitesKeepTheirOrderAndGoOnlyWithoutATablet(t *testing.T) {
 		t.Fatalf("the sites: %v, %v", sites, err)
 	}
 
-	// What was about a site's future goes with it.
+	// Removing a site also removes the data that concerned only its future.
 	if err := f.SetSitePeople(ctx, "STL", byName("Grace Hopper")); err != nil {
 		t.Fatal(err)
 	}
@@ -44,9 +45,10 @@ func TestSitesKeepTheirOrderAndGoOnlyWithoutATablet(t *testing.T) {
 		t.Errorf("expected at a removed site: %v, %v", guests, err)
 	}
 
-	// A site with a tablet stays until the tablet is revoked. Its visits stay
-	// in the record after it, and the one that was open is closed by the
-	// system at the removal: no midnight would come for it.
+	// A site with a tablet cannot be removed until the tablet is revoked. Its
+	// visits stay in the record after the removal. The visit that was still
+	// open is closed by the system at the time of the removal, because the
+	// midnight close would never reach it.
 	f.checkIn(t, 1, "Jane Doe", t0)
 	if err := f.RemoveSite(ctx, "NYC", t0); !errors.Is(err, ErrInUse) {
 		t.Errorf("removing a site with a tablet: %v", err)

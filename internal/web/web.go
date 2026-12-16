@@ -1,9 +1,9 @@
 // Package web holds what every route shares: the security headers, the body
-// limits, the request log, the cross-origin check, cookies, the rate limiter,
-// the alerts, the static files, the theme with its stylesheets and the health
-// route. It imports nothing else of this
-// module, so that the kiosk and the admin routes are tested behind exactly
-// the middleware they run behind.
+// size limits, the request log, the cross-origin check, cookies, the rate
+// limiter, the alerts, the static files, the theme and its stylesheets, and
+// the health route. It imports no other package of this module, so that the
+// kiosk and admin routes are tested behind exactly the middleware they run
+// behind.
 package web
 
 import (
@@ -20,16 +20,17 @@ import (
 	"time"
 )
 
-// MaxBody is the limit of a request body on every route that does not set
+// MaxBody is the request body size limit for every route that does not set
 // its own.
 const MaxBody = 64 << 10
 
-// Stack wraps the routes in everything that applies to all of them, in the
-// one order that is right: the log sees every request, the headers are on
-// every response (a refusal's too), and a cross-site request is refused
-// before a handler reads it.
+// Stack wraps the routes in the middleware that applies to all of them, in
+// the only correct order: the log records every request, every response
+// carries the headers (error responses too), and a cross-site request is
+// rejected before a handler reads it.
 //
-// bodies holds the body limit of each path that needs more than MaxBody.
+// bodies holds the body size limit of each path that needs more than
+// MaxBody.
 func Stack(logger *slog.Logger, bodies map[string]int64, routes http.Handler) http.Handler {
 	h := limitBodies(bodies, routes)
 	h = http.NewCrossOriginProtection().Handler(h)
@@ -39,8 +40,8 @@ func Stack(logger *slog.Logger, bodies map[string]int64, routes http.Handler) ht
 
 // headers sets the security headers. They are set here and not in Caddy, so
 // that the handler tests cover them. Every response is no-store unless its
-// handler says otherwise, which only the files a browser may keep do: the
-// static files, the stylesheets and the media.
+// handler overrides it. Only the handlers of files a browser may cache do
+// so: the static files, the stylesheets and the media.
 func headers(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -65,7 +66,7 @@ func limitBodies(bodies map[string]int64, next http.Handler) http.Handler {
 	})
 }
 
-// noted is what the handlers of one request add to its log line.
+// noted collects the fields that a request's handlers add to its log line.
 type noted struct {
 	mu    sync.Mutex
 	attrs []slog.Attr
@@ -73,8 +74,8 @@ type noted struct {
 
 type notedKey struct{}
 
-// Note adds fields to the request's log line: the kiosk or the admin, and
-// the visit. A visitor's name or email is never one of them.
+// Note adds fields to the request's log line, such as the kiosk or the
+// admin, and the visit. A visitor's name or email is never logged.
 func Note(ctx context.Context, attrs ...slog.Attr) {
 	if n, ok := ctx.Value(notedKey{}).(*noted); ok {
 		n.mu.Lock()
@@ -83,7 +84,7 @@ func Note(ctx context.Context, attrs ...slog.Attr) {
 	}
 }
 
-// status remembers the status a handler answered with.
+// status records the status code a handler responded with.
 type status struct {
 	http.ResponseWriter
 	code int
@@ -108,9 +109,9 @@ func (s *status) Unwrap() http.ResponseWriter {
 	return s.ResponseWriter
 }
 
-// logRequests writes one line per request. The route is the pattern that
-// matched, never the URL: a search's query holds what an admin typed, which
-// can be a visitor's name.
+// logRequests writes one log line per request. It logs the matched route
+// pattern, never the URL, because a search query contains what an admin
+// typed, which can be a visitor's name.
 func logRequests(logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -128,7 +129,7 @@ func logRequests(logger *slog.Logger, next http.Handler) http.Handler {
 		case sw.code >= 500:
 			level = slog.LevelError
 		case r.Pattern == HealthPattern && sw.code == http.StatusOK:
-			// Every idle kiosk asks twice a minute.
+			// Every idle kiosk polls twice a minute.
 			level = slog.LevelDebug
 		}
 		attrs := []slog.Attr{
@@ -144,15 +145,15 @@ func logRequests(logger *slog.Logger, next http.Handler) http.Handler {
 	})
 }
 
-// Pages writes HTML pages whole: a page is rendered into a buffer, and the
-// client gets it only when the rendering finished. The buffers are used
-// again: a page of 500 rows otherwise grows a new one from nothing, which
-// was a quarter of everything such a page allocates.
+// Pages writes complete HTML pages: a page is rendered into a buffer, and
+// the client receives it only after rendering has finished. The buffers are
+// reused: otherwise a page of 500 rows grows a new buffer from empty, which
+// was measured at a quarter of all allocations for such a page.
 type Pages struct{ buffers sync.Pool }
 
-// Write renders a page and answers with it and the status code. When the
-// rendering fails it writes nothing and returns the error, for the caller
-// to answer.
+// Write renders a page and sends it with the status code. If rendering
+// fails, it writes nothing and returns the error, and the caller writes
+// the error response.
 func (p *Pages) Write(w http.ResponseWriter, code int, render func(io.Writer) error) error {
 	out, ok := p.buffers.Get().(*bytes.Buffer)
 	if !ok {
@@ -167,23 +168,23 @@ func (p *Pages) Write(w http.ResponseWriter, code int, render func(io.Writer) er
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(code)
-	// The writer's own error is the client's connection, which is gone.
+	// A write error means the client's connection is gone.
 	_, _ = out.WriteTo(w)
 	return nil
 }
 
-// JSON answers with a JSON body.
+// JSON writes a response with a JSON body.
 func JSON(w http.ResponseWriter, code int, body any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
-	// The writer's own error is the client's connection, which is gone.
+	// A write error means the client's connection is gone.
 	_ = json.NewEncoder(w).Encode(body)
 }
 
-// ClientAddr returns the address a request came from. The service listens on
-// a Unix socket that only Caddy reaches, and Caddy replaces whatever
-// X-Forwarded-For a client sent with the address it saw, so the last entry
-// of that header is the one to trust.
+// ClientAddr returns the client address of a request. The service listens
+// on a Unix socket that only Caddy can reach, and Caddy writes the address
+// it saw into X-Forwarded-For. Whether Caddy replaces a header the client
+// sent or appends to it, the last entry is Caddy's own, so it is trusted.
 func ClientAddr(r *http.Request) string {
 	forwarded := r.Header.Get("X-Forwarded-For")
 	if i := strings.LastIndexByte(forwarded, ','); i >= 0 {
@@ -198,13 +199,14 @@ func ClientAddr(r *http.Request) string {
 	return r.RemoteAddr
 }
 
-// SetCookie sets a cookie that only this origin ever sees: the __Host-
-// prefix makes the browser insist on Secure, on the path / and on no Domain.
-// It is SameSite=Lax. The browser sends it with every way of arriving at a
-// page, a link or a redirect from elsewhere among them, and with no request
-// another site makes of its own. A Strict cookie stays behind on such an
-// arrival: a sign-in did not come back from its provider with one, and a
-// tablet reached through a link looked like one that was never enrolled.
+// SetCookie sets a cookie that only this origin can see: the __Host- prefix
+// makes the browser require Secure, the path / and no Domain. The cookie is
+// SameSite=Lax. The browser sends it on every top-level navigation to a
+// page, including a link or a redirect from another site, and never on a
+// request that another site initiates in the background. A Strict cookie
+// is not sent on such a navigation: the redirect back from the sign-in
+// provider arrived without the cookie, and a tablet that opened the kiosk
+// through a link looked as if it had never been enrolled.
 func SetCookie(w http.ResponseWriter, name, value string, life time.Duration) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     "__Host-" + name,
@@ -217,7 +219,7 @@ func SetCookie(w http.ResponseWriter, name, value string, life time.Duration) {
 	})
 }
 
-// ClearCookie removes a cookie SetCookie set.
+// ClearCookie removes a cookie set by SetCookie.
 func ClearCookie(w http.ResponseWriter, name string) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     "__Host-" + name,
@@ -229,7 +231,7 @@ func ClearCookie(w http.ResponseWriter, name string) {
 	})
 }
 
-// Cookie returns the value of a cookie SetCookie set, or the empty string.
+// Cookie returns the value of a cookie set by SetCookie, or "".
 func Cookie(r *http.Request, name string) string {
 	c, err := r.Cookie("__Host-" + name)
 	if err != nil {
@@ -238,9 +240,9 @@ func Cookie(r *http.Request, name string) string {
 	return c.Value
 }
 
-// Limiter allows a number of events per key within a sliding window. It
-// holds its state in memory: a restart forgets it, which at these limits
-// gives an attacker nothing worth having.
+// Limiter allows a number of events per key within a sliding window. Its
+// state is in memory only, so a restart resets it. At these limits, that
+// gives an attacker no useful advantage.
 type Limiter struct {
 	limit  int
 	window time.Duration
@@ -255,13 +257,13 @@ func NewLimiter(limit int, window time.Duration) *Limiter {
 }
 
 // Allow counts an event for the key and reports whether it is within the
-// limit. A refused event does not count.
+// limit. A rejected event is not counted.
 func (l *Limiter) Allow(key string, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	// Keys that went quiet are dropped once there are many of them, so that
-	// a flood of addresses cannot grow the map without end.
+	// Once there are many keys, drop the inactive ones, so that a flood of
+	// addresses cannot grow the map without limit.
 	if len(l.seen) > 1024 {
 		for k, times := range l.seen {
 			if len(times) == 0 || now.Sub(times[len(times)-1]) >= l.window {

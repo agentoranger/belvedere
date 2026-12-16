@@ -8,27 +8,27 @@ import (
 	"time"
 )
 
-// Arrival is a check-in as whoever tells someone of it reads it.
+// Arrival is a check-in as the arrival notifications read it.
 type Arrival struct {
-	// Seq is the check-in's place in the record.
+	// Seq is the check-in's position in the record.
 	Seq     int64
 	VisitID string
 	Site    string
 	At      time.Time
-	// Name, Company and Host are the guest's and the name of the person
-	// visited, as the visit's details hold them. All are empty where the
+	// Name and Company are the guest's, and Host is the name of the person
+	// visited, as stored in the visit's details. All are empty if the
 	// details were purged.
 	Name, Company, Host string
-	// Person is the one of the site's people a Host picked for the guest
-	// ahead of the visit, and EnteredBy who entered the guest. Both are zero
-	// for a guest nobody expected, and for one who named somebody else at
-	// the tablet.
+	// Person is the site person a Host picked for the guest before the
+	// visit, and EnteredBy is the user who entered the guest. Both are zero
+	// for a guest who was not expected, and for a guest who named a
+	// different person at the tablet.
 	Person    Person
 	EnteredBy string
 }
 
-// Arrivals lists the check-ins after a place in the record, in its order,
-// at most so many.
+// Arrivals lists the check-ins after the given position in the record, in
+// record order, and returns at most most of them.
 func (s *Store) Arrivals(ctx context.Context, after int64, most int) ([]Arrival, error) {
 	rows, err := s.read.QueryContext(ctx, `SELECT e.seq, e.visit_id, e.site, e.at,
 			COALESCE(d.name, ''), COALESCE(d.company, ''), COALESCE(d.host, ''),
@@ -48,22 +48,23 @@ func (s *Store) Arrivals(ctx context.Context, after int64, most int) ([]Arrival,
 	})
 }
 
-// ForgetArrivals removes whom the arrivals before a time were to be told
-// to. Run twice, it removes what is still there and nothing else.
+// ForgetArrivals deletes the stored notification recipients of arrivals
+// before the given time. Run twice, it deletes what is still there and
+// nothing else.
 func (s *Store) ForgetArrivals(ctx context.Context, before time.Time) error {
 	_, err := s.write.ExecContext(ctx, "DELETE FROM visit_person WHERE at < ?", formatTime(before))
 	return err
 }
 
-// The ways a person is told.
+// The notification channels.
 const (
 	ByMail  = "mail"
 	ByTeams = "teams"
 )
 
-// told returns, for a way, the column that holds when an entry's person was
-// told that way, and what an entry has to hold of the person for the way to
-// reach them.
+// told returns, for a channel, the column that stores when an entry's person
+// was notified through that channel, and the condition an entry must meet
+// for the channel to reach the person.
 func told(way string) (column, reaches string, err error) {
 	switch way {
 	case ByMail:
@@ -74,9 +75,9 @@ func told(way string) (column, reaches string, err error) {
 	return "", "", fmt.Errorf("store: %q is no way a person is told", way)
 }
 
-// Untold lists the expected guests entered since a time whose person
-// visited a way reaches and was not told that way that the guest is
-// scheduled, the oldest entry first.
+// Untold lists the expected guests entered since the given time whose
+// person visited can be reached through the channel and has not yet been
+// notified through it that the guest is scheduled, oldest entry first.
 func (s *Store) Untold(ctx context.Context, way string, since time.Time) ([]Expected, error) {
 	column, reaches, err := told(way)
 	if err != nil {
@@ -85,8 +86,9 @@ func (s *Store) Untold(ctx context.Context, way string, since time.Time) ([]Expe
 	return s.expected(ctx, "WHERE "+column+" = '' AND "+reaches+" AND entered_at >= ? ORDER BY entered_at, id", formatTime(since))
 }
 
-// Told stores that a way's message of an expected guest is settled: sent,
-// or refused for that person. An entry that is gone meanwhile is no error.
+// Told records that a channel's notification about an expected guest is
+// done: either sent, or rejected for that person. An entry that was deleted
+// in the meantime is not an error.
 func (s *Store) Told(ctx context.Context, way, id string, now time.Time) error {
 	column, _, err := told(way)
 	if err != nil {
@@ -96,9 +98,9 @@ func (s *Store) Told(ctx context.Context, way, id string, now time.Time) error {
 	return err
 }
 
-// Kept returns what the service keeps for itself under a key of the
-// settings, such as how far a follower of the record has come. It is empty
-// where nothing is kept.
+// Kept returns internal state that the service stores under a key in the
+// setting table, such as the position a follower of the record has
+// reached. It returns an empty string if nothing is stored.
 func (s *Store) Kept(ctx context.Context, key string) (string, error) {
 	var value string
 	err := s.read.QueryRowContext(ctx, "SELECT value FROM setting WHERE key = ?", key).Scan(&value)
@@ -108,7 +110,7 @@ func (s *Store) Kept(ctx context.Context, key string) (string, error) {
 	return value, err
 }
 
-// Keep stores what Kept returns. Nothing kept is an empty value.
+// Keep stores what Kept returns. An empty value deletes the key.
 func (s *Store) Keep(ctx context.Context, key, value string) error {
 	return s.PutSettings(ctx, map[string]string{key: value})
 }

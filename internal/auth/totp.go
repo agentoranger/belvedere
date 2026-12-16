@@ -13,9 +13,9 @@ import (
 	"time"
 )
 
-// The second factor is a time-based one-time code as RFC 6238 has it, in
-// the form every authenticator app and password manager reads: HMAC-SHA-1,
-// six digits, a step of thirty seconds.
+// The second factor is a time-based one-time password as defined in RFC
+// 6238, with the parameters that every authenticator app and password
+// manager supports: HMAC-SHA-1, six digits, a 30-second time step.
 const (
 	totpStep   = 30 * time.Second
 	totpDigits = 6
@@ -24,19 +24,19 @@ const (
 
 var keyText = base32.StdEncoding.WithPadding(base32.NoPadding)
 
-// NewKey makes the key of a second factor.
+// NewKey generates a random second-factor key.
 func NewKey() []byte {
 	key := make([]byte, totpKeyLen)
 	rand.Read(key)
 	return key
 }
 
-// KeyText is a key as a person types it into an app.
+// KeyText returns a key in the text form that a person types into an app.
 func KeyText(key []byte) string {
 	return keyText.EncodeToString(key)
 }
 
-// ParseKey reads a key from its text.
+// ParseKey decodes a key from its text form.
 func ParseKey(text string) ([]byte, error) {
 	key, err := keyText.DecodeString(strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(text), " ", "")))
 	if err != nil || len(key) != totpKeyLen {
@@ -45,13 +45,14 @@ func ParseKey(text string) ([]byte, error) {
 	return key, nil
 }
 
-// KeyURI is a key as an app reads it from a QR code.
+// KeyURI returns the otpauth URI of a key, which an app reads from a QR
+// code.
 func KeyURI(issuer, account string, key []byte) string {
 	q := url.Values{"secret": {KeyText(key)}, "issuer": {issuer}}
 	return "otpauth://totp/" + url.PathEscape(issuer+":"+account) + "?" + q.Encode()
 }
 
-// code is the code of one time step.
+// code returns the code for one time step.
 func code(key []byte, step int64) string {
 	mac := hmac.New(sha1.New, key)
 	var counter [8]byte
@@ -63,15 +64,16 @@ func code(key []byte, step int64) string {
 	return fmt.Sprintf("%0*d", totpDigits, value%1_000_000)
 }
 
-// Code is the code a key shows at a time.
+// Code returns the code that a key produces at the given time.
 func Code(key []byte, at time.Time) string {
 	return code(key, at.Unix()/int64(totpStep/time.Second))
 }
 
-// Verify checks a typed code against a key. A code of the step before or
-// after the present one is accepted, for a clock that is a little off, and
-// none of a step at or before last, the step of the code accepted last: a
-// code works once. It returns the step to store as the new last.
+// Verify checks a typed code against a key. To allow for small clock skew,
+// it also accepts the code of the step before or after the current one. It
+// rejects any step at or before last, the step of the last accepted code,
+// so each code works only once. It returns the step to store as the new
+// last.
 func Verify(key []byte, typed string, now time.Time, last int64) (step int64, ok bool) {
 	typed = strings.ReplaceAll(strings.TrimSpace(typed), " ", "")
 	if len(typed) != totpDigits {

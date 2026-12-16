@@ -8,31 +8,32 @@ import (
 	"strings"
 )
 
-// SitesSelected is the permission of Microsoft Graph that by itself reaches
-// nothing: it lets a registration into the sites it was given a grant on,
-// one by one. The visitor log takes it, with a grant to write on one site.
+// SitesSelected is the Microsoft Graph permission that grants no access by
+// itself: it gives a registration access only to the sites it has been
+// granted individually. The visitor log uses it, with a write grant on one
+// site.
 const SitesSelected = "Sites.Selected"
 
-// unindexed is what Microsoft Graph wants to hear before it looks through a
-// list by a column that has no index. The guide gives the column its index,
-// and a list that was made without one works until it is long.
+// unindexed is the Prefer header value Microsoft Graph requires before it
+// filters a list on a column that has no index. The guide adds an index to
+// the column. A list created without one works until it grows large.
 const unindexed = "HonorNonIndexedQueriesWarningMayFailRandomly"
 
-// List is one list of one SharePoint site, by the IDs Microsoft Graph has
-// for the two.
+// List identifies a SharePoint list by its Microsoft Graph site ID and list
+// ID.
 type List struct {
 	Site string `json:"site"`
 	ID   string `json:"id"`
 }
 
-// Column is a column of a list: its name, which is not the heading a person
-// reads, and the kind of value it holds, which is empty for a kind that is
-// none of the four below.
+// Column is a list column: its internal name (not the display name) and the
+// type of value it holds. Kind is empty for any type other than the four
+// below.
 type Column struct {
 	Name, Kind string
 }
 
-// The kinds of column, as Microsoft Graph names them.
+// The column types, as Microsoft Graph names them.
 const (
 	Text    = "text"
 	Moment  = "dateTime"
@@ -40,7 +41,7 @@ const (
 	Boolean = "boolean"
 )
 
-// part reports whether an ID can stand in an address as it is.
+// part reports whether an ID can be used in a URL path without escaping.
 func part(id string) bool {
 	return id != "" && !strings.ContainsAny(id, "/\\?#% ")
 }
@@ -52,9 +53,9 @@ func (l List) address() (string, error) {
 	return "/sites/" + l.Site + "/lists/" + l.ID, nil
 }
 
-// FindList finds a list by the address of its site, as a browser shows it,
-// and by its name, and returns it with its columns. A site the registration
-// has no grant on is refused.
+// FindList finds a list by its site URL (as shown in a browser) and its
+// name, and returns it with its columns. Graph rejects a site on which the
+// registration has no grant.
 func (s *Service) FindList(ctx context.Context, address, name string) (List, []Column, error) {
 	site, err := url.Parse(strings.TrimSpace(address))
 	if err != nil || site.Scheme != "https" || site.Hostname() == "" || site.Port() != "" || site.RawQuery != "" || site.Fragment != "" || site.User != nil {
@@ -63,7 +64,7 @@ func (s *Service) FindList(ctx context.Context, address, name string) (List, []C
 	if name = strings.TrimSpace(name); name == "" || strings.ContainsAny(name, "/\\?#%") {
 		return List{}, nil, &Refused{Status: http.StatusBadRequest, Code: "not_a_list", Detail: "List name is required"}
 	}
-	// The root site is asked for by its host, and a site below it by its
+	// The root site is addressed by its host name, and a subsite by its
 	// path after a colon.
 	target := "/sites/" + site.Hostname()
 	if path := strings.Trim(site.EscapedPath(), "/"); path != "" {
@@ -124,8 +125,8 @@ func (s *Service) FindList(ctx context.Context, address, name string) (List, []C
 	return list, columns, nil
 }
 
-// ListItem finds the item of a list that has a title, and returns its ID,
-// or nothing where the list has no item of that title.
+// ListItem returns the ID of the list item with the given title, or "" if
+// there is none.
 func (s *Service) ListItem(ctx context.Context, list List, title string) (string, error) {
 	address, err := list.address()
 	if err != nil {
@@ -149,7 +150,8 @@ func (s *Service) ListItem(ctx context.Context, list List, title string) (string
 	return page.Value[0].ID, nil
 }
 
-// AddListItem adds an item with the values of its columns, by their names.
+// AddListItem adds an item with the given column values, keyed by column
+// name.
 func (s *Service) AddListItem(ctx context.Context, list List, fields map[string]any) error {
 	address, err := list.address()
 	if err != nil {
@@ -158,8 +160,8 @@ func (s *Service) AddListItem(ctx context.Context, list List, fields map[string]
 	return s.graph(ctx, http.MethodPost, address+"/items", map[string]any{"fields": fields}, nil)
 }
 
-// SetListItem changes the columns named of one item, and leaves its others.
-// A column that is given nil is emptied.
+// SetListItem updates the named columns of one item and leaves the other
+// columns unchanged. A column set to nil is cleared.
 func (s *Service) SetListItem(ctx context.Context, list List, item string, fields map[string]any) error {
 	address, err := list.address()
 	if err != nil {

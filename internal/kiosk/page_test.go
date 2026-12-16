@@ -23,9 +23,9 @@ func (f *fixture) get(path, token string) (int, string, http.Header) {
 	return w.Code, w.Body.String(), w.Header()
 }
 
-// A device that is not enrolled gets the page that enrolls it: the
-// application's own, with its logo and its colors, and a line for a guest who
-// meets it.
+// A device that is not enrolled gets the enrollment page. The page carries
+// the application's own branding (its logo and colors) and a line of text
+// for a guest who sees it.
 func TestAnUnknownDeviceGetsThePageThatEnrollsIt(t *testing.T) {
 	f := setup(t)
 	f.checkIn(1, "Jane Doe")
@@ -41,8 +41,8 @@ func TestAnUnknownDeviceGetsThePageThatEnrollsIt(t *testing.T) {
 		if strings.Contains(body, "Jane") || strings.Contains(body, "confidential") {
 			t.Errorf("the page that enrolls holds more than it may: %s", body)
 		}
-		// Its one script keeps the tablet's key, and the form sends the key's
-		// public half along with the code.
+		// The page's only script manages the tablet's key, and the form sends
+		// the public key along with the code.
 		if strings.Count(body, "<script") != 1 || !strings.Contains(body, `<script type="module" src="/static/`+version+`/device.js"></script>`) ||
 			!strings.Contains(body, ` data-challenge="`) || !strings.Contains(body, `<input type="hidden" name="key">`) {
 			t.Errorf("the page that enrolls lacks the script of the tablet's key, its challenge or its field: %s", body)
@@ -65,8 +65,8 @@ func TestAnUnknownDeviceGetsThePageThatEnrollsIt(t *testing.T) {
 			t.Errorf("%s: %s", path, body)
 		}
 	}
-	// Of all these requests one brought a cookie, which is nobody's, and the
-	// log says so of that one: the others brought none.
+	// Only one of these requests sent a cookie, an unknown one, and the log
+	// marks that request. The other requests sent no cookie.
 	if logs := f.logs.String(); strings.Count(logs, `"cookie":"unknown"`) != 1 || !regexp.MustCompile(`"route":"GET /\{\$\}","status":200,"duration":[0-9]+,"cookie":"unknown"`).MatchString(logs) {
 		t.Errorf("the log does not tell the one cookie that is nobody's from none: %s", logs)
 	}
@@ -84,12 +84,12 @@ func TestAnEnrolledKioskWithoutAnNDAGetsTheAttentionPage(t *testing.T) {
 	if strings.Contains(body, "<script") || strings.Contains(body, "data-challenge") {
 		t.Error("the page of an enrolled kiosk asks for the cookie it has")
 	}
-	// A guest may meet this page, so it is the organization's: nothing of the
-	// application's own is on it.
+	// A guest may see this page, so it carries the organization's branding
+	// and none of the application's.
 	if strings.Contains(body, "belvedere-logo") || strings.Contains(body, `class="door"`) {
 		t.Errorf("the attention page wears the application's logo or colors: %s", body)
 	}
-	// The API refuses a check-in while there is no text to agree to.
+	// The API rejects a check-in while there is no NDA text to agree to.
 	if w := f.send("PUT", "/api/visits/"+id(1), f.token, f.visitBody("Jane Doe")); w.Code != http.StatusConflict {
 		t.Errorf("a check-in without an NDA text: %d %s", w.Code, w.Body)
 	}
@@ -100,7 +100,7 @@ func TestTheKioskPage(t *testing.T) {
 	if _, err := f.store.PublishNDA(t.Context(), "First paragraph.\n\nSecond <script>alert(1)</script> paragraph.\r\n\r\nThird.", "admin@example.com", f.now); err != nil {
 		t.Fatal(err)
 	}
-	// The names the page suggests are this site's, as text and nothing else.
+	// The page suggests only this site's names, escaped as plain text.
 	if err := f.store.SetSitePeople(t.Context(), "NYC", people([]string{"Grace Hopper", `Robert"><script>alert(1)</script>`})); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestTheKioskPage(t *testing.T) {
 	if strings.Contains(body, "Other Site") {
 		t.Error("the page suggests another site's names")
 	}
-	// Every screen but the first starts hidden and inert.
+	// Every screen except the first starts hidden and inert.
 	if n := strings.Count(body, " hidden inert>"); n != 5 {
 		t.Errorf("%d screens start hidden and inert, want 5", n)
 	}
@@ -144,8 +144,8 @@ func TestTheKioskPage(t *testing.T) {
 		t.Errorf("headers: %v", header)
 	}
 
-	// The cookie is set again with its full life, so that a tablet in use
-	// never un-enrolls itself.
+	// The cookie is set again with its full lifetime, so that a tablet in
+	// use never loses its enrollment.
 	cookie := header.Get("Set-Cookie")
 	for _, want := range []string{"__Host-kiosk=" + f.token, "Max-Age=34560000", "Secure", "HttpOnly", "SameSite=Lax", "Path=/"} {
 		if !strings.Contains(cookie, want) {
@@ -154,8 +154,8 @@ func TestTheKioskPage(t *testing.T) {
 	}
 }
 
-// The content security policy allows nothing inline, and the page needs
-// nothing inline: no script without a src, no style element or attribute, no
+// The content security policy allows no inline content, and the pages need
+// none: no script without a src, no style element or attribute, and no
 // event handler attribute.
 func TestThePagesHoldNothingInline(t *testing.T) {
 	f := setup(t)
@@ -180,15 +180,16 @@ func TestThePagesHoldNothingInline(t *testing.T) {
 	}
 }
 
-// The performance budgets that need no browser: three requests for a page
-// load (the document, one stylesheet, one module; the icon is the browser's
-// own fourth, once, in the one of its two drawings that suits the device),
-// and under 100 KB in all before any compression with
-// the most names a page suggests. The script's budget of lines is held
-// where both scripts are, in the web package.
+// This test checks the performance budgets that need no browser. A page
+// load takes three requests: the document, one stylesheet and one module.
+// The icon is a fourth request that the browser makes once, for whichever
+// of the icon's two versions suits the device. With the maximum number of
+// suggested names, the total is under 100 KB before compression. The
+// budget for the scripts' line counts is checked in the web package, where
+// both scripts are.
 func TestTheKioskPageIsSmall(t *testing.T) {
 	f := setup(t)
-	// A thousand names as long as names get in a directory.
+	// A thousand names, each as long as names in a directory get.
 	var names []string
 	for i := range store.MaxSuggested {
 		names = append(names, fmt.Sprintf("Maximiliana Featherstonehaugh %04d", i))
@@ -217,8 +218,9 @@ func TestTheKioskPageIsSmall(t *testing.T) {
 	}
 }
 
-// The first page shows the Administrator's logo, welcome message and
-// background, and without them neither the elements nor room for them.
+// The first screen shows the logo, welcome message and background uploaded
+// by an Administrator. Without them, the page has neither the elements nor
+// space reserved for them.
 func TestTheFirstPageShowsWhatWasUploaded(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
@@ -279,9 +281,9 @@ func TestTheFirstPageShowsWhatWasUploaded(t *testing.T) {
 		}
 	}
 
-	// A second logo is the dark page's: a look that follows the device
-	// leaves the choice to the device, and a look that is always dark
-	// shows that one alone. A video plays muted and in place.
+	// A second logo is for dark mode. A look that follows the device's mode
+	// leaves the choice to the device, and a look that is always dark shows
+	// only the dark logo. A video plays muted and inline.
 	if err := f.settings.PutMedia(ctx, media.LogoDark, strings.NewReader(strings.Replace(logo, "<rect", `<rect fill="#FFF"`, 1))); err != nil {
 		t.Fatal(err)
 	}
@@ -301,8 +303,9 @@ func TestTheFirstPageShowsWhatWasUploaded(t *testing.T) {
 			t.Errorf("the page lacks %s", want)
 		}
 	}
-	// A color behind the screens makes them cards as a file does, with no
-	// element of its own; and with no background the page is as it was.
+	// A background color draws the screens as cards, as a file does, but
+	// adds no element of its own. With no background, the page returns to
+	// its original form.
 	if err := f.settings.SaveBackground(ctx, settings.BackgroundColor, "#224466"); err != nil {
 		t.Fatal(err)
 	}

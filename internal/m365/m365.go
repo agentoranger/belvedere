@@ -1,10 +1,10 @@
-// Package m365 is this installation's one registration with Microsoft 365:
-// the cloud and the tenant it is in, the key and the certificate it proves
-// itself with, the token that proof is traded for, and the calls to
-// Microsoft Graph the token allows. Whatever talks to Microsoft 365 goes
-// through it, so that there is one credential, in one place, holding the
-// least it needs. No secret is typed into it: the key is made here and
-// never leaves the data directory.
+// Package m365 manages this installation's single app registration in
+// Microsoft 365: its cloud and tenant, the key and certificate it
+// authenticates with, the access token obtained with them, and the Microsoft
+// Graph calls the token permits. All communication with Microsoft 365 goes
+// through this package, so there is one credential, stored in one place, with
+// the least privilege it needs. No secret is entered by hand: the key is
+// generated here and never leaves the data directory.
 package m365
 
 import (
@@ -29,28 +29,28 @@ import (
 	"github.com/agentoranger/belvedere/internal/certs"
 )
 
-// The files of the registration, in the data directory. No snapshot of the
-// database carries them, and a restore or a reset leaves them as they are.
+// The registration's files in the data directory. Database snapshots do not
+// include them, and a restore or a reset does not change them.
 const (
 	home         = "m365"
 	settingsFile = home + "/settings.json"
-	// A credential is one file, the key and then its certificate, so that the
-	// two on the disk are never of different pairs.
+	// A credential is a single file holding the key followed by its
+	// certificate, so the key and certificate on disk always match.
 	credentialFile = home + "/credential.pem"
 	nextFile       = home + "/next.pem"
 )
 
 // The clouds a registration can be in.
 const (
-	// Commercial is the worldwide cloud, which the tenants of GCC are in too.
+	// Commercial is the worldwide cloud. GCC tenants are also in it.
 	Commercial = "commercial"
 	GCCHigh    = "gcchigh"
-	// Other is a cloud whose addresses an Administrator enters.
+	// Other is a cloud whose endpoints an Administrator enters.
 	Other = "other"
 )
 
-// Where each cloud signs in, where its Microsoft Graph is, and where its
-// Teams is, which a link into Teams starts with.
+// clouds maps each known cloud to its sign-in endpoint, its Microsoft Graph
+// endpoint and its Teams endpoint (the prefix of a link into Teams).
 var clouds = map[string][3]string{
 	Commercial: {"https://login.microsoftonline.com", "https://graph.microsoft.com", "https://teams.microsoft.com"},
 	GCCHigh:    {"https://login.microsoftonline.us", "https://graph.microsoft.us", "https://gov.teams.microsoft.us"},
@@ -59,21 +59,20 @@ var clouds = map[string][3]string{
 // Settings is the registration as an Administrator enters it.
 type Settings struct {
 	Cloud string `json:"cloud"`
-	// Tenant is the directory's ID and ClientID the registration's
+	// Tenant is the directory (tenant) ID and ClientID is the registration's
 	// application ID. While both are empty there is no registration.
 	Tenant   string `json:"tenant"`
 	ClientID string `json:"client_id"`
-	// Login and Graph are the two addresses of a cloud that is not in the
-	// list: where it signs in, and where its Microsoft Graph is.
+	// Login and Graph are the sign-in endpoint and the Microsoft Graph
+	// endpoint of a cloud that is not in the known list.
 	Login string `json:"login,omitempty"`
 	Graph string `json:"graph,omitempty"`
-	// Teams is where the Teams of such a cloud is. Without it nobody of
-	// that cloud is told in Teams.
+	// Teams is the Teams endpoint of such a cloud. Without it, nobody in
+	// that cloud is notified in Teams.
 	Teams string `json:"teams,omitempty"`
 }
 
-// teams returns where the cloud's Teams is, or nothing where that was not
-// entered.
+// teams returns the cloud's Teams endpoint, or "" if none was entered.
 func (s Settings) teams() string {
 	if known, ok := clouds[s.Cloud]; ok {
 		return known[2]
@@ -81,7 +80,7 @@ func (s Settings) teams() string {
 	return s.Teams
 }
 
-// addresses returns where the cloud signs in and where its Graph is.
+// addresses returns the cloud's sign-in endpoint and Graph endpoint.
 func (s Settings) addresses() (login, graph string) {
 	if known, ok := clouds[s.Cloud]; ok {
 		return known[0], known[1]
@@ -94,28 +93,28 @@ func (s Settings) entered() bool {
 	return s.Tenant != ""
 }
 
-// tokenURL is where the cloud gives the tenant's tokens.
+// tokenURL returns the tenant's token endpoint in the cloud.
 func (s Settings) tokenURL() string {
 	login, _ := s.addresses()
 	return login + "/" + s.Tenant + "/oauth2/v2.0/token"
 }
 
-// Problem is why a setting an Administrator entered is not stored, in words
-// for the page.
+// Problem is a validation error for settings entered by an Administrator,
+// worded for display on the page.
 type Problem string
 
 func (p Problem) Error() string { return string(p) }
 
 var identifier = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
-// Identifier reports whether a text is an ID as Microsoft 365 gives one to a
-// tenant, a registration, a group or a person, in small letters.
+// Identifier reports whether text is a lowercase GUID, the form of the IDs
+// Microsoft 365 assigns to tenants, registrations, groups and users.
 func Identifier(text string) bool {
 	return identifier.MatchString(text)
 }
 
-// tidy trims what was typed, writes the IDs in small letters, as Microsoft
-// answers with them, and drops the addresses of a cloud that has its own.
+// tidy trims the input, lowercases the IDs (Microsoft returns them in
+// lowercase), and clears the endpoints unless the cloud is Other.
 func (s Settings) tidy() Settings {
 	s.Tenant, s.ClientID = strings.ToLower(strings.TrimSpace(s.Tenant)), strings.ToLower(strings.TrimSpace(s.ClientID))
 	s.Login, s.Graph = strings.TrimSuffix(strings.TrimSpace(s.Login), "/"), strings.TrimSuffix(strings.TrimSpace(s.Graph), "/")
@@ -126,15 +125,15 @@ func (s Settings) tidy() Settings {
 	return s
 }
 
-// address reports whether a text is an https address with nothing after
-// its path.
+// address reports whether text is an https URL with no user info, query or
+// fragment.
 func address(text string) bool {
 	u, err := url.Parse(text)
 	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && len(text) <= 255
 }
 
-// check says what is wrong with the settings. A cloud alone, with no IDs
-// yet, is whole: it is a registration that is not entered.
+// check validates the settings. A cloud with no IDs is valid: it means no
+// registration has been entered.
 func (s Settings) check() error {
 	if _, listed := clouds[s.Cloud]; !listed && s.Cloud != Other {
 		return Problem("Cloud is required.")
@@ -155,13 +154,14 @@ func (s Settings) check() error {
 	return nil
 }
 
-// What a call ends with when it does not end with an answer.
+// Errors returned when a call does not get a usable response.
 var (
 	// ErrNotSetUp: the registration is not entered, or has no certificate.
 	ErrNotSetUp = errors.New("the Microsoft 365 registration is not set up")
-	// ErrUnavailable: Microsoft 365 did not answer, or not as it should.
+	// ErrUnavailable: Microsoft 365 did not respond, or returned an
+	// unexpected response.
 	ErrUnavailable = errors.New("no answer from Microsoft 365")
-	// ErrTooMany: a group has more members than were asked for.
+	// ErrTooMany: a group has more members than the caller's limit.
 	ErrTooMany = errors.New("the group has too many members")
 )
 
@@ -169,13 +169,13 @@ func unavailable(err error) error {
 	return fmt.Errorf("%w: %w", ErrUnavailable, err)
 }
 
-// Refused is Microsoft's own answer that it does not do what was asked.
+// Refused is an error response from Microsoft that rejects the request.
 type Refused struct {
 	Status int
-	// Code is Microsoft's word for why, and Detail the first line of what it
-	// wrote beside it. The detail may quote what was sent, a person's name
-	// or address among it, so the error leaves it out: whoever wants it
-	// reads it by name.
+	// Code is Microsoft's error code and Detail is the first line of its
+	// error description. The detail may quote the request, including a
+	// person's name or email address, so Error leaves it out: a caller that
+	// needs it reads the field directly.
 	Code, Detail string
 }
 
@@ -183,19 +183,19 @@ func (r *Refused) Error() string {
 	return fmt.Sprintf("Microsoft returned %d %s", r.Status, r.Code)
 }
 
-// credential is a key and the certificate that names it.
+// credential is a key and its certificate.
 type credential struct {
 	key  crypto.Signer
 	cert *x509.Certificate
 }
 
-// Options is what the registration is made of.
+// Options configures a Service.
 type Options struct {
 	// Root is the data directory.
 	Root *os.Root
-	// Client makes the requests to Microsoft 365; NewClient's when nil.
+	// Client makes the requests to Microsoft 365. If nil, NewClient is used.
 	Client *http.Client
-	// Now is the clock; the computer's when nil.
+	// Now is the clock. If nil, time.Now is used.
 	Now func() time.Time
 }
 
@@ -205,27 +205,28 @@ type Service struct {
 	client *http.Client
 	now    func() time.Time
 
-	// fault is why what is stored was not taken at startup, if it was not.
+	// fault is the error that prevented loading the stored files at
+	// startup, or nil.
 	fault error
 
-	// saving is held by whoever writes a file of the registration.
+	// saving is held while a registration file is written.
 	saving sync.Mutex
 
 	mu       sync.Mutex
 	settings Settings
-	// current is the credential the registration proves itself with, and
-	// next the one that takes its place once Microsoft accepts it.
+	// current is the credential the registration authenticates with. next
+	// replaces it once Microsoft accepts next.
 	current, next *credential
-	// token is Microsoft's last, good until the moment beside it.
+	// token is the last access token from Microsoft, valid until until.
 	token string
 	until time.Time
 	grant Grant
 }
 
-// NewClient returns the client every call to Microsoft is made with. It waits
-// 15 seconds. It follows no redirect: Microsoft's answers are answers, and one
-// that sends a token elsewhere is not followed. And it hands over 4 MiB of
-// an answer and no more.
+// NewClient returns the HTTP client for all calls to Microsoft. It has a
+// 15-second timeout. It follows no redirects, so a response that would send a
+// token to another host is not followed. It reads at most 4 MiB of a
+// response body.
 func NewClient() *http.Client {
 	return &http.Client{
 		Timeout:       15 * time.Second,
@@ -234,8 +235,8 @@ func NewClient() *http.Client {
 	}
 }
 
-// capped ends every answer after maxAnswer and one byte more, by which
-// whoever counts can tell an answer that was too long.
+// capped truncates every response body at maxAnswer+1 bytes. The extra byte
+// lets a reader detect a response that was too long.
 type capped struct{ http.RoundTripper }
 
 func (c capped) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -249,7 +250,7 @@ func (c capped) RoundTrip(request *http.Request) (*http.Response, error) {
 	return response, err
 }
 
-// Open reads the stored registration, or starts with none.
+// Open loads the stored registration, or starts with none.
 func Open(o Options) (*Service, error) {
 	s := &Service{root: o.Root, client: o.Client, now: o.Now}
 	if s.client == nil {
@@ -273,8 +274,8 @@ func Open(o Options) (*Service, error) {
 		}
 	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		// A file that cannot be read stops no start: there is no registration
-		// until an Administrator saves the page again.
+		// An unreadable file does not prevent startup: there is no
+		// registration until an Administrator saves the page again.
 		s.fault = fmt.Errorf("microsoft 365: %s: %w", settingsFile, err)
 	}
 	for file, into := range map[string]**credential{credentialFile: &s.current, nextFile: &s.next} {
@@ -287,12 +288,13 @@ func Open(o Options) (*Service, error) {
 	return s, nil
 }
 
-// Fault is why what is stored was not taken at startup, or nil.
+// Fault returns the error that prevented loading the stored files at
+// startup, or nil.
 func (s *Service) Fault() error {
 	return s.fault
 }
 
-// read reads a credential's file. No file is no credential.
+// read loads a credential file. A missing file means no credential.
 func (s *Service) read(file string) (*credential, error) {
 	body, err := s.root.ReadFile(file)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -309,7 +311,7 @@ func (s *Service) read(file string) (*credential, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Entra ID takes a proof signed with an RSA key and no other.
+	// Entra ID accepts only client assertions signed with an RSA key.
 	public, ok := key.Public().(*rsa.PublicKey)
 	if !ok || !public.Equal(chain[0].PublicKey) {
 		return nil, errors.New("the key and the certificate are not an RSA pair")
@@ -324,8 +326,8 @@ func (s *Service) Settings() Settings {
 	return s.settings
 }
 
-// Save checks and stores the registration. The token of the registration
-// it replaces is dropped.
+// Save validates and stores the registration. If the settings changed, the
+// cached token is discarded.
 func (s *Service) Save(settings Settings) error {
 	s.saving.Lock()
 	defer s.saving.Unlock()
@@ -349,10 +351,9 @@ func (s *Service) Save(settings Settings) error {
 	return nil
 }
 
-// Registration returns what a sign-in through the tenant needs to know of
-// the registration: the issuer of the tenant's tokens and the application's
-// ID. Its last answer is false while the registration is not entered or has
-// no certificate, and so cannot act.
+// Registration returns what a sign-in through the tenant needs: the issuer
+// of the tenant's tokens and the application ID. ok is false while the
+// registration is not entered or has no certificate, and so cannot be used.
 func (s *Service) Registration() (issuer, client string, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -363,16 +364,17 @@ func (s *Service) Registration() (issuer, client string, ok bool) {
 	return login + "/" + s.settings.Tenant + "/v2.0", s.settings.ClientID, true
 }
 
-// HasTeams reports whether a person can be told in Teams: the registration
-// is entered, has its certificate, and its cloud's Teams is known.
+// HasTeams reports whether people can be notified in Teams: the
+// registration is entered, has a certificate, and its cloud's Teams endpoint
+// is known.
 func (s *Service) HasTeams() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.settings.entered() && s.current != nil && s.settings.teams() != ""
 }
 
-// Certificates returns the certificate the registration proves itself with
-// and the one that waits to take its place, each nil where there is none.
+// Certificates returns the certificate in use and the pending certificate
+// that will replace it. Either is nil if it does not exist.
 func (s *Service) Certificates() (current, next *x509.Certificate) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -385,9 +387,9 @@ func (s *Service) Certificates() (current, next *x509.Certificate) {
 	return current, next
 }
 
-// Upload returns, as PEM, the certificate to give the registration: the one
-// that waits to take over, else the one in use, else nothing. A certificate
-// is public; the key beside it is in no answer of this package.
+// Upload returns, as PEM, the certificate to upload to the registration: the
+// pending one if there is one, otherwise the one in use, otherwise nil. A
+// certificate is public. No function of this package returns its key.
 func (s *Service) Upload() []byte {
 	current, next := s.Certificates()
 	if next != nil {
@@ -399,19 +401,19 @@ func (s *Service) Upload() []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: current.Raw})
 }
 
-// Expiring reports whether the certificate of a registration that is
-// entered ends within the time the pages warn of.
+// Expiring reports whether the registration is entered and its certificate
+// expires within the warning period (certs.Expiring).
 func (s *Service) Expiring() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.settings.entered() && s.current != nil && s.now().Add(certs.Expiring).After(s.current.cert.NotAfter)
 }
 
-// MakeCertificate makes a key and its certificate. The first is the
-// registration's credential at once. A later one waits beside the one in
-// use, which goes on working, until Microsoft gives a token for it: an
-// Administrator uploads it in between, and no sign-in fails meanwhile. One
-// that already waited is replaced.
+// MakeCertificate generates a key and its certificate. The first one becomes
+// the registration's credential immediately. A later one is stored as
+// pending while the current one keeps working, until Microsoft issues a
+// token for the pending one. This gives an Administrator time to upload it
+// without any sign-in failing. An existing pending certificate is replaced.
 func (s *Service) MakeCertificate() error {
 	s.saving.Lock()
 	defer s.saving.Unlock()
@@ -444,7 +446,7 @@ func (s *Service) MakeCertificate() error {
 	return nil
 }
 
-// DropNext discards the certificate that waits to take over, and its key.
+// DropNext discards the pending certificate and its key.
 func (s *Service) DropNext() error {
 	s.saving.Lock()
 	defer s.saving.Unlock()
@@ -457,16 +459,16 @@ func (s *Service) DropNext() error {
 	return nil
 }
 
-// promote makes the credential that waited the registration's own, now
-// that Microsoft took it. The file changes its name in one step, so a
-// start finds one pair or the other.
+// promote makes the pending credential the current one, after Microsoft
+// has accepted it. The file is renamed in one atomic step, so a startup
+// finds either the old pair or the new one.
 func (s *Service) promote(next *credential) error {
 	s.saving.Lock()
 	defer s.saving.Unlock()
 	s.mu.Lock()
 	waiting := s.next == next
 	s.mu.Unlock()
-	// Another request was first, or the one that waited was replaced.
+	// Another request promoted it first, or the pending one was replaced.
 	if !waiting {
 		return nil
 	}

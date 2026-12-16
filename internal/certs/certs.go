@@ -1,9 +1,10 @@
-// Package certs reads what an Administrator uploads as a certificate: PEM,
-// DER or PKCS #12, as the tools people have write them, and turns it into
-// the one form the web server is given. It also makes the three things an
-// installation can make for itself: a self-signed certificate, a key with
-// a signing request for the organization's own authority, and the key and
-// certificate it proves itself with to a service it signs in to.
+// Package certs parses the certificate files an Administrator uploads (PEM,
+// DER or PKCS #12, as common tools export them) and converts them to the
+// single format the web server reads. It also generates the three items an
+// installation can create for itself: a self-signed certificate, a key with
+// a certificate signing request (CSR) for the organization's own CA, and the
+// key and certificate the installation uses to authenticate to a service it
+// signs in to.
 //
 // It is the only package that imports the PKCS #12 module.
 package certs
@@ -33,46 +34,48 @@ import (
 	"software.sslmate.com/src/go-pkcs12"
 )
 
-// Problem is an upload that was not taken, in words for the page.
+// Problem is the reason an upload was rejected, worded for display on the
+// page.
 type Problem string
 
 func (p Problem) Error() string { return string(p) }
 
-// dayLayout is a day as the staff pages write one.
+// dayLayout is the date format the staff pages use.
 const dayLayout = "Jan 2, 2006"
 
-// The limits of an upload: no file of a certificate comes near them.
+// The upload limits. No real certificate file comes close to them.
 const (
 	MaxFile  = 256 << 10
 	maxCerts = 32
-	// The least an RSA key may have. Elliptic keys are held to the curves
-	// the web server knows.
+	// minRSABits is the minimum RSA key size. Elliptic-curve keys are
+	// limited to the curves the web server supports.
 	minRSABits = 2048
-	// Expiring is how close to its end a certificate gets before the pages
-	// say so, which is the update run's alert as well.
+	// Expiring is how close to its expiry a certificate must be before the
+	// pages warn about it. The update run uses the same threshold for its
+	// alert.
 	Expiring = 30 * 24 * time.Hour
 )
 
-// Bundle is a certificate with its key and the certificates of the
-// authorities that lead up from it, in that order.
+// Bundle is a certificate with its key and the chain of CA certificates
+// above it, in order from the issuer upward.
 type Bundle struct {
 	Leaf  *x509.Certificate
 	Chain []*x509.Certificate
 	Key   crypto.Signer
 }
 
-// found is everything the uploaded files held.
+// found collects every certificate and key found in the uploaded files.
 type found struct {
 	certs []*x509.Certificate
 	keys  []crypto.Signer
 }
 
-// Parse reads the uploaded files, of which there may be one (a PKCS #12
-// file, or one PEM file with everything) or several (the certificate, its
-// key, the chain), in any order. The password opens a PKCS #12 file or an
-// encrypted key; it is empty for a file without one. Parse returns the
-// certificate with its key and chain, and what the Administrator should
-// know about it though it was taken.
+// Parse reads the uploaded files. There may be one file (a PKCS #12 file, or
+// a single PEM file with everything) or several (the certificate, its key,
+// the chain), in any order. The password decrypts a PKCS #12 file or an
+// encrypted key; it is empty for unencrypted files. Parse returns the
+// certificate with its key and chain, plus notes for the Administrator about
+// a certificate that was accepted.
 func Parse(files [][]byte, password string, now time.Time) (*Bundle, []string, error) {
 	var all found
 	for _, file := range files {
@@ -101,11 +104,11 @@ func Parse(files [][]byte, password string, now time.Time) (*Bundle, []string, e
 }
 
 // Handed reads a certificate with its chain and its key as PEM wrote them:
-// PEM alone, and nothing under a password. It is what root's run reads the
-// service's offer with. Parse would take it too, and would also take a
-// PKCS #12 file, whose own count of rounds says how long opening it takes:
-// a number that only an Administrator's upload may name, never a file
-// that root reads.
+// PEM only, with nothing encrypted. Root's per-minute run (internal/apply)
+// uses it to read the certificate that the service offers. Parse would
+// accept the same input, but it would also accept a PKCS #12 file, whose
+// own iteration count determines how long decrypting it takes. Only an
+// Administrator's upload may set that cost, never a file that root reads.
 func Handed(file []byte, now time.Time) (*Bundle, []string, error) {
 	var all found
 	if err := all.readPEM(file, ""); err != nil {
@@ -117,8 +120,8 @@ func Handed(file []byte, now time.Time) (*Bundle, []string, error) {
 	return assemble(all, now)
 }
 
-// Pair reads a certificate that an authority issued for a key this
-// installation made, and joins the two.
+// Pair reads a certificate that a CA issued for a key this installation
+// generated, and combines the two into a bundle.
 func Pair(files [][]byte, key crypto.Signer, now time.Time) (*Bundle, []string, error) {
 	var all found
 	for _, file := range files {
@@ -140,18 +143,18 @@ func Pair(files [][]byte, key crypto.Signer, now time.Time) (*Bundle, []string, 
 	return bundle, notes, err
 }
 
-// ErrNoKey is an upload that holds a certificate and no key: what an
-// authority sends back for a signing request.
+// ErrNoKey is returned for an upload that contains a certificate but no
+// key, which is what a CA returns for a signing request.
 var ErrNoKey = Problem("A certificate was found, but no private key. Include the private key file, or import a PFX that contains both.")
 
 var errNoMatch = Problem("The private key does not match any of the certificates.")
 
-// assemble finds the certificate the key belongs to and orders the rest
-// into its chain.
+// assemble finds the certificate that matches the key and orders the other
+// certificates into its chain.
 func assemble(all found, now time.Time) (*Bundle, []string, error) {
 	var notes []string
-	// Several keys are a mistake unless all but one are strays that match
-	// nothing, which no export writes: say so.
+	// Several keys are an error, unless all but one match no certificate,
+	// which no export produces. Report the error.
 	b := &Bundle{}
 	for _, key := range all.keys {
 		for _, cert := range all.certs {
@@ -168,8 +171,9 @@ func assemble(all found, now time.Time) (*Bundle, []string, error) {
 		return nil, nil, errNoMatch
 	}
 
-	// The chain: from the certificate up, each one signed by the next. What
-	// is left over was in the file and leads nowhere.
+	// Build the chain from the certificate upward, each certificate signed
+	// by the next. Any certificate left over was in the files but is not
+	// part of the chain.
 	rest := make([]*x509.Certificate, 0, len(all.certs))
 	for _, cert := range all.certs {
 		if !cert.Equal(b.Leaf) && !slices.ContainsFunc(rest, cert.Equal) {
@@ -190,9 +194,10 @@ func assemble(all found, now time.Time) (*Bundle, []string, error) {
 		}
 		at = rest[next]
 		rest = append(rest[:next], rest[next+1:]...)
-		// A root at the top is what every client already has or does not
-		// trust anyway; it is sent only where it issued the certificate
-		// itself, since a stapled answer is checked against the issuer.
+		// A client either already has the root certificate or does not
+		// trust it anyway, so the root is omitted. It is included only when
+		// it issued the certificate directly, because a stapled OCSP
+		// response is verified against the issuer.
 		if selfSigned(at) && len(b.Chain) > 0 {
 			notes = append(notes, "The root certificate "+name(at)+" was omitted from the certificate chain. Root certificates are not served.")
 			break
@@ -204,14 +209,14 @@ func assemble(all found, now time.Time) (*Bundle, []string, error) {
 	}
 	more, err := b.check(now)
 	if err != nil {
-		// A bundle that is refused is not returned: nobody goes on with it.
+		// A rejected bundle is not returned, so no caller can use it.
 		return nil, nil, err
 	}
 	return b, append(notes, more...), nil
 }
 
-// check holds a bundle to what a web server's certificate has to be, and
-// returns what is worth knowing about one that passes.
+// check validates a bundle against the requirements for a web server
+// certificate, and returns notes about a bundle that passes.
 func (b *Bundle) check(now time.Time) ([]string, error) {
 	leaf := b.Leaf
 	switch key := leaf.PublicKey.(type) {
@@ -263,7 +268,7 @@ func (b *Bundle) check(now time.Time) ([]string, error) {
 }
 
 // PEM returns the two files the web server reads: the certificate followed
-// by its chain, and the key as PKCS #8, each with nothing else in it.
+// by its chain, and the key in PKCS #8 form. Neither contains anything else.
 func (b *Bundle) PEM() (certificate, key []byte, err error) {
 	var out bytes.Buffer
 	for _, cert := range append([]*x509.Certificate{b.Leaf}, b.Chain...) {
@@ -275,7 +280,7 @@ func (b *Bundle) PEM() (certificate, key []byte, err error) {
 	return out.Bytes(), key, err
 }
 
-// KeyPEM writes a key as PKCS #8 in PEM.
+// KeyPEM encodes a key as PKCS #8 in PEM.
 func KeyPEM(key crypto.Signer) ([]byte, error) {
 	der, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
@@ -284,7 +289,7 @@ func KeyPEM(key crypto.Signer) ([]byte, error) {
 	return pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), nil
 }
 
-// ReadKey reads a key this package wrote.
+// ReadKey decodes a key that this package encoded.
 func ReadKey(text []byte) (crypto.Signer, error) {
 	block, _ := pem.Decode(text)
 	if block == nil {
@@ -293,7 +298,7 @@ func ReadKey(text []byte) (crypto.Signer, error) {
 	return parseKey(block.Bytes)
 }
 
-// ReadChain reads certificates this package wrote, the first one first.
+// ReadChain decodes certificates that this package encoded, in file order.
 func ReadChain(text []byte) ([]*x509.Certificate, error) {
 	var all found
 	if err := all.readPEM(text, ""); err != nil {
@@ -305,10 +310,10 @@ func ReadChain(text []byte) ([]*x509.Certificate, error) {
 	return all.certs, nil
 }
 
-// Authorities reads the certificates of authorities to trust, as an
-// Administrator pasted or uploaded them, and returns them as clean PEM.
-// Empty text returns none. Other text that holds no certificate is a
-// problem, and so is a certificate that is no authority's or that has ended.
+// Authorities reads CA certificates to trust, as an Administrator pasted or
+// uploaded them, and returns them as clean PEM. Empty text returns no
+// certificates. Non-empty text without a certificate is an error, and so is
+// a certificate that is not a CA certificate or that has expired.
 func Authorities(text []byte, now time.Time) (clean string, list []*x509.Certificate, err error) {
 	if len(bytes.TrimSpace(text)) == 0 {
 		return "", nil, nil
@@ -335,13 +340,13 @@ func Authorities(text []byte, now time.Time) (clean string, list []*x509.Certifi
 			continue
 		}
 		list = append(list, cert)
-		// The buffer's own error is none.
+		// Writing to a bytes.Buffer cannot fail.
 		_ = pem.Encode(&out, &pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})
 	}
 	return out.String(), list, nil
 }
 
-// read takes one file as whatever it is.
+// read parses one file in whichever supported format it is in.
 func (f *found) read(file []byte, password string) error {
 	file = bytes.TrimPrefix(file, []byte("\xef\xbb\xbf"))
 	if bytes.Contains(file, []byte("-----BEGIN")) {
@@ -356,7 +361,7 @@ func (f *found) read(file []byte, password string) error {
 		f.keys = append(f.keys, key)
 		return nil
 	}
-	// Base64 without the BEGIN and END lines is what some tools show.
+	// Some tools display base64 without the BEGIN and END lines.
 	if raw, ok := bareBase64(file); ok {
 		if cert, err := x509.ParseCertificate(raw); err == nil {
 			f.certs = append(f.certs, cert)
@@ -381,9 +386,9 @@ func (f *found) read(file []byte, password string) error {
 	return nil
 }
 
-// readPEM takes every certificate and key of a PEM file. Text around the
-// blocks, such as the bag attributes of an export, is passed over, as are
-// the line endings of whatever system wrote the file.
+// readPEM reads every certificate and key in a PEM file. It ignores text
+// between the blocks, such as the bag attributes of an export, and accepts
+// the line endings of any operating system.
 func (f *found) readPEM(text []byte, password string) error {
 	text = bytes.ReplaceAll(text, []byte("\r\n"), []byte("\n"))
 	text = bytes.ReplaceAll(text, []byte("\r"), []byte("\n"))
@@ -434,8 +439,9 @@ func (f *found) readPEM(text []byte, password string) error {
 			}
 			f.keys = append(f.keys, key)
 		default:
-			// Parameters, a signing request, a list of revocations: not
-			// what is asked for, and no reason to refuse the rest.
+			// Other blocks, such as parameters, a signing request or a
+			// CRL, are not needed and are skipped without rejecting the
+			// file.
 		}
 	}
 	if blocks == 0 {
@@ -444,7 +450,8 @@ func (f *found) readPEM(text []byte, password string) error {
 	return nil
 }
 
-// parseKey reads a key in any of the three forms it is written in.
+// parseKey parses a key in any of the three DER formats: PKCS #8, PKCS #1
+// or SEC 1 (EC).
 func parseKey(der []byte) (crypto.Signer, error) {
 	if key, err := x509.ParsePKCS8PrivateKey(der); err == nil {
 		if signer, ok := key.(crypto.Signer); ok {
@@ -461,7 +468,7 @@ func parseKey(der []byte) (crypto.Signer, error) {
 	return nil, errors.New("not a key")
 }
 
-// bareBase64 decodes text that is base64 and nothing else.
+// bareBase64 decodes text that contains only base64 and white space.
 func bareBase64(text []byte) ([]byte, bool) {
 	raw, err := base64.StdEncoding.DecodeString(string(bytes.Join(bytes.Fields(text), nil)))
 	return raw, err == nil && len(raw) > 0
@@ -474,12 +481,12 @@ func samePublic(a, b crypto.PublicKey) bool {
 }
 
 func selfSigned(cert *x509.Certificate) bool {
-	// The signature is checked as such: a certificate that is no authority may
-	// still have signed itself, which CheckSignatureFrom would not accept.
+	// The signature is checked directly, because a certificate that is not
+	// a CA may still be self-signed, and CheckSignatureFrom would reject it.
 	return bytes.Equal(cert.RawIssuer, cert.RawSubject) && cert.CheckSignature(cert.SignatureAlgorithm, cert.RawTBSCertificate, cert.Signature) == nil
 }
 
-// name is how a certificate is called in a sentence.
+// name returns the name used for a certificate in a message.
 func name(cert *x509.Certificate) string {
 	return short(cert.Subject)
 }
@@ -498,7 +505,7 @@ func short(n pkix.Name) string {
 	return "without a name"
 }
 
-// Info is a certificate in the words a page shows it in.
+// Info describes a certificate in the terms a page displays.
 type Info struct {
 	Subject     string
 	Names       []string
@@ -509,15 +516,17 @@ type Info struct {
 	// Fingerprint is the SHA-256 of the certificate, as browsers show it.
 	Fingerprint string
 	SelfSigned  bool
-	// Chain names the authorities sent with the certificate, the issuer first.
+	// Chain names the CA certificates served with the certificate, issuer
+	// first.
 	Chain []string
-	// Stapling reports that the certificate names a responder and came with
-	// its issuer's certificate, so the web server can staple its status.
+	// Stapling reports that the certificate names an OCSP responder and was
+	// supplied with its issuer's certificate, so the web server can staple
+	// its status.
 	Stapling bool
 }
 
-// Describe returns a certificate, with the chain it is served with, for a
-// page to show.
+// Describe returns the display information for a certificate and the chain
+// it is served with.
 func Describe(leaf *x509.Certificate, chain []*x509.Certificate) Info {
 	sum := sha256.Sum256(leaf.Raw)
 	info := Info{
@@ -548,13 +557,13 @@ func keyWords(key crypto.PublicKey) string {
 	return "Unknown"
 }
 
-// Covers reports whether a certificate is good for a host, by name or by
-// address, as a browser decides it.
+// Covers reports whether a certificate is valid for a host name or IP
+// address, using the same rules as a browser.
 func Covers(cert *x509.Certificate, host string) bool {
 	return cert.VerifyHostname(host) == nil
 }
 
-// The two kinds of key this installation makes.
+// The two key types this installation can generate.
 const (
 	KeyECDSA = "ecdsa"
 	KeyRSA   = "rsa"
@@ -570,8 +579,8 @@ func newKey(kind string) (crypto.Signer, error) {
 	return nil, Problem("The private key type must be ECDSA or RSA.")
 }
 
-// Hosts sorts what an Administrator entered as the names of a certificate
-// into names and addresses, and refuses what is neither.
+// Hosts splits the names an Administrator entered for a certificate into
+// host names and IP addresses, and rejects any entry that is neither.
 func Hosts(entered []string) (names []string, addresses []net.IP, err error) {
 	for _, host := range entered {
 		host = strings.ToLower(strings.TrimSpace(host))
@@ -596,23 +605,24 @@ func Hosts(entered []string) (names []string, addresses []net.IP, err error) {
 	return names, addresses, nil
 }
 
-// HostName reports whether text names a server to connect to: a DNS host
-// name in either case, or an IPv4 address, and no wildcard.
+// HostName reports whether host is a valid server to connect to: a DNS host
+// name in any letter case, or an IPv4 address, without a wildcard.
 func HostName(host string) bool {
 	return !strings.HasPrefix(host, "*.") && ValidName(strings.ToLower(host))
 }
 
-// Readable reports whether a text holds certificates that can be read. What
-// a settings file holds is what Authorities made of a paste, so this guards
-// a file that was edited by hand.
+// Readable reports whether text contains readable certificates. A settings
+// file normally holds the output of Authorities, so this check protects
+// against a file that was edited by hand.
 func Readable(text string) bool {
 	_, err := ReadChain([]byte(text))
 	return err == nil
 }
 
-// ValidName reports whether text is a DNS host name: labels of lower-case
-// letters, digits and hyphens, joined by dots, with an optional leading "*."
-// where a certificate may hold one. A caller lowers a name first.
+// ValidName reports whether host is a DNS host name: labels of lower-case
+// letters, digits and hyphens, separated by dots, with an optional leading
+// "*." as a certificate may contain. The caller must lowercase the name
+// first.
 func ValidName(host string) bool {
 	host = strings.TrimPrefix(host, "*.")
 	if len(host) == 0 || len(host) > 253 {
@@ -631,9 +641,9 @@ func ValidName(host string) bool {
 	return true
 }
 
-// SelfSigned makes a certificate that vouches for itself, good for two
-// years: what an installation serves until it is given one an authority
-// issued. Every browser warns of it, and says so truthfully.
+// SelfSigned generates a self-signed certificate valid for two years. An
+// installation serves it until it is given a certificate issued by a CA.
+// Every browser shows a warning for it, correctly.
 func SelfSigned(hosts []string, now time.Time) (*Bundle, error) {
 	names, addresses, err := Hosts(hosts)
 	if err != nil {
@@ -649,18 +659,19 @@ func SelfSigned(hosts []string, now time.Time) (*Bundle, error) {
 	}, now)
 }
 
-// Credential makes an RSA key and a certificate that vouches for itself,
-// good for two years, with which this installation proves who it is to a
-// service that was given the certificate. Nothing is served with it, and
-// the key never leaves the installation.
+// Credential generates an RSA key and a self-signed certificate valid for
+// two years. The installation uses them to authenticate to a service that
+// has been given the certificate. The certificate is never served by the web
+// server, and the key never leaves the installation.
 func Credential(now time.Time) (*Bundle, error) {
 	return vouch(KeyRSA, &x509.Certificate{
 		Subject: pkix.Name{CommonName: brand.Name}, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 	}, now)
 }
 
-// vouch makes a key of a kind and has it sign the certificate that names
-// it, from an hour ago, against a clock that runs behind, for two years.
+// vouch generates a key of the given type and uses it to self-sign the
+// certificate for that key. The certificate is valid from one hour ago, to
+// allow for a client clock that runs behind, for two years.
 func vouch(kind string, template *x509.Certificate, now time.Time) (*Bundle, error) {
 	key, err := newKey(kind)
 	if err != nil {
@@ -683,9 +694,9 @@ func vouch(kind string, template *x509.Certificate, now time.Time) (*Bundle, err
 	return &Bundle{Leaf: leaf, Key: key}, nil
 }
 
-// Request makes a key and a request for an authority to sign: the key
-// never leaves the installation, and the authority's answer is joined to it
-// with Pair. It returns the request as PEM.
+// Request generates a key and a certificate signing request for a CA to
+// sign. The key never leaves the installation, and Pair combines it with the
+// certificate the CA returns. Request returns the CSR as PEM.
 func Request(hosts []string, organization, kind string) (crypto.Signer, []byte, error) {
 	names, addresses, err := Hosts(hosts)
 	if err != nil {

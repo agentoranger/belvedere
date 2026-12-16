@@ -13,8 +13,8 @@ type settingsPage struct {
 	Organization string
 	Address      string
 	Retention    string
-	// Here is the address this request came to, which the page offers while
-	// none is set.
+	// Here is the address this request was sent to. The page suggests it
+	// while no address is set.
 	Here     string
 	Callback string
 }

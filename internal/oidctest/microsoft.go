@@ -25,43 +25,45 @@ import (
 	"time"
 )
 
-// What the stand-in is of Microsoft 365 beside the sign-in: the check of
-// the proof a registration sends in place of a secret, the token for Graph
-// in the registration's own name, and the part of Microsoft Graph that says
-// who is in a group, the part that sends a message as a mailbox, the part
-// that notifies a person in Teams, and, in a file of its own, the part that
-// keeps the lists of SharePoint. It refuses what Microsoft refuses,
-// so that what works here is asked as Microsoft wants it asked.
+// This file holds the parts of the Microsoft 365 stand-in other than
+// sign-in: validation of the client assertion that a registration sends
+// instead of a secret, the app-only Graph token, and the Microsoft Graph
+// endpoints for group membership, for sending mail as a mailbox, and for
+// Teams activity notifications. The SharePoint lists are in sharepoint.go.
+// The stand-in rejects what Microsoft rejects, so that a request that works
+// here is also formed the way Microsoft requires.
 
-// Member is a person in a group of the stand-in's tenant.
+// Member is a user in a group of the stand-in's tenant.
 type Member struct {
 	ID, Name, UPN string
-	// Mail is the person's address, which Microsoft Graph gives as null for
-	// someone without a mailbox.
+	// Mail is the user's email address. Microsoft Graph returns null for a
+	// user without a mailbox.
 	Mail string
 }
 
-// ObjectID is the object ID the stand-in's tenant gives the account of a
-// user principal name: always the same one for a name.
+// ObjectID returns the object ID of the account with a user principal name
+// in the stand-in's tenant. It is derived from the name, so it is always
+// the same for the same name.
 func ObjectID(upn string) string {
 	sum := sha256.Sum256([]byte(upn))
 	return fmt.Sprintf("%x-%x-%x-%x-%x", sum[0:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])
 }
 
-// Person is the member that the account of a user principal name is.
+// Person returns the group member for the account with a user principal
+// name.
 func Person(upn, name string) Member {
 	return Member{ID: ObjectID(upn), Name: name, UPN: upn, Mail: upn}
 }
 
-// The two application permissions the reads of a group take, as Microsoft
-// Graph names them.
+// The two Microsoft Graph application permissions that the group
+// membership reads require.
 const (
 	GroupMemberReadAll = "GroupMember.Read.All"
 	UserReadBasicAll   = "User.ReadBasic.All"
 )
 
-// credential makes one key and its certificate for the whole process, as
-// the key pairs of the provider are made once.
+// credential generates one key and its certificate once per process, for
+// the same reason as keys.
 var credential = sync.OnceValues(func() ([]byte, error) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -84,16 +86,16 @@ var credential = sync.OnceValues(func() ([]byte, error) {
 		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...), nil
 })
 
-// Credential returns a key and the certificate that names it, as PEM, the
-// key first: what a registration keeps as its credential. A test that has
-// no use for making one writes this in its place, since a key takes a
-// moment to make. Given to Certificate, it is also what the stand-in's
-// registration holds.
+// Credential returns a private key and its certificate as PEM, key first:
+// the credential an app registration keeps. A test that does not need to
+// generate its own credential uses this one, because key generation is
+// slow. Returned from Certificate, it is also the certificate uploaded to
+// the stand-in's registration.
 func Credential() ([]byte, error) {
 	return credential()
 }
 
-// registered reads the certificates that were uploaded to the registration.
+// registered parses the certificates uploaded to the registration.
 func (p *Provider) registered() []*x509.Certificate {
 	if p.Certificate == nil {
 		return nil
@@ -117,10 +119,11 @@ func (p *Provider) now() time.Time {
 	return time.Now()
 }
 
-// Asked returns how often something was asked of the stand-in: "token" for
-// a token that was given, "refused" for one that was not, "members" and
-// "membership" for the two reads of Graph, and "mail" for a message handed
-// over, taken or not.
+// Asked returns the number of requests of one kind the stand-in received:
+// "token" for tokens issued, "refused" for token requests rejected,
+// "members" and "membership" for the two Graph group reads, "mail" for
+// messages submitted, accepted or not, "teams" for notifications sent and
+// "sharepoint" for requests to the list.
 func (p *Provider) Asked(what string) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -135,10 +138,11 @@ func (p *Provider) count(what string) {
 
 const assertionType = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 
-// proved checks the proof a request for a token carries in place of a
-// secret, as Entra ID does: signed PS256 by the key of a certificate that
-// was uploaded, named by its SHA-256 thumbprint, for this token endpoint,
-// by this client, good now, and not seen before.
+// proved validates the client assertion that a token request carries
+// instead of a secret, as Entra ID does. The assertion must be signed with
+// PS256 by the key of an uploaded certificate, identified by its SHA-256
+// thumbprint. It must be addressed to this token endpoint, issued by this
+// client, currently valid, and not used before.
 func (p *Provider) proved(r *http.Request) error {
 	if r.PostFormValue("client_id") != p.ClientID {
 		return errors.New("the client is not the registration")
@@ -212,13 +216,14 @@ func (p *Provider) proved(r *http.Request) error {
 	return nil
 }
 
-// refuseToken answers a request for a token as Entra ID words a refusal.
+// refuseToken rejects a token request with an error response in Entra ID's
+// format.
 func (p *Provider) refuseToken(w http.ResponseWriter, code int, word, why string) {
 	p.count("refused")
 	answer(w, code, map[string]string{"error": word, "error_description": "AADSTS0: " + why + "\r\nTrace ID: stand-in"})
 }
 
-// appToken gives the registration a token for Graph in its own name.
+// appToken issues the registration an app-only token for Graph.
 func (p *Provider) appToken(w http.ResponseWriter, r *http.Request) {
 	resource, err := url.Parse(p.Graph())
 	if err != nil {
@@ -245,13 +250,15 @@ func (p *Provider) appToken(w http.ResponseWriter, r *http.Request) {
 	answer(w, http.StatusOK, map[string]any{"access_token": token, "token_type": "Bearer", "expires_in": 3599})
 }
 
-// refuseGraph answers a call as Microsoft Graph words a refusal.
+// refuseGraph rejects a call with an error response in Microsoft Graph's
+// format.
 func refuseGraph(w http.ResponseWriter, code int, word, why string) {
 	answer(w, code, map[string]any{"error": map[string]string{"code": word, "message": why}})
 }
 
-// allowed answers whether a call to Graph carries a token the stand-in
-// gave, with the permissions the call takes, and refuses it otherwise.
+// allowed reports whether a Graph call carries a token that the stand-in
+// issued, with the permissions the call requires. Otherwise it writes the
+// error response and returns false.
 func (p *Provider) allowed(w http.ResponseWriter, r *http.Request, needs ...string) bool {
 	token, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	p.mu.Lock()
@@ -270,15 +277,16 @@ func (p *Provider) allowed(w http.ResponseWriter, r *http.Request, needs ...stri
 	return true
 }
 
-// members lists the people of a group, a page at a time.
+// members lists the user members of a group, one page at a time.
 func (p *Provider) members(w http.ResponseWriter, r *http.Request) {
 	p.count("members")
 	if !p.allowed(w, r, GroupMemberReadAll, UserReadBasicAll) {
 		return
 	}
 	q := r.URL.Query()
-	// The cast to people in the path is an advanced query: Graph takes it
-	// with the count and the header, and not without.
+	// The type cast to users in the path makes this an advanced query. Graph
+	// accepts it only with $count=true and the ConsistencyLevel: eventual
+	// header.
 	if q.Get("$count") != "true" || r.Header.Get("ConsistencyLevel") != "eventual" {
 		refuseGraph(w, http.StatusBadRequest, "Request_UnsupportedQuery", "The specified filter to the reference property query is currently not supported.")
 		return
@@ -317,7 +325,7 @@ func (p *Provider) members(w http.ResponseWriter, r *http.Request) {
 	answer(w, http.StatusOK, page)
 }
 
-// membership answers which of the groups asked about hold a person.
+// membership returns which of the requested groups contain a user.
 func (p *Provider) membership(w http.ResponseWriter, r *http.Request) {
 	p.count("membership")
 	if !p.allowed(w, r, GroupMemberReadAll, UserReadBasicAll) {
@@ -339,37 +347,38 @@ func (p *Provider) membership(w http.ResponseWriter, r *http.Request) {
 	answer(w, http.StatusOK, map[string]any{"value": in})
 }
 
-// MailSend is the permission of Microsoft Graph to send as every mailbox
-// of a tenant. A registration that follows the guide does not hold it: it
-// is given Exchange Online's role for one mailbox, which no token names.
+// MailSend is the Microsoft Graph permission to send as any mailbox in a
+// tenant. A registration set up as the guide describes does not have it.
+// Instead it has an Exchange Online role for one mailbox, which does not
+// appear in any token.
 const MailSend = "Mail.Send"
 
-// TeamsActivitySend is the permission of Microsoft Graph to notify
-// everyone in the tenant's Teams. A registration that follows the guide
-// does not hold it: its Teams app has the right for whoever it is
-// installed for.
+// TeamsActivitySend is the Microsoft Graph permission to send Teams
+// notifications to every user in the tenant. A registration set up as the
+// guide describes does not have it. Instead its Teams app may notify the
+// users it is installed for.
 const TeamsActivitySend = "TeamsActivity.Send"
 
-// Sent is a message Exchange Online took, to send as a mailbox.
+// Sent is a message that Exchange Online accepted for sending as a mailbox.
 type Sent struct {
 	Mailbox string
-	// To is the address of the message's To header, and Message the message
-	// as it was handed over.
+	// To is the address in the message's To header, and Message is the
+	// message as submitted.
 	To      string
 	Message []byte
 }
 
-// Mail returns the messages Exchange Online took, in order.
+// Mail returns the messages Exchange Online accepted, in order.
 func (p *Provider) Mail() []Sent {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return slices.Clone(p.sent)
 }
 
-// sendMail takes a whole message, as MIME in base64, to send as a mailbox:
-// Graph's sendMail in the form that takes a message as it is. Exchange
-// Online lets the registration send as a mailbox it was given the role for,
-// and as any where it holds Graph's own permission for all of them.
+// sendMail accepts a complete MIME message, base64-encoded, to send as a
+// mailbox: the MIME form of Graph's sendMail. Exchange Online allows the
+// registration to send as a mailbox it has the role for, or as any mailbox
+// if it has the Graph permission Mail.Send.
 func (p *Provider) sendMail(w http.ResponseWriter, r *http.Request) {
 	p.count("mail")
 	if !p.allowed(w, r) {
@@ -415,13 +424,13 @@ func (p *Provider) sendMail(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 }
 
-// Activity is a notification Teams took for a person.
+// Activity is a notification that Teams accepted for a user.
 type Activity struct {
-	// Person is the user principal name of whoever it is for.
+	// Person is the user principal name of the recipient.
 	Person string
-	// Kind is the activity type, Values what stands in its words, Topic
-	// what it is about with the link into Teams beside it, and Preview its
-	// line of text.
+	// Kind is the activity type. Values holds the template parameters.
+	// Topic is the topic text, and Link the topic's URL into Teams. Preview
+	// is the preview text.
 	Kind    string
 	Values  map[string]string
 	Topic   string
@@ -429,18 +438,18 @@ type Activity struct {
 	Preview string
 }
 
-// Activities returns the notifications Teams took, in order.
+// Activities returns the notifications Teams accepted, in order.
 func (p *Provider) Activities() []Activity {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return slices.Clone(p.told)
 }
 
-// notify takes a notification for the activity feed of a person, who is
-// named by their object ID or their user principal name. The right to send
-// it is the app's own, of the people it is installed for: the token names
-// no permission for it, and one that names Graph's permission for everyone
-// reaches everyone.
+// notify accepts a notification for a user's activity feed. The user is
+// identified by object ID or user principal name. The app may notify the
+// users it is installed for, and the token carries no permission for that.
+// A token with the Graph permission TeamsActivity.Send may notify every
+// user.
 func (p *Provider) notify(w http.ResponseWriter, r *http.Request) {
 	p.count("teams")
 	if !p.allowed(w, r) {

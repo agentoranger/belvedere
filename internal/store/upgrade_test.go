@@ -5,14 +5,15 @@ import (
 	"time"
 )
 
-// The guide's upgrade test: release N-1 writes records, release N migrates
-// the database and writes more, and release N-1, rolled back to, goes on
-// writing. The chain verifies each time, against the head of the step
-// before.
+// TestUpgradeAndRollBack is the upgrade test described in the guide.
+// Release N-1 writes records, release N migrates the database and writes
+// more, and then release N-1 (after a rollback) continues writing. At each
+// step the hash chain must verify against the chain head of the previous
+// step.
 //
-// N-1 is this binary. N is this binary with one more migration, of the only
-// kind the guide allows: it adds a column that may be null to a table the
-// older release writes, a table and an index, and it renames, drops and
+// N-1 is this binary. N is this binary with one additional migration of the
+// only kind the guide allows: it adds a nullable column to a table that the
+// older release writes, and adds a table and an index. It renames, drops and
 // retypes nothing.
 func TestUpgradeAndRollBack(t *testing.T) {
 	ctx := t.Context()
@@ -41,8 +42,8 @@ func TestUpgradeAndRollBack(t *testing.T) {
 	}
 	first := headOf(t, f.Store)
 
-	// Release N: its start migrates, after a copy, and it writes with what
-	// the migration brought.
+	// Release N: at startup it makes a copy of the database and migrates it,
+	// then writes to the new table and column.
 	if err := f.migrate(ctx, append(list, next), true); err != nil {
 		t.Fatal(err)
 	}
@@ -58,9 +59,9 @@ func TestUpgradeAndRollBack(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Release N-1 again, as after a rollback. It opens the newer schema as it
-	// is, takes it no further and no way back, and reads and writes the
-	// record as before.
+	// Release N-1 again, as after a rollback. It opens the newer schema
+	// without migrating it forward or back, and reads and writes the record
+	// as before.
 	old := fixture{Store: reopen(t, f.path), nda: f.nda, kiosk: f.kiosk, token: f.token}
 	if got := version(old.Store); got != next.version {
 		t.Errorf("after the rollback the schema is version %d, want %d", got, next.version)
@@ -78,8 +79,9 @@ func TestUpgradeAndRollBack(t *testing.T) {
 		t.Errorf("what release N wrote is gone after the rollback: %d rows, %v", hosts, err)
 	}
 
-	// Release N once more, the night its fix arrives: nothing is left to
-	// migrate, and the record is the one the older release went on writing.
+	// Release N once more, on the night its fix is installed: there is
+	// nothing left to migrate, and the record includes what the older release
+	// wrote in the meantime.
 	if err := old.migrate(ctx, append(list, next), true); err != nil {
 		t.Fatal(err)
 	}

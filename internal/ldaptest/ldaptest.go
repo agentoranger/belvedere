@@ -1,11 +1,11 @@
 // Package ldaptest is a stand-in for Active Directory, for the tests and for
 // the lab's end-to-end run. It is never part of a release.
 //
-// It speaks as much LDAP as the service asks of a directory: a simple bind,
-// and a search with the filters the service writes, among them Active
-// Directory's two matching rules, the one that follows nested groups and
-// the one that tests a bit. Like a real directory it takes a bind with an
-// empty password as an anonymous one and answers success, which is why the
+// It implements the subset of LDAP that the service uses: a simple bind,
+// and a search with the filters the service builds, including Active
+// Directory's two extensible matching rules (one follows nested groups, the
+// other tests bits). Like a real directory, it treats a bind with an empty
+// password as an unauthenticated bind and returns success. That is why the
 // service must never send one.
 package ldaptest
 
@@ -30,20 +30,21 @@ import (
 	"time"
 )
 
-// Entry is one object of the directory.
+// Entry is one object in the directory.
 type Entry struct {
 	DN string
-	// Attributes are the entry's values, under their names in lower case.
+	// Attributes maps lower-case attribute names to their values.
 	Attributes map[string][]string
-	// Password lets the entry bind. An entry without one cannot.
+	// Password is the password the entry binds with. An entry without a
+	// password cannot bind.
 	Password string
 	// MemberOf are the groups the entry is a direct member of.
 	MemberOf []string
 }
 
-// sid makes the security identifier of the account at a distinguished name:
-// the numbers of an account of a domain, of which the last four follow from
-// the name.
+// sid returns the subauthorities of the security identifier for the account
+// at a distinguished name: 21, as for a domain account, followed by four
+// numbers derived from a hash of the name.
 func sid(dn string) []uint32 {
 	sum := sha256.Sum256([]byte("sid " + strings.ToLower(dn)))
 	numbers := []uint32{21}
@@ -54,7 +55,7 @@ func sid(dn string) []uint32 {
 }
 
 // SID returns the security identifier of the user at a distinguished name
-// as Windows and Entra ID write one.
+// in the string form that Windows and Entra ID use (S-1-5-...).
 func SID(dn string) string {
 	text := "S-1-5"
 	for _, number := range sid(dn) {
@@ -63,11 +64,12 @@ func SID(dn string) string {
 	return text
 }
 
-// User is an enabled person who can sign in.
+// User returns an enabled user account that can sign in.
 func User(dn, account, display, password string, memberOf ...string) Entry {
 	guid := sha256.Sum256([]byte(strings.ToLower(dn)))
-	// As a directory keeps an identifier: revision 1, the count of its
-	// numbers, the authority 5, and the numbers with their lowest byte first.
+	// The binary form of a SID, as the directory stores objectSid: revision
+	// 1, the subauthority count, identifier authority 5, and each
+	// subauthority in little-endian order.
 	numbers := sid(dn)
 	identifier := []byte{1, byte(len(numbers)), 0, 0, 0, 0, 0, 5}
 	for _, number := range numbers {
@@ -86,7 +88,7 @@ func User(dn, account, display, password string, memberOf ...string) Entry {
 	}}
 }
 
-// Disabled returns the entry as a disabled account.
+// Disabled returns a copy of the entry marked as a disabled account.
 func (e Entry) Disabled() Entry {
 	attributes := map[string][]string{}
 	for name, values := range e.Attributes {
@@ -97,7 +99,8 @@ func (e Entry) Disabled() Entry {
 	return e
 }
 
-// Group is a group, which may itself be a member of others.
+// Group returns a group entry. A group can itself be a member of other
+// groups.
 func Group(dn string, memberOf ...string) Entry {
 	return Entry{DN: dn, MemberOf: memberOf, Attributes: map[string][]string{
 		"objectclass":    {"top", "group"},
@@ -105,18 +108,18 @@ func Group(dn string, memberOf ...string) Entry {
 	}}
 }
 
-// Server is a directory that answers on one listener.
+// Server is a directory that serves one listener.
 type Server struct {
 	mu      sync.Mutex
 	entries []Entry
-	// binds lists the name each bind was made with, for a test that has to
-	// know what was sent.
+	// binds records the name used in each bind, for tests that check what
+	// the client sent.
 	binds []string
 
 	listener net.Listener
 }
 
-// Serve answers on a listener until it is closed.
+// Serve serves a directory on a listener until the listener is closed.
 func Serve(listener net.Listener, entries ...Entry) *Server {
 	s := &Server{entries: entries, listener: listener}
 	go func() {
@@ -131,9 +134,9 @@ func Serve(listener net.Listener, entries ...Entry) *Server {
 	return s
 }
 
-// Authority makes a certificate for a directory that answers under the
-// given names and addresses, signed by itself: its PEM is the authority an
-// Administrator would paste.
+// Authority creates a self-signed certificate for a directory that is
+// reached under the given host names and IP addresses. The returned PEM is
+// the CA certificate that an Administrator would paste into the service.
 func Authority(names ...string) (tls.Certificate, string, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -164,8 +167,8 @@ func Authority(names ...string) (tls.Certificate, string, error) {
 		string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})), nil
 }
 
-// Start serves a directory over TLS on a port of this machine. It returns
-// the server and the authority to trust.
+// Start serves a directory over TLS on a free port of 127.0.0.1. It returns
+// the server and the CA certificate (PEM) to trust.
 func Start(entries ...Entry) (*Server, string, error) {
 	certificate, authority, err := Authority("127.0.0.1")
 	if err != nil {
@@ -175,9 +178,9 @@ func Start(entries ...Entry) (*Server, string, error) {
 	return server, authority, err
 }
 
-// Listen serves a directory over TLS at an address, with a certificate of
-// the caller's: two servers of one directory answer at one port under one
-// authority.
+// Listen serves a directory over TLS at an address, with a certificate
+// supplied by the caller. This lets two servers of one directory listen on
+// the same port number at different addresses, under one CA.
 func Listen(address string, certificate tls.Certificate, entries ...Entry) (*Server, error) {
 	listener, err := tls.Listen("tcp", address, &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12})
 	if err != nil {
@@ -186,7 +189,7 @@ func Listen(address string, certificate tls.Certificate, entries ...Entry) (*Ser
 	return Serve(listener, entries...), nil
 }
 
-// StartPlain serves a directory without TLS on a port of this machine.
+// StartPlain serves a directory without TLS on a free port of 127.0.0.1.
 func StartPlain(entries ...Entry) (*Server, error) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -195,12 +198,12 @@ func StartPlain(entries ...Entry) (*Server, error) {
 	return Serve(listener, entries...), nil
 }
 
-// Port is the port the directory answers on.
+// Port returns the port the directory listens on.
 func (s *Server) Port() int {
 	return s.listener.Addr().(*net.TCPAddr).Port
 }
 
-// Close stops the directory. Whoever asks it afterwards gets no answer.
+// Close stops accepting connections. New connections then fail.
 func (s *Server) Close() {
 	s.listener.Close()
 }
@@ -212,15 +215,15 @@ func (s *Server) Set(entries ...Entry) {
 	s.entries = entries
 }
 
-// Binds returns the names every bind so far was made with, an empty
-// password marked as such.
+// Binds returns the name used in every bind so far. A bind with an empty
+// password is recorded with the suffix " with an empty password".
 func (s *Server) Binds() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]string(nil), s.binds...)
 }
 
-// The result codes the stand-in answers with.
+// The LDAP result codes the stand-in returns.
 const (
 	success            = 0
 	operationsError    = 1
@@ -230,7 +233,7 @@ const (
 	unwillingToPerform = 53
 )
 
-// The protocol's operations, by their application tags.
+// The LDAP protocol operations, by their application tags.
 const (
 	bindRequest   = 0
 	bindResponse  = 1
@@ -240,11 +243,11 @@ const (
 	searchDone    = 5
 )
 
-// serve answers one connection.
+// serve handles one connection.
 func (s *Server) serve(conn net.Conn) {
 	defer conn.Close()
 	reader := bufio.NewReader(conn)
-	bound := false // as an account, and not anonymously
+	bound := false // bound as an account, not anonymously
 	for {
 		message, err := read(reader)
 		if err != nil || len(message.children) < 2 {
@@ -268,7 +271,7 @@ func (s *Server) serve(conn net.Conn) {
 			}
 		case searchRequest:
 			if !bound {
-				// What Active Directory says to a search without a bind.
+				// Active Directory returns this to a search without a bind.
 				if !answer(result(searchDone, operationsError)) {
 					return
 				}
@@ -288,7 +291,7 @@ func (s *Server) serve(conn net.Conn) {
 	}
 }
 
-// bind checks a simple bind: version, name, and the password under the
+// bind checks a simple bind request: version, name, and the password with
 // context tag 0.
 func (s *Server) bind(op node) int {
 	if len(op.children) != 3 || op.children[2].class != classContext || op.children[2].tag != 0 {
@@ -298,7 +301,7 @@ func (s *Server) bind(op node) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if password == "" {
-		// An unauthenticated bind: success, and bound as nobody.
+		// An unauthenticated bind succeeds but binds to no account.
 		s.binds = append(s.binds, name+" with an empty password")
 		return success
 	}
@@ -311,8 +314,9 @@ func (s *Server) bind(op node) int {
 	return invalidCredentials
 }
 
-// search answers a search: the entries under the base that the filter
-// matches, with the attributes asked for, up to the size limit.
+// search runs a search request. It returns the entries in scope of the base
+// that match the filter, with the requested attributes, up to the size
+// limit.
 func (s *Server) search(op node) ([]node, int) {
 	if len(op.children) != 8 {
 		return nil, unwillingToPerform
@@ -334,7 +338,7 @@ func (s *Server) search(op node) ([]node, int) {
 		if dn == lowBase {
 			inBase = true
 		}
-		// Scope 0 is the base itself; 2 is everything under it.
+		// Scope 0 is the base object only; scope 2 is the whole subtree.
 		under := dn == lowBase || scope == 2 && strings.HasSuffix(dn, ","+lowBase)
 		if scope == 0 && dn != lowBase || !under || !s.matches(filter, entry) {
 			continue
@@ -371,7 +375,8 @@ func contains(list []string, s string) bool {
 	return false
 }
 
-// The filters, by their context tags.
+// The filter types, by their context tags, and the OIDs of the two Active
+// Directory matching rules.
 const (
 	filterAnd        = 0
 	filterOr         = 1
@@ -384,7 +389,7 @@ const (
 	ruleBitAnd  = "1.2.840.113556.1.4.803"
 )
 
-// matches evaluates a filter against an entry. A filter it does not know
+// matches evaluates a filter against an entry. An unsupported filter
 // matches nothing.
 func (s *Server) matches(filter node, entry Entry) bool {
 	switch filter.tag {
@@ -449,9 +454,9 @@ func has(values []string, value string) bool {
 	return false
 }
 
-// inChain reports whether a group is among the given ones or among the
-// groups those are members of, to a depth of 16, where a loop of groups
-// ends.
+// inChain reports whether a group is among the given groups or, through
+// nested membership, among the groups they belong to. The search stops at a
+// depth of 16, which also ends a cycle of groups.
 func (s *Server) inChain(groups []string, group string, depth int) bool {
 	if depth > 16 {
 		return false
@@ -469,8 +474,8 @@ func (s *Server) inChain(groups []string, group string, depth int) bool {
 	return false
 }
 
-// What follows is as much of BER as LDAP's messages take: tags below 31,
-// lengths of up to four bytes.
+// The rest of the file implements the subset of BER that LDAP messages use:
+// tags below 31 and lengths of up to four bytes.
 
 const (
 	classApplication = 1
@@ -483,7 +488,8 @@ const (
 	tagSet        = 17
 )
 
-// node is one element: a value, or other elements.
+// node is one BER element: either a primitive value or a constructed
+// element with children.
 type node struct {
 	class       byte
 	tag         int
@@ -492,7 +498,7 @@ type node struct {
 	children    []node
 }
 
-// read takes one element off a connection.
+// read reads one element from a connection.
 func read(r *bufio.Reader) (node, error) {
 	header, err := r.ReadByte()
 	if err != nil {
@@ -544,7 +550,7 @@ func read(r *bufio.Reader) (node, error) {
 	return n, nil
 }
 
-// integer reads an element's value as a number.
+// integer decodes an element's value as a signed integer.
 func (n node) integer() int {
 	value := 0
 	for i, b := range n.value {
@@ -556,7 +562,7 @@ func (n node) integer() int {
 	return value
 }
 
-// encode writes an element as bytes.
+// encode returns the BER encoding of an element.
 func (n node) encode() []byte {
 	body := n.value
 	if n.constructed {
@@ -591,7 +597,7 @@ func octets(s string) node {
 	return node{tag: tagOctets, value: []byte(s)}
 }
 
-// integer writes a number that is not negative.
+// integer encodes a non-negative integer.
 func integer(v int) node {
 	return number(tagInteger, v)
 }
@@ -607,8 +613,8 @@ func number(tag, v int) node {
 	return node{tag: tag, value: value}
 }
 
-// result is the answer that ends an operation: a code, and the two texts a
-// directory may add, which the stand-in leaves empty.
+// result builds the response that ends an operation: a result code, and the
+// matched DN and diagnostic message, which the stand-in leaves empty.
 func result(operation, code int) node {
 	return node{class: classApplication, tag: operation, constructed: true,
 		children: []node{number(tagEnumerated, code), octets(""), octets("")}}

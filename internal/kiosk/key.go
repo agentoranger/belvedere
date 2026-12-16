@@ -17,23 +17,24 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// The tablet's key. A tablet's enrollment rides in a cookie, and a browser
-// can lose a cookie alone: its clock jumps past the cookie's end, its cookie
-// file is damaged, something clears cookies and nothing else. So the browser
-// also holds an Ed25519 key pair whose private half no script can read out
-// (web/static/device.js). Its public half comes with the enrollment code
-// and stays on the kiosk's row, and a signature of a challenge gets the
-// tablet a new cookie. Revoking the kiosk ends the key with the token.
+// The tablet's key. A tablet's enrollment is stored in a cookie, and a
+// browser can lose a cookie while keeping everything else: its clock jumps
+// past the cookie's expiry, its cookie file is damaged, or something clears
+// only cookies. So the browser also holds an Ed25519 key pair whose private
+// key no script can export (web/static/device.js). The public key is sent
+// with the enrollment code and stored on the kiosk's row. Signing a
+// challenge with the private key gets the tablet a new cookie. Revoking the
+// kiosk invalidates the key together with the token.
 
-// challengeLife is how long a challenge can be answered. The page answers
-// the one it came with at once.
+// challengeLife is how long a challenge stays valid. The page signs the
+// challenge it was served with immediately.
 const challengeLife = time.Minute
 
-// challenge returns what a tablet's key signs to get its cookie back: the
-// moment it is good until, and a mark of that moment which only this
-// process makes. A signature is therefore worth nothing a minute later, and
-// a script that got to use the key once cannot have signatures made for
-// later.
+// challenge returns the challenge a tablet's key signs to get its cookie
+// back: its expiry time, and an HMAC of that time that only this process
+// can compute. A signature is therefore useless a minute later, and a
+// script that gained use of the key once cannot obtain signatures for later
+// use.
 func (h *Handler) challenge(now time.Time) string {
 	until := strconv.FormatInt(now.Add(challengeLife).Unix(), 10)
 	return until + "." + h.mark(until)
@@ -45,20 +46,21 @@ func (h *Handler) mark(until string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// fresh reports whether a challenge is this process's own and still good.
+// fresh reports whether a challenge was issued by this process and has not
+// expired.
 func (h *Handler) fresh(challenge string, now time.Time) bool {
 	until, mark, _ := strings.Cut(challenge, ".")
 	at, err := strconv.ParseInt(until, 10, 64)
 	return err == nil && now.Unix() < at && hmac.Equal([]byte(mark), []byte(h.mark(until)))
 }
 
-// reenroll trades a signature of a tablet's key for a new cookie: the way
-// back for a browser that lost the cookie and kept the key. The body is the
-// key, the signature, and the challenge the page came with. A key that is
-// no enrolled kiosk's is answered as one, and the browser then makes
-// another for its next enrollment. Nothing here can be guessed, so nothing
-// is counted: the mark and the signature are checked before the database is
-// asked anything.
+// reenroll exchanges a signature made with a tablet's key for a new cookie.
+// It is the recovery path for a browser that lost the cookie but kept the
+// key. The body is the public key, the signature, and the challenge the
+// page was served with. A key that belongs to no enrolled kiosk gets the
+// unenrolled error, and the browser then generates a new key for its next
+// enrollment. Nothing here can be guessed, so the route has no rate limit:
+// the HMAC and the signature are checked before any database query.
 func (h *Handler) reenroll(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil || len(body) <= ed25519.PublicKeySize+ed25519.SignatureSize {

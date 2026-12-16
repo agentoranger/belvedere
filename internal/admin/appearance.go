@@ -11,18 +11,18 @@ import (
 // The Appearance page.
 
 type appearancePage struct {
-	// Mode is which of the theme's palettes the pages use.
+	// Mode selects which of the theme's palettes the pages use.
 	Mode    string
 	Theme   web.Theme
 	Presets []presetChoice
-	// Icons are a few of the library's, drawn in each palette.
+	// Icons are a sample of the icon library, drawn in each palette.
 	Icons []string
-	// Welcome is the line under the logo on the tablet's first page.
+	// Welcome is the line under the logo on the tablet's first screen.
 	Welcome string
-	// Background is what lies behind the tablet's screens, and Backdrop
-	// the color of one that is a color.
+	// Background is the background of the tablet's screens. Backdrop is
+	// its color when the background is a plain color.
 	Background, Backdrop string
-	// Media are the places a file can be uploaded to.
+	// Media are the slots a file can be uploaded to.
 	Media []mediaPlace
 }
 
@@ -32,7 +32,8 @@ type presetChoice struct {
 	On bool
 }
 
-// The icons the page shows a look with: some of a lobby, some of an office.
+// sampleIcons are the icons used to preview a look: some for a lobby, some
+// for an office.
 var sampleIcons = []string{"sign-in", "visitor", "badge", "expected", "kiosk", "agreement", "verified", "backup", "location", "branding"}
 
 func (h *Handler) appearanceData(theme web.Theme) appearancePage {
@@ -48,9 +49,9 @@ func (h *Handler) appearancePage(w http.ResponseWriter, r *http.Request, user st
 	h.render(w, r, "appearance", user, h.appearanceData(h.settings.Get().Theme))
 }
 
-// saveAppearance takes one of three things: a mode, a ready-made look, or
-// the form's own choices. A mode is a choice of its own: it changes nothing
-// of the look, and no look changes it.
+// saveAppearance saves one of three things: a mode, a preset look, or the
+// form's custom values. The mode is a separate setting: saving it does not
+// change the look, and saving a look does not change the mode.
 func (h *Handler) saveAppearance(w http.ResponseWriter, r *http.Request, user store.User) {
 	theme, saved := h.settings.Get().Theme, "Theme saved."
 	save := func() error { return h.settings.SaveTheme(r.Context(), theme) }
@@ -84,7 +85,7 @@ func (h *Handler) saveAppearance(w http.ResponseWriter, r *http.Request, user st
 		return
 	}
 	changed(r, "appearance")
-	// The page that answers is already drawn in the new look.
+	// The response page is already rendered in the new look.
 	h.reply(w, r, http.StatusOK, "appearance", user, h.appearanceData(h.settings.Get().Theme),
 		saved+" Kiosks update within one minute.")
 }

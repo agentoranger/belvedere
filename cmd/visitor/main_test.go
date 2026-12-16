@@ -31,7 +31,8 @@ var seed = map[string]string{
 	"VISITOR_RETENTION_DAYS": "365",
 }
 
-// safeBuilder is a log the service writes while the test reads.
+// safeBuilder is a log buffer that the service can write while the test
+// reads it.
 type safeBuilder struct {
 	mu sync.Mutex
 	b  strings.Builder
@@ -50,11 +51,11 @@ func (s *safeBuilder) String() string {
 }
 
 // The whole service, started as main starts it, on a socket in a temporary
-// folder: it serves, reports the update's outcome, and shuts down cleanly.
+// folder: it serves, reports the update's result, and shuts down cleanly.
 func TestRun(t *testing.T) {
 	dir := t.TempDir()
 	p := paths{socket: filepath.Join(dir, "visitor.sock"), data: dir, answers: filepath.Join(dir, "update"), passwords: auth.Passwords{Rounds: 1000}}
-	// A socket left by a run that did not end cleanly is no obstacle.
+	// A socket left by a run that did not shut down cleanly is no obstacle.
 	if err := os.WriteFile(p.socket, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -92,8 +93,8 @@ func TestRun(t *testing.T) {
 		return 0, ""
 	}
 
-	// A fresh install has one account, and says that its password is the
-	// default until that account has chosen its own.
+	// A fresh install has one account, and reports that its password is the
+	// default until the account sets its own.
 	var status web.Status
 	var code int
 	for range 100 {
@@ -152,9 +153,9 @@ func TestRun(t *testing.T) {
 	}
 }
 
-// The settings file is a seed and no more: a value in it that cannot be
-// taken is logged and stops nothing, and what an Administrator has set is
-// never overwritten by it.
+// The settings file only seeds the settings: a value in it that cannot be
+// accepted is logged and does not prevent startup, and it never overwrites
+// a setting saved by an Administrator.
 func TestRunTakesTheSettingsFileOnceAndStartsWithoutIt(t *testing.T) {
 	dir := t.TempDir()
 	p := paths{socket: filepath.Join(dir, "visitor.sock"), data: dir, answers: dir, passwords: auth.Passwords{Rounds: 1000}}
@@ -198,7 +199,7 @@ func TestRunTakesTheSettingsFileOnceAndStartsWithoutIt(t *testing.T) {
 		return len(sites), values
 	}
 
-	// No settings file at all: the service serves, with nothing set.
+	// No settings file at all: the service serves with nothing set.
 	if logs := start(nil); strings.Contains(logs, "settings file") {
 		t.Errorf("a start without a settings file spoke of one: %s", logs)
 	}
@@ -206,7 +207,8 @@ func TestRunTakesTheSettingsFileOnceAndStartsWithoutIt(t *testing.T) {
 		t.Errorf("a start without a settings file set %d sites and %v", sites, values)
 	}
 
-	// A file with one wrong value: the others are taken, and the log names it.
+	// A file with one invalid value: the others are accepted, and the log
+	// names the invalid one.
 	wrong := map[string]string{}
 	for key, value := range seed {
 		wrong[key] = value
@@ -220,14 +222,16 @@ func TestRunTakesTheSettingsFileOnceAndStartsWithoutIt(t *testing.T) {
 		t.Errorf("taken from the file: %d sites and %v", sites, values)
 	}
 
-	// What is set stays: another file changes nothing but the address, which was not.
+	// Saved settings stay: another file changes only the address, which was
+	// not set.
 	start(map[string]string{"VISITOR_BASE_URL": "https://visitor.example.com", "VISITOR_SITES": "LAX=America/Los_Angeles", "VISITOR_RETENTION_DAYS": "30"})
 	if sites, values := stored(); sites != 2 || values["retention_days"] != "365" || values["address"] != "https://visitor.example.com" {
 		t.Errorf("after a second file: %d sites and %v", sites, values)
 	}
 
-	// A retention period an Administrator cleared is not back at the next
-	// start, which every release brings: the purge would run within the minute.
+	// A retention period that an Administrator cleared does not come back at
+	// the next startup, which every release causes: otherwise the purge
+	// would run within the minute.
 	db, err := store.Open(t.Context(), filepath.Join(dir, "visitor.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -245,9 +249,9 @@ func TestRunTakesTheSettingsFileOnceAndStartsWithoutIt(t *testing.T) {
 	}
 }
 
-// A restore or a reset that an admin staged is put in place by the next
-// start, before anything is served, and the log names the admin and both
-// heads.
+// A restore or a reset that an Administrator staged is put in place at the
+// next startup, before anything is served, and the log names the
+// Administrator and both chain heads.
 func TestRunReplacesTheDatabaseAtStartup(t *testing.T) {
 	dir := t.TempDir()
 	p := paths{socket: filepath.Join(dir, "visitor.sock"), data: dir, answers: dir, passwords: auth.Passwords{Rounds: 1000}}
@@ -259,7 +263,7 @@ func TestRunReplacesTheDatabaseAtStartup(t *testing.T) {
 	if _, err := db.PublishNDA(ctx, "Keep it confidential.", "admin@example.com", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	// The record that is replaced holds one event: the text's publishing.
+	// The record being replaced holds one event: the NDA text's publication.
 	old, err := db.Head(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -277,7 +281,7 @@ func TestRunReplacesTheDatabaseAtStartup(t *testing.T) {
 	go func() {
 		done <- run(ctx, slog.New(slog.NewJSONHandler(logs, nil)), env(seed), "v1.2.3-abc1234", p)
 	}()
-	// The socket is there once the service serves.
+	// Wait until the service is serving.
 	for range 500 {
 		if strings.Contains(logs.String(), `"msg":"serving"`) {
 			break
@@ -302,8 +306,8 @@ func TestRunReplacesTheDatabaseAtStartup(t *testing.T) {
 			t.Errorf("the log lacks %s:\n%s", want, logs)
 		}
 	}
-	// The database that was replaced is kept beside the new one, and the
-	// backups have their two folders, the service's alone.
+	// The replaced database is kept next to the new one, and the backups
+	// have their two folders, accessible only to the service.
 	for name, mode := range map[string]os.FileMode{"before-reset.db": 0, "backup": 0o700, "snapshots": 0o700} {
 		info, err := os.Stat(filepath.Join(dir, name))
 		if err != nil {
@@ -320,8 +324,8 @@ func TestRunReplacesTheDatabaseAtStartup(t *testing.T) {
 	}
 }
 
-// A record that cannot be read to its end does not keep the service from
-// starting: it serves, and says that the record failed its check.
+// A record that cannot be read to the end does not prevent startup: the
+// service serves and reports that the record failed verification.
 func TestRunStartsOnARecordThatCannotBeRead(t *testing.T) {
 	dir := t.TempDir()
 	p := paths{socket: filepath.Join(dir, "visitor.sock"), data: dir, answers: dir, passwords: auth.Passwords{Rounds: 1000}}
@@ -371,8 +375,8 @@ func TestRunStartsOnARecordThatCannotBeRead(t *testing.T) {
 	}
 }
 
-// The first account is made once, for a database with no user, and a file
-// that root leaves in the data directory puts it back.
+// The first account is created once, for a database with no user, and a
+// file that root creates in the data directory resets it.
 func TestTheFirstAccountAndTheWayBackIn(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
@@ -405,7 +409,8 @@ func TestTheFirstAccountAndTheWayBackIn(t *testing.T) {
 	if !first.Administrator() || !first.MustChange || !passwords.Check(first.Password, auth.DefaultPassword) {
 		t.Fatalf("the first account: %+v", first)
 	}
-	// The account chooses a password and a second factor, and loses both.
+	// The account sets a password and a second factor; the reset below
+	// removes both.
 	own, _ := passwords.Hash("a password of its own")
 	if err := db.SetUserPassword(ctx, first.ID, own, false, ""); err != nil {
 		t.Fatal(err)
@@ -433,7 +438,7 @@ func TestTheFirstAccountAndTheWayBackIn(t *testing.T) {
 	if !strings.Contains(logs.String(), "put back to its default password") {
 		t.Errorf("the log: %s", logs)
 	}
-	// Once, and not at every start after it.
+	// The reset happens once, not at every later startup.
 	if err := db.SetUserPassword(ctx, first.ID, own, false, ""); err != nil {
 		t.Fatal(err)
 	}

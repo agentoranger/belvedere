@@ -13,7 +13,8 @@ import (
 
 const module = "github.com/agentoranger/belvedere/"
 
-// imports lists what the Go files of one folder import, its tests left out.
+// imports lists the import paths of the Go files in one folder, excluding
+// test files.
 func imports(t *testing.T, dir string) []string {
 	t.Helper()
 	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
@@ -40,9 +41,9 @@ func imports(t *testing.T, dir string) []string {
 	return list
 }
 
-// The guide's dependency direction. A package may import the packages of
-// this module that are listed for it and no others; its tests may as well
-// import the packages its code is wired to in cmd/visitor.
+// The guide's dependency direction. A package may import only the packages
+// of this module that are listed for it. Its tests may also import the
+// packages that cmd/visitor wires its code to.
 func TestImportDirection(t *testing.T) {
 	allowed := map[string][]string{
 		"visit":       {},
@@ -89,10 +90,10 @@ func TestImportDirection(t *testing.T) {
 	}
 }
 
-// internal/store is the only package that imports the SQLite driver, and
-// internal/backup and internal/apply the only ones that start another
-// program: the first as the service, the second as root's own run.
-// internal/browsertest starts the browser, and is in no build of either.
+// internal/store is the only package that imports the SQLite driver.
+// internal/backup and internal/apply are the only packages that start
+// another program: backup runs as the service, and apply runs as root's own
+// run. internal/browsertest starts the browser and is in neither build.
 func TestWhoMayImportWhat(t *testing.T) {
 	only := map[string][]string{
 		"modernc.org/sqlite":                 {"store"},

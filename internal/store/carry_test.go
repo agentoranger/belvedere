@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// column is one column of a table, as SQLite describes it.
+// column describes one column of a table, as SQLite reports it.
 type column struct {
 	name, kind string
 	required   bool
@@ -27,8 +27,8 @@ func columnsOf(t *testing.T, s *Store, table string) []column {
 	return list
 }
 
-// valueOf is a value for a column that no other column and no other row n
-// has: a number, bytes or text, as the column's kind asks.
+// valueOf returns a value for column c of row n that no other column and no
+// other row uses: a number, bytes or text, depending on the column's type.
 func valueOf(c column, at, n int) any {
 	switch c.kind {
 	case "INTEGER":
@@ -39,9 +39,9 @@ func valueOf(c column, at, n int) any {
 	return fmt.Sprintf("%s %d", c.name, n)
 }
 
-// fillRow writes row n of a table with a value in every column it has,
-// whichever columns the migrations have given it by now. set names the
-// values that cannot be any value.
+// fillRow inserts row n into a table with a value in every column, including
+// any column that a later migration added. set supplies the columns that need
+// a specific value.
 func fillRow(t *testing.T, s *Store, table string, n int, set map[string]any) {
 	t.Helper()
 	var names, marks []string
@@ -59,7 +59,7 @@ func fillRow(t *testing.T, s *Store, table string, n int, set map[string]any) {
 	}
 }
 
-// wholeRows is every row of a table with every column it has, as text.
+// wholeRows returns every row of a table, with all of its columns, as text.
 func wholeRows(t *testing.T, s *Store, table string) string {
 	t.Helper()
 	list := columnsOf(t, s, table)
@@ -89,22 +89,23 @@ func wholeRows(t *testing.T, s *Store, table string) string {
 	return b.String()
 }
 
-// A restore carries the tablets into the database that takes over, and a
-// reset the sites and the settings. The statements that do it name their
-// columns by hand, so a column that a later migration gives one of these
-// tables is not carried until someone adds it to them, and nothing says so:
-// the key of a tablet's browser was such a column. Here every column there
-// is gets a value, and each has to arrive.
+// A restore copies the tablets into the new database, and a reset copies the
+// sites and the settings. The statements that copy them list their columns
+// explicitly. A column that a later migration adds to one of these tables is
+// therefore not copied until someone adds it to those statements, and
+// nothing reports the omission. The key of a tablet's browser was such a
+// column. This test gives every column a value and checks that each one
+// arrives.
 func TestWhatIsCarriedOverArrivesWhole(t *testing.T) {
 	ctx := t.Context()
 
-	// A tablet that both databases know is afterwards, in the restored one,
-	// as it is in the one that is replaced.
+	// After a restore, a tablet that exists in both databases is identical in
+	// the restored database to the one in the database it replaces.
 	old, restored := open(t), open(t)
 	fillRow(t, old, "kiosk", 1, nil)
 	fillRow(t, restored, "kiosk", 1, nil)
-	// What makes it the same tablet stays, and everything else is another
-	// value or none.
+	// The columns that identify the tablet stay the same. Every other column
+	// gets a different value or NULL.
 	same := []string{"id", "site", "created_at"}
 	var others []string
 	for at, c := range columnsOf(t, restored, "kiosk") {
@@ -136,8 +137,9 @@ func TestWhatIsCarriedOverArrivesWhole(t *testing.T) {
 		t.Errorf("a restore does not carry a tablet whole. A column is missing in tablets or keepTablets:\nwas %sis  %s", was, is)
 	}
 
-	// A site and a setting are in the reset database as they were. A site's
-	// place is its place among the sites, and the first has the first.
+	// After a reset, a site and a setting are unchanged in the new database.
+	// A site's position is its order among the sites, so the first site has
+	// position 1.
 	before, reset := open(t), open(t)
 	fillRow(t, before, "site", 1, map[string]any{"position": 1})
 	fillRow(t, before, "setting", 1, nil)

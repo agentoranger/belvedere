@@ -35,7 +35,7 @@ func picture(t *testing.T, format string, width, height int) []byte {
 	return out.Bytes()
 }
 
-// moving is a GIF of two frames.
+// moving returns an animated GIF of two frames.
 func moving(t *testing.T) []byte {
 	t.Helper()
 	palette := color.Palette{color.Black, color.White}
@@ -56,7 +56,8 @@ var (
 	webm = append([]byte("\x1a\x45\xdf\xa3\x9fB\x82\x84webm"), make([]byte, 64)...)
 )
 
-// data opens a data directory, and returns it with the library's folder in it.
+// data opens a temporary data directory and returns it with the path of the
+// library's folder in it.
 func data(t *testing.T) (*os.Root, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -89,7 +90,7 @@ func TestEachPlaceKeepsWhatItIsForAndNothingElse(t *testing.T) {
 		{Background, small, "image/png", false},
 		{Background, photo, "image/jpeg", false},
 		{Background, animated, "image/gif", false},
-		// A picture that moves may be as large as a video.
+		// An animated picture may be as large as a video.
 		{Background, append(animated, make([]byte, MaxImage)...), "image/gif", false},
 		{Background, mp4, "video/mp4", true},
 		{Background, webm, "video/webm", true},
@@ -103,7 +104,7 @@ func TestEachPlaceKeepsWhatItIsForAndNothingElse(t *testing.T) {
 			t.Errorf("%s as %s was kept as %+v", test.mime, test.slot, file)
 		}
 	}
-	// One file per place: what was replaced is gone from the folder.
+	// One file per slot: replaced files are removed from the folder.
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -188,13 +189,13 @@ func TestAKeptFileIsServedAsWhatItIsUnderItsOwnName(t *testing.T) {
 		w.Header().Get("Content-Security-Policy") != "default-src 'none'; style-src 'unsafe-inline'; sandbox" {
 		t.Errorf("the logo: %d %v", w.Code, w.Header())
 	}
-	// A video is served in the parts a player asks for.
+	// A video supports range requests, as a player makes them.
 	if w := get(l, l.Shown().Background.URL(), "Range", "bytes=0-3"); w.Code != http.StatusPartialContent || w.Body.Len() != 4 || w.Header().Get("Content-Type") != "video/webm" {
 		t.Errorf("a part of the video: %d %v", w.Code, w.Header())
 	}
 
-	// What is on the disk is read again at the next start, under the same
-	// names, and an upload that never finished is cleared away.
+	// The files on disk are read again at the next start, under the same
+	// names, and an unfinished upload is removed.
 	if err := os.WriteFile(filepath.Join(dir, uploadPrefix+"123"), []byte("half"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -209,8 +210,8 @@ func TestAKeptFileIsServedAsWhatItIsUnderItsOwnName(t *testing.T) {
 		t.Error("the unfinished upload is still there")
 	}
 
-	// Another logo has another name, and the old name answers nothing; so
-	// does a name that was never one, and a place that was emptied.
+	// A new logo gets a new name, and the old name returns 404. So do a
+	// name that never existed and a slot that was emptied.
 	other, err := l.Put(Logo, bytes.NewReader(picture(t, "png", 2, 2)))
 	if err != nil {
 		t.Fatal(err)
@@ -228,7 +229,7 @@ func TestAKeptFileIsServedAsWhatItIsUnderItsOwnName(t *testing.T) {
 		t.Error("a removed logo is still there")
 	}
 
-	// Without a library there is nothing, and nothing can be put.
+	// A nil Library has no files and accepts no uploads.
 	var none *Library
 	if none.Shown() != (Shown{}) || none.Remove(Logo) != nil {
 		t.Error("no library holds something")
@@ -241,8 +242,8 @@ func TestAKeptFileIsServedAsWhatItIsUnderItsOwnName(t *testing.T) {
 	}
 }
 
-// A picture that goes somewhere other than into a page is read whole, and
-// only where it is no larger than whoever asks can take.
+// A picture used somewhere other than a page is read whole, and only if it
+// is no larger than the limit the caller gives.
 func TestAKeptFileIsReadWhereItIsSmallEnough(t *testing.T) {
 	root, _ := data(t)
 	l, err := Open(root)

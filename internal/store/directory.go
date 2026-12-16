@@ -8,32 +8,34 @@ import (
 	"strings"
 )
 
-// MaxSuggested is how many names a tablet suggests at one site.
+// MaxSuggested is the maximum number of names a tablet suggests at one site.
 const MaxSuggested = 1000
 
-// Person is one of a site's people: someone a guest may be visiting there.
+// Person is one of a site's people: someone a guest may visit there.
 type Person struct {
-	// Key is what makes two of a site's people two: the user principal name
-	// in lower case, which one person has in both directories, and for
-	// someone without one a name nobody else has.
+	// Key identifies a person within a site: the user principal name in
+	// lower case, which is the same for a person in both directories, or,
+	// for someone without one, a name that nobody else has.
 	Key string
-	// Name is the display name, which is all a tablet is given of anyone.
+	// Name is the display name. It is the only information about a person
+	// that a tablet receives.
 	Name string
-	// Mail is the address a message for the person goes to, UPN their user
-	// principal name and Entra their object ID in Entra ID. Each is empty
-	// where nothing gave one.
+	// Mail is the address that messages for the person are sent to, UPN is
+	// the user principal name, and Entra is the object ID in Entra ID. Each
+	// is empty if no source provided it.
 	Mail, UPN, Entra string
 }
 
-// Hint is what tells two people of one name apart, where there is anything
-// that does: the user principal name, else the address.
+// Hint returns what distinguishes two people with the same name, if anything
+// does: the user principal name, or else the email address.
 func (p Person) Hint() string {
 	return cmp.Or(p.UPN, p.Mail)
 }
 
 // SetSitePeople replaces the people read from the directories for one site.
-// Nobody leaves the site with none. Someone without a name or a key is left
-// out, and of two with one key the first is kept.
+// An empty list leaves the site with no such people. A person without a
+// name or a key is skipped, and of two people with the same key the first
+// is kept.
 func (s *Store) SetSitePeople(ctx context.Context, site string, people []Person) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM site_person WHERE site = ?", site); err != nil {
@@ -52,9 +54,9 @@ func (s *Store) SetSitePeople(ctx context.Context, site string, people []Person)
 	})
 }
 
-// hostsOf selects the enabled Hosts assigned to a site as its people: each
-// under their user principal name where a directory gave one, so that a
-// Host who is in the site's group as well is one person.
+// hostsOf selects the enabled Hosts assigned to a site as its people. Each
+// is keyed by the user principal name if a directory provided one, so that
+// a Host who is also in the site's group appears as one person.
 const hostsOf = `SELECT COALESCE((SELECT upn FROM user_identity WHERE user_id = u.id AND upn <> '' ORDER BY source LIMIT 1), 'user:' || u.id),
 		u.name, u.mail,
 		COALESCE((SELECT upn FROM user_identity WHERE user_id = u.id AND upn <> '' ORDER BY source LIMIT 1), ''),
@@ -63,9 +65,9 @@ const hostsOf = `SELECT COALESCE((SELECT upn FROM user_identity WHERE user_id = 
 	WHERE a.site = ?1 AND u.role = ?2 AND u.disabled = 0`
 
 // People lists a site's people: those read from its directory groups and
-// the enabled Hosts assigned to it, each person once, by name. Where both
-// know a person, what the directory's read did not say of them is the
-// account's.
+// the enabled Hosts assigned to it, each person once, sorted by name. Where
+// a person comes from both sources, any field the directory sync left empty
+// is taken from the user account.
 func (s *Store) People(ctx context.Context, site string) ([]Person, error) {
 	rows, err := s.read.QueryContext(ctx, `SELECT person, name, mail, upn, entra FROM site_person WHERE site = ?1
 		UNION ALL `+hostsOf, site, RoleHost)
@@ -93,9 +95,9 @@ func (s *Store) People(ctx context.Context, site string) ([]Person, error) {
 	return people, nil
 }
 
-// Suggestions lists the names a site's tablet suggests for who a guest is
-// visiting: the names of the site's people, each once, MaxSuggested at
-// most.
+// Suggestions lists the names a site's tablet suggests for the person a
+// guest is visiting: the names of the site's people, each once, at most
+// MaxSuggested.
 func (s *Store) Suggestions(ctx context.Context, site string) ([]string, error) {
 	rows, err := s.read.QueryContext(ctx, `SELECT name FROM site_person WHERE site = ?1
 		UNION

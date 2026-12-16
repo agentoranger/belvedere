@@ -16,15 +16,15 @@ import (
 // A Thursday, at noon in New York.
 var start = time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
 
-// call is one start of a program, as the stand-in saw it.
+// call records one program invocation, as the fake runner received it.
 type call struct {
 	dir     string
 	program string
 	args    []string
 }
 
-// fixture is a backup service in a temporary data directory. A stand-in
-// takes the place of every program and of the database.
+// fixture is a backup service in a temporary data directory. Fakes replace
+// every external program and the database.
 type fixture struct {
 	t    *testing.T
 	dir  string
@@ -33,10 +33,10 @@ type fixture struct {
 
 	mu         sync.Mutex
 	calls      []call
-	fail       error  // what the next copies answer with
-	output     string // and what they write
+	fail       error  // the error the next copies return
+	output     string // the output the next copies return
 	snapshots  int
-	noSnapshot error // what the next snapshots fail with
+	noSnapshot error // the error the next snapshots fail with
 }
 
 func setup(t *testing.T) *fixture {
@@ -52,7 +52,7 @@ func setup(t *testing.T) *fixture {
 	return f
 }
 
-// open starts the service again on the same data directory.
+// open restarts the service on the same data directory.
 func (f *fixture) open() {
 	f.t.Helper()
 	zone, err := time.LoadLocation("America/New_York")
@@ -66,13 +66,14 @@ func (f *fixture) open() {
 	f.Service = s
 }
 
-// snapshot stands in for the database: each snapshot is a file that says
-// which one it is. Like VACUUM INTO, it refuses a file that exists.
+// snapshot fakes the database: each snapshot is a file that contains its
+// sequence number. Like VACUUM INTO, it refuses to overwrite an existing
+// file.
 func (f *fixture) snapshot(_ context.Context, path string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.noSnapshot != nil {
-		// Like VACUUM INTO, a snapshot that fails leaves what it wrote.
+		// Like VACUUM INTO, a failed snapshot leaves its partial file.
 		if err := os.WriteFile(path, []byte("half a snapshot"), 0o644); err != nil {
 			return err
 		}
@@ -88,8 +89,8 @@ func (f *fixture) snapshot(_ context.Context, path string) error {
 	return err
 }
 
-// run stands in for the programs. ssh-keygen makes its two files; the copies
-// do nothing but answer.
+// run fakes the programs. The fake ssh-keygen creates its two files; the
+// fake copies only return the configured output and error.
 func (f *fixture) run(_ context.Context, dir, program string, args ...string) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -147,15 +148,15 @@ func TestEverythingIsOffUntilAnAdminTurnsItOn(t *testing.T) {
 	if got := f.Notice(); got != "" {
 		t.Errorf("the notice with a destination: %q", got)
 	}
-	// The settings are there after a restart.
+	// The settings persist across a restart.
 	f.open()
 	if got := f.Settings(); got != overSSH {
 		t.Errorf("after a restart: %+v", got)
 	}
 }
 
-// Every field an admin enters is held to the allow-list, so that nothing
-// typed on the page can become an option or a command.
+// Every field an Administrator enters is checked against the allow-list, so
+// no input on the page can become an option or a command.
 func TestSaveRefusesWhatIsOutsideTheAllowList(t *testing.T) {
 	hostile := []string{
 		"-oProxyCommand=id", "host;id", "host name", "$(id)", "`id`", "a|b", "a&b", "user@host", "host:22",
@@ -188,7 +189,7 @@ func TestSaveRefusesWhatIsOutsideTheAllowList(t *testing.T) {
 	for _, field := range fields {
 		values := hostile
 		if !field.folder {
-			// A slash belongs in a folder and nowhere else.
+			// A slash is allowed only in a folder.
 			values = append(slices.Clone(hostile), "a/b")
 		}
 		for _, value := range values {
@@ -196,7 +197,7 @@ func TestSaveRefusesWhatIsOutsideTheAllowList(t *testing.T) {
 			field.set(&s, value)
 			refused(field.name+" "+value, s, "secret")
 		}
-		// The same field takes what the allow-list holds.
+		// The same field accepts a value that the allow-list permits.
 		s := field.base
 		good := "Name_1.example-2"
 		if field.folder {
@@ -239,7 +240,8 @@ func TestSaveRefusesWhatIsOutsideTheAllowList(t *testing.T) {
 		refused("the password "+password, overSMB, password)
 	}
 
-	// Nothing of all that was stored, and no program was started for it.
+	// None of the rejected values was stored, and no copy program was
+	// started for them.
 	if got := f.Settings(); got != before {
 		t.Errorf("the settings changed: %+v", got)
 	}
@@ -254,8 +256,9 @@ func TestSaveRefusesWhatIsOutsideTheAllowList(t *testing.T) {
 	}
 }
 
-// The arguments each transport is started with, in full: a fixed path, a
-// fixed list, and the snapshot named without a path from inside its folder.
+// The complete arguments of each transport: a fixed program path, a fixed
+// argument list, and the snapshot named without a path, run from inside its
+// folder.
 func TestTheArgumentsOfEachTransport(t *testing.T) {
 	f := setup(t)
 	home := filepath.Join(f.dir, "backup")
@@ -271,7 +274,7 @@ func TestTheArgumentsOfEachTransport(t *testing.T) {
 	if got := f.PublicKey(); got != "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq belvedere" {
 		t.Errorf("the public key: %q", got)
 	}
-	// The pair is made once.
+	// The key pair is generated only once.
 	f.save(overSSH, "")
 	if len(f.calls) != 1 {
 		t.Errorf("a second key pair: %+v", f.calls[1:])
@@ -301,7 +304,7 @@ func TestTheArgumentsOfEachTransport(t *testing.T) {
 		t.Errorf("where the backup lies over SSH: %q", got)
 	}
 
-	// Without a folder, the file goes to the account's own.
+	// Without a folder, the file goes to the account's home folder.
 	noFolder := overSSH
 	noFolder.SSHFolder = ""
 	f.save(noFolder, "")
@@ -332,8 +335,8 @@ func TestTheArgumentsOfEachTransport(t *testing.T) {
 	if got := f.Last().File; got != `\\files.example.com\Backups\kiosk\visitor\visitor-friday.db` {
 		t.Errorf("where the backup lies on the share: %q", got)
 	}
-	// The password is in the one file smbclient reads, and on no command
-	// line.
+	// The password is only in the file that smbclient reads, never on a
+	// command line.
 	if got, want := f.file("backup/smb.credentials"), "username = svc_kiosk\npassword = s3cret Pa55=word\ndomain = EXAMPLE\n"; got != want {
 		t.Errorf("the credentials file: %q", got)
 	}
@@ -343,7 +346,7 @@ func TestTheArgumentsOfEachTransport(t *testing.T) {
 		}
 	}
 
-	// A share's own top folder needs no --directory.
+	// The share's top-level folder needs no --directory.
 	top := overSMB
 	top.SMBFolder = ""
 	f.save(top, "")
@@ -357,7 +360,7 @@ func TestTheArgumentsOfEachTransport(t *testing.T) {
 		t.Errorf("where the backup lies in the share's top folder: %q", got)
 	}
 
-	// This container only: a snapshot, and no program.
+	// A local backup takes a snapshot and starts no program.
 	f.save(Settings{Schedule: Daily, Time: "02:30", Destination: Local, SSHPort: 22}, "")
 	if err := f.Run(t.Context(), start); err != nil {
 		t.Fatal(err)
@@ -374,7 +377,7 @@ func same(a, b call) bool {
 	return a.dir == b.dir && a.program == b.program && slices.Equal(a.args, b.args)
 }
 
-// Everything the service keeps is the service user's alone to read.
+// Every file the service stores is readable only by the service user.
 func TestTheFilesAreTheServicesAlone(t *testing.T) {
 	f := setup(t)
 	f.save(overSMB, "s3cret")
@@ -399,7 +402,7 @@ func TestTheFilesAreTheServicesAlone(t *testing.T) {
 	}
 }
 
-// The SMB password goes in once and comes out nowhere.
+// The SMB password can be stored but is never returned.
 func TestTheSMBPasswordIsNeverReturned(t *testing.T) {
 	f := setup(t)
 	f.save(overSMB, "s3cret-Pa55")
@@ -410,8 +413,8 @@ func TestTheSMBPasswordIsNeverReturned(t *testing.T) {
 		t.Errorf("the settings file holds the password: %s", f.file("backup/settings.json"))
 	}
 
-	// A save without a password keeps the stored one, also around a changed
-	// account.
+	// A save without a password keeps the stored one, even when the account
+	// fields change.
 	moved := overSMB
 	moved.SMBUser, moved.SMBDomain = "svc_other", ""
 	f.save(moved, "")
@@ -423,7 +426,8 @@ func TestTheSMBPasswordIsNeverReturned(t *testing.T) {
 		t.Errorf("the credentials file after a new password: %q", got)
 	}
 
-	// A failed copy's reason is what the program wrote, not what it read.
+	// A failed copy reports the program's output, not the credentials it
+	// read.
 	f.fail, f.output = errors.New("exit status 1"), "session setup failed: NT_STATUS_LOGON_FAILURE"
 	err := f.Run(t.Context(), start)
 	if err == nil || strings.Contains(err.Error(), "another-0ne") || strings.Contains(f.file("backup/last.json"), "another-0ne") {
@@ -446,7 +450,7 @@ func TestAFailedCopyAndTheNextSuccess(t *testing.T) {
 		last.Error != err.Error() || !last.Succeeded.IsZero() {
 		t.Errorf("after a failed copy: %+v", last)
 	}
-	// The snapshot itself was made: the failure is the copy's.
+	// The snapshot itself was taken; only the copy failed.
 	if got := f.file("snapshots/visitor-thursday.db"); got != "snapshot 1" {
 		t.Errorf("the snapshot: %q", got)
 	}
@@ -470,8 +474,8 @@ func TestAFailedCopyAndTheNextSuccess(t *testing.T) {
 		t.Error("the alert came back with a restart")
 	}
 
-	// A backup that was told to stop is no failed backup: nothing is kept of
-	// it, and no alert is raised.
+	// A canceled backup is not a failed backup: no result is saved, and no
+	// alert is raised.
 	stopped, cancel := context.WithCancel(t.Context())
 	cancel()
 	f.fail = errors.New("signal: killed")
@@ -480,15 +484,15 @@ func TestAFailedCopyAndTheNextSuccess(t *testing.T) {
 	}
 	f.fail = nil
 
-	// A snapshot that cannot be made is a failure as well, and starts no
-	// program.
+	// A snapshot that cannot be taken is also a failure, and no program is
+	// started.
 	calls := len(f.calls)
 	f.noSnapshot = errors.New("disk full")
 	err = f.Run(t.Context(), later.Add(time.Hour))
 	if err == nil || !f.Failed() || len(f.calls) != calls {
 		t.Errorf("a snapshot that could not be made: %v, %+v", err, f.calls[calls:])
 	}
-	// What it had written is gone, and so is a download's.
+	// Its partial file is deleted, and so is that of a failed download.
 	if _, err := f.Download(t.Context()); err == nil {
 		t.Error("a download without a snapshot")
 	}
@@ -499,7 +503,7 @@ func TestAFailedCopyAndTheNextSuccess(t *testing.T) {
 	}
 }
 
-// Seven files are kept, each replacing the one of a week before.
+// Seven files are kept, and each replaces the one from a week before.
 func TestSnapshotsAreNamedForTheWeekday(t *testing.T) {
 	f := setup(t)
 	for day := range 9 {
@@ -528,13 +532,13 @@ func TestSnapshotsAreNamedForTheWeekday(t *testing.T) {
 		t.Errorf("saturday's snapshot: %q", got)
 	}
 
-	// The weekday is the site's: late on Thursday evening in New York is
-	// already Friday in UTC.
+	// The weekday is taken in the site's time zone: late Thursday evening in
+	// New York is already Friday in UTC.
 	if got := FileName(time.Date(2026, 12, 11, 3, 0, 0, 0, time.UTC).In(f.zone())); got != "visitor-thursday.db" {
 		t.Errorf("the name late in the evening: %s", got)
 	}
 
-	// What a run that was cut short left behind is gone after a restart.
+	// Files left behind by an interrupted run are deleted at restart.
 	for _, name := range []string{"new-visitor-monday.db", "download-ABC.db"} {
 		if err := os.WriteFile(filepath.Join(f.dir, "snapshots", name), []byte("half"), 0o600); err != nil {
 			t.Fatal(err)
@@ -556,7 +560,7 @@ func TestDue(t *testing.T) {
 	}
 	f.save(overSSH, "")
 
-	// A schedule that was just turned on is due at once.
+	// A schedule that was just turned on is due immediately.
 	if !f.Due(start) {
 		t.Error("not due after the schedule was turned on")
 	}
@@ -575,7 +579,7 @@ func TestDue(t *testing.T) {
 		}
 	}
 
-	// A failed backup is tried again an hour later, not a minute later.
+	// A failed backup is retried an hour later, not a minute later.
 	f.fail = errors.New("exit status 255")
 	if err := f.Run(t.Context(), next); err == nil {
 		t.Fatal("the copy did not fail")
@@ -597,8 +601,8 @@ func TestDue(t *testing.T) {
 		t.Error("due again on the day it worked")
 	}
 
-	// A backup made by hand before the day's time does not stand in for the
-	// scheduled one, and does not hold it back either.
+	// A manual backup before the scheduled time does not replace the
+	// scheduled backup, and does not delay it either.
 	third := next.Add(24 * time.Hour)
 	if err := f.Run(t.Context(), third.Add(-time.Minute)); err != nil {
 		t.Fatal(err)
@@ -628,7 +632,7 @@ func TestOneBackupAtATime(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	// The one that was refused is not the last backup's result.
+	// The refused run does not become the last backup result.
 	if f.Failed() {
 		t.Errorf("the refused run is the result: %+v", f.Last())
 	}
@@ -644,8 +648,8 @@ func TestDownload(t *testing.T) {
 	if err != nil || string(body) != "snapshot 1" {
 		t.Errorf("the download: %q, %v", body, err)
 	}
-	// The file has no name, and it is not a backup: it changes neither the
-	// seven files nor the last result.
+	// The file is already deleted, and it is not a backup: it changes
+	// neither the seven snapshot files nor the last result.
 	entries, err := os.ReadDir(filepath.Join(f.dir, "snapshots"))
 	if err != nil || len(entries) != 0 {
 		t.Errorf("the snapshots folder: %v, %v", entries, err)
@@ -659,10 +663,10 @@ func TestDownload(t *testing.T) {
 }
 
 // The recorded host key is shown as the fingerprint ssh-keygen prints, and
-// forgotten on request.
+// is deleted on request.
 func TestHostKeys(t *testing.T) {
 	f := setup(t)
-	// The real ssh-keygen makes a key pair and says its fingerprint.
+	// The real ssh-keygen generates a key pair and prints its fingerprint.
 	f.Service.run = Exec
 	f.save(overSSH, "")
 	public := f.PublicKey()
@@ -682,7 +686,8 @@ func TestHostKeys(t *testing.T) {
 		t.Fatalf("ssh-keygen -l wrote %q", out)
 	}
 
-	// The same key, as a target's host key in the file ssh records it in.
+	// The same key, written as a target's host key in ssh's known_hosts
+	// file.
 	hosts := "# a comment\n[backup.example.com]:2222 " + fields[0] + " " + fields[1] + "\nhalf a line\n"
 	if err := os.WriteFile(filepath.Join(f.dir, "backup", "known_hosts"), []byte(hosts), 0o600); err != nil {
 		t.Fatal(err)
@@ -698,14 +703,14 @@ func TestHostKeys(t *testing.T) {
 	if got := f.HostKeys(); got != nil {
 		t.Errorf("after forgetting: %q", got)
 	}
-	// Forgetting what is not there is no error.
+	// Forgetting a host key that does not exist is not an error.
 	if err := f.Save(t.Context(), overSSH, "", true); err != nil {
 		t.Error(err)
 	}
 }
 
-// The service's own way of starting a program: exactly the arguments, an
-// empty environment, the given folder, no shell, and an end.
+// Exec runs a program with exactly the given arguments, an empty
+// environment, the given folder, no shell, and a timeout.
 func TestExec(t *testing.T) {
 	t.Setenv("VISITOR_OIDC_CLIENT_SECRET", "not for a child")
 	dir := t.TempDir()
@@ -718,7 +723,7 @@ func TestExec(t *testing.T) {
 	if resolved, _ := filepath.EvalSymlinks(dir); err != nil || strings.TrimSpace(string(out)) != resolved {
 		t.Errorf("the folder of a program: %q, %v", out, err)
 	}
-	// What a shell would run is one argument here.
+	// Shell syntax is passed through as plain arguments.
 	out, err = Exec(t.Context(), dir, "/bin/echo", "a; id", "$(id)", "`id`", "> file")
 	if err != nil || string(out) != "a; id $(id) `id` > file\n" {
 		t.Errorf("the arguments of a program: %q, %v", out, err)
@@ -726,7 +731,8 @@ func TestExec(t *testing.T) {
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
 		t.Errorf("an argument made a file: %v", entries)
 	}
-	// A program is named by its path, and never looked for.
+	// A program must be given by its absolute path; there is no PATH
+	// lookup.
 	if _, err := Exec(t.Context(), dir, "echo", "found"); err == nil {
 		t.Error("a program was found by its name alone")
 	}

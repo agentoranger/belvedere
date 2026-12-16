@@ -10,29 +10,31 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// auditingPage is the page of where this installation's account of itself
-// goes.
+// auditingPage is the Auditing page, which configures where this
+// installation sends its audit log.
 type auditingPage struct {
 	audit.Settings
-	// Port is the collector's port as it was typed, and empty where it is
-	// the usual one of the way.
+	// Port is the collector's port as entered, or empty when it is the
+	// default port for the transport.
 	Port string
-	// Authorities are the certificates the collector's own is checked
-	// against, as they are stored.
+	// Authorities are the stored CA certificates against which the
+	// collector's certificate is checked.
 	Authorities []trusted
-	// Forwarding is how the log's forwarding stands, and Away since when
-	// the collector takes no line, on the clock of the first site: empty
-	// while it does.
+	// Forwarding is the status of log forwarding. Away is the time since
+	// which the collector has accepted no line, in the first site's time
+	// zone, or empty while it accepts lines.
 	Forwarding audit.Status
 	Away       string
-	// Most is how many lines wait for a collector that is away.
+	// Most is the maximum number of lines queued while the collector is
+	// unreachable.
 	Most int
-	// Listing is how the visitor log stands, and Held since when SharePoint
-	// takes no visit, on the same clock: empty while it does.
+	// Listing is the status of the visitor log in SharePoint. Held is the
+	// time since which SharePoint has accepted no visit, in the same time
+	// zone, or empty while it accepts visits.
 	Listing audit.Listing
 	Held    string
-	// Columns are the columns the list has to have: the name SharePoint
-	// keeps for each, its kind in SharePoint's words, and what it holds.
+	// Columns are the columns the list must have: each column's internal
+	// name in SharePoint, its type as SharePoint names it, and its content.
 	Columns []listColumn
 }
 
@@ -61,12 +63,12 @@ func (h *Handler) auditingPage(w http.ResponseWriter, r *http.Request, user stor
 	h.render(w, r, "auditing", user, h.auditingData(h.audit.Settings()))
 }
 
-// saveAuditing stores where the log is forwarded to and where the visits
-// are written to. The log goes there from its next line on, which is the
-// line of this save, and the visits from the next one on.
+// saveAuditing saves where the log is forwarded and where visits are
+// written. Forwarding starts with the next log line, which is the line for
+// this save. Visits are written starting with the next visit.
 func (h *Handler) saveAuditing(w http.ResponseWriter, r *http.Request, user store.User) {
-	// A list that is new to this installation is found at Microsoft 365
-	// before anything is stored.
+	// A list that is new to this installation is looked up in Microsoft 365
+	// before anything is saved.
 	bePatient(w)
 	was := h.audit.Settings()
 	settings := audit.Settings{
@@ -98,8 +100,8 @@ func (h *Handler) saveAuditing(w http.ResponseWriter, r *http.Request, user stor
 	h.reply(w, r, http.StatusOK, "auditing", user, h.auditingData(now), done)
 }
 
-// findList asks Microsoft 365 for the visitor log's list once more, and
-// says how it stands.
+// findList looks up the visitor log's list in Microsoft 365 again and
+// reports the result.
 func (h *Handler) findList(w http.ResponseWriter, r *http.Request, user store.User) {
 	bePatient(w)
 	web.Note(r.Context(), slog.String("auditing", "find the list"))

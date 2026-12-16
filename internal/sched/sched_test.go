@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// seen is what the jobs of the test record, read by the test while the
+// seen holds what the test's jobs record. The test reads it while the
 // scheduler waits for its next tick.
 type seen struct {
 	mu       sync.Mutex
@@ -57,7 +57,7 @@ func TestRunRunsAtStartupAndAtEveryTick(t *testing.T) {
 			)
 		}()
 
-		// At once, without waiting for the first tick.
+		// The jobs run immediately, without waiting for the first tick.
 		synctest.Wait()
 		if runs, _, _ := s.read(); len(runs) != 1 || runs[0] != 0 {
 			t.Fatalf("at startup: %v", runs)
@@ -68,8 +68,8 @@ func TestRunRunsAtStartupAndAtEveryTick(t *testing.T) {
 		if len(runs) != 4 || runs[3] != 3*time.Minute {
 			t.Errorf("after three minutes: %v", runs)
 		}
-		// A job that fails is logged by its name, tried again each time, and
-		// does not stop the job after it.
+		// A failing job is logged with its name, retried on every tick, and
+		// does not stop the job that follows it.
 		if failures != 4 || strings.Count(logs, "job=fails") != 4 || !strings.Contains(logs, "no luck") {
 			t.Errorf("%d failures, log: %s", failures, logs)
 		}
@@ -83,8 +83,8 @@ func TestRunRunsAtStartupAndAtEveryTick(t *testing.T) {
 	})
 }
 
-// A job that panics has failed like any other: the log says where, the jobs
-// after it run, and so does the next tick.
+// A job that panics is treated as a failed job: the log records where the
+// panic happened, the jobs after it still run, and the next tick still runs.
 func TestAJobThatPanicsStopsNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())

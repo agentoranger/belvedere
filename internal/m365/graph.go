@@ -11,27 +11,27 @@ import (
 	"strings"
 )
 
-// Person is someone of the tenant, as far as the registration reads them.
+// Person is a user in the tenant, with the fields the registration reads.
 type Person struct {
-	// ID is the person's object ID, which no change of name changes.
+	// ID is the user's object ID, which does not change when the name does.
 	ID string
-	// Name is the display name, UPN the user principal name and Mail the
-	// address, which not everyone has.
+	// Name is the display name, UPN the user principal name, and Mail the
+	// email address, which not every user has.
 	Name, UPN, Mail string
 }
 
-// The most pages one list is read in: a list that goes on past them is not
-// one Microsoft Graph would give.
+// maxPages is the maximum number of pages read for one list. A longer list
+// is not something Microsoft Graph would return.
 const maxPages = 100
 
-// plain is a body that is sent as the text it is, where every other body
-// is sent as JSON.
+// plain is a request body sent as text/plain. Every other body is sent as
+// JSON.
 type plain []byte
 
 // graph makes one call to Microsoft Graph with the registration's token. A
-// path is asked of the cloud's Graph; a whole address, which is what a list
-// gives for its next page, is asked only where it leads there too, since
-// the token goes with it.
+// target that is a path is resolved against the cloud's Graph endpoint. A
+// full URL (a list's next-page link) is requested only if it also points to
+// that endpoint, because the token is sent with it.
 func (s *Service) graph(ctx context.Context, method, target string, body, into any, header ...string) error {
 	token, err := s.Token(ctx)
 	if err != nil {
@@ -85,7 +85,7 @@ func (s *Service) graph(ctx context.Context, method, target string, body, into a
 	}
 	if status < 200 || status > 299 {
 		_ = json.Unmarshal(raw, &answer)
-		// A token Graph no longer takes is not offered a second time.
+		// Discard a token that Graph rejects, so it is not sent again.
 		if status == http.StatusUnauthorized {
 			s.forget()
 		}
@@ -100,16 +100,16 @@ func (s *Service) graph(ctx context.Context, method, target string, body, into a
 	return nil
 }
 
-// Members lists the people of a group, those of the groups inside it
-// included: each person's ID, name, user principal name and address, which
-// is all the registration is allowed to read of anyone. A group of more than limit
-// people is not read: the answer is ErrTooMany.
+// Members lists the users in a group, including those in nested groups:
+// each user's ID, display name, user principal name and email address,
+// which is all the registration is permitted to read about anyone. If the
+// group has more than limit users, Members returns ErrTooMany.
 func (s *Service) Members(ctx context.Context, group string, limit int) ([]Person, error) {
 	if !Identifier(group) {
 		return nil, &Refused{Status: http.StatusBadRequest, Code: "not_a_group", Detail: "a group is named by its object ID"}
 	}
-	// Counting is what makes Graph take the cast to people in the path, and
-	// it asks for the header beside it on every page.
+	// Graph accepts the cast to microsoft.graph.user in the path only with
+	// $count=true, which requires the ConsistencyLevel header on every page.
 	next := "/groups/" + group + "/transitiveMembers/microsoft.graph.user?$select=id,displayName,userPrincipalName,mail&$top=999&$count=true"
 	var people []Person
 	for pages := 0; next != ""; pages++ {
@@ -139,8 +139,8 @@ func (s *Service) Members(ctx context.Context, group string, limit int) ([]Perso
 	return people, nil
 }
 
-// MemberOf returns which of the groups named hold a person, directly or
-// through a group inside them.
+// MemberOf returns the groups, among those given, that the user belongs to,
+// directly or through a nested group.
 func (s *Service) MemberOf(ctx context.Context, person string, groups ...string) ([]string, error) {
 	if !Identifier(person) {
 		return nil, &Refused{Status: http.StatusBadRequest, Code: "not_a_person", Detail: "a person is named by their object ID"}
@@ -158,16 +158,16 @@ func (s *Service) MemberOf(ctx context.Context, person string, groups ...string)
 	return answer.Value, nil
 }
 
-// SendMail hands Exchange Online a whole message, as MIME, to send as the
-// mailbox named and to put among its sent items. What the registration may
-// send as is Exchange Online's to say, by the role it was given there for
-// that mailbox: no permission of Microsoft Graph is asked for, and a token
-// names none for it.
+// SendMail submits a complete MIME message to Exchange Online, to be sent
+// from the named mailbox and saved in its Sent Items. Exchange Online
+// decides which mailboxes the registration may send as, through the role
+// assigned to it for that mailbox. No Microsoft Graph permission is
+// requested, and the token lists none for it.
 func (s *Service) SendMail(ctx context.Context, mailbox string, message []byte) error {
 	if mailbox == "" || strings.ContainsAny(mailbox, "/\\?#% ") {
 		return &Refused{Status: http.StatusBadRequest, Code: "not_a_mailbox", Detail: "a mailbox is named by its address"}
 	}
-	// Graph takes MIME as base64 in a body it calls plain text.
+	// Graph expects MIME as base64 in a text/plain body.
 	encoded := make([]byte, base64.StdEncoding.EncodedLen(len(message)))
 	base64.StdEncoding.Encode(encoded, message)
 	return s.graph(ctx, http.MethodPost, "/users/"+url.PathEscape(mailbox)+"/sendMail", plain(encoded), nil)

@@ -16,10 +16,10 @@ import (
 	"github.com/agentoranger/belvedere/internal/syslogtest"
 )
 
-// The log of a whole run reaches the collector that is set, as the file has
-// it: from the first line of the start, which waited until the settings
-// were read, to the line of the stop, under the name the installation is
-// reached by.
+// The log of a whole run reaches the configured collector exactly as the
+// log file holds it: from the first startup line, which waits until the
+// settings are read, to the shutdown line, under the host name of the
+// installation.
 func TestARunForwardsItsLog(t *testing.T) {
 	collector, err := syslogtest.Start("127.0.0.1:0", syslogtest.TCP)
 	if err != nil {
@@ -35,8 +35,8 @@ func TestARunForwardsItsLog(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// As main wires it: the log goes to its file and to the forwarder, which
-	// outlives the run.
+	// The same wiring as in main: the log goes to its file and to the
+	// forwarder, which outlives the run.
 	forward := audit.NewForwarder("belvedere", nil)
 	logs := &safeBuilder{}
 	logger := slog.New(slog.NewJSONHandler(io.MultiWriter(logs, forward), nil))

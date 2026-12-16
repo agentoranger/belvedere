@@ -13,23 +13,24 @@ import (
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
-// The errors a handler tells apart.
+// The errors that handlers distinguish.
 var (
-	// ErrNotFound is returned for whatever was asked for by its key and
-	// does not exist, or no longer counts.
+	// ErrNotFound is returned when a lookup by key finds no row, or finds a
+	// row that is no longer valid.
 	ErrNotFound = errors.New("not found")
 	// ErrStaleNDA is returned for a check-in that names an NDA version
-	// which is not the current one: the guest read a text since replaced.
+	// other than the current one: the guest read a text that has since been
+	// replaced.
 	ErrStaleNDA = errors.New("the NDA text was replaced")
 	// ErrUnanswered is returned for a check-in of a guest who was not asked
-	// the US person question and whose expected entry holds no answer, or
-	// is gone.
+	// the US person question and whose expected guest entry has no answer
+	// or no longer exists.
 	ErrUnanswered = errors.New("the US person question is not answered")
 	// ErrNotOpen is returned for a check-out of a visit that is not open,
-	// and to a kiosk for any visit it may not close.
+	// and to a kiosk for any visit it is not allowed to close.
 	ErrNotOpen = errors.New("the visit is not open")
-	// ErrUndo is returned for an undo that comes too late or from another
-	// kiosk than the one that checked the visit out.
+	// ErrUndo is returned for an undo that arrives too late, or from a kiosk
+	// other than the one that checked the visit out.
 	ErrUndo = errors.New("the check-out can no longer be undone")
 )
 
@@ -51,24 +52,25 @@ func (s *Store) tx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 
 // CheckIn stores a visit under the id the kiosk chose. The id is the visit's
 // key, so a retry after a dropped connection finds the visit already stored:
-// repeat says so, and nothing is written or read of what the first request
-// stored.
+// CheckIn then returns repeat as true, and neither writes anything nor reads
+// back what the first request stored.
 //
-// The detail's salt is made here. ndaVersion is the version the guest was
-// shown, and has to be the current one. expected is the id of the expected
-// guest the form was filled in from, or empty: that row is removed in the
-// transaction that stores the visit. Where a Host picked the person visited
-// for that guest and the guest names the same person, who was picked is
-// kept beside the visit, outside the record, for whoever tells them of the
-// arrival.
+// The salt of the detail is generated here. ndaVersion is the NDA version
+// the guest was shown, and it must be the current one. expected is the id of
+// the expected guest entry the form was filled in from, or empty; that row
+// is deleted in the same transaction that stores the visit. If a Host picked
+// the person visited for that guest, and the guest names the same person,
+// the picked person is stored beside the visit, outside the record, for the
+// notification of the arrival.
 //
-// answered says that the guest answered the US person question, and the
-// detail holds that answer. A guest who was not asked has the answer their
-// host gave ahead, which is the expected entry's and is read here, with the
-// visit: without one the check-in is ErrUnanswered and nothing is stored.
-// A guest who gave no email address has the one the entry holds. Both are
-// given only to the name the entry holds: a form whose name was typed over
-// is another guest's, who tapped the wrong line.
+// answered reports that the guest answered the US person question, and the
+// detail holds that answer. For a guest who was not asked, the answer is the
+// one the host entered in advance on the expected guest entry, which is read
+// here in the same transaction. If there is no such answer, CheckIn returns
+// ErrUnanswered and stores nothing. A guest who gave no email address gets
+// the address from the entry. Both values are taken from the entry only if
+// its name matches the name on the form: a form whose name was typed over
+// belongs to a different guest, who tapped the wrong line.
 func (s *Store) CheckIn(ctx context.Context, k Kiosk, d visit.Detail, ndaVersion int64, expected string, answered bool, now time.Time) (repeat bool, err error) {
 	err = s.tx(ctx, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM event
@@ -84,12 +86,14 @@ func (s *Store) CheckIn(ctx context.Context, k Kiosk, d visit.Detail, ndaVersion
 		if !current.Valid || current.Int64 != ndaVersion {
 			return ErrStaleNDA
 		}
-		// Whom the entry names as the person visited, and who entered it.
+		// The person visited as named by the entry, and the user who entered
+		// the entry.
 		var picked Person
 		var enteredBy string
 		if expected != "" || !answered {
-			// What the host entered ahead, for the guest the entry names. An
-			// entry that is gone, or is another name's, gives nothing.
+			// Read what the host entered in advance for this guest. An entry
+			// that no longer exists, or that has a different name, yields
+			// nothing.
 			var us sql.NullBool
 			var email sql.NullString
 			err := tx.QueryRowContext(ctx, `SELECT us_person, email, host, host_mail, host_upn, host_entra, entered_by
@@ -129,7 +133,7 @@ func (s *Store) CheckIn(ctx context.Context, k Kiosk, d visit.Detail, ndaVersion
 		if err != nil {
 			return err
 		}
-		// A person is picked where the entry holds more of them than a name.
+		// A person was picked if the entry holds more than a name for them.
 		if picked.Name == d.Host && picked != (Person{Name: picked.Name}) {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO visit_person (visit_id, name, mail, upn, entra, entered_by, at)
 				VALUES (?, ?, ?, ?, ?, ?, ?)`, d.VisitID, picked.Name, picked.Mail, picked.UPN, picked.Entra, enteredBy, formatTime(now)); err != nil {
@@ -144,7 +148,8 @@ func (s *Store) CheckIn(ctx context.Context, k Kiosk, d visit.Detail, ndaVersion
 		return nil
 	})
 	if at := formatTime(now); err == nil && !repeat {
-		// What the purge remembers stays the oldest of the kept details.
+		// Keep the purge's cached time no later than the oldest check-in
+		// among the stored details.
 		s.sweeping.Lock()
 		if s.kept > at {
 			s.kept = at
@@ -154,8 +159,8 @@ func (s *Store) CheckIn(ctx context.Context, k Kiosk, d visit.Detail, ndaVersion
 	return repeat, err
 }
 
-// OpenVisit is one line of the public check-out list. It holds nothing but
-// what that list may show.
+// OpenVisit is one line of the public check-out list. It holds only what that
+// list is allowed to show.
 type OpenVisit struct {
 	ID      string
 	First   string
@@ -163,18 +168,19 @@ type OpenVisit struct {
 	At      time.Time
 }
 
-// stands are the types of the events that say where a visit stands. They
-// are named, and not everything but the purge: an event of a visit that says
-// nothing about whether the guest left, as the purge does not, is not its
-// latest, and a type added later is no state until it is added here.
+// stands lists the event types that change a visit's state. The list is
+// explicit, not "every type except purge": an event that says nothing about
+// whether the guest left, as a purge event does not, is never a visit's
+// latest event, and a type added later does not affect a visit's state
+// until it is added here.
 const stands = `('check_in', 'check_out', 'check_out_undone', 'staff_check_out', 'auto_close')`
 
-// latestEvent is the subquery for a visit's state: its newest event of those
-// that say where it stands.
+// latestEvent is the subquery for a visit's state: the visit's newest
+// state-changing event.
 const latestEvent = `(SELECT MAX(x.seq) FROM event x WHERE x.visit_id = c.visit_id AND x.type IN ` + stands + `)`
 
-// isOpen is the condition of a visit whose latest event l leaves it open,
-// as EventType.Opens says it of an event.
+// isOpen is the condition on a visit whose latest event l leaves it open.
+// It matches EventType.Opens.
 const isOpen = `l.type IN ('check_in', 'check_out_undone')`
 
 // OpenVisits lists the visits that were checked in at the site since the
@@ -198,8 +204,8 @@ func (s *Store) OpenVisits(ctx context.Context, site string, since time.Time) ([
 	})
 }
 
-// latestIn reads a visit's check-in and the newest of its events that say
-// where it stands. A visit that was never checked in is ErrNotFound.
+// latestIn reads a visit's check-in event and its newest state-changing
+// event. For a visit that was never checked in it returns ErrNotFound.
 func latestIn(ctx context.Context, tx *sql.Tx, id string) (checkIn, latest visit.Event, err error) {
 	checkIn, err = scanEvent(tx.QueryRowContext(ctx, `SELECT `+eventColumns+` FROM event
 		WHERE visit_id = ? AND type = 'check_in'`, id))
@@ -215,9 +221,9 @@ func latestIn(ctx context.Context, tx *sql.Tx, id string) (checkIn, latest visit
 }
 
 // CheckOut closes a visit that is open at the kiosk's own site and was
-// checked in since the given time (the site's midnight). Anything else is
-// ErrNotOpen, whatever the reason, so that the kiosk learns nothing about
-// visits it may not see.
+// checked in since the given time (the site's midnight). In every other
+// case it returns ErrNotOpen, whatever the reason, so that the kiosk learns
+// nothing about visits it is not allowed to see.
 func (s *Store) CheckOut(ctx context.Context, k Kiosk, id string, since, now time.Time) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		checkIn, latest, err := latestIn(ctx, tx, id)
@@ -237,8 +243,9 @@ func (s *Store) CheckOut(ctx context.Context, k Kiosk, id string, since, now tim
 	})
 }
 
-// UndoCheckOut reopens a visit, for a wrong tap: only from the kiosk that
-// checked it out, and only within UndoWindow of that check-out.
+// UndoCheckOut reopens a visit after a mistaken tap. Only the kiosk that
+// checked the visit out can undo it, and only within UndoWindow of the
+// check-out.
 func (s *Store) UndoCheckOut(ctx context.Context, k Kiosk, id string, now time.Time) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		_, latest, err := latestIn(ctx, tx, id)
@@ -259,10 +266,10 @@ func (s *Store) UndoCheckOut(ctx context.Context, k Kiosk, id string, now time.T
 }
 
 // StaffCheckOut closes an open visit from the staff pages, for a guest who
-// left without the tablet. The event names no kiosk. A visit that is not
-// open is ErrNotOpen. One that never was is ErrNotFound, and so is one of a
-// site the user does not reach, whatever its state: to that user it is no
-// visit.
+// left without using the tablet. The event names no kiosk. A visit that is
+// not open returns ErrNotOpen. A visit that does not exist returns
+// ErrNotFound, and so does a visit at a site the user has no access to,
+// whatever its state: for that user the visit does not exist.
 func (s *Store) StaffCheckOut(ctx context.Context, id string, by User, now time.Time) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		checkIn, latest, err := latestIn(ctx, tx, id)
@@ -282,7 +289,7 @@ func (s *Store) StaffCheckOut(ctx context.Context, id string, by User, now time.
 	})
 }
 
-// Day is a site's day in three numbers.
+// Day holds three counts for a site's current day.
 type Day struct {
 	Visits   int // checked in since the site's midnight
 	Open     int // of those, still on site
@@ -290,8 +297,8 @@ type Day struct {
 }
 
 // Today counts a site's day: the visits checked in since the given time (the
-// site's midnight), those of them still open, and the guests expected on the
-// day, which is the site's date as text.
+// site's midnight), how many of them are still open, and the guests expected
+// on day, which is the site's date as text.
 func (s *Store) Today(ctx context.Context, site string, since time.Time, day string) (Day, error) {
 	var d Day
 	err := s.read.QueryRowContext(ctx, `SELECT
@@ -309,31 +316,31 @@ const stillOpen = `
 	JOIN event l ON l.seq = ` + latestEvent + `
 	WHERE c.type = 'check_in' AND c.site = ? AND c.at < ? AND ` + isOpen
 
-// openBefore looks through all of a site's visits, and openSince through
-// the visits an event was written for after a given one: it starts from
-// those events, so it is as short as they are few.
+// openBefore scans all of a site's visits. openSince scans only the visits
+// that have an event after a given sequence number: it starts from those
+// events, so its cost grows only with their number.
 const (
 	openBefore = `SELECT c.visit_id FROM event c` + stillOpen + ` ORDER BY c.seq`
 	openSince  = `SELECT c.visit_id FROM event n
 	CROSS JOIN event c ON c.visit_id = n.visit_id` + stillOpen + ` AND n.seq > ? GROUP BY c.seq`
 )
 
-// swept is how far a site's visits were looked through for the close at
-// midnight: up to which event, and for which midnight.
+// swept records how far a site's visits were scanned for the midnight
+// auto-close: up to which event, and for which midnight.
 type swept struct {
 	before time.Time
 	seq    int64
 }
 
 // AutoClose closes every visit of a site that was checked in before the
-// given time (the site's midnight) and is still open, and returns how many.
-// It is written as "bring the state up to now": run twice, or a day late, it
-// closes what is still open and nothing else.
+// given time (the site's midnight) and is still open, and returns the number
+// closed. It brings the state up to date and is idempotent: run twice, or a
+// day late, it closes what is still open and nothing else.
 //
-// It is asked every minute, so it looks on the read pool and takes the one
-// write connection only when there is a visit to close. Once it has looked
-// through all of a site's visits for a midnight, it looks only at the visits
-// an event was written for since: nothing else can have opened again.
+// It runs every minute, so it queries the read pool and takes the single
+// write connection only when there is a visit to close. Once it has scanned
+// all of a site's visits for a given midnight, it scans only the visits that
+// have had an event since then: no other visit can have reopened.
 func (s *Store) AutoClose(ctx context.Context, site string, before, now time.Time) (int, error) {
 	var head int64
 	if err := s.read.QueryRowContext(ctx, "SELECT COALESCE(MAX(seq), 0) FROM event").Scan(&head); err != nil {
@@ -356,8 +363,8 @@ func (s *Store) AutoClose(ctx context.Context, site string, before, now time.Tim
 	closed := 0
 	if len(due) > 0 {
 		err = s.tx(ctx, func(tx *sql.Tx) error {
-			// Asked again inside the transaction: a guest may have checked out
-			// between the look and the write.
+			// Query again inside the transaction: a guest may have checked
+			// out between the read and the write.
 			ids, err := queryIDs(ctx, tx, query, args...)
 			if err != nil {
 				return err
@@ -382,25 +389,25 @@ func (s *Store) AutoClose(ctx context.Context, site string, before, now time.Tim
 	return closed, nil
 }
 
-// purgeDue selects the visits whose details are still there and that were
-// checked in before a time. It starts from the details, of which there are
-// only as many as the retention period keeps, and not from the check-ins,
-// of which there are as many as the record is long.
+// purgeDue selects the visits that still have stored details and were
+// checked in before a given time. It starts from the details, which hold
+// only the visits within the retention period, and not from the check-in
+// events, whose number grows with the whole record.
 const purgeDue = `SELECT c.visit_id, c.site FROM visitor_detail d
 	CROSS JOIN event c ON c.visit_id = d.visit_id AND c.type = 'check_in'
 	WHERE c.at < ? ORDER BY c.seq`
 
-// oldestKept is the check-in time of the oldest visit whose details are
-// still there. It starts from the details, as purgeDue does.
+// oldestKept selects the check-in time of the oldest visit that still has
+// stored details. Like purgeDue, it starts from the details.
 const oldestKept = `SELECT MIN(c.at) FROM visitor_detail d
 	CROSS JOIN event c ON c.visit_id = d.visit_id AND c.type = 'check_in'`
 
-// due says whether details are kept of a visit checked in before the given
-// time. It reads the details once and remembers the oldest check-in among
-// them, so that the look of every minute reads nothing until that visit is
-// due: a check-in is newer, and one that is not lowers what is remembered.
-// What it remembers is never later than the oldest, so the worst it does is
-// read once more.
+// due reports whether details are stored for any visit checked in before
+// the given time. It queries the details once and caches the oldest
+// check-in time among them, so that the per-minute job reads nothing until
+// that visit is due. A new check-in is normally newer; one that is not
+// lowers the cached time (see CheckIn). The cached time is never later than
+// the true oldest, so the worst case is one extra query.
 func (s *Store) due(ctx context.Context, before string) (bool, error) {
 	s.sweeping.Lock()
 	kept := s.kept
@@ -418,21 +425,21 @@ func (s *Store) due(ctx context.Context, before string) (bool, error) {
 	return oldest.Valid && oldest.String < before, nil
 }
 
-// Purge deletes the details of every visit checked in before the given time
-// and appends a purge event for each, in one transaction, and returns how
-// many. The chain stays whole and shows that a record existed and was purged
-// on schedule.
+// Purge deletes the details of every visit checked in before the given time,
+// appends a purge event for each in the same transaction, and returns the
+// number purged. The hash chain stays intact and shows that a record existed
+// and was purged on schedule.
 //
-// After a purge the write-ahead log is emptied, so that the file beside the
-// database does not keep the rows as they were. The checkpoint that does
-// this waits for readers, and check-ins wait behind it, so it runs only when
-// it is owed: after a purge, after a checkpoint that a reader held up, and
-// once after the service starts.
+// After a purge the write-ahead log is emptied, so that the WAL file beside
+// the database does not keep copies of the deleted rows. The checkpoint that
+// does this waits for readers, and check-ins wait behind it, so it runs only
+// when it is owed: after a purge, after a checkpoint that a reader blocked,
+// and once after the service starts.
 //
-// Purge is called every minute. It looks on the read pool, reads the details
-// only when the oldest of them is due, and opens its transaction only when
-// there is something to purge. In a minute with nothing to purge and no
-// checkpoint owed, it asks nothing of the write connection.
+// Purge runs every minute. It queries the read pool, reads the details only
+// when the oldest of them is due, and opens a transaction only when there is
+// something to purge. In a minute with nothing to purge and no checkpoint
+// owed, it does not use the write connection.
 func (s *Store) Purge(ctx context.Context, before, now time.Time) (int, error) {
 	purged := 0
 	due, err := s.due(ctx, formatTime(before))
@@ -465,7 +472,7 @@ func (s *Store) Purge(ctx context.Context, before, now time.Time) (int, error) {
 			return nil
 		})
 		if err != nil {
-			// What was counted went with the transaction.
+			// The transaction was rolled back, so nothing was purged.
 			return 0, err
 		}
 	}
@@ -478,7 +485,7 @@ func (s *Store) Purge(ctx context.Context, before, now time.Time) (int, error) {
 	}
 	heldUp, err := s.checkpoint(ctx)
 	if err == nil && heldUp {
-		// The checkpoint stays owed, and the next minute tries again.
+		// The checkpoint is still owed; the next run retries it.
 		err = errors.New("a reader held it up")
 	}
 	if err != nil {
@@ -492,13 +499,14 @@ func queryIDs(ctx context.Context, tx queryer, query string, args ...any) ([]str
 	return collect(rows, err, scanText)
 }
 
-// State is where a visit stands. The staff pages and the export have their
-// own words for each.
+// State is a visit's current state. The staff pages and the export each have
+// their own labels for the states.
 type State string
 
-// The states. A visit closed by the service, at midnight or with its site,
-// or by staff for a guest who left without the tablet, is never shown as a
-// guest's own check-out, so that the access log stays honest.
+// The states. A visit closed by the service (at midnight, or when its site
+// is removed) or by staff (for a guest who left without using the tablet) is
+// never shown as the guest's own check-out, so that the access log stays
+// accurate.
 const (
 	StateOpen           State = "open"
 	StateCheckedOut     State = "checked out"
@@ -596,8 +604,8 @@ func (s *Store) Visits(ctx context.Context, f Filter) ([]Visit, error) {
 	return collect(rows, err, scanVisit)
 }
 
-// visitsQuery is a search as the database is asked it, apart from the asking
-// so that a test can read how SQLite goes about it.
+// visitsQuery builds the SQL for a search separately from running it, so
+// that a test can inspect SQLite's query plan.
 func visitsQuery(f Filter) (string, []any) {
 	query := `SELECT ` + visitColumns + visitFrom
 	var args []any
@@ -609,13 +617,13 @@ func visitsQuery(f Filter) (string, []any) {
 		query += " AND c.at < ?"
 		args = append(args, formatTime(f.To))
 	}
-	// The newest first is the order of the two indexes of check-ins by time,
-	// so a page of the newest visits is read from the newest check-in back
-	// until it is full, and nothing is sorted: a site's own index where one
-	// site is asked for, and the index of every site's otherwise. Several
-	// sites have no index that holds their visits in one order, and SQLite
-	// would sort every visit of theirs to show a page: the plus sign keeps
-	// it to the index of every site.
+	// Newest first is the order of the two indexes on check-ins by time, so
+	// a page of the newest visits is read backwards from the newest check-in
+	// until the page is full, without a sort. The per-site index is used
+	// when one site is requested, and the all-sites index otherwise. No
+	// index holds the visits of several sites in one order, so SQLite would
+	// sort all their visits to show one page; the unary plus on c.site makes
+	// it use the all-sites index instead.
 	if f.Site != "" {
 		query += " AND c.site = ?"
 		args = append(args, f.Site)
@@ -635,7 +643,8 @@ func visitsQuery(f Filter) (string, []any) {
 		args = append(args, sites...)
 	}
 	if q := strings.TrimSpace(f.Query); q != "" {
-		// The guest's text is matched as text: its own % and _ are escaped.
+		// The search text is matched literally: any % and _ in it are
+		// escaped.
 		like := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q) + "%"
 		query += ` AND (d.name LIKE ? ESCAPE '\' OR d.company LIKE ? ESCAPE '\' OR d.host LIKE ? ESCAPE '\')`
 		args = append(args, like, like, like)
@@ -662,7 +671,7 @@ type Record struct {
 	Events []visit.Event
 }
 
-// Visit returns one visit as it stands now, or ErrNotFound.
+// Visit returns one visit in its current state, or ErrNotFound.
 func (s *Store) Visit(ctx context.Context, id string) (Visit, error) {
 	v, err := scanVisit(s.read.QueryRowContext(ctx,
 		`SELECT `+visitColumns+visitFrom+` AND c.visit_id = ?`, id))
@@ -672,16 +681,16 @@ func (s *Store) Visit(ctx context.Context, id string) (Visit, error) {
 	return v, err
 }
 
-// Change is an event of the record that made a visit, changed how it
-// stands, or removed its details.
+// Change is an event in the record that created a visit, changed its state,
+// or removed its details.
 type Change struct {
-	// Seq is the event's place in the record.
+	// Seq is the event's position in the record.
 	Seq     int64
 	VisitID string
 }
 
-// Changes lists the changes of visits after a place in the record, in its
-// order, at most so many.
+// Changes lists the changes to visits after the given position in the
+// record, in record order, and returns at most most of them.
 func (s *Store) Changes(ctx context.Context, after int64, most int) ([]Change, error) {
 	rows, err := s.read.QueryContext(ctx, `SELECT seq, visit_id FROM event
 		WHERE seq > ? AND visit_id IS NOT NULL AND (type IN `+stands+` OR type = 'purge') ORDER BY seq LIMIT ?`, after, most)

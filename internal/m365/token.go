@@ -19,24 +19,25 @@ import (
 	"time"
 )
 
-// AssertionType is what a token request calls the proof Assertion signs.
+// AssertionType is the client_assertion_type value of a token request that
+// carries an assertion from Assertion.
 const AssertionType = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 
-// The most that is read of one answer.
+// maxAnswer is the maximum number of bytes read from one response.
 const maxAnswer = 4 << 20
 
-// How long before its end a token is no longer used: a call that starts
-// with it should end with it.
+// tokenMargin is how long before its expiry a token stops being used, so
+// that a call started with a token can finish before the token expires.
 const tokenMargin = 5 * time.Minute
 
 func encode(b []byte) string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-// Assertion signs the proof that takes the place of a client secret: a
-// statement, good for five minutes and for the one token endpoint named,
-// that whoever sends it holds the key of a certificate the registration was
-// given. A sign-in redeems its code with one.
+// Assertion signs a client assertion, which replaces a client secret. It
+// states that the sender holds the key of a certificate uploaded to the
+// registration, and is valid for five minutes and only for the named token
+// endpoint (audience). A sign-in uses one to redeem its authorization code.
 func (s *Service) Assertion(audience string) (string, error) {
 	s.mu.Lock()
 	settings, current := s.settings, s.current
@@ -47,8 +48,8 @@ func (s *Service) Assertion(audience string) (string, error) {
 	return assert(current, settings.ClientID, audience, s.now())
 }
 
-// assert writes the statement as a JWT signed PS256, with the certificate
-// named by its SHA-256 thumbprint, which is how Entra ID asks for it.
+// assert writes the assertion as a JWT signed with PS256 and identifies the
+// certificate by its SHA-256 thumbprint, as Entra ID requires.
 func assert(c *credential, client, audience string, now time.Time) (string, error) {
 	thumbprint := sha256.Sum256(c.cert.Raw)
 	header, err := json.Marshal(map[string]string{"alg": "PS256", "typ": "JWT", "x5t#S256": encode(thumbprint[:])})
@@ -57,7 +58,8 @@ func assert(c *credential, client, audience string, now time.Time) (string, erro
 	}
 	claims, err := json.Marshal(map[string]any{
 		"aud": audience, "iss": client, "sub": client, "jti": rand.Text(),
-		// A minute back, against a clock that runs ahead of Microsoft's.
+		// One minute in the past, in case the local clock runs ahead of
+		// Microsoft's.
 		"nbf": now.Add(-time.Minute).Unix(), "iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(),
 	})
 	if err != nil {
@@ -72,28 +74,29 @@ func assert(c *credential, client, audience string, now time.Time) (string, erro
 	return signed + "." + encode(signature), nil
 }
 
-// Grant is what Microsoft's last token said of the registration.
+// Grant describes the registration as seen in the last token from Microsoft.
 type Grant struct {
-	// At is when the token was given; zero while none was since the start or
-	// since the registration changed.
+	// At is when the token was issued. It is zero if no token has been
+	// issued since startup or since the registration changed.
 	At time.Time
-	// Permissions are the application permissions the token names, in order.
-	// Named is false where the token could not be read for them.
+	// Permissions are the application permissions in the token, sorted.
+	// Named is false if the token could not be parsed for them.
 	Permissions []string
 	Named       bool
 }
 
-// Grant returns what Microsoft's last token said of the registration.
+// Grant returns the registration's grant from the last token.
 func (s *Service) Grant() Grant {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.grant
 }
 
-// permissions reads the application permissions out of a token for Graph.
-// The token is Graph's to check, and nothing here trusts what it says: it
-// is read to tell an Administrator what the registration was granted,
-// which no call the registration is allowed to make would answer.
+// permissions reads the application permissions (roles claim) from a Graph
+// token. Graph validates the token, and nothing here trusts its contents.
+// It is read only to show an Administrator what the registration was
+// granted, because no call the registration is permitted to make returns
+// that.
 func permissions(token string) ([]string, bool) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
@@ -113,11 +116,10 @@ func permissions(token string) ([]string, bool) {
 	return claims.Roles, true
 }
 
-// Token returns a token for Microsoft Graph in the registration's own name,
-// asking for one where the last has ended. A certificate that waits to take
-// over is tried first, and takes over as soon as Microsoft gives a token
-// for it; until it is uploaded Microsoft refuses it, and the one in use
-// answers.
+// Token returns an app-only access token for Microsoft Graph, requesting a
+// new one if the cached token has expired. A pending certificate is tried
+// first and is promoted as soon as Microsoft issues a token for it. Until it
+// is uploaded Microsoft rejects it, and the current certificate is used.
 func (s *Service) Token(ctx context.Context) (string, error) {
 	s.mu.Lock()
 	settings, current, next, token := s.settings, s.current, s.next, s.token
@@ -148,8 +150,9 @@ func (s *Service) Token(ctx context.Context) (string, error) {
 	return s.keep(settings, token, life), nil
 }
 
-// Check asks Microsoft for a token now, whatever the last one's age, so
-// that an Administrator who changed the registration sees what came of it.
+// Check requests a new token immediately, regardless of the cached token's
+// age, so that an Administrator who changed the registration sees the
+// result.
 func (s *Service) Check(ctx context.Context) error {
 	s.forget()
 	_, err := s.Token(ctx)
@@ -162,8 +165,8 @@ func (s *Service) forget() {
 	s.mu.Unlock()
 }
 
-// keep holds a token for the calls that follow, unless the registration
-// changed while it was asked for.
+// keep caches a token for later calls, unless the registration changed
+// while the token was being requested.
 func (s *Service) keep(asked Settings, token string, life time.Duration) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -176,15 +179,15 @@ func (s *Service) keep(asked Settings, token string, life time.Duration) string 
 	return token
 }
 
-// ask trades a proof signed with one credential for a token.
+// ask requests a token with a client assertion signed by the credential.
 func (s *Service) ask(ctx context.Context, settings Settings, c *credential) (string, time.Duration, error) {
 	endpoint := settings.tokenURL()
 	assertion, err := assert(c, settings.ClientID, endpoint, s.now())
 	if err != nil {
 		return "", 0, err
 	}
-	// The permissions are the registration's own, granted in the tenant: the
-	// request names Graph and nothing narrower.
+	// The permissions are the application permissions granted in the
+	// tenant, so the scope is Graph's /.default and nothing narrower.
 	_, graph := settings.addresses()
 	resource, err := url.Parse(graph)
 	if err != nil {
@@ -218,9 +221,9 @@ func (s *Service) ask(ctx context.Context, settings Settings, c *credential) (st
 	return answer.Token, time.Duration(answer.Seconds) * time.Second, nil
 }
 
-// refusal sorts an answer that is not what was asked for: a 4xx is
-// Microsoft's refusal, with its reason, and anything else is Microsoft not
-// being there for now.
+// refusal classifies an error response. A 4xx other than 429 is a rejection
+// (*Refused) with its reason. Anything else, 429 Too Many Requests
+// included, means Microsoft is temporarily unavailable (ErrUnavailable).
 func refusal(status int, code, detail string) error {
 	detail, _, _ = strings.Cut(strings.TrimSpace(detail), "\n")
 	detail = strings.TrimSpace(detail)
@@ -229,19 +232,20 @@ func refusal(status int, code, detail string) error {
 	}
 	refused := &Refused{Status: status, Code: code, Detail: detail}
 	if status < 400 || status >= 500 || status == http.StatusTooManyRequests {
-		// In words alone: whoever asks whether Microsoft refused is not to
-		// find a refusal inside an outage.
+		// Wrap only the text, so that errors.As does not find a *Refused
+		// inside an outage error.
 		return unavailable(errors.New(refused.Error()))
 	}
 	return refused
 }
 
-// send makes one request and reads its answer, which is JSON or nothing.
+// send makes one request and decodes the response body, which is JSON or
+// empty.
 func (s *Service) send(request *http.Request, into any) (int, error) {
 	response, err := s.client.Do(request)
 	if err != nil {
-		// The error names the address asked, which can hold a person's name
-		// in the directory: what went wrong is kept, and the address is not.
+		// The error includes the request URL, which can contain a person's
+		// directory name. Keep the cause and drop the URL.
 		if asked, is := errors.AsType[*url.Error](err); is {
 			err = fmt.Errorf("%s: %w", asked.Op, asked.Err)
 		}
@@ -257,7 +261,8 @@ func (s *Service) send(request *http.Request, into any) (int, error) {
 	}
 	if body = bytes.TrimSpace(body); len(body) > 0 {
 		if err := json.Unmarshal(body, into); err != nil {
-			// A refusal says why in its status where its body says nothing.
+			// For an error response with an unreadable body, the status
+			// code alone gives the reason.
 			if response.StatusCode >= 400 {
 				return response.StatusCode, nil
 			}

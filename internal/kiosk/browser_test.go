@@ -2,10 +2,11 @@
 
 package kiosk
 
-// The kiosk page in a real browser: a headless Chromium loads the page from
-// the handlers and a guest's taps are played to it. Nothing else runs the
-// page's script, so this test is what proves the guest flow. It is behind a
-// build tag because it needs the browser, which the lab's builder has:
+// These tests run the kiosk page in a real browser: a headless Chromium
+// loads the page from the handlers, and the test simulates a guest's taps.
+// No other test runs the page's script, so these tests are the only proof
+// that the guest flow works. They are behind a build tag because they need
+// the browser, which the lab's builder has:
 //
 //	go test -tags browser -run InABrowser ./internal/kiosk
 
@@ -25,8 +26,8 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// browser is the driver with what only the kiosk page has: its screens and
-// its form.
+// browser is the driver plus helpers specific to the kiosk page: its
+// screens and its form.
 type browser struct {
 	*browsertest.Browser
 	t *testing.T
@@ -37,7 +38,7 @@ func startBrowser(t *testing.T) browser {
 	return browser{browsertest.Start(t), t}
 }
 
-// screen waits for one screen to be the one shown.
+// screen waits until the named screen is the only one shown.
 func (b browser) screen(name string) {
 	b.t.Helper()
 	b.Wait("the "+name+" screen",
@@ -45,7 +46,7 @@ func (b browser) screen(name string) {
 		5*time.Second)
 }
 
-// fill types into the About you form as a guest would, and continues.
+// fill types into the About you form as a guest would, and submits it.
 func (b browser) fill(name, company, host, purpose string) {
 	b.t.Helper()
 	fields := map[string]string{"name": name, "company": company, "host": host, "purpose": purpose}
@@ -60,8 +61,8 @@ func (b browser) fill(name, company, host, purpose string) {
 func TestInABrowser(t *testing.T) {
 	f := setup(t)
 	f.now = time.Now() // the page's requests are spread over real seconds
-	// asked counts what the page asks of the server once it is loaded: every
-	// request but its files and its look at the status route.
+	// asked counts the page's requests to the server after it has loaded:
+	// every request except static files and polls of the health route.
 	var asked atomic.Int64
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/healthz" && !strings.HasPrefix(r.URL.Path, "/static/") {
@@ -75,10 +76,10 @@ func TestInABrowser(t *testing.T) {
 	b.Cookie("__Host-kiosk", f.token, server.URL)
 	b.Open(server.URL + "/")
 	b.screen("welcome")
-	// The icons are drawn in the look: the fill inside one has the strength
-	// the theme gives it, which the library's own style attribute would have
-	// set had the content security policy let it, and the theme's colors
-	// are the page's.
+	// The icons use the look. The fill inside an icon has the opacity the
+	// theme sets (the library's own style attribute would set it, but the
+	// content security policy blocks style attributes), and the page uses
+	// the theme's colors.
 	if tint := b.Do(`getComputedStyle(document.querySelector('#welcome .icon [opacity]')).opacity`); tint != "0.15" {
 		t.Errorf("the fill inside an icon has the strength %v, want the theme's 0.15", tint)
 	}
@@ -93,9 +94,9 @@ func TestInABrowser(t *testing.T) {
 	if focused := b.Do(`document.activeElement.name`); focused != "name" {
 		t.Errorf("the About you screen puts the cursor in %v", focused)
 	}
-	// A tablet lying on its side in a browser's tab leaves the page some
-	// 620 pixels of height. The whole form is in them, with nothing to
-	// scroll to, and a field's optional mark stands on the line of its label.
+	// A tablet in landscape orientation leaves the page about 620 pixels of
+	// height in a browser tab. The whole form fits without scrolling, and a
+	// field's optional mark is on the same line as its label.
 	if err := b.Call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1280, "height": 620, "deviceScaleFactor": 1, "mobile": false}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +114,7 @@ func TestInABrowser(t *testing.T) {
 	if err := b.Call("Emulation.clearDeviceMetricsOverride", nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	// A form with nothing in it does not continue.
+	// An empty form cannot be submitted.
 	b.Do(`document.querySelector('#about form').requestSubmit()`)
 	time.Sleep(200 * time.Millisecond)
 	b.screen("about")
@@ -123,8 +124,9 @@ func TestInABrowser(t *testing.T) {
 		t.Errorf("agreeing as %q", who)
 	}
 	b.Wait("I agree to work: the text fits the screen", `!document.querySelector('#agree').disabled`, 3*time.Second)
-	// The budget for a change of screen: no request. The guest is at the
-	// third screen, and the server has heard nothing since the page.
+	// The request budget for a screen change is zero. The guest is on the
+	// third screen, and the server has received no request since the page
+	// loaded.
 	if n := asked.Load() - loaded; n != 0 {
 		t.Errorf("the page asked the server %d times between Welcome and the agreement", n)
 	}
@@ -138,8 +140,8 @@ func TestInABrowser(t *testing.T) {
 		t.Fatalf("stored: %+v, %v", visits, err)
 	}
 
-	// Done goes back to Welcome by itself (10 seconds, here 1), and nothing
-	// of the last guest is left in the form.
+	// Done returns to Welcome automatically (after 10 seconds, here 1), and
+	// none of the last guest's data is left in the form.
 	b.screen("welcome")
 	if left := b.Do(`[...document.querySelector('#about form').elements].map((e) => e.type === 'radio' ? (e.checked ? 'x' : '') : e.value).join('') + document.querySelector('#who').textContent`); left != "" {
 		t.Errorf("left in the form: %q", left)
@@ -167,8 +169,8 @@ func TestInABrowser(t *testing.T) {
 		t.Errorf("after the undo the visit is %s", visits[0].State)
 	}
 
-	// A screen with a guest's data on it starts over when nobody touches it
-	// (60 seconds, here 6).
+	// A screen with a guest's data on it resets when nobody touches it (after
+	// 60 seconds, here 6).
 	b.Click(`[data-go=about]`)
 	b.screen("about")
 	b.Do(`document.querySelector('#about form').elements.name.value = 'Left Behind'`)
@@ -179,8 +181,9 @@ func TestInABrowser(t *testing.T) {
 		t.Errorf("the idle reset left %q in the form", left)
 	}
 
-	// A new NDA text: the idle kiosk loads itself anew (the look is every 30
-	// seconds, here 3). The text is long, so I agree waits for its end.
+	// A new NDA text: the idle kiosk reloads itself (it polls every 30
+	// seconds, here 3). The text is long, so I agree stays disabled until
+	// the guest scrolls to its end.
 	long := strings.Repeat("Everything you see here is confidential.\n\n", 80)
 	if _, err := f.store.PublishNDA(t.Context(), long, "admin@example.com", f.now); err != nil {
 		t.Fatal(err)
@@ -201,9 +204,9 @@ func TestInABrowser(t *testing.T) {
 	b.Do(`document.querySelector('#nda').scrollTo(0, 1e6)`)
 	b.Wait("I agree to work after the scroll", `!document.querySelector('#agree').disabled`, 3*time.Second)
 
-	// The text is replaced while the guest reads: the check-in is refused,
-	// and the new text comes into the page with the guest still at the
-	// agreement and nothing typed lost.
+	// The text is replaced while the guest reads it: the check-in is
+	// rejected, and the new text is loaded into the page while the guest
+	// stays on the agreement and no typed data is lost.
 	if _, err := f.store.PublishNDA(t.Context(), "A third text.", "admin@example.com", f.now); err != nil {
 		t.Fatal(err)
 	}
@@ -224,8 +227,8 @@ func TestInABrowser(t *testing.T) {
 	}
 	b.screen("welcome")
 
-	// The text is replaced while a guest types: the page's own look brings
-	// it in (every 30 seconds, here 3), and the form keeps what it holds.
+	// The text is replaced while a guest types: the page's own poll loads it
+	// (every 30 seconds, here 3), and the form keeps its contents.
 	b.Click(`[data-go=about]`)
 	b.screen("about")
 	b.Do(`document.querySelector('#about form').elements.name.value = 'Half Typed'`)
@@ -238,9 +241,9 @@ func TestInABrowser(t *testing.T) {
 	}
 	b.Click(`#about [data-reset]`)
 
-	// A guest a host entered ahead of the visit: I am expected, a tap on the
-	// name, and the form is filled in. The guest answers the one question
-	// left and agrees, and the entry is used up.
+	// A guest whom a host entered before the visit taps I am expected, then
+	// the name, and the form is filled in. The guest answers the remaining
+	// question and agrees, and the expected guest entry is consumed.
 	f.expect("NYC", 0, "Ada Lovelace")
 	b.screen("welcome")
 	b.Click(`[data-go=about]`)
@@ -277,9 +280,9 @@ func TestInABrowser(t *testing.T) {
 	if left, err := f.store.ExpectedGuests(t.Context(), nil); err != nil || len(left) != 0 {
 		t.Errorf("still expected after the check-in: %+v, %v", left, err)
 	}
-	// A guest whose host answered the US person question ahead: a tap on the
-	// name leads straight to the agreement, and the visit has the host's
-	// answer. Back leads to the form, without the question.
+	// A guest whose host answered the US person question in advance: a tap
+	// on the name leads straight to the agreement, and the visit stores the
+	// host's answer. Back leads to the form, without the question.
 	f.expect("NYC", 0, "Grace Hopper", true)
 	b.screen("welcome")
 	b.Click(`[data-go=about]`)
@@ -314,7 +317,7 @@ func TestInABrowser(t *testing.T) {
 	}
 	b.Click(`#about [data-reset]`)
 
-	// With nobody expected, the list says so and the way back is the form.
+	// With nobody expected, the list says so, and Back returns to the form.
 	b.screen("welcome")
 	b.Click(`[data-go=about]`)
 	b.screen("about")
@@ -325,9 +328,9 @@ func TestInABrowser(t *testing.T) {
 	b.screen("about")
 	b.Click(`#about [data-reset]`)
 
-	// The names the page suggests came with the page. One that is an hour
-	// old loads itself anew while it is idle on Welcome, and has the names
-	// of the directory's last read: here the page's clock is put ahead.
+	// The suggested names are part of the page. A page that is an hour old
+	// reloads itself while it is idle on Welcome, and then has the names
+	// from the latest directory sync. Here the page's clock is moved ahead.
 	if n := b.Do(`document.querySelectorAll('#hosts option').length`); n != float64(0) {
 		t.Errorf("the page suggests %v names before any is known", n)
 	}
@@ -341,8 +344,9 @@ func TestInABrowser(t *testing.T) {
 		t.Errorf("the field suggests %v from the list %v", name, list)
 	}
 
-	// An Administrator names the organization and chooses another look: the
-	// idle kiosk loads itself anew, and has both (every 30 seconds, here 3).
+	// An Administrator sets the organization's name and chooses another
+	// look: the idle kiosk reloads itself and shows both (it polls every 30
+	// seconds, here 3).
 	if err := f.settings.SaveGeneral(t.Context(), "Example Aerospace", "", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +360,7 @@ func TestInABrowser(t *testing.T) {
 		t.Errorf("after the new look the accent is %v and an icon's fill %v", accent, tint)
 	}
 
-	// A revoked kiosk: the next request sends the page to the one that enrolls.
+	// A revoked kiosk: the next request sends the page to the enrollment page.
 	kiosks, err := f.store.Kiosks(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -374,15 +378,16 @@ func TestInABrowser(t *testing.T) {
 	}
 }
 
-// A tablet is enrolled through its own page, and stays enrolled however its
-// browser gets to the page afterwards.
+// A tablet enrolls through the enrollment page, and stays enrolled however
+// its browser reaches the page afterwards.
 func TestEnrollmentInABrowser(t *testing.T) {
 	f := setup(t)
 	f.now = time.Now()
 	server := httptest.NewTLSServer(f.handler)
 	t.Cleanup(server.Close)
-	// Another site, with a link to the kiosk: a message, a bookmark page, a
-	// search result. A host name and an address are two sites to a browser.
+	// Another site with a link to the kiosk, such as a message, a bookmark
+	// page or a search result. To a browser, a host name and an IP address
+	// are two different sites.
 	elsewhere := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		w.Write([]byte(`<!doctype html><title>Elsewhere</title><a href="` + server.URL + `/">The kiosk</a>`))
@@ -394,7 +399,7 @@ func TestEnrollmentInABrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := startBrowser(t)
-	// The kiosk's cookie, as the browser holds it.
+	// cookie returns the kiosk's cookie as stored in the browser.
 	cookie := func() string {
 		t.Helper()
 		var held struct {
@@ -410,7 +415,7 @@ func TestEnrollmentInABrowser(t *testing.T) {
 		}
 		return ""
 	}
-	// The public half of the key the browser made, as the form will send it.
+	// The public key the browser generated, as the form will send it.
 	key := `document.querySelector('input[name=key]')?.value`
 	b.Open(server.URL + "/")
 	b.Wait("the browser's key in the form", key+`.length === 44`, 5*time.Second)
@@ -423,15 +428,16 @@ func TestEnrollmentInABrowser(t *testing.T) {
 		t.Fatalf("the tablet that was enrolled: %+v, %v, with the key %s in the form", enrolled, err, sent)
 	}
 
-	// From another site: the cookie comes along, and the page is the kiosk's.
+	// From another site: the browser sends the cookie, and the kiosk page
+	// loads.
 	b.Open(strings.Replace(elsewhere.URL, "127.0.0.1", "localhost", 1) + "/")
 	b.Wait("the other site", `document.title === 'Elsewhere'`, 5*time.Second)
 	b.Click("a")
 	b.Wait("the kiosk's page, reached from another site", `document.title === 'Visitor check-in'`, 5*time.Second)
 	b.screen("welcome")
-	// The cookie is gone and the key is not: the browser asks for the cookie
-	// with a signature, and the page comes up as the same kiosk's. The token
-	// the tablet had has ended.
+	// The cookie is lost but the key is kept: the browser requests a new
+	// cookie with a signature, and the page loads as the same kiosk. The
+	// tablet's previous token is no longer valid.
 	if err := b.Call("Network.clearBrowserCookies", nil, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -455,9 +461,9 @@ func TestEnrollmentInABrowser(t *testing.T) {
 		t.Errorf("the token the tablet had before: %v", err)
 	}
 
-	// A revoked tablet's key gets it nothing. The page keeps the field for a
-	// code, and the browser makes another key for the next enrollment. The
-	// page's own minute between two tries is set aside here.
+	// A revoked tablet's key gets it no cookie. The page keeps the code
+	// field, and the browser generates a new key for the next enrollment.
+	// The test clears the page's one-minute wait between two attempts.
 	if err := f.store.RevokeKiosk(t.Context(), enrolled.ID, f.now); err != nil {
 		t.Fatal(err)
 	}

@@ -10,7 +10,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
-// Site is a site as it is stored: the zone by its name.
+// Site is a site as it is stored. Zone is the name of a time zone.
 type Site struct {
 	Code string
 	Name string
@@ -19,8 +19,8 @@ type Site struct {
 	DeskMail string
 }
 
-// ErrInUse is the answer for something that cannot go while something else
-// still needs it.
+// ErrInUse is returned for an attempt to remove something that something
+// else still depends on.
 var ErrInUse = errors.New("in use")
 
 // Sites returns the sites in the order they were added.
@@ -37,9 +37,9 @@ func (s *Store) Sites(ctx context.Context) ([]Site, error) {
 	return list, nil
 }
 
-// PutSite adds a site after the ones there are, or gives the site of that
-// code its new name, zone and front desk address and leaves its place as it
-// is.
+// PutSite adds a site after the existing ones. If a site with that code
+// exists, PutSite updates its name, zone and front desk address and keeps
+// its position.
 func (s *Store) PutSite(ctx context.Context, site Site) error {
 	_, err := s.write.ExecContext(ctx, `
 		INSERT INTO site (code, name, zone, desk_mail, position)
@@ -52,12 +52,13 @@ func (s *Store) PutSite(ctx context.Context, site Site) error {
 	return nil
 }
 
-// RemoveSite removes a site and what was only ever about its future: the
-// Hosts' assignment to it, its expected guests and the names its tablet
-// suggests. Its visits stay in the record under its code, and one that is
-// still open is closed here, by the system: midnight's close goes through
-// the sites there are, so it would stay open for good. A site that a tablet
-// is still registered at is ErrInUse: the tablet is revoked first.
+// RemoveSite removes a site and the data that only concerns its future: the
+// Hosts' assignments to it, its expected guests and the names its tablet
+// suggests. Its visits stay in the record under its code. A visit that is
+// still open is closed here by the system, because the midnight auto-close
+// runs only for existing sites and the visit would otherwise stay open
+// forever. For a site where a tablet is still registered, RemoveSite returns
+// ErrInUse: the tablet must be revoked first.
 func (s *Store) RemoveSite(ctx context.Context, code string, now time.Time) error {
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		var tablets int
@@ -79,7 +80,7 @@ func (s *Store) RemoveSite(ctx context.Context, code string, now time.Time) erro
 				return err
 			}
 		}
-		// Every time a row holds is before the year 9999.
+		// Every stored time is before the year 9999.
 		open, err := queryIDs(ctx, tx, openBefore, code, "9999")
 		if err != nil {
 			return err
@@ -115,8 +116,8 @@ func (s *Store) Settings(ctx context.Context) (map[string]string, error) {
 	return settings, rows.Err()
 }
 
-// PutSettings stores the given settings, all of them or none. An empty
-// value removes the setting: it is undecided again.
+// PutSettings stores the given settings in one transaction: all of them or
+// none. An empty value deletes the setting, so that it is unset again.
 func (s *Store) PutSettings(ctx context.Context, settings map[string]string) error {
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		for key, value := range settings {
@@ -140,9 +141,9 @@ func (s *Store) PutSettings(ctx context.Context, settings map[string]string) err
 	return nil
 }
 
-// carrySettings copies the sites and the settings into a database that was
-// just made: a reset clears the record and the people, and leaves the
-// installation set up as it was.
+// carrySettings copies the sites and the settings into a newly created
+// database: a reset clears the record and the people, and keeps the
+// installation's configuration.
 func (s *Store) carrySettings(ctx context.Context, fresh *Store) error {
 	sites, err := s.Sites(ctx)
 	if err != nil {

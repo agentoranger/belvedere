@@ -1,9 +1,10 @@
-// Package email sends this installation's messages. A message is written
-// once, as MIME with a plain part and an HTML part, and leaves one of two
-// ways: handed to Exchange Online through the registration with Microsoft
-// 365, or to an SMTP server. Which way, and from which address, is what an
-// Administrator sets on one page. Nothing here decides who is told what:
-// whoever has something to say hands over a letter and an address.
+// Package email sends this installation's email. A message is built once,
+// as MIME with a plain-text part and an HTML part, and is delivered in one
+// of two ways: submitted to Exchange Online through the Microsoft 365
+// registration, or to an SMTP server. An Administrator chooses the
+// delivery method and the From address on one page. This package does not
+// decide who is notified of what: the caller supplies a letter and an
+// address.
 package email
 
 import (
@@ -27,97 +28,99 @@ import (
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
-// The files of the settings, in the data directory. No snapshot of the
-// database carries them, and a restore or a reset leaves them as they are.
+// The settings files in the data directory. Database snapshots do not
+// include them, and a restore or a reset does not change them.
 const (
 	home         = "mail"
 	settingsFile = home + "/settings.json"
 	passwordFile = home + "/smtp-password"
 )
 
-// The ways a message leaves.
+// The delivery methods.
 const (
 	// Off sends nothing.
 	Off = ""
-	// Graph hands the message to Exchange Online, through the registration
-	// with Microsoft 365, to be sent as the mailbox the From address names.
+	// Graph submits the message to Exchange Online through the Microsoft
+	// 365 registration, to be sent as the mailbox in the From address.
 	Graph = "graph"
-	// SMTP hands it to a mail server.
+	// SMTP submits the message to a mail server.
 	SMTP = "smtp"
 )
 
-// What keeps the connection to an SMTP server from being read.
+// The encryption options for the SMTP connection.
 const (
-	// StartTLS begins in the clear and turns to TLS before anything is said,
-	// or sends nothing.
+	// StartTLS starts unencrypted and upgrades to TLS before any message
+	// data is sent. If the upgrade is not possible, nothing is sent.
 	StartTLS = "starttls"
-	// TLS is TLS from the first byte.
+	// TLS is implicit TLS from the first byte.
 	TLS = "tls"
-	// Plain is no encryption, for a relay that offers none.
+	// Plain is no encryption, for a relay that supports none.
 	Plain = "plain"
 )
 
-// The port each kind of connection has where none is entered.
+// usual is the default port of each encryption option, used when none is
+// entered.
 var usual = map[string]int{StartTLS: 587, TLS: 465, Plain: 25}
 
-// Usual returns the port a kind of connection has by default.
+// Usual returns the default port of an encryption option.
 func Usual(security string) int {
 	return usual[security]
 }
 
-// Settings is what the Notifications page stores of email, but for the
-// SMTP account's password.
+// Settings is the email configuration stored by the Notifications page,
+// except the SMTP password.
 type Settings struct {
 	Way string `json:"way"`
-	// From is the address every message is sent from. Through Microsoft 365
-	// it is the mailbox the registration may send as.
+	// From is the sender address of every message. With Microsoft 365
+	// delivery it is the mailbox the registration may send as.
 	From string `json:"from"`
-	// Host is the SMTP server, by the name its certificate carries.
+	// Host is the SMTP server's host name, as it appears in its certificate.
 	Host     string `json:"host"`
 	Port     int    `json:"port"`
 	Security string `json:"security"`
-	// CA is the authority that signed the server's certificate, as PEM,
-	// where it is none the system trusts.
+	// CA is the PEM certificate of the authority that signed the server's
+	// certificate, if the system does not trust that authority.
 	CA string `json:"ca"`
-	// User is the account the server asks for, or empty for a relay that
-	// knows this installation by its address.
+	// User is the SMTP username, or empty for a relay that authorizes this
+	// installation by its IP address.
 	User string `json:"user"`
-	// Alerts is the address that is told when the installation's alerts
-	// change, or empty where nobody is.
+	// Alerts is the address notified when the installation's alerts
+	// change, or empty if nobody is notified.
 	Alerts string `json:"alerts"`
-	// Teams is true where people are told in Teams as well, through the
-	// registration with Microsoft 365. It is kept here, with everything else
-	// of who is told how, and no message of this package depends on it.
+	// Teams is true if people are also notified in Teams, through the
+	// Microsoft 365 registration. It is stored here with the other
+	// notification settings. No message of this package depends on it.
 	Teams bool `json:"teams,omitempty"`
 }
 
-// Problem is why a setting an Administrator entered is not stored, in words
-// for the page.
+// Problem is a validation error for settings entered by an Administrator,
+// worded for display on the page.
 type Problem string
 
 func (p Problem) Error() string { return string(p) }
 
-// ErrOff is the answer to a message while email is off.
+// ErrOff is returned for a message sent while email is off.
 var ErrOff = errors.New("email is off")
 
-// Failure is a message that was not sent.
+// Failure describes a message that was not sent.
 type Failure struct {
-	// Recipient is true where the server refused this one message, or the
-	// address it is for, and takes the next: nothing is wrong with the way
-	// out. Where it is false, no message leaves until something is put right.
+	// Recipient is true if the server rejected only this message or its
+	// recipient and will accept the next one: the delivery path works. If
+	// false, no message can be sent until the problem is fixed.
 	Recipient bool
-	// Words say what happened, for an Administrator. They may hold what the
-	// server said, which may name the address, and are for a page alone.
+	// Words describes the failure for an Administrator. It may include the
+	// server's response, which may contain the recipient address, so it is
+	// shown only on a page.
 	Words string
-	// code is the server's number for its refusal, where it gave one, and
-	// plain the words without the server's own.
+	// code is the server's reply code, if it gave one, and plain is Words
+	// without the server's response text.
 	code  int
 	plain string
 	cause error
 }
 
-// Error is the failure for the log. Of a server's answer it holds the number
-// and never the words, which may name whom the message was for.
+// Error returns the failure for the log. For a server response it includes
+// the reply code and never the text, which may contain the recipient.
 func (f *Failure) Error() string {
 	switch {
 	case f.Recipient:
@@ -132,22 +135,23 @@ func (f *Failure) Error() string {
 
 func (f *Failure) Unwrap() error { return f.cause }
 
-// Options is what the service is made of.
+// Options configures a Service.
 type Options struct {
 	// Root is the data directory.
 	Root *os.Root
-	// M365 is the registration a message is handed to Exchange Online through.
+	// M365 is the registration used to submit messages to Exchange Online.
 	M365 *m365.Service
-	// Templates holds mail.html and mail.txt, the one layout of every message.
+	// Templates holds mail.html and mail.txt, the single layout of every
+	// message.
 	Templates fs.FS
-	// Look returns whose message it is and how it is dressed, asked at every
-	// message so that it follows the Appearance page.
+	// Look returns the sender's name and the message styling. It is called
+	// for every message, so that messages follow the Appearance page.
 	Look func() Look
-	// Now is the clock; the computer's when nil.
+	// Now is the clock. If nil, time.Now is used.
 	Now func() time.Time
 }
 
-// Service is email as it is set up.
+// Service holds the email configuration and sends messages.
 type Service struct {
 	root *os.Root
 	m365 *m365.Service
@@ -157,18 +161,18 @@ type Service struct {
 	html *htmltemplate.Template
 	text *texttemplate.Template
 
-	// fault is why the stored settings were not taken at startup, if they
-	// were not.
+	// fault is the error that prevented loading the stored settings at
+	// startup, or nil.
 	fault error
 
-	// saving is held by the one Save that writes.
+	// saving serializes calls to Save.
 	saving sync.Mutex
 
 	mu       sync.Mutex
 	settings Settings
 }
 
-// Open reads the stored settings, or starts with email off.
+// Open loads the stored settings, or starts with email off.
 func Open(o Options) (*Service, error) {
 	s := &Service{root: o.Root, m365: o.M365, look: o.Look, now: o.Now}
 	if s.look == nil {
@@ -200,8 +204,8 @@ func Open(o Options) (*Service, error) {
 		err = stored.check(s.HasPassword())
 	}
 	if err != nil {
-		// Settings that cannot be read or are not whole stop no start: email
-		// is off until an Administrator saves the page again.
+		// Unreadable or invalid settings do not prevent startup: email is
+		// off until an Administrator saves the page again.
 		s.fault = fmt.Errorf("email: %s: %w", settingsFile, err)
 		return s, nil
 	}
@@ -209,7 +213,8 @@ func Open(o Options) (*Service, error) {
 	return s, nil
 }
 
-// Fault is why the stored settings were not taken at startup, or nil.
+// Fault returns the error that prevented loading the stored settings at
+// startup, or nil.
 func (s *Service) Fault() error {
 	return s.fault
 }
@@ -226,7 +231,8 @@ func (s *Service) On() bool {
 	return s.Settings().Way != Off
 }
 
-// secret reads the one secret. Nothing outside this package gets it.
+// secret reads the SMTP password, the only secret. No function outside
+// this package returns it.
 func (s *Service) secret() string {
 	body, err := s.root.ReadFile(passwordFile)
 	if err != nil {
@@ -240,9 +246,9 @@ func (s *Service) HasPassword() bool {
 	return s.secret() != ""
 }
 
-// Save checks and stores the settings. The SMTP account's password is
-// stored when one is given, and the stored one stays when none is. Without
-// an account there is no password: one that was stored is removed.
+// Save validates and stores the settings. A non-empty password replaces
+// the stored one, and an empty password keeps it. Without a username there
+// is no password, and a stored one is removed.
 func (s *Service) Save(settings Settings, password string) error {
 	s.saving.Lock()
 	defer s.saving.Unlock()
@@ -250,8 +256,8 @@ func (s *Service) Save(settings Settings, password string) error {
 	if len(password) > 1024 || !utf8.ValidString(password) || strings.ContainsFunc(password, unicode.IsControl) {
 		return Problem("SMTP: Password must be a single line of at most 1,024 characters.")
 	}
-	// The authority's certificate is taken as it comes out of any tool, and
-	// stored as plain PEM.
+	// The CA certificate is accepted in whatever form a tool exports it,
+	// and stored as plain PEM.
 	if settings.CA != "" {
 		clean, _, err := certs.Authorities([]byte(settings.CA), s.now())
 		if err != nil {
@@ -262,7 +268,7 @@ func (s *Service) Save(settings Settings, password string) error {
 	if err := settings.check(password != "" || s.HasPassword()); err != nil {
 		return err
 	}
-	// Through Microsoft 365, there has to be something to go through.
+	// Microsoft 365 delivery requires a configured registration.
 	if settings.Way == Graph {
 		if _, _, ready := s.m365.Registration(); !ready {
 			return Problem("The Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page before selecting Microsoft 365 delivery.")
@@ -291,8 +297,7 @@ func (s *Service) Save(settings Settings, password string) error {
 	return nil
 }
 
-// tidy trims what was typed and fills in the connection and the port an
-// SMTP server has by default.
+// tidy trims the input and fills in the default encryption and port.
 func (s Settings) tidy() Settings {
 	for _, field := range []*string{&s.Way, &s.From, &s.Host, &s.Security, &s.CA, &s.User, &s.Alerts} {
 		*field = strings.TrimSpace(*field)
@@ -306,8 +311,8 @@ func (s Settings) tidy() Settings {
 	return s
 }
 
-// check says what is wrong with the settings. While email is off they may
-// be half filled in: only the way that is chosen has to be whole.
+// check validates the settings. While email is off, the fields may be
+// incomplete: only the selected delivery method must be complete.
 func (s Settings) check(hasPassword bool) error {
 	switch {
 	case len(s.From) > visit.MaxEmail || len(s.Host) > 253 || len(s.User) > 255:
@@ -350,10 +355,10 @@ func (s Settings) check(hasPassword bool) error {
 	return nil
 }
 
-// Send writes a letter to one address and sends it the way that is set.
-// It answers nil for a message the server took, ErrOff while email is off,
-// and otherwise a Failure, which says whether the next message is worth
-// trying.
+// Send builds a message from a letter for one address and sends it with
+// the configured delivery method. It returns nil if the server accepted the
+// message, ErrOff while email is off, and otherwise a Failure, which tells
+// whether the next message is worth trying.
 func (s *Service) Send(ctx context.Context, to string, letter Letter) error {
 	settings := s.Settings()
 	if settings.Way == Off {

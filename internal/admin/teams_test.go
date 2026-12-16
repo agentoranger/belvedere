@@ -12,9 +12,9 @@ import (
 	"github.com/agentoranger/belvedere/internal/store"
 )
 
-// Whether people are told in Teams is one choice on the Notifications page,
-// beside how email leaves. The test notification goes to whoever asks, and
-// its answer says which of the steps in Teams is still owed.
+// Teams notifications are one setting on the Notifications page, beside the
+// email delivery method. The test notification goes to the signed-in user,
+// and the response names any Teams setup step that is still missing.
 func TestPeopleAreToldInTeamsAsTheNotificationsPageSays(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
@@ -39,16 +39,17 @@ func TestPeopleAreToldInTeamsAsTheNotificationsPageSays(t *testing.T) {
 		t.Errorf("a test while Teams is off: %d %s", code, body)
 	}
 
-	// Turned on, with email off: the choice is kept by itself, and whoever
-	// tells people is woken.
+	// Teams turned on with email off: the Teams setting is saved on its
+	// own, and the notifier is woken.
 	code, body := post("/admin/notifications", session, url.Values{"teams": {"on"}})
 	if code != http.StatusOK || !f.mail.Settings().Teams || f.mail.On() || f.told != 1 || !strings.Contains(body, `name="teams" checked> Enable Teams notifications`) ||
 		!strings.Contains(body, `action="`+test+`"`) || strings.Contains(body, "app registration is not configured") || !strings.Contains(f.logs.String(), `"teams":true`) {
 		t.Fatalf("turning Teams on: %d, woken %d times, %+v: %s", code, f.told, f.mail.Settings(), body)
 	}
 
-	// The app is not installed for whoever asks: the answer says so, and the
-	// log has Microsoft's number and not its words.
+	// The app is not installed for the signed-in user: the response says
+	// so, and the log records Microsoft's status code but not its error
+	// text.
 	code, body = post(test, session, nil)
 	if code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Teams rejected the notification. The Teams app is not installed for this account.`) {
 		t.Errorf("a test without the app: %d %s", code, body)
@@ -57,8 +58,8 @@ func TestPeopleAreToldInTeamsAsTheNotificationsPageSays(t *testing.T) {
 		strings.Contains(logs, "not authorized") || strings.Contains(logs, me.ID) {
 		t.Errorf("the log of a refused test: %s", logs)
 	}
-	// Installed, the notification arrives in the Teams of the account that
-	// is signed in.
+	// With the app installed, the notification arrives in Teams for the
+	// signed-in account.
 	f.provider.Installed = map[string]bool{me.UPN: true}
 	code, body = post(test, session, nil)
 	told := f.provider.Activities()
@@ -70,7 +71,7 @@ func TestPeopleAreToldInTeamsAsTheNotificationsPageSays(t *testing.T) {
 		got.Preview != "This is a test notification from Belvedere. Guest notifications appear here." {
 		t.Errorf("the test notification: %+v", got)
 	}
-	// Teams is busy, and then does not know the account.
+	// Teams is busy, and then does not find the account.
 	f.provider.Busy = true
 	if code, body := post(test, session, nil); code != http.StatusBadGateway || !strings.Contains(body, `role="alert">Microsoft did not respond. The test notification was not sent.`) {
 		t.Errorf("a test while Teams is busy: %d %s", code, body)
@@ -83,13 +84,14 @@ func TestPeopleAreToldInTeamsAsTheNotificationsPageSays(t *testing.T) {
 	if len(f.provider.Activities()) != 1 {
 		t.Errorf("a refused test arrived: %+v", f.provider.Activities())
 	}
-	// A local account is nobody in Teams.
+	// A local account has no identity in Teams.
 	f.local("boss", store.RoleAdministrator)
 	if code, body := post(test, f.as("boss"), nil); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">This account has no Entra ID or Active Directory identity`) {
 		t.Errorf("a test for a local account: %d %s", code, body)
 	}
 
-	// For how many people Teams refused a notification is on the page.
+	// The page shows the number of users for whom Teams rejected a
+	// notification.
 	for missed, want := range map[int]string{1: "Rejected by Teams in the last seven days: 1 user.", 3: "Rejected by Teams in the last seven days: 3 users."} {
 		f.missed = missed
 		if page := f.request("GET", "/admin/notifications", session, nil).Body.String(); !strings.Contains(page, want) {
@@ -97,13 +99,14 @@ func TestPeopleAreToldInTeamsAsTheNotificationsPageSays(t *testing.T) {
 		}
 	}
 
-	// A save without the choice turns Teams off, and the count goes with it.
+	// A save without the check box turns Teams off, and the page no longer
+	// shows the count.
 	if code, body := post("/admin/notifications", session, url.Values{}); code != http.StatusOK || f.mail.Settings().Teams || strings.Contains(body, "Teams rejected") || strings.Contains(body, test) {
 		t.Errorf("turning Teams off: %d %s", code, body)
 	}
 
-	// A cloud whose Teams address is not entered tells nobody, and the page
-	// says where that is put right.
+	// With no Teams endpoint entered for the cloud, no Teams notification
+	// is sent, and the page links to the page where it is fixed.
 	now := f.m365.Settings()
 	now.Teams = ""
 	if err := f.m365.Save(now); err != nil {
@@ -116,7 +119,8 @@ func TestPeopleAreToldInTeamsAsTheNotificationsPageSays(t *testing.T) {
 	}
 }
 
-// Without a registration the choice is kept and nobody is told.
+// Without an app registration the Teams setting is saved, but no Teams
+// notification is sent.
 func TestTeamsNeedsTheRegistration(t *testing.T) {
 	f := install(t, false)
 	f.local("boss", store.RoleAdministrator)
@@ -127,8 +131,9 @@ func TestTeamsNeedsTheRegistration(t *testing.T) {
 	}
 }
 
-// The Expected guests page says by which ways the person visited is told,
-// and an entry owes each way by itself.
+// The Expected Guests page says through which channels the person visited
+// is notified. Each channel tracks its pending notifications for an entry
+// separately.
 func TestAnEntrySaysByWhichWaysThePersonIsTold(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
@@ -167,7 +172,7 @@ func TestAnEntrySaysByWhichWaysThePersonIsTold(t *testing.T) {
 		for _, e := range list {
 			names = append(names, e.Name)
 		}
-		// Entries of one moment come in no order of their own.
+		// Entries with the same timestamp have no defined order.
 		slices.Sort(names)
 		return strings.Join(names, ", ")
 	}
@@ -178,7 +183,8 @@ func TestAnEntrySaysByWhichWaysThePersonIsTold(t *testing.T) {
 		}
 	}
 
-	// In Teams alone: whom Teams can name is told there, and nobody by email.
+	// Teams only: people with a Teams identity are notified there, and no
+	// one by email.
 	save(url.Values{"teams": {"on"}})
 	woken := f.told
 	for _, c := range []struct{ guest, visiting, said string }{
@@ -196,7 +202,7 @@ func TestAnEntrySaysByWhichWaysThePersonIsTold(t *testing.T) {
 		t.Errorf("in Teams alone the entries owe Teams %q and email %q, woken %d times", teams, mail, f.told-woken)
 	}
 
-	// Both ways: each reaches whom it can.
+	// Both channels: each channel notifies the people it can reach.
 	save(url.Values{"way": {"graph"}, "from": {"visitors@example.com"}, "teams": {"on"}})
 	for _, c := range []struct{ guest, visiting, said string }{
 		{"Fay Six", "Alan Turing", "Guest registered. Alan Turing is notified by email and in Teams now, and again when the guest checks in."},
@@ -212,9 +218,10 @@ func TestAnEntrySaysByWhichWaysThePersonIsTold(t *testing.T) {
 	}
 }
 
-// A person is found in Teams by what Entra ID calls them, and one that only
-// Active Directory knows by the user principal name it said, whatever the
-// name they sign in with.
+// Teams identifies a person by their Entra ID object ID. A person known only
+// to Active Directory is identified by the user principal name that the
+// directory returned, whatever name they sign in with, and where the
+// directory returned none, by a sign-in name that contains an "@".
 func TestWhoAPersonIsInTeams(t *testing.T) {
 	directory := store.Identity{Source: store.SourceLDAP, Subject: "guid-pat", SignIn: "pat", UPN: "pat@example.com"}
 	for want, identities := range map[string][]store.Identity{

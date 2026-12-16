@@ -29,7 +29,7 @@ import (
 
 var now = time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
 
-// issue makes a certificate. A nil parent makes a root.
+// issue creates a certificate. With a nil parent, it creates a root.
 func issue(t *testing.T, edit func(*x509.Certificate), parent *x509.Certificate, parentKey crypto.Signer, key crypto.Signer) *x509.Certificate {
 	t.Helper()
 	serial, _ := rand.Int(rand.Reader, big.NewInt(1<<62))
@@ -61,8 +61,8 @@ func ecKey(t *testing.T) *ecdsa.PrivateKey {
 	return key
 }
 
-// pki is a root, an authority under it, and a server's certificate under
-// that, with its key.
+// pki is a root CA, an issuing CA under it, and a server certificate issued
+// by that CA, with its key.
 type pki struct {
 	root, authority, leaf *x509.Certificate
 	authorityKey, key     *ecdsa.PrivateKey
@@ -103,8 +103,8 @@ func pkcs8(t *testing.T, key crypto.Signer) []byte {
 	return der
 }
 
-// wrap puts a key under a password the way OpenSSL does: PBES2, PBKDF2 with
-// HMAC-SHA256, AES-256-CBC.
+// wrap encrypts a key with a password the way OpenSSL does: PBES2, PBKDF2
+// with HMAC-SHA256, AES-256-CBC.
 func wrap(t *testing.T, key crypto.Signer, password string) []byte {
 	t.Helper()
 	plain := pkcs8(t, key)
@@ -174,9 +174,8 @@ func TestEveryFormACertificateComesIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// What a Windows export through OpenSSL looks like: bag attributes
-	// around every block, the chain before the certificate, and the line
-	// endings of the system that wrote it.
+	// A Windows export through OpenSSL: bag attributes around every block,
+	// the chain before the certificate, and Windows line endings.
 	windows := "\xef\xbb\xbfBag Attributes\r\n    localKeyID: 01 00 00 00\r\n    friendlyName: visitor\r\nsubject=CN = Example Issuing\r\nissuer=CN = Example Root\r\n" +
 		strings.ReplaceAll(string(certPEM(p.authority)), "\n", "\r\n") +
 		"Bag Attributes\r\n    localKeyID: 01 00 00 00\r\nsubject=CN = visitor.example.com\r\n" +
@@ -218,14 +217,14 @@ func TestEveryFormACertificateComesIn(t *testing.T) {
 		if !bundle.Leaf.Equal(p.leaf) || len(bundle.Chain) != test.chain || (test.chain == 1 && !bundle.Chain[0].Equal(p.authority)) || !p.key.Equal(bundle.Key) {
 			t.Errorf("%s: the certificate %s with a chain of %d", test.name, name(bundle.Leaf), len(bundle.Chain))
 		}
-		// What the web server is given is the same two files whatever came in.
+		// The web server gets the same two files, whatever the input.
 		cert, key, err := bundle.PEM()
 		if err != nil || !bytes.Equal(cert, certPEM(append([]*x509.Certificate{p.leaf}, bundle.Chain...)...)) || !bytes.Equal(key, keyPEM) || bytes.Contains(cert, []byte("\r")) {
 			t.Errorf("%s: written as\n%s%s, %v", test.name, cert, key, err)
 		}
 	}
 
-	// The key read back is the key, and the chain the chain.
+	// The key and the chain read back unchanged.
 	cert, key, _ := (&Bundle{Leaf: p.leaf, Chain: []*x509.Certificate{p.authority}, Key: p.key}).PEM()
 	if back, err := ReadKey(key); err != nil || !p.key.Equal(back) {
 		t.Errorf("the key read back: %v", err)
@@ -265,7 +264,7 @@ func TestWhatIsToldAboutACertificateThatIsTaken(t *testing.T) {
 	if got := notes(certPEM(soon, p.authority), keyPEM); !strings.Contains(got, "within 30 days") {
 		t.Errorf("ending soon: %s", got)
 	}
-	// A root that issued the certificate itself is its chain.
+	// A root that issued the certificate directly is kept as its chain.
 	rootKey := ecKey(t)
 	root := issue(t, func(c *x509.Certificate) {
 		c.Subject, c.IsCA, c.KeyUsage = pkix.Name{CommonName: "Small Root"}, true, x509.KeyUsageCertSign
@@ -381,7 +380,7 @@ func TestWhatAnInstallationMakesForItself(t *testing.T) {
 		leaf.NotAfter.Sub(now) < 700*24*time.Hour || leaf.Subject.CommonName != "visitor.example.com" {
 		t.Errorf("the self-signed certificate: %+v", Describe(leaf, nil))
 	}
-	// It is a certificate this package would take as an upload.
+	// This package accepts the certificate as an upload.
 	cert, key, _ := bundle.PEM()
 	if _, notes, err := Parse([][]byte{cert, key}, "", now); err != nil || len(notes) != 0 {
 		t.Errorf("uploaded again: %v %v", notes, err)
@@ -392,8 +391,8 @@ func TestWhatAnInstallationMakesForItself(t *testing.T) {
 		}
 	}
 
-	// What it proves itself with elsewhere: an RSA key, as Entra ID asks, in
-	// a certificate that names the application and no host.
+	// The credential for authenticating elsewhere: an RSA key, as Entra ID
+	// requires, in a certificate that names the application and no host.
 	proof, err := Credential(now)
 	if err != nil {
 		t.Fatal(err)
@@ -403,7 +402,8 @@ func TestWhatAnInstallationMakesForItself(t *testing.T) {
 		t.Errorf("the credential: %+v", Describe(leaf, nil))
 	}
 
-	// A request: the authority signs it, and its answer joins the key.
+	// A signing request: the CA signs it, and Pair combines the issued
+	// certificate with the key.
 	p := newPKI(t)
 	for _, kind := range []string{KeyECDSA, KeyRSA} {
 		key, text, err := Request([]string{"visitor.example.com", "192.0.2.5"}, "Example Aerospace", kind)
@@ -419,12 +419,13 @@ func TestWhatAnInstallationMakesForItself(t *testing.T) {
 		signed := issue(t, func(c *x509.Certificate) {
 			c.Subject, c.DNSNames, c.IPAddresses = request.Subject, request.DNSNames, request.IPAddresses
 		}, p.authority, p.authorityKey, key)
-		// The authority answers with its chain, in PKCS #7's order or any other.
+		// The CA returns the certificate with its chain, in PKCS #7 order
+		// or any other.
 		bundle, _, err := Pair([][]byte{certPEM(p.authority, signed)}, key, now)
 		if err != nil || !bundle.Leaf.Equal(signed) || len(bundle.Chain) != 1 {
 			t.Errorf("the %s answer joined: %v", kind, err)
 		}
-		// Another request's answer is not this one's.
+		// A certificate issued for another request does not match.
 		if _, _, err := Pair([][]byte{certPEM(p.leaf, p.authority)}, key, now); !strings.Contains(problem(err), "matches the CSR") {
 			t.Errorf("another certificate for the %s request: %v", kind, err)
 		}
@@ -441,8 +442,8 @@ func TestWhatRootReadsIsPEMAlone(t *testing.T) {
 	if err != nil || !bundle.Leaf.Equal(p.leaf) {
 		t.Fatalf("a certificate and its key in one file: %v", err)
 	}
-	// A PKCS #12 file names how many rounds opening it takes, and DER and
-	// bare base64 are an upload's forms: none of them is read here.
+	// A PKCS #12 file sets its own iteration count for decryption, and DER
+	// and bare base64 are upload formats only: Handed reads none of them.
 	pfx, _ := pkcs12.Passwordless.Encode(p.key, p.leaf, nil, "")
 	for name, file := range map[string][]byte{
 		"a PKCS #12 file":             pfx,

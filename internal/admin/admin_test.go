@@ -35,21 +35,20 @@ import (
 )
 
 // The handler tests run the routes behind the real middleware, against a
-// real database in a temporary file and a stand-in for Entra ID and its
-// tenant.
+// real database in a temporary file and a fake Entra ID with its tenant.
 
 const (
 	origin  = "https://visitor.example.com"
 	version = "v1.2.3-abc1234"
-	// The stand-in's tenant, the one registration in it, and the two groups
-	// of the tenant whose people may sign in.
+	// The fake provider's tenant, its single app registration, and the two
+	// tenant groups whose members may sign in.
 	tenantID   = "7e57ab1e-0000-4000-8000-000000000001"
 	clientID   = "7e57ab1e-0000-4000-8000-000000000002"
 	adminGroup = "7e57ab1e-0000-4000-8000-00000000000a"
 	hostGroup  = "7e57ab1e-0000-4000-8000-00000000000b"
 )
 
-// noon in New York on the test's day.
+// start is noon in New York on the test day.
 var start = time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
 
 type fixture struct {
@@ -71,38 +70,40 @@ type fixture struct {
 	kiosk    store.Kiosk
 	nda      store.NDA
 
-	// dir is the data directory. A stand-in takes the place of every
-	// program the backups start: programs lists what was started, and
-	// copyFails is what the copies answer with.
+	// dir is the data directory. A fake replaces every program the backups
+	// start: programs records each start, and copyFails is the error each
+	// copy returns.
 	dir       string
 	backups   *backup.Service
 	programs  []string
 	copyFails error
-	// told counts how often whoever tells people was woken, and missed is
-	// for how many people it says Teams refused a notification.
+	// told counts how often the notifier was woken, and missed is the number
+	// of people for whom it reports that Teams rejected a notification.
 	told, missed int
-	// restarts counts how often the service was asked to restart.
+	// restarts counts how often a service restart was requested.
 	restarts int
-	// settings are what an Administrator set: two sites, the address, a year.
+	// settings are those saved by an Administrator: two sites, the base URL,
+	// and a retention of one year.
 	settings *settings.Live
-	// system is what is asked of root's run, and answers the folder a test
-	// writes root's answers in.
+	// system is the service's side of the hand-over to root's per-minute
+	// job, and answers is the folder where a test writes that job's
+	// responses.
 	system  *system.Desk
 	answers string
-	// addresses counts the addresses the password sign-ins came from.
+	// addresses counts the client addresses that password sign-ins used.
 	addresses int
 }
 
-// setup is an installation whose registration with Microsoft 365 is set up
-// and whose Entra ID is on.
+// setup returns an installation whose Microsoft 365 app registration is
+// configured and whose Entra ID sign-in is enabled.
 func setup(t *testing.T) *fixture {
 	t.Helper()
 	return install(t, true)
 }
 
-// install is an installation as setup makes it, or, not registered, one that
-// knows nothing of Microsoft 365 yet: no registration, no certificate, and
-// Entra ID off.
+// install returns an installation as setup does, or, when registered is
+// false, one with no Microsoft 365 configuration yet: no registration, no
+// certificate, and Entra ID disabled.
 func install(t *testing.T, registered bool) *fixture {
 	t.Helper()
 	ctx := t.Context()
@@ -116,9 +117,9 @@ func install(t *testing.T, registered bool) *fixture {
 	t.Cleanup(func() { s.Close() })
 	f.store = s
 
-	// The tenant: the registration holds the certificate of the key this
-	// installation has, and the two permissions the reads of a group take.
-	// Whoever signs in is in the Administrators' group.
+	// The tenant: the app registration holds the certificate for this
+	// installation's key and the two permissions that group reads require.
+	// The user who signs in is in the Administrators group.
 	f.provider, err = oidctest.New(tenantID, clientID, origin+"/admin/callback")
 	if err != nil {
 		t.Fatal(err)
@@ -156,8 +157,9 @@ func install(t *testing.T, registered bool) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The registration with Microsoft 365 is set up, in a cloud of the
-	// stand-in's two addresses, and Entra ID is on with the two groups.
+	// When registered, the Microsoft 365 registration is configured in a
+	// cloud at the fake provider's addresses, and Entra ID is enabled
+	// with the two groups.
 	if registered {
 		if err := os.Mkdir(filepath.Join(f.dir, "m365"), 0o700); err != nil {
 			t.Fatal(err)
@@ -201,7 +203,8 @@ func install(t *testing.T, registered bool) *fixture {
 	if f.system, err = system.Open(root, f.answers); err != nil {
 		t.Fatal(err)
 	}
-	// Email, off, in the organization's name and colors as main wires it.
+	// Email, disabled, with the organization's name and colors, wired as
+	// main wires it.
 	f.mail, err = email.Open(email.Options{Root: root, M365: f.m365, Templates: templates, Now: func() time.Time { return f.now }, Look: func() email.Look {
 		now := f.settings.Get()
 		return email.Look{Organization: now.Organization, Accent: now.Theme.Light.Accent, Logo: library.Read(media.Logo, email.MaxLogo)}
@@ -209,7 +212,8 @@ func install(t *testing.T, registered bool) *fixture {
 	if err != nil || f.mail.Fault() != nil {
 		t.Fatal(err, f.mail.Fault())
 	}
-	// Where the log goes: nowhere, and no test's log is written to it.
+	// The audit forwarder has no destination, and no test writes its log to
+	// it.
 	f.forward = audit.NewForwarder("belvedere", func() time.Time { return f.now })
 	if f.audit, err = audit.Open(audit.Options{Root: root, Forward: f.forward, Store: s, M365: f.m365, Logger: slog.New(slog.NewJSONHandler(f.logs, nil)),
 		Alert: func(failing bool) { f.alerts.Set(web.SharePointFailed, failing) }, Now: func() time.Time { return f.now }}); err != nil || f.audit.Fault() != nil {
@@ -244,8 +248,8 @@ func install(t *testing.T, registered bool) *fixture {
 	mux.Handle(media.Pattern, library)
 	mux.Handle(web.StaticPattern, web.Static(version, static))
 	mux.Handle(web.LookPattern, web.Styles(static, func() (string, string) { now := f.settings.Get(); return now.Look, now.CSS() }))
-	// The restore takes a megabyte here, and an upload for the tablet's
-	// first page two, so that a test can send more.
+	// The body limits are small here (1 MB for a restore, 2 MB for an
+	// upload for the tablet's first page) so that a test can exceed them.
 	f.handler = web.Stack(slog.New(slog.NewJSONHandler(f.logs, nil)), map[string]int64{RestorePath: 1 << 20, CertificatePath: MaxCertificate, MediaPath: 2 << 20, BackgroundPath: 2 << 20}, mux)
 
 	if f.nda, err = s.PublishNDA(ctx, "Keep it confidential.\n\nAll of it.", "first@example.com", f.now); err != nil {
@@ -265,8 +269,8 @@ func install(t *testing.T, registered bool) *fixture {
 	return f
 }
 
-// plays makes the next sign-in through Entra ID an account's, and puts the
-// account in the groups named and in no other.
+// plays makes the next Entra ID sign-in use the given account, and puts the
+// account in the named groups and in no others.
 func (f *fixture) plays(upn, name string, groups ...string) {
 	f.provider.User, f.provider.Name = upn, name
 	who := oidctest.Person(upn, name)
@@ -278,8 +282,8 @@ func (f *fixture) plays(upn, name string, groups ...string) {
 	}
 }
 
-// program stands in for the programs the backups start. ssh-keygen makes
-// its two files; a copy does nothing but answer.
+// program fakes the programs the backups start. ssh-keygen writes its two
+// key files; a copy does nothing except return its result.
 func (f *fixture) program(_ context.Context, _, program string, args ...string) ([]byte, error) {
 	f.programs = append(f.programs, program+" "+strings.Join(args, " "))
 	if strings.HasSuffix(program, "ssh-keygen") {
@@ -333,9 +337,9 @@ func fileNamed(filename string, body []byte) part {
 	return part{name: "file", filename: filename, body: body, file: true}
 }
 
-// sendForm posts an upload form as a browser does, its parts in the order
-// given, which is behavior here: a field is read where it comes before the
-// file.
+// sendForm posts a multipart upload form as a browser does, with its parts
+// in the given order. The order matters: a field is read only if it comes
+// before the file.
 func (f *fixture) sendForm(path string, session map[string]string, parts ...part) *httptest.ResponseRecorder {
 	f.t.Helper()
 	var body bytes.Buffer
@@ -370,7 +374,7 @@ func cookie(w *httptest.ResponseRecorder, name string) *http.Cookie {
 	return nil
 }
 
-// begin starts a sign-in and takes it through the provider: it returns the
+// begin starts a sign-in and completes it at the provider. It returns the
 // callback's query and the login cookie that goes with it.
 func (f *fixture) begin() (url.Values, string) {
 	f.t.Helper()
@@ -396,7 +400,7 @@ func (f *fixture) begin() (url.Values, string) {
 	return back.Query(), state.Value
 }
 
-// signIn signs in as whoever the provider says and returns the session's
+// signIn signs in as the provider's current user and returns the session
 // cookies.
 func (f *fixture) signIn() map[string]string {
 	f.t.Helper()
@@ -421,8 +425,8 @@ func (f *fixture) checkIn(n int, name, company string, at time.Time) {
 	}
 }
 
-// Whoever is not signed in sees the application's picture, which bears the
-// logo, and the organization's name over the page's title.
+// A user who is not signed in sees the application's picture, which carries
+// the logo, and the organization's name above the page title.
 func TestTheSignInPage(t *testing.T) {
 	f := setup(t)
 	page := f.request("GET", "/admin/login", nil, nil).Body.String()
@@ -434,7 +438,7 @@ func TestTheSignInPage(t *testing.T) {
 			t.Errorf("the page lacks %s", want)
 		}
 	}
-	// The code is asked for and never required.
+	// The code field is shown but never required.
 	if strings.Count(page, " required ") != 2 || strings.Count(page, `class="belvedere"`) != 1 {
 		t.Errorf("the page requires %d fields and shows %d logos beside the picture", strings.Count(page, " required "), strings.Count(page, `class="belvedere"`))
 	}
@@ -462,12 +466,12 @@ func TestSignIn(t *testing.T) {
 	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "admin@example.com") {
 		t.Errorf("the first page: %d %s", page.Code, page.Body)
 	}
-	// The log names the admin and never holds the session id.
+	// The log names the admin and never contains the session ID.
 	if !strings.Contains(f.logs.String(), `"admin":"admin@example.com"`) || strings.Contains(f.logs.String(), session.Value) {
 		t.Errorf("log: %s", f.logs)
 	}
 
-	// The code worked once: the same callback again is refused.
+	// The code is single-use: replaying the same callback is rejected.
 	again := f.request("GET", "/admin/callback?"+query.Encode(), map[string]string{"__Host-login": login}, nil)
 	if again.Code != http.StatusBadRequest || cookie(again, "__Host-admin") != nil {
 		t.Errorf("a callback played twice: %d", again.Code)
@@ -477,8 +481,8 @@ func TestSignIn(t *testing.T) {
 func TestSignInRefuses(t *testing.T) {
 	tests := []struct {
 		name string
-		// provider changes what the provider does; callback changes what
-		// comes back to the service.
+		// provider changes the provider's behavior; callback changes what is
+		// sent back to the service.
 		provider func(*oidctest.Provider)
 		callback func(query url.Values, cookies map[string]string)
 		code     int
@@ -522,8 +526,8 @@ func TestSignInRefuses(t *testing.T) {
 		{name: "an account in no group",
 			provider: func(p *oidctest.Provider) { p.Groups = nil },
 			code:     403, logged: `"admin":"admin@example.com"`},
-		// What is wrong with the registration is nobody's sign-in refused: it
-		// is Microsoft sign-in that is unavailable, for everyone.
+		// A registration problem is not a rejection of one user's sign-in:
+		// Microsoft sign-in is unavailable for everyone.
 		{name: "a registration whose certificate the tenant was not given",
 			provider: func(p *oidctest.Provider) { p.Certificate = nil },
 			code:     503, logged: "invalid_client"},
@@ -561,12 +565,12 @@ func TestTheProviderIsOnlyNeededToSignIn(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 	f.idp.Close()
-	// A signed-in admin goes on working.
+	// A signed-in admin can keep working.
 	if w := f.request("GET", "/admin/visits", session, nil); w.Code != http.StatusOK {
 		t.Errorf("a page while the provider is down: %d", w.Code)
 	}
 
-	// A service that never reached its provider says so and tries again.
+	// A service that never reached its provider reports that and retries.
 	g := setup(t)
 	g.idp.Close()
 	if w := g.request("GET", "/admin/login/oidc", nil, nil); w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "Microsoft sign-in is unavailable") {
@@ -574,10 +578,10 @@ func TestTheProviderIsOnlyNeededToSignIn(t *testing.T) {
 	}
 }
 
-// adminRoutes is every staff route, with a path that matches it and who it
-// answers. It is written out here, apart from the handler's own list, so
-// that a route added there without a thought for who may use it fails
-// TestEveryRouteNamesWhoItAnswers.
+// adminRoutes lists every staff route, with a path that matches it and the
+// role it requires. It is written out here, separately from the handler's
+// own list, so that a route added there without deciding who may use it
+// fails TestEveryRouteNamesWhoItAnswers.
 var adminRoutes = []struct {
 	method, pattern, path string
 	needs                 int
@@ -660,8 +664,8 @@ var adminRoutes = []struct {
 	{"POST", "/admin/database/restart", "/admin/database/restart", admin},
 }
 
-// routeForm is a form that would change something on every route that
-// takes one, were it let through.
+// routeForm returns a form that would change something on every route that
+// accepts a form, if the request were allowed.
 func routeForm() url.Values {
 	return url.Values{"text": {"A new text."}, "site": {"NYC"}, "label": {"Side door"},
 		"schedule": {"daily"}, "time": {"02:30"}, "destination": {"local"}, "confirm": {"visitor.example.com"},
@@ -702,7 +706,8 @@ func TestNoAdminRouteAnswersAStranger(t *testing.T) {
 		check(who, cookies)
 	}
 
-	// Idle for half an hour, and eight hours after the sign-in however busy.
+	// A session expires after half an hour idle, and eight hours after the
+	// sign-in however active it is.
 	f.now = start.Add(31 * time.Minute)
 	check("an idle session", session)
 	f.now = start
@@ -787,9 +792,9 @@ func TestACrossSiteRequestIsRefused(t *testing.T) {
 			t.Errorf("POST %s from another site: %d", path, w.Code)
 		}
 	}
-	// The forms above are the ones whose effect is looked for below. Every
-	// other route that changes something is refused as well: the table is
-	// walked, with a wildcard filled in.
+	// The forms above are the ones whose effects are checked below. Every
+	// other route that changes something is also rejected: the test walks
+	// the route table and fills in each wildcard.
 	wildcard := regexp.MustCompile(`\{[a-z]+\}`)
 	for _, route := range f.admin.routes() {
 		method, pattern, _ := strings.Cut(route.pattern, " ")
@@ -822,8 +827,8 @@ func TestSearch(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 	f.checkIn(1, "Jane Doe", "Acme", start.Add(-48*time.Hour))
-	// A guest of the second site, at half past eleven at night on the 9th
-	// there, which is the 10th at the first site.
+	// A guest of the second site, at 11:30 PM on the 9th local time, which
+	// is already the 10th at the first site.
 	_, code, err := f.store.CreateKiosk(t.Context(), "STL", "Side door", f.now)
 	if err != nil {
 		t.Fatal(err)
@@ -888,7 +893,7 @@ func TestSearch(t *testing.T) {
 			t.Errorf("%s: no word that nothing matched", target)
 		}
 	}
-	// A day is read on the calendar of the site that was chosen.
+	// A date is interpreted in the time zone of the selected site.
 	if !strings.Contains(rows("/admin/visits?site=STL&to=2026-12-09"), "Nora Late") {
 		t.Error("the second site's guest of the 9th is not listed for the 9th there")
 	}
@@ -897,7 +902,7 @@ func TestSearch(t *testing.T) {
 			t.Errorf("%s: %d", target, w.Code)
 		}
 	}
-	// The log names the route and the admin, and never what was searched.
+	// The log names the route and the admin, and never the search terms.
 	if strings.Contains(f.logs.String(), "initech") || strings.Contains(f.logs.String(), "Jane") {
 		t.Errorf("the log holds a search: %s", f.logs)
 	}
@@ -907,7 +912,8 @@ func TestTheVisitRecord(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 	f.checkIn(1, "Jane Doe", "Acme", start)
-	// The text changes after the visit: the record keeps the one agreed to.
+	// The NDA text changes after the visit: the record keeps the version the
+	// guest agreed to.
 	if _, err := f.store.PublishNDA(t.Context(), "A newer text.", "admin@example.com", start.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
@@ -963,8 +969,9 @@ func TestTheVisitRecord(t *testing.T) {
 	if list := f.request("GET", "/admin/visits", session, nil).Body.String(); !strings.Contains(list, "Details purged") {
 		t.Error("the list does not mark the purged visit")
 	}
-	// The export says that the details are gone, and not that the guest was
-	// no US person, and keeps what shows that the visit took place.
+	// The export states that the details were purged, does not claim the
+	// guest was not a US person, and keeps the fields that show the visit
+	// took place.
 	export, err := csv.NewReader(strings.NewReader(f.request("GET", "/admin/export.csv", session, nil).Body.String())).ReadAll()
 	if err != nil {
 		t.Fatal(err)
@@ -1000,8 +1007,8 @@ func TestExport(t *testing.T) {
 	if len(records) != 4 || records[0][3] != "name" || len(records[0]) != 14 {
 		t.Fatalf("records: %v", records)
 	}
-	// Newest first. Every cell a guest typed that a spreadsheet would run
-	// starts with an apostrophe.
+	// Newest first. Every guest-entered cell that a spreadsheet would
+	// evaluate as a formula starts with an apostrophe.
 	if got := records[1][3]; got != `'-Dash, "Quote"` {
 		t.Errorf("name: %q", got)
 	}
@@ -1019,7 +1026,7 @@ func TestExport(t *testing.T) {
 			}
 		}
 	}
-	// The visit the service closed is never shown as a guest's check-out.
+	// A visit the service closed is never shown as a guest's check-out.
 	if jane[10] != "Closed by system" || jane[2] != "2026-12-08T12:00:00-05:00" || jane[11] != "2026-12-09T13:00:00-05:00" {
 		t.Errorf("state and times: %q", jane)
 	}
@@ -1096,7 +1103,8 @@ func TestPublishingAnNDAText(t *testing.T) {
 	if !strings.Contains(f.logs.String(), `"nda":2`) {
 		t.Errorf("the publish was not logged with the version: %s", f.logs)
 	}
-	// A text over the request limit is refused whole, not cut.
+	// A text over the request size limit is rejected entirely, not
+	// truncated.
 	long := f.request("POST", "/admin/nda", session, url.Values{"text": {strings.Repeat("a", web.MaxBody)}})
 	if long.Code != http.StatusRequestEntityTooLarge || !strings.Contains(long.Body.String(), "No Changes Saved") {
 		t.Errorf("a text over the limit: %d", long.Code)
@@ -1116,7 +1124,7 @@ func TestKiosks(t *testing.T) {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
 	code := found[1]
-	// The code is on that one answer and nowhere after it.
+	// The code appears only in this response, and nowhere afterwards.
 	list := f.request("GET", "/admin/kiosks", session, nil).Body.String()
 	if strings.Contains(list, code) || strings.Contains(f.logs.String(), code) || !strings.Contains(list, "Pending enrollment (code expires Dec 10, 2026, 11:10:00 AM CST)") {
 		t.Errorf("the list: %s", list)
@@ -1198,8 +1206,8 @@ func TestVerifyAndTheAlertBanner(t *testing.T) {
 		t.Fatalf("alerts: %v", f.alerts.List())
 	}
 
-	// A head that the chain does not contain: the record was rewritten or
-	// cut short since, or so this recorded head says.
+	// A recorded head that the chain does not contain: according to it, the
+	// record was rewritten or truncated since the head was recorded.
 	wrong := strings.Repeat("ab", 32)
 	code, body := verify(url.Values{"seq": {"2"}, "hash": {wrong}})
 	if code != http.StatusOK || !strings.Contains(body, "Verification failed. 1 problem found in 4 events") || !strings.Contains(body, "Recorded chain head not found (event 2, hash "+wrong) {
@@ -1208,7 +1216,8 @@ func TestVerifyAndTheAlertBanner(t *testing.T) {
 	if list := f.alerts.List(); len(list) != 1 || list[0] != web.ChainBroken {
 		t.Errorf("alerts: %v", list)
 	}
-	// The banner is on every page, in words, and only for a signed-in admin.
+	// The banner appears on every page, as text, and only for a signed-in
+	// admin.
 	for _, target := range []string{"/admin/visits", "/admin/nda", "/admin/kiosks", "/admin/verify", "/admin/backup"} {
 		if page := f.request("GET", target, session, nil).Body.String(); !strings.Contains(page, `class="alert"`) || !strings.Contains(page, "The visit log failed verification. See the Visit Log Integrity page") {
 			t.Errorf("%s shows no banner", target)
@@ -1238,9 +1247,9 @@ func TestVerifyAndTheAlertBanner(t *testing.T) {
 	}
 }
 
-// A page that renews what it shows is answered, and is nobody using the
-// session: the browser marks the requests a script makes, and a session
-// that saw only those ends as an idle one does.
+// A page that refreshes its content gets responses, but the refreshes do
+// not count as use of the session: the browser marks the requests a script
+// makes, and a session that receives only those expires like an idle one.
 func TestAPageThatWatchesKeepsNoSessionAlive(t *testing.T) {
 	f := setup(t)
 	watched, used := f.signIn(), f.signIn()
@@ -1259,7 +1268,7 @@ func TestAPageThatWatchesKeepsNoSessionAlive(t *testing.T) {
 	if w := f.request("GET", "/admin/", used, nil); w.Code != http.StatusOK {
 		t.Errorf("a session that was used 20 minutes ago: %d", w.Code)
 	}
-	// What a script sends is still a use: only its looks are not.
+	// A POST from a script still counts as use: only its polls do not.
 	f.now = f.now.Add(20 * time.Minute)
 	if w := f.request("POST", "/admin/setup/dismiss", used, url.Values{}, byScript); w.Code == http.StatusSeeOther && w.Header().Get("Location") == "/admin/login" {
 		t.Fatal("the session ended early")
@@ -1270,8 +1279,8 @@ func TestAPageThatWatchesKeepsNoSessionAlive(t *testing.T) {
 	}
 }
 
-// The staff pages load one script, the module of this build, and hold
-// nothing inline.
+// The staff pages load one script, this build's module, and contain nothing
+// inline.
 func TestEveryAdminPageCarriesTheSecurityHeadersAndNothingInline(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()

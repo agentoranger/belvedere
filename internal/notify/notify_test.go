@@ -25,10 +25,10 @@ import (
 	frontend "github.com/agentoranger/belvedere/web"
 )
 
-// ten in the morning in New York on the test's day, a Thursday.
+// start is 10:00 AM in New York on the test date, a Thursday.
 var start = time.Date(2026, 12, 10, 15, 0, 0, 0, time.UTC)
 
-// The addresses of the tests.
+// The email addresses used in the tests.
 const (
 	sender = "visitors@example.com"
 	it     = "it@example.com"
@@ -36,9 +36,9 @@ const (
 	pat    = "pat@example.com"
 )
 
-// fixture is the service over a database of two sites, one with a front
-// desk's address, a mail server that takes what leaves, and a tenant with
-// a Teams.
+// fixture is the service over a database with two sites (one with a front
+// desk address), a mail server that accepts every message, and a tenant
+// with Teams.
 type fixture struct {
 	t       *testing.T
 	store   *store.Store
@@ -90,8 +90,7 @@ func setup(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 
-	// The tenant, and a registration in it with the certificate it was
-	// given.
+	// The tenant, and a registration in it with an uploaded certificate.
 	const tenant, client = "5f0f5a4e-0a44-4f2e-9d0c-1d3b6c7e8f90", "9b1c2d3e-4f50-4a6b-8c7d-0e1f2a3b4c5d"
 	if f.tenant, err = oidctest.New(tenant, client, ""); err != nil {
 		t.Fatal(err)
@@ -146,8 +145,8 @@ func setup(t *testing.T) *fixture {
 	return f
 }
 
-// email turns email on, through the fixture's server, with an alerts
-// address or none.
+// email turns email on, through the fixture's server, with the given
+// alerts address, which may be empty.
 func (f *fixture) email(alerts string) {
 	f.t.Helper()
 	err := f.mail.Save(email.Settings{Way: email.SMTP, From: sender, Host: f.server.Host(), Port: f.server.Port(), Security: email.StartTLS,
@@ -157,7 +156,7 @@ func (f *fixture) email(alerts string) {
 	}
 }
 
-// deliver is the scheduler's minute.
+// deliver runs the scheduler's per-minute job.
 func (f *fixture) deliver() {
 	f.t.Helper()
 	if err := f.service.Deliver(f.t.Context(), f.now); err != nil {
@@ -165,8 +164,8 @@ func (f *fixture) deliver() {
 	}
 }
 
-// arrive checks a guest in at a site, to visit somebody, from an expected
-// entry or from none.
+// arrive checks in a guest at a site to visit a host, with or without an
+// expected guest entry.
 func (f *fixture) arrive(site, guest, host, expected string) string {
 	f.t.Helper()
 	f.visits++
@@ -178,7 +177,8 @@ func (f *fixture) arrive(site, guest, host, expected string) string {
 	return id
 }
 
-// expect enters a guest ahead, for a person picked or for a name alone.
+// expect enters an expected guest, for a selected person or for a name
+// only.
 func (f *fixture) expect(guest string, person store.Person) store.Expected {
 	f.t.Helper()
 	e, err := f.store.Expect(f.t.Context(), store.Expected{Site: "NYC", Day: "2026-12-11", Name: guest, Company: "Acme Tooling",
@@ -189,12 +189,12 @@ func (f *fixture) expect(guest string, person store.Person) store.Expected {
 	return e
 }
 
-// letter is a message as its reader has it.
+// letter is a received message, as its recipient sees it.
 type letter struct {
 	to, subject, text string
 }
 
-// took returns the messages the server took since the last call.
+// took returns the messages the server received since the last call.
 func (f *fixture) took(seen *int) []letter {
 	f.t.Helper()
 	var list []letter
@@ -210,25 +210,25 @@ func (f *fixture) took(seen *int) []letter {
 	return list
 }
 
-// has reports whether a text holds every one of some words.
+// has reports whether text contains every one of the given strings.
 func has(text string, words ...string) bool {
 	return !slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(text, word) })
 }
 
-// The person a Host picked is told once that the guest is scheduled and
-// once that the guest arrived, and the log names neither of them.
+// The person a Host selected is notified once when the guest is scheduled
+// and once when the guest arrives, and the log names neither of them.
 func TestThePersonPickedIsToldTwice(t *testing.T) {
 	f := setup(t)
 	seen := 0
 	f.deliver()
 	entry := f.expect("Jane Doe", store.Person{Name: "Pat Smith", Mail: pat, UPN: pat})
-	// Whoever entered their own guest is told of the arrival alone.
+	// A Host who entered their own guest is notified only of the arrival.
 	own, err := f.store.Expect(t.Context(), store.Expected{Site: "NYC", Day: "2026-12-11", Name: "Own Guest", Host: "Hal Host",
 		Person: store.Person{Name: "Hal Host", Mail: "hal@example.com"}, Purpose: "Meeting", EnteredBy: "Hal Host", Told: true}, f.now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A name that is nobody's has no address to tell.
+	// A name that matches nobody has no address to notify.
 	f.expect("Typed Guest", store.Person{Name: "Somebody Typed"})
 
 	for range 2 {
@@ -271,9 +271,9 @@ func TestThePersonPickedIsToldTwice(t *testing.T) {
 	}
 }
 
-// A guest nobody expected is told to the one of the site's people who has
-// exactly the name the guest gave, else to the site's front desk, else to
-// nobody.
+// An unexpected guest's arrival is notified to the one person at the site
+// whose name matches the name the guest entered, otherwise to the site's
+// front desk, otherwise to nobody.
 func TestAWalkInIsToldToWhoeverHasTheName(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
@@ -297,10 +297,11 @@ func TestAWalkInIsToldToWhoeverHasTheName(t *testing.T) {
 	f.arrive("NYC", "Dee Four", "Somebody Else", "")
 	f.arrive("PIT", "Eve Five", "Somebody Else", "")
 	f.arrive("PIT", "Fay Six", "Pat Smith", "")
-	// The person picked has no address here: the name decides, as for anyone.
+	// The selected person has no email address here, so the name match
+	// decides, as for any guest.
 	entry := f.expect("Gus Seven", store.Person{Name: "Pat Smith", UPN: pat})
 	f.arrive("NYC", "Gus Seven", "Pat Smith", entry.ID)
-	// The guest names another person than the Host picked.
+	// The guest enters a different person from the one the Host selected.
 	other := f.expect("Ivy Eight", store.Person{Name: "Pat Smith", Mail: pat})
 	f.arrive("NYC", "Ivy Eight", "Somebody Else", other.ID)
 	f.deliver()
@@ -325,10 +326,9 @@ func TestAWalkInIsToldToWhoeverHasTheName(t *testing.T) {
 	}
 }
 
-// Nothing old is told: not what was in the record before the follower
-// started, not what happened while email was off, not what a restore
-// brought, and not an arrival or an entry that waited for more than an
-// hour.
+// Nothing old is notified: not events in the record before the follower
+// started, not events while email was off, not events added by a restore,
+// and not an arrival or an entry that waited for more than an hour.
 func TestNothingOldIsTold(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
@@ -353,8 +353,8 @@ func TestNothingOldIsTold(t *testing.T) {
 		}
 		return strconv.FormatInt(h.Seq, 10)
 	}
-	// quiet is a minute in which nothing leaves, and where the follower
-	// stands after it: at the end of the record, or nowhere.
+	// quiet runs a minute in which nothing is sent, and checks the
+	// follower's position afterwards: at the end of the record, or unset.
 	quiet := func(why string, started bool) {
 		t.Helper()
 		f.deliver()
@@ -370,7 +370,7 @@ func TestNothingOldIsTold(t *testing.T) {
 	f.arrive("NYC", "Before One", "Pat Smith", "")
 	quiet("an arrival from before the follower started", true)
 
-	// While email is off the follower keeps nothing among the settings.
+	// While email is off, the follower stores nothing in the settings.
 	if err := f.mail.Save(email.Settings{}, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -396,19 +396,19 @@ func TestNothingOldIsTold(t *testing.T) {
 	}
 	quiet("an arrival a restore brought", true)
 
-	// A reset leaves a place beyond the end of the record it made.
+	// A reset leaves a stored position beyond the end of the new record.
 	if err := f.store.Keep(ctx, placeKey, "100000"); err != nil {
 		t.Fatal(err)
 	}
 	quiet("a place beyond the end of the record", true)
 
-	// What happens now is told.
+	// A current event is notified.
 	f.arrive("NYC", "Right Now", "Pat Smith", "")
 	f.deliver()
 	if got := f.took(&seen); len(got) != 1 || got[0].subject != "Right Now has arrived" || place() != head() {
 		t.Errorf("an arrival of this minute: %+v, at %s of %s", got, place(), head())
 	}
-	// A day later, nobody is beside a visit any more.
+	// A day later, no visit has a selected person any more.
 	entry := f.expect("Kept One", people[0])
 	f.arrive("NYC", "Kept One", "Pat Smith", entry.ID)
 	f.now = f.now.Add(Remembered + time.Minute)
@@ -418,9 +418,9 @@ func TestNothingOldIsTold(t *testing.T) {
 	}
 }
 
-// A message one address is refused is that message's alone. A way out that
-// fails holds the line, raises the alert, and sends what waited once it is
-// put right, in the record's order.
+// A message rejected for one address fails only that message. A failing
+// delivery channel blocks every later notification, raises the alert, and
+// sends the waiting notifications in record order once it is fixed.
 func TestAWayOutThatFailsHoldsTheLine(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
@@ -458,8 +458,8 @@ func TestAWayOutThatFailsHoldsTheLine(t *testing.T) {
 	if got := f.took(&seen); len(got) != 0 || !slices.Equal(f.alerts.List(), []string{web.BackupFailed, web.MailFailed}) {
 		t.Errorf("while the server takes nothing: %+v, alerts %v", got, f.alerts.List())
 	}
-	// The log has the server's number and never its words, which can name
-	// whom a message was for.
+	// The log has the server's reply code and never its text, which can
+	// contain the recipient.
 	if logs := f.logs.String(); !has(logs, `"msg":"a message could not be sent, and none leaves until that is put right"`, `"mail_error":"The SMTP server did not accept the message (451)"`) ||
 		strings.Contains(logs, "Try again later") {
 		t.Errorf("the log of a way out that fails: %s", logs)
@@ -483,9 +483,9 @@ func TestAWayOutThatFailsHoldsTheLine(t *testing.T) {
 	}
 }
 
-// The alerts address is told when the list of alerts changes, of what was
-// raised, what was cleared and what still stands, and never of the alert
-// that no message leaves.
+// The alerts address is notified when the alert list changes: which alerts
+// were raised, which were cleared and which are still active. It is never
+// notified of the alert that email is failing.
 func TestTheAlertsAddressIsToldOfAChange(t *testing.T) {
 	f := setup(t)
 	seen := 0
@@ -495,7 +495,7 @@ func TestTheAlertsAddressIsToldOfAChange(t *testing.T) {
 	}
 
 	f.alerts.Set(web.BackupFailed, true)
-	// A check-in's own run leaves the alerts to the minute.
+	// A run woken by a check-in leaves alerts to the per-minute job.
 	if err := f.service.deliver(t.Context(), f.now, false); err != nil {
 		t.Fatal(err)
 	}
@@ -536,7 +536,8 @@ func TestTheAlertsAddressIsToldOfAChange(t *testing.T) {
 		t.Errorf("all cleared: %+v", got)
 	}
 
-	// Without an address nobody is told, then or once there is one.
+	// Without an address nobody is notified, either then or after an
+	// address is set.
 	f.email("")
 	f.alerts.Set(web.BackupFailed, true)
 	f.deliver()
@@ -551,8 +552,8 @@ func TestTheAlertsAddressIsToldOfAChange(t *testing.T) {
 		t.Errorf("its clearing: %+v", got)
 	}
 
-	// While email is off nothing is kept, and an alert raised meanwhile is
-	// told to nobody once email is on. Its clearing is.
+	// While email is off nothing is stored, and an alert raised meanwhile
+	// is not notified after email is turned on. Its clearing is notified.
 	if err := f.mail.Save(email.Settings{}, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -576,8 +577,8 @@ func TestTheAlertsAddressIsToldOfAChange(t *testing.T) {
 	}
 }
 
-// A check-in wakes the follower, which tells at once and without the
-// minute.
+// A check-in wakes the follower, which sends the notification immediately,
+// without waiting for the per-minute job.
 func TestACheckInWakesTheFollower(t *testing.T) {
 	f := setup(t)
 	if err := f.store.SetSitePeople(t.Context(), "NYC", []store.Person{{Key: pat, Name: "Pat Smith", Mail: pat}}); err != nil {
@@ -605,7 +606,7 @@ func TestACheckInWakesTheFollower(t *testing.T) {
 	}
 }
 
-// A service that lacks a part is not made.
+// New fails if any option is missing.
 func TestAServiceNeedsEveryPart(t *testing.T) {
 	if _, err := New(Options{}); err == nil {
 		t.Error("a service of nothing was made")

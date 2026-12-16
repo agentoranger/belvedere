@@ -14,28 +14,30 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// notificationsPage is the page of how this installation's messages leave.
-// It never holds the SMTP account's password.
+// notificationsPage is the Notifications page, which configures how this
+// installation sends messages. It never contains the SMTP account's
+// password.
 type notificationsPage struct {
 	email.Settings
-	// Port is the port as it was typed, and empty where it is the usual one
-	// of the connection.
+	// Port is the port as entered, or empty when it is the default port
+	// for the connection security.
 	Port        string
 	HasPassword bool
-	// Registered is true while there is a registration with Microsoft 365
-	// for a message to go through.
+	// Registered is true while a Microsoft 365 registration exists that
+	// messages can be sent through.
 	Registered bool
-	// Authorities are the certificates the SMTP server's own is checked
-	// against, as they are stored.
+	// Authorities are the stored CA certificates against which the SMTP
+	// server's certificate is checked.
 	Authorities []trusted
-	// To is the address the test message was last sent to, and Ready whether
-	// one can be sent: email is on, as stored.
+	// To is the address the test email was last sent to. Ready reports
+	// whether one can be sent, that is, whether email is enabled in the
+	// saved settings.
 	To    string
 	Ready bool
 	// HasTeams is true while the registration and its cloud's Teams are
-	// there to tell people through, and InTeams while people are told there.
-	// Missed is for how many people Teams refused a notification within the
-	// last week.
+	// available for notifications, and InTeams while notifications are
+	// sent in Teams. Missed is the number of people for whom Teams
+	// rejected a notification in the last week.
 	HasTeams, InTeams bool
 	Missed            int
 }
@@ -58,8 +60,8 @@ func (h *Handler) notificationsPage(w http.ResponseWriter, r *http.Request, user
 	h.render(w, r, "notifications", user, h.notificationsData(r.Context(), h.mail.Settings()))
 }
 
-// saveNotifications stores how messages leave. Nothing is sent: whether the
-// settings lead anywhere is what the test message is for.
+// saveNotifications saves the delivery settings. It sends nothing: the
+// test email is how to verify that the settings work.
 func (h *Handler) saveNotifications(w http.ResponseWriter, r *http.Request, user store.User) {
 	settings := email.Settings{
 		Way: formValue(r, "way"), From: formValue(r, "from"), Host: formValue(r, "smtp_host"), Security: formValue(r, "smtp_security"),
@@ -79,7 +81,7 @@ func (h *Handler) saveNotifications(w http.ResponseWriter, r *http.Request, user
 		return
 	}
 	changed(r, "notifications")
-	// Whoever tells people starts where the record is now.
+	// Wake the notifier, which starts from the record's current position.
 	h.told()
 	done := "Settings saved."
 	if h.mail.On() {
@@ -88,9 +90,9 @@ func (h *Handler) saveNotifications(w http.ResponseWriter, r *http.Request, user
 	h.reply(w, r, http.StatusOK, "notifications", user, h.notificationsData(r.Context(), h.mail.Settings()), done)
 }
 
-// testNotifications sends the test message to the address typed, the way
-// that is stored, and says what came of it. The log gets the outcome and
-// never the address.
+// testNotifications sends the test email to the entered address, using
+// the saved delivery method, and reports the result. The log records the
+// result and never the address.
 func (h *Handler) testNotifications(w http.ResponseWriter, r *http.Request, user store.User) {
 	bePatient(w)
 	page := h.notificationsData(r.Context(), h.mail.Settings())
@@ -103,7 +105,8 @@ func (h *Handler) testNotifications(w http.ResponseWriter, r *http.Request, user
 	failed, isFailure := errors.AsType[*email.Failure](err)
 	switch {
 	case err == nil:
-		// What was just seen to work is not called failing for another minute.
+		// Delivery has just worked, so the alert is cleared for at least
+		// the next minute.
 		h.alerts.Set(web.MailFailed, false)
 		h.reply(w, r, http.StatusOK, "notifications", user, page, "Test email sent to "+page.To+". If it does not arrive, check the junk email folder.")
 	case errors.Is(err, email.ErrOff):
@@ -117,9 +120,10 @@ func (h *Handler) testNotifications(w http.ResponseWriter, r *http.Request, user
 	}
 }
 
-// inTeams returns the name Teams knows a signed-in person by: their object
-// ID in Entra ID, else the user principal name a directory said of them,
-// else a name they sign in with that is one. A local account has none.
+// inTeams returns the identifier by which Teams knows a signed-in user:
+// their object ID in Entra ID, else the user principal name a directory
+// returned for them, else a sign-in name that has the form of a user
+// principal name. A local account has none.
 func inTeams(user store.User) string {
 	for _, id := range user.Identities {
 		if id.Source == store.SourceOIDC {
@@ -139,9 +143,9 @@ func inTeams(user store.User) string {
 	return ""
 }
 
-// testTeams sends a test notification to the Teams of whoever asks, and
-// says what came of it. It is the trial of the registration's app: whether
-// it is uploaded, installed for this person, and let through.
+// testTeams sends a test notification to the requesting user in Teams and
+// reports the result. It tests the registration's Teams app: whether it is
+// uploaded, installed for this user, and allowed.
 func (h *Handler) testTeams(w http.ResponseWriter, r *http.Request, user store.User) {
 	bePatient(w)
 	page := h.notificationsData(r.Context(), h.mail.Settings())

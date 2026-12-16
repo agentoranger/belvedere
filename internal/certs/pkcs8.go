@@ -11,10 +11,10 @@ import (
 	"hash"
 )
 
-// A key under a password, as PKCS #8 writes it (ENCRYPTED PRIVATE KEY): the
-// standard library reads the key and not its wrapping. This reads the one
-// wrapping current tools write, PBES2 with PBKDF2 and AES in CBC mode, which
-// is what OpenSSL has made since version 1.1.
+// This file decrypts a password-protected PKCS #8 key (ENCRYPTED PRIVATE
+// KEY). The standard library parses the key but not its encryption. This
+// code supports the one scheme that current tools use, PBES2 with PBKDF2
+// and AES in CBC mode, which OpenSSL has produced since version 1.1.
 
 var (
 	oidPBES2  = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 5, 13}
@@ -26,7 +26,7 @@ var (
 		asn1.ObjectIdentifier{1, 2, 840, 113549, 2, 10}.String(): sha512.New384,
 		asn1.ObjectIdentifier{1, 2, 840, 113549, 2, 11}.String(): sha512.New,
 	}
-	// The AES-CBC ciphers by their key's length in bytes.
+	// ciphers maps the AES-CBC cipher OIDs to their key length in bytes.
 	ciphers = map[string]int{
 		asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 1, 2}.String():  16,
 		asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 1, 22}.String(): 24,
@@ -56,15 +56,16 @@ type pbkdf2Params struct {
 	PRF        algorithm `asn1:"optional"`
 }
 
-// The most rounds a key's wrapping may ask for: far above what any tool
-// writes, and low enough that an upload cannot keep the service busy.
+// maxIterations is the maximum PBKDF2 iteration count a key's encryption may
+// specify: far above what any tool writes, and low enough that an upload
+// cannot keep the service busy.
 const maxIterations = 10_000_000
 
 var errWrapping = Problem("The private key's password protection is not supported. Export it as a PFX, or without a password.")
 
-// decryptPKCS8 opens the wrapping and returns the key inside as PKCS #8. A
-// wrong password shows as a key that does not parse, or as padding that is
-// not right, and both are the same answer.
+// decryptPKCS8 decrypts the key and returns it as unencrypted PKCS #8. A
+// wrong password shows up either as invalid padding or as a key that does
+// not parse, and both produce the same error message.
 func decryptPKCS8(der []byte, password string) ([]byte, error) {
 	wrong := Problem("Incorrect password for the private key.")
 	var outer encryptedKey
@@ -82,7 +83,7 @@ func decryptPKCS8(der []byte, password string) ([]byte, error) {
 	if _, err := asn1.Unmarshal(params.Derivation.Params.FullBytes, &derive); err != nil {
 		return nil, errWrapping
 	}
-	prf := sha1.New // the default, where the file names none
+	prf := sha1.New // the default when the file names no PRF
 	if len(derive.PRF.ID) > 0 {
 		named, ok := prfs[derive.PRF.ID.String()]
 		if !ok {

@@ -13,8 +13,8 @@ import (
 	"github.com/agentoranger/belvedere/internal/syslogtest"
 )
 
-// open is auditing over a data directory, which outlives it, beside a
-// record of its own and a registration that was never entered.
+// open opens auditing on a data directory, which outlives the service,
+// with its own record and a registration that was never entered.
 func open(t *testing.T, dir string) (*Service, *Forwarder) {
 	t.Helper()
 	root, err := os.OpenRoot(dir)
@@ -39,15 +39,16 @@ func open(t *testing.T, dir string) (*Service, *Forwarder) {
 	return s, forward
 }
 
-// Where the log goes is stored whole or not at all, in a file the service
-// alone reads, and is taken again at the next start.
+// The log destination is stored completely or not at all, in a file only
+// the service can read, and is loaded again at the next startup.
 func TestWhereTheLogGoesIsStored(t *testing.T) {
 	dir := t.TempDir()
 	s, forward := open(t, dir)
 	if s.Fault() != nil || s.Settings() != (Settings{}) || s.Forwarding().On {
 		t.Fatalf("a new installation forwards: %+v, %v", s.Settings(), s.Fault())
 	}
-	// Until it is known where lines go they wait, and off they do not.
+	// Lines are queued until a destination is set. With forwarding off,
+	// they are not queued.
 	if _, err := forward.Write([]byte("a line\n")); err != nil || forward.Status().Waiting != 0 {
 		t.Errorf("a line written while forwarding is off waits: %+v, %v", forward.Status(), err)
 	}
@@ -80,8 +81,8 @@ func TestWhereTheLogGoesIsStored(t *testing.T) {
 		t.Errorf("a refused save left a file: %v", err)
 	}
 
-	// What was typed is trimmed, the port is the way's own where none is
-	// given, and the authority is stored as plain PEM.
+	// The input is trimmed, the protocol's default port is used when none
+	// is given, and the CA certificate is stored as plain PEM.
 	pasted := "Bag Attributes\r\n" + strings.ReplaceAll(string(server.CA()), "\n", "\r\n") + "\r\n"
 	if err := s.Save(t.Context(), Settings{Syslog: Syslog{Way: " tls ", Host: " logs.example.com ", CA: pasted}}); err != nil {
 		t.Fatal(err)
@@ -99,20 +100,21 @@ func TestWhereTheLogGoesIsStored(t *testing.T) {
 		}
 	}
 
-	// The next start takes them.
+	// The next startup loads them.
 	again, _ := open(t, dir)
 	if again.Fault() != nil || again.Settings() != want || !again.Forwarding().On {
 		t.Errorf("the next start has %+v, %v", again.Settings(), again.Fault())
 	}
-	// Off keeps what was entered, for the day it is turned on again.
+	// Turning forwarding off keeps the other fields, for when it is turned
+	// on again.
 	want.Syslog.Way = Off
 	if err := again.Save(t.Context(), want); err != nil || again.Forwarding().On || again.Settings().Syslog.Host != "logs.example.com" {
 		t.Errorf("turned off: %+v, %v", again.Settings(), err)
 	}
 }
 
-// Settings that are not whole stop no start: nothing is forwarded until
-// the page is saved again.
+// Invalid stored settings do not prevent startup: nothing is forwarded
+// until the page is saved again.
 func TestStoredSettingsThatAreNotWholeForwardNothing(t *testing.T) {
 	for name, body := range map[string]string{
 		"not JSON":       "{",

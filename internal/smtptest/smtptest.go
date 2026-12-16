@@ -1,9 +1,9 @@
 // Package smtptest is a stand-in for a mail server, for the tests and the
-// lab: it speaks as much of SMTP as a message needs to be handed over, with
-// STARTTLS, TLS from the first byte or neither, and with an account or
-// without one. It keeps what it took and delivers nothing. It refuses what
-// a mail server refuses, so that what works here is said as one wants it
-// said. It is never in the binary.
+// lab. It implements the subset of SMTP needed to submit a message, over
+// STARTTLS, implicit TLS or plain TCP, with or without authentication. It
+// stores the messages it accepts and delivers nothing. It rejects what a
+// real mail server rejects, so that a client that works against it also
+// follows the protocol correctly. It is never part of the binary.
 package smtptest
 
 import (
@@ -31,21 +31,22 @@ import (
 	"time"
 )
 
-// The kinds of connection a server offers, as the service names them.
+// The connection security modes a server offers, with the names the service
+// uses for them.
 const (
 	StartTLS = "starttls"
 	TLS      = "tls"
 	Plain    = "plain"
 )
 
-// Message is one message the server took.
+// Message is one message the server accepted.
 type Message struct {
 	From string
 	To   []string
-	// Data is the message itself, its lines ending in a line feed alone.
+	// Data is the message content, with LF line endings.
 	Data []byte
-	// Secure is whether it came over TLS, and Account the account that
-	// handed it over, where one signed in.
+	// Secure reports whether the message arrived over TLS. Account is the
+	// account that authenticated, or empty if none did.
 	Secure  bool
 	Account string
 }
@@ -58,19 +59,20 @@ type Server struct {
 	ca       []byte
 
 	mu sync.Mutex
-	// user and password are the one account, which whoever sends has to
-	// sign in with where there is one.
+	// user and password are the single account. When it is set, a client
+	// must authenticate with it before sending.
 	user, password string
-	// refused are the lines the server answers a recipient with in place of
-	// its yes, and refuseAll the line it answers every message's text with.
+	// refused maps a recipient to the reply line the server sends for it in
+	// place of acceptance. refuseAll is the reply line sent after DATA for
+	// every message.
 	refused   map[string]string
 	refuseAll string
 	messages  []Message
 }
 
-// Start listens on an address, such as 127.0.0.1:0, and answers until it is
-// closed. Its certificate is its own authority's, good for the names given
-// and for the address it listens on.
+// Start listens on an address, such as 127.0.0.1:0, and serves until it is
+// closed. Its certificate is self-signed and valid for localhost, the given
+// names, and the address it listens on.
 func Start(address, security string, names ...string) (*Server, error) {
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
@@ -110,7 +112,7 @@ func (s *Server) Close() error {
 	return s.listener.Close()
 }
 
-// Host and Port are where the server listens.
+// Host and Port return the address the server listens on.
 func (s *Server) Host() string {
 	host, _, _ := net.SplitHostPort(s.listener.Addr().String())
 	return host
@@ -120,22 +122,22 @@ func (s *Server) Port() int {
 	return s.listener.Addr().(*net.TCPAddr).Port
 }
 
-// CA is the authority of the server's certificate, as PEM.
+// CA returns the CA certificate of the server's certificate, as PEM.
 func (s *Server) CA() []byte {
 	return s.ca
 }
 
-// Account makes the server ask for an account, and take no message from
-// whoever has not signed in with it.
+// Account makes the server require authentication with the given account,
+// and reject a message from a client that has not authenticated.
 func (s *Server) Account(user, password string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.user, s.password = user, password
 }
 
-// Refuse makes the server answer a recipient with a line of its own, such
-// as "550 5.1.1 User unknown", in place of its yes. An empty line takes the
-// recipient again.
+// Refuse makes the server reply to RCPT TO for a recipient with the given
+// line, such as "550 5.1.1 User unknown", instead of accepting it. An empty
+// line accepts the recipient again.
 func (s *Server) Refuse(recipient, line string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -146,24 +148,25 @@ func (s *Server) Refuse(recipient, line string) {
 	s.refused[strings.ToLower(recipient)] = line
 }
 
-// RefuseAll makes the server answer the text of every message with a line
-// of its own; an empty line takes messages again.
+// RefuseAll makes the server reply to the content of every message (after
+// DATA) with the given line. An empty line accepts messages again.
 func (s *Server) RefuseAll(line string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.refuseAll = line
 }
 
-// Messages returns what the server took, in order.
+// Messages returns the accepted messages, in order.
 func (s *Server) Messages() []Message {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.messages)
 }
 
-// Read returns a message's subject and its plain text, as a mail reader
-// that shows no HTML has them: the subject's encoding undone, and the first
-// part of plain text with its own.
+// Read returns a message's subject and plain text, as a mail client that
+// does not render HTML would show them: the subject with its MIME encoded
+// words decoded, and the first text/plain part with its quoted-printable
+// encoding decoded.
 func Read(message []byte) (subject, text string, err error) {
 	m, err := mail.ReadMessage(bytes.NewReader(message))
 	if err != nil {
@@ -207,7 +210,7 @@ func path(rest string) string {
 	return address
 }
 
-// serve speaks with one client until it leaves.
+// serve handles one client connection until the client disconnects.
 func (s *Server) serve(conn net.Conn) {
 	defer func() { conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
@@ -263,7 +266,7 @@ func (s *Server) serve(conn net.Conn) {
 			if wrapped.Handshake() != nil {
 				return
 			}
-			// Whatever was said in the clear is forgotten.
+			// Discard all state from the unencrypted part of the session.
 			conn, secure, text = wrapped, true, textproto.NewConn(wrapped)
 			from, to, account = "", nil, ""
 		case "AUTH":

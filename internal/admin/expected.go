@@ -13,10 +13,11 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// aheadDays is how far ahead a guest can be expected.
+// aheadDays is how many days ahead a guest can be expected.
 const aheadDays = 90
 
-// expectedForm is the form as it was sent: a refused one is shown again.
+// expectedForm holds the form values as submitted, so that a rejected form
+// can be shown again.
 type expectedForm struct {
 	Site    string
 	Day     string
@@ -25,14 +26,14 @@ type expectedForm struct {
 	Email   string
 	Host    string
 	Purpose string
-	// USPerson is yes or no, or empty where the question is left to the
+	// USPerson is yes or no, or empty when the question is left to the
 	// guest.
 	USPerson string
 }
 
-// expectedRow is one line of the list. Date is the day of the visit as the
-// pages write a day, and Answer the host's answer to the US person question
-// in words, empty where the guest is asked.
+// expectedRow is one row of the list. Date is the visit's date in the
+// pages' date format. Answer is the host's answer to the US person
+// question as text, or empty when the guest is asked.
 type expectedRow struct {
 	store.Expected
 	Date, Answer string
@@ -42,22 +43,21 @@ type expectedPage struct {
 	Sites []Site
 	Rows  []expectedRow
 	Form  expectedForm
-	// First and Last are the days the form takes, on the calendar of the
-	// first of the user's sites.
+	// First and Last are the earliest and latest dates the form accepts,
+	// on the calendar of the user's first site.
 	First string
 	Last  string
-	// Unassigned says whose page it is where there is no site: a Host's,
-	// to whom none is assigned. An Administrator has none because none
-	// exists yet.
+	// Unassigned explains an empty site list: for a Host, no site is
+	// assigned. For an Administrator, no site exists yet.
 	Unassigned bool
-	// People are the people of the user's sites, as the form offers them for
-	// the person a guest visits.
+	// People are the people of the user's sites, as the form lists them
+	// for the person visited.
 	People []string
 }
 
-// offered is how the form offers one of a site's people and how a Host
-// names them back: the name and, beside it, what tells two people of one
-// name apart.
+// offered returns the text that the form lists for one of a site's people,
+// which a Host submits back: the name, followed by the hint that
+// distinguishes people with the same name.
 func offered(p store.Person) string {
 	if hint := p.Hint(); hint != "" {
 		return p.Name + " (" + hint + ")"
@@ -65,11 +65,12 @@ func offered(p store.Person) string {
 	return p.Name
 }
 
-// pick finds the one of a site's people a typed host is: the one the form
-// offers in those words, else the only one of that name. Two people of one
-// name whom something tells apart are nobody until one of them is chosen,
-// and several says so. Two whom nothing tells apart have no address either,
-// and the name stays text.
+// pick finds the person among a site's people that a typed host refers to:
+// the one whose listed text matches, otherwise the only one with that name.
+// When two people share the name and have hints, no person matches until
+// one of them is selected, and several reports that case. When two people
+// share the name and have no hints, neither has an address to use, so the
+// name stays plain text.
 func pick(people []store.Person, typed string) (person store.Person, several bool) {
 	var listed, alike []store.Person
 	for _, p := range people {
@@ -89,14 +90,14 @@ func pick(people []store.Person, typed string) (person store.Person, several boo
 	return store.Person{}, len(listed) == 0 && len(alike) > 1
 }
 
-// days returns the first and the last day the form takes at a site: today
-// there, and aheadDays later on its calendar.
+// days returns the earliest and latest dates the form accepts for a site:
+// today at the site, and aheadDays later on its calendar.
 func days(site Site, now time.Time) (first, last string) {
 	return site.Day(now), now.In(site.Zone).AddDate(0, 0, aheadDays).Format(time.DateOnly)
 }
 
-// expectedData reads the page: the expected guests of the user's sites, and
-// a form that names the user as the host, which is the usual case.
+// expectedData loads the page: the expected guests of the user's sites,
+// and a form with the user as the host, which is the common case.
 func (h *Handler) expectedData(r *http.Request, user store.User) (expectedPage, error) {
 	page := expectedPage{Sites: h.sitesOf(user), Form: expectedForm{Host: user.Name}, Unassigned: !user.Administrator()}
 	if len(page.Sites) == 0 {
@@ -113,7 +114,7 @@ func (h *Handler) expectedData(r *http.Request, user store.User) (expectedPage, 
 			page.People = append(page.People, offered(p))
 		}
 	}
-	// Someone of two sites is offered once.
+	// A person listed at two sites appears once.
 	page.People = slices.Compact(slices.Sorted(slices.Values(page.People)))
 	list, err := h.store.ExpectedGuests(r.Context(), reach(user))
 	for _, e := range list {
@@ -126,8 +127,8 @@ func (h *Handler) expectedData(r *http.Request, user store.User) (expectedPage, 
 	return page, err
 }
 
-// showExpected answers with the page as it is now and, after an action,
-// what the action came to.
+// showExpected responds with the current page and, after an action, the
+// action's result.
 func (h *Handler) showExpected(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, fill func(*expectedPage)) {
 	page, err := h.expectedData(r, user)
 	if err != nil {
@@ -144,7 +145,8 @@ func (h *Handler) expected(w http.ResponseWriter, r *http.Request, user store.Us
 	h.showExpected(w, r, user, http.StatusOK, "", nil)
 }
 
-// The form's fields in the words that start a reason for refusing one.
+// expectedFields maps each form field to the label that starts its
+// validation error message.
 var expectedFields = map[string]string{
 	"name":    "Guest name",
 	"company": "Company",
@@ -153,8 +155,8 @@ var expectedFields = map[string]string{
 	"purpose": "Purpose",
 }
 
-// expect enters a guest ahead of the visit, for one of the user's own sites
-// and a day from today to 90 days ahead on that site's calendar.
+// expect registers a guest ahead of the visit, for one of the user's own
+// sites and a date from today to 90 days ahead on that site's calendar.
 func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User) {
 	form := expectedForm{
 		Site: r.PostFormValue("site"), Day: r.PostFormValue("day"),
@@ -165,9 +167,10 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 	problem := ""
 	site, known := h.site(form.Site)
 	known = known && user.Allows(form.Site)
-	// The person visited is one of the site's people where the form's words
-	// are one of theirs, and the record then keeps that person's name.
-	// Anything else is a name, as a guest at the tablet may type one.
+	// When the submitted text matches one of the site's people, that
+	// person is the person visited, and the record stores their name. Any
+	// other text is kept as a plain name, as a guest at the tablet may type
+	// one.
 	host, person, several, elsewhere := form.Host, store.Person{}, false, ""
 	if typed, ok := visit.Line(form.Host); ok && typed != "" && known {
 		people, err := h.store.People(r.Context(), site.Code)
@@ -178,9 +181,10 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		if person, several = pick(people, typed); person.Name != "" {
 			host = person.Name
 		}
-		// The form offers the people of every site of the user's. The words
-		// it offers for one of another site hold what tells that person
-		// apart, an address: kept as a name, the tablet would show it.
+		// The form lists the people of all of the user's sites. The text
+		// for a person at another site includes their hint, which is an
+		// address. If it were kept as a plain name, the tablet would show
+		// that address.
 		for _, other := range h.sitesOf(user) {
 			if person.Name != "" || several || other.Code == site.Code {
 				continue
@@ -211,14 +215,14 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 	case !slices.Contains([]string{"", "yes", "no"}, form.USPerson):
 		problem = "U.S. person must be Ask at check-in, Yes, or No."
 	default:
-		// Days in this form sort as they follow each other.
+		// Dates in this format sort in chronological order as strings.
 		first, last := days(site, h.now())
 		if _, err := time.Parse(time.DateOnly, form.Day); err != nil || form.Day < first || form.Day > last {
 			problem = "Visit date must be between today and 90 days from today."
 		}
 	}
 	if problem != "" {
-		// A refused form is shown again as it was sent.
+		// A rejected form is shown again as it was submitted.
 		h.showExpected(w, r, user, http.StatusBadRequest, problem, func(p *expectedPage) { p.Form = form })
 		return
 	}
@@ -227,9 +231,10 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		yes := form.USPerson == "yes"
 		answer = &yes
 	}
-	// Whoever enters their own guest is not told of it: they are told when
-	// the guest arrives. And a way that is off, or does not reach the
-	// person, owes them nothing, then or once it is on.
+	// A user who registers their own guest is not notified of it now; they
+	// are notified when the guest arrives. A notification channel that is
+	// disabled, or has no address for the person, is marked as done: it
+	// sends nothing now, and nothing later if it is enabled.
 	self := person.Mail != "" && strings.EqualFold(person.Mail, user.Mail) || person.Entra != "" && user.Is(store.SourceOIDC, person.Entra)
 	byMail := h.mail.On() && person.Mail != ""
 	byTeams := h.teams() && (person.Entra != "" || person.UPN != "")
@@ -262,8 +267,9 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 	h.showExpected(w, r, user, http.StatusOK, said, nil)
 }
 
-// removeExpected takes back an expected guest that was not used. One of a
-// site that is not the Host's is, to the Host, not there.
+// removeExpected removes an expected guest that was not used. For a Host,
+// an expected guest at a site not assigned to them is reported as not
+// found.
 func (h *Handler) removeExpected(w http.ResponseWriter, r *http.Request, user store.User) {
 	id := r.PathValue("id")
 	guest, err := store.Expected{}, store.ErrNotFound

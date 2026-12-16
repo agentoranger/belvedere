@@ -11,9 +11,9 @@ import (
 	"github.com/agentoranger/belvedere/internal/store"
 )
 
-// expect enters a guest as a host would on the staff pages. ahead counts
-// the days from the test's own, on the calendar of New York. An answer is
-// the host's to the US person question.
+// expect adds an expected guest as a host would on the staff pages. ahead
+// is the number of days after the test's current day, in the New York time
+// zone. answer, if given, is the host's answer to the US person question.
 func (f *fixture) expect(site string, ahead int, name string, answer ...bool) store.Expected {
 	f.t.Helper()
 	zone, err := time.LoadLocation("America/New_York")
@@ -34,7 +34,7 @@ func (f *fixture) expect(site string, ahead int, name string, answer ...bool) st
 	return e
 }
 
-// expected reads the I am expected list as a kiosk gets it.
+// expected fetches the I am expected list as a kiosk receives it.
 func (f *fixture) expected(token string) (list []map[string]any, raw string) {
 	f.t.Helper()
 	w := f.send("GET", "/api/expected", token, "")
@@ -61,7 +61,8 @@ func TestTheTabletListsTodaysExpectedGuestsOfItsSite(t *testing.T) {
 	tom := f.expect("NYC", 1, "Tom Morrow")
 	other := f.expect("PIT", 0, "Other Site")
 
-	// The list: three fields a guest, today's at this site, by name.
+	// The list has three fields per guest, covers only today's guests at
+	// this site, and identifies each guest by name.
 	list, raw := f.expected(f.token)
 	if len(list) != 2 || len(list[0]) != 3 || list[0]["id"] != ada.ID || list[0]["first"] != "Ada" || list[0]["initial"] != "L" ||
 		list[1]["first"] != "Grace" || list[1]["initial"] != "" {
@@ -76,15 +77,15 @@ func TestTheTabletListsTodaysExpectedGuestsOfItsSite(t *testing.T) {
 		t.Errorf("the other site's list: %s", raw)
 	}
 
-	// One guest: the four fields the host typed, that the host left the US
-	// person question to the guest, and nothing else.
+	// One guest: the four fields the host typed, the fact that the host left
+	// the US person question to the guest, and nothing else.
 	w := f.send("GET", "/api/expected/"+ada.ID, f.token, "")
 	var one map[string]any
 	if err := json.Unmarshal(w.Body.Bytes(), &one); err != nil || w.Code != http.StatusOK || len(one) != 5 || one["answered"] != false ||
 		one["name"] != "Ada Lovelace" || one["company"] != "Analytical Engines" || one["host"] != "Sam Host" || one["purpose"] != "A demonstration" {
 		t.Errorf("one expected guest: %d %s", w.Code, w.Body)
 	}
-	// A guest of another day or site is, to this tablet, not expected.
+	// This tablet gets not found for a guest of another day or site.
 	for who, guest := range map[string]string{
 		"tomorrow's guest":        tom.ID,
 		"another site's guest":    other.ID,
@@ -98,8 +99,9 @@ func TestTheTabletListsTodaysExpectedGuestsOfItsSite(t *testing.T) {
 		}
 	}
 
-	// The check-in that names the guest is a check-in like any other, keeps
-	// what the guest sent, and takes the guest off the list.
+	// A check-in that names the expected guest works like any other
+	// check-in, stores the data the guest sent, and removes the guest from
+	// the list.
 	checkIn := func(n int, expected string) *http.Response {
 		t.Helper()
 		body, _ := json.Marshal(map[string]any{
@@ -124,20 +126,21 @@ func TestTheTabletListsTodaysExpectedGuestsOfItsSite(t *testing.T) {
 	if err != nil || len(visits) != 1 || visits[0].Detail.Purpose != "A longer demonstration" || visits[0].Detail.Email != "ada@example.org" || visits[0].Detail.USPerson {
 		t.Errorf("stored: %+v, %v", visits, err)
 	}
-	// The same id again, when its guest is gone, stops no check-in.
+	// Reusing the id after its entry was consumed does not block a check-in.
 	if w := checkIn(2, ada.ID); w.StatusCode != http.StatusCreated {
 		t.Errorf("a check-in that names a guest who is gone: %d", w.StatusCode)
 	}
 
-	// The next day the list is that day's.
+	// The next day, the list shows that day's guests.
 	f.now = f.now.Add(24 * time.Hour)
 	if list, raw := f.expected(f.token); len(list) != 1 || list[0]["first"] != "Tom" {
 		t.Errorf("tomorrow's list: %s", raw)
 	}
 }
 
-// An email address the host entered is never the tablet's to show, and it
-// is the visit's where the check-in sends none.
+// The tablet never receives an email address the host entered. If the
+// check-in sends no email address, the visit stores the one the host
+// entered.
 func TestAnExpectedGuestsEmailIsNotTheTabletsToKnow(t *testing.T) {
 	f := setup(t)
 	ada := f.expect("NYC", 0, "Ada Lovelace")
@@ -167,9 +170,9 @@ func TestAnExpectedGuestsEmailIsNotTheTabletsToKnow(t *testing.T) {
 	}
 }
 
-// A host who answered the US person question ahead spares the guest the
-// question. The tablet is told that there is an answer and never what it
-// is, and the check-in that sends none has the entry's.
+// If the host answered the US person question in advance, the guest is not
+// asked. The tablet learns that there is an answer but never the answer
+// itself, and a check-in that sends no answer stores the entry's answer.
 func TestAnExpectedGuestWhoseHostAnsweredIsNotAsked(t *testing.T) {
 	f := setup(t)
 	grace := f.expect("NYC", 0, "Grace Hopper", true)
@@ -196,13 +199,13 @@ func TestAnExpectedGuestWhoseHostAnsweredIsNotAsked(t *testing.T) {
 			t.Errorf("%s: %d %s", why, w.Code, w.Body)
 		}
 	}
-	// No answer from the guest, and none to take: the guest is asked.
+	// No answer from the guest and none in the entry: the guest is asked.
 	unanswered("a guest who names no entry", checkIn(1, "Grace Hopper", "", nil))
 	unanswered("an entry without an answer", checkIn(1, "Ada Lovelace", ada.ID, nil))
 	unanswered("an entry of another site", checkIn(1, "Other Site", other.ID, nil))
 
-	// The entry's answer is the visit's, a retry is a retry, and the entry
-	// is used once.
+	// The visit stores the entry's answer, a retry is treated as a retry,
+	// and the entry can be used only once.
 	if w := checkIn(1, "Grace Hopper", grace.ID, nil); w.Code != http.StatusCreated {
 		t.Fatalf("the check-in of a guest who was not asked: %d %s", w.Code, w.Body)
 	}
@@ -210,7 +213,7 @@ func TestAnExpectedGuestWhoseHostAnsweredIsNotAsked(t *testing.T) {
 		t.Errorf("its retry: %d %s", w.Code, w.Body)
 	}
 	unanswered("an entry that is used up", checkIn(2, "Grace Hopper", grace.ID, nil))
-	// A guest who answered all the same keeps their own answer.
+	// A guest who answers anyway keeps their own answer.
 	if w := checkIn(3, "Cy Young", cy.ID, false); w.Code != http.StatusCreated {
 		t.Fatalf("the check-in of a guest who answered: %d %s", w.Code, w.Body)
 	}
