@@ -80,8 +80,10 @@ func (s *Service) viaSMTP(ctx context.Context, settings Settings, to string, mes
 		return &Failure{Words: "The SMTP server did not respond.", cause: err}
 	}
 	defer conn.Close()
-	// A stop of the service ends the conversation where it stands.
-	defer context.AfterFunc(ctx, func() { conn.Close() })()
+	// A stop of the service ends the conversation where it stands: on the
+	// connection that was dialed, whatever is laid over it further down.
+	dialed := conn
+	defer context.AfterFunc(ctx, func() { dialed.Close() })()
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}

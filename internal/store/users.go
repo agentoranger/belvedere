@@ -97,8 +97,8 @@ func (u User) Is(source, subject string) bool {
 const userColumns = `u.id, u.source, u.subject, u.name, u.role, u.disabled, u.password, u.must_change,
 	u.totp_key, u.totp_step, u.seen_at, u.mail,
 	(SELECT group_concat(site, ',') FROM (SELECT site FROM user_site WHERE user_id = u.id ORDER BY site)),
-	(SELECT group_concat(source || char(31) || subject || char(31) || sign_in, char(30))
-		FROM (SELECT source, subject, sign_in FROM user_identity WHERE user_id = u.id ORDER BY source, subject))`
+	(SELECT group_concat(source || char(31) || subject || char(31) || sign_in || char(31) || upn, char(30))
+		FROM (SELECT source, subject, sign_in, upn FROM user_identity WHERE user_id = u.id ORDER BY source, subject))`
 
 func scanUser(row scanner) (User, error) {
 	var (

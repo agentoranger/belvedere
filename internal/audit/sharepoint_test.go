@@ -498,3 +498,20 @@ func TestTheListIsFoundAtTheSave(t *testing.T) {
 		t.Errorf("without a registration: %v", problem)
 	}
 }
+
+// A column of one line takes 255 UTF-16 units, and what is longer is cut at
+// a character.
+func TestATextIsCutToOneLine(t *testing.T) {
+	for text, want := range map[string]int{
+		"A demonstration":                       15,
+		strings.Repeat("a", 200):                200,
+		strings.Repeat("\u00e9", 200):           200,
+		strings.Repeat("\U0001F600", 127):       127,
+		strings.Repeat("\U0001F600", 200):       127,
+		"a" + strings.Repeat("\U0001F600", 200): 128,
+	} {
+		if got := []rune(oneLine(text)); len(got) != want || !strings.HasPrefix(text, string(got)) {
+			t.Errorf("%d characters are cut to %d, not %d", len([]rune(text)), len(got), want)
+		}
+	}
+}

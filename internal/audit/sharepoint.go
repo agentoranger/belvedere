@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/store"
@@ -85,6 +86,18 @@ var kinds = map[string]string{m365.Text: "Single line of text", m365.Moment: "Da
 // KindWords returns what SharePoint calls a kind of column.
 func KindWords(kind string) string {
 	return kinds[kind]
+}
+
+// holds is what each column keeps of a visit, in the page's words.
+var holds = map[string]string{
+	colTitle: "Visit ID", colSite: "Site", colIn: "Check-in time", colName: "Guest name", colCompany: "Company", colEmail: "Email address",
+	colHost: "Host", colPurpose: "Purpose", colUS: "U.S. person", colNDA: "NDA version", colState: "State", colEnded: "End time",
+	colKiosk: "Kiosk ID", colPurged: "Details purged",
+}
+
+// Holds returns what a column of the list keeps of a visit.
+func Holds(column string) string {
+	return holds[column]
 }
 
 // The key the list's place in the record is kept under, among the settings.
@@ -352,7 +365,7 @@ func (s *Service) list(ctx context.Context, to m365.List, v store.Visit) error {
 	stands[colCompany] = v.Detail.Company
 	stands[colEmail] = v.Detail.Email
 	stands[colHost] = v.Detail.Host
-	stands[colPurpose] = v.Detail.Purpose
+	stands[colPurpose] = oneLine(v.Detail.Purpose)
 	stands[colUS] = v.Detail.USPerson
 	stands[colNDA] = v.NDAVersion
 	stands[colKiosk] = v.KioskID
@@ -405,4 +418,19 @@ func (s *Service) works(ctx context.Context) {
 		s.logger.InfoContext(ctx, "the visitor log in SharePoint takes visits again")
 	}
 	s.alert(false)
+}
+
+// oneLine is a text as a column of one line takes it. SharePoint counts 255
+// UTF-16 units and refuses an item that has more in one, and a visit it
+// refuses holds every later one back. Only a purpose written in characters
+// beyond the basic plane can be that long, and is cut for the list: the
+// record has it whole.
+func oneLine(text string) string {
+	units := 0
+	for i, r := range text {
+		if units += utf16.RuneLen(r); units > 255 {
+			return text[:i]
+		}
+	}
+	return text
 }

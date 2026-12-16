@@ -596,10 +596,10 @@ func (s *Service) backUp(ctx context.Context, settings Settings, name string) er
 		return s.discard(fresh, err)
 	}
 	if err := s.root.Chmod(fresh, 0o600); err != nil {
-		return err
+		return s.discard(fresh, err)
 	}
 	if err := s.root.Rename(fresh, path.Join(snapshots, name)); err != nil {
-		return err
+		return s.discard(fresh, err)
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, copyTimeout)

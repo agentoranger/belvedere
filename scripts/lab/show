@@ -75,11 +75,18 @@ else
   kiosk=$(lab_address "$kiosk_id")
   lab_wait_ssh "$kiosk"
   name=$(lab_ssh "$builder" 'cat /srv/show/name')
+  # A kiosk kept from before the seed was removed still has it. It goes
+  # before the script sees it.
+  in_kiosk 'rm -rf /root/visitor-seed'
 fi
 
 tag=$(in_builder release)
 (cd "$LAB_ROOT" && tar --owner=0 --group=0 -cf - deploy) | in_kiosk 'rm -rf /root/deploy && tar -xf - -C /root'
 in_kiosk 'sh /root/deploy/provision/provision.sh' >&2
+# The seed is for the first provisioning and goes after it, as the guide
+# says: a later one that found it would put its certificate over the one
+# the TLS Certificate page installed.
+in_kiosk 'rm -rf /root/visitor-seed'
 
 # The kiosk is asked the way the person's browser will ask it: from here, by
 # its name, trusting the authority that signed its certificate.

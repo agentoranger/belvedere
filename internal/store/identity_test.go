@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -59,6 +60,12 @@ func TestAPersonOfTwoDirectoriesIsOneRow(t *testing.T) {
 	}
 	if !slices.Equal(sources(pat), []string{SourceLDAP, SourceOIDC}) || pat.SignIn != "pat" || !pat.Administrator() || !slices.Equal(pat.Sites, []string{"NYC"}) {
 		t.Errorf("the one row: %+v", pat)
+	}
+	// Each identity has the user principal name its directory said.
+	for _, id := range pat.Identities {
+		if !strings.EqualFold(id.UPN, "pat@example.com") {
+			t.Errorf("the identity at %s has the user principal name %q", id.Source, id.UPN)
+		}
 	}
 	if !pat.Is(SourceLDAP, "guid-pat") || !pat.Is(SourceOIDC, "oid-pat") || pat.Is(SourceLDAP, "oid-pat") {
 		t.Errorf("who the row is: %+v", pat.Identities)

@@ -14,8 +14,10 @@ type Identity struct {
 	// Subject is the directory's lasting name for them, which no rename
 	// changes.
 	Subject string
-	// SignIn is the name they sign in with there.
+	// SignIn is the name they sign in with there, and UPN their user
+	// principal name, where the directory said one.
 	SignIn string
+	UPN    string
 }
 
 // The separators of a person's identities as one query returns them: no
@@ -33,9 +35,9 @@ func identities(text string) []Identity {
 	}
 	var list []Identity
 	for one := range strings.SplitSeq(text, betweenIdentities) {
-		parts := strings.SplitN(one, withinAnIdentity, 3)
-		if len(parts) == 3 {
-			list = append(list, Identity{Source: parts[0], Subject: parts[1], SignIn: parts[2]})
+		parts := strings.SplitN(one, withinAnIdentity, 4)
+		if len(parts) == 4 {
+			list = append(list, Identity{Source: parts[0], Subject: parts[1], SignIn: parts[2], UPN: parts[3]})
 		}
 	}
 	return list
