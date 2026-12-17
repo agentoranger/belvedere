@@ -461,7 +461,9 @@ func TestRestoreFromFile(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 	f.save(session, sshForm)
-	f.save(session, with(smbForm, "destination", "ssh", "ssh_host", "backup.example.com", "ssh_user", "kiosk"))
+	// The key pair stays when SMB becomes the destination, so both secrets
+	// are on disk.
+	f.save(session, smbForm)
 	f.request("POST", "/admin/backup/run", session, url.Values{})
 	settings := f.backupFiles()
 
@@ -599,7 +601,9 @@ func TestReset(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 	f.save(session, sshForm)
-	f.save(session, with(smbForm, "destination", "ssh", "ssh_host", "backup.example.com", "ssh_user", "kiosk"))
+	// The key pair stays when SMB becomes the destination, so both secrets
+	// are on disk.
+	f.save(session, smbForm)
 	f.request("POST", "/admin/backup/run", session, url.Values{})
 	settings := f.backupFiles()
 	f.checkIn(1, "Jane Doe", "Acme", start)

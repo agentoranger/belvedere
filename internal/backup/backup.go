@@ -370,8 +370,9 @@ func (s *Service) Notice() string {
 }
 
 // Save validates and stores the settings. If password is not empty, it
-// replaces the stored password; otherwise the stored password is kept.
-// forget deletes the recorded SSH host key, for a target that was rebuilt.
+// replaces the stored password; otherwise the stored password is kept. A
+// password is stored only while the destination is SMB: a save with another
+// destination deletes it. forget deletes the recorded SSH host key, for a target that was rebuilt.
 func (s *Service) Save(ctx context.Context, settings Settings, password string, forget bool) error {
 	s.saving.Lock()
 	defer s.saving.Unlock()
@@ -387,17 +388,25 @@ func (s *Service) Save(ctx context.Context, settings Settings, password string, 
 	if settings.Destination == SMB && password == "" {
 		return Problem("SMB password is required.")
 	}
-	if settings.SMBUser != "" && password != "" {
+	if settings.Destination == SSH {
+		if err := s.makeKey(ctx); err != nil {
+			return err
+		}
+	}
+	if settings.Destination == SMB {
 		// smbclient reads the credentials from this file, so the password
 		// never appears on a command line.
 		body := "username = " + settings.SMBUser + "\npassword = " + password + "\ndomain = " + settings.SMBDomain + "\n"
 		if err := atomicfile.Write(s.root, credsFile, []byte(body)); err != nil {
 			return fmt.Errorf("backup: store the SMB credentials: %w", err)
 		}
-	}
-	if settings.Destination == SSH {
-		if err := s.makeKey(ctx); err != nil {
-			return err
+	} else {
+		// A password is stored only for the account that backups use. With
+		// another destination, which is also the only way to clear the SMB
+		// username, a stored one would stay on disk with nothing to remove
+		// it.
+		if err := s.root.Remove(credsFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("backup: remove the SMB credentials: %w", err)
 		}
 	}
 	if forget {

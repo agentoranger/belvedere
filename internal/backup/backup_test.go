@@ -492,6 +492,40 @@ func TestSMBPasswordIsNeverReturned(t *testing.T) {
 	}
 }
 
+// The SMB password is stored only for the account that backups use. A save
+// with another destination deletes it, which is also how the SMB username
+// is cleared, and the SMB destination then asks for it again.
+func TestSMBPasswordIsDeletedWithAnotherDestination(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	kept := overSMB
+	kept.Destination, kept.SSHHost, kept.SSHUser = SSH, overSSH.SSHHost, overSSH.SSHUser
+	cleared := overSMB
+	cleared.Destination, cleared.SMBUser = Local, ""
+	for what, other := range map[string]Settings{
+		"the SSH destination, with every SMB field still filled in": kept,
+		"this container only, with the SMB username cleared":        cleared,
+	} {
+		f.save(overSMB, "s3cret-Pa55")
+		if !f.HasPassword() {
+			t.Fatalf("before a save of %s: HasPassword is false after a save with an SMB password", what)
+		}
+		// A password typed for a destination that is not SMB is not stored
+		// either.
+		f.save(other, "an0ther-Pa55")
+		if _, err := os.Stat(filepath.Join(f.dir, "backup", "smb.credentials")); !errors.Is(err, os.ErrNotExist) || f.HasPassword() {
+			t.Errorf("after a save of %s: Stat of backup/smb.credentials returned %v, HasPassword %v; want no such file and no password", what, err, f.HasPassword())
+		}
+		if got := f.Settings(); got != other {
+			t.Errorf("after a save of %s: settings %+v, want %+v", what, got, other)
+		}
+		var problem Problem
+		if err := f.Save(t.Context(), overSMB, "", false); !errors.As(err, &problem) || problem != "SMB password is required." {
+			t.Errorf("a save of the SMB destination without a password, after a save of %s: error %v, want the Problem \"SMB password is required.\"", what, err)
+		}
+	}
+}
+
 // A failed copy raises the alert, and the next success clears it.
 func TestFailedCopyRaisesAlertUntilNextSuccess(t *testing.T) {
 	t.Parallel()

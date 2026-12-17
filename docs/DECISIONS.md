@@ -251,6 +251,7 @@ Never to be done: storing the database in a Git repository. The Git history woul
 - **A restore keeps this installation's tablets.** A tablet's enrollment is a fact about the lobby today, not on the day the snapshot was taken, and a restore must not be a way to bring a revoked tablet back. A reset still ends every enrollment.
 - **Auditing clears the backup notice, as a backup destination does.** Owner decision: the warning and its condition are based on backups or auditing, and when either is met the warning is cleared. The notice says that what happens here is stored nowhere else, and a log at a collector or the visits in a SharePoint list are stored elsewhere. Taken literally, forwarding the log alone also clears it, although the log contains no guest details and no visit can be restored from it: an installation with a collector and no backup would still lose the visit log itself with its container. Narrowing the rule to the SharePoint visitor log is one condition in `unkept`.
 - **A failed snapshot leaves nothing behind.** SQLite leaves whatever it had written of the snapshot in place: guest details in a file that is not a backup, in a folder that is cleared only at startup.
+- **The SMB password is stored only while SMB is the destination.** A password that no backup reads would stay on disk, the page would keep reporting it as saved, and nothing on the page could remove it. Saving another destination deletes it, as clearing the SMTP username deletes that account's password.
 
 ### The dependency budget
 
