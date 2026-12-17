@@ -339,6 +339,42 @@ func TestMembersReadsGroupOfAtMostMaxPeople(t *testing.T) {
 	}
 }
 
+// A distinguished name that names no entry is not an empty group. The
+// directory answers a search for its members with success and nobody, as it
+// does for a group without members, so Members reads the group's own entry
+// to tell the two apart. The group may lie outside the Base DN.
+func TestMembersTellsAMissingGroupFromAnEmptyOne(t *testing.T) {
+	t.Parallel()
+	const (
+		empty   = "CN=Empty,OU=Groups," + dirBase
+		outside = "CN=Outside,DC=other,DC=test"
+		missing = "CN=Renamed,OU=Groups," + dirBase
+	)
+	server, authority, err := ldaptest.Start(
+		ldaptest.User(dirReader, "svc-visitor", "The reader", dirSecret), ldaptest.Group(empty), ldaptest.Group(outside),
+		ldaptest.User("CN=ann,OU=People,"+dirBase, "ann", "Ann", "", outside))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(server.Close)
+	s := directoryIn(t, server.Port(), authority, "")
+	if people, err := s.Members(t.Context(), empty); err != nil || len(people) != 0 {
+		t.Errorf("Members of a group without members: %d people, error %v; want nobody and no error", len(people), err)
+	}
+	if people, err := s.Members(t.Context(), outside); err != nil || len(people) != 1 {
+		t.Errorf("Members of a group outside the Base DN: %d people, error %v; want its one member and no error", len(people), err)
+	}
+	people, err := s.Members(t.Context(), missing)
+	if !errors.Is(err, ErrNoGroup) || errors.Is(err, ErrUnavailable) || people != nil {
+		t.Errorf("Members of a distinguished name that names nothing: %d people, error %v; want ErrNoGroup, which is not ErrUnavailable, and no list", len(people), err)
+	}
+	// A directory that does not answer is unavailable, whatever the group.
+	server.Close()
+	if _, err := s.Members(t.Context(), missing); !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrNoGroup) {
+		t.Errorf("Members while the directory is down: error %v, want ErrUnavailable and not ErrNoGroup", err)
+	}
+}
+
 // gate is a listener that can go out of service: while shut is set, it
 // closes every connection as soon as it accepts it.
 type gate struct {

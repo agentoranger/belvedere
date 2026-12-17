@@ -120,6 +120,14 @@ var (
 	ErrLimited = errors.New("the person has no attempts left")
 	// ErrTooMany: a group has more members than the read limit.
 	ErrTooMany = errors.New("the group has too many members")
+	// ErrNoGroup: the directory answered that it has no such group. A group
+	// that was deleted is one, and so is an Active Directory group that was
+	// renamed or moved, because its distinguished name then names nothing.
+	ErrNoGroup = errors.New("the group does not exist")
+	// ErrSearch: the directory accepted the connection and the service
+	// account, and then did not complete a search. It comes with
+	// ErrUnavailable.
+	ErrSearch = errors.New("the directory did not complete the search")
 	// ErrReader and ErrCertificate give the reason the directory was
 	// unavailable, where it is known: the directory rejected the service
 	// account, or its certificate was not issued by the pasted authority or

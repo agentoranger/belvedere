@@ -188,19 +188,30 @@ func (h *Handler) syncDirectory(w http.ResponseWriter, r *http.Request) (int, st
 }
 
 // words returns the result of one directory's sync as text for the page.
-// The directory's own error message is in the log.
+// A group that was not read is named as the Authentication page labels its
+// field. The directory's own error message is in the log.
 func (s SourceRead) words() string {
 	found := "under the Base DN"
 	if s.Source == store.SourceOIDC {
 		found = "in the groups"
 	}
+	group := "group"
+	if fault, ok := errors.AsType[*groupFault](s.Err); ok {
+		group = fault.group
+	}
 	switch {
 	case errors.Is(s.Err, errTogether):
-		return fmt.Sprintf("Connected to %s. The suggestion groups of a site have more than %d members combined and were not synchronized; the previous list is kept.", s.Label, store.MaxSuggested)
+		return fmt.Sprintf("Connected to %s. The %s have more than %d members combined and were not synchronized; the previous list is kept.", s.Label, group, store.MaxSuggested)
 	case errors.Is(s.Err, auth.ErrTooMany):
-		return fmt.Sprintf("Connected to %s. A group has more than %d members and was not synchronized; the previous list is kept.", s.Label, auth.MaxPeople)
+		return fmt.Sprintf("Connected to %s. The %s has more than %d members and was not synchronized; the previous list is kept.", s.Label, group, auth.MaxPeople)
+	case errors.Is(s.Err, auth.ErrNoGroup):
+		return fmt.Sprintf("Connected to %s. The %s does not exist and was not synchronized; the previous list is kept.", s.Label, group)
 	case s.Err != nil && s.Source == store.SourceOIDC:
 		return "Entra ID synchronization failed: " + whyNotMicrosoft(s.Err)
+	case errors.Is(s.Err, auth.ErrSearch):
+		// The server accepted the connection and the bind account, so
+		// sign-in is not known to be affected.
+		return "Active Directory synchronization failed: the server did not complete the search for the " + group + "."
 	case s.Err != nil:
 		return "Active Directory sign-in is unavailable: " + whyNot(s.Err)
 	case s.HostGroup:
@@ -218,10 +229,10 @@ func whyNot(err error) string {
 	case errors.Is(err, auth.ErrCertificate):
 		return "the server's certificate is not issued by the configured CA or does not match the hostname."
 	}
-	return "the server is unreachable or rejected the search."
+	return "the server is unreachable or rejected the connection."
 }
 
-// whyNotMicrosoft explains why a group in the tenant was not read.
+// whyNotMicrosoft explains why the groups in the tenant were not read.
 func whyNotMicrosoft(err error) string {
 	refused, isRefused := errors.AsType[*m365.Refused](err)
 	switch {
@@ -229,8 +240,6 @@ func whyNotMicrosoft(err error) string {
 		return "the app registration is not configured on the Microsoft 365 page."
 	case isRefused && refused.Status == http.StatusForbidden:
 		return "the app registration is missing a permission. See the Microsoft 365 page."
-	case isRefused && refused.Status == http.StatusNotFound:
-		return "no group with that object ID exists in the tenant."
 	case isRefused:
 		return "Microsoft rejected the app registration. See the Microsoft 365 page."
 	}
@@ -240,6 +249,17 @@ func whyNotMicrosoft(err error) string {
 // errTogether reports that a site's groups in the two directories have
 // more members combined than a tablet suggests.
 var errTogether = errors.New("the site's groups have too many members in total")
+
+// groupFault is the reason a sync did not use a group, with the group as
+// the Authentication page labels its field: the Administrators group, the
+// Hosts group, or the suggestion group for a site.
+type groupFault struct {
+	group string
+	err   error
+}
+
+func (g *groupFault) Error() string { return "the " + g.group + ": " + g.err.Error() }
+func (g *groupFault) Unwrap() error { return g.err }
 
 // Directory is the result of a directory sync.
 type Directory struct {
@@ -378,19 +398,24 @@ func (h *Handler) directories() []directory {
 }
 
 // people syncs the members of one directory's two sign-in groups into the
-// record and returns the counts.
+// record and returns the counts. The accounts follow the two lists
+// together, so when either group cannot be read, no account is changed:
+// a list without one group's members would remove every prepared account
+// of that role, with its sites.
 func (h *Handler) people(ctx context.Context, d directory) (SourceRead, int, error) {
 	read := SourceRead{Source: d.source, Label: d.label, HostGroup: d.hosts != ""}
 	listed := map[string]store.Listed{}
 	// Read the Hosts group first, so that someone in both groups ends up
 	// as an Administrator.
-	for _, of := range []struct{ group, role string }{{d.hosts, store.RoleHost}, {d.admins, store.RoleAdministrator}} {
+	for _, of := range []struct{ group, role, name string }{
+		{d.hosts, store.RoleHost, "Hosts group"}, {d.admins, store.RoleAdministrator, "Administrators group"},
+	} {
 		if of.group == "" {
 			continue
 		}
 		people, err := d.members(ctx, of.group)
 		if err != nil {
-			return read, 0, err
+			return read, 0, &groupFault{of.name, err}
 		}
 		for _, person := range people {
 			listed[person.Subject] = known(person, of.role)
@@ -415,8 +440,11 @@ func (h *Handler) people(ctx context.Context, d directory) (SourceRead, int, err
 // whose names its tablet suggests. The scheduler runs the sync once a day,
 // and the sources page runs it after every save. A directory that fails
 // keeps the data from its last successful sync, does not stop the other
-// directory, and raises the alert, which names it. A site without a group,
-// or with every directory disabled, is left with only its Hosts' names.
+// directory, and raises the alert, which names it. A group that cannot be
+// used, because it does not exist or has too many members, is skipped in
+// the same way: what it lists is kept as it was, the alert is raised, and
+// every other group is still read. A site without a group, or with every
+// directory disabled, is left with only its Hosts' names.
 func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 	var found Directory
 	var errs []error
@@ -429,13 +457,19 @@ func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 		if found.Sources[i].Err == nil {
 			found.Sources[i].Err = err
 		}
+		// A directory that stopped responding, or a sync that was canceled,
+		// would cost every remaining group its timeout. A directory that
+		// answered, and whose answer is that one group cannot be used, is
+		// still asked for the others.
+		if errors.Is(err, auth.ErrUnavailable) || ctx.Err() != nil {
+			down[d.source] = true
+		}
 	}
 	for i, d := range all {
 		read, joined, err := h.people(ctx, d)
 		found.Sources, found.Joined = append(found.Sources, read), found.Joined+joined
 		if err != nil {
 			fault(d, i, err)
-			down[d.source] = true
 		}
 	}
 
@@ -458,10 +492,7 @@ func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 			if _, known := asked[key]; !known {
 				members, err := d.members(ctx, group)
 				if err != nil {
-					fault(d, i, fmt.Errorf("the names for %s: %w", site.Code, err))
-					// Do not wait again, for every remaining site, on a
-					// directory that stopped responding or a canceled sync.
-					down[d.source] = errors.Is(err, auth.ErrUnavailable) || ctx.Err() != nil
+					fault(d, i, &groupFault{"suggestion group for " + site.Code, err})
 					whole = false
 					continue
 				}
@@ -488,7 +519,7 @@ func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 		if len(people) > store.MaxSuggested {
 			for i, d := range all {
 				if d.suggest[site.Code] != "" {
-					fault(d, i, fmt.Errorf("the names for %s: %w", site.Code, errTogether))
+					fault(d, i, &groupFault{"suggestion groups for " + site.Code, errTogether})
 				}
 			}
 			continue

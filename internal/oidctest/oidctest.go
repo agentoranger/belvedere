@@ -62,6 +62,9 @@ type Provider struct {
 	// replaces the next-page link of a list's first page.
 	PageSize int
 	NextLink string
+	// GroupDown is the object ID of a group whose member list Graph answers
+	// with 503 Service Unavailable.
+	GroupDown string
 	// Now is the clock used to validate the registration's client assertions
 	// and to issue Graph tokens. If nil, the system clock is used.
 	Now func() time.Time

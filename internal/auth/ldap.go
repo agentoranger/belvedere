@@ -176,7 +176,7 @@ func search(conn *ldap.Conn, base string, scope, limit int, filter string, attri
 		return nil, true, nil
 	}
 	if err != nil {
-		return nil, false, unavailable(err)
+		return nil, false, fmt.Errorf("%w: %w", ErrSearch, unavailable(err))
 	}
 	return result.Entries, false, nil
 }
@@ -270,7 +270,8 @@ func (s *Sources) Directory(ctx context.Context, name, password string, try func
 	return id, ErrNoRole
 }
 
-// Members lists the enabled people in a group, including nested groups.
+// Members lists the enabled people in a group, including nested groups. For
+// a group that the directory does not have, Members returns ErrNoGroup.
 func (s *Sources) Members(ctx context.Context, group string) ([]Person, error) {
 	l := s.Settings().LDAP
 	if !l.On {
@@ -284,6 +285,16 @@ func (s *Sources) Members(ctx context.Context, group string) ([]Person, error) {
 	// operation if the service stops or the request is canceled.
 	defer context.AfterFunc(ctx, func() { conn.Close() })()
 	defer conn.Close()
+	// The member search below matches nobody for a distinguished name that
+	// names nothing, and answers as it does for an empty group. A group that
+	// was renamed, moved or deleted would then empty its list without an
+	// error. So the group's own entry is read first, by its name and not
+	// under the Base DN, because a group may lie outside it. Only the answer
+	// that there is no such object is used: any other failure of this read
+	// is left to the member search, which then reports it.
+	if _, _, err := search(conn, group, ldap.ScopeBaseObject, 1, "(objectClass=*)", "1.1"); ldap.IsErrorWithCode(err, ldap.LDAPResultNoSuchObject) {
+		return nil, ErrNoGroup
+	}
 	// The limit is one more than MaxPeople, to tell a group of exactly
 	// MaxPeople members from a larger one. Active Directory itself returns
 	// at most 1,000 entries for a search without paging, and signals when

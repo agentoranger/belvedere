@@ -6,6 +6,8 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"errors"
+	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -202,15 +204,22 @@ func (s *Sources) Redeem(ctx context.Context, l Login, code string) (Identity, e
 
 // EntraMembers lists the people in a group of the tenant, including members
 // of nested groups. A group with more than MaxPeople members is not read,
-// and EntraMembers returns ErrTooMany.
+// and EntraMembers returns ErrTooMany. For a group that the tenant does not
+// have, it returns ErrNoGroup.
 func (s *Sources) EntraMembers(ctx context.Context, group string) ([]Person, error) {
 	if !s.Registered() {
 		return nil, ErrOff
 	}
 	found, err := s.m365.Members(ctx, group, MaxPeople)
+	refused, isRefused := errors.AsType[*m365.Refused](err)
 	switch {
 	case errors.Is(err, m365.ErrTooMany):
 		return nil, ErrTooMany
+	case isRefused && refused.Status == http.StatusNotFound:
+		// The tenant answered, so this is no reason to stop asking it. A
+		// missing permission (403) concerns every group and stays
+		// unavailable.
+		return nil, fmt.Errorf("%w: %w", ErrNoGroup, err)
 	case err != nil:
 		return nil, unavailable(err)
 	}

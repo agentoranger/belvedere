@@ -341,7 +341,7 @@ func TestSourcesSaveReportsDirectoryFailure(t *testing.T) {
 	for want, edit := range map[string]func(url.Values){
 		"the server rejected the Bind DN or Bind password":                   func(v url.Values) { v.Set("ldap_password", "not the password") },
 		"the server&#39;s certificate is not issued by the configured CA":    func(v url.Values) { v.Set("ldap_ca", otherAuthority) },
-		"the server is unreachable or rejected the search":                   func(v url.Values) { v.Set("ldap_port", strconv.Itoa(other.Port())) },
+		"the server is unreachable or rejected the connection":               func(v url.Values) { v.Set("ldap_port", strconv.Itoa(other.Port())) },
 		"the server&#39;s certificate is not issued by the configured CA or": func(v url.Values) { v.Set("ldap_host", "localhost") },
 	} {
 		body := save(http.StatusBadGateway, edit)
@@ -377,8 +377,8 @@ func TestSourcesSaveReportsDirectoryFailure(t *testing.T) {
 		crowd = append(crowd, person(fmt.Sprintf("extra%d", i), fmt.Sprintf("Extra %d", i), hosts))
 	}
 	server.Set(crowd...)
-	if body := save(http.StatusBadGateway, func(url.Values) {}); !strings.Contains(body, "A group has more than 1000 members") {
-		t.Errorf("saving while a group is over the member limit: body %s, want \"A group has more than 1000 members\"", body)
+	if body := save(http.StatusBadGateway, func(url.Values) {}); !strings.Contains(body, "Connected to Active Directory. The Hosts group has more than 1000 members and was not synchronized") {
+		t.Errorf("saving while a group is over the member limit: body %s, want \"The Hosts group has more than 1000 members and was not synchronized\"", body)
 	}
 	if users, _ := f.store.Users(t.Context()); len(users) > 10 {
 		t.Errorf("users after the sync of a group over the member limit failed: %d, want at most 10", len(users))
@@ -910,6 +910,168 @@ func TestDirectorySyncRemovesUsersWhoNeverSignedIn(t *testing.T) {
 	}
 }
 
+// renamed returns the directory's entries after a group got a new
+// distinguished name, as a rename or a move to another organizational unit
+// gives it: its members belong to it under the new name, and the old name
+// names nothing.
+func renamed(entries []ldaptest.Entry, group, to string) []ldaptest.Entry {
+	after := slices.Clone(entries)
+	for i, entry := range after {
+		if entry.DN == group {
+			after[i].DN = to
+		}
+		after[i].MemberOf = slices.Clone(entry.MemberOf)
+		for at, of := range after[i].MemberOf {
+			if of == group {
+				after[i].MemberOf[at] = to
+			}
+		}
+	}
+	return after
+}
+
+// The Hosts group is moved in Active Directory, so the distinguished name on
+// the Authentication page names nothing. A search for the members of such a
+// name answers as it does for an empty group. The sync must not take that
+// for a list of nobody: it would delete every Host who was prepared and has
+// not signed in yet, with the sites assigned to them.
+func TestSyncKeepsAccountsWhenASignInGroupNoLongerExists(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	server, session := f.directory()
+	ctx := t.Context()
+	const (
+		staff = "CN=New York Staff,OU=Groups," + base
+		moved = "CN=Kiosk Hosts,OU=Moved," + base
+	)
+	entries := append(directoryEntries(), ldaptest.Group(staff), person("grace", "Grace Hopper", staff))
+	server.Set(entries...)
+	form := f.directoryForm(server.Port(), mustAuthorityOf(t, f))
+	form.Set("ldap_suggest_NYC", staff)
+	if w := f.request("POST", "/admin/sources", session, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Suggestion group members: NYC 1.") {
+		t.Fatalf("saving a suggestion group for NYC: status %d, body %s, want 200 and \"Suggestion group members: NYC 1.\"", w.Code, w.Body)
+	}
+	// Holly is a Host who has never signed in, and an Administrator assigned
+	// her a site in advance.
+	holly, err := f.store.UserBySubject(ctx, store.SourceLDAP, subjectOf(t, f, "Holly Host"))
+	if err != nil || !holly.SeenAt.IsZero() {
+		t.Fatalf("Holly's account after the first sync: %+v, error %v, want an account that has never signed in", holly, err)
+	}
+	if err := f.store.SetUserSites(ctx, holly.ID, []string{"NYC"}); err != nil {
+		t.Fatal(err)
+	}
+	accounts := func() string {
+		t.Helper()
+		var list []string
+		users, err := f.store.Users(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, user := range users {
+			if user.Source == store.SourceLDAP {
+				list = append(list, user.Name+" "+user.Role)
+			}
+		}
+		slices.Sort(list)
+		return strings.Join(list, "; ")
+	}
+	const before = "Ann Admin administrator; Bo Both administrator; Hal Host host; Holly Host host"
+	if got := accounts(); got != before {
+		t.Fatalf("directory accounts after the first sync: %q, want %q", got, before)
+	}
+
+	// The group is moved, and the site's group gets a member.
+	server.Set(append(renamed(entries, hosts, moved), person("katherine", "Katherine Johnson", staff))...)
+	w := f.request("POST", "/admin/users", session, url.Values{"action": {"sync"}})
+	const gone = "Connected to Active Directory. The Hosts group does not exist and was not synchronized; the previous list is kept."
+	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), gone) {
+		t.Errorf("a sync after the Hosts group was moved: status %d, body %s, want 502 and %q", w.Code, w.Body, gone)
+	}
+	// Nobody is deleted, and nobody loses a site.
+	if got := accounts(); got != before {
+		t.Errorf("directory accounts after the Hosts group was moved: %q, want the same accounts, %q", got, before)
+	}
+	if now, err := f.store.User(ctx, holly.ID); err != nil || !slices.Equal(now.Sites, []string{"NYC"}) {
+		t.Errorf("Holly's account after the Hosts group was moved: %+v, error %v, want the account with its site NYC", now, err)
+	}
+	// The alert is raised and names the directory, and the log names the
+	// group.
+	if !slices.Contains(f.alerts.List(), web.DirectoryFailed) {
+		t.Errorf("alerts after the Hosts group was moved: %v, want web.DirectoryFailed", f.alerts.List())
+	}
+	if page := f.request("GET", "/admin/visits", session, nil).Body.String(); !strings.Contains(page, `role="alert">The last synchronization of Active Directory failed, or a server did not respond.`) {
+		t.Errorf("the alert banner on /admin/visits does not name Active Directory: %s", page)
+	}
+	if !strings.Contains(f.logs.String(), "Active Directory: the Hosts group: the group does not exist") {
+		t.Errorf("the log does not name the group that does not exist: %s", f.logs)
+	}
+	// Every other group is still read: the site's group, with its new
+	// member, and the other directory.
+	if !strings.Contains(w.Body.String(), "Suggestion group members: NYC 2.") || !strings.Contains(w.Body.String(), "Connected to Entra ID. Found in the groups: Administrators 1, Hosts 0.") {
+		t.Errorf("the sync after the Hosts group was moved did not read the site's group or Entra ID: %s", w.Body)
+	}
+	if names, err := f.store.Suggestions(ctx, "NYC"); err != nil || strings.Join(names, "; ") != "Grace Hopper; Holly Host; Katherine Johnson" {
+		t.Errorf("suggestions for NYC after the Hosts group was moved: %v, error %v, want Grace Hopper, Holly Host and Katherine Johnson", names, err)
+	}
+
+	// With the group's new name on the page, the sync succeeds and the alert
+	// clears.
+	form.Set("ldap_hosts", moved)
+	form.Set("ldap_password", "")
+	if w := f.request("POST", "/admin/sources", session, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Found under the Base DN: Administrators 2, Hosts 2.") || slices.Contains(f.alerts.List(), web.DirectoryFailed) {
+		t.Errorf("saving the Hosts group's new name: status %d, alerts %v, body %s, want 200, \"Administrators 2, Hosts 2.\" and no web.DirectoryFailed alert", w.Code, f.alerts.List(), w.Body)
+	}
+	if now, err := f.store.User(ctx, holly.ID); err != nil || !slices.Equal(now.Sites, []string{"NYC"}) {
+		t.Errorf("Holly's account after the group's new name was saved: %+v, error %v, want the account with its site NYC", now, err)
+	}
+}
+
+// A site's suggestion group that no longer exists in Active Directory is
+// skipped. The site keeps the names of the last sync, where a search for the
+// members of the missing group answers with nobody, and the next site's group
+// is still read.
+func TestSyncKeepsSuggestionsWhenASiteGroupNoLongerExists(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	server, session := f.directory()
+	ctx := t.Context()
+	const (
+		newYork = "CN=New York Staff,OU=Groups," + base
+		stLouis = "CN=St. Louis Staff,OU=Groups," + base
+	)
+	entries := append(directoryEntries(), ldaptest.Group(newYork), ldaptest.Group(stLouis),
+		person("grace", "Grace Hopper", newYork), person("alan", "Alan Turing", stLouis))
+	server.Set(entries...)
+	form := f.directoryForm(server.Port(), mustAuthorityOf(t, f))
+	form.Set("ldap_suggest_NYC", newYork)
+	form.Set("ldap_suggest_STL", stLouis)
+	if w := f.request("POST", "/admin/sources", session, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Suggestion group members: NYC 1, STL 1.") {
+		t.Fatalf("saving a suggestion group for each site: status %d, body %s, want 200 and \"Suggestion group members: NYC 1, STL 1.\"", w.Code, w.Body)
+	}
+	suggested := func(site string) string {
+		t.Helper()
+		names, err := f.store.Suggestions(ctx, site)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(names, "; ")
+	}
+
+	// The group of NYC is renamed, and the group of STL gets a member.
+	server.Set(append(renamed(entries, newYork, "CN=NYC Staff,OU=Groups,"+base), person("katherine", "Katherine Johnson", stLouis))...)
+	w := f.request("POST", "/admin/sources", session, url.Values{"action": {"sync"}})
+	const gone = "Connected to Active Directory. The suggestion group for NYC does not exist and was not synchronized; the previous list is kept."
+	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), gone) || !strings.Contains(w.Body.String(), "Suggestion group members: STL 2.") {
+		t.Errorf("a sync after the group of NYC was renamed: status %d, body %s, want 502, %q and \"Suggestion group members: STL 2.\"", w.Code, w.Body, gone)
+	}
+	if nyc, stl := suggested("NYC"), suggested("STL"); nyc != "Grace Hopper" || stl != "Alan Turing; Katherine Johnson" {
+		t.Errorf("suggestions after the group of NYC was renamed: NYC %q, STL %q, want NYC unchanged (Grace Hopper) and Katherine Johnson added for STL", nyc, stl)
+	}
+	if _, err := f.admin.ReadDirectory(ctx); !errors.Is(err, auth.ErrNoGroup) || errors.Is(err, auth.ErrUnavailable) || !slices.Contains(f.alerts.List(), web.DirectoryFailed) {
+		t.Errorf("the sync after the group of NYC was renamed: error %v, alerts %v, want auth.ErrNoGroup, not auth.ErrUnavailable, and the web.DirectoryFailed alert", err, f.alerts.List())
+	}
+}
+
 func TestEntraIDAssignsRoleAndCanBeDisabled(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1059,8 +1221,8 @@ func TestSiteSuggestionsComeFromSuggestionGroup(t *testing.T) {
 	if got := suggested("NYC"); got != "Alan Turing; Grace Hopper; Hal Host; Katherine Johnson" {
 		t.Errorf("suggestions for NYC after a failed sync: %q, want the list of the last successful sync", got)
 	}
-	if w := f.request("POST", "/admin/sources", session, form(staff)); w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "A group has more than 1000 members") || strings.Contains(w.Body.String(), "sign-in is unavailable") {
-		t.Errorf("saving while the suggestion group has more than 1000 members: status %d, body %s, want 502, \"A group has more than 1000 members\" and no \"sign-in is unavailable\"", w.Code, w.Body)
+	if w := f.request("POST", "/admin/sources", session, form(staff)); w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "The suggestion group for NYC has more than 1000 members") || strings.Contains(w.Body.String(), "sign-in is unavailable") {
+		t.Errorf("saving while the suggestion group has more than 1000 members: status %d, body %s, want 502, \"The suggestion group for NYC has more than 1000 members\" and no \"sign-in is unavailable\"", w.Code, w.Body)
 	}
 
 	// Without a group the site suggests only its Hosts, and the alert clears.
@@ -1309,8 +1471,9 @@ func TestDirectorySyncCombinesBothDirectories(t *testing.T) {
 	// Entra ID.
 	delete(f.provider.Groups, nycGroup)
 	code, body := sync()
-	if code != http.StatusBadGateway || !strings.Contains(body, "Entra ID synchronization failed: no group with that object ID exists in the tenant.") || !strings.Contains(body, directory) {
-		t.Errorf("a sync after the site's group was deleted in the tenant: status %d, body %s, want 502, \"Entra ID synchronization failed: no group with that object ID exists in the tenant.\" and the Active Directory result", code, body)
+	const gone = "Connected to Entra ID. The suggestion group for NYC does not exist and was not synchronized; the previous list is kept."
+	if code != http.StatusBadGateway || !strings.Contains(body, gone) || !strings.Contains(body, directory) {
+		t.Errorf("a sync after the site's group was deleted in the tenant: status %d, body %s, want 502, %q and the Active Directory result", code, body, gone)
 	}
 	if got := suggested(); got != "Alan Turing; Dorothy Vaughan; Grace Hopper" || !slices.Contains(f.alerts.List(), web.DirectoryFailed) {
 		t.Errorf("suggestions for NYC after a failed sync: %q, alerts %v, want the previous list and the web.DirectoryFailed alert", got, f.alerts.List())
@@ -1347,7 +1510,7 @@ func TestDirectorySyncCombinesBothDirectories(t *testing.T) {
 		crowd = append(crowd, oidctest.Person(fmt.Sprintf("p%d@example.com", i), fmt.Sprintf("Person %04d", i)))
 	}
 	f.provider.Groups[nycGroup] = crowd
-	if code, body := sync(); code != http.StatusBadGateway || !strings.Contains(body, "Connected to Entra ID. A group has more than 1000 members and was not synchronized; the previous list is kept.") {
+	if code, body := sync(); code != http.StatusBadGateway || !strings.Contains(body, "Connected to Entra ID. The suggestion group for NYC has more than 1000 members and was not synchronized; the previous list is kept.") {
 		t.Errorf("a sync of a tenant group with more than 1000 members: status %d, body %s, want 502 and the message that the group was not synchronized and the previous list is kept", code, body)
 	}
 	if got := suggested(); got != "Alan Turing; Dorothy Vaughan; Grace Hopper" {
@@ -1362,7 +1525,7 @@ func TestDirectorySyncCombinesBothDirectories(t *testing.T) {
 	}
 	server.Set(many...)
 	f.provider.Groups[nycGroup] = crowd[:600]
-	if code, body := sync(); code != http.StatusBadGateway || strings.Count(body, "The suggestion groups of a site have more than 1000 members combined and were not synchronized; the previous list is kept.") != 2 {
+	if code, body := sync(); code != http.StatusBadGateway || strings.Count(body, "The suggestion groups for NYC have more than 1000 members combined and were not synchronized; the previous list is kept.") != 2 {
 		t.Errorf("a sync of two suggestion groups with more than 1000 members combined: status %d, body %s, want 502 and the message about the combined limit twice", code, body)
 	}
 	if got := suggested(); got != "Alan Turing; Dorothy Vaughan; Grace Hopper" {
@@ -1377,14 +1540,20 @@ func TestDirectorySyncCombinesBothDirectories(t *testing.T) {
 	}
 	f.provider.Groups[nycGroup] = nyc
 
-	// Both fail, and the alert names both.
+	// Both fail, and the alert names both. The tenant's Administrators group
+	// is deleted: the notice names it, and the accounts of both groups stay
+	// as they are, Erin's among them, who is a Host and has never signed in.
 	server.Close()
 	delete(f.provider.Groups, adminGroup)
-	if code, body := sync(); code != http.StatusBadGateway || !strings.Contains(body, "Entra ID synchronization failed") || !strings.Contains(body, "Active Directory sign-in is unavailable") {
-		t.Errorf("a sync while both directories fail: status %d, body %s, want 502, \"Entra ID synchronization failed\" and \"Active Directory sign-in is unavailable\"", code, body)
+	const noAdmins = "Connected to Entra ID. The Administrators group does not exist and was not synchronized; the previous list is kept."
+	if code, body := sync(); code != http.StatusBadGateway || !strings.Contains(body, noAdmins) || !strings.Contains(body, "Active Directory sign-in is unavailable") {
+		t.Errorf("a sync while both directories fail: status %d, body %s, want 502, %q and \"Active Directory sign-in is unavailable\"", code, body, noAdmins)
 	}
 	if page := f.request("GET", "/admin/visits", session, nil).Body.String(); !strings.Contains(page, `role="alert">The last synchronization of Active Directory and Entra ID failed`) {
 		t.Errorf("the alert banner on /admin/visits does not name both Active Directory and Entra ID: %s", page)
+	}
+	if len(rowsOf(t, f, "Erin Entra")) != 1 {
+		t.Error("a sync while the tenant's Administrators group does not exist removed Erin Entra, a Host who has never signed in")
 	}
 	f.provider.Groups[adminGroup] = []oidctest.Member{oidctest.Person("admin@example.com", "")}
 
@@ -1405,8 +1574,9 @@ func TestDirectorySyncCombinesBothDirectories(t *testing.T) {
 
 // A sync reads the suggestion group of each site in turn. A group that the
 // directory answered for but that cannot be used, because it has too many
-// members, does not stop the sync of the next site's group. A directory
-// that gave no usable answer is not asked again for the remaining sites.
+// members or does not exist, does not stop the sync of the next site's
+// group. A directory that gave no usable answer is not asked again for the
+// remaining sites.
 func TestDirectorySyncAfterOneSuggestionGroupFails(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1445,15 +1615,29 @@ func TestDirectorySyncAfterOneSuggestionGroupFails(t *testing.T) {
 		t.Errorf("a sync while the group of NYC is over the limit: error %v, suggestions for NYC %q and for STL %q, want auth.ErrTooMany, NYC unchanged and Katherine Johnson added for STL", err, suggested("NYC"), suggested("STL"))
 	}
 
-	// The tenant no longer has the group of NYC, which reaches the sync as a
-	// directory that is not available: after the two sign-in groups and that
-	// group, it asks the tenant nothing more, and STL keeps its names.
+	// The tenant no longer has the group of NYC. The tenant answered, so the
+	// sync skips that one group and still reads the group of STL: NYC keeps
+	// its names, STL follows its group, and the alert is raised.
 	delete(f.provider.Groups, nycGroup)
 	f.provider.Groups[stlGroup] = []oidctest.Member{grace}
 	asked := f.provider.Asked("members")
 	_, err := f.admin.ReadDirectory(ctx)
-	if got := f.provider.Asked("members") - asked; !errors.Is(err, auth.ErrUnavailable) || got != 3 || suggested("STL") != "Grace Hopper; Katherine Johnson" {
-		t.Errorf("a sync after the group of NYC was deleted: error %v, %d member requests to the tenant, suggestions for STL %q; want auth.ErrUnavailable, 3 requests and STL unchanged", err, got, suggested("STL"))
+	if got := f.provider.Asked("members") - asked; !errors.Is(err, auth.ErrNoGroup) || errors.Is(err, auth.ErrUnavailable) || got != 4 || suggested("NYC") != "Alan Turing" || suggested("STL") != "Grace Hopper" {
+		t.Errorf("a sync after the group of NYC was deleted: error %v, %d member requests to the tenant, suggestions for NYC %q and for STL %q; want auth.ErrNoGroup, 4 requests, NYC unchanged and STL as its group is", err, got, suggested("NYC"), suggested("STL"))
+	}
+	if !slices.Contains(f.alerts.List(), web.DirectoryFailed) {
+		t.Errorf("alerts after the sync that skipped a group: %v, want web.DirectoryFailed", f.alerts.List())
+	}
+
+	// The tenant does not answer for the group of NYC. After the two sign-in
+	// groups and that group, the sync asks the tenant nothing more, and STL
+	// keeps its names.
+	f.provider.Groups[nycGroup], f.provider.Groups[stlGroup] = []oidctest.Member{alan}, []oidctest.Member{grace, katherine}
+	f.provider.GroupDown = nycGroup
+	asked = f.provider.Asked("members")
+	_, err = f.admin.ReadDirectory(ctx)
+	if got := f.provider.Asked("members") - asked; !errors.Is(err, auth.ErrUnavailable) || got != 3 || suggested("STL") != "Grace Hopper" {
+		t.Errorf("a sync while the tenant does not answer for the group of NYC: error %v, %d member requests to the tenant, suggestions for STL %q; want auth.ErrUnavailable, 3 requests and STL unchanged", err, got, suggested("STL"))
 	}
 	if !slices.Contains(f.alerts.List(), web.DirectoryFailed) {
 		t.Errorf("alerts after the failed sync: %v, want web.DirectoryFailed", f.alerts.List())

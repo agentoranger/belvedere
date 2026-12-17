@@ -291,6 +291,10 @@ func (p *Provider) members(w http.ResponseWriter, r *http.Request) {
 		refuseGraph(w, http.StatusBadRequest, "Request_UnsupportedQuery", "The specified filter to the reference property query is currently not supported.")
 		return
 	}
+	if p.GroupDown != "" && r.PathValue("group") == p.GroupDown {
+		refuseGraph(w, http.StatusServiceUnavailable, "serviceNotAvailable", "The service is temporarily unavailable.")
+		return
+	}
 	people, known := p.Groups[r.PathValue("group")]
 	if !known {
 		refuseGraph(w, http.StatusNotFound, "Request_ResourceNotFound", "Resource '"+r.PathValue("group")+"' does not exist.")
