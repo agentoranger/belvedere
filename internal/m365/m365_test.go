@@ -549,16 +549,46 @@ func TestSendMailSubmitsMessageAsMailbox(t *testing.T) {
 	if err := f.service.SendMail(ctx, "visitors@example.com", []byte("no header, no message")); refused(err) != "ErrorMimeContentInvalid" {
 		t.Errorf("SendMail with invalid MIME content: error %v, want ErrorMimeContentInvalid", err)
 	}
-	// An invalid mailbox name is never put into a URL, and no request is
+	// A name that is no address is never put into a URL, and no request is
 	// sent.
 	asked := f.provider.Asked("mail")
-	for _, name := range []string{"", "visitors@example.com/messages", "a b@example.com", "x?y@example.com"} {
+	for _, name := range []string{"", ".", "..", "visitors"} {
 		if err := f.service.SendMail(ctx, name, message); refused(err) != "not_a_mailbox" {
-			t.Errorf("SendMail as the invalid mailbox name %q: error %v, want not_a_mailbox", name, err)
+			t.Errorf("SendMail as the mailbox name %q, which is no address: error %v, want not_a_mailbox", name, err)
 		}
 	}
 	if f.provider.Asked("mail") != asked || len(f.provider.Mail()) != 1 {
-		t.Errorf("the invalid mailbox names sent %d requests to Exchange Online, want 0 and no new message", f.provider.Asked("mail")-asked)
+		t.Errorf("the mailbox names that are no addresses sent %d requests to Exchange Online, want 0 and no new message", f.provider.Asked("mail")-asked)
+	}
+}
+
+// An address may hold characters that end a path or start a query. The
+// mailbox is escaped, so it reaches Exchange Online as one name, whatever
+// it holds, and a message is sent as such a mailbox like any other.
+func TestSendMailEscapesMailboxInPath(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := setup(t, true)
+	f.provider.Permissions = nil
+	const odd = "front/desk?a=1#b%2f c\\d@example.com"
+	f.provider.Mailboxes = map[string]bool{"visitors@example.com": true, odd: true}
+	message := []byte("From: <visitors@example.com>\r\nTo: <sam@example.com>\r\nSubject: A test\r\n\r\nNothing more.\r\n")
+	if err := f.service.SendMail(ctx, odd, message); err != nil {
+		t.Fatalf("SendMail as the mailbox %q: %v", odd, err)
+	}
+	if sent := f.provider.Mail(); len(sent) != 1 || sent[0].Mailbox != odd {
+		t.Errorf("messages Exchange Online received: %+v, want one, from the mailbox %q", sent, odd)
+	}
+	// A name that continues the path is one name all the same: it is a
+	// mailbox the tenant does not have, and never another call as the
+	// mailbox in front of the slash.
+	for _, name := range []string{"visitors@example.com/messages", "visitors@example.com/../ceo@example.com", "visitors@example.com?x=", "visitors@example.com#"} {
+		if err := f.service.SendMail(ctx, name, message); refused(err) != "ErrorInvalidUser" {
+			t.Errorf("SendMail as the mailbox name %q: error %v, want ErrorInvalidUser, as for a mailbox that is not in the tenant", name, err)
+		}
+	}
+	if got := len(f.provider.Mail()); got != 1 {
+		t.Errorf("Exchange Online received %d messages, want 1: none for the names that continue the path", got)
 	}
 }
 

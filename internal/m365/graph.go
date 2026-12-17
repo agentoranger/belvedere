@@ -164,11 +164,14 @@ func (s *Service) MemberOf(ctx context.Context, person string, groups ...string)
 // assigned to it for that mailbox. No Microsoft Graph permission is
 // requested, and the token lists none for it.
 func (s *Service) SendMail(ctx context.Context, mailbox string, message []byte) error {
-	if mailbox == "" || strings.ContainsAny(mailbox, "/\\?#% ") {
+	if !strings.Contains(mailbox, "@") {
 		return &Refused{Status: http.StatusBadRequest, Code: "not_a_mailbox", Detail: "a mailbox is named by its address"}
 	}
 	// Graph expects MIME as base64 in a text/plain body.
 	encoded := make([]byte, base64.StdEncoding.EncodedLen(len(message)))
 	base64.StdEncoding.Encode(encoded, message)
+	// An address may hold a slash, a question mark, a number sign or a
+	// percent sign. Escaped, it is one segment of the path whatever it
+	// holds, and a name with an @ is never a segment of dots alone.
 	return s.graph(ctx, http.MethodPost, "/users/"+url.PathEscape(mailbox)+"/sendMail", plain(encoded), nil)
 }

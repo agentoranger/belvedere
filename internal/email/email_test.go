@@ -31,11 +31,13 @@ import (
 )
 
 // The IDs of the test tenant and its registration, and the mailbox the
-// registration may send as.
+// registration may send as. It may also send as oddbox, whose address has
+// the characters that end a path or start a query in a URL.
 const (
 	tenant  = "11111111-2222-3333-4444-555555555555"
 	client  = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	mailbox = "visitors@example.com"
+	oddbox  = "front/desk?a=1#b%2fc@example.com"
 )
 
 // noon is noon in New York on the test date.
@@ -67,7 +69,7 @@ func setup(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f.provider.Certificate = func() []byte { return pair }
-	f.provider.Mailboxes = map[string]bool{mailbox: true, "ceo@example.com": false}
+	f.provider.Mailboxes = map[string]bool{mailbox: true, oddbox: true, "ceo@example.com": false}
 	f.idp = httptest.NewTLSServer(f.provider.Handler())
 	t.Cleanup(f.idp.Close)
 	f.provider.Base = f.idp.URL
@@ -1064,5 +1066,26 @@ func TestAddressesAreASCIIOnly(t *testing.T) {
 		if loaded := f.open(); loaded.On() || loaded.Fault() == nil || !strings.Contains(loaded.Fault().Error(), hint) {
 			t.Errorf("startup with a stored %s that is not ASCII: settings %+v, fault %v; want email off and a fault that says the address must be ASCII", what, loaded.Settings(), loaded.Fault())
 		}
+	}
+}
+
+// A From address may hold a slash, a question mark, a number sign or a
+// percent sign. The Notifications page accepts it, and a message is sent
+// through Microsoft 365 as that mailbox like any other.
+func TestSendThroughMicrosoft365AsMailboxWithPathCharacters(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	if err := f.mail.Save(Settings{Way: Graph, From: oddbox}, ""); err != nil {
+		t.Fatalf("saving the From address %s: %v", oddbox, err)
+	}
+	if err := f.mail.Send(t.Context(), "sam@example.com", arrived); err != nil {
+		t.Fatalf("sending as the mailbox %s: %v, want the message accepted", oddbox, err)
+	}
+	sent := f.provider.Mail()
+	if len(sent) != 1 || sent[0].Mailbox != oddbox || sent[0].To != "sam@example.com" {
+		t.Fatalf("Exchange Online received %+v, want one message from the mailbox %s to sam@example.com", sent, oddbox)
+	}
+	if from, err := mail.ParseAddress(read(t, sent[0].Message).header.Get("From")); err != nil || from.Address != oddbox {
+		t.Errorf("From header of the message: %+v, error %v; want the address %s", from, err, oddbox)
 	}
 }
