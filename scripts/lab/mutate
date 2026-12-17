@@ -1,12 +1,13 @@
 #!/bin/sh
 # Plants one small fault at a time in the service's code, in the lab's
 # builder, and lists the faults that no test notices (see
-# scripts/lab/mutator). Not part of the check: every fault costs a test run,
-# and all of them take about 45 minutes. Run no other lab command while it
-# runs: it uses every core of the builder, and a test that waits too long
-# for a core counts as a fault that made the tests hang.
+# scripts/lab/mutator). Not part of the check: its list needs a person to
+# read it. All faults take a few minutes, and those in the lines that
+# changed since a commit take less than one.
 #
+#   scripts/lab/mutate                        every package
 #   scripts/lab/mutate ./internal/visit       one package
+#   scripts/lab/mutate -since v0.19.0         the lines changed since a commit
 #   scripts/lab/mutate -max 50                50 faults per package, at random
 #   scripts/lab/mutate -list                  only counts the faults
 set -eu
@@ -15,6 +16,28 @@ set -eu
 # shellcheck source=scripts/lab/builder.sh
 . "$(dirname "$0")/builder.sh"
 
+# -since COMMIT becomes the mutator's -sites FILE: the lines of the service's
+# files that the working tree adds to that commit or changes in it.
+since=
+if [ "${1:-}" = -since ]; then
+  [ "$#" -ge 2 ] || die 'usage: scripts/lab/mutate [-since COMMIT] [arguments of the mutator]'
+  since=$(cd "$LAB_ROOT" && git diff --unified=0 "$2" -- cmd internal | awk '
+    /^\+\+\+ / { file = substr($2, 3) }
+    /^@@/ && file ~ /\.go$/ && file !~ /_test\.go$/ {
+      split(substr($3, 2), new, ",")
+      for (line = new[1]; line < new[1] + (new[2] == "" ? 1 : new[2]); line++) print file ":" line
+    }')
+  shift 2
+  if [ -z "$since" ]; then
+    say 'no line of the service changed'
+    exit 0
+  fi
+fi
+
 lab_init
 address=$(lab_builder)
+if [ -n "$since" ]; then
+  printf '%s\n' "$since" | lab_ssh "$address" 'cat >/tmp/mutate-sites'
+  set -- -sites /tmp/mutate-sites "$@"
+fi
 lab_ssh "$address" "cd /src && go run ./scripts/lab/mutator $(quote "$@")"
