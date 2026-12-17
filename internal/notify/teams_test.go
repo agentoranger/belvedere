@@ -350,7 +350,14 @@ func TestTeamsFailureDoesNotBlockEmail(t *testing.T) {
 	if kept := f.kept(); len(f.took(&mails)) != 0 || kept[placeKey] != "" || kept[alertsKey] != "" || kept[teamsKey] == "" {
 		t.Errorf("with email off, an email was sent, state is stored for email, or the Teams position is not stored: stored settings %v", kept)
 	}
-	// After a restore, every channel starts at the end.
+	// After a restore, every channel starts at the end, and both the alert
+	// list last emailed and the list of users that Teams rejected are
+	// cleared.
+	for _, key := range []string{alertsKey, missedKey} {
+		if err := f.store.Keep(ctx, key, "[]"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := f.service.Skip(ctx); err != nil {
 		t.Fatal(err)
 	}

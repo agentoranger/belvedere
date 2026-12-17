@@ -535,6 +535,32 @@ func TestConnectionThatLastsFiveSecondsEndsTheOutage(t *testing.T) {
 	}
 }
 
+// A connection ends the outage after five seconds whether or not anything
+// asks for the status meanwhile: when the collector then closes it, the
+// next connection does not carry the earlier outage.
+func TestStableConnectionEndsTheOutageWithoutStatusRead(t *testing.T) {
+	t.Parallel()
+	collector := listen(t)
+	s := start(t)
+	s.forward.Set(collector.to)
+	collector.next().Close()
+	s.backoff().end()
+	second := collector.next()
+	eventually(t, "the forwarder has the second connection", func() bool { return s.forward.Status().Connected })
+	if began := s.forward.Status().Away; began.IsZero() {
+		t.Fatal("no outage after the collector closed the first connection at once")
+	}
+	s.clock.add(brief)
+	second.Close()
+	// The forwarder connects again only after it has noticed that the
+	// second connection closed, so the status is not read before that.
+	collector.next()
+	eventually(t, "the forwarder has the third connection", func() bool { return s.forward.Status().Connected })
+	if status := s.forward.Status(); !status.Away.IsZero() || status.Fault != "" || len(s.waits) != 0 {
+		t.Errorf("status after the collector closed a connection that had lasted five seconds: %+v, waits begun %d; want no outage, no fault and a new connection without a wait", status, len(s.waits))
+	}
+}
+
 // A line that the full queue drops while the sender is writing it is not
 // taken from the queue a second time: the line behind it is sent, after
 // the notice of the dropped line.

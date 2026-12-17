@@ -384,19 +384,55 @@ func TestValueSetAndClearedBetweenStartsIsNotSeeded(t *testing.T) {
 		t.Errorf("Seed at the start after each value was set and cleared: applied %v, errors %v, settings %+v; want nothing applied, and no site, no address and no retention period", took, wrong, now)
 	}
 
-	// A save that is rejected sets nothing, so the file's value still
-	// applies at the next start.
+	// A save that is rejected sets nothing, and neither does a save that
+	// leaves a value empty or the removal of a site that does not exist, so
+	// the file's value still applies at the next start.
 	live, db = load(t)
 	var problem Problem
 	if err := live.SaveGeneral(ctx, "", "", "0"); !errors.As(err, &problem) {
 		t.Fatalf("SaveGeneral with a retention period of 0 days: error %v, want a Problem", err)
+	}
+	if err := live.SaveGeneral(ctx, "Example Aerospace", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := live.RemoveSite(ctx, "NYC", time.Now()); err == nil {
+		t.Fatal("RemoveSite removed a site that does not exist")
 	}
 	if next, err = Load(ctx, db, "v1.2.3"); err != nil {
 		t.Fatal(err)
 	}
 	took, wrong = next.Seed(ctx, file)
 	if now := next.Get(); len(took) != 3 || len(wrong) != 0 || len(now.Sites) != 1 || now.Address == nil || now.RetentionDays() != 30 {
-		t.Errorf("Seed at the start after a rejected save: applied %v, errors %v, settings %+v; want the site, the public address and the retention period of the file applied", took, wrong, now)
+		t.Errorf("Seed at the start after a rejected save, a save of empty values and a removal of no site: applied %v, errors %v, settings %+v; want the site, the public address and the retention period of the file applied", took, wrong, now)
+	}
+
+	// A database that an earlier release wrote can hold a value without
+	// the record that it was set. A start adds the record, so that the
+	// value stays cleared once an Administrator clears it.
+	live, db = load(t)
+	if err := live.SaveGeneral(ctx, "", "", "90"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PutSettings(ctx, map[string]string{keySeeded: ""}); err != nil {
+		t.Fatal(err)
+	}
+	if next, err = Load(ctx, db, "v1.2.3"); err != nil {
+		t.Fatal(err)
+	}
+	if took, wrong := next.Seed(ctx, func(string) string { return "" }); len(took) != 0 || len(wrong) != 0 {
+		t.Fatalf("Seed without any values: applied %v, errors %v, want neither", took, wrong)
+	}
+	if err := next.SaveGeneral(ctx, "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if next, err = Load(ctx, db, "v1.2.3"); err != nil {
+		t.Fatal(err)
+	}
+	took, wrong = next.Seed(ctx, func(key string) string {
+		return map[string]string{"VISITOR_RETENTION_DAYS": "30"}[key]
+	})
+	if now := next.Get(); len(took) != 0 || len(wrong) != 0 || now.Retention != 0 {
+		t.Errorf("Seed after a retention period of an earlier release's database was cleared: applied %v, errors %v, settings %+v; want nothing applied and no retention period", took, wrong, now)
 	}
 }
 
