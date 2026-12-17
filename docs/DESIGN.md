@@ -48,7 +48,7 @@ Their transitive dependencies are vendored. Tools pinned in `go.mod` do not coun
 
 The container tracks Alpine's `latest-stable` release and installs Go, Caddy and git from Alpine packages, so new releases of each arrive without intervention. `go.mod` declares `go 1.27`, the oldest Go version the code requires. The following rules apply (**must**):
 
-- The binary embeds the time zone database (`import _ "time/tzdata"`), because Alpine installs none and computing a site's midnight requires the site's time zone.
+- The binary embeds the time zone database (`import _ "time/tzdata"`), so that computing a site's midnight, which requires the site's time zone, does not depend on a package of the container.
 - `modernc.org/sqlite` requires the exact version of `modernc.org/libc` that its own `go.mod` pins. `libc` is never updated by itself, and Dependabot is configured to ignore it.
 - `staticcheck` and `govulncheck` are `tool` dependencies in `go.mod`. They are vendored and run with `go tool`.
 - The race detector requires glibc, so the tests run in a Debian container in the lab, never on Alpine.
