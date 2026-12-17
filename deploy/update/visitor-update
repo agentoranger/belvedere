@@ -30,6 +30,10 @@
 # step where a run stopped is prefixed ERROR. The run's last line is one of
 # four, which the page treats as the end of the run: Update completed,
 # Update failed, Update check completed, Update check failed.
+#
+# The exit status is 0 for a run that reached its end, 1 for a run that a
+# step stopped, 2 for an unknown argument, and 75 (a temporary failure) for
+# a run that waited five minutes for another run to end and did nothing.
 set -eu
 umask 022
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -136,9 +140,10 @@ waited=0
 until flock -n 9; do
   if [ "$waited" -ge 300 ]; then
     # The page shows the other run's output, so this line goes only to
-    # the log.
+    # the log. The exit status tells whoever waits for this run that it
+    # did nothing: provisioning, or a person at a shell.
     say 'Another update is in progress. Nothing done.'
-    exit 0
+    exit 75
   fi
   waited=$((waited + 2))
   sleep 2

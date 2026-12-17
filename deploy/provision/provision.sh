@@ -279,7 +279,14 @@ fi
 # release with its own copy has been built yet.
 update=$releases/current/visitor-update
 [ -x "$update" ] || update=$here/../update/visitor-update
-if ! sh "$update" --now; then
+ran=0
+sh "$update" --now || ran=$?
+if [ "$ran" = 75 ]; then
+  # The run waited for another run, a scheduled one for example, or for a
+  # web server change, and gave up. Nothing failed, and nothing of this
+  # run happened either.
+  die 'another update run or a web server change was in progress for five minutes, so the update run did not start: run this script again when it has ended'
+elif [ "$ran" != 0 ]; then
   tail -n 30 /var/log/visitor-update.log >&2
   die 'the update run failed: /var/log/visitor-update.log ends as above'
 fi
