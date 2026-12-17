@@ -6,9 +6,15 @@
 Self-hosted guest management.<br>
 *At your service.*
 
-Belvedere is a visitor check-in kiosk for a lobby tablet. A guest checks in, reads and accepts the NDA, and checks out with two taps. Staff search, export and manage visits in a browser.
+Belvedere is a visitor check-in kiosk for a lobby tablet. A guest checks in, reads and accepts the NDA, and checks out with two taps. Staff search, export and manage visits in a browser. Optionally, Belvedere notifies the person a guest visits by email and in Teams, signs staff in through Entra ID and Active Directory, forwards its log to a syslog collector, and writes every visit to a SharePoint list.
 
 Belvedere is a single static Go binary that runs behind Caddy in an unprivileged Alpine LXC container, with SQLite and a tamper-evident, append-only visit log. The container updates itself: it builds each new release from this repository and rolls back to the previous release if the new one fails its health check.
+
+**Status.** Releases are numbered 0.x. What an organization settles before it relies on a kiosk is listed under [Before production](docs/DECISIONS.md#before-production). Sign-in through Entra ID and Active Directory, email, Teams notifications, log forwarding and the SharePoint visitor log are tested in the lab against stand-ins and not yet against the real services: see [What the lab cannot show](docs/DECISIONS.md#what-the-lab-cannot-show).
+
+## Requirements and limits
+
+The lobby tablet runs Android 10 or later with Chrome 137 or later, locked to the kiosk's address in a kiosk browser. Staff use a desktop browser that its vendor still updates: Chrome, Edge or Firefox. Out of scope: offline queuing (the tablet stores no part of a visit, so a check-in needs the network), badge printing, photo capture, invitations sent to a guest, SAML, and native Android code.
 
 ## Set up a kiosk
 
@@ -50,6 +56,8 @@ The Setup Checklist on the Dashboard lists the remaining steps. [deploy/README.m
 ## Updates
 
 A release is a version tag on `main`. Each kiosk checks for a new release daily after 02:00, or when an Administrator selects **Update now** on the Updates page. The update days and start time are also configured on that page. An update run upgrades the container's packages, builds the highest new tag from the vendored source, switches to it, and runs a health check. A release that fails the health check is rolled back and is not attempted again. Updates require no manual intervention.
+
+Releases are not signed. A kiosk builds and runs, unattended, whatever the repository it follows tags as a release on `main`, so anyone who can push to that repository ships code to every kiosk that follows it. The two controls are to follow your own fork, or to disable automatic updates on the Updates page and start each update with **Update now**.
 
 A kiosk follows the repository it was cloned from. To run your own fork, clone the fork in step 2. For a private repository, see "A private repository" in [deploy/README.md](deploy/README.md).
 
