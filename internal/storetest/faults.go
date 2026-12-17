@@ -24,9 +24,16 @@ import (
 // A fault that no statement reached fails the test: the statement's text
 // has changed, and the test no longer shows anything.
 type Faults struct {
-	name  string
-	mu    sync.Mutex
-	plans []*plan
+	name   string
+	mu     sync.Mutex
+	plans  []*plan
+	counts []*count
+}
+
+// count is the number of statements that contained a fragment.
+type count struct {
+	fragment string
+	seen     int
 }
 
 // plan is one fault that waits for its statement.
@@ -66,6 +73,23 @@ func (f *Faults) Spoil(fragment string) {
 	f.plant(&plan{fragment: fragment, where: atRows})
 }
 
+// Count returns a function that reports how many statements whose text
+// contains fragment have reached the driver since Count was called. A test
+// uses it to show how often an operation runs a statement, or that it does
+// not run it at all: a lookup that is not needed is not a wrong result,
+// and only its absence shows that it was left out.
+func (f *Faults) Count(fragment string) func() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c := &count{fragment: fragment}
+	f.counts = append(f.counts, c)
+	return func() int {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return c.seen
+	}
+}
+
 func (f *Faults) plant(p *plan) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -76,6 +100,11 @@ func (f *Faults) plant(p *plan) {
 func (f *Faults) take(query string) *plan {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	for _, c := range f.counts {
+		if strings.Contains(query, c.fragment) {
+			c.seen++
+		}
+	}
 	for i, p := range f.plans {
 		if !strings.Contains(query, p.fragment) {
 			continue

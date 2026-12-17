@@ -501,6 +501,24 @@ func TestEmailAddressLinksOnlyOneAccountOnEachSide(t *testing.T) {
 		}
 	}
 
+	t.Run("a sign-in counts the accounts that are stored", func(t *testing.T) {
+		t.Parallel()
+		s := open(t)
+		// A sign-in brings one account and no list. The second account of
+		// the directory that has the same address is the one a sync stored.
+		other := Listed{Name: "Lee Host (Admin)", Role: RoleAdministrator, UPN: "lee_admin@corp.example.com", SID: sidLee, Mail: "pat@example.com"}
+		sync(t, s, SourceOIDC, entra)
+		sync(t, s, SourceLDAP, map[string]Listed{"guid-admin": admin, "guid-other": other})
+		for subject, said := range map[string]Listed{"guid-admin": admin, "guid-other": other} {
+			if _, moved, err := s.SeeSourceUser(ctx, SourceLDAP, subject, said, t0); err != nil || moved != (Moved{}) {
+				t.Errorf("the sign-in of %s: moved %+v, error %v, want no other row changed", subject, moved, err)
+			}
+		}
+		if got := rows(t, s); got != "guid-admin guid-other oid-pat" {
+			t.Errorf("rows after both accounts signed in: %s, want guid-admin guid-other oid-pat", got)
+		}
+	})
+
 	t.Run("the user principal name decides before the address", func(t *testing.T) {
 		t.Parallel()
 		s := open(t)
@@ -795,4 +813,62 @@ func TestSamePersonLookupsReadOnlyTheirIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("after SQLite analyzed two directories of 50 people")
+}
+
+// A sync makes a lookup only where it can find someone. A person who is
+// already in both directories has no second row to be found, and whether a
+// directory gives a name to a second account matters only for a name that
+// found someone. Each lookup that is left out is a statement less in the
+// sync's one write transaction, for every person a directory lists.
+func TestSyncMakesOnlyTheLookupsItNeeds(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	ctx := t.Context()
+	// Three people, each with an address that is not their user principal
+	// name, so that every kind of lookup has a value to look for.
+	listed := func(source, prefix string) map[string]Listed {
+		list := map[string]Listed{}
+		for n := range 3 {
+			name := prefix + strconv.Itoa(n)
+			list[source+"-"+name] = Listed{Name: name, Role: RoleHost, UPN: name + "@example.com", Mail: name + ".mail@example.com"}
+		}
+		return list
+	}
+	sync := func(source, prefix string) {
+		t.Helper()
+		if _, _, err := s.KnowSourceUsers(ctx, source, listed(source, prefix), t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sync(SourceLDAP, "both")
+	sync(SourceOIDC, "both")
+	if rows := people(t, s); len(rows) != 3 {
+		t.Fatalf("users after two directories listed the same three people: %d, want 3", len(rows))
+	}
+	lookups := faults.Count("SELECT DISTINCT i.user_id FROM user_identity i")
+	seconds := faults.Count("SELECT EXISTS (SELECT 1 FROM user_identity o")
+	sync(SourceLDAP, "both")
+	sync(SourceOIDC, "both")
+	if lookups() != 0 || seconds() != 0 {
+		t.Errorf("a sync of each directory for people who are in both: %d lookups of a person and %d of a second account, want none", lookups(), seconds())
+	}
+
+	// People whom only one directory lists are looked for in the other,
+	// and find nobody. Each list replaces the people of the one before.
+	sync(SourceLDAP, "alone")
+	if lookups() == 0 || seconds() != 0 {
+		t.Errorf("a sync for people who are in one directory: %d lookups of a person and %d of a second account, want some of the first and none of the second", lookups(), seconds())
+	}
+	// A name that finds someone is checked for a second account.
+	sync(SourceOIDC, "alone")
+	if rows := people(t, s); seconds() == 0 || len(rows) != 3 || len(rows[0].Identities) != 2 {
+		t.Errorf("a sync that links three people by name: %d lookups of a second account, users %+v, want some lookups and three users with two accounts each", seconds(), rows)
+	}
+	// A lookup of a second account that fails fails the sync. It does not
+	// count as "no second account", which would link the two.
+	sync(SourceLDAP, "late")
+	faults.Fail("SELECT EXISTS (SELECT 1 FROM user_identity o", 0, errBroken)
+	if _, _, err := s.KnowSourceUsers(ctx, SourceOIDC, listed(SourceOIDC, "late"), t0); !errors.Is(err, errBroken) {
+		t.Errorf("a sync in which the lookup of a second account fails: error %v, want the error of the failed statement", err)
+	}
 }
