@@ -314,6 +314,7 @@ Paths are not settings: the socket is `/run/visitor/visitor.sock` and the data d
 | Forwarding the log | 1,000 lines are queued while a collector is unreachable; reconnection attempts are at most 30 seconds apart; a connection that the collector closes within five seconds of accepting it counts as a failed attempt; `syslog_failed` after five minutes; three seconds at shutdown to send the queued lines; a datagram of at most 8,192 bytes |
 | The visitor log | Within a minute of a change to a visit; at most 200 visits per minute, the rest in the next minute; a site address of 400 characters and a list name of 255 |
 | A message | HTML under 80 KB; an embedded logo of at most 200 KB, PNG or GIF; 30 seconds to send by SMTP; through Microsoft 365, 15 seconds per call |
+| An SMTP session | 64 KB read from the server, the TLS handshake included; a page shows the first 300 characters of the server's response |
 
 ## Security requirements
 
@@ -426,9 +427,9 @@ Sessions and the log:
   - TLS 1.2 or later is required, and the server's certificate must be valid for its name. If a CA certificate is pasted, it is the only one trusted; otherwise the system's CAs are trusted.
   - With STARTTLS, nothing is sent to a server that does not offer it.
   - An account is optional, authenticates with PLAIN, and is never used without encryption: the page rejects that combination.
-  - A message has 30 seconds to be sent.
+  - A message has 30 seconds to be sent, and a session reads at most 64 KB from the server, the TLS handshake included. A server that sends more is disconnected, which is a failure of the delivery method.
 - **Failure handling.** A send has one of three outcomes: the server accepts the message, email is off, or a failure that states which of two kinds it is. A rejection of one message, or of its recipient, affects only that message, and the next one is tried. Any other failure is a failure of the delivery method, and no message is sent until the cause is fixed: the server is unreachable, its certificate is not accepted, the account or the sender is rejected, the registration may not send as the mailbox, or a relay refuses to relay for this installation (a 5.7 status).
-- **The test message** is sent from the page to an address that the Administrator types, by the saved delivery method, and the page shows the result, including the SMTP server's response line where it returned one. Saving the page sends nothing.
+- **The test message** is sent from the page to an address that the Administrator types, by the saved delivery method, and the page shows the result, including the first 300 characters of the SMTP server's response where it returned one. Saving the page sends nothing.
 - **Settings.** `mail/settings.json` and `mail/smtp-password` in the data directory, owned by the service user with mode 0600, each written atomically. The settings file also stores whether Teams notifications are on, so the page that sets both saves them together. The password is write-only: it is never shown again, and it is deleted when the account is cleared. No snapshot contains these files, and a restore or a reset leaves them unchanged. If the settings are not intact at startup, email is off and nothing else stops.
 - **Never logged:** a recipient's address. A rejection of one message is logged with the server's status code only, because its text may contain the address.
 

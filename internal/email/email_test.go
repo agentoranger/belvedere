@@ -1,6 +1,7 @@
 package email
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"encoding/base64"
@@ -13,6 +14,7 @@ import (
 	"mime"
 	"mime/multipart"
 	"mime/quotedprintable"
+	"net"
 	"net/http/httptest"
 	"net/mail"
 	"os"
@@ -854,6 +856,97 @@ func TestSMTPRejectionsAreClassified(t *testing.T) {
 	save(settings, "the relay's password")
 	if failed := send(); failed.Recipient || failed.Words != "The SMTP server did not respond." {
 		t.Errorf("no server listening: failure %+v, want Recipient false and \"The SMTP server did not respond.\" in Words", failed)
+	}
+}
+
+// flooding starts a mail server that never stops talking: it sends the
+// opening, waits for one line from the client if the opening is a complete
+// greeting, and then sends one megabyte of the filler, sixteen times what a
+// session reads. It returns the settings that connect to it, without
+// encryption.
+func (f *fixture) flooding(opening, filler string) Settings {
+	f.t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.t.Cleanup(func() { listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				_ = conn.SetDeadline(time.Now().Add(time.Minute))
+				if _, err := io.WriteString(conn, opening); err != nil {
+					return
+				}
+				if strings.HasSuffix(opening, "\n") {
+					if _, err := bufio.NewReader(conn).ReadString('\n'); err != nil {
+						return
+					}
+				}
+				if _, err := io.WriteString(conn, strings.Repeat(filler, (1<<20)/len(filler))); err != nil {
+					return
+				}
+				// The connection stays open, as it would while more is on
+				// its way, until the client closes it.
+				_, _ = io.Copy(io.Discard, conn)
+			}()
+		}
+	}()
+	address := listener.Addr().(*net.TCPAddr)
+	return Settings{Way: SMTP, From: mailbox, Host: address.IP.String(), Port: address.Port, Security: Plain}
+}
+
+// A session reads no more than its limit from the server. A reply line
+// that never ends, or a reply of lines without end, ends the session when
+// the limit is reached and not when the session's time is up.
+func TestSMTPSessionReadsAtMostItsLimit(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	for _, tt := range []struct{ what, opening, filler string }{
+		{"a greeting line that never ends", "220 ", "x"},
+		{"a reply to EHLO of lines without end", "220 mail.example.test ESMTP\r\n", "250-PADDING\r\n"},
+	} {
+		if err := f.mail.Save(f.flooding(tt.opening, tt.filler), ""); err != nil {
+			t.Fatal(err)
+		}
+		begun := time.Now()
+		failed := failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived))
+		if failed.Recipient || failed.Words != "The SMTP server sent more than 64 KB in one session." || failed.Error() != failed.Words {
+			t.Errorf("%s: failure %+v, error %v; want Recipient false and the session's limit as the reason, on the page and in the log", tt.what, failed, failed)
+		}
+		if took := time.Since(begun); took > patience/2 {
+			t.Errorf("%s: the send took %v, want it to end when the limit is reached, long before the session's %v are up", tt.what, took, patience)
+		}
+	}
+}
+
+// The page shows the start of a long reply, cut between two characters.
+func TestLongSMTPReplyIsCutOnThePage(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	server, settings := f.server(Plain)
+	if err := f.mail.Save(settings, ""); err != nil {
+		t.Fatal(err)
+	}
+	const start = "The SMTP server rejected the recipient. Server response: 550 "
+	for _, tt := range []struct{ what, reply, shown string }{
+		{"a reply of 300 bytes", "5.1.1 " + strings.Repeat("x", 294), "5.1.1 " + strings.Repeat("x", 294)},
+		{"a reply of 301 bytes", "5.1.1 " + strings.Repeat("x", 295), "5.1.1 " + strings.Repeat("x", 294)},
+		{"a reply of 5,000 bytes", "5.1.1 " + strings.Repeat("x", 4994), "5.1.1 " + strings.Repeat("x", 294)},
+		// The 300th byte is the first half of a character of two bytes.
+		{"a reply cut inside a character", "5.1.1 a" + strings.Repeat("\u00e9", 400), "5.1.1 a" + strings.Repeat("\u00e9", 146)},
+	} {
+		server.Refuse("sam@example.com", "550 "+tt.reply)
+		failed := failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived))
+		if !failed.Recipient || failed.Words != start+tt.shown || failed.Error() != "the message was refused (550)" {
+			t.Errorf("%s: failure with %d bytes of the reply in Words, error %v; want Recipient true, the first %d bytes of the reply and only the reply code in the error. Words: %q",
+				tt.what, len(failed.Words)-len(start), failed, len(tt.shown), failed.Words)
+		}
 	}
 }
 

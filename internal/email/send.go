@@ -20,6 +20,34 @@ import (
 // the connection to the server's final reply.
 const patience = 30 * time.Second
 
+// maxReplies is the most that one session reads from the SMTP server, the
+// TLS handshake included. A session's replies are a few hundred bytes and
+// a certificate chain a few thousand. Nothing else limits a reply: a line
+// that never ends would otherwise be kept in memory for as long as the
+// session may last.
+const maxReplies = 64 << 10
+
+// maxReply is the most of a server's reply that a page shows.
+const maxReply = 300
+
+// metered is the connection to the SMTP server. It refuses to read more
+// than the session's limit, and records that it did.
+type metered struct {
+	net.Conn
+	left int
+	over bool
+}
+
+func (m *metered) Read(p []byte) (int, error) {
+	if m.left <= 0 {
+		m.over = true
+		return 0, errors.New("email: the SMTP server sent more than a session reads")
+	}
+	n, err := m.Conn.Read(p[:min(len(p), m.left)])
+	m.left -= n
+	return n, err
+}
+
 // viaGraph submits a message to Exchange Online, to be sent as the mailbox
 // in the From address.
 func (s *Service) viaGraph(ctx context.Context, settings Settings, message []byte) error {
@@ -46,13 +74,19 @@ func (s *Service) viaGraph(ctx context.Context, settings Settings, message []byt
 }
 
 // answered builds the Failure for a failed step of the SMTP session. If
-// the server sent a reply line, the page text ends with that line, and the
-// log gets only the reply code.
+// the server sent a reply, the page text ends with its first maxReply
+// bytes, and the log gets only the reply code.
 func answered(words string, err error) *Failure {
 	failure := &Failure{cause: err, Words: words}
 	if line, ok := errors.AsType[*textproto.Error](err); ok {
 		failure.code, failure.plain = line.Code, words
-		failure.Words += " Server response: " + strconv.Itoa(line.Code) + " " + strings.TrimSpace(line.Msg)
+		reply := strings.TrimSpace(line.Msg)
+		if len(reply) > maxReply {
+			// A cut inside a character leaves its first bytes, which are
+			// dropped.
+			reply = strings.ToValidUTF8(reply[:maxReply], "")
+		}
+		failure.Words += " Server response: " + strconv.Itoa(line.Code) + " " + reply
 	}
 	return failure
 }
@@ -89,18 +123,35 @@ func (s *Service) viaSMTP(ctx context.Context, settings Settings, to string, mes
 	}
 	ctx, cancel := context.WithTimeout(ctx, patience)
 	defer cancel()
-	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(settings.Host, strconv.Itoa(settings.Port)))
+	dialed, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(settings.Host, strconv.Itoa(settings.Port)))
 	if err != nil {
 		return &Failure{Words: "The SMTP server did not respond.", cause: err}
 	}
-	defer conn.Close()
+	defer dialed.Close()
 	// A service shutdown ends the session immediately by closing the dialed
 	// connection, whatever TLS layer is later added over it.
-	dialed := conn
 	defer context.AfterFunc(ctx, func() { dialed.Close() })()
 	if deadline, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(deadline)
+		_ = dialed.SetDeadline(deadline)
 	}
+	// The limit is set on the dialed connection for the same reason: it
+	// then counts what a TLS layer reads as well.
+	conn := &metered{Conn: dialed, left: maxReplies}
+	if err := s.session(ctx, conn, secure, settings, to, message); err != nil {
+		if conn.over {
+			// Whichever step was reading when the limit was reached, this
+			// is why it failed.
+			return &Failure{Words: "The SMTP server sent more than 64 KB in one session."}
+		}
+		return err
+	}
+	return nil
+}
+
+// session sends one message over a connection to the SMTP server. secure
+// is the TLS configuration, which a session without encryption does not
+// use. An error it returns is a *Failure.
+func (s *Service) session(ctx context.Context, conn net.Conn, secure *tls.Config, settings Settings, to string, message []byte) error {
 	// untrusted builds the Failure for a failed TLS handshake.
 	untrusted := func(err error) *Failure {
 		if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
