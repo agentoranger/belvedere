@@ -11,7 +11,7 @@
   <dt>Site</dt><dd>{{.Site}}</dd>
   <dt>Kiosk</dt><dd>{{.Kiosk}}</dd>
   <dt>Check-in</dt><dd>{{.When}}</dd>
-  <dt>Status</dt><dd>{{.State}}{{with .Ended}}, {{.}}{{end}}</dd>
+  <dt>Status</dt><dd>{{if .Open}}<span class="tag">{{.State}}</span>{{else}}{{.State}}{{end}}{{with .Ended}}, {{.}}{{end}}</dd>
 </dl>
 {{if .Open}}
 <p class="note screen">For a guest who left without checking out:</p>

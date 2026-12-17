@@ -369,3 +369,58 @@ func TestCardsDoNotRepeatTheNoticeAboutMissingSites(t *testing.T) {
 		}
 	}
 }
+
+// A card's own button has an icon before its text. The buttons without one
+// are those of a table row, which name their row in an aria-label, the
+// three mode buttons, and the two of the layout's confirmation dialog.
+func TestButtonsOfACardHaveAnIcon(t *testing.T) {
+	t.Parallel()
+	pages, err := fs.Glob(Files, "templates/admin_*.html")
+	if err != nil || len(pages) < 20 {
+		t.Fatalf("files that match templates/admin_*.html: %v, error %v, want at least 20", pages, err)
+	}
+	bare := regexp.MustCompile(`<button[^>]*>[^{<\s][^<]*</button>`)
+	for _, page := range pages {
+		if page == "templates/admin_layout.html" {
+			continue
+		}
+		text, err := Files.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, button := range bare.FindAllString(string(text), -1) {
+			if !strings.Contains(button, "aria-label=") && !strings.Contains(button, `name="mode"`) {
+				t.Errorf("%s: the button %s has no icon, want {{icon \"...\"}} and its text in a span, as the other buttons of a card have", page, button)
+			}
+		}
+	}
+}
+
+// Every field for a port number takes digits, five at most, and is not
+// filled in by the browser.
+func TestPortFieldsHaveTheSameAttributes(t *testing.T) {
+	t.Parallel()
+	pages, err := fs.Glob(Files, "templates/admin_*.html")
+	if err != nil || len(pages) < 20 {
+		t.Fatalf("files that match templates/admin_*.html: %v, error %v, want at least 20", pages, err)
+	}
+	field := regexp.MustCompile(`<input name="[a-z_]*port"[^>]*>`)
+	found := 0
+	for _, page := range pages {
+		text, err := Files.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, input := range field.FindAllString(string(text), -1) {
+			found++
+			for _, want := range []string{`inputmode="numeric"`, `maxlength="5"`, `autocomplete="off"`} {
+				if !strings.Contains(input, want) {
+					t.Errorf("%s: the port field %s lacks %s, which the other port fields have", page, input, want)
+				}
+			}
+		}
+	}
+	if found < 4 {
+		t.Errorf("found %d port fields in the staff templates, want at least 4: the test no longer recognizes them", found)
+	}
+}

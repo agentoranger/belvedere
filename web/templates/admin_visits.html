@@ -31,7 +31,7 @@
       {{else}}<td><a href="/admin/visits/{{.ID}}">{{.Name}}</a></td><td>{{.Company}}</td><td>{{.USPerson}}</td><td>{{.Site}}</td><td>{{.Host}}</td>{{end}}
       <td>{{.When}}</td>
       <td>{{.Ended}}</td>
-      <td>{{.State}}</td>
+      <td>{{if .Here}}<span class="tag">{{.State}}</span>{{else}}{{.State}}{{end}}</td>
     </tr>
     {{end}}
   </tbody>

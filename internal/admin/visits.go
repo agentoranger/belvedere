@@ -80,6 +80,8 @@ type visitRow struct {
 	State    string
 	Ended    string
 	Purged   bool
+	// Here marks a guest who is on site now.
+	Here bool
 }
 
 // visitRow formats a visit as a table row.
@@ -87,7 +89,7 @@ func (h *Handler) visitRow(v store.Visit) visitRow {
 	return visitRow{
 		ID: v.ID, When: h.when(v.Site, v.CheckedIn), Site: v.Site,
 		Name: v.Detail.Name, Company: v.Detail.Company, USPerson: yesNo(v.Detail.USPerson), Host: v.Detail.Host,
-		State: stateWords(v), Ended: h.when(v.Site, v.Ended), Purged: v.Purged,
+		State: stateWords(v), Ended: h.when(v.Site, v.Ended), Purged: v.Purged, Here: v.State == store.StateOpen,
 	}
 }
 

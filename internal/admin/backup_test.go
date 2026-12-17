@@ -176,7 +176,7 @@ func TestBackupSettings(t *testing.T) {
 	page = f.backupPage(session)
 	for _, want := range []string{
 		`value="daily" checked`, `value="ssh" checked`, `name="time" required value="02:30"`,
-		`name="ssh_host" maxlength="255" spellcheck="false" value="backup.example.com"`, `name="ssh_port" inputmode="numeric" size="5" value="2222"`,
+		`name="ssh_host" maxlength="255" spellcheck="false" value="backup.example.com"`, `name="ssh_port" inputmode="numeric" maxlength="5" autocomplete="off" value="2222"`,
 		`value="kiosk"`, `value="backups/visitor"`,
 		// The public key of the key pair that the service generated.
 		`<code id="key">ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq belvedere</code>`,

@@ -17,14 +17,14 @@
 <section class="card">
 <h2>Maintenance</h2>
 <form method="post" action="/admin/database/run" class="filters">
-  <button name="action" value="check">{{icon "verified"}}<span>Integrity check</span></button>
+  <button name="action" value="check">{{icon "verified"}}<span>Check integrity</span></button>
   <button name="action" value="checkpoint">{{icon "storage"}}<span>Checkpoint</span></button>
   <button name="action" value="optimize">{{icon "analytics"}}<span>Optimize</span></button>
   <button name="action" value="compact">{{icon "storage"}}<span>Compact</span></button>
 </form>
 {{with .Damage}}<p class="problem">{{.}}</p>
 {{end}}<dl>
-  <dt>Integrity check</dt><dd>Every page and index (<code>PRAGMA integrity_check</code>).</dd>
+  <dt>Check integrity</dt><dd>Every page and index (<code>PRAGMA integrity_check</code>).</dd>
   <dt>Checkpoint</dt><dd>Writes the write-ahead log into the database file.</dd>
   <dt>Optimize</dt><dd>Updates query planner statistics (<code>PRAGMA optimize</code>).</dd>
   <dt>Compact</dt><dd>Removes free pages (<code>VACUUM</code>). Writes wait until it ends.</dd>

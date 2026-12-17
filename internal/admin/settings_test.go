@@ -282,7 +282,7 @@ func TestAppearance(t *testing.T) {
 		{edit("dark_accent", "#202424"), "Dark accent has insufficient contrast with the surface"},
 		{edit("dark_surface", "red"), "Dark colors must be in the format #RRGGBB"},
 		{edit("dark_surface", "#12345G"), "Dark colors must be in the format #RRGGBB"},
-		{edit("mode", "sepia"), "Mode must be Auto, Light, or Dark"},
+		{edit("mode", "sepia"), "Mode must be Light mode, Dark mode, or Follow device"},
 		{edit("corners", "9px;background:url(//example.com)"), "Corners must be Square, Soft, or Round"},
 		{edit("icons", "none"), "Icons must be Two colors or One color"},
 		{edit("tint", "41"), "Icon fill opacity must be between 0 and 40 percent"},

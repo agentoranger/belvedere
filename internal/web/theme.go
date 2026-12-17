@@ -85,7 +85,7 @@ func (r refusal) Error() string { return string(r) }
 // ValidMode returns an error if mode is not a valid mode.
 func ValidMode(mode string) error {
 	if mode != ModeLight && mode != ModeDark && mode != ModeAuto {
-		return refusal("Mode must be Auto, Light, or Dark")
+		return refusal("Mode must be Light mode, Dark mode, or Follow device")
 	}
 	return nil
 }

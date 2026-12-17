@@ -52,7 +52,7 @@
     <legend>SSH</legend>
     <div class="fields">
       <label>Hostname <input name="ssh_host" maxlength="255" spellcheck="false" value="{{.Settings.SSHHost}}"></label>
-      <label>Port (optional) <input name="ssh_port" inputmode="numeric" size="5" value="{{.Settings.SSHPort}}"></label>
+      <label>Port (optional) <input name="ssh_port" inputmode="numeric" maxlength="5" autocomplete="off" value="{{.Settings.SSHPort}}"></label>
       <label>Username <input name="ssh_user" maxlength="255" spellcheck="false" value="{{.Settings.SSHUser}}"></label>
       <label>Folder (optional) <input name="ssh_folder" maxlength="255" spellcheck="false" value="{{.Settings.SSHFolder}}"></label>
     </div>
@@ -108,7 +108,7 @@
 <form method="post" action="/admin/backup/restore" enctype="multipart/form-data" class="stack">
   <label><span>Type <code>{{.Host}}</code> to confirm</span> <input name="confirm" required pattern="{{.HostPattern}}" autocomplete="off" spellcheck="false"></label>
   <label>Snapshot file <input type="file" name="file" required></label>
-  <button class="primary danger">Restore database</button>
+  <button class="primary danger">{{icon "upload"}}<span>Restore database</span></button>
 </form>
 </section>
 
@@ -127,7 +127,7 @@
 </ul>
 <form method="post" action="/admin/backup/reset" class="stack">
   <label><span>Type <code>{{.Host}}</code> to confirm</span> <input name="confirm" required pattern="{{.HostPattern}}" autocomplete="off" spellcheck="false"></label>
-  <button class="primary danger">Reset database</button>
+  <button class="primary danger">{{icon "delete"}}<span>Reset database</span></button>
 </form>
 </section>
 </div>
