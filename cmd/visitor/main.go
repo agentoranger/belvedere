@@ -176,7 +176,10 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	// database.
 	path := filepath.Join(p.data, "visitor.db")
 	replaced, err := store.ApplyPending(ctx, path, time.Now())
-	if err != nil {
+	switch {
+	case err != nil && replaced != nil:
+		logger.Error("a staged restore or reset was applied, but its staged files could not be removed", slog.String("error", err.Error()))
+	case err != nil:
 		logger.Error("a staged restore or reset was not applied", slog.String("error", err.Error()))
 	}
 	if replaced != nil {

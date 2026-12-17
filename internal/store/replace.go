@@ -421,7 +421,9 @@ type Replacement struct {
 	// By is the admin who staged it.
 	By string
 	// Replaced is the head of the database that was replaced, which is kept
-	// beside the new one as a safety copy.
+	// beside the new one as a safety copy. Its sequence number is zero when
+	// an earlier start did the replacement: the new record holds only the
+	// hash.
 	Replaced Head
 	// Head is the head of the database that took over: the event that names
 	// Replaced.
@@ -439,7 +441,9 @@ type Replacement struct {
 // The database is unchanged until the last step, which is a single rename,
 // so a start that is interrupted at any point is completed by the next one.
 // A staged database that cannot be applied is discarded and the error is
-// returned, and the service continues with the database it had.
+// returned, and the service continues with the database it had. An error
+// that comes with a replacement means that the database was replaced and
+// that the staged files could not all be removed afterwards.
 func ApplyPending(ctx context.Context, path string, now time.Time) (*Replacement, error) {
 	dir, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
@@ -460,8 +464,14 @@ func ApplyPending(ctx context.Context, path string, now time.Time) (*Replacement
 		return nil, err
 	}
 	if _, err := dir.Stat(pendingFile); errors.Is(err, fs.ErrNotExist) {
-		// The rename was done and only the note is left.
-		return nil, dir.Remove(pendingNote)
+		// The rename was done and only the note is left: the start that did
+		// it stopped before it removed the note, so it returned nothing. The
+		// note stays until this start has read what that one did.
+		replacement, err := unreported(ctx, path, body)
+		if err != nil {
+			return nil, fmt.Errorf("a replacement that an earlier start completed: %w", err)
+		}
+		return replacement, dir.Remove(pendingNote)
 	}
 
 	replacement, err := replace(ctx, dir, path, body, now)
@@ -477,6 +487,40 @@ func ApplyPending(ctx context.Context, path string, now time.Time) (*Replacement
 		return nil, errors.Join(err, dir.Remove(pendingNote), removeDatabase(dir, pendingFile))
 	}
 	return replacement, errors.Join(dir.Remove(pendingNote), removeDatabase(dir, pendingFile))
+}
+
+// unreported returns the replacement that an earlier start put in place
+// without returning it, so that every replacement is reported by a start.
+// That start stopped between the rename and the removal of the note, and
+// wrote nothing to the new record after its first event. Once the record's
+// newest event is another one, a start has returned the replacement, and
+// unreported returns nil. Of the replaced database's head only the hash is
+// left, in the event that names it.
+func unreported(ctx context.Context, path string, note []byte) (*Replacement, error) {
+	var staged pending
+	if json.Unmarshal(note, &staged) != nil {
+		// No replacement is made with a note that cannot be read.
+		return nil, nil
+	}
+	db, err := openFile(ctx, path, true)
+	if err != nil {
+		return nil, err
+	}
+	var found *Replacement
+	var kind string
+	var replaced sql.NullString
+	err = db.read.QueryRowContext(ctx, "SELECT type, replaced_head FROM event ORDER BY seq DESC LIMIT 1").Scan(&kind, &replaced)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		err = nil
+	case err == nil && kind == string(staged.Kind):
+		found = &Replacement{Kind: staged.Kind, By: staged.By, Replaced: Head{Hash: replaced.String}}
+		found.Head, err = db.Head(ctx)
+	}
+	if err = errors.Join(err, db.Close()); err != nil {
+		return nil, err
+	}
+	return found, nil
 }
 
 // replace does every step of a replacement except the rename: the safety

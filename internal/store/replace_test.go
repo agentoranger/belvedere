@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -501,6 +502,7 @@ func TestApplyPendingAfterInterruptedStart(t *testing.T) {
 
 	t.Run("after the rename, before the pending note was removed", func(t *testing.T) {
 		f := setup(t)
+		old := headOf(t, f.Store)
 		if err := f.StageReset(ctx, admin, t0); err != nil {
 			t.Fatal(err)
 		}
@@ -510,17 +512,21 @@ func TestApplyPendingAfterInterruptedStart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if replaced, err := ApplyPending(ctx, f.path, t0); replaced == nil || err != nil {
-			t.Fatalf("first ApplyPending: replacement %+v, error %v, want a replacement and no error", replaced, err)
+		first, err := ApplyPending(ctx, f.path, t0)
+		if first == nil || err != nil {
+			t.Fatalf("first ApplyPending: replacement %+v, error %v, want a replacement and no error", first, err)
 		}
 		if err := os.WriteFile(filepath.Join(dir, pendingNote), note, 0o600); err != nil {
 			t.Fatal(err)
 		}
 
 		// The note alone replaces nothing, and in particular does not
-		// overwrite the safety copy.
-		if replaced, err := ApplyPending(ctx, f.path, t0); replaced != nil || err != nil {
-			t.Fatalf("ApplyPending with only the pending note left: replacement %+v, error %v, want nil and no error", replaced, err)
+		// overwrite the safety copy. The start that did the rename returned
+		// nothing, so this one returns the replacement for the log: who did
+		// it, the new chain head, and the hash of the head it replaced.
+		replaced, err := ApplyPending(ctx, f.path, t0.Add(time.Minute))
+		if err != nil || replaced == nil || replaced.Kind != visit.Reset || replaced.By != admin || replaced.Head != first.Head || replaced.Replaced.Hash != old.Hash {
+			t.Fatalf("ApplyPending with only the pending note left: replacement %+v, error %v, want the reset by %s with the chain head %+v and the replaced hash %s", replaced, err, admin, first.Head, old.Hash)
 		}
 		s := reopen(t, f.path)
 		if left := beside(t, s); !slices.Equal(left, []string{beforeReset}) {
@@ -528,6 +534,22 @@ func TestApplyPendingAfterInterruptedStart(t *testing.T) {
 		}
 		if report, err := s.Verify(ctx, nil); err != nil || !report.OK() || report.Events != 1 {
 			t.Errorf("Verify after the second ApplyPending: %+v, error %v, want OK with 1 event", report, err)
+		}
+
+		// Once the record has another event after the reset, a start has
+		// reported the reset: a note that is still there is only removed.
+		if _, err := s.PublishNDA(ctx, "Keep it confidential.", admin, t0.Add(2*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		s.Close()
+		if err := os.WriteFile(filepath.Join(dir, pendingNote), note, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if replaced, err := ApplyPending(ctx, f.path, t0.Add(3*time.Minute)); replaced != nil || err != nil {
+			t.Fatalf("ApplyPending with only the pending note left, after the record continued: replacement %+v, error %v, want nil and no error", replaced, err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, pendingNote)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("the pending note after ApplyPending: error %v, want the note removed", err)
 		}
 	})
 

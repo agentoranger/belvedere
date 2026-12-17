@@ -370,6 +370,87 @@ func TestRunAppliesStagedResetAtStartup(t *testing.T) {
 	}
 }
 
+// served starts the whole service on the given paths, waits until it serves,
+// shuts it down, and returns what it logged.
+func served(t *testing.T, p paths, values map[string]string) string {
+	t.Helper()
+	logs := &safeBuilder{}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, slog.New(slog.NewJSONHandler(logs, nil)), env(values), "test", p) }()
+	for range 500 {
+		if strings.Contains(logs.String(), `"msg":"serving"`) {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("run returned before the service logged \"serving\": error %v, log:\n%s", err, logs)
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("run returned an error at shutdown: %v", err)
+	}
+	return logs.String()
+}
+
+// A start that stopped after it moved a staged database into place, and
+// before its log line, left the replacement unreported. The next start
+// reports it, with the Administrator and both chain heads, and the start
+// after that does not report it again.
+func TestRunReportsReplacementOfInterruptedStart(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	p := paths{socket: filepath.Join(dir, "visitor.sock"), data: dir, answers: dir, passwords: auth.Passwords{Rounds: 1000}}
+	ctx := t.Context()
+	path := filepath.Join(dir, "visitor.db")
+	db, err := store.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.PublishNDA(ctx, "Keep it confidential.", "admin@example.com", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	old, err := db.Head(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.StageReset(ctx, "admin@example.com", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// The interrupted start: it replaced the database, and stopped before it
+	// removed the note and before it logged anything.
+	note, err := os.ReadFile(filepath.Join(dir, "pending.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	replaced, err := store.ApplyPending(ctx, path, time.Now())
+	if err != nil || replaced == nil {
+		t.Fatalf("ApplyPending: replacement %+v, error %v, want a replacement and no error", replaced, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "pending.json"), note, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	logs := served(t, p, nil)
+	want := `"level":"WARN","msg":"the database was replaced","by":"reset","admin":"admin@example.com","replaced_event":0,"replaced_head":"` +
+		old.Hash + `","event":1,"head":"` + replaced.Head.Hash + `"`
+	if !strings.Contains(logs, want) || strings.Contains(logs, "was not applied") {
+		t.Errorf("the log of the start after the interrupted one lacks the line %s, or says that the reset was not applied:\n%s", want, logs)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "pending.json")); !os.IsNotExist(err) {
+		t.Errorf("pending.json after the start: os.Stat returned %v, want the note removed", err)
+	}
+	if logs := served(t, p, nil); strings.Contains(logs, "the database was replaced") {
+		t.Errorf("the second start after the interrupted one reports the replacement again:\n%s", logs)
+	}
+}
+
 // A record that cannot be read to the end does not prevent startup: the
 // service serves and reports that the record failed verification.
 func TestRunStartsWithUnreadableRecord(t *testing.T) {
