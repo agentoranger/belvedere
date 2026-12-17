@@ -96,11 +96,10 @@ func TestCreateKioskFailsWhenTheNewRowCannotBeRead(t *testing.T) {
 }
 
 // An action that reports a failure has changed nothing. CreateKiosk inserts
-// the row and reads it back as two statements outside a transaction, so a
-// failed read leaves the row.
+// the row and reads it back in one transaction, so a failed read leaves no
+// kiosk whose one-time code nobody saw.
 func TestCreateKioskLeavesNoKioskWhenItFails(t *testing.T) {
 	t.Parallel()
-	t.Skip("a known defect: when the new row cannot be read back, CreateKiosk returns the error and leaves a kiosk whose one-time code nobody saw")
 	s, faults := breakable(t)
 	ctx := t.Context()
 	faults.Fail("FROM kiosk WHERE id = ?", 0, errBroken)

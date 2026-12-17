@@ -202,19 +202,28 @@ func scanKiosk(row scanner) (Kiosk, error) {
 
 // CreateKiosk registers a tablet for a site and returns the one-time code
 // that enrolls it. Only the code's hash is stored: the code is shown once.
+// The row is inserted and read back in one transaction: a kiosk that the
+// caller did not get, with a code that nobody saw, is not left behind.
 func (s *Store) CreateKiosk(ctx context.Context, site, label string, now time.Time) (Kiosk, string, error) {
 	code := rand.Text()[:codeLength]
-	result, err := s.write.ExecContext(ctx, `INSERT INTO kiosk (site, label, code_hash, code_expires_at, created_at)
-		VALUES (?, ?, ?, ?, ?)`, site, label, hashSecret(code), formatTime(now.Add(CodeLifetime)), formatTime(now))
-	if err != nil {
-		return Kiosk{}, "", fmt.Errorf("create kiosk: %w", err)
-	}
-	id, err := result.LastInsertId()
+	var k Kiosk
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `INSERT INTO kiosk (site, label, code_hash, code_expires_at, created_at)
+			VALUES (?, ?, ?, ?, ?)`, site, label, hashSecret(code), formatTime(now.Add(CodeLifetime)), formatTime(now))
+		if err != nil {
+			return fmt.Errorf("create kiosk: %w", err)
+		}
+		id, err := result.LastInsertId()
+		if err != nil {
+			return err
+		}
+		k, err = scanKiosk(tx.QueryRowContext(ctx, `SELECT `+kioskColumns+` FROM kiosk WHERE id = ?`, id))
+		return err
+	})
 	if err != nil {
 		return Kiosk{}, "", err
 	}
-	k, err := scanKiosk(s.write.QueryRowContext(ctx, `SELECT `+kioskColumns+` FROM kiosk WHERE id = ?`, id))
-	return k, code, err
+	return k, code, nil
 }
 
 // Enroll exchanges a one-time code for the kiosk's token. The code works
