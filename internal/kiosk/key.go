@@ -61,6 +61,13 @@ func (h *Handler) fresh(challenge string, now time.Time) bool {
 // unenrolled error, and the browser then generates a new key for its next
 // enrollment. Nothing here can be guessed, so the route has no rate limit:
 // the HMAC and the signature are checked before any database query.
+//
+// The key of a kiosk whose site is not configured gets no cookie, since the
+// cookie would open no route, and it does not get the unenrolled error
+// either: the kiosk is enrolled, and its key is the one its row holds. The
+// answer is 409, which the page treats as any failure that is not 404: it
+// keeps the key and asks again every minute. The tablet then gets its
+// cookie as soon as the site is configured again.
 func (h *Handler) reenroll(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil || len(body) <= ed25519.PublicKeySize+ed25519.SignatureSize {
@@ -75,7 +82,9 @@ func (h *Handler) reenroll(w http.ResponseWriter, r *http.Request) {
 	}
 	k, err := h.store.KioskByKey(r.Context(), key)
 	if _, ok := h.settings.Get().Site(k.Site); err == nil && !ok {
-		err = store.ErrNotFound
+		noSite(r, k)
+		fail(w, http.StatusConflict, errNoSite)
+		return
 	}
 	var token string
 	if err == nil {

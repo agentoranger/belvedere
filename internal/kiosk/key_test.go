@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -148,14 +149,19 @@ func TestKioskKeyRestoresLostCookie(t *testing.T) {
 	}
 }
 
-// A key gets no new cookie for a kiosk whose site the settings no longer
-// have, just as the kiosk's own cookie opens no route then.
-func TestKioskKeyOfRemovedSiteGetsNoCookie(t *testing.T) {
+// The key of a kiosk whose site the settings do not have gets no cookie,
+// just as the kiosk's own cookie opens no route then. The tablet is not told
+// that its key belongs to no kiosk either: its browser would replace a key
+// that the kiosk's row still holds, and the tablet would have to be enrolled
+// again. It keeps the key, and the key gets it a cookie once the site is
+// configured again. A restore of a snapshot from before the site was added
+// leaves a site's tablets in this state.
+func TestKioskKeyOfMissingSiteIsKeptWithoutCookie(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	// The site is stored without the settings learning of it, which leaves
-	// its kiosk as one whose site was removed from the settings.
+	// its kiosk as one whose site is missing from the settings.
 	if err := f.store.PutSite(ctx, store.Site{Code: "LAX", Name: "LAX", Zone: "America/Los_Angeles"}); err != nil {
 		t.Fatal(err)
 	}
@@ -171,16 +177,50 @@ func TestKioskKeyOfRemovedSiteGetsNoCookie(t *testing.T) {
 	if len(enrolled) != 1 {
 		t.Fatalf("enrolling the kiosk set %d cookies, want 1", len(enrolled))
 	}
-	if k, err := f.store.KioskByKey(ctx, public); err != nil || k.Site != "LAX" {
+	k, err := f.store.KioskByKey(ctx, public)
+	if err != nil || k.Site != "LAX" {
 		t.Fatalf("the kiosk found by the key sent at enrollment: %+v, error %v, want the kiosk of the site LAX", k, err)
 	}
-	challenge := f.challenged()
-	w := f.request("POST", "/enroll/key", "", "", string(public)+string(ed25519.Sign(private, []byte(challenge)))+challenge)
-	if w.Code != http.StatusNotFound || reason(t, w).Error != "unenrolled" || len(w.Result().Cookies()) != 0 {
-		t.Errorf("POST /enroll/key with the key of a kiosk whose site is not in the settings: status %d, body %s, %d cookies, want 404 with the error \"unenrolled\" and no cookie", w.Code, w.Body, len(w.Result().Cookies()))
+	sign := func() *httptest.ResponseRecorder {
+		challenge := f.challenged()
+		f.logs.Reset()
+		return f.request("POST", "/enroll/key", "", "", string(public)+string(ed25519.Sign(private, []byte(challenge)))+challenge)
 	}
-	// The kiosk's token was not replaced.
+	// noted is what the log line of a request from this kiosk holds.
+	noted := `"kiosk":` + strconv.FormatInt(k.ID, 10) + `,"site":"missing"`
+
+	w := sign()
+	if w.Code != http.StatusConflict || reason(t, w).Error != "no_site" || len(w.Result().Cookies()) != 0 {
+		t.Errorf("POST /enroll/key with the key of a kiosk whose site is not in the settings: status %d, body %s, %d cookies; want 409 with the error \"no_site\" and no cookie. The page replaces its key after a 404, and keeps it after any other failure",
+			w.Code, w.Body, len(w.Result().Cookies()))
+	}
+	if logs := f.logs.String(); !strings.Contains(logs, `"status":409`) || !strings.Contains(logs, noted) {
+		t.Errorf("the log line of that request is %s, want the status 409 and %s", logs, noted)
+	}
+	// The kiosk's token was not replaced, and a request with it is logged
+	// as this kiosk's, not as one from a device without a cookie.
 	if _, err := f.store.KioskByToken(ctx, enrolled[0].Value); err != nil {
 		t.Errorf("after the rejected request the tablet's token no longer finds its kiosk: %v", err)
+	}
+	f.logs.Reset()
+	if status, page, _ := f.get("/", enrolled[0].Value); status != http.StatusOK || !strings.Contains(page, "data-challenge=") {
+		t.Errorf("GET / with the cookie of a kiosk whose site is not in the settings: status %d, want 200 and the page that holds a challenge", status)
+	}
+	if logs := f.logs.String(); !strings.Contains(logs, noted) || strings.Contains(logs, `"cookie"`) {
+		t.Errorf("the log line of that request is %s, want %s and no note about the cookie", logs, noted)
+	}
+
+	// The site is configured again, and the key the browser kept gets the
+	// tablet its cookie.
+	if err := f.settings.SaveSite(ctx, "LAX", "", "America/Los_Angeles", ""); err != nil {
+		t.Fatal(err)
+	}
+	w = sign()
+	cookies := w.Result().Cookies()
+	if w.Code != http.StatusNoContent || len(cookies) != 1 {
+		t.Fatalf("POST /enroll/key with the same key after the site was configured again: status %d, body %s, %d cookies; want 204 and 1 cookie", w.Code, w.Body, len(cookies))
+	}
+	if again, err := f.store.KioskByToken(ctx, cookies[0].Value); err != nil || again.ID != k.ID {
+		t.Errorf("the new cookie finds the kiosk %+v, error %v; want the kiosk %d", again, err, k.ID)
 	}
 }

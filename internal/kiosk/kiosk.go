@@ -77,6 +77,7 @@ const (
 	errNotOpen     = "not_open"
 	errUndoExpired = "undo_expired"
 	errNotExpected = "not_expected"
+	errNoSite      = "no_site"
 	errInternal    = "internal"
 )
 
@@ -172,7 +173,10 @@ func (d device) day(now time.Time) string {
 // The request log distinguishes an unknown cookie from a missing one, which
 // shows how a tablet lost its enrollment. An unknown cookie means the server
 // ended the enrollment (by a revoke, a reset or a restore). A missing cookie
-// means the browser lost it, or the request was sent without it.
+// means the browser lost it, or the request was sent without it. A kiosk
+// whose site is not configured is neither: its line names the kiosk and
+// says that the site is missing, because a restore of a snapshot from
+// before the site was added leaves the site's tablets in that state.
 func (h *Handler) device(r *http.Request) (device, error) {
 	token := web.Cookie(r, cookieName)
 	k, err := h.store.KioskByToken(r.Context(), token)
@@ -184,10 +188,17 @@ func (h *Handler) device(r *http.Request) (device, error) {
 	}
 	site, ok := h.settings.Get().Site(k.Site)
 	if !ok {
+		noSite(r, k)
 		return device{}, store.ErrNotFound
 	}
 	web.Note(r.Context(), slog.Int64("kiosk", k.ID))
 	return device{Kiosk: k, site: site}, nil
+}
+
+// noSite records on the request's log line that the request came from an
+// enrolled kiosk whose site is not configured.
+func noSite(r *http.Request, k store.Kiosk) {
+	web.Note(r.Context(), slog.Int64("kiosk", k.ID), slog.String("site", "missing"))
 }
 
 // failure is the body of every error response of the API.
