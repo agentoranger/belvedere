@@ -347,3 +347,25 @@ func TestButtonsAreExplainedInATableAndNotInParagraphs(t *testing.T) {
 		t.Errorf("found %d buttons with a text in the staff templates, want at least 40: the test no longer recognizes them", buttons)
 	}
 }
+
+// An Administrator without a site reads "No sites configured" once, in the
+// notice the layout shows on every page, with the link Add site. A card of
+// a page says only what that card lacks, and names the link the same way.
+func TestCardsDoNotRepeatTheNoticeAboutMissingSites(t *testing.T) {
+	t.Parallel()
+	pages, err := fs.Glob(Files, "templates/admin_*.html")
+	if err != nil || len(pages) < 20 {
+		t.Fatalf("files that match templates/admin_*.html: %v, error %v, want at least 20", pages, err)
+	}
+	for _, page := range pages {
+		text, err := Files.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, repeated := range []string{"No sites configured", ">Add a site</a>"} {
+			if strings.Contains(string(text), repeated) {
+				t.Errorf("%s contains %q, which the layout's notice already says, with the link Add site", page, repeated)
+			}
+		}
+	}
+}
