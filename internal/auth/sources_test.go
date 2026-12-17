@@ -185,9 +185,14 @@ func TestInvalidStoredSettingsTurnSourcesOffAtStartup(t *testing.T) {
 		if again.Fault() == nil || again.Settings().OIDC.On || again.Settings().LDAP.On {
 			t.Errorf("%s: fault %v, settings %+v; want a fault and both sources off", name, again.Fault(), again.Settings())
 		}
-		// Saving the page again turns the source back on.
-		if err := again.Save(on, ""); err != nil || !again.Settings().OIDC.On {
-			t.Errorf("%s: saving the settings again: error %v, want Entra ID on", name, err)
+		// A save that is rejected changes nothing, so the fault stands.
+		if err := again.Save(Settings{OIDC: OIDC{On: true, AdminGroup: "Kiosk Admins"}}, ""); err == nil || again.Fault() == nil {
+			t.Errorf("%s: a rejected save after the startup: error %v, fault %v; want an error and the fault still reported", name, err, again.Fault())
+		}
+		// Saving the page again turns the source back on, and the settings
+		// in use are the saved ones: the fault is over.
+		if err := again.Save(on, ""); err != nil || !again.Settings().OIDC.On || again.Fault() != nil {
+			t.Errorf("%s: saving the settings again: error %v, fault %v; want Entra ID on and no fault", name, err, again.Fault())
 		}
 	}
 }

@@ -309,6 +309,55 @@ func TestSourcesPage(t *testing.T) {
 	}
 }
 
+// Saved settings that a start rejects leave both directories disabled.
+// The Authentication page says so, with the reason where a setting failed
+// its check, until the page is saved.
+func TestAuthenticationPageSaysThatSavedSettingsWereRejected(t *testing.T) {
+	t.Parallel()
+	const said = `<p class="problem">The saved settings were rejected at startup, and both directories are disabled.`
+	for _, test := range []struct{ name, stored, want string }{
+		{"a file that is not JSON", "{not json", said + "</p>"},
+		{"a group that is not an object ID", `{"oidc":{"on":true,"admin_group":"Kiosk Admins"}}`,
+			said + " Entra ID: Administrators group object ID is required, in the form 00000000-0000-0000-0000-000000000000.</p>"},
+	} {
+		f := setup(t)
+		f.local("boss", store.RoleAdministrator)
+		session := f.as("boss")
+		if page := f.request("GET", "/admin/sources", session, nil).Body.String(); strings.Contains(page, "rejected at startup") {
+			t.Fatalf("the Authentication page reports rejected settings on an installation whose settings loaded: %s", page)
+		}
+		if err := os.WriteFile(filepath.Join(f.dir, "auth", "settings.json"), []byte(test.stored), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		root, err := os.OpenRoot(f.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { root.Close() })
+		started, err := auth.New(auth.Options{Root: root, M365: f.m365, Redirect: func() string { return origin + "/admin/callback" }, Client: f.idp.Client()})
+		if err != nil || started.Fault() == nil {
+			t.Fatalf("a start with %s as the saved settings: error %v, fault %v; want no error and a fault", test.name, err, started.Fault())
+		}
+		f.admin.sources = started
+
+		if page := f.request("GET", "/admin/sources", session, nil).Body.String(); !strings.Contains(page, test.want) {
+			t.Errorf("the Authentication page after a start with %s does not contain %s: %s", test.name, test.want, page)
+		}
+		// A save that is rejected leaves the line on the page.
+		w := f.request("POST", "/admin/sources", session, url.Values{"oidc_on": {"on"}, "oidc_admins": {"Kiosk Admins"}})
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), test.want) {
+			t.Errorf("a rejected save after a start with %s: status %d, want 400 and a page that still contains %s: %s", test.name, w.Code, test.want, w.Body)
+		}
+		w = f.request("POST", "/admin/sources", session, url.Values{"oidc_on": {"on"}, "oidc_admins": {adminGroup}, "oidc_hosts": {hostGroup}})
+		if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "rejected at startup") {
+			t.Errorf("a save after a start with %s: status %d, want 200 and a page without the line about rejected settings: %s", test.name, w.Code, w.Body)
+		}
+		if page := f.request("GET", "/admin/sources", session, nil).Body.String(); strings.Contains(page, "rejected at startup") {
+			t.Errorf("the Authentication page after the save still reports rejected settings: %s", page)
+		}
+	}
+}
+
 func TestSourcesSaveReportsDirectoryFailure(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

@@ -42,6 +42,10 @@ type sourcesPage struct {
 	// Sync is true while a directory is enabled in the saved settings and
 	// can be synchronized.
 	Sync bool
+	// Fault says that the saved settings were rejected at startup, which
+	// left both directories disabled, and why. Without it the page would
+	// show two sources that are simply off. It is empty otherwise.
+	Fault string
 }
 
 // siteGroup is a site and the two groups from which its tablet's name
@@ -59,6 +63,14 @@ func (h *Handler) sourcesData(settings auth.Settings) sourcesPage {
 		Registered: h.sources.Registered(), Returns: h.sources.RedirectURL() != "", Sync: len(h.directories()) > 0,
 	}
 	page.Authorities = h.authorities(settings.LDAP.CA)
+	if err := h.sources.Fault(); err != nil {
+		page.Fault = "The saved settings were rejected at startup, and both directories are disabled."
+		// A setting that fails its check has a message for the page. Any
+		// other reason, such as a file that does not parse, is in the log.
+		if problem, ok := wordsOf[auth.Problem](err); ok {
+			page.Fault += " " + problem
+		}
+	}
 	for _, site := range h.settings.Get().Sites {
 		page.Suggest = append(page.Suggest, siteGroup{Site: site.Code, Entra: settings.OIDC.Suggest[site.Code], Group: settings.LDAP.Suggest[site.Code]})
 	}

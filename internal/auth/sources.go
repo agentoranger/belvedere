@@ -178,10 +178,6 @@ type Sources struct {
 	redirect func() string
 	client   *http.Client
 
-	// fault is the reason the stored settings were rejected at startup, or
-	// nil.
-	fault error
-
 	// saving serializes Save. Two concurrent saves would write the same
 	// temporary file, and the settings in memory could end up from one save
 	// while the file on disk is from the other.
@@ -193,6 +189,10 @@ type Sources struct {
 
 	mu       sync.Mutex
 	settings Settings
+	// fault is the reason the stored settings were rejected at startup, or
+	// nil. The next save clears it: the settings in use are then the
+	// saved ones again.
+	fault error
 	// provider is the OIDC discovery configuration of the tenant that issuer
 	// names. It is fetched when the first user signs in through Entra ID and
 	// cleared when the settings change.
@@ -244,9 +244,12 @@ func New(o Options) (*Sources, error) {
 	return s, nil
 }
 
-// Fault returns the reason the stored settings were rejected at startup, or
-// nil.
+// Fault returns the reason the stored settings were rejected at startup,
+// which left both sources off, or nil. It is nil again once settings
+// were saved.
 func (s *Sources) Fault() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.fault
 }
 
@@ -318,7 +321,7 @@ func (s *Sources) Save(settings Settings, password string) error {
 		return fmt.Errorf("sign-in sources: store the settings: %w", err)
 	}
 	s.mu.Lock()
-	s.settings, s.provider = settings, nil
+	s.settings, s.provider, s.fault = settings, nil, nil
 	s.mu.Unlock()
 	return nil
 }

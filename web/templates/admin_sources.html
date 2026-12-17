@@ -1,5 +1,6 @@
 {{define "content"}}
 <p class="lead">Configure two-factor authentication and directory sign-in. Local accounts can always sign in and are matched first.</p>
+{{with .Fault}}<p class="problem">{{.}}</p>{{end}}
 
 <form method="post" action="/admin/sources" class="cards" data-guard>
   <div class="flow">
