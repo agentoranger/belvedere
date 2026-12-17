@@ -22,7 +22,7 @@ func columnsOf(t *testing.T, s *Store, table string) []column {
 		return c, err
 	})
 	if err != nil || len(list) == 0 {
-		t.Fatalf("the columns of %s: %v", table, err)
+		t.Fatalf("reading the columns of table %s: error %v, want at least one column", table, err)
 	}
 	return list
 }
@@ -96,7 +96,7 @@ func wholeRows(t *testing.T, s *Store, table string) string {
 // nothing reports the omission. The key of a tablet's browser was such a
 // column. This test gives every column a value and checks that each one
 // arrives.
-func TestWhatIsCarriedOverArrivesWhole(t *testing.T) {
+func TestRestoreAndResetCopyEveryColumn(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
@@ -125,7 +125,7 @@ func TestWhatIsCarriedOverArrivesWhole(t *testing.T) {
 		}
 	}
 	if len(others) < 7 || wholeRows(t, old, "kiosk") == wholeRows(t, restored, "kiosk") {
-		t.Fatalf("the two tablets do not differ before the restore, in %v", others)
+		t.Fatalf("test setup: before the restore the kiosk rows of the two databases must differ in at least 7 columns; the columns changed are %v", others)
 	}
 	tablets, err := old.tablets(ctx)
 	if err == nil {
@@ -135,7 +135,7 @@ func TestWhatIsCarriedOverArrivesWhole(t *testing.T) {
 		t.Fatal(err)
 	}
 	if was, is := wholeRows(t, old, "kiosk"), wholeRows(t, restored, "kiosk"); was != is {
-		t.Errorf("a restore does not carry a tablet whole. A column is missing in tablets or keepTablets:\nwas %sis  %s", was, is)
+		t.Errorf("the restore did not copy every column of the kiosk row. A column is missing in tablets or keepTablets:\nwas %sis  %s", was, is)
 	}
 
 	// After a reset, a site and a setting are unchanged in the new database.
@@ -149,7 +149,7 @@ func TestWhatIsCarriedOverArrivesWhole(t *testing.T) {
 	}
 	for _, table := range []string{"site", "setting"} {
 		if was, is := wholeRows(t, before, table), wholeRows(t, reset, table); was != is || was == "" {
-			t.Errorf("a reset does not carry the table %s whole. A column is missing where the store reads or writes it:\nwas %sis  %s", table, was, is)
+			t.Errorf("the reset did not copy every column of the table %s. A column is missing where the store reads or writes that table:\nwas %sis  %s", table, was, is)
 		}
 	}
 }

@@ -378,11 +378,11 @@ func (f *fixture) begin() (url.Values, string) {
 	f.t.Helper()
 	login := f.request("GET", "/admin/login/oidc", nil, nil)
 	if login.Code != http.StatusFound {
-		f.t.Fatalf("login: %d %s", login.Code, login.Body)
+		f.t.Fatalf("GET /admin/login/oidc: status %d, body %s, want 302", login.Code, login.Body)
 	}
 	state := cookie(login, "__Host-login")
 	if state == nil || !state.Secure || !state.HttpOnly || state.SameSite != http.SameSiteLaxMode || state.MaxAge != 600 {
-		f.t.Fatalf("the login cookie: %+v", state)
+		f.t.Fatalf("the __Host-login cookie is missing or has wrong attributes (want Secure, HttpOnly, SameSite=Lax, Max-Age 600): %+v", state)
 	}
 	client := f.idp.Client()
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -393,7 +393,7 @@ func (f *fixture) begin() (url.Values, string) {
 	answer.Body.Close()
 	back, err := url.Parse(answer.Header.Get("Location"))
 	if err != nil || answer.StatusCode != http.StatusFound || !strings.HasPrefix(back.String(), origin+"/admin/callback?") {
-		f.t.Fatalf("the provider answered %d to %q", answer.StatusCode, answer.Header.Get("Location"))
+		f.t.Fatalf("the provider's authorization response: status %d, Location %q, want 302 and a Location under /admin/callback", answer.StatusCode, answer.Header.Get("Location"))
 	}
 	return back.Query(), state.Value
 }
@@ -406,7 +406,7 @@ func (f *fixture) signIn() map[string]string {
 	w := f.request("GET", "/admin/callback?"+query.Encode(), map[string]string{"__Host-login": login}, nil)
 	session := cookie(w, "__Host-admin")
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/admin/" || session == nil {
-		f.t.Fatalf("callback: %d %s", w.Code, w.Body)
+		f.t.Fatalf("GET /admin/callback: status %d, body %s, want 303 to /admin/ and a __Host-admin cookie", w.Code, w.Body)
 	}
 	return map[string]string{"__Host-admin": session.Value}
 }
@@ -425,7 +425,7 @@ func (f *fixture) checkIn(n int, name, company string, at time.Time) {
 
 // A user who is not signed in sees the application's picture, which carries
 // the logo, and the organization's name above the page title.
-func TestTheSignInPage(t *testing.T) {
+func TestSignInPageShowsFormAndOrganization(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	page := f.request("GET", "/admin/login", nil, nil).Body.String()
@@ -434,22 +434,22 @@ func TestTheSignInPage(t *testing.T) {
 		`<label>Username <input name="name"`, `autocomplete="username"`, `autocomplete="current-password"`,
 		`<label><span>Verification code <small>(if required)</small></span>`, `autocomplete="one-time-code"`} {
 		if !strings.Contains(page, want) {
-			t.Errorf("the page lacks %s", want)
+			t.Errorf("the sign-in page does not contain %s", want)
 		}
 	}
 	// The code field is shown but never required.
 	if strings.Count(page, " required ") != 2 || strings.Count(page, `class="belvedere"`) != 1 {
-		t.Errorf("the page requires %d fields and shows %d logos beside the picture", strings.Count(page, " required "), strings.Count(page, `class="belvedere"`))
+		t.Errorf("the sign-in page: %d required fields, want 2; %d elements with class=\"belvedere\", want 1", strings.Count(page, " required "), strings.Count(page, `class="belvedere"`))
 	}
 	if err := f.settings.SaveGeneral(t.Context(), "Example Aerospace", "https://desk.example.com", ""); err != nil {
 		t.Fatal(err)
 	}
 	if page := f.request("GET", "/admin/login", nil, nil).Body.String(); !strings.Contains(page, `<hgroup><p>Example Aerospace</p><h1>Staff Sign-in</h1></hgroup>`) {
-		t.Error("the page does not name the organization over its title")
+		t.Error("the sign-in page does not show the organization name above its title")
 	}
 }
 
-func TestSignIn(t *testing.T) {
+func TestEntraIDSignIn(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	query, login := f.begin()
@@ -457,28 +457,28 @@ func TestSignIn(t *testing.T) {
 	session := cookie(w, "__Host-admin")
 	if session == nil || !session.Secure || !session.HttpOnly || session.SameSite != http.SameSiteLaxMode ||
 		session.Path != "/" || session.Domain != "" || session.MaxAge != 8*60*60 {
-		t.Fatalf("the session cookie: %+v", session)
+		t.Fatalf("the __Host-admin cookie is missing or has wrong attributes (want Secure, HttpOnly, SameSite=Lax, Path /, no Domain, Max-Age 28800): %+v", session)
 	}
 	if gone := cookie(w, "__Host-login"); gone == nil || gone.MaxAge >= 0 {
-		t.Errorf("the login cookie was not removed: %+v", gone)
+		t.Errorf("the callback did not delete the __Host-login cookie: %+v", gone)
 	}
 	page := f.request("GET", "/admin/visits", map[string]string{"__Host-admin": session.Value}, nil)
 	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "admin@example.com") {
-		t.Errorf("the first page: %d %s", page.Code, page.Body)
+		t.Errorf("GET /admin/visits after the sign-in: status %d, body %s, want 200 and a page that contains admin@example.com", page.Code, page.Body)
 	}
 	// The log names the admin and never contains the session ID.
 	if !strings.Contains(f.logs.String(), `"admin":"admin@example.com"`) || strings.Contains(f.logs.String(), session.Value) {
-		t.Errorf("log: %s", f.logs)
+		t.Errorf("the log does not name the admin, or contains the session ID: %s", f.logs)
 	}
 
 	// The code is single-use: replaying the same callback is rejected.
 	again := f.request("GET", "/admin/callback?"+query.Encode(), map[string]string{"__Host-login": login}, nil)
 	if again.Code != http.StatusBadRequest || cookie(again, "__Host-admin") != nil {
-		t.Errorf("a callback played twice: %d", again.Code)
+		t.Errorf("replaying the callback: status %d, want 400 and no __Host-admin cookie", again.Code)
 	}
 }
 
-func TestSignInRefuses(t *testing.T) {
+func TestEntraIDSignInFailuresCreateNoSession(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name string
@@ -489,50 +489,50 @@ func TestSignInRefuses(t *testing.T) {
 		code     int
 		logged   string
 	}{
-		{name: "a callback without a sign-in started here",
+		{name: "callback without the login cookie",
 			callback: func(_ url.Values, cookies map[string]string) { delete(cookies, "__Host-login") },
 			code:     400, logged: "no sign-in was started"},
-		{name: "a state that is another sign-in's",
+		{name: "state of another sign-in",
 			callback: func(query url.Values, _ map[string]string) { query.Set("state", "SOMEONEELSESSTATE") },
 			code:     400, logged: "the state is not this sign-in's"},
-		{name: "an error from the provider",
+		{name: "provider returns an error",
 			callback: func(query url.Values, _ map[string]string) { query.Del("code"); query.Set("error", "access_denied") },
 			code:     400, logged: "the provider answered access_denied"},
-		{name: "a code the provider never gave",
+		{name: "code the provider did not issue",
 			callback: func(query url.Values, _ map[string]string) { query.Set("code", "MADEUPCODE") },
 			code:     400, logged: "the provider refused the code"},
-		{name: "a token for another audience",
+		{name: "token for another audience",
 			provider: func(p *oidctest.Provider) { p.Audience = "another-client" },
 			code:     400, logged: "the ID token is not valid"},
-		{name: "a token from another issuer",
+		{name: "token from another issuer",
 			provider: func(p *oidctest.Provider) { p.IssuerNow = "https://login.example.net" },
 			code:     400, logged: "the ID token is not valid"},
-		{name: "an expired token",
+		{name: "expired token",
 			provider: func(p *oidctest.Provider) { p.Expired = true },
 			code:     400, logged: "the ID token is not valid"},
-		{name: "a token signed with another key",
+		{name: "token signed with another key",
 			provider: func(p *oidctest.Provider) { p.Forged = true },
 			code:     400, logged: "the ID token is not valid"},
-		{name: "a token with another sign-in's nonce",
+		{name: "token with the nonce of another sign-in",
 			provider: func(p *oidctest.Provider) { p.Nonce = "ANOTHERNONCE" },
 			code:     400, logged: "the nonce is not this sign-in's"},
-		{name: "a token that names no object ID",
+		{name: "token without an object ID",
 			provider: func(p *oidctest.Provider) { p.Nameless = true },
 			code:     400, logged: "the ID token names no object ID"},
-		{name: "an account in another group",
+		{name: "account in another group only",
 			provider: func(p *oidctest.Provider) {
 				p.Groups = map[string][]oidctest.Member{adminGroup: nil, "7e57ab1e-0000-4000-8000-00000000000c": {oidctest.Person(p.User, "")}}
 			},
 			code: 403, logged: `"refused":"in neither group"`},
-		{name: "an account in no group",
+		{name: "account in no group",
 			provider: func(p *oidctest.Provider) { p.Groups = nil },
 			code:     403, logged: `"admin":"admin@example.com"`},
 		// A registration problem is not a rejection of one user's sign-in:
 		// Microsoft sign-in is unavailable for everyone.
-		{name: "a registration whose certificate the tenant was not given",
+		{name: "tenant does not have the registration's certificate",
 			provider: func(p *oidctest.Provider) { p.Certificate = nil },
 			code:     503, logged: "invalid_client"},
-		{name: "a registration without the permission to ask about groups",
+		{name: "registration lacks the permission to read group members",
 			provider: func(p *oidctest.Provider) { p.Permissions = []string{oidctest.UserReadBasicAll} },
 			code:     503, logged: "Authorization_RequestDenied"},
 	}
@@ -549,41 +549,41 @@ func TestSignInRefuses(t *testing.T) {
 			}
 			w := f.request("GET", "/admin/callback?"+sent.Encode(), cookies, nil)
 			if w.Code != tt.code || cookie(w, "__Host-admin") != nil {
-				t.Errorf("%d, session cookie %v: %s", w.Code, cookie(w, "__Host-admin"), w.Body)
+				t.Errorf("GET /admin/callback: status %d, __Host-admin cookie %v, body %s; want the status of the case and no cookie", w.Code, cookie(w, "__Host-admin"), w.Body)
 			}
 			if !strings.Contains(f.logs.String(), tt.logged) {
-				t.Errorf("the log does not say %q: %s", tt.logged, f.logs)
+				t.Errorf("the log does not contain %q: %s", tt.logged, f.logs)
 			}
 			var sessions int
 			if query(t, f.path, "SELECT COUNT(*) FROM admin_session", &sessions); sessions != 0 {
-				t.Errorf("%d sessions", sessions)
+				t.Errorf("rows in admin_session after the failed sign-in: %d, want 0", sessions)
 			}
 		})
 	}
 }
 
-func TestTheProviderIsOnlyNeededToSignIn(t *testing.T) {
+func TestProviderOutageAffectsOnlySignIn(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	f.idp.Close()
 	// A signed-in admin can keep working.
 	if w := f.request("GET", "/admin/visits", session, nil); w.Code != http.StatusOK {
-		t.Errorf("a page while the provider is down: %d", w.Code)
+		t.Errorf("GET /admin/visits with a session while the provider is down: status %d, want 200", w.Code)
 	}
 
 	// A service that never reached its provider reports that and retries.
 	g := setup(t)
 	g.idp.Close()
 	if w := g.request("GET", "/admin/login/oidc", nil, nil); w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "Microsoft sign-in is unavailable") {
-		t.Errorf("a sign-in while the provider is down: %d %s", w.Code, w.Body)
+		t.Errorf("GET /admin/login/oidc while the provider is down: status %d, body %s, want 503 and \"Microsoft sign-in is unavailable\"", w.Code, w.Body)
 	}
 }
 
 // adminRoutes lists every staff route, with a path that matches it and the
 // role it requires. It is written out here, separately from the handler's
 // own list, so that a route added there without deciding who may use it
-// fails TestEveryRouteNamesWhoItAnswers.
+// fails TestEveryRouteDeclaresRequiredRole.
 var adminRoutes = []struct {
 	method, pattern, path string
 	needs                 int
@@ -678,16 +678,16 @@ func routeForm() url.Values {
 		"tls": {"1.2"}, "group": {"x25519"}, "names": {"mallory.example.com"}, "hour": {"13"}, "day": {"mon"}, "synchronous": {"NORMAL"}, "cache": {"64"}, "busy": {"9"}, "checkpoint": {"100"}, "welcome": {"Mallory was here"}, "slot": {"logo"}, "background": {"color"}, "color": {"#FF00FF"}}
 }
 
-func TestNoAdminRouteAnswersAStranger(t *testing.T) {
+func TestAdminRoutesRedirectWithoutValidSession(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	f.checkIn(1, "Jane Doe", "Acme", f.now)
 	session := f.signIn()
 
 	strangers := map[string]map[string]string{
-		"no cookie":         nil,
-		"a made-up session": {"__Host-admin": strings.Repeat("A", 52)},
-		"the kiosk's token": {"__Host-kiosk": strings.Repeat("B", 52)},
+		"no cookie":              nil,
+		"made-up session cookie": {"__Host-admin": strings.Repeat("A", 52)},
+		"kiosk token cookie":     {"__Host-kiosk": strings.Repeat("B", 52)},
 	}
 	check := func(who string, cookies map[string]string) {
 		t.Helper()
@@ -701,7 +701,7 @@ func TestNoAdminRouteAnswersAStranger(t *testing.T) {
 			}
 			w := f.request(route.method, route.path, cookies, form)
 			if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/admin/login" || w.Body.Len() > 100 {
-				t.Errorf("%s, %s %s: %d %s", who, route.method, route.path, w.Code, w.Body)
+				t.Errorf("%s, %s %s: status %d, body %s, want 303 to /admin/login and a body of at most 100 bytes", who, route.method, route.path, w.Code, w.Body)
 			}
 		}
 	}
@@ -712,32 +712,32 @@ func TestNoAdminRouteAnswersAStranger(t *testing.T) {
 	// A session expires after half an hour idle, and eight hours after the
 	// sign-in however active it is.
 	f.now = start.Add(31 * time.Minute)
-	check("an idle session", session)
+	check("session idle for 31 minutes", session)
 	f.now = start
 	busy := f.signIn()
 	for f.now.Before(start.Add(8 * time.Hour)) {
 		if w := f.request("GET", "/admin/kiosks", busy, nil); w.Code != http.StatusOK {
-			t.Fatalf("a busy session at %s: %d", f.now.Sub(start), w.Code)
+			t.Fatalf("GET /admin/kiosks with an active session %s after the sign-in: status %d, want 200", f.now.Sub(start), w.Code)
 		}
 		f.now = f.now.Add(29 * time.Minute)
 	}
-	check("a session of eight hours", busy)
+	check("active session eight hours after the sign-in", busy)
 
 	// Nothing a stranger sent changed anything.
 	if list, _ := f.store.NDAs(t.Context()); len(list) != 1 {
-		t.Errorf("%d NDA texts", len(list))
+		t.Errorf("NDA versions after the rejected requests: %d, want 1", len(list))
 	}
 	if rec, err := f.store.Record(t.Context(), id(1)); err != nil || rec.Visit.State != store.StateOpen {
-		t.Errorf("a stranger closed a visit: %+v, %v", rec.Visit.State, err)
+		t.Errorf("a request without a valid session checked out a visit: state %+v, error %v", rec.Visit.State, err)
 	}
 	if list, _ := f.store.ExpectedGuests(t.Context(), nil); len(list) != 0 {
-		t.Errorf("a stranger entered an expected guest: %+v", list)
+		t.Errorf("a request without a valid session added an expected guest: %+v", list)
 	}
 	if f.backups.Settings().Schedule != backup.Off || !f.backups.Last().At.IsZero() || f.restarts != 0 {
-		t.Errorf("backups: %+v, %+v, %d restarts", f.backups.Settings(), f.backups.Last(), f.restarts)
+		t.Errorf("after the rejected requests: backup settings %+v, last backup %+v, %d restarts; want the schedule off, no backup and 0 restarts", f.backups.Settings(), f.backups.Last(), f.restarts)
 	}
 	if list, _ := f.store.Kiosks(t.Context()); len(list) != 1 || !list[0].RevokedAt.IsZero() {
-		t.Errorf("kiosks: %+v", list)
+		t.Errorf("kiosks after the rejected requests: %+v, want 1 that is not revoked", list)
 	}
 }
 
@@ -747,20 +747,20 @@ func TestSignOut(t *testing.T) {
 	session := f.signIn()
 	w := f.request("POST", "/admin/logout", session, url.Values{})
 	if gone := cookie(w, "__Host-admin"); w.Code != http.StatusSeeOther || gone == nil || gone.MaxAge >= 0 || w.Header().Get("Location") != "/admin/login" {
-		t.Errorf("sign out: %d %v", w.Code, w.Header())
+		t.Errorf("POST /admin/logout: status %d, headers %v, want 303 to /admin/login and a deleted __Host-admin cookie", w.Code, w.Header())
 	}
 	if again := f.request("GET", "/admin/visits", session, nil); again.Code != http.StatusSeeOther {
-		t.Errorf("the old cookie still works: %d", again.Code)
+		t.Errorf("GET /admin/visits with the cookie of the signed-out session: status %d, want 303", again.Code)
 	}
 	// The log says who signed out.
 	for line := range strings.SplitSeq(f.logs.String(), "\n") {
 		if strings.Contains(line, "/admin/logout") && !strings.Contains(line, `"admin":"admin@example.com"`) {
-			t.Errorf("the log of the sign-out names nobody: %s", line)
+			t.Errorf("the log line for /admin/logout does not name the admin: %s", line)
 		}
 	}
 }
 
-func TestACrossSiteRequestIsRefused(t *testing.T) {
+func TestCrossSitePostsAreRejected(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
@@ -794,7 +794,7 @@ func TestACrossSiteRequestIsRefused(t *testing.T) {
 	}
 	for path, form := range posts {
 		if w := f.request("POST", path, session, form, crossSite); w.Code != http.StatusForbidden {
-			t.Errorf("POST %s from another site: %d", path, w.Code)
+			t.Errorf("cross-site POST %s: status %d, want 403", path, w.Code)
 		}
 	}
 	// The forms above are the ones whose effects are checked below. Every
@@ -808,23 +808,23 @@ func TestACrossSiteRequestIsRefused(t *testing.T) {
 		}
 		path := wildcard.ReplaceAllString(pattern, "1")
 		if w := f.request("POST", path, session, url.Values{}, crossSite); w.Code != http.StatusForbidden {
-			t.Errorf("POST %s from another site: %d", path, w.Code)
+			t.Errorf("cross-site POST %s: status %d, want 403", path, w.Code)
 		}
 	}
 	if list, _ := f.store.NDAs(t.Context()); len(list) != 1 {
 		t.Error("a cross-site request published an NDA text")
 	}
 	if rec, err := f.store.Record(t.Context(), id(1)); err != nil || rec.Visit.State != store.StateOpen {
-		t.Errorf("a cross-site request closed a visit: %+v, %v", rec.Visit.State, err)
+		t.Errorf("a cross-site request checked out a visit: state %+v, error %v", rec.Visit.State, err)
 	}
 	if list, _ := f.store.ExpectedGuests(t.Context(), nil); len(list) != 1 || list[0].ID != entered.ID {
-		t.Errorf("a cross-site request reached the expected guests: %+v", list)
+		t.Errorf("a cross-site request changed the expected guests: %+v", list)
 	}
 	if f.backups.Settings().Schedule != backup.Off || !f.backups.Last().At.IsZero() || f.restarts != 0 {
-		t.Error("a cross-site request reached the backups")
+		t.Error("a cross-site request changed the backup schedule, started a backup or restarted the service")
 	}
 	if w := f.request("GET", "/admin/kiosks", session, nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Enrolled") {
-		t.Errorf("after the cross-site requests: %d %s", w.Code, w.Body)
+		t.Errorf("GET /admin/kiosks after the cross-site requests: status %d, body %s, want 200 and a kiosk shown as \"Enrolled\"", w.Code, w.Body)
 	}
 }
 
@@ -861,18 +861,18 @@ func TestSearch(t *testing.T) {
 		t.Helper()
 		w := f.request("GET", target, session, nil)
 		if w.Code != http.StatusOK {
-			t.Fatalf("%s: %d %s", target, w.Code, w.Body)
+			t.Fatalf("GET %s: status %d, body %s, want 200", target, w.Code, w.Body)
 		}
 		return w.Body.String()
 	}
 	all := rows("/admin/visits")
 	for _, want := range []string{"Jane Doe", "Raj Patel", "&lt;b&gt;Mallory&lt;/b&gt;", "Checked out", "Dec 10, 2026, 12:00:00 PM EST", "Dec 10, 2026, 1:00:00 PM EST", "/admin/visits/" + id(1)} {
 		if !strings.Contains(all, want) {
-			t.Errorf("the list lacks %q", want)
+			t.Errorf("the visit list does not contain %q", want)
 		}
 	}
 	if strings.Contains(all, "<b>Mallory") {
-		t.Error("a guest's markup reached the page as markup")
+		t.Error("the visit list contains HTML from a guest's name unescaped")
 	}
 
 	tests := map[string][]string{
@@ -892,29 +892,29 @@ func TestSearch(t *testing.T) {
 		body := rows(target)
 		for _, name := range []string{"Jane Doe", "Raj Patel", "Mallory"} {
 			if got := strings.Contains(body, name); got != slices.Contains(want, name) {
-				t.Errorf("%s: %s listed is %v", target, name, got)
+				t.Errorf("GET %s: %s listed = %v, want the opposite", target, name, got)
 			}
 		}
 		if len(want) == 0 && !strings.Contains(body, "No matching visits") {
-			t.Errorf("%s: no word that nothing matched", target)
+			t.Errorf("GET %s: the page does not contain \"No matching visits\"", target)
 		}
 	}
 	// A date is interpreted in the time zone of the selected site.
 	if !strings.Contains(rows("/admin/visits?site=STL&to=2026-12-09"), "Nora Late") {
-		t.Error("the second site's guest of the 9th is not listed for the 9th there")
+		t.Error("a search for site=STL up to 2026-12-09 does not list Nora Late, who checked in at 11:30 PM on the 9th in the time zone of STL")
 	}
 	for _, target := range []string{"/admin/visits?from=yesterday", "/admin/visits?to=12/10/2026", "/admin/visits?site=XYZ"} {
 		if w := f.request("GET", target, session, nil); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Invalid search") {
-			t.Errorf("%s: %d", target, w.Code)
+			t.Errorf("GET %s: status %d, want 400 and \"Invalid search\"", target, w.Code)
 		}
 	}
 	// The log names the route and the admin, and never the search terms.
 	if strings.Contains(f.logs.String(), "initech") || strings.Contains(f.logs.String(), "Jane") {
-		t.Errorf("the log holds a search: %s", f.logs)
+		t.Errorf("the log contains a search term or a guest's name: %s", f.logs)
 	}
 }
 
-func TestTheVisitRecord(t *testing.T) {
+func TestVisitRecordPage(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
@@ -944,19 +944,19 @@ func TestTheVisitRecord(t *testing.T) {
 		"Checked in; agreed to the NDA",
 	} {
 		if !strings.Contains(body, want) {
-			t.Errorf("the record lacks %q", want)
+			t.Errorf("the visit record page does not contain %q", want)
 		}
 	}
 	if w.Code != http.StatusOK || strings.Contains(body, "A newer text.") {
-		t.Errorf("%d; the record shows a text the guest never saw", w.Code)
+		t.Errorf("the visit record page: status %d, want 200 and no NDA text that was published after the visit", w.Code)
 	}
 	if !strings.Contains(f.logs.String(), `"visit":"`+id(1)+`"`) {
-		t.Errorf("the view was not logged with the visit's id: %s", f.logs)
+		t.Errorf("the log does not record the view with the visit's ID: %s", f.logs)
 	}
 
 	for _, target := range []string{"/admin/visits/" + id(9), "/admin/visits/nonsense"} {
 		if w := f.request("GET", target, session, nil); w.Code != http.StatusNotFound {
-			t.Errorf("%s: %d", target, w.Code)
+			t.Errorf("GET %s: status %d, want 404", target, w.Code)
 		}
 	}
 
@@ -966,15 +966,15 @@ func TestTheVisitRecord(t *testing.T) {
 	}
 	purged := f.request("GET", "/admin/visits/"+id(1), session, nil).Body.String()
 	if strings.Contains(purged, "Jane") || strings.Contains(purged, "Acme") || strings.Contains(purged, "guest@example.org") {
-		t.Errorf("a purged record names the guest: %s", purged)
+		t.Errorf("the record page of a purged visit contains guest details: %s", purged)
 	}
 	for _, want := range []string{"A guest (details purged) agreed to NDA version 1", "Guest details purged (retention period ended)", record.Events[0].RowHash} {
 		if !strings.Contains(purged, want) {
-			t.Errorf("the purged record lacks %q", want)
+			t.Errorf("the record page of a purged visit does not contain %q", want)
 		}
 	}
 	if list := f.request("GET", "/admin/visits", session, nil).Body.String(); !strings.Contains(list, "Details purged") {
-		t.Error("the list does not mark the purged visit")
+		t.Error("the visit list does not show \"Details purged\" for the purged visit")
 	}
 	// The export states that the details were purged, does not claim the
 	// guest was not a US person, and keeps the fields that show the visit
@@ -985,10 +985,10 @@ func TestTheVisitRecord(t *testing.T) {
 	}
 	at := slices.IndexFunc(export, func(row []string) bool { return row[0] == id(1) })
 	if at < 0 {
-		t.Fatalf("the export lacks the purged visit: %q", export)
+		t.Fatalf("the export has no row for the purged visit: %q", export)
 	}
 	if row := export[at]; strings.Join(row[3:9], "") != "" || row[13] != "yes" || row[2] == "" || row[10] == "" || row[11] == "" {
-		t.Errorf("the export's row for a purged visit: %q", row)
+		t.Errorf("the export row for a purged visit: %q, want columns 3 to 8 empty, column 13 \"yes\" and columns 2, 10 and 11 filled", row)
 	}
 }
 
@@ -1006,82 +1006,82 @@ func TestExport(t *testing.T) {
 	w := f.request("GET", "/admin/export.csv?from=2026-12-01&site=NYC", session, nil)
 	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "text/csv; charset=utf-8" ||
 		w.Header().Get("Content-Disposition") != `attachment; filename="visits-NYC-2026-12-01.csv"` {
-		t.Fatalf("%d %v", w.Code, w.Header())
+		t.Fatalf("GET /admin/export.csv: status %d, headers %v, want 200, text/csv and the file name visits-NYC-2026-12-01.csv", w.Code, w.Header())
 	}
 	records, err := csv.NewReader(strings.NewReader(w.Body.String())).ReadAll()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(records) != 4 || records[0][3] != "name" || len(records[0]) != 14 {
-		t.Fatalf("records: %v", records)
+		t.Fatalf("the export: %v, want 4 rows of 14 columns with \"name\" as the header of column 3", records)
 	}
 	// Newest first. Every guest-entered cell that a spreadsheet would
 	// evaluate as a formula starts with an apostrophe.
 	if got := records[1][3]; got != `'-Dash, "Quote"` {
-		t.Errorf("name: %q", got)
+		t.Errorf("name in row 1: %q, want the name with an apostrophe before the leading minus sign", got)
 	}
 	if got := records[2][4]; got != "'@Initech" {
-		t.Errorf("company: %q", got)
+		t.Errorf("company in row 2: %q, want \"'@Initech\"", got)
 	}
 	jane := records[3]
 	if jane[3] != `'=HYPERLINK("http://evil.example","Jane")` || jane[4] != "'+1 Corp" {
-		t.Errorf("the formula row: %q", jane)
+		t.Errorf("row 3: %q, want an apostrophe before the name that starts with = and before the company that starts with +", jane)
 	}
 	for _, record := range records[1:] {
 		for i, value := range record {
 			if value != "" && strings.ContainsRune("=+-@\t\r", rune(value[0])) {
-				t.Errorf("cell %d starts a formula: %q", i, value)
+				t.Errorf("cell %d starts with a character that begins a formula: %q", i, value)
 			}
 		}
 	}
 	// A visit the service closed is never shown as a guest's check-out.
 	if jane[10] != "Closed by system" || jane[2] != "2026-12-08T12:00:00-05:00" || jane[11] != "2026-12-09T13:00:00-05:00" {
-		t.Errorf("state and times: %q", jane)
+		t.Errorf("the row of the visit that the service closed: %q, want the state \"Closed by system\", check-in at 2026-12-08T12:00:00-05:00 and closed at 2026-12-09T13:00:00-05:00", jane)
 	}
 	if !strings.Contains(f.logs.String(), `"exported":3`) {
-		t.Errorf("the export was not logged with its size: %s", f.logs)
+		t.Errorf("the log does not record the export with \"exported\":3: %s", f.logs)
 	}
 
 	if w := f.request("GET", "/admin/export.csv?from=soon", session, nil); w.Code != http.StatusBadRequest {
-		t.Errorf("an export of a search that is not valid: %d", w.Code)
+		t.Errorf("GET /admin/export.csv?from=soon: status %d, want 400", w.Code)
 	}
 }
 
-func TestTheAgreementsHeadingIsSet(t *testing.T) {
+func TestNDAHeadingIsSavedAndValidated(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	look := f.settings.Get().Look
 	if page := f.request("GET", "/admin/nda", session, nil).Body.String(); !strings.Contains(page, `name="heading" value="Our confidentiality agreement"`) {
-		t.Error("the page lacks the default heading")
+		t.Error("the NDA page does not show the default heading \"Our confidentiality agreement\"")
 	}
 	w := f.request("POST", "/admin/nda/heading", session, url.Values{"heading": {"  Site  access agreement "}})
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Heading saved.`) ||
 		!strings.Contains(w.Body.String(), `name="heading" value="Site access agreement"`) || f.settings.Get().Heading != "Site access agreement" {
-		t.Errorf("a heading: %d %q", w.Code, f.settings.Get().Heading)
+		t.Errorf("saving a heading: status %d, stored heading %q, want 200, \"Heading saved.\" and \"Site access agreement\"", w.Code, f.settings.Get().Heading)
 	}
 	if f.settings.Get().Look == look {
-		t.Error("the kiosks are not told of the heading")
+		t.Error("saving a heading did not change the Look value of the settings, so the kiosks are not notified of the new heading")
 	}
 	if w := f.request("POST", "/admin/nda/heading", session, url.Values{"heading": {strings.Repeat("a", 81)}}); w.Code != http.StatusBadRequest ||
 		!strings.Contains(w.Body.String(), `role="alert">Heading must be at most 80 characters.`) {
-		t.Errorf("a heading that is too long: %d", w.Code)
+		t.Errorf("saving a heading of 81 characters: status %d, want 400 and \"Heading must be at most 80 characters.\"", w.Code)
 	}
 	if w := f.request("POST", "/admin/nda/heading", session, url.Values{"heading": {" "}}); w.Code != http.StatusOK || f.settings.Get().Heading != settings.DefaultHeading {
-		t.Errorf("no heading: %d %q", w.Code, f.settings.Get().Heading)
+		t.Errorf("saving a blank heading: status %d, stored heading %q, want 200 and the default heading", w.Code, f.settings.Get().Heading)
 	}
 	if list, _ := f.store.NDAs(t.Context()); len(list) != 1 {
-		t.Errorf("a heading made a version: %d texts", len(list))
+		t.Errorf("saving a heading published an NDA version: %d versions, want 1", len(list))
 	}
 }
 
-func TestPublishingAnNDAText(t *testing.T) {
+func TestPublishNDAText(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	page := f.request("GET", "/admin/nda", session, nil).Body.String()
 	if !strings.Contains(page, "NDA Version 1 (Current)") || !strings.Contains(page, "<p>All of it.</p>") || !strings.Contains(page, f.nda.SHA256) {
-		t.Errorf("the page: %s", page)
+		t.Errorf("the NDA page does not show version 1 as current with its text and its SHA-256: %s", page)
 	}
 
 	refused := map[string]string{
@@ -1091,36 +1091,36 @@ func TestPublishingAnNDAText(t *testing.T) {
 	for text, want := range refused {
 		w := f.request("POST", "/admin/nda", session, url.Values{"text": {text}})
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) {
-			t.Errorf("%q: %d", text, w.Code)
+			t.Errorf("publishing the text %q: status %d, want 400 and the error message for this text", text, w.Code)
 		}
 	}
 
 	f.now = start.Add(10 * time.Minute)
 	w := f.request("POST", "/admin/nda", session, url.Values{"text": {"  A newer text.\r\n\r\n<i>Second</i> paragraph.  "}})
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">NDA version 2 published.`) {
-		t.Fatalf("publish: %d %s", w.Code, w.Body)
+		t.Fatalf("publishing a new text: status %d, body %s, want 200 and \"NDA version 2 published.\"", w.Code, w.Body)
 	}
 	current, err := f.store.CurrentNDA(t.Context())
 	if err != nil || current.ID != 2 || current.Body != "A newer text.\n\n<i>Second</i> paragraph." || current.PublishedBy != "admin@example.com" {
-		t.Errorf("stored: %+v, %v", current, err)
+		t.Errorf("the current NDA after publishing: %+v, error %v, want version 2 with the trimmed text and LF line breaks, published by admin@example.com", current, err)
 	}
 	page = f.request("GET", "/admin/nda", session, nil).Body.String()
 	for _, want := range []string{"NDA Version 2 (Current)", "&lt;i&gt;Second&lt;/i&gt; paragraph.", "first@example.com", "admin@example.com", f.nda.SHA256, current.SHA256} {
 		if !strings.Contains(page, want) {
-			t.Errorf("the page lacks %q", want)
+			t.Errorf("the NDA page does not contain %q", want)
 		}
 	}
 	if !strings.Contains(f.logs.String(), `"nda":2`) {
-		t.Errorf("the publish was not logged with the version: %s", f.logs)
+		t.Errorf("the log does not record the publication with \"nda\":2: %s", f.logs)
 	}
 	// A text over the request size limit is rejected entirely, not
 	// truncated.
 	long := f.request("POST", "/admin/nda", session, url.Values{"text": {strings.Repeat("a", web.MaxBody)}})
 	if long.Code != http.StatusRequestEntityTooLarge || !strings.Contains(long.Body.String(), "No Changes Saved") {
-		t.Errorf("a text over the limit: %d", long.Code)
+		t.Errorf("publishing a text over the request size limit: status %d, want 413 and \"No Changes Saved\"", long.Code)
 	}
 	if list, _ := f.store.NDAs(t.Context()); len(list) != 2 {
-		t.Errorf("%d texts", len(list))
+		t.Errorf("NDA versions: %d, want 2", len(list))
 	}
 }
 
@@ -1132,17 +1132,17 @@ func TestKiosks(t *testing.T) {
 	w := f.request("POST", "/admin/kiosks", session, url.Values{"site": {"STL"}, "label": {"  Side   door "}})
 	found := regexp.MustCompile(`<code class="big">([A-Z2-7]{8})</code>`).FindStringSubmatch(w.Body.String())
 	if w.Code != http.StatusOK || found == nil || !strings.Contains(w.Body.String(), "Enroll Side door at STL") {
-		t.Fatalf("create: %d %s", w.Code, w.Body)
+		t.Fatalf("creating a kiosk: status %d, body %s, want 200, an enrollment code and \"Enroll Side door at STL\"", w.Code, w.Body)
 	}
 	code := found[1]
 	// The code appears only in this response, and nowhere afterwards.
 	list := f.request("GET", "/admin/kiosks", session, nil).Body.String()
 	if strings.Contains(list, code) || strings.Contains(f.logs.String(), code) || !strings.Contains(list, "Pending enrollment (code expires Dec 10, 2026, 11:10:00 AM CST)") {
-		t.Errorf("the list: %s", list)
+		t.Errorf("the kiosk list or the log contains the enrollment code, or the list does not show the pending enrollment with its expiry: %s", list)
 	}
 	token, err := f.store.Enroll(t.Context(), code, f.now)
 	if err != nil {
-		t.Fatalf("the code does not enroll: %v", err)
+		t.Fatalf("enrolling with the code from the page: %v", err)
 	}
 
 	refused := []url.Values{
@@ -1153,32 +1153,32 @@ func TestKiosks(t *testing.T) {
 	}
 	for _, form := range refused {
 		if w := f.request("POST", "/admin/kiosks", session, form); w.Code != http.StatusBadRequest || strings.Contains(w.Body.String(), `class="big"`) {
-			t.Errorf("%v: %d", form, w.Code)
+			t.Errorf("creating a kiosk with the form %v: status %d, want 400 and no enrollment code", form, w.Code)
 		}
 	}
 
 	w = f.request("POST", "/admin/kiosks/2/revoke", session, url.Values{})
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Kiosk revoked.`) {
-		t.Fatalf("revoke: %d %s", w.Code, w.Body)
+		t.Fatalf("revoking kiosk 2: status %d, body %s, want 200 and \"Kiosk revoked.\"", w.Code, w.Body)
 	}
 	if _, err := f.store.KioskByToken(t.Context(), token); err == nil {
-		t.Error("the revoked kiosk's token still works")
+		t.Error("the token of the revoked kiosk is still accepted")
 	}
 	list = f.request("GET", "/admin/kiosks", session, nil).Body.String()
 	if !strings.Contains(list, "Revoked Dec 10, 2026") || strings.Count(list, `/revoke"`) != 1 {
-		t.Errorf("the list after the revoke: %s", list)
+		t.Errorf("the kiosk list after the revocation does not show \"Revoked Dec 10, 2026\", or does not have exactly one revoke form left: %s", list)
 	}
 	for _, target := range []string{"/admin/kiosks/2/revoke", "/admin/kiosks/99/revoke", "/admin/kiosks/x/revoke"} {
 		if w := f.request("POST", target, session, url.Values{}); w.Code != http.StatusNotFound {
-			t.Errorf("%s: %d", target, w.Code)
+			t.Errorf("POST %s: status %d, want 404", target, w.Code)
 		}
 	}
 	if !strings.Contains(f.logs.String(), `"route":"POST /admin/kiosks/{id}/revoke","status":200`) || !strings.Contains(f.logs.String(), `"kiosk":2`) {
-		t.Errorf("the revoke was not logged: %s", f.logs)
+		t.Errorf("the log does not record the revocation of kiosk 2: %s", f.logs)
 	}
 }
 
-func TestVerifyAndTheAlertBanner(t *testing.T) {
+func TestVerifyAndAlertBanner(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
@@ -1193,7 +1193,7 @@ func TestVerifyAndTheAlertBanner(t *testing.T) {
 	page := f.request("GET", "/admin/verify", session, nil).Body.String()
 	newest, _ := f.store.Head(t.Context())
 	if !strings.Contains(page, newest.Hash) || !strings.Contains(page, "<code>4</code>") {
-		t.Errorf("the page does not show the head: %s", page)
+		t.Errorf("the /admin/verify page does not show the chain head (its hash and the sequence number 4): %s", page)
 	}
 
 	verify := func(form url.Values) (int, string) {
@@ -1202,20 +1202,20 @@ func TestVerifyAndTheAlertBanner(t *testing.T) {
 		return w.Code, w.Body.String()
 	}
 	if code, body := verify(url.Values{}); code != http.StatusOK || !strings.Contains(body, "Verification succeeded. 4 events checked") {
-		t.Errorf("verify: %d %s", code, body)
+		t.Errorf("Verify: status %d, body %s, want 200 and \"Verification succeeded. 4 events checked\"", code, body)
 	}
 	if code, body := verify(url.Values{"seq": {"3"}, "hash": {" " + strings.ToUpper(head.Hash) + " "}}); code != http.StatusOK || !strings.Contains(body, "The recorded chain head is present") {
-		t.Errorf("verify against a recorded head: %d %s", code, body)
+		t.Errorf("Verify against a recorded chain head: status %d, body %s, want 200 and \"The recorded chain head is present\"", code, body)
 	}
 	for _, form := range []url.Values{
 		{"seq": {"2"}}, {"hash": {head.Hash}}, {"seq": {"two"}, "hash": {head.Hash}}, {"seq": {"2"}, "hash": {"xyz"}}, {"seq": {"0"}, "hash": {head.Hash}},
 	} {
 		if code, body := verify(form); code != http.StatusBadRequest || !strings.Contains(body, "Enter both a sequence number") {
-			t.Errorf("%v: %d", form, code)
+			t.Errorf("Verify with the form %v: status %d, want 400 and \"Enter both a sequence number\"", form, code)
 		}
 	}
 	if len(f.alerts.List()) != 0 {
-		t.Fatalf("alerts: %v", f.alerts.List())
+		t.Fatalf("alerts before any Verify failed: %v, want none", f.alerts.List())
 	}
 
 	// A recorded head that the chain does not contain: according to it, the
@@ -1223,78 +1223,78 @@ func TestVerifyAndTheAlertBanner(t *testing.T) {
 	wrong := strings.Repeat("ab", 32)
 	code, body := verify(url.Values{"seq": {"2"}, "hash": {wrong}})
 	if code != http.StatusOK || !strings.Contains(body, "Verification failed. 1 problem found in 4 events") || !strings.Contains(body, "Recorded chain head not found (event 2, hash "+wrong) {
-		t.Errorf("verify against a head that is not there: %d %s", code, body)
+		t.Errorf("Verify against a recorded chain head that the chain does not contain: status %d, body %s, want 200, \"Verification failed. 1 problem found in 4 events\" and \"Recorded chain head not found\"", code, body)
 	}
 	if list := f.alerts.List(); len(list) != 1 || list[0] != web.ChainBroken {
-		t.Errorf("alerts: %v", list)
+		t.Errorf("alerts after the failed Verify: %v, want only web.ChainBroken", list)
 	}
 	// The banner appears on every page, as text, and only for a signed-in
 	// admin.
 	for _, target := range []string{"/admin/visits", "/admin/nda", "/admin/kiosks", "/admin/verify", "/admin/backup"} {
 		if page := f.request("GET", target, session, nil).Body.String(); !strings.Contains(page, `class="alert"`) || !strings.Contains(page, "The visit log failed verification. See the Visit Log Integrity page") {
-			t.Errorf("%s shows no banner", target)
+			t.Errorf("%s does not show the alert banner for the failed verification", target)
 		}
 	}
 	f.alerts.Set(web.UpdateFailed, true)
 	f.alerts.Set(web.CertificateExpiring, true)
 	f.alerts.Set(web.BackupFailed, true)
 	if page := f.request("GET", "/admin/visits", session, nil).Body.String(); strings.Count(page, `class="alert"`) != 4 {
-		t.Errorf("four alerts, and the page shows %d", strings.Count(page, `class="alert"`))
+		t.Errorf("alert banners on /admin/visits with four alerts raised: %d, want 4", strings.Count(page, `class="alert"`))
 	}
 	f.request("POST", "/admin/logout", session, url.Values{})
 	if out := f.request("GET", "/admin/login", session, nil).Body.String(); !strings.Contains(out, "Sign in") || strings.Contains(out, `class="alert"`) {
-		t.Error("the sign-in page shows the alerts")
+		t.Error("the sign-in page after the sign-out shows the alert banners, or does not contain \"Sign in\"")
 	}
 
 	// A Verify that passes clears the alert.
 	session = f.signIn()
 	if _, body := verify(url.Values{}); !strings.Contains(body, "Verification succeeded") {
-		t.Errorf("verify: %s", body)
+		t.Errorf("Verify without a recorded chain head: body %s, want \"Verification succeeded\"", body)
 	}
 	if slices.Contains(f.alerts.List(), web.ChainBroken) {
-		t.Error("the alert stayed after a Verify that passed")
+		t.Error("the web.ChainBroken alert is still raised after a Verify that passed")
 	}
 	if !strings.Contains(f.logs.String(), `"events":4,"problems":1`) {
-		t.Errorf("the verify was not logged with what it found: %s", f.logs)
+		t.Errorf("the log does not record the failed Verify with \"events\":4,\"problems\":1: %s", f.logs)
 	}
 }
 
 // A page that refreshes its content gets responses, but the refreshes do
 // not count as use of the session: the browser marks the requests a script
 // makes, and a session that receives only those expires like an idle one.
-func TestAPageThatWatchesKeepsNoSessionAlive(t *testing.T) {
+func TestPollingDoesNotExtendSession(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	watched, used := f.signIn(), f.signIn()
 	byScript := func(r *http.Request) { r.Header.Set("Sec-Fetch-Dest", "empty") }
 	f.now = f.now.Add(20 * time.Minute)
 	if w := f.request("GET", "/admin/", watched, nil, byScript); w.Code != http.StatusOK {
-		t.Fatalf("a page that renews itself: %d", w.Code)
+		t.Fatalf("GET /admin/ from a script, 20 minutes after the sign-in: status %d, want 200", w.Code)
 	}
 	if w := f.request("GET", "/admin/", used, nil); w.Code != http.StatusOK {
-		t.Fatalf("a page someone opened: %d", w.Code)
+		t.Fatalf("GET /admin/ as a page load, 20 minutes after the sign-in: status %d, want 200", w.Code)
 	}
 	f.now = f.now.Add(20 * time.Minute)
 	if w := f.request("GET", "/admin/", watched, nil, byScript); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/admin/login" {
-		t.Errorf("a session that was only watched for 40 minutes: %d", w.Code)
+		t.Errorf("a session that received only script requests for 40 minutes: status %d, want 303 to /admin/login", w.Code)
 	}
 	if w := f.request("GET", "/admin/", used, nil); w.Code != http.StatusOK {
-		t.Errorf("a session that was used 20 minutes ago: %d", w.Code)
+		t.Errorf("a session whose last page load was 20 minutes ago: status %d, want 200", w.Code)
 	}
 	// A POST from a script still counts as use: only its polls do not.
 	f.now = f.now.Add(20 * time.Minute)
 	if w := f.request("POST", "/admin/setup/dismiss", used, url.Values{}, byScript); w.Code == http.StatusSeeOther && w.Header().Get("Location") == "/admin/login" {
-		t.Fatal("the session ended early")
+		t.Fatal("a POST from a script, 20 minutes after the last page load, was redirected to /admin/login: the session expired early")
 	}
 	f.now = f.now.Add(20 * time.Minute)
 	if w := f.request("GET", "/admin/", used, nil); w.Code != http.StatusOK {
-		t.Errorf("a session that sent a form 20 minutes ago: %d", w.Code)
+		t.Errorf("a session whose script sent a POST 20 minutes ago: status %d, want 200", w.Code)
 	}
 }
 
 // The staff pages load one script, this build's module, and contain nothing
 // inline.
-func TestEveryAdminPageCarriesTheSecurityHeadersAndNothingInline(t *testing.T) {
+func TestAdminPagesSetSecurityHeadersAndNoInlineCode(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
@@ -1311,19 +1311,19 @@ func TestEveryAdminPageCarriesTheSecurityHeadersAndNothingInline(t *testing.T) {
 		"/admin/", "/admin/sites", "/admin/settings", "/admin/appearance", "/admin/web", "/admin/certificate", "/admin/updates", "/admin/database"} {
 		w := f.request("GET", target, session, nil)
 		if w.Code != http.StatusOK {
-			t.Errorf("%s: %d", target, w.Code)
+			t.Errorf("GET %s: status %d, want 200", target, w.Code)
 		}
 		if w.Header().Get("Content-Security-Policy") == "" || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("X-Content-Type-Options") != "nosniff" {
-			t.Errorf("%s: headers %v", target, w.Header())
+			t.Errorf("GET %s: headers %v, want a Content-Security-Policy, Cache-Control: no-store and X-Content-Type-Options: nosniff", target, w.Header())
 		}
 		body := w.Body.String()
 		if strings.Count(body, module) != 1 {
-			t.Errorf("%s does not load the one script", target)
+			t.Errorf("%s does not load the admin.js module of this build exactly once", target)
 		}
 		body = strings.Replace(body, module, "", 1)
 		for _, pattern := range inline {
 			if found := pattern.FindString(body); found != "" {
-				t.Errorf("%s holds %q", target, found)
+				t.Errorf("%s contains %q: an inline script, style or event handler, or a URL on another host", target, found)
 			}
 		}
 	}

@@ -19,7 +19,7 @@ func (f *fixture) challenged() string {
 	_, page, _ := f.get("/", "")
 	found := regexp.MustCompile(`<body class="door" data-challenge="([0-9]+\.[0-9a-f]{64})">`).FindStringSubmatch(page)
 	if found == nil {
-		f.t.Fatalf("the page of a device that is not enrolled holds no challenge: %s", page)
+		f.t.Fatalf("the enrollment page contains no challenge: %s", page)
 	}
 	return found[1]
 }
@@ -27,7 +27,7 @@ func (f *fixture) challenged() string {
 // A tablet's browser holds a key pair. The public key is sent with the
 // enrollment code, and a signature gets the tablet a new cookie when it has
 // lost the old one.
-func TestATabletsKeyBringsItsCookieBack(t *testing.T) {
+func TestKioskKeyRestoresLostCookie(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	public, private, err := ed25519.GenerateKey(nil)
@@ -47,7 +47,7 @@ func TestATabletsKeyBringsItsCookieBack(t *testing.T) {
 		w := f.post("/enroll", "", url.Values{"code": {code}, "key": {key}})
 		cookies := w.Result().Cookies()
 		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/" || len(cookies) != 1 {
-			t.Fatalf("enrolling %s: %d to %q, %d cookies", label, w.Code, w.Header().Get("Location"), len(cookies))
+			t.Fatalf("enrolling the kiosk %s: status %d, redirect to %q, %d cookies, want 303 to \"/\" and 1 cookie", label, w.Code, w.Header().Get("Location"), len(cookies))
 		}
 		k, err := f.store.KioskByToken(t.Context(), cookies[0].Value)
 		if err != nil {
@@ -57,11 +57,11 @@ func TestATabletsKeyBringsItsCookieBack(t *testing.T) {
 	}
 	// An invalid key is ignored, and the tablet is still enrolled.
 	if _, kept := enroll("No key", "not a key"); kept != nil {
-		t.Errorf("a key that is none was kept: %x", kept)
+		t.Errorf("an invalid key was stored: %x", kept)
 	}
 	first, kept := enroll("Side door", base64.StdEncoding.EncodeToString(public))
 	if !bytes.Equal(kept, public) {
-		t.Fatalf("the kiosk holds the key %x", kept)
+		t.Fatalf("the kiosk's stored key is %x, want the public key sent at enrollment", kept)
 	}
 
 	answer := func(key ed25519.PublicKey, signer ed25519.PrivateKey, challenge string) *httptest.ResponseRecorder {
@@ -70,17 +70,17 @@ func TestATabletsKeyBringsItsCookieBack(t *testing.T) {
 	refused := func(what string, w *httptest.ResponseRecorder, code int) {
 		t.Helper()
 		if w.Code != code || len(w.Result().Cookies()) != 0 {
-			t.Errorf("%s: %d %s, %d cookies", what, w.Code, w.Body, len(w.Result().Cookies()))
+			t.Errorf("POST /enroll/key with %s: status %d, body %s, %d cookies, want a rejection and no cookie", what, w.Code, w.Body, len(w.Result().Cookies()))
 		}
 	}
 	challenge := f.challenged()
 	made := "9999999999." + strings.Repeat("0", 64)
-	refused("another key's signature", answer(public, otherPrivate, challenge), http.StatusBadRequest)
-	refused("a key that is no kiosk's", answer(other, otherPrivate, challenge), http.StatusNotFound)
-	refused("a challenge the service did not make", answer(public, private, made), http.StatusBadRequest)
-	refused("a body that is cut short", f.request("POST", "/enroll/key", "", "", string(public)), http.StatusBadRequest)
+	refused("a signature made with another key", answer(public, otherPrivate, challenge), http.StatusBadRequest)
+	refused("a key that belongs to no kiosk", answer(other, otherPrivate, challenge), http.StatusNotFound)
+	refused("a challenge that the service did not issue", answer(public, private, made), http.StatusBadRequest)
+	refused("a truncated body", f.request("POST", "/enroll/key", "", "", string(public)), http.StatusBadRequest)
 	if k, err := f.store.KioskByToken(t.Context(), first); err != nil || k.Label != "Side door" {
-		t.Fatalf("a refused answer ended the tablet's token: %+v, %v", k, err)
+		t.Fatalf("after the rejected requests the tablet's token no longer finds its kiosk: %+v, error %v", k, err)
 	}
 
 	// A valid signature with the kiosk's key: a new cookie for the same
@@ -88,28 +88,28 @@ func TestATabletsKeyBringsItsCookieBack(t *testing.T) {
 	w := answer(public, private, challenge)
 	cookies := w.Result().Cookies()
 	if w.Code != http.StatusNoContent || len(cookies) != 1 {
-		t.Fatalf("the key's answer: %d %s, %d cookies", w.Code, w.Body, len(cookies))
+		t.Fatalf("POST /enroll/key with a valid signature made with the kiosk's key: status %d, body %s, %d cookies, want 204 and 1 cookie", w.Code, w.Body, len(cookies))
 	}
 	c := cookies[0]
 	if c.Name != "__Host-kiosk" || !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.MaxAge != 400*24*60*60 || len(c.Value) != 52 || c.Value == first {
-		t.Errorf("the new cookie: %+v", c)
+		t.Errorf("the new cookie is %+v, want __Host-kiosk with Secure, HttpOnly, SameSite=Lax, a Max-Age of 400 days and a new token of 52 characters", c)
 	}
 	if code, page, _ := f.get("/", c.Value); code != http.StatusOK || !strings.Contains(page, `<section id="welcome"`) {
-		t.Errorf("the page with the new cookie: %d", code)
+		t.Errorf("GET / with the new cookie: status %d, want 200 and the kiosk page", code)
 	}
 	if k, err := f.store.KioskByToken(t.Context(), c.Value); err != nil || k.Label != "Side door" {
-		t.Errorf("the kiosk of the new cookie: %+v, %v", k, err)
+		t.Errorf("the kiosk found by the new cookie: %+v, error %v, want the kiosk with the label Side door", k, err)
 	}
 	if w := f.send("GET", "/api/visits/open", first, ""); w.Code != http.StatusUnauthorized {
-		t.Errorf("the cookie the tablet had before: %d", w.Code)
+		t.Errorf("GET /api/visits/open with the tablet's previous cookie: status %d, want 401", w.Code)
 	}
 	if !regexp.MustCompile(`"route":"POST /enroll/key","status":204,"duration":[0-9]+,"kiosk":3`).MatchString(f.logs.String()) {
-		t.Errorf("the log does not name the kiosk that got its cookie back: %s", f.logs)
+		t.Errorf("the log has no line for POST /enroll/key with status 204 and \"kiosk\":3: %s", f.logs)
 	}
 
 	// A minute later the challenge has expired.
 	f.now = f.now.Add(challengeLife)
-	refused("a challenge of a minute ago", answer(public, private, challenge), http.StatusBadRequest)
+	refused("an expired challenge", answer(public, private, challenge), http.StatusBadRequest)
 
 	// A revoked kiosk's key no longer belongs to any kiosk.
 	if err := f.store.RevokeKiosk(t.Context(), 3, f.now); err != nil {

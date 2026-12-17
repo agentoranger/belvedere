@@ -125,22 +125,22 @@ func (b *box) config() string { return b.read(filepath.Join(b.paths.Web, configF
 
 var noon = time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC) // a Thursday
 
-func TestAnInstallationNobodyChangedIsLeftAsItIs(t *testing.T) {
+func TestRunWithoutRequestChangesNothing(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
 	if ran := b.run(noon); ran != "" {
-		t.Errorf("ran %q", ran)
+		t.Errorf("the first run without a request ran %q, want no program", ran)
 	}
 	if b.config() != "" || b.read(b.paths.Options) != "" {
-		t.Error("a configuration was made without a request")
+		t.Error("a Caddyfile or an options file for Caddy was written without a request")
 	}
 	// The status and the certificate copy are written anyway.
 	status := b.desk.Status()
 	if status.Serial != 0 || status.Caddy != "v2.11.9" || status.Problem != "" || !status.At.Equal(noon) {
-		t.Errorf("the answer: %+v", status)
+		t.Errorf("status after the first run: %+v, want serial 0, Caddy v2.11.9, no problem and the time of the run", status)
 	}
 	if b.read(filepath.Join(b.paths.Answers, system.ServedFile)) != "the first certificate\n" {
-		t.Error("the certificate was not copied for the service")
+		t.Error("the installed certificate was not copied to the answers folder for the service")
 	}
 	// A minute in which nothing changed writes nothing: neither file is
 	// rewritten, and the status keeps the time it was first written.
@@ -155,11 +155,11 @@ func TestAnInstallationNobodyChangedIsLeftAsItIs(t *testing.T) {
 	first := []os.FileInfo{stat(state), stat(answer)}
 	b.run(noon.Add(time.Minute))
 	if !os.SameFile(first[0], stat(state)) || !os.SameFile(first[1], stat(answer)) || !b.desk.Status().At.Equal(noon) {
-		t.Errorf("a minute in which nothing changed wrote its files again: %+v", b.desk.Status())
+		t.Errorf("a run in which nothing changed rewrote the state file or the status file, or changed the time in the status: %+v", b.desk.Status())
 	}
 }
 
-func TestChoicesAreAppliedOnceAndPutBackWhenTheyFail(t *testing.T) {
+func TestWebSettingsAppliedOnceAndRolledBackOnFailure(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
 	b.run(noon)
@@ -170,18 +170,18 @@ func TestChoicesAreAppliedOnceAndPutBackWhenTheyFail(t *testing.T) {
 	}
 	ran := b.run(noon.Add(time.Minute))
 	if !strings.HasPrefix(ran, "su -s /bin/sh caddy -c caddy validate --config ") || !strings.HasSuffix(ran, "\nrc-service caddy restart") || b.asked != "localhost" {
-		t.Errorf("ran %q, asked %q", ran, b.asked)
+		t.Errorf("applying saved web settings ran %q and checked the health of host %q; want caddy validate first, rc-service caddy restart last, and host localhost", ran, b.asked)
 	}
 	clean, _ := web.Clean()
 	if b.config() != clean.Caddyfile() || !strings.Contains(b.read(b.paths.Options), "caddy_opts=\"--config "+filepath.Join(b.paths.Web, configFile)+" --adapter caddyfile\"") {
-		t.Error("the configuration and Caddy's options")
+		t.Error("the Caddyfile does not match the saved web settings, or the options file for Caddy does not name it")
 	}
 	if status := b.desk.Status(); status.Serial != 1 || status.Problem != "" || b.desk.Waiting() {
-		t.Errorf("the answer: %+v", status)
+		t.Errorf("status after applying web settings: %+v, want serial 1, no problem and no request waiting", status)
 	}
 	// The next minute has nothing to do.
 	if ran := b.run(noon.Add(2 * time.Minute)); ran != "" {
-		t.Errorf("a second run ran %q", ran)
+		t.Errorf("the run after an applied request ran %q, want no program", ran)
 	}
 
 	// Caddy rejects the configuration: nothing is restarted, and the files
@@ -193,14 +193,14 @@ func TestChoicesAreAppliedOnceAndPutBackWhenTheyFail(t *testing.T) {
 	}
 	b.refuse = true
 	if ran := b.run(noon.Add(3 * time.Minute)); strings.Contains(ran, "restart") || b.config() != good {
-		t.Errorf("a refused configuration: ran %q", ran)
+		t.Errorf("a configuration that Caddy rejects: ran %q; want no restart and the Caddyfile unchanged", ran)
 	}
 	if status := b.desk.Status(); status.Serial != 2 || !strings.Contains(status.Problem, "unrecognized directive") {
-		t.Errorf("the answer: %+v", status)
+		t.Errorf("status after a rejected configuration: %+v, want serial 2 and a problem that contains \"unrecognized directive\"", status)
 	}
 	// It is not retried every minute.
 	if ran := b.run(noon.Add(4 * time.Minute)); ran != "" || !strings.Contains(b.desk.Status().Problem, "unrecognized directive") {
-		t.Errorf("the minute after a refusal ran %q", ran)
+		t.Errorf("the run after a rejected configuration ran %q; want no program and the problem still in the status", ran)
 	}
 
 	// The web server does not respond: the files are restored, and it is
@@ -210,10 +210,10 @@ func TestChoicesAreAppliedOnceAndPutBackWhenTheyFail(t *testing.T) {
 		t.Fatal(err)
 	}
 	if ran := b.run(noon.Add(5 * time.Minute)); strings.Count(ran, "rc-service caddy restart") != 2 || b.config() != good || b.asked != "visitor.example.com" {
-		t.Errorf("no answer: ran %q, asked %q", ran, b.asked)
+		t.Errorf("a failed health check: ran %q and checked the health of host %q; want two restarts, the earlier Caddyfile restored and host visitor.example.com", ran, b.asked)
 	}
 	if status := b.desk.Status(); !strings.Contains(status.Problem, "the previous settings were restored") || b.read(filepath.Join(b.paths.Web, hostFile)) != "\n" {
-		t.Errorf("the answer: %+v", status)
+		t.Errorf("status after a failed health check: %+v, want a problem that contains \"the previous settings were restored\" and a host file without a name", status)
 	}
 
 	// It works: the host file gives the update run the health check's host
@@ -224,7 +224,7 @@ func TestChoicesAreAppliedOnceAndPutBackWhenTheyFail(t *testing.T) {
 	}
 	b.run(noon.Add(6 * time.Minute))
 	if b.desk.Status().Problem != "" || b.read(filepath.Join(b.paths.Web, hostFile)) != "visitor.example.com\n" || !strings.Contains(b.config(), "@stranger not host visitor.example.com 192.0.2.5") {
-		t.Errorf("the names: %+v", b.desk.Status())
+		t.Errorf("status after applying host names: %+v; want no problem, visitor.example.com in the host file and the host matcher in the Caddyfile", b.desk.Status())
 	}
 
 	// The recovery path: without the request file, the defaults apply.
@@ -233,11 +233,11 @@ func TestChoicesAreAppliedOnceAndPutBackWhenTheyFail(t *testing.T) {
 	}
 	b.run(noon.Add(7 * time.Minute))
 	if b.config() != system.Defaults().Web.Caddyfile() || b.read(filepath.Join(b.paths.Web, hostFile)) != "\n" {
-		t.Error("the defaults after the request was removed")
+		t.Error("after the request file was deleted, the Caddyfile is not the default one or the host file still has a name")
 	}
 }
 
-func TestACertificateIsTakenCheckedAndRemovedFromTheServicesFolder(t *testing.T) {
+func TestOfferedCertificateIsValidatedInstalledAndRemoved(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
 	offered := func(name string) string { return filepath.Join(b.paths.Data, system.Folder, name) }
@@ -250,19 +250,19 @@ func TestACertificateIsTakenCheckedAndRemovedFromTheServicesFolder(t *testing.T)
 	}
 	certificate, key, _ := bundle.PEM()
 	if ran := b.run(noon); !strings.Contains(ran, "validate") || !strings.Contains(ran, "restart") {
-		t.Errorf("ran %q", ran)
+		t.Errorf("installing an offered certificate ran %q, want a validate and a restart", ran)
 	}
 	if b.read(b.paths.Certificate) != string(certificate) || b.read(b.paths.Key) != string(key) {
-		t.Error("the certificate and key were not put in place")
+		t.Error("the offered certificate and key were not installed")
 	}
 	if info, err := os.Stat(b.paths.Key); err != nil || info.Mode().Perm() != 0o640 {
-		t.Errorf("the key's mode: %v", err)
+		t.Errorf("installed key file: error %v; want no error and mode 0640", err)
 	}
 	if b.read(offered(system.Offered)) != "" {
-		t.Error("the key still lies in the service's folder")
+		t.Error("the offered file with the key is still in the service's folder")
 	}
 	if b.read(filepath.Join(b.paths.Answers, system.ServedFile)) != string(certificate) || b.desk.Status().Problem != "" {
-		t.Error("the service was not told")
+		t.Error("the certificate copy for the service is not the new certificate, or the status has a problem")
 	}
 
 	// The content of the service's folder is validated here again,
@@ -283,13 +283,13 @@ func TestACertificateIsTakenCheckedAndRemovedFromTheServicesFolder(t *testing.T)
 		b.write(offered(system.Offered), pair[0]+pair[1])
 		ran := b.run(noon.Add(time.Minute))
 		if strings.Contains(ran, "restart") || b.read(b.paths.Certificate) != string(certificate) || b.read(b.paths.Key) != string(key) {
-			t.Errorf("%s: ran %q", want, ran)
+			t.Errorf("an offer that must be rejected with %s: ran %q; want no restart and the installed certificate and key unchanged", want, ran)
 		}
 		if problem := b.desk.Status().Problem; !strings.Contains(problem, want) {
-			t.Errorf("%s: %s", want, problem)
+			t.Errorf("want a problem in the status that contains %s, got %s", want, problem)
 		}
 		if b.read(offered(system.Offered)) != "" {
-			t.Errorf("%s: the refused files stayed", want)
+			t.Errorf("an offer that must be rejected with %s was not removed from the service's folder", want)
 		}
 	}
 
@@ -302,11 +302,11 @@ func TestACertificateIsTakenCheckedAndRemovedFromTheServicesFolder(t *testing.T)
 	b.down = true
 	b.run(noon.Add(2 * time.Minute))
 	if b.read(b.paths.Certificate) != string(certificate) || b.read(b.paths.Key) != string(key) || !strings.Contains(b.desk.Status().Problem, "the previous settings were restored") {
-		t.Errorf("after a certificate that failed: %+v", b.desk.Status())
+		t.Errorf("status after a certificate with which the web server did not start: %+v; want the earlier certificate and key restored and a problem that contains \"the previous settings were restored\"", b.desk.Status())
 	}
 }
 
-func TestALinkInTheServicesFolderLeadsNowhere(t *testing.T) {
+func TestRunDoesNotFollowLinksInServiceFolder(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
 	secret := filepath.Join(t.TempDir(), "shadow")
@@ -315,14 +315,14 @@ func TestALinkInTheServicesFolderLeadsNowhere(t *testing.T) {
 
 	// A symbolic link instead of a file.
 	if err := os.Symlink(secret, filepath.Join(folder, system.Offered)); err != nil {
-		t.Skip("no links here")
+		t.Skip("symbolic links cannot be created here")
 	}
 	b.run(noon)
 	if b.read(secret) != "root's own\n" || b.read(b.paths.Certificate) != "the first certificate\n" || !strings.Contains(b.desk.Status().Problem, "Certificate rejected") {
-		t.Errorf("a linked file: %+v", b.desk.Status())
+		t.Errorf("status after a symbolic link in place of the offered file: %+v; want the target of the link and the certificate unchanged, and a problem that contains \"Certificate rejected\"", b.desk.Status())
 	}
 	if _, err := os.Lstat(filepath.Join(folder, system.Offered)); err == nil {
-		t.Error("the link stayed")
+		t.Error("the symbolic link was not removed from the service's folder")
 	}
 
 	// A named pipe instead of a file: opening it does not wait for a writer,
@@ -332,7 +332,7 @@ func TestALinkInTheServicesFolderLeadsNowhere(t *testing.T) {
 	}
 	b.run(noon.Add(time.Minute))
 	if _, err := os.Lstat(filepath.Join(folder, system.Offered)); err == nil || !strings.Contains(b.desk.Status().Problem, "Certificate rejected") {
-		t.Errorf("a pipe: %+v", b.desk.Status())
+		t.Errorf("status after a named pipe in place of the offered file: %+v; want the pipe removed and a problem that contains \"Certificate rejected\"", b.desk.Status())
 	}
 
 	// A symbolic link instead of the folder: root deletes nothing through
@@ -345,27 +345,27 @@ func TestALinkInTheServicesFolderLeadsNowhere(t *testing.T) {
 	}
 	b.run(noon.Add(time.Minute))
 	if b.read(b.paths.Certificate) != "the first certificate\n" || b.read(b.paths.Key) != "the first key\n" {
-		t.Error("root followed a link out of the data directory")
+		t.Error("the run followed a symbolic link out of the data directory and changed the installed certificate or key")
 	}
 }
 
-func TestWhenAnUpdateRunStarts(t *testing.T) {
+func TestUpdateRunStartsOnScheduleAndOnRequest(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
 	// The very first run starts nothing for an hour that has already
 	// passed.
 	if ran := b.run(noon); ran != "" {
-		t.Errorf("the first run ran %q", ran)
+		t.Errorf("the first run ran %q, want no program", ran)
 	}
 	night := time.Date(2026, 12, 11, 2, 0, 0, 0, time.UTC)
 	if ran := b.run(night.Add(-time.Minute)); ran != "" {
-		t.Errorf("before the hour ran %q", ran)
+		t.Errorf("the run one minute before the scheduled hour ran %q, want no program", ran)
 	}
 	if ran := b.run(night); ran != "started visitor-update --scheduled 30" {
-		t.Errorf("at the hour ran %q", ran)
+		t.Errorf("the run at the scheduled hour ran %q, want \"started visitor-update --scheduled 30\"", ran)
 	}
 	if ran := b.run(night.Add(time.Minute)); ran != "" || !b.desk.Status().Started.Equal(night) {
-		t.Errorf("the minute after ran %q", ran)
+		t.Errorf("the run one minute after the scheduled start ran %q; want no program and the time of the start in the status", ran)
 	}
 
 	// A manual request starts one run.
@@ -373,10 +373,10 @@ func TestWhenAnUpdateRunStarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	if ran := b.run(night.Add(time.Hour)); ran != "started visitor-update --now" {
-		t.Errorf("asked for ran %q", ran)
+		t.Errorf("the run after an Update now request ran %q, want \"started visitor-update --now\"", ran)
 	}
 	if ran := b.run(night.Add(time.Hour + time.Minute)); ran != "" {
-		t.Errorf("a minute later ran %q", ran)
+		t.Errorf("the run one minute after the requested update run ran %q, want no program", ran)
 	}
 
 	// With automatic updates off, nothing starts on schedule, but a manual
@@ -385,23 +385,23 @@ func TestWhenAnUpdateRunStarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	if ran := b.run(night.AddDate(0, 0, 1)); ran != "" {
-		t.Errorf("turned off ran %q", ran)
+		t.Errorf("with automatic updates off, the run at the scheduled hour ran %q, want no program", ran)
 	}
 	if err := b.desk.UpdateNow(); err != nil {
 		t.Fatal(err)
 	}
 	if ran := b.run(night.AddDate(0, 0, 1).Add(time.Minute)); ran != "started visitor-update --now" {
-		t.Errorf("by hand while off ran %q", ran)
+		t.Errorf("with automatic updates off, the run after an Update now request ran %q, want \"started visitor-update --now\"", ran)
 	}
 
 	// The saved state is readable only by root.
 	var st state
 	if err := json.Unmarshal([]byte(b.read(filepath.Join(b.paths.Web, stateFile))), &st); err != nil || st.UpdateNow != 3 || st.Scheduled != "2026-12-11" {
-		t.Errorf("remembered: %+v %v", st, err)
+		t.Errorf("saved state: %+v, error %v; want UpdateNow 3 and Scheduled 2026-12-11", st, err)
 	}
 	info, err := os.Stat(filepath.Join(b.paths.Web, stateFile))
 	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Errorf("its mode: %v", err)
+		t.Errorf("state file: error %v; want no error and mode 0600", err)
 	}
 
 	// An update check is requested the same way and started once. When a
@@ -411,19 +411,19 @@ func TestWhenAnUpdateRunStarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	if ran := b.run(later); ran != "started visitor-update --check" || !b.desk.Status().Started.Equal(later) {
-		t.Errorf("a look ran %q", ran)
+		t.Errorf("the run after an update check request ran %q; want \"started visitor-update --check\" and the time of the start in the status", ran)
 	}
 	if ran := b.run(later.Add(time.Minute)); ran != "" {
-		t.Errorf("a minute after the look ran %q", ran)
+		t.Errorf("the run one minute after the update check ran %q, want no program", ran)
 	}
 	if err := errors.Join(b.desk.CheckNow(), b.desk.UpdateNow()); err != nil {
 		t.Fatal(err)
 	}
 	if ran := b.run(later.Add(2 * time.Minute)); ran != "started visitor-update --now" {
-		t.Errorf("a look and a run ran %q", ran)
+		t.Errorf("the run after an update check request and an Update now request ran %q, want \"started visitor-update --now\"", ran)
 	}
 	if ran := b.run(later.Add(3 * time.Minute)); ran != "" {
-		t.Errorf("after the two ran %q", ran)
+		t.Errorf("the run one minute after the two requests ran %q, want no program", ran)
 	}
 
 	// Deleting the request file, the way to recover from choices that lock
@@ -433,13 +433,13 @@ func TestWhenAnUpdateRunStarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	if ran := b.run(later.Add(4 * time.Minute)); ran != "started visitor-update --scheduled 30" {
-		t.Errorf("without a request ran %q", ran)
+		t.Errorf("the run after the request file was deleted ran %q, want \"started visitor-update --scheduled 30\"", ran)
 	}
 	if err := b.desk.UpdateNow(); err != nil {
 		t.Fatal(err)
 	}
 	if ran := b.run(later.Add(5 * time.Minute)); ran != "started visitor-update --now" {
-		t.Errorf("Update now after the request was removed ran %q", ran)
+		t.Errorf("the run after the first Update now request since the request file was deleted ran %q, want \"started visitor-update --now\"", ran)
 	}
 }
 
@@ -448,7 +448,7 @@ func TestWhenAnUpdateRunStarts(t *testing.T) {
 // none of them is guessed: the web server is unchanged, no run starts, and
 // the status explains why. The service does not overwrite the request
 // either.
-func TestARequestOfANewerReleaseIsLeftAlone(t *testing.T) {
+func TestRequestInNewerFormatIsIgnored(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
 	b.run(noon)
@@ -457,13 +457,13 @@ func TestARequestOfANewerReleaseIsLeftAlone(t *testing.T) {
 	b.write(path, newer)
 	friday := noon.Add(24 * time.Hour)
 	if ran := b.run(friday); ran != "" || b.config() != "" {
-		t.Errorf("ran %q", ran)
+		t.Errorf("a request in a newer format: ran %q; want no program and no Caddyfile", ran)
 	}
 	if status := b.desk.Status(); status.Problem != string(system.ErrNewer) || status.Serial != 0 {
-		t.Errorf("the answer: %+v", status)
+		t.Errorf("status for a request in a newer format: %+v, want the ErrNewer text as the problem and serial 0", status)
 	}
 	if err := b.desk.UpdateNow(); !errors.Is(err, system.ErrNewer) || b.read(path) != newer {
-		t.Errorf("the service wrote over it: %v", err)
+		t.Errorf("UpdateNow over a request in a newer format: error %v; want ErrNewer and the request file unchanged", err)
 	}
 	// Without the newer release, the way out is to delete the file. The
 	// defaults then apply, the problem goes away with the file, and the
@@ -472,14 +472,14 @@ func TestARequestOfANewerReleaseIsLeftAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	if ran := b.run(friday.Add(time.Minute)); ran != "started visitor-update --scheduled 30" || b.desk.Status().Problem != "" {
-		t.Errorf("without the file: ran %q, and the answer is %+v", ran, b.desk.Status())
+		t.Errorf("after the request file was deleted: ran %q, status %+v; want \"started visitor-update --scheduled 30\" and no problem", ran, b.desk.Status())
 	}
 }
 
 // A request that could not be read was not answered, so whatever replaces
 // it later is treated as new, including no request at all (the defaults)
 // once the file is deleted.
-func TestAfterARequestThatCouldNotBeReadTheNextIsTaken(t *testing.T) {
+func TestNextRequestAppliesAfterUnreadableRequest(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
 	b.run(noon)
@@ -493,20 +493,20 @@ func TestAfterARequestThatCouldNotBeReadTheNextIsTaken(t *testing.T) {
 	path := filepath.Join(b.paths.Data, system.Folder, system.RequestFile)
 	b.write(path, "not a request\n")
 	if ran := b.run(noon.Add(2 * time.Minute)); ran != "" || b.config() != chosen || !strings.HasPrefix(b.desk.Status().Problem, "The request could not be read: ") {
-		t.Errorf("a request that cannot be read: ran %q, and the answer is %+v", ran, b.desk.Status())
+		t.Errorf("an unreadable request: ran %q, status %+v; want no program, the Caddyfile unchanged and a problem that starts with \"The request could not be read: \"", ran, b.desk.Status())
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
 	clean, _ := system.Defaults().Web.Clean()
 	if ran := b.run(noon.Add(3 * time.Minute)); !strings.HasSuffix(ran, "\nrc-service caddy restart") || b.config() != clean.Caddyfile() || b.desk.Status().Problem != "" {
-		t.Errorf("without the file: ran %q, and the answer is %+v", ran, b.desk.Status())
+		t.Errorf("after the request file was deleted: ran %q, status %+v; want a restart of Caddy, the default Caddyfile and no problem", ran, b.desk.Status())
 	}
 }
 
 // Nobody reads the output of the root job, so an update run that cannot be
 // started is reported in the status the pages show, until a run starts.
-func TestAnUpdateRunThatCannotBeStartedIsSaid(t *testing.T) {
+func TestUpdateRunStartFailureIsReportedInStatus(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
 	b.run(noon)
@@ -516,19 +516,19 @@ func TestAnUpdateRunThatCannotBeStartedIsSaid(t *testing.T) {
 	tools := b.tools()
 	tools.Start = func(string, ...string) error { return errors.New("exec format error") }
 	if err := Run(context.Background(), b.paths, tools, noon.Add(time.Minute)); err == nil {
-		t.Error("a run that started nothing reports no error")
+		t.Error("Run returned no error although the update run could not be started")
 	}
 	if status := b.desk.Status(); status.Problem != "The update run could not be started: exec format error." {
-		t.Errorf("the answer: %+v", status)
+		t.Errorf("status after the update run could not be started: %+v, want the problem \"The update run could not be started: exec format error.\"", status)
 	}
 	if ran := b.run(noon.Add(2 * time.Minute)); ran != "started visitor-update --now" || b.desk.Status().Problem != "" {
-		t.Errorf("the minute after ran %q, and the answer is %+v", ran, b.desk.Status())
+		t.Errorf("the next run ran %q, status %+v; want \"started visitor-update --now\" and no problem", ran, b.desk.Status())
 	}
 }
 
 // Root's minute watches for requests: it runs once when cron starts it, and
 // again as soon as the service makes a request, and not in between.
-func TestTheMinuteRunsAgainWhenTheServiceAsks(t *testing.T) {
+func TestWatchRunsAgainOnNewRequest(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
 	// No scheduled run, whatever the time of day this test runs at.
@@ -550,14 +550,14 @@ func TestTheMinuteRunsAgainWhenTheServiceAsks(t *testing.T) {
 	}
 	// Two runs: the one at the start, and the one the request triggered.
 	if ran := strings.Join(b.ran, "\n"); ran != "caddy version\nstarted visitor-update --now\ncaddy version" {
-		t.Errorf("the minute ran %q", ran)
+		t.Errorf("Watch ran %q; want two runs, one at the start and one for the Update now request", ran)
 	}
 	if status := b.desk.Status(); status.Serial != b.desk.Request().Serial || b.desk.Waiting() {
-		t.Errorf("the answer: %+v", status)
+		t.Errorf("status after Watch: %+v, want the serial of the request and no request waiting", status)
 	}
 }
 
-func TestARunWaitsWhileTheUpdateRunHoldsTheLock(t *testing.T) {
+func TestRunDoesNothingWhileUpdateRunHoldsLock(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
 	web := system.Defaults().Web
@@ -573,19 +573,19 @@ func TestARunWaitsWhileTheUpdateRunHoldsTheLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	if ran := b.run(noon); ran != "" || b.config() != "" {
-		t.Errorf("under the lock ran %q", ran)
+		t.Errorf("a run while the lock is held ran %q; want no program and no Caddyfile", ran)
 	}
 	held.Close()
 	if ran := b.run(noon.Add(time.Minute)); !strings.Contains(ran, "restart") {
-		t.Errorf("after the lock ran %q", ran)
+		t.Errorf("the run after the lock was released ran %q, want a restart of Caddy", ran)
 	}
 }
 
-func TestOnlyARepositoryOnGitHubIsNamedAndNeverItsCredential(t *testing.T) {
+func TestRepositoryReturnsOnlyGitHubURLWithoutCredential(t *testing.T) {
 	t.Parallel()
 	file := filepath.Join(t.TempDir(), "repository")
 	if got := repository(file); got != project {
-		t.Errorf("a container that names no repository: %q", got)
+		t.Errorf("repository without a repository file: %q, want the address of the project", got)
 	}
 	for text, want := range map[string]string{
 		"https://github.com/example/visitor-kiosk.git\n":     "https://github.com/example/visitor-kiosk",
@@ -603,25 +603,25 @@ func TestOnlyARepositoryOnGitHubIsNamedAndNeverItsCredential(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got := repository(file); got != want {
-			t.Errorf("%q: %q", text, got)
+			t.Errorf("repository for a file that contains %q: got %q", text, got)
 		}
 	}
 }
 
 // Not parallel: it replaces the package's path of the link that names the
 // clock, which every run in this package reads.
-func TestTheContainersClockIsNamedByItsLink(t *testing.T) {
+func TestZoneNameReadsLocaltimeLink(t *testing.T) {
 	was := localtime
 	t.Cleanup(func() { localtime = was })
 	localtime = filepath.Join(t.TempDir(), "localtime")
 	if got := zoneName(); got != "UTC" {
-		t.Errorf("a container without a zone: %s", got)
+		t.Errorf("zone name without a localtime link: %s, want UTC", got)
 	}
 	if err := os.Symlink("/usr/share/zoneinfo/America/Chicago", localtime); err != nil {
 		t.Fatal(err)
 	}
 	if got := zoneName(); got != "America/Chicago" {
-		t.Errorf("a container in Chicago: %s", got)
+		t.Errorf("zone name for a link to America/Chicago: %s, want America/Chicago", got)
 	}
 	if err := os.Remove(localtime); err != nil {
 		t.Fatal(err)
@@ -630,16 +630,16 @@ func TestTheContainersClockIsNamedByItsLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := zoneName(); got != "UTC" {
-		t.Errorf("a link to no zone: %s", got)
+		t.Errorf("zone name for a link to a zone that does not exist: %s, want UTC", got)
 	}
 }
 
 // The process outlives the latest run it can start, including that run's
 // rollback. An earlier limit could kill it with the web server's files only
 // partly restored.
-func TestTheLimitCoversTheLastRun(t *testing.T) {
+func TestLimitExceedsLatestRunAndRollback(t *testing.T) {
 	t.Parallel()
 	if latest := Span + Patience + rollback; Limit <= latest {
-		t.Errorf("the limit, %v, falls inside the last run, which can take until %v", Limit, latest)
+		t.Errorf("Limit is %v, want more than Span + Patience + rollback, which is %v", Limit, latest)
 	}
 }

@@ -82,13 +82,13 @@ func TestImportDirection(t *testing.T) {
 	for _, dir := range dirs {
 		list, known := allowed[dir.Name()]
 		if !known {
-			t.Errorf("internal/%s is not in the guide's list of packages", dir.Name())
+			t.Errorf("internal/%s is not in the guide's list of packages (the allowed map of this test)", dir.Name())
 			continue
 		}
 		for _, path := range imports(t, filepath.Join("../../internal", dir.Name())) {
 			rest, own := strings.CutPrefix(path, module)
 			if own && !slices.Contains(list, rest) {
-				t.Errorf("internal/%s imports %s", dir.Name(), rest)
+				t.Errorf("internal/%s imports %s, which is not in its list of allowed imports", dir.Name(), rest)
 			}
 		}
 	}
@@ -98,7 +98,7 @@ func TestImportDirection(t *testing.T) {
 // internal/backup and internal/apply are the only packages that start
 // another program: backup runs as the service, and apply runs as root's own
 // run. internal/browsertest starts the browser and is in neither build.
-func TestWhoMayImportWhat(t *testing.T) {
+func TestRestrictedImports(t *testing.T) {
 	t.Parallel()
 	only := map[string][]string{
 		"modernc.org/sqlite":                 {"store"},
@@ -119,7 +119,7 @@ func TestWhoMayImportWhat(t *testing.T) {
 	for _, folder := range folders {
 		for _, path := range imports(t, folder) {
 			if owners, limited := only[path]; limited && !slices.Contains(owners, filepath.Base(folder)) {
-				t.Errorf("%s imports %s, which only internal/%s may", folder, path, strings.Join(owners, " and internal/"))
+				t.Errorf("%s imports %s, which only internal/%s may import", folder, path, strings.Join(owners, " and internal/"))
 			}
 		}
 	}
@@ -159,7 +159,7 @@ func TestDependencyBudget(t *testing.T) {
 // another test of its package reads. A test that has to (it measures time,
 // sets an environment variable, or replaces a package variable) says why in
 // its comment, in a line that starts with "Not parallel:".
-func TestEveryTestIsParallelOrSaysWhyNot(t *testing.T) {
+func TestEveryTestIsParallelOrExplainsWhyNot(t *testing.T) {
 	t.Parallel()
 	for _, root := range []string{"../../cmd", "../../internal", "../../web"} {
 		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {

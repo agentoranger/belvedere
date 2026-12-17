@@ -38,7 +38,7 @@ func edit(t *testing.T, path string, statements ...string) {
 	defer db.Close()
 	for _, statement := range statements {
 		if _, err := db.Exec(statement); err != nil {
-			t.Fatalf("%s: %v", statement, err)
+			t.Fatalf("executing %s: %v", statement, err)
 		}
 	}
 }
@@ -100,19 +100,19 @@ func headOf(t *testing.T, s *Store) Head {
 
 // The test has one rejected upload for each check a restore makes. A
 // rejected file is deleted, and nothing else changes.
-func TestStageRestoreRefuses(t *testing.T) {
+func TestStageRestoreRejectsInvalidUploads(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name  string
 		spoil func(t *testing.T, path string)
 		want  string
 	}{
-		{"a file that is no database", func(t *testing.T, path string) {
+		{"file that is not a database", func(t *testing.T, path string) {
 			if err := os.WriteFile(path, bytes.Repeat([]byte("not a database "), 1000), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}, "not an intact SQLite database"},
-		{"a snapshot cut short", func(t *testing.T, path string) {
+		{"truncated snapshot", func(t *testing.T, path string) {
 			info, err := os.Stat(path)
 			if err != nil {
 				t.Fatal(err)
@@ -121,40 +121,40 @@ func TestStageRestoreRefuses(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, "not an intact SQLite database"},
-		{"the database of another program", func(t *testing.T, path string) {
+		{"database of another program", func(t *testing.T, path string) {
 			if err := os.Remove(path); err != nil {
 				t.Fatal(err)
 			}
 			edit(t, path, "CREATE TABLE notes (body TEXT)")
 		}, "not a Belvedere database"},
-		{"a schema newer than this kiosk knows", func(t *testing.T, path string) {
+		{"schema version newer than the installed version", func(t *testing.T, path string) {
 			edit(t, path, "PRAGMA user_version = 99")
 		}, "version 99 is newer than the installed version"},
-		{"a schema without one of its triggers", func(t *testing.T, path string) {
+		{"trigger missing", func(t *testing.T, path string) {
 			edit(t, path, "DROP TRIGGER event_no_delete")
 		}, "the trigger event_no_delete is missing"},
-		{"a trigger that no longer refuses anything", func(t *testing.T, path string) {
+		{"trigger changed to allow the write", func(t *testing.T, path string) {
 			edit(t, path, "DROP TRIGGER event_no_update",
 				"CREATE TRIGGER event_no_update BEFORE UPDATE ON event WHEN 0 BEGIN SELECT RAISE(ABORT, 'event is append-only'); END")
 		}, "the trigger event_no_update was changed"},
-		{"a schema with something added", func(t *testing.T, path string) {
+		{"extra table", func(t *testing.T, path string) {
 			edit(t, path, "CREATE TABLE extra (id INTEGER PRIMARY KEY)")
 		}, "the table extra is unexpected"},
 		// One string, so that the pragma and the trigger run on the same
 		// connection.
-		{"a trigger under a name SQLite keeps for itself", func(t *testing.T, path string) {
+		{"extra trigger with a reserved sqlite_ name", func(t *testing.T, path string) {
 			edit(t, path, "PRAGMA writable_schema = ON; CREATE TRIGGER sqlite_extra AFTER INSERT ON event BEGIN SELECT 1; END")
 		}, "the trigger sqlite_extra is unexpected"},
-		{"an event that cannot be read", func(t *testing.T, path string) {
+		{"event with an unparseable time", func(t *testing.T, path string) {
 			past(t, path, "event_no_update", "UPDATE event SET at = 'never' WHERE seq = 1")
 		}, "failed verification: Unable to read the visit log to the end"},
-		{"an event that was edited", func(t *testing.T, path string) {
+		{"event edited", func(t *testing.T, path string) {
 			past(t, path, "event_no_update", "UPDATE event SET site = 'STL' WHERE seq = 1")
 		}, "failed verification: Visit log: hash chain broken: event 1 was modified after it was written"},
-		{"a visitor's details that were edited", func(t *testing.T, path string) {
+		{"guest details edited", func(t *testing.T, path string) {
 			past(t, path, "visitor_detail_no_update", "UPDATE visitor_detail SET name = 'Somebody Else'")
 		}, "failed verification: Visit " + id(1) + ": guest details modified after check-in"},
-		{"a chain cut short", func(t *testing.T, path string) {
+		{"first event deleted", func(t *testing.T, path string) {
 			past(t, path, "event_no_delete", "DELETE FROM event WHERE seq = 1")
 		}, "failed verification"},
 	}
@@ -169,18 +169,18 @@ func TestStageRestoreRefuses(t *testing.T) {
 			err := stage(t, f.Store, path)
 			var refused Refused
 			if !errors.As(err, &refused) || !strings.Contains(string(refused), tt.want) {
-				t.Errorf("got %v, want a refusal that says %q", err, tt.want)
+				t.Errorf("StageRestore: error %v, want a Refused error that contains %q", err, tt.want)
 			}
 			if left := beside(t, f.Store); len(left) != 0 {
-				t.Errorf("a refused upload left %v", left)
+				t.Errorf("files left beside the database after the rejected upload: %v, want none", left)
 			}
 			if after := headOf(t, f.Store); after != before {
-				t.Errorf("the database changed: %+v, was %+v", after, before)
+				t.Errorf("the chain head changed after the rejected upload: %+v, was %+v", after, before)
 			}
 			// Nothing is pending for the next start.
 			f.Close()
 			if replaced, err := ApplyPending(t.Context(), f.path, t0); replaced != nil || err != nil {
-				t.Errorf("the next start replaced the database: %+v, %v", replaced, err)
+				t.Errorf("ApplyPending after the rejected upload: replacement %+v, error %v, want nil and no error", replaced, err)
 			}
 		})
 	}
@@ -231,13 +231,13 @@ func TestRestore(t *testing.T) {
 	// Staging changes nothing yet, and only one replacement can be pending
 	// at a time.
 	if head := headOf(t, f.Store); head != old {
-		t.Errorf("staging changed the database: %+v", head)
+		t.Errorf("the chain head changed when the restore was staged: %+v", head)
 	}
 	if err := stage(t, f.Store, path); !errors.Is(err, ErrPending) {
-		t.Errorf("a second restore: %v", err)
+		t.Errorf("staging a second restore: error %v, want ErrPending", err)
 	}
 	if err := f.StageReset(ctx, admin, t0); !errors.Is(err, ErrPending) {
-		t.Errorf("a reset while a restore waits: %v", err)
+		t.Errorf("staging a reset while a restore is pending: error %v, want ErrPending", err)
 	}
 	f.Close()
 
@@ -247,7 +247,7 @@ func TestRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	if replaced == nil || replaced.Kind != visit.Restore || replaced.By != admin || replaced.Replaced != old {
-		t.Fatalf("the replacement: %+v, want a restore by %s over %+v", replaced, admin, old)
+		t.Fatalf("ApplyPending returned %+v, want a restore by %s that replaced the chain head %+v", replaced, admin, old)
 	}
 
 	s := reopen(t, f.path)
@@ -256,48 +256,48 @@ func TestRestore(t *testing.T) {
 	ev := lastEvent(t, s)
 	if ev.Type != visit.Restore || ev.Seq != saved.Seq+1 || ev.PrevHash != saved.Hash ||
 		ev.ReplacedHead != old.Hash || !ev.At.Equal(later) || ev.VisitID != "" {
-		t.Errorf("the restore event: %+v", ev)
+		t.Errorf("the restore event: %+v, want it appended to the snapshot's chain at the time passed to ApplyPending, with the replaced chain head and no visit id", ev)
 	}
 	if head := headOf(t, s); head != replaced.Head || head.Seq != ev.Seq {
-		t.Errorf("the new head: %+v, reported %+v", head, replaced.Head)
+		t.Errorf("the chain head after the restore: %+v, ApplyPending reported %+v", head, replaced.Head)
 	}
 	if report, err := s.Verify(ctx, &saved); err != nil || !report.OK() {
-		t.Errorf("verify after the restore: %+v, %v", report, err)
+		t.Errorf("Verify after the restore, against the snapshot's chain head: %+v, error %v, want no problems", report, err)
 	}
 	if _, err := s.Record(ctx, id(2)); !errors.Is(err, ErrNotFound) {
-		t.Errorf("the visit after the snapshot: %v", err)
+		t.Errorf("Record for the visit that was made after the snapshot: error %v, want ErrNotFound", err)
 	}
 	if _, err := s.KioskByToken(ctx, f.token); err != nil {
-		t.Errorf("the kiosk the snapshot knew: %v", err)
+		t.Errorf("KioskByToken for the kiosk that is in the snapshot: %v", err)
 	}
 	// Everyone must sign in again.
 	var sessions int
 	if err := s.read.QueryRow("SELECT COUNT(*) FROM admin_session").Scan(&sessions); err != nil || sessions != 0 {
-		t.Errorf("%d sessions, %v", sessions, err)
+		t.Errorf("sessions after the restore: %d, error %v, want 0 and no error", sessions, err)
 	}
 
 	// The replaced database is kept, complete, next to the new one.
 	if left := beside(t, s); !slices.Equal(left, []string{beforeRestore}) {
-		t.Errorf("beside the database: %v", left)
+		t.Errorf("files beside the database: %v, want only the safety copy from before the restore", left)
 	}
 	kept := reopen(t, s.sibling(beforeRestore))
 	if head := headOf(t, kept); head != old {
-		t.Errorf("the safety copy ends at %+v, want %+v", head, old)
+		t.Errorf("chain head of the safety copy: %+v, want %+v", head, old)
 	}
 	if _, err := kept.Record(ctx, id(2)); err != nil {
-		t.Errorf("the safety copy lacks the newest visit: %v", err)
+		t.Errorf("the safety copy does not contain the newest visit: %v", err)
 	}
 
 	// The next start has nothing left to do.
 	s.Close()
 	if again, err := ApplyPending(ctx, f.path, later); again != nil || err != nil {
-		t.Errorf("a second start: %+v, %v", again, err)
+		t.Errorf("second ApplyPending: replacement %+v, error %v, want nil and no error", again, err)
 	}
 }
 
 // A restore is the remedy for a database that can no longer be read, so it
 // does not require a readable database.
-func TestARestoreReplacesADatabaseThatCannotBeRead(t *testing.T) {
+func TestRestoreReplacesUnreadableDatabase(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f := setup(t)
@@ -318,18 +318,18 @@ func TestARestoreReplacesADatabaseThatCannotBeRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	if replaced == nil || replaced.Unread == nil || replaced.Replaced != (Head{}) {
-		t.Fatalf("the replacement: %+v", replaced)
+		t.Fatalf("ApplyPending returned %+v, want a replacement with Unread set and an empty replaced chain head", replaced)
 	}
 	s := reopen(t, f.path)
 	if ev := lastEvent(t, s); ev.Type != visit.Restore || ev.PrevHash != saved.Hash || ev.ReplacedHead != "" {
-		t.Errorf("the restore event: %+v", ev)
+		t.Errorf("the restore event: %+v, want it appended to the snapshot's chain, with no replaced chain head", ev)
 	}
 	if report, err := s.Verify(ctx, &saved); err != nil || !report.OK() {
-		t.Errorf("verify after the restore: %+v, %v", report, err)
+		t.Errorf("Verify after the restore, against the snapshot's chain head: %+v, error %v, want no problems", report, err)
 	}
 	// The replaced file is kept byte for byte.
 	if kept, err := os.ReadFile(s.sibling(beforeRestore)); err != nil || !bytes.Equal(kept, damaged) {
-		t.Errorf("the safety copy: %q, %v", kept, err)
+		t.Errorf("the safety copy: %q, error %v, want the bytes of the damaged file", kept, err)
 	}
 }
 
@@ -349,7 +349,7 @@ func TestReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := stage(t, f.Store, snapshot(t, f.Store)); !errors.Is(err, ErrPending) {
-		t.Errorf("a restore while a reset waits: %v", err)
+		t.Errorf("staging a restore while a reset is pending: error %v, want ErrPending", err)
 	}
 	f.Close()
 
@@ -358,7 +358,7 @@ func TestReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	if replaced == nil || replaced.Kind != visit.Reset || replaced.By != admin || replaced.Replaced != old {
-		t.Fatalf("the replacement: %+v", replaced)
+		t.Fatalf("ApplyPending returned %+v, want a reset by admin@example.com that replaced the previous chain head", replaced)
 	}
 
 	s := reopen(t, f.path)
@@ -366,41 +366,41 @@ func TestReset(t *testing.T) {
 	// head of the previous record.
 	ev := lastEvent(t, s)
 	if ev.Type != visit.Reset || ev.Seq != 1 || ev.PrevHash != visit.GenesisHash || ev.ReplacedHead != old.Hash {
-		t.Errorf("the reset event: %+v", ev)
+		t.Errorf("the reset event: %+v, want the first event of a new chain, with the replaced chain head", ev)
 	}
 	if report, err := s.Verify(ctx, nil); err != nil || !report.OK() || report.Events != 1 {
-		t.Errorf("verify after the reset: %+v, %v", report, err)
+		t.Errorf("Verify after the reset: %+v, error %v, want no problems and 1 event", report, err)
 	}
 	if _, err := s.CurrentNDA(ctx); !errors.Is(err, ErrNotFound) {
-		t.Errorf("an NDA text after the reset: %v", err)
+		t.Errorf("CurrentNDA after the reset: error %v, want ErrNotFound", err)
 	}
 	if _, err := s.KioskByToken(ctx, f.token); !errors.Is(err, ErrNotFound) {
-		t.Errorf("a kiosk after the reset: %v", err)
+		t.Errorf("KioskByToken after the reset: error %v, want ErrNotFound", err)
 	}
 	if list, err := s.Visits(ctx, Filter{}); err != nil || len(list) != 0 {
-		t.Errorf("visits after the reset: %v, %v", list, err)
+		t.Errorf("visits after the reset: %v, error %v, want none", list, err)
 	}
 
 	// The installation's configuration is not test data, so it is kept.
 	if sites, err := s.Sites(ctx); err != nil || len(sites) != 1 || sites[0] != (Site{Code: "NYC", Name: "New York", Zone: "America/New_York"}) {
-		t.Errorf("the sites after the reset: %v, %v", sites, err)
+		t.Errorf("sites after the reset: %v, error %v, want the site NYC unchanged", sites, err)
 	}
 	if settings, err := s.Settings(ctx); err != nil || len(settings) != 2 || settings["organization"] != "Example Aerospace" || settings["retention_days"] != "90" {
-		t.Errorf("the settings after the reset: %v, %v", settings, err)
+		t.Errorf("settings after the reset: %v, error %v, want the 2 saved settings unchanged", settings, err)
 	}
 
 	if left := beside(t, s); !slices.Equal(left, []string{beforeReset}) {
-		t.Errorf("beside the database: %v", left)
+		t.Errorf("files beside the database: %v, want only the safety copy from before the reset", left)
 	}
 	kept := reopen(t, s.sibling(beforeReset))
 	if head := headOf(t, kept); head != old {
-		t.Errorf("the safety copy ends at %+v, want %+v", head, old)
+		t.Errorf("chain head of the safety copy: %+v, want %+v", head, old)
 	}
 }
 
 // A start that was interrupted at any point is completed by the next start,
 // and the record contains exactly one replacement event.
-func TestApplyPendingAfterAStartThatWasCutShort(t *testing.T) {
+func TestApplyPendingAfterInterruptedStart(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
@@ -412,15 +412,15 @@ func TestApplyPendingAfterAStartThatWasCutShort(t *testing.T) {
 			t.Fatal(err)
 		}
 		if replaced, err := ApplyPending(ctx, f.path, t0); replaced != nil || err != nil {
-			t.Fatalf("%+v, %v", replaced, err)
+			t.Fatalf("ApplyPending with an upload that was not accepted: replacement %+v, error %v, want nil and no error", replaced, err)
 		}
 		s := reopen(t, f.path)
 		if left := beside(t, s); len(left) != 0 || headOf(t, s) != old {
-			t.Errorf("left %v, head %+v", left, headOf(t, s))
+			t.Errorf("after ApplyPending: files beside the database %v, chain head %+v, want no files and the chain head unchanged", left, headOf(t, s))
 		}
 	})
 
-	t.Run("after the first event and before the swap", func(t *testing.T) {
+	t.Run("after the replacement event was written, before the rename", func(t *testing.T) {
 		f := setup(t)
 		f.checkIn(t, 1, "Ada Lovelace", t0)
 		old := headOf(t, f.Store)
@@ -446,19 +446,19 @@ func TestApplyPendingAfterAStartThatWasCutShort(t *testing.T) {
 
 		replaced, err := ApplyPending(ctx, f.path, t0.Add(time.Minute))
 		if err != nil || replaced == nil || replaced.Replaced != old {
-			t.Fatalf("%+v, %v", replaced, err)
+			t.Fatalf("ApplyPending after the interrupted start: replacement %+v, error %v, want one that replaced the previous chain head", replaced, err)
 		}
 		s := reopen(t, f.path)
 		if report, err := s.Verify(ctx, nil); err != nil || !report.OK() || report.Events != 1 {
-			t.Errorf("the reset was written %d times: %+v, %v", report.Events, report, err)
+			t.Errorf("events after the reset was completed: %d (Verify: %+v, error %v), want 1 reset event and no problems", report.Events, report, err)
 		}
 		kept := reopen(t, s.sibling(beforeReset))
 		if head := headOf(t, kept); head != old {
-			t.Errorf("the safety copy ends at %+v, want %+v", head, old)
+			t.Errorf("chain head of the safety copy: %+v, want %+v", head, old)
 		}
 	})
 
-	t.Run("after the swap and before the note was removed", func(t *testing.T) {
+	t.Run("after the rename, before the pending note was removed", func(t *testing.T) {
 		f := setup(t)
 		if err := f.StageReset(ctx, admin, t0); err != nil {
 			t.Fatal(err)
@@ -470,7 +470,7 @@ func TestApplyPendingAfterAStartThatWasCutShort(t *testing.T) {
 			t.Fatal(err)
 		}
 		if replaced, err := ApplyPending(ctx, f.path, t0); replaced == nil || err != nil {
-			t.Fatalf("%+v, %v", replaced, err)
+			t.Fatalf("first ApplyPending: replacement %+v, error %v, want a replacement and no error", replaced, err)
 		}
 		if err := os.WriteFile(filepath.Join(dir, pendingNote), note, 0o600); err != nil {
 			t.Fatal(err)
@@ -479,18 +479,18 @@ func TestApplyPendingAfterAStartThatWasCutShort(t *testing.T) {
 		// The note alone replaces nothing, and in particular does not
 		// overwrite the safety copy.
 		if replaced, err := ApplyPending(ctx, f.path, t0); replaced != nil || err != nil {
-			t.Fatalf("%+v, %v", replaced, err)
+			t.Fatalf("ApplyPending with only the pending note left: replacement %+v, error %v, want nil and no error", replaced, err)
 		}
 		s := reopen(t, f.path)
 		if left := beside(t, s); !slices.Equal(left, []string{beforeReset}) {
-			t.Errorf("beside the database: %v", left)
+			t.Errorf("files beside the database: %v, want only the safety copy from before the reset", left)
 		}
 		if report, err := s.Verify(ctx, nil); err != nil || report.Events != 1 {
-			t.Errorf("%+v, %v", report, err)
+			t.Errorf("Verify after the second ApplyPending: %+v, error %v, want 1 event", report, err)
 		}
 	})
 
-	t.Run("a staged database that cannot be applied is dropped", func(t *testing.T) {
+	t.Run("staged file that is not a database is deleted", func(t *testing.T) {
 		f := setup(t)
 		old := headOf(t, f.Store)
 		f.Close()
@@ -501,19 +501,19 @@ func TestApplyPendingAfterAStartThatWasCutShort(t *testing.T) {
 			}
 		}
 		if replaced, err := ApplyPending(ctx, f.path, t0); replaced != nil || err == nil {
-			t.Fatalf("%+v, %v", replaced, err)
+			t.Fatalf("ApplyPending with a staged file that is not a database: replacement %+v, error %v, want nil and an error", replaced, err)
 		}
 		s := reopen(t, f.path)
 		if head := headOf(t, s); head != old {
-			t.Errorf("the database changed: %+v", head)
+			t.Errorf("chain head after the failed restore: %+v, want it unchanged", head)
 		}
 		// The copy of the database is kept; the staged file is deleted.
 		if left := beside(t, s); !slices.Equal(left, []string{beforeRestore}) {
-			t.Errorf("beside the database: %v", left)
+			t.Errorf("files beside the database: %v, want only the safety copy from before the restore", left)
 		}
 	})
 
-	t.Run("a start that was told to stop keeps what is staged", func(t *testing.T) {
+	t.Run("canceled start keeps the staged replacement", func(t *testing.T) {
 		f := setup(t)
 		f.checkIn(t, 1, "Ada Lovelace", t0)
 		old := headOf(t, f.Store)
@@ -524,17 +524,17 @@ func TestApplyPendingAfterAStartThatWasCutShort(t *testing.T) {
 		stopped, stop := context.WithCancel(ctx)
 		stop()
 		if replaced, err := ApplyPending(stopped, f.path, t0); replaced != nil || err == nil {
-			t.Fatalf("%+v, %v", replaced, err)
+			t.Fatalf("ApplyPending with a canceled context: replacement %+v, error %v, want nil and an error", replaced, err)
 		}
 		replaced, err := ApplyPending(ctx, f.path, t0)
 		if err != nil || replaced == nil || replaced.Replaced != old {
-			t.Fatalf("the next start: %+v, %v", replaced, err)
+			t.Fatalf("ApplyPending at the next start: replacement %+v, error %v, want one that replaced the previous chain head", replaced, err)
 		}
 	})
 
 	// A restore is the remedy for a database that can no longer be read to
 	// the end, so it does not need to read the database to the end.
-	t.Run("over a database with a page that is lost", func(t *testing.T) {
+	t.Run("restore over a database with a zeroed page", func(t *testing.T) {
 		f := setup(t)
 		f.checkIn(t, 1, "Ada Lovelace", t0)
 		old := headOf(t, f.Store)
@@ -560,22 +560,22 @@ func TestApplyPendingAfterAStartThatWasCutShort(t *testing.T) {
 
 		replaced, err := ApplyPending(ctx, f.path, t0)
 		if err != nil || replaced == nil || replaced.Replaced != old {
-			t.Fatalf("%+v, %v", replaced, err)
+			t.Fatalf("ApplyPending over the damaged database: replacement %+v, error %v, want one that replaced the previous chain head", replaced, err)
 		}
 		s := reopen(t, f.path)
 		if report, err := s.Verify(ctx, nil); err != nil || !report.OK() || lastEvent(t, s).Type != visit.Restore {
-			t.Errorf("the restored record: %+v, %v", report, err)
+			t.Errorf("Verify of the restored database: %+v, error %v, want no problems and a restore event as the last event", report, err)
 		}
 		// The copy is the database exactly as it was, including the lost
 		// page.
 		kept, err := os.ReadFile(s.sibling(beforeRestore))
 		if err != nil || int64(len(kept)) < page*size || !bytes.Equal(kept[(page-1)*size:page*size], make([]byte, size)) {
-			t.Errorf("the safety copy is not the database as it lay: %d bytes, %v", len(kept), err)
+			t.Errorf("the safety copy does not contain the zeroed page of the damaged database: %d bytes, error %v", len(kept), err)
 		}
 	})
 }
 
-func TestADatabaseIsCopiedBeforeItIsMigrated(t *testing.T) {
+func TestMigrateCopiesDatabaseBeforeMigrating(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f := setup(t)
@@ -591,7 +591,7 @@ func TestADatabaseIsCopiedBeforeItIsMigrated(t *testing.T) {
 		t.Fatal(err)
 	}
 	if left := beside(t, f.Store); len(left) != 0 {
-		t.Errorf("a copy without a migration: %v", left)
+		t.Errorf("files beside the database after migrate had nothing to migrate: %v, want none", left)
 	}
 
 	next := migration{version: len(list) + 1, name: "next.sql", sql: "CREATE TABLE next (id INTEGER PRIMARY KEY) STRICT;"}
@@ -600,25 +600,25 @@ func TestADatabaseIsCopiedBeforeItIsMigrated(t *testing.T) {
 	}
 	var version int
 	if err := f.write.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != next.version {
-		t.Errorf("the schema is version %d, %v", version, err)
+		t.Errorf("user_version after the migration: %d, error %v, want the version of the new migration", version, err)
 	}
 	if left := beside(t, f.Store); !slices.Equal(left, []string{beforeMigration}) {
-		t.Fatalf("beside the database: %v", left)
+		t.Fatalf("files beside the database: %v, want only the safety copy from before the migration", left)
 	}
 	// The copy is the database as it was before: the old schema and the same
 	// record.
 	kept := reopen(t, f.sibling(beforeMigration))
 	if err := kept.read.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != len(list) {
-		t.Errorf("the copy's schema is version %d, %v", version, err)
+		t.Errorf("user_version of the safety copy: %d, error %v, want the version from before the migration", version, err)
 	}
 	if head := headOf(t, kept); head != old {
-		t.Errorf("the copy ends at %+v, want %+v", head, old)
+		t.Errorf("chain head of the safety copy: %+v, want %+v", head, old)
 	}
 	// This binary continues to work with the newer schema, as an older build
 	// does after a rollback.
 	f.checkIn(t, 2, "Grace Hopper", t0.Add(time.Minute))
 	if report := f.verify(t, &old); !report.OK() {
-		t.Errorf("verify on the newer schema: %+v", report)
+		t.Errorf("Verify on the newer schema, against the chain head from before the migration, reported problems: %+v", report)
 	}
 }
 
@@ -646,18 +646,18 @@ func TestSafetyCopiesAreRemovedAfterSevenDays(t *testing.T) {
 		t.Fatal(err)
 	}
 	if left := beside(t, f.Store); len(left) != 4 {
-		t.Errorf("a copy was removed on its seventh day: %v", left)
+		t.Errorf("files left when the copies are exactly SafetyCopyLife old: %v, want all 4", left)
 	}
 	if err := f.ExpireSafetyCopies(made.Add(SafetyCopyLife + time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	// Only the store's own copies are removed, and only the old ones.
 	if left := beside(t, f.Store); !slices.Equal(left, []string{beforeReset, "someone-elses.db"}) {
-		t.Errorf("after seven days: %v", left)
+		t.Errorf("files left one minute after SafetyCopyLife: %v, want the newer safety copy and someone-elses.db", left)
 	}
 }
 
-func TestARestoreTakesASnapshotThatWasAnalyzed(t *testing.T) {
+func TestStageRestoreAcceptsAnalyzedSnapshot(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	f.checkIn(t, 1, "Ada Lovelace", t0)
@@ -666,7 +666,7 @@ func TestARestoreTakesASnapshotThatWasAnalyzed(t *testing.T) {
 	// which is not part of the record's schema.
 	edit(t, path, "ANALYZE")
 	if err := stage(t, f.Store, path); err != nil {
-		t.Errorf("a snapshot with sqlite_stat1: %v", err)
+		t.Errorf("staging a snapshot that contains the table sqlite_stat1: %v", err)
 	}
 }
 
@@ -675,7 +675,7 @@ func TestARestoreTakesASnapshotThatWasAnalyzed(t *testing.T) {
 // snapshot stays enrolled, and a tablet that was registered but never
 // enrolled is not copied. A browser's key stays on the row under which that
 // browser is enrolled in this installation.
-func TestARestoreKeepsTheTabletsAsTheyAre(t *testing.T) {
+func TestRestoreKeepsCurrentKioskEnrollment(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f := setup(t)
@@ -718,26 +718,26 @@ func TestARestoreKeepsTheTabletsAsTheyAre(t *testing.T) {
 
 	s := reopen(t, f.path)
 	if _, err := s.KioskByToken(ctx, f.token); !errors.Is(err, ErrNotFound) {
-		t.Errorf("a tablet that was revoked since the snapshot: %v", err)
+		t.Errorf("KioskByToken for the kiosk that was revoked after the snapshot: error %v, want ErrNotFound", err)
 	}
 	if k, err := s.KioskByToken(ctx, second); err != nil || k.Site != "STL" || k.Label != "Dock" || !bytes.Equal(k.Key, key) {
-		t.Errorf("a tablet that was enrolled since the snapshot: %+v, %v", k, err)
+		t.Errorf("KioskByToken for the kiosk that was enrolled after the snapshot: %+v, error %v, want the site STL, the label Dock and the browser's key", k, err)
 	}
 	if k, err := s.KioskByKey(ctx, key); err != nil || k.Label != "Dock" {
-		t.Errorf("the kiosk of the key after the restore: %+v, %v", k, err)
+		t.Errorf("KioskByKey after the restore: %+v, error %v, want the kiosk with the label Dock", k, err)
 	}
 	if list, err := s.Kiosks(ctx); err != nil || len(list) != 2 {
-		t.Errorf("the tablets after the restore: %+v, %v", list, err)
+		t.Errorf("kiosks after the restore: %+v, error %v, want 2", list, err)
 	}
 	if report, err := s.Verify(ctx, nil); err != nil || !report.OK() {
-		t.Errorf("verify after the restore: %+v, %v", report, err)
+		t.Errorf("Verify after the restore: %+v, error %v, want no problems", report, err)
 	}
 }
 
 // A snapshot from another installation numbers its tablets independently.
 // The tablet enrolled here keeps working under a new number, and the
 // snapshot's tablet keeps the number that its events reference.
-func TestARestoreFromElsewhereKeepsBothTablets(t *testing.T) {
+func TestRestoreFromOtherInstallationKeepsBothKiosks(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	elsewhere := setup(t)
@@ -764,10 +764,10 @@ func TestARestoreFromElsewhereKeepsBothTablets(t *testing.T) {
 	s := reopen(t, here.path)
 	theirs, err := s.KioskByToken(ctx, elsewhere.token)
 	if err != nil || theirs.ID != elsewhere.kiosk.ID {
-		t.Errorf("the snapshot's tablet: %+v, %v", theirs, err)
+		t.Errorf("KioskByToken for the snapshot's kiosk: %+v, error %v, want the ID it has in the snapshot", theirs, err)
 	}
 	ours, err := s.KioskByToken(ctx, token)
 	if err != nil || ours.ID == theirs.ID {
-		t.Errorf("the tablet enrolled here: %+v, %v", ours, err)
+		t.Errorf("KioskByToken for the kiosk that was enrolled in this installation: %+v, error %v, want an ID other than the ID of the snapshot's kiosk", ours, err)
 	}
 }

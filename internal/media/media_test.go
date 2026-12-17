@@ -69,7 +69,7 @@ func data(t *testing.T) (*os.Root, string) {
 	return root, filepath.Join(dir, home)
 }
 
-func TestEachPlaceKeepsWhatItIsForAndNothingElse(t *testing.T) {
+func TestPutAcceptsOnlyAllowedFileTypesPerSlot(t *testing.T) {
 	t.Parallel()
 	root, dir := data(t)
 	l, err := Open(root)
@@ -98,11 +98,11 @@ func TestEachPlaceKeepsWhatItIsForAndNothingElse(t *testing.T) {
 	} {
 		file, err := l.Put(test.slot, bytes.NewReader(test.data))
 		if err != nil {
-			t.Errorf("%s as %s: %v", test.mime, test.slot, err)
+			t.Errorf("Put of %s data in the slot %s failed: %v", test.mime, test.slot, err)
 			continue
 		}
 		if file.Type != test.mime || file.Video != test.video || file.Size != int64(len(test.data)) || !strings.HasPrefix(file.URL(), "/media/"+test.slot+"-") {
-			t.Errorf("%s as %s was kept as %+v", test.mime, test.slot, file)
+			t.Errorf("Put of %s data in the slot %s stored %+v; the type, the video flag, the size or the URL prefix /media/<slot>- is wrong", test.mime, test.slot, file)
 		}
 	}
 	// One file per slot: replaced files are removed from the folder.
@@ -115,7 +115,7 @@ func TestEachPlaceKeepsWhatItIsForAndNothingElse(t *testing.T) {
 		names = append(names, entry.Name())
 	}
 	if got := strings.Join(names, " "); got != "background.webm logo-dark.svg logo.svg" {
-		t.Errorf("the folder holds %s", got)
+		t.Errorf("files in the media folder: %s, want background.webm logo-dark.svg logo.svg", got)
 	}
 
 	before := l.Shown()
@@ -126,41 +126,41 @@ func TestEachPlaceKeepsWhatItIsForAndNothingElse(t *testing.T) {
 		data []byte
 		want string
 	}{
-		{"a photo as a logo", Logo, photo, "A logo must be a PNG, SVG, or GIF file."},
-		{"a video as a logo", LogoDark, mp4, "A logo must be a PNG, SVG, or GIF file."},
-		{"an SVG as a background", Background, []byte(plainSVG), "A background must be"},
-		{"text", Background, []byte("just words"), "A background must be"},
-		{"nothing", Logo, nil, "Select a file"},
-		{"no such place", "favicon", small, "Unknown upload target"},
-		{"a logo over its size", Logo, append([]byte(plainSVG), make([]byte, MaxLogo)...), "exceeds the maximum size of 1 MB"},
-		{"a picture over its size", Background, append(small, make([]byte, MaxImage)...), "exceeds the maximum size of 8 MB"},
-		{"a picture that is only a header", Logo, small[:20], "corrupt or does not match its file type"},
-		{"a phone's photograph, built as an MP4 is", Background, append([]byte{0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'h', 'e', 'i', 'c'}, make([]byte, 64)...), "A background must be"},
-		{"sound alone", Background, append([]byte{0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'M', '4', 'A', ' '}, make([]byte, 64)...), "A background must be"},
-		{"a Matroska file that is no WebM", Background, []byte("\x1a\x45\xdf\xa3\x9fB\x82\x88matroska"), "A background must be"},
-		{"a GIF that is only its first bytes", Background, []byte("GIF89a"), "corrupt or does not match its file type"},
-		{"a moving logo over its size", Logo, append(animated, make([]byte, MaxLogo)...), "exceeds the maximum size of 1 MB"},
-		{"a picture too wide", Background, huge, "maximum is 8192 pixels per side"},
-		{"XML that is no SVG", Logo, []byte(`<html xmlns="http://www.w3.org/1999/xhtml"/>`), "not an SVG"},
-		{"an SVG outside its namespace", Logo, []byte(`<svg/>`), "not an SVG"},
-		{"an SVG that is not well-formed", Logo, []byte(`<svg xmlns="http://www.w3.org/2000/svg"><g></svg>`), "not valid XML"},
-		{"an SVG with entities", Logo, []byte(`<!DOCTYPE svg [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;">]><svg xmlns="http://www.w3.org/2000/svg">&b;</svg>`), "entities"},
+		{"JPEG as a logo", Logo, photo, "A logo must be a PNG, SVG, or GIF file."},
+		{"MP4 video as a dark logo", LogoDark, mp4, "A logo must be a PNG, SVG, or GIF file."},
+		{"SVG as a background", Background, []byte(plainSVG), "A background must be"},
+		{"plain text as a background", Background, []byte("just words"), "A background must be"},
+		{"empty upload", Logo, nil, "Select a file"},
+		{"unknown slot", "favicon", small, "Unknown upload target"},
+		{"SVG logo over the size limit", Logo, append([]byte(plainSVG), make([]byte, MaxLogo)...), "exceeds the maximum size of 1 MB"},
+		{"PNG background over the size limit", Background, append(small, make([]byte, MaxImage)...), "exceeds the maximum size of 8 MB"},
+		{"PNG truncated to 20 bytes", Logo, small[:20], "corrupt or does not match its file type"},
+		{"HEIC image, which has the same container format as MP4", Background, append([]byte{0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'h', 'e', 'i', 'c'}, make([]byte, 64)...), "A background must be"},
+		{"M4A audio file", Background, append([]byte{0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'M', '4', 'A', ' '}, make([]byte, 64)...), "A background must be"},
+		{"Matroska file that is not WebM", Background, []byte("\x1a\x45\xdf\xa3\x9fB\x82\x88matroska"), "A background must be"},
+		{"GIF truncated to its signature", Background, []byte("GIF89a"), "corrupt or does not match its file type"},
+		{"animated GIF logo over the size limit", Logo, append(animated, make([]byte, MaxLogo)...), "exceeds the maximum size of 1 MB"},
+		{"PNG wider than the maximum", Background, huge, "maximum is 8192 pixels per side"},
+		{"XML that is not SVG", Logo, []byte(`<html xmlns="http://www.w3.org/1999/xhtml"/>`), "not an SVG"},
+		{"SVG without the SVG namespace", Logo, []byte(`<svg/>`), "not an SVG"},
+		{"SVG that is not well-formed", Logo, []byte(`<svg xmlns="http://www.w3.org/2000/svg"><g></svg>`), "not valid XML"},
+		{"SVG with entity declarations", Logo, []byte(`<!DOCTYPE svg [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;">]><svg xmlns="http://www.w3.org/2000/svg">&b;</svg>`), "entities"},
 	} {
 		_, err := l.Put(test.slot, bytes.NewReader(test.data))
 		var problem Problem
 		if !errors.As(err, &problem) || !strings.Contains(string(problem), test.want) {
-			t.Errorf("%s: %v", test.name, err)
+			t.Errorf("Put, %s: got the error %v, want a Problem that contains the expected text", test.name, err)
 		}
 	}
 	if l.Shown() != before {
-		t.Error("a refused file changed what is kept")
+		t.Error("a rejected upload changed the stored files")
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, uploadPrefix+"*")); len(left) != 0 {
-		t.Errorf("refused uploads were left behind: %v", left)
+		t.Errorf("temporary files of rejected uploads were left behind: %v", left)
 	}
 }
 
-func TestAKeptFileIsServedAsWhatItIsUnderItsOwnName(t *testing.T) {
+func TestLibraryServesStoredFilesByName(t *testing.T) {
 	t.Parallel()
 	root, dir := data(t)
 	l, err := Open(root)
@@ -189,11 +189,11 @@ func TestAKeptFileIsServedAsWhatItIsUnderItsOwnName(t *testing.T) {
 	if w.Code != http.StatusOK || w.Body.String() != plainSVG || w.Header().Get("Content-Type") != "image/svg+xml" ||
 		w.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" ||
 		w.Header().Get("Content-Security-Policy") != "default-src 'none'; style-src 'unsafe-inline'; sandbox" {
-		t.Errorf("the logo: %d %v", w.Code, w.Header())
+		t.Errorf("GET of the logo: status %d, headers %v; want 200, the SVG as the body, Content-Type image/svg+xml, an immutable Cache-Control and a sandbox Content-Security-Policy", w.Code, w.Header())
 	}
 	// A video supports range requests, as a player makes them.
 	if w := get(l, l.Shown().Background.URL(), "Range", "bytes=0-3"); w.Code != http.StatusPartialContent || w.Body.Len() != 4 || w.Header().Get("Content-Type") != "video/webm" {
-		t.Errorf("a part of the video: %d %v", w.Code, w.Header())
+		t.Errorf("GET of the video with Range bytes=0-3: status %d, headers %v; want 206, a body of 4 bytes and Content-Type video/webm", w.Code, w.Header())
 	}
 
 	// The files on disk are read again at the next start, under the same
@@ -206,10 +206,10 @@ func TestAKeptFileIsServedAsWhatItIsUnderItsOwnName(t *testing.T) {
 		t.Fatal(err)
 	}
 	if again.Shown() != l.Shown() {
-		t.Errorf("read again: %+v, kept: %+v", again.Shown(), l.Shown())
+		t.Errorf("files after the library was opened again: %+v, want %+v", again.Shown(), l.Shown())
 	}
 	if _, err := os.Stat(filepath.Join(dir, uploadPrefix+"123")); !errors.Is(err, os.ErrNotExist) {
-		t.Error("the unfinished upload is still there")
+		t.Error("the unfinished upload file was not removed when the library was opened again")
 	}
 
 	// A new logo gets a new name, and the old name returns 404. So do a
@@ -219,34 +219,34 @@ func TestAKeptFileIsServedAsWhatItIsUnderItsOwnName(t *testing.T) {
 		t.Fatal(err)
 	}
 	if other.Name == logo.Name || get(l, logo.URL()).Code != http.StatusNotFound || get(l, "/media/logo.png").Code != http.StatusNotFound {
-		t.Error("a replaced logo is still served")
+		t.Error("after the logo was replaced, the new file has the old name, or the old URL or /media/logo.png does not return 404")
 	}
 	if err := l.Remove(Logo); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.Remove(Logo); err != nil {
-		t.Errorf("emptying an empty place: %v", err)
+		t.Errorf("Remove of an empty slot: %v", err)
 	}
 	if get(l, other.URL()).Code != http.StatusNotFound || l.Shown().Logo.URL() != "" {
-		t.Error("a removed logo is still there")
+		t.Error("after Remove, the logo's URL does not return 404, or Shown still has a logo")
 	}
 
 	// A nil Library has no files and accepts no uploads.
 	var none *Library
 	if none.Shown() != (Shown{}) || none.Remove(Logo) != nil {
-		t.Error("no library holds something")
+		t.Error("a nil Library shows files, or its Remove returned an error")
 	}
 	if _, err := none.Put(Logo, strings.NewReader(plainSVG)); err == nil {
-		t.Error("no library kept a file")
+		t.Error("Put on a nil Library returned no error")
 	}
 	if get(none, logo.URL()).Code != http.StatusNotFound {
-		t.Error("no library served a file")
+		t.Error("a nil Library did not return 404 for a file's URL")
 	}
 }
 
 // A picture used somewhere other than a page is read whole, and only if it
 // is no larger than the limit the caller gives.
-func TestAKeptFileIsReadWhereItIsSmallEnough(t *testing.T) {
+func TestReadReturnsFileUpToSizeLimit(t *testing.T) {
 	t.Parallel()
 	root, _ := data(t)
 	l, err := Open(root)
@@ -254,19 +254,19 @@ func TestAKeptFileIsReadWhereItIsSmallEnough(t *testing.T) {
 		t.Fatal(err)
 	}
 	if l.Read(Logo, MaxLogo) != nil || (*Library)(nil).Read(Logo, MaxLogo) != nil {
-		t.Error("an empty place was read")
+		t.Error("Read of an empty slot, or on a nil Library, returned data")
 	}
 	small := picture(t, "png", 4, 4)
 	if _, err := l.Put(Logo, bytes.NewReader(small)); err != nil {
 		t.Fatal(err)
 	}
 	if got := l.Read(Logo, MaxLogo); !bytes.Equal(got, small) {
-		t.Errorf("the logo was read as %d bytes of %d", len(got), len(small))
+		t.Errorf("Read of the logo returned %d bytes, want the %d bytes that were stored", len(got), len(small))
 	}
 	if got := l.Read(Logo, int64(len(small))); !bytes.Equal(got, small) {
-		t.Errorf("a file of exactly the most: %d bytes", len(got))
+		t.Errorf("Read with a limit equal to the file's size returned %d bytes, want the whole file", len(got))
 	}
 	if l.Read(Logo, int64(len(small))-1) != nil || l.Read(LogoDark, MaxLogo) != nil {
-		t.Error("a file larger than asked for, or another place, was read")
+		t.Error("Read returned data for a file one byte over the limit, or for the empty dark logo slot")
 	}
 }

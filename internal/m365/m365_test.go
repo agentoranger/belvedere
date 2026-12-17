@@ -100,22 +100,22 @@ func refused(err error) string {
 	return ""
 }
 
-func TestTheRegistrationIsEnteredAndKept(t *testing.T) {
+func TestRegistrationSettingsAreValidatedAndStored(t *testing.T) {
 	t.Parallel()
 	f := setup(t, false)
 	dir := t.TempDir()
 	fresh := (&fixture{t: t, dir: dir, idp: f.idp}).open()
 	if got := fresh.Settings(); got != (Settings{Cloud: Commercial}) || fresh.Fault() != nil {
-		t.Fatalf("a new installation: %+v, %v", got, fresh.Fault())
+		t.Fatalf("settings of a new installation: %+v, fault %v; want only the Commercial cloud and no fault", got, fresh.Fault())
 	}
 	if _, _, ok := fresh.Registration(); ok || fresh.Upload() != nil || fresh.Expiring() {
-		t.Error("a new installation has a registration")
+		t.Error("a new installation reports a registration, an upload or an expiring certificate")
 	}
 	if _, err := fresh.Token(t.Context()); !errors.Is(err, ErrNotSetUp) {
-		t.Errorf("a token without a registration: %v", err)
+		t.Errorf("Token without a registration: error %v, want ErrNotSetUp", err)
 	}
 	if _, err := fresh.Assertion("https://login.example.com/token"); !errors.Is(err, ErrNotSetUp) {
-		t.Errorf("a proof without a registration: %v", err)
+		t.Errorf("Assertion without a registration: error %v, want ErrNotSetUp", err)
 	}
 
 	// Invalid settings are not stored.
@@ -132,11 +132,11 @@ func TestTheRegistrationIsEnteredAndKept(t *testing.T) {
 	} {
 		err := fresh.Save(no.settings)
 		if problem, ok := errors.AsType[Problem](err); !ok || !strings.Contains(string(problem), no.want) {
-			t.Errorf("%+v: %v, want %q", no.settings, err, no.want)
+			t.Errorf("saving %+v: error %v, want a Problem that contains %q", no.settings, err, no.want)
 		}
 	}
 	if got := fresh.Settings(); got != (Settings{Cloud: Commercial}) {
-		t.Errorf("a refused save left %+v", got)
+		t.Errorf("settings after the rejected saves: %+v, want only the Commercial cloud", got)
 	}
 
 	// The IDs are stored in lowercase, and a known cloud uses its own
@@ -150,26 +150,26 @@ func TestTheRegistrationIsEnteredAndKept(t *testing.T) {
 	}
 	want := Settings{Cloud: GCCHigh, Tenant: tenant, ClientID: client}
 	if got := fresh.Settings(); got != want {
-		t.Errorf("stored %+v, want %+v", got, want)
+		t.Errorf("stored settings: %+v, want %+v", got, want)
 	}
 	if got := want.tokenURL(); got != "https://login.microsoftonline.us/"+tenant+"/oauth2/v2.0/token" {
-		t.Errorf("GCC High's tokens are asked for at %s", got)
+		t.Errorf("token URL for GCC High: %s, want the tenant's token endpoint at https://login.microsoftonline.us", got)
 	}
 	if login, graph := (Settings{Cloud: Commercial}).addresses(); login != "https://login.microsoftonline.com" || graph != "https://graph.microsoft.com" {
-		t.Errorf("the commercial cloud is at %s and %s", login, graph)
+		t.Errorf("endpoints of the commercial cloud: sign-in %s, Microsoft Graph %s; want https://login.microsoftonline.com and https://graph.microsoft.com", login, graph)
 	}
 	// The registration is entered but cannot be used: it has no
 	// certificate.
 	if _, _, ok := fresh.Registration(); ok {
-		t.Error("a registration without a certificate acts")
+		t.Error("Registration reports a usable registration without a certificate")
 	}
 	file := filepath.Join(dir, settingsFile)
 	if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
-		t.Errorf("the settings file: %v, %v", info, err)
+		t.Errorf("the settings file: info %v, error %v; want permissions 0600", info, err)
 	}
 	again := (&fixture{t: t, dir: dir, idp: f.idp}).open()
 	if got := again.Settings(); got != want || again.Fault() != nil {
-		t.Errorf("read again: %+v, %v", got, again.Fault())
+		t.Errorf("settings after a restart: %+v, fault %v; want the stored settings and no fault", got, again.Fault())
 	}
 
 	// An invalid settings file does not prevent startup, and gives no
@@ -180,12 +180,12 @@ func TestTheRegistrationIsEnteredAndKept(t *testing.T) {
 		}
 		broken := (&fixture{t: t, dir: dir, idp: f.idp}).open()
 		if got := broken.Settings(); broken.Fault() == nil || got != (Settings{Cloud: Commercial}) {
-			t.Errorf("after %q: %+v, %v", text, got, broken.Fault())
+			t.Errorf("with the settings file content %q: settings %+v, fault %v; want only the Commercial cloud and a fault", text, got, broken.Fault())
 		}
 	}
 }
 
-func TestACertificateIsMadeAndRenewed(t *testing.T) {
+func TestCertificateCreationAndRenewal(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f := setup(t, false)
@@ -194,34 +194,34 @@ func TestACertificateIsMadeAndRenewed(t *testing.T) {
 	}
 	first, waiting := f.service.Certificates()
 	if first == nil || waiting != nil {
-		t.Fatalf("after the first certificate: %v, %v", first, waiting)
+		t.Fatalf("after creating the first certificate: current %v, pending %v; want a current certificate and no pending one", first, waiting)
 	}
 	if key, ok := first.PublicKey.(*rsa.PublicKey); !ok || key.N.BitLen() != 3072 || first.Subject.CommonName != brand.Name ||
 		first.NotAfter.Sub(f.now) < 700*24*time.Hour || f.service.Expiring() {
-		t.Errorf("the certificate: %s, until %s", first.Subject, first.NotAfter)
+		t.Errorf("the certificate: subject %s, valid until %s; want a 3072-bit RSA key, the product name as common name, at least 700 days of validity, and not expiring", first.Subject, first.NotAfter)
 	}
 	if info, err := os.Stat(filepath.Join(f.dir, credentialFile)); err != nil || info.Mode().Perm() != 0o600 {
-		t.Errorf("the credential's file: %v, %v", info, err)
+		t.Errorf("the credential file: info %v, error %v; want permissions 0600", info, err)
 	}
 	// The upload contains the certificate and no key.
 	upload := f.service.Upload()
 	block, rest := pem.Decode(upload)
 	if block == nil || block.Type != "CERTIFICATE" || len(strings.TrimSpace(string(rest))) != 0 || !slices.Equal(block.Bytes, first.Raw) {
-		t.Fatalf("the upload: %s", upload)
+		t.Fatalf("the upload: %s, want one PEM CERTIFICATE block with the current certificate and nothing else", upload)
 	}
 	if issuer, id, ok := f.service.Registration(); !ok || issuer != f.idp.URL+"/"+tenant+"/v2.0" || id != client {
-		t.Errorf("the registration: %s, %s, %v", issuer, id, ok)
+		t.Errorf("Registration: issuer %s, client ID %s, ok %v; want the tenant's v2.0 issuer, the entered client ID and ok true", issuer, id, ok)
 	}
 
 	// Microsoft rejects the token request until the certificate is
 	// uploaded to the tenant.
 	if _, err := f.service.Token(ctx); refused(err) != "invalid_client" || f.provider.Asked("refused") != 1 {
-		t.Fatalf("a token before the upload: %v", err)
+		t.Fatalf("Token before the certificate was uploaded: error %v, want invalid_client after one rejected request", err)
 	}
 	uploaded := upload
 	f.provider.Certificate = func() []byte { return uploaded }
 	if _, err := f.service.Token(ctx); err != nil {
-		t.Fatalf("a token after the upload: %v", err)
+		t.Fatalf("Token after the certificate was uploaded: %v", err)
 	}
 
 	// The next certificate is pending: the current one keeps working, and
@@ -231,20 +231,20 @@ func TestACertificateIsMadeAndRenewed(t *testing.T) {
 	}
 	current, next := f.service.Certificates()
 	if !current.Equal(first) || next == nil || next.Equal(first) {
-		t.Fatal("the next certificate took over when it was made")
+		t.Fatal("after creating a second certificate, the current certificate changed or no new certificate is pending")
 	}
 	if block, _ := pem.Decode(f.service.Upload()); block == nil || !slices.Equal(block.Bytes, next.Raw) {
-		t.Error("the upload is not the certificate that waits")
+		t.Error("the upload is not the pending certificate")
 	}
 	if err := f.service.Check(ctx); err != nil || f.provider.Asked("refused") != 2 {
-		t.Fatalf("a token while the next certificate waits: %v, refused %d times", err, f.provider.Asked("refused"))
+		t.Fatalf("Check while the new certificate is pending: error %v, rejected requests %d; want no error and 2", err, f.provider.Asked("refused"))
 	}
 	if current, _ := f.service.Certificates(); !current.Equal(first) {
-		t.Fatal("a certificate Microsoft refused took over")
+		t.Fatal("a pending certificate that Microsoft rejected became the current certificate")
 	}
 	// Both are loaded after a restart.
 	if current, waiting := f.open().Certificates(); current == nil || waiting == nil || !current.Equal(first) || !waiting.Equal(next) {
-		t.Fatal("a start lost a certificate")
+		t.Fatal("after a restart, the current or the pending certificate is missing or different")
 	}
 
 	// Once uploaded, the pending certificate is promoted with the next
@@ -255,19 +255,19 @@ func TestACertificateIsMadeAndRenewed(t *testing.T) {
 		t.Fatal(err)
 	}
 	if current, waiting := f.service.Certificates(); !current.Equal(next) || waiting != nil {
-		t.Fatal("the uploaded certificate did not take over")
+		t.Fatal("the uploaded pending certificate did not become the current certificate")
 	}
 	if _, err := os.Stat(filepath.Join(f.dir, nextFile)); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the file of the certificate that waited: %v", err)
+		t.Errorf("the pending certificate's file after the promotion: stat error %v, want os.ErrNotExist", err)
 	}
 	if current, waiting := f.open().Certificates(); !current.Equal(next) || waiting != nil {
-		t.Fatal("a start does not find the certificate that took over")
+		t.Fatal("after a restart, the promoted certificate is not the current one, or a certificate is still pending")
 	}
 	// The old certificate can now be removed from the registration.
 	latest := f.service.Upload()
 	f.provider.Certificate = func() []byte { return latest }
 	if err := f.service.Check(ctx); err != nil {
-		t.Fatalf("with the new certificate alone: %v", err)
+		t.Fatalf("Check with only the new certificate in the registration: %v", err)
 	}
 
 	// A pending certificate can be discarded.
@@ -278,20 +278,20 @@ func TestACertificateIsMadeAndRenewed(t *testing.T) {
 		t.Fatal(err)
 	}
 	if current, waiting := f.service.Certificates(); !current.Equal(next) || waiting != nil {
-		t.Error("the discarded certificate is still there")
+		t.Error("after DropNext, a certificate is still pending or the current certificate changed")
 	}
 	if _, waiting := f.open().Certificates(); waiting != nil {
-		t.Error("the discarded certificate is back after a start")
+		t.Error("the discarded pending certificate is loaded again after a restart")
 	}
 
 	// A month before expiry, the certificate reports as expiring.
 	f.now = next.NotAfter.Add(-29 * 24 * time.Hour)
 	if !f.service.Expiring() {
-		t.Error("a certificate with 29 days left is not expiring")
+		t.Error("Expiring reports false for a certificate with 29 days left")
 	}
 }
 
-func TestTheProofIsWhatEntraAsksFor(t *testing.T) {
+func TestAssertionIsSignedJWTWithRequiredClaims(t *testing.T) {
 	t.Parallel()
 	f := setup(t, true)
 	audience := "https://login.example.com/" + tenant + "/oauth2/v2.0/token"
@@ -301,7 +301,7 @@ func TestTheProofIsWhatEntraAsksFor(t *testing.T) {
 	}
 	parts := strings.Split(proof, ".")
 	if len(parts) != 3 {
-		t.Fatalf("the proof: %s", proof)
+		t.Fatalf("the assertion: %s, want three parts separated by dots", proof)
 	}
 	var raw [3][]byte
 	for i, part := range parts {
@@ -316,7 +316,7 @@ func TestTheProofIsWhatEntraAsksFor(t *testing.T) {
 		t.Fatal(err)
 	}
 	if want := map[string]string{"alg": "PS256", "typ": "JWT", "x5t#S256": base64.RawURLEncoding.EncodeToString(thumbprint[:])}; !reflect.DeepEqual(header, want) {
-		t.Errorf("the header: %v, want %v", header, want)
+		t.Errorf("the assertion's header: %v, want %v", header, want)
 	}
 	var claims struct {
 		Audience string `json:"aud"`
@@ -332,55 +332,55 @@ func TestTheProofIsWhatEntraAsksFor(t *testing.T) {
 	}
 	if claims.Audience != audience || claims.Issuer != client || claims.Subject != client || claims.ID == "" ||
 		claims.At != f.now.Unix() || claims.From > claims.At || claims.Until-claims.At != 300 {
-		t.Errorf("the claims: %+v", claims)
+		t.Errorf("the assertion's claims: %+v; want aud the given audience, iss and sub the client ID, a jti, iat the current time, nbf not after iat, and exp 300 seconds after iat", claims)
 	}
 	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
 	if err := rsa.VerifyPSS(cert.PublicKey.(*rsa.PublicKey), crypto.SHA256, digest[:], raw[2], &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash}); err != nil {
-		t.Errorf("the signature: %v", err)
+		t.Errorf("verifying the assertion's RSA-PSS signature: %v", err)
 	}
 	// Each assertion is unique, so none can be replayed.
 	if again, _ := f.service.Assertion(audience); again == proof {
-		t.Error("two proofs are one")
+		t.Error("two assertions for the same audience are identical")
 	}
 }
 
-func TestATokenIsAskedForOnceAndSaysWhatWasGranted(t *testing.T) {
+func TestTokenIsCachedAndReportsGrantedPermissions(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f := setup(t, true)
 	if grant := f.service.Grant(); !grant.At.IsZero() || grant.Named {
-		t.Errorf("a grant before any token: %+v", grant)
+		t.Errorf("Grant before any token: %+v, want a zero time and Named false", grant)
 	}
 	token, err := f.service.Token(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if again, err := f.service.Token(ctx); err != nil || again != token || f.provider.Asked("token") != 1 {
-		t.Errorf("a second call asked Microsoft again: %v, %d tokens", err, f.provider.Asked("token"))
+		t.Errorf("second Token call: error %v, token requests %d; want the cached token and 1 request", err, f.provider.Asked("token"))
 	}
 	want := Grant{At: f.now, Named: true, Permissions: []string{oidctest.GroupMemberReadAll, oidctest.UserReadBasicAll}}
 	if grant := f.service.Grant(); !reflect.DeepEqual(grant, want) {
-		t.Errorf("the grant: %+v, want %+v", grant, want)
+		t.Errorf("Grant after the first token: %+v, want %+v", grant, want)
 	}
 
 	// A token is no longer used five minutes before it expires.
 	f.now = f.now.Add(54 * time.Minute)
 	if _, err := f.service.Token(ctx); err != nil || f.provider.Asked("token") != 1 {
-		t.Errorf("a token with six minutes left was not used: %v", err)
+		t.Errorf("a cached token with six minutes left was not reused: error %v", err)
 	}
 	f.now = f.now.Add(time.Minute)
 	if later, err := f.service.Token(ctx); err != nil || later == token || f.provider.Asked("token") != 2 {
-		t.Errorf("a token with five minutes left was used: %v", err)
+		t.Errorf("a cached token with five minutes left was reused, or the new request failed: error %v", err)
 	}
 
 	// Check requests a token regardless of the cached token's age, and
 	// shows permissions granted since the last token.
 	f.provider.Permissions = append(f.provider.Permissions, "Directory.Read.All")
 	if err := f.service.Check(ctx); err != nil || f.provider.Asked("token") != 3 {
-		t.Fatalf("a check: %v, %d tokens", err, f.provider.Asked("token"))
+		t.Fatalf("Check: error %v, token requests %d; want no error and 3", err, f.provider.Asked("token"))
 	}
 	if grant := f.service.Grant(); !slices.Equal(grant.Permissions, []string{"Directory.Read.All", oidctest.GroupMemberReadAll, oidctest.UserReadBasicAll}) {
-		t.Errorf("the grant after the check: %v", grant.Permissions)
+		t.Errorf("granted permissions after Check: %v, want Directory.Read.All added to the first two", grant.Permissions)
 	}
 
 	// A changed registration does not reuse the previous token or report
@@ -391,10 +391,10 @@ func TestATokenIsAskedForOnceAndSaysWhatWasGranted(t *testing.T) {
 		t.Fatal(err)
 	}
 	if grant := f.service.Grant(); !grant.At.IsZero() || grant.Permissions != nil {
-		t.Errorf("the grant of the registration before: %+v", grant)
+		t.Errorf("Grant after the registration changed: %+v, want a zero time and no permissions", grant)
 	}
 	if _, err := f.service.Token(ctx); refused(err) != "invalid_request" || errors.Is(err, ErrUnavailable) {
-		t.Errorf("a token in a tenant that is not there: %v", err)
+		t.Errorf("Token for a tenant that does not exist: error %v, want a rejection with invalid_request, not ErrUnavailable", err)
 	}
 
 	// A cloud that does not respond is unavailable, not a rejection.
@@ -404,11 +404,11 @@ func TestATokenIsAskedForOnceAndSaysWhatWasGranted(t *testing.T) {
 	}
 	f.idp.Close()
 	if _, err := f.service.Token(ctx); !errors.Is(err, ErrUnavailable) || refused(err) != "" {
-		t.Errorf("a token from a cloud that is down: %v", err)
+		t.Errorf("Token while the cloud does not respond: error %v, want ErrUnavailable and not a rejection", err)
 	}
 }
 
-func TestGraphListsAGroupAndAnswersForAPerson(t *testing.T) {
+func TestGraphGroupMembersAndMemberOf(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f := setup(t, true)
@@ -434,31 +434,31 @@ func TestGraphListsAGroupAndAnswersForAPerson(t *testing.T) {
 		want = append(want, Person{ID: person.ID, Name: person.Name, UPN: person.UPN, Mail: person.Mail})
 	}
 	if !reflect.DeepEqual(got, want) || f.provider.Asked("members") != 3 {
-		t.Errorf("the Hosts' group in %d pages: %+v", f.provider.Asked("members"), got)
+		t.Errorf("Members of the Hosts group: %d page requests, members %+v; want 3 requests and all five members", f.provider.Asked("members"), got)
 	}
 	if got, err := f.service.Members(ctx, empty, 10); err != nil || len(got) != 0 {
-		t.Errorf("a group without people: %v, %v", got, err)
+		t.Errorf("Members of an empty group: %v, error %v; want none", got, err)
 	}
 	if _, err := f.service.Members(ctx, hosts, 4); !errors.Is(err, ErrTooMany) {
-		t.Errorf("five people where four are the most: %v", err)
+		t.Errorf("Members of a group of five with a limit of four: error %v, want ErrTooMany", err)
 	}
 	if _, err := f.service.Members(ctx, "0a0a0a0a-0000-4000-8000-00000000000f", 10); refused(err) != "Request_ResourceNotFound" {
-		t.Errorf("a group the tenant does not have: %v", err)
+		t.Errorf("Members of a group that does not exist in the tenant: error %v, want Request_ResourceNotFound", err)
 	}
 	asked := f.provider.Asked("members")
 	if _, err := f.service.Members(ctx, "CN=Hosts,DC=example,DC=com", 10); refused(err) == "" || f.provider.Asked("members") != asked {
-		t.Errorf("a group that is named by no ID: %v", err)
+		t.Errorf("Members of a group given by a distinguished name instead of an ID: error %v, want a rejection without a request to Graph", err)
 	}
 
 	// The token is sent only to Microsoft Graph, not to wherever a
 	// next-page link points, and an endless list is not read forever.
 	f.provider.NextLink = "https://graph.example.net/v1.0/groups/" + hosts + "/next"
 	if _, err := f.service.Members(ctx, hosts, 10); !errors.Is(err, ErrUnavailable) {
-		t.Errorf("a next page somewhere else: %v", err)
+		t.Errorf("Members with a next-page link to another host: error %v, want ErrUnavailable", err)
 	}
 	f.provider.NextLink = f.provider.Graph() + "/v1.0/groups/" + empty + "/transitiveMembers/microsoft.graph.user?$count=true"
 	if _, err := f.service.Members(ctx, empty, 10); !errors.Is(err, ErrUnavailable) {
-		t.Errorf("a list whose next page is its first: %v", err)
+		t.Errorf("Members with a next-page link that points back to the first page: error %v, want ErrUnavailable", err)
 	}
 	f.provider.NextLink = ""
 
@@ -470,11 +470,11 @@ func TestGraphListsAGroupAndAnswersForAPerson(t *testing.T) {
 	} {
 		got, err := f.service.MemberOf(ctx, person, admins, hosts)
 		if err != nil || !slices.Equal(got, want) {
-			t.Errorf("the groups of %s: %v, %v, want %v", person, got, err, want)
+			t.Errorf("MemberOf for the user %s: groups %v, error %v; want %v", person, got, err, want)
 		}
 	}
 	if _, err := f.service.MemberOf(ctx, "ann@example.com/../../groups", admins); refused(err) == "" {
-		t.Errorf("a person who is named by no ID: %v", err)
+		t.Errorf("MemberOf for a user given by a path instead of an ID: error %v, want a rejection", err)
 	}
 
 	// Graph rejects a call that needs a permission the registration was
@@ -484,17 +484,17 @@ func TestGraphListsAGroupAndAnswersForAPerson(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := f.service.Members(ctx, hosts, 10); refused(err) != "Authorization_RequestDenied" {
-		t.Errorf("a list without the permission: %v", err)
+		t.Errorf("Members without the required permission: error %v, want Authorization_RequestDenied", err)
 	}
 	if _, err := f.service.MemberOf(ctx, ann.ID, admins); refused(err) != "Authorization_RequestDenied" {
-		t.Errorf("a membership without the permission: %v", err)
+		t.Errorf("MemberOf without the required permission: error %v, want Authorization_RequestDenied", err)
 	}
 }
 
 // A complete message is submitted to Exchange Online, to be sent as a
 // mailbox. The token lists no permission for it: Exchange Online decides
 // which mailboxes the registration may send as.
-func TestGraphTakesAMessageToSendAsAMailbox(t *testing.T) {
+func TestSendMailSubmitsMessageAsMailbox(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f := setup(t, true)
@@ -506,29 +506,29 @@ func TestGraphTakesAMessageToSendAsAMailbox(t *testing.T) {
 	}
 	sent := f.provider.Mail()
 	if len(sent) != 1 || sent[0].Mailbox != "visitors@example.com" || sent[0].To != "sam@example.com" || string(sent[0].Message) != string(message) {
-		t.Fatalf("Exchange Online took %+v", sent)
+		t.Fatalf("messages Exchange Online received: %+v, want one, unchanged, from the mailbox visitors@example.com to sam@example.com", sent)
 	}
 	// A mailbox the registration has no role for, and one that does not
 	// exist in the tenant.
 	if err := f.service.SendMail(ctx, "ceo@example.com", message); refused(err) != "ErrorAccessDenied" {
-		t.Errorf("a mailbox without the role: %v", err)
+		t.Errorf("SendMail as a mailbox the registration has no role for: error %v, want ErrorAccessDenied", err)
 	}
 	if err := f.service.SendMail(ctx, "nobody@example.com", message); refused(err) != "ErrorInvalidUser" {
-		t.Errorf("a mailbox the tenant lacks: %v", err)
+		t.Errorf("SendMail as a mailbox that does not exist in the tenant: error %v, want ErrorInvalidUser", err)
 	}
 	// Invalid MIME content is rejected.
 	if err := f.service.SendMail(ctx, "visitors@example.com", []byte("no header, no message")); refused(err) != "ErrorMimeContentInvalid" {
-		t.Errorf("what is no message: %v", err)
+		t.Errorf("SendMail with invalid MIME content: error %v, want ErrorMimeContentInvalid", err)
 	}
 	// An invalid mailbox name is never put into a URL, and no request is
 	// sent.
 	asked := f.provider.Asked("mail")
 	for _, name := range []string{"", "visitors@example.com/messages", "a b@example.com", "x?y@example.com"} {
 		if err := f.service.SendMail(ctx, name, message); refused(err) != "not_a_mailbox" {
-			t.Errorf("a mailbox named %q: %v", name, err)
+			t.Errorf("SendMail as the invalid mailbox name %q: error %v, want not_a_mailbox", name, err)
 		}
 	}
 	if f.provider.Asked("mail") != asked || len(f.provider.Mail()) != 1 {
-		t.Errorf("Exchange Online was asked %d times more", f.provider.Asked("mail")-asked)
+		t.Errorf("the invalid mailbox names sent %d requests to Exchange Online, want 0 and no new message", f.provider.Asked("mail")-asked)
 	}
 }

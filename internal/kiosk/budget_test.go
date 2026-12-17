@@ -70,7 +70,7 @@ func TestHandlerTimeBudget(t *testing.T) {
 	measure("the kiosk page", http.StatusOK, func(int) int {
 		return f.request("GET", "/", f.token, "", "").Code
 	})
-	measure("the status route", http.StatusOK, func(int) int {
+	measure("the health check", http.StatusOK, func(int) int {
 		return f.request("GET", "/healthz", f.token, "", "").Code
 	})
 	measure("a check-in", http.StatusCreated, func(i int) int {

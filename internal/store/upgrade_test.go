@@ -39,7 +39,7 @@ func TestUpgradeAndRollBack(t *testing.T) {
 	f := setup(t)
 	f.checkIn(t, 1, "Ada Lovelace", t0)
 	if report := f.verify(t, nil); !report.OK() {
-		t.Fatalf("verify on release N-1: %+v", report)
+		t.Fatalf("Verify on release N-1: report %+v, want OK", report)
 	}
 	first := headOf(t, f.Store)
 
@@ -53,7 +53,7 @@ func TestUpgradeAndRollBack(t *testing.T) {
 	}
 	f.checkIn(t, 2, "Grace Hopper", t0.Add(time.Minute))
 	if report := f.verify(t, &first); !report.OK() {
-		t.Fatalf("verify on release N: %+v", report)
+		t.Fatalf("Verify on release N against the chain head of release N-1: report %+v, want OK", report)
 	}
 	second := headOf(t, f.Store)
 	if err := f.Close(); err != nil {
@@ -69,15 +69,15 @@ func TestUpgradeAndRollBack(t *testing.T) {
 	}
 	old.checkIn(t, 3, "Katherine Johnson", t0.Add(2*time.Minute))
 	if err := old.CheckOut(ctx, old.kiosk, id(2), midnight, t0.Add(3*time.Minute)); err != nil {
-		t.Errorf("checking out, on the older release, a visit the newer one checked in: %v", err)
+		t.Errorf("check-out on release N-1 of a visit that release N checked in: %v", err)
 	}
 	if report := old.verify(t, &second); !report.OK() {
-		t.Fatalf("verify after the rollback: %+v", report)
+		t.Fatalf("Verify after the rollback against the chain head of release N: report %+v, want OK", report)
 	}
 	third := headOf(t, old.Store)
 	var hosts int
 	if err := old.read.QueryRow("SELECT COUNT(*) FROM host").Scan(&hosts); err != nil || hosts != 1 {
-		t.Errorf("what release N wrote is gone after the rollback: %d rows, %v", hosts, err)
+		t.Errorf("rows that release N wrote to the host table, counted after the rollback: %d rows, error %v, want 1", hosts, err)
 	}
 
 	// Release N once more, on the night its fix is installed: there is
@@ -87,6 +87,6 @@ func TestUpgradeAndRollBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	if report := old.verify(t, &third); !report.OK() || report.Events != third.Seq {
-		t.Fatalf("verify on release N, the second time: %+v", report)
+		t.Fatalf("Verify after the second upgrade to release N: report %+v, want OK with every event up to the chain head after the rollback", report)
 	}
 }

@@ -12,7 +12,7 @@ import (
 
 // Every icon in the library's manifest can be written into a page, and no
 // icon contains anything the content security policy would block.
-func TestEveryIconOfTheLibrary(t *testing.T) {
+func TestEveryManifestIconIsValid(t *testing.T) {
 	t.Parallel()
 	list, err := os.ReadFile("icons/manifest.json")
 	if err != nil {
@@ -27,34 +27,34 @@ func TestEveryIconOfTheLibrary(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(listed) != 144 || len(drawn) != len(listed) {
-		t.Fatalf("the list names %d icons and the sprite holds %d", len(listed), len(drawn))
+		t.Fatalf("the manifest lists %d icons and the sprite contains %d, want 144 in both", len(listed), len(drawn))
 	}
 	for _, entry := range listed {
 		icon, err := Icon(entry.Name)
 		if err != nil || entry.Symbol != "desk-"+entry.Name {
-			t.Errorf("%s (%s): %v", entry.Name, entry.Symbol, err)
+			t.Errorf("icon %s (symbol %s): Icon returned the error %v, or the symbol is not desk- followed by the name", entry.Name, entry.Symbol, err)
 			continue
 		}
 		drawing := string(icon)
 		if strings.Contains(drawing, "style=") || strings.Contains(drawing, "<script") || strings.Contains(drawing, "href") {
-			t.Errorf("%s holds what a page may not: %s", entry.Name, drawing)
+			t.Errorf("icon %s contains a style attribute, a script or an href: %s", entry.Name, drawing)
 		}
 		if !strings.Contains(drawing, "var(--desk-ink, #122B49)") || !strings.HasSuffix(drawing, "</g></svg>") {
-			t.Errorf("%s is not drawn in the theme's ink: %s", entry.Name, drawing)
+			t.Errorf("icon %s does not use var(--desk-ink, #122B49), or does not end with </g></svg>: %s", entry.Name, drawing)
 		}
 	}
 	if _, err := Icon("no-such-icon"); err == nil {
-		t.Error("an icon the library lacks was returned")
+		t.Error("Icon returned no error for a name that is not in the library")
 	}
 }
 
 // Every icon a template names exists in the library. A missing name would
 // make the page that uses it fail for the first person who opens it.
-func TestEveryIconATemplateNamesIsThere(t *testing.T) {
+func TestTemplateIconsExist(t *testing.T) {
 	t.Parallel()
 	pages, err := fs.Glob(Files, "templates/*.html")
 	if err != nil || len(pages) == 0 {
-		t.Fatalf("the templates: %v, %v", pages, err)
+		t.Fatalf("files that match templates/*.html: %v, error %v, want at least one", pages, err)
 	}
 	named := regexp.MustCompile(`\{\{icon "([^"]+)"\}\}`)
 	for _, page := range pages {
@@ -64,7 +64,7 @@ func TestEveryIconATemplateNamesIsThere(t *testing.T) {
 		}
 		for _, found := range named.FindAllStringSubmatch(string(text), -1) {
 			if _, err := Icon(found[1]); err != nil {
-				t.Errorf("%s: %v", page, err)
+				t.Errorf("%s names an icon that the library does not have: %v", page, err)
 			}
 		}
 	}
@@ -72,11 +72,11 @@ func TestEveryIconATemplateNamesIsThere(t *testing.T) {
 
 // Only the layout shows the result of an action, once for every staff page.
 // A page that printed its own notice would be a second way of doing it.
-func TestOnlyTheLayoutSaysWhatAnActionCameTo(t *testing.T) {
+func TestOnlyLayoutShowsActionResult(t *testing.T) {
 	t.Parallel()
 	pages, err := fs.Glob(Files, "templates/admin_*.html")
 	if err != nil || len(pages) == 0 {
-		t.Fatalf("the templates: %v, %v", pages, err)
+		t.Fatalf("files that match templates/admin_*.html: %v, error %v, want at least one", pages, err)
 	}
 	for _, page := range pages {
 		text, err := Files.ReadFile(page)
@@ -86,7 +86,7 @@ func TestOnlyTheLayoutSaysWhatAnActionCameTo(t *testing.T) {
 		layout := page == "templates/admin_layout.html"
 		for _, notice := range []string{`<p class="problem" role="alert">{{.Problem}}</p>`, `<p class="ok" role="status">{{.Done}}</p>`} {
 			if strings.Contains(string(text), notice) != layout {
-				t.Errorf("%s: %s is the layout's, and only the layout's", page, notice)
+				t.Errorf("%s: the notice %s must be in the layout and in no other template", page, notice)
 			}
 		}
 	}
@@ -99,7 +99,7 @@ func TestOnlyTheLayoutSaysWhatAnActionCameTo(t *testing.T) {
 // with writing it. No line may be wider than 100 characters, so that the
 // budget cannot be met by packing lines. A script that outgrows its budget
 // is a sign of a design problem; the fix is not a higher number.
-func TestTheScriptsKeepToTheirBudgets(t *testing.T) {
+func TestScriptLineBudgets(t *testing.T) {
 	t.Parallel()
 	for name, budget := range map[string]int{"kiosk.js": 320, "admin.js": 110, "device.js": 50} {
 		text, err := Files.ReadFile("static/" + name)
@@ -109,7 +109,7 @@ func TestTheScriptsKeepToTheirBudgets(t *testing.T) {
 		code := 0
 		for i, line := range strings.Split(string(text), "\n") {
 			if len(line) > 100 {
-				t.Errorf("%s line %d is %d characters wide, over 100", name, i+1, len(line))
+				t.Errorf("%s line %d is %d characters wide, over the limit of 100", name, i+1, len(line))
 			}
 			if trimmed := strings.TrimSpace(line); trimmed != "" && !strings.HasPrefix(trimmed, "//") {
 				code++
@@ -121,12 +121,12 @@ func TestTheScriptsKeepToTheirBudgets(t *testing.T) {
 		// The count treats only a line that starts with two slashes as a
 		// comment.
 		if strings.Contains(string(text), "/*") {
-			t.Errorf("%s holds a block comment, which the budget would count as code", name)
+			t.Errorf("%s contains a block comment, which the line budget would count as code", name)
 		}
 		// A module loads nothing from anywhere except the service itself.
 		for _, banned := range []string{"import(", "https://", "http://", "eval(", "innerHTML", "document.write"} {
 			if strings.Contains(string(text), banned) {
-				t.Errorf("%s holds %q", name, banned)
+				t.Errorf("%s contains the forbidden construct %q", name, banned)
 			}
 		}
 	}
@@ -137,11 +137,11 @@ func TestTheScriptsKeepToTheirBudgets(t *testing.T) {
 // paints its background beyond its own edges. That is why the stylesheet
 // sets no color for the half of the page the picture is in, and leaves the
 // browser to center it.
-func TestTheApplicationsDrawings(t *testing.T) {
+func TestSVGDrawingsContainOnlyShapes(t *testing.T) {
 	t.Parallel()
 	drawings, err := fs.Glob(Files, "static/*.svg")
 	if err != nil || len(drawings) != 5 {
-		t.Fatalf("the drawings: %v, %v", drawings, err)
+		t.Fatalf("files that match static/*.svg: %v, error %v, want 5 files", drawings, err)
 	}
 	for _, name := range drawings {
 		text, err := Files.ReadFile(name)
@@ -150,7 +150,7 @@ func TestTheApplicationsDrawings(t *testing.T) {
 		}
 		for _, refused := range []string{"<script", "href", "<image", "<text", "<style", "style=", "<foreignObject", "@import", "data:"} {
 			if strings.Contains(string(text), refused) {
-				t.Errorf("%s holds %q", name, refused)
+				t.Errorf("%s contains %q, which an SVG drawing of the application must not contain", name, refused)
 			}
 		}
 	}
@@ -160,14 +160,14 @@ func TestTheApplicationsDrawings(t *testing.T) {
 	}
 	ground := regexp.MustCompile(`<rect\s+x="-4000"\s+y="-4000"\s+width="8640"\s+height="8840"\s+rx="0"\s+fill="#10283C"`)
 	if strings.Contains(string(picture), "preserveAspectRatio") || !ground.Match(picture) {
-		t.Error("the picture says where it lies in its box, or does not paint its ground past its edges")
+		t.Error("static/bridge-panel.svg sets preserveAspectRatio, or lacks the background rectangle that extends beyond its edges")
 	}
 }
 
 // The stylesheets are written for current browsers, without vendor
 // prefixes, except for the one the design names: the tablet's tap
 // highlight, which no standard property removes.
-func TestTheStylesheetsCarryNoVendorPrefix(t *testing.T) {
+func TestStylesheetsHaveNoVendorPrefixes(t *testing.T) {
 	t.Parallel()
 	prefixed := regexp.MustCompile(`-(?:webkit|moz|ms|o|apple)-[a-z-]+`)
 	for name, allowed := range map[string][]string{"admin.css": nil, "kiosk.css": {"-webkit-tap-highlight-color"}} {
@@ -176,7 +176,7 @@ func TestTheStylesheetsCarryNoVendorPrefix(t *testing.T) {
 			t.Fatal(err)
 		}
 		if found := prefixed.FindAllString(string(text), -1); !slices.Equal(found, allowed) {
-			t.Errorf("%s holds %q, and may hold %q", name, found, allowed)
+			t.Errorf("%s contains the vendor-prefixed names %q, want exactly %q", name, found, allowed)
 		}
 	}
 }

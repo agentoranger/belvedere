@@ -19,7 +19,7 @@ func byName(names ...string) []Person {
 	return list
 }
 
-func TestTheNamesATabletSuggests(t *testing.T) {
+func TestSuggestionsListSitePeopleAndHosts(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -45,7 +45,7 @@ func TestTheNamesATabletSuggests(t *testing.T) {
 		}
 	}
 	if got := suggested("NYC"); len(got) != 0 {
-		t.Errorf("suggested before anything is known: %v", got)
+		t.Errorf("suggestions for NYC before any people or Hosts exist: %v, want none", got)
 	}
 
 	// A site suggests the people the directory lists for it and the enabled
@@ -66,10 +66,10 @@ func TestTheNamesATabletSuggests(t *testing.T) {
 	host("there", false, "STL")
 	host("gone", true, "NYC")
 	if got, want := suggested("NYC"), []string{"alan Turing", "Grace Hopper", "Host both", "Host here"}; !slices.Equal(got, want) {
-		t.Errorf("NYC suggests %v, want %v", got, want)
+		t.Errorf("suggestions for NYC: %v, want %v", got, want)
 	}
 	if got, want := suggested("STL"), []string{"Host both", "Host there", "Katherine Johnson"}; !slices.Equal(got, want) {
-		t.Errorf("STL suggests %v, want %v", got, want)
+		t.Errorf("suggestions for STL: %v, want %v", got, want)
 	}
 
 	// A directory sync replaces the result of the previous sync, for that
@@ -78,16 +78,16 @@ func TestTheNamesATabletSuggests(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, want := suggested("NYC"), []string{"Ada Lovelace", "Host both", "Host here"}; !slices.Equal(got, want) {
-		t.Errorf("after the next read NYC suggests %v, want %v", got, want)
+		t.Errorf("suggestions for NYC after a second directory sync: %v, want %v", got, want)
 	}
 	if err := f.SetSitePeople(ctx, "NYC", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := suggested("NYC"), []string{"Host both", "Host here"}; !slices.Equal(got, want) {
-		t.Errorf("with no group NYC suggests %v, want %v", got, want)
+		t.Errorf("suggestions for NYC after a directory sync that returned no people: %v, want %v", got, want)
 	}
 	if got := suggested("STL"); len(got) != 3 {
-		t.Errorf("STL after NYC's reads: %v", got)
+		t.Errorf("suggestions for STL after the directory syncs of NYC: %v, want 3 names", got)
 	}
 
 	// A site suggests at most a thousand names, however many people it has.
@@ -99,14 +99,14 @@ func TestTheNamesATabletSuggests(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := suggested("NYC"); len(got) != MaxSuggested {
-		t.Errorf("%d names suggested", len(got))
+		t.Errorf("suggestions for a site with more people than MaxSuggested: %d names, want MaxSuggested", len(got))
 	}
 }
 
 // A site's people are the members of its directory groups and the Hosts
 // assigned to it. Each person appears once, with the details from both
 // sources combined.
-func TestTheSitesPeople(t *testing.T) {
+func TestPeopleMergesDirectoryAndHosts(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -119,7 +119,7 @@ func TestTheSitesPeople(t *testing.T) {
 		return list
 	}
 	if got := people("NYC"); len(got) != 0 {
-		t.Errorf("people before anything is known: %+v", got)
+		t.Errorf("people of NYC before any directory sync: %+v, want none", got)
 	}
 
 	// Two people with the same name remain two people, distinguished by
@@ -133,13 +133,13 @@ func TestTheSitesPeople(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, want := people("NYC"), []Person{alan, other, grace}; !slices.Equal(got, want) {
-		t.Errorf("NYC's people: %+v, want %+v", got, want)
+		t.Errorf("people of NYC after the directory sync: %+v, want %+v", got, want)
 	}
 	if got, err := f.Suggestions(ctx, "NYC"); err != nil || !slices.Equal(got, []string{"Alan Turing", "Grace Hopper"}) {
-		t.Errorf("NYC suggests %v, %v", got, err)
+		t.Errorf("suggestions for NYC: %v, error %v, want [Alan Turing Grace Hopper]", got, err)
 	}
 	if grace.Hint() != "Grace@example.com" || other.Hint() != "" || (Person{Mail: "a@example.com"}).Hint() != "a@example.com" {
-		t.Error("what tells two people apart is the user principal name, else the address")
+		t.Error("Hint did not return the user principal name, or the email address when there is no user principal name, or an empty string when there is neither")
 	}
 
 	// A Host assigned to the site is one of its people. A local account
@@ -170,7 +170,7 @@ func TestTheSitesPeople(t *testing.T) {
 		{Key: "pat@example.com", Name: "Pat Host", Mail: "pat.host@example.com", UPN: "pat@example.com", Entra: "oid-pat"},
 	}
 	if got := people("STL"); !slices.Equal(got, want) {
-		t.Errorf("STL's people: %+v, want %+v", got, want)
+		t.Errorf("people of STL with two Hosts assigned: %+v, want %+v", got, want)
 	}
 
 	// A Host who is also in the site's group appears as one person. The name
@@ -181,7 +181,7 @@ func TestTheSitesPeople(t *testing.T) {
 	}
 	want[1].Name = "Patricia Host"
 	if got := people("STL"); !slices.Equal(got, []Person{want[0], want[1]}) {
-		t.Errorf("STL's people with its group: %+v", got)
+		t.Errorf("people of STL with a Host who is also in the site's group: %+v, want Hedy Host and one Patricia Host with the account's details", got)
 	}
 
 	// A disabled Host is not one of the site's people. An address entered
@@ -191,23 +191,23 @@ func TestTheSitesPeople(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := people("STL"); len(got) != 1 || got[0].Name != "Patricia Host" {
-		t.Errorf("STL's people with a Host disabled: %+v", got)
+		t.Errorf("people of STL after a Host was disabled: %+v, want only Patricia Host", got)
 	}
 	if err := f.SetUserMail(ctx, pat.ID, "other@example.com"); !errors.Is(err, ErrNotFound) {
-		t.Errorf("an address entered for a person of a directory: %v", err)
+		t.Errorf("SetUserMail for a directory user: error %v, want ErrNotFound", err)
 	}
 	if err := f.SetUserMail(ctx, local.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	if u, err := f.User(ctx, local.ID); err != nil || u.Mail != "" {
-		t.Errorf("an address taken away: %q, %v", u.Mail, err)
+		t.Errorf("email address of the local user after it was cleared: %q, error %v, want empty", u.Mail, err)
 	}
 }
 
 // In earlier versions a site stored only names. It keeps suggesting those
 // names until the first directory sync of this version replaces them with
 // the site's people.
-func TestASiteKeepsItsNamesUntilTheFirstRead(t *testing.T) {
+func TestSiteKeepsLegacyNamesUntilFirstSync(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	list, err := loadMigrations()
@@ -237,16 +237,16 @@ func TestASiteKeepsItsNamesUntilTheFirstRead(t *testing.T) {
 
 	s := reopen(t, path)
 	if got, err := s.People(ctx, "NYC"); err != nil || !slices.Equal(got, byName("Alan Turing", "Grace Hopper")) {
-		t.Errorf("NYC's people after the update: %+v, %v", got, err)
+		t.Errorf("people of NYC after the migration of a database that stored only names: %+v, error %v, want Alan Turing and Grace Hopper with a name only", got, err)
 	}
 	if got, err := s.Suggestions(ctx, "STL"); err != nil || !slices.Equal(got, []string{"Katherine Johnson"}) {
-		t.Errorf("STL suggests %v, %v", got, err)
+		t.Errorf("suggestions for STL after the migration: %v, error %v, want [Katherine Johnson]", got, err)
 	}
 	grace := Person{Key: "grace@example.com", Name: "Grace Hopper", Mail: "grace@example.com", UPN: "grace@example.com"}
 	if err := s.SetSitePeople(ctx, "NYC", []Person{grace}); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := s.People(ctx, "NYC"); err != nil || !slices.Equal(got, []Person{grace}) {
-		t.Errorf("NYC's people after the first read: %+v, %v", got, err)
+		t.Errorf("people of NYC after the first directory sync: %+v, error %v, want only Grace Hopper with her details", got, err)
 	}
 }

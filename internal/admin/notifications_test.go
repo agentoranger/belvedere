@@ -18,7 +18,7 @@ import (
 
 // An Administrator configures email delivery and sends a test email to
 // verify it, through an SMTP server and through Microsoft 365.
-func TestMessagesLeaveAsTheNotificationsPageSays(t *testing.T) {
+func TestNotificationsPageEmailDelivery(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -35,14 +35,14 @@ func TestMessagesLeaveAsTheNotificationsPageSays(t *testing.T) {
 	for _, want := range []string{"<h1>Notifications</h1>", `href="/admin/notifications"`, `<option value="">Disabled</option>`, `<option value="graph">Microsoft 365 (Microsoft Graph)</option>`,
 		`name="smtp_port" value=""`, "Email is disabled. Select a delivery method and save to send a test email.", "Exchange Online role <code>Application Mail.Send</code>, this mailbox only."} {
 		if !strings.Contains(page, want) {
-			t.Errorf("the page of a new installation lacks %q", want)
+			t.Errorf("the Notifications page of a new installation does not contain %q", want)
 		}
 	}
 	if strings.Contains(page, "/admin/notifications/test") || strings.Contains(page, "A password is saved") {
-		t.Errorf("the page of a new installation offers a test: %s", page)
+		t.Errorf("the Notifications page of a new installation offers a test email or reports a saved password: %s", page)
 	}
 	if code, body := post("/admin/notifications/test", url.Values{"to": {"sam@example.com"}}); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Email is disabled. Select a delivery method and save.`) {
-		t.Errorf("a test while email is off: %d", code)
+		t.Errorf("sending a test email while email is disabled: status %d; want 400 and the alert \"Email is disabled. Select a delivery method and save.\"", code)
 	}
 
 	// Every field must be complete and valid, and a rejected form is
@@ -50,11 +50,11 @@ func TestMessagesLeaveAsTheNotificationsPageSays(t *testing.T) {
 	code, body := post("/admin/notifications", url.Values{"way": {"smtp"}, "from": {"nobody"}, "smtp_host": {"mail.example.com"}, "smtp_port": {"twenty-five"}})
 	if code != http.StatusBadRequest || !strings.Contains(body, `role="alert">From address is required`) || !strings.Contains(body, `name="from" value="nobody"`) ||
 		!strings.Contains(body, `<option value="smtp" selected>`) || f.mail.On() {
-		t.Errorf("an address that is none: %d %s", code, body)
+		t.Errorf("saving an invalid From address: status %d, body %s; want 400, the alert \"From address is required\", the form as it was sent, and email still off", code, body)
 	}
 	if code, body := post("/admin/notifications", url.Values{"way": {"smtp"}, "from": {"visitors@example.com"}, "smtp_host": {"mail.example.com"}, "smtp_port": {"twenty-five"}}); code != http.StatusBadRequest ||
 		!strings.Contains(body, "SMTP: Port must be between 1 and 65535.") {
-		t.Errorf("a port that is no number: %d", code)
+		t.Errorf("saving an SMTP port that is not a number: status %d; want 400 and \"SMTP: Port must be between 1 and 65535.\"", code)
 	}
 
 	// Messages use the organization's name, accent color and logo.
@@ -83,25 +83,25 @@ func TestMessagesLeaveAsTheNotificationsPageSays(t *testing.T) {
 	for _, want := range []string{`role="status">Settings saved. Send a test email to verify delivery.`, `name="from" value="visitors@example.com"`, `name="smtp_port" value="` + strconv.Itoa(server.Port()) + `"`,
 		"A password is saved. Leave blank to keep it.", "Trusted CA certificates: a mail server (expires", `action="/admin/notifications/test"`, `name="smtp_user" value="relay"`} {
 		if !strings.Contains(body, want) {
-			t.Errorf("the saved page lacks %q", want)
+			t.Errorf("the page after the SMTP settings were saved does not contain %q", want)
 		}
 	}
 	if code != http.StatusOK || strings.Contains(body, "the relay's password") || strings.Contains(body, "the relay&#39;s password") {
-		t.Fatalf("the save: %d %s", code, body)
+		t.Fatalf("saving the SMTP settings: status %d, body %s; want 200 and a page that does not contain the SMTP password", code, body)
 	}
 	code, body = post("/admin/notifications/test", url.Values{"to": {"sam@example.com"}})
 	if code != http.StatusOK || !strings.Contains(body, `role="status">Test email sent to sam@example.com.`) || !strings.Contains(body, `name="to" value="sam@example.com"`) {
-		t.Fatalf("the test message: %d %s", code, body)
+		t.Fatalf("sending a test email through SMTP: status %d, body %s; want 200, the status \"Test email sent to sam@example.com.\" and the recipient in the form", code, body)
 	}
 	took := server.Messages()
 	if len(took) != 1 || took[0].From != "visitors@example.com" || took[0].To[0] != "sam@example.com" || !took[0].Secure || took[0].Account != "relay" {
-		t.Fatalf("the server took %+v", took)
+		t.Fatalf("the SMTP server received %+v; want one message from visitors@example.com to sam@example.com, over TLS, authenticated as \"relay\"", took)
 	}
 	message := string(took[0].Data)
 	for _, want := range []string{`From: "Acme Works" <visitors@example.com>`, "Subject: Test email from Belvedere", "Auto-Submitted: auto-generated", "Email delivery is working", "Sent automatically by Belvedere for Acme Works.",
 		`bgcolor=3D"#265DFA"`, "Content-Type: image/png", `width=3D"120" height=3D"40"`} {
 		if !strings.Contains(message, want) {
-			t.Errorf("the message lacks %q", want)
+			t.Errorf("the test email does not contain %q", want)
 		}
 	}
 
@@ -110,19 +110,19 @@ func TestMessagesLeaveAsTheNotificationsPageSays(t *testing.T) {
 	server.Refuse("sam@example.com", "550 5.1.1 User unknown")
 	code, body = post("/admin/notifications/test", url.Values{"to": {"sam@example.com"}})
 	if code != http.StatusBadRequest || !strings.Contains(body, `role="alert">The SMTP server rejected the recipient. Server response: 550 5.1.1 User unknown`) {
-		t.Errorf("a recipient the server refuses: %d %s", code, body)
+		t.Errorf("sending a test email to a recipient that the SMTP server rejects: status %d, body %s; want 400 and the alert with the server response", code, body)
 	}
 	if code, body := post("/admin/notifications/test", url.Values{"to": {"sam at example"}}); code != http.StatusBadRequest || !strings.Contains(body, "Invalid email address.") {
-		t.Errorf("what is no address: %d", code)
+		t.Errorf("sending a test email to an invalid address: status %d; want 400 and \"Invalid email address.\"", code)
 	}
 	if logs := f.logs.String(); strings.Contains(logs, "sam@example.com") || strings.Contains(logs, "the relay's password") || !strings.Contains(logs, "the message was refused (550)") ||
 		!strings.Contains(logs, `"notifications":"test message"`) {
-		t.Errorf("the log: %s", logs)
+		t.Errorf("the log must contain \"the message was refused (550)\" and \"notifications\":\"test message\", and neither the recipient's address nor the SMTP password: %s", logs)
 	}
 	// An unreachable server fails every message.
 	server.Close()
 	if code, body := post("/admin/notifications/test", url.Values{"to": {"sam@example.com"}}); code != http.StatusBadGateway || !strings.Contains(body, `role="alert">The SMTP server did not respond.`) {
-		t.Errorf("a server that is not there: %d", code)
+		t.Errorf("sending a test email to an SMTP server that is down: status %d; want 502 and the alert \"The SMTP server did not respond.\"", code)
 	}
 
 	// Without encryption the page shows a warning for as long as the
@@ -130,47 +130,47 @@ func TestMessagesLeaveAsTheNotificationsPageSays(t *testing.T) {
 	plain := url.Values{"way": {"smtp"}, "from": {"visitors@example.com"}, "smtp_host": {"mail.example.com"}, "smtp_security": {"plain"}}
 	if code, body := post("/admin/notifications", plain); code != http.StatusOK || !strings.Contains(body, `<p class="problem">Not encrypted.`) || !strings.Contains(body, `name="smtp_port" value=""`) ||
 		strings.Contains(body, "A password is saved") {
-		t.Errorf("SMTP without encryption: %d %s", code, body)
+		t.Errorf("saving SMTP without encryption: status %d, body %s; want 200, the warning \"Not encrypted.\", an empty port field and no saved password", code, body)
 	}
 	plain.Set("smtp_user", "relay")
 	if code, body := post("/admin/notifications", plain); code != http.StatusBadRequest || !strings.Contains(body, "SMTP: Authentication requires encryption.") {
-		t.Errorf("an account without encryption: %d", code)
+		t.Errorf("saving an SMTP user name without encryption: status %d; want 400 and \"SMTP: Authentication requires encryption.\"", code)
 	}
 
 	// Through Microsoft 365: sent as the one mailbox that the registration
 	// has access to.
 	f.provider.Mailboxes = map[string]bool{"visitors@example.com": true}
 	if code, body := post("/admin/notifications", url.Values{"way": {"graph"}, "from": {"visitors@example.com"}}); code != http.StatusOK || !strings.Contains(body, `<option value="graph" selected>`) {
-		t.Fatalf("through Microsoft 365: %d %s", code, body)
+		t.Fatalf("selecting Microsoft 365 delivery: status %d, body %s; want 200 and the graph option selected", code, body)
 	}
 	if code, body := post("/admin/notifications/test", url.Values{"to": {"sam@example.com"}}); code != http.StatusOK || !strings.Contains(body, "Test email sent to sam@example.com.") {
-		t.Fatalf("the test message through Microsoft 365: %d %s", code, body)
+		t.Fatalf("sending a test email through Microsoft 365: status %d, body %s; want 200 and \"Test email sent to sam@example.com.\"", code, body)
 	}
 	if sent := f.provider.Mail(); len(sent) != 1 || sent[0].Mailbox != "visitors@example.com" || sent[0].To != "sam@example.com" || !bytes.Contains(sent[0].Message, []byte("Subject: Test email from Belvedere\r\n")) {
-		t.Errorf("Exchange Online took %+v", sent)
+		t.Errorf("Exchange Online received %+v; want one test email from the mailbox visitors@example.com to sam@example.com", sent)
 	}
 	f.provider.Mailboxes["visitors@example.com"] = false
 	if code, body := post("/admin/notifications/test", url.Values{"to": {"sam@example.com"}}); code != http.StatusBadGateway ||
 		!strings.Contains(body, "Microsoft Graph denied sending as visitors@example.com. The app registration requires the Exchange Online application role Application Mail.Send for this mailbox") {
-		t.Errorf("a mailbox without the role: %d %s", code, body)
+		t.Errorf("sending a test email from a mailbox without the Exchange Online role: status %d, body %s; want 502 and the message that Microsoft Graph denied sending as visitors@example.com", code, body)
 	}
 }
 
 // Email through Microsoft 365 requires the app registration.
-func TestEmailThroughMicrosoft365NeedsTheRegistration(t *testing.T) {
+func TestGraphEmailRequiresAppRegistration(t *testing.T) {
 	t.Parallel()
 	f := install(t, false)
 	f.local("boss", store.RoleAdministrator)
 	w := f.request("POST", "/admin/notifications", f.as("boss"), url.Values{"way": {"graph"}, "from": {"visitors@example.com"}})
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "The Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page before selecting Microsoft 365 delivery.") || f.mail.On() {
-		t.Errorf("email through a registration that is not set up: %d %s", w.Code, w.Body)
+		t.Errorf("selecting Microsoft 365 delivery without an app registration: status %d, body %s; want 400, the message that the app registration is not configured, and email still off", w.Code, w.Body)
 	}
 }
 
 // When a registration holds the Microsoft Graph permission to send as every
 // mailbox (Mail.Send), the page shows what that permission covers and marks
 // it for removal, because email here uses the Exchange Online role instead.
-func TestThePermissionToSendAsEveryoneIsTooMuch(t *testing.T) {
+func TestMailSendPermissionIsMarkedForRemoval(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
@@ -179,7 +179,7 @@ func TestThePermissionToSendAsEveryoneIsTooMuch(t *testing.T) {
 	for _, want := range []string{"<td><code>Mail.Send</code></td>", "<td>Not used</td>", "<td>Every mailbox in the tenant</td>",
 		`<span class="tag off">Remove</span>`} {
 		if !strings.Contains(w.Body.String(), want) {
-			t.Errorf("the page lacks %q: %s", want, w.Body)
+			t.Errorf("the response to POST /admin/m365/check does not contain %q: %s", want, w.Body)
 		}
 	}
 }

@@ -19,26 +19,26 @@ func TestLimiter(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	for i := range 3 {
 		if !l.Allow("a", now.Add(time.Duration(i)*time.Second)) {
-			t.Fatalf("event %d refused", i+1)
+			t.Fatalf("event %d was rejected, want the first 3 events in the window allowed", i+1)
 		}
 	}
 	if l.Allow("a", now.Add(3*time.Second)) {
 		t.Error("the fourth event in the window was allowed")
 	}
 	if !l.Allow("b", now.Add(3*time.Second)) {
-		t.Error("another key was refused")
+		t.Error("an event for another key was rejected")
 	}
 	// The window slides: the first event leaves it after a minute, and the
 	// rejected event was never counted in it.
 	if !l.Allow("a", now.Add(time.Minute)) {
-		t.Error("refused after the first event left the window")
+		t.Error("an event was rejected after the first event left the window")
 	}
 	if l.Allow("a", now.Add(time.Minute)) {
-		t.Error("allowed while the window is full again")
+		t.Error("an event was allowed while the window is full again")
 	}
 }
 
-func TestLimiterForgetsQuietKeys(t *testing.T) {
+func TestLimiterDropsIdleKeys(t *testing.T) {
 	t.Parallel()
 	l := NewLimiter(1, time.Minute)
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
@@ -47,7 +47,7 @@ func TestLimiterForgetsQuietKeys(t *testing.T) {
 	}
 	l.Allow("late", now.Add(2*time.Minute))
 	if len(l.seen) > 2 {
-		t.Errorf("%d keys kept", len(l.seen))
+		t.Errorf("the limiter keeps %d keys after the window passed, want at most 2", len(l.seen))
 	}
 }
 
@@ -66,7 +66,7 @@ func TestClientAddr(t *testing.T) {
 			r.Header.Set("X-Forwarded-For", tt.forwarded)
 		}
 		if got := ClientAddr(r); got != tt.want {
-			t.Errorf("forwarded %q, remote %q: %q", tt.forwarded, tt.remote, got)
+			t.Errorf("X-Forwarded-For %q, RemoteAddr %q: ClientAddr returned %q", tt.forwarded, tt.remote, got)
 		}
 	}
 }
@@ -93,7 +93,7 @@ func TestHealth(t *testing.T) {
 
 	code, s := get()
 	if code != 200 || s.Status != "ok" || s.Version != h.Version || s.NDA != 3 || s.Alerts == nil || len(s.Alerts) != 0 {
-		t.Errorf("healthy: %d %+v", code, s)
+		t.Errorf("healthy service: status %d, body %+v, want 200 with the status ok, the version, NDA 3 and an empty alerts list", code, s)
 	}
 
 	alerts.Set(UpdateFailed, true)
@@ -102,16 +102,16 @@ func TestHealth(t *testing.T) {
 	alerts.Set(BackupFailed, false)
 	code, s = get()
 	if code != 200 || s.Status != "degraded" || strings.Join(s.Alerts, ",") != "chain_broken,update_failed" {
-		t.Errorf("with alerts: %d %+v", code, s)
+		t.Errorf("with two alerts set: status %d, body %+v, want 200 with the status degraded and the alerts chain_broken,update_failed", code, s)
 	}
 
 	broken = errors.New("disk full")
 	if code, s = get(); code != 503 || s.Status != "degraded" {
-		t.Errorf("not writable: %d %+v", code, s)
+		t.Errorf("with a database that is not writable: status %d, body %+v, want 503 with the status degraded", code, s)
 	}
 }
 
-func TestStaticIsImmutableUnderItsVersion(t *testing.T) {
+func TestStaticFilesAreImmutableUnderVersion(t *testing.T) {
 	t.Parallel()
 	files := fstest.MapFS{"kiosk.js": {Data: []byte("export {}")}}
 	mux := http.NewServeMux()
@@ -127,16 +127,16 @@ func TestStaticIsImmutableUnderItsVersion(t *testing.T) {
 	if w.Code != 200 || w.Body.String() != "export {}" ||
 		w.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" ||
 		!strings.Contains(w.Header().Get("Content-Type"), "javascript") {
-		t.Errorf("the file: %d %v", w.Code, w.Header())
+		t.Errorf("GET /static/v1.2.3/kiosk.js: status %d, headers %v, want 200, the file's content, an immutable Cache-Control and a JavaScript Content-Type", w.Code, w.Header())
 	}
 	for _, path := range []string{"/static/v1.2.2/kiosk.js", "/static/v1.2.3/nothing.js", "/static/v1.2.3/", "/static/v1.2.3/%2F%2F", "/static/v1.2.3/kiosk.js%2F"} {
 		if w := get(path); w.Code != 404 {
-			t.Errorf("%s: %d", path, w.Code)
+			t.Errorf("GET %s: status %d, want 404", path, w.Code)
 		}
 	}
 }
 
-func TestTheLogNamesTheRouteAndNeverTheURL(t *testing.T) {
+func TestRequestLogRecordsRouteNotURL(t *testing.T) {
 	t.Parallel()
 	var out strings.Builder
 	mux := http.NewServeMux()
@@ -151,7 +151,7 @@ func TestTheLogNamesTheRouteAndNeverTheURL(t *testing.T) {
 
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	if len(lines) != 1 {
-		t.Fatalf("%d lines, want one (a healthy health check is not logged at info): %s", len(lines), out.String())
+		t.Fatalf("%d log lines, want 1 (a successful health check is not logged at info level): %s", len(lines), out.String())
 	}
 	var line map[string]any
 	if err := json.Unmarshal([]byte(lines[0]), &line); err != nil {
@@ -159,14 +159,14 @@ func TestTheLogNamesTheRouteAndNeverTheURL(t *testing.T) {
 	}
 	if line["route"] != "GET /admin/visits" || line["status"] != float64(418) || line["admin"] != "admin@example.com" ||
 		line["request"] == "" || line["duration"] == nil {
-		t.Errorf("line: %v", line)
+		t.Errorf("the log line is %v, want the route GET /admin/visits, the status 418, the admin attribute, a request id and a duration", line)
 	}
 	if strings.Contains(out.String(), "Jane") {
-		t.Errorf("the log holds the query: %s", out.String())
+		t.Errorf("the log contains the query string: %s", out.String())
 	}
 }
 
-func TestABodyOverItsLimitIsCutOff(t *testing.T) {
+func TestRequestBodyOverLimitIsRejected(t *testing.T) {
 	t.Parallel()
 	read := func(w http.ResponseWriter, r *http.Request) {
 		buffer := make([]byte, 1<<20)
@@ -194,15 +194,15 @@ func TestABodyOverItsLimitIsCutOff(t *testing.T) {
 		return w.Code
 	}
 	if code := post("/small", MaxBody); code != 200 {
-		t.Errorf("a body at the limit: %d", code)
+		t.Errorf("a body at the default limit: status %d, want 200", code)
 	}
 	if code := post("/small", MaxBody+1); code != 413 {
-		t.Errorf("a body over the limit: %d", code)
+		t.Errorf("a body over the default limit: status %d, want 413", code)
 	}
 	if code := post("/large", MaxBody+1); code != 200 {
-		t.Errorf("a route with a limit of its own: %d", code)
+		t.Errorf("a body over the default limit on a route with its own limit: status %d, want 200", code)
 	}
 	if code := post("/large", 1<<20+1); code != 413 {
-		t.Errorf("over that route's own limit: %d", code)
+		t.Errorf("a body over that route's own limit: status %d, want 413", code)
 	}
 }

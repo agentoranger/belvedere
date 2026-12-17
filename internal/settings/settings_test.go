@@ -28,19 +28,19 @@ func load(t *testing.T) (*Live, *store.Store) {
 	return live, db
 }
 
-func TestANewInstallationHasNothingSetAndSaysSo(t *testing.T) {
+func TestNewInstallationUsesDefaults(t *testing.T) {
 	t.Parallel()
 	live, _ := load(t)
 	now := live.Get()
 	if len(now.Sites) != 0 || now.Organization != "" || now.Address != nil || now.Retention != 0 || now.Mode != web.ModeLight || now.Theme != web.DefaultTheme() {
-		t.Errorf("a new installation: %+v", now)
+		t.Errorf("settings of a new installation: %+v, want no sites, no organization, no address, no retention, light mode and the default theme", now)
 	}
 	if now.Zone() != time.UTC || now.Headline() != "Belvedere" || now.Callback() != "" || now.RetentionDays() != 0 || now.Look == "" {
-		t.Errorf("what stands in for what is not set: %v %q %q %d %q", now.Zone(), now.Headline(), now.Callback(), now.RetentionDays(), now.Look)
+		t.Errorf("defaults of a new installation: zone %v, headline %q, callback %q, retention days %d, stylesheet name (Look) %q, want UTC, \"Belvedere\", \"\", 0 and a name that is not empty", now.Zone(), now.Headline(), now.Callback(), now.RetentionDays(), now.Look)
 	}
 }
 
-func TestAChangeIsReadBack(t *testing.T) {
+func TestSavedSettingsAreReadBack(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	live, db := load(t)
@@ -59,20 +59,20 @@ func TestAChangeIsReadBack(t *testing.T) {
 	// A settings snapshot never changes: a reader that holds one keeps
 	// using it unchanged.
 	if len(before.Sites) != 0 || before.Organization != "" {
-		t.Errorf("the settings a reader held were changed under it: %+v", before)
+		t.Errorf("the settings snapshot taken before the saves has changed: %+v", before)
 	}
 	nyc, _ := now.Site("NYC")
 	stl, _ := now.Site("STL")
 	if nyc.Label() != "NYC" || stl.Label() != "Saint Louis (STL)" || stl.Zone.String() != "America/Chicago" || now.Zone().String() != "America/New_York" {
-		t.Errorf("the sites: %+v %+v", nyc, stl)
+		t.Errorf("sites after SaveSite: NYC %+v, STL %+v, want the labels \"NYC\" and \"Saint Louis (STL)\", the zone America/Chicago for STL and America/New_York from Zone()", nyc, stl)
 	}
 	if now.Headline() != "Example Aerospace" || now.Callback() != "https://visitor.example.com/admin/callback" || now.Retention != 90*24*time.Hour {
-		t.Errorf("the settings: %+v", now)
+		t.Errorf("settings after SaveGeneral: %+v, want the headline Example Aerospace, the callback https://visitor.example.com/admin/callback and a retention of 90 days", now)
 	}
 	// A site's day starts at its own midnight.
 	noon := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
 	if got := stl.Midnight(noon).UTC(); got != time.Date(2026, 12, 10, 6, 0, 0, 0, time.UTC) {
-		t.Errorf("midnight at STL: %v", got)
+		t.Errorf("Midnight at STL for 2026-12-10 17:00 UTC: %v, want 2026-12-10 06:00 UTC", got)
 	}
 	// Havana's clock jumps from midnight to 1:00 on the day daylight saving
 	// time starts. The date is still that day, and the day starts at 1:00.
@@ -82,16 +82,16 @@ func TestAChangeIsReadBack(t *testing.T) {
 	}
 	skipped := Site{Code: "HAV", Zone: havana}
 	if got := skipped.Day(time.Date(2026, 3, 8, 12, 0, 0, 0, time.UTC)); got != "2026-03-08" {
-		t.Errorf("the day at a site whose clock skipped midnight: %s", got)
+		t.Errorf("Day at a site whose clock skips midnight (America/Havana on 2026-03-08): %s, want 2026-03-08", got)
 	}
 	if got := skipped.Midnight(time.Date(2026, 3, 8, 12, 0, 0, 0, time.UTC)).UTC(); got != time.Date(2026, 3, 8, 5, 0, 0, 0, time.UTC) {
-		t.Errorf("the start of the day at a site whose clock skipped midnight: %v", got)
+		t.Errorf("Midnight at a site whose clock skips midnight (America/Havana on 2026-03-08): %v, want 2026-03-08 05:00 UTC", got)
 	}
 	if got := skipped.Midnight(time.Date(2026, 3, 9, 12, 0, 0, 0, time.UTC)).UTC(); got != time.Date(2026, 3, 9, 4, 0, 0, 0, time.UTC) {
-		t.Errorf("the start of the day after: %v", got)
+		t.Errorf("Midnight at the same site on the next day, 2026-03-09: %v, want 2026-03-09 04:00 UTC", got)
 	}
 	if got := stl.Day(noon); got != "2026-12-10" {
-		t.Errorf("the day at STL: %s", got)
+		t.Errorf("Day at STL for 2026-12-10 17:00 UTC: %s, want 2026-12-10", got)
 	}
 
 	// The stylesheets' name changes when something a page shows changes,
@@ -101,13 +101,13 @@ func TestAChangeIsReadBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	if live.Get().Look != look {
-		t.Error("the look's name changed with the retention period")
+		t.Error("the stylesheet name (Look) changed when only the retention period changed")
 	}
 	if err := live.SaveTheme(ctx, web.Presets[2].Theme); err != nil {
 		t.Fatal(err)
 	}
 	if live.Get().Look == look || live.Get().Theme != web.Presets[2].Theme {
-		t.Error("the look's name did not change with the theme")
+		t.Error("after SaveTheme the stylesheet name (Look) is unchanged, or the theme was not saved")
 	}
 	// The mode is a separate setting: saving the mode leaves the theme
 	// unchanged, and saving the theme leaves the mode unchanged.
@@ -116,7 +116,7 @@ func TestAChangeIsReadBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	if now := live.Get(); now.Mode != web.ModeDark || now.Theme != web.Presets[1].Theme || now.Look == look || !strings.HasPrefix(now.CSS(), ":root{color-scheme:dark;") {
-		t.Errorf("the mode is %q and the theme %+v", now.Mode, now.Theme)
+		t.Errorf("after SaveMode and SaveTheme: mode %q, theme %+v, want dark mode, the saved theme, a new stylesheet name (Look) and CSS that starts with :root{color-scheme:dark;", now.Mode, now.Theme)
 	}
 
 	// A restart reads the same settings.
@@ -125,51 +125,51 @@ func TestAChangeIsReadBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	if a, b := again.Get(), live.Get(); a.Look != b.Look || a.Organization != b.Organization || len(a.Sites) != 2 || a.Address.String() != b.Address.String() || a.Retention != b.Retention {
-		t.Errorf("read again: %+v", a)
+		t.Errorf("settings loaded again from the database: %+v, want the same values as the live settings and 2 sites", a)
 	}
 	if other, err := Load(ctx, db, "v1.2.4"); err != nil || other.Get().Look == live.Get().Look {
-		t.Errorf("another build has the same name for its stylesheets: %v", err)
+		t.Errorf("Load with the version v1.2.4: error %v, want no error and a stylesheet name (Look) that differs from the one of v1.2.3", err)
 	}
 }
 
-func TestWhatCannotBeASettingIsAProblemInWords(t *testing.T) {
+func TestInvalidSettingsReturnProblem(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	live, db := load(t)
 	problems := map[string]error{
-		"a code in small letters": live.SaveSite(ctx, "nyc", "", "America/New_York", ""),
-		"a code of one letter":    live.SaveSite(ctx, "P", "", "America/New_York", ""),
-		"a code of nine":          live.SaveSite(ctx, "NEWYORKNY", "", "America/New_York", ""),
-		"a code with a quote":     live.SaveSite(ctx, `P"H`, "", "America/New_York", ""),
-		"no zone":                 live.SaveSite(ctx, "NYC", "", "", ""),
-		"the server's own zone":   live.SaveSite(ctx, "NYC", "", "Local", ""),
-		"a zone that is none":     live.SaveSite(ctx, "NYC", "", "America/Gotham", ""),
-		"a long name":             live.SaveSite(ctx, "NYC", strings.Repeat("n", MaxName+1), "UTC", ""),
-		"a name with a bell":      live.SaveSite(ctx, "NYC", "New\aYork", "UTC", ""),
-		"a name that is no text":  live.SaveGeneral(ctx, "Example\xff", "", ""),
-		"a welcome with a bell":   live.SaveWelcome(ctx, "Wel\acome"),
-		"a heading with a bell":   live.SaveHeading(ctx, "Agree\ament"),
-		"an address over http":    live.SaveGeneral(ctx, "", "http://visitor.example.com", ""),
-		"an address with a path":  live.SaveGeneral(ctx, "", "https://visitor.example.com/desk", ""),
-		"an address with a user":  live.SaveGeneral(ctx, "", "https://admin@visitor.example.com", ""),
-		"an address with a query": live.SaveGeneral(ctx, "", "https://visitor.example.com?x=1", ""),
-		"no days":                 live.SaveGeneral(ctx, "", "", "0"),
-		"days in words":           live.SaveGeneral(ctx, "", "", "a year"),
-		"too many days":           live.SaveGeneral(ctx, "", "", "36501"),
-		"a mode that is none":     live.SaveMode(ctx, "sepia"),
-		"a theme nobody can read": live.SaveTheme(ctx, web.Theme{Light: web.Palette{Ink: "#FFFFFF", Accent: "#265DFA", Surface: "#FFFFFF"}, Dark: web.DefaultTheme().Dark, Tint: 15, Corners: "soft", Icons: "duotone"}),
+		"a site code in lower case":                    live.SaveSite(ctx, "nyc", "", "America/New_York", ""),
+		"a site code of one letter":                    live.SaveSite(ctx, "P", "", "America/New_York", ""),
+		"a site code of nine letters":                  live.SaveSite(ctx, "NEWYORKNY", "", "America/New_York", ""),
+		"a site code with a quotation mark":            live.SaveSite(ctx, `P"H`, "", "America/New_York", ""),
+		"an empty time zone":                           live.SaveSite(ctx, "NYC", "", "", ""),
+		"the time zone Local":                          live.SaveSite(ctx, "NYC", "", "Local", ""),
+		"an unknown time zone":                         live.SaveSite(ctx, "NYC", "", "America/Gotham", ""),
+		"a site name longer than MaxName":              live.SaveSite(ctx, "NYC", strings.Repeat("n", MaxName+1), "UTC", ""),
+		"a site name with a control character":         live.SaveSite(ctx, "NYC", "New\aYork", "UTC", ""),
+		"an organization name that is not valid UTF-8": live.SaveGeneral(ctx, "Example\xff", "", ""),
+		"a welcome message with a control character":   live.SaveWelcome(ctx, "Wel\acome"),
+		"a heading with a control character":           live.SaveHeading(ctx, "Agree\ament"),
+		"a public address with the http scheme":        live.SaveGeneral(ctx, "", "http://visitor.example.com", ""),
+		"a public address with a path":                 live.SaveGeneral(ctx, "", "https://visitor.example.com/desk", ""),
+		"a public address with a user name":            live.SaveGeneral(ctx, "", "https://admin@visitor.example.com", ""),
+		"a public address with a query":                live.SaveGeneral(ctx, "", "https://visitor.example.com?x=1", ""),
+		"a retention period of 0 days":                 live.SaveGeneral(ctx, "", "", "0"),
+		"a retention period that is not a number":      live.SaveGeneral(ctx, "", "", "a year"),
+		"a retention period of 36501 days":             live.SaveGeneral(ctx, "", "", "36501"),
+		"an unknown mode":                              live.SaveMode(ctx, "sepia"),
+		"a theme with ink and surface of one color":    live.SaveTheme(ctx, web.Theme{Light: web.Palette{Ink: "#FFFFFF", Accent: "#265DFA", Surface: "#FFFFFF"}, Dark: web.DefaultTheme().Dark, Tint: 15, Corners: "soft", Icons: "duotone"}),
 	}
 	for name, err := range problems {
 		var problem Problem
 		if !errors.As(err, &problem) || !strings.HasSuffix(string(problem), ".") {
-			t.Errorf("%s: %v", name, err)
+			t.Errorf("saving %s: error %v, want a Problem whose text ends with a period", name, err)
 		}
 	}
 	if sites, _ := db.Sites(ctx); len(sites) != 0 {
-		t.Errorf("a refused site was stored: %v", sites)
+		t.Errorf("sites stored after the rejected saves: %v, want none", sites)
 	}
 	if stored, _ := db.Settings(ctx); len(stored) != 0 {
-		t.Errorf("a refused setting was stored: %v", stored)
+		t.Errorf("settings stored after the rejected saves: %v, want none", stored)
 	}
 
 	// The limit is fifty sites.
@@ -180,14 +180,14 @@ func TestWhatCannotBeASettingIsAProblemInWords(t *testing.T) {
 	}
 	var problem Problem
 	if err := live.SaveSite(ctx, "ONEMORE", "", "UTC", ""); !errors.As(err, &problem) {
-		t.Errorf("a site past the limit: %v", err)
+		t.Errorf("saving a new site when MaxSites sites exist: error %v, want a Problem", err)
 	}
 	if err := live.SaveSite(ctx, "S00", "Renamed", "UTC", ""); err != nil {
-		t.Errorf("renaming a site at the limit: %v", err)
+		t.Errorf("renaming an existing site when MaxSites sites exist: %v", err)
 	}
 }
 
-func TestAStoredValueThatIsNoLongerValidGivesWay(t *testing.T) {
+func TestLoadReplacesInvalidStoredValuesWithDefaults(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	_, db := load(t)
@@ -203,14 +203,14 @@ func TestAStoredValueThatIsNoLongerValidGivesWay(t *testing.T) {
 	}
 	now := again.Get()
 	if site, ok := now.Site("OLD"); !ok || site.Zone != time.UTC {
-		t.Errorf("a site whose zone is not known: %+v", site)
+		t.Errorf("site stored with the unknown time zone Mars/Olympus: %+v, want the site loaded with the zone UTC", site)
 	}
 	if now.Theme != web.DefaultTheme() || now.Address != nil || now.Retention != 0 {
-		t.Errorf("stored values that are not valid were taken: %+v", now)
+		t.Errorf("settings loaded from invalid stored values: %+v, want the default theme, no address and no retention", now)
 	}
 }
 
-func TestTheSettingsFileSeedsWhatIsNotSet(t *testing.T) {
+func TestSeedSetsOnlyUnsetValues(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	live, _ := load(t)
@@ -218,7 +218,7 @@ func TestTheSettingsFileSeedsWhatIsNotSet(t *testing.T) {
 		return func(key string) string { return values[key] }
 	}
 	if took, wrong := live.Seed(ctx, env(nil)); len(took) != 0 || len(wrong) != 0 {
-		t.Errorf("no file: took %v, %v", took, wrong)
+		t.Errorf("Seed without any values: applied %v, errors %v, want neither", took, wrong)
 	}
 
 	took, wrong := live.Seed(ctx, env(map[string]string{
@@ -227,16 +227,16 @@ func TestTheSettingsFileSeedsWhatIsNotSet(t *testing.T) {
 		"VISITOR_RETENTION_DAYS": " 365 ",
 	}))
 	if strings.Join(took, ", ") != "site NYC, site ANX, the retention period" || len(wrong) != 3 {
-		t.Errorf("took %v, and not %v", took, wrong)
+		t.Errorf("Seed: applied %v, errors %v, want site NYC, site ANX and the retention period applied, and 3 errors", took, wrong)
 	}
 	for i, want := range []string{"VISITOR_SITES", "VISITOR_SITES", "VISITOR_BASE_URL"} {
 		if i < len(wrong) && !strings.Contains(wrong[i].Error(), want) {
-			t.Errorf("the error %v does not name %s", wrong[i], want)
+			t.Errorf("the Seed error %v does not name the variable %s", wrong[i], want)
 		}
 	}
 	now := live.Get()
 	if len(now.Sites) != 2 || now.Address != nil || now.RetentionDays() != 365 {
-		t.Errorf("after the seed: %+v", now)
+		t.Errorf("settings after Seed: %+v, want 2 sites, no address and a retention of 365 days", now)
 	}
 
 	// A value that is already set belongs to the Administrator: the file
@@ -252,7 +252,7 @@ func TestTheSettingsFileSeedsWhatIsNotSet(t *testing.T) {
 	now = live.Get()
 	if strings.Join(took, ", ") != "the public address" || len(wrong) != 0 || len(now.Sites) != 2 || now.RetentionDays() != 90 ||
 		now.Organization != "Example Aerospace" || now.Address == nil || now.Address.String() != "https://visitor.example.com" {
-		t.Errorf("a second file: took %v, %v, and left %+v", took, wrong, now)
+		t.Errorf("second Seed: applied %v, errors %v, settings %+v, want only the public address applied and the saved values unchanged", took, wrong, now)
 	}
 
 	// A value an Administrator cleared stays empty: the file does not act
@@ -265,42 +265,42 @@ func TestTheSettingsFileSeedsWhatIsNotSet(t *testing.T) {
 		"VISITOR_RETENTION_DAYS": "30",
 	}))
 	if now = live.Get(); len(took) != 0 || len(wrong) != 0 || now.Address != nil || now.RetentionDays() != 0 {
-		t.Errorf("after both were emptied: took %v, %v, and left %+v", took, wrong, now)
+		t.Errorf("Seed after the address and the retention were cleared: applied %v, errors %v, settings %+v, want nothing applied and both still empty", took, wrong, now)
 	}
 }
 
 // The heading above the agreement is the default until an Administrator
 // enters another, and an empty value restores the default. The heading is
 // part of what the tablets show.
-func TestTheAgreementsHeading(t *testing.T) {
+func TestSaveHeadingNormalizesAndRestoresDefault(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	live, _ := load(t)
 	first := live.Get()
 	if first.Heading != DefaultHeading {
-		t.Errorf("a new installation's heading: %q", first.Heading)
+		t.Errorf("heading of a new installation: %q, want DefaultHeading", first.Heading)
 	}
 	var problem Problem
 	if err := live.SaveHeading(ctx, strings.Repeat("\u00e9", MaxHeading+1)); !errors.As(err, &problem) {
-		t.Errorf("a heading that is too long: %v", err)
+		t.Errorf("SaveHeading with more than MaxHeading characters: error %v, want a Problem", err)
 	}
 	if err := live.SaveHeading(ctx, "  Site\taccess   agreement "); err != nil {
 		t.Fatal(err)
 	}
 	if now := live.Get(); now.Heading != "Site access agreement" || now.Look == first.Look {
-		t.Errorf("the heading %q, and the look's name as it was: %v", now.Heading, now.Look == first.Look)
+		t.Errorf("after SaveHeading: heading %q, stylesheet name (Look) unchanged: %v, want \"Site access agreement\" and false", now.Heading, now.Look == first.Look)
 	}
 	if err := live.SaveHeading(ctx, " "); err != nil {
 		t.Fatal(err)
 	}
 	if now := live.Get(); now.Heading != DefaultHeading || now.Look != first.Look {
-		t.Errorf("after the heading was emptied: %q", now.Heading)
+		t.Errorf("heading after SaveHeading with a blank value: %q, want DefaultHeading and the first stylesheet name (Look)", now.Heading)
 	}
 }
 
 // The welcome message and the uploaded files are part of what the tablets
 // show, so each change to them gives the look a new name.
-func TestTheWelcomeAndTheMediaAreShownAndRenameTheLook(t *testing.T) {
+func TestWelcomeMediaAndBackgroundChangeLook(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	live, _ := load(t)
@@ -309,7 +309,7 @@ func TestTheWelcomeAndTheMediaAreShownAndRenameTheLook(t *testing.T) {
 	// returns a Problem.
 	var problem Problem
 	if err := live.PutMedia(ctx, media.Logo, strings.NewReader(logo)); !errors.As(err, &problem) {
-		t.Errorf("a file without a library: %v", err)
+		t.Errorf("PutMedia without a media library: error %v, want a Problem", err)
 	}
 	root, err := os.OpenRoot(t.TempDir())
 	if err != nil {
@@ -335,16 +335,16 @@ func TestTheWelcomeAndTheMediaAreShownAndRenameTheLook(t *testing.T) {
 			t.Fatal(err)
 		}
 		if look := live.Get().Look; looks[look] {
-			t.Errorf("change %d left the look's name as it was before", i)
+			t.Errorf("after change %d the stylesheet name (Look) is one that was used before", i)
 		} else {
 			looks[look] = true
 		}
 		if i == 0 && live.Get().Welcome != "Good to see you." {
-			t.Errorf("the welcome message: %q", live.Get().Welcome)
+			t.Errorf("welcome message after SaveWelcome: %q, want \"Good to see you.\"", live.Get().Welcome)
 		}
 	}
 	if now := live.Get(); now.Welcome != "" || now.Media.Logo.URL() != "" || now.Media.LogoDark.URL() == "" {
-		t.Errorf("after the changes: %+v", now)
+		t.Errorf("settings after the five changes: %+v, want no welcome message, no logo and a dark logo", now)
 	}
 	// The background is none, a color (which reaches the stylesheet only as
 	// validated data), or the uploaded file, which must exist. An uploaded
@@ -354,11 +354,11 @@ func TestTheWelcomeAndTheMediaAreShownAndRenameTheLook(t *testing.T) {
 		t.Fatal(err)
 	}
 	if now := live.Get(); now.Background != BackgroundNone || strings.Contains(now.CSS(), "--backdrop") {
-		t.Errorf("the background of a new installation: %q", now.Background)
+		t.Errorf("background of a new installation: %q, want BackgroundNone and no --backdrop in the CSS", now.Background)
 	}
 	for _, refused := range [][2]string{{BackgroundMedia, ""}, {BackgroundColor, "red"}, {BackgroundColor, "#12345"}, {BackgroundColor, "#12345G;}body{display:none"}, {"stripes", "#123456"}, {"", ""}} {
 		if err := live.SaveBackground(ctx, refused[0], refused[1]); !errors.As(err, &problem) {
-			t.Errorf("the background %q %q: %v", refused[0], refused[1], err)
+			t.Errorf("SaveBackground with the kind %q and the color %q: error %v, want a Problem", refused[0], refused[1], err)
 		}
 	}
 	look := live.Get().Look
@@ -366,30 +366,30 @@ func TestTheWelcomeAndTheMediaAreShownAndRenameTheLook(t *testing.T) {
 		t.Fatal(err)
 	}
 	if now := live.Get(); now.Background != BackgroundColor || now.Look == look || !strings.HasSuffix(now.CSS(), ":root{--backdrop:#AA3300}\n") {
-		t.Errorf("a color behind the screens: %q %q", now.Background, now.Backdrop)
+		t.Errorf("after SaveBackground with a color: background %q, backdrop %q, want BackgroundColor, a new stylesheet name (Look) and CSS that ends with :root{--backdrop:#AA3300}", now.Background, now.Backdrop)
 	}
 	if err := live.PutMedia(ctx, media.Background, &photo); err != nil {
 		t.Fatal(err)
 	}
 	if now := live.Get(); now.Background != BackgroundMedia || strings.Contains(now.CSS(), "--backdrop") || now.Backdrop != "#AA3300" {
-		t.Errorf("after an upload the background is %q", now.Background)
+		t.Errorf("background after a background file was uploaded: %q, want BackgroundMedia, the backdrop #AA3300 kept and no --backdrop in the CSS", now.Background)
 	}
 	if err := live.SaveBackground(ctx, BackgroundNone, ""); err != nil || live.Get().Background != BackgroundNone || live.Get().Media.Background.Name == "" {
-		t.Errorf("no background, with the file kept: %v", err)
+		t.Errorf("SaveBackground with BackgroundNone: error %v, want no background and the uploaded file kept", err)
 	}
 	if err := live.SaveBackground(ctx, BackgroundMedia, ""); err != nil || live.Get().Background != BackgroundMedia {
-		t.Errorf("the file again: %v", err)
+		t.Errorf("SaveBackground with BackgroundMedia while the uploaded file exists: error %v, want the file as the background", err)
 	}
 	if err := live.RemoveMedia(ctx, media.Background); err != nil || live.Get().Background != BackgroundNone {
-		t.Errorf("a removed file still shows: %v", err)
+		t.Errorf("RemoveMedia for the background file: error %v, want the background changed to BackgroundNone", err)
 	}
 	if err := live.SaveWelcome(ctx, strings.Repeat("é", MaxWelcome+1)); !errors.As(err, &problem) {
-		t.Errorf("a welcome message that is too long: %v", err)
+		t.Errorf("SaveWelcome with more than MaxWelcome characters: error %v, want a Problem", err)
 	}
 	if err := live.SaveWelcome(ctx, strings.Repeat("é", MaxWelcome)); err != nil {
-		t.Errorf("a welcome message of the most characters: %v", err)
+		t.Errorf("SaveWelcome with exactly MaxWelcome characters: %v", err)
 	}
 	if err := live.PutMedia(ctx, media.Logo, strings.NewReader("words")); !errors.As(err, &problem) || live.Get().Media.Logo.URL() != "" {
-		t.Errorf("a file that is no logo: %v", err)
+		t.Errorf("PutMedia with a logo file that is not an image: error %v, want a Problem and no logo stored", err)
 	}
 }

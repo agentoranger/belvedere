@@ -103,17 +103,17 @@ func TestGoldenHashes(t *testing.T) {
 	}
 	for _, tt := range tests {
 		if tt.got != tt.want {
-			t.Errorf("%s: got %s, want %s", tt.name, tt.got, tt.want)
+			t.Errorf("hash of the golden %s: got %s, want %s", tt.name, tt.got, tt.want)
 		}
 	}
 }
 
-func TestTimeIsUTCToTheSecond(t *testing.T) {
+func TestRowHashUsesUTCTruncatedToSecond(t *testing.T) {
 	t.Parallel()
 	ev := goldenEvent1()
 	ev.At = time.Date(2026, 12, 10, 10, 4, 5, 987654321, time.FixedZone("EST", -5*60*60))
 	if got := RowHash(ev); got != goldenHash1 {
-		t.Errorf("the same instant in another zone, with a fraction, hashes to %s", got)
+		t.Errorf("RowHash of the same instant in another time zone, with a fraction of a second: %s, want the hash of the golden check-in event", got)
 	}
 }
 
@@ -121,27 +121,27 @@ func TestCheckLink(t *testing.T) {
 	t.Parallel()
 	first, second := goldenEvent1(), goldenEvent2()
 	if err := CheckLink(0, GenesisHash, first); err != nil {
-		t.Fatalf("first event: %v", err)
+		t.Fatalf("CheckLink for the first event: %v", err)
 	}
 	if err := CheckLink(first.Seq, first.RowHash, second); err != nil {
-		t.Fatalf("second event: %v", err)
+		t.Fatalf("CheckLink for the second event: %v", err)
 	}
 
 	broken := []struct {
 		name   string
 		change func(*Event)
 	}{
-		{"a changed field", func(e *Event) { e.Site = "PIT" }},
+		{"a changed site", func(e *Event) { e.Site = "PIT" }},
 		{"a changed time", func(e *Event) { e.At = e.At.Add(time.Second) }},
 		{"a gap in the sequence", func(e *Event) { e.Seq = 3 }},
-		{"another previous hash", func(e *Event) { e.PrevHash = GenesisHash }},
-		{"another row hash", func(e *Event) { e.RowHash = GenesisHash }},
+		{"a different previous hash", func(e *Event) { e.PrevHash = GenesisHash }},
+		{"a different row hash", func(e *Event) { e.RowHash = GenesisHash }},
 	}
 	for _, tt := range broken {
 		ev := second
 		tt.change(&ev)
 		if err := CheckLink(first.Seq, first.RowHash, ev); !errors.Is(err, ErrChain) {
-			t.Errorf("%s: got %v, want a chain error", tt.name, err)
+			t.Errorf("CheckLink for an event with %s: got %v, want ErrChain", tt.name, err)
 		}
 	}
 }
@@ -154,17 +154,17 @@ func decode(t testing.TB, b []byte) []string {
 	t.Helper()
 	s, ok := strings.CutPrefix(string(b), "v1")
 	if !ok {
-		t.Fatalf("no version prefix in %q", b)
+		t.Fatalf("the canonical bytes %q do not start with the version prefix v1", b)
 	}
 	var fields []string
 	for s != "" {
 		length, rest, ok := strings.Cut(s, ":")
 		if !ok {
-			t.Fatalf("no length in %q", s)
+			t.Fatalf("no length followed by a colon in %q", s)
 		}
 		n, err := strconv.Atoi(length)
 		if err != nil {
-			t.Fatalf("length %q: %v", length, err)
+			t.Fatalf("the length %q is not a number: %v", length, err)
 		}
 		if n == -1 {
 			fields = append(fields, nullField)
@@ -172,7 +172,7 @@ func decode(t testing.TB, b []byte) []string {
 			continue
 		}
 		if n < 0 || n > len(rest) {
-			t.Fatalf("length %d does not fit %q", n, rest)
+			t.Fatalf("the length %d is negative or greater than the length of the remaining bytes %q", n, rest)
 		}
 		fields = append(fields, rest[:n])
 		s = rest[n:]
@@ -202,11 +202,11 @@ func FuzzCanonicalDetail(f *testing.F) {
 		}
 		want := []string{goldenID, "0102", name, company, wantEmail, host, purpose, wantUS}
 		if len(got) != len(want) {
-			t.Fatalf("got %d fields, want %d", len(got), len(want))
+			t.Fatalf("decoded %d fields, want %d", len(got), len(want))
 		}
 		for i := range want {
 			if got[i] != want[i] {
-				t.Errorf("field %d: got %q, want %q", i, got[i], want[i])
+				t.Errorf("decoded field %d: got %q, want %q", i, got[i], want[i])
 			}
 		}
 	})

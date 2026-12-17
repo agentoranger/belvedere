@@ -20,7 +20,7 @@ import (
 // log file holds it: from the first startup line, which waits until the
 // settings are read, to the shutdown line, under the host name of the
 // installation.
-func TestARunForwardsItsLog(t *testing.T) {
+func TestRunForwardsLogToCollector(t *testing.T) {
 	t.Parallel()
 	collector, err := syslogtest.Start("127.0.0.1:0", syslogtest.TCP)
 	if err != nil {
@@ -61,7 +61,7 @@ func TestARunForwardsItsLog(t *testing.T) {
 				}
 			}
 			if time.Now().After(deadline) {
-				t.Fatalf("the collector never got %s of:\n%s", words, logs)
+				t.Fatalf("the collector did not receive a line containing %s within 20 seconds; the service's log:\n%s", words, logs)
 			}
 		}
 	}
@@ -77,14 +77,14 @@ func TestARunForwardsItsLog(t *testing.T) {
 	wrote := strings.Split(strings.TrimRight(logs.String(), "\n"), "\n")
 	got := collector.Lines()
 	if len(got) != len(wrote) {
-		t.Fatalf("the file has %d lines and the collector %d", len(wrote), len(got))
+		t.Fatalf("the service's log has %d lines and the collector received %d", len(wrote), len(got))
 	}
 	for i, line := range got {
 		if line.Text != wrote[i] || line.Host != "visitor.example.com" || line.App != "belvedere" {
-			t.Errorf("line %d arrived as %+v, and the file has %s", i, line, wrote[i])
+			t.Errorf("line %d: the collector received %+v, and the service's log has %s; want the same text, the host visitor.example.com and the app belvedere", i, line, wrote[i])
 		}
 	}
 	if bad := collector.Bad(); len(bad) != 0 {
-		t.Errorf("the collector refused: %v", bad)
+		t.Errorf("the collector rejected messages, for these reasons: %v", bad)
 	}
 }

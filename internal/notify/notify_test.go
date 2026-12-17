@@ -200,7 +200,7 @@ func (f *fixture) took(seen *int) []letter {
 	for _, m := range messages[*seen:] {
 		subject, text, err := smtptest.Read(m.Data)
 		if err != nil || len(m.To) != 1 || m.From != sender {
-			f.t.Fatalf("a message from %s to %v: %v", m.From, m.To, err)
+			f.t.Fatalf("received message: from %s, to %v, read error %v; want the configured sender and exactly one recipient", m.From, m.To, err)
 		}
 		list = append(list, letter{to: m.To[0], subject: subject, text: text})
 	}
@@ -215,7 +215,7 @@ func has(text string, words ...string) bool {
 
 // The person a Host selected is notified once when the guest is scheduled
 // and once when the guest arrives, and the log names neither of them.
-func TestThePersonPickedIsToldTwice(t *testing.T) {
+func TestSelectedHostNotifiedWhenScheduledAndOnArrival(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	seen := 0
@@ -237,7 +237,7 @@ func TestThePersonPickedIsToldTwice(t *testing.T) {
 	if len(got) != 1 || got[0].to != pat || got[0].subject != "Jane Doe is scheduled to visit you on Friday, December 11, 2026" ||
 		!has(got[0].text, "A guest is scheduled for you", "Jane Doe from Acme Tooling is expected at Head Office on Friday, December 11, 2026.",
 			"Guest: Jane Doe", "Company: Acme Tooling", "Site: Head Office", "Registered by: Hal Host", "You will be notified again when the guest checks in.") {
-		t.Fatalf("the message of a guest who is scheduled: %+v", got)
+		t.Fatalf("emails sent for a scheduled guest: %+v, want one scheduled-guest email to the selected person", got)
 	}
 
 	f.now = f.now.Add(10 * time.Minute)
@@ -250,30 +250,30 @@ func TestThePersonPickedIsToldTwice(t *testing.T) {
 	if len(got) != 2 || got[0].to != pat || got[0].subject != "Jane Doe has arrived" ||
 		!has(got[0].text, "Your guest checked in at Head Office at 10:10 AM.", "Guest: Jane Doe", "Company: Acme Tooling", "Site: Head Office",
 			"Checked in: Dec 10, 2026, 10:10 AM EST", "Registered by: Hal Host", "You received this notification because you are the host for this visit.") {
-		t.Errorf("the message of a guest who arrived: %+v", got)
+		t.Errorf("emails sent after two arrivals: %+v, want two, the first an arrival email to the selected person", got)
 	}
 	if len(got) == 2 && (got[1].to != "hal@example.com" || got[1].subject != "Own Guest has arrived") {
-		t.Errorf("the message to whoever entered their own guest: %+v", got[1])
+		t.Errorf("arrival email to the Host who entered their own guest: %+v, want recipient hal@example.com and subject \"Own Guest has arrived\"", got[1])
 	}
 
 	logs := f.logs.String()
 	if !has(logs, `"msg":"a notification was sent"`, `"message":"scheduled"`, `"expected":"`+entry.ID+`"`, `"message":"arrival"`, `"visit":"`+arrived+`"`, `"site":"NYC"`) {
-		t.Errorf("the log does not say what was sent: %s", logs)
+		t.Errorf("the log lacks the entries for the scheduled and the arrival notification: %s", logs)
 	}
 	for _, private := range []string{pat, "Pat Smith", "Jane Doe", "hal@example.com"} {
 		if strings.Contains(logs, private) {
-			t.Errorf("the log names %s: %s", private, logs)
+			t.Errorf("the log contains the name or address %s: %s", private, logs)
 		}
 	}
 	if len(f.alerts.List()) != 0 {
-		t.Errorf("alerts: %v", f.alerts.List())
+		t.Errorf("alerts: %v, want none", f.alerts.List())
 	}
 }
 
 // An unexpected guest's arrival is notified to the one person at the site
 // whose name matches the name the guest entered, otherwise to the site's
 // front desk, otherwise to nobody.
-func TestAWalkInIsToldToWhoeverHasTheName(t *testing.T) {
+func TestUnexpectedGuestArrivalNotifiesNameMatchOrFrontDesk(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -312,24 +312,24 @@ func TestAWalkInIsToldToWhoeverHasTheName(t *testing.T) {
 		to = append(to, m.to)
 	}
 	if want := []string{pat, desk, desk, desk, pat, pat, desk}; !slices.Equal(to, want) {
-		t.Fatalf("told: %v, not %v", to, want)
+		t.Fatalf("recipients of the arrival emails: %v, want %v", to, want)
 	}
 	if got[0].subject != "Ada One has arrived" || !has(got[0].text, "You received this notification because the guest entered your name as their host.") || strings.Contains(got[0].text, "Registered by") {
-		t.Errorf("the message to the person a walk-in named: %+v", got[0])
+		t.Errorf("arrival email to the person an unexpected guest named: %+v, want subject \"Ada One has arrived\", the name-match reason and no \"Registered by\" line", got[0])
 	}
 	if got[1].subject != "Bob Two has arrived for Lee Wong" ||
 		!has(got[1].text, "A guest for Lee Wong checked in at Head Office at 10:00 AM.", "Host: Lee Wong", "The front desk received this notification because the host could not be matched to an email address at this site.") {
-		t.Errorf("the message to the front desk: %+v", got[1])
+		t.Errorf("arrival email to the front desk for a host name that matches two people: %+v", got[1])
 	}
 	if !has(got[4].text, "Your guest checked in at The Works") || !has(got[5].text, "Registered by: Hal Host") || !has(got[6].text, "Host: Somebody Else") {
-		t.Errorf("the other messages: %+v", got[4:])
+		t.Errorf("the last three arrival emails lack expected text: %+v", got[4:])
 	}
 }
 
 // Nothing old is notified: not events in the record before the follower
 // started, not events while email was off, not events added by a restore,
 // and not an arrival or an entry that waited for more than an hour.
-func TestNothingOldIsTold(t *testing.T) {
+func TestOldEventsAreNotNotified(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -364,50 +364,50 @@ func TestNothingOldIsTold(t *testing.T) {
 			at = head()
 		}
 		if got := f.took(&seen); len(got) != 0 || place() != at {
-			t.Errorf("%s: %+v, at %q, not %q", why, got, place(), at)
+			t.Errorf("%s: emails sent %+v, follower position %q; want no email and the position %q", why, got, place(), at)
 		}
 	}
 
 	f.arrive("NYC", "Before One", "Pat Smith", "")
-	quiet("an arrival from before the follower started", true)
+	quiet("after an arrival from before the follower started", true)
 
 	// While email is off, the follower stores nothing in the settings.
 	if err := f.mail.Save(email.Settings{}, ""); err != nil {
 		t.Fatal(err)
 	}
 	f.arrive("NYC", "While Off", "Pat Smith", "")
-	quiet("an arrival while email is off", false)
+	quiet("after an arrival while email is off", false)
 	if all, err := f.store.Settings(ctx); err != nil || len(all) != 0 {
-		t.Errorf("while email is off the settings hold %v, %v", all, err)
+		t.Errorf("settings stored while email is off: %v, error %v; want none", all, err)
 	}
 	f.email(it)
-	quiet("an arrival from while email was off", true)
+	quiet("after email was turned on again, for an arrival from while it was off", true)
 
 	f.arrive("NYC", "Too Late", "Pat Smith", "")
 	f.expect("Entered Late", people[0])
 	f.now = f.now.Add(Fresh + time.Minute)
-	quiet("an arrival and an entry that waited for more than an hour", true)
+	quiet("for an arrival and an expected guest entry that are more than an hour old", true)
 
 	f.arrive("NYC", "Restored One", "Pat Smith", "")
 	if err := f.service.Skip(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if place() != "" {
-		t.Errorf("after a restore the follower still stands at %q", place())
+		t.Errorf("follower position after a restore: %q, want \"\"", place())
 	}
-	quiet("an arrival a restore brought", true)
+	quiet("for an arrival that a restore added", true)
 
 	// A reset leaves a stored position beyond the end of the new record.
 	if err := f.store.Keep(ctx, placeKey, "100000"); err != nil {
 		t.Fatal(err)
 	}
-	quiet("a place beyond the end of the record", true)
+	quiet("with a stored position beyond the end of the record", true)
 
 	// A current event is notified.
 	f.arrive("NYC", "Right Now", "Pat Smith", "")
 	f.deliver()
 	if got := f.took(&seen); len(got) != 1 || got[0].subject != "Right Now has arrived" || place() != head() {
-		t.Errorf("an arrival of this minute: %+v, at %s of %s", got, place(), head())
+		t.Errorf("for a current arrival: emails sent %+v, follower position %s, chain head %s; want one arrival email and the position at the chain head", got, place(), head())
 	}
 	// A day later, no visit has a selected person any more.
 	entry := f.expect("Kept One", people[0])
@@ -415,14 +415,14 @@ func TestNothingOldIsTold(t *testing.T) {
 	f.now = f.now.Add(Remembered + time.Minute)
 	f.deliver()
 	if arrivals, err := f.store.Arrivals(ctx, 0, 100); err != nil || slices.ContainsFunc(arrivals, func(a store.Arrival) bool { return a.Person != (store.Person{}) }) {
-		t.Errorf("a day later: %+v, %v", arrivals, err)
+		t.Errorf("arrivals a day later: %+v, error %v; want none with a selected person", arrivals, err)
 	}
 }
 
 // A message rejected for one address fails only that message. A failing
 // delivery channel blocks every later notification, raises the alert, and
 // sends the waiting notifications in record order once it is fixed.
-func TestAWayOutThatFailsHoldsTheLine(t *testing.T) {
+func TestFailingEmailBlocksLaterNotificationsUntilFixed(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -439,14 +439,14 @@ func TestAWayOutThatFailsHoldsTheLine(t *testing.T) {
 	f.expect("Cy Three", people[1])
 	f.deliver()
 	if got := f.took(&seen); len(got) != 1 || got[0].subject != "Bob Two has arrived" || len(f.alerts.List()) != 0 {
-		t.Errorf("after a refused address: %+v, alerts %v", got, f.alerts.List())
+		t.Errorf("after one address was rejected: emails sent %+v, alerts %v; want only the arrival email for Bob Two and no alert", got, f.alerts.List())
 	}
 	if untold, err := f.store.Untold(ctx, store.ByMail, f.now.Add(-Fresh)); err != nil || len(untold) != 0 {
-		t.Errorf("an entry whose address was refused is still owed: %+v, %v", untold, err)
+		t.Errorf("expected guest entries still waiting for an email after the address was rejected: %+v, error %v; want none", untold, err)
 	}
 	logs := f.logs.String()
 	if !has(logs, `"msg":"a notification was rejected, and the next one is tried"`, `"mail_error":"the message was refused (550)"`) || strings.Contains(logs, "gone@example.com") {
-		t.Errorf("the log of a refused address: %s", logs)
+		t.Errorf("the log after a rejected address lacks the rejection entry or contains the address: %s", logs)
 	}
 
 	f.server.RefuseAll("451 4.3.0 Try again later")
@@ -458,13 +458,13 @@ func TestAWayOutThatFailsHoldsTheLine(t *testing.T) {
 		f.deliver()
 	}
 	if got := f.took(&seen); len(got) != 0 || !slices.Equal(f.alerts.List(), []string{web.BackupFailed, web.MailFailed}) {
-		t.Errorf("while the server takes nothing: %+v, alerts %v", got, f.alerts.List())
+		t.Errorf("while the SMTP server rejects every message: emails sent %+v, alerts %v; want no email and the alerts BackupFailed and MailFailed", got, f.alerts.List())
 	}
 	// The log has the server's reply code and never its text, which can
 	// contain the recipient.
 	if logs := f.logs.String(); !has(logs, `"msg":"a notification could not be sent, and none is sent until the problem is fixed"`, `"mail_error":"The SMTP server did not accept the message (451)"`) ||
 		strings.Contains(logs, "Try again later") {
-		t.Errorf("the log of a way out that fails: %s", logs)
+		t.Errorf("the log of a failing delivery lacks the failure entry or contains the server's reply text: %s", logs)
 	}
 
 	f.server.RefuseAll("")
@@ -477,24 +477,24 @@ func TestAWayOutThatFailsHoldsTheLine(t *testing.T) {
 	}
 	want := []string{"Dee Four has arrived", "Eve Five has arrived", "Fay Six is scheduled to visit you on Friday, December 11, 2026", "Belvedere: alert raised"}
 	if !slices.Equal(subjects, want) || !slices.Equal(f.alerts.List(), []string{web.BackupFailed}) {
-		t.Errorf("once the server takes messages again: %v, alerts %v", subjects, f.alerts.List())
+		t.Errorf("after the SMTP server accepts messages again: subjects %v, alerts %v; want the waiting notifications in record order, then the alert email, and only the BackupFailed alert", subjects, f.alerts.List())
 	}
 	f.deliver()
 	if got := f.took(&seen); len(got) != 0 {
-		t.Errorf("a second run sent again: %+v", got)
+		t.Errorf("a second run sent the emails again: %+v", got)
 	}
 }
 
 // The alerts address is notified when the alert list changes: which alerts
 // were raised, which were cleared and which are still active. It is never
 // notified of the alert that email is failing.
-func TestTheAlertsAddressIsToldOfAChange(t *testing.T) {
+func TestAlertAddressNotifiedWhenAlertListChanges(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	seen := 0
 	f.deliver()
 	if got := f.took(&seen); len(got) != 0 {
-		t.Fatalf("with no alert: %+v", got)
+		t.Fatalf("emails sent with no alert: %+v, want none", got)
 	}
 
 	f.alerts.Set(web.BackupFailed, true)
@@ -503,7 +503,7 @@ func TestTheAlertsAddressIsToldOfAChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := f.took(&seen); len(got) != 0 {
-		t.Fatalf("a check-in's run told of an alert: %+v", got)
+		t.Fatalf("a run triggered by a check-in sent an alert email: %+v", got)
 	}
 	for range 2 {
 		f.deliver()
@@ -511,7 +511,7 @@ func TestTheAlertsAddressIsToldOfAChange(t *testing.T) {
 	got := f.took(&seen)
 	if len(got) != 1 || got[0].to != it || got[0].subject != "Belvedere: alert raised" ||
 		!has(got[0].text, "Alert raised", "Raised: Words of backup_failed.", "this address is the alert email address on the Notifications page") {
-		t.Fatalf("an alert that was raised: %+v", got)
+		t.Fatalf("emails after an alert was raised: %+v, want one \"Belvedere: alert raised\" email to the alerts address", got)
 	}
 
 	f.alerts.Set(web.ChainBroken, true)
@@ -519,7 +519,7 @@ func TestTheAlertsAddressIsToldOfAChange(t *testing.T) {
 	f.deliver()
 	if got = f.took(&seen); len(got) != 1 || got[0].subject != "Belvedere: 2 alerts raised" ||
 		!has(got[0].text, "Raised: Words of chain_broken.", "Raised: Words of update_failed.", "Still active: Words of backup_failed.") {
-		t.Errorf("two more: %+v", got)
+		t.Errorf("emails after two more alerts were raised: %+v, want one \"Belvedere: 2 alerts raised\" email that also lists the alert still active", got)
 	}
 
 	f.alerts.Set(web.BackupFailed, false)
@@ -528,7 +528,7 @@ func TestTheAlertsAddressIsToldOfAChange(t *testing.T) {
 	f.deliver()
 	if got = f.took(&seen); len(got) != 1 || got[0].subject != "Belvedere: alerts updated" || strings.Contains(got[0].text, web.MailFailed) ||
 		!has(got[0].text, "Raised: Words of default_password.", "Cleared: Words of backup_failed.", "Still active: Words of chain_broken.") {
-		t.Errorf("one raised and one cleared: %+v", got)
+		t.Errorf("emails after one alert was raised and one cleared: %+v, want one \"Belvedere: alerts updated\" email that does not mention the MailFailed alert", got)
 	}
 
 	for _, code := range []string{web.ChainBroken, web.UpdateFailed, web.DefaultPassword} {
@@ -536,7 +536,7 @@ func TestTheAlertsAddressIsToldOfAChange(t *testing.T) {
 	}
 	f.deliver()
 	if got = f.took(&seen); len(got) != 1 || got[0].subject != "Belvedere: 3 alerts cleared" || strings.Contains(got[0].text, "Raised") {
-		t.Errorf("all cleared: %+v", got)
+		t.Errorf("emails after all alerts were cleared: %+v, want one \"Belvedere: 3 alerts cleared\" email without a \"Raised\" line", got)
 	}
 
 	// Without an address nobody is notified, either then or after an
@@ -547,12 +547,12 @@ func TestTheAlertsAddressIsToldOfAChange(t *testing.T) {
 	f.email(it)
 	f.deliver()
 	if got = f.took(&seen); len(got) != 0 {
-		t.Errorf("an alert from while there was no address: %+v", got)
+		t.Errorf("emails for an alert raised while no alerts address was set: %+v, want none", got)
 	}
 	f.alerts.Set(web.BackupFailed, false)
 	f.deliver()
 	if got = f.took(&seen); len(got) != 1 || got[0].subject != "Belvedere: alert cleared" {
-		t.Errorf("its clearing: %+v", got)
+		t.Errorf("emails after that alert was cleared: %+v, want one \"Belvedere: alert cleared\" email", got)
 	}
 
 	// While email is off nothing is stored, and an alert raised meanwhile
@@ -564,25 +564,25 @@ func TestTheAlertsAddressIsToldOfAChange(t *testing.T) {
 	f.alerts.Set(web.MailFailed, true)
 	f.deliver()
 	if all, err := f.store.Settings(t.Context()); err != nil || len(all) != 0 || slices.Contains(f.alerts.List(), web.MailFailed) {
-		t.Errorf("while email is off the settings hold %v, %v, and the alerts are %v", all, err, f.alerts.List())
+		t.Errorf("while email is off: stored settings %v, error %v, alerts %v; want nothing stored and no MailFailed alert", all, err, f.alerts.List())
 	}
 	f.email(it)
 	for range 2 {
 		f.deliver()
 	}
 	if got = f.took(&seen); len(got) != 0 {
-		t.Errorf("an alert from while email was off: %+v", got)
+		t.Errorf("emails for an alert raised while email was off: %+v, want none", got)
 	}
 	f.alerts.Set(web.ChainBroken, false)
 	f.deliver()
 	if got = f.took(&seen); len(got) != 1 || got[0].subject != "Belvedere: alert cleared" || !has(got[0].text, "Cleared: Words of chain_broken.") {
-		t.Errorf("the clearing of an alert from while email was off: %+v", got)
+		t.Errorf("emails after an alert raised while email was off was cleared: %+v, want one \"Belvedere: alert cleared\" email that names chain_broken", got)
 	}
 }
 
 // A check-in wakes the follower, which sends the notification immediately,
 // without waiting for the per-minute job.
-func TestACheckInWakesTheFollower(t *testing.T) {
+func TestCheckInWakesFollower(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	if err := f.store.SetSitePeople(t.Context(), "NYC", []store.Person{{Key: pat, Name: "Pat Smith", Mail: pat}}); err != nil {
@@ -606,14 +606,14 @@ func TestACheckInWakesTheFollower(t *testing.T) {
 	<-done
 	seen := 0
 	if got := f.took(&seen); len(got) != 1 || got[0].to != pat || got[0].subject != "Ada One has arrived" {
-		t.Errorf("after a check-in: %+v", got)
+		t.Errorf("emails after a check-in woke the follower: %+v, want one \"Ada One has arrived\" email to the host", got)
 	}
 }
 
 // New fails if any option is missing.
-func TestAServiceNeedsEveryPart(t *testing.T) {
+func TestNewRejectsEmptyOptions(t *testing.T) {
 	t.Parallel()
 	if _, err := New(Options{}); err == nil {
-		t.Error("a service of nothing was made")
+		t.Error("New with empty options returned no error")
 	}
 }

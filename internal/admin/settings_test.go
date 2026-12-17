@@ -23,23 +23,23 @@ func TestSites(t *testing.T) {
 	page := f.request("GET", "/admin/sites", session, nil).Body.String()
 	for _, want := range []string{`<strong>NYC</strong> <span class="note">Primary</span>`, `<strong>STL</strong>`, `value="America/Chicago"`, `<option value="Europe/London">`, "Thu 12:00 PM EST"} {
 		if !strings.Contains(page, want) {
-			t.Errorf("the page lacks %s", want)
+			t.Errorf("the Sites page does not contain %s", want)
 		}
 	}
 
 	// A site code is accepted in any letter case and stored in uppercase.
 	code, body := post("/admin/sites", url.Values{"code": {" lax "}, "name": {"  Los   Angeles "}, "zone": {"America/Los_Angeles"}})
 	if code != http.StatusOK || !strings.Contains(body, "Site LAX added.") {
-		t.Errorf("adding a site: %d", code)
+		t.Errorf("adding the site LAX: status %d; want 200 and \"Site LAX added.\"", code)
 	}
 	if site, ok := f.settings.Get().Site("LAX"); !ok || site.Name != "Los Angeles" || site.Zone.String() != "America/Los_Angeles" || site.Label() != "Los Angeles (LAX)" {
-		t.Errorf("the added site: %+v", site)
+		t.Errorf("the added site LAX: %+v; want the name \"Los Angeles\", the zone America/Los_Angeles and the label \"Los Angeles (LAX)\"", site)
 	}
 	if list := f.request("GET", "/admin/visits", session, nil).Body.String(); !strings.Contains(list, `<option value="LAX">Los Angeles (LAX)</option>`) {
-		t.Error("the search does not offer the new site")
+		t.Error("the search form on /admin/visits does not offer the new site LAX")
 	}
 	if !strings.Contains(f.logs.String(), `"changed":"site LAX"`) {
-		t.Errorf("the change was not logged: %s", f.logs)
+		t.Errorf("the log lacks \"changed\":\"site LAX\": %s", f.logs)
 	}
 
 	// An invalid site is rejected with an error message, and the form keeps
@@ -56,31 +56,31 @@ func TestSites(t *testing.T) {
 	} {
 		code, body := post("/admin/sites", test.form)
 		if code != http.StatusBadRequest || !strings.Contains(body, test.want) || !strings.Contains(body, `name="code" value="`+test.form.Get("code")+`"`) {
-			t.Errorf("%v: %d", test.form, code)
+			t.Errorf("adding a site with the invalid form %v: status %d; want 400, the validation message and the form with the entered code", test.form, code)
 		}
 	}
 	if n := len(f.settings.Get().Sites); n != 3 {
-		t.Errorf("%d sites after the refusals", n)
+		t.Errorf("sites after the rejected forms: %d, want 3", n)
 	}
 
 	// The add form never changes an existing site: an existing code is
 	// rejected, and the form is returned as it was sent.
 	code, body = post("/admin/sites", url.Values{"add": {"1"}, "code": {"nyc"}, "name": {"Typed Twice"}, "zone": {"America/Denver"}})
 	if code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Site NYC already exists. Edit it in the list.`) || !strings.Contains(body, `value="Typed Twice"`) {
-		t.Errorf("adding a site that exists: %d %s", code, body)
+		t.Errorf("adding a site whose code already exists: status %d, body %s; want 400, the alert \"Site NYC already exists. Edit it in the list.\" and the form as it was sent", code, body)
 	}
 	if first := f.settings.Get().Sites[0]; first.Code != "NYC" || first.Name == "Typed Twice" {
-		t.Errorf("the first site after that: %+v", first)
+		t.Errorf("the first site after the rejected add: %+v; want NYC unchanged", first)
 	}
 
 	// Editing an existing site saves its new name and time zone, and the
 	// site keeps its position in the list.
 	code, body = post("/admin/sites", url.Values{"code": {"NYC"}, "name": {"New York"}, "zone": {"America/Detroit"}})
 	if code != http.StatusOK || !strings.Contains(body, "Site NYC saved.") {
-		t.Errorf("renaming a site: %d", code)
+		t.Errorf("editing the site NYC: status %d; want 200 and \"Site NYC saved.\"", code)
 	}
 	if first := f.settings.Get().Sites[0]; first.Code != "NYC" || first.Name != "New York" || first.Zone.String() != "America/Detroit" {
-		t.Errorf("the first site: %+v", first)
+		t.Errorf("the first site after the edit: %+v; want NYC with the name \"New York\" and the zone America/Detroit", first)
 	}
 
 	// A site with a registered kiosk cannot be removed. A site without one
@@ -88,20 +88,20 @@ func TestSites(t *testing.T) {
 	there := f.local("there", store.RoleHost, "STL")
 	code, body = post("/admin/sites/NYC/remove", nil)
 	if code != http.StatusConflict || !strings.Contains(body, "Site NYC has a registered kiosk and cannot be removed.") {
-		t.Errorf("removing a site with a tablet: %d", code)
+		t.Errorf("removing a site that has a registered kiosk: status %d; want 409 and the message that the site cannot be removed", code)
 	}
 	code, body = post("/admin/sites/STL/remove", nil)
 	if code != http.StatusOK || !strings.Contains(body, "Site STL removed.") || strings.Contains(body, "<strong>STL</strong>") {
-		t.Errorf("removing a site: %d", code)
+		t.Errorf("removing the site STL: status %d; want 200, \"Site STL removed.\" and no STL in the list", code)
 	}
 	if _, ok := f.settings.Get().Site("STL"); ok {
-		t.Error("the removed site is still there")
+		t.Error("the removed site STL is still in the settings")
 	}
 	if user, err := f.store.User(t.Context(), there.ID); err != nil || user.Allows("STL") {
-		t.Errorf("the Host of the removed site: %+v, %v", user, err)
+		t.Errorf("the Host of the removed site: %+v, error %v; want no assignment to STL", user, err)
 	}
 	if code, _ := post("/admin/sites/STL/remove", nil); code != http.StatusNotFound {
-		t.Errorf("removing a site that is gone: %d", code)
+		t.Errorf("removing a site that was already removed: status %d, want 404", code)
 	}
 }
 
@@ -113,7 +113,7 @@ func TestSettings(t *testing.T) {
 	for _, want := range []string{`name="address" value="https://visitor.example.com"`, `name="retention" value="365"`, `name="organization" value=""`,
 		`<code>https://visitor.example.com/admin/callback</code>`, "<title>Settings - Belvedere</title>", "Default: Belvedere."} {
 		if !strings.Contains(page, want) {
-			t.Errorf("the page lacks %s", want)
+			t.Errorf("the Settings page does not contain %s", want)
 		}
 	}
 	look := f.settings.Get().Look
@@ -122,18 +122,18 @@ func TestSettings(t *testing.T) {
 	body := w.Body.String()
 	if w.Code != http.StatusOK || !strings.Contains(body, "Settings saved.") || !strings.Contains(body, "<title>Settings - Example Aerospace</title>") ||
 		!strings.Contains(body, "<small>Example Aerospace</small>") {
-		t.Errorf("saving: %d", w.Code)
+		t.Errorf("saving the settings: status %d; want 200, \"Settings saved.\" and the organization name in the page title and the header", w.Code)
 	}
 	now := f.settings.Get()
 	if now.Organization != "Example Aerospace" || now.Address.String() != "https://desk.example.com" || now.RetentionDays() != 90 || now.Callback() != "https://desk.example.com/admin/callback" {
-		t.Errorf("the settings: %+v", now)
+		t.Errorf("the saved settings: %+v; want the organization \"Example Aerospace\", the address https://desk.example.com, a retention of 90 days and the callback URL at that address", now)
 	}
 	if now.Look == look {
-		t.Error("the look's name did not change with the organization's, so a tablet would not load its page again")
+		t.Error("the look name did not change when the organization name changed, so a tablet would not reload its page")
 	}
 	// The restore and reset confirmations ask for the new host name.
 	if backups := f.request("GET", "/admin/backup", session, nil).Body.String(); !strings.Contains(backups, "<code>desk.example.com</code>") {
-		t.Error("the backup page does not ask for the new host name")
+		t.Error("/admin/backup does not show the new host name desk.example.com for its confirmations")
 	}
 
 	for _, test := range []struct {
@@ -150,34 +150,34 @@ func TestSettings(t *testing.T) {
 	} {
 		w := f.request("POST", "/admin/settings", session, test.form)
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), test.want) {
-			t.Errorf("%v: %d", test.form, w.Code)
+			t.Errorf("saving the invalid settings form %v: status %d; want 400 and the validation message", test.form, w.Code)
 		}
 	}
 	if now := f.settings.Get(); now.Organization != "Example Aerospace" || now.RetentionDays() != 90 {
-		t.Errorf("a refused form changed the settings: %+v", now)
+		t.Errorf("a rejected form changed the settings: %+v", now)
 	}
 
 	// Clearing the fields returns each setting to unset, and every page an
 	// Administrator sees explains the effect. A Host does not see the
 	// message.
 	if w := f.request("POST", "/admin/settings", session, url.Values{}); w.Code != http.StatusOK {
-		t.Errorf("emptying: %d", w.Code)
+		t.Errorf("saving an empty settings form: status %d, want 200", w.Code)
 	}
 	if now := f.settings.Get(); now.Organization != "" || now.Address != nil || now.Retention != 0 {
-		t.Errorf("the emptied settings: %+v", now)
+		t.Errorf("the settings after the empty form: %+v; want no organization, no address and no retention period", now)
 	}
 	undecided := "No retention period configured. Guest details are not deleted automatically."
 	if page := f.request("GET", "/admin/visits", session, nil).Body.String(); !strings.Contains(page, undecided) {
-		t.Error("an Administrator's page does not say that nothing is purged")
+		t.Error("an Administrator's page does not show the notice that no retention period is configured")
 	}
 	f.local("here", store.RoleHost, "NYC")
 	if page := f.request("GET", "/admin/visits", f.as("here"), nil).Body.String(); strings.Contains(page, undecided) {
-		t.Error("a Host is told of a setting that is an Administrator's")
+		t.Error("a Host's page shows the notice that no retention period is configured, which only an Administrator should see")
 	}
 	// Without a public address, the pages ask for the host name of the
 	// request.
 	if backups := f.request("GET", "/admin/backup", session, nil).Body.String(); !strings.Contains(backups, "<code>visitor.example.com</code>") {
-		t.Error("without a public address, the backup page does not ask for the name of the request")
+		t.Error("without a public address, /admin/backup does not show the host name of the request, visitor.example.com")
 	}
 }
 
@@ -189,7 +189,7 @@ func TestAppearance(t *testing.T) {
 	for _, want := range []string{`<button name="preset" value="Original" class="on" aria-pressed="true">`, `<button name="preset" value="Mono">`,
 		`name="light_accent" value="#265DFA"`, `<button name="mode" value="light" class="on" aria-pressed="true">Light mode</button>`, `<button name="mode" value="auto">Follow device</button>`, `<option value="soft" selected>`, `fill="#69E5D0"`, `class="look-dark sample"`} {
 		if !strings.Contains(page, want) {
-			t.Errorf("the page lacks %s", want)
+			t.Errorf("the Appearance page does not contain %s", want)
 		}
 	}
 	look := f.settings.Get().Look
@@ -199,43 +199,43 @@ func TestAppearance(t *testing.T) {
 	w := f.request("POST", "/admin/appearance", session, url.Values{"preset": {"Violet"}})
 	body := w.Body.String()
 	if w.Code != http.StatusOK || !strings.Contains(body, "Theme saved.") || !strings.Contains(body, `value="Violet" class="on"`) {
-		t.Errorf("choosing a look: %d", w.Code)
+		t.Errorf("selecting the preset theme Violet: status %d; want 200, \"Theme saved.\" and the Violet button pressed", w.Code)
 	}
 	now := f.settings.Get()
 	if now.Theme != web.Presets[3].Theme || now.Look == look || !strings.Contains(body, `href="/look/`+now.Look+`/admin.css"`) {
-		t.Errorf("the look after a choice: %+v", now.Theme)
+		t.Errorf("the theme after the preset Violet was selected: %+v; want the preset's theme, a new look name, and a response page that links the new stylesheet", now.Theme)
 	}
 	if w := f.request("POST", "/admin/appearance", session, url.Values{"preset": {"Neon"}}); w.Code != http.StatusBadRequest {
-		t.Errorf("a look that is none: %d", w.Code)
+		t.Errorf("selecting the unknown preset theme \"Neon\": status %d, want 400", w.Code)
 	}
 
 	// The mode is a separate setting: its button saves only the mode, the
 	// theme stays the same, and a theme chosen later keeps the mode.
 	w = f.request("POST", "/admin/appearance", session, url.Values{"mode": {"dark"}})
 	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, `value="dark" class="on"`) || !strings.Contains(body, `value="Violet" class="on"`) {
-		t.Errorf("choosing a mode: %d", w.Code)
+		t.Errorf("selecting the dark mode: status %d; want 200, the dark button pressed and the Violet preset still selected", w.Code)
 	}
 	if now := f.settings.Get(); now.Mode != web.ModeDark || now.Theme != web.Presets[3].Theme {
-		t.Errorf("the look after a mode was chosen: %s, %+v", now.Mode, now.Theme)
+		t.Errorf("after the dark mode was selected: mode %s, theme %+v; want the mode dark and the Violet theme", now.Mode, now.Theme)
 	}
 	f.request("POST", "/admin/appearance", session, url.Values{"preset": {"Teal"}})
 	if now := f.settings.Get(); now.Mode != web.ModeDark || now.Theme != web.Presets[1].Theme {
-		t.Errorf("the mode after a ready-made look was chosen: %s, %+v", now.Mode, now.Theme)
+		t.Errorf("after the preset theme Teal was selected: mode %s, theme %+v; want the mode dark and the Teal theme", now.Mode, now.Theme)
 	}
 
 	own := url.Values{"corners": {"square"}, "icons": {"mono"}, "tint": {"30"},
 		"light_ink": {"#101010"}, "light_accent": {"#0a5c36"}, "light_surface": {"#ffffff"},
 		"dark_ink": {"#f0f0f0"}, "dark_accent": {"#7ee0a8"}, "dark_surface": {"#101414"}}
 	if w := f.request("POST", "/admin/appearance", session, own); w.Code != http.StatusOK {
-		t.Errorf("saving a look of one's own: %d %s", w.Code, w.Body)
+		t.Errorf("saving a custom theme: status %d, body %s; want 200", w.Code, w.Body)
 	}
 	want := web.Theme{Light: web.Palette{Ink: "#101010", Accent: "#0A5C36", Surface: "#FFFFFF"},
 		Dark: web.Palette{Ink: "#F0F0F0", Accent: "#7EE0A8", Surface: "#101414"}, Tint: 30, Corners: "square", Icons: "mono"}
 	if now := f.settings.Get(); now.Mode != web.ModeDark || now.Theme != want {
-		t.Errorf("the saved look: %s, %+v", now.Mode, now.Theme)
+		t.Errorf("after the custom theme was saved: mode %s, theme %+v; want the mode dark and the submitted theme with its colors in uppercase", now.Mode, now.Theme)
 	}
 	if !strings.Contains(f.logs.String(), `"changed":"appearance"`) {
-		t.Errorf("the change was not logged: %s", f.logs)
+		t.Errorf("the log lacks \"changed\":\"appearance\": %s", f.logs)
 	}
 
 	// A theme with unreadable contrast, and a form with values the page
@@ -264,15 +264,15 @@ func TestAppearance(t *testing.T) {
 	} {
 		w := f.request("POST", "/admin/appearance", session, test.form)
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), test.want) {
-			t.Errorf("%s: %d", test.want, w.Code)
+			t.Errorf("saving an invalid theme (expected message: %s): status %d; want 400 and the message", test.want, w.Code)
 		}
 	}
 	if got := f.settings.Get().Theme; got != want {
-		t.Errorf("a refused look was saved: %+v", got)
+		t.Errorf("a rejected theme form changed the saved theme: %+v", got)
 	}
 }
 
-func TestTheHomePage(t *testing.T) {
+func TestHomePage(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
@@ -287,29 +287,29 @@ func TestTheHomePage(t *testing.T) {
 		// An Administrator sees the setup checklist and its progress.
 		"Setup Checklist", "4 of 6 steps completed.", "Configure external backups", `action="/admin/setup/dismiss"`, `<a href="/admin/settings">Settings</a>`, `<a href="/admin/" aria-current="page">`} {
 		if !strings.Contains(page, want) {
-			t.Errorf("the Administrator's home page lacks %s", want)
+			t.Errorf("the Administrator's home page does not contain %s", want)
 		}
 	}
 
 	// A Host sees only their own sites and no setup checklist.
 	here := f.request("GET", "/admin/", f.as("here"), nil).Body.String()
 	if !strings.Contains(here, "Jane Doe") || !strings.Contains(here, "<span>Currently on site</span>") || strings.Contains(here, "STL") || strings.Contains(here, "Setup Checklist") {
-		t.Error("the home page of the Host of the site")
+		t.Error("the home page of the NYC Host lacks the guest or the on-site count, or shows the STL site or the Setup Checklist")
 	}
 	there := f.request("GET", "/admin/", f.as("there"), nil).Body.String()
 	if strings.Contains(there, "Jane Doe") || strings.Contains(there, "NYC") || !strings.Contains(there, "<strong>0</strong><span>Currently on site</span>") || !strings.Contains(there, "No visits or expected guests.") {
-		t.Error("the home page of the Host of another site")
+		t.Error("the home page of the STL Host shows the NYC guest or the NYC site, or lacks the on-site count of 0 or \"No visits or expected guests.\"")
 	}
 	nowhere := f.request("GET", "/admin/", f.as("nowhere"), nil).Body.String()
 	if strings.Contains(nowhere, "Jane Doe") || !strings.Contains(nowhere, "No sites are assigned to your account.") {
-		t.Error("the home page of a Host without a site")
+		t.Error("the home page of a Host without a site shows the guest or lacks \"No sites are assigned to your account.\"")
 	}
 }
 
 // The home page list shows every guest on site and every guest expected
 // today. A short list is filled with guests expected on later days and the
 // most recent ended visits. A long list drops only those extra rows.
-func TestTheHomePagesList(t *testing.T) {
+func TestHomePageGuestList(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
@@ -338,11 +338,11 @@ func TestTheHomePagesList(t *testing.T) {
 		"additional guest": 0,
 	} {
 		if got := strings.Count(page, want); got != times {
-			t.Errorf("the list holds %q %d times, want %d", want, got, times)
+			t.Errorf("the home page list contains %q %d times, want %d", want, got, times)
 		}
 	}
 	if on, expected, ended := strings.Index(page, "Guest Four"), strings.Index(page, "Ada Lovelace"), strings.Index(page, "Guest Two"); on > expected || expected > ended {
-		t.Errorf("the order of the list: on site at %d, expected at %d, ended at %d", on, expected, ended)
+		t.Errorf("the home page list is out of order: on site at offset %d, expected at offset %d, ended at offset %d; want on site first, then expected, then ended", on, expected, ended)
 	}
 
 	// A full day: guests on site and guests expected today are never dropped
@@ -357,26 +357,26 @@ func TestTheHomePagesList(t *testing.T) {
 		"<td>Checked out</td>": 0, "1 additional guest on site.": 1,
 	} {
 		if got := strings.Count(page, want); got != times {
-			t.Errorf("the list of a full day holds %q %d times, want %d", want, got, times)
+			t.Errorf("the home page list with more guests on site than it shows contains %q %d times, want %d", want, got, times)
 		}
 	}
 }
 
-func TestTheSetupChecklistIsDismissed(t *testing.T) {
+func TestSetupChecklistDismissal(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	f.local("here", store.RoleHost, "NYC")
 	if w := f.request("POST", "/admin/setup/dismiss", f.as("here"), nil); w.Code != http.StatusForbidden {
-		t.Errorf("a Host dismissing the checklist: %d", w.Code)
+		t.Errorf("POST /admin/setup/dismiss as a Host: status %d, want 403", w.Code)
 	}
 	if page := f.request("GET", "/admin/", session, nil).Body.String(); !strings.Contains(page, "Setup Checklist") {
-		t.Fatal("the checklist is gone before an Administrator dismissed it")
+		t.Fatal("the home page lacks the Setup Checklist before an Administrator dismissed it")
 	}
 	if w := f.request("POST", "/admin/setup/dismiss", session, nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Setup checklist dismissed.`) {
-		t.Fatalf("dismissing the checklist: %d", w.Code)
+		t.Fatalf("dismissing the checklist as an Administrator: status %d; want 200 and the status \"Setup checklist dismissed.\"", w.Code)
 	}
 	if page := f.request("GET", "/admin/", session, nil).Body.String(); strings.Contains(page, "Setup Checklist") || !strings.Contains(page, "Currently on site") {
-		t.Error("the home page after the checklist was dismissed")
+		t.Error("the home page after the dismissal still shows the Setup Checklist or lacks \"Currently on site\"")
 	}
 }

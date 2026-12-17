@@ -23,7 +23,7 @@ func validForm() Form {
 	}
 }
 
-func TestNormalizeCleans(t *testing.T) {
+func TestNormalizeTrimsAndCollapsesWhitespace(t *testing.T) {
 	t.Parallel()
 	f := validForm()
 	f.Name = "  Jane \t  Doe \n"
@@ -34,32 +34,32 @@ func TestNormalizeCleans(t *testing.T) {
 		t.Fatal(err)
 	}
 	if d.Name != "Jane Doe" || d.Company != "" || d.Email != "jane@example.com" || !d.USPerson {
-		t.Errorf("got %+v", d)
+		t.Errorf("Normalize returned %+v, want the name \"Jane Doe\", no company, the email \"jane@example.com\" and USPerson true", d)
 	}
 }
 
-func TestNormalizeRefuses(t *testing.T) {
+func TestNormalizeRejectsInvalidFields(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name   string
 		field  string
 		change func(*Form)
 	}{
-		{"no name", "name", func(f *Form) { f.Name = "   " }},
-		{"a long name", "name", func(f *Form) { f.Name = strings.Repeat("a", MaxName+1) }},
-		{"a control character", "name", func(f *Form) { f.Name = "Jane\x00Doe" }},
-		{"invalid UTF-8", "name", func(f *Form) { f.Name = "Jane\xff" }},
-		{"a long company", "company", func(f *Form) { f.Company = strings.Repeat("a", MaxName+1) }},
-		{"no host", "host", func(f *Form) { f.Host = "" }},
-		{"no purpose", "purpose", func(f *Form) { f.Purpose = "" }},
-		{"a long purpose", "purpose", func(f *Form) { f.Purpose = strings.Repeat("a", MaxPurpose+1) }},
-		{"an email with a name", "email", func(f *Form) { f.Email = "Jane <jane@example.com>" }},
+		{"a blank name", "name", func(f *Form) { f.Name = "   " }},
+		{"a name longer than MaxName", "name", func(f *Form) { f.Name = strings.Repeat("a", MaxName+1) }},
+		{"a name with a control character", "name", func(f *Form) { f.Name = "Jane\x00Doe" }},
+		{"a name with invalid UTF-8", "name", func(f *Form) { f.Name = "Jane\xff" }},
+		{"a company longer than MaxName", "company", func(f *Form) { f.Company = strings.Repeat("a", MaxName+1) }},
+		{"an empty host", "host", func(f *Form) { f.Host = "" }},
+		{"an empty purpose", "purpose", func(f *Form) { f.Purpose = "" }},
+		{"a purpose longer than MaxPurpose", "purpose", func(f *Form) { f.Purpose = strings.Repeat("a", MaxPurpose+1) }},
+		{"an email with a display name", "email", func(f *Form) { f.Email = "Jane <jane@example.com>" }},
 		{"an email without a domain", "email", func(f *Form) { f.Email = "jane" }},
-		{"an email with a dot in its name alone", "email", func(f *Form) { f.Email = "jane.doe@localhost" }},
-		{"an email without a dot", "email", func(f *Form) { f.Email = "jane@localhost" }},
-		{"an email with a character nobody sees", "email", func(f *Form) { f.Email = "jane\u202e@example.com" }},
-		{"an email of invalid UTF-8", "email", func(f *Form) { f.Email = "jane\xff@example.com" }},
-		{"a long email", "email", func(f *Form) { f.Email = strings.Repeat("a", MaxEmail) + "@example.com" }},
+		{"an email with a dot only in the local part", "email", func(f *Form) { f.Email = "jane.doe@localhost" }},
+		{"an email without a dot in the domain", "email", func(f *Form) { f.Email = "jane@localhost" }},
+		{"an email with an invisible control character", "email", func(f *Form) { f.Email = "jane\u202e@example.com" }},
+		{"an email with invalid UTF-8", "email", func(f *Form) { f.Email = "jane\xff@example.com" }},
+		{"an email longer than MaxEmail", "email", func(f *Form) { f.Email = strings.Repeat("a", MaxEmail) + "@example.com" }},
 		{"no US person answer", "us_person", func(f *Form) { f.USPerson = nil }},
 	}
 	for _, tt := range tests {
@@ -68,22 +68,22 @@ func TestNormalizeRefuses(t *testing.T) {
 		_, err := f.Normalize()
 		var fieldErr *FieldError
 		if !errors.As(err, &fieldErr) {
-			t.Errorf("%s: got %v, want a field error", tt.name, err)
+			t.Errorf("Normalize with %s: got %v, want a FieldError", tt.name, err)
 			continue
 		}
 		if fieldErr.Field != tt.field {
-			t.Errorf("%s: the error names %q, want %q", tt.name, fieldErr.Field, tt.field)
+			t.Errorf("Normalize with %s: the error names the field %q, want %q", tt.name, fieldErr.Field, tt.field)
 		}
 	}
 }
 
-func TestLengthsCountCharacters(t *testing.T) {
+func TestNormalizeCountsCharactersNotBytes(t *testing.T) {
 	t.Parallel()
 	f := validForm()
 	// 100 characters of two bytes each are within the limit.
 	f.Name = strings.Repeat("é", MaxName)
 	if _, err := f.Normalize(); err != nil {
-		t.Errorf("a name of %d characters was refused: %v", MaxName, err)
+		t.Errorf("Normalize rejected a name of %d two-byte characters: %v", MaxName, err)
 	}
 }
 
@@ -95,7 +95,7 @@ func TestValidID(t *testing.T) {
 	}
 	for _, s := range valid {
 		if !ValidID(s) {
-			t.Errorf("%q was refused", s)
+			t.Errorf("ValidID(%q) = false, want true", s)
 		}
 	}
 	invalid := []string{
@@ -111,7 +111,7 @@ func TestValidID(t *testing.T) {
 	}
 	for _, s := range invalid {
 		if ValidID(s) {
-			t.Errorf("%q was accepted", s)
+			t.Errorf("ValidID(%q) = true, want false", s)
 		}
 	}
 }
@@ -166,15 +166,15 @@ func FuzzNormalize(f *testing.F) {
 		}
 		for _, s := range []string{d.Name, d.Company, d.Email, d.Host, d.Purpose} {
 			if !utf8.ValidString(s) {
-				t.Fatalf("accepted invalid text %q", s)
+				t.Fatalf("Normalize accepted text that is not valid UTF-8: %q", s)
 			}
 		}
 		if n := utf8.RuneCountInString(d.Name); n < 1 || n > MaxName {
-			t.Fatalf("accepted a name of %d characters", n)
+			t.Fatalf("Normalize accepted a name of %d characters, want 1 to MaxName", n)
 		}
 		again, err := Form{d.Name, d.Company, d.Email, d.Host, d.Purpose, yes()}.Normalize()
 		if err != nil || again.Name != d.Name || again.Email != d.Email || again.Purpose != d.Purpose {
-			t.Fatalf("a second pass changed %+v into %+v (%v)", d, again, err)
+			t.Fatalf("a second Normalize changed %+v into %+v (error %v)", d, again, err)
 		}
 	})
 }

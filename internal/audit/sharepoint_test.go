@@ -176,14 +176,14 @@ func (f *fixture) item(n int) map[string]any {
 // the list, with the export's columns, and the item follows the visit
 // through check-out, reopening and closing. When the details are purged
 // here, the item is marked and SharePoint's copy is left unchanged.
-func TestEveryVisitGoesToTheList(t *testing.T) {
+func TestSharePointListFollowsEveryVisit(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f := listed(t, true)
 	f.checkIn(1, "Early Bird")
 	f.follow()
 	if f.provider.Asked("sharepoint") != 0 {
-		t.Fatal("SharePoint was asked while the visitor log is off")
+		t.Fatal("a request was sent to SharePoint while the visitor log is off")
 	}
 	f.on()
 	f.now = f.now.Add(time.Hour)
@@ -191,7 +191,7 @@ func TestEveryVisitGoesToTheList(t *testing.T) {
 	in := f.now
 	f.follow()
 	if items := f.provider.Items(f.site, "Visitor Log"); len(items) != 1 {
-		t.Fatalf("the list has %+v", items)
+		t.Fatalf("items in the list: %+v, want 1", items)
 	}
 	want := map[string]any{
 		"Title": id(2), "VisitSite": "NYC", "CheckedIn": in.Format(time.RFC3339), "VisitorName": "Grace Hopper", "VisitorCompany": "Acme",
@@ -201,18 +201,18 @@ func TestEveryVisitGoesToTheList(t *testing.T) {
 	got := f.item(2)
 	for name, value := range want {
 		if got[name] != value {
-			t.Errorf("the item's %s is %v, want %v", name, got[name], value)
+			t.Errorf("the item's column %s is %v, want %v", name, got[name], value)
 		}
 	}
 	if len(got) != len(want) {
-		t.Errorf("the item is %+v", got)
+		t.Errorf("the item has more or fewer columns than expected: %+v", got)
 	}
 
 	// A run with no new changes sends no request to SharePoint.
 	asked := f.provider.Asked("sharepoint")
 	f.follow()
 	if now := f.provider.Asked("sharepoint"); now != asked {
-		t.Errorf("a run with nothing new asked SharePoint %d times", now-asked)
+		t.Errorf("a run with no new changes sent %d requests to SharePoint, want 0", now-asked)
 	}
 
 	// Check-out, then the check-out undone: several changes to one visit in
@@ -224,7 +224,7 @@ func TestEveryVisitGoesToTheList(t *testing.T) {
 	f.now = out
 	f.follow()
 	if got := f.item(2); got["VisitState"] != "checked out" || got["VisitEnded"] != out.Format(time.RFC3339) || got["VisitorName"] != "Grace Hopper" {
-		t.Errorf("after the check-out: %+v", got)
+		t.Errorf("the item after the check-out: %+v, want VisitState \"checked out\", VisitEnded the check-out time, and the guest's name kept", got)
 	}
 	wrote := len(f.provider.Writings())
 	if err := f.store.UndoCheckOut(ctx, f.kiosk, id(2), out.Add(5*time.Second)); err != nil {
@@ -239,35 +239,35 @@ func TestEveryVisitGoesToTheList(t *testing.T) {
 	f.follow()
 	got = f.item(2)
 	if _, ended := got["VisitEnded"]; ended || got["VisitState"] != "open" {
-		t.Errorf("after the check-out was undone: %+v", got)
+		t.Errorf("the item after the check-out was undone: %+v, want VisitState \"open\" and no VisitEnded", got)
 	}
 	if now := len(f.provider.Writings()); now != wrote+1 {
-		t.Errorf("three changes of one visit were %d writings", now-wrote)
+		t.Errorf("three changes to one visit in one run caused %d writes, want 1", now-wrote)
 	}
 
 	// The visit from before the visitor log was turned on gets its item
 	// when it ends. Both visits are closed at midnight.
 	closing := f.now.Add(6 * time.Hour)
 	if closed, err := f.store.AutoClose(ctx, "NYC", closing, closing); err != nil || closed != 2 {
-		t.Fatalf("closed %d, %v", closed, err)
+		t.Fatalf("AutoClose closed %d visits, error %v; want 2", closed, err)
 	}
 	f.now = closing
 	f.follow()
 	if early := f.item(1); early["VisitorName"] != "Early Bird" || early["VisitState"] != "closed by the system" || early["USPerson"] != true || early["VisitEnded"] == nil {
-		t.Errorf("the visit from before: %+v", early)
+		t.Errorf("the item of the visit from before the visitor log was turned on: %+v, want it written with VisitState \"closed by the system\" and VisitEnded set", early)
 	}
 	if got := f.item(2); got["VisitState"] != "closed by the system" {
-		t.Errorf("after midnight: %+v", got)
+		t.Errorf("the item after the automatic close: %+v, want VisitState \"closed by the system\"", got)
 	}
 
 	// The local purge marks the item and leaves SharePoint's copy of the
 	// details.
 	if purged, err := f.store.Purge(ctx, f.now, f.now); err != nil || purged != 2 {
-		t.Fatalf("purged %d, %v", purged, err)
+		t.Fatalf("Purge purged %d visits, error %v; want 2", purged, err)
 	}
 	f.follow()
 	if got := f.item(2); got["DetailsPurged"] != true || got["VisitorName"] != "Grace Hopper" || got["VisitorEmail"] != "guest@example.org" || got["VisitState"] != "closed by the system" {
-		t.Errorf("after the purge: %+v", got)
+		t.Errorf("the item after the purge: %+v, want DetailsPurged true and the details in SharePoint unchanged", got)
 	}
 	// The list's position is the record's chain head.
 	head, err := f.store.Head(ctx)
@@ -275,10 +275,10 @@ func TestEveryVisitGoesToTheList(t *testing.T) {
 		t.Fatal(err)
 	}
 	if kept, err := f.store.Kept(ctx, "audit_sharepoint"); err != nil || kept != strconv.FormatInt(head.Seq, 10) {
-		t.Errorf("the list's place is %q at the head %d, %v", kept, head.Seq, err)
+		t.Errorf("the list's stored position is %q, the chain head is %d, error %v; want the position at the chain head", kept, head.Seq, err)
 	}
 	if f.failing || f.logs.Len() != 0 || !f.audit.Listing().On || !f.audit.Listing().Since.IsZero() {
-		t.Errorf("a list that works: failing %v, %+v, log %s", f.failing, f.audit.Listing(), f.logs)
+		t.Errorf("with a working list: failing %v, status %+v, log %s; want no alert, the visitor log on, no outage and an empty log", f.failing, f.audit.Listing(), f.logs)
 	}
 
 	// While the visitor log is off, nothing is owed, then or later: when it
@@ -290,7 +290,7 @@ func TestEveryVisitGoesToTheList(t *testing.T) {
 	f.checkIn(3, "While Off")
 	f.follow()
 	if kept, err := f.store.Kept(ctx, "audit_sharepoint"); err != nil || kept != "" {
-		t.Errorf("while off the list keeps the place %q, %v", kept, err)
+		t.Errorf("the list's stored position while the visitor log is off: %q, error %v; want \"\"", kept, err)
 	}
 	f.on()
 	f.checkIn(4, "After On")
@@ -300,12 +300,12 @@ func TestEveryVisitGoesToTheList(t *testing.T) {
 	f.checkIn(5, "After Restore")
 	f.follow()
 	if f.item(3) != nil || f.item(4) != nil || f.item(5) != nil {
-		t.Errorf("visits from while the list was off, or from before a restore, were written: %+v", f.provider.Items(f.site, "Visitor Log"))
+		t.Errorf("visits from while the visitor log was off, or from before a restore, were written to the list: %+v", f.provider.Items(f.site, "Visitor Log"))
 	}
 	f.checkIn(6, "Later")
 	f.follow()
 	if f.item(6) == nil {
-		t.Error("the visit after the restore has no item")
+		t.Error("the visit checked in after the restore has no item")
 	}
 }
 
@@ -313,7 +313,7 @@ func TestEveryVisitGoesToTheList(t *testing.T) {
 // in record order. The alert stays raised, and the log records the failure
 // once, without a guest's name. For a rejection, the log contains only
 // Microsoft's status code and error code.
-func TestSharePointThatFailsHoldsTheLine(t *testing.T) {
+func TestSharePointFailureBlocksLaterWrites(t *testing.T) {
 	t.Parallel()
 	f := listed(t, true)
 	f.on()
@@ -322,25 +322,25 @@ func TestSharePointThatFailsHoldsTheLine(t *testing.T) {
 	f.follow()
 	since := f.now
 	if standing := f.audit.Listing(); !f.failing || !standing.Since.Equal(since) || !strings.Contains(standing.Fault, "503 serviceNotAvailable") {
-		t.Errorf("SharePoint is away: failing %v, %+v", f.failing, standing)
+		t.Errorf("while SharePoint is unavailable: failing %v, status %+v; want an alert, the outage's start time and a fault with \"503 serviceNotAvailable\"", f.failing, standing)
 	}
 	f.checkIn(2, "Ada Lovelace")
 	f.follow()
 	if standing := f.audit.Listing(); !f.failing || !standing.Since.Equal(since) {
-		t.Errorf("a minute later: failing %v, %+v", f.failing, standing)
+		t.Errorf("a minute later: failing %v, status %+v; want the alert still raised and the same start time of the outage", f.failing, standing)
 	}
 	if logs := f.logs.String(); strings.Count(logs, "\n") != 1 || !strings.Contains(logs, `"visit":"`+id(1)+`"`) || !strings.Contains(logs, `"site":"NYC"`) ||
 		!strings.Contains(logs, `"level":"ERROR"`) || strings.Contains(logs, "Hopper") {
-		t.Errorf("the log of a list that is away: %s", logs)
+		t.Errorf("the log during the outage: %s, want one ERROR line with the visit ID and the site, and without the guest's name", logs)
 	}
 	f.provider.Down = false
 	f.follow()
 	items := f.provider.Items(f.site, "Visitor Log")
 	if len(items) != 2 || items[0]["VisitorName"] != "Grace Hopper" || items[1]["VisitorName"] != "Ada Lovelace" {
-		t.Errorf("once SharePoint is back the list has %+v", items)
+		t.Errorf("items in the list after SharePoint is available again: %+v, want Grace Hopper, then Ada Lovelace", items)
 	}
 	if standing := f.audit.Listing(); f.failing || !standing.Since.IsZero() || standing.Fault != "" || !strings.Contains(f.logs.String(), "is accepting visits for the visitor log again") {
-		t.Errorf("SharePoint is back: failing %v, %+v, log %s", f.failing, standing, f.logs)
+		t.Errorf("after SharePoint is available again: failing %v, status %+v, log %s; want no alert, no fault and the log line for the recovery", f.failing, standing, f.logs)
 	}
 
 	// The write grant is removed: a rejection, whose error description from
@@ -350,22 +350,22 @@ func TestSharePointThatFailsHoldsTheLine(t *testing.T) {
 	f.checkIn(3, "Katherine Johnson")
 	f.follow()
 	if standing := f.audit.Listing(); !f.failing || standing.Fault != "Microsoft returned 403 accessDenied" {
-		t.Errorf("a list that may not be written: failing %v, %+v", f.failing, standing)
+		t.Errorf("after the write grant was removed: failing %v, status %+v; want an alert and the fault \"Microsoft returned 403 accessDenied\"", f.failing, standing)
 	}
 	if logs := f.logs.String(); !strings.Contains(logs, `"sharepoint_error":"Microsoft returned 403 accessDenied"`) || strings.Contains(logs, "Access denied") || strings.Contains(logs, "Johnson") {
-		t.Errorf("the log of a refusal: %s", logs)
+		t.Errorf("the log of a rejection: %s, want the sharepoint_error with the status code and error code, and neither Microsoft's error description nor the guest's name", logs)
 	}
 	// A column removed after the save also causes a rejection.
 	f.site.Grant = "write"
 	delete(f.list.Columns, "VisitPurpose")
 	f.follow()
 	if standing := f.audit.Listing(); !f.failing || standing.Fault != "Microsoft returned 400 invalidRequest" || f.item(3) != nil {
-		t.Errorf("a list that lost a column: failing %v, %+v", f.failing, standing)
+		t.Errorf("after a column was removed from the list: failing %v, status %+v; want an alert, the fault \"Microsoft returned 400 invalidRequest\" and no item for the visit", f.failing, standing)
 	}
 	f.list.Columns["VisitPurpose"] = oidctest.TextColumn
 	f.follow()
 	if f.failing || f.item(3) == nil {
-		t.Errorf("the column is back: failing %v, %+v", f.failing, f.audit.Listing())
+		t.Errorf("after the column was added again: failing %v, status %+v; want no alert and the visit's item written", f.failing, f.audit.Listing())
 	}
 
 	// An item that was created but whose response was lost is found at
@@ -377,28 +377,28 @@ func TestSharePointThatFailsHoldsTheLine(t *testing.T) {
 	}
 	f.follow()
 	if items := f.provider.Items(f.site, "Visitor Log"); len(items) != 4 {
-		t.Errorf("the record walked twice made %d items", len(items))
+		t.Errorf("after the record was processed a second time the list has %d items, want 4", len(items))
 	}
 	// Turning the visitor log off clears the alert it raised.
 	f.provider.Down = true
 	f.checkIn(5, "Dorothy Vaughan")
 	f.follow()
 	if !f.failing {
-		t.Fatal("SharePoint is away and no alert stands")
+		t.Fatal("SharePoint is unavailable and no alert is raised")
 	}
 	if err := f.audit.Save(t.Context(), Settings{SharePoint: SharePoint{Site: desk, List: "Visitor Log"}}); err != nil {
 		t.Fatal(err)
 	}
 	f.follow()
 	if standing := f.audit.Listing(); f.failing || standing.On || !standing.Since.IsZero() {
-		t.Errorf("turned off: failing %v, %+v", f.failing, standing)
+		t.Errorf("after the visitor log was turned off: failing %v, status %+v; want no alert, the visitor log off and no outage", f.failing, standing)
 	}
 }
 
 // The list is looked up when the page is saved. A missing site or list, a
 // site on which the registration has no grant, and a list that lacks a
 // column are reported then, worded for the page, and nothing is stored.
-func TestTheListIsFoundAtTheSave(t *testing.T) {
+func TestSaveValidatesSharePointList(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f := listed(t, true)
@@ -409,50 +409,50 @@ func TestTheListIsFoundAtTheSave(t *testing.T) {
 		to   SharePoint
 		want string
 	}{
-		"no site":                {SharePoint{On: true, List: "Visitor Log"}, "SharePoint: Site URL is required and must start with https://."},
-		"a site by its name":     {SharePoint{On: true, Site: "desk", List: "Visitor Log"}, "SharePoint: Site URL is required and must start with https://."},
-		"a site with a query":    {SharePoint{On: true, Site: desk + "?web=1", List: "Visitor Log"}, "SharePoint: Site URL must start with https://."},
-		"no list":                {SharePoint{On: true, Site: desk}, "SharePoint: List name is required."},
-		"a site that is none":    {SharePoint{On: true, Site: "https://example.sharepoint.com/sites/nowhere", List: "Visitor Log"}, "SharePoint: Site or list not found."},
-		"a list that is none":    {SharePoint{On: true, Site: desk, List: "Visitors"}, "SharePoint: Site or list not found."},
-		"a site without a grant": {SharePoint{On: true, Site: "https://example.sharepoint.com/sites/hr", List: "Visitor Log"}, "SharePoint: Access denied (403 accessDenied). The app registration requires the Sites.Selected permission"},
-		"a list without columns": {SharePoint{On: true, Site: desk, List: "Guests"}, "SharePoint: Missing or invalid columns (internal names): CheckedIn (Date and time), VisitorName (Single line of text), "},
-		"an address too long":    {SharePoint{Site: "https://" + strings.Repeat("a", 400)}, "SharePoint: Site URL is too long."},
+		"no site URL":                  {SharePoint{On: true, List: "Visitor Log"}, "SharePoint: Site URL is required and must start with https://."},
+		"a site name instead of a URL": {SharePoint{On: true, Site: "desk", List: "Visitor Log"}, "SharePoint: Site URL is required and must start with https://."},
+		"a site URL with a query":      {SharePoint{On: true, Site: desk + "?web=1", List: "Visitor Log"}, "SharePoint: Site URL must start with https://."},
+		"no list name":                 {SharePoint{On: true, Site: desk}, "SharePoint: List name is required."},
+		"a site that does not exist":   {SharePoint{On: true, Site: "https://example.sharepoint.com/sites/nowhere", List: "Visitor Log"}, "SharePoint: Site or list not found."},
+		"a list that does not exist":   {SharePoint{On: true, Site: desk, List: "Visitors"}, "SharePoint: Site or list not found."},
+		"a site without a grant":       {SharePoint{On: true, Site: "https://example.sharepoint.com/sites/hr", List: "Visitor Log"}, "SharePoint: Access denied (403 accessDenied). The app registration requires the Sites.Selected permission"},
+		"a list that lacks columns":    {SharePoint{On: true, Site: desk, List: "Guests"}, "SharePoint: Missing or invalid columns (internal names): CheckedIn (Date and time), VisitorName (Single line of text), "},
+		"a site URL that is too long":  {SharePoint{Site: "https://" + strings.Repeat("a", 400)}, "SharePoint: Site URL is too long."},
 	} {
 		err := f.audit.Save(ctx, Settings{SharePoint: c.to})
 		if problem, is := errors.AsType[Problem](err); !is || !strings.HasPrefix(string(problem), c.want) {
-			t.Errorf("%s: %v", name, err)
+			t.Errorf("saving SharePoint settings with %s: error %v, want the page's validation message for it", name, err)
 		}
 	}
 	// A column of the wrong type is reported with its required type.
 	err := f.audit.Save(ctx, Settings{SharePoint: SharePoint{On: true, Site: desk, List: "Guests"}})
 	if problem, _ := errors.AsType[Problem](err); !strings.Contains(string(problem), "VisitEnded (wrong type, must be Date and time)") || strings.Contains(string(problem), "VisitSite") {
-		t.Errorf("a column of another kind: %v", err)
+		t.Errorf("saving a list that has a column of the wrong type: error %v, want \"VisitEnded (wrong type, must be Date and time)\" and no mention of VisitSite", err)
 	}
 	f.provider.Down = true
 	if problem, _ := errors.AsType[Problem](f.audit.Save(ctx, Settings{SharePoint: SharePoint{On: true, Site: desk, List: "Visitor Log"}})); !strings.HasPrefix(string(problem), "SharePoint: Microsoft 365 did not respond.") {
-		t.Errorf("SharePoint is away at the save: %v", problem)
+		t.Errorf("saving while SharePoint is unavailable: problem %v, want \"SharePoint: Microsoft 365 did not respond.\"", problem)
 	}
 	f.provider.Down = false
 	if f.audit.Settings() != (Settings{}) {
-		t.Errorf("a refused save changed something: %+v", f.audit.Settings())
+		t.Errorf("the rejected saves changed the settings: %+v", f.audit.Settings())
 	}
 	if _, err := os.Stat(filepath.Join(f.dir, "audit", "settings.json")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("a refused save left a file: %v", err)
+		t.Errorf("the rejected saves created a settings file: stat error %v, want os.ErrNotExist", err)
 	}
 
 	// Incomplete settings are stored while the visitor log is off, and the
 	// list's IDs are stored with them once it is on.
 	if err := f.audit.Save(ctx, Settings{SharePoint: SharePoint{Site: " " + desk + " "}}); err != nil || f.audit.Settings().SharePoint != (SharePoint{Site: desk}) {
-		t.Fatalf("half filled in: %+v, %v", f.audit.Settings(), err)
+		t.Fatalf("saving incomplete settings while the visitor log is off: stored %+v, error %v; want only the trimmed site URL", f.audit.Settings(), err)
 	}
 	f.on()
 	stored := f.audit.Settings()
 	if found := stored.SharePoint.Found; found.Site != f.site.ID() || found.ID == "" || !stored.SharePoint.On {
-		t.Errorf("stored %+v", stored)
+		t.Errorf("stored settings: %+v, want the visitor log on, with the site ID and the list ID that were found", stored)
 	}
 	if again := f.open(); again.Fault() != nil || again.Settings() != stored || !again.Listing().On {
-		t.Errorf("the next start has %+v, %v", again.Settings(), again.Fault())
+		t.Errorf("after a restart: settings %+v, fault %v; want the stored settings, no fault and the visitor log on", again.Settings(), again.Fault())
 	}
 	// A save that leaves the list unchanged sends no request to
 	// SharePoint, even while SharePoint is unavailable.
@@ -460,28 +460,28 @@ func TestTheListIsFoundAtTheSave(t *testing.T) {
 	asked := f.provider.Asked("sharepoint")
 	stored.Syslog.Host = "logs.example.com"
 	if err := f.audit.Save(ctx, Settings{Syslog: stored.Syslog, SharePoint: SharePoint{On: true, Site: desk, List: "Visitor Log"}}); err != nil || f.audit.Settings() != stored || f.provider.Asked("sharepoint") != asked {
-		t.Errorf("a save of the forwarding alone: %+v, %v", f.audit.Settings(), err)
+		t.Errorf("saving a change to the syslog settings only: settings %+v, error %v; want the stored settings unchanged and no request to SharePoint", f.audit.Settings(), err)
 	}
 	f.provider.Down = false
 
 	// Find looks up the list again on request: it reports the current
 	// problem, and finds a list that was recreated under the same name.
 	if err := f.audit.Find(ctx); err != nil {
-		t.Errorf("the list as it was stored: %v", err)
+		t.Errorf("Find for the list as it was stored: %v", err)
 	}
 	delete(f.list.Columns, "KioskID")
 	if problem, _ := errors.AsType[Problem](f.audit.Find(ctx)); !strings.Contains(string(problem), "Missing or invalid columns (internal names): KioskID (Number).") {
-		t.Errorf("a list that lost a column: %v", problem)
+		t.Errorf("Find for a list that lost a column: problem %v, want \"Missing or invalid columns (internal names): KioskID (Number).\"", problem)
 	}
 	f.list.Columns["KioskID"] = oidctest.NumberColumn
 	f.list.Name = "visitor log"
 	if err := f.audit.Find(ctx); err != nil || f.audit.Settings() != stored {
-		t.Errorf("the list under its name in other letters: %+v, %v", f.audit.Settings(), err)
+		t.Errorf("Find for the list after its name changed to lowercase: settings %+v, error %v; want the stored settings unchanged", f.audit.Settings(), err)
 	}
 	f.site.Lists = []*oidctest.SiteList{{Name: "Old Log"}, f.list}
 	f.list.Name = "Visitor Log"
 	if err := f.audit.Find(ctx); err != nil {
-		t.Errorf("the list beside another: %v", err)
+		t.Errorf("Find with another list on the site: %v", err)
 	}
 
 	// A settings file with the visitor log on and no list does not prevent
@@ -491,22 +491,22 @@ func TestTheListIsFoundAtTheSave(t *testing.T) {
 	}
 	again := f.open()
 	if again.Fault() == nil || again.Settings() != (Settings{}) {
-		t.Errorf("a file without the list: %+v, %v", again.Settings(), again.Fault())
+		t.Errorf("a settings file with the visitor log on and no list IDs: settings %+v, fault %v; want empty settings and a fault", again.Settings(), again.Fault())
 	}
 	if problem, _ := errors.AsType[Problem](again.Find(ctx)); problem != "SharePoint: The visitor log is disabled." {
-		t.Errorf("a list asked for while the visitor log is off: %v", problem)
+		t.Errorf("Find while the visitor log is off: problem %v, want \"SharePoint: The visitor log is disabled.\"", problem)
 	}
 
 	// Without a registration, the list cannot be looked up.
 	bare := listed(t, false)
 	if problem, _ := errors.AsType[Problem](bare.audit.Save(ctx, Settings{SharePoint: SharePoint{On: true, Site: desk, List: "Visitor Log"}})); problem != "SharePoint: The Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page." {
-		t.Errorf("without a registration: %v", problem)
+		t.Errorf("saving without a registration: problem %v, want the message that the Microsoft 365 app registration is not configured", problem)
 	}
 }
 
 // A single-line text column holds 255 UTF-16 code units. Longer text is
 // truncated at a character boundary.
-func TestATextIsCutToOneLine(t *testing.T) {
+func TestOneLineTruncatesTo255UTF16Units(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string]int{
 		"A demonstration":                       15,
@@ -517,7 +517,7 @@ func TestATextIsCutToOneLine(t *testing.T) {
 		"a" + strings.Repeat("\U0001F600", 200): 128,
 	} {
 		if got := []rune(oneLine(text)); len(got) != want || !strings.HasPrefix(text, string(got)) {
-			t.Errorf("%d characters are cut to %d, not %d", len([]rune(text)), len(got), want)
+			t.Errorf("oneLine truncated a text of %d characters to %d, want %d and a prefix of the text", len([]rune(text)), len(got), want)
 		}
 	}
 }

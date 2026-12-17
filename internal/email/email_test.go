@@ -119,7 +119,7 @@ func failure(t *testing.T, err error) *Failure {
 	t.Helper()
 	failed, ok := errors.AsType[*Failure](err)
 	if !ok {
-		t.Fatalf("no failure: %v", err)
+		t.Fatalf("the send returned %v, want a *Failure", err)
 	}
 	return failed
 }
@@ -152,13 +152,13 @@ func read(t *testing.T, message []byte) parts {
 	p := parts{header: m.Header}
 	kind, params, err := mime.ParseMediaType(m.Header.Get("Content-Type"))
 	if err != nil || kind != "multipart/alternative" {
-		t.Fatalf("the message is %q: %v", kind, err)
+		t.Fatalf("the message has Content-Type %q, want multipart/alternative (parse error: %v)", kind, err)
 	}
 	// decoded returns a text part with its transfer encoding decoded.
 	decoded := func(part *multipart.Part) string {
 		t.Helper()
 		if part.Header.Get("Content-Transfer-Encoding") != "quoted-printable" {
-			t.Fatalf("a text part is %q", part.Header.Get("Content-Transfer-Encoding"))
+			t.Fatalf("a text part has Content-Transfer-Encoding %q, want quoted-printable", part.Header.Get("Content-Transfer-Encoding"))
 		}
 		body, err := io.ReadAll(quotedprintable.NewReader(part))
 		if err != nil {
@@ -199,7 +199,7 @@ func read(t *testing.T, message []byte) parts {
 				}
 				p.pictureKind, p.pictureID = kind, strings.Trim(piece.Header.Get("Content-ID"), "<>")
 				if piece.Header.Get("Content-Transfer-Encoding") != "base64" || !strings.HasPrefix(piece.Header.Get("Content-Disposition"), "inline") {
-					t.Errorf("the picture's headers: %v", piece.Header)
+					t.Errorf("headers of the embedded image: %v, want base64 encoding and an inline disposition", piece.Header)
 				}
 				body, err := io.ReadAll(piece)
 				if err != nil {
@@ -213,14 +213,14 @@ func read(t *testing.T, message []byte) parts {
 	}
 	// Plain text first: a client shows the last part it supports.
 	if len(kinds) != 2 || kinds[0] != "text/plain" {
-		t.Errorf("the parts are %v", kinds)
+		t.Errorf("the message parts are %v, want two parts with text/plain first", kinds)
 	}
 	return p
 }
 
 // A message without a logo, byte for byte: its headers, the plain text, and
 // the MIME boundaries.
-func TestTheMessageToTheByte(t *testing.T) {
+func TestMessageExactBytes(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	message, err := f.mail.message(mailbox, "sam@example.com", arrived, f.look, noon, "abc123")
@@ -261,21 +261,21 @@ Content-Type: text/html; charset=utf-8
 <!DOCTYPE html>
 `, "\n", "\r\n")
 	if !bytes.HasPrefix(message, []byte(want)) {
-		t.Errorf("the message begins:\n%s", message[:min(len(message), len(want)+200)])
+		t.Errorf("the message does not start with the expected headers and plain text part; it starts:\n%s", message[:min(len(message), len(want)+200)])
 	}
 	if !bytes.HasSuffix(message, []byte("</html>\r\n\r\n--=_a_abc123--\r\n")) {
-		t.Errorf("the message ends: %q", message[max(len(message)-80, 0):])
+		t.Errorf("the message does not end with </html> and the closing boundary; it ends: %q", message[max(len(message)-80, 0):])
 	}
 	// Every line ends in CRLF, and none is longer than the limit a mail
 	// server must accept.
 	for _, line := range strings.SplitAfter(string(message), "\n") {
 		if line != "" && (!strings.HasSuffix(line, "\r\n") || strings.Contains(strings.TrimSuffix(line, "\r\n"), "\r") || len(line) > 78) {
-			t.Fatalf("a line of the message: %q", line)
+			t.Fatalf("a line of the message does not end in CRLF, contains a bare CR or is longer than 78 bytes: %q", line)
 		}
 	}
 	for _, b := range message {
 		if b > 126 {
-			t.Fatalf("the message holds a byte that is not ASCII: %d", b)
+			t.Fatalf("the message contains a byte above 126: %d", b)
 		}
 	}
 }
@@ -283,7 +283,7 @@ Content-Type: text/html; charset=utf-8
 // The HTML uses only what every mail client renders: a table layout,
 // inline styles on each element, and nothing that is fetched, executed or
 // linked.
-func TestEveryMessageKeepsToTheRules(t *testing.T) {
+func TestMessageHTMLFollowsEmailClientRules(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	logo := drawing(t, 480, 96)
@@ -291,22 +291,22 @@ func TestEveryMessageKeepsToTheRules(t *testing.T) {
 		Subject: "\u00dcn\u00efcode & <b>angles</b>", Preview: "A \"preview\" line", Heading: "<script>alert(1)</script>",
 		Lines: []string{strings.Repeat("A long line of words. ", 60), "Zo\u00eb's guest \u00b7 12:00"}, Facts: []Fact{{"<i>Label</i>", "a@b.example"}},
 	}
-	for name, letter := range map[string]Letter{"the test letter": Test(), "an arrival": arrived, "odd words": odd, "nothing but a heading": {Subject: "S", Heading: "H"}} {
+	for name, letter := range map[string]Letter{"test letter": Test(), "arrival letter": arrived, "letter with markup and non-ASCII text": odd, "letter with only a heading": {Subject: "S", Heading: "H"}} {
 		for _, look := range []Look{f.look, {Organization: "Acme Works", Accent: "#CC480F", Logo: logo}, {}} {
 			message, err := f.mail.message(mailbox, "sam@example.com", letter, look, noon, "abc123")
 			if err != nil {
-				t.Fatalf("%s: %v", name, err)
+				t.Fatalf("%s: building the message: %v", name, err)
 			}
 			p := read(t, message)
 			html := p.rich
 			for _, banned := range []string{"<style", "<script", "<link", "<svg", "<a ", "href=", "data:", "http://", "url(", "@import", "@font-face", "javascript:", "position:", "float:", "<form", "<iframe", "ZgotmplZ"} {
 				if strings.Contains(html, banned) && !(banned == "http://" && strings.Count(html, "http://") == strings.Count(html, `xmlns="http://www.w3.org/1999/xhtml"`)) {
-					t.Errorf("%s: the HTML holds %q", name, banned)
+					t.Errorf("%s: the HTML contains the banned text %q", name, banned)
 				}
 			}
 			for _, needed := range []string{`<html lang="en"`, "<title>", `<meta charset="utf-8">`, `name="viewport"`, "max-width:600px", "<!--[if mso]>", `width="600"`, "mso-hide:all"} {
 				if !strings.Contains(html, needed) {
-					t.Errorf("%s: the HTML lacks %q", name, needed)
+					t.Errorf("%s: the HTML does not contain the required text %q", name, needed)
 				}
 			}
 			// Every table is marked as a layout table, and every background
@@ -314,38 +314,38 @@ func TestEveryMessageKeepsToTheRules(t *testing.T) {
 			// drop styles.
 			for _, table := range regexp.MustCompile(`<table[^>]*>`).FindAllString(html, -1) {
 				if !strings.Contains(table, `role="presentation"`) || !strings.Contains(table, `cellpadding="0"`) {
-					t.Errorf("%s: a table that is not layout: %s", name, table)
+					t.Errorf("%s: a table without role=\"presentation\" or cellpadding=\"0\": %s", name, table)
 				}
 			}
 			for _, tag := range regexp.MustCompile(`<[a-z0-9]+ [^>]*background-color:[^>]*>`).FindAllString(html, -1) {
 				if !strings.Contains(tag, "bgcolor=") {
-					t.Errorf("%s: a ground without bgcolor: %s", name, tag)
+					t.Errorf("%s: an element with a background-color style and no bgcolor attribute: %s", name, tag)
 				}
 			}
 			for _, tag := range regexp.MustCompile(`<(p|h1|td) [^>]*>`).FindAllString(html, -1) {
 				if strings.HasPrefix(tag, "<td") && !strings.Contains(tag, "font-family") && !strings.Contains(tag, "font-size:0") && !strings.Contains(tag, `align="center"`) {
-					t.Errorf("%s: a cell without its own type: %s", name, tag)
+					t.Errorf("%s: a table cell without a font-family style of its own: %s", name, tag)
 				}
 				if !strings.HasPrefix(tag, "<td") && !strings.Contains(tag, "font-family:'Segoe UI',-apple-system,") {
-					t.Errorf("%s: words without their own type: %s", name, tag)
+					t.Errorf("%s: a paragraph or heading without the expected font-family style: %s", name, tag)
 				}
 			}
 			// No color is pure white or pure black, so the message stays
 			// readable in a client that inverts colors for dark mode.
 			for _, pure := range []string{"#FFFFFF", "#000000", "#ffffff", "#000;", "#fff;", "white", "black"} {
 				if strings.Contains(html, pure) {
-					t.Errorf("%s: the HTML holds the pure color %s", name, pure)
+					t.Errorf("%s: the HTML contains the pure white or black color %s", name, pure)
 				}
 			}
 			if len(html) > 80<<10 {
-				t.Errorf("%s: the HTML is %d bytes", name, len(html))
+				t.Errorf("%s: the HTML is %d bytes, want at most 81920", name, len(html))
 			}
 			// The letter's text is escaped, never rendered as markup.
 			if strings.Contains(html, "<script>alert") || strings.Contains(html, "<b>angles") || strings.Contains(html, "<i>Label") {
-				t.Errorf("%s: a letter's words are markup in the HTML", name)
+				t.Errorf("%s: the HTML contains text of the letter as markup, not escaped", name)
 			}
 			if letter.Heading != "" && !strings.Contains(p.plain, letter.Heading) {
-				t.Errorf("%s: the plain text lacks the heading: %q", name, p.plain)
+				t.Errorf("%s: the plain text does not contain the heading: %q", name, p.plain)
 			}
 			// With a logo, the HTML shows it by the Content-ID of its MIME
 			// part, with an explicit size. Without one, the organization
@@ -353,16 +353,16 @@ func TestEveryMessageKeepsToTheRules(t *testing.T) {
 			img := regexp.MustCompile(`<img [^>]*>`).FindAllString(html, -1)
 			if look.Logo == nil {
 				if len(img) != 0 || p.picture != nil || !strings.Contains(html, `;">`+cmp.Or(look.Organization, "Belvedere")+"</p>") {
-					t.Errorf("%s: a picture without a logo, or no name in its place: %v", name, img)
+					t.Errorf("%s: without a logo, the message has an image or lacks the organization name as text; img tags: %v", name, img)
 				}
 				continue
 			}
 			if len(img) != 1 || !strings.Contains(img[0], `src="cid:`+p.pictureID+`"`) || !strings.Contains(img[0], `alt="Acme Works"`) ||
 				!strings.Contains(img[0], `width="240" height="48"`) || !strings.Contains(img[0], "width:240px;height:48px") {
-				t.Errorf("%s: the logo in the HTML: %v", name, img)
+				t.Errorf("%s: img tags in the HTML: %v, want one with the Content-ID of the logo, the alt text Acme Works and a size of 240 by 48", name, img)
 			}
 			if p.pictureKind != "image/png" || !bytes.Equal(p.picture, logo) || p.pictureID != "logo.abc123@example.com" || p.wrappedInside != "text/html" {
-				t.Errorf("%s: the logo's part: %s %s inside %s, %d bytes", name, p.pictureKind, p.pictureID, p.wrappedInside, len(p.picture))
+				t.Errorf("%s: logo part: type %s, Content-ID %s, in a multipart/related of type %s, %d bytes; want image/png, logo.abc123@example.com, text/html and the bytes of the logo", name, p.pictureKind, p.pictureID, p.wrappedInside, len(p.picture))
 			}
 		}
 	}
@@ -380,33 +380,33 @@ func drawing(t *testing.T, width, height int) []byte {
 
 // A logo is embedded in a message only if it is in a format every client
 // renders and is small enough for email.
-func TestWhichLogoAMessageCarries(t *testing.T) {
+func TestLogoEmbeddingByFormatAndSize(t *testing.T) {
 	t.Parallel()
 	for name, tt := range map[string]struct {
 		logo          []byte
 		width, height int
 	}{
-		"wide":           {drawing(t, 1000, 100), 240, 24},
-		"tall":           {drawing(t, 100, 400), 12, 48},
-		"small":          {drawing(t, 90, 30), 90, 30},
-		"a drawing":      {[]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>`), 0, 0},
-		"not a picture":  {[]byte("PNG, it says"), 0, 0},
-		"too much to be": {append(drawing(t, 10, 10), make([]byte, MaxLogo)...), 0, 0},
-		"none":           {nil, 0, 0},
+		"wide PNG":                {drawing(t, 1000, 100), 240, 24},
+		"tall PNG":                {drawing(t, 100, 400), 12, 48},
+		"small PNG":               {drawing(t, 90, 30), 90, 30},
+		"SVG":                     {[]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>`), 0, 0},
+		"plain text":              {[]byte("PNG, it says"), 0, 0},
+		"PNG larger than MaxLogo": {append(drawing(t, 10, 10), make([]byte, MaxLogo)...), 0, 0},
+		"no logo":                 {nil, 0, 0},
 	} {
 		shown := drawn(tt.logo, "id")
 		switch {
 		case tt.width == 0 && shown != nil:
-			t.Errorf("%s: carried", name)
+			t.Errorf("%s: an image was embedded, want none", name)
 		case tt.width != 0 && (shown == nil || shown.Width != tt.width || shown.Height != tt.height || shown.kind != "png"):
-			t.Errorf("%s: %+v", name, shown)
+			t.Errorf("%s: embedded as %+v, want a PNG at the expected display size", name, shown)
 		}
 	}
 }
 
 // A header is a single line whatever the letter's text contains, encodes
 // non-ASCII text as a header must, and is folded where it is long.
-func TestTheHeadersOfAMessage(t *testing.T) {
+func TestMessageHeadersAreEncodedAndInjectionSafe(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	letter := Letter{Subject: "Zo\u00eb M\u00fcller from \u00c7a\u011flar & S\u00f8n has arrived\r\nBcc: mallory@example.com\r\n\r\n" + strings.Repeat("and more ", 20), Heading: "H"}
@@ -417,37 +417,37 @@ func TestTheHeadersOfAMessage(t *testing.T) {
 	}
 	p := read(t, message)
 	if p.header.Get("Bcc") != "" || p.header.Get("X-Injected") != "" || len(p.header) != 9 {
-		t.Errorf("a letter's words made a header: %v", p.header)
+		t.Errorf("text of the letter or the organization name added a header: %v, want 9 headers and no Bcc or X-Injected", p.header)
 	}
 	decode := new(mime.WordDecoder)
 	subject, err := decode.DecodeHeader(p.header.Get("Subject"))
 	if err != nil || !strings.HasPrefix(subject, "Zo\u00eb M\u00fcller from \u00c7a\u011flar & S\u00f8n has arrived Bcc: mallory@example.com and more and more") {
-		t.Errorf("the subject: %q, %v", subject, err)
+		t.Errorf("decoded Subject header: %q, error %v; want the subject of the letter on one line", subject, err)
 	}
 	from, err := mail.ParseAddress(p.header.Get("From"))
 	if err != nil || from.Address != mailbox || from.Name != "S\u00f8ren & Co, \"The\" Works X-Injected: yes" {
-		t.Errorf("the sender: %+v, %v", from, err)
+		t.Errorf("From header: %+v, error %v; want the mailbox with the organization name on one line", from, err)
 	}
 	if to, err := mail.ParseAddress(p.header.Get("To")); err != nil || to.Address != "sam@example.com" {
-		t.Errorf("the recipient: %+v, %v", to, err)
+		t.Errorf("To header: %+v, error %v; want sam@example.com", to, err)
 	}
 	if when, err := p.header.Date(); err != nil || !when.Equal(noon) {
-		t.Errorf("the date: %v, %v", when, err)
+		t.Errorf("Date header: %v, error %v; want the time the message was built with", when, err)
 	}
 	if p.header.Get("Auto-Submitted") != "auto-generated" || p.header.Get("X-Auto-Response-Suppress") != "All" || p.header.Get("Mime-Version") != "1.0" {
-		t.Errorf("the headers of a machine's message: %v", p.header)
+		t.Errorf("headers: %v, want Auto-Submitted: auto-generated, X-Auto-Response-Suppress: All and MIME-Version: 1.0", p.header)
 	}
 	// Each message has its own Message-ID.
 	one, _ := f.mail.compose(mailbox, "sam@example.com", arrived)
 	two, _ := f.mail.compose(mailbox, "sam@example.com", arrived)
 	if a, b := read(t, one).header.Get("Message-ID"), read(t, two).header.Get("Message-ID"); a == b || !strings.HasSuffix(a, "@example.com>") {
-		t.Errorf("the IDs of two messages: %s, %s", a, b)
+		t.Errorf("Message-ID headers of two messages: %s, %s; want two different IDs that end in @example.com>", a, b)
 	}
 }
 
 // The settings an Administrator enters must be complete for the selected
 // delivery method, and a rejected save stores nothing.
-func TestTheSettingsAreChecked(t *testing.T) {
+func TestSaveValidatesSettings(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	server, good := f.server(StartTLS)
@@ -469,20 +469,20 @@ func TestTheSettingsAreChecked(t *testing.T) {
 		edit(&settings)
 		err := f.mail.Save(settings, "a password")
 		if problem, ok := errors.AsType[Problem](err); !ok || !strings.HasPrefix(string(problem), strings.TrimSuffix(want, ",")) {
-			t.Errorf("%q: %v", want, err)
+			t.Errorf("saving invalid settings: want a Problem that starts with %q, got %v", want, err)
 		}
 	}
 	if err := f.mail.Save(good, ""); !strings.Contains(errorText(err), "SMTP: Password is required when a username is entered.") {
-		t.Errorf("an account without a password: %v", err)
+		t.Errorf("saving a username without a password: error %v, want the \"SMTP: Password is required\" problem", err)
 	}
 	if err := f.mail.Save(good, "two\nlines"); !strings.Contains(errorText(err), "SMTP: Password must be a single line") {
-		t.Errorf("a password of two lines: %v", err)
+		t.Errorf("saving a password with a line break: error %v, want the \"SMTP: Password must be a single line\" problem", err)
 	}
 	if f.mail.On() || f.mail.HasPassword() {
-		t.Fatalf("a refusal stored something: %+v", f.mail.Settings())
+		t.Fatalf("a rejected save turned email on or stored a password: %+v", f.mail.Settings())
 	}
 	if _, err := os.Stat(filepath.Join(f.dir, settingsFile)); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("a refusal wrote the settings: %v", err)
+		t.Errorf("a rejected save wrote the settings file: Stat returned %v, want a not-exist error", err)
 	}
 
 	// The input is trimmed, the default port is filled in, and only the
@@ -494,41 +494,41 @@ func TestTheSettingsAreChecked(t *testing.T) {
 	}
 	stored := f.mail.Settings()
 	if stored.From != mailbox || stored.Host != server.Host() || stored.Port != 587 || stored.Security != StartTLS || !strings.HasPrefix(stored.CA, "-----BEGIN CERTIFICATE-----") {
-		t.Errorf("the stored settings: %+v", stored)
+		t.Errorf("stored settings: %+v, want trimmed values, port 587, STARTTLS and the CA certificate", stored)
 	}
 	for _, file := range []string{settingsFile, passwordFile} {
 		if info, err := os.Stat(filepath.Join(f.dir, file)); err != nil || info.Mode().Perm() != 0o600 {
-			t.Errorf("%s: %v, %v", file, info, err)
+			t.Errorf("%s: file info %v, error %v; want mode 0600", file, info, err)
 		}
 	}
 	if body, _ := os.ReadFile(filepath.Join(f.dir, settingsFile)); strings.Contains(string(body), "a password") {
-		t.Errorf("the settings hold the password: %s", body)
+		t.Errorf("the settings file contains the password: %s", body)
 	}
 	// A restart loads them. A save without a password keeps the stored
 	// one, and removing the username removes the password.
 	if again := f.open(); again.Settings() != stored || !again.HasPassword() || again.Fault() != nil {
-		t.Errorf("after a start: %+v, %v", again.Settings(), again.Fault())
+		t.Errorf("after a restart: settings %+v, fault %v; want the stored settings, the password and no fault", again.Settings(), again.Fault())
 	}
 	if err := f.mail.Save(stored, ""); err != nil || !f.mail.HasPassword() {
-		t.Errorf("a save without a password: %v", err)
+		t.Errorf("a save without a password: error %v; want no error and the stored password kept", err)
 	}
 	stored.User = ""
 	if err := f.mail.Save(stored, "another"); err != nil || f.mail.HasPassword() {
-		t.Errorf("a save without an account: %v, password %v", err, f.mail.HasPassword())
+		t.Errorf("a save without a username: error %v, password stored %v; want no error and no password", err, f.mail.HasPassword())
 	}
 
 	// While email is off, the other fields may be incomplete.
 	if err := f.mail.Save(Settings{Host: "half a name", From: "nobody"}, ""); err != nil || f.mail.On() {
-		t.Errorf("email off, half filled in: %v", err)
+		t.Errorf("saving incomplete settings with no delivery method: error %v; want no error and email off", err)
 	}
 	// Microsoft 365 delivery requires the registration and no SMTP
 	// settings.
 	if err := f.mail.Save(Settings{Way: Graph, From: mailbox}, ""); err != nil {
-		t.Errorf("through Microsoft 365: %v", err)
+		t.Errorf("saving Microsoft 365 delivery: %v", err)
 	}
 	bare := &fixture{t: t, dir: t.TempDir(), idp: f.idp}
 	if err := bare.open().Save(Settings{Way: Graph, From: mailbox}, ""); !strings.Contains(errorText(err), "The Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page before selecting Microsoft 365 delivery.") {
-		t.Errorf("through a registration that is not set up: %v", err)
+		t.Errorf("saving Microsoft 365 delivery without an app registration: error %v, want the \"app registration is not configured\" problem", err)
 	}
 
 	// Invalid stored settings do not prevent startup: email is off, and
@@ -537,7 +537,7 @@ func TestTheSettingsAreChecked(t *testing.T) {
 		t.Fatal(err)
 	}
 	if broken := f.open(); broken.On() || broken.Fault() == nil || !strings.Contains(broken.Fault().Error(), "mail/settings.json") {
-		t.Errorf("settings that are not whole: %+v, %v", broken.Settings(), broken.Fault())
+		t.Errorf("startup with invalid stored settings: settings %+v, fault %v; want email off and a fault that names mail/settings.json", broken.Settings(), broken.Fault())
 	}
 }
 
@@ -550,11 +550,11 @@ func errorText(err error) string {
 
 // A message is sent through an SMTP server with each encryption option,
 // authenticating where the server requires it.
-func TestAMessageLeavesBySMTP(t *testing.T) {
+func TestSendOverSMTP(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	if err := f.mail.Send(t.Context(), "sam@example.com", arrived); !errors.Is(err, ErrOff) {
-		t.Fatalf("a message while email is off: %v", err)
+		t.Fatalf("sending while email is off: error %v, want ErrOff", err)
 	}
 	for _, security := range []string{StartTLS, TLS, Plain} {
 		server, settings := f.server(security)
@@ -564,32 +564,32 @@ func TestAMessageLeavesBySMTP(t *testing.T) {
 			settings.User, password = "relay", "the relay's password"
 		}
 		if err := f.mail.Save(settings, password); err != nil {
-			t.Fatalf("%s: %v", security, err)
+			t.Fatalf("%s: saving the settings: %v", security, err)
 		}
 		if err := f.mail.Send(t.Context(), " Sam@Example.com ", arrived); err != nil {
-			t.Fatalf("%s: %v", security, err)
+			t.Fatalf("%s: sending the message: %v", security, err)
 		}
 		took := server.Messages()
 		if len(took) != 1 || took[0].From != mailbox || len(took[0].To) != 1 || took[0].To[0] != "Sam@Example.com" ||
 			took[0].Secure != (security != Plain) || took[0].Account != settings.User {
-			t.Fatalf("%s: the server took %+v", security, took)
+			t.Fatalf("%s: the server received %+v, want one message from the mailbox to Sam@Example.com with the expected encryption and account", security, took)
 		}
 		p := read(t, took[0].Data)
 		if p.header.Get("Subject") != arrived.Subject || !strings.Contains(p.plain, "Guest: Jane Doe") || !strings.Contains(p.rich, "Acme &amp; Sons &lt;Ltd&gt;") ||
 			!strings.Contains(p.rich, `bgcolor="#CC480F"`) || !strings.Contains(p.rich, "background-color:#CC480F;") {
-			t.Errorf("%s: the message: %v\n%s", security, p.header, p.rich)
+			t.Errorf("%s: the received message lacks the subject, the facts or the accent color: headers %v\n%s", security, p.header, p.rich)
 		}
 	}
 	// An invalid address fails only this message, and no server is
 	// contacted.
 	if failed := failure(t, f.mail.Send(t.Context(), "sam at example", arrived)); !failed.Recipient {
-		t.Errorf("what is no address: %+v", failed)
+		t.Errorf("sending to an invalid address: failure %+v, want Recipient true", failed)
 	}
 }
 
 // Server rejections are classified: either only this message, which is
 // skipped, or every message, until the problem is fixed.
-func TestWhatAnSMTPServerRefuses(t *testing.T) {
+func TestSMTPRejectionsAreClassified(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	server, settings := f.server(StartTLS)
@@ -613,38 +613,38 @@ func TestWhatAnSMTPServerRefuses(t *testing.T) {
 	failed := send()
 	if !failed.Recipient || failed.Words != "The SMTP server rejected the recipient. Server response: 550 5.1.1 <sam@example.com>: Recipient address rejected: User unknown" ||
 		failed.Error() != "the message was refused (550)" {
-		t.Errorf("a recipient the server does not know: %+v, %v", failed, failed)
+		t.Errorf("a rejected recipient: failure %+v, error %v; want Recipient true, the server response in Words and only the reply code in the error", failed, failed)
 	}
 	// A server that does not relay for this installation accepts no
 	// message, and a temporary rejection is retried.
 	for _, line := range []string{"554 5.7.1 <sam@example.com>: Relay access denied", "451 4.3.0 Try again later"} {
 		server.Refuse("sam@example.com", line)
 		if failed := send(); failed.Recipient || !strings.HasPrefix(failed.Words, "The SMTP server did not accept the recipient. Server response: "+line[:3]) {
-			t.Errorf("%s: %+v", line, failed)
+			t.Errorf("server response %s: failure %+v, want Recipient false and the reply code in Words", line, failed)
 		}
 	}
 	server.Refuse("sam@example.com", "")
 	// A rejected message.
 	server.RefuseAll("552 5.3.4 Message size exceeds fixed limit")
 	if failed := send(); !failed.Recipient || !strings.HasPrefix(failed.Words, "The SMTP server rejected the message. Server response: 552") {
-		t.Errorf("a message the server refuses: %+v", failed)
+		t.Errorf("a rejected message: failure %+v, want Recipient true and reply code 552 in Words", failed)
 	}
 	server.RefuseAll("")
 	if len(server.Messages()) != 0 {
-		t.Errorf("the server took %d messages", len(server.Messages()))
+		t.Errorf("the server accepted %d messages, want 0", len(server.Messages()))
 	}
 
 	// Rejected credentials.
 	save(settings, "another password")
 	if failed := send(); failed.Recipient || !strings.HasPrefix(failed.Words, "The SMTP server rejected the credentials. Server response: 535") {
-		t.Errorf("a wrong password: %+v", failed)
+		t.Errorf("a wrong password: failure %+v, want Recipient false and reply code 535 in Words", failed)
 	}
 	// No credentials where the server requires them: it rejects the sender.
 	open := settings
 	open.User = ""
 	save(open, "")
 	if failed := send(); failed.Recipient || !strings.HasPrefix(failed.Words, "The SMTP server rejected the sender. Server response: 530") {
-		t.Errorf("no account: %+v", failed)
+		t.Errorf("no credentials for a server that requires them: failure %+v, want Recipient false and reply code 530 in Words", failed)
 	}
 	// A certificate signed by a different CA.
 	other, _ := f.server(TLS)
@@ -652,7 +652,7 @@ func TestWhatAnSMTPServerRefuses(t *testing.T) {
 	wrong.CA = string(other.CA())
 	save(wrong, "the relay's password")
 	if failed := send(); failed.Recipient || !strings.HasPrefix(failed.Words, "The SMTP server's certificate was rejected.") {
-		t.Errorf("another authority's certificate: %+v", failed)
+		t.Errorf("a server certificate signed by a different CA: failure %+v, want Recipient false and the rejected certificate in Words", failed)
 	}
 	// Nothing is sent to a server that does not offer STARTTLS, least of
 	// all the credentials.
@@ -660,25 +660,25 @@ func TestWhatAnSMTPServerRefuses(t *testing.T) {
 	plain.Security = StartTLS
 	save(plain, "")
 	if failed := send(); failed.Recipient || failed.Words != "The SMTP server does not support STARTTLS." || len(bare.Messages()) != 0 {
-		t.Errorf("a server without STARTTLS: %+v", failed)
+		t.Errorf("a server without STARTTLS: failure %+v; want Recipient false, the missing STARTTLS support in Words and no message sent", failed)
 	}
 	// Implicit TLS to a server that starts unencrypted.
 	plain.Security = TLS
 	save(plain, "")
 	if failed := send(); failed.Recipient || failed.Words != "The SMTP server returned an unexpected response for this encryption setting." {
-		t.Errorf("TLS to a server that speaks in the clear: %+v", failed)
+		t.Errorf("implicit TLS to a server that starts unencrypted: failure %+v, want Recipient false and the unexpected response in Words", failed)
 	}
 	// No server listening.
 	server.Close()
 	save(settings, "the relay's password")
 	if failed := send(); failed.Recipient || failed.Words != "The SMTP server did not respond." {
-		t.Errorf("a server that is not there: %+v", failed)
+		t.Errorf("no server listening: failure %+v, want Recipient false and \"The SMTP server did not respond.\" in Words", failed)
 	}
 }
 
 // A message is sent through Microsoft 365 as the one mailbox the
 // registration has a role for, and Microsoft's rejections are classified.
-func TestAMessageLeavesThroughMicrosoft365(t *testing.T) {
+func TestSendThroughMicrosoft365(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	save := func(from string) {
@@ -693,16 +693,16 @@ func TestAMessageLeavesThroughMicrosoft365(t *testing.T) {
 	}
 	sent := f.provider.Mail()
 	if len(sent) != 1 || sent[0].Mailbox != mailbox || sent[0].To != "sam@example.com" {
-		t.Fatalf("Exchange Online took %+v", sent)
+		t.Fatalf("Exchange Online received %+v, want one message from the mailbox to sam@example.com", sent)
 	}
 	// The same message an SMTP server receives, with CRLF line endings.
 	if p := read(t, sent[0].Message); p.header.Get("Subject") != arrived.Subject || !strings.Contains(p.plain, "Guest: Jane Doe") || !bytes.Contains(sent[0].Message, []byte("\r\n\r\n--=_a_")) {
-		t.Errorf("the message: %s", sent[0].Message)
+		t.Errorf("the message sent through Microsoft 365 lacks the subject, the facts or CRLF line endings: %s", sent[0].Message)
 	}
 	// The token lists no send permission: Exchange Online assigns the
 	// mailbox role, and the registration has no Graph permission for it.
 	if grant := f.m365.Grant(); len(grant.Permissions) != 0 {
-		t.Errorf("the registration's permissions: %v", grant.Permissions)
+		t.Errorf("permissions in the token of the registration: %v, want none", grant.Permissions)
 	}
 
 	// An address Exchange Online cannot deliver to fails only that
@@ -710,26 +710,26 @@ func TestAMessageLeavesThroughMicrosoft365(t *testing.T) {
 	f.provider.Undeliverable = "sam@example.com"
 	if failed := failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived)); !failed.Recipient || failed.Words != "Microsoft Graph rejected the message (ErrorInvalidRecipients)." ||
 		failed.Error() != "the message was refused (400)" {
-		t.Errorf("a recipient Microsoft refuses: %+v, %v", failed, failed)
+		t.Errorf("an undeliverable recipient: failure %+v, error %v; want Recipient true, ErrorInvalidRecipients in Words and status 400 in the error", failed, failed)
 	}
 	f.provider.Undeliverable = ""
 	// A mailbox the registration has no role for, and one that does not
 	// exist in the tenant.
 	save("ceo@example.com")
 	if failed := failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived)); failed.Recipient || !strings.HasPrefix(failed.Words, "Microsoft Graph denied sending as ceo@example.com. The app registration requires the Exchange Online application role Application Mail.Send") {
-		t.Errorf("a mailbox without the role: %+v", failed)
+		t.Errorf("sending as a mailbox without the role: failure %+v, want Recipient false and the required role in Words", failed)
 	}
 	save("nobody@example.com")
 	if failed := failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived)); failed.Recipient || failed.Words != "Mailbox nobody@example.com was not found in the tenant." {
-		t.Errorf("a mailbox the tenant lacks: %+v", failed)
+		t.Errorf("sending as a mailbox that is not in the tenant: failure %+v, want Recipient false and \"Mailbox nobody@example.com was not found in the tenant.\" in Words", failed)
 	}
 	// Microsoft unavailable.
 	save(mailbox)
 	f.idp.Close()
 	if failed := failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived)); failed.Recipient || failed.Words != "Microsoft did not respond." {
-		t.Errorf("Microsoft away: %+v", failed)
+		t.Errorf("Microsoft unreachable: failure %+v, want Recipient false and \"Microsoft did not respond.\" in Words", failed)
 	}
 	if len(f.provider.Mail()) != 1 {
-		t.Errorf("Exchange Online took %d messages", len(f.provider.Mail()))
+		t.Errorf("Exchange Online received %d messages, want 1", len(f.provider.Mail()))
 	}
 }

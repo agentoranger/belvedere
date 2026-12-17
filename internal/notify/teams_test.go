@@ -46,7 +46,7 @@ func (f *fixture) kept() map[string]string {
 // the arrival. Teams reaches only the users the app is installed for. A
 // user that Teams rejects is counted, raises no alert and blocks nobody,
 // and the front desk is notified by email only.
-func TestAPersonIsToldInTeamsAndByEmail(t *testing.T) {
+func TestHostNotifiedInTeamsAndByEmail(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -63,11 +63,11 @@ func TestAPersonIsToldInTeamsAndByEmail(t *testing.T) {
 		t.Fatal(err)
 	}
 	if f.service.TeamsOn() {
-		t.Fatal("people are told in Teams before anyone chose it")
+		t.Fatal("TeamsOn reports true before Teams notifications were turned on")
 	}
 	f.inTeams(true)
 	if !f.service.TeamsOn() {
-		t.Fatal("Teams was chosen, and nobody is told there")
+		t.Fatal("TeamsOn reports false after Teams notifications were turned on")
 	}
 	mails, feeds := 0, 0
 	f.deliver()
@@ -78,14 +78,14 @@ func TestAPersonIsToldInTeamsAndByEmail(t *testing.T) {
 	told := f.notified(&feeds)
 	if len(told) != 1 || told[0].Person != ada.UPN || told[0].Kind != m365.GuestScheduled || told[0].Values["guest"] != "Jane Doe" ||
 		told[0].Values["day"] != "Friday, December 11, 2026" || told[0].Topic != "Head Office" || told[0].Preview != "Hal Host registered Jane Doe from Acme Tooling as your guest at Head Office." {
-		t.Fatalf("the notification of a guest who is scheduled: %+v", told)
+		t.Fatalf("Teams notifications for a scheduled guest: %+v, want one GuestScheduled notification to the selected person", told)
 	}
 	if got := f.took(&mails); len(got) != 1 || got[0].to != ada.Mail || !strings.HasPrefix(got[0].subject, "Jane Doe is scheduled to visit you") {
-		t.Errorf("the message beside it: %+v", got)
+		t.Errorf("emails for the scheduled guest: %+v, want one scheduled-guest email to the selected person", got)
 	}
 	for _, way := range []string{store.ByMail, store.ByTeams} {
 		if owed, err := f.store.Untold(ctx, way, f.now.Add(-Fresh)); err != nil || len(owed) != 0 {
-			t.Errorf("still owed by %s: %+v, %v", way, owed, err)
+			t.Errorf("expected guest entries still waiting for a notification by %s: %+v, error %v; want none", way, owed, err)
 		}
 	}
 
@@ -96,10 +96,10 @@ func TestAPersonIsToldInTeamsAndByEmail(t *testing.T) {
 	told = f.notified(&feeds)
 	if len(told) != 1 || told[0].Person != ada.UPN || told[0].Kind != m365.GuestArrived || len(told[0].Values) != 1 || told[0].Values["guest"] != "Jane Doe" ||
 		told[0].Topic != "Head Office" || told[0].Preview != "Jane Doe from Acme Tooling checked in at Head Office at 10:10 AM." {
-		t.Fatalf("the notification of the arrival: %+v", told)
+		t.Fatalf("Teams notifications for the arrival: %+v, want one GuestArrived notification to the selected person", told)
 	}
 	if got := f.took(&mails); len(got) != 1 || got[0].subject != "Jane Doe has arrived" {
-		t.Errorf("the message beside it: %+v", got)
+		t.Errorf("emails for the arrival: %+v, want one with the subject \"Jane Doe has arrived\"", got)
 	}
 
 	// The app is not installed for Bob. Teams rejects him, which affects
@@ -111,53 +111,53 @@ func TestAPersonIsToldInTeamsAndByEmail(t *testing.T) {
 	f.arrive("NYC", "Second Guest", ada.Name, "")
 	f.deliver()
 	if told = f.notified(&feeds); len(told) != 1 || told[0].Person != ada.UPN || told[0].Values["guest"] != "Second Guest" {
-		t.Errorf("after a person Teams refused: %+v", told)
+		t.Errorf("Teams notifications after Teams rejected one user: %+v, want one, to the other user for Second Guest", told)
 	}
 	got := f.took(&mails)
 	if len(got) != 3 || got[0].to != bob.Mail || got[1].to != desk || got[1].subject != "Nobody's Guest has arrived for Charles Babbage" || got[2].to != ada.Mail {
-		t.Errorf("the messages of three arrivals: %+v", got)
+		t.Errorf("emails for three arrivals: %+v, want one to the rejected user, one to the front desk and one to the other user", got)
 	}
 	if list := f.alerts.List(); len(list) != 0 || f.service.Missed(ctx) != 1 {
-		t.Errorf("after a refusal the alerts are %v and Teams missed %d", list, f.service.Missed(ctx))
+		t.Errorf("after Teams rejected one user: alerts %v, Missed %d; want no alert and Missed 1", list, f.service.Missed(ctx))
 	}
 	logs := f.logs.String()
 	if !has(logs, `"msg":"a notification was rejected, and the next one is tried"`, `"by":"teams"`, `"teams_error":"Microsoft returned 403 Forbidden"`, `"by":"mail"`) ||
 		strings.Contains(logs, bob.UPN) || strings.Contains(logs, "not authorized") {
-		t.Errorf("the log of a refusal: %s", logs)
+		t.Errorf("the log of a Teams rejection lacks the rejection entry, or contains the user's UPN or Microsoft's error description: %s", logs)
 	}
 	// A second rejection still counts him once. Once the app is installed
 	// for him, he is notified and no longer counted.
 	f.arrive("NYC", "Third Guest", bob.Name, "")
 	f.deliver()
 	if f.service.Missed(ctx) != 1 || len(f.notified(&feeds)) != 0 {
-		t.Errorf("a second refusal of one person counts %d", f.service.Missed(ctx))
+		t.Errorf("Missed after a second rejection of the same user: %d, want 1 and no Teams notification", f.service.Missed(ctx))
 	}
 	f.tenant.Installed[bob.UPN] = true
 	f.arrive("NYC", "Fourth Guest", bob.Name, "")
 	f.deliver()
 	if told = f.notified(&feeds); len(told) != 1 || told[0].Person != bob.UPN || f.service.Missed(ctx) != 0 {
-		t.Errorf("once the app is installed: %+v, missed %d", told, f.service.Missed(ctx))
+		t.Errorf("after the app was installed for the user: Teams notifications %+v, Missed %d; want one notification to that user and Missed 0", told, f.service.Missed(ctx))
 	}
 	if _, has := f.kept()[missedKey]; has {
-		t.Errorf("nobody is missed, and something is kept of it: %v", f.kept())
+		t.Errorf("no user is counted as rejected, but the list of rejected users is still stored: %v", f.kept())
 	}
 	// A rejection stops counting after a week.
 	delete(f.tenant.Installed, bob.UPN)
 	f.arrive("NYC", "Fifth Guest", bob.Name, "")
 	f.deliver()
 	if f.service.Missed(ctx) != 1 {
-		t.Errorf("a refusal counts %d", f.service.Missed(ctx))
+		t.Errorf("Missed after a rejection: %d, want 1", f.service.Missed(ctx))
 	}
 	f.now = f.now.Add(Week + time.Minute)
 	if f.service.Missed(ctx) != 0 {
-		t.Errorf("a refusal of more than a week ago counts %d", f.service.Missed(ctx))
+		t.Errorf("Missed for a rejection more than a week old: %d, want 0", f.service.Missed(ctx))
 	}
 }
 
 // Neither channel waits for the other. While Teams fails, the email is
 // sent, the alert stays raised, the alerts address is notified of it, and
 // Teams notifications wait until Teams responds again.
-func TestTeamsThatFailsHoldsItsOwnLineAlone(t *testing.T) {
+func TestTeamsFailureDoesNotBlockEmail(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -175,20 +175,20 @@ func TestTeamsThatFailsHoldsItsOwnLineAlone(t *testing.T) {
 	f.arrive("NYC", "First Guest", ada.Name, "")
 	f.deliver()
 	if got := f.took(&mails); len(got) != 2 || got[0].to != ada.Mail || got[1].to != it || got[1].subject != "Belvedere: alert raised" || !has(got[1].text, "Raised: Words of teams_failed.") {
-		t.Errorf("while Teams fails: %+v", got)
+		t.Errorf("emails while Teams is failing: %+v, want the arrival email to the host and a \"Belvedere: alert raised\" email to the alerts address", got)
 	}
 	if list := f.alerts.List(); len(list) != 1 || list[0] != web.TeamsFailed || len(f.notified(&feeds)) != 0 {
-		t.Errorf("while Teams fails the alerts are %v", list)
+		t.Errorf("alerts while Teams is failing: %v, want only TeamsFailed, and no Teams notification", list)
 	}
 	head, err := f.store.Head(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if kept := f.kept(); kept[placeKey] == kept[teamsKey] || kept[placeKey] == "" || kept[teamsKey] == "" {
-		t.Errorf("the two ways stand at %q and %q of %d", kept[placeKey], kept[teamsKey], head.Seq)
+		t.Errorf("positions while Teams is failing: email %q, Teams %q, chain head %d; want two different positions, both set", kept[placeKey], kept[teamsKey], head.Seq)
 	}
 	if logs := f.logs.String(); !has(logs, `"msg":"a notification could not be sent, and none is sent until the problem is fixed"`, `"by":"teams"`, `"teams_error":"`, `Microsoft returned 429 TooManyRequests`) {
-		t.Errorf("the log of Teams failing: %s", logs)
+		t.Errorf("the log lacks the entry for the failing Teams delivery: %s", logs)
 	}
 
 	// Teams responds again: the waiting notifications are sent in order,
@@ -198,13 +198,13 @@ func TestTeamsThatFailsHoldsItsOwnLineAlone(t *testing.T) {
 	f.deliver()
 	told := f.notified(&feeds)
 	if len(told) != 2 || told[0].Values["guest"] != "First Guest" || told[1].Values["guest"] != "Second Guest" {
-		t.Errorf("once Teams answers: %+v", told)
+		t.Errorf("Teams notifications after Teams responds again: %+v, want First Guest, then Second Guest", told)
 	}
 	if got := f.took(&mails); len(got) != 2 || got[0].subject != "Second Guest has arrived" || got[1].subject != "Belvedere: alert cleared" {
-		t.Errorf("the messages once Teams answers: %+v", got)
+		t.Errorf("emails after Teams responds again: %+v, want \"Second Guest has arrived\", then \"Belvedere: alert cleared\"", got)
 	}
 	if kept := f.kept(); len(f.alerts.List()) != 0 || kept[placeKey] != kept[teamsKey] {
-		t.Errorf("once Teams answers the alerts are %v and the ways stand at %q and %q", f.alerts.List(), kept[placeKey], kept[teamsKey])
+		t.Errorf("after Teams responds again: alerts %v, email position %q, Teams position %q; want no alert and equal positions", f.alerts.List(), kept[placeKey], kept[teamsKey])
 	}
 
 	// With Teams turned off, nothing is stored for it, and its alert is
@@ -215,7 +215,7 @@ func TestTeamsThatFailsHoldsItsOwnLineAlone(t *testing.T) {
 	f.inTeams(false)
 	f.deliver()
 	if kept := f.kept(); len(f.alerts.List()) != 0 || kept[teamsKey] != "" || kept[missedKey] != "" || kept[placeKey] == "" {
-		t.Errorf("with Teams off the alerts are %v and what is kept is %v", f.alerts.List(), kept)
+		t.Errorf("with Teams turned off: alerts %v, stored settings %v; want no alert, nothing stored for Teams and the email position kept", f.alerts.List(), kept)
 	}
 	f.tenant.Busy = false
 
@@ -232,16 +232,16 @@ func TestTeamsThatFailsHoldsItsOwnLineAlone(t *testing.T) {
 	f.arrive("NYC", "Nobody's Guest", "Charles Babbage", "")
 	f.deliver()
 	if told = f.notified(&feeds); len(told) != 1 || told[0].Kind != m365.GuestArrived || told[0].Values["guest"] != "Jane Doe" {
-		t.Errorf("in Teams alone: %+v", told)
+		t.Errorf("Teams notifications with email off: %+v, want one GuestArrived notification for Jane Doe", told)
 	}
 	if kept := f.kept(); len(f.took(&mails)) != 0 || kept[placeKey] != "" || kept[alertsKey] != "" || kept[teamsKey] == "" {
-		t.Errorf("in Teams alone a message left, or something is kept for email: %v", kept)
+		t.Errorf("with email off, an email was sent, state is stored for email, or the Teams position is not stored: stored settings %v", kept)
 	}
 	// After a restore, every channel starts at the end.
 	if err := f.service.Skip(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if kept := f.kept(); len(kept) != 0 {
-		t.Errorf("after a restore the service keeps %v", kept)
+		t.Errorf("stored settings after a restore: %v, want none", kept)
 	}
 }

@@ -60,7 +60,7 @@ func (b browser) fill(name, company, host, purpose string) {
 
 // Not parallel: the page's timers are shortened, and a busy machine would
 // leave the test too little time to act within them.
-func TestInABrowser(t *testing.T) {
+func TestKioskPageInABrowser(t *testing.T) {
 	f := setup(t)
 	f.now = time.Now() // the page's requests are spread over real seconds
 	// asked counts the page's requests to the server after it has loaded:
@@ -83,10 +83,10 @@ func TestInABrowser(t *testing.T) {
 	// content security policy blocks style attributes), and the page uses
 	// the theme's colors.
 	if tint := b.Do(`getComputedStyle(document.querySelector('#welcome .icon [opacity]')).opacity`); tint != "0.15" {
-		t.Errorf("the fill inside an icon has the strength %v, want the theme's 0.15", tint)
+		t.Errorf("the fill inside an icon has the opacity %v, want the theme's 0.15", tint)
 	}
 	if accent := b.Do(`getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()`); accent != "#265DFA" {
-		t.Errorf("the page's accent is %v", accent)
+		t.Errorf("the page's --accent color is %v, want #265DFA", accent)
 	}
 	loaded := asked.Load()
 
@@ -94,7 +94,7 @@ func TestInABrowser(t *testing.T) {
 	b.Click(`[data-go=about]`)
 	b.screen("about")
 	if focused := b.Do(`document.activeElement.name`); focused != "name" {
-		t.Errorf("the About you screen puts the cursor in %v", focused)
+		t.Errorf("the About you screen focuses the field %v, want name", focused)
 	}
 	// A tablet in landscape orientation leaves the page about 620 pixels of
 	// height in a browser tab. The whole form fits without scrolling, and a
@@ -102,7 +102,7 @@ func TestInABrowser(t *testing.T) {
 	if err := b.Call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1280, "height": 620, "deviceScaleFactor": 1, "mobile": false}, nil); err != nil {
 		t.Fatal(err)
 	}
-	b.Wait("the window of a tablet on its side", `innerWidth === 1280 && innerHeight === 620`, 3*time.Second)
+	b.Wait("a window of 1280 by 620 pixels", `innerWidth === 1280 && innerHeight === 620`, 3*time.Second)
 	if wrong := b.Do(`(() => {
 		const form = document.querySelector('#about form');
 		const mark = form.querySelector('small').getBoundingClientRect();
@@ -123,52 +123,52 @@ func TestInABrowser(t *testing.T) {
 	b.fill("Jane Doe", "Acme", "Sam Host", "Meeting")
 	b.screen("agreement")
 	if who := b.Text("#who"); who != "Jane Doe, Acme" {
-		t.Errorf("agreeing as %q", who)
+		t.Errorf("the agreement screen names the guest as %q, want \"Jane Doe, Acme\"", who)
 	}
-	b.Wait("I agree to work: the text fits the screen", `!document.querySelector('#agree').disabled`, 3*time.Second)
+	b.Wait("the I agree button to be enabled (the NDA text fits the screen)", `!document.querySelector('#agree').disabled`, 3*time.Second)
 	// The request budget for a screen change is zero. The guest is on the
 	// third screen, and the server has received no request since the page
 	// loaded.
 	if n := asked.Load() - loaded; n != 0 {
-		t.Errorf("the page asked the server %d times between Welcome and the agreement", n)
+		t.Errorf("the page sent %d requests to the server between the Welcome screen and the agreement screen, want 0", n)
 	}
 	b.Click("#agree")
 	b.screen("done")
 	if title, text := b.Text("#done-title"), b.Text("#done-text"); title != "Thank you, Jane." || text != "You are checked in to see Sam Host." {
-		t.Errorf("done: %q %q", title, text)
+		t.Errorf("the Done screen shows the title %q and the text %q, want \"Thank you, Jane.\" and \"You are checked in to see Sam Host.\"", title, text)
 	}
 	visits, err := f.store.Visits(t.Context(), store.Filter{})
 	if err != nil || len(visits) != 1 || visits[0].Detail.Name != "Jane Doe" || visits[0].Detail.Company != "Acme" || !visits[0].Detail.USPerson {
-		t.Fatalf("stored: %+v, %v", visits, err)
+		t.Fatalf("stored visits: %+v, error %v, want one visit of Jane Doe of Acme, a US person", visits, err)
 	}
 
 	// Done returns to Welcome automatically (after 10 seconds, here 1), and
 	// none of the last guest's data is left in the form.
 	b.screen("welcome")
 	if left := b.Do(`[...document.querySelector('#about form').elements].map((e) => e.type === 'radio' ? (e.checked ? 'x' : '') : e.value).join('') + document.querySelector('#who').textContent`); left != "" {
-		t.Errorf("left in the form: %q", left)
+		t.Errorf("the form still contains the last guest's data: %q", left)
 	}
 
 	// Check out: two taps, then Undo.
 	b.Click(`[data-go=checkout]`)
 	b.screen("checkout")
-	b.Wait("the list of names", `document.querySelectorAll('#checkout .names button').length === 1`, 3*time.Second)
+	b.Wait("one name in the check-out list", `document.querySelectorAll('#checkout .names button').length === 1`, 3*time.Second)
 	if label := b.Text("#checkout .names button"); label != "Jane D." {
-		t.Errorf("the list shows %q", label)
+		t.Errorf("the check-out list shows %q, want \"Jane D.\"", label)
 	}
 	if b.Do(`document.querySelector('#checkout input').hidden`) != true {
-		t.Error("the search box shows for a list of one")
+		t.Error("the search box is visible for a list of one name")
 	}
 	b.Click("#checkout .names button")
 	b.screen("done")
 	if title := b.Text("#done-title"); title != "Goodbye, Jane." {
-		t.Errorf("done: %q", title)
+		t.Errorf("the Done screen shows the title %q, want \"Goodbye, Jane.\"", title)
 	}
 	b.Click("#undo")
-	b.Wait("the undo", `document.querySelector('#done-title').textContent === 'Undone.'`, 3*time.Second)
+	b.Wait("the Done screen to show the title Undone.", `document.querySelector('#done-title').textContent === 'Undone.'`, 3*time.Second)
 	b.screen("welcome")
 	if visits, _ = f.store.Visits(t.Context(), store.Filter{}); visits[0].State != store.StateOpen {
-		t.Errorf("after the undo the visit is %s", visits[0].State)
+		t.Errorf("the visit's state after the undo is %s, want the open state", visits[0].State)
 	}
 
 	// A screen with a guest's data on it resets when nobody touches it (after
@@ -179,9 +179,9 @@ func TestInABrowser(t *testing.T) {
 	b.Do(`document.querySelector('#about form').elements.name.value = 'Left Behind'`)
 	time.Sleep(600 * time.Millisecond)
 	b.screen("about")
-	b.Wait("the idle reset", `!document.querySelector('#welcome').hidden`, 5*time.Second)
+	b.Wait("the idle reset to the Welcome screen", `!document.querySelector('#welcome').hidden`, 5*time.Second)
 	if left := b.Do(`document.querySelector('#about form').elements.name.value`); left != "" {
-		t.Errorf("the idle reset left %q in the form", left)
+		t.Errorf("the idle reset left %q in the name field", left)
 	}
 
 	// A new NDA text: the idle kiosk reloads itself (it polls every 30
@@ -198,14 +198,14 @@ func TestInABrowser(t *testing.T) {
 	b.fill("Raj van der Berg", "", "Sam Host", "Delivery")
 	b.screen("agreement")
 	if who := b.Text("#who"); who != "Raj van der Berg" {
-		t.Errorf("agreeing as %q", who)
+		t.Errorf("the agreement screen names the guest as %q, want \"Raj van der Berg\"", who)
 	}
 	time.Sleep(300 * time.Millisecond)
 	if b.Do(`document.querySelector('#agree').disabled`) != true {
-		t.Fatal("I agree works before the end of the text was on screen")
+		t.Fatal("the I agree button is enabled before the guest scrolled to the end of the NDA text")
 	}
 	b.Do(`document.querySelector('#nda').scrollTo(0, 1e6)`)
-	b.Wait("I agree to work after the scroll", `!document.querySelector('#agree').disabled`, 3*time.Second)
+	b.Wait("the I agree button to be enabled after scrolling to the end of the NDA text", `!document.querySelector('#agree').disabled`, 3*time.Second)
 
 	// The text is replaced while the guest reads it: the check-in is
 	// rejected, and the new text is loaded into the page while the guest
@@ -214,19 +214,19 @@ func TestInABrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.Click("#agree")
-	b.Wait("the third text to come into the page", `document.body.dataset.nda === '3' && document.querySelector('#nda').textContent.includes('A third text.')`, 5*time.Second)
+	b.Wait("the page to load the third NDA text", `document.body.dataset.nda === '3' && document.querySelector('#nda').textContent.includes('A third text.')`, 5*time.Second)
 	if visits, _ = f.store.Visits(t.Context(), store.Filter{}); len(visits) != 1 {
-		t.Errorf("%d visits after a refused check-in", len(visits))
+		t.Errorf("%d visits after the rejected check-in, want 1", len(visits))
 	}
 	b.screen("agreement")
 	if who, notice := b.Text("#who"), b.Text("#notice"); who != "Raj van der Berg" || notice != "This agreement was just updated. Please read it again." {
-		t.Errorf("after the new text: agreeing as %q, told %q", who, notice)
+		t.Errorf("after the new NDA text the agreement screen names the guest as %q and shows the notice %q, want \"Raj van der Berg\" and \"This agreement was just updated. Please read it again.\"", who, notice)
 	}
-	b.Wait("I agree to work for the new text", `!document.querySelector('#agree').disabled`, 3*time.Second)
+	b.Wait("the I agree button to be enabled for the new NDA text", `!document.querySelector('#agree').disabled`, 3*time.Second)
 	b.Click("#agree")
 	b.screen("done")
 	if visits, _ = f.store.Visits(t.Context(), store.Filter{}); len(visits) != 2 || visits[0].NDAVersion != 3 && visits[1].NDAVersion != 3 {
-		t.Errorf("the check-in under the third text: %+v", visits)
+		t.Errorf("visits after the check-in under the third NDA text: %+v, want 2 visits, one of them with NDA version 3", visits)
 	}
 	b.screen("welcome")
 
@@ -238,9 +238,9 @@ func TestInABrowser(t *testing.T) {
 	if _, err := f.store.PublishNDA(t.Context(), "A fourth text.", "admin@example.com", f.now); err != nil {
 		t.Fatal(err)
 	}
-	b.Wait("the fourth text to come into the page", `document.body.dataset.nda === '4' && document.querySelector('#nda').textContent.includes('A fourth text.')`, 10*time.Second)
+	b.Wait("the page to load the fourth NDA text", `document.body.dataset.nda === '4' && document.querySelector('#nda').textContent.includes('A fourth text.')`, 10*time.Second)
 	if typed := b.Do(`document.querySelector('#about form').elements.name.value`); typed != "Half Typed" || b.Do(`document.querySelector('#about').hidden`) != false {
-		t.Errorf("the form after the new text holds %v", typed)
+		t.Errorf("after the new NDA text the name field contains %v, want Half Typed on a visible About you screen", typed)
 	}
 	b.Click(`#about [data-reset]`)
 
@@ -253,35 +253,35 @@ func TestInABrowser(t *testing.T) {
 	b.screen("about")
 	b.Click(`[data-go=expected]`)
 	b.screen("expected")
-	b.Wait("the list of expected guests", `document.querySelectorAll('#expected .names button').length === 1`, 3*time.Second)
+	b.Wait("one name in the list of expected guests", `document.querySelectorAll('#expected .names button').length === 1`, 3*time.Second)
 	if label := b.Text("#expected .names button"); label != "Ada L." {
-		t.Errorf("the expected list shows %q", label)
+		t.Errorf("the list of expected guests shows %q, want \"Ada L.\"", label)
 	}
 	b.Click("#expected .names button")
 	b.screen("about")
 	if filled := b.Do(`['name', 'company', 'host', 'purpose'].map((n) => document.querySelector('#about form').elements[n].value).join('|')`); filled != "Ada Lovelace|Analytical Engines|Sam Host|A demonstration" {
-		t.Errorf("the form was filled in with %v", filled)
+		t.Errorf("the form was filled in with %v, want Ada Lovelace|Analytical Engines|Sam Host|A demonstration", filled)
 	}
 	if focused := b.Do(`document.activeElement.tagName`); focused != "H1" {
-		t.Errorf("a form that was filled in puts the cursor in %v", focused)
+		t.Errorf("a prefilled form focuses the element %v, want H1", focused)
 	}
 	b.Click(`#about input[name=us_person][value=no]`)
 	b.Do(`document.querySelector('#about form').requestSubmit()`)
 	b.screen("agreement")
 	if who := b.Text("#who"); who != "Ada Lovelace, Analytical Engines" {
-		t.Errorf("agreeing as %q", who)
+		t.Errorf("the agreement screen names the guest as %q, want \"Ada Lovelace, Analytical Engines\"", who)
 	}
-	b.Wait("I agree to work for the expected guest", `!document.querySelector('#agree').disabled`, 3*time.Second)
+	b.Wait("the I agree button to be enabled for the expected guest", `!document.querySelector('#agree').disabled`, 3*time.Second)
 	b.Click("#agree")
 	b.screen("done")
 	if title, text := b.Text("#done-title"), b.Text("#done-text"); title != "Thank you, Ada." || text != "You are checked in to see Sam Host." {
-		t.Errorf("done: %q %q", title, text)
+		t.Errorf("the Done screen shows the title %q and the text %q, want \"Thank you, Ada.\" and \"You are checked in to see Sam Host.\"", title, text)
 	}
 	if visits, _ = f.store.Visits(t.Context(), store.Filter{Query: "Lovelace"}); len(visits) != 1 || visits[0].Detail.Purpose != "A demonstration" || visits[0].Detail.USPerson {
-		t.Errorf("the expected guest's visit: %+v", visits)
+		t.Errorf("visits of the expected guest: %+v, want one visit with the purpose A demonstration, not a US person", visits)
 	}
 	if left, err := f.store.ExpectedGuests(t.Context(), nil); err != nil || len(left) != 0 {
-		t.Errorf("still expected after the check-in: %+v, %v", left, err)
+		t.Errorf("expected guests after the check-in: %+v, error %v, want none", left, err)
 	}
 	// A guest whose host answered the US person question in advance: a tap
 	// on the name leads straight to the agreement, and the visit stores the
@@ -292,31 +292,31 @@ func TestInABrowser(t *testing.T) {
 	b.screen("about")
 	b.Click(`[data-go=expected]`)
 	b.screen("expected")
-	b.Wait("the guest whose host answered", `document.querySelectorAll('#expected .names button').length === 1`, 3*time.Second)
+	b.Wait("one name in the list of expected guests, the guest whose host answered the US person question", `document.querySelectorAll('#expected .names button').length === 1`, 3*time.Second)
 	b.Click("#expected .names button")
 	b.screen("agreement")
 	if who := b.Text("#who"); who != "Grace Hopper, Analytical Engines" {
-		t.Errorf("agreeing as %q", who)
+		t.Errorf("the agreement screen names the guest as %q, want \"Grace Hopper, Analytical Engines\"", who)
 	}
 	b.Click(`#agreement [data-go=about]`)
 	b.screen("about")
 	if asked := b.Do(`document.querySelector('#about fieldset').hidden && document.querySelector('#about fieldset').disabled`); asked != true {
-		t.Errorf("the guest whose host answered is asked the question")
+		t.Errorf("the US person question is shown or enabled for a guest whose host answered it in advance")
 	}
 	b.Do(`document.querySelector('#about form').requestSubmit()`)
 	b.screen("agreement")
-	b.Wait("I agree to work for the guest who was not asked", `!document.querySelector('#agree').disabled`, 3*time.Second)
+	b.Wait("the I agree button to be enabled for the guest whose host answered the US person question", `!document.querySelector('#agree').disabled`, 3*time.Second)
 	b.Click("#agree")
 	b.screen("done")
 	if visits, _ = f.store.Visits(t.Context(), store.Filter{Query: "Hopper"}); len(visits) != 1 || !visits[0].Detail.USPerson {
-		t.Errorf("the visit of the guest who was not asked: %+v", visits)
+		t.Errorf("visits of the guest whose host answered the US person question: %+v, want one visit of a US person", visits)
 	}
 	// The next guest is asked again.
 	b.screen("welcome")
 	b.Click(`[data-go=about]`)
 	b.screen("about")
 	if asked := b.Do(`document.querySelector('#about fieldset').hidden || document.querySelector('#about fieldset').disabled`); asked != false {
-		t.Errorf("the next guest is not asked the question")
+		t.Errorf("the US person question is hidden or disabled for the next guest")
 	}
 	b.Click(`#about [data-reset]`)
 
@@ -326,7 +326,7 @@ func TestInABrowser(t *testing.T) {
 	b.screen("about")
 	b.Click(`[data-go=expected]`)
 	b.screen("expected")
-	b.Wait("the words for an empty list", `!document.querySelector('#expected .lead').hidden`, 3*time.Second)
+	b.Wait("the message for an empty list of expected guests", `!document.querySelector('#expected .lead').hidden`, 3*time.Second)
 	b.Click(`#expected [data-go=about]`)
 	b.screen("about")
 	b.Click(`#about [data-reset]`)
@@ -335,16 +335,16 @@ func TestInABrowser(t *testing.T) {
 	// reloads itself while it is idle on Welcome, and then has the names
 	// from the latest directory sync. Here the page's clock is moved ahead.
 	if n := b.Do(`document.querySelectorAll('#hosts option').length`); n != float64(0) {
-		t.Errorf("the page suggests %v names before any is known", n)
+		t.Errorf("the page suggests %v names before any is known, want 0", n)
 	}
 	if err := f.store.SetSitePeople(t.Context(), "NYC", people([]string{"Grace Hopper"})); err != nil {
 		t.Fatal(err)
 	}
 	b.screen("welcome")
 	b.Do(`(() => { const now = Date.now; Date.now = () => now() + 3_700_000; window.old = true; })()`)
-	b.Wait("the hour-old page to load itself anew", `window.old === undefined && document.readyState === 'complete' && document.querySelectorAll('#hosts option').length === 1`, 10*time.Second)
+	b.Wait("the hour-old page to reload itself with one suggested name", `window.old === undefined && document.readyState === 'complete' && document.querySelectorAll('#hosts option').length === 1`, 10*time.Second)
 	if name, list := b.Do(`document.querySelector('#hosts option').value`), b.Do(`document.querySelector('#about form').elements.host.list.id`); name != "Grace Hopper" || list != "hosts" {
-		t.Errorf("the field suggests %v from the list %v", name, list)
+		t.Errorf("the host field suggests %v from the list %v, want Grace Hopper from the list hosts", name, list)
 	}
 
 	// An Administrator sets the organization's name and chooses another
@@ -358,9 +358,9 @@ func TestInABrowser(t *testing.T) {
 	if err := f.settings.SaveTheme(t.Context(), teal); err != nil {
 		t.Fatal(err)
 	}
-	b.Wait("the page to load the new look", `document.readyState === 'complete' && document.querySelector('#welcome-title')?.textContent === 'Welcome to Example Aerospace'`, 10*time.Second)
+	b.Wait("the page to reload with the organization's name in the Welcome title", `document.readyState === 'complete' && document.querySelector('#welcome-title')?.textContent === 'Welcome to Example Aerospace'`, 10*time.Second)
 	if accent, tint := b.Do(`getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()`), b.Do(`getComputedStyle(document.querySelector('#welcome .icon [opacity]')).opacity`); accent != "#008477" || tint != "0.3" {
-		t.Errorf("after the new look the accent is %v and an icon's fill %v", accent, tint)
+		t.Errorf("after the new look the --accent color is %v and the opacity of an icon's fill is %v, want #008477 and 0.3", accent, tint)
 	}
 
 	// A revoked kiosk: the next request sends the page to the enrollment page.
@@ -373,11 +373,11 @@ func TestInABrowser(t *testing.T) {
 	}
 	b.screen("welcome")
 	b.Click(`[data-go=checkout]`)
-	b.Wait("the page that enrolls", `document.querySelector('h1').textContent === 'Enroll this tablet'`, 5*time.Second)
+	b.Wait("the enrollment page", `document.querySelector('h1').textContent === 'Enroll this tablet'`, 5*time.Second)
 
 	report, err := f.store.Verify(t.Context(), nil)
 	if err != nil || !report.OK() {
-		t.Errorf("verify: %+v, %v", report, err)
+		t.Errorf("Verify: report %+v, error %v, want an intact chain", report, err)
 	}
 }
 
@@ -424,22 +424,22 @@ func TestEnrollmentInABrowser(t *testing.T) {
 	// The public key the browser generated, as the form will send it.
 	key := `document.querySelector('input[name=key]')?.value`
 	b.Open(server.URL + "/")
-	b.Wait("the browser's key in the form", key+`.length === 44`, 5*time.Second)
+	b.Wait("the browser's public key in the form", key+`.length === 44`, 5*time.Second)
 	sent, _ := b.Do(key).(string)
 	b.Do(`(() => { const field = document.querySelector('input[name=code]'); field.value = '` + code + `'; field.form.requestSubmit(); })()`)
 	b.screen("welcome")
 	first := cookie()
 	enrolled, err := f.store.KioskByToken(t.Context(), first)
 	if err != nil || enrolled.Label != "Side door" || base64.StdEncoding.EncodeToString(enrolled.Key) != sent {
-		t.Fatalf("the tablet that was enrolled: %+v, %v, with the key %s in the form", enrolled, err, sent)
+		t.Fatalf("the enrolled kiosk is %+v (error %v), want the label Side door and the key %s that the form sent", enrolled, err, sent)
 	}
 
 	// From another site: the browser sends the cookie, and the kiosk page
 	// loads.
 	b.Open(strings.Replace(elsewhere.URL, "127.0.0.1", "localhost", 1) + "/")
-	b.Wait("the other site", `document.title === 'Elsewhere'`, 5*time.Second)
+	b.Wait("the other site's page", `document.title === 'Elsewhere'`, 5*time.Second)
 	b.Click("a")
-	b.Wait("the kiosk's page, reached from another site", `document.title === 'Visitor check-in'`, 5*time.Second)
+	b.Wait("the kiosk page after following a link from another site", `document.title === 'Visitor check-in'`, 5*time.Second)
 	b.screen("welcome")
 	// The cookie is lost but the key is kept: the browser requests a new
 	// cookie with a signature, and the page loads as the same kiosk. The
@@ -448,7 +448,7 @@ func TestEnrollmentInABrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cookie() != "" {
-		t.Fatal("the browser still holds the cookie")
+		t.Fatal("the browser still has the kiosk cookie after its cookies were cleared")
 	}
 	b.Open(server.URL + "/")
 	second := ""
@@ -458,13 +458,13 @@ func TestEnrollmentInABrowser(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	b.Wait("the kiosk's page, for the key", `document.title === 'Visitor check-in' && !!document.querySelector('#welcome')`, 5*time.Second)
+	b.Wait("the kiosk page to load with a new cookie obtained with the key", `document.title === 'Visitor check-in' && !!document.querySelector('#welcome')`, 5*time.Second)
 	b.screen("welcome")
 	if k, err := f.store.KioskByToken(t.Context(), second); err != nil || k.ID != enrolled.ID || second == first {
-		t.Fatalf("the cookie the key got: %+v, %v", k, err)
+		t.Fatalf("the kiosk found by the cookie obtained with the key: %+v, error %v, want the same kiosk and a new token", k, err)
 	}
 	if _, err := f.store.KioskByToken(t.Context(), first); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("the token the tablet had before: %v", err)
+		t.Errorf("looking up the tablet's previous token: error %v, want store.ErrNotFound", err)
 	}
 
 	// A revoked tablet's key gets it no cookie. The page keeps the code
@@ -475,8 +475,8 @@ func TestEnrollmentInABrowser(t *testing.T) {
 	}
 	b.Do(`sessionStorage.clear()`)
 	b.Open(server.URL + "/")
-	b.Wait("another key in the form of a revoked tablet", key+`?.length === 44 && `+key+` !== '`+sent+`'`, 5*time.Second)
+	b.Wait("a new public key in the form of a revoked tablet", key+`?.length === 44 && `+key+` !== '`+sent+`'`, 5*time.Second)
 	if cookie() != second {
-		t.Error("a revoked tablet was given a cookie")
+		t.Error("a revoked tablet was given a new cookie")
 	}
 }

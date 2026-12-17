@@ -22,21 +22,21 @@ func problem(err error) string {
 // The file in the repository matches what the defaults generate, so an
 // unchanged installation and one whose choices are the defaults run the
 // same text.
-func TestTheRepositorysCaddyfileIsTheDefaults(t *testing.T) {
+func TestRepositoryCaddyfileMatchesDefaults(t *testing.T) {
 	t.Parallel()
 	file, err := os.ReadFile("../../deploy/caddy/Caddyfile")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(file) != Defaults().Web.Caddyfile() {
-		t.Errorf("deploy/caddy/Caddyfile is not what the defaults make, which is:\n%s", Defaults().Web.Caddyfile())
+		t.Errorf("deploy/caddy/Caddyfile differs from the Caddyfile generated from the defaults, which is:\n%s", Defaults().Web.Caddyfile())
 	}
 	if _, err := Defaults().Clean(); err != nil {
-		t.Errorf("the defaults: %v", err)
+		t.Errorf("Clean rejected the defaults: %v", err)
 	}
 }
 
-func TestTheChoicesAndWhatTheyMake(t *testing.T) {
+func TestWebCleanAndCaddyfile(t *testing.T) {
 	t.Parallel()
 	web, err := Web{
 		TLS12: true, HTTP3: true, Restrict: true,
@@ -58,14 +58,14 @@ func TestTheChoicesAndWhatTheyMake(t *testing.T) {
 		"\t@stranger not host visitor.example.com 192.0.2.5\n\tabort @stranger\n",
 	} {
 		if !strings.Contains(text, want) {
-			t.Errorf("the configuration lacks %q:\n%s", want, text)
+			t.Errorf("the generated Caddyfile does not contain %q:\n%s", want, text)
 		}
 	}
 	if strings.Contains(text, "encode") {
-		t.Error("compression that was turned off")
+		t.Error("the generated Caddyfile contains \"encode\" although no compression method is selected")
 	}
 	if text := Defaults().Web.Caddyfile(); strings.Contains(text, "ciphers") || strings.Contains(text, "@stranger") || strings.Contains(text, "tls1.2") {
-		t.Errorf("the defaults:\n%s", text)
+		t.Errorf("the Caddyfile generated from the defaults contains \"ciphers\", \"@stranger\" or \"tls1.2\":\n%s", text)
 	}
 
 	base := Defaults().Web
@@ -85,7 +85,7 @@ func TestTheChoicesAndWhatTheyMake(t *testing.T) {
 		w := base
 		edit(&w)
 		if _, err := w.Clean(); !strings.Contains(problem(err), want) {
-			t.Errorf("%s: %v", want, err)
+			t.Errorf("Web.Clean: want a problem containing \"%s\", got %v", want, err)
 		}
 	}
 	// Only valid names can appear in the configuration.
@@ -93,12 +93,12 @@ func TestTheChoicesAndWhatTheyMake(t *testing.T) {
 		w := base
 		w.Names = []string{name}
 		if _, err := w.Clean(); !strings.Contains(problem(err), "Invalid hostname or IPv4 address") {
-			t.Errorf("the name %q: %v", name, err)
+			t.Errorf("Web.Clean with the name %q: error %v, want the problem \"Invalid hostname or IPv4 address\"", name, err)
 		}
 	}
 }
 
-func TestTheSchedule(t *testing.T) {
+func TestUpdateScheduleDueNextAndClean(t *testing.T) {
 	t.Parallel()
 	zone := time.FixedZone("here", -8*3600)
 	// 10 December 2026 is a Thursday.
@@ -114,22 +114,22 @@ func TestTheSchedule(t *testing.T) {
 		due     bool
 		next    string
 	}{
-		{"before the hour", nightly, at(10, 1, 59), "2026-12-09", false, "2026-12-10 02:00"},
-		{"at the hour", nightly, at(10, 2, 0), "2026-12-09", true, "2026-12-11 02:00"},
-		{"later that day, started already", nightly, at(10, 15, 0), "2026-12-10", false, "2026-12-11 02:00"},
-		{"later that day, after a missed start", nightly, at(10, 15, 0), "2026-12-09", true, "2026-12-11 02:00"},
-		{"a weekday, for the weekend's schedule", weekend, at(10, 23, 30), "", false, "2026-12-12 23:00"},
-		{"Saturday night", weekend, at(12, 23, 0), "2026-12-06", true, "2026-12-13 23:00"},
-		{"Sunday before the hour", weekend, at(13, 9, 0), "2026-12-12", false, "2026-12-13 23:00"},
-		{"turned off", off, at(14, 3, 0), "", false, ""},
+		{"nightly schedule, before the start time", nightly, at(10, 1, 59), "2026-12-09", false, "2026-12-10 02:00"},
+		{"nightly schedule, at the start time", nightly, at(10, 2, 0), "2026-12-09", true, "2026-12-11 02:00"},
+		{"nightly schedule, later that day, already started", nightly, at(10, 15, 0), "2026-12-10", false, "2026-12-11 02:00"},
+		{"nightly schedule, later that day, after a missed start", nightly, at(10, 15, 0), "2026-12-09", true, "2026-12-11 02:00"},
+		{"weekend schedule, on a weekday", weekend, at(10, 23, 30), "", false, "2026-12-12 23:00"},
+		{"weekend schedule, Saturday at the start time", weekend, at(12, 23, 0), "2026-12-06", true, "2026-12-13 23:00"},
+		{"weekend schedule, Sunday before the start time", weekend, at(13, 9, 0), "2026-12-12", false, "2026-12-13 23:00"},
+		{"automatic updates off", off, at(14, 3, 0), "", false, ""},
 	}
 	for _, test := range tests {
 		if got := test.updates.Due(test.now, test.started); got != test.due {
-			t.Errorf("%s: due %v", test.name, got)
+			t.Errorf("%s: Due returned %v", test.name, got)
 		}
 		next, ok := test.updates.Next(test.now)
 		if got := next.Format("2006-01-02 15:04"); ok != (test.next != "") || ok && got != test.next {
-			t.Errorf("%s: next %s %v", test.name, got, ok)
+			t.Errorf("%s: Next returned %s, ok %v", test.name, got, ok)
 		}
 	}
 	for want, updates := range map[string]Updates{
@@ -139,12 +139,12 @@ func TestTheSchedule(t *testing.T) {
 		"Unknown random delay":         {Automatic: true, Hour: 2, Delay: 45, Days: []string{"mon"}},
 	} {
 		if _, err := updates.Clean(); !strings.Contains(problem(err), want) {
-			t.Errorf("%s: %v", want, err)
+			t.Errorf("Updates.Clean: want a problem containing \"%s\", got %v", want, err)
 		}
 	}
 }
 
-func TestTheServicesSide(t *testing.T) {
+func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 	t.Parallel()
 	folder := t.TempDir()
 	answers := filepath.Join(folder, "answers")
@@ -166,13 +166,13 @@ func TestTheServicesSide(t *testing.T) {
 
 	// No request yet: the defaults apply, and nothing is pending.
 	if request := desk.Request(); request.Serial != 0 || request.Web.TLS12 || !request.Updates.Automatic || desk.Waiting() {
-		t.Errorf("before anything: %+v", request)
+		t.Errorf("the request before any change: %+v; want serial 0, the defaults and no request waiting", request)
 	}
 	if leaf, _ := desk.Served(); leaf != nil || desk.Status().Serial != 0 {
-		t.Error("answers before root gave any")
+		t.Error("Served returned a certificate, or Status a serial other than 0, before root wrote a response")
 	}
 	if notes, err := desk.UpdateNotes(); notes != nil || err != nil {
-		t.Errorf("the update's notes before any run: %q, %v", notes, err)
+		t.Errorf("UpdateNotes before any update run: notes %q, error %v; want neither", notes, err)
 	}
 
 	web := Defaults().Web
@@ -188,26 +188,26 @@ func TestTheServicesSide(t *testing.T) {
 	}
 	request := desk.Request()
 	if request.Serial != 3 || request.UpdateNow != 3 || !request.Web.TLS12 || request.Updates.Hour != 4 || strings.Join(request.Updates.Days, " ") != "sat sun" || !desk.Waiting() {
-		t.Errorf("after three changes: %+v", request)
+		t.Errorf("the request after SaveWeb, SaveUpdates and UpdateNow: %+v; want serial 3, UpdateNow 3, TLS 1.2 on, hour 4, the days \"sat sun\" and a request waiting", request)
 	}
 	// A rejected choice changes nothing.
 	web.Groups = []string{"none"}
 	if err := desk.SaveWeb(web); problem(err) == "" || desk.Request().Serial != 3 {
-		t.Errorf("a refused choice: %v", err)
+		t.Errorf("SaveWeb with an unknown key exchange group: error %v; want a Problem, and the serial still 3", err)
 	}
 	// The file passes the strict parsing that both sides use.
 	text, _ := os.ReadFile(filepath.Join(folder, "data", Folder, RequestFile))
 	if _, err := ReadRequest(text); err != nil {
-		t.Errorf("the file read back: %v\n%s", err, text)
+		t.Errorf("ReadRequest rejected the request file that the service wrote: %v\n%s", err, text)
 	}
 	// The file has no version field while the format is the first one, so
 	// a release from before the version field existed can read it.
 	if strings.Contains(string(text), "version") {
-		t.Errorf("the file names its form:\n%s", text)
+		t.Errorf("the request file contains \"version\", want no version field:\n%s", text)
 	}
 	for _, bad := range []string{`{"serial":1,"web":{"groups":["x25519"],"extra":true}}`, `{"serial":1,"shell":"rm"}`, `{"serial":-1}`, `{"version":-1,"serial":1,"web":{"groups":["x25519"]}}`, `{"serial":1,"update_now":2,"web":{"groups":["x25519"]}}`, `{"serial":1,"check":2,"web":{"groups":["x25519"]}}`, `nothing`, `{"serial":1}{"serial":2}`, `{"serial":1}}`} {
 		if _, err := ReadRequest([]byte(bad)); err == nil {
-			t.Errorf("read as a request: %s", bad)
+			t.Errorf("ReadRequest accepted the invalid request %s", bad)
 		}
 	}
 	// A request from before the delay was configurable keeps the 30 minutes
@@ -215,7 +215,7 @@ func TestTheServicesSide(t *testing.T) {
 	for updates, want := range map[string]int{`{"automatic":true,"hour":2,"days":["mon"]}`: 30, `{"automatic":true,"hour":2,"delay":0,"days":["mon"]}`: 0} {
 		request, err := ReadRequest([]byte(`{"serial":1,"web":{"groups":["x25519"]},"updates":` + updates + `}`))
 		if err != nil || request.Updates.Delay != want {
-			t.Errorf("%s: a delay of %d, %v", updates, request.Updates.Delay, err)
+			t.Errorf("ReadRequest with the updates %s: delay %d, error %v", updates, request.Updates.Delay, err)
 		}
 	}
 	// An invalid request is read as the defaults.
@@ -223,7 +223,7 @@ func TestTheServicesSide(t *testing.T) {
 		t.Fatal(err)
 	}
 	if request := desk.Request(); request.Serial != 0 {
-		t.Errorf("a file that is not a request: %+v", request)
+		t.Errorf("Request with an invalid request file: %+v, want the defaults with serial 0", request)
 	}
 	// A request in a newer format than this release's is also read as the
 	// defaults, but it still holds an Administrator's choices, so no change
@@ -234,23 +234,23 @@ func TestTheServicesSide(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := ReadRequest([]byte(newer)); !errors.Is(err, ErrNewer) {
-		t.Errorf("a request of a newer form: %v", err)
+		t.Errorf("ReadRequest of a request in a newer format: error %v, want ErrNewer", err)
 	}
 	if request := desk.Request(); request.Serial != 0 || !request.Updates.Automatic {
-		t.Errorf("a request of a newer form: %+v", request)
+		t.Errorf("Request with a request file in a newer format: %+v, want the defaults with serial 0", request)
 	}
 	for what, change := range map[string]func() error{
-		"update now":     desk.UpdateNow,
-		"a look":         desk.CheckNow,
-		"the web server": func() error { return desk.SaveWeb(Defaults().Web) },
-		"the schedule":   func() error { return desk.SaveUpdates(Defaults().Updates) },
+		"UpdateNow":   desk.UpdateNow,
+		"CheckNow":    desk.CheckNow,
+		"SaveWeb":     func() error { return desk.SaveWeb(Defaults().Web) },
+		"SaveUpdates": func() error { return desk.SaveUpdates(Defaults().Updates) },
 	} {
 		if err := change(); !errors.Is(err, ErrNewer) {
-			t.Errorf("%s, over a request of a newer form: %v", what, err)
+			t.Errorf("%s with a request file in a newer format: error %v, want ErrNewer", what, err)
 		}
 	}
 	if text, _ := os.ReadFile(filepath.Join(folder, "data", Folder, RequestFile)); string(text) != newer {
-		t.Errorf("a request of a newer form was written over:\n%s", text)
+		t.Errorf("the request file in a newer format was overwritten:\n%s", text)
 	}
 	if err := os.WriteFile(filepath.Join(folder, "data", Folder, RequestFile), unreadable, 0o600); err != nil {
 		t.Fatal(err)
@@ -269,11 +269,11 @@ func TestTheServicesSide(t *testing.T) {
 	for _, name := range []string{Offered} {
 		info, err := os.Stat(filepath.Join(folder, "data", Folder, name))
 		if err != nil || info.Mode().Perm() != 0o600 {
-			t.Errorf("%s: %v", name, err)
+			t.Errorf("the offered certificate's file %s: os.Stat error %v; want a file with mode 600", name, err)
 		}
 	}
 	if desk.Request().Serial != 1 {
-		t.Errorf("an offer counts as a change: %d", desk.Request().Serial)
+		t.Errorf("the request's serial after a certificate was offered: %d, want 1", desk.Request().Serial)
 	}
 
 	// A signing request is stored with its key, and then deleted.
@@ -282,19 +282,19 @@ func TestTheServicesSide(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, ok := desk.Pending(); ok {
-		t.Error("a request before one was made")
+		t.Error("Pending returned a signing request before one was stored")
 	}
 	if err := desk.SetPending(key, csr); err != nil {
 		t.Fatal(err)
 	}
 	if text, back, ok := desk.Pending(); !ok || string(text) != string(csr) || !key.Public().(interface{ Equal(crypto.PublicKey) bool }).Equal(back.Public()) {
-		t.Error("the waiting request read back")
+		t.Error("Pending did not return the stored signing request and its key")
 	}
 	if err := desk.DropPending(); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, ok := desk.Pending(); ok || desk.DropPending() != nil {
-		t.Error("the request after it was dropped")
+		t.Error("after DropPending, Pending still returned a signing request, or a second DropPending returned an error")
 	}
 
 	// Root's response files.
@@ -309,13 +309,13 @@ func TestTheServicesSide(t *testing.T) {
 		}
 	}
 	if status := desk.Status(); status.Serial != 1 || status.Caddy != "v2.11.9" || status.Problem != "refused" || desk.Waiting() {
-		t.Errorf("the answer: %+v", status)
+		t.Errorf("Status after root wrote its response: %+v; want serial 1, Caddy v2.11.9, the problem \"refused\" and no request waiting", status)
 	}
 	if leaf, chain := desk.Served(); leaf == nil || !leaf.Equal(bundle.Leaf) || len(chain) != 0 {
-		t.Error("the served certificate")
+		t.Error("Served did not return the certificate in root's file with an empty chain")
 	}
 	if notes, err := desk.UpdateNotes(); err != nil || len(notes) != 3 || notes[2] != "v0.4.0 is running." {
-		t.Errorf("the update's notes: %q, %v", notes, err)
+		t.Errorf("UpdateNotes: notes %q, error %v; want 3 lines, the last \"v0.4.0 is running.\"", notes, err)
 	}
 	// A notes file that is a symbolic link out of the folder is not
 	// followed and returns no notes; the caller gets a read error.
@@ -327,14 +327,14 @@ func TestTheServicesSide(t *testing.T) {
 		t.Fatal(err)
 	}
 	if notes, err := desk.UpdateNotes(); err == nil || notes != nil {
-		t.Errorf("notes that are a link out of the folder: %q, %v", notes, err)
+		t.Errorf("UpdateNotes for a symbolic link that leads out of the folder: notes %q, error %v; want no notes and an error", notes, err)
 	}
 }
 
 // A run's progress is derived from root's status and the update run's
 // output: requested, just started, in progress, ended, or silent without a
 // final line.
-func TestWhereARunStands(t *testing.T) {
+func TestProgressReportsUpdateRunState(t *testing.T) {
 	t.Parallel()
 	folder := t.TempDir()
 	answers := filepath.Join(folder, "answers")
@@ -352,7 +352,7 @@ func TestWhereARunStands(t *testing.T) {
 	}
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	if p := desk.Progress(now); p.Busy || p.Output != "" {
-		t.Errorf("before anything: %+v", p)
+		t.Errorf("Progress before any request: %+v; want not busy and no output", p)
 	}
 
 	// Requested, until the root job processes the request.
@@ -360,7 +360,7 @@ func TestWhereARunStands(t *testing.T) {
 		t.Fatal(err)
 	}
 	if request, p := desk.Request(), desk.Progress(now); request.Check != 1 || request.UpdateNow != 0 || !p.Busy || !p.Starting {
-		t.Errorf("a look asked for: %+v", request)
+		t.Errorf("after CheckNow: request %+v; want Check 1 and UpdateNow 0, and Progress busy and starting", request)
 	}
 	answer := func(started time.Time) {
 		t.Helper()
@@ -372,11 +372,11 @@ func TestWhereARunStands(t *testing.T) {
 	// A run started a moment ago has not written its first line yet.
 	answer(now.Add(-3 * time.Second))
 	if p := desk.Progress(now); !p.Busy || !p.Starting {
-		t.Error("a run that was just started is not under way")
+		t.Error("a run that started 3 seconds ago is not reported as busy and starting")
 	}
 	answer(now.Add(-time.Minute))
 	if desk.Progress(now).Busy {
-		t.Error("a run that was started a minute ago and wrote nothing is under way")
+		t.Error("a run that started a minute ago and wrote no output is reported as busy")
 	}
 
 	output := func(text string, age time.Duration) {
@@ -391,22 +391,22 @@ func TestWhereARunStands(t *testing.T) {
 	}
 	output("12:00:01 Fetching the repository\n", time.Second)
 	if p := desk.Progress(now); !p.Busy || p.Starting || p.Output != "12:00:01 Fetching the repository" {
-		t.Errorf("under way: %+v", p)
+		t.Errorf("Progress of a run that wrote one line a second ago: %+v; want busy, not starting, and that line as the output", p)
 	}
 	output("12:00:01 Fetching the repository\n12:00:09 Update completed\n", time.Second)
 	if p := desk.Progress(now); p.Busy || p.Starting || !strings.Contains(p.Output, "Fetching the repository") {
-		t.Errorf("ended: %+v", p)
+		t.Errorf("Progress of a run whose output ends with \"Update completed\": %+v; want not busy, not starting, and the run's output", p)
 	}
 	// Output longer than the limit is shown by its end, and the run counts
 	// as ended.
 	long := strings.Repeat("12:00:02 a line of the build\n", MaxFile/20) + "12:00:09 Update failed\n"
 	output(long, time.Second)
 	if p := desk.Progress(now); p.Busy || len(p.Output) > MaxFile || !strings.HasPrefix(p.Output, "12:00:02 a line") || !strings.HasSuffix(p.Output, "Update failed") {
-		t.Errorf("a long run: busy %v, %d bytes", p.Busy, len(p.Output))
+		t.Errorf("Progress of a run with more output than MaxFile: busy %v, output of %d bytes; want not busy, and the end of the output within MaxFile bytes, starting at a line", p.Busy, len(p.Output))
 	}
 	output("12:00:01 Fetching the repository\n", Silence+time.Second)
 	if p := desk.Progress(now); p.Busy || p.Output == "" {
-		t.Errorf("silent without an end: %+v", p)
+		t.Errorf("Progress of a run that wrote nothing for longer than Silence and has no final line: %+v; want not busy, with its output", p)
 	}
 	// Requested again: the next run is starting, and the previous run's
 	// output is not shown as its own.
@@ -415,13 +415,13 @@ func TestWhereARunStands(t *testing.T) {
 		t.Fatal(err)
 	}
 	if p := desk.Progress(now); !p.Busy || !p.Starting || p.Output != "" {
-		t.Errorf("asked for again: %+v", p)
+		t.Errorf("Progress after UpdateNow, with the output of the previous run still in the file: %+v; want busy, starting and no output", p)
 	}
 }
 
 // The update run writes to the files the service reads, and ends its output
 // with the words the service recognizes as the end.
-func TestTheUpdateRunWritesWhatTheServiceReads(t *testing.T) {
+func TestUpdateScriptUsesServiceFileNamesAndEndLines(t *testing.T) {
 	t.Parallel()
 	script, err := os.ReadFile("../../deploy/update/visitor-update")
 	if err != nil {
@@ -430,7 +430,7 @@ func TestTheUpdateRunWritesWhatTheServiceReads(t *testing.T) {
 	for _, want := range []string{`exec >>"$state/` + OutputFile + `"`, `kind='Update'`, `kind='Update check'`,
 		`say "$kind $([ -n "$failed" ] && echo 'failed' || echo 'completed')"`, `>"$state/` + UpdateFile + `.new"`} {
 		if !strings.Contains(string(script), want) {
-			t.Errorf("deploy/update/visitor-update lacks %s", want)
+			t.Errorf("deploy/update/visitor-update does not contain %s", want)
 		}
 	}
 	// The four endings of a run, and the two that a release before 0.17
@@ -442,7 +442,7 @@ func TestTheUpdateRunWritesWhatTheServiceReads(t *testing.T) {
 		"12:00:09 Built v1.2.3 in 40 seconds.": false, "12:00:09 ERROR: Failed step: Starting v1.2.3": false, "vendor/Update completed.go": false, "": false,
 	} {
 		if Ended(line) != want {
-			t.Errorf("Ended(%q) is %v", line, !want)
+			t.Errorf("Ended(%q) returned %v", line, !want)
 		}
 	}
 }

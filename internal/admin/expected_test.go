@@ -29,7 +29,7 @@ func guest(site, day, name string) url.Values {
 }
 
 // A Host can enter the guest's email address, and the list shows it.
-func TestAHostEntersAnExpectedGuestsEmail(t *testing.T) {
+func TestExpectedGuestEmailIsStoredAndValidated(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	f.local("here", store.RoleHost, "NYC")
@@ -39,10 +39,10 @@ func TestAHostEntersAnExpectedGuestsEmail(t *testing.T) {
 	w := f.request("POST", "/admin/expected", here, form)
 	list, err := f.store.ExpectedGuests(t.Context(), nil)
 	if w.Code != http.StatusOK || err != nil || len(list) != 1 || list[0].Email != "ada@example.org" {
-		t.Fatalf("entered: %d %+v, %v", w.Code, list, err)
+		t.Fatalf("registering a guest with an email address: status %d, expected guests %+v, error %v; want 200 and one guest with the email ada@example.org", w.Code, list, err)
 	}
 	if !strings.Contains(w.Body.String(), "<td>Analytical Engines</td><td>ada@example.org</td><td>Sam Host</td>") {
-		t.Errorf("the list lacks the address: %s", w.Body)
+		t.Errorf("the Expected Guests list does not show the guest's email address: %s", w.Body)
 	}
 	// An invalid address is rejected, and the form keeps it so that it can
 	// be corrected.
@@ -50,13 +50,13 @@ func TestAHostEntersAnExpectedGuestsEmail(t *testing.T) {
 	form.Set("email", "di at example.org")
 	w = f.request("POST", "/admin/expected", here, form)
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `role="alert">Email is not valid.`) || !strings.Contains(w.Body.String(), `value="di at example.org"`) {
-		t.Errorf("what is no address: %d %s", w.Code, w.Body)
+		t.Errorf("registering a guest with an invalid email address: status %d, body %s; want 400, the alert \"Email is not valid.\" and the form with the entered address", w.Code, w.Body)
 	}
 }
 
 // A Host can answer the US person question for the guest, or leave it for
 // the guest to answer at check-in.
-func TestAHostAnswersTheUSPersonQuestionAhead(t *testing.T) {
+func TestExpectedGuestUSPersonAnswer(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	f.local("here", store.RoleHost, "NYC")
@@ -66,12 +66,12 @@ func TestAHostAnswersTheUSPersonQuestionAhead(t *testing.T) {
 		form := guest("NYC", f.day(0), name)
 		form.Set("us_person", answer)
 		if w := f.request("POST", "/admin/expected", here, form); w.Code != http.StatusOK {
-			t.Fatalf("%s: %d %s", name, w.Code, w.Body)
+			t.Fatalf("registering the guest %s: status %d, body %s; want 200", name, w.Code, w.Body)
 		}
 	}
 	list, err := f.store.ExpectedGuests(t.Context(), nil)
 	if err != nil || len(list) != 3 {
-		t.Fatalf("entered: %+v, %v", list, err)
+		t.Fatalf("expected guests after three registrations: %+v, error %v; want 3 guests", list, err)
 	}
 	for _, e := range list {
 		got := ""
@@ -79,14 +79,14 @@ func TestAHostAnswersTheUSPersonQuestionAhead(t *testing.T) {
 			got = map[bool]string{true: "yes", false: "no"}[*e.USPerson]
 		}
 		if got != answers[e.Name] {
-			t.Errorf("%s: the answer stored is %q", e.Name, got)
+			t.Errorf("guest %s: the stored US person answer is %q, not the submitted answer", e.Name, got)
 		}
 	}
 	page := f.request("GET", "/admin/expected", here, nil).Body.String()
 	for _, want := range []string{`<td class="text">A demonstration</td><td></td>`, `<td class="text">A demonstration</td><td>Yes</td>`, `<td class="text">A demonstration</td><td>No</td>`,
 		`<option value="" selected>Ask at check-in</option>`} {
 		if !strings.Contains(page, want) {
-			t.Errorf("the page lacks %s", want)
+			t.Errorf("the Expected Guests page does not contain %s", want)
 		}
 	}
 	// An invalid answer is rejected, and the form keeps the other fields.
@@ -94,11 +94,11 @@ func TestAHostAnswersTheUSPersonQuestionAhead(t *testing.T) {
 	form.Set("us_person", "maybe")
 	w := f.request("POST", "/admin/expected", here, form)
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "U.S. person must be Ask at check-in, Yes, or No.") || !strings.Contains(w.Body.String(), `value="Di Lane"`) {
-		t.Errorf("an answer that is none: %d %s", w.Code, w.Body)
+		t.Errorf("registering a guest with the invalid US person answer \"maybe\": status %d, body %s; want 400, the validation message and the form with the guest name", w.Code, w.Body)
 	}
 }
 
-func TestAHostExpectsAGuestAtItsOwnSite(t *testing.T) {
+func TestHostRegistersExpectedGuestsAtOwnSitesOnly(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -123,24 +123,24 @@ func TestAHostExpectsAGuestAtItsOwnSite(t *testing.T) {
 	if page.Code != http.StatusOK || !strings.Contains(body, `<option value="NYC"`) || strings.Contains(body, `<option value="STL"`) ||
 		!strings.Contains(body, `name="host" required maxlength="360" list="people" autocomplete="off" value="The here"`) ||
 		!strings.Contains(body, `min="`+f.day(0)+`" max="`+f.day(90)+`" value="`+f.day(0)+`"`) || !strings.Contains(body, "No expected guests.") {
-		t.Fatalf("the page: %d %s", page.Code, body)
+		t.Fatalf("GET /admin/expected as a Host of NYC: status %d, body %s; want 200, only the NYC site, the Host as the person visited, dates from today to 90 days ahead, and \"No expected guests.\"", page.Code, body)
 	}
 	if page := f.request("GET", "/admin/expected", f.as("nowhere"), nil); page.Code != http.StatusOK || strings.Contains(page.Body.String(), "<form method=\"post\" action=\"/admin/expected\"") {
-		t.Errorf("a Host without a site gets the form: %d", page.Code)
+		t.Errorf("GET /admin/expected as a Host without a site: status %d; want 200 and no registration form", page.Code)
 	}
 
 	w := f.request("POST", "/admin/expected", here, guest("NYC", f.day(0), "  Ada   Lovelace "))
 	list := expected()
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Guest registered.`) || len(list) != 1 {
-		t.Fatalf("a guest entered: %d %s, %+v", w.Code, w.Body, list)
+		t.Fatalf("registering a guest: status %d, body %s, expected guests %+v; want 200, the status \"Guest registered.\" and one guest", w.Code, w.Body, list)
 	}
 	ada := list[0]
 	if ada.Name != "Ada Lovelace" || ada.Site != "NYC" || ada.Day != f.day(0) || ada.Company != "Analytical Engines" ||
 		ada.Host != "Sam Host" || ada.Purpose != "A demonstration" || ada.EnteredBy != "The here" {
-		t.Errorf("stored: %+v", ada)
+		t.Errorf("the stored expected guest does not match the submitted form: %+v", ada)
 	}
 	if !strings.Contains(f.logs.String(), `"admin":"The here"`) || !strings.Contains(f.logs.String(), `"expected":"`+ada.ID+`"`) {
-		t.Errorf("the log does not say who expects whom: %s", f.logs)
+		t.Errorf("the log does not record the Host and the id of the expected guest: %s", f.logs)
 	}
 
 	refused := []struct {
@@ -148,68 +148,68 @@ func TestAHostExpectsAGuestAtItsOwnSite(t *testing.T) {
 		form url.Values
 		says string
 	}{
-		{"another Host's site", guest("STL", f.day(0), "Mallory"), "Select one of your sites."},
-		{"a site that is none", guest("XXX", f.day(0), "Mallory"), "Select one of your sites."},
-		{"yesterday", guest("NYC", f.day(-1), "Mallory"), "Visit date must be between today and 90 days from today."},
-		{"91 days ahead", guest("NYC", f.day(91), "Mallory"), "Visit date must be between today and 90 days from today."},
-		{"no day", guest("NYC", "", "Mallory"), "Visit date must be between today and 90 days from today."},
-		{"no name", guest("NYC", f.day(0), " "), "Guest name is required."},
-		{"a name too long", guest("NYC", f.day(0), strings.Repeat("M", 101)), "Guest name must be at most 100 characters."},
+		{"a site assigned to another Host", guest("STL", f.day(0), "Mallory"), "Select one of your sites."},
+		{"an unknown site", guest("XXX", f.day(0), "Mallory"), "Select one of your sites."},
+		{"a visit date of yesterday", guest("NYC", f.day(-1), "Mallory"), "Visit date must be between today and 90 days from today."},
+		{"a visit date 91 days ahead", guest("NYC", f.day(91), "Mallory"), "Visit date must be between today and 90 days from today."},
+		{"no visit date", guest("NYC", "", "Mallory"), "Visit date must be between today and 90 days from today."},
+		{"a blank guest name", guest("NYC", f.day(0), " "), "Guest name is required."},
+		{"a guest name of 101 characters", guest("NYC", f.day(0), strings.Repeat("M", 101)), "Guest name must be at most 100 characters."},
 	}
 	for _, tt := range refused {
 		w := f.request("POST", "/admin/expected", here, tt.form)
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), tt.says) {
-			t.Errorf("%s: %d, without %q", tt.why, w.Code, tt.says)
+			t.Errorf("registering a guest with %s: status %d; want 400 and a body that contains %q", tt.why, w.Code, tt.says)
 		}
 		// The form keeps the submitted values.
 		if name := strings.TrimSpace(tt.form.Get("name")); name != "" && !strings.Contains(w.Body.String(), `value="`+name+`"`) {
-			t.Errorf("%s: the form lost the name", tt.why)
+			t.Errorf("registering a guest with %s: the returned form does not keep the submitted guest name", tt.why)
 		}
 	}
 	if w := f.request("POST", "/admin/expected", here, guest("NYC", f.day(90), "Far Ahead")); w.Code != http.StatusOK {
-		t.Errorf("90 days ahead: %d %s", w.Code, w.Body)
+		t.Errorf("registering a guest 90 days ahead: status %d, body %s; want 200", w.Code, w.Body)
 	}
 	if list = expected(); len(list) != 2 {
-		t.Fatalf("after the refusals: %+v", list)
+		t.Fatalf("expected guests after the rejected registrations: %+v; want 2 guests", list)
 	}
 
 	// A Host sees and removes the expected guests of their own sites only.
 	if page := f.request("GET", "/admin/expected", here, nil); !strings.Contains(page.Body.String(), "Ada Lovelace") || !strings.Contains(page.Body.String(), `action="/admin/expected/`+ada.ID+`/remove"`) {
-		t.Errorf("the Host's own list: %s", page.Body)
+		t.Errorf("the Host's Expected Guests page lacks the guest of the Host's site or the form that removes the guest: %s", page.Body)
 	}
 	if page := f.request("GET", "/admin/expected", there, nil); page.Code != http.StatusOK || strings.Contains(page.Body.String(), "Ada Lovelace") {
-		t.Errorf("another site's Host sees the guest: %d", page.Code)
+		t.Errorf("GET /admin/expected as a Host of another site: status %d; want 200 and no guest of the NYC site", page.Code)
 	}
 	for who, path := range map[string]string{
-		"another site's Host": "/admin/expected/" + ada.ID + "/remove",
-		"an id that is none":  "/admin/expected/" + strings.Repeat("A", 26) + "/remove",
-		"an id of no form":    "/admin/expected/1/remove",
+		"an expected guest of the NYC site": "/admin/expected/" + ada.ID + "/remove",
+		"an unknown id":                     "/admin/expected/" + strings.Repeat("A", 26) + "/remove",
+		"a malformed id":                    "/admin/expected/1/remove",
 	} {
 		if w := f.request("POST", path, there, url.Values{}); w.Code != http.StatusNotFound {
-			t.Errorf("%s: %d", who, w.Code)
+			t.Errorf("removing %s as a Host of the STL site: status %d, want 404", who, w.Code)
 		}
 	}
 	if list = expected(); len(list) != 2 {
-		t.Fatalf("after the refused removals: %+v", list)
+		t.Fatalf("expected guests after the rejected removals: %+v; want 2 guests", list)
 	}
 	if page := f.request("GET", "/admin/expected", boss, nil); !strings.Contains(page.Body.String(), "Ada Lovelace") || !strings.Contains(page.Body.String(), `<option value="STL"`) {
-		t.Errorf("an Administrator's list: %s", page.Body)
+		t.Errorf("an Administrator's Expected Guests page lacks the guest or the STL site option: %s", page.Body)
 	}
 	if w := f.request("POST", "/admin/expected/"+ada.ID+"/remove", boss, url.Values{}); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Expected guest removed.`) {
-		t.Errorf("removed: %d %s", w.Code, w.Body)
+		t.Errorf("removing the guest as an Administrator: status %d, body %s; want 200 and the status \"Expected guest removed.\"", w.Code, w.Body)
 	}
 	// Removing a guest who is already gone shows the error on the Expected
 	// Guests page.
 	if w := f.request("POST", "/admin/expected/"+ada.ID+"/remove", here, url.Values{}); w.Code != http.StatusNotFound ||
 		!strings.Contains(w.Body.String(), `role="alert">Expected guest not found`) || !strings.Contains(w.Body.String(), "<h1>Expected Guests</h1>") {
-		t.Errorf("removed twice: %d", w.Code)
+		t.Errorf("removing a guest that was already removed: status %d; want 404 and the alert \"Expected guest not found\" on the Expected Guests page", w.Code)
 	}
 	if list = expected(); len(list) != 1 || list[0].Name != "Far Ahead" {
-		t.Errorf("left: %+v", list)
+		t.Errorf("expected guests after the removal: %+v; want only the guest \"Far Ahead\"", list)
 	}
 }
 
-func TestStaffCheckAGuestOut(t *testing.T) {
+func TestStaffCheckOutClosesVisit(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -221,63 +221,63 @@ func TestStaffCheckAGuestOut(t *testing.T) {
 
 	// The record of an open visit offers the check-out.
 	if page := f.request("GET", record, here, nil); !strings.Contains(page.Body.String(), `action="`+close+`"`) {
-		t.Fatalf("the record offers no check-out: %s", page.Body)
+		t.Fatalf("the Visit Record page of an open visit lacks the check-out form: %s", page.Body)
 	}
 	// A Host of another site gets 404, and so does an unknown or malformed
 	// id.
 	for who, path := range map[string]string{
-		"another site's Host": close,
-		"a visit that is not": "/admin/visits/" + id(2) + "/checkout",
-		"an id of no form":    "/admin/visits/1/checkout",
+		"a visit of the NYC site": close,
+		"an unknown visit id":     "/admin/visits/" + id(2) + "/checkout",
+		"a malformed visit id":    "/admin/visits/1/checkout",
 	} {
 		if w := f.request("POST", path, there, url.Values{}); w.Code != http.StatusNotFound {
-			t.Errorf("%s: %d", who, w.Code)
+			t.Errorf("checking out %s as a Host of the STL site: status %d, want 404", who, w.Code)
 		}
 	}
 	if rec, err := f.store.Record(ctx, id(1)); err != nil || rec.Visit.State != store.StateOpen {
-		t.Fatalf("after the refusals: %+v, %v", rec.Visit, err)
+		t.Fatalf("the visit after the rejected check-outs: %+v, error %v; want the state open", rec.Visit, err)
 	}
 
 	f.now = f.now.Add(10 * time.Minute)
 	w := f.request("POST", close, here, url.Values{})
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Guest checked out.`) || !strings.Contains(w.Body.String(), "<h1>Visit Record</h1>") {
-		t.Fatalf("the check-out: %d %s", w.Code, w.Body)
+		t.Fatalf("checking the guest out as a Host of the site: status %d, body %s; want 200, the status \"Guest checked out.\" and the Visit Record page", w.Code, w.Body)
 	}
 	rec, err := f.store.Record(ctx, id(1))
 	if err != nil || rec.Visit.State != store.StateClosedByStaff || !rec.Visit.Ended.Equal(f.now) ||
 		rec.Events[len(rec.Events)-1].Type != visit.StaffCheckOut {
-		t.Fatalf("the visit: %+v, %v", rec, err)
+		t.Fatalf("the visit after the staff check-out: %+v, error %v; want the state closed by staff, the end time of the check-out, and a last event of type staff check-out", rec, err)
 	}
 	// The log records who checked the guest out, and the visit.
 	if !strings.Contains(f.logs.String(), `"route":"POST /admin/visits/{id}/checkout"`) || !strings.Contains(f.logs.String(), `"admin":"The here"`) || !strings.Contains(f.logs.String(), `"visit":"`+id(1)+`"`) {
-		t.Errorf("the log does not name who closed the visit: %s", f.logs)
+		t.Errorf("the log lacks the route, the Host or the visit id of the staff check-out: %s", f.logs)
 	}
 
 	// The pages and the export show that staff closed the visit, never that
 	// the guest checked out. The record offers no second check-out.
 	page := f.request("GET", record, here, nil).Body.String()
 	if !strings.Contains(page, "Closed by staff") || strings.Contains(page, `action="`+close+`"`) || strings.Contains(page, "Checked out") {
-		t.Errorf("the record after the check-out: %s", page)
+		t.Errorf("the Visit Record page after the staff check-out must show \"Closed by staff\", no check-out form and no \"Checked out\": %s", page)
 	}
 	for _, path := range []string{"/admin/visits", "/admin/export.csv"} {
 		if body := f.request("GET", path, here, nil).Body.String(); !strings.Contains(body, "Closed by staff") || strings.Contains(body, "Checked out") {
-			t.Errorf("%s: %s", path, body)
+			t.Errorf("GET %s after the staff check-out must show \"Closed by staff\" and not \"Checked out\": %s", path, body)
 		}
 	}
 	if w := f.request("POST", close, here, url.Values{}); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "Visit is already closed") {
-		t.Errorf("a second check-out: %d %s", w.Code, w.Body)
+		t.Errorf("checking out a visit that staff already closed: status %d, body %s; want 409 and \"Visit is already closed\"", w.Code, w.Body)
 	}
 	if err := f.store.UndoCheckOut(ctx, f.kiosk, id(1), f.now); !errors.Is(err, store.ErrUndo) {
-		t.Errorf("the tablet undid it: %v", err)
+		t.Errorf("undoing a staff check-out from the kiosk: error %v, want store.ErrUndo", err)
 	}
 	if report, err := f.store.Verify(ctx, nil); err != nil || !report.OK() || report.Events != 3 {
-		t.Errorf("the record: %+v, %v", report, err)
+		t.Errorf("Verify after the staff check-out: report %+v, error %v; want an intact record of 3 events", report, err)
 	}
 }
 
 // When the host entered on the form matches one of the site's people, the
 // expected guest is linked to that person, and the entry stores their name.
-func TestThePersonVisitedIsOneOfTheSitesPeople(t *testing.T) {
+func TestExpectedGuestHostMatchesSitePeople(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -300,7 +300,7 @@ func TestThePersonVisitedIsOneOfTheSitesPeople(t *testing.T) {
 	offered := `<datalist id="people"><option value="Alan Turing (alan2@example.com)"><option value="Alan Turing (alan@example.com)">` +
 		`<option value="Grace Hopper (grace@example.com)"><option value="The here"></datalist>`
 	if !strings.Contains(page, offered) {
-		t.Fatalf("the people the form offers: %s", page)
+		t.Fatalf("the \"people\" datalist of the form does not offer exactly the people of the Host's sites and the Host: %s", page)
 	}
 
 	enter := func(guest, host string) (*store.Expected, int, string) {
@@ -322,23 +322,23 @@ func TestThePersonVisitedIsOneOfTheSitesPeople(t *testing.T) {
 	e, code, body := enter("Ada Lovelace", "alan turing (ALAN@example.com)")
 	alan.Key = ""
 	if code != http.StatusOK || e == nil || e.Host != "Alan Turing" || e.Person != alan {
-		t.Fatalf("picked from the list: %d %+v", code, e)
+		t.Fatalf("entering a host as the datalist offers it, in another letter case: status %d, expected guest %+v; want 200 and the guest linked to Alan Turing (alan@example.com)", code, e)
 	}
 	if !strings.Contains(body, "<td>Alan Turing<small>alan@example.com</small></td>") {
-		t.Errorf("the list does not say who: %s", body)
+		t.Errorf("the Expected Guests list does not show the linked person's name and address: %s", body)
 	}
 	// A name that only one person has.
 	e, code, _ = enter("Bea Arthur", "  Grace   Hopper ")
 	grace.Key = ""
 	if code != http.StatusOK || e == nil || e.Host != "Grace Hopper" || e.Person != grace {
-		t.Errorf("by the name: %d %+v", code, e)
+		t.Errorf("entering a host by a name that only one person has: status %d, expected guest %+v; want 200 and the guest linked to Grace Hopper", code, e)
 	}
 	// A name that two people share is rejected until one of them is
 	// selected, and the form is returned as it was sent.
 	e, code, body = enter("Cy Young", "Alan Turing")
 	if code != http.StatusBadRequest || e != nil || !strings.Contains(body, `role="alert">More than one person at NYC has that name. Select the host from the list.`) ||
 		!strings.Contains(body, `list="people" autocomplete="off" value="Alan Turing"`) {
-		t.Errorf("a name two people have: %d %+v %s", code, e, body)
+		t.Errorf("entering a host by a name that two people share: status %d, expected guest %+v, body %s; want 400, no guest stored, the alert, and the form as it was sent", code, e, body)
 	}
 	// Any other text is stored as a plain name, as a guest might type one
 	// at the tablet: a name that matches no one, or a person of another
@@ -346,19 +346,19 @@ func TestThePersonVisitedIsOneOfTheSitesPeople(t *testing.T) {
 	for guest, host := range map[string]string{"Di Lane": "Somebody Else", "Ed Wynn": "Other Site"} {
 		e, code, _ = enter(guest, host)
 		if code != http.StatusOK || e == nil || e.Host != host || e.Person != (store.Person{}) {
-			t.Errorf("%s visiting %s: %d %+v", guest, host, code, e)
+			t.Errorf("registering %s with the host %s, who is not a person of the site: status %d, expected guest %+v; want 200 and the host stored as a plain name", guest, host, code, e)
 		}
 	}
 	// The Host is also offered as the person visited, by name.
 	e, code, _ = enter("Flo Rida", "The here")
 	if code != http.StatusOK || e == nil || e.Host != "The here" || e.Person != (store.Person{}) {
-		t.Errorf("the Host as the person visited: %d %+v", code, e)
+		t.Errorf("entering the signed-in Host as the person visited: status %d, expected guest %+v; want 200 and the host stored as a plain name", code, e)
 	}
 	// Text that matches no one and exceeds the name length limit is
 	// rejected.
 	e, code, body = enter("Gil Scott", strings.Repeat("x", 120))
 	if code != http.StatusBadRequest || e != nil || !strings.Contains(body, "Host must be at most 100 characters.") {
-		t.Errorf("words too long for a name: %d %+v", code, e)
+		t.Errorf("entering a host of 120 characters that matches no one: status %d, expected guest %+v; want 400 and no guest stored", code, e)
 	}
 
 	// The form offers the people of all of a Host's sites. A person of
@@ -373,11 +373,11 @@ func TestThePersonVisitedIsOneOfTheSitesPeople(t *testing.T) {
 	form := url.Values{"site": {"NYC"}, "day": {f.day(0)}, "name": {"Hal Roach"}, "host": {"eve elsewhere (EVE@example.com)"}, "purpose": {"A demonstration"}}
 	if w := f.request("POST", "/admin/expected", both, form); w.Code != http.StatusBadRequest ||
 		!strings.Contains(w.Body.String(), `role="alert">The selected host is listed at STL, not at NYC. Select a host at NYC, or enter the name only.`) {
-		t.Errorf("a person of another site, as the list offers them: %d %s", w.Code, w.Body.String())
+		t.Errorf("entering a person of another site as the datalist offers them: status %d, body %s; want 400 and the alert that names both sites", w.Code, w.Body.String())
 	}
 	form.Set("host", "Eve Elsewhere")
 	if w := f.request("POST", "/admin/expected", both, form); w.Code != http.StatusOK {
-		t.Errorf("a person of another site, by the name: %d", w.Code)
+		t.Errorf("entering a person of another site by name only: status %d, want 200", w.Code)
 	}
 	list, err := f.store.ExpectedGuests(ctx, nil)
 	if err != nil {
@@ -385,7 +385,7 @@ func TestThePersonVisitedIsOneOfTheSitesPeople(t *testing.T) {
 	}
 	for _, e := range list {
 		if strings.Contains(e.Host, "@") {
-			t.Errorf("an entry's host holds an address: %+v", e)
+			t.Errorf("the host of an expected guest contains an email address: %+v", e)
 		}
 	}
 }

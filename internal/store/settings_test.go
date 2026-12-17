@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-func TestSitesKeepTheirOrderAndGoOnlyWithoutATablet(t *testing.T) {
+func TestSitesKeepOrderAndRemoveSiteRequiresNoKiosk(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f := setup(t) // one kiosk, enrolled at NYC
@@ -26,7 +26,7 @@ func TestSitesKeepTheirOrderAndGoOnlyWithoutATablet(t *testing.T) {
 	}
 	sites, err := f.Sites(ctx)
 	if err != nil || len(sites) != 3 || sites[0] != nyc || sites[1] != stl || sites[2].Code != "ANX" {
-		t.Fatalf("the sites: %v, %v", sites, err)
+		t.Fatalf("Sites after NYC was saved a second time: %v, error %v, want the changed NYC, then STL, then ANX", sites, err)
 	}
 
 	// Removing a site also removes the data that concerned only its future.
@@ -40,10 +40,10 @@ func TestSitesKeepTheirOrderAndGoOnlyWithoutATablet(t *testing.T) {
 		t.Fatal(err)
 	}
 	if names, err := f.Suggestions(ctx, "STL"); err != nil || len(names) != 0 {
-		t.Errorf("suggested at a removed site: %v, %v", names, err)
+		t.Errorf("suggestions for the removed site STL: %v, error %v, want none", names, err)
 	}
 	if guests, err := f.ExpectedGuests(ctx, []string{"STL"}); err != nil || len(guests) != 0 {
-		t.Errorf("expected at a removed site: %v, %v", guests, err)
+		t.Errorf("expected guests at the removed site STL: %v, error %v, want none", guests, err)
 	}
 
 	// A site with a tablet cannot be removed until the tablet is revoked. Its
@@ -52,36 +52,36 @@ func TestSitesKeepTheirOrderAndGoOnlyWithoutATablet(t *testing.T) {
 	// midnight close would never reach it.
 	f.checkIn(t, 1, "Jane Doe", t0)
 	if err := f.RemoveSite(ctx, "NYC", t0); !errors.Is(err, ErrInUse) {
-		t.Errorf("removing a site with a tablet: %v", err)
+		t.Errorf("removing a site with an enrolled kiosk: error %v, want ErrInUse", err)
 	}
 	if err := f.RevokeKiosk(ctx, f.kiosk.ID, t0); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.RemoveSite(ctx, "NYC", t0.Add(time.Hour)); err != nil {
-		t.Errorf("removing a site whose tablet is revoked: %v", err)
+		t.Errorf("removing a site whose kiosk is revoked: %v", err)
 	}
 	if err := f.RemoveSite(ctx, "NYC", t0); !errors.Is(err, ErrNotFound) {
-		t.Errorf("removing a site that is gone: %v", err)
+		t.Errorf("removing a site that was already removed: error %v, want ErrNotFound", err)
 	}
 	if visits, err := f.Visits(ctx, Filter{Site: "NYC"}); err != nil || len(visits) != 1 ||
 		visits[0].State != StateClosedBySystem || !visits[0].Ended.Equal(t0.Add(time.Hour)) {
-		t.Errorf("the visits of a removed site: %v, %v", visits, err)
+		t.Errorf("visits of the removed site NYC: %v, error %v, want 1 visit, closed by the system at the time of the removal", visits, err)
 	}
 	if report := f.verify(t, nil); !report.OK() {
-		t.Errorf("the record after a site was removed: %+v", report)
+		t.Errorf("Verify of the record after a site was removed: report %+v, want OK", report)
 	}
 	sites, _ = f.Sites(ctx)
 	if !slices.EqualFunc(sites, []string{"ANX"}, func(s Site, code string) bool { return s.Code == code }) {
-		t.Errorf("the sites left: %v", sites)
+		t.Errorf("sites left after STL and NYC were removed: %v, want only ANX", sites)
 	}
 }
 
-func TestSettingsAreStoredTogetherAndAnEmptyOneIsGone(t *testing.T) {
+func TestPutSettingsMergesAndRemovesEmptyValues(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	s := open(t)
 	if settings, err := s.Settings(ctx); err != nil || len(settings) != 0 {
-		t.Fatalf("a new database's settings: %v, %v", settings, err)
+		t.Fatalf("Settings of a new database: %v, error %v, want none", settings, err)
 	}
 	if err := s.PutSettings(ctx, map[string]string{"organization": "Example Aerospace", "retention_days": "90"}); err != nil {
 		t.Fatal(err)
@@ -91,6 +91,6 @@ func TestSettingsAreStoredTogetherAndAnEmptyOneIsGone(t *testing.T) {
 	}
 	settings, err := s.Settings(ctx)
 	if err != nil || len(settings) != 2 || settings["retention_days"] != "30" || settings["address"] != "https://visitor.example.com" {
-		t.Errorf("the settings: %v, %v", settings, err)
+		t.Errorf("Settings after the second PutSettings: %v, error %v, want retention_days 30, the address and no organization", settings, err)
 	}
 }

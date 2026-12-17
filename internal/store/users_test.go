@@ -7,23 +7,23 @@ import (
 	"time"
 )
 
-func TestTheFirstUserIsMadeOnceAndPutBack(t *testing.T) {
+func TestFirstUserCreatedOnceAndReset(t *testing.T) {
 	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
 	made, err := s.EnsureFirstUser(ctx, "admin", "hash-1", t0)
 	if err != nil || !made {
-		t.Fatalf("made %v, %v", made, err)
+		t.Fatalf("EnsureFirstUser in an empty database: created %v, error %v, want true", made, err)
 	}
 	if made, err = s.EnsureFirstUser(ctx, "admin", "hash-2", t0); err != nil || made {
-		t.Fatalf("a second first user: %v, %v", made, err)
+		t.Fatalf("second EnsureFirstUser: created %v, error %v, want false", made, err)
 	}
 	first, err := s.UserBySubject(ctx, SourceLocal, "admin")
 	if err != nil || !first.Administrator() || !first.MustChange || first.Password != "hash-1" || first.Disabled {
-		t.Fatalf("the first user: %+v, %v", first, err)
+		t.Fatalf("first user read back: %+v, error %v, want an enabled Administrator with password hash-1 that must be changed", first, err)
 	}
 	if given, err := s.GivenPasswords(ctx); err != nil || !given {
-		t.Errorf("a given password is not reported: %v, %v", given, err)
+		t.Errorf("GivenPasswords while the first user has an assigned password: %v, error %v, want true", given, err)
 	}
 
 	// The account chooses a password and a second factor, and signs in.
@@ -34,7 +34,7 @@ func TestTheFirstUserIsMadeOnceAndPutBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	if given, _ := s.GivenPasswords(ctx); given {
-		t.Error("a chosen password is reported as given")
+		t.Error("GivenPasswords is true after the first user chose a password")
 	}
 	session, err := s.CreateSession(ctx, first, t0)
 	if err != nil {
@@ -48,10 +48,10 @@ func TestTheFirstUserIsMadeOnceAndPutBack(t *testing.T) {
 	}
 	back, err := s.UserBySubject(ctx, SourceLocal, "admin")
 	if err != nil || back.ID != first.ID || back.Password != "hash-default" || !back.MustChange || back.TOTPKey != nil || back.TOTPStep != 0 {
-		t.Errorf("the account put back: %+v, %v", back, err)
+		t.Errorf("first user after ResetFirstUser: %+v, error %v, want the same id, password hash-default that must be changed and no second factor", back, err)
 	}
 	if _, err := s.Session(ctx, session, t0); !errors.Is(err, ErrNotFound) {
-		t.Errorf("the session of before: %v", err)
+		t.Errorf("session created before ResetFirstUser: error %v, want ErrNotFound", err)
 	}
 }
 
@@ -65,41 +65,41 @@ func TestLocalUsers(t *testing.T) {
 	admin, _ := s.UserBySubject(ctx, SourceLocal, "admin")
 	host, err := s.CreateLocalUser(ctx, "Jo.Host", "Jo Host", RoleHost, "hash-jo", t0)
 	if err != nil || host.Subject != "jo.host" || host.Role != RoleHost || !host.MustChange || host.Sites != nil {
-		t.Fatalf("the new account: %+v, %v", host, err)
+		t.Fatalf("CreateLocalUser for Jo.Host: %+v, error %v, want subject jo.host, role Host, a password that must be changed and no sites", host, err)
 	}
 	if _, err := s.CreateLocalUser(ctx, "jo.host", "Another Jo", RoleHost, "hash", t0); !errors.Is(err, ErrTaken) {
-		t.Errorf("a second account of the name: %v", err)
+		t.Errorf("CreateLocalUser with a username that is taken: error %v, want ErrTaken", err)
 	}
 
 	// A Host has access to the assigned sites, an Administrator to every
 	// site.
 	if host.Allows("NYC") || !admin.Allows("NYC") {
-		t.Error("who reaches NYC before any site is assigned")
+		t.Error("before any site is assigned, the Host is allowed at NYC or the Administrator is not")
 	}
 	if err := s.SetUserSites(ctx, host.ID, []string{"STL", "NYC", "NYC"}); err != nil {
 		t.Fatal(err)
 	}
 	host, _ = s.User(ctx, host.ID)
 	if !slices.Equal(host.Sites, []string{"NYC", "STL"}) || !host.Allows("STL") || host.Allows("PIT") {
-		t.Errorf("the sites: %v", host.Sites)
+		t.Errorf("sites of the Host after SetUserSites with STL, NYC, NYC: %v, want [NYC STL], with STL allowed and PIT not allowed", host.Sites)
 	}
 	if err := s.SetUserSites(ctx, host.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	if host, _ = s.User(ctx, host.ID); host.Sites != nil {
-		t.Errorf("the sites after none were chosen: %v", host.Sites)
+		t.Errorf("sites of the Host after SetUserSites with no sites: %v, want nil", host.Sites)
 	}
 	if err := s.SetUserSites(ctx, 999, []string{"NYC"}); !errors.Is(err, ErrNotFound) {
-		t.Errorf("sites of nobody: %v", err)
+		t.Errorf("SetUserSites for a user id that does not exist: error %v, want ErrNotFound", err)
 	}
 
 	list, err := s.Users(ctx)
 	if err != nil || len(list) != 2 {
-		t.Fatalf("%d users, %v", len(list), err)
+		t.Fatalf("Users: %d users, error %v, want 2", len(list), err)
 	}
 }
 
-func TestTheLastLocalAdministratorStays(t *testing.T) {
+func TestLastLocalAdministratorIsProtected(t *testing.T) {
 	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
@@ -113,13 +113,13 @@ func TestTheLastLocalAdministratorStays(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.SetUserDisabled(ctx, admin.ID, true); !errors.Is(err, ErrLastAdministrator) {
-		t.Errorf("disabling the last one: %v", err)
+		t.Errorf("disabling the last local Administrator: error %v, want ErrLastAdministrator", err)
 	}
 	if err := s.SetUserRole(ctx, admin.ID, RoleHost); !errors.Is(err, ErrLastAdministrator) {
-		t.Errorf("demoting the last one: %v", err)
+		t.Errorf("changing the last local Administrator to a Host: error %v, want ErrLastAdministrator", err)
 	}
 	if still, _ := s.User(ctx, admin.ID); still.Disabled || !still.Administrator() {
-		t.Errorf("the refused changes changed something: %+v", still)
+		t.Errorf("the Administrator after the rejected changes: %+v, want enabled and still an Administrator", still)
 	}
 
 	second, err := s.CreateLocalUser(ctx, "second", "Second Admin", RoleAdministrator, "hash", t0)
@@ -127,14 +127,14 @@ func TestTheLastLocalAdministratorStays(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.SetUserDisabled(ctx, admin.ID, true); err != nil {
-		t.Errorf("disabling one of two: %v", err)
+		t.Errorf("disabling one of two local Administrators: %v", err)
 	}
 	if err := s.SetUserRole(ctx, second.ID, RoleHost); !errors.Is(err, ErrLastAdministrator) {
-		t.Errorf("demoting the one that is left: %v", err)
+		t.Errorf("changing the only enabled local Administrator to a Host: error %v, want ErrLastAdministrator", err)
 	}
 }
 
-func TestADisabledUserIsSignedOutAndAChangedPasswordEndsTheOtherSessions(t *testing.T) {
+func TestPasswordChangeAndDisableEndSessions(t *testing.T) {
 	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
@@ -148,20 +148,20 @@ func TestADisabledUserIsSignedOutAndAChangedPasswordEndsTheOtherSessions(t *test
 	here, _ := s.CreateSession(ctx, host, t0)
 	there, _ := s.CreateSession(ctx, host, t0)
 	if seen, _ := s.User(ctx, host.ID); !seen.SeenAt.Equal(t0) {
-		t.Errorf("the last sign-in: %v", seen.SeenAt)
+		t.Errorf("SeenAt of the user after two sign-ins: %v, want the time of the sign-ins", seen.SeenAt)
 	}
 
 	if err := s.SetUserPassword(ctx, host.ID, "hash-new", false, here); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Session(ctx, here, t0); err != nil {
-		t.Errorf("the session that changed the password: %v", err)
+		t.Errorf("reading the session that changed the password: error %v, want the session kept", err)
 	}
 	if _, err := s.Session(ctx, there, t0); !errors.Is(err, ErrNotFound) {
-		t.Errorf("the other session: %v", err)
+		t.Errorf("reading the user's other session after the password change: error %v, want ErrNotFound", err)
 	}
 	if changed, _ := s.User(ctx, host.ID); changed.MustChange || changed.Password != "hash-new" {
-		t.Errorf("after the change: %+v", changed)
+		t.Errorf("the user after the password change: %+v, want password hash-new and MustChange false", changed)
 	}
 
 	// A change made by an Administrator takes effect from the next request.
@@ -169,17 +169,17 @@ func TestADisabledUserIsSignedOutAndAChangedPasswordEndsTheOtherSessions(t *test
 		t.Fatal(err)
 	}
 	if now, err := s.Session(ctx, here, t0); err != nil || !now.Allows("NYC") {
-		t.Errorf("the session after a site was assigned: %+v, %v", now, err)
+		t.Errorf("the session after NYC was assigned to its user: %+v, error %v, want NYC allowed", now, err)
 	}
 	if err := s.SetUserDisabled(ctx, host.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Session(ctx, here, t0); !errors.Is(err, ErrNotFound) {
-		t.Errorf("a disabled user's session: %v", err)
+		t.Errorf("reading the session of a disabled user: error %v, want ErrNotFound", err)
 	}
 }
 
-func TestASecondFactorsCodeCountsOnce(t *testing.T) {
+func TestUseTOTPStepAcceptsOnlyLaterSteps(t *testing.T) {
 	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
@@ -192,21 +192,21 @@ func TestASecondFactorsCodeCountsOnce(t *testing.T) {
 	}
 	for step, want := range map[int64]bool{100: false, 99: false, 101: true} {
 		if used, err := s.UseTOTPStep(ctx, admin.ID, step); err != nil || used != want {
-			t.Errorf("step %d: %v, %v", step, used, err)
+			t.Errorf("UseTOTPStep with step %d after step 100 was stored: accepted %v, error %v, want only step 101 accepted", step, used, err)
 		}
 	}
 	if used, _ := s.UseTOTPStep(ctx, admin.ID, 101); used {
-		t.Error("a step counted twice")
+		t.Error("UseTOTPStep accepted step 101 a second time")
 	}
 }
 
-func TestASourcesUserFollowsTheSource(t *testing.T) {
+func TestSeeSourceUserUpdatesNamesAndRole(t *testing.T) {
 	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
 	first, _, err := s.SeeSourceUser(ctx, SourceLDAP, "guid-1", Listed{Name: "Pat Host", SignIn: "pat", Role: RoleHost}, t0)
 	if err != nil || first.Role != RoleHost || first.SignIn != "pat" || first.Password != "" || first.MustChange {
-		t.Fatalf("the first sign-in: %+v, %v", first, err)
+		t.Fatalf("the user after the first directory sign-in: %+v, error %v, want role Host, sign-in name pat and no password", first, err)
 	}
 	if err := s.SetUserSites(ctx, first.ID, []string{"NYC"}); err != nil {
 		t.Fatal(err)
@@ -215,18 +215,18 @@ func TestASourcesUserFollowsTheSource(t *testing.T) {
 	// the app.
 	again, _, err := s.SeeSourceUser(ctx, SourceLDAP, "guid-1", Listed{Name: "Pat Host-Smith", SignIn: "pat.smith", Role: RoleAdministrator}, t0.Add(time.Hour))
 	if err != nil || again.ID != first.ID || again.Name != "Pat Host-Smith" || again.SignIn != "pat.smith" || !again.Administrator() || !slices.Equal(again.Sites, []string{"NYC"}) {
-		t.Errorf("the second sign-in: %+v, %v", again, err)
+		t.Errorf("the user after the second directory sign-in: %+v, error %v, want the same id with the new name, sign-in name and role, and sites [NYC]", again, err)
 	}
 	// Only a local account has a password.
 	if err := s.SetUserPassword(ctx, first.ID, "hash", true, ""); !errors.Is(err, ErrNotFound) {
-		t.Errorf("a password for a directory user: %v", err)
+		t.Errorf("SetUserPassword for a directory user: error %v, want ErrNotFound", err)
 	}
 	if err := s.SetUserRole(ctx, first.ID, RoleHost); !errors.Is(err, ErrNotFound) {
-		t.Errorf("a role for a directory user: %v", err)
+		t.Errorf("SetUserRole for a directory user: error %v, want ErrNotFound", err)
 	}
 }
 
-func TestAHostsSearchStaysInItsSites(t *testing.T) {
+func TestVisitsFilterLimitsHostToAssignedSites(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -235,14 +235,14 @@ func TestAHostsSearchStaysInItsSites(t *testing.T) {
 		sites []string
 		want  int
 	}{
-		"an Administrator": {nil, 1},
-		"a Host here":      {[]string{"NYC", "STL"}, 1},
-		"a Host elsewhere": {[]string{"STL"}, 0},
-		"a Host nowhere":   {[]string{}, 0},
+		"an Administrator":        {nil, 1},
+		"a Host of NYC and STL":   {[]string{"NYC", "STL"}, 1},
+		"a Host of STL only":      {[]string{"STL"}, 0},
+		"a Host without any site": {[]string{}, 0},
 	} {
 		list, err := f.Visits(ctx, Filter{Sites: tt.sites})
 		if err != nil || len(list) != tt.want {
-			t.Errorf("%s: %d visits, %v", name, len(list), err)
+			t.Errorf("visits listed for %s: %d visits, error %v (one visit exists, at NYC)", name, len(list), err)
 		}
 	}
 }

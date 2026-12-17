@@ -53,7 +53,7 @@ func with(form url.Values, changes ...string) url.Values {
 func (f *fixture) save(session map[string]string, form url.Values) {
 	f.t.Helper()
 	if w := f.request("POST", "/admin/backup", session, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Backup settings saved.`) {
-		f.t.Fatalf("saving the backup settings: %d %s", w.Code, w.Body)
+		f.t.Fatalf("saving the backup settings: status %d, want 200 with \"Backup settings saved.\"; body %s", w.Code, w.Body)
 	}
 }
 
@@ -61,7 +61,7 @@ func (f *fixture) backupPage(session map[string]string) string {
 	f.t.Helper()
 	w := f.request("GET", "/admin/backup", session, nil)
 	if w.Code != http.StatusOK {
-		f.t.Fatalf("the backup page: %d %s", w.Code, w.Body)
+		f.t.Fatalf("GET /admin/backup: status %d, want 200; body %s", w.Code, w.Body)
 	}
 	return w.Body.String()
 }
@@ -92,7 +92,7 @@ func (f *fixture) staged() []string {
 	return names
 }
 
-func TestTheBackupNoticeIsOnEveryPageWhileNoBackupLeavesTheContainer(t *testing.T) {
+func TestBackupNoticeShownUntilExternalCopyConfigured(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
@@ -103,14 +103,14 @@ func TestTheBackupNoticeIsOnEveryPageWhileNoBackupLeavesTheContainer(t *testing.
 		for _, target := range pages {
 			page := f.request("GET", target, session, nil).Body.String()
 			if got := strings.Count(page, `class="notice"`); (want == "") != (got == 0) || !strings.Contains(page, want) {
-				t.Errorf("%s: %d notices, want %q", target, got, want)
+				t.Errorf("GET %s: %d notices on the page, want the notice %q (no notice if empty)", target, got, want)
 			}
 		}
 	}
 	shows(off)
 	// The message is a notice, not an alert.
 	if list := f.alerts.List(); len(list) != 0 {
-		t.Errorf("alerts: %v", list)
+		t.Errorf("alerts while scheduled backups are disabled: %v, want none (the message is a notice, not an alert)", list)
 	}
 	f.save(session, url.Values{"schedule": {"daily"}, "time": {"02:30"}, "destination": {"local"}})
 	shows(noWhere)
@@ -129,14 +129,14 @@ func TestTheBackupNoticeIsOnEveryPageWhileNoBackupLeavesTheContainer(t *testing.
 		return line
 	}
 	if !strings.Contains(step(), `<a href="/admin/backup">Backups</a>`) {
-		t.Error("the checklist's step is done while nothing is kept elsewhere")
+		t.Error("the setup checklist marks the step \"Configure external backups or auditing\" as done while no external copy is configured")
 	}
 	if err := f.audit.Save(t.Context(), audit.Settings{Syslog: audit.Syslog{Way: audit.UDP, Host: "127.0.0.1", Port: 514}}); err != nil {
 		t.Fatal(err)
 	}
 	shows("")
 	if strings.Contains(step(), "<a ") {
-		t.Error("the checklist's step is not done while the log is forwarded")
+		t.Error("the setup checklist does not mark the step \"Configure external backups or auditing\" as done while the log is forwarded to a syslog collector")
 	}
 	if err := f.audit.Save(t.Context(), audit.Settings{}); err != nil {
 		t.Fatal(err)
@@ -146,7 +146,7 @@ func TestTheBackupNoticeIsOnEveryPageWhileNoBackupLeavesTheContainer(t *testing.
 	// Only a signed-in Administrator sees the notice.
 	f.request("POST", "/admin/logout", session, url.Values{})
 	if out := f.request("GET", "/admin/login", session, nil).Body.String(); !strings.Contains(out, "Sign in") || strings.Contains(out, "Scheduled backups are disabled") {
-		t.Error("the sign-in page carries the notice")
+		t.Error("the sign-in page shows the backup notice, or lacks \"Sign in\"")
 	}
 }
 
@@ -164,11 +164,11 @@ func TestBackupSettings(t *testing.T) {
 		`<code>visitor.example.com</code>`, `pattern="visitor\.example\.com"`,
 	} {
 		if !strings.Contains(page, want) {
-			t.Errorf("the page of a fresh install lacks %q", want)
+			t.Errorf("the Backups page of a fresh install lacks %q", want)
 		}
 	}
 	if len(f.programs) != 0 {
-		t.Errorf("programs were started: %q", f.programs)
+		t.Errorf("a fresh install started programs: %q, want none", f.programs)
 	}
 
 	f.save(session, sshForm)
@@ -181,18 +181,18 @@ func TestBackupSettings(t *testing.T) {
 		`<code id="key">ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq belvedere</code>`,
 	} {
 		if !strings.Contains(page, want) {
-			t.Errorf("the page after saving lacks %q", want)
+			t.Errorf("the Backups page after saving the SSH settings lacks %q", want)
 		}
 	}
 	if strings.Contains(page, "the private half") {
 		t.Error("the page shows the private key")
 	}
 	if len(f.programs) != 1 || !strings.HasPrefix(f.programs[0], "/usr/bin/ssh-keygen ") {
-		t.Errorf("programs: %q", f.programs)
+		t.Errorf("programs started: %q, want only /usr/bin/ssh-keygen", f.programs)
 	}
 	if !strings.Contains(f.logs.String(), `"route":"POST /admin/backup","status":200`) ||
 		!strings.Contains(f.logs.String(), `"admin":"admin@example.com","user":1,"schedule":"daily","destination":"ssh"`) {
-		t.Errorf("the save is not logged with its admin: %s", f.logs)
+		t.Errorf("the log does not record the save with the Administrator's name, the schedule and the destination: %s", f.logs)
 	}
 
 	// A field value outside its allow-list: the page shows an error and the
@@ -215,18 +215,18 @@ func TestBackupSettings(t *testing.T) {
 	for want, form := range refusals {
 		w := f.request("POST", "/admin/backup", session, form)
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) || !strings.Contains(w.Body.String(), `class="problem"`) {
-			t.Errorf("%q: %d %s", want, w.Code, w.Body)
+			t.Errorf("expected the error %q: status %d, want 400; body %s", want, w.Code, w.Body)
 		}
 	}
 	w := f.request("POST", "/admin/backup", session, with(sshForm, "ssh_host", "-oProxyCommand=id"))
 	if !strings.Contains(w.Body.String(), `value="-oProxyCommand=id"`) {
-		t.Error("the refused value is not shown back for a correction")
+		t.Error("the page does not show the rejected value in its field for correction")
 	}
 	if got := f.backups.Settings(); got != saved {
-		t.Errorf("a refused form changed the settings: %+v", got)
+		t.Errorf("a rejected form changed the settings: %+v", got)
 	}
 	if len(f.programs) != 1 {
-		t.Errorf("a refused form started a program: %q", f.programs[1:])
+		t.Errorf("a rejected form started a program: %q", f.programs[1:])
 	}
 
 	// The page shows the recorded host key as a fingerprint, and the forget
@@ -238,25 +238,25 @@ func TestBackupSettings(t *testing.T) {
 	}
 	page = f.backupPage(session)
 	if !strings.Contains(page, "<code>[backup.example.com]:2222 ssh-ed25519 SHA256:") || !strings.Contains(page, `name="forget"`) {
-		t.Errorf("the page does not show the recorded host key: %s", page)
+		t.Errorf("the page does not show the recorded host key's fingerprint or the forget option: %s", page)
 	}
 	f.save(session, with(sshForm, "forget", "1"))
 	if _, err := os.Stat(hosts); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the host key was not forgotten: %v", err)
+		t.Errorf("the known_hosts file was not deleted: Stat returned %v, want a not-exist error", err)
 	}
 	if page = f.backupPage(session); strings.Contains(page, "SHA256:") || strings.Contains(page, `name="forget"`) {
-		t.Error("the page still shows a host key")
+		t.Error("the page still shows a host key's fingerprint or the forget option after the host key was deleted")
 	}
 }
 
 // No page and no log line contains the SMB password.
-func TestTheSMBPasswordIsStoredOnceAndNeverShown(t *testing.T) {
+func TestSMBPasswordIsStoredAndNeverShown(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	const password = "s3cret-Pa55"
 	if page := f.backupPage(session); strings.Contains(page, "Saved. Leave blank to keep.") {
-		t.Error("the page says a password is stored")
+		t.Error("the page shows \"Saved. Leave blank to keep.\" before any password was saved")
 	}
 	f.save(session, smbForm)
 
@@ -264,7 +264,7 @@ func TestTheSMBPasswordIsStoredOnceAndNeverShown(t *testing.T) {
 	// share changes.
 	f.save(session, with(smbForm, "smb_password", "", "smb_share", "Archive"))
 	if got := f.dataFile("backup/smb.credentials"); got != "username = svc_kiosk\npassword = "+password+"\ndomain = EXAMPLE\n" {
-		t.Errorf("the credentials file: %q", got)
+		t.Errorf("the credentials file contains %q, want the saved username, password and domain", got)
 	}
 
 	// One copy that succeeds and one that fails.
@@ -275,23 +275,23 @@ func TestTheSMBPasswordIsStoredOnceAndNeverShown(t *testing.T) {
 
 	page := f.backupPage(session)
 	if !strings.Contains(page, "Saved. Leave blank to keep.") || !strings.Contains(page, `value="Archive"`) {
-		t.Errorf("the page: %s", page)
+		t.Errorf("the page lacks \"Saved. Leave blank to keep.\" or the share Archive: %s", page)
 	}
 	for what, text := range map[string]string{
-		"the page":                page,
-		"the page of a failure":   failed.Body.String(),
-		"the page of a refusal":   refused.Body.String(),
-		"the log":                 f.logs.String(),
-		"the settings file":       f.dataFile("backup/settings.json"),
-		"the last result's file":  f.dataFile("backup/last.json"),
-		"the programs' arguments": strings.Join(f.programs, "\n"),
+		"the Backups page":                      page,
+		"the response to a failed backup":       failed.Body.String(),
+		"the response to a rejected form":       refused.Body.String(),
+		"the log":                               f.logs.String(),
+		"the settings file":                     f.dataFile("backup/settings.json"),
+		"the file of the last result":           f.dataFile("backup/last.json"),
+		"the arguments of the started programs": strings.Join(f.programs, "\n"),
 	} {
 		if strings.Contains(text, password) || strings.Contains(text, "s3cret") {
-			t.Errorf("%s holds the password", what)
+			t.Errorf("%s contains the SMB password", what)
 		}
 	}
 	if len(f.programs) != 2 || !strings.Contains(f.programs[1], "/usr/bin/smbclient //files.example.com/Archive ") {
-		t.Errorf("programs: %q", f.programs)
+		t.Errorf("programs started: %q, want two, the second /usr/bin/smbclient to //files.example.com/Archive", f.programs)
 	}
 }
 
@@ -305,48 +305,48 @@ func TestBackUpNow(t *testing.T) {
 
 	w := f.request("POST", "/admin/backup/run", session, url.Values{})
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Backup complete.`) {
-		t.Fatalf("back up now: %d %s", w.Code, w.Body)
+		t.Fatalf("POST /admin/backup/run: status %d, want 200 with \"Backup complete.\"; body %s", w.Code, w.Body)
 	}
 	page := f.backupPage(session)
 	for _, want := range []string{"<dd>Succeeded</dd>", "<code>kiosk@backup.example.com:backups/visitor/visitor-thursday.db</code>", "<dd>SSH</dd>", "Dec 10, 2026, 12:00:00 PM EST"} {
 		if !strings.Contains(page, want) {
-			t.Errorf("the page after a backup lacks %q", want)
+			t.Errorf("the Backups page after a backup lacks %q", want)
 		}
 	}
 	if len(f.programs) != 2 || !strings.HasPrefix(f.programs[1], "/usr/bin/scp ") ||
 		!strings.HasSuffix(f.programs[1], " -- ./visitor-thursday.db kiosk@backup.example.com:backups/visitor/visitor-thursday.db") {
-		t.Errorf("programs: %q", f.programs)
+		t.Errorf("programs started: %q, want two, the second /usr/bin/scp copying ./visitor-thursday.db to kiosk@backup.example.com:backups/visitor/visitor-thursday.db", f.programs)
 	}
 	// The snapshot is a complete SQLite database.
 	if body := f.dataFile("snapshots/visitor-thursday.db"); !strings.HasPrefix(body, "SQLite format 3\x00") {
-		t.Error("the snapshot is no database")
+		t.Error("the snapshot file does not start with the SQLite file header")
 	}
 	if list := f.alerts.List(); len(list) != 0 {
-		t.Errorf("alerts after a backup that worked: %v", list)
+		t.Errorf("alerts after a successful backup: %v, want none", list)
 	}
 
 	f.copyFails = errors.New("exit status 255")
 	w = f.request("POST", "/admin/backup/run", session, url.Values{})
 	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "Backup failed.") ||
 		!strings.Contains(w.Body.String(), "Failed: scp: exit status 255: Connection refused") {
-		t.Errorf("a failed backup: %d %s", w.Code, w.Body)
+		t.Errorf("backup with a failing copy: status %d, want 500 with \"Backup failed.\" and the scp error; body %s", w.Code, w.Body)
 	}
 	if list := f.alerts.List(); len(list) != 1 || list[0] != web.BackupFailed {
-		t.Errorf("alerts after a failed backup: %v", list)
+		t.Errorf("alerts after a failed backup: %v, want only web.BackupFailed", list)
 	}
 	if page := f.request("GET", "/admin/visits", session, nil).Body.String(); !strings.Contains(page, "The last backup failed. See the Backups page.") {
-		t.Error("no banner after a failed backup")
+		t.Error("the page lacks the banner \"The last backup failed. See the Backups page.\" after a failed backup")
 	}
 	if !strings.Contains(f.logs.String(), `"route":"POST /admin/backup/run","status":500`) || !strings.Contains(f.logs.String(), `"error":"scp: exit status 255: Connection refused"`) {
-		t.Errorf("the failure is not in the log: %s", f.logs)
+		t.Errorf("the log does not record the failed backup with status 500 and the scp error: %s", f.logs)
 	}
 
 	f.copyFails = nil
 	if w := f.request("POST", "/admin/backup/run", session, url.Values{}); w.Code != http.StatusOK {
-		t.Fatalf("the next backup: %d", w.Code)
+		t.Fatalf("backup after the copy works again: status %d, want 200", w.Code)
 	}
 	if list := f.alerts.List(); len(list) != 0 {
-		t.Errorf("alerts after the next success: %v", list)
+		t.Errorf("alerts after the next successful backup: %v, want none", list)
 	}
 }
 
@@ -367,37 +367,37 @@ func (f *fixture) download(session map[string]string) []byte {
 	f.t.Helper()
 	w := f.request("GET", "/admin/backup/download", session, nil)
 	if w.Code != http.StatusOK || !bytes.HasPrefix(w.Body.Bytes(), []byte("SQLite format 3\x00")) {
-		f.t.Fatalf("download: %d", w.Code)
+		f.t.Fatalf("GET /admin/backup/download: status %d, want 200 and a body that starts with the SQLite file header", w.Code)
 	}
 	if got := w.Header().Get("Content-Disposition"); got != `attachment; filename="visitor-2026-12-10-1200.db"` {
-		f.t.Errorf("the download's name: %s", got)
+		f.t.Errorf("the download's Content-Disposition: %s, want attachment; filename=\"visitor-2026-12-10-1200.db\"", got)
 	}
 	if got := w.Header().Get("Content-Type"); got != "application/vnd.sqlite3" {
-		f.t.Errorf("the download's type: %s", got)
+		f.t.Errorf("the download's Content-Type: %s, want application/vnd.sqlite3", got)
 	}
 	return w.Body.Bytes()
 }
 
 // The browser sends the session cookie with a link from any site, so a
 // download requested by another site is refused.
-func TestADownloadStartsFromThesePages(t *testing.T) {
+func TestDownloadsRejectCrossSiteRequests(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	for _, path := range []string{"/admin/backup/download", "/admin/export.csv"} {
 		w := f.request("GET", path, session, nil, func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") })
 		if w.Code != http.StatusForbidden || w.Header().Get("Content-Disposition") != "" {
-			t.Errorf("%s, asked for by another site: %d", path, w.Code)
+			t.Errorf("GET %s with Sec-Fetch-Site: cross-site: status %d, want 403 and no Content-Disposition", path, w.Code)
 		}
 		for _, from := range []string{"same-origin", "none", ""} {
 			w := f.request("GET", path, session, nil, func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", from) })
 			if w.Code != http.StatusOK {
-				t.Errorf("%s, asked for from %q: %d", path, from, w.Code)
+				t.Errorf("GET %s with Sec-Fetch-Site %q: status %d, want 200", path, from, w.Code)
 			}
 		}
 	}
 	if !strings.Contains(f.logs.String(), `"refused":"a download requested by another site"`) {
-		t.Error("the log does not say what was refused")
+		t.Error("the log does not record the rejected download with the reason \"a download requested by another site\"")
 	}
 }
 
@@ -415,17 +415,17 @@ func TestDownload(t *testing.T) {
 	}
 	var events int
 	if query(t, path, "SELECT COUNT(*) FROM event", &events); events != 3 {
-		t.Errorf("the download holds %d events", events)
+		t.Errorf("the downloaded database contains %d events, want 3", events)
 	}
 	// A download does not count as a backup and leaves no files behind.
 	if !f.backups.Last().At.IsZero() {
-		t.Errorf("the download counted as a backup: %+v", f.backups.Last())
+		t.Errorf("the download was recorded as a backup: %+v", f.backups.Last())
 	}
 	if left, _ := os.ReadDir(filepath.Join(f.dir, "snapshots")); len(left) != 0 {
-		t.Errorf("the download left %v", left)
+		t.Errorf("the download left files in the snapshots folder: %v", left)
 	}
 	if !strings.Contains(f.logs.String(), `"route":"GET /admin/backup/download","status":200`) || !strings.Contains(f.logs.String(), `"bytes":`) {
-		t.Errorf("the download is not logged: %s", f.logs)
+		t.Errorf("the log does not record the download with status 200 and its size in bytes: %s", f.logs)
 	}
 }
 
@@ -447,7 +447,7 @@ func (f *fixture) backupFiles() map[string]string {
 	return files
 }
 
-func TestRestoreFromAFile(t *testing.T) {
+func TestRestoreFromFile(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f := setup(t)
@@ -490,55 +490,55 @@ func TestRestoreFromAFile(t *testing.T) {
 		code    int
 		want    string
 	}{
-		{"without the host name", "", snapshot, 400, "Database not restored. Type visitor.example.com to confirm."},
-		{"with another name", "visitor.example.org", snapshot, 400, "Database not restored. Type visitor.example.com to confirm."},
-		{"a file that is no database", host, bytes.Repeat([]byte("no database "), 500), 422, "Database not restored. The file is not an intact SQLite database"},
+		{"an empty confirmation", "", snapshot, 400, "Database not restored. Type visitor.example.com to confirm."},
+		{"another host name as the confirmation", "visitor.example.org", snapshot, 400, "Database not restored. Type visitor.example.com to confirm."},
+		{"a file that is not a database", host, bytes.Repeat([]byte("no database "), 500), 422, "Database not restored. The file is not an intact SQLite database"},
 		{"an empty file", host, nil, 422, "Database not restored. The file is not a Belvedere database"},
-		{"a snapshot without a trigger", host, noTrigger, 422, "Database not restored. The file&#39;s schema does not match: the trigger event_no_delete is missing."},
-		{"a file past the limit", host, make([]byte, 2<<20), 413, "Database not restored. The file exceeds the maximum size of 64 MB."},
+		{"a snapshot whose append-only trigger was removed", host, noTrigger, 422, "Database not restored. The file&#39;s schema does not match: the trigger event_no_delete is missing."},
+		{"a file over the size limit", host, make([]byte, 2<<20), 413, "Database not restored. The file exceeds the maximum size of 64 MB."},
 	}
 	for _, tt := range refusals {
 		w := f.upload(session, tt.confirm, tt.file)
 		if w.Code != tt.code || !strings.Contains(w.Body.String(), tt.want) {
-			t.Errorf("%s: %d %s", tt.name, w.Code, w.Body)
+			t.Errorf("restore with %s: unexpected status %d, or the page lacks the expected error; body %s", tt.name, w.Code, w.Body)
 		}
 		if left := f.staged(); len(left) != 0 || f.restarts != 0 {
-			t.Errorf("%s: left %v, %d restarts", tt.name, left, f.restarts)
+			t.Errorf("restore with %s: staged files %v, %d restarts, want no staged files and 0 restarts", tt.name, left, f.restarts)
 		}
 	}
 	// A form without a file upload.
 	if w := f.request("POST", RestorePath, session, url.Values{"confirm": {host}}); w.Code != http.StatusBadRequest || f.restarts != 0 {
-		t.Errorf("a form without a file: %d", w.Code)
+		t.Errorf("restore form without a file: status %d, want 400 and no restart", w.Code)
 	}
 	if head, _ := f.store.Head(ctx); head != old {
-		t.Errorf("a refused upload changed the database: %+v", head)
+		t.Errorf("a rejected upload changed the database: the chain head is now %+v", head)
 	}
 
 	// The unmodified snapshot is accepted. The host name is not a secret,
 	// so the confirmation ignores case.
 	w := f.upload(session, " Visitor.Example.COM ", snapshot)
 	if w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), "Replacing Database") || f.restarts != 1 {
-		t.Fatalf("the restore: %d, %d restarts: %s", w.Code, f.restarts, w.Body)
+		t.Fatalf("restore of the unmodified snapshot: status %d, %d restarts, want 202 with \"Replacing Database\" and 1 restart; body %s", w.Code, f.restarts, w.Body)
 	}
 	if !strings.Contains(f.logs.String(), `"admin":"admin@example.com","user":1,"staged":"restore"`) {
-		t.Errorf("the restore is not logged with its admin: %s", f.logs)
+		t.Errorf("the log does not record the staged restore with the Administrator's name: %s", f.logs)
 	}
 	// Until the restart, another restore or a reset is refused.
 	if w := f.upload(session, host, snapshot); w.Code != http.StatusConflict || f.restarts != 1 {
-		t.Errorf("a second restore: %d, %d restarts", w.Code, f.restarts)
+		t.Errorf("second restore before the restart: status %d, %d restarts, want 409 and 1 restart", w.Code, f.restarts)
 	}
 	if w := f.request("POST", "/admin/backup/reset", session, url.Values{"confirm": {host}}); w.Code != http.StatusConflict || f.restarts != 1 {
-		t.Errorf("a reset while a restore waits: %d, %d restarts", w.Code, f.restarts)
+		t.Errorf("reset while a restore is pending: status %d, %d restarts, want 409 and 1 restart", w.Code, f.restarts)
 	}
 
 	// The restart: the swap happens before the database is opened.
 	f.store.Close()
 	replaced, err := store.ApplyPending(ctx, f.path, f.now)
 	if err != nil || replaced == nil {
-		t.Fatalf("the restart: %+v, %v", replaced, err)
+		t.Fatalf("applying the pending replacement at the restart: result %+v, error %v, want a result and no error", replaced, err)
 	}
 	if replaced.Kind != visit.Restore || replaced.By != "admin@example.com" || replaced.Replaced != old {
-		t.Errorf("the replacement: %+v, want a restore over %+v", replaced, old)
+		t.Errorf("the applied replacement: %+v, want a restore by admin@example.com that replaced the chain head %+v", replaced, old)
 	}
 	s, err := store.Open(ctx, f.path)
 	if err != nil {
@@ -551,36 +551,36 @@ func TestRestoreFromAFile(t *testing.T) {
 	query(t, f.path, "SELECT type FROM event ORDER BY seq DESC LIMIT 1", &kind)
 	query(t, f.path, "SELECT replaced_head FROM event ORDER BY seq DESC LIMIT 1", &head)
 	if kind != "restore" || head != old.Hash {
-		t.Errorf("the newest event is a %s that names %s, want a restore that names %s", kind, head, old.Hash)
+		t.Errorf("the newest event has type %s and replaced_head %s, want type restore and replaced_head %s", kind, head, old.Hash)
 	}
 	if report, err := s.Verify(ctx, nil); err != nil || !report.OK() || report.Events != 3 {
-		t.Errorf("verify after the restore: %+v, %v", report, err)
+		t.Errorf("Verify after the restore: report %+v, error %v, want an OK report with 3 events", report, err)
 	}
 	if _, err := s.Record(ctx, id(1)); err != nil {
-		t.Errorf("the visit of the snapshot: %v", err)
+		t.Errorf("reading the visit that the snapshot contains: %v", err)
 	}
 	if _, err := s.Record(ctx, id(2)); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("the visit after the snapshot: %v", err)
+		t.Errorf("reading the visit made after the snapshot: error %v, want store.ErrNotFound", err)
 	}
 	// Everyone must sign in again.
 	if _, err := s.Session(ctx, session["__Host-admin"], f.now); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("the session after the restore: %v", err)
+		t.Errorf("reading the old session after the restore: error %v, want store.ErrNotFound", err)
 	}
 	// The complete old database is kept in a separate file.
 	var events int
 	if query(t, filepath.Join(f.dir, "before-restore.db"), "SELECT COUNT(*) FROM event", &events); events != 3 {
-		t.Errorf("the database kept aside holds %d events", events)
+		t.Errorf("before-restore.db contains %d events, want 3", events)
 	}
 	query(t, filepath.Join(f.dir, "before-restore.db"), "SELECT row_hash FROM event ORDER BY seq DESC LIMIT 1", &head)
 	if head != old.Hash {
-		t.Errorf("the database kept aside ends at %s", head)
+		t.Errorf("before-restore.db ends at the row hash %s, want the old chain head", head)
 	}
 
 	// The backup settings are not stored in the database, so the restore
 	// does not change them.
 	for name, before := range settings {
 		if after := f.dataFile("backup/" + name); after != before {
-			t.Errorf("backup/%s changed with the restore", name)
+			t.Errorf("the restore changed the file backup/%s", name)
 		}
 	}
 }
@@ -603,32 +603,32 @@ func TestReset(t *testing.T) {
 	for _, confirm := range []string{"", "yes", "visitor.example.org"} {
 		w := f.request("POST", "/admin/backup/reset", session, url.Values{"confirm": {confirm}})
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Database not reset. Type visitor.example.com to confirm.") {
-			t.Errorf("a reset confirmed with %q: %d %s", confirm, w.Code, w.Body)
+			t.Errorf("reset confirmed with %q: status %d, want 400 with \"Database not reset. Type visitor.example.com to confirm.\"; body %s", confirm, w.Code, w.Body)
 		}
 	}
 	if left := f.staged(); len(left) != 0 || f.restarts != 0 {
-		t.Fatalf("a refused reset left %v, %d restarts", left, f.restarts)
+		t.Fatalf("after the rejected resets: staged files %v, %d restarts, want no staged files and 0 restarts", left, f.restarts)
 	}
 
 	w := f.request("POST", "/admin/backup/reset", session, url.Values{"confirm": {host}})
 	if w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), "All accounts were removed") || f.restarts != 1 {
-		t.Fatalf("the reset: %d, %d restarts: %s", w.Code, f.restarts, w.Body)
+		t.Fatalf("reset: status %d, %d restarts, want 202 with \"All accounts were removed\" and 1 restart; body %s", w.Code, f.restarts, w.Body)
 	}
 	if !strings.Contains(f.logs.String(), `"admin":"admin@example.com","user":1,"staged":"reset"`) {
-		t.Errorf("the reset is not logged with its admin: %s", f.logs)
+		t.Errorf("the log does not record the staged reset with the Administrator's name: %s", f.logs)
 	}
 	// The record is unchanged until the restart.
 	if head, _ := f.store.Head(ctx); head != old {
-		t.Errorf("the reset changed the database before the restart: %+v", head)
+		t.Errorf("the reset changed the database before the restart: the chain head is now %+v", head)
 	}
 
 	f.store.Close()
 	replaced, err := store.ApplyPending(ctx, f.path, f.now)
 	if err != nil || replaced == nil {
-		t.Fatalf("the restart: %+v, %v", replaced, err)
+		t.Fatalf("applying the pending replacement at the restart: result %+v, error %v, want a result and no error", replaced, err)
 	}
 	if replaced.Kind != visit.Reset || replaced.By != "admin@example.com" || replaced.Replaced != old {
-		t.Errorf("the replacement: %+v, want a reset over %+v", replaced, old)
+		t.Errorf("the applied replacement: %+v, want a reset by admin@example.com that replaced the chain head %+v", replaced, old)
 	}
 	s, err := store.Open(ctx, f.path)
 	if err != nil {
@@ -641,26 +641,26 @@ func TestReset(t *testing.T) {
 	query(t, f.path, "SELECT type FROM event", &kind)
 	query(t, f.path, "SELECT replaced_head FROM event", &head)
 	if events != 1 || kind != "reset" || head != old.Hash {
-		t.Errorf("%d events, the first a %s that names %s", events, kind, head)
+		t.Errorf("after the reset: %d events, the first with type %s and replaced_head %s, want 1 event with type reset and the old chain head", events, kind, head)
 	}
 	// No visits, no NDA text, no enrolled kiosks.
 	if _, err := s.CurrentNDA(ctx); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("an NDA text after the reset: %v", err)
+		t.Errorf("reading the current NDA text after the reset: error %v, want store.ErrNotFound", err)
 	}
 	if list, err := s.Kiosks(ctx); err != nil || len(list) != 0 {
-		t.Errorf("kiosks after the reset: %v, %v", list, err)
+		t.Errorf("kiosks after the reset: %v, error %v, want none", list, err)
 	}
 	if list, err := s.Visits(ctx, store.Filter{}); err != nil || len(list) != 0 {
-		t.Errorf("visits after the reset: %v, %v", list, err)
+		t.Errorf("visits after the reset: %v, error %v, want none", list, err)
 	}
 	query(t, filepath.Join(f.dir, "before-reset.db"), "SELECT row_hash FROM event ORDER BY seq DESC LIMIT 1", &head)
 	if head != old.Hash {
-		t.Errorf("the database kept aside ends at %s", head)
+		t.Errorf("before-reset.db ends at the row hash %s, want the old chain head", head)
 	}
 
 	for name, before := range settings {
 		if after := f.dataFile("backup/" + name); after != before {
-			t.Errorf("backup/%s changed with the reset", name)
+			t.Errorf("the reset changed the file backup/%s", name)
 		}
 	}
 	// Backups continue with the saved settings.
@@ -669,7 +669,7 @@ func TestReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := again.Settings(); got != f.backups.Settings() || !again.HasPassword() || again.PublicKey() == "" {
-		t.Errorf("the backups after the reset: %+v", got)
+		t.Errorf("the backup settings read after the reset: %+v, want the saved settings, with the SMB password and the SSH public key still present", got)
 	}
 }
 

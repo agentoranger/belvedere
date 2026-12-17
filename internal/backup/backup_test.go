@@ -128,37 +128,37 @@ var (
 		SMBServer: "files.example.com", SMBShare: "Backups", SMBFolder: "kiosk/visitor", SMBUser: "svc_kiosk", SMBDomain: "EXAMPLE"}
 )
 
-func TestEverythingIsOffUntilAnAdminTurnsItOn(t *testing.T) {
+func TestNewInstallDefaultsAndNotice(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	want := Settings{Schedule: Off, Time: "01:00", Destination: Local, SSHPort: 22}
 	if got := f.Settings(); got != want {
-		t.Errorf("the settings of a new install: %+v", got)
+		t.Errorf("the settings of a new install are not the defaults: %+v", got)
 	}
 	if f.Due(start) || f.Failed() || !f.Last().At.IsZero() || f.PublicKey() != "" || f.HostKeys() != nil || f.HasPassword() {
-		t.Error("a new install is not quiet")
+		t.Error("a new install has a backup due, a failed backup, a last result, a public key, host keys or a stored password; want none of them")
 	}
 	if got := f.Notice(); got != "Scheduled backups are disabled. Visit data is stored only on this server." {
-		t.Errorf("the notice: %q", got)
+		t.Errorf("notice of a new install: %q, want the \"Scheduled backups are disabled\" notice", got)
 	}
 	f.save(Settings{Schedule: Daily, Time: "02:00", Destination: Local, SSHPort: 22}, "")
 	if got := f.Notice(); got != "Backups are stored only on this server. Configure an SSH or SMB destination on the Backups page." {
-		t.Errorf("the notice of a schedule without a destination: %q", got)
+		t.Errorf("notice with a daily schedule and a local destination: %q, want the \"Backups are stored only on this server\" notice", got)
 	}
 	f.save(overSSH, "")
 	if got := f.Notice(); got != "" {
-		t.Errorf("the notice with a destination: %q", got)
+		t.Errorf("notice with an SSH destination: %q, want none", got)
 	}
 	// The settings persist across a restart.
 	f.open()
 	if got := f.Settings(); got != overSSH {
-		t.Errorf("after a restart: %+v", got)
+		t.Errorf("settings after a restart: %+v, want the saved SSH settings", got)
 	}
 }
 
 // Every field an Administrator enters is checked against the allow-list, so
 // no input on the page can become an option or a command.
-func TestSaveRefusesWhatIsOutsideTheAllowList(t *testing.T) {
+func TestSaveRejectsValuesOutsideAllowList(t *testing.T) {
 	t.Parallel()
 	hostile := []string{
 		"-oProxyCommand=id", "host;id", "host name", "$(id)", "`id`", "a|b", "a&b", "user@host", "host:22",
@@ -185,7 +185,7 @@ func TestSaveRefusesWhatIsOutsideTheAllowList(t *testing.T) {
 		t.Helper()
 		var problem Problem
 		if err := f.Save(t.Context(), s, password, false); !errors.As(err, &problem) {
-			t.Errorf("%s was stored: %v", what, err)
+			t.Errorf("%s was not rejected: Save returned %v, want a Problem", what, err)
 		}
 	}
 	for _, field := range fields {
@@ -207,20 +207,20 @@ func TestSaveRefusesWhatIsOutsideTheAllowList(t *testing.T) {
 		}
 		field.set(&s, good)
 		if err := f.Save(t.Context(), s, "secret", false); err != nil {
-			t.Errorf("%s %s was refused: %v", field.name, good, err)
+			t.Errorf("%s %s was rejected: %v", field.name, good, err)
 		}
 		f.save(before, "")
 	}
 
 	for what, change := range map[string]func(*Settings){
-		"a schedule that is neither":   func(s *Settings) { s.Schedule = "weekly" },
-		"a time that is none":          func(s *Settings) { s.Time = "25:00" },
-		"a time with seconds":          func(s *Settings) { s.Time = "02:30:00" },
-		"a destination that is no one": func(s *Settings) { s.Destination = "ftp" },
-		"port zero":                    func(s *Settings) { s.SSHPort = 0 },
-		"a port past the last":         func(s *Settings) { s.SSHPort = 65536 },
-		"SSH without a host":           func(s *Settings) { s.SSHHost = "" },
-		"SSH without a user":           func(s *Settings) { s.SSHUser = "" },
+		"an unknown schedule":    func(s *Settings) { s.Schedule = "weekly" },
+		"an invalid time":        func(s *Settings) { s.Time = "25:00" },
+		"a time with seconds":    func(s *Settings) { s.Time = "02:30:00" },
+		"an unknown destination": func(s *Settings) { s.Destination = "ftp" },
+		"SSH port 0":             func(s *Settings) { s.SSHPort = 0 },
+		"SSH port 65536":         func(s *Settings) { s.SSHPort = 65536 },
+		"SSH without a host":     func(s *Settings) { s.SSHHost = "" },
+		"SSH without a user":     func(s *Settings) { s.SSHUser = "" },
 	} {
 		s := overSSH
 		change(&s)
@@ -236,7 +236,7 @@ func TestSaveRefusesWhatIsOutsideTheAllowList(t *testing.T) {
 		refused(what, s, "secret")
 	}
 	if err := setup(t).Save(t.Context(), overSMB, "", false); err == nil {
-		t.Error("SMB without a password was stored")
+		t.Error("SMB settings without a password were saved; want an error")
 	}
 	for _, password := range []string{"two\nlines", " leading", "trailing ", "tab\tinside", strings.Repeat("p", 256)} {
 		refused("the password "+password, overSMB, password)
@@ -245,15 +245,15 @@ func TestSaveRefusesWhatIsOutsideTheAllowList(t *testing.T) {
 	// None of the rejected values was stored, and no copy program was
 	// started for them.
 	if got := f.Settings(); got != before {
-		t.Errorf("the settings changed: %+v", got)
+		t.Errorf("the settings changed after the rejected saves: %+v", got)
 	}
 	f.open()
 	if got := f.Settings(); got != before {
-		t.Errorf("the stored settings changed: %+v", got)
+		t.Errorf("the settings after a restart differ from those before the rejected saves: %+v", got)
 	}
 	for _, c := range f.calls {
 		if c.program != sshKeygen {
-			t.Errorf("a program was started: %+v", c)
+			t.Errorf("a program other than ssh-keygen was started: %+v", c)
 		}
 	}
 }
@@ -261,7 +261,7 @@ func TestSaveRefusesWhatIsOutsideTheAllowList(t *testing.T) {
 // The complete arguments of each transport: a fixed program path, a fixed
 // argument list, and the snapshot named without a path, run from inside its
 // folder.
-func TestTheArgumentsOfEachTransport(t *testing.T) {
+func TestRunCommandArgumentsPerDestination(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	home := filepath.Join(f.dir, "backup")
@@ -272,15 +272,15 @@ func TestTheArgumentsOfEachTransport(t *testing.T) {
 		"-q", "-t", "ed25519", "-N", "", "-C", "belvedere", "-f", filepath.Join(home, "id_ed25519"),
 	}}
 	if len(f.calls) != 1 || !same(f.calls[0], wantKey) {
-		t.Fatalf("the key pair:\n got %+v\nwant %+v", f.calls, wantKey)
+		t.Fatalf("programs run by the first save with an SSH destination:\n got %+v\nwant one call, %+v", f.calls, wantKey)
 	}
 	if got := f.PublicKey(); got != "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq belvedere" {
-		t.Errorf("the public key: %q", got)
+		t.Errorf("public key: %q, want the line that ssh-keygen wrote, without its line ending", got)
 	}
 	// The key pair is generated only once.
 	f.save(overSSH, "")
 	if len(f.calls) != 1 {
-		t.Errorf("a second key pair: %+v", f.calls[1:])
+		t.Errorf("a second save ran a program again, want no second key pair: %+v", f.calls[1:])
 	}
 
 	if err := f.Run(t.Context(), start); err != nil {
@@ -298,13 +298,13 @@ func TestTheArgumentsOfEachTransport(t *testing.T) {
 		"--", "./visitor-thursday.db", "kiosk@backup.example.com:backups/visitor/visitor-thursday.db",
 	}}
 	if len(f.calls) != 2 || !same(f.calls[1], wantSCP) {
-		t.Fatalf("scp:\n got %+v\nwant %+v", f.calls[1:], wantSCP)
+		t.Fatalf("programs run by the SSH backup:\n got %+v\nwant one call, %+v", f.calls[1:], wantSCP)
 	}
 	if got := f.file("snapshots/visitor-thursday.db"); got != "snapshot 1" {
-		t.Errorf("the file scp was to send: %q", got)
+		t.Errorf("content of the snapshot file given to scp: %q, want \"snapshot 1\"", got)
 	}
 	if got := f.Last().File; got != "kiosk@backup.example.com:backups/visitor/visitor-thursday.db" {
-		t.Errorf("where the backup lies over SSH: %q", got)
+		t.Errorf("location of the last backup after an SSH backup: %q, want kiosk@backup.example.com:backups/visitor/visitor-thursday.db", got)
 	}
 
 	// Without a folder, the file goes to the account's home folder.
@@ -315,7 +315,7 @@ func TestTheArgumentsOfEachTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := f.calls[2].args[len(f.calls[2].args)-1]; got != "kiosk@backup.example.com:visitor-thursday.db" {
-		t.Errorf("the target without a folder: %q", got)
+		t.Errorf("scp target without an SSH folder: %q, want kiosk@backup.example.com:visitor-thursday.db", got)
 	}
 
 	f.save(overSMB, "s3cret Pa55=word")
@@ -333,19 +333,19 @@ func TestTheArgumentsOfEachTransport(t *testing.T) {
 		"--command=put visitor-friday.db",
 	}}
 	if len(f.calls) != 4 || !same(f.calls[3], wantSMB) {
-		t.Fatalf("smbclient:\n got %+v\nwant %+v", f.calls[3:], wantSMB)
+		t.Fatalf("programs run by the SMB backup:\n got %+v\nwant one call, %+v", f.calls[3:], wantSMB)
 	}
 	if got := f.Last().File; got != `\\files.example.com\Backups\kiosk\visitor\visitor-friday.db` {
-		t.Errorf("where the backup lies on the share: %q", got)
+		t.Errorf("location of the last backup after an SMB backup: %q, want the UNC path of visitor-friday.db in the share's folder", got)
 	}
 	// The password is only in the file that smbclient reads, never on a
 	// command line.
 	if got, want := f.file("backup/smb.credentials"), "username = svc_kiosk\npassword = s3cret Pa55=word\ndomain = EXAMPLE\n"; got != want {
-		t.Errorf("the credentials file: %q", got)
+		t.Errorf("content of backup/smb.credentials: %q, want the username, password and domain lines", got)
 	}
 	for _, c := range f.calls {
 		if strings.Contains(strings.Join(c.args, " "), "s3cret") {
-			t.Errorf("the password is an argument: %+v", c)
+			t.Errorf("the SMB password is in the arguments of a program: %+v", c)
 		}
 	}
 
@@ -357,10 +357,10 @@ func TestTheArgumentsOfEachTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 	if args := f.calls[4].args; len(args) != 7 || args[6] != "--command=put visitor-thursday.db" {
-		t.Errorf("smbclient without a folder: %q", args)
+		t.Errorf("smbclient arguments without an SMB folder: %q, want 7 arguments, the last one --command=put visitor-thursday.db", args)
 	}
 	if got := f.Last().File; got != `\\files.example.com\Backups\visitor-thursday.db` {
-		t.Errorf("where the backup lies in the share's top folder: %q", got)
+		t.Errorf("location of the last backup in the share's top-level folder: %q, want the UNC path of visitor-thursday.db directly in the share", got)
 	}
 
 	// A local backup takes a snapshot and starts no program.
@@ -369,10 +369,10 @@ func TestTheArgumentsOfEachTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(f.calls) != 5 {
-		t.Errorf("a program for a local backup: %+v", f.calls[5:])
+		t.Errorf("a local backup started a program: %+v", f.calls[5:])
 	}
 	if got := f.Last().File; got != filepath.Join(folder, "visitor-thursday.db") {
-		t.Errorf("where the backup lies in this container: %q", got)
+		t.Errorf("location of the last backup after a local backup: %q, want visitor-thursday.db in the snapshots folder", got)
 	}
 }
 
@@ -381,7 +381,7 @@ func same(a, b call) bool {
 }
 
 // Every file the service stores is readable only by the service user.
-func TestTheFilesAreTheServicesAlone(t *testing.T) {
+func TestStoredFilesAreOwnerOnly(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	f.save(overSMB, "s3cret")
@@ -407,15 +407,15 @@ func TestTheFilesAreTheServicesAlone(t *testing.T) {
 }
 
 // The SMB password can be stored but is never returned.
-func TestTheSMBPasswordIsNeverReturned(t *testing.T) {
+func TestSMBPasswordIsNeverReturned(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	f.save(overSMB, "s3cret-Pa55")
 	if !f.HasPassword() {
-		t.Error("no password is stored")
+		t.Error("HasPassword is false after a save with an SMB password")
 	}
 	if strings.Contains(f.file("backup/settings.json"), "s3cret") {
-		t.Errorf("the settings file holds the password: %s", f.file("backup/settings.json"))
+		t.Errorf("backup/settings.json contains the SMB password: %s", f.file("backup/settings.json"))
 	}
 
 	// A save without a password keeps the stored one, even when the account
@@ -424,11 +424,11 @@ func TestTheSMBPasswordIsNeverReturned(t *testing.T) {
 	moved.SMBUser, moved.SMBDomain = "svc_other", ""
 	f.save(moved, "")
 	if got, want := f.file("backup/smb.credentials"), "username = svc_other\npassword = s3cret-Pa55\ndomain = \n"; got != want {
-		t.Errorf("the credentials file: %q", got)
+		t.Errorf("content of backup/smb.credentials after a save without a password: %q, want the new username and domain with the stored password", got)
 	}
 	f.save(moved, "another-0ne")
 	if got := f.file("backup/smb.credentials"); !strings.Contains(got, "password = another-0ne\n") || strings.Contains(got, "s3cret") {
-		t.Errorf("the credentials file after a new password: %q", got)
+		t.Errorf("content of backup/smb.credentials after a save with a new password: %q, want only the new password", got)
 	}
 
 	// A failed copy reports the program's output, not the credentials it
@@ -436,12 +436,12 @@ func TestTheSMBPasswordIsNeverReturned(t *testing.T) {
 	f.fail, f.output = errors.New("exit status 1"), "session setup failed: NT_STATUS_LOGON_FAILURE"
 	err := f.Run(t.Context(), start)
 	if err == nil || strings.Contains(err.Error(), "another-0ne") || strings.Contains(f.file("backup/last.json"), "another-0ne") {
-		t.Errorf("the failure: %v", err)
+		t.Errorf("a failed copy returned %v; want an error, and the SMB password neither in it nor in backup/last.json", err)
 	}
 }
 
 // A failed copy raises the alert, and the next success clears it.
-func TestAFailedCopyAndTheNextSuccess(t *testing.T) {
+func TestFailedCopyRaisesAlertUntilNextSuccess(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	f.save(overSSH, "")
@@ -449,21 +449,21 @@ func TestAFailedCopyAndTheNextSuccess(t *testing.T) {
 	f.fail, f.output = errors.New("exit status 255"), "ssh: connect to host backup.example.com port 2222:\n Connection refused\n"
 	err := f.Run(t.Context(), start)
 	if err == nil || !strings.Contains(err.Error(), "scp: exit status 255: ssh: connect to host backup.example.com port 2222: Connection refused") {
-		t.Fatalf("the failure: %v", err)
+		t.Fatalf("a failed scp returned %v, want an error with the exit status and the output of scp on one line", err)
 	}
 	last := f.Last()
 	if !f.Failed() || last.OK || !last.At.Equal(start) || last.File != "kiosk@backup.example.com:backups/visitor/visitor-thursday.db" || last.Destination != SSH ||
 		last.Error != err.Error() || !last.Succeeded.IsZero() {
-		t.Errorf("after a failed copy: %+v", last)
+		t.Errorf("last result after a failed copy: %+v, want a failed SSH backup at the time of the run, with its error and no earlier success", last)
 	}
 	// The snapshot itself was taken; only the copy failed.
 	if got := f.file("snapshots/visitor-thursday.db"); got != "snapshot 1" {
-		t.Errorf("the snapshot: %q", got)
+		t.Errorf("content of the snapshot file after a failed copy: %q, want \"snapshot 1\"", got)
 	}
 	// A restart does not clear the alert.
 	f.open()
 	if !f.Failed() || f.Last().Error != err.Error() {
-		t.Errorf("after a restart: %+v", f.Last())
+		t.Errorf("last result after a restart: %+v, want the same failed backup", f.Last())
 	}
 
 	f.fail, f.output = nil, ""
@@ -473,11 +473,11 @@ func TestAFailedCopyAndTheNextSuccess(t *testing.T) {
 	}
 	last = f.Last()
 	if f.Failed() || !last.OK || last.Error != "" || !last.At.Equal(later) || !last.Succeeded.Equal(later) {
-		t.Errorf("after the next success: %+v", last)
+		t.Errorf("last result after the next successful backup: %+v, want a success at the later time with no error", last)
 	}
 	f.open()
 	if f.Failed() {
-		t.Error("the alert came back with a restart")
+		t.Error("the failed-backup alert is raised again after a restart")
 	}
 
 	// A canceled backup is not a failed backup: no result is saved, and no
@@ -486,7 +486,7 @@ func TestAFailedCopyAndTheNextSuccess(t *testing.T) {
 	cancel()
 	f.fail = errors.New("signal: killed")
 	if err := f.Run(stopped, later.Add(30*time.Minute)); err == nil || f.Failed() || !f.Last().At.Equal(later) {
-		t.Errorf("a backup that was told to stop: %v, %+v", err, f.Last())
+		t.Errorf("a canceled backup: error %v, last result %+v; want an error, no alert and the result of the earlier backup", err, f.Last())
 	}
 	f.fail = nil
 
@@ -496,21 +496,21 @@ func TestAFailedCopyAndTheNextSuccess(t *testing.T) {
 	f.noSnapshot = errors.New("disk full")
 	err = f.Run(t.Context(), later.Add(time.Hour))
 	if err == nil || !f.Failed() || len(f.calls) != calls {
-		t.Errorf("a snapshot that could not be made: %v, %+v", err, f.calls[calls:])
+		t.Errorf("a backup whose snapshot failed: error %v, programs started %+v; want an error, the alert and no program", err, f.calls[calls:])
 	}
 	// Its partial file is deleted, and so is that of a failed download.
 	if _, err := f.Download(t.Context()); err == nil {
-		t.Error("a download without a snapshot")
+		t.Error("Download returned no error although the snapshot failed")
 	}
 	for _, half := range []string{"new-*", "download-*"} {
 		if left, _ := filepath.Glob(filepath.Join(f.dir, "snapshots", half)); len(left) != 0 {
-			t.Errorf("a snapshot that failed left %v", left)
+			t.Errorf("a failed snapshot left partial files: %v", left)
 		}
 	}
 }
 
 // Seven files are kept, and each replaces the one from a week before.
-func TestSnapshotsAreNamedForTheWeekday(t *testing.T) {
+func TestSnapshotsAreNamedByWeekday(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	for day := range 9 {
@@ -529,20 +529,20 @@ func TestSnapshotsAreNamedForTheWeekday(t *testing.T) {
 	want := []string{"visitor-friday.db", "visitor-monday.db", "visitor-saturday.db", "visitor-sunday.db",
 		"visitor-thursday.db", "visitor-tuesday.db", "visitor-wednesday.db"}
 	if !slices.Equal(names, want) {
-		t.Errorf("the snapshots: %v", names)
+		t.Errorf("snapshot files after nine daily backups: %v, want one file per weekday", names)
 	}
 	// The eighth day replaced the first, the ninth the second.
 	if got := f.file("snapshots/visitor-thursday.db"); got != "snapshot 8" {
-		t.Errorf("thursday's snapshot: %q", got)
+		t.Errorf("content of visitor-thursday.db: %q, want \"snapshot 8\"", got)
 	}
 	if got := f.file("snapshots/visitor-saturday.db"); got != "snapshot 3" {
-		t.Errorf("saturday's snapshot: %q", got)
+		t.Errorf("content of visitor-saturday.db: %q, want \"snapshot 3\"", got)
 	}
 
 	// The weekday is taken in the site's time zone: late Thursday evening in
 	// New York is already Friday in UTC.
 	if got := FileName(time.Date(2026, 12, 11, 3, 0, 0, 0, time.UTC).In(f.zone())); got != "visitor-thursday.db" {
-		t.Errorf("the name late in the evening: %s", got)
+		t.Errorf("file name for late Thursday evening in New York: %s, want visitor-thursday.db", got)
 	}
 
 	// Files left behind by an interrupted run are deleted at restart.
@@ -554,7 +554,7 @@ func TestSnapshotsAreNamedForTheWeekday(t *testing.T) {
 	f.open()
 	entries, err = os.ReadDir(filepath.Join(f.dir, "snapshots"))
 	if err != nil || len(entries) != 7 {
-		t.Errorf("after a restart: %v, %v", entries, err)
+		t.Errorf("snapshots folder after a restart: entries %v, error %v; want the 7 snapshot files and no partial file", entries, err)
 	}
 }
 
@@ -564,13 +564,13 @@ func TestDue(t *testing.T) {
 	slot := time.Date(2026, 12, 10, 7, 30, 0, 0, time.UTC)
 	f := setup(t)
 	if f.Due(slot.Add(time.Hour)) {
-		t.Error("due while the schedule is off")
+		t.Error("a backup is due while the schedule is off")
 	}
 	f.save(overSSH, "")
 
 	// A schedule that was just turned on is due immediately.
 	if !f.Due(start) {
-		t.Error("not due after the schedule was turned on")
+		t.Error("no backup is due right after the schedule was turned on")
 	}
 	if err := f.Run(t.Context(), start); err != nil {
 		t.Fatal(err)
@@ -590,7 +590,7 @@ func TestDue(t *testing.T) {
 	// A failed backup is retried an hour later, not a minute later.
 	f.fail = errors.New("exit status 255")
 	if err := f.Run(t.Context(), next); err == nil {
-		t.Fatal("the copy did not fail")
+		t.Fatal("Run returned no error although the copy program failed")
 	}
 	for at, want := range map[time.Time]bool{
 		next.Add(time.Minute):      false,
@@ -606,7 +606,7 @@ func TestDue(t *testing.T) {
 		t.Fatal(err)
 	}
 	if f.Due(next.Add(2 * time.Hour)) {
-		t.Error("due again on the day it worked")
+		t.Error("a backup is due again on the day of a successful backup")
 	}
 
 	// A manual backup before the scheduled time does not replace the
@@ -616,12 +616,12 @@ func TestDue(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !f.Due(third) {
-		t.Error("a backup made before the day's time counted for it")
+		t.Error("no backup is due at the scheduled time after a manual backup one minute earlier")
 	}
 }
 
 // One backup runs at a time.
-func TestOneBackupAtATime(t *testing.T) {
+func TestRunRejectsConcurrentBackup(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	f.save(overSSH, "")
@@ -635,7 +635,7 @@ func TestOneBackupAtATime(t *testing.T) {
 	go func() { done <- f.Run(context.Background(), start) }()
 	<-started
 	if err := f.Run(t.Context(), start); !errors.Is(err, ErrRunning) {
-		t.Errorf("a second backup: %v", err)
+		t.Errorf("a second backup while one is running: error %v, want ErrRunning", err)
 	}
 	close(release)
 	if err := <-done; err != nil {
@@ -643,7 +643,7 @@ func TestOneBackupAtATime(t *testing.T) {
 	}
 	// The refused run does not become the last backup result.
 	if f.Failed() {
-		t.Errorf("the refused run is the result: %+v", f.Last())
+		t.Errorf("the rejected run was saved as the last backup result: %+v", f.Last())
 	}
 }
 
@@ -656,19 +656,19 @@ func TestDownload(t *testing.T) {
 	}
 	body, err := io.ReadAll(file)
 	if err != nil || string(body) != "snapshot 1" {
-		t.Errorf("the download: %q, %v", body, err)
+		t.Errorf("downloaded file: content %q, error %v; want \"snapshot 1\"", body, err)
 	}
 	// The file is already deleted, and it is not a backup: it changes
 	// neither the seven snapshot files nor the last result.
 	entries, err := os.ReadDir(filepath.Join(f.dir, "snapshots"))
 	if err != nil || len(entries) != 0 {
-		t.Errorf("the snapshots folder: %v, %v", entries, err)
+		t.Errorf("snapshots folder after a download: entries %v, error %v; want no entries", entries, err)
 	}
 	if err := file.Close(); err != nil {
 		t.Error(err)
 	}
 	if !f.Last().At.IsZero() {
-		t.Errorf("a download counted as a backup: %+v", f.Last())
+		t.Errorf("a download was saved as the last backup result: %+v", f.Last())
 	}
 }
 
@@ -683,10 +683,10 @@ func TestHostKeys(t *testing.T) {
 	public := f.PublicKey()
 	fields := strings.Fields(public)
 	if len(fields) != 3 || fields[0] != "ssh-ed25519" || fields[2] != "belvedere" {
-		t.Fatalf("the public key: %q", public)
+		t.Fatalf("public key: %q, want three fields: ssh-ed25519, the key and belvedere", public)
 	}
 	if info, err := os.Stat(filepath.Join(f.dir, "backup", "id_ed25519")); err != nil || info.Mode().Perm() != 0o600 {
-		t.Errorf("the private key: %v, %v", info, err)
+		t.Errorf("private key file: info %v, error %v; want mode 0600", info, err)
 	}
 	out, err := Exec(t.Context(), f.dir, sshKeygen, "-l", "-f", filepath.Join(f.dir, "backup", "id_ed25519.pub"))
 	if err != nil {
@@ -694,7 +694,7 @@ func TestHostKeys(t *testing.T) {
 	}
 	said := strings.Fields(string(out))
 	if len(said) < 2 || !strings.HasPrefix(said[1], "SHA256:") {
-		t.Fatalf("ssh-keygen -l wrote %q", out)
+		t.Fatalf("ssh-keygen -l printed %q, want a SHA256 fingerprint as the second field", out)
 	}
 
 	// The same key, written as a target's host key in ssh's known_hosts
@@ -712,7 +712,7 @@ func TestHostKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := f.HostKeys(); got != nil {
-		t.Errorf("after forgetting: %q", got)
+		t.Errorf("host keys after a save that deletes them: %q, want none", got)
 	}
 	// Forgetting a host key that does not exist is not an error.
 	if err := f.Save(t.Context(), overSSH, "", true); err != nil {
@@ -730,30 +730,30 @@ func TestExec(t *testing.T) {
 
 	out, err := Exec(t.Context(), dir, "/usr/bin/env")
 	if err != nil || len(out) != 0 {
-		t.Errorf("the environment of a program: %q, %v", out, err)
+		t.Errorf("output of /usr/bin/env: %q, error %v; want an empty environment", out, err)
 	}
 	out, err = Exec(t.Context(), dir, "/bin/pwd")
 	if resolved, _ := filepath.EvalSymlinks(dir); err != nil || strings.TrimSpace(string(out)) != resolved {
-		t.Errorf("the folder of a program: %q, %v", out, err)
+		t.Errorf("output of /bin/pwd: %q, error %v; want the given folder", out, err)
 	}
 	// Shell syntax is passed through as plain arguments.
 	out, err = Exec(t.Context(), dir, "/bin/echo", "a; id", "$(id)", "`id`", "> file")
 	if err != nil || string(out) != "a; id $(id) `id` > file\n" {
-		t.Errorf("the arguments of a program: %q, %v", out, err)
+		t.Errorf("output of /bin/echo with shell syntax in its arguments: %q, error %v; want the arguments unchanged", out, err)
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
-		t.Errorf("an argument made a file: %v", entries)
+		t.Errorf("an argument created a file: %v", entries)
 	}
 	// A program must be given by its absolute path; there is no PATH
 	// lookup.
 	if _, err := Exec(t.Context(), dir, "echo", "found"); err == nil {
-		t.Error("a program was found by its name alone")
+		t.Error("a program named without a path was run; want an error")
 	}
 
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	began := time.Now()
 	if _, err := Exec(ctx, dir, "/bin/sleep", "30"); err == nil || time.Since(began) > 10*time.Second {
-		t.Errorf("a program that hangs: %v after %s", err, time.Since(began))
+		t.Errorf("a program that runs past the timeout: error %v after %s; want an error within 10 seconds", err, time.Since(began))
 	}
 }

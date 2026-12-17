@@ -120,11 +120,11 @@ func (f *fixture) enroll(site string) string {
 	}
 	response := f.post("/enroll", "", url.Values{"code": {code}})
 	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/" {
-		f.t.Fatalf("enroll: %d to %q", response.Code, response.Header().Get("Location"))
+		f.t.Fatalf("enrolling a kiosk: status %d, redirect to %q, want 303 to \"/\"", response.Code, response.Header().Get("Location"))
 	}
 	cookies := response.Result().Cookies()
 	if len(cookies) != 1 {
-		f.t.Fatalf("enroll set %d cookies", len(cookies))
+		f.t.Fatalf("enrolling a kiosk set %d cookies, want 1", len(cookies))
 	}
 	return cookies[0].Value
 }
@@ -174,7 +174,7 @@ func (f *fixture) visitBody(name string) string {
 func (f *fixture) checkIn(n int, name string) {
 	f.t.Helper()
 	if w := f.send("PUT", "/api/visits/"+id(n), f.token, f.visitBody(name)); w.Code != http.StatusCreated {
-		f.t.Fatalf("check-in of %s: %d %s", name, w.Code, w.Body)
+		f.t.Fatalf("check-in of %s: status %d, body %s, want 201", name, w.Code, w.Body)
 	}
 }
 
@@ -183,7 +183,7 @@ func reason(t *testing.T, w *httptest.ResponseRecorder) failure {
 	t.Helper()
 	var f failure
 	if err := json.Unmarshal(w.Body.Bytes(), &f); err != nil {
-		t.Fatalf("not a refusal: %d %q", w.Code, w.Body)
+		t.Fatalf("the response is not a JSON error body: status %d, body %q", w.Code, w.Body)
 	}
 	return f
 }
@@ -192,7 +192,7 @@ func (f *fixture) open(token string) []map[string]any {
 	f.t.Helper()
 	w := f.send("GET", "/api/visits/open", token, "")
 	if w.Code != http.StatusOK {
-		f.t.Fatalf("open list: %d %s", w.Code, w.Body)
+		f.t.Fatalf("GET /api/visits/open: status %d, body %s, want 200", w.Code, w.Body)
 	}
 	var body struct {
 		Visits []map[string]any `json:"visits"`
@@ -203,7 +203,7 @@ func (f *fixture) open(token string) []map[string]any {
 	return body.Visits
 }
 
-func TestEnrollmentSetsTheKiosksCookie(t *testing.T) {
+func TestEnrollmentSetsKioskCookie(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	_, code, err := f.store.CreateKiosk(t.Context(), "NYC", "Side door", f.now)
@@ -213,54 +213,54 @@ func TestEnrollmentSetsTheKiosksCookie(t *testing.T) {
 
 	wrong := f.post("/enroll", "", url.Values{"code": {"WRONGCOD"}})
 	if wrong.Code != http.StatusSeeOther || wrong.Header().Get("Location") != "/?enroll=failed" || len(wrong.Result().Cookies()) != 0 {
-		t.Errorf("a wrong code: %d to %q", wrong.Code, wrong.Header().Get("Location"))
+		t.Errorf("enrolling with a wrong code: status %d, redirect to %q, want 303 to \"/?enroll=failed\" and no cookie", wrong.Code, wrong.Header().Get("Location"))
 	}
 
 	right := f.post("/enroll", "", url.Values{"code": {code}})
 	cookies := right.Result().Cookies()
 	if len(cookies) != 1 {
-		t.Fatalf("%d cookies", len(cookies))
+		t.Fatalf("enrolling with a valid code set %d cookies, want 1", len(cookies))
 	}
 	c := cookies[0]
 	if c.Name != "__Host-kiosk" || !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode ||
 		c.Path != "/" || c.Domain != "" || c.MaxAge != 400*24*60*60 {
-		t.Errorf("cookie: %+v", c)
+		t.Errorf("the kiosk cookie is %+v, want __Host-kiosk with Secure, HttpOnly, SameSite=Lax, Path=/, no Domain and a Max-Age of 400 days", c)
 	}
 	// 260 random bits in base 32 are 52 characters.
 	if len(c.Value) != 52 {
-		t.Errorf("token of %d characters", len(c.Value))
+		t.Errorf("the cookie's token has %d characters, want 52", len(c.Value))
 	}
 
 	again := f.post("/enroll", "", url.Values{"code": {code}})
 	if again.Header().Get("Location") != "/?enroll=failed" {
-		t.Errorf("a code used twice: to %q", again.Header().Get("Location"))
+		t.Errorf("enrolling with a code that was already used: redirect to %q, want \"/?enroll=failed\"", again.Header().Get("Location"))
 	}
 }
 
-func TestEnrollmentAttemptsAreLimitedPerAddress(t *testing.T) {
+func TestEnrollmentRateLimitPerAddress(t *testing.T) {
 	t.Parallel()
 	f := setup(t) // setup already made one attempt from this address
 	for range 4 {
 		if w := f.post("/enroll", "", url.Values{"code": {"WRONGCOD"}}); w.Header().Get("Location") != "/?enroll=failed" {
-			t.Fatalf("within the limit: to %q", w.Header().Get("Location"))
+			t.Fatalf("a wrong code within the rate limit: redirect to %q, want \"/?enroll=failed\"", w.Header().Get("Location"))
 		}
 	}
 	_, code, _ := f.store.CreateKiosk(t.Context(), "NYC", "Side door", f.now)
 	if w := f.post("/enroll", "", url.Values{"code": {code}}); w.Header().Get("Location") != "/?enroll=wait" || len(w.Result().Cookies()) != 0 {
-		t.Errorf("the sixth attempt, with a good code: to %q", w.Header().Get("Location"))
+		t.Errorf("the sixth attempt from one address, with a valid code: redirect to %q, want \"/?enroll=wait\" and no cookie", w.Header().Get("Location"))
 	}
 	other := f.request("POST", "/enroll", "", "application/x-www-form-urlencoded", url.Values{"code": {"WRONGCOD"}}.Encode(),
 		func(r *http.Request) { r.Header.Set("X-Forwarded-For", "10.0.0.8") })
 	if other.Header().Get("Location") != "/?enroll=failed" {
-		t.Errorf("another address: to %q", other.Header().Get("Location"))
+		t.Errorf("an attempt from another address: redirect to %q, want \"/?enroll=failed\"", other.Header().Get("Location"))
 	}
 	f.now = f.now.Add(10 * time.Minute)
 	if w := f.post("/enroll", "", url.Values{"code": {"WRONGCOD"}}); w.Header().Get("Location") != "/?enroll=failed" {
-		t.Errorf("after the window: to %q", w.Header().Get("Location"))
+		t.Errorf("an attempt after the rate-limit window: redirect to %q, want \"/?enroll=failed\"", w.Header().Get("Location"))
 	}
 }
 
-func TestOnlyAnEnrolledKioskReachesTheAPI(t *testing.T) {
+func TestAPIRequiresEnrolledKiosk(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	f.checkIn(1, "Jane Doe")
@@ -282,10 +282,10 @@ func TestOnlyAnEnrolledKioskReachesTheAPI(t *testing.T) {
 		for _, route := range routes {
 			w := f.send(route.method, route.path, token, route.body)
 			if w.Code != http.StatusUnauthorized || reason(t, w).Error != "unenrolled" {
-				t.Errorf("%s, %s %s: %d %s", who, route.method, route.path, w.Code, w.Body)
+				t.Errorf("%s, %s %s: status %d, body %s, want 401 with the error \"unenrolled\"", who, route.method, route.path, w.Code, w.Body)
 			}
 			if strings.Contains(w.Body.String(), "Jane") {
-				t.Errorf("%s, %s %s: the answer holds a visitor's name", who, route.method, route.path)
+				t.Errorf("%s, %s %s: the response contains a guest's name", who, route.method, route.path)
 			}
 		}
 	}
@@ -298,48 +298,48 @@ func TestOnlyAnEnrolledKioskReachesTheAPI(t *testing.T) {
 
 	report, err := f.store.Verify(t.Context(), nil)
 	if err != nil || report.Events != 2 {
-		t.Errorf("the refused requests wrote events: %d, %v", report.Events, err)
+		t.Errorf("the record has %d events after the rejected requests, want 2 (Verify error: %v)", report.Events, err)
 	}
 }
 
-func TestCheckInAndItsRepeat(t *testing.T) {
+func TestCheckInRetryDoesNotChangeRecord(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	first := f.send("PUT", "/api/visits/"+id(1), f.token, f.visitBody("  Jane   Doe "))
 	if first.Code != http.StatusCreated || !strings.Contains(first.Body.String(), `"host":"Sam Host"`) {
-		t.Fatalf("first: %d %s", first.Code, first.Body)
+		t.Fatalf("first check-in: status %d, body %s, want 201 and the host Sam Host in the body", first.Code, first.Body)
 	}
 	// A retry after a dropped connection, and a retry with changed content:
 	// both get the first response, and neither changes the record.
 	for _, body := range []string{f.visitBody("Jane Doe"), f.visitBody("Someone Else")} {
 		again := f.send("PUT", "/api/visits/"+id(1), f.token, body)
 		if again.Code != http.StatusOK || again.Body.String() != first.Body.String() {
-			t.Errorf("repeat: %d %s", again.Code, again.Body)
+			t.Errorf("repeated check-in: status %d, body %s, want 200 and the body of the first response", again.Code, again.Body)
 		}
 	}
 	// A request with the id of a stored visit learns nothing about that
 	// visit: the response names the host that the request itself sent.
 	other := f.send("PUT", "/api/visits/"+id(1), f.token, strings.ReplaceAll(f.visitBody("Jane Doe"), "Sam Host", "Another Host"))
 	if other.Code != http.StatusOK || !strings.Contains(other.Body.String(), `"host":"Another Host"`) || strings.Contains(other.Body.String(), "Sam Host") {
-		t.Errorf("a repeat with another host: %d %s", other.Code, other.Body)
+		t.Errorf("repeated check-in with another host: status %d, body %s, want 200 and only the host Another Host in the body", other.Code, other.Body)
 	}
 	record, err := f.store.Record(t.Context(), id(1))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if record.Visit.Detail.Name != "Jane Doe" || len(record.Events) != 1 || record.Visit.Site != "NYC" {
-		t.Errorf("record: %+v", record.Visit)
+		t.Errorf("the stored visit is %+v, want the name Jane Doe, the site NYC and one event", record.Visit)
 	}
 	if len(f.notified.visits) != 1 || f.notified.visits[0] != id(1) {
-		t.Errorf("notified: %v", f.notified.visits)
+		t.Errorf("visits passed to the notifier: %v, want only the id of the first check-in", f.notified.visits)
 	}
 	// The log identifies the visit by its id, never by the guest's name.
 	if logs := f.logs.String(); !strings.Contains(logs, id(1)) || strings.Contains(logs, "Jane") || strings.Contains(logs, "Sam Host") {
-		t.Errorf("log: %s", logs)
+		t.Errorf("the log lacks the visit id, or contains the guest's name or the host's name: %s", logs)
 	}
 }
 
-func TestCheckInRefuses(t *testing.T) {
+func TestCheckInRejectsInvalidRequests(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	edit := func(key string, value any) string {
@@ -358,16 +358,16 @@ func TestCheckInRefuses(t *testing.T) {
 		code             int
 		reason, field    string
 	}{
-		{"an id that is no UUID", "/api/visits/1234", f.visitBody("Jane Doe"), 400, "invalid", "id"},
+		{"an id that is not a UUID", "/api/visits/1234", f.visitBody("Jane Doe"), 400, "invalid", "id"},
 		{"an id in capitals", "/api/visits/" + strings.ToUpper(id(1)), f.visitBody("Jane Doe"), 400, "invalid", "id"},
 		{"a body that is not JSON", "/api/visits/" + id(1), "name=Jane", 400, "invalid", ""},
-		{"a field nobody asked for", "/api/visits/" + id(1), edit("site", "STL"), 400, "invalid", ""},
+		{"an unknown field", "/api/visits/" + id(1), edit("site", "STL"), 400, "invalid", ""},
 		{"no name", "/api/visits/" + id(1), edit("name", "  "), 422, "invalid", "name"},
 		{"a name of 101 characters", "/api/visits/" + id(1), edit("name", strings.Repeat("a", 101)), 422, "invalid", "name"},
 		{"a name with a control character", "/api/visits/" + id(1), edit("name", "Jane\u0000Doe"), 422, "invalid", "name"},
 		{"no host", "/api/visits/" + id(1), edit("host", ""), 422, "invalid", "host"},
 		{"no purpose", "/api/visits/" + id(1), edit("purpose", ""), 422, "invalid", "purpose"},
-		{"an email that is none", "/api/visits/" + id(1), edit("email", "jane at acme"), 422, "invalid", "email"},
+		{"an invalid email address", "/api/visits/" + id(1), edit("email", "jane at acme"), 422, "invalid", "email"},
 		{"no answer to the US person question", "/api/visits/" + id(1), edit("us_person", nil), 422, "invalid", "us_person"},
 		{"an NDA version that is not current", "/api/visits/" + id(1), edit("nda", f.nda.ID+1), 409, "stale_nda", ""},
 		{"a body over the limit", "/api/visits/" + id(1), edit("purpose", strings.Repeat("a", web.MaxBody)), 413, "too_large", ""},
@@ -377,15 +377,15 @@ func TestCheckInRefuses(t *testing.T) {
 		w := f.send("PUT", tt.path, f.token, tt.body)
 		got := reason(t, w)
 		if w.Code != tt.code || got.Error != tt.reason || got.Field != tt.field {
-			t.Errorf("%s: %d %+v", tt.name, w.Code, got)
+			t.Errorf("check-in with %s: status %d, error body %+v", tt.name, w.Code, got)
 		}
 	}
 	if report, _ := f.store.Verify(t.Context(), nil); report.Events != 1 {
-		t.Errorf("the refused check-ins wrote %d events", report.Events)
+		t.Errorf("the record has %d events after the rejected check-ins, want 1", report.Events)
 	}
 }
 
-func TestCheckInAgainstAReplacedNDA(t *testing.T) {
+func TestCheckInRejectsStaleNDA(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	body := f.visitBody("Jane Doe") // names the NDA version the guest read
@@ -394,11 +394,11 @@ func TestCheckInAgainstAReplacedNDA(t *testing.T) {
 	}
 	w := f.send("PUT", "/api/visits/"+id(1), f.token, body)
 	if w.Code != http.StatusConflict || reason(t, w).Error != "stale_nda" {
-		t.Errorf("%d %s", w.Code, w.Body)
+		t.Errorf("check-in that names a replaced NDA version: status %d, body %s, want 409 with the error \"stale_nda\"", w.Code, w.Body)
 	}
 }
 
-func TestCheckInsAreLimitedPerKiosk(t *testing.T) {
+func TestCheckInRateLimitPerKiosk(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	for n := range 10 {
@@ -407,17 +407,17 @@ func TestCheckInsAreLimitedPerKiosk(t *testing.T) {
 	// The eleventh request in a minute is rejected, even a retry of a
 	// stored visit.
 	if w := f.send("PUT", "/api/visits/"+id(0), f.token, f.visitBody("Guest Number")); w.Code != http.StatusTooManyRequests {
-		t.Errorf("the eleventh: %d %s", w.Code, w.Body)
+		t.Errorf("the eleventh check-in request within a minute: status %d, body %s, want 429", w.Code, w.Body)
 	}
 	// Each kiosk has its own count.
 	other := f.request("PUT", "/api/visits/3f2b8c1e-5d4a-4f6b-9a7c-0000000000aa", f.enrollFrom("PIT", "10.0.0.9"),
 		"application/json", f.visitBody("Other Site"))
 	if other.Code != http.StatusCreated {
-		t.Errorf("another kiosk: %d %s", other.Code, other.Body)
+		t.Errorf("check-in from another kiosk: status %d, body %s, want 201", other.Code, other.Body)
 	}
 	f.now = f.now.Add(time.Minute)
 	if w := f.send("PUT", "/api/visits/"+id(0), f.token, f.visitBody("Guest Number")); w.Code != http.StatusOK {
-		t.Errorf("after the minute: %d %s", w.Code, w.Body)
+		t.Errorf("retry of a stored check-in after the minute: status %d, body %s, want 200", w.Code, w.Body)
 	}
 }
 
@@ -433,12 +433,12 @@ func (f *fixture) enrollFrom(site, address string) string {
 		func(r *http.Request) { r.Header.Set("X-Forwarded-For", address) })
 	cookies := w.Result().Cookies()
 	if len(cookies) != 1 {
-		f.t.Fatalf("enroll from %s: %d to %q", address, w.Code, w.Header().Get("Location"))
+		f.t.Fatalf("enrolling a kiosk from %s: status %d, redirect to %q, want 1 cookie", address, w.Code, w.Header().Get("Location"))
 	}
 	return cookies[0].Value
 }
 
-func TestTheOpenListHoldsFourFieldsOfTodaysVisitsHere(t *testing.T) {
+func TestOpenListShowsOnlyTodaysVisitsAtSite(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	elsewhere := f.enrollFrom("PIT", "10.0.0.9")
@@ -451,12 +451,12 @@ func TestTheOpenListHoldsFourFieldsOfTodaysVisitsHere(t *testing.T) {
 	f.now = start.Add(90 * time.Minute)
 	f.checkIn(3, "Raj van der Berg")
 	if w := f.request("PUT", "/api/visits/"+id(4), elsewhere, "application/json", f.visitBody("Other Site")); w.Code != http.StatusCreated {
-		t.Fatalf("check-in at the other site: %d", w.Code)
+		t.Fatalf("check-in at the other site: status %d, want 201", w.Code)
 	}
 
 	list := f.open(f.token)
 	if len(list) != 2 {
-		t.Fatalf("list: %v", list)
+		t.Fatalf("the open list is %v, want 2 visits", list)
 	}
 	want := []map[string]any{
 		{"id": id(3), "first": "Raj", "initial": "B", "at": "1:30 PM"},
@@ -464,19 +464,19 @@ func TestTheOpenListHoldsFourFieldsOfTodaysVisitsHere(t *testing.T) {
 	}
 	for i, line := range list {
 		if len(line) != 4 {
-			t.Errorf("line %d has %d fields: %v", i, len(line), line)
+			t.Errorf("entry %d of the open list has %d fields, want 4: %v", i, len(line), line)
 		}
 		for key, value := range want[i] {
 			if line[key] != value {
-				t.Errorf("line %d, %s: %v, want %v", i, key, line[key], value)
+				t.Errorf("entry %d of the open list, field %s: %v, want %v", i, key, line[key], value)
 			}
 		}
 	}
 	if other := f.open(elsewhere); len(other) != 1 || other[0]["first"] != "Other" {
-		t.Errorf("the other site's list: %v", other)
+		t.Errorf("the other site's open list is %v, want one visit with the first name Other", other)
 	}
 	if w := f.send("GET", "/api/visits/open", f.token, ""); strings.Contains(w.Body.String(), "Acme") || strings.Contains(w.Body.String(), "Sam") {
-		t.Errorf("the list holds more than it may: %s", w.Body)
+		t.Errorf("the open list contains the company or the host: %s", w.Body)
 	}
 }
 
@@ -489,61 +489,61 @@ func TestCheckOutAndUndo(t *testing.T) {
 	out := "/api/visits/" + id(1) + "/checkout"
 
 	if w := f.send("POST", out, elsewhere, ""); w.Code != http.StatusConflict || reason(t, w).Error != "not_open" {
-		t.Errorf("a kiosk of another site: %d %s", w.Code, w.Body)
+		t.Errorf("check-out by a kiosk of another site: status %d, body %s, want 409 with the error \"not_open\"", w.Code, w.Body)
 	}
 	if w := f.send("POST", "/api/visits/"+id(9)+"/checkout", f.token, ""); w.Code != http.StatusConflict {
-		t.Errorf("an unknown visit: %d %s", w.Code, w.Body)
+		t.Errorf("check-out of an unknown visit: status %d, body %s, want 409", w.Code, w.Body)
 	}
 	if w := f.send("POST", "/api/visits/nonsense/checkout", f.token, ""); w.Code != http.StatusBadRequest {
-		t.Errorf("an id that is none: %d %s", w.Code, w.Body)
+		t.Errorf("check-out with an invalid id: status %d, body %s, want 400", w.Code, w.Body)
 	}
 	if w := f.send("POST", out, f.token, ""); w.Code != http.StatusNoContent {
-		t.Fatalf("check-out: %d %s", w.Code, w.Body)
+		t.Fatalf("check-out: status %d, body %s, want 204", w.Code, w.Body)
 	}
 	if len(f.open(f.token)) != 0 {
-		t.Error("still listed after check-out")
+		t.Error("the visit is still in the open list after check-out")
 	}
 	if w := f.send("POST", out, f.token, ""); w.Code != http.StatusConflict {
-		t.Errorf("a second check-out: %d", w.Code)
+		t.Errorf("second check-out of the same visit: status %d, want 409", w.Code)
 	}
 
 	f.now = f.now.Add(5 * time.Second)
 	if w := f.send("POST", out+"/undo", second, ""); w.Code != http.StatusConflict || reason(t, w).Error != "undo_expired" {
-		t.Errorf("undo from another kiosk: %d %s", w.Code, w.Body)
+		t.Errorf("undo from another kiosk: status %d, body %s, want 409 with the error \"undo_expired\"", w.Code, w.Body)
 	}
 	if w := f.send("POST", out+"/undo", f.token, ""); w.Code != http.StatusNoContent {
-		t.Fatalf("undo: %d %s", w.Code, w.Body)
+		t.Fatalf("undo: status %d, body %s, want 204", w.Code, w.Body)
 	}
 	if len(f.open(f.token)) != 1 {
-		t.Error("not listed after undo")
+		t.Error("the visit is not in the open list after undo")
 	}
 
 	// A second check-out, from the site's other tablet, undone too late.
 	if w := f.send("POST", out, second, ""); w.Code != http.StatusNoContent {
-		t.Fatalf("check-out from the second kiosk: %d", w.Code)
+		t.Fatalf("check-out from the second kiosk: status %d, want 204", w.Code)
 	}
 	f.now = f.now.Add(16 * time.Second)
 	if w := f.send("POST", out+"/undo", second, ""); w.Code != http.StatusConflict || reason(t, w).Error != "undo_expired" {
-		t.Errorf("a late undo: %d %s", w.Code, w.Body)
+		t.Errorf("undo 16 seconds after the check-out: status %d, body %s, want 409 with the error \"undo_expired\"", w.Code, w.Body)
 	}
 	report, err := f.store.Verify(t.Context(), nil)
 	if err != nil || !report.OK() || report.Events != 5 {
-		t.Errorf("verify: %+v, %v", report, err)
+		t.Errorf("Verify: report %+v, error %v, want an intact chain of 5 events", report, err)
 	}
 }
 
-func TestYesterdaysVisitCannotBeCheckedOut(t *testing.T) {
+func TestCheckOutRejectsYesterdaysVisit(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	f.now = start.Add(-20 * time.Hour)
 	f.checkIn(1, "Yesterday Guest")
 	f.now = start
 	if w := f.send("POST", "/api/visits/"+id(1)+"/checkout", f.token, ""); w.Code != http.StatusConflict {
-		t.Errorf("%d %s", w.Code, w.Body)
+		t.Errorf("check-out of a visit from yesterday: status %d, body %s, want 409", w.Code, w.Body)
 	}
 }
 
-func TestACrossSiteRequestIsRefused(t *testing.T) {
+func TestCrossSiteRequestsAreRejected(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	f.checkIn(1, "Jane Doe")
@@ -560,11 +560,11 @@ func TestACrossSiteRequestIsRefused(t *testing.T) {
 	for _, route := range routes {
 		w := f.request(route.method, route.path, f.token, "application/json", route.body, crossSite)
 		if w.Code != http.StatusForbidden {
-			t.Errorf("%s %s from another site: %d", route.method, route.path, w.Code)
+			t.Errorf("cross-site %s %s: status %d, want 403", route.method, route.path, w.Code)
 		}
 	}
 	if len(f.open(f.token)) != 1 {
-		t.Error("a cross-site request changed the record")
+		t.Error("a cross-site request changed the open list")
 	}
 	// An older browser sends no Sec-Fetch-Site header, so the Origin header
 	// is checked instead.
@@ -573,11 +573,11 @@ func TestACrossSiteRequestIsRefused(t *testing.T) {
 		r.Header.Set("Origin", "https://evil.example")
 	})
 	if w.Code != http.StatusForbidden {
-		t.Errorf("another origin without Sec-Fetch-Site: %d", w.Code)
+		t.Errorf("request from another origin without a Sec-Fetch-Site header: status %d, want 403", w.Code)
 	}
 }
 
-func TestEveryAnswerCarriesTheSecurityHeaders(t *testing.T) {
+func TestEveryResponseHasSecurityHeaders(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	want := map[string]string{
@@ -589,15 +589,15 @@ func TestEveryAnswerCarriesTheSecurityHeaders(t *testing.T) {
 		"Cache-Control":             "no-store",
 	}
 	answers := map[string]*httptest.ResponseRecorder{
-		"the open list":        f.send("GET", "/api/visits/open", f.token, ""),
-		"a refusal":            f.send("GET", "/api/visits/open", "", ""),
-		"a route that is none": f.send("GET", "/nothing/here", "", ""),
-		"a cross-site request": f.request("POST", "/enroll", "", "", "", func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") }),
+		"the open list":           f.send("GET", "/api/visits/open", f.token, ""),
+		"an unauthorized request": f.send("GET", "/api/visits/open", "", ""),
+		"an unknown route":        f.send("GET", "/nothing/here", "", ""),
+		"a cross-site request":    f.request("POST", "/enroll", "", "", "", func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") }),
 	}
 	for name, w := range answers {
 		for header, value := range want {
 			if got := w.Header().Get(header); got != value {
-				t.Errorf("%s, %s: %q", name, header, got)
+				t.Errorf("%s: the %s header is %q", name, header, got)
 			}
 		}
 		io.Copy(io.Discard, w.Body)

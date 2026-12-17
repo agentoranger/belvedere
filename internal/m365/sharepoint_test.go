@@ -11,7 +11,7 @@ import (
 // A list is found, with its columns, by its site URL and its name, and an
 // item is found by its title. An item is created with its column values and
 // updated by the named columns, with only a write grant on the one site.
-func TestAListIsFoundAndItsItemsAreMadeAndChanged(t *testing.T) {
+func TestFindListAndWriteListItems(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f := setup(t, true)
@@ -31,21 +31,21 @@ func TestAListIsFoundAndItsItemsAreMadeAndChanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	if list.Site != desk.ID() || list.ID == "" {
-		t.Errorf("the list was found as %+v", list)
+		t.Errorf("FindList returned %+v, want the ID of the Front Desk site and a list ID", list)
 	}
 	for _, want := range []Column{{"Title", Text}, {"VisitState", Text}, {"CheckedIn", Moment}, {"KioskID", Number}, {"DetailsPurged", Boolean}, {"Notes", ""}, {"Author", ""}} {
 		if !slices.Contains(columns, want) {
-			t.Errorf("the list's columns lack %+v: %+v", want, columns)
+			t.Errorf("the columns FindList returned lack %+v: got %+v", want, columns)
 		}
 	}
 	if at, _, err := f.service.FindList(ctx, "https://example.sharepoint.com", "Visitor Log"); err != nil || at.Site != root.ID() || at == list {
-		t.Errorf("the root site's list: %+v, %v", at, err)
+		t.Errorf("FindList on the root site: %+v, error %v; want the root site's list, not the Front Desk list", at, err)
 	}
 
 	// An item is looked up by its title, which may contain a quote.
 	const title = "01JD's-visit"
 	if item, err := f.service.ListItem(ctx, list, title); err != nil || item != "" {
-		t.Fatalf("an item that is not there: %q, %v", item, err)
+		t.Fatalf("ListItem for a title that has no item: ID %q, error %v; want \"\" and no error", item, err)
 	}
 	made := map[string]any{"Title": title, "VisitState": "open", "CheckedIn": "2026-12-10T17:00:00Z", "KioskID": 7, "DetailsPurged": false}
 	if err := f.service.AddListItem(ctx, list, made); err != nil {
@@ -56,30 +56,30 @@ func TestAListIsFoundAndItsItemsAreMadeAndChanged(t *testing.T) {
 	}
 	item, err := f.service.ListItem(ctx, list, title)
 	if err != nil || item != "1" {
-		t.Fatalf("the item made: %q, %v", item, err)
+		t.Fatalf("ListItem for the created item: ID %q, error %v; want \"1\"", item, err)
 	}
 	if err := f.service.SetListItem(ctx, list, item, map[string]any{"VisitState": "checked out", "CheckedIn": nil, "DetailsPurged": true}); err != nil {
 		t.Fatal(err)
 	}
 	items := f.provider.Items(desk, "Visitor Log")
 	if len(items) != 2 || len(items[0]) != 4 || items[0]["Title"] != title || items[0]["VisitState"] != "checked out" || items[0]["KioskID"] != float64(7) || items[0]["DetailsPurged"] != true {
-		t.Errorf("the list holds %+v", items)
+		t.Errorf("items in the list after the update: %+v, want 2, the first with 4 fields and the updated values", items)
 	}
 	if wrote := f.provider.Writings(); len(wrote) != 3 || !wrote[0].Made || wrote[2].Made || wrote[2].Item != "1" || len(wrote[2].Fields) != 3 {
-		t.Errorf("SharePoint took %+v", wrote)
+		t.Errorf("writes SharePoint received: %+v, want 3, the first a creation and the last an update of item 1 with 3 fields", wrote)
 	}
 
 	// A request SharePoint rejects returns SharePoint's own error code.
 	for name, call := range map[string]func() error{
-		"a column the list lacks": func() error { return f.service.SetListItem(ctx, list, item, map[string]any{"Company": "Acme"}) },
-		"a value of another kind": func() error { return f.service.SetListItem(ctx, list, item, map[string]any{"KioskID": "seven"}) },
+		"a column that the list does not have": func() error { return f.service.SetListItem(ctx, list, item, map[string]any{"Company": "Acme"}) },
+		"a value of the wrong type":            func() error { return f.service.SetListItem(ctx, list, item, map[string]any{"KioskID": "seven"}) },
 	} {
 		if err := call(); refused(err) != "invalidRequest" {
-			t.Errorf("%s: %v", name, err)
+			t.Errorf("SetListItem with %s: error %v, want invalidRequest", name, err)
 		}
 	}
 	if r, ok := errors.AsType[*Refused](f.service.SetListItem(ctx, list, "9", map[string]any{"VisitState": "open"})); !ok || r.Status != 404 {
-		t.Errorf("an item that is not there: %+v", r)
+		t.Errorf("SetListItem for an item that does not exist: rejection %+v, want status 404", r)
 	}
 	for name, find := range map[string][2]string{
 		"a site without a grant":   {"https://example.sharepoint.com/sites/hr", "Visitor Log"},
@@ -88,7 +88,7 @@ func TestAListIsFoundAndItsItemsAreMadeAndChanged(t *testing.T) {
 	} {
 		_, _, err := f.service.FindList(ctx, find[0], find[1])
 		if r, ok := errors.AsType[*Refused](err); !ok || (r.Status != 404 && r.Status != 403) || (name == "a site without a grant") != (r.Status == 403) {
-			t.Errorf("%s: %v", name, err)
+			t.Errorf("FindList for %s: error %v, want a rejection with status 403 for the site without a grant and 404 otherwise", name, err)
 		}
 	}
 	// A read grant does not allow writes.
@@ -97,13 +97,13 @@ func TestAListIsFoundAndItsItemsAreMadeAndChanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := f.service.AddListItem(ctx, read, map[string]any{"Title": "x"}); refused(err) != "accessDenied" {
-		t.Errorf("an item for a site the registration only reads: %v", err)
+		t.Errorf("AddListItem on a site with only a read grant: error %v, want accessDenied", err)
 	}
 	// Without the permission, no site is accessible.
 	f.provider.Permissions = nil
 	f.service.forget()
 	if _, _, err := f.service.FindList(ctx, "https://example.sharepoint.com", "Visitor Log"); refused(err) != "Authorization_RequestDenied" {
-		t.Errorf("without Sites.Selected: %v", err)
+		t.Errorf("FindList without the Sites.Selected permission: error %v, want Authorization_RequestDenied", err)
 	}
 	f.provider.Permissions = []string{SitesSelected}
 	f.service.forget()
@@ -112,31 +112,31 @@ func TestAListIsFoundAndItsItemsAreMadeAndChanged(t *testing.T) {
 	// SharePoint.
 	asked := f.provider.Asked("sharepoint")
 	for name, address := range map[string]string{
-		"no scheme": "example.sharepoint.com/sites/desk", "plain": "http://example.sharepoint.com", "a port": "https://example.sharepoint.com:8443",
-		"a query": "https://example.sharepoint.com/sites/desk?web=1", "nothing": "",
+		"no scheme": "example.sharepoint.com/sites/desk", "http instead of https": "http://example.sharepoint.com", "a port": "https://example.sharepoint.com:8443",
+		"a query": "https://example.sharepoint.com/sites/desk?web=1", "empty": "",
 	} {
 		if _, _, err := f.service.FindList(ctx, address, "Visitor Log"); refused(err) != "not_a_site" {
-			t.Errorf("a site named by %s: %v", name, err)
+			t.Errorf("FindList for an invalid site URL (%s): error %v, want not_a_site", name, err)
 		}
 	}
 	for _, name := range []string{"", "Lists/Visitor Log", "a?b"} {
 		if _, _, err := f.service.FindList(ctx, "https://example.sharepoint.com", name); refused(err) != "not_a_list" {
-			t.Errorf("a list named %q: %v", name, err)
+			t.Errorf("FindList for the invalid list name %q: error %v, want not_a_list", name, err)
 		}
 	}
 	if _, err := f.service.ListItem(ctx, List{Site: list.Site}, title); refused(err) != "not_a_list" {
-		t.Errorf("an item of half a list: %v", err)
+		t.Errorf("ListItem for a list without a list ID: error %v, want not_a_list", err)
 	}
 	if err := f.service.SetListItem(ctx, list, "1/fields", nil); refused(err) != "not_an_item" {
-		t.Errorf("an item named by a path: %v", err)
+		t.Errorf("SetListItem for an item ID that contains a path: error %v, want not_an_item", err)
 	}
 	if now := f.provider.Asked("sharepoint"); now != asked {
-		t.Errorf("SharePoint was asked %d times for what names nothing", now-asked)
+		t.Errorf("the invalid sites, lists and items sent %d requests to SharePoint, want 0", now-asked)
 	}
 
 	// An unreachable SharePoint is unavailable, not a rejection.
 	f.provider.Down = true
 	if _, err := f.service.ListItem(ctx, list, title); !errors.Is(err, ErrUnavailable) || refused(err) != "" {
-		t.Errorf("SharePoint that is away: %v", err)
+		t.Errorf("ListItem while SharePoint is unreachable: error %v, want ErrUnavailable and not a rejection", err)
 	}
 }

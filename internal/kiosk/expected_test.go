@@ -39,7 +39,7 @@ func (f *fixture) expected(token string) (list []map[string]any, raw string) {
 	f.t.Helper()
 	w := f.send("GET", "/api/expected", token, "")
 	if w.Code != http.StatusOK {
-		f.t.Fatalf("the expected list: %d %s", w.Code, w.Body)
+		f.t.Fatalf("GET /api/expected: status %d, body %s, want 200", w.Code, w.Body)
 	}
 	var body struct {
 		Guests []map[string]any `json:"guests"`
@@ -50,12 +50,12 @@ func (f *fixture) expected(token string) (list []map[string]any, raw string) {
 	return body.Guests, w.Body.String()
 }
 
-func TestTheTabletListsTodaysExpectedGuestsOfItsSite(t *testing.T) {
+func TestExpectedListShowsOnlyTodaysGuestsAtSite(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	elsewhere := f.enrollFrom("PIT", "10.0.0.9")
 	if list, raw := f.expected(f.token); len(list) != 0 || raw != `{"guests":[]}`+"\n" {
-		t.Errorf("nobody is expected, and the list is %q", raw)
+		t.Errorf("with no expected guests the response is %q, want an empty guests array", raw)
 	}
 	ada := f.expect("NYC", 0, "Ada Lovelace")
 	f.expect("NYC", 0, "Grace")
@@ -67,15 +67,15 @@ func TestTheTabletListsTodaysExpectedGuestsOfItsSite(t *testing.T) {
 	list, raw := f.expected(f.token)
 	if len(list) != 2 || len(list[0]) != 3 || list[0]["id"] != ada.ID || list[0]["first"] != "Ada" || list[0]["initial"] != "L" ||
 		list[1]["first"] != "Grace" || list[1]["initial"] != "" {
-		t.Fatalf("the list: %s", raw)
+		t.Fatalf("the expected list is %s, want two guests: Ada with the initial L and three fields, then Grace with no initial", raw)
 	}
 	for _, more := range []string{"Lovelace", "Analytical", "Sam Host", "demonstration", "Tom", "Other", "The here"} {
 		if strings.Contains(raw, more) {
-			t.Errorf("the list holds %q: %s", more, raw)
+			t.Errorf("the expected list contains %q: %s", more, raw)
 		}
 	}
 	if list, raw := f.expected(elsewhere); len(list) != 1 || list[0]["first"] != "Other" {
-		t.Errorf("the other site's list: %s", raw)
+		t.Errorf("the other site's expected list is %s, want one guest with the first name Other", raw)
 	}
 
 	// One guest: the four fields the host typed, the fact that the host left
@@ -84,19 +84,19 @@ func TestTheTabletListsTodaysExpectedGuestsOfItsSite(t *testing.T) {
 	var one map[string]any
 	if err := json.Unmarshal(w.Body.Bytes(), &one); err != nil || w.Code != http.StatusOK || len(one) != 5 || one["answered"] != false ||
 		one["name"] != "Ada Lovelace" || one["company"] != "Analytical Engines" || one["host"] != "Sam Host" || one["purpose"] != "A demonstration" {
-		t.Errorf("one expected guest: %d %s", w.Code, w.Body)
+		t.Errorf("fetching one expected guest: status %d, body %s, want 200 and five fields: the four that the host entered, and \"answered\" false", w.Code, w.Body)
 	}
 	// This tablet gets not found for a guest of another day or site.
 	for who, guest := range map[string]string{
-		"tomorrow's guest":        tom.ID,
-		"another site's guest":    other.ID,
-		"an id that is nobody's":  strings.Repeat("A", 26),
-		"an id of no form":        "1",
-		"an id that is a visit's": id(1),
+		"tomorrow's guest":     tom.ID,
+		"another site's guest": other.ID,
+		"an unknown id":        strings.Repeat("A", 26),
+		"a malformed id":       "1",
+		"a visit's id":         id(1),
 	} {
 		w := f.send("GET", "/api/expected/"+guest, f.token, "")
 		if w.Code != http.StatusNotFound || reason(t, w).Error != "not_expected" || strings.Contains(w.Body.String(), "Tom") || strings.Contains(w.Body.String(), "Other") {
-			t.Errorf("%s: %d %s", who, w.Code, w.Body)
+			t.Errorf("fetching an expected guest, %s: status %d, body %s, want 404 with the error \"not_expected\" and no guest's name", who, w.Code, w.Body)
 		}
 	}
 
@@ -112,37 +112,37 @@ func TestTheTabletListsTodaysExpectedGuestsOfItsSite(t *testing.T) {
 		return f.send("PUT", "/api/visits/"+id(n), f.token, string(body)).Result()
 	}
 	if w := checkIn(1, "nobody"); w.StatusCode != http.StatusBadRequest {
-		t.Errorf("an expected guest's id of no form: %d", w.StatusCode)
+		t.Errorf("check-in with a malformed expected guest id: status %d, want 400", w.StatusCode)
 	}
 	if w := checkIn(1, ada.ID); w.StatusCode != http.StatusCreated {
-		t.Fatalf("the check-in of an expected guest: %d", w.StatusCode)
+		t.Fatalf("check-in of an expected guest: status %d, want 201", w.StatusCode)
 	}
 	if !strings.Contains(f.logs.String(), `"expected":"`+ada.ID+`"`) {
-		t.Errorf("the log does not name the expected guest: %s", f.logs)
+		t.Errorf("the log does not contain the expected guest's id: %s", f.logs)
 	}
 	if list, raw := f.expected(f.token); len(list) != 1 || list[0]["first"] != "Grace" {
-		t.Errorf("after the check-in the list is %s", raw)
+		t.Errorf("the expected list after the check-in is %s, want only Grace", raw)
 	}
 	visits, err := f.store.Visits(t.Context(), store.Filter{})
 	if err != nil || len(visits) != 1 || visits[0].Detail.Purpose != "A longer demonstration" || visits[0].Detail.Email != "ada@example.org" || visits[0].Detail.USPerson {
-		t.Errorf("stored: %+v, %v", visits, err)
+		t.Errorf("stored visits: %+v, error %v, want one visit with the purpose, the email address and the US person answer that the guest sent", visits, err)
 	}
 	// Reusing the id after its entry was consumed does not block a check-in.
 	if w := checkIn(2, ada.ID); w.StatusCode != http.StatusCreated {
-		t.Errorf("a check-in that names a guest who is gone: %d", w.StatusCode)
+		t.Errorf("check-in that names an expected guest entry that was already used: status %d, want 201", w.StatusCode)
 	}
 
 	// The next day, the list shows that day's guests.
 	f.now = f.now.Add(24 * time.Hour)
 	if list, raw := f.expected(f.token); len(list) != 1 || list[0]["first"] != "Tom" {
-		t.Errorf("tomorrow's list: %s", raw)
+		t.Errorf("the next day's expected list is %s, want only Tom", raw)
 	}
 }
 
 // The tablet never receives an email address the host entered. If the
 // check-in sends no email address, the visit stores the one the host
 // entered.
-func TestAnExpectedGuestsEmailIsNotTheTabletsToKnow(t *testing.T) {
+func TestExpectedGuestEmailIsNotSentToKiosk(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ada := f.expect("NYC", 0, "Ada Lovelace")
@@ -157,25 +157,25 @@ func TestAnExpectedGuestsEmailIsNotTheTabletsToKnow(t *testing.T) {
 	w := f.send("GET", "/api/expected/"+ada.ID, f.token, "")
 	var one map[string]any
 	if err := json.Unmarshal(w.Body.Bytes(), &one); err != nil || w.Code != http.StatusOK || len(one) != 5 || strings.Contains(w.Body.String(), "example.org") {
-		t.Errorf("one expected guest: %d %s", w.Code, w.Body)
+		t.Errorf("fetching one expected guest: status %d, body %s, want 200, five fields and no email address", w.Code, w.Body)
 	}
 	body, _ := json.Marshal(map[string]any{
 		"nda": f.nda.ID, "name": "Ada Lovelace", "company": "Analytical Engines", "email": "",
 		"host": "Sam Host", "purpose": "A demonstration", "us_person": false, "expected": ada.ID,
 	})
 	if w := f.send("PUT", "/api/visits/"+id(1), f.token, string(body)); w.Code != http.StatusCreated || strings.Contains(w.Body.String(), "example.org") {
-		t.Fatalf("the check-in: %d %s", w.Code, w.Body)
+		t.Fatalf("check-in of the expected guest: status %d, body %s, want 201 and no email address in the body", w.Code, w.Body)
 	}
 	visits, err := f.store.Visits(t.Context(), store.Filter{})
 	if err != nil || len(visits) != 1 || visits[0].Detail.Email != "ahead@example.org" {
-		t.Errorf("stored: %+v, %v", visits, err)
+		t.Errorf("stored visits: %+v, error %v, want one visit with the email address ahead@example.org that the host entered", visits, err)
 	}
 }
 
 // If the host answered the US person question in advance, the guest is not
 // asked. The tablet learns that there is an answer but never the answer
 // itself, and a check-in that sends no answer stores the entry's answer.
-func TestAnExpectedGuestWhoseHostAnsweredIsNotAsked(t *testing.T) {
+func TestExpectedGuestWithHostAnswerSkipsUSPersonQuestion(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	grace := f.expect("NYC", 0, "Grace Hopper", true)
@@ -185,7 +185,7 @@ func TestAnExpectedGuestWhoseHostAnsweredIsNotAsked(t *testing.T) {
 
 	w := f.send("GET", "/api/expected/"+grace.ID, f.token, "")
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"answered":true`) || strings.Contains(w.Body.String(), "us_person") {
-		t.Fatalf("the guest whose host answered: %d %s", w.Code, w.Body)
+		t.Fatalf("fetching an expected guest whose host answered the US person question: status %d, body %s, want 200 with \"answered\":true and without us_person", w.Code, w.Body)
 	}
 	checkIn := func(n int, name, expected string, answer any) *httptest.ResponseRecorder {
 		t.Helper()
@@ -199,32 +199,32 @@ func TestAnExpectedGuestWhoseHostAnsweredIsNotAsked(t *testing.T) {
 	unanswered := func(why string, w *httptest.ResponseRecorder) {
 		t.Helper()
 		if got := reason(t, w); w.Code != http.StatusUnprocessableEntity || got.Error != "invalid" || got.Field != "us_person" {
-			t.Errorf("%s: %d %s", why, w.Code, w.Body)
+			t.Errorf("check-in with no US person answer, %s: status %d, body %s, want 422 with the error \"invalid\" for the field us_person", why, w.Code, w.Body)
 		}
 	}
 	// No answer from the guest and none in the entry: the guest is asked.
-	unanswered("a guest who names no entry", checkIn(1, "Grace Hopper", "", nil))
-	unanswered("an entry without an answer", checkIn(1, "Ada Lovelace", ada.ID, nil))
-	unanswered("an entry of another site", checkIn(1, "Other Site", other.ID, nil))
+	unanswered("naming no expected guest entry", checkIn(1, "Grace Hopper", "", nil))
+	unanswered("naming an entry without an answer", checkIn(1, "Ada Lovelace", ada.ID, nil))
+	unanswered("naming an entry of another site", checkIn(1, "Other Site", other.ID, nil))
 
 	// The visit stores the entry's answer, a retry is treated as a retry,
 	// and the entry can be used only once.
 	if w := checkIn(1, "Grace Hopper", grace.ID, nil); w.Code != http.StatusCreated {
-		t.Fatalf("the check-in of a guest who was not asked: %d %s", w.Code, w.Body)
+		t.Fatalf("check-in with no US person answer, naming an entry with the host's answer: status %d, body %s, want 201", w.Code, w.Body)
 	}
 	if w := checkIn(1, "Grace Hopper", grace.ID, nil); w.Code != http.StatusOK {
-		t.Errorf("its retry: %d %s", w.Code, w.Body)
+		t.Errorf("retry of that check-in: status %d, body %s, want 200", w.Code, w.Body)
 	}
-	unanswered("an entry that is used up", checkIn(2, "Grace Hopper", grace.ID, nil))
+	unanswered("naming an entry that was already used", checkIn(2, "Grace Hopper", grace.ID, nil))
 	// A guest who answers anyway keeps their own answer.
 	if w := checkIn(3, "Cy Young", cy.ID, false); w.Code != http.StatusCreated {
-		t.Fatalf("the check-in of a guest who answered: %d %s", w.Code, w.Body)
+		t.Fatalf("check-in with the guest's own answer, naming an entry with the host's answer: status %d, body %s, want 201", w.Code, w.Body)
 	}
 	visits, err := f.store.Visits(t.Context(), store.Filter{})
 	if err != nil || len(visits) != 2 || visits[0].Detail.Name != "Cy Young" || visits[0].Detail.USPerson || !visits[1].Detail.USPerson {
-		t.Errorf("stored: %+v, %v", visits, err)
+		t.Errorf("stored visits: %+v, error %v, want Cy Young with the guest's own answer (not a US person), then a visit with the host's answer (a US person)", visits, err)
 	}
 	if list, raw := f.expected(f.token); len(list) != 1 || list[0]["first"] != "Ada" {
-		t.Errorf("after the check-ins the list is %s", raw)
+		t.Errorf("the expected list after the check-ins is %s, want only Ada", raw)
 	}
 }

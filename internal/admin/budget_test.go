@@ -62,8 +62,8 @@ func TestHandlerTimeBudget(t *testing.T) {
 			return nil
 		}
 	}
-	measure("the home page", page("/admin/"))
-	measure("the visits", page("/admin/visits"))
+	measure("GET /admin/", page("/admin/"))
+	measure("GET /admin/visits", page("/admin/visits"))
 
 	// The first midnight auto-close scans the whole record and closes the
 	// open visits. Each later call is the check that runs every minute.
@@ -72,14 +72,14 @@ func TestHandlerTimeBudget(t *testing.T) {
 	if _, err := f.store.AutoClose(ctx, "NYC", midnight, f.now); err != nil {
 		t.Fatal(err)
 	}
-	measure("the close at midnight", func() error {
+	measure("midnight auto-close", func() error {
 		_, err := f.store.AutoClose(ctx, "NYC", midnight, f.now)
 		return err
 	})
 	if _, err := f.store.Purge(ctx, f.now.Add(-200*24*time.Hour), f.now); err != nil {
 		t.Fatal(err)
 	}
-	measure("the purge", func() error {
+	measure("purge", func() error {
 		_, err := f.store.Purge(ctx, f.now.Add(-200*24*time.Hour), f.now)
 		return err
 	})

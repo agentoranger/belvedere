@@ -15,20 +15,20 @@ import (
 // lightest and the darkest, where the status colors chosen for those two
 // lack contrast. The danger color, and the other two status colors, still
 // meet the contrast minimum there.
-func TestTheColorsOfAStateReadOnASurfaceInBetween(t *testing.T) {
+func TestStatusColorsMeetContrastOnMidToneSurface(t *testing.T) {
 	t.Parallel()
 	for _, p := range []Palette{
 		{Ink: "#102027", Accent: "#0B3954", Surface: "#B0BEC5"},
 		{Ink: "#F5F8FB", Accent: "#B3D4ED", Surface: "#37474F"},
 	} {
 		if err := (Theme{Light: p, Dark: p, Corners: "soft", Icons: "duotone"}).Valid(); err != nil {
-			t.Fatalf("%s: %v", p.Surface, err)
+			t.Fatalf("the palette with the surface %s is not a valid theme: %v", p.Surface, err)
 		}
 		css := Theme{}.tokens(p)
 		token := func(name string) rgb {
 			found := regexp.MustCompile(`--` + name + `:(#[0-9A-F]{6});`).FindStringSubmatch(css)
 			if found == nil {
-				t.Fatalf("no --%s in %s", name, css)
+				t.Fatalf("no --%s token in %s", name, css)
 			}
 			c, _ := parseColor(found[1])
 			return c
@@ -36,7 +36,7 @@ func TestTheColorsOfAStateReadOnASurfaceInBetween(t *testing.T) {
 		for _, state := range []string{"danger", "ok", "warn"} {
 			for _, on := range []string{"surface", state + "-soft"} {
 				if c := contrast(token(state), token(on)); c < inkContrast-0.01 {
-					t.Errorf("on %s, --%s on --%s has a contrast of %.2f", p.Surface, state, on, c)
+					t.Errorf("with the surface %s, --%s on --%s has a contrast of %.2f, want at least 4.5", p.Surface, state, on, c)
 				}
 			}
 		}
@@ -45,28 +45,28 @@ func TestTheColorsOfAStateReadOnASurfaceInBetween(t *testing.T) {
 
 // Every preset the Appearance page offers meets the contrast minimums in
 // both of its palettes, and survives a round trip through storage.
-func TestEveryPresetIsAThemeThatCanBeRead(t *testing.T) {
+func TestPresetsMeetContrastAndRoundTrip(t *testing.T) {
 	t.Parallel()
 	if DefaultTheme() != Presets[0].Theme {
-		t.Error("the default is not the first look")
+		t.Error("DefaultTheme is not the theme of the first preset")
 	}
 	// The mode and the theme are stored as one JSON value, with the mode
 	// first, so that every release can read the value it stored.
 	if text := DefaultTheme().Stored(ModeAuto); !strings.HasPrefix(text, `{"mode":"auto","light":{"ink":"#122B49",`) {
-		t.Errorf("the look is stored as %s", text)
+		t.Errorf("the default theme is stored as %s, want JSON that starts with the mode auto, then the light palette", text)
 	}
 	names := map[string]bool{}
 	for _, preset := range Presets {
 		if err := preset.Theme.Valid(); err != nil {
-			t.Errorf("%s: %v", preset.Name, err)
+			t.Errorf("the preset %s is not a valid theme: %v", preset.Name, err)
 		}
 		if names[preset.Name] {
-			t.Errorf("two looks are named %s", preset.Name)
+			t.Errorf("two presets are named %s", preset.Name)
 		}
 		names[preset.Name] = true
 		mode, back, err := ParseLook(preset.Theme.Stored(ModeDark))
 		if err != nil || mode != ModeDark || back != preset.Theme {
-			t.Errorf("%s read back: %+v, %v", preset.Name, back, err)
+			t.Errorf("the preset %s after a round trip through storage: %+v, error %v, want the same theme in dark mode", preset.Name, back, err)
 		}
 		// The colors mixed from the three base colors also meet the
 		// contrast minimums: button text on the accent, muted text on
@@ -78,7 +78,7 @@ func TestEveryPresetIsAThemeThatCanBeRead(t *testing.T) {
 			token := func(name string) rgb {
 				found := regexp.MustCompile(`--` + name + `:(#[0-9A-F]{6});`).FindStringSubmatch(css)
 				if found == nil {
-					t.Fatalf("%s: no --%s in %s", preset.Name, name, css)
+					t.Fatalf("the preset %s: no --%s token in %s", preset.Name, name, css)
 				}
 				c, _ := parseColor(found[1])
 				return c
@@ -97,14 +97,14 @@ func TestEveryPresetIsAThemeThatCanBeRead(t *testing.T) {
 				{"on-console", "console", inkContrast},
 			} {
 				if c := contrast(token(pair.text), token(pair.on)); c < pair.least-0.01 {
-					t.Errorf("%s: --%s on --%s has a contrast of %.2f, where it needs %.1f", preset.Name, pair.text, pair.on, c, pair.least)
+					t.Errorf("the preset %s: --%s on --%s has a contrast of %.2f, want at least %.1f", preset.Name, pair.text, pair.on, c, pair.least)
 				}
 			}
 		}
 	}
 }
 
-func TestAThemeIsHeldToItsChoicesAndToContrast(t *testing.T) {
+func TestThemeValidRejectsBadChoicesAndLowContrast(t *testing.T) {
 	t.Parallel()
 	edit := func(change func(*Theme)) Theme {
 		theme := DefaultTheme()
@@ -116,37 +116,37 @@ func TestAThemeIsHeldToItsChoicesAndToContrast(t *testing.T) {
 		theme Theme
 		want  string
 	}{
-		{"corners that are a rule", edit(func(t *Theme) { t.Corners = "0}body{display:none" }), "Corners must be Square, Soft, or Round"},
-		{"icons that are none", edit(func(t *Theme) { t.Icons = "outline" }), "Icons must be Two colors or One color"},
-		{"a tint below nothing", edit(func(t *Theme) { t.Tint = -1 }), "Icon fill opacity must be between 0 and 40 percent"},
-		{"a tint that hides the drawing", edit(func(t *Theme) { t.Tint = 41 }), "Icon fill opacity must be between 0 and 40 percent"},
-		{"a color by name", edit(func(t *Theme) { t.Light.Ink = "black" }), "Light colors must be in the format #RRGGBB"},
-		{"a color of three digits", edit(func(t *Theme) { t.Dark.Accent = "#FFF" }), "Dark colors must be in the format #RRGGBB"},
-		{"a color that closes the rule", edit(func(t *Theme) { t.Light.Surface = "#FFF;}*{" }), "Light colors must be in the format #RRGGBB"},
-		{"ink nobody can read", edit(func(t *Theme) { t.Light.Ink = "#BBBBBB" }), "Light ink has insufficient contrast with the surface"},
-		{"an accent nobody can see", edit(func(t *Theme) { t.Dark.Accent = "#1F2B3D" }), "Dark accent has insufficient contrast with the surface"},
+		{"a corners value that injects a CSS rule", edit(func(t *Theme) { t.Corners = "0}body{display:none" }), "Corners must be Square, Soft, or Round"},
+		{"an unknown icons value", edit(func(t *Theme) { t.Icons = "outline" }), "Icons must be Two colors or One color"},
+		{"a tint below 0", edit(func(t *Theme) { t.Tint = -1 }), "Icon fill opacity must be between 0 and 40 percent"},
+		{"a tint above 40", edit(func(t *Theme) { t.Tint = 41 }), "Icon fill opacity must be between 0 and 40 percent"},
+		{"a color given by name", edit(func(t *Theme) { t.Light.Ink = "black" }), "Light colors must be in the format #RRGGBB"},
+		{"a three-digit color", edit(func(t *Theme) { t.Dark.Accent = "#FFF" }), "Dark colors must be in the format #RRGGBB"},
+		{"a color value that closes the CSS rule", edit(func(t *Theme) { t.Light.Surface = "#FFF;}*{" }), "Light colors must be in the format #RRGGBB"},
+		{"low-contrast ink", edit(func(t *Theme) { t.Light.Ink = "#BBBBBB" }), "Light ink has insufficient contrast with the surface"},
+		{"a low-contrast accent", edit(func(t *Theme) { t.Dark.Accent = "#1F2B3D" }), "Dark accent has insufficient contrast with the surface"},
 	}
 	for _, test := range tests {
 		if err := test.theme.Valid(); err == nil || !strings.Contains(err.Error(), test.want) {
-			t.Errorf("%s: %v", test.name, err)
+			t.Errorf("a theme with %s: Valid returned the error %v, want the validation message for that field", test.name, err)
 		}
 	}
 	for _, text := range []string{"", "{", `{"mode":"auto"}`, `[1]`, DefaultTheme().Stored(""), DefaultTheme().Stored("sepia")} {
 		if _, _, err := ParseLook(text); err == nil {
-			t.Errorf("%q was read as a mode and a theme", text)
+			t.Errorf("ParseLook accepted %q, want an error", text)
 		}
 	}
 	// Black on white is the maximum contrast, and a color against itself
 	// the minimum.
 	if c := contrast(black, white); c < 20.9 || c > 21.1 {
-		t.Errorf("black on white: %.2f", c)
+		t.Errorf("contrast of black on white: %.2f, want 21", c)
 	}
 	if c := contrast(white, white); c != 1 {
-		t.Errorf("white on white: %.2f", c)
+		t.Errorf("contrast of white on white: %.2f, want 1", c)
 	}
 }
 
-func TestTheThemeAsAStylesheet(t *testing.T) {
+func TestThemeCSS(t *testing.T) {
 	t.Parallel()
 	theme := DefaultTheme()
 	auto := theme.CSS(ModeAuto)
@@ -162,25 +162,25 @@ func TestTheThemeAsAStylesheet(t *testing.T) {
 	}
 	// A fixed mode forces every device to one palette.
 	if dark := theme.CSS(ModeDark); !strings.HasPrefix(dark, ":root{color-scheme:dark;") || strings.Contains(dark, "@media") {
-		t.Errorf("always dark: %s", dark)
+		t.Errorf("the stylesheet for dark mode does not start with the dark palette, or contains a media query: %s", dark)
 	}
 	if light := theme.CSS(ModeLight); !strings.HasPrefix(light, ":root{color-scheme:light;") || strings.Contains(light, "@media") {
-		t.Errorf("always light: %s", light)
+		t.Errorf("the stylesheet for light mode does not start with the light palette, or contains a media query: %s", light)
 	}
 	// One color and square corners: the icons are drawn in the ink only.
 	theme.Icons, theme.Corners = "mono", "square"
 	if mono := theme.CSS(ModeAuto); !strings.Contains(mono, "--desk-accent:currentColor;--desk-tint:0;") || !strings.Contains(mono, "--corner:2px;") {
-		t.Errorf("mono and square: %s", mono)
+		t.Errorf("the stylesheet for one-color icons and square corners lacks --desk-accent:currentColor;--desk-tint:0; or --corner:2px;: %s", mono)
 	}
 	theme.Corners = "round"
 	if round := theme.CSS(ModeAuto); !strings.Contains(round, "--corner:18px;") {
-		t.Errorf("round: %s", round)
+		t.Errorf("the stylesheet for round corners lacks --corner:18px;: %s", round)
 	}
 	// The pages around the sign-in use the application's own colors under
 	// every theme, in the theme's mode and with its corners, and those
 	// colors form a valid theme.
 	if err := own.Valid(); err != nil || luminance(rgb{0x19, 0x29, 0x3A}) >= 0.2 {
-		t.Errorf("the application's own colors: %v", err)
+		t.Errorf("the application's own colors are not a valid theme (error %v), or the color #19293A has a luminance of 0.2 or more", err)
 	}
 	for _, preset := range Presets {
 		corner := regexp.MustCompile(`--corner:[^;]+;`).FindString(preset.Theme.CSS(ModeLight))
@@ -193,32 +193,32 @@ func TestTheThemeAsAStylesheet(t *testing.T) {
 			_, door, _ := strings.Cut(css, want)
 			door, _, _ = strings.Cut(door, "}")
 			if !strings.Contains(css, want) || !strings.Contains(door, corner) {
-				t.Errorf("%s, %s: the door's rules lack %s or the corners %s:\n%s", preset.Name, mode, want, corner, css)
+				t.Errorf("the preset %s in the mode %s: the rules for .door lack %s or the corners %s:\n%s", preset.Name, mode, want, corner, css)
 			}
 		}
 	}
 	// Only colors and numbers from a theme reach the stylesheet.
 	for _, preset := range Presets {
 		if css := preset.Theme.CSS(ModeAuto); regexp.MustCompile(`[<>\\@]|url\(|expression`).MatchString(strings.ReplaceAll(css, "@media (prefers-color-scheme:dark)", "")) {
-			t.Errorf("%s: %s", preset.Name, css)
+			t.Errorf("the stylesheet of the preset %s contains a character or a function that a theme must not produce: %s", preset.Name, css)
 		}
 	}
 }
 
-func TestTheLooksNameFollowsTheBuildAndWhatIsShown(t *testing.T) {
+func TestLookNameChangesWithVersionAndContent(t *testing.T) {
 	t.Parallel()
 	name := Look("v1.2.3", "theme", "Example")
 	if len(name) != 16 || name != Look("v1.2.3", "theme", "Example") {
-		t.Errorf("the name %q", name)
+		t.Errorf("Look returned %q, want a name of 16 characters that is the same on every call", name)
 	}
 	for _, other := range []string{Look("v1.2.4", "theme", "Example"), Look("v1.2.3", "other", "Example"), Look("v1.2.3", "theme", "Other"), Look("v1.2.3", "themeExample"), Look("v1.2.3", "them", "eExample")} {
 		if other == name {
-			t.Error("two different looks have one name")
+			t.Error("Look returned the same name for two different inputs")
 		}
 	}
 }
 
-func TestTheStylesheetsCarryTheThemeAndAreKeptForGood(t *testing.T) {
+func TestStylesPrependsThemeAndSetsCacheHeaders(t *testing.T) {
 	t.Parallel()
 	files := fstest.MapFS{
 		"admin.css": {Data: []byte("body{color:var(--ink)}")},
@@ -238,21 +238,21 @@ func TestTheStylesheetsCarryTheThemeAndAreKeptForGood(t *testing.T) {
 	w := get("/look/0123456789abcdef/admin.css")
 	if w.Code != 200 || w.Body.String() != theme.CSS(ModeAuto)+"body{color:var(--ink)}" ||
 		w.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" || w.Header().Get("Content-Type") != "text/css; charset=utf-8" {
-		t.Errorf("the staff stylesheet: %d %v", w.Code, w.Header())
+		t.Errorf("GET /look/0123456789abcdef/admin.css: status %d, headers %v, want 200, the theme followed by the file, an immutable Cache-Control and a text/css Content-Type", w.Code, w.Header())
 	}
 	if w := get("/look/0123456789abcdef/kiosk.css"); w.Code != 200 || !strings.HasSuffix(w.Body.String(), "main{color:var(--ink)}") {
-		t.Errorf("the tablet's stylesheet: %d", w.Code)
+		t.Errorf("GET /look/0123456789abcdef/kiosk.css: status %d, want 200 and a body that ends with the file", w.Code)
 	}
 	// The current theme is served under any requested name, but is not
 	// cacheable under a name other than its own.
 	theme = Presets[1].Theme
 	if w := get("/look/another/admin.css"); w.Code != 200 || !strings.Contains(w.Body.String(), "--accent:#008477;") || w.Header().Get("Cache-Control") != "no-store" {
-		t.Errorf("after a change of the theme: %d", w.Code)
+		t.Errorf("GET /look/another/admin.css after a theme change: status %d, want 200, the new theme and Cache-Control no-store", w.Code)
 	}
 	// This route serves only the two stylesheets.
 	for _, path := range []string{"/look/x/kiosk.js", "/look/x/other.css", "/look/x/", "/look/admin.css", "/look/x/..%2Fadmin.css"} {
 		if w := get(path); w.Code != 404 {
-			t.Errorf("%s: %d", path, w.Code)
+			t.Errorf("GET %s: status %d, want 404", path, w.Code)
 		}
 	}
 }
@@ -260,7 +260,7 @@ func TestTheStylesheetsCarryTheThemeAndAreKeptForGood(t *testing.T) {
 // The stylesheets define no colors of their own, so an Administrator's
 // palette applies to every rule. Only the QR code is black on white, for
 // the camera.
-func TestTheStylesheetsDrawOnlyFromTheTheme(t *testing.T) {
+func TestStylesheetsUseOnlyThemeColors(t *testing.T) {
 	t.Parallel()
 	color := regexp.MustCompile(`#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|oklch|oklab|lab|lch)\(`)
 	for _, name := range []string{"../../web/static/admin.css", "../../web/static/kiosk.css"} {
@@ -270,11 +270,11 @@ func TestTheStylesheetsDrawOnlyFromTheTheme(t *testing.T) {
 		}
 		text := string(raw)
 		if found := color.FindAllString(text, -1); len(found) != 0 {
-			t.Errorf("%s names colors of its own: %v", name, found)
+			t.Errorf("%s defines colors of its own: %v", name, found)
 		}
 		for _, token := range regexp.MustCompile(`var\(--([a-z-]+)`).FindAllStringSubmatch(text, -1) {
 			if !strings.Contains(DefaultTheme().CSS(ModeAuto), "--"+token[1]+":") && !strings.Contains(text, "--"+token[1]+":") {
-				t.Errorf("%s uses --%s, which neither the theme nor the file sets", name, token[1])
+				t.Errorf("%s uses --%s, which neither the theme nor the file defines", name, token[1])
 			}
 		}
 	}

@@ -11,7 +11,7 @@ import (
 
 // A host's answer to the US person question is stored with the expected
 // guest entry, and it becomes the answer of a guest who was not asked.
-func TestAnExpectedGuestsAnswerAhead(t *testing.T) {
+func TestCheckInUsesExpectedGuestUSPersonAnswer(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -24,7 +24,7 @@ func TestAnExpectedGuestsAnswerAhead(t *testing.T) {
 		}
 		got, err := f.ExpectedGuest(ctx, e.ID)
 		if err != nil || (got.USPerson == nil) != (answer == nil) || answer != nil && *got.USPerson != *answer {
-			t.Fatalf("%s as stored: %+v, %v", name, got, err)
+			t.Fatalf("expected guest %s read back as %+v, error %v, want the US person answer as entered", name, got, err)
 		}
 		return e
 	}
@@ -43,32 +43,32 @@ func TestAnExpectedGuestsAnswerAhead(t *testing.T) {
 	}
 	visits, err := f.Visits(ctx, Filter{})
 	if err != nil || len(visits) != 2 || visits[0].Detail.USPerson || visits[1].Detail.USPerson {
-		t.Errorf("stored: %+v, %v", visits, err)
+		t.Errorf("visits after two check-ins: %+v, error %v, want 2 visits with USPerson false", visits, err)
 	}
 
 	// A guest who was not asked is rejected when the entry has no answer,
 	// when there is no entry, or when the entry is for another name. Nothing
 	// is stored or removed.
-	for why, entry := range map[string]string{"an entry without an answer": bob.ID, "an entry that is used up": ada.ID, "another guest's entry": dee.ID, "no entry": ""} {
+	for why, entry := range map[string]string{"an entry without an answer": bob.ID, "an entry already used by a check-in": ada.ID, "another guest's entry": dee.ID, "no entry": ""} {
 		if _, err := f.CheckIn(ctx, f.kiosk, detail(3, "Bob Asked"), f.nda.ID, entry, false, t0); !errors.Is(err, ErrUnanswered) {
-			t.Errorf("%s: %v", why, err)
+			t.Errorf("check-in of a guest who was not asked, with %s: error %v, want ErrUnanswered", why, err)
 		}
 	}
 	for _, kept := range []Expected{bob, dee} {
 		if _, err := f.ExpectedGuest(ctx, kept.ID); err != nil {
-			t.Errorf("the entry of a refused check-in: %v", err)
+			t.Errorf("reading an entry after the rejected check-ins: error %v, want the entry kept", err)
 		}
 	}
 	if visits, err := f.Visits(ctx, Filter{}); err != nil || len(visits) != 2 {
-		t.Errorf("after the refusals: %+v, %v", visits, err)
+		t.Errorf("visits after the rejected check-ins: %+v, error %v, want 2 visits", visits, err)
 	}
 	// A retry of a check-in that is already stored is still treated as a
 	// retry, even though its entry has been removed.
 	if again, err := f.CheckIn(ctx, f.kiosk, detail(1, "Ada Lovelace"), f.nda.ID, ada.ID, false, t0); err != nil || !again {
-		t.Errorf("the retry: %v, %v", again, err)
+		t.Errorf("retry of a stored check-in whose entry was removed: repeat %v, error %v, want true and no error", again, err)
 	}
 	if report := f.verify(t, nil); !report.OK() {
-		t.Errorf("the record: %+v", report)
+		t.Errorf("Verify of the record: report %+v, want OK", report)
 	}
 }
 
@@ -76,7 +76,7 @@ func TestAnExpectedGuestsAnswerAhead(t *testing.T) {
 // gives none. An address the guest gives takes precedence. An entry that has
 // been removed, or that belongs to another site or another name, supplies no
 // address.
-func TestAnExpectedGuestsEmailAhead(t *testing.T) {
+func TestCheckInUsesExpectedGuestEmail(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -87,7 +87,7 @@ func TestAnExpectedGuestsEmailAhead(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got, err := f.ExpectedGuest(ctx, e.ID); err != nil || got.Email != "ahead@example.org" || got.USPerson != nil {
-			t.Fatalf("%s as stored: %+v, %v", name, got, err)
+			t.Fatalf("expected guest %s read back as %+v, error %v, want email ahead@example.org and no US person answer", name, got, err)
 		}
 		return e
 	}
@@ -104,7 +104,7 @@ func TestAnExpectedGuestsEmailAhead(t *testing.T) {
 	}{{detail(1, "Ada Lovelace"), ada.ID}, {own, cy.ID}, {detail(3, "Di Lane"), ada.ID}, {detail(4, "Ed Moses"), ""},
 		{detail(5, "Flo Other"), bea.ID}, {detail(6, "Gil Away"), away.ID}} {
 		if _, err := f.CheckIn(ctx, f.kiosk, in.detail, f.nda.ID, in.entry, true, t0); err != nil {
-			t.Fatalf("%s: %v", in.detail.Name, err)
+			t.Fatalf("check-in of %s: %v", in.detail.Name, err)
 		}
 	}
 	visits, err := f.Visits(ctx, Filter{})
@@ -114,15 +114,15 @@ func TestAnExpectedGuestsEmailAhead(t *testing.T) {
 	}
 	want := map[string]string{"Ada Lovelace": "ahead@example.org", "Cy Young": "cy@example.org", "Di Lane": "", "Ed Moses": "", "Flo Other": "", "Gil Away": ""}
 	if err != nil || !maps.Equal(emails, want) {
-		t.Errorf("stored: %v, %v", emails, err)
+		t.Errorf("emails of the stored visits by guest name: %v, error %v, want ahead@example.org for Ada Lovelace, cy@example.org for Cy Young and none for the others", emails, err)
 	}
 	// A check-in removes the entry it names at its own site, and no other
 	// entry.
 	if left, err := f.ExpectedGuests(ctx, nil); err != nil || len(left) != 1 || left[0].ID != away.ID {
-		t.Errorf("entries left: %+v, %v", left, err)
+		t.Errorf("expected guests left after the check-ins: %+v, error %v, want only the entry at PIT", left, err)
 	}
 	if report := f.verify(t, nil); !report.OK() {
-		t.Errorf("the record: %+v", report)
+		t.Errorf("Verify of the record: report %+v, want OK", report)
 	}
 }
 
@@ -135,7 +135,7 @@ func TestExpectedGuests(t *testing.T) {
 		t.Helper()
 		e, err := f.Expect(ctx, Expected{Site: site, Day: day, Name: name, Company: "Acme", Host: "Sam Host", Purpose: "Meeting", EnteredBy: "The here"}, t0)
 		if err != nil || !ValidExpectedID(e.ID) {
-			t.Fatalf("expect %s: %+v, %v", name, e, err)
+			t.Fatalf("Expect for %s: entry %+v, error %v, want an entry with a valid id", name, e, err)
 		}
 		return e
 	}
@@ -159,21 +159,21 @@ func TestExpectedGuests(t *testing.T) {
 	// The tablet's list holds its site's guests for the day, sorted by name
 	// without regard to case.
 	if got := names(f.ExpectedOn(ctx, "NYC", today)); got != "aaron Zed; Ada Lovelace; " {
-		t.Errorf("expected at NYC today: %s", got)
+		t.Errorf("expected guests at NYC today: %s, want \"aaron Zed; Ada Lovelace; \"", got)
 	}
 	// The staff list covers every site (nil), a Host's sites, or no site (an
 	// empty list).
 	if got := names(f.ExpectedGuests(ctx, nil)); got != "Yes Terday; aaron Zed; Ada Lovelace; Other Site; Tom Morrow; " {
-		t.Errorf("everyone expected: %s", got)
+		t.Errorf("expected guests at every site: %s, want \"Yes Terday; aaron Zed; Ada Lovelace; Other Site; Tom Morrow; \"", got)
 	}
 	if got := names(f.ExpectedGuests(ctx, []string{"STL"})); got != "Other Site; " {
-		t.Errorf("expected at STL: %s", got)
+		t.Errorf("expected guests at STL: %s, want \"Other Site; \"", got)
 	}
 	if got := names(f.ExpectedGuests(ctx, []string{})); got != "" {
-		t.Errorf("expected at no site: %s", got)
+		t.Errorf("expected guests for an empty list of sites: %s, want none", got)
 	}
 	if got, err := f.ExpectedGuest(ctx, ada.ID); err != nil || got.Name != "Ada Lovelace" || got.Site != "NYC" || got.Day != today || got.EnteredBy != "The here" || !got.EnteredAt.Equal(t0) {
-		t.Errorf("one guest: %+v, %v, want %+v", got, err, ada)
+		t.Errorf("ExpectedGuest for Ada Lovelace: %+v, error %v, want %+v", got, err, ada)
 	}
 
 	// A check-in that names an expected guest removes that entry.
@@ -181,7 +181,7 @@ func TestExpectedGuests(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := f.ExpectedGuest(ctx, ada.ID); !errors.Is(err, ErrNotFound) {
-		t.Errorf("the guest who checked in is still expected: %v", err)
+		t.Errorf("reading the entry of the guest who checked in: error %v, want ErrNotFound", err)
 	}
 	// A tablet does not remove an expected guest of another site. A rejected
 	// check-in removes no entry, and neither does a retry of a check-in that
@@ -190,38 +190,38 @@ func TestExpectedGuests(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := f.CheckIn(ctx, f.kiosk, detail(3, "Aaron Zed"), f.nda.ID+1, zed.ID, true, t0); !errors.Is(err, ErrStaleNDA) {
-		t.Fatalf("a check-in under another text: %v", err)
+		t.Fatalf("check-in that names an NDA version other than the current one: error %v, want ErrStaleNDA", err)
 	}
 	if again, err := f.CheckIn(ctx, f.kiosk, detail(1, "Ada Lovelace"), f.nda.ID, zed.ID, true, t0); err != nil || !again {
-		t.Fatalf("the retry: %+v, %v", again, err)
+		t.Fatalf("retry of a stored check-in that names another entry: repeat %+v, error %v, want true and no error", again, err)
 	}
 	if got := names(f.ExpectedGuests(ctx, nil)); got != "Yes Terday; aaron Zed; Other Site; Tom Morrow; " {
-		t.Errorf("still expected: %s", got)
+		t.Errorf("expected guests after the check-ins: %s, want \"Yes Terday; aaron Zed; Other Site; Tom Morrow; \"", got)
 	}
 
 	if err := f.RemoveExpected(ctx, zed.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.RemoveExpected(ctx, zed.ID); !errors.Is(err, ErrNotFound) {
-		t.Errorf("a guest removed twice: %v", err)
+		t.Errorf("removing an expected guest a second time: error %v, want ErrNotFound", err)
 	}
 
 	// After midnight the expected guests of earlier days at that site are
 	// removed, and running the job again removes nothing.
 	if n, err := f.ExpireExpected(ctx, "NYC", today); err != nil || n != 1 {
-		t.Errorf("expired: %d, %v", n, err)
+		t.Errorf("ExpireExpected for NYC: removed %d, error %v, want 1", n, err)
 	}
 	if n, err := f.ExpireExpected(ctx, "NYC", today); err != nil || n != 0 {
-		t.Errorf("expired again: %d, %v", n, err)
+		t.Errorf("second ExpireExpected for NYC: removed %d, error %v, want 0", n, err)
 	}
 	if got := names(f.ExpectedGuests(ctx, nil)); got != "Other Site; Tom Morrow; " {
-		t.Errorf("after midnight: %s", got)
+		t.Errorf("expected guests after ExpireExpected: %s, want \"Other Site; Tom Morrow; \"", got)
 	}
 
 	// Expected guests are not in the hash chain: the record holds only the
 	// published text and the two check-ins.
 	if report := f.verify(t, nil); !report.OK() || report.Events != 3 {
-		t.Errorf("the record: %+v", report)
+		t.Errorf("Verify of the record: report %+v, want OK with 3 events", report)
 	}
 }
 
@@ -237,7 +237,7 @@ func TestValidExpectedID(t *testing.T) {
 		"ABCDEFGHIJKLMNOPQRSTUVWX/.": false,
 	} {
 		if ValidExpectedID(id) != want {
-			t.Errorf("%q: %v", id, !want)
+			t.Errorf("ValidExpectedID(%q) = %v", id, !want)
 		}
 	}
 }
@@ -251,19 +251,19 @@ func TestStaffCheckOut(t *testing.T) {
 
 	staff, elsewhere := User{Role: RoleAdministrator}, User{Role: RoleHost, Sites: []string{"STL"}}
 	if err := f.StaffCheckOut(ctx, id(2), staff, left); !errors.Is(err, ErrNotFound) {
-		t.Errorf("a visit that never was: %v", err)
+		t.Errorf("staff check-out of a visit that does not exist: error %v, want ErrNotFound", err)
 	}
 	if err := f.StaffCheckOut(ctx, id(1), elsewhere, left); !errors.Is(err, ErrNotFound) {
-		t.Errorf("a visit of a site the Host does not reach: %v", err)
+		t.Errorf("staff check-out by a Host without access to the visit's site: error %v, want ErrNotFound", err)
 	}
 	if err := f.StaffCheckOut(ctx, id(1), User{Role: RoleHost, Sites: []string{"NYC"}}, left); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.StaffCheckOut(ctx, id(1), staff, left); !errors.Is(err, ErrNotOpen) {
-		t.Errorf("a visit closed twice: %v", err)
+		t.Errorf("staff check-out of a visit that is already closed: error %v, want ErrNotOpen", err)
 	}
 	if err := f.StaffCheckOut(ctx, id(1), elsewhere, left); !errors.Is(err, ErrNotFound) {
-		t.Errorf("a closed visit of a site the Host does not reach: %v", err)
+		t.Errorf("staff check-out of a closed visit by a Host without access to its site: error %v, want ErrNotFound", err)
 	}
 
 	rec, err := f.Record(ctx, id(1))
@@ -271,32 +271,32 @@ func TestStaffCheckOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	if rec.Visit.State != StateClosedByStaff || !rec.Visit.Ended.Equal(left) {
-		t.Errorf("the visit: %s, ended %s", rec.Visit.State, rec.Visit.Ended)
+		t.Errorf("visit after the staff check-out: state %s, ended %s, want closed by staff at the time of the check-out", rec.Visit.State, rec.Visit.Ended)
 	}
 	if last := rec.Events[len(rec.Events)-1]; len(rec.Events) != 2 || last.Type != visit.StaffCheckOut || last.KioskID != 0 || last.Site != "NYC" {
-		t.Errorf("the events: %+v", rec.Events)
+		t.Errorf("events of the visit: %+v, want 2, the last one a staff check-out at NYC without a kiosk", rec.Events)
 	}
 	// The visit is closed for the tablet too: it is not on the tablet's
 	// list, and the tablet cannot undo the check-out. The midnight close
 	// finds nothing left to close.
 	if list, err := f.OpenVisits(ctx, "NYC", midnight); err != nil || len(list) != 0 {
-		t.Errorf("the open list: %+v, %v", list, err)
+		t.Errorf("open visits at NYC after the staff check-out: %+v, error %v, want none", list, err)
 	}
 	if err := f.UndoCheckOut(ctx, f.kiosk, id(1), left.Add(time.Second)); !errors.Is(err, ErrUndo) {
-		t.Errorf("the tablet undid a staff check-out: %v", err)
+		t.Errorf("undo of a staff check-out from the kiosk: error %v, want ErrUndo", err)
 	}
 	if closed, err := f.AutoClose(ctx, "NYC", midnight.Add(24*time.Hour), midnight.Add(24*time.Hour)); err != nil || closed != 0 {
-		t.Errorf("closed at midnight: %d, %v", closed, err)
+		t.Errorf("AutoClose at the next midnight: closed %d, error %v, want 0", closed, err)
 	}
 	if report := f.verify(t, nil); !report.OK() || report.Events != 3 {
-		t.Errorf("the record: %+v", report)
+		t.Errorf("Verify of the record: report %+v, want OK with 3 events", report)
 	}
 }
 
 // When a Host picks one of the site's people, that person is stored with
 // the entry as they were at that time. An entry whose host is only a typed
 // name has no person.
-func TestAnExpectedGuestsPerson(t *testing.T) {
+func TestExpectStoresPickedPerson(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -310,9 +310,9 @@ func TestAnExpectedGuestsPerson(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, err := f.ExpectedGuest(ctx, with.ID); err != nil || got.Person != picked || got.Host != "Sam Host" {
-		t.Errorf("the entry with a person: %+v, %v", got, err)
+		t.Errorf("entry with a picked person read back: %+v, error %v, want the person as entered and host Sam Host", got, err)
 	}
 	if got, err := f.ExpectedGuest(ctx, without.ID); err != nil || got.Person != (Person{}) || got.Host != "Somebody Typed" {
-		t.Errorf("the entry with a name: %+v, %v", got, err)
+		t.Errorf("entry with a typed host name read back: %+v, error %v, want no person and host Somebody Typed", got, err)
 	}
 }

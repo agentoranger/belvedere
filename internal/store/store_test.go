@@ -101,7 +101,7 @@ func TestOpenTwiceMigratesOnce(t *testing.T) {
 		}
 		want, _ := loadMigrations()
 		if version != len(want) || application != ApplicationID {
-			t.Errorf("version %d, application id %#x", version, application)
+			t.Errorf("after Open: user_version %d, application_id %#x, want the number of migrations and ApplicationID", version, application)
 		}
 		if err := s.Close(); err != nil {
 			t.Fatal(err)
@@ -109,7 +109,7 @@ func TestOpenTwiceMigratesOnce(t *testing.T) {
 	}
 }
 
-func TestCheckInAndRepeat(t *testing.T) {
+func TestCheckInRetryIsIdempotent(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -119,7 +119,7 @@ func TestCheckInAndRepeat(t *testing.T) {
 		t.Fatal(err)
 	}
 	if first {
-		t.Error("the first check-in was taken for a repeat")
+		t.Error("the first check-in was reported as a repeat")
 	}
 
 	// A retry with different content, a minute later: the call reports that
@@ -130,21 +130,21 @@ func TestCheckInAndRepeat(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !repeat {
-		t.Error("the retry was not taken for a repeat")
+		t.Error("the retried check-in was not reported as a repeat")
 	}
 	record, err := f.Record(ctx, id(1))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if record.Visit.Detail.Name != "Jane Doe" || len(record.Events) != 1 {
-		t.Errorf("after the repeat: %+v, %d events", record.Visit.Detail, len(record.Events))
+		t.Errorf("after the retried check-in: details %+v, %d events, want the name Jane Doe and 1 event", record.Visit.Detail, len(record.Events))
 	}
 	if report := f.verify(t, nil); !report.OK() || report.Events != 2 {
-		t.Errorf("verify: %+v", report)
+		t.Errorf("Verify after the retried check-in: %+v, want no problems and 2 events", report)
 	}
 }
 
-func TestCheckInAgainstAReplacedNDA(t *testing.T) {
+func TestCheckInRejectsStaleNDA(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -153,14 +153,14 @@ func TestCheckInAgainstAReplacedNDA(t *testing.T) {
 	}
 	_, err := f.CheckIn(ctx, f.kiosk, detail(1, "Jane Doe"), f.nda.ID, "", true, t0)
 	if !errors.Is(err, ErrStaleNDA) {
-		t.Fatalf("got %v, want ErrStaleNDA", err)
+		t.Fatalf("check-in with a replaced NDA version: error %v, want ErrStaleNDA", err)
 	}
 	if report := f.verify(t, nil); report.Events != 2 {
-		t.Errorf("a refused check-in left %d events", report.Events)
+		t.Errorf("events after the rejected check-in: %d, want 2", report.Events)
 	}
 }
 
-func TestOpenVisitsShowOnlyTheList(t *testing.T) {
+func TestOpenVisitsListsTodayForOneSite(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -173,10 +173,10 @@ func TestOpenVisitsShowOnlyTheList(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(list) != 2 || list[0].First != "Raj" || list[0].Initial != "B" || list[1].First != "Jane" {
-		t.Fatalf("list: %+v", list)
+		t.Fatalf("OpenVisits for the site NYC since midnight: %+v, want 2 visits, Raj B first and Jane second", list)
 	}
 	if other, _ := f.OpenVisits(ctx, "PIT", midnight); len(other) != 0 {
-		t.Errorf("another site sees %d visits", len(other))
+		t.Errorf("OpenVisits for the site PIT: %d visits, want 0", len(other))
 	}
 }
 
@@ -191,35 +191,35 @@ func TestCheckOutAndUndo(t *testing.T) {
 		t.Fatal(err)
 	}
 	if list, _ := f.OpenVisits(ctx, "NYC", midnight); len(list) != 0 {
-		t.Errorf("still listed after check-out: %+v", list)
+		t.Errorf("open visits after the check-out: %+v, want none", list)
 	}
 	if err := f.CheckOut(ctx, f.kiosk, id(1), midnight, out); !errors.Is(err, ErrNotOpen) {
-		t.Errorf("a second check-out: %v", err)
+		t.Errorf("second check-out of the same visit: error %v, want ErrNotOpen", err)
 	}
 
 	other := f.kiosk
 	other.ID = 99
 	if err := f.UndoCheckOut(ctx, other, id(1), out.Add(time.Second)); !errors.Is(err, ErrUndo) {
-		t.Errorf("undo from another kiosk: %v", err)
+		t.Errorf("undo from another kiosk: error %v, want ErrUndo", err)
 	}
 	if err := f.UndoCheckOut(ctx, f.kiosk, id(1), out.Add(UndoWindow+time.Second)); !errors.Is(err, ErrUndo) {
-		t.Errorf("a late undo: %v", err)
+		t.Errorf("undo after the undo window: error %v, want ErrUndo", err)
 	}
 	if err := f.UndoCheckOut(ctx, f.kiosk, id(1), out.Add(5*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if list, _ := f.OpenVisits(ctx, "NYC", midnight); len(list) != 1 {
-		t.Errorf("not listed after undo: %+v", list)
+		t.Errorf("open visits after the undo: %+v, want 1 visit", list)
 	}
 	if err := f.UndoCheckOut(ctx, f.kiosk, id(1), out.Add(6*time.Second)); !errors.Is(err, ErrUndo) {
-		t.Errorf("an undo of an open visit: %v", err)
+		t.Errorf("undo of a visit that is open: error %v, want ErrUndo", err)
 	}
 	if report := f.verify(t, nil); !report.OK() || report.Events != 4 {
-		t.Errorf("verify: %+v", report)
+		t.Errorf("Verify after the check-out and the undo: %+v, want no problems and 4 events", report)
 	}
 }
 
-func TestCheckOutRefusesWhatTheKioskMayNotSee(t *testing.T) {
+func TestCheckOutRejectsVisitsNotListedAtKiosk(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -229,17 +229,17 @@ func TestCheckOutRefusesWhatTheKioskMayNotSee(t *testing.T) {
 	elsewhere := f.kiosk
 	elsewhere.Site = "PIT"
 	if err := f.CheckOut(ctx, elsewhere, id(1), midnight, t0); !errors.Is(err, ErrNotOpen) {
-		t.Errorf("another site's kiosk: %v", err)
+		t.Errorf("check-out by a kiosk of another site: error %v, want ErrNotOpen", err)
 	}
 	if err := f.CheckOut(ctx, f.kiosk, id(2), midnight, t0); !errors.Is(err, ErrNotOpen) {
-		t.Errorf("yesterday's visit: %v", err)
+		t.Errorf("check-out of a visit from yesterday: error %v, want ErrNotOpen", err)
 	}
 	if err := f.CheckOut(ctx, f.kiosk, id(9), midnight, t0); !errors.Is(err, ErrNotOpen) {
-		t.Errorf("an unknown visit: %v", err)
+		t.Errorf("check-out of an unknown visit: error %v, want ErrNotOpen", err)
 	}
 }
 
-func TestAutoCloseCatchesUpAndRunsTwice(t *testing.T) {
+func TestAutoCloseClosesYesterdaysOpenVisitsOnce(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -252,10 +252,10 @@ func TestAutoCloseCatchesUpAndRunsTwice(t *testing.T) {
 
 	closed, err := f.AutoClose(ctx, "NYC", midnight, t0)
 	if err != nil || closed != 1 {
-		t.Fatalf("closed %d, %v", closed, err)
+		t.Fatalf("AutoClose: closed %d visits, error %v, want 1 and no error", closed, err)
 	}
 	if closed, err = f.AutoClose(ctx, "NYC", midnight, t0); err != nil || closed != 0 {
-		t.Fatalf("a second run closed %d, %v", closed, err)
+		t.Fatalf("second AutoClose: closed %d visits, error %v, want 0 and no error", closed, err)
 	}
 	visits, err := f.Visits(ctx, Filter{})
 	if err != nil {
@@ -268,12 +268,12 @@ func TestAutoCloseCatchesUpAndRunsTwice(t *testing.T) {
 	want := map[string]State{"Open Yesterday": StateClosedBySystem, "Left Yesterday": StateCheckedOut, "Here Today": StateOpen}
 	for name, state := range want {
 		if states[name] != state {
-			t.Errorf("%s: %s, want %s", name, states[name], state)
+			t.Errorf("state of the visit of %s: %s, want %s", name, states[name], state)
 		}
 	}
 }
 
-func TestPurgeLeavesTheChainWhole(t *testing.T) {
+func TestPurgeErasesDetailsAndKeepsChainValid(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -295,25 +295,25 @@ func TestPurgeLeavesTheChainWhole(t *testing.T) {
 		return append(database, log...)
 	}
 	if !bytes.Contains(files(), []byte("Old Guest")) {
-		t.Fatal("the name is not in the files before the purge, so the test below shows nothing")
+		t.Fatal("the guest's name is not in the database files before the purge, so the check after the purge would prove nothing")
 	}
 
 	purged, err := f.Purge(ctx, t0.Add(-24*time.Hour), t0)
 	if err != nil || purged != 1 {
-		t.Fatalf("purged %d, %v", purged, err)
+		t.Fatalf("Purge: purged %d visits, error %v, want 1 and no error", purged, err)
 	}
 	if purged, err = f.Purge(ctx, t0.Add(-24*time.Hour), t0); err != nil || purged != 0 {
-		t.Fatalf("a second run purged %d, %v", purged, err)
+		t.Fatalf("second Purge: purged %d visits, error %v, want 0 and no error", purged, err)
 	}
 	record, err := f.Record(ctx, id(1))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !record.Visit.Purged || record.Visit.Detail.Name != "" || record.Visit.State != StateOpen {
-		t.Errorf("the purged visit: %+v", record.Visit)
+		t.Errorf("the purged visit: %+v, want Purged true, no name and StateOpen", record.Visit)
 	}
 	if report := f.verify(t, nil); !report.OK() {
-		t.Errorf("verify after a purge: %+v", report.Problems)
+		t.Errorf("Verify after the purge reported problems: %+v", report.Problems)
 	}
 
 	// Nothing that remains can confirm a guess at the visitor's identity. No
@@ -323,19 +323,19 @@ func TestPurgeLeavesTheChainWhole(t *testing.T) {
 	err = f.read.QueryRow(`SELECT (SELECT COUNT(*) FROM visitor_detail WHERE name = 'Old Guest')
 		+ (SELECT COUNT(*) FROM event WHERE visit_id = ? AND detail_digest IS NULL AND type = 'check_in')`, id(1)).Scan(&hits)
 	if err != nil || hits != 0 {
-		t.Errorf("hits %d, %v", hits, err)
+		t.Errorf("detail rows with the purged name plus check-in events of the visit without a detail digest: %d, error %v, want 0 and no error", hits, err)
 	}
 	if left := files(); bytes.Contains(left, []byte("Old Guest")) {
-		t.Error("the purged name is still in the database's files")
+		t.Error("the purged name is still in the database file or its write-ahead log")
 	} else if !bytes.Contains(left, []byte("New Guest")) {
-		t.Error("the visit that was not due lost its name")
+		t.Error("the name of the visit that was not due for a purge is no longer in the database files")
 	}
 }
 
 // The checkpoint after a purge waits for readers, so it runs only when one
 // is due: once after the store opens, after a purge, and again after a
 // checkpoint that a reader blocked.
-func TestTheCheckpointRunsOnlyWhenOwed(t *testing.T) {
+func TestPurgeCheckpointRunsOnlyWhenDue(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -345,11 +345,11 @@ func TestTheCheckpointRunsOnlyWhenOwed(t *testing.T) {
 		return f.owed
 	}
 	if !owed() {
-		t.Fatal("a store that was just opened owes no checkpoint")
+		t.Fatal("a store that was just opened has no checkpoint due, want one due")
 	}
 	f.checkIn(t, 1, "Old Guest", t0.Add(-48*time.Hour))
 	if _, err := f.Purge(ctx, t0.Add(-72*time.Hour), t0); err != nil || owed() {
-		t.Fatalf("the first call, with nothing to purge: owed %v, %v", owed(), err)
+		t.Fatalf("first Purge, with nothing to purge: checkpoint due %v, error %v, want false and no error", owed(), err)
 	}
 
 	// A reader that started before the purge blocks the checkpoint.
@@ -366,17 +366,17 @@ func TestTheCheckpointRunsOnlyWhenOwed(t *testing.T) {
 	}
 	purged, err := f.Purge(ctx, t0.Add(-24*time.Hour), t0)
 	if purged != 1 || err == nil || !strings.Contains(err.Error(), "a reader blocked it") || !owed() {
-		t.Fatalf("a purge behind a reader: purged %d, owed %v, %v", purged, owed(), err)
+		t.Fatalf("Purge while a reader holds a transaction open: purged %d, checkpoint due %v, error %v, want 1, true and an error that contains \"a reader blocked it\"", purged, owed(), err)
 	}
 	if err := reader.Rollback(); err != nil {
 		t.Fatal(err)
 	}
 	// The next call purges nothing and runs the missed checkpoint.
 	if purged, err := f.Purge(ctx, t0.Add(-24*time.Hour), t0); purged != 0 || err != nil || owed() {
-		t.Fatalf("the call after the reader left: purged %d, owed %v, %v", purged, owed(), err)
+		t.Fatalf("Purge after the reader finished: purged %d, checkpoint due %v, error %v, want 0, false and no error", purged, owed(), err)
 	}
 	if log, err := os.Stat(f.path + "-wal"); err != nil || log.Size() != 0 {
-		t.Errorf("the write-ahead log after the checkpoint: %v, %v", log, err)
+		t.Errorf("the write-ahead log file after the checkpoint: %v, error %v, want a size of 0 and no error", log, err)
 	}
 }
 
@@ -394,11 +394,11 @@ func TestTriggersRejectChanges(t *testing.T) {
 	for _, statement := range statements {
 		_, err := f.write.Exec(statement)
 		if err == nil || !(strings.Contains(err.Error(), "append-only") || strings.Contains(err.Error(), "written once")) {
-			t.Errorf("%s: got %v, want the trigger's refusal", statement, err)
+			t.Errorf("%s: error %v, want the trigger's error (\"append-only\" or \"written once\")", statement, err)
 		}
 	}
 	if report := f.verify(t, nil); !report.OK() {
-		t.Errorf("verify: %+v", report.Problems)
+		t.Errorf("Verify after the rejected statements reported problems: %+v", report.Problems)
 	}
 }
 
@@ -410,47 +410,47 @@ func TestVerifyDetectsForcedEdits(t *testing.T) {
 		want       string
 	}{
 		{
-			"an edited event",
+			"event edited",
 			[]string{"DROP TRIGGER event_no_update", "UPDATE event SET site = 'PIT' WHERE seq = 1"},
 			"event 1 was modified",
 		},
 		{
-			"a deleted event",
+			"event deleted",
 			[]string{"DROP TRIGGER event_no_delete", "DELETE FROM event WHERE seq = 2"},
 			"event 3 is out of sequence after event 1",
 		},
 		{
-			"an edited detail row",
+			"detail row edited",
 			[]string{"DROP TRIGGER visitor_detail_no_update", "UPDATE visitor_detail SET name = 'Someone Else' WHERE visit_id = '" + id(1) + "'"},
 			"guest details modified after check-in",
 		},
 		{
-			"a detail row deleted without a purge event",
+			"detail row deleted without a purge event",
 			[]string{"DELETE FROM visitor_detail WHERE visit_id = '" + id(1) + "'"},
 			"guest details missing without a purge event",
 		},
 		{
-			"an event whose time is no time",
+			"event with an unparseable time",
 			[]string{"DROP TRIGGER event_no_update", "UPDATE event SET at = 'never' WHERE seq = 2"},
 			"Unable to read the visit log to the end",
 		},
 		{
-			"a detail row whose salt is no salt",
+			"detail row with an invalid salt",
 			[]string{"DROP TRIGGER visitor_detail_no_update", "UPDATE visitor_detail SET salt = 'salt' WHERE visit_id = '" + id(1) + "'"},
 			"Unable to read the visit log to the end",
 		},
 		{
-			"an edited NDA text",
+			"NDA text edited",
 			[]string{"DROP TRIGGER nda_version_no_update", "UPDATE nda_version SET body = 'Tell everyone.' WHERE id = 1"},
 			"NDA version 1: text modified after publication",
 		},
 		{
-			"an NDA text put in beside the chain",
+			"NDA text inserted without a publish event",
 			[]string{olderText("Tell everyone.")},
 			"NDA version 2: no publish event",
 		},
 		{
-			"a deleted NDA text",
+			"NDA text deleted",
 			[]string{"DROP TRIGGER nda_version_no_delete", "DELETE FROM nda_version"},
 			"NDA version 1: text missing despite a publish event",
 		},
@@ -462,12 +462,12 @@ func TestVerifyDetectsForcedEdits(t *testing.T) {
 			f.checkIn(t, 2, "Raj Patel", t0)
 			f.checkIn(t, 3, "Ana Silva", t0)
 			if report := f.verify(t, nil); !report.OK() {
-				t.Fatalf("before: %+v", report.Problems)
+				t.Fatalf("Verify before the edit reported problems: %+v", report.Problems)
 			}
 			edit(t, "file:"+f.path, tt.statements...)
 			report := f.verify(t, nil)
 			if report.OK() || !strings.Contains(strings.Join(report.Problems, "\n"), tt.want) {
-				t.Errorf("got %v, want a problem with %q", report.Problems, tt.want)
+				t.Errorf("Verify after the edit: problems %v, want a problem that contains %q", report.Problems, tt.want)
 			}
 		})
 	}
@@ -477,7 +477,7 @@ func TestVerifyDetectsForcedEdits(t *testing.T) {
 // that is correctly linked into the hash chain. A second event for the same
 // NDA version's text or the same visit's details does not override the
 // first one: Verify uses the first event of each kind.
-func TestVerifyTakesTheFirstEventOfItsKind(t *testing.T) {
+func TestVerifyUsesFirstEventOfEachKind(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -502,15 +502,15 @@ func TestVerifyTakesTheFirstEventOfItsKind(t *testing.T) {
 		"Visit " + id(1) + ": duplicate check-in event",
 	} {
 		if !strings.Contains(said, want) {
-			t.Errorf("Verify says %q, and not %q", said, want)
+			t.Errorf("Verify reported %q, want a problem that contains %q", said, want)
 		}
 	}
 	if strings.Contains(said, "guest details modified after check-in") {
-		t.Errorf("the second check-in event was taken for the visit's: %q", said)
+		t.Errorf("Verify compared the visit's details with the second check-in event, not the first: %q", said)
 	}
 }
 
-func TestVerifyAgainstARecordedHead(t *testing.T) {
+func TestVerifyDetectsTruncationWithRecordedHead(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -524,7 +524,7 @@ func TestVerifyAgainstARecordedHead(t *testing.T) {
 
 	report := f.verify(t, &recorded)
 	if !report.OK() || report.Recorded == nil || !*report.Recorded {
-		t.Fatalf("the untouched chain: %+v", report)
+		t.Fatalf("Verify of the unmodified chain against the recorded head: %+v, want no problems and Recorded true", report)
 	}
 
 	// An attacker with write access to the database file truncates the chain
@@ -534,11 +534,11 @@ func TestVerifyAgainstARecordedHead(t *testing.T) {
 		"DELETE FROM event WHERE seq > 2",
 		"DELETE FROM visitor_detail WHERE visit_id <> '"+id(1)+"'")
 	if report := f.verify(t, nil); !report.OK() {
-		t.Fatalf("the shortened chain by itself: %+v", report.Problems)
+		t.Fatalf("Verify of the truncated chain without a recorded head reported problems: %+v", report.Problems)
 	}
 	report = f.verify(t, &recorded)
 	if report.OK() || *report.Recorded {
-		t.Errorf("against the recorded head: %+v", report)
+		t.Errorf("Verify of the truncated chain against the recorded head: %+v, want a problem and Recorded false", report)
 	}
 }
 
@@ -557,25 +557,25 @@ func TestRecordNDAs(t *testing.T) {
 	ctx := t.Context()
 	edit(t, "file:"+f.path, olderText("Keep it confidential."), olderText("Keep it very confidential."))
 	if report := f.verify(t, nil); !report.OK() || report.Events != 0 {
-		t.Fatalf("the record from before: %+v", report)
+		t.Fatalf("Verify before RecordNDAs: %+v, want no problems and 0 events", report)
 	}
 	for _, want := range []int{2, 0} {
 		if texts, err := f.RecordNDAs(ctx, t0); err != nil || texts != want {
-			t.Fatalf("recorded %d texts, %v, want %d", texts, err, want)
+			t.Fatalf("RecordNDAs: recorded %d texts, error %v, want %d and no error", texts, err, want)
 		}
 	}
 	if report := f.verify(t, nil); !report.OK() || report.Events != 2 {
-		t.Errorf("the record afterwards: %+v", report)
+		t.Errorf("Verify after RecordNDAs: %+v, want no problems and 2 events", report)
 	}
 
 	// A text added later outside the chain is reported as a problem, and a
 	// later start does not turn it into a published text.
 	edit(t, "file:"+f.path, olderText("Tell everyone."))
 	if texts, err := f.RecordNDAs(ctx, t0); err != nil || texts != 0 {
-		t.Errorf("recorded %d texts, %v, want none", texts, err)
+		t.Errorf("RecordNDAs after an NDA text was inserted without an event: recorded %d texts, error %v, want 0 and no error", texts, err)
 	}
 	if report := f.verify(t, nil); report.OK() || !strings.Contains(strings.Join(report.Problems, "\n"), "NDA version 3: no publish event") {
-		t.Errorf("a text beside the chain: %+v", report)
+		t.Errorf("Verify with an NDA text that has no publish event: %+v, want the problem \"NDA version 3: no publish event\"", report)
 	}
 }
 
@@ -589,24 +589,24 @@ func TestKioskEnrollment(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(code) != codeLength {
-		t.Errorf("code %q", code)
+		t.Errorf("the enrollment code %q does not have codeLength characters", code)
 	}
 	if _, err := s.Enroll(ctx, "WRONGCOD", t0); !errors.Is(err, ErrNotFound) {
-		t.Errorf("a wrong code: %v", err)
+		t.Errorf("Enroll with a wrong code: error %v, want ErrNotFound", err)
 	}
 	if _, err := s.Enroll(ctx, code, t0.Add(CodeLifetime+time.Second)); !errors.Is(err, ErrNotFound) {
-		t.Errorf("an expired code: %v", err)
+		t.Errorf("Enroll with an expired code: error %v, want ErrNotFound", err)
 	}
 	token, err := s.Enroll(ctx, " "+strings.ToLower(code)+" ", t0.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Enroll(ctx, code, t0.Add(2*time.Minute)); !errors.Is(err, ErrNotFound) {
-		t.Errorf("a code used twice: %v", err)
+		t.Errorf("Enroll with a code that was already used: error %v, want ErrNotFound", err)
 	}
 	k, err := s.KioskByToken(ctx, token)
 	if err != nil || k.Site != "NYC" || k.EnrolledAt.IsZero() {
-		t.Fatalf("kiosk %+v, %v", k, err)
+		t.Fatalf("KioskByToken after the enrollment: kiosk %+v, error %v, want the site NYC and an enrollment time", k, err)
 	}
 
 	// Only the hash of the token is stored in the database file.
@@ -615,17 +615,17 @@ func TestKioskEnrollment(t *testing.T) {
 		t.Fatal(err)
 	}
 	if stored == token || stored != hashSecret(token) {
-		t.Error("the token is stored as it is")
+		t.Error("the kiosk's token_hash is not the hash of its token")
 	}
 
 	if err := s.RevokeKiosk(ctx, k.ID, t0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.KioskByToken(ctx, token); !errors.Is(err, ErrNotFound) {
-		t.Errorf("a revoked kiosk: %v", err)
+		t.Errorf("KioskByToken for a revoked kiosk: error %v, want ErrNotFound", err)
 	}
 	if _, err := s.KioskByToken(ctx, ""); !errors.Is(err, ErrNotFound) {
-		t.Errorf("an empty token: %v", err)
+		t.Errorf("KioskByToken with an empty token: error %v, want ErrNotFound", err)
 	}
 }
 
@@ -642,24 +642,24 @@ func TestSessionsExpire(t *testing.T) {
 		t.Fatal(err)
 	}
 	if user, err := s.Session(ctx, session, t0.Add(20*time.Minute)); err != nil || user.ID != admin.ID || user.Name != "admin@example.com" {
-		t.Fatalf("user %+v, %v", user, err)
+		t.Fatalf("Session 20 minutes after sign-in: user %+v, error %v, want the user admin@example.com", user, err)
 	}
 	// The session was last used at 20 minutes, so it is still valid at 45;
 	// from then on it is idle.
 	if _, err := s.Session(ctx, session, t0.Add(45*time.Minute)); err != nil {
-		t.Errorf("a session in use expired: %v", err)
+		t.Errorf("a session that was used within its idle time expired: %v", err)
 	}
 	if _, err := s.Session(ctx, session, t0.Add(45*time.Minute+SessionIdle)); !errors.Is(err, ErrNotFound) {
-		t.Errorf("an idle session: %v", err)
+		t.Errorf("session that was idle for SessionIdle: error %v, want ErrNotFound", err)
 	}
 
 	// A watching page gets a response, but does not keep the session alive.
 	watched, _ := s.CreateSession(ctx, admin, t0)
 	if user, err := s.Watching(ctx, watched, t0.Add(20*time.Minute)); err != nil || user.ID != admin.ID {
-		t.Errorf("a watched session: %+v, %v", user, err)
+		t.Errorf("Watching 20 minutes after sign-in: user %+v, error %v, want the session's user", user, err)
 	}
 	if _, err := s.Session(ctx, watched, t0.Add(SessionIdle)); !errors.Is(err, ErrNotFound) {
-		t.Errorf("a session that was only watched outlived its idle time: %v", err)
+		t.Errorf("session that only Watching read, SessionIdle after sign-in: error %v, want ErrNotFound", err)
 	}
 
 	// A session kept busy still ends after the absolute limit.
@@ -668,11 +668,11 @@ func TestSessionsExpire(t *testing.T) {
 	for now.Sub(t0) < SessionAbsolute-SessionIdle {
 		now = now.Add(SessionIdle - time.Minute)
 		if _, err := s.Session(ctx, busy, now); err != nil {
-			t.Fatalf("at %s: %v", now.Sub(t0), err)
+			t.Fatalf("session in regular use, %s after sign-in: %v", now.Sub(t0), err)
 		}
 	}
 	if _, err := s.Session(ctx, busy, t0.Add(SessionAbsolute)); !errors.Is(err, ErrNotFound) {
-		t.Errorf("a session past the absolute limit: %v", err)
+		t.Errorf("session in regular use, SessionAbsolute after sign-in: error %v, want ErrNotFound", err)
 	}
 
 	gone, _ := s.CreateSession(ctx, admin, t0)
@@ -680,18 +680,18 @@ func TestSessionsExpire(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := s.Session(ctx, gone, t0); !errors.Is(err, ErrNotFound) {
-		t.Errorf("a deleted session: %v", err)
+		t.Errorf("Session for a deleted session: error %v, want ErrNotFound", err)
 	}
 	if err := s.ExpireSessions(ctx, t0.Add(SessionAbsolute)); err != nil {
 		t.Fatal(err)
 	}
 	var left int
 	if err := s.read.QueryRow("SELECT COUNT(*) FROM admin_session").Scan(&left); err != nil || left != 0 {
-		t.Errorf("%d sessions left, %v", left, err)
+		t.Errorf("sessions left after ExpireSessions: %d, error %v, want 0 and no error", left, err)
 	}
 }
 
-func TestSearchNarrowsToTheVisitsStillOpenOrEnded(t *testing.T) {
+func TestSearchFiltersOpenAndEndedVisits(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -705,18 +705,18 @@ func TestSearchNarrowsToTheVisitsStillOpenOrEnded(t *testing.T) {
 		filter Filter
 		want   string
 	}{
-		"open":           {Filter{Open: true}, id(2)},
-		"open, of today": {Filter{Sites: sites, From: midnight, Open: true, Limit: 6}, id(2)},
-		"ended":          {Filter{Sites: sites, Ended: true, Limit: 6}, id(1)},
+		"open":                {Filter{Open: true}, id(2)},
+		"open since midnight": {Filter{Sites: sites, From: midnight, Open: true, Limit: 6}, id(2)},
+		"ended":               {Filter{Sites: sites, Ended: true, Limit: 6}, id(1)},
 	} {
 		list, err := f.Visits(ctx, test.filter)
 		if err != nil || len(list) != 1 || list[0].ID != test.want {
-			t.Errorf("%s: %+v, %v", name, list, err)
+			t.Errorf("filter %s: visits %+v, error %v, want only the one visit that matches", name, list, err)
 		}
 	}
 }
 
-func TestSearchTreatsTheQueryAsText(t *testing.T) {
+func TestSearchTreatsQueryAsLiteralText(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -733,14 +733,14 @@ func TestSearchTreatsTheQueryAsText(t *testing.T) {
 		}
 	}
 	if list, _ := f.Visits(ctx, Filter{From: t0.Add(time.Hour)}); len(list) != 0 {
-		t.Errorf("a later range: %d visits", len(list))
+		t.Errorf("filter with From after every check-in: %d visits, want 0", len(list))
 	}
 	if list, _ := f.Visits(ctx, Filter{Site: "PIT"}); len(list) != 0 {
-		t.Errorf("another site: %d visits", len(list))
+		t.Errorf("filter for the site PIT: %d visits, want 0", len(list))
 	}
 }
 
-func TestSnapshotIsAWholeDatabase(t *testing.T) {
+func TestSnapshotOpensAndVerifies(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -756,7 +756,7 @@ func TestSnapshotIsAWholeDatabase(t *testing.T) {
 	defer copied.Close()
 	report, err := copied.Verify(ctx, nil)
 	if err != nil || !report.OK() || report.Events != 2 {
-		t.Errorf("the snapshot: %+v, %v", report, err)
+		t.Errorf("Verify of the snapshot: %+v, error %v, want no problems and 2 events", report, err)
 	}
 }
 
@@ -767,11 +767,11 @@ func TestMigrationsAreNumberedInOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(list) == 0 {
-		t.Fatal("no migrations")
+		t.Fatal("loadMigrations returned no migrations")
 	}
 	for i, m := range list {
 		if m.version != i+1 {
-			t.Errorf("%s has number %d at place %d", m.name, m.version, i+1)
+			t.Errorf("the migration %s has version %d at position %d", m.name, m.version, i+1)
 		}
 	}
 }
@@ -779,7 +779,7 @@ func TestMigrationsAreNumberedInOrder(t *testing.T) {
 // After the midnight close has scanned a site, later runs for the same
 // midnight check only the events written since. A visit that was reopened
 // in the meantime is still closed.
-func TestAutoCloseSeesWhatOpenedAgain(t *testing.T) {
+func TestAutoCloseClosesVisitReopenedAfterScan(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -789,23 +789,23 @@ func TestAutoCloseSeesWhatOpenedAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	if closed, err := f.AutoClose(ctx, "NYC", midnight, midnight); err != nil || closed != 0 {
-		t.Fatalf("with nobody on site: closed %d, %v", closed, err)
+		t.Fatalf("AutoClose with no open visit: closed %d, error %v, want 0 and no error", closed, err)
 	}
 	// The guest undoes the check-out, after midnight and after the scan.
 	if err := f.UndoCheckOut(ctx, f.kiosk, id(1), out.Add(8*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if closed, err := f.AutoClose(ctx, "NYC", midnight, midnight.Add(time.Minute)); err != nil || closed != 1 {
-		t.Fatalf("after the undo: closed %d, %v", closed, err)
+		t.Fatalf("AutoClose after the undo of the check-out: closed %d, error %v, want 1 and no error", closed, err)
 	}
 	if closed, err := f.AutoClose(ctx, "NYC", midnight, midnight.Add(2*time.Minute)); err != nil || closed != 0 {
-		t.Fatalf("a third look: closed %d, %v", closed, err)
+		t.Fatalf("third AutoClose for the same midnight: closed %d, error %v, want 0 and no error", closed, err)
 	}
 	// For the next midnight the site is scanned in full again.
 	f.checkIn(t, 2, "Stayed", midnight.Add(time.Hour))
 	next := midnight.Add(24 * time.Hour)
 	if closed, err := f.AutoClose(ctx, "NYC", next, next); err != nil || closed != 1 {
-		t.Fatalf("the next midnight: closed %d, %v", closed, err)
+		t.Fatalf("AutoClose for the next midnight: closed %d, error %v, want 1 and no error", closed, err)
 	}
 }
 
@@ -828,14 +828,14 @@ func TestTodayCounts(t *testing.T) {
 	}
 	got, err := f.Today(ctx, "NYC", midnight, day)
 	if want := (Day{Visits: 2, Open: 1, Expected: 1}); err != nil || got != want {
-		t.Errorf("today: %+v, %v, want %+v", got, err, want)
+		t.Errorf("Today for the site NYC: %+v, error %v, want %+v and no error", got, err, want)
 	}
 }
 
 // The purge reads the details once, and after that only when the oldest
 // check-in it found is due. A check-in older than that one is not missed,
 // and neither is a retention period that was shortened.
-func TestThePurgeRemembersTheOldestKept(t *testing.T) {
+func TestPurgeTracksOldestKeptCheckIn(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -844,10 +844,10 @@ func TestThePurgeRemembersTheOldestKept(t *testing.T) {
 		t.Helper()
 		purged, err := f.Purge(ctx, before, t0)
 		if err != nil || purged != want {
-			t.Errorf("purged %d, %v, want %d", purged, err, want)
+			t.Errorf("Purge: purged %d, error %v, want %d and no error", purged, err, want)
 		}
 		if f.kept != kept {
-			t.Errorf("the oldest kept is remembered as %q, want %q", f.kept, kept)
+			t.Errorf("the stored time of the oldest kept check-in after Purge: %q, want %q", f.kept, kept)
 		}
 	}
 	purge(t0.Add(-3*day), 0, "")
@@ -858,20 +858,20 @@ func TestThePurgeRemembersTheOldestKept(t *testing.T) {
 	// A check-in older than the remembered value lowers it.
 	f.checkIn(t, 3, "Older Guest", t0.Add(-4*day))
 	if f.kept != formatTime(t0.Add(-4*day)) {
-		t.Errorf("after an older check-in the oldest kept is %q", f.kept)
+		t.Errorf("the stored time of the oldest kept check-in after an older check-in: %q, want the time of that check-in", f.kept)
 	}
 	purge(t0.Add(-3*day), 1, formatTime(t0.Add(-4*day)))
 	purge(t0.Add(-3*day), 0, formatTime(t0.Add(-2*day)))
 	purge(t0.Add(-1*day), 1, formatTime(t0.Add(-2*day)))
 	purge(t0.Add(-1*day), 0, formatTime(t0))
 	if report := f.verify(t, nil); !report.OK() {
-		t.Errorf("verify after the purges: %+v", report.Problems)
+		t.Errorf("Verify after the purges reported problems: %+v", report.Problems)
 	}
 }
 
 // The two queries the scheduler runs every minute use query plans whose cost
 // does not grow with the length of the record.
-func TestTheMinuteLooksStayShort(t *testing.T) {
+func TestPerMinuteQueriesDoNotScanWholeRecord(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	plan := func(query string, args ...any) string {
@@ -894,26 +894,26 @@ func TestTheMinuteLooksStayShort(t *testing.T) {
 	// The purge starts from the details that still exist, and so does its
 	// query for the oldest of them.
 	if got := plan(purgeDue, formatTime(t0)); !strings.HasPrefix(got, "SCAN d") {
-		t.Errorf("the purge's look does not start from the details:\n%s", got)
+		t.Errorf("the query plan of purgeDue does not start from the detail rows (want the prefix \"SCAN d\"):\n%s", got)
 	}
 	// For a single MIN, SQLite reports the walk through the table as a
 	// SEARCH.
 	if got := plan(oldestKept); !strings.HasPrefix(got, "SEARCH d USING PRIMARY KEY\n") {
-		t.Errorf("the look for the oldest kept does not start from the details:\n%s", got)
+		t.Errorf("the query plan of oldestKept does not start from the detail rows (want the prefix \"SEARCH d USING PRIMARY KEY\"):\n%s", got)
 	}
 	// Once a site has been scanned, the midnight close starts from the
 	// events written since the scan.
 	got := plan(openSince, "NYC", formatTime(t0), 0)
 	if !strings.Contains(got, "SEARCH n USING INTEGER PRIMARY KEY (rowid>?)") || !strings.Contains(got, "SEARCH c USING INDEX event_check_in (visit_id=?)") {
-		t.Errorf("the close at midnight does not start from the events written since:\n%s", got)
+		t.Errorf("the query plan of openSince does not start from the events written since the last scan:\n%s", got)
 	}
-	t.Logf("purge:\n%sclose:\n%s", plan(purgeDue, formatTime(t0)), got)
+	t.Logf("query plan of purgeDue:\n%squery plan of openSince:\n%s", plan(purgeDue, formatTime(t0)), got)
 }
 
 // A search by date reads only the check-ins in its date range, with or
 // without a site. The page of the newest visits, which has no date, is read
 // from the end of the record and needs no sort.
-func TestASearchByDateReadsItsSpanAlone(t *testing.T) {
+func TestSearchQueryPlansUseCheckInIndexes(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	const day = 24 * time.Hour
@@ -944,7 +944,7 @@ func TestASearchByDateReadsItsSpanAlone(t *testing.T) {
 		"an export":  {Filter{From: t0, To: t0.Add(day)}, "SEARCH c USING INDEX event_check_in_every_site (at>? AND at<?)"},
 	} {
 		if got := plan(c.filter); !strings.Contains(got, c.want) {
-			t.Errorf("%s: the search does not start from the check-ins of its span:\n%s", name, got)
+			t.Errorf("%s: the query plan of the search by date does not read only the check-ins in its date range:\n%s", name, got)
 		}
 	}
 	// A page of the newest visits is read backward from the newest check-in,
@@ -954,14 +954,14 @@ func TestASearchByDateReadsItsSpanAlone(t *testing.T) {
 		filter Filter
 		want   string
 	}{
-		"every site":         {Filter{Limit: 51}, "SCAN c USING INDEX event_check_in_every_site"},
-		"one site":           {Filter{Site: "NYC", Limit: 51}, "SEARCH c USING INDEX event_check_in_at (site=?)"},
-		"a Host of one site": {Filter{Sites: []string{"NYC"}, Limit: 51}, "SEARCH c USING INDEX event_check_in_at (site=?)"},
-		"a Host of two":      {Filter{Sites: []string{"NYC", "LON"}, Limit: 51}, "SCAN c USING INDEX event_check_in_every_site"},
-		"one of a Host's":    {Filter{Site: "NYC", Sites: []string{"NYC", "LON"}, Limit: 51}, "SEARCH c USING INDEX event_check_in_at (site=?)"},
+		"every site":                  {Filter{Limit: 51}, "SCAN c USING INDEX event_check_in_every_site"},
+		"one site":                    {Filter{Site: "NYC", Limit: 51}, "SEARCH c USING INDEX event_check_in_at (site=?)"},
+		"Host with one site":          {Filter{Sites: []string{"NYC"}, Limit: 51}, "SEARCH c USING INDEX event_check_in_at (site=?)"},
+		"Host with two sites":         {Filter{Sites: []string{"NYC", "LON"}, Limit: 51}, "SCAN c USING INDEX event_check_in_every_site"},
+		"one site of a Host with two": {Filter{Site: "NYC", Sites: []string{"NYC", "LON"}, Limit: 51}, "SEARCH c USING INDEX event_check_in_at (site=?)"},
 	} {
 		if got := plan(c.filter); !strings.Contains(got, c.want) || strings.Contains(got, "TEMP B-TREE") {
-			t.Errorf("%s: the page of the newest visits is not read in the order of an index:\n%s", name, got)
+			t.Errorf("%s: the query plan for the page of the newest visits does not read in index order, or it sorts:\n%s", name, got)
 		}
 	}
 }
@@ -970,7 +970,7 @@ func TestASearchByDateReadsItsSpanAlone(t *testing.T) {
 // after a position in the record: check-ins, check-outs and their undos,
 // closes and purges, in order, and no events that do not belong to a visit.
 // A visit is read in its current state.
-func TestTheChangesOfVisitsAreReadInOrder(t *testing.T) {
+func TestChangesReturnsVisitEventsInOrder(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
@@ -991,10 +991,10 @@ func TestTheChangesOfVisitsAreReadInOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	if closed, err := f.AutoClose(ctx, "NYC", t0.Add(24*time.Hour), t0.Add(24*time.Hour)); err != nil || closed != 2 {
-		t.Fatalf("closed %d, %v", closed, err)
+		t.Fatalf("AutoClose: closed %d, error %v, want 2 and no error", closed, err)
 	}
 	if purged, err := f.Purge(ctx, t0.Add(-24*time.Hour), t0.Add(25*time.Hour)); err != nil || purged != 1 {
-		t.Fatalf("purged %d, %v", purged, err)
+		t.Fatalf("Purge: purged %d, error %v, want 1 and no error", purged, err)
 	}
 
 	changes, err := f.Changes(ctx, start.Seq, 100)
@@ -1004,30 +1004,30 @@ func TestTheChangesOfVisitsAreReadInOrder(t *testing.T) {
 	var got []string
 	for i, c := range changes {
 		if i > 0 && c.Seq <= changes[i-1].Seq {
-			t.Errorf("the changes are out of order: %+v", changes)
+			t.Errorf("Changes returned events out of sequence order: %+v", changes)
 		}
 		got = append(got, c.VisitID[len(c.VisitID)-1:])
 	}
 	// Two check-ins, a check-out and its undo, two closes, and a purge.
 	if !slices.Equal(got, []string{"1", "2", "2", "2", "1", "2", "1"}) && !slices.Equal(got, []string{"1", "2", "2", "2", "2", "1", "1"}) {
-		t.Errorf("the changes are of the visits %v", got)
+		t.Errorf("last digits of the visit ids of the changes: %v, want [1 2 2 2 1 2 1] or [1 2 2 2 2 1 1]", got)
 	}
 	if few, err := f.Changes(ctx, changes[1].Seq, 2); err != nil || len(few) != 2 || few[0] != changes[2] || few[1] != changes[3] {
-		t.Errorf("two changes after the second: %+v, %v", few, err)
+		t.Errorf("Changes after the second change, with a limit of 2: %+v, error %v, want the third and the fourth change", few, err)
 	}
 	if none, err := f.Changes(ctx, changes[len(changes)-1].Seq, 100); err != nil || len(none) != 0 {
-		t.Errorf("after the last change: %+v, %v", none, err)
+		t.Errorf("Changes after the last change: %+v, error %v, want none", none, err)
 	}
 
 	old, err := f.Visit(ctx, id(1))
 	if err != nil || !old.Purged || old.State != StateClosedBySystem || old.Detail.Name != "" {
-		t.Errorf("the purged visit: %+v, %v", old, err)
+		t.Errorf("Visit for the purged visit: %+v, error %v, want Purged true, StateClosedBySystem and no name", old, err)
 	}
 	fresh, err := f.Visit(ctx, id(2))
 	if err != nil || fresh.Purged || fresh.State != StateClosedBySystem || fresh.Detail.Name != "New Guest" || !fresh.Ended.Equal(t0.Add(24*time.Hour)) || fresh.KioskID != f.kiosk.ID {
-		t.Errorf("the visit that is kept: %+v, %v", fresh, err)
+		t.Errorf("Visit for the visit that was not purged: %+v, error %v, want StateClosedBySystem, the name New Guest, the time of the close as its end and the kiosk's ID", fresh, err)
 	}
 	if _, err := f.Visit(ctx, id(3)); !errors.Is(err, ErrNotFound) {
-		t.Errorf("a visit that is not there: %v", err)
+		t.Errorf("Visit for an unknown visit id: error %v, want ErrNotFound", err)
 	}
 }

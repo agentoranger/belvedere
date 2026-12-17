@@ -81,7 +81,7 @@ func TestRun(t *testing.T) {
 				last = err
 				select {
 				case err := <-done:
-					t.Fatalf("the service stopped: %v\n%s", err, logs)
+					t.Fatalf("run returned before the request succeeded: error %v, log:\n%s", err, logs)
 				case <-time.After(20 * time.Millisecond):
 				}
 				continue
@@ -90,7 +90,7 @@ func TestRun(t *testing.T) {
 			body, _ := io.ReadAll(response.Body)
 			return response.StatusCode, string(body)
 		}
-		t.Fatalf("GET %s: %v", path, last)
+		t.Fatalf("GET %s failed in each of 200 attempts, the last with: %v", path, last)
 		return 0, ""
 	}
 
@@ -111,7 +111,7 @@ func TestRun(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	if code != 200 || status.Status != "degraded" || status.Version != "v1.2.3-abc1234" || status.NDA != 0 || len(status.Alerts) != 1 || status.Alerts[0] != web.DefaultPassword {
-		t.Errorf("health: %d %+v", code, status)
+		t.Errorf("GET /healthz: status %d, body %+v; want 200, the status \"degraded\", the version v1.2.3-abc1234, NDA 0 and the default password alert as the only alert", code, status)
 	}
 	signIn, err := client.PostForm("http://visitor/admin/login", url.Values{"name": {auth.DefaultUser}, "password": {auth.DefaultPassword}})
 	if err != nil {
@@ -119,45 +119,45 @@ func TestRun(t *testing.T) {
 	}
 	signIn.Body.Close()
 	if signIn.StatusCode != http.StatusSeeOther || len(signIn.Cookies()) != 1 || signIn.Cookies()[0].Name != "__Host-admin" {
-		t.Errorf("the first account's sign-in: %d, %v", signIn.StatusCode, signIn.Cookies())
+		t.Errorf("POST /admin/login as the default account: status %d, cookies %v; want 303 and the cookie __Host-admin alone", signIn.StatusCode, signIn.Cookies())
 	}
 	if code, body := get("/"); code != 200 || !strings.Contains(body, "Enroll this tablet") {
-		t.Errorf("the kiosk page of an unknown device: %d", code)
+		t.Errorf("GET / from a device that is not enrolled: status %d; want 200 and the text \"Enroll this tablet\"", code)
 	}
 	if code, _ := get("/static/v1.2.3-abc1234/kiosk.js"); code != 200 {
-		t.Errorf("a static file: %d", code)
+		t.Errorf("GET /static/v1.2.3-abc1234/kiosk.js: status %d, want 200", code)
 	}
 	if code, _ := get("/admin/visits"); code != http.StatusSeeOther {
-		t.Errorf("an admin page without a session: %d", code)
+		t.Errorf("GET /admin/visits without a session: status %d, want 303", code)
 	}
 	if info, err := os.Stat(p.socket); err != nil || info.Mode().Perm() != 0o660 {
-		t.Errorf("the socket: %v, %v", info, err)
+		t.Errorf("the socket file: info %v, error %v; want mode 660", info, err)
 	}
 
 	cancel()
 	select {
 	case err := <-done:
 		if err != nil {
-			t.Errorf("shutdown: %v", err)
+			t.Errorf("run returned an error at shutdown: %v", err)
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("the service did not shut down")
+		t.Fatal("the service did not shut down within 10 seconds")
 	}
 	for _, want := range []string{`"msg":"serving"`, `"msg":"chain head"`, `"msg":"shutting down"`, `the first account was created with the default password`} {
 		if !strings.Contains(logs.String(), want) {
-			t.Errorf("the log lacks %s: %s", want, logs)
+			t.Errorf("the log does not contain %s: %s", want, logs)
 		}
 	}
 	// A clean shutdown leaves no write-ahead log behind to be replayed.
 	if info, err := os.Stat(filepath.Join(dir, "visitor.db-wal")); err == nil && info.Size() != 0 {
-		t.Errorf("the write-ahead log holds %d bytes after a clean shutdown", info.Size())
+		t.Errorf("visitor.db-wal is %d bytes after a clean shutdown, want 0", info.Size())
 	}
 }
 
 // The settings file only seeds the settings: a value in it that cannot be
 // accepted is logged and does not prevent startup, and it never overwrites
 // a setting saved by an Administrator.
-func TestRunTakesTheSettingsFileOnceAndStartsWithoutIt(t *testing.T) {
+func TestRunSeedsSettingsFromFileWithoutOverwriting(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	p := paths{socket: filepath.Join(dir, "visitor.sock"), data: dir, answers: dir, passwords: auth.Passwords{Rounds: 1000}}
@@ -173,13 +173,13 @@ func TestRunTakesTheSettingsFileOnceAndStartsWithoutIt(t *testing.T) {
 			}
 			select {
 			case err := <-done:
-				t.Fatalf("the service stopped: %v\n%s", err, logs)
+				t.Fatalf("run returned before the service logged \"serving\": error %v, log:\n%s", err, logs)
 			case <-time.After(20 * time.Millisecond):
 			}
 		}
 		cancel()
 		if err := <-done; err != nil {
-			t.Fatalf("shutdown: %v", err)
+			t.Fatalf("run returned an error at shutdown: %v", err)
 		}
 		return logs.String()
 	}
@@ -203,10 +203,10 @@ func TestRunTakesTheSettingsFileOnceAndStartsWithoutIt(t *testing.T) {
 
 	// No settings file at all: the service serves with nothing set.
 	if logs := start(nil); strings.Contains(logs, "settings file") {
-		t.Errorf("a start without a settings file spoke of one: %s", logs)
+		t.Errorf("the log of a startup without a settings file mentions \"settings file\": %s", logs)
 	}
 	if sites, values := stored(); sites != 0 || len(values) != 0 {
-		t.Errorf("a start without a settings file set %d sites and %v", sites, values)
+		t.Errorf("a startup without a settings file stored %d sites and the settings %v, want none", sites, values)
 	}
 
 	// A file with one invalid value: the others are accepted, and the log
@@ -218,17 +218,17 @@ func TestRunTakesTheSettingsFileOnceAndStartsWithoutIt(t *testing.T) {
 	wrong["VISITOR_BASE_URL"] = "http://visitor.example.com"
 	logs := start(wrong)
 	if !strings.Contains(logs, "VISITOR_BASE_URL") || !strings.Contains(logs, "a value in the settings file was rejected") || !strings.Contains(logs, "settings imported from the settings file") {
-		t.Errorf("the log of a start with a wrong address: %s", logs)
+		t.Errorf("the log of a startup with an invalid VISITOR_BASE_URL lacks \"VISITOR_BASE_URL\", \"a value in the settings file was rejected\" or \"settings imported from the settings file\": %s", logs)
 	}
 	if sites, values := stored(); sites != 2 || values["retention_days"] != "365" || values["address"] != "" {
-		t.Errorf("taken from the file: %d sites and %v", sites, values)
+		t.Errorf("imported from a settings file with an invalid VISITOR_BASE_URL: %d sites and the settings %v; want 2 sites, retention_days 365 and no address", sites, values)
 	}
 
 	// Saved settings stay: another file changes only the address, which was
 	// not set.
 	start(map[string]string{"VISITOR_BASE_URL": "https://visitor.example.com", "VISITOR_SITES": "LAX=America/Los_Angeles", "VISITOR_RETENTION_DAYS": "30"})
 	if sites, values := stored(); sites != 2 || values["retention_days"] != "365" || values["address"] != "https://visitor.example.com" {
-		t.Errorf("after a second file: %d sites and %v", sites, values)
+		t.Errorf("after a startup with a second settings file: %d sites and the settings %v; want 2 sites, retention_days 365 and the address https://visitor.example.com", sites, values)
 	}
 
 	// A retention period that an Administrator cleared does not come back at
@@ -244,17 +244,17 @@ func TestRunTakesTheSettingsFileOnceAndStartsWithoutIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	if logs := start(seed); strings.Contains(logs, "settings imported from the settings file") {
-		t.Errorf("a start after the retention period was cleared took from the file: %s", logs)
+		t.Errorf("a startup after the retention period was cleared imported settings from the settings file: %s", logs)
 	}
 	if _, values := stored(); values["retention_days"] != "" {
-		t.Errorf("the cleared retention period came back: %v", values)
+		t.Errorf("the cleared retention period was set again from the settings file: %v", values)
 	}
 }
 
 // A restore or a reset that an Administrator staged is put in place at the
 // next startup, before anything is served, and the log names the
 // Administrator and both chain heads.
-func TestRunReplacesTheDatabaseAtStartup(t *testing.T) {
+func TestRunAppliesStagedResetAtStartup(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	p := paths{socket: filepath.Join(dir, "visitor.sock"), data: dir, answers: dir, passwords: auth.Passwords{Rounds: 1000}}
@@ -291,13 +291,13 @@ func TestRunReplacesTheDatabaseAtStartup(t *testing.T) {
 		}
 		select {
 		case err := <-done:
-			t.Fatalf("the service stopped: %v\n%s", err, logs)
+			t.Fatalf("run returned before the service logged \"serving\": error %v, log:\n%s", err, logs)
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
 	cancel()
 	if err := <-done; err != nil {
-		t.Fatalf("shutdown: %v", err)
+		t.Fatalf("run returned an error at shutdown: %v", err)
 	}
 
 	for _, want := range []string{
@@ -306,7 +306,7 @@ func TestRunReplacesTheDatabaseAtStartup(t *testing.T) {
 		`"msg":"serving","version":"v1.2.3-abc1234"`, `"events":1`,
 	} {
 		if !strings.Contains(logs.String(), want) {
-			t.Errorf("the log lacks %s:\n%s", want, logs)
+			t.Errorf("the log does not contain %s:\n%s", want, logs)
 		}
 	}
 	// The replaced database is kept next to the new one, and the backups
@@ -317,19 +317,19 @@ func TestRunReplacesTheDatabaseAtStartup(t *testing.T) {
 			t.Fatal(err)
 		}
 		if mode != 0 && info.Mode().Perm() != mode {
-			t.Errorf("%s has mode %o", name, info.Mode().Perm())
+			t.Errorf("%s has the wrong mode %o", name, info.Mode().Perm())
 		}
 	}
 	for _, name := range []string{"pending.db", "pending.json"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
-			t.Errorf("%s is still there", name)
+			t.Errorf("%s still exists after the staged reset was applied", name)
 		}
 	}
 }
 
 // A record that cannot be read to the end does not prevent startup: the
 // service serves and reports that the record failed verification.
-func TestRunStartsOnARecordThatCannotBeRead(t *testing.T) {
+func TestRunStartsWithUnreadableRecord(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	p := paths{socket: filepath.Join(dir, "visitor.sock"), data: dir, answers: dir, passwords: auth.Passwords{Rounds: 1000}}
@@ -364,24 +364,24 @@ func TestRunStartsOnARecordThatCannotBeRead(t *testing.T) {
 		}
 		select {
 		case err := <-done:
-			t.Fatalf("the service stopped: %v\n%s", err, logs)
+			t.Fatalf("run returned before the service logged \"serving\": error %v, log:\n%s", err, logs)
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
 	cancel()
 	if err := <-done; err != nil {
-		t.Fatalf("shutdown: %v", err)
+		t.Fatalf("run returned an error at shutdown: %v", err)
 	}
 	for _, want := range []string{`"msg":"the visit log failed verification at startup"`, "Unable to read the visit log to the end", `"msg":"serving"`} {
 		if !strings.Contains(logs.String(), want) {
-			t.Errorf("the log lacks %s:\n%s", want, logs)
+			t.Errorf("the log does not contain %s:\n%s", want, logs)
 		}
 	}
 }
 
 // The first account is created once, for a database with no user, and a
 // file that root creates in the data directory resets it.
-func TestTheFirstAccountAndTheWayBackIn(t *testing.T) {
+func TestFirstUserCreatesAndResetsDefaultAccount(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
@@ -412,7 +412,7 @@ func TestTheFirstAccountAndTheWayBackIn(t *testing.T) {
 
 	first := start()
 	if !first.Administrator() || !first.MustChange || !passwords.Check(first.Password, auth.DefaultPassword) {
-		t.Fatalf("the first account: %+v", first)
+		t.Fatalf("the default account after the first startup: %+v; want an Administrator with the default password who must change it", first)
 	}
 	// The account sets a password and a second factor; the reset below
 	// removes both.
@@ -424,10 +424,10 @@ func TestTheFirstAccountAndTheWayBackIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	if again := start(); again.Password != own || again.MustChange {
-		t.Fatalf("a second start changed the account: %+v", again)
+		t.Fatalf("a second startup changed the account: %+v; want the password it set and no required password change", again)
 	}
 	if strings.Count(logs.String(), "the first account was created") != 1 {
-		t.Errorf("the log: %s", logs)
+		t.Errorf("the log does not contain \"the first account was created\" exactly once: %s", logs)
 	}
 
 	if err := os.WriteFile(filepath.Join(dir, resetFile), nil, 0o600); err != nil {
@@ -435,19 +435,19 @@ func TestTheFirstAccountAndTheWayBackIn(t *testing.T) {
 	}
 	back := start()
 	if back.ID != first.ID || !back.MustChange || back.Disabled || back.TOTPKey != nil || !passwords.Check(back.Password, auth.DefaultPassword) {
-		t.Errorf("the account put back: %+v", back)
+		t.Errorf("the account after a startup with the reset file: %+v; want the same ID, the default password, a required password change, not disabled and no TOTP key", back)
 	}
 	if _, err := os.Stat(filepath.Join(dir, resetFile)); !os.IsNotExist(err) {
-		t.Errorf("the file is still there: %v", err)
+		t.Errorf("the reset file was not deleted: os.Stat returned %v", err)
 	}
 	if !strings.Contains(logs.String(), "reset to its default password") {
-		t.Errorf("the log: %s", logs)
+		t.Errorf("the log does not contain \"reset to its default password\": %s", logs)
 	}
 	// The reset happens once, not at every later startup.
 	if err := db.SetUserPassword(ctx, first.ID, own, false, ""); err != nil {
 		t.Fatal(err)
 	}
 	if again := start(); again.Password != own {
-		t.Error("the account was put back a second time")
+		t.Error("the account was reset a second time, at a startup without the reset file")
 	}
 }
