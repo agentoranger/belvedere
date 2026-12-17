@@ -313,3 +313,37 @@ func TestNoPlaceholderDependsOnThePageData(t *testing.T) {
 		}
 	}
 }
+
+// Where a page explains two or more of its buttons by name, the
+// explanations are a table with the name on the left, as on every other
+// page, and not one paragraph per button that starts with the button's text.
+func TestButtonsAreExplainedInATableAndNotInParagraphs(t *testing.T) {
+	t.Parallel()
+	pages, err := fs.Glob(Files, "templates/admin_*.html")
+	if err != nil || len(pages) < 20 {
+		t.Fatalf("files that match templates/admin_*.html: %v, error %v, want at least 20", pages, err)
+	}
+	button := regexp.MustCompile(`<span>([^<{]+)</span></(?:button|a)>`)
+	buttons := 0
+	for _, page := range pages {
+		text, err := Files.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var explained []string
+		for _, match := range button.FindAllSubmatch(text, -1) {
+			buttons++
+			name := string(match[1])
+			sentence := regexp.MustCompile(`<p(?: class="note")?>` + regexp.QuoteMeta(name) + ` [a-z]`)
+			if sentence.Match(text) && !slices.Contains(explained, name) {
+				explained = append(explained, name)
+			}
+		}
+		if len(explained) > 1 {
+			t.Errorf("%s explains the buttons %q in a paragraph each, want one table (dl) with each button's name as the term", page, explained)
+		}
+	}
+	if buttons < 40 {
+		t.Errorf("found %d buttons with a text in the staff templates, want at least 40: the test no longer recognizes them", buttons)
+	}
+}

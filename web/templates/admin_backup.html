@@ -18,12 +18,14 @@
 
 <section class="card">
 <h2>Manual Backup</h2>
-<p class="note">Back up now runs the scheduled backup immediately.</p>
-<p class="note">Download snapshot creates a snapshot and downloads it.</p>
 <div class="filters">
   <form method="post" action="/admin/backup/run"><button class="primary">{{icon "backup"}}<span>Back up now</span></button></form>
   <a class="button" href="/admin/backup/download">{{icon "download"}}<span>Download snapshot</span></a>
 </div>
+<dl>
+  <dt>Back up now</dt><dd>Runs the scheduled backup immediately.</dd>
+  <dt>Download snapshot</dt><dd>Creates a snapshot and downloads it.</dd>
+</dl>
 </section>
 </div>
 
