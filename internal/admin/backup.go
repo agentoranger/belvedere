@@ -217,8 +217,9 @@ func (h *Handler) replaced(w http.ResponseWriter, r *http.Request, user store.Us
 	var tooLarge *http.MaxBytesError
 	switch {
 	case errors.As(err, &refused):
-		declined(r, string(refused))
-		h.reply(w, r, http.StatusUnprocessableEntity, "backup", user, h.backupData(r), "Database not restored. "+string(refused))
+		problem := "Database not restored. " + string(refused)
+		declined(r, problem)
+		h.reply(w, r, http.StatusUnprocessableEntity, "backup", user, h.backupData(r), problem)
 	case errors.As(err, &tooLarge):
 		problem := "Database not restored. The file exceeds the maximum size of 64 MB."
 		declined(r, problem)

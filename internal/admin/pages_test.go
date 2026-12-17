@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/ldaptest"
+	"github.com/agentoranger/belvedere/internal/media"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/visit"
 )
@@ -349,6 +351,25 @@ func TestRejectedFormNamesItsReasonInTheLog(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 	const opens = `<p class="problem" role="alert">`
+	refused := func(what string, code int, send func() *httptest.ResponseRecorder) {
+		t.Helper()
+		before := f.logs.Len()
+		w := send()
+		_, notice, shown := strings.Cut(w.Body.String(), opens)
+		notice, _, _ = strings.Cut(notice, "<")
+		notice = html.UnescapeString(strings.TrimSpace(notice))
+		if w.Code != code || !shown || notice == "" {
+			t.Errorf("%s: status %d and the notice %q, want %d and a notice", what, w.Code, notice, code)
+			return
+		}
+		reason, err := json.Marshal(notice)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if logged := f.logs.String()[before:]; !strings.Contains(logged, `"refused":`+string(reason)) {
+			t.Errorf("%s: the log lacks the \"refused\" field with the notice %q: %s", what, notice, logged)
+		}
+	}
 	for _, test := range []struct {
 		what, method, target string
 		form                 url.Values
@@ -370,24 +391,21 @@ func TestRejectedFormNamesItsReasonInTheLog(t *testing.T) {
 		{"a verification without a hash", "POST", "/admin/verify", url.Values{"seq": {"1"}}, 400},
 		{"a test email while email is disabled", "POST", "/admin/notifications/test", url.Values{"to": {"sam@example.com"}}, 400},
 		{"a reset without its confirmation", "POST", "/admin/backup/reset", url.Values{"confirm": {"no"}}, 400},
+		{"a site that has a registered kiosk", "POST", "/admin/sites/NYC/remove", nil, 409},
+		{"a busy timeout of 61 seconds", "POST", "/admin/database", url.Values{"synchronous": {"FULL"}, "cache": {"2"}, "busy": {"61"}, "checkpoint": {"1000"}}, 400},
+		{"a certificate form without an upload", "POST", CertificatePath, url.Values{}, 400},
 	} {
-		before := f.logs.Len()
-		w := f.request(test.method, test.target, session, test.form)
-		_, notice, shown := strings.Cut(w.Body.String(), opens)
-		notice, _, _ = strings.Cut(notice, "<")
-		notice = html.UnescapeString(strings.TrimSpace(notice))
-		if w.Code != test.code || !shown || notice == "" {
-			t.Errorf("%s: status %d and the notice %q, want %d and a notice", test.what, w.Code, notice, test.code)
-			continue
-		}
-		reason, err := json.Marshal(notice)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if logged := f.logs.String()[before:]; !strings.Contains(logged, `"refused":`+string(reason)) {
-			t.Errorf("%s: the log lacks the \"refused\" field with the notice %q: %s", test.what, notice, logged)
-		}
+		refused(test.what, test.code, func() *httptest.ResponseRecorder { return f.request(test.method, test.target, session, test.form) })
 	}
+	// An upload that is refused is logged the same way, whatever status
+	// code the page answers with.
+	refused("a logo that is no picture", 400, func() *httptest.ResponseRecorder { return f.sendMedia(session, media.Logo, []byte("no picture")) })
+	refused("a restore from a file that is no database", 422, func() *httptest.ResponseRecorder {
+		return f.upload(session, host, bytes.Repeat([]byte("no database "), 500))
+	})
+	refused("a restore from a file over the size limit", 413, func() *httptest.ResponseRecorder {
+		return f.upload(session, host, make([]byte, 2<<20))
+	})
 
 	// The export answers with a message page, and its reason is logged the
 	// same way.
