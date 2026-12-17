@@ -426,12 +426,13 @@ func TestSaveValidatesSharePointList(t *testing.T) {
 	}
 	// A column of the wrong type is reported with its required type.
 	err := f.audit.Save(ctx, Settings{SharePoint: SharePoint{On: true, Site: desk, List: "Guests"}})
-	if problem, _ := errors.AsType[Problem](err); !strings.Contains(string(problem), "VisitEnded (wrong type, must be Date and time)") || strings.Contains(string(problem), "VisitSite") {
-		t.Errorf("saving a list that has a column of the wrong type: error %v, want \"VisitEnded (wrong type, must be Date and time)\" and no mention of VisitSite", err)
+	if problem, is := errors.AsType[Problem](err); !is || !strings.Contains(string(problem), "VisitEnded (wrong type, must be Date and time)") || strings.Contains(string(problem), "VisitSite") {
+		t.Errorf("saving a list that has a column of the wrong type: error %v, want a Problem with \"VisitEnded (wrong type, must be Date and time)\" and no mention of VisitSite", err)
 	}
 	f.provider.Down = true
-	if problem, _ := errors.AsType[Problem](f.audit.Save(ctx, Settings{SharePoint: SharePoint{On: true, Site: desk, List: "Visitor Log"}})); !strings.HasPrefix(string(problem), "SharePoint: Microsoft 365 did not respond.") {
-		t.Errorf("saving while SharePoint is unavailable: problem %v, want \"SharePoint: Microsoft 365 did not respond.\"", problem)
+	err = f.audit.Save(ctx, Settings{SharePoint: SharePoint{On: true, Site: desk, List: "Visitor Log"}})
+	if problem, is := errors.AsType[Problem](err); !is || !strings.HasPrefix(string(problem), "SharePoint: Microsoft 365 did not respond.") {
+		t.Errorf("saving while SharePoint is unavailable: error %v, want a Problem that starts with \"SharePoint: Microsoft 365 did not respond.\"", err)
 	}
 	f.provider.Down = false
 	if f.audit.Settings() != (Settings{}) {
@@ -470,8 +471,9 @@ func TestSaveValidatesSharePointList(t *testing.T) {
 		t.Errorf("Find for the list as it was stored: %v", err)
 	}
 	delete(f.list.Columns, "KioskID")
-	if problem, _ := errors.AsType[Problem](f.audit.Find(ctx)); !strings.Contains(string(problem), "Missing or invalid columns (internal names): KioskID (Number).") {
-		t.Errorf("Find for a list that lost a column: problem %v, want \"Missing or invalid columns (internal names): KioskID (Number).\"", problem)
+	err = f.audit.Find(ctx)
+	if problem, is := errors.AsType[Problem](err); !is || !strings.Contains(string(problem), "Missing or invalid columns (internal names): KioskID (Number).") {
+		t.Errorf("Find for a list that lost a column: error %v, want a Problem with \"Missing or invalid columns (internal names): KioskID (Number).\"", err)
 	}
 	f.list.Columns["KioskID"] = oidctest.NumberColumn
 	f.list.Name = "visitor log"

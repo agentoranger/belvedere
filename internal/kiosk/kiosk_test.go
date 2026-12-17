@@ -245,7 +245,10 @@ func TestEnrollmentRateLimitPerAddress(t *testing.T) {
 			t.Fatalf("a wrong code within the rate limit: redirect to %q, want \"/?enroll=failed\"", w.Header().Get("Location"))
 		}
 	}
-	_, code, _ := f.store.CreateKiosk(t.Context(), "NYC", "Side door", f.now)
+	_, code, err := f.store.CreateKiosk(t.Context(), "NYC", "Side door", f.now)
+	if err != nil {
+		t.Fatalf("CreateKiosk for the kiosk \"Side door\": %v", err)
+	}
 	if w := f.post("/enroll", "", url.Values{"code": {code}}); w.Header().Get("Location") != "/?enroll=wait" || len(w.Result().Cookies()) != 0 {
 		t.Errorf("the sixth attempt from one address, with a valid code: redirect to %q, want \"/?enroll=wait\" and no cookie", w.Header().Get("Location"))
 	}
@@ -377,10 +380,12 @@ func TestCheckInRejectsInvalidRequests(t *testing.T) {
 		w := f.send("PUT", tt.path, f.token, tt.body)
 		got := reason(t, w)
 		if w.Code != tt.code || got.Error != tt.reason || got.Field != tt.field {
-			t.Errorf("check-in with %s: status %d, error body %+v", tt.name, w.Code, got)
+			t.Errorf("check-in with %s: status %d, error body %+v; want status %d, the error %q and the field %q", tt.name, w.Code, got, tt.code, tt.reason, tt.field)
 		}
 	}
-	if report, _ := f.store.Verify(t.Context(), nil); report.Events != 1 {
+	if report, err := f.store.Verify(t.Context(), nil); err != nil {
+		t.Fatalf("Verify after the rejected check-ins: %v", err)
+	} else if report.Events != 1 {
 		t.Errorf("the record has %d events after the rejected check-ins, want 1", report.Events)
 	}
 }
@@ -597,7 +602,7 @@ func TestEveryResponseHasSecurityHeaders(t *testing.T) {
 	for name, w := range answers {
 		for header, value := range want {
 			if got := w.Header().Get(header); got != value {
-				t.Errorf("%s: the %s header is %q", name, header, got)
+				t.Errorf("%s: the %s header is %q, want %q", name, header, got, value)
 			}
 		}
 		io.Copy(io.Discard, w.Body)

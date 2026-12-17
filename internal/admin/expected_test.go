@@ -79,7 +79,7 @@ func TestExpectedGuestUSPersonAnswer(t *testing.T) {
 			got = map[bool]string{true: "yes", false: "no"}[*e.USPerson]
 		}
 		if got != answers[e.Name] {
-			t.Errorf("guest %s: the stored US person answer is %q, not the submitted answer", e.Name, got)
+			t.Errorf("guest %s: the stored US person answer is %q, want the submitted answer %q", e.Name, got, answers[e.Name])
 		}
 	}
 	page := f.request("GET", "/admin/expected", here, nil).Body.String()

@@ -101,7 +101,7 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 	} {
 		w := f.sendMedia(session, test.slot, test.file)
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), test.want) {
-			t.Errorf("uploading an invalid file (expected message: %s): status %d; want 400 and the message", test.want, w.Code)
+			t.Errorf("uploading an invalid file to the slot %q: status %d, body %s; want 400 and the message %q", test.slot, w.Code, w.Body, test.want)
 		}
 	}
 	if now := f.settings.Get().Media; now.Logo.URL() != address[1] || now.LogoDark.URL() != "" || now.Background.URL() != "" {
@@ -115,15 +115,17 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 	w = f.sendBackground(session, "none", "#000000", video)
 	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, `<video src="/media/background-`) || !strings.Contains(body, "Background uploaded.") ||
 		strings.Count(body, "<button") != strings.Count(page, "<button")+1 || f.settings.Get().Background != settings.BackgroundMedia {
-		t.Errorf("uploading a video as the background: status %d; want 200, a video element, \"Background uploaded.\", one more button on the page, and the background set to the file", w.Code)
+		t.Errorf("uploading a video as the background: status %d, %d buttons on the page (%d before the upload), background setting %q, body %s; want 200, a video element, \"Background uploaded.\", one more button on the page, and the background set to the file",
+			w.Code, strings.Count(body, "<button"), strings.Count(page, "<button"), f.settings.Get().Background, body)
 	}
 	// Without a file the same form saves the choice, and the stored file is
 	// kept.
 	if w := f.sendBackground(session, "none", "", nil); w.Code != http.StatusOK || f.settings.Get().Background != settings.BackgroundNone || !f.settings.Get().Media.Background.Video {
-		t.Errorf("saving the choice of no background without a file: status %d; want 200, the background set to none, and the stored video kept", w.Code)
+		t.Errorf("saving the choice of no background without a file: status %d, background setting %q, stored file is a video: %v; want 200, the background set to none, and the stored video kept",
+			w.Code, f.settings.Get().Background, f.settings.Get().Media.Background.Video)
 	}
 	if w := f.sendBackground(session, "media", "", nil); w.Code != http.StatusOK || f.settings.Get().Background != settings.BackgroundMedia {
-		t.Errorf("saving the choice of the stored file without a new file: status %d; want 200 and the background set to the file", w.Code)
+		t.Errorf("saving the choice of the stored file without a new file: status %d, background setting %q; want 200 and the background set to the file", w.Code, f.settings.Get().Background)
 	}
 	// A truncated multipart body comes from the browser, and the page shows
 	// a plain error message.
@@ -134,7 +136,7 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 			r.Header.Set("Content-Type", "multipart/form-data; boundary=x")
 		})
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "The upload was incomplete.") {
-			t.Errorf("posting a truncated multipart body to %s: status %d; want 400 and \"The upload was incomplete.\"", path, w.Code)
+			t.Errorf("posting a truncated multipart body to %s: status %d, body %s; want 400 and \"The upload was incomplete.\"", path, w.Code, w.Body)
 		}
 	}
 	// An upload over the route's size limit gets a plain error message.
@@ -149,21 +151,21 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 	w = f.request("POST", "/admin/appearance/background", session, url.Values{"background": {"color"}, "color": {"#3355aa"}})
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `value="color" checked> Solid color <input type="color" name="color" value="#3355AA"`) ||
 		f.settings.Get().Background != settings.BackgroundColor {
-		t.Errorf("selecting a solid color as the background: status %d; want 200, the color #3355AA in the form, and the background set to the color", w.Code)
+		t.Errorf("selecting a solid color as the background: status %d, background setting %q, body %s; want 200, the color #3355AA in the form, and the background set to the color", w.Code, f.settings.Get().Background, w.Body)
 	}
 	for _, form := range []url.Values{{"background": {"color"}, "color": {"red;}"}}, {"background": {"plaid"}}, {}} {
 		if w := f.request("POST", "/admin/appearance/background", session, form); w.Code != http.StatusBadRequest || f.settings.Get().Backdrop != "#3355AA" {
-			t.Errorf("posting the invalid background form %v: status %d; want 400 and the backdrop color still #3355AA", form, w.Code)
+			t.Errorf("posting the invalid background form %v: status %d, backdrop color %q; want 400 and the backdrop color still #3355AA", form, w.Code, f.settings.Get().Backdrop)
 		}
 	}
 	if w := f.request("POST", "/admin/appearance/background", session, url.Values{"background": {"media"}}); w.Code != http.StatusOK || f.settings.Get().Background != settings.BackgroundMedia {
-		t.Errorf("selecting the stored file as the background again: status %d; want 200 and the background set to the file", w.Code)
+		t.Errorf("selecting the stored file as the background again: status %d, background setting %q; want 200 and the background set to the file", w.Code, f.settings.Get().Background)
 	}
 
 	// A removed logo disappears from the page, and its URL returns 404.
 	w = f.request("POST", "/admin/appearance/media/remove", session, url.Values{"slot": {media.Logo}})
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "File removed.") || strings.Contains(w.Body.String(), address[1]) {
-		t.Errorf("removing the logo: status %d; want 200, \"File removed.\" and no logo URL on the page", w.Code)
+		t.Errorf("removing the logo: status %d, body %s; want 200, \"File removed.\" and no logo URL (%s) on the page", w.Code, w.Body, address[1])
 	}
 	if f.request("GET", address[1], nil, nil).Code != http.StatusNotFound || !f.settings.Get().Media.Background.Video {
 		t.Error("the URL of the removed logo does not return 404, or the background video was removed with the logo")

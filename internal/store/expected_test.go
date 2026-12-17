@@ -236,8 +236,8 @@ func TestValidExpectedID(t *testing.T) {
 		"ABCDEFGHIJKLMNOPQRSTUVWXY1": false,
 		"ABCDEFGHIJKLMNOPQRSTUVWX/.": false,
 	} {
-		if ValidExpectedID(id) != want {
-			t.Errorf("ValidExpectedID(%q) = %v", id, !want)
+		if got := ValidExpectedID(id); got != want {
+			t.Errorf("ValidExpectedID(%q) = %v, want %v", id, got, want)
 		}
 	}
 }

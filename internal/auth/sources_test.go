@@ -125,7 +125,7 @@ func TestSourcesStartOffAndPersistSavedSettings(t *testing.T) {
 	}
 	s = sourcesIn(t, dir, true)
 	if err := s.Save(on, ""); err != nil || !s.Registered() {
-		t.Fatal(err)
+		t.Fatalf("Save with Entra ID on and an app registration: error %v, Registered %v; want no error and Registered true", err, s.Registered())
 	}
 	// The Hosts group is optional. Without it, no Entra ID user is a Host.
 	alone := on

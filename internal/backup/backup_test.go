@@ -135,8 +135,23 @@ func TestNewInstallDefaultsAndNotice(t *testing.T) {
 	if got := f.Settings(); got != want {
 		t.Errorf("the settings of a new install are not the defaults: %+v", got)
 	}
-	if f.Due(start) || f.Failed() || !f.Last().At.IsZero() || f.PublicKey() != "" || f.HostKeys() != nil || f.HasPassword() {
-		t.Error("a new install has a backup due, a failed backup, a last result, a public key, host keys or a stored password; want none of them")
+	if f.Due(start) {
+		t.Error("a new install has a backup due, want none")
+	}
+	if f.Failed() {
+		t.Error("a new install reports a failed backup, want none")
+	}
+	if at := f.Last().At; !at.IsZero() {
+		t.Errorf("a new install has a last result, of %v; want none", at)
+	}
+	if key := f.PublicKey(); key != "" {
+		t.Errorf("a new install has the public key %q, want none", key)
+	}
+	if keys := f.HostKeys(); keys != nil {
+		t.Errorf("a new install has the host keys %v, want none", keys)
+	}
+	if f.HasPassword() {
+		t.Error("a new install has a stored password, want none")
 	}
 	if got := f.Notice(); got != "Scheduled backups are disabled. Visit data is stored only on this server." {
 		t.Errorf("notice of a new install: %q, want the \"Scheduled backups are disabled\" notice", got)

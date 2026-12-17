@@ -125,11 +125,11 @@ func TestUpdateScheduleDueNextAndClean(t *testing.T) {
 	}
 	for _, test := range tests {
 		if got := test.updates.Due(test.now, test.started); got != test.due {
-			t.Errorf("%s: Due returned %v", test.name, got)
+			t.Errorf("%s: Due returned %v, want %v", test.name, got, test.due)
 		}
 		next, ok := test.updates.Next(test.now)
 		if got := next.Format("2006-01-02 15:04"); ok != (test.next != "") || ok && got != test.next {
-			t.Errorf("%s: Next returned %s, ok %v", test.name, got, ok)
+			t.Errorf("%s: Next returned %s, ok %v; want %q with ok true, or ok false where no next run is expected", test.name, got, ok, test.next)
 		}
 	}
 	for want, updates := range map[string]Updates{
@@ -215,7 +215,7 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 	for updates, want := range map[string]int{`{"automatic":true,"hour":2,"days":["mon"]}`: 30, `{"automatic":true,"hour":2,"delay":0,"days":["mon"]}`: 0} {
 		request, err := ReadRequest([]byte(`{"serial":1,"web":{"groups":["x25519"]},"updates":` + updates + `}`))
 		if err != nil || request.Updates.Delay != want {
-			t.Errorf("ReadRequest with the updates %s: delay %d, error %v", updates, request.Updates.Delay, err)
+			t.Errorf("ReadRequest with the updates %s: delay %d, error %v; want delay %d and no error", updates, request.Updates.Delay, err, want)
 		}
 	}
 	// An invalid request is read as the defaults.
@@ -268,8 +268,10 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 	}
 	for _, name := range []string{Offered} {
 		info, err := os.Stat(filepath.Join(folder, "data", Folder, name))
-		if err != nil || info.Mode().Perm() != 0o600 {
+		if err != nil {
 			t.Errorf("the offered certificate's file %s: os.Stat error %v; want a file with mode 600", name, err)
+		} else if info.Mode().Perm() != 0o600 {
+			t.Errorf("the offered certificate's file %s: mode %o, want 600", name, info.Mode().Perm())
 		}
 	}
 	if desk.Request().Serial != 1 {
@@ -360,7 +362,7 @@ func TestProgressReportsUpdateRunState(t *testing.T) {
 		t.Fatal(err)
 	}
 	if request, p := desk.Request(), desk.Progress(now); request.Check != 1 || request.UpdateNow != 0 || !p.Busy || !p.Starting {
-		t.Errorf("after CheckNow: request %+v; want Check 1 and UpdateNow 0, and Progress busy and starting", request)
+		t.Errorf("after CheckNow: request %+v, progress %+v; want Check 1 and UpdateNow 0, and Progress busy and starting", request, p)
 	}
 	answer := func(started time.Time) {
 		t.Helper()

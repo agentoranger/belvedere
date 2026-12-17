@@ -816,7 +816,7 @@ func TestDirectorySyncRemovesUsersWhoNeverSignedIn(t *testing.T) {
 	// Bo, who never signed in.
 	for _, name := range []string{"hal", "ann"} {
 		if w := f.post(name, dirPass, ""); w.Code != http.StatusSeeOther {
-			t.Fatal(name, w.Code)
+			t.Fatalf("sign-in of the directory user %s: status %d, body %s; want 303", name, w.Code, w.Body)
 		}
 	}
 	var entries []ldaptest.Entry
@@ -837,7 +837,7 @@ func TestDirectorySyncRemovesUsersWhoNeverSignedIn(t *testing.T) {
 		t.Errorf("directory users after the second sync: %v, want Ann still an administrator, Bo a host, Hal kept, Holly removed and Hana added", got)
 	}
 	if w := f.post("ann", dirPass, ""); w.Code != http.StatusSeeOther {
-		t.Fatal(w.Code)
+		t.Fatalf("the next sign-in of the directory user ann: status %d, body %s; want 303", w.Code, w.Body)
 	}
 	if got := names(); !slices.Equal(got, []string{"Ann Admin host", "Bo Both host", "Hal Host host", "Hana Host host"}) {
 		t.Errorf("directory users after Ann's next sign-in: %v, want Ann as a host and the others unchanged", got)

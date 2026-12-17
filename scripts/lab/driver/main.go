@@ -77,7 +77,7 @@ func main() {
 	case len(os.Args) >= 4 && os.Args[1] == "play":
 		play(os.Args[2], os.Args[3], os.Args[4:])
 	default:
-		fail("usage: driver idp | driver directory | driver mail | driver repository | driver play SCENE KIOSK [ARGUMENT ...]")
+		fail("usage: driver idp | driver directory | driver mail | driver repository | driver syslog | driver play SCENE KIOSK [ARGUMENT ...]")
 	}
 }
 
@@ -845,7 +845,7 @@ func play(scene, kiosk string, args []string) {
 		p := admin.get("/admin/updates")
 		want(strings.Contains(p.body, `name="automatic" checked`), "the Updates page of a new installation does not show automatic updates turned on:\n%s", p.body)
 		p = admin.post("/admin/updates", url.Values{"hour": {"2"}, "delay": {"30"}, "day": {"mon"}})
-		want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "No updates are installed, including security updates"), "turning off automatic updates: status %d, want 200 with \"No updates are installed, including security updates\"", p.StatusCode)
+		want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "No updates are installed, including security updates"), "turning off automatic updates: status %d, want 200 with \"No updates are installed, including security updates\"; body: %s", p.StatusCode, p.body)
 		say("automatic updates are turned off on this kiosk")
 	case "web":
 		webServer(admin, kiosk)
@@ -938,7 +938,12 @@ func first(admin, tablet *browser, kiosk, target string) {
 	// responses that Caddy proxies, compression by Caddy, and port 80 only
 	// redirects.
 	p := admin.get("/")
-	want(p.ProtoMajor == 2 && p.TLS != nil && p.TLS.Version == tls.VersionTLS13, "GET /: protocol %s, TLS version %x, want HTTP/2 over TLS 1.3 (304)", p.Proto, p.TLS.Version)
+	// The version stays 0 when the response did not come over TLS.
+	var version uint16
+	if p.TLS != nil {
+		version = p.TLS.Version
+	}
+	want(p.ProtoMajor == 2 && version == tls.VersionTLS13, "GET /: protocol %s, TLS version %x (0 without TLS), want HTTP/2 over TLS 1.3 (304)", p.Proto, version)
 	for _, name := range []string{"Strict-Transport-Security", "Content-Security-Policy", "X-Content-Type-Options", "Referrer-Policy", "Permissions-Policy"} {
 		want(p.Header.Get(name) != "", "the response to GET / has no %s header", name)
 	}
@@ -1045,7 +1050,7 @@ func first(admin, tablet *browser, kiosk, target string) {
 		want(p.StatusCode == http.StatusForbidden, "a Host received status %d from the Administrator page %s, want 403", p.StatusCode, path)
 	}
 	p = admin.post("/admin/users/"+hostUser, url.Values{"action": {"edit"}, "host": {"1"}, "site": {"LAB", "ANNEX"}})
-	want(p.StatusCode == http.StatusOK, "assigning the sites LAB and ANNEX to the Host: status %d, want 200", p.StatusCode)
+	want(p.StatusCode == http.StatusOK, "assigning the sites LAB and ANNEX to the Host: status %d, want 200; body: %s", p.StatusCode, p.body)
 	p = host.get("/admin/visits?q=Lovelace")
 	want(strings.Contains(p.body, guest), "the search by a Host who is assigned to the visit's site does not show the guest's name:\n%s", p.body)
 	p = host.get("/admin/export.csv?q=Lovelace")
@@ -1485,7 +1490,7 @@ func webServer(admin *browser, kiosk string) {
 	want(p.StatusCode == http.StatusOK, "saving the Web server page with TLS 1.2 on and the host names restricted: status %d, want 200; body: %s", p.StatusCode, p.body)
 	admin.applied("/admin/web")
 	agreed, err = handshake(kiosk, kioskHost, tls.VersionTLS12)
-	want(err == nil && agreed.Version == tls.VersionTLS12, "TLS 1.2 handshake after TLS 1.2 was turned on: error %v, want a TLS 1.2 connection", err)
+	want(err == nil && agreed.Version == tls.VersionTLS12, "TLS 1.2 handshake after TLS 1.2 was turned on: error %v, TLS version %x, want no error and TLS 1.2 (303)", err, agreed.Version)
 	want(answers(kiosk, kioskHost), "the kiosk no longer responds to a request for its host name after the host names were restricted")
 	want(!answers(kiosk, kiosk), "the kiosk still responds to a request that uses its address as the host name, although the host names are restricted")
 	say("the web server applied TLS 1.2 and the single host name saved on the Web server page, and does not serve a request for any other name")

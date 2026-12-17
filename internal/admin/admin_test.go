@@ -947,8 +947,11 @@ func TestVisitRecordPage(t *testing.T) {
 			t.Errorf("the visit record page does not contain %q", want)
 		}
 	}
-	if w.Code != http.StatusOK || strings.Contains(body, "A newer text.") {
-		t.Errorf("the visit record page: status %d, want 200 and no NDA text that was published after the visit", w.Code)
+	if w.Code != http.StatusOK {
+		t.Errorf("the visit record page: status %d, want 200", w.Code)
+	}
+	if strings.Contains(body, "A newer text.") {
+		t.Errorf("the visit record page contains \"A newer text.\", the NDA text that was published after the visit:\n%s", body)
 	}
 	if !strings.Contains(f.logs.String(), `"visit":"`+id(1)+`"`) {
 		t.Errorf("the log does not record the view with the visit's ID: %s", f.logs)

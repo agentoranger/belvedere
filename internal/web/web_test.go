@@ -66,7 +66,7 @@ func TestClientAddr(t *testing.T) {
 			r.Header.Set("X-Forwarded-For", tt.forwarded)
 		}
 		if got := ClientAddr(r); got != tt.want {
-			t.Errorf("X-Forwarded-For %q, RemoteAddr %q: ClientAddr returned %q", tt.forwarded, tt.remote, got)
+			t.Errorf("X-Forwarded-For %q, RemoteAddr %q: ClientAddr returned %q, want %q", tt.forwarded, tt.remote, got, tt.want)
 		}
 	}
 }
@@ -157,8 +157,9 @@ func TestRequestLogRecordsRouteNotURL(t *testing.T) {
 	if err := json.Unmarshal([]byte(lines[0]), &line); err != nil {
 		t.Fatal(err)
 	}
+	request, _ := line["request"].(string)
 	if line["route"] != "GET /admin/visits" || line["status"] != float64(418) || line["admin"] != "admin@example.com" ||
-		line["request"] == "" || line["duration"] == nil {
+		request == "" || line["duration"] == nil {
 		t.Errorf("the log line is %v, want the route GET /admin/visits, the status 418, the admin attribute, a request id and a duration", line)
 	}
 	if strings.Contains(out.String(), "Jane") {

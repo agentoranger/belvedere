@@ -30,7 +30,7 @@ func TestSites(t *testing.T) {
 	// A site code is accepted in any letter case and stored in uppercase.
 	code, body := post("/admin/sites", url.Values{"code": {" lax "}, "name": {"  Los   Angeles "}, "zone": {"America/Los_Angeles"}})
 	if code != http.StatusOK || !strings.Contains(body, "Site LAX added.") {
-		t.Errorf("adding the site LAX: status %d; want 200 and \"Site LAX added.\"", code)
+		t.Errorf("adding the site LAX: status %d, body %s; want 200 and \"Site LAX added.\"", code, body)
 	}
 	if site, ok := f.settings.Get().Site("LAX"); !ok || site.Name != "Los Angeles" || site.Zone.String() != "America/Los_Angeles" || site.Label() != "Los Angeles (LAX)" {
 		t.Errorf("the added site LAX: %+v; want the name \"Los Angeles\", the zone America/Los_Angeles and the label \"Los Angeles (LAX)\"", site)
@@ -77,7 +77,7 @@ func TestSites(t *testing.T) {
 	// site keeps its position in the list.
 	code, body = post("/admin/sites", url.Values{"code": {"NYC"}, "name": {"New York"}, "zone": {"America/Detroit"}})
 	if code != http.StatusOK || !strings.Contains(body, "Site NYC saved.") {
-		t.Errorf("editing the site NYC: status %d; want 200 and \"Site NYC saved.\"", code)
+		t.Errorf("editing the site NYC: status %d, body %s; want 200 and \"Site NYC saved.\"", code, body)
 	}
 	if first := f.settings.Get().Sites[0]; first.Code != "NYC" || first.Name != "New York" || first.Zone.String() != "America/Detroit" {
 		t.Errorf("the first site after the edit: %+v; want NYC with the name \"New York\" and the zone America/Detroit", first)
@@ -88,11 +88,11 @@ func TestSites(t *testing.T) {
 	there := f.local("there", store.RoleHost, "STL")
 	code, body = post("/admin/sites/NYC/remove", nil)
 	if code != http.StatusConflict || !strings.Contains(body, "Site NYC has a registered kiosk and cannot be removed.") {
-		t.Errorf("removing a site that has a registered kiosk: status %d; want 409 and the message that the site cannot be removed", code)
+		t.Errorf("removing a site that has a registered kiosk: status %d, body %s; want 409 and \"Site NYC has a registered kiosk and cannot be removed.\"", code, body)
 	}
 	code, body = post("/admin/sites/STL/remove", nil)
 	if code != http.StatusOK || !strings.Contains(body, "Site STL removed.") || strings.Contains(body, "<strong>STL</strong>") {
-		t.Errorf("removing the site STL: status %d; want 200, \"Site STL removed.\" and no STL in the list", code)
+		t.Errorf("removing the site STL: status %d, body %s; want 200, \"Site STL removed.\" and no <strong>STL</strong> in the list", code, body)
 	}
 	if _, ok := f.settings.Get().Site("STL"); ok {
 		t.Error("the removed site STL is still in the settings")
@@ -263,8 +263,8 @@ func TestAppearance(t *testing.T) {
 		{edit("tint", ""), "Icon fill opacity must be between 0 and 40 percent"},
 	} {
 		w := f.request("POST", "/admin/appearance", session, test.form)
-		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), test.want) {
-			t.Errorf("saving an invalid theme (expected message: %s): status %d; want 400 and the message", test.want, w.Code)
+		if body := w.Body.String(); w.Code != http.StatusBadRequest || !strings.Contains(body, test.want) {
+			t.Errorf("saving an invalid theme: status %d, body %s; want 400 and the message %q", w.Code, body, test.want)
 		}
 	}
 	if got := f.settings.Get().Theme; got != want {
@@ -293,16 +293,33 @@ func TestHomePage(t *testing.T) {
 
 	// A Host sees only their own sites and no setup checklist.
 	here := f.request("GET", "/admin/", f.as("here"), nil).Body.String()
-	if !strings.Contains(here, "Jane Doe") || !strings.Contains(here, "<span>Currently on site</span>") || strings.Contains(here, "STL") || strings.Contains(here, "Setup Checklist") {
-		t.Error("the home page of the NYC Host lacks the guest or the on-site count, or shows the STL site or the Setup Checklist")
+	for _, want := range []string{"Jane Doe", "<span>Currently on site</span>"} {
+		if !strings.Contains(here, want) {
+			t.Errorf("the home page of the NYC Host does not contain %s", want)
+		}
+	}
+	for _, other := range []string{"STL", "Setup Checklist"} {
+		if strings.Contains(here, other) {
+			t.Errorf("the home page of the NYC Host contains %s, want it absent", other)
+		}
 	}
 	there := f.request("GET", "/admin/", f.as("there"), nil).Body.String()
-	if strings.Contains(there, "Jane Doe") || strings.Contains(there, "NYC") || !strings.Contains(there, "<strong>0</strong><span>Currently on site</span>") || !strings.Contains(there, "No visits or expected guests.") {
-		t.Error("the home page of the STL Host shows the NYC guest or the NYC site, or lacks the on-site count of 0 or \"No visits or expected guests.\"")
+	for _, other := range []string{"Jane Doe", "NYC"} {
+		if strings.Contains(there, other) {
+			t.Errorf("the home page of the STL Host contains %s, want it absent", other)
+		}
+	}
+	for _, want := range []string{"<strong>0</strong><span>Currently on site</span>", "No visits or expected guests."} {
+		if !strings.Contains(there, want) {
+			t.Errorf("the home page of the STL Host does not contain %s", want)
+		}
 	}
 	nowhere := f.request("GET", "/admin/", f.as("nowhere"), nil).Body.String()
-	if strings.Contains(nowhere, "Jane Doe") || !strings.Contains(nowhere, "No sites are assigned to your account.") {
-		t.Error("the home page of a Host without a site shows the guest or lacks \"No sites are assigned to your account.\"")
+	if strings.Contains(nowhere, "Jane Doe") {
+		t.Error("the home page of a Host without a site contains Jane Doe, want the guest absent")
+	}
+	if !strings.Contains(nowhere, "No sites are assigned to your account.") {
+		t.Errorf("the home page of a Host without a site does not contain \"No sites are assigned to your account.\":\n%s", nowhere)
 	}
 }
 
@@ -376,7 +393,11 @@ func TestSetupChecklistDismissal(t *testing.T) {
 	if w := f.request("POST", "/admin/setup/dismiss", session, nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Setup checklist dismissed.`) {
 		t.Fatalf("dismissing the checklist as an Administrator: status %d; want 200 and the status \"Setup checklist dismissed.\"", w.Code)
 	}
-	if page := f.request("GET", "/admin/", session, nil).Body.String(); strings.Contains(page, "Setup Checklist") || !strings.Contains(page, "Currently on site") {
-		t.Error("the home page after the dismissal still shows the Setup Checklist or lacks \"Currently on site\"")
+	page := f.request("GET", "/admin/", session, nil).Body.String()
+	if strings.Contains(page, "Setup Checklist") {
+		t.Error("the home page after the dismissal still contains \"Setup Checklist\"")
+	}
+	if !strings.Contains(page, "Currently on site") {
+		t.Errorf("the home page after the dismissal does not contain \"Currently on site\":\n%s", page)
 	}
 }

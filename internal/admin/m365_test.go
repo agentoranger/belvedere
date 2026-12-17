@@ -339,8 +339,8 @@ func TestCertificateRenewalSwitchesAfterFirstToken(t *testing.T) {
 	// A new pending certificate, uploaded beside the first, replaces it at
 	// the next connection test. The first can then be removed from the
 	// registration.
-	if code, _ := post("/admin/m365/certificate"); code != http.StatusOK {
-		t.Fatal(code)
+	if code, body := post("/admin/m365/certificate"); code != http.StatusOK {
+		t.Fatalf("generating a second pending certificate: status %d, body %s; want 200", code, body)
 	}
 	next = download()
 	f.registers(first, next)
@@ -376,7 +376,7 @@ func TestM365CertificateExpiryBannerOnlyForAdministrators(t *testing.T) {
 	f.local("jo", store.RoleHost, "NYC")
 	f.alerts.Set(web.M365CertificateExpiring, true)
 	if !slices.Contains(f.alerts.List(), web.M365CertificateExpiring) {
-		t.Fatal(f.alerts.List())
+		t.Fatalf("alerts after web.M365CertificateExpiring was set: %v, want a list that contains it", f.alerts.List())
 	}
 	page := f.request("GET", "/admin/visits", f.as("boss"), nil).Body.String()
 	if !strings.Contains(page, `role="alert">The Microsoft 365 certificate expires within 30 days. Generate a new certificate on the Microsoft 365 page.</p>`) {

@@ -167,7 +167,11 @@ func TestKioskPageInABrowser(t *testing.T) {
 	b.Click("#undo")
 	b.Wait("the Done screen to show the title Undone.", `document.querySelector('#done-title').textContent === 'Undone.'`, 3*time.Second)
 	b.screen("welcome")
-	if visits, _ = f.store.Visits(t.Context(), store.Filter{}); visits[0].State != store.StateOpen {
+	visits, err = f.store.Visits(t.Context(), store.Filter{})
+	if err != nil || len(visits) == 0 {
+		t.Fatalf("stored visits after the undo: %d visits, error %v; want the visit and no error", len(visits), err)
+	}
+	if visits[0].State != store.StateOpen {
 		t.Errorf("the visit's state after the undo is %s, want the open state", visits[0].State)
 	}
 
@@ -301,7 +305,7 @@ func TestKioskPageInABrowser(t *testing.T) {
 	b.Click(`#agreement [data-go=about]`)
 	b.screen("about")
 	if asked := b.Do(`document.querySelector('#about fieldset').hidden && document.querySelector('#about fieldset').disabled`); asked != true {
-		t.Errorf("the US person question is shown or enabled for a guest whose host answered it in advance")
+		t.Errorf("the US person question is shown or enabled for a guest whose host answered it in advance: \"hidden and disabled\" is %v, want true", asked)
 	}
 	b.Do(`document.querySelector('#about form').requestSubmit()`)
 	b.screen("agreement")
@@ -316,7 +320,7 @@ func TestKioskPageInABrowser(t *testing.T) {
 	b.Click(`[data-go=about]`)
 	b.screen("about")
 	if asked := b.Do(`document.querySelector('#about fieldset').hidden || document.querySelector('#about fieldset').disabled`); asked != false {
-		t.Errorf("the US person question is hidden or disabled for the next guest")
+		t.Errorf("the US person question is hidden or disabled for the next guest: \"hidden or disabled\" is %v, want false", asked)
 	}
 	b.Click(`#about [data-reset]`)
 

@@ -62,7 +62,10 @@ func TestLocalUsers(t *testing.T) {
 	if _, err := s.EnsureFirstUser(ctx, "admin", "hash", t0); err != nil {
 		t.Fatal(err)
 	}
-	admin, _ := s.UserBySubject(ctx, SourceLocal, "admin")
+	admin, err := s.UserBySubject(ctx, SourceLocal, "admin")
+	if err != nil {
+		t.Fatalf("UserBySubject for the first user: %v", err)
+	}
 	host, err := s.CreateLocalUser(ctx, "Jo.Host", "Jo Host", RoleHost, "hash-jo", t0)
 	if err != nil || host.Subject != "jo.host" || host.Role != RoleHost || !host.MustChange || host.Sites != nil {
 		t.Fatalf("CreateLocalUser for Jo.Host: %+v, error %v, want subject jo.host, role Host, a password that must be changed and no sites", host, err)
@@ -79,7 +82,10 @@ func TestLocalUsers(t *testing.T) {
 	if err := s.SetUserSites(ctx, host.ID, []string{"STL", "NYC", "NYC"}); err != nil {
 		t.Fatal(err)
 	}
-	host, _ = s.User(ctx, host.ID)
+	host, err = s.User(ctx, host.ID)
+	if err != nil {
+		t.Fatalf("User for the Host after SetUserSites: %v", err)
+	}
 	if !slices.Equal(host.Sites, []string{"NYC", "STL"}) || !host.Allows("STL") || host.Allows("PIT") {
 		t.Errorf("sites of the Host after SetUserSites with STL, NYC, NYC: %v, want [NYC STL], with STL allowed and PIT not allowed", host.Sites)
 	}
@@ -106,7 +112,10 @@ func TestLastLocalAdministratorIsProtected(t *testing.T) {
 	if _, err := s.EnsureFirstUser(ctx, "admin", "hash", t0); err != nil {
 		t.Fatal(err)
 	}
-	admin, _ := s.UserBySubject(ctx, SourceLocal, "admin")
+	admin, err := s.UserBySubject(ctx, SourceLocal, "admin")
+	if err != nil {
+		t.Fatalf("UserBySubject for the first user: %v", err)
+	}
 	// An Administrator from Entra ID does not count, because that account
 	// cannot sign in when Entra ID is unavailable.
 	if _, _, err := s.SeeSourceUser(ctx, SourceOIDC, "subject", Listed{Name: "someone@example.com", Role: RoleAdministrator}, t0); err != nil {
@@ -145,9 +154,17 @@ func TestPasswordChangeAndDisableEndSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	here, _ := s.CreateSession(ctx, host, t0)
-	there, _ := s.CreateSession(ctx, host, t0)
-	if seen, _ := s.User(ctx, host.ID); !seen.SeenAt.Equal(t0) {
+	here, err := s.CreateSession(ctx, host, t0)
+	if err != nil {
+		t.Fatalf("CreateSession for the Host, first session: %v", err)
+	}
+	there, err := s.CreateSession(ctx, host, t0)
+	if err != nil {
+		t.Fatalf("CreateSession for the Host, second session: %v", err)
+	}
+	if seen, err := s.User(ctx, host.ID); err != nil {
+		t.Fatalf("User for the Host after two sign-ins: %v", err)
+	} else if !seen.SeenAt.Equal(t0) {
 		t.Errorf("SeenAt of the user after two sign-ins: %v, want the time of the sign-ins", seen.SeenAt)
 	}
 
@@ -186,7 +203,10 @@ func TestUseTOTPStepAcceptsOnlyLaterSteps(t *testing.T) {
 	if _, err := s.EnsureFirstUser(ctx, "admin", "hash", t0); err != nil {
 		t.Fatal(err)
 	}
-	admin, _ := s.UserBySubject(ctx, SourceLocal, "admin")
+	admin, err := s.UserBySubject(ctx, SourceLocal, "admin")
+	if err != nil {
+		t.Fatalf("UserBySubject for the first user: %v", err)
+	}
 	if err := s.SetUserTOTP(ctx, admin.ID, []byte("key"), 100); err != nil {
 		t.Fatal(err)
 	}

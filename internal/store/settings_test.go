@@ -70,7 +70,10 @@ func TestSitesKeepOrderAndRemoveSiteRequiresNoKiosk(t *testing.T) {
 	if report := f.verify(t, nil); !report.OK() {
 		t.Errorf("Verify of the record after a site was removed: report %+v, want OK", report)
 	}
-	sites, _ = f.Sites(ctx)
+	sites, err = f.Sites(ctx)
+	if err != nil {
+		t.Fatalf("Sites after STL and NYC were removed: %v", err)
+	}
 	if !slices.EqualFunc(sites, []string{"ANX"}, func(s Site, code string) bool { return s.Code == code }) {
 		t.Errorf("sites left after STL and NYC were removed: %v, want only ANX", sites)
 	}

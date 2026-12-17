@@ -129,8 +129,8 @@ func TestHostNotifiedInTeamsAndByEmail(t *testing.T) {
 	// for him, he is notified and no longer counted.
 	f.arrive("NYC", "Third Guest", bob.Name, "")
 	f.deliver()
-	if f.service.Missed(ctx) != 1 || len(f.notified(&feeds)) != 0 {
-		t.Errorf("Missed after a second rejection of the same user: %d, want 1 and no Teams notification", f.service.Missed(ctx))
+	if missed, sent := f.service.Missed(ctx), f.notified(&feeds); missed != 1 || len(sent) != 0 {
+		t.Errorf("after a second rejection of the same user: Missed %d, Teams notifications %+v; want Missed 1 and no Teams notification", missed, sent)
 	}
 	f.tenant.Installed[bob.UPN] = true
 	f.arrive("NYC", "Fourth Guest", bob.Name, "")

@@ -149,7 +149,7 @@ func TestPutAcceptsOnlyAllowedFileTypesPerSlot(t *testing.T) {
 		_, err := l.Put(test.slot, bytes.NewReader(test.data))
 		var problem Problem
 		if !errors.As(err, &problem) || !strings.Contains(string(problem), test.want) {
-			t.Errorf("Put, %s: got the error %v, want a Problem that contains the expected text", test.name, err)
+			t.Errorf("Put, %s: got the error %v, want a Problem that contains %q", test.name, err, test.want)
 		}
 	}
 	if l.Shown() != before {

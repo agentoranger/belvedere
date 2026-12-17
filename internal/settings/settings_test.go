@@ -294,7 +294,7 @@ func TestSaveHeadingNormalizesAndRestoresDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	if now := live.Get(); now.Heading != DefaultHeading || now.Look != first.Look {
-		t.Errorf("heading after SaveHeading with a blank value: %q, want DefaultHeading and the first stylesheet name (Look)", now.Heading)
+		t.Errorf("after SaveHeading with a blank value: heading %q, stylesheet name (Look) %q; want DefaultHeading (%q) and the first stylesheet name, %q", now.Heading, now.Look, DefaultHeading, first.Look)
 	}
 }
 
@@ -375,13 +375,13 @@ func TestWelcomeMediaAndBackgroundChangeLook(t *testing.T) {
 		t.Errorf("background after a background file was uploaded: %q, want BackgroundMedia, the backdrop #AA3300 kept and no --backdrop in the CSS", now.Background)
 	}
 	if err := live.SaveBackground(ctx, BackgroundNone, ""); err != nil || live.Get().Background != BackgroundNone || live.Get().Media.Background.Name == "" {
-		t.Errorf("SaveBackground with BackgroundNone: error %v, want no background and the uploaded file kept", err)
+		t.Errorf("SaveBackground with BackgroundNone: error %v, background %q, name of the uploaded file %q; want no error, BackgroundNone and the uploaded file kept", err, live.Get().Background, live.Get().Media.Background.Name)
 	}
 	if err := live.SaveBackground(ctx, BackgroundMedia, ""); err != nil || live.Get().Background != BackgroundMedia {
-		t.Errorf("SaveBackground with BackgroundMedia while the uploaded file exists: error %v, want the file as the background", err)
+		t.Errorf("SaveBackground with BackgroundMedia while the uploaded file exists: error %v, background %q; want no error and BackgroundMedia", err, live.Get().Background)
 	}
 	if err := live.RemoveMedia(ctx, media.Background); err != nil || live.Get().Background != BackgroundNone {
-		t.Errorf("RemoveMedia for the background file: error %v, want the background changed to BackgroundNone", err)
+		t.Errorf("RemoveMedia for the background file: error %v, background %q; want no error and the background changed to BackgroundNone", err, live.Get().Background)
 	}
 	if err := live.SaveWelcome(ctx, strings.Repeat("é", MaxWelcome+1)); !errors.As(err, &problem) {
 		t.Errorf("SaveWelcome with more than MaxWelcome characters: error %v, want a Problem", err)
@@ -390,6 +390,6 @@ func TestWelcomeMediaAndBackgroundChangeLook(t *testing.T) {
 		t.Errorf("SaveWelcome with exactly MaxWelcome characters: %v", err)
 	}
 	if err := live.PutMedia(ctx, media.Logo, strings.NewReader("words")); !errors.As(err, &problem) || live.Get().Media.Logo.URL() != "" {
-		t.Errorf("PutMedia with a logo file that is not an image: error %v, want a Problem and no logo stored", err)
+		t.Errorf("PutMedia with a logo file that is not an image: error %v, logo URL %q; want a Problem and no logo stored", err, live.Get().Media.Logo.URL())
 	}
 }

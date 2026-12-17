@@ -275,8 +275,10 @@ func TestParseNotesDescribeAndCovers(t *testing.T) {
 		c.Subject, c.DNSNames = pkix.Name{CommonName: "direct"}, []string{"direct.example.com"}
 	}, root, rootKey, p.key)
 	bundle, said, err := Parse([][]byte{certPEM(direct, root), keyPEM}, "", now)
-	if err != nil || len(bundle.Chain) != 1 || len(said) != 0 {
-		t.Errorf("a certificate issued directly by a root: chain of %d, notes %v, error %v; want a chain of 1, no notes and no error", len(bundle.Chain), said, err)
+	if err != nil {
+		t.Errorf("a certificate issued directly by a root: Parse returned the error %v; want a chain of 1, no notes and no error", err)
+	} else if len(bundle.Chain) != 1 || len(said) != 0 {
+		t.Errorf("a certificate issued directly by a root: chain of %d, notes %v; want a chain of 1 and no notes", len(bundle.Chain), said)
 	}
 
 	info := Describe(p.leaf, []*x509.Certificate{p.authority})
@@ -341,7 +343,7 @@ func TestParseRejectsInvalidUploadsWithReason(t *testing.T) {
 	}
 	for _, test := range tests {
 		if _, _, err := Parse(test.files, test.password, now); !strings.Contains(problem(err), test.want) {
-			t.Errorf("%s: Parse returned %v, want a Problem with the expected text", test.name, err)
+			t.Errorf("%s: Parse returned %v, want a Problem that contains %q", test.name, err, test.want)
 		}
 	}
 }

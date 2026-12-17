@@ -285,7 +285,7 @@ func TestSeverityAndWord(t *testing.T) {
 	}
 	for name, want := range map[string]string{"visitors.example.com": "visitors.example.com", "": "-", "a name\twith spaces": "anamewithspaces", "caf\u00e9": "caf", strings.Repeat("x", 300): strings.Repeat("x", 255)} {
 		if got := word(name, 255); got != want {
-			t.Errorf("word(%q, 255) returned %q", name, got)
+			t.Errorf("word(%q, 255) returned %q, want %q", name, got, want)
 		}
 	}
 }

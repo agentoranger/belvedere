@@ -177,6 +177,8 @@ func TestUntoldListsEntriesDueForNotification(t *testing.T) {
 	}
 	if entries, err := f.Untold(ctx, ByTeams, t0.Add(-3*time.Hour)); err != nil {
 		t.Fatal(err)
+	} else if len(entries) == 0 {
+		t.Fatal("Untold for Teams returned no entries, want the two that are due there")
 	} else if err := f.Told(ctx, ByTeams, entries[0].ID, t0); err != nil {
 		t.Fatal(err)
 	}

@@ -485,8 +485,8 @@ func TestApplyPendingAfterInterruptedStart(t *testing.T) {
 		if left := beside(t, s); !slices.Equal(left, []string{beforeReset}) {
 			t.Errorf("files beside the database: %v, want only the safety copy from before the reset", left)
 		}
-		if report, err := s.Verify(ctx, nil); err != nil || report.Events != 1 {
-			t.Errorf("Verify after the second ApplyPending: %+v, error %v, want 1 event", report, err)
+		if report, err := s.Verify(ctx, nil); err != nil || !report.OK() || report.Events != 1 {
+			t.Errorf("Verify after the second ApplyPending: %+v, error %v, want OK with 1 event", report, err)
 		}
 	})
 

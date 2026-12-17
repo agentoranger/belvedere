@@ -122,7 +122,7 @@ func TestRun(t *testing.T) {
 		t.Errorf("POST /admin/login as the default account: status %d, cookies %v; want 303 and the cookie __Host-admin alone", signIn.StatusCode, signIn.Cookies())
 	}
 	if code, body := get("/"); code != 200 || !strings.Contains(body, "Enroll this tablet") {
-		t.Errorf("GET / from a device that is not enrolled: status %d; want 200 and the text \"Enroll this tablet\"", code)
+		t.Errorf("GET / from a device that is not enrolled: status %d, body %s; want 200 and the text \"Enroll this tablet\"", code, body)
 	}
 	if code, _ := get("/static/v1.2.3-abc1234/kiosk.js"); code != 200 {
 		t.Errorf("GET /static/v1.2.3-abc1234/kiosk.js: status %d, want 200", code)

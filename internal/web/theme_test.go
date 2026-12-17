@@ -128,7 +128,7 @@ func TestThemeValidRejectsBadChoicesAndLowContrast(t *testing.T) {
 	}
 	for _, test := range tests {
 		if err := test.theme.Valid(); err == nil || !strings.Contains(err.Error(), test.want) {
-			t.Errorf("a theme with %s: Valid returned the error %v, want the validation message for that field", test.name, err)
+			t.Errorf("a theme with %s: Valid returned the error %v, want an error that contains %q", test.name, err, test.want)
 		}
 	}
 	for _, text := range []string{"", "{", `{"mode":"auto"}`, `[1]`, DefaultTheme().Stored(""), DefaultTheme().Stored("sepia")} {

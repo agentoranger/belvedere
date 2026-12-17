@@ -255,8 +255,10 @@ func TestOfferedCertificateIsValidatedInstalledAndRemoved(t *testing.T) {
 	if b.read(b.paths.Certificate) != string(certificate) || b.read(b.paths.Key) != string(key) {
 		t.Error("the offered certificate and key were not installed")
 	}
-	if info, err := os.Stat(b.paths.Key); err != nil || info.Mode().Perm() != 0o640 {
-		t.Errorf("installed key file: error %v; want no error and mode 0640", err)
+	if info, err := os.Stat(b.paths.Key); err != nil {
+		t.Errorf("installed key file: os.Stat error %v; want no error and mode 0640", err)
+	} else if info.Mode().Perm() != 0o640 {
+		t.Errorf("installed key file: mode %04o, want 0640", info.Mode().Perm())
 	}
 	if b.read(offered(system.Offered)) != "" {
 		t.Error("the offered file with the key is still in the service's folder")
@@ -400,8 +402,10 @@ func TestUpdateRunStartsOnScheduleAndOnRequest(t *testing.T) {
 		t.Errorf("saved state: %+v, error %v; want UpdateNow 3 and Scheduled 2026-12-11", st, err)
 	}
 	info, err := os.Stat(filepath.Join(b.paths.Web, stateFile))
-	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Errorf("state file: error %v; want no error and mode 0600", err)
+	if err != nil {
+		t.Errorf("state file: os.Stat error %v; want no error and mode 0600", err)
+	} else if info.Mode().Perm() != 0o600 {
+		t.Errorf("state file: mode %04o, want 0600", info.Mode().Perm())
 	}
 
 	// An update check is requested the same way and started once. When a
@@ -603,7 +607,7 @@ func TestRepositoryReturnsOnlyGitHubURLWithoutCredential(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got := repository(file); got != want {
-			t.Errorf("repository for a file that contains %q: got %q", text, got)
+			t.Errorf("repository for a file that contains %q: got %q, want %q", text, got, want)
 		}
 	}
 }

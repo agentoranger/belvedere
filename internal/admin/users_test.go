@@ -212,8 +212,8 @@ func TestHostSeesOnlyAssignedSites(t *testing.T) {
 	for _, tt := range tests {
 		session := f.as(tt.name)
 		list := f.request("GET", "/admin/visits", session, nil)
-		if list.Code != http.StatusOK || strings.Contains(list.Body.String(), "Jane Doe") != tt.sees {
-			t.Errorf("Host %s: GET /admin/visits: status %d, want 200; or the list names the guest: %v, want the opposite", tt.name, list.Code, !tt.sees)
+		if named := strings.Contains(list.Body.String(), "Jane Doe"); list.Code != http.StatusOK || named != tt.sees {
+			t.Errorf("Host %s: GET /admin/visits: status %d, the list names the guest: %v; want 200, and the list names the guest: %v", tt.name, list.Code, named, tt.sees)
 		}
 		record := f.request("GET", "/admin/visits/"+id(1), session, nil)
 		if want := map[bool]int{true: http.StatusOK, false: http.StatusNotFound}[tt.sees]; record.Code != want || strings.Contains(record.Body.String(), "Jane Doe") != tt.sees {
@@ -370,7 +370,7 @@ func TestAccountPageRateLimitsPasswordChecks(t *testing.T) {
 	f := setup(t)
 	hash, _ := passwords.Hash(auth.DefaultPassword)
 	if made, err := f.store.EnsureFirstUser(t.Context(), auth.DefaultUser, hash, f.now); err != nil || !made {
-		t.Fatal(made, err)
+		t.Fatalf("EnsureFirstUser for the default account: created %v, error %v; want created true and no error", made, err)
 	}
 	session := map[string]string{"__Host-admin": cookie(f.post("admin", "password", ""), "__Host-admin").Value}
 	change := func(current, password string) (int, string) {
@@ -404,7 +404,7 @@ func TestTemporaryPasswordAllowsOnlyAccountPage(t *testing.T) {
 	// The first account, as on a fresh install.
 	hash, _ := passwords.Hash(auth.DefaultPassword)
 	if made, err := f.store.EnsureFirstUser(ctx, auth.DefaultUser, hash, f.now); err != nil || !made {
-		t.Fatal(made, err)
+		t.Fatalf("EnsureFirstUser for the default account: created %v, error %v; want created true and no error", made, err)
 	}
 	f.alerts.Set(web.DefaultPassword, true)
 
@@ -540,9 +540,14 @@ func TestTwoFactorAuthentication(t *testing.T) {
 		t.Fatal("two-factor authentication was enabled without the account's password")
 	}
 	password = chosen
-	// A wrong code keeps the key on the page for another attempt.
-	if code, body := factor("factor-on", shown[1], "000000"); code != http.StatusBadRequest || !strings.Contains(body, shown[1]) || auth.Code(key, f.now) == "000000" {
-		t.Fatalf("enabling two-factor authentication with a wrong code: status %d, want 400 with the key still on the page; body %s", code, body)
+	// A wrong code keeps the key on the page for another attempt. The code
+	// sent is 000000, or 000001 when 000000 is the correct code.
+	wrong := "000000"
+	if auth.Code(key, f.now) == wrong {
+		wrong = "000001"
+	}
+	if code, body := factor("factor-on", shown[1], wrong); code != http.StatusBadRequest || !strings.Contains(body, shown[1]) {
+		t.Fatalf("enabling two-factor authentication with the wrong code %s: status %d, want 400 with the key still on the page; body %s", wrong, code, body)
 	}
 	if code, body := factor("factor-on", shown[1], auth.Code(key, f.now)); code != http.StatusOK || !strings.Contains(body, "Two-factor authentication enabled") || keyOnPage.MatchString(body) {
 		t.Fatalf("enabling two-factor authentication: status %d, want 200 with \"Two-factor authentication enabled\" and no key on the page; body %s", code, body)

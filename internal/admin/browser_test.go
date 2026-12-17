@@ -121,8 +121,11 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	revoked := func() bool {
 		t.Helper()
 		list, err := f.store.Kiosks(t.Context())
-		if err != nil || len(list) == 0 {
+		if err != nil {
 			t.Fatalf("listing the kiosks: error %v; want at least one kiosk", err)
+		}
+		if len(list) == 0 {
+			t.Fatal("listing the kiosks: the list is empty, want at least one kiosk")
 		}
 		return !list[len(list)-1].RevokedAt.IsZero()
 	}

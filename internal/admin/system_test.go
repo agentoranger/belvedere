@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -236,8 +237,14 @@ func TestCertificatePage(t *testing.T) {
 	}
 	// Neither the password nor the private key appears in the log or on the
 	// page.
-	if strings.Contains(f.logs.String(), "s3cret") || strings.Contains(w.Body.String(), "PRIVATE KEY") || !strings.Contains(f.logs.String(), `"changed":"certificate `) {
-		t.Error("the log contains the PFX password, the page contains the private key, or the log lacks the certificate change")
+	if strings.Contains(f.logs.String(), "s3cret") {
+		t.Errorf("the log contains the PFX password: %s", f.logs)
+	}
+	if strings.Contains(w.Body.String(), "PRIVATE KEY") {
+		t.Errorf("the page after the upload contains the private key: %s", w.Body)
+	}
+	if !strings.Contains(f.logs.String(), `"changed":"certificate `) {
+		t.Errorf("the log lacks the certificate change (\"changed\":\"certificate ...\"): %s", f.logs)
 	}
 
 	// PEM files from Windows (CRLF line endings), in any order, without the
@@ -517,8 +524,9 @@ func TestCertificateUploadRejectsTooManyFiles(t *testing.T) {
 		files[i] = []byte("not a certificate")
 	}
 	w := f.sendFiles(session, "", files...)
-	if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "at most 8 files") {
-		t.Errorf("uploading one file more than the limit: status %d, want 413 with \"at most 8 files\"", w.Code)
+	want := fmt.Sprintf("at most %d files", maxCertificateFiles)
+	if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), want) {
+		t.Errorf("uploading one file more than the limit: status %d, body %s; want 413 with %q", w.Code, w.Body, want)
 	}
 }
 

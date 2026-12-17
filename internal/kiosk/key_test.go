@@ -70,7 +70,7 @@ func TestKioskKeyRestoresLostCookie(t *testing.T) {
 	refused := func(what string, w *httptest.ResponseRecorder, code int) {
 		t.Helper()
 		if w.Code != code || len(w.Result().Cookies()) != 0 {
-			t.Errorf("POST /enroll/key with %s: status %d, body %s, %d cookies, want a rejection and no cookie", what, w.Code, w.Body, len(w.Result().Cookies()))
+			t.Errorf("POST /enroll/key with %s: status %d, body %s, %d cookies, want status %d and no cookie", what, w.Code, w.Body, len(w.Result().Cookies()), code)
 		}
 	}
 	challenge := f.challenged()

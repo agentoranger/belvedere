@@ -124,8 +124,11 @@ func TestRestoreAndResetCopyEveryColumn(t *testing.T) {
 			others = append(others, c.name)
 		}
 	}
-	if len(others) < 7 || wholeRows(t, old, "kiosk") == wholeRows(t, restored, "kiosk") {
-		t.Fatalf("test setup: before the restore the kiosk rows of the two databases must differ in at least 7 columns; the columns changed are %v", others)
+	if len(others) < 7 {
+		t.Fatalf("test setup: before the restore the kiosk rows of the two databases must differ in at least 7 columns; the %d columns changed are %v", len(others), others)
+	}
+	if was, is := wholeRows(t, old, "kiosk"), wholeRows(t, restored, "kiosk"); was == is {
+		t.Fatalf("test setup: before the restore the kiosk rows of the two databases must differ, and they are the same:\n%s", was)
 	}
 	tablets, err := old.tablets(ctx)
 	if err == nil {

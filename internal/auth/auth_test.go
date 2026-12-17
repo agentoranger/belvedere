@@ -51,7 +51,7 @@ func TestAcceptable(t *testing.T) {
 		"bad \xff text, long one": false,
 	} {
 		if problem := Acceptable(password); (problem == "") != ok {
-			t.Errorf("Acceptable(%q) returned the problem %q, which does not match the expected result for this password", password, problem)
+			t.Errorf("Acceptable(%q) returned the problem %q, so acceptable is %v; want acceptable %v", password, problem, problem == "", ok)
 		}
 	}
 }

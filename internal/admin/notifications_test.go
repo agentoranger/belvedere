@@ -42,7 +42,7 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 		t.Errorf("the Notifications page of a new installation offers a test email or reports a saved password: %s", page)
 	}
 	if code, body := post("/admin/notifications/test", url.Values{"to": {"sam@example.com"}}); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Email is disabled. Select a delivery method and save.`) {
-		t.Errorf("sending a test email while email is disabled: status %d; want 400 and the alert \"Email is disabled. Select a delivery method and save.\"", code)
+		t.Errorf("sending a test email while email is disabled: status %d, body %s; want 400 and the alert \"Email is disabled. Select a delivery method and save.\"", code, body)
 	}
 
 	// Every field must be complete and valid, and a rejected form is
@@ -54,7 +54,7 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 	}
 	if code, body := post("/admin/notifications", url.Values{"way": {"smtp"}, "from": {"visitors@example.com"}, "smtp_host": {"mail.example.com"}, "smtp_port": {"twenty-five"}}); code != http.StatusBadRequest ||
 		!strings.Contains(body, "SMTP: Port must be between 1 and 65535.") {
-		t.Errorf("saving an SMTP port that is not a number: status %d; want 400 and \"SMTP: Port must be between 1 and 65535.\"", code)
+		t.Errorf("saving an SMTP port that is not a number: status %d, body %s; want 400 and \"SMTP: Port must be between 1 and 65535.\"", code, body)
 	}
 
 	// Messages use the organization's name, accent color and logo.
@@ -113,7 +113,7 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 		t.Errorf("sending a test email to a recipient that the SMTP server rejects: status %d, body %s; want 400 and the alert with the server response", code, body)
 	}
 	if code, body := post("/admin/notifications/test", url.Values{"to": {"sam at example"}}); code != http.StatusBadRequest || !strings.Contains(body, "Invalid email address.") {
-		t.Errorf("sending a test email to an invalid address: status %d; want 400 and \"Invalid email address.\"", code)
+		t.Errorf("sending a test email to an invalid address: status %d, body %s; want 400 and \"Invalid email address.\"", code, body)
 	}
 	if logs := f.logs.String(); strings.Contains(logs, "sam@example.com") || strings.Contains(logs, "the relay's password") || !strings.Contains(logs, "the message was refused (550)") ||
 		!strings.Contains(logs, `"notifications":"test message"`) {
@@ -122,7 +122,7 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 	// An unreachable server fails every message.
 	server.Close()
 	if code, body := post("/admin/notifications/test", url.Values{"to": {"sam@example.com"}}); code != http.StatusBadGateway || !strings.Contains(body, `role="alert">The SMTP server did not respond.`) {
-		t.Errorf("sending a test email to an SMTP server that is down: status %d; want 502 and the alert \"The SMTP server did not respond.\"", code)
+		t.Errorf("sending a test email to an SMTP server that is down: status %d, body %s; want 502 and the alert \"The SMTP server did not respond.\"", code, body)
 	}
 
 	// Without encryption the page shows a warning for as long as the
@@ -134,7 +134,7 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 	}
 	plain.Set("smtp_user", "relay")
 	if code, body := post("/admin/notifications", plain); code != http.StatusBadRequest || !strings.Contains(body, "SMTP: Authentication requires encryption.") {
-		t.Errorf("saving an SMTP user name without encryption: status %d; want 400 and \"SMTP: Authentication requires encryption.\"", code)
+		t.Errorf("saving an SMTP user name without encryption: status %d, body %s; want 400 and \"SMTP: Authentication requires encryption.\"", code, body)
 	}
 
 	// Through Microsoft 365: sent as the one mailbox that the registration
