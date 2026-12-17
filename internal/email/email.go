@@ -308,6 +308,18 @@ func (s Settings) tidy() Settings {
 	return s
 }
 
+// ascii reports whether an address has only ASCII characters. The headers
+// of a message and the commands of an SMTP session carry an address as it
+// is, and a server accepts any other character there only with an
+// extension that it need not have.
+func ascii(address string) bool {
+	return !strings.ContainsFunc(address, func(r rune) bool { return r > unicode.MaxASCII })
+}
+
+// international ends the message for an address that is not ASCII. Only
+// the domain of such an address has an ASCII form.
+const international = " must be ASCII. Enter an internationalized domain in its xn-- form."
+
 // check validates the settings. While email is off, the fields may be
 // incomplete: only the selected delivery method must be complete.
 func (s Settings) check(hasPassword bool) error {
@@ -320,6 +332,9 @@ func (s Settings) check(hasPassword bool) error {
 	if alerts, ok := visit.Email(s.Alerts); s.Alerts != "" && (!ok || alerts != s.Alerts) {
 		return Problem("Alert email address must be a single email address, for example it@example.com.")
 	}
+	if !ascii(s.Alerts) {
+		return Problem("Alert email address" + international)
+	}
 	switch {
 	case s.Way == Off:
 		return nil
@@ -328,6 +343,9 @@ func (s Settings) check(hasPassword bool) error {
 	}
 	if from, ok := visit.Email(s.From); !ok || from != s.From {
 		return Problem("From address is required, for example visitors@example.com.")
+	}
+	if !ascii(s.From) {
+		return Problem("From address" + international)
 	}
 	if s.Way == Graph {
 		return nil
@@ -364,6 +382,11 @@ func (s *Service) Send(ctx context.Context, to string, letter Letter) error {
 	address, ok := visit.Email(to)
 	if !ok {
 		return &Failure{Recipient: true, Words: "Invalid email address."}
+	}
+	if !ascii(address) {
+		// Such an address fails this message only, as an address that a
+		// server rejects does, and no server is asked.
+		return &Failure{Recipient: true, Words: "Recipient address" + international}
 	}
 	message, err := s.compose(settings.From, address, letter)
 	if err != nil {

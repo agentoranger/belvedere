@@ -1007,3 +1007,62 @@ func TestSendThroughMicrosoft365(t *testing.T) {
 		t.Errorf("Exchange Online received %d messages, want 1", len(f.provider.Mail()))
 	}
 }
+
+// The From address and the alerts address are ASCII only, where they are
+// saved and where they are loaded. A recipient whose address is not ASCII
+// is that message's own rejection, and no server is contacted for it.
+func TestAddressesAreASCIIOnly(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	server, good := f.server(Plain)
+	const hint = " must be ASCII. Enter an internationalized domain in its xn-- form."
+	for _, tt := range []struct {
+		what, want string
+		edit       func(*Settings)
+	}{
+		{"a From address with a non-ASCII name", "From address" + hint, func(s *Settings) { s.From = "b\u00fcro@example.com" }},
+		{"a From address with a non-ASCII domain", "From address" + hint, func(s *Settings) { s.From = "visitors@b\u00fccher.example" }},
+		{"an alerts address with a non-ASCII domain", "Alert email address" + hint, func(s *Settings) { s.Alerts = "it@b\u00fccher.example" }},
+		{"an alerts address with a non-ASCII name, while email is off", "Alert email address" + hint, func(s *Settings) { s.Way, s.Alerts = Off, "zo\u00eb@example.com" }},
+	} {
+		settings := good
+		tt.edit(&settings)
+		if err := f.mail.Save(settings, ""); errorText(err) != tt.want {
+			t.Errorf("saving %s: error %v, want the Problem %q", tt.what, err, tt.want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(f.dir, settingsFile)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a rejected save wrote the settings file: Stat returned %v, want a not-exist error", err)
+	}
+
+	// The same domain in its ASCII form is accepted.
+	named := good
+	named.From, named.Alerts = "visitors@xn--bcher-kva.example", "it@xn--bcher-kva.example"
+	if err := f.mail.Save(named, ""); err != nil {
+		t.Fatalf("saving a From address and an alerts address with a domain in its xn-- form: %v", err)
+	}
+	failed := failure(t, f.mail.Send(t.Context(), "zo\u00eb@example.com", arrived))
+	if !failed.Recipient || failed.Words != "Recipient address"+hint || failed.Error() != "the message was refused (0)" {
+		t.Errorf("sending to an address that is not ASCII: failure %+v, error %v; want Recipient true, the reason in Words and no address in the error", failed, failed)
+	}
+	if got := len(server.Messages()); got != 0 {
+		t.Errorf("the server received %d messages for a recipient whose address is not ASCII, want 0", got)
+	}
+	if err := f.mail.Send(t.Context(), "zoe@example.com", arrived); err != nil || len(server.Messages()) != 1 {
+		t.Errorf("sending to an ASCII address afterwards: error %v, %d messages received; want no error and 1 message", err, len(server.Messages()))
+	}
+
+	// Stored settings are held to the same rule at startup. In JSON, \u00fc
+	// is the letter itself.
+	for what, stored := range map[string]string{
+		"From address":   `{"way":"graph","from":"b\u00fcro@example.com"}`,
+		"alerts address": `{"alerts":"it@b\u00fccher.example"}`,
+	} {
+		if err := os.WriteFile(filepath.Join(f.dir, settingsFile), []byte(stored), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if loaded := f.open(); loaded.On() || loaded.Fault() == nil || !strings.Contains(loaded.Fault().Error(), hint) {
+			t.Errorf("startup with a stored %s that is not ASCII: settings %+v, fault %v; want email off and a fault that says the address must be ASCII", what, loaded.Settings(), loaded.Fault())
+		}
+	}
+}
