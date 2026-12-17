@@ -98,6 +98,30 @@ To renew manually, as root: replace the two files in `/etc/visitor/tls/` (owner 
 
 The Web Server page accepts a hostname restriction only from a browser that opened the page under one of the listed hostnames, and the root job reverts a change after which the service does not respond. If the settings still block access on the network, run as root in the container: `rm /var/lib/visitor/system/request.json`. Within one minute the defaults are restored: every hostname is accepted, only TLS 1.3 is enabled, and the default update schedule applies.
 
+## Recover from a database that cannot be opened
+
+The service opens `/var/lib/visitor/visitor.db` at every start. If it cannot open or read the file, the start ends with the line `the service stopped` and the error in `/var/log/visitor/visitor.log`, and the supervisor starts the service again two seconds later. No page is served meanwhile, so Restore on the Backups page cannot be reached.
+
+Replace the database with the newest snapshot, as described under "Put a database file in place by hand" below. The snapshots are in `/var/lib/visitor/snapshots/`, one file per weekday, and the backup destination holds the same files. Visits after the snapshot are lost. Every other file in `/var/lib/visitor/` stays as it is, so no page has to be configured again. Without a snapshot, the procedure ends after its `mv` command and the service is started: it creates an empty database, as on a new installation, with the initial account. Keep the files that were moved aside in that case: they are the only copy of the visit log.
+
+### Put a database file in place by hand
+
+This procedure covers three cases: a database that cannot be opened, a snapshot that exceeds the 64 MB that Restore on the Backups page accepts, and a safety copy. The service saves the database as `before-migration.db`, `before-restore.db` or `before-reset.db` in `/var/lib/visitor/` before it migrates, restores over or resets it, and deletes each copy after seven days. Until then, a restore or a reset that was a mistake is undone by putting its copy back. As root in the container:
+
+```sh
+rc-service visitor stop
+mkdir -p /root/replaced
+mv /var/lib/visitor/visitor.db* /root/replaced/
+cp <the snapshot or the safety copy> /var/lib/visitor/visitor.db
+chown visitor:visitor /var/lib/visitor/visitor.db
+chmod 600 /var/lib/visitor/visitor.db
+rc-service visitor start
+```
+
+The `mv` command moves the replaced database out together with the files SQLite may keep beside it (`visitor.db-wal`, `visitor.db-shm`): a write-ahead log left beside a database it does not belong to damages that database. A safety copy of a database that could not be read may have its own write-ahead log beside it, as `before-restore.db-wal` or `before-reset.db-wal`. The two belong together, so copy that file to `visitor.db-wal` as well, with the same owner and mode.
+
+The service starts with the file as it is. Unlike Restore on the Backups page, this procedure checks nothing beforehand, adds no `restore` event to the visit log, and keeps nothing of the replaced database: the users, the settings and the tablets are those of the file. A tablet that was revoked after a snapshot was taken is enrolled again, so revoke it again on the Kiosks page. Afterwards, check `/healthz` and Verify as described at the end of "Rebuild a kiosk", and delete `/root/replaced` once it is no longer needed: it holds guests' details that no retention purge reaches.
+
 ## Rebuild a kiosk
 
 The container is disposable. The only data it holds that exists nowhere else is in `/var/lib/visitor/`.
