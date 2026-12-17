@@ -12,6 +12,8 @@
 #   e2e-builder.sh side TAG            a release tag that is on no commit of main
 #   e2e-builder.sh stop                ends every stand-in and any running scene
 set -eu
+# shellcheck source=scripts/lab/builder-seed.sh
+. "$(dirname "$0")/builder-seed.sh"
 lab=/srv/e2e
 
 as_git() {
@@ -70,45 +72,26 @@ prepare)
   openssl pkcs12 -in "$lab/state/long.pfx" -passin pass:x -nodes -out "$lab/state/long.pem" 2>/dev/null
   grep -q 'Bag Attributes' "$lab/state/long.pem"
 
-  # The repository, and the only key that can read it: whatever command the
-  # key's holder requests, the server runs git-upload-pack, which only ever
-  # sends.
-  id git >/dev/null 2>&1 || useradd --create-home --shell /bin/sh git
-  ssh-keygen -q -t ed25519 -N '' -C visitor-kiosk-lab-deploy -f "$lab/seed/deploy_key"
-  mkdir -p /home/git/.ssh
-  printf 'command="git-upload-pack %s/visitor.git",restrict %s\n' "$lab" \
-    "$(cat "$lab/seed/deploy_key.pub")" >/home/git/.ssh/authorized_keys
-  rm "$lab/seed/deploy_key.pub"
-  mkdir "$lab/visitor.git" "$lab/work"
+  # The repository, the only key that can read it, and what the operator
+  # would put in the seed folder. The working tree is its first release.
+  repository_for "$lab" git "$2"
+  settings_for "$lab" visitor.lab.test
   cp -a /src/. "$lab/work/"
-  chown -R git:git /home/git/.ssh "$lab/visitor.git" "$lab/work"
-  chmod 700 /home/git/.ssh
+  chown -R git:git "$lab/work"
   # Over HTTP the repository is read as plain files: each push writes the two
   # index files that such a client starts from.
-  as_git "git init --quiet --bare --initial-branch=main $lab/visitor.git &&
-    printf '#!/bin/sh\nexec git update-server-info\n' >$lab/visitor.git/hooks/post-update &&
+  as_git "printf '#!/bin/sh\nexec git update-server-info\n' >$lab/visitor.git/hooks/post-update &&
     chmod +x $lab/visitor.git/hooks/post-update &&
-    git init --quiet --initial-branch=main &&
-    git config user.name lab && git config user.email lab@lab.test &&
-    git remote add origin $lab/visitor.git &&
     git add --all && git commit --quiet --message 'The working tree' &&
     git tag --annotate --message v0.1.0 v0.1.0 &&
     git push --quiet origin main v0.1.0"
 
-  # What the operator would put in the seed folder.
-  printf '%s %s\n' "$2" "$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)" >"$lab/seed/known_hosts"
-  printf 'git@%s:%s/visitor.git\n' "$2" "$lab" >"$lab/seed/repository"
   # The password the first account chooses in place of the default.
   printf '%s' "$(openssl rand -hex 12)" >"$lab/state/admin-password"
   # The people in the directory share one password; the account the kiosk
   # uses to read the directory has its own.
   printf '%s' "$(openssl rand -hex 12)" >"$lab/state/directory-password"
   printf '%s' "$(openssl rand -hex 12)" >"$lab/state/reader-password"
-  cat >"$lab/seed/visitor.env" <<EOF
-VISITOR_BASE_URL=https://visitor.lab.test
-VISITOR_SITES=LAB=America/New_York,ANNEX=America/Chicago
-VISITOR_RETENTION_DAYS=365
-EOF
 
   # The driver is built once and plays every part.
   go build -o "$lab/driver" ./scripts/lab/driver

@@ -10,6 +10,8 @@
 #   show-builder.sh release                     commits the working tree as the next release on
 #                                               main; prints its tag
 set -eu
+# shellcheck source=scripts/lab/builder-seed.sh
+. "$(dirname "$0")/builder-seed.sh"
 show=/srv/show
 
 as_git() {
@@ -34,28 +36,10 @@ prepare)
   openssl x509 -req -in "$show/pki/kiosk.csr" -CA "$show/pki/ca.pem" -CAkey "$show/pki/ca.key" \
     -CAcreateserial -copy_extensions copy -days 365 -out "$show/seed/cert.pem" 2>/dev/null
 
-  # The repository, and the only key that can access it: read-only.
-  id show-git >/dev/null 2>&1 || useradd --create-home --shell /bin/sh show-git
-  ssh-keygen -q -t ed25519 -N '' -C visitor-kiosk-lab-show -f "$show/seed/deploy_key"
-  mkdir -p /home/show-git/.ssh
-  printf 'command="git-upload-pack %s/visitor.git",restrict %s\n' "$show" \
-    "$(cat "$show/seed/deploy_key.pub")" >/home/show-git/.ssh/authorized_keys
-  rm "$show/seed/deploy_key.pub"
-  mkdir "$show/visitor.git" "$show/work"
-  chown -R show-git:show-git /home/show-git/.ssh "$show/visitor.git" "$show/work"
-  chmod 700 /home/show-git/.ssh
-  as_git "git init --quiet --bare --initial-branch=main $show/visitor.git &&
-    git init --quiet --initial-branch=main &&
-    git config user.name lab && git config user.email lab@lab.test &&
-    git remote add origin $show/visitor.git"
-
-  printf '%s %s\n' "$3" "$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)" >"$show/seed/known_hosts"
-  printf 'show-git@%s:%s/visitor.git\n' "$3" "$show" >"$show/seed/repository"
-  cat >"$show/seed/visitor.env" <<EOF
-VISITOR_BASE_URL=https://$4
-VISITOR_SITES=LAB=America/New_York,ANNEX=America/Chicago
-VISITOR_RETENTION_DAYS=365
-EOF
+  # The repository, the only key that can read it, and what the operator
+  # would put in the seed folder. The first `release` makes its first commit.
+  repository_for "$show" show-git "$3"
+  settings_for "$show" "$4"
   ;;
 release)
   find "$show/work" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
