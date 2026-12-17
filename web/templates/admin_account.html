@@ -9,7 +9,8 @@
   <input type="hidden" name="action" value="password">
   <input type="hidden" name="username" value="{{.Subject}}" autocomplete="username">
   <label>Current password <input type="password" name="current" required maxlength="128" autocomplete="current-password"></label>
-  <label>New password (minimum {{.MinPass}} characters) <input type="password" name="new" required minlength="{{.MinPass}}" maxlength="128" autocomplete="new-password"></label>
+  <label>New password <input type="password" name="new" required minlength="{{.MinPass}}" maxlength="128" autocomplete="new-password"></label>
+  <p class="note">Minimum {{.MinPass}} characters.</p>
   <label>Confirm new password <input type="password" name="again" required minlength="{{.MinPass}}" maxlength="128" autocomplete="new-password"></label>
   <button class="primary">{{icon "key"}}<span>Change password</span></button>
 </form>

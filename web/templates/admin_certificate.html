@@ -28,7 +28,7 @@
 <p class="note">Supported formats: PEM, DER, and PKCS #12 (PFX). The certificate is validated before installation.</p>
 <form method="post" action="/admin/certificate" enctype="multipart/form-data" class="stack wide">
   <label>Certificate files <input type="file" name="file" multiple required accept=".pem,.crt,.cer,.key,.pfx,.p12,.der,.p7b,.txt"></label>
-  <label>Password (if required) <input type="password" name="password" maxlength="1024" autocomplete="new-password"></label>
+  <label>Password (optional) <input type="password" name="password" maxlength="1024" autocomplete="new-password"></label>
   <p><button class="primary">{{icon "upload"}}<span>Validate and install</span></button></p>
 </form>
 </section>

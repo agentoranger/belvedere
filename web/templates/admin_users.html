@@ -70,7 +70,7 @@
         </form>
         {{if .Local}}<div class="menu panel" id="account-{{.ID}}" popover>
           <form method="post" action="{{.Action}}">
-            <label>Email <input type="email" name="mail" value="{{.Mail}}" maxlength="254" autocomplete="off"></label>
+            <label>Email (optional) <input type="email" name="mail" value="{{.Mail}}" maxlength="254" autocomplete="off"></label>
             <button name="action" value="edit" aria-label="Save email of {{.Name}}">Save</button>
           </form>
           <form method="post" action="{{.Action}}">

@@ -243,3 +243,32 @@ func TestConfigurationPagesOpenWithOneLine(t *testing.T) {
 		}
 	}
 }
+
+// A label is the name of its field alone. A limit belongs in the help text
+// below the field, where a long one does not wrap the label, and a field
+// that may be left empty says (optional), not when it is required.
+func TestLabelsCarryNoLimit(t *testing.T) {
+	t.Parallel()
+	pages, err := fs.Glob(Files, "templates/admin_*.html")
+	if err != nil || len(pages) < 20 {
+		t.Fatalf("files that match templates/admin_*.html: %v, error %v, want at least 20", pages, err)
+	}
+	label := regexp.MustCompile(`<label[^>]*>([^<]*)`)
+	limit := regexp.MustCompile(`(?i)minimum|maximum|at least|at most|if required|[0-9]\s*(-|to)\s*[0-9]|%`)
+	found := 0
+	for _, page := range pages {
+		text, err := Files.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, match := range label.FindAllSubmatch(text, -1) {
+			found++
+			if name := strings.TrimSpace(string(match[1])); limit.MatchString(name) {
+				t.Errorf("%s: the label %q states a limit or a condition, want the field's name alone, with (optional) if it may be empty", page, name)
+			}
+		}
+	}
+	if found < 100 {
+		t.Errorf("found %d labels in the staff templates, want at least 100: the test no longer recognizes them", found)
+	}
+}

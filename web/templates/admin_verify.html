@@ -16,12 +16,10 @@
 <h2>Verify Integrity</h2>
 <form method="post" action="/admin/verify" class="stack wide">
   <p class="note">Verifies the hash chain, every visit's details, every purge, and every NDA text.</p>
-  <p class="note">Optional: enter a recorded chain head to verify that the visit log still contains it.</p>
-  <div class="filters">
-    <label>Sequence number <input name="seq" inputmode="numeric" value="{{.Seq}}"></label>
-    <label class="grow">Hash <input name="hash" size="64" maxlength="64" spellcheck="false" value="{{.Hash}}"></label>
-    <button class="primary">{{icon "verified"}}<span>Verify</span></button>
-  </div>
+  <p class="note">Enter a recorded chain head to verify that the visit log still contains it.</p>
+  <label>Sequence number (optional) <input name="seq" inputmode="numeric" value="{{.Seq}}"></label>
+  <label>Hash (optional) <input name="hash" size="64" maxlength="64" spellcheck="false" value="{{.Hash}}"></label>
+  <button class="primary">{{icon "verified"}}<span>Verify</span></button>
 </form>
 {{if .Ran}}
 {{if .Report.OK}}
