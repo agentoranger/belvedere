@@ -572,9 +572,20 @@ func (h *Handler) elsewhere(w http.ResponseWriter, r *http.Request, user store.U
 
 // fail returns status 500 and adds the error to the request's log line.
 // The errors that reach it are internal ones, mostly from the database.
+//
+// The page keeps the staff layout for a user who is signed in. Without a
+// user, the layout is the sign-in page's, which reads as having been
+// signed out while the session is intact. The user is read again here, so
+// that no call site has to pass it, and without counting the request as
+// activity. When that read fails too, or nobody is signed in, the page has
+// no user.
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	web.Note(r.Context(), slog.String("error", err.Error()))
-	h.say(w, r, http.StatusInternalServerError, store.User{}, "Error",
+	user, err := h.store.Watching(r.Context(), web.Cookie(r, sessionCookie), h.now())
+	if err != nil {
+		user = store.User{}
+	}
+	h.say(w, r, http.StatusInternalServerError, user, "Error",
 		message{Text: "The request could not be completed. See the service log for details.", Link: "/admin/", LinkText: "Back to Dashboard"})
 }
 

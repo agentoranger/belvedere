@@ -1,6 +1,8 @@
 package admin
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
@@ -179,5 +182,78 @@ func TestVisitsPageListsAtMost500(t *testing.T) {
 	}
 	if exported := strings.Count(f.request("GET", "/admin/export.csv", session, nil).Body.String(), "\n"); exported != shown+2 {
 		t.Errorf("the export with %d visits: %d lines, want %d (a header and every visit)", shown+1, exported, shown+2)
+	}
+}
+
+// unreadable is a store that cannot list the users, and with failing set
+// cannot read a session either, as when the database itself is what failed.
+type unreadable struct {
+	Store
+	failing bool
+}
+
+func (unreadable) Users(context.Context) ([]store.User, error) {
+	return nil, errors.New("the list of users cannot be read")
+}
+
+func (u unreadable) Watching(ctx context.Context, id string, now time.Time) (store.User, error) {
+	if u.failing {
+		return store.User{}, errors.New("the session cannot be read")
+	}
+	return u.Store.Watching(ctx, id, now)
+}
+
+// The page of an internal error keeps the staff layout for a user who is
+// signed in. The layout of the sign-in page would read as having been
+// signed out, while the session is intact.
+func TestInternalErrorKeepsTheStaffLayout(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.local("boss", store.RoleAdministrator)
+	session := f.as("boss")
+	f.admin.store = unreadable{Store: f.admin.store}
+	const text = "The request could not be completed. See the service log for details."
+
+	w := f.request("GET", "/admin/users", session, nil)
+	page := w.Body.String()
+	if w.Code != http.StatusInternalServerError || !strings.Contains(page, text) {
+		t.Fatalf("GET /admin/users while the users cannot be read: status %d, body %s; want 500 and %q", w.Code, page, text)
+	}
+	for _, want := range []string{`<body class="app">`, `<nav aria-label="Staff">`, `<span>Dashboard</span></a>`, "<title>Error - "} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the error page of a signed-in Administrator does not contain %s: %s", want, page)
+		}
+	}
+	if strings.Contains(page, `<body class="door">`) {
+		t.Errorf("the error page of a signed-in Administrator has the layout of the sign-in page: %s", page)
+	}
+	if !strings.Contains(f.logs.String(), `"error":"the list of users cannot be read"`) {
+		t.Errorf("the log does not contain the error that the page reports: %s", f.logs)
+	}
+	// The lookup for the error page is not activity: it does not keep an
+	// idle session alive.
+	f.now = f.now.Add(store.SessionIdle - time.Minute)
+	if w := f.request("GET", "/admin/users", session, nil, func(r *http.Request) { r.Header.Set("Sec-Fetch-Dest", "empty") }); w.Code != http.StatusInternalServerError {
+		t.Fatalf("a page's own refresh of /admin/users shortly before the session is idle too long: status %d, want 500", w.Code)
+	}
+	f.now = f.now.Add(2 * time.Minute)
+	if w := f.request("GET", "/admin/users", session, nil); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/admin/login" {
+		t.Errorf("GET /admin/users after the session was idle too long: status %d, Location %q; want 303 to /admin/login, as an error page must not renew a session", w.Code, w.Header().Get("Location"))
+	}
+
+	// Without a session, and when the session cannot be read either, the
+	// page has no user.
+	session = f.as("boss")
+	for name, cookies := range map[string]map[string]string{"nobody signed in": nil, "a session that cannot be read": session} {
+		f.admin.store = unreadable{Store: f.store, failing: cookies != nil}
+		r := httptest.NewRequest("GET", origin+"/admin/users", nil)
+		for name, value := range cookies {
+			r.AddCookie(&http.Cookie{Name: name, Value: value})
+		}
+		w := httptest.NewRecorder()
+		f.admin.fail(w, r, errors.New("an internal error"))
+		if page := w.Body.String(); w.Code != http.StatusInternalServerError || !strings.Contains(page, text) || !strings.Contains(page, `<body class="door">`) {
+			t.Errorf("the error page with %s: status %d, body %s; want 500, %q and the layout without a user", name, w.Code, page, text)
+		}
 	}
 }
