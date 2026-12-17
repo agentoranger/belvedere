@@ -191,7 +191,7 @@ func TestAppearancePageFileSizeUnits(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 	header := []byte("\x1a\x45\xdf\xa3\x9fB\x82\x84webm")
-	for size, want := range map[int]string{1<<20 - 1: ", 1024 KB</p>", 1 << 20: ", 1.0 MB</p>"} {
+	for size, want := range map[int]string{1<<20 - 1: ", 1,024 KB</p>", 1 << 20: ", 1.0 MB</p>"} {
 		video := append(header[:len(header):len(header)], make([]byte, size-len(header))...)
 		w := f.sendBackground(session, "media", "", video)
 		if stored := f.settings.Get().Media.Background.Size; w.Code != http.StatusOK || stored != int64(size) || !strings.Contains(w.Body.String(), want) {

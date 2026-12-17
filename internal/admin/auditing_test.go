@@ -114,8 +114,8 @@ func TestAuditingPageSyslogForwarding(t *testing.T) {
 		}
 	}
 	page = shows("Messages dropped since the service started: 3. The local service log is complete.")
-	if !strings.Contains(page, "Queued messages: 1000.") {
-		t.Errorf("the Auditing page of a collector that is down lacks \"Queued messages: 1000.\": %s", page)
+	if !strings.Contains(page, "Queued messages: 1,000.") {
+		t.Errorf("the Auditing page of a collector that is down lacks \"Queued messages: 1,000.\": %s", page)
 	}
 	f.alerts.Set(web.SyslogFailed, true)
 	page = f.request("GET", "/admin/visits", session, nil).Body.String()

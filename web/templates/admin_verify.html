@@ -23,10 +23,10 @@
 </form>
 {{if .Ran}}
 {{if .Report.OK}}
-<p class="ok" role="status">Verification succeeded. {{.Report.Events}} events checked; the hash chain and all guest details are intact.{{if .Recorded}} The recorded chain head is present.{{end}}</p>
+<p class="ok" role="status">Verification succeeded. {{count .Report.Events "event" "events"}} checked; the hash chain and all guest details are intact.{{if .Recorded}} The recorded chain head is present.{{end}}</p>
 {{else}}
 <div class="problem" role="alert">
-  <p>Verification failed. {{.Report.Total}} {{if eq .Report.Total 1}}problem{{else}}problems{{end}} found in {{.Report.Events}} events.</p>
+  <p>Verification failed. {{count .Report.Total "problem" "problems"}} found in {{count .Report.Events "event" "events"}}.</p>
   <ul>
     {{range .Report.Problems}}<li>{{.}}</li>
     {{end}}

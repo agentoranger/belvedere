@@ -234,7 +234,7 @@ func New(o Options) (*Handler, error) {
 		nav:       navigation(),
 	}
 	for _, p := range pages {
-		parsed, err := template.New("").Funcs(template.FuncMap{"icon": o.Icon, "application": application}).ParseFS(o.Templates, "brand.html", "admin_layout.html", "admin_"+p.name+".html")
+		parsed, err := template.New("").Funcs(template.FuncMap{"icon": o.Icon, "application": application, "count": count, "size": size}).ParseFS(o.Templates, "brand.html", "admin_layout.html", "admin_"+p.name+".html")
 		if err != nil {
 			return nil, fmt.Errorf("admin templates: %w", err)
 		}

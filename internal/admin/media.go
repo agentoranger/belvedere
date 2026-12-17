@@ -2,7 +2,6 @@ package admin
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -47,10 +46,8 @@ func mediaPlaces(shown media.Shown) []mediaPlace {
 			Notes: []string{"Optional. Behind every kiosk screen.", "PNG or JPEG: maximum 8 MB.", "GIF, MP4, or WebM: maximum 64 MB.", "A video plays muted and loops."}},
 	}
 	for i, place := range places {
-		if size := place.File.Size; size >= 1<<20 {
-			places[i].Size = fmt.Sprintf("%.1f MB", float64(size)/(1<<20))
-		} else if size > 0 {
-			places[i].Size = fmt.Sprintf("%d KB", (size+1023)/1024)
+		if place.File.Size > 0 {
+			places[i].Size = size(place.File.Size)
 		}
 	}
 	return places

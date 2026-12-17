@@ -8,7 +8,7 @@
   <dt>Subject</dt><dd>{{.Subject}}</dd>
   <dt>Subject Alternative Names</dt><dd>{{range $i, $name := .Names}}{{if $i}}, {{end}}<code>{{$name}}</code>{{end}}</dd>
   <dt>Issuer</dt><dd>{{if .SelfSigned}}Self-signed{{else}}{{.Issuer}}{{end}}</dd>
-  <dt>Validity Period</dt><dd>{{$.Until}} ({{if $.From}}not valid before {{$.From}}{{else if lt $.Days 0}}expired{{else}}{{$.Days}} days remaining{{end}})</dd>
+  <dt>Validity Period</dt><dd>{{$.Until}} ({{if $.From}}not valid before {{$.From}}{{else if lt $.Days 0}}expired{{else}}{{count $.Days "day" "days"}} remaining{{end}})</dd>
   <dt>Public Key</dt><dd>{{.Key}}</dd>
   <dt>Signature Algorithm</dt><dd>{{.Signature}}</dd>
   <dt>Certificate Chain</dt><dd>{{if .Chain}}{{range $i, $name := .Chain}}{{if $i}}, then {{end}}{{$name}}{{end}}{{else if .SelfSigned}}Not required{{else}}None provided. Untrusted issuers may trigger browser warnings.{{end}}</dd>

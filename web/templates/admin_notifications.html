@@ -33,7 +33,7 @@
   <p class="note">Reaches only users the Teams app is installed for (<a href="/admin/m365">Microsoft 365</a>).</p>
   <p class="note">Email, if enabled, reaches a host with or without the app.</p>
   <p class="note">The front desk and alert addresses receive email only.</p>
-  {{if .Missed}}<p class="notice">Rejected by Teams in the last seven days: {{.Missed}} {{if eq .Missed 1}}user{{else}}users{{end}}. The Teams app is not installed for them, or they were not found.</p>{{end}}
+  {{if .Missed}}<p class="notice">Rejected by Teams in the last seven days: {{count .Missed "user" "users"}}. The Teams app is not installed for them, or they were not found.</p>{{end}}
   </section>
 
   <section class="card stack wide">

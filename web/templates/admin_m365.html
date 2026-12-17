@@ -70,7 +70,7 @@
 <h2>Certificate</h2>
 {{with .Active}}
 <dl>
-  <dt>Valid until</dt><dd>{{.Until}} ({{if lt .Days 0}}expired{{else}}{{.Days}} days remaining{{end}})</dd>
+  <dt>Valid until</dt><dd>{{.Until}} ({{if lt .Days 0}}expired{{else}}{{count .Days "day" "days"}} remaining{{end}})</dd>
   <dt>SHA-256 Fingerprint</dt><dd><code id="fingerprint">{{.Fingerprint}}</code> {{template "copy" "fingerprint"}}</dd>
 </dl>
 {{else}}

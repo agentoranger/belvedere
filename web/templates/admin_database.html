@@ -6,9 +6,9 @@
 <dl>
   <dt>SQLite</dt><dd>{{.Facts.SQLite}}</dd>
   <dt>File</dt><dd><code>{{.Facts.File}}</code></dd>
-  <dt>Size</dt><dd>{{.SizeKB}} KB in {{.Facts.Pages}} pages of {{.Facts.PageSize}} bytes</dd>
-  <dt>Free space</dt><dd>{{.FreeKB}} KB</dd>
-  <dt>Write-ahead log</dt><dd>{{.LogKB}} KB</dd>
+  <dt>Size</dt><dd>{{size .Facts.Size}} in {{count .Facts.Pages "page" "pages"}} of {{count .Facts.PageSize "byte" "bytes"}}</dd>
+  <dt>Free space</dt><dd>{{size .Facts.Free}}</dd>
+  <dt>Write-ahead log</dt><dd>{{size .Facts.Log}}</dd>
   <dt>Schema</dt><dd>Migration {{.Facts.Schema}}</dd>
 </dl>
 </section>
@@ -46,7 +46,7 @@
       <select name="cache">{{range .Caches}}<option value="{{.}}"{{if eq . $.Next.CacheMB}} selected{{end}}>{{.}} MB</option>{{end}}</select></label>
     <label>Busy timeout (seconds) <input name="busy" value="{{.Next.BusySeconds}}" inputmode="numeric" maxlength="2" size="3" autocomplete="off"></label>
     <label>WAL autocheckpoint
-      <select name="checkpoint">{{range .Checkpoints}}<option value="{{.}}"{{if eq . $.Next.CheckpointPages}} selected{{end}}>{{.}} pages</option>{{end}}</select></label>
+      <select name="checkpoint">{{range .Checkpoints}}<option value="{{.}}"{{if eq . $.Next.CheckpointPages}} selected{{end}}>{{count . "page" "pages"}}</option>{{end}}</select></label>
   </div>
   <dl>
     <dt>Defaults</dt><dd>FULL, 2 MB cache, 5-second busy timeout, autocheckpoint at 1,000 pages.</dd>
@@ -70,9 +70,9 @@
 <dl>
   <dt>Journal</dt><dd>{{.Facts.Journal}}</dd>
   <dt>Synchronous</dt><dd>{{.Facts.Synchronous}}</dd>
-  <dt>Page cache</dt><dd>{{.Facts.CacheKB}} KB</dd>
-  <dt>Busy timeout</dt><dd>{{.Facts.BusyTimeout}} ms</dd>
-  <dt>WAL autocheckpoint</dt><dd>{{.Facts.CheckpointPages}} pages</dd>
+  <dt>Page cache</dt><dd>{{count .Facts.CacheKB}} KB</dd>
+  <dt>Busy timeout</dt><dd>{{count .Facts.BusyTimeout}} ms</dd>
+  <dt>WAL autocheckpoint</dt><dd>{{count .Facts.CheckpointPages "page" "pages"}}</dd>
   <dt>Auto-vacuum</dt><dd>{{.Facts.AutoVacuum}}</dd>
 </dl>
 </section>

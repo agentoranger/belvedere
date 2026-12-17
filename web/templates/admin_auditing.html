@@ -24,15 +24,15 @@
   {{template "trusted" .Authorities}}
   {{with .Untrusted}}<p class="problem">{{.}}</p>{{end}}
   {{if .Forwarding.On}}
-  {{if .Away}}<p class="problem">Not connected since {{.Away}}. Last error: {{.Forwarding.Fault}}. Queued messages: {{.Forwarding.Waiting}}.</p>
+  {{if .Away}}<p class="problem">Not connected since {{.Away}}. Last error: {{.Forwarding.Fault}}. Queued messages: {{count .Forwarding.Waiting}}.</p>
   {{else if eq .Syslog.Way "udp"}}<p class="note">Status: Sending. UDP delivery is not acknowledged.</p>
   {{else if .Forwarding.Connected}}<p class="note">Status: Connected.</p>
   {{else}}<p class="note">Status: Connecting. Reload the page to check.</p>{{end}}
-  {{if .Forwarding.Lost}}<p class="notice">Messages dropped since the service started: {{.Forwarding.Lost}}. The local service log is complete.</p>{{end}}
+  {{if .Forwarding.Lost}}<p class="notice">Messages dropped since the service started: {{count .Forwarding.Lost}}. The local service log is complete.</p>{{end}}
   {{end}}
   <p class="note">Sends every service log line as RFC 5424 (facility local0).</p>
   <p class="note">Sign-ins, staff actions, and the daily log hash. No guest names.</p>
-  <p class="note">While unreachable: {{.Most}} messages queued, oldest dropped first.</p>
+  <p class="note">While unreachable: {{count .Most "message" "messages"}} queued, oldest dropped first.</p>
   <p class="note">An alert is raised after five minutes unreachable.</p>
   </section>
 

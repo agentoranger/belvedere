@@ -587,7 +587,7 @@ func TestDatabasePage(t *testing.T) {
 	f.checkIn(1, "Jane Doe", "Acme", f.now)
 
 	body := f.request("GET", "/admin/database", session, nil).Body.String()
-	for _, want := range []string{"<dt>Journal</dt><dd>WAL</dd>", "<dt>Synchronous</dt><dd>FULL</dd>", "<dt>Secure delete</dt><dd>Enabled.", "<dt>Busy timeout</dt><dd>5000 ms</dd>", `value="FULL" checked`, "THREADSAFE"} {
+	for _, want := range []string{"<dt>Journal</dt><dd>WAL</dd>", "<dt>Synchronous</dt><dd>FULL</dd>", "<dt>Secure delete</dt><dd>Enabled.", "<dt>Busy timeout</dt><dd>5,000 ms</dd>", `value="FULL" checked`, "THREADSAFE"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}

@@ -549,8 +549,6 @@ type databasePage struct {
 	Differs     bool
 	Caches      []int
 	Checkpoints []int
-	// SizeKB, LogKB and FreeKB are the file sizes in whole kilobytes.
-	SizeKB, LogKB, FreeKB int64
 	// Damage is the damage an integrity check found, shown on the page.
 	Damage string
 }
@@ -567,7 +565,6 @@ func (h *Handler) showDatabase(w http.ResponseWriter, r *http.Request, user stor
 	page := databasePage{
 		Facts: facts, Next: next, Differs: open != next,
 		Caches: store.CacheSizes, Checkpoints: store.CheckpointSizes,
-		SizeKB: facts.Size / 1024, LogKB: facts.Log / 1024, FreeKB: facts.Free() / 1024,
 	}
 	if fill != nil {
 		fill(&page)
