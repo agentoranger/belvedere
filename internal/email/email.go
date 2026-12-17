@@ -258,12 +258,9 @@ func (s *Service) Save(settings Settings, password string) error {
 	}
 	// The CA certificate is accepted in whatever form a tool exports it,
 	// and stored as plain PEM.
-	if settings.CA != "" {
-		clean, _, err := certs.Authorities([]byte(settings.CA), s.now())
-		if err != nil {
-			return Problem("SMTP: Invalid CA certificate. " + err.Error())
-		}
-		settings.CA = strings.TrimSpace(clean)
+	var err error
+	if settings.CA, err = certs.CleanCA(settings.CA, s.now()); err != nil {
+		return Problem("SMTP: Invalid CA certificate. " + err.Error())
 	}
 	if err := settings.check(password != "" || s.HasPassword()); err != nil {
 		return err

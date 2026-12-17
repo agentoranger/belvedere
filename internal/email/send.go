@@ -3,7 +3,6 @@ package email
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"net"
 	"net/http"
@@ -75,6 +74,19 @@ func refusal(words, otherwise string, err error) *Failure {
 
 // viaSMTP submits a message to the SMTP server.
 func (s *Service) viaSMTP(ctx context.Context, settings Settings, to string, message []byte) error {
+	var secure *tls.Config
+	if settings.Security != Plain {
+		var err error
+		if secure, err = certs.ClientTLS(settings.Host, settings.CA, s.now()); err != nil {
+			// A saved CA certificate was valid when it was saved. The
+			// usual fault is that it has expired since, and the reason
+			// says so in words for a page.
+			if problem, ok := errors.AsType[certs.Problem](err); ok {
+				return &Failure{Words: "The saved CA certificate is invalid. " + string(problem)}
+			}
+			return &Failure{Words: "The saved CA certificate is invalid. Save the Notifications page again.", cause: err}
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, patience)
 	defer cancel()
 	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(settings.Host, strconv.Itoa(settings.Port)))
@@ -88,18 +100,6 @@ func (s *Service) viaSMTP(ctx context.Context, settings Settings, to string, mes
 	defer context.AfterFunc(ctx, func() { dialed.Close() })()
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
-	}
-	secure := &tls.Config{ServerName: settings.Host, MinVersion: tls.VersionTLS12}
-	if settings.CA != "" {
-		// The pasted CA is the only one trusted, as for the directory.
-		chain, err := certs.ReadChain([]byte(settings.CA))
-		if err != nil {
-			return &Failure{Words: "The saved CA certificate is invalid. Save the Notifications page again.", cause: err}
-		}
-		secure.RootCAs = x509.NewCertPool()
-		for _, authority := range chain {
-			secure.RootCAs.AddCert(authority)
-		}
 	}
 	// untrusted builds the Failure for a failed TLS handshake.
 	untrusted := func(err error) *Failure {

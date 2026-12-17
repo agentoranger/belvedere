@@ -49,6 +49,8 @@ type fixture struct {
 	idp      *httptest.Server
 	m365     *m365.Service
 	mail     *Service
+	// at is the time on the service's clock, or zero for noon.
+	at time.Time
 }
 
 func setup(t *testing.T) *fixture {
@@ -95,7 +97,7 @@ func (f *fixture) open() *Service {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	s, err := Open(Options{Root: root, M365: f.m365, Templates: templates, Look: func() Look { return f.look }, Now: func() time.Time { return noon }})
+	s, err := Open(Options{Root: root, M365: f.m365, Templates: templates, Look: func() Look { return f.look }, Now: func() time.Time { return cmp.Or(f.at, noon) }})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -727,6 +729,37 @@ func TestSendOverSMTP(t *testing.T) {
 	// contacted.
 	if failed := failure(t, f.mail.Send(t.Context(), "sam at example", arrived)); !failed.Recipient {
 		t.Errorf("sending to an invalid address: failure %+v, want Recipient true", failed)
+	}
+}
+
+// A CA certificate that has expired since it was saved fails the send with
+// that reason, before the server is contacted. A session without
+// encryption does not read the CA certificate.
+func TestSendReportsSavedCAThatHasExpired(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	server, settings := f.server(TLS)
+	bare, plain := f.server(Plain)
+	plain.CA = settings.CA
+	if err := f.mail.Save(settings, ""); err != nil {
+		t.Fatal(err)
+	}
+	// The test server's certificate is valid for one year.
+	f.at = time.Now().AddDate(2, 0, 0)
+	failed := failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived))
+	if failed.Recipient || !strings.HasPrefix(failed.Words, "The saved CA certificate is invalid. The CA certificate a mail server expired on ") || failed.Error() != failed.Words {
+		t.Errorf("a send with a saved CA certificate that has expired: failure %+v, error %v; want Recipient false and the expiry as the reason, on the page and in the log", failed, failed)
+	}
+	if got := len(server.Messages()); got != 0 {
+		t.Errorf("the server received %d messages over a connection that trusts an expired CA certificate, want 0", got)
+	}
+	f.at = noon
+	if err := f.mail.Save(plain, ""); err != nil {
+		t.Fatal(err)
+	}
+	f.at = time.Now().AddDate(2, 0, 0)
+	if err := f.mail.Send(t.Context(), "sam@example.com", arrived); err != nil || len(bare.Messages()) != 1 {
+		t.Errorf("a send without encryption, with an expired CA certificate saved: error %v, %d messages received; want no error and 1 message", err, len(bare.Messages()))
 	}
 }
 
