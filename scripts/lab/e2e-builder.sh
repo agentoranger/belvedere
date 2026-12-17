@@ -6,7 +6,10 @@
 # stand-in identity provider), a mail server and a syslog collector
 # (stand-ins that store what they receive), and the people (the driver).
 #
-#   e2e-builder.sh prepare ADDRESS     everything above, with v0.1.0 on main
+#   e2e-builder.sh prepare ADDRESS PREVIOUS
+#                                      everything above, with the tree in the
+#                                      folder PREVIOUS, the previous release,
+#                                      as v0.0.1 on main, and /src as v0.1.0
 #   e2e-builder.sh broken TAG          a release on main that cannot start
 #   e2e-builder.sh fixed TAG           a revert to the commit before it, on main
 #   e2e-builder.sh side TAG            a release tag that is on no commit of main
@@ -73,16 +76,29 @@ prepare)
   grep -q 'Bag Attributes' "$lab/state/long.pem"
 
   # The repository, the only key that can read it, and what the operator
-  # would put in the seed folder. The working tree is its first release.
+  # would put in the seed folder.
   repository_for "$lab" git "$2"
   settings_for "$lab" visitor.lab.test
+  # Its history is the project's in two commits: the tree of the previous
+  # release as v0.0.1, then the working tree as v0.1.0. A second repository,
+  # previous.git, ends at the first commit. The kiosk of the updates story
+  # is set up from it, because a new kiosk installs the newest release of
+  # the repository it follows, and that kiosk has to start a release behind.
+  mkdir "$lab/previous.git"
+  cp -a "$3/." "$lab/work/"
+  chown -R git:git "$lab/work" "$lab/previous.git"
+  as_git "git add --all && git commit --quiet --message 'The previous release' &&
+    git tag --annotate --message v0.0.1 v0.0.1 &&
+    git clone --quiet --bare . $lab/previous.git"
+  find "$lab/work" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
   cp -a /src/. "$lab/work/"
   chown -R git:git "$lab/work"
   # Over HTTP the repository is read as plain files: each push writes the two
-  # index files that such a client starts from.
+  # index files that such a client starts from. A working tree that is the
+  # previous release itself still gets a commit and a tag of its own.
   as_git "printf '#!/bin/sh\nexec git update-server-info\n' >$lab/visitor.git/hooks/post-update &&
     chmod +x $lab/visitor.git/hooks/post-update &&
-    git add --all && git commit --quiet --message 'The working tree' &&
+    git add --all && git commit --quiet --allow-empty --message 'The working tree' &&
     git tag --annotate --message v0.1.0 v0.1.0 &&
     git push --quiet origin main v0.1.0"
 

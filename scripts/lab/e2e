@@ -6,7 +6,10 @@
 #
 # The builder simulates everything around a kiosk (see e2e-builder.sh), a
 # second container receives the backups, and every kiosk is built from an
-# empty template by the same provisioning script an operator runs.
+# empty template by the same provisioning script an operator runs. One of
+# them is built by the previous release, the newest release tag that the
+# working tree descends from, and updated to the working tree by that
+# release's own update run, as every installed kiosk will be.
 #
 # The run executes four stories in parallel, each on its own kiosk: the
 # updates, a day of work, the rebuild from a backup, and the kiosk from a
@@ -292,13 +295,35 @@ story_target() {
   printf '%s\n' "$target" >"$run/target.address"
 }
 
-# The updates: a release deployed, a broken one rolled back, the release that
-# fixes it, and a rebuild for another Go version. This story changes the
-# repository, which every kiosk in the run follows.
+# The updates: a kiosk of the previous release updated to the working tree, a
+# broken release rolled back, the release that fixes it, and a rebuild for
+# another Go version. This story changes the repository, which every kiosk
+# in the run follows.
 story_updates() {
-  step 'provision an empty container as a kiosk'
+  step "provision an empty container as a kiosk of the previous release, $previous"
   kiosk_up long
+  # This kiosk is set up the way the installed kiosks were: by the deploy
+  # folder of the previous release, from a repository whose newest release
+  # that is. The run's repository holds the working tree as a higher release
+  # already, so the kiosk first follows a copy of it that ends one release
+  # earlier, which it gets as a folder. The seed's own address is kept for
+  # the next scene.
+  (cd "$LAB_ROOT" && git archive "$previous" deploy) | in_kiosk 'rm -rf /root/deploy && tar -xf - -C /root'
+  lab_ssh "$builder" 'tar --owner=0 --group=0 -cf - -C /srv/e2e previous.git' |
+    in_kiosk 'tar -xf - -C /root && mv /root/visitor-seed/repository /root/repository &&
+      echo /root/previous.git >/root/visitor-seed/repository'
   provision
+  in_kiosk 'curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz' | grep -q '"version":"v0\.0\.1-' ||
+    no 'the kiosk that the previous release provisioned does not report the version v0.0.1'
+
+  # The release is published: the kiosk's repository gets the working tree as
+  # v0.1.0. The update run that installs it is the previous release's script,
+  # in the container that the previous release's provisioning made, with the
+  # database that the previous release's service created.
+  step 'the previous release updates the kiosk to the working tree'
+  in_kiosk 'cat /root/repository >/etc/visitor/repository'
+  in_kiosk "$update --now" || no "the previous release's update run did not install the working tree"
+  in_kiosk "ls $releases" | grep -q '^v0\.0\.1' || no 'the previous release, v0.0.1, was not kept beside the working tree'
   # A new installation has one account, and reports this until that account
   # has chosen a password to replace the default.
   play health v0.1.0 default_password
@@ -602,6 +627,12 @@ story_bare() {
 }
 
 lab_init
+# The previous release: the newest release tag that the working tree descends
+# from. The updates story provisions its kiosk from that release, so the tag
+# has to be in this clone.
+previous=$(cd "$LAB_ROOT" && git tag --list 'v*' --merged HEAD |
+  grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1.2,1n -k2,2n -k3,3n | tail -n 1)
+[ -n "$previous" ] || die 'this clone has no release tag that the working tree descends from: run git fetch --tags'
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 rm -rf "$run"
@@ -610,7 +641,11 @@ mkdir -p "$run"
 step 'prepare the builder: it simulates GitHub, the PKI, Entra ID and the users'
 builder=$(lab_builder)
 template=$(lab_alpine_template "$builder")
-in_builder prepare "$builder"
+# The builder gets the tree of the previous release beside the working tree,
+# which lab_builder has put in /src.
+(cd "$LAB_ROOT" && git archive "$previous") |
+  lab_ssh "$builder" 'rm -rf /srv/previous && mkdir -p /srv/previous && tar -xf - -C /srv/previous'
+in_builder prepare "$builder" /srv/previous
 lab_ssh "$builder" "printf '%s' $(quote "$smb_password") >/srv/e2e/state/smb-password"
 
 # Requested one after another, because two requests that looked for a free
