@@ -146,6 +146,7 @@ func TestInvalidSettingsReturnProblem(t *testing.T) {
 		"an unknown time zone":                         live.SaveSite(ctx, "NYC", "", "America/Gotham", ""),
 		"a site name longer than MaxName":              live.SaveSite(ctx, "NYC", strings.Repeat("n", MaxName+1), "UTC", ""),
 		"a site name with a control character":         live.SaveSite(ctx, "NYC", "New\aYork", "UTC", ""),
+		"a front desk address that is not ASCII":       live.SaveSite(ctx, "NYC", "", "UTC", "zo\u00eb@example.com"),
 		"an organization name that is not valid UTF-8": live.SaveGeneral(ctx, "Example\xff", "", ""),
 		"a welcome message with a control character":   live.SaveWelcome(ctx, "Wel\acome"),
 		"a heading with a control character":           live.SaveHeading(ctx, "Agree\ament"),

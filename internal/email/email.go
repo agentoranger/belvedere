@@ -121,6 +121,9 @@ type Failure struct {
 // the reply code and never the text, which may contain the recipient.
 func (f *Failure) Error() string {
 	switch {
+	case f.Recipient && f.code == 0:
+		// No server was asked: the address itself cannot be mailed.
+		return "the recipient address cannot be mailed"
 	case f.Recipient:
 		return fmt.Sprintf("the message was refused (%d)", f.code)
 	case f.plain != "":

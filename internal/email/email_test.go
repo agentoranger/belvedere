@@ -1044,7 +1044,7 @@ func TestAddressesAreASCIIOnly(t *testing.T) {
 		t.Fatalf("saving a From address and an alerts address with a domain in its xn-- form: %v", err)
 	}
 	failed := failure(t, f.mail.Send(t.Context(), "zo\u00eb@example.com", arrived))
-	if !failed.Recipient || failed.Words != "Recipient address"+hint || failed.Error() != "the message was refused (0)" {
+	if !failed.Recipient || failed.Words != "Recipient address"+hint || failed.Error() != "the recipient address cannot be mailed" {
 		t.Errorf("sending to an address that is not ASCII: failure %+v, error %v; want Recipient true, the reason in Words and no address in the error", failed, failed)
 	}
 	if got := len(server.Messages()); got != 0 {
