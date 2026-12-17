@@ -195,10 +195,15 @@ func (h *Handler) changeUsers(w http.ResponseWriter, r *http.Request, user store
 // the email address of a local account, and the sites of a Host. It
 // changes only values that differ. It returns what was rejected and what
 // was changed, one sentence each.
-func (h *Handler) editUser(r *http.Request, u store.User) (problems, done []string, err error) {
+func (h *Handler) editUser(r *http.Request, self, u store.User) (problems, done []string, err error) {
 	ctx := r.Context()
 	if role := r.PostFormValue("role"); role != "" && role != u.Role {
 		switch {
+		// A role applies as soon as it is selected, so one click on the own
+		// row would end the Administrator's access. Another Administrator
+		// can change it.
+		case u.ID == self.ID:
+			problems = append(problems, "You cannot change your own role.")
 		case u.Source != store.SourceLocal:
 			problems = append(problems, "The role of "+u.Name+" is managed by the directory.")
 		case roleWords[role] == "":
@@ -323,7 +328,7 @@ func (h *Handler) changeUser(w http.ResponseWriter, r *http.Request, user store.
 	switch action {
 	case "edit":
 		var problems, changes []string
-		if problems, changes, err = h.editUser(r, target); err != nil {
+		if problems, changes, err = h.editUser(r, user, target); err != nil {
 			break
 		}
 		// A single notice lists what was rejected, then what was changed.

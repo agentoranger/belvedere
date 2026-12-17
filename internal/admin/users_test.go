@@ -747,21 +747,32 @@ func TestTheUsersPage(t *testing.T) {
 		form url.Values
 	}{
 		"You cannot disable your own account":                  {boss.ID, url.Values{"action": {"disable"}}},
+		"You cannot change your own role":                      {boss.ID, url.Values{"action": {"edit"}, "role": {"host"}}},
 		"password of this account is managed by the directory": {entra.ID, url.Values{"action": {"password"}, "password": {"a third password"}}},
-		"Unknown action.": {jo.ID, url.Values{"action": {"role"}, "role": {"administrator"}}},
-		"Unknown action":  {jo.ID, url.Values{"action": {"delete"}}},
+		"Unknown action.":                                      {jo.ID, url.Values{"action": {"role"}, "role": {"administrator"}}},
+		"Unknown action":                                       {jo.ID, url.Values{"action": {"delete"}}},
 	} {
 		if code, body := change(try.id, try.form); code != http.StatusBadRequest || !strings.Contains(body, want) {
 			t.Errorf("%q: %d %s", want, code, body)
 		}
 	}
-	for want, id := range map[string]int64{
-		"At least one enabled local Administrator is required": boss.ID,
-		"is managed by the directory":                          entra.ID,
-	} {
-		if code, body := edit(id, url.Values{"role": {"host"}}); code != http.StatusBadRequest || !strings.Contains(body, want) {
-			t.Errorf("%q: %d %s", want, code, body)
+	if code, body := edit(entra.ID, url.Values{"role": {"host"}}); code != http.StatusBadRequest || !strings.Contains(body, "is managed by the directory") {
+		t.Errorf("a directory account's role: %d %s", code, body)
+	}
+	// The own row's Role box is locked on the page, and the only other
+	// local account's is not.
+	page := f.request("GET", "/admin/users", session, nil).Body.String()
+	for name, locked := range map[string]bool{"The boss": true, "Jo &lt;b&gt;Host&lt;/b&gt;": false} {
+		if got := strings.Contains(page, `aria-label="Role of `+name+`" disabled>`); got != locked {
+			t.Errorf("the Role box of %s: locked %v, want %v", name, got, locked)
 		}
+	}
+	// Another Administrator may change it, but not when it is the last
+	// enabled local Administrator's.
+	other := f.signIn()
+	if w := f.request("POST", fmt.Sprintf("/admin/users/%d", boss.ID), other, url.Values{"action": {"edit"}, "role": {"host"}}); w.Code != http.StatusBadRequest ||
+		!strings.Contains(w.Body.String(), "At least one enabled local Administrator is required") {
+		t.Errorf("the last local Administrator's role, changed by another Administrator: %d %s", w.Code, w.Body)
 	}
 	if code, body := edit(jo.ID, url.Values{"role": {"owner"}}); code != http.StatusBadRequest || !strings.Contains(body, "Select a role for") {
 		t.Errorf("a role that is none: %d %s", code, body)

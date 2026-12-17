@@ -37,7 +37,7 @@
     <tr>
       <td class="text"><strong>{{.Name}}</strong>{{if .Self}} <span class="tag">You</span>{{end}}{{if .Disabled}} <span class="tag off">Disabled</span>{{end}}{{if .Given}} <span class="tag">Temporary password</span>{{end}}<small class="facts">{{if .SignIn}}<span>{{.SignIn}}</span>{{end}}<span>{{.Source}}</span>{{if .MailFact}}<span>{{.Mail}}</span>{{end}}<span>{{if .Seen}}Last sign-in {{.Seen}}{{else}}Never signed in{{end}}</span></small></td>
       <td>
-        <select name="role" form="edit-{{.ID}}" aria-label="Role of {{.Name}}"{{if not .Local}} disabled{{end}}>
+        <select name="role" form="edit-{{.ID}}" aria-label="Role of {{.Name}}"{{if or .Self (not .Local)}} disabled{{end}}>
           <option value="host"{{if .Host}} selected{{end}}>Host</option>
           <option value="administrator"{{if not .Host}} selected{{end}}>Administrator</option>
         </select>
