@@ -473,8 +473,14 @@ func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 		}
 	}
 
-	// Sites often share a group, so each group is fetched once per sync.
-	asked := map[[2]string][]store.Person{}
+	// Sites often share a group, so each group is fetched once per sync,
+	// whether it could be read or not: a group over the member limit costs
+	// a read of the whole limit each time it is asked for.
+	type fetched struct {
+		people []store.Person
+		err    error
+	}
+	asked := map[[2]string]fetched{}
 	for _, site := range h.settings.Get().Sites {
 		var people []store.Person
 		grouped, whole := false, true
@@ -489,22 +495,23 @@ func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 				continue
 			}
 			key := [2]string{d.source, group}
-			if _, known := asked[key]; !known {
-				members, err := d.members(ctx, group)
-				if err != nil {
-					fault(d, i, &groupFault{"suggestion group for " + site.Code, err})
-					whole = false
-					continue
-				}
-				list := make([]store.Person, 0, len(members))
+			got, known := asked[key]
+			if !known {
+				var members []auth.Person
+				members, got.err = d.members(ctx, group)
 				for _, member := range members {
 					if one := sitePerson(d.source, member); one.Name != "" {
-						list = append(list, one)
+						got.people = append(got.people, one)
 					}
 				}
-				asked[key] = list
+				asked[key] = got
 			}
-			people = append(people, asked[key]...)
+			if got.err != nil {
+				fault(d, i, &groupFault{"suggestion group for " + site.Code, got.err})
+				whole = false
+				continue
+			}
+			people = append(people, got.people...)
 		}
 		// A site with a group that was not read keeps its current people.
 		if !whole {

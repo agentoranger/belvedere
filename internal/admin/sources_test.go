@@ -1644,6 +1644,52 @@ func TestDirectorySyncAfterOneSuggestionGroupFails(t *testing.T) {
 	}
 }
 
+// Two sites share a suggestion group. A sync asks the directory for the
+// group once, also when the group cannot be read: both sites then keep
+// their names, and the error names both.
+func TestSyncAsksOnceForAGroupThatSitesShare(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	const shared = "7e57ab1e-0000-4000-8000-0000000000c3"
+	f.provider.Groups[shared] = []oidctest.Member{oidctest.Person("alan@example.com", "Alan Turing")}
+	settings := f.sources.Settings()
+	settings.OIDC.Suggest = map[string]string{"NYC": shared, "STL": shared}
+	if err := f.sources.Save(settings, ""); err != nil {
+		t.Fatal(err)
+	}
+	suggested := func() string {
+		t.Helper()
+		var all []string
+		for _, site := range []string{"NYC", "STL"} {
+			names, err := f.store.Suggestions(ctx, site)
+			if err != nil {
+				t.Fatal(err)
+			}
+			all = append(all, site+": "+strings.Join(names, "; "))
+		}
+		return strings.Join(all, ", ")
+	}
+	const both = "NYC: Alan Turing, STL: Alan Turing"
+	asked := f.provider.Asked("members")
+	_, err := f.admin.ReadDirectory(ctx)
+	if got := f.provider.Asked("members") - asked; err != nil || got != 3 || suggested() != both {
+		t.Fatalf("a sync of a group that two sites share: error %v, %d member requests to the tenant, suggestions %q; want no error, 3 requests (the two sign-in groups and the shared group once) and %q", err, got, suggested(), both)
+	}
+
+	delete(f.provider.Groups, shared)
+	asked = f.provider.Asked("members")
+	_, err = f.admin.ReadDirectory(ctx)
+	if got := f.provider.Asked("members") - asked; !errors.Is(err, auth.ErrNoGroup) || got != 3 || suggested() != both {
+		t.Errorf("a sync after the shared group was deleted: error %v, %d member requests to the tenant, suggestions %q; want auth.ErrNoGroup, 3 requests and %q", err, got, suggested(), both)
+	}
+	for _, site := range []string{"the suggestion group for NYC", "the suggestion group for STL"} {
+		if err == nil || !strings.Contains(err.Error(), site) {
+			t.Errorf("the error of the sync after the shared group was deleted does not name %s: %v", site, err)
+		}
+	}
+}
+
 // A person who signed in through Entra ID under an earlier version is
 // identified by that token's subject. The next sign-in finds that account
 // and keeps its sites, under the current ID.
