@@ -2,6 +2,19 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## v0.18.0 (2026-12-16)
+
+**Log messages are reworded.** A rule on a syslog collector that matches a message by its text needs the new text. The keys of a log line and the structure of the log are unchanged. Nothing else in this release requires action.
+
+### Changed
+
+- **Log:** The messages the service writes to its log, the names of its scheduled jobs and its error texts are in plain English. For example, "telling people failed" is now "sending notifications failed", "a value of the settings file was not taken" is now "a value in the settings file was rejected", "the record failed its check at startup" is now "the visit log failed verification at startup", and "the collector of the log takes lines again" is now "the syslog collector is accepting lines again". The scheduler's job names say "check whether" and "sync the directories" where they said "say whether" and "read the people of the directories".
+- **Users:** An Administrator cannot change their own role. The Role box in their own row is locked, and the server rejects the request. A role is saved as soon as it is selected, so one selection in the wrong row ended the Administrator's own access at once. Another Administrator can still change the role.
+- **Staff pages:** A section that explains two or more named items lists them in a table, with the name on the left and the explanation on the right, as Fixed Configuration on the Database page does. This applies to Maintenance and Performance Tuning on the Database page, to Two-Factor Authentication on the Authentication page, and to sections of the Sites, Users, Expected Guests, Settings, Microsoft 365 and Web Server pages. A single hint under a field is still a paragraph.
+- **Database:** The introductory line under Maintenance and the one under Performance Tuning are removed.
+- **Documentation:** The design, the decisions, the README files, the Microsoft 365 guide and the comments in the code are rewritten in conventional technical English. Statements that did not match the code are corrected; the service behaves as before. The job that cron starts as root every minute is called the root job everywhere. Three headings are renamed: "Who is told" in the design is now "Notifications", and in the decisions "Settings and the look" is now "Settings and appearance" and "The container and root's run" is now "The container and the root job".
+- **Development:** The tests run in parallel and in a random order, and the quality gate fails when they execute less than 85% of the service's statements. The gate takes about half a minute, where it took a minute. Test names, failure messages and the lab scripts' own messages are in plain English. A new lab command, `sh scripts/lab/mutate`, measures the tests by planting small faults in the code. After its first run, 73 tests were added and many strengthened, and the tests now notice 96% of the planted faults, where they noticed 83%.
+
 ## v0.17.0 (2026-12-16)
 
 **Sign in with Microsoft is disabled after this update until it is configured again.** Entra ID authentication now uses an app registration that authenticates with a certificate, and roles are assigned by membership of two groups. The issuer, client ID, client secret and the two app role values on the Authentication page are no longer used, and the stored client secret is deleted. Local accounts and Active Directory accounts can sign in throughout. To enable Sign in with Microsoft again, configure the app registration on the new Microsoft 365 page, then enter the two group object IDs on the Authentication page. `docs/MICROSOFT365.md` describes the steps in the tenant.
