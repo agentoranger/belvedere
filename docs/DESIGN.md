@@ -20,7 +20,7 @@ The guide records what the code cannot express: the purpose, the boundaries, the
 
 ## Scope and principles
 
-Version 1 covers check-in, NDA acceptance, check-out, expected guests, and staff pages for lookup, export, backups and administration, for all of an organization's sites from one instance. Staff are either Administrators, who have access to everything, or Hosts, who have access to the visits of the sites assigned to them. Staff sign in through Entra ID, through Active Directory, or with a local account.
+Version 1 covers check-in, NDA acceptance, check-out, expected guests, notifications to the person a guest visits, auditing to a syslog collector and to a SharePoint list, and staff pages for lookup, export, backups and administration, for all of an organization's sites from one instance. Staff are either Administrators, who have access to everything, or Hosts, who have access to the visits of the sites assigned to them. Staff sign in through Entra ID, through Active Directory, or with a local account.
 
 Out of scope for version 1: offline queuing, badge printing, photo capture, invitations sent to a guest, SAML, and any native Android code.
 
@@ -167,7 +167,7 @@ The record is an append-only event log. Nothing is updated in place. `migrations
 | `nda_version` | Every NDA text ever published, with its SHA-256 |
 | `kiosk` | Enrolled tablets: site, label, token hash, the public key of the tablet's browser, enrollment and revocation times |
 | `user`, `user_identity`, `user_site` | Every user who can sign in, each directory's own identifier for a person, and the sites assigned to a Host |
-| `site_person` | The people of each site as found by the most recent sync of its directory groups: name, email address, user principal name, object ID in Entra ID. `directory_person`, which an earlier version used to store names only, is no longer read or written |
+| `site_person` | The people of each site as found by the most recent sync of its directory groups: name, email address, user principal name, object ID in Entra ID. `directory_person` is not used: nothing reads it or adds to it, and the schema keeps it because migrations only add |
 | `expected_guest` | Guests entered before their visit, each with the person visited and whether that person's notification is still pending, by email and in Teams |
 | `visit_person` | The person a Host selected for a guest who checked in, and the user who entered the guest, kept for one day |
 | `admin_session` | Signed-in staff, by the hash of the session id |
@@ -188,7 +188,7 @@ Integrity rules (**must**):
 - Timestamps are server-side UTC, displayed in the site's time zone. Client clocks are never trusted.
 - **Verify** checks every link of the chain, the digest of every detail row that still exists, that every visit without a detail row has a `purge` event, and the text of every NDA version against its `publish` event. For a visit the first `check_in` event is authoritative, and for a version the first `publish` event: Verify reports any second one as a problem. Verify runs at startup and when an Administrator requests it. A failure raises `chain_broken` and never stops the service: the lobby keeps working and new events continue to be appended.
 
-What the chain proves: a change to any row is detected unless every later hash is also recomputed, and an attacker with write access to the database file can do that. For this reason the chain head (the last sequence number and its `row_hash`) is recorded in places where the service cannot later rewrite it: the scheduler logs it once a day, the Verify page displays it, and every printed visit record includes its own row hashes. Verify accepts a recorded head as an optional input and reports whether the chain contains it. Once logs are forwarded to the SIEM, the anchor is outside the container without further work.
+What the chain proves: a change to any row is detected unless every later hash is also recomputed, and an attacker with write access to the database file can do that. For this reason the chain head (the last sequence number and its `row_hash`) is recorded in places where the service cannot later rewrite it: the scheduler logs it once a day, the Verify page displays it, and every printed visit record includes its own row hashes. Verify accepts a recorded head as an optional input and reports whether the chain contains it. When the log is forwarded to a syslog collector ("Auditing"), the daily line with the chain head is recorded outside the container as well.
 
 **Canonical serialization.** Hashes are computed over one exact byte format, so that any future implementation can verify old records. The format is the ASCII prefix `v1`, followed by each field in the column order documented in `internal/visit`. Each field is written as its UTF-8 byte length in decimal, a colon, and the bytes. Integers are decimal text, times are RFC 3339 UTC to the second, booleans are `0` or `1`, raw bytes are lowercase hex, and a null has length `-1` and no bytes. Golden test vectors for the format are committed and never change.
 
