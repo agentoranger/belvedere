@@ -102,7 +102,7 @@ ln -sfn <the older folder> current.new && mv -Tf current.new current
 rc-service visitor restart && rc-service caddy restart
 ```
 
-The next run updates to the newer release again unless that release is recorded in `failed`. To hold it back, add the line `<tag> <go version>` to `failed`, with the values from the release folder's name.
+The next run updates to the newer release again unless that release is recorded in `failed`. To hold it back, add the line `<tag> <go version>` to `failed`, with the values from the release folder's name. A release held back this way counts as a failed release: every update run raises `update_failed` for as long as it is the newest release, until a higher release is installed or the line is removed.
 
 ## Move the container to another host
 
