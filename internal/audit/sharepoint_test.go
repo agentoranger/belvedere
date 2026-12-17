@@ -77,10 +77,15 @@ func (f *fixture) clock() time.Time {
 // set up and has the single permission the list requires.
 func listed(t *testing.T, registered bool) *fixture {
 	t.Helper()
+	return listedOn(t, registered, storetest.Open(t, filepath.Join(t.TempDir(), "visitor.db"), store.Open))
+}
+
+// listedOn is listed over an empty database that the caller opened.
+func listedOn(t *testing.T, registered bool, db *store.Store) *fixture {
+	t.Helper()
 	ctx := t.Context()
-	f := &fixture{t: t, dir: t.TempDir(), now: t0, logs: &strings.Builder{}}
+	f := &fixture{t: t, dir: t.TempDir(), now: t0, logs: &strings.Builder{}, store: db}
 	var err error
-	f.store = storetest.Open(t, filepath.Join(t.TempDir(), "visitor.db"), store.Open)
 	if f.nda, err = f.store.PublishNDA(ctx, "Keep it confidential.", "admin@example.com", t0); err != nil {
 		t.Fatal(err)
 	}
