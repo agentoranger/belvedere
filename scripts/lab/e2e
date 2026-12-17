@@ -262,6 +262,7 @@ grep -q 'NoNewPrivs:.1' "/proc/$(pgrep -x -f /usr/local/bin/visitor)/status" || 
 [ "$(stat -c %U "/proc/$(pgrep -x -f /usr/local/bin/visitor)")" = visitor ] || echo 'the service does not run as the user visitor'
 [ "$(stat -c %U "/proc/$(pidof caddy)")" = caddy ] || echo 'Caddy does not run as the user caddy'
 [ "$(stat -c '%U %a' /var/log/visitor/visitor.log)" = 'root 640' ] || echo 'the service log is not owned by root with mode 640'
+[ "$(stat -c '%U %a' /var/lib/visitor-update/repo.git)" = 'root 700' ] || echo 'the copy of the repository is not owned by root with mode 700'
 EOF
   )
   [ -z "$wrong" ] || no "$wrong"

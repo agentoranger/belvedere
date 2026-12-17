@@ -342,6 +342,10 @@ if ! git --git-dir="$repo" rev-parse --git-dir >/dev/null 2>&1; then
   rm -rf "$repo"
   git init --quiet --bare "$repo"
 fi
+# Only root reads the copy: it is the whole source of a private repository,
+# and nothing else in the container has a use for it. Every run closes it,
+# so that a copy an earlier release made is closed as well.
+chmod 0700 "$repo"
 if [ -f /etc/visitor/deploy_key ]; then
   GIT_SSH_COMMAND="ssh -F none -i /etc/visitor/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes \
 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/visitor/known_hosts \
