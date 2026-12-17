@@ -30,6 +30,14 @@ Seed files are optional. To have an installation fully configured before the fir
 | `repository` | The URL of the repository to follow, on one line, if it differs from the repository the script was cloned from. |
 | `deploy_key`, `known_hosts` | For a private repository; see below. |
 
+An example of `visitor.env`. `VISITOR_BASE_URL` is the HTTPS address without a path. `VISITOR_SITES` is a list of `code=time zone`, separated by commas and without spaces: a code is 2 to 8 capital letters or digits, and a time zone is a name from the time zone database. `VISITOR_RETENTION_DAYS` is a whole number of days. The script stops if the time zone of the first site is unknown. Any other value that cannot be applied is reported in the service log and stops nothing.
+
+```
+VISITOR_BASE_URL=https://visitor.example.com
+VISITOR_SITES=HQ=America/New_York,LAB=Europe/Vienna
+VISITOR_RETENTION_DAYS=365
+```
+
 ### A private repository
 
 A kiosk reads a public repository over HTTPS without credentials. To follow a private fork on GitHub, add a read-only deploy key to the fork and place three files in the seed folder: `repository` with the SSH address (`git@github.com:<owner>/<name>.git`), `deploy_key` with the private key, and, for a host other than GitHub, `known_hosts` with that host's key. The container cannot clone a private repository before it has the key, so copy the repository's `deploy/` folder into the container instead (as an archive with `pct push`, or from a clone made elsewhere) and run `sh deploy/provision/provision.sh` from there.
