@@ -107,11 +107,17 @@ func setup(t *testing.T) *fixture {
 // certificate, and Entra ID disabled.
 func install(t *testing.T, registered bool) *fixture {
 	t.Helper()
+	return installOn(t, registered, func(path string) *store.Store { return storetest.Open(t, path, store.Open) })
+}
+
+// installOn is install over the database that open returns for a path.
+func installOn(t *testing.T, registered bool, open func(path string) *store.Store) *fixture {
+	t.Helper()
 	ctx := t.Context()
 	f := &fixture{t: t, now: start, alerts: &web.Alerts{}, logs: &strings.Builder{}}
 	f.dir = t.TempDir()
 	f.path = filepath.Join(f.dir, "visitor.db")
-	s := storetest.Open(t, f.path, store.Open)
+	s := open(f.path)
 	f.store = s
 	var err error
 
