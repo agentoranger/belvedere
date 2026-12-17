@@ -5,10 +5,13 @@
 #
 #   sh deploy/provision/provision.sh [seed folder]
 #
-# It has no other prerequisites. When run from a clone, the kiosk follows
-# the repository the clone came from; otherwise it follows the project's own
-# repository. The container creates a self-signed certificate, and every
-# other setting is made on the staff pages after the first sign-in.
+# It has no other prerequisites. The first run from a clone records the
+# repository the clone came from, and the kiosk follows that repository;
+# without a clone it follows the project's own. A later run does not change
+# the record: to move a kiosk to another repository, put the address in
+# `repository` in the seed folder. The container creates a self-signed
+# certificate, and every other setting is made on the staff pages after the
+# first sign-in.
 #
 # The seed folder (default /root/visitor-seed) is optional. It holds the
 # files an operator wants in place before anyone signs in:
@@ -17,7 +20,8 @@
 #   key.pem       the certificate's private key
 #   visitor.env   the address, the sites and the retention period, one
 #                 KEY=value per line (docs/DESIGN.md, "Configuration")
-#   repository    the repository's URL, if it is not the clone's
+#   repository    the repository's URL, if it is not the clone's, or to
+#                 change the repository of a kiosk that is set up
 #   deploy_key    an SSH key with read access to the repository, for a
 #                 private repository read over SSH
 #   known_hosts   the repository host's key, if the host is not GitHub
@@ -234,18 +238,28 @@ elif [ ! -f /etc/visitor/known_hosts ]; then
   put "$here/known_hosts" /etc/visitor/known_hosts root:root 0644
 fi
 # The repository the kiosk follows: the one named in the seed folder, else
-# the one this script was cloned from. Without either, the update run uses
-# the project's own repository. The file is readable only by root, because
-# a URL can contain a password.
+# the one this script was cloned from, which the first run records. Without
+# either, the update run uses the project's own repository. The file is
+# readable only by root, because a URL can contain a password.
+origin=$(git -C "$here" remote get-url origin 2>/dev/null) || origin=
 if [ -f "$seed/repository" ]; then
   put "$seed/repository" /etc/visitor/repository root:root 0600
-elif [ ! -f /etc/visitor/repository ] && origin=$(git -C "$here" remote get-url origin 2>/dev/null) && [ -n "$origin" ]; then
-  printf '%s\n' "$origin" >"$scratch"
-  put "$scratch" /etc/visitor/repository root:root 0600
-elif [ -f /etc/visitor/repository ] && [ "$(stat -c '%U:%G %a' /etc/visitor/repository)" != 'root:root 600' ]; then
-  chown root:root /etc/visitor/repository
-  chmod 0600 /etc/visitor/repository
-  changed 'closed /etc/visitor/repository to everyone but root'
+elif [ ! -f /etc/visitor/repository ]; then
+  if [ -n "$origin" ]; then
+    printf '%s\n' "$origin" >"$scratch"
+    put "$scratch" /etc/visitor/repository root:root 0600
+  fi
+else
+  if [ "$(stat -c '%U:%G %a' /etc/visitor/repository)" != 'root:root 600' ]; then
+    chown root:root /etc/visitor/repository
+    chmod 0600 /etc/visitor/repository
+    changed 'closed /etc/visitor/repository to everyone but root'
+  fi
+  # A later run does not move the kiosk to the repository of the clone it
+  # is run from. It says so, without printing either address.
+  if [ -n "$origin" ] && [ "$origin" != "$(cat /etc/visitor/repository)" ]; then
+    echo "provision: the kiosk follows the repository in /etc/visitor/repository, not this clone's: to change it, put the address in $seed/repository"
+  fi
 fi
 
 # The update run's schedule uses the container's time zone. If the settings
