@@ -323,7 +323,8 @@ func TestStaffPagesInABrowser(t *testing.T) {
 
 // Two buttons side by side are the same distance apart on every page,
 // whether they are a form's own buttons, a card's actions or a Save bar.
-// Not parallel, for the reason given above.
+// Not parallel: the handler tests run in parallel, after this test, and a
+// page that loads late on a busy machine would fail it for nothing.
 func TestButtonsSideBySideHaveOneGapInABrowser(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
