@@ -50,8 +50,9 @@ type User struct {
 	Subject string
 	Name    string
 	// Identities are the person's identities in the directories that list
-	// them. A local account has none. Source and Subject are the identity
-	// the row was created with, which need not be its only identity.
+	// them. A local account has none. Source and Subject are those of one
+	// of them: the identity the row was created with, for as long as the
+	// row has it.
 	Identities []Identity
 	// SignIn is the name a directory user signs in with: the Active
 	// Directory name if they have one, because that is the name entered with
@@ -260,14 +261,18 @@ func (s *Store) SeeSourceUser(ctx context.Context, source, subject string, said 
 		if id, moved, err = place(ctx, tx, source, subject, said, now); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, "UPDATE user SET name = ?, role = ? WHERE id = ?", said.Name, said.Role, id)
+		if _, err = tx.ExecContext(ctx, "UPDATE user SET name = ?, role = ? WHERE id = ?", said.Name, said.Role, id); err != nil {
+			return err
+		}
+		// The user is read before anyone else writes, so the role is the
+		// one that this sign-in was given, whoever signs in next.
+		user, err = scanUser(tx.QueryRowContext(ctx, "SELECT "+userColumns+" FROM user u WHERE u.id = ?", id))
 		return err
 	})
 	if err != nil {
 		return User{}, Moved{}, fmt.Errorf("see user: %w", err)
 	}
-	user, err = s.User(ctx, id)
-	return user, moved, err
+	return user, moved, nil
 }
 
 // UnlinkUser gives the Entra ID account of a person in both directories a
@@ -552,11 +557,18 @@ func (s *Store) session(ctx context.Context, id string, now time.Time, used bool
 		}
 	}
 	u, err := s.User(ctx, user)
-	if err == nil && u.Disabled {
-		return User{}, ErrNotFound
+	if err != nil {
+		return User{}, err
 	}
 	u.Via, u.Role = cmp.Or(via, u.Source), cmp.Or(role, u.Role)
-	return u, err
+	// A session through a directory acts for the row only while the row
+	// has an account in that directory. A sign-in that was on its way when
+	// its account was unlinked from the row gets no session for it.
+	has := func(id Identity) bool { return id.Source == u.Via }
+	if u.Disabled || u.Via != SourceLocal && !slices.ContainsFunc(u.Identities, has) {
+		return User{}, ErrNotFound
+	}
+	return u, nil
 }
 
 // DeleteSession signs a user out.
@@ -573,11 +585,10 @@ func (s *Store) ExpireSessions(ctx context.Context, now time.Time) error {
 }
 
 // Listed is what a source reports about a person: their display name, their
-// sign-in name, the role the source gives them, and the two values that
-// link a person's directories: their user principal name and the security
-// identifier of their Active Directory account. A source that does not
-// provide one of these two values leaves it empty, and the same applies to
-// the email address.
+// sign-in name, the role the source gives them, and the three values that
+// link a person's directories: the security identifier of their Active
+// Directory account, their user principal name and their email address. A
+// source that does not provide one of these values leaves it empty.
 type Listed struct {
 	Name, SignIn, Role string
 	UPN, SID           string
@@ -591,10 +602,14 @@ type Listed struct {
 	// well, in the way that samePerson describes. Such a value links
 	// nobody, whichever of the two the sync comes to first.
 	sharedUPN, sharedMail bool
+	// whole marks a person from a directory's list, which states the user
+	// principal name and the email address of every account. One that it
+	// leaves empty is one that the account does not have.
+	whole bool
 }
 
-// markShared marks the names that a directory's list gives to more than one
-// of its people.
+// markShared marks the people of a directory's list as that, and the names
+// that the list gives to more than one of them.
 func markShared(people map[string]Listed) {
 	upns, mails := map[string]int{}, map[string]int{}
 	for _, person := range people {
@@ -613,6 +628,7 @@ func markShared(people map[string]Listed) {
 			others--
 		}
 		person.sharedUPN, person.sharedMail = upns[upn] > 1, mails[mail] > 1 || others > 0
+		person.whole = true
 		people[subject] = person
 	}
 }
@@ -665,6 +681,9 @@ func (s *Store) KnowSourceUsers(ctx context.Context, source string, people map[s
 			}
 			if _, err := tx.ExecContext(ctx, `DELETE FROM user WHERE id = ?1 AND source <> 'local'
 				AND NOT EXISTS (SELECT 1 FROM user_identity WHERE user_id = ?1)`, one.user); err != nil {
+				return err
+			}
+			if err := release(ctx, tx, source, one.subject); err != nil {
 				return err
 			}
 		}

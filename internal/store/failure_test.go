@@ -172,9 +172,11 @@ func TestSignInStoresNothingWhenAStatementFails(t *testing.T) {
 	ctx := t.Context()
 	said := Listed{Name: "Pat Host", SignIn: "pat@example.com", Role: RoleHost, UPN: "pat@example.com", Mail: "pat@example.com"}
 	for _, statement := range []string{
+		"UPDATE OR IGNORE user SET (source, subject) =",
 		"INSERT INTO user_identity (source, subject, user_id, sign_in, upn, mail, sid)",
 		"UPDATE user SET mail = ? WHERE id = ?",
 		"UPDATE user SET name = ?, role = ? WHERE id = ?",
+		"SELECT u.id, u.source, u.subject, u.name, u.role",
 	} {
 		faults.Fail(statement, 0, errBroken)
 		user, _, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-pat", said, t0)
@@ -289,6 +291,7 @@ func TestUnlinkAndRelinkChangeNothingWhenAStatementFails(t *testing.T) {
 	for _, statement := range []string{
 		"FROM user_identity a JOIN user_identity b ON b.user_id = a.user_id",
 		"SELECT i.source, i.subject, i.mail, u.mail FROM user_identity i",
+		"UPDATE OR IGNORE user SET (source, subject) =",
 		"UPDATE user SET source = ?, subject = ?, mail = ? WHERE id = ?",
 		"INSERT INTO user (source, subject, name, role, disabled, mail, created_at)",
 		"UPDATE user_identity SET user_id = ? WHERE source = ? AND subject = ?",
@@ -314,7 +317,7 @@ func TestUnlinkAndRelinkChangeNothingWhenAStatementFails(t *testing.T) {
 	for _, statement := range []string{
 		"SELECT source, subject, upn, mail, sid FROM user_identity WHERE user_id = ? AND unlinked <> 0",
 		"UPDATE user_identity SET unlinked = 0 WHERE user_id = ?",
-		"SELECT DISTINCT i.user_id FROM user_identity i",
+		"SELECT i.user_id, MAX(i.unlinked) FROM user_identity i",
 		"DELETE FROM user WHERE id = ?2",
 	} {
 		faults.Fail(statement, 0, errBroken)
@@ -328,5 +331,41 @@ func TestUnlinkAndRelinkChangeNothingWhenAStatementFails(t *testing.T) {
 	}
 	if _, linked, err := s.RelinkUser(ctx, made); err != nil || !linked || len(people(t, s)) != 1 {
 		t.Errorf("the same relink once the database works: linked %t, error %v, users %+v, want the accounts linked in one row", linked, err, people(t, s))
+	}
+}
+
+// A directory sync removes the accounts that the directory no longer
+// lists, and the addresses that it no longer has, in the transaction that
+// stores the list. If a statement of either fails, the sync fails and the
+// people are as before.
+func TestSyncRemovesNothingWhenAStatementFails(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	ctx := t.Context()
+	pat := linkedAdmin(t, s)
+	without := adminInDirectory
+	without.Mail = ""
+	for statement, list := range map[string]map[string]Listed{
+		"UPDATE OR IGNORE user SET (source, subject) =": nil,
+		"UPDATE user SET mail = '' WHERE id = ?1":       {"guid-admin": without},
+	} {
+		// The row was created with the Entra ID account, which the first
+		// sync no longer lists. The second removes the other account's
+		// address.
+		source := SourceOIDC
+		if list != nil {
+			source = SourceLDAP
+			if _, err := s.write.ExecContext(ctx, "UPDATE user_identity SET mail = '' WHERE source = 'oidc'"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		faults.Fail(statement, 0, errBroken)
+		if _, _, err := s.KnowSourceUsers(ctx, source, list, t0); !errors.Is(err, errBroken) {
+			t.Errorf("KnowSourceUsers while %q fails: error %v, want the error of the failed statement", statement, err)
+		}
+		rows := people(t, s)
+		if len(rows) != 1 || len(rows[0].Identities) != 2 || rows[0].Source != pat.Source || rows[0].Mail != pat.Mail {
+			t.Errorf("users after the sync in which %q failed: %+v, want the one row as it was", statement, rows)
+		}
 	}
 }

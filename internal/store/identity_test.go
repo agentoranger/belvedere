@@ -29,6 +29,29 @@ func sources(u User) []string {
 	return list
 }
 
+// syncList runs a directory sync with the given list.
+func syncList(t *testing.T, s *Store, source string, list map[string]Listed) {
+	t.Helper()
+	if _, _, err := s.KnowSourceUsers(t.Context(), source, list, t0); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// rows returns each row's identities as one text, sorted.
+func rows(t *testing.T, s *Store) string {
+	t.Helper()
+	var list []string
+	for _, u := range people(t, s) {
+		var subjects []string
+		for _, id := range u.Identities {
+			subjects = append(subjects, id.Subject)
+		}
+		list = append(list, strings.Join(subjects, "+"))
+	}
+	slices.Sort(list)
+	return strings.Join(list, " ")
+}
+
 const (
 	sidPat = "S-1-5-21-1004336348-1177238915-682003330-1104"
 	sidLee = "S-1-5-21-1004336348-1177238915-682003330-1105"
@@ -443,26 +466,6 @@ func TestEmailAddressLinksAccountsWithoutCommonPrincipalName(t *testing.T) {
 func TestEmailAddressLinksOnlyOneAccountOnEachSide(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	sync := func(t *testing.T, s *Store, source string, list map[string]Listed) {
-		t.Helper()
-		if _, _, err := s.KnowSourceUsers(ctx, source, list, t0); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// rows returns each row's identities as one text, sorted.
-	rows := func(t *testing.T, s *Store) string {
-		t.Helper()
-		var list []string
-		for _, u := range people(t, s) {
-			var subjects []string
-			for _, id := range u.Identities {
-				subjects = append(subjects, id.Subject)
-			}
-			list = append(list, strings.Join(subjects, "+"))
-		}
-		slices.Sort(list)
-		return strings.Join(list, " ")
-	}
 	everyday := Listed{Name: "Pat Host", Role: RoleHost, UPN: "pat@example.com", SID: sidPat, Mail: "pat@example.com"}
 	admin := Listed{Name: "Pat Host (Admin)", Role: RoleAdministrator, UPN: "pat_admin@corp.example.com", SID: sidAdmin, Mail: "pat@example.com"}
 	entra := map[string]Listed{"oid-pat": {Name: "Pat Host", Role: RoleHost, UPN: "pat@example.com"}}
@@ -488,9 +491,9 @@ func TestEmailAddressLinksOnlyOneAccountOnEachSide(t *testing.T) {
 				for range 2 {
 					for _, source := range order {
 						if source == SourceLDAP {
-							sync(t, s, source, test.directory)
+							syncList(t, s, source, test.directory)
 						} else {
-							sync(t, s, source, entra)
+							syncList(t, s, source, entra)
 						}
 					}
 				}
@@ -507,8 +510,8 @@ func TestEmailAddressLinksOnlyOneAccountOnEachSide(t *testing.T) {
 		// A sign-in brings one account and no list. The second account of
 		// the directory that has the same address is the one a sync stored.
 		other := Listed{Name: "Lee Host (Admin)", Role: RoleAdministrator, UPN: "lee_admin@corp.example.com", SID: sidLee, Mail: "pat@example.com"}
-		sync(t, s, SourceOIDC, entra)
-		sync(t, s, SourceLDAP, map[string]Listed{"guid-admin": admin, "guid-other": other})
+		syncList(t, s, SourceOIDC, entra)
+		syncList(t, s, SourceLDAP, map[string]Listed{"guid-admin": admin, "guid-other": other})
 		for subject, said := range map[string]Listed{"guid-admin": admin, "guid-other": other} {
 			if _, moved, err := s.SeeSourceUser(ctx, SourceLDAP, subject, said, t0); err != nil || moved != (Moved{}) {
 				t.Errorf("the sign-in of %s: moved %+v, error %v, want no other row changed", subject, moved, err)
@@ -522,11 +525,11 @@ func TestEmailAddressLinksOnlyOneAccountOnEachSide(t *testing.T) {
 	t.Run("the user principal name decides before the address", func(t *testing.T) {
 		t.Parallel()
 		s := open(t)
-		sync(t, s, SourceOIDC, map[string]Listed{
+		syncList(t, s, SourceOIDC, map[string]Listed{
 			"oid-kim":    {Name: "Kim Host", Role: RoleHost, UPN: "kim@example.com"},
 			"oid-shared": {Name: "Front Desk", Role: RoleHost, UPN: "desk@tenant.example.com", Mail: "kim@example.com"},
 		})
-		sync(t, s, SourceLDAP, map[string]Listed{"guid-kim": {Name: "Kim Host", Role: RoleHost, UPN: "kim@example.com", SID: sidPat, Mail: "kim@example.com"}})
+		syncList(t, s, SourceLDAP, map[string]Listed{"guid-kim": {Name: "Kim Host", Role: RoleHost, UPN: "kim@example.com", SID: sidPat, Mail: "kim@example.com"}})
 		if got := rows(t, s); got != "guid-kim+oid-kim oid-shared" {
 			t.Errorf("rows: %s, want guid-kim+oid-kim oid-shared", got)
 		}
@@ -543,11 +546,11 @@ func TestEmailAddressLinksOnlyOneAccountOnEachSide(t *testing.T) {
 			t.Fatal(err)
 		}
 		directory := map[string]Listed{"guid-admin": {Name: "Lee Host (Admin)", Role: RoleAdministrator, UPN: "lee_admin@corp.example.com", SID: sidAdmin, Mail: "lee@example.com"}}
-		sync(t, s, SourceLDAP, directory)
+		syncList(t, s, SourceLDAP, directory)
 		// A sync of Entra ID provides no security identifier, and the one
 		// that the sign-in stored still counts.
-		sync(t, s, SourceOIDC, map[string]Listed{"oid-lee": {Name: "Lee Host", Role: RoleHost, UPN: "lee@example.com"}})
-		sync(t, s, SourceLDAP, directory)
+		syncList(t, s, SourceOIDC, map[string]Listed{"oid-lee": {Name: "Lee Host", Role: RoleHost, UPN: "lee@example.com"}})
+		syncList(t, s, SourceLDAP, directory)
 		if got := rows(t, s); got != "guid-admin oid-lee" {
 			t.Errorf("rows: %s, want guid-admin oid-lee", got)
 		}
@@ -576,16 +579,28 @@ func TestDirectorySyncRemovesIdentityThenUser(t *testing.T) {
 	if left := people(t, s); len(left) != 1 || left[0].ID != one[0].ID || !slices.Equal(sources(left[0]), []string{SourceOIDC}) {
 		t.Fatalf("users after the directory stopped listing Pat: %+v, want the same row with only the Entra ID identity", left)
 	}
+	// The row was created with the directory's account. It now has the
+	// source and subject of the account that it still has.
+	if left := people(t, s)[0]; left.Source != SourceOIDC || left.Subject != "pat-of-"+SourceOIDC {
+		t.Errorf("the row after the directory stopped listing Pat is the row of %s %s, want that of its Entra ID account", left.Source, left.Subject)
+	}
 	// The directory lists Pat again under another principal name, which
-	// matches no row. The entry still returns to the row it was created
-	// with.
+	// matches no row. The entry is matched as an unknown account is, and
+	// does not return to the row because the row was created with it.
 	renamed := pat
 	renamed.UPN = "pat@corp.example.com"
 	if _, _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{"pat-of-" + SourceLDAP: renamed}, t0); err != nil {
 		t.Fatal(err)
 	}
+	if back := people(t, s); len(back) != 2 || len(back[0].Identities) != 1 || len(back[1].Identities) != 1 {
+		t.Fatalf("users after the directory listed Pat again under a name that matches nobody: %+v, want two rows with one account each", back)
+	}
+	// Under the name that Entra ID has, the entry is Pat's again.
+	if joined, _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{"pat-of-" + SourceLDAP: pat}, t0); err != nil || joined != 1 {
+		t.Fatalf("sync that lists Pat under the earlier name again: joined %d, error %v, want 1 and no error", joined, err)
+	}
 	if back := people(t, s); len(back) != 1 || back[0].ID != one[0].ID || len(back[0].Identities) != 2 {
-		t.Fatalf("users after the directory listed Pat again: %+v, want the same row with 2 identities", back)
+		t.Fatalf("users after the directory listed Pat under the earlier name: %+v, want the first row with 2 identities", back)
 	}
 	// Neither source lists Pat, so the row is removed.
 	for _, source := range []string{SourceLDAP, SourceOIDC} {
@@ -769,14 +784,14 @@ func TestSamePersonLookupsReadOnlyTheirIndex(t *testing.T) {
 	check := func(when string) {
 		t.Helper()
 		for _, lookup := range []struct {
-			column           string
-			named, unlessSID bool
-		}{{"sid", false, false}, {"upn", true, false}, {"upn", true, true}, {"mail", true, false}, {"mail", true, true}} {
+			column    string
+			unlessSID bool
+		}{{"sid", true}, {"upn", false}, {"upn", true}, {"mail", false}, {"mail", true}} {
 			args := []any{"value", SourceOIDC, 1, SourceOIDC}
 			if lookup.unlessSID {
 				args = append(args, sidPat)
 			}
-			got := queryPlan(t, s.write, samePersonQuery(lookup.column, lookup.named, lookup.unlessSID), args...)
+			got := queryPlan(t, s.write, samePersonQuery(lookup.column, lookup.unlessSID), args...)
 			want := "SEARCH i USING INDEX user_identity_" + lookup.column + " (" + lookup.column + "=?)\n"
 			if !strings.HasPrefix(got, want) || strings.Contains(got, "SCAN") || strings.Contains(got, "LIST SUBQUERY") {
 				t.Errorf("%s, the query plan of the lookup by %s (with another security identifier excluded: %v) does not start with %q, or it reads a whole table or a whole directory:\n%s",
@@ -845,7 +860,7 @@ func TestSyncMakesOnlyTheLookupsItNeeds(t *testing.T) {
 	if rows := people(t, s); len(rows) != 3 {
 		t.Fatalf("users after two directories listed the same three people: %d, want 3", len(rows))
 	}
-	lookups := faults.Count("SELECT DISTINCT i.user_id FROM user_identity i")
+	lookups := faults.Count("SELECT i.user_id, MAX(i.unlinked) FROM user_identity i")
 	seconds := faults.Count("SELECT EXISTS (SELECT 1 FROM user_identity o")
 	sync(SourceLDAP, "both")
 	sync(SourceOIDC, "both")
