@@ -294,13 +294,11 @@ func (s *Sources) Save(settings Settings, password string) error {
 	}
 	// The CA certificate is accepted as any tool exports it, with its line
 	// endings and bag attributes, and is stored as plain PEM.
-	if settings.LDAP.CA != "" {
-		clean, _, err := certs.Authorities([]byte(settings.LDAP.CA), time.Now())
-		if err != nil {
-			return Problem("Active Directory: Invalid CA certificate. " + err.Error())
-		}
-		settings.LDAP.CA = strings.TrimSpace(clean)
+	clean, err := certs.CleanCA(settings.LDAP.CA, time.Now())
+	if err != nil {
+		return Problem("Active Directory: Invalid CA certificate. " + err.Error())
 	}
+	settings.LDAP.CA = clean
 	if err := settings.check(password != "" || s.HasPassword()); err != nil {
 		return err
 	}

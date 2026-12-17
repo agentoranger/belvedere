@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -452,16 +451,9 @@ func connect(ctx context.Context, to Syslog, now time.Time, within time.Duration
 	case TCP:
 		return dialer.DialContext(ctx, "tcp", address)
 	}
-	secure := &tls.Config{ServerName: to.Host, MinVersion: tls.VersionTLS12}
-	if to.CA != "" {
-		_, authorities, err := certs.Authorities([]byte(to.CA), now)
-		if err != nil {
-			return nil, err
-		}
-		secure.RootCAs = x509.NewCertPool()
-		for _, authority := range authorities {
-			secure.RootCAs.AddCert(authority)
-		}
+	secure, err := certs.ClientTLS(to.Host, to.CA, now)
+	if err != nil {
+		return nil, err
 	}
 	return (&tls.Dialer{NetDialer: dialer, Config: secure}).DialContext(ctx, "tcp", address)
 }

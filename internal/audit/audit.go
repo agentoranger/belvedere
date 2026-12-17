@@ -72,9 +72,7 @@ type Settings struct {
 
 // Problem is a validation error for settings entered by an Administrator,
 // worded for display on the page.
-type Problem string
-
-func (p Problem) Error() string { return string(p) }
+type Problem = certs.Problem
 
 // Options configures a Service.
 type Options struct {
@@ -285,13 +283,11 @@ func (s *Service) Save(ctx context.Context, settings Settings) error {
 	to, list := settings.Syslog.tidy(), settings.SharePoint
 	// The CA certificate is accepted in whatever form a tool exports it,
 	// and stored as plain PEM.
-	if to.CA != "" {
-		clean, _, err := certs.Authorities([]byte(to.CA), s.now())
-		if err != nil {
-			return Problem("Syslog: Invalid CA certificate. " + err.Error())
-		}
-		to.CA = strings.TrimSpace(clean)
+	clean, err := certs.CleanCA(to.CA, s.now())
+	if err != nil {
+		return Problem("Syslog: Invalid CA certificate. " + err.Error())
 	}
+	to.CA = clean
 	list.Site, list.List, list.Found = strings.TrimSpace(list.Site), strings.TrimSpace(list.List), m365.List{}
 	if err := errors.Join(to.check(), list.check()); err != nil {
 		// The page shows only the first problem.
