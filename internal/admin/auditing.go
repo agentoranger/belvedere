@@ -3,6 +3,7 @@ package admin
 import (
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/agentoranger/belvedere/internal/audit"
 	"github.com/agentoranger/belvedere/internal/store"
@@ -38,6 +39,9 @@ type auditingPage struct {
 	// Columns are the columns the list must have: each column's internal
 	// name in SharePoint, its type as SharePoint names it, and its content.
 	Columns []listColumn
+	// Unread is why the stored settings did not load at startup, until
+	// this page is saved. Nothing is forwarded or written meanwhile.
+	Unread string
 }
 
 type listColumn struct{ Name, Kind, Holds string }
@@ -50,6 +54,9 @@ func (h *Handler) auditingData(settings audit.Settings) auditingPage {
 	}
 	if !page.Listing.Since.IsZero() {
 		page.Held = page.Listing.Since.In(zone).Format(timeLayout)
+	}
+	if fault := h.audit.Fault(); fault != nil {
+		page.Unread = strings.TrimSuffix(fault.Error(), ".")
 	}
 	page.Authorities, page.Untrusted = h.authorities(settings.Syslog.CA)
 	page.Port = shownPort(settings.Syslog.Port, audit.Usual(settings.Syslog.Way))

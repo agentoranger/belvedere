@@ -86,9 +86,12 @@ type Options struct {
 	// registration used to write to SharePoint.
 	Store *store.Store
 	M365  *m365.Service
-	// Alert is called with true while SharePoint rejects the visitor log,
-	// and with false otherwise.
-	Alert  func(failing bool)
+	// Alert is called with true while SharePoint does not accept the
+	// visitor log, and with false otherwise.
+	Alert func(failing bool)
+	// Away is called with true while the collector is unreachable, and with
+	// false otherwise. If nil, nothing is called.
+	Away   func(failing bool)
 	Logger *slog.Logger
 	// Now is the clock. If nil, time.Now is used.
 	Now func() time.Time
@@ -101,21 +104,38 @@ type Service struct {
 	store   *store.Store
 	m365    *m365.Service
 	alert   func(failing bool)
+	away    func(failing bool)
 	logger  *slog.Logger
 	now     func() time.Time
-
-	// fault is the error that prevented loading the stored settings at
-	// startup, or nil.
-	fault error
 
 	// saving serializes saves. following serializes runs of the follower,
 	// which brings the visitor log up to date with the record.
 	saving    sync.Mutex
 	following sync.Mutex
+	// listed is the follower's stored state. raised is true while the
+	// follower has the alert raised, and resumed once it has read whether
+	// the alert was raised when the service last stopped. The follower's
+	// lock guards both.
+	listed  store.Follower
+	raised  bool
+	resumed bool
+
+	// sent is the stored state of log forwarding. late is true while the
+	// collector counts as unreachable, and watched once Watch has read
+	// whether it did when the service last stopped. Only Watch uses them.
+	sent    store.Follower
+	late    bool
+	watched bool
 
 	mu       sync.Mutex
 	settings Settings
-	// since is when SharePoint started rejecting visits, and why is the
+	// fault is the error that prevented loading the stored settings at
+	// startup, until a save replaces them, and otherwise nil. unsent and
+	// unlisted report whether those settings, as far as they could be read,
+	// had log forwarding and the visitor log turned on.
+	fault            error
+	unsent, unlisted bool
+	// since is when SharePoint stopped accepting visits, and why is the
 	// reason. since is zero while SharePoint accepts them.
 	since time.Time
 	why   string
@@ -127,7 +147,11 @@ func Open(o Options) (*Service, error) {
 	if o.Root == nil || o.Forward == nil || o.Store == nil || o.M365 == nil || o.Alert == nil || o.Logger == nil {
 		return nil, errors.New("audit: an option is missing")
 	}
-	s := &Service{root: o.Root, forward: o.Forward, store: o.Store, m365: o.M365, alert: o.Alert, logger: o.Logger, now: o.Now}
+	s := &Service{root: o.Root, forward: o.Forward, store: o.Store, m365: o.M365, alert: o.Alert, away: o.Away, logger: o.Logger, now: o.Now,
+		listed: o.Store.Follower(placeKey), sent: o.Store.Follower(sentKey)}
+	if s.away == nil {
+		s.away = func(bool) {}
+	}
 	if s.now == nil {
 		s.now = time.Now
 	}
@@ -136,18 +160,24 @@ func Open(o Options) (*Service, error) {
 	}
 	body, err := s.root.ReadFile(settingsFile)
 	var stored Settings
+	parsed := false
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		err = nil
 	case err == nil:
 		if err = json.Unmarshal(body, &stored); err == nil {
-			err = stored.check()
+			parsed, err = true, stored.check()
 		}
 	}
 	if err != nil {
 		// Unreadable or invalid settings do not prevent startup: nothing is
-		// forwarded until an Administrator saves the page again.
-		s.fault, stored = fmt.Errorf("audit: %s: %w", settingsFile, err), Settings{}
+		// forwarded or written until an Administrator saves the page again.
+		// Until then the alert of each destination that the file turned on
+		// is raised, so that an audit trail that stopped is not silent. A
+		// file that cannot be parsed may have turned on both.
+		s.fault = fmt.Errorf("audit: %s: %w", settingsFile, err)
+		s.unsent, s.unlisted = !parsed || stored.Syslog.Way != Off, !parsed || stored.SharePoint.On
+		stored = Settings{}
 	}
 	s.settings = stored
 	s.forward.Set(stored.Syslog)
@@ -155,9 +185,19 @@ func Open(o Options) (*Service, error) {
 }
 
 // Fault returns the error that prevented loading the stored settings at
-// startup, or nil.
+// startup, until a save replaces them, and otherwise nil.
 func (s *Service) Fault() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.fault
+}
+
+// unread reports, for log forwarding and for the visitor log, whether it is
+// off because the stored settings that turned it on did not load.
+func (s *Service) unread() (syslog, list bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.unsent, s.unlisted
 }
 
 // Settings returns the stored settings.
@@ -172,6 +212,52 @@ func (s *Service) Forwarding() Status {
 	return s.forward.Status()
 }
 
+// sentKey is the settings key of the stored state of log forwarding: since
+// when the collector has been unreachable, while its alert is raised.
+const sentKey = "audit_syslog"
+
+// Watch brings the alert for log forwarding up to date: it is raised while
+// the collector has been unreachable for Patience, and while the stored
+// settings that turned forwarding on did not load. The scheduler runs it,
+// one run at a time. The log records once that the collector fails and
+// once that it works again: the file has every line, and the collector
+// itself is told how many it missed when it is reachable again.
+func (s *Service) Watch(ctx context.Context, _ time.Time) error {
+	// An outage that had raised the alert when the service stopped
+	// continues from its start, so that a restart neither clears the alert
+	// nor reports the outage a second time.
+	if !s.watched {
+		began, err := s.sent.Failing(ctx)
+		if err != nil {
+			return err
+		}
+		if !began.IsZero() {
+			s.forward.Resume(began)
+			s.late = true
+		}
+		s.watched = true
+	}
+	status, failing := s.forward.Status(), s.forward.Failing()
+	unsent, _ := s.unread()
+	s.away(failing || unsent)
+	var err error
+	switch {
+	case failing && !s.late:
+		s.logger.ErrorContext(ctx, "the syslog collector is not accepting lines, and lines are queued",
+			slog.String("syslog_error", status.Fault), slog.Int("waiting", status.Waiting), slog.Int64("lost", status.Lost))
+		err = s.sent.Fail(ctx, status.Away)
+	case s.late && !failing:
+		// Forwarding that was turned off, or given another collector that
+		// has accepted nothing yet, has not recovered.
+		if status.On && status.Connected {
+			s.logger.InfoContext(ctx, "the syslog collector is accepting lines again", slog.Int64("lost", status.Lost))
+		}
+		err = s.sent.Fail(ctx, time.Time{})
+	}
+	s.late = failing
+	return err
+}
+
 // put writes the complete settings, already validated by the caller, to
 // disk and makes them current.
 func (s *Service) put(settings Settings) error {
@@ -183,7 +269,7 @@ func (s *Service) put(settings Settings) error {
 		return fmt.Errorf("audit: store the settings: %w", err)
 	}
 	s.mu.Lock()
-	s.settings = settings
+	s.settings, s.fault, s.unsent, s.unlisted = settings, nil, false, false
 	s.mu.Unlock()
 	return nil
 }
@@ -226,8 +312,17 @@ func (s *Service) Save(ctx context.Context, settings Settings) error {
 	// No follower run sees the settings half updated.
 	s.following.Lock()
 	defer s.following.Unlock()
+	unsent, unlisted := s.unread()
 	if err := s.put(Settings{Syslog: to, SharePoint: list}); err != nil {
 		return err
+	}
+	// The save replaced settings that did not load, so the alerts that
+	// stood for them are cleared before the page is shown again.
+	if unsent {
+		s.away(false)
+	}
+	if unlisted {
+		s.alert(false)
 	}
 	// A save that does not change the syslog settings leaves the
 	// connection as it is.

@@ -28,11 +28,11 @@ const (
 	// A notification could not be sent to Teams, and no notification is
 	// sent until the problem is fixed.
 	TeamsFailed = "teams_failed"
-	// The syslog collector that receives the forwarded log has accepted no
-	// line for five minutes.
+	// The syslog collector that receives the forwarded log has been
+	// unreachable for five minutes.
 	SyslogFailed = "syslog_failed"
-	// SharePoint rejected a visit for its visitor log, and accepts none
-	// until the problem is fixed.
+	// A visit could not be written to the SharePoint visitor log, and none
+	// is written until the problem is fixed.
 	SharePointFailed = "sharepoint_failed"
 )
 
@@ -55,6 +55,13 @@ func (a *Alerts) Set(code string, raised bool) {
 	} else {
 		delete(a.raised, code)
 	}
+}
+
+// Raised reports whether one alert is raised.
+func (a *Alerts) Raised(code string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.raised[code]
 }
 
 // List returns the raised alerts in a fixed order. It never returns nil.

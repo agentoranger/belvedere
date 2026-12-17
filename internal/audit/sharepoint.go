@@ -99,7 +99,7 @@ func Holds(column string) string {
 }
 
 // placeKey is the settings key under which the list's position in the
-// record is stored.
+// record is stored, and beside it since when the list has failed.
 const placeKey = "audit_sharepoint"
 
 // batch is the number of changes read from the record at a time, round is
@@ -213,6 +213,11 @@ func (s *Service) started(ctx context.Context, was, to SharePoint) error {
 	s.mu.Lock()
 	s.since, s.why = time.Time{}, ""
 	s.mu.Unlock()
+	s.raised, s.resumed = false, true
+	s.alert(false)
+	if err := s.listed.Fail(ctx, time.Time{}); err != nil {
+		return err
+	}
 	// When the visitor log is turned on, the list starts at the end of the
 	// record as it is now, not as it is at the follower's next run.
 	if !to.On || was.On {
@@ -222,7 +227,11 @@ func (s *Service) started(ctx context.Context, was, to SharePoint) error {
 	if err != nil {
 		return err
 	}
-	return s.store.Keep(ctx, placeKey, strconv.FormatInt(head.Seq, 10))
+	place, err := s.listed.Place(ctx, head.Seq)
+	if err != nil {
+		return err
+	}
+	return place.Keep(ctx, head.Seq)
 }
 
 // Listing is the status of the visitor log.
@@ -241,102 +250,103 @@ func (s *Service) Listing() Listing {
 	return Listing{On: s.settings.SharePoint.On, Since: s.since, Fault: s.why}
 }
 
-// Skip clears the list's stored position, so that it starts again at the
-// current end of the record. Visits added by a restore or a reset are not
-// written.
+// Skip clears the stored state of the list and of log forwarding. The list
+// starts again at the current end of the record, so visits added by a
+// restore or a reset are not written, and a failure that the database
+// brought with it is not taken for a current one.
 func (s *Service) Skip(ctx context.Context) error {
 	s.following.Lock()
 	defer s.following.Unlock()
-	return s.forget(ctx)
-}
-
-func (s *Service) forget(ctx context.Context) error {
-	kept, err := s.store.Kept(ctx, placeKey)
-	if err != nil || kept == "" {
-		return err
-	}
-	return s.store.Keep(ctx, placeKey, "")
+	// The visit that the list did not accept is skipped with the rest, so
+	// the follower's next run has no recovery to report.
+	s.raised = false
+	return errors.Join(s.listed.Forget(ctx), s.sent.Forget(ctx))
 }
 
 // Follow brings the list up to date with the record: every visit created,
 // ended, reopened or purged since the last change it copied. The scheduler
-// runs it, and it is safe to run twice. A visit that SharePoint rejects
-// blocks itself and every later change, raises the alert, and is retried
-// at the next run.
+// runs it, and it is safe to run twice. A visit that SharePoint does not
+// accept blocks itself and every later change, and is retried at the next
+// run.
 func (s *Service) Follow(ctx context.Context, now time.Time) error {
 	s.following.Lock()
 	defer s.following.Unlock()
 	to := s.Settings().SharePoint
 	// While the visitor log is off, nothing is owed, then or later, and no
-	// position is stored: when turned on, it starts at the end.
+	// state is stored: when turned on, it starts at the end. Its alert
+	// stands only for stored settings that had it on and did not load.
 	if !to.On {
-		s.alert(false)
-		return s.forget(ctx)
+		_, unlisted := s.unread()
+		s.raised, s.resumed = false, true
+		s.alert(unlisted)
+		return s.listed.Forget(ctx)
+	}
+	// A list that had the alert raised when the service stopped has it
+	// raised again, until a run shows that it accepts visits: a restart
+	// neither clears the alert nor reports the failure a second time.
+	if !s.resumed {
+		since, err := s.listed.Failing(ctx)
+		if err != nil {
+			return err
+		}
+		if !since.IsZero() {
+			s.mu.Lock()
+			s.since = since
+			s.mu.Unlock()
+			s.raised = true
+			s.alert(true)
+		}
+		s.resumed = true
 	}
 	head, err := s.store.Head(ctx)
 	if err != nil {
 		return err
 	}
-	kept, err := s.store.Kept(ctx, placeKey)
+	place, err := s.listed.Place(ctx, head.Seq)
 	if err != nil {
 		return err
 	}
-	// With no stored position, or one beyond the end of the record (as a
-	// reset leaves it), the list starts at the end.
-	place, err := strconv.ParseInt(kept, 10, 64)
-	if err != nil || place > head.Seq {
-		place = head.Seq
-	}
-	// at stores the position if it differs from the stored one.
-	at := func() error {
-		now := strconv.FormatInt(place, 10)
-		if now == kept {
-			return nil
-		}
-		kept = now
-		return s.store.Keep(ctx, placeKey, now)
-	}
-	started := time.Now()
+	seq, started := place.Seq, s.now()
 rounds:
 	for left := round; left > 0; {
-		changes, err := s.store.Changes(ctx, place, min(batch, left))
+		changes, err := s.store.Changes(ctx, seq, min(batch, left))
 		if err != nil {
-			return errors.Join(err, at())
+			return errors.Join(err, place.Keep(ctx, seq))
 		}
 		// A visit is written in its current state, which already includes
 		// every change in this batch, so one write covers all of them.
 		written := map[string]bool{}
 		for _, c := range changes {
-			if time.Since(started) > span {
+			if s.now().Sub(started) > span {
 				break rounds
 			}
 			if !written[c.VisitID] {
 				v, err := s.store.Visit(ctx, c.VisitID)
 				if err != nil && !errors.Is(err, store.ErrNotFound) {
-					return errors.Join(err, at())
+					return errors.Join(err, place.Keep(ctx, seq))
 				}
 				if err == nil {
 					if err := s.list(ctx, to.Found, v); err != nil {
 						// A cancelled run says nothing about SharePoint.
+						var kept error
 						if ctx.Err() == nil {
-							s.failed(ctx, now, v, err)
+							kept = s.failed(ctx, now, v, err)
 						}
-						return at()
+						return errors.Join(kept, place.Keep(ctx, seq))
 					}
 				}
 				written[c.VisitID] = true
 			}
-			place = c.Seq
+			seq = c.Seq
 		}
-		if err := at(); err != nil {
+		if err := place.Keep(ctx, seq); err != nil {
 			return err
 		}
 		if left -= len(changes); len(changes) < batch {
 			break
 		}
 	}
-	s.works(ctx)
-	return at()
+	return errors.Join(s.works(ctx), place.Keep(ctx, seq))
 }
 
 // list creates a visit's item, or updates it to the visit's current state.
@@ -391,35 +401,48 @@ func said(err error) string {
 	return strings.TrimSuffix(err.Error(), ".")
 }
 
-// failed records that the list did not accept a visit. It logs this once,
+// failed records that the list did not accept a visit. A rejection by
+// Microsoft raises the alert at once. Any other failure raises it when the
+// run before this one failed too: one timeout or throttling answer is not
+// an outage. The log records the failure once, when the alert is raised,
 // and the alert stays raised until the list accepts the visit.
-func (s *Service) failed(ctx context.Context, now time.Time, v store.Visit, err error) {
+func (s *Service) failed(ctx context.Context, now time.Time, v store.Visit, err error) error {
 	fault := said(err)
+	_, rejected := errors.AsType[*m365.Refused](err)
 	s.mu.Lock()
-	first := s.since.IsZero()
-	if first {
+	again := !s.since.IsZero()
+	if !again {
 		s.since = now
 	}
+	since := s.since
 	s.why = fault
 	s.mu.Unlock()
-	if first {
-		s.logger.ErrorContext(ctx, "SharePoint rejected a visit for the visitor log, and every later visit waits behind it",
-			slog.String("visit", v.ID), slog.String("site", v.Site), slog.String("sharepoint_error", fault))
+	if s.raised || !rejected && !again {
+		return nil
 	}
+	s.raised = true
 	s.alert(true)
+	what := "a visit could not be written to the SharePoint visitor log, and every later visit waits behind it"
+	if rejected {
+		what = "SharePoint rejected a visit for the visitor log, and every later visit waits behind it"
+	}
+	s.logger.ErrorContext(ctx, what, slog.String("visit", v.ID), slog.String("site", v.Site), slog.String("sharepoint_error", fault))
+	return s.listed.Fail(ctx, since)
 }
 
 // works records that the list is up to date with the record, or catching
 // up without errors.
-func (s *Service) works(ctx context.Context) {
+func (s *Service) works(ctx context.Context) error {
 	s.mu.Lock()
-	was := !s.since.IsZero()
 	s.since, s.why = time.Time{}, ""
 	s.mu.Unlock()
-	if was {
-		s.logger.InfoContext(ctx, "SharePoint is accepting visits for the visitor log again")
-	}
 	s.alert(false)
+	if !s.raised {
+		return nil
+	}
+	s.raised = false
+	s.logger.InfoContext(ctx, "SharePoint is accepting visits for the visitor log again")
+	return s.listed.Fail(ctx, time.Time{})
 }
 
 // oneLine truncates text to fit a single-line text column. SharePoint

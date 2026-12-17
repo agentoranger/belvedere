@@ -158,6 +158,23 @@ func TestPagesWriteSendsEachPageAlone(t *testing.T) {
 	}
 }
 
+// Raised reports one alert, for the zero value too, and follows Set.
+func TestAlertsReportOneAlert(t *testing.T) {
+	t.Parallel()
+	alerts := &Alerts{}
+	if alerts.Raised(MailFailed) {
+		t.Error("Raised reports an alert of a set in which none was raised")
+	}
+	alerts.Set(MailFailed, true)
+	if !alerts.Raised(MailFailed) || alerts.Raised(TeamsFailed) {
+		t.Errorf("after MailFailed was raised: Raised reports %v for it and %v for TeamsFailed, want true and false", alerts.Raised(MailFailed), alerts.Raised(TeamsFailed))
+	}
+	alerts.Set(MailFailed, false)
+	if alerts.Raised(MailFailed) {
+		t.Error("Raised still reports MailFailed after it was cleared")
+	}
+}
+
 func TestHealth(t *testing.T) {
 	t.Parallel()
 	alerts := &Alerts{}

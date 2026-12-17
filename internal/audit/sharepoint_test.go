@@ -49,13 +49,28 @@ type fixture struct {
 	list     *oidctest.SiteList
 	m365     *m365.Service
 	audit    *Service
-	// failing is the last value passed to Alert, and logs holds the
-	// service log.
+	// failing is the last value passed to Alert, away the last passed to
+	// Away, and logs holds the service log.
 	failing bool
+	away    bool
 	logs    *strings.Builder
-	// made holds the body of each request that created a list item.
+	// made holds the body of each request that created a list item. Each
+	// of them moves the service's clock forward by tick, which late adds
+	// up, so that a test decides how long a run takes.
 	mu   sync.Mutex
 	made []string
+	tick time.Duration
+	late time.Duration
+	// stop, if set, is called by the next such request, which then waits
+	// until its caller has gone and creates nothing.
+	stop func()
+}
+
+// clock is the service's clock.
+func (f *fixture) clock() time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.now.Add(f.late)
 }
 
 // listed builds the fixture. If registered is true, the registration is
@@ -104,7 +119,18 @@ func listed(t *testing.T, registered bool) *fixture {
 			r.Body = io.NopCloser(bytes.NewReader(body))
 			f.mu.Lock()
 			f.made = append(f.made, string(body))
+			f.late += f.tick
+			stop := f.stop
+			f.stop = nil
 			f.mu.Unlock()
+			if stop != nil {
+				stop()
+				select {
+				case <-r.Context().Done():
+				case <-time.After(10 * time.Second):
+				}
+				return
+			}
 		}
 		stand.ServeHTTP(w, r)
 	}))
@@ -149,7 +175,8 @@ func (f *fixture) open() *Service {
 	}
 	f.t.Cleanup(func() { root.Close() })
 	s, err := Open(Options{Root: root, Forward: NewForwarder("belvedere", nil), Store: f.store, M365: f.m365,
-		Alert: func(failing bool) { f.failing = failing }, Logger: slog.New(slog.NewJSONHandler(f.logs, nil)), Now: func() time.Time { return f.now }})
+		Alert: func(failing bool) { f.failing = failing }, Away: func(failing bool) { f.away = failing },
+		Logger: slog.New(slog.NewJSONHandler(f.logs, nil)), Now: f.clock})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -354,10 +381,28 @@ func TestSharePointListFollowsEveryVisit(t *testing.T) {
 	}
 }
 
-// A visit that SharePoint rejects blocks the list: every later change waits,
-// in record order. The alert stays raised, and the log records the failure
-// once, without a guest's name. For a rejection, the log contains only
-// Microsoft's status code and error code.
+// lines returns the number of lines in the service log.
+func (f *fixture) lines() int {
+	return strings.Count(f.logs.String(), "\n")
+}
+
+// stored returns since when the list has failed, as the record keeps it
+// for the next start of the service.
+func (f *fixture) stored() time.Time {
+	f.t.Helper()
+	since, err := f.store.Follower("audit_sharepoint").Failing(f.t.Context())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return since
+}
+
+// A visit that SharePoint does not accept blocks the list: every later
+// change waits, in record order. A failure that is not a rejection raises
+// the alert when the next run fails too, and a rejection raises it at once.
+// The alert stays raised, and the log records the failure once, when the
+// alert is raised, without a guest's name. For a rejection, the log
+// contains only Microsoft's status code and error code.
 func TestSharePointFailureBlocksLaterWrites(t *testing.T) {
 	t.Parallel()
 	f := listed(t, true)
@@ -366,17 +411,23 @@ func TestSharePointFailureBlocksLaterWrites(t *testing.T) {
 	f.provider.Down = true
 	f.follow()
 	since := f.now
-	if standing := f.audit.Listing(); !f.failing || !standing.Since.Equal(since) || !strings.Contains(standing.Fault, "503 serviceNotAvailable") {
-		t.Errorf("while SharePoint is unavailable: failing %v, status %+v; want an alert, the outage's start time and a fault with \"503 serviceNotAvailable\"", f.failing, standing)
+	if standing := f.audit.Listing(); f.failing || !standing.Since.Equal(since) || !strings.Contains(standing.Fault, "503 serviceNotAvailable") || f.lines() != 0 || !f.stored().IsZero() {
+		t.Errorf("after one run that found SharePoint unavailable: failing %v, status %+v, log %s, stored failure %v; want no alert yet, the failure's time and a fault with \"503 serviceNotAvailable\" for the page, an empty log and nothing stored", f.failing, standing, f.logs, f.stored())
 	}
 	f.checkIn(2, "Ada Lovelace")
 	f.follow()
-	if standing := f.audit.Listing(); !f.failing || !standing.Since.Equal(since) {
-		t.Errorf("a minute later: failing %v, status %+v; want the alert still raised and the same start time of the outage", f.failing, standing)
+	if standing := f.audit.Listing(); !f.failing || !standing.Since.Equal(since) || !f.stored().Equal(since) {
+		t.Errorf("after a second run in a row that found SharePoint unavailable: failing %v, status %+v, stored failure %v; want the alert raised, and the outage since the first failure, %v, on the page and stored", f.failing, standing, f.stored(), since)
 	}
-	if logs := f.logs.String(); strings.Count(logs, "\n") != 1 || !strings.Contains(logs, `"visit":"`+id(1)+`"`) || !strings.Contains(logs, `"site":"NYC"`) ||
-		!strings.Contains(logs, `"level":"ERROR"`) || strings.Contains(logs, "Hopper") {
-		t.Errorf("the log during the outage: %s, want one ERROR line with the visit ID and the site, and without the guest's name", logs)
+	// A save that leaves the list as it is leaves its alert too.
+	f.on()
+	if !f.failing || !f.stored().Equal(since) {
+		t.Errorf("after a save that did not change the visitor log, during an outage: failing %v, stored failure %v; want the alert still raised and stored", f.failing, f.stored())
+	}
+	f.follow()
+	if logs := f.logs.String(); f.lines() != 1 || !strings.Contains(logs, `"visit":"`+id(1)+`"`) || !strings.Contains(logs, `"site":"NYC"`) ||
+		!strings.Contains(logs, `"level":"ERROR"`) || !strings.Contains(logs, "a visit could not be written to the SharePoint visitor log") || strings.Contains(logs, "Hopper") {
+		t.Errorf("the log after three failing runs: %s, want one ERROR line that a visit could not be written, with the visit ID and the site, and without the guest's name", logs)
 	}
 	f.provider.Down = false
 	f.follow()
@@ -384,28 +435,31 @@ func TestSharePointFailureBlocksLaterWrites(t *testing.T) {
 	if len(items) != 2 || items[0]["VisitorName"] != "Grace Hopper" || items[1]["VisitorName"] != "Ada Lovelace" {
 		t.Errorf("items in the list after SharePoint is available again: %+v, want Grace Hopper, then Ada Lovelace", items)
 	}
-	if standing := f.audit.Listing(); f.failing || !standing.Since.IsZero() || standing.Fault != "" || !strings.Contains(f.logs.String(), "is accepting visits for the visitor log again") {
-		t.Errorf("after SharePoint is available again: failing %v, status %+v, log %s; want no alert, no fault and the log line for the recovery", f.failing, standing, f.logs)
+	if standing := f.audit.Listing(); f.failing || !standing.Since.IsZero() || standing.Fault != "" || !f.stored().IsZero() || f.lines() != 2 || !strings.Contains(f.logs.String(), "is accepting visits for the visitor log again") {
+		t.Errorf("after SharePoint is available again: failing %v, status %+v, stored failure %v, log %s; want no alert, no fault, nothing stored and a second log line, for the recovery", f.failing, standing, f.stored(), f.logs)
 	}
 
 	// The write grant is removed: a rejection, whose error description from
-	// Microsoft is not shown or logged.
+	// Microsoft is not shown or logged. It raises the alert at the first
+	// run.
 	f.logs.Reset()
 	f.site.Grant = "read"
 	f.checkIn(3, "Katherine Johnson")
 	f.follow()
-	if standing := f.audit.Listing(); !f.failing || standing.Fault != "Microsoft returned 403 accessDenied" {
-		t.Errorf("after the write grant was removed: failing %v, status %+v; want an alert and the fault \"Microsoft returned 403 accessDenied\"", f.failing, standing)
+	if standing := f.audit.Listing(); !f.failing || standing.Fault != "Microsoft returned 403 accessDenied" || !f.stored().Equal(f.now) {
+		t.Errorf("after the write grant was removed: failing %v, status %+v, stored failure %v; want an alert at once, the fault \"Microsoft returned 403 accessDenied\" and the failure stored with its time, %v", f.failing, standing, f.stored(), f.now)
 	}
-	if logs := f.logs.String(); !strings.Contains(logs, `"sharepoint_error":"Microsoft returned 403 accessDenied"`) || strings.Contains(logs, "Access denied") || strings.Contains(logs, "Johnson") {
-		t.Errorf("the log of a rejection: %s, want the sharepoint_error with the status code and error code, and neither Microsoft's error description nor the guest's name", logs)
+	if logs := f.logs.String(); f.lines() != 1 || !strings.Contains(logs, `"level":"ERROR"`) || !strings.Contains(logs, "SharePoint rejected a visit for the visitor log") ||
+		!strings.Contains(logs, `"sharepoint_error":"Microsoft returned 403 accessDenied"`) || strings.Contains(logs, "Access denied") || strings.Contains(logs, "Johnson") {
+		t.Errorf("the log of a rejection: %s, want one ERROR line that SharePoint rejected a visit, with the status code and error code as sharepoint_error, and neither Microsoft's error description nor the guest's name", logs)
 	}
-	// A column removed after the save also causes a rejection.
+	// A column removed after the save also causes a rejection. The alert is
+	// raised already, so the log does not record the failure again.
 	f.site.Grant = "write"
 	delete(f.list.Columns, "VisitPurpose")
 	f.follow()
-	if standing := f.audit.Listing(); !f.failing || standing.Fault != "Microsoft returned 400 invalidRequest" || f.item(3) != nil {
-		t.Errorf("after a column was removed from the list: failing %v, status %+v; want an alert, the fault \"Microsoft returned 400 invalidRequest\" and no item for the visit", f.failing, standing)
+	if standing := f.audit.Listing(); !f.failing || standing.Fault != "Microsoft returned 400 invalidRequest" || f.item(3) != nil || f.lines() != 1 {
+		t.Errorf("after a column was removed from the list: failing %v, status %+v, log %s; want an alert, the fault \"Microsoft returned 400 invalidRequest\", no item for the visit and no second log line", f.failing, standing, f.logs)
 	}
 	f.list.Columns["VisitPurpose"] = oidctest.TextColumn
 	f.follow()
@@ -424,19 +478,177 @@ func TestSharePointFailureBlocksLaterWrites(t *testing.T) {
 	if items := f.provider.Items(f.site, "Visitor Log"); len(items) != 4 {
 		t.Errorf("after the record was processed a second time the list has %d items, want 4", len(items))
 	}
-	// Turning the visitor log off clears the alert it raised.
+	// Turning the visitor log off clears the alert it raised, and what was
+	// stored for it.
 	f.provider.Down = true
 	f.checkIn(5, "Dorothy Vaughan")
 	f.follow()
-	if !f.failing {
-		t.Fatal("SharePoint is unavailable and no alert is raised")
+	f.follow()
+	if !f.failing || f.stored().IsZero() {
+		t.Fatalf("SharePoint was unavailable in two runs: failing %v, stored failure %v; want the alert raised and stored", f.failing, f.stored())
 	}
 	if err := f.audit.Save(t.Context(), Settings{SharePoint: SharePoint{Site: desk, List: "Visitor Log"}}); err != nil {
 		t.Fatal(err)
 	}
+	if f.failing {
+		t.Error("the alert is still raised after the save that turned the visitor log off")
+	}
 	f.follow()
-	if standing := f.audit.Listing(); f.failing || standing.On || !standing.Since.IsZero() {
-		t.Errorf("after the visitor log was turned off: failing %v, status %+v; want no alert, the visitor log off and no outage", f.failing, standing)
+	if standing := f.audit.Listing(); f.failing || standing.On || !standing.Since.IsZero() || !f.stored().IsZero() {
+		t.Errorf("after the visitor log was turned off: failing %v, status %+v, stored failure %v; want no alert, the visitor log off, no outage and nothing stored", f.failing, standing, f.stored())
+	}
+}
+
+// One run that finds SharePoint unavailable is not an outage: when the next
+// run writes the visit, no alert was raised and the log has neither the
+// failure nor a recovery. A run that the shutdown interrupts is no failure.
+func TestSingleUnavailableRunRaisesNoAlert(t *testing.T) {
+	t.Parallel()
+	f := listed(t, true)
+	f.on()
+	for n := 1; n <= 2; n++ {
+		f.checkIn(n, "Grace Hopper")
+		f.provider.Down = true
+		f.follow()
+		if f.failing || f.audit.Listing().Since.IsZero() {
+			t.Errorf("failure %d, after a run that worked: failing %v, status %+v; want no alert, and the failure's time for the page", n, f.failing, f.audit.Listing())
+		}
+		f.provider.Down = false
+		f.follow()
+		if standing := f.audit.Listing(); f.failing || !standing.Since.IsZero() || standing.Fault != "" || f.item(n) == nil || f.lines() != 0 {
+			t.Errorf("after the run that followed failure %d: failing %v, status %+v, log %s; want no alert, no fault, the visit's item and an empty log", n, f.failing, standing, f.logs)
+		}
+	}
+	// A run that the service's shutdown interrupts says nothing about
+	// SharePoint: it counts as no failure, alone or after one.
+	f.checkIn(3, "Ada Lovelace")
+	for n := 1; n <= 2; n++ {
+		gone, cancel := context.WithCancel(t.Context())
+		f.mu.Lock()
+		f.stop = cancel
+		f.mu.Unlock()
+		f.now = f.now.Add(time.Minute)
+		_ = f.audit.Follow(gone, f.now)
+		if standing := f.audit.Listing(); gone.Err() == nil || f.failing || !standing.Since.IsZero() || standing.Fault != "" || f.lines() != 0 {
+			t.Errorf("after interrupted run %d: context error %v, failing %v, status %+v, log %s; want the run cancelled while it wrote the visit, no alert, no failure and an empty log", n, gone.Err(), f.failing, standing, f.logs)
+		}
+	}
+	f.follow()
+	if f.failing || f.item(3) == nil {
+		t.Errorf("after the run that followed the interrupted ones: failing %v, items %+v; want no alert and the visit's item", f.failing, f.provider.Items(f.site, "Visitor Log"))
+	}
+}
+
+// The alert of the visitor log survives a restart of the service: the next
+// run raises it again from what the record stores, with the outage's start
+// time, and the log does not record the failure a second time. It is
+// cleared, and the recovery logged, when the list accepts the visit.
+func TestSharePointAlertSurvivesRestart(t *testing.T) {
+	t.Parallel()
+	f := listed(t, true)
+	f.on()
+	f.checkIn(1, "Grace Hopper")
+	f.site.Grant = "read"
+	f.follow()
+	since := f.now
+	if !f.failing || f.lines() != 1 {
+		t.Fatalf("after SharePoint rejected a visit: failing %v, log %s; want the alert and one log line", f.failing, f.logs)
+	}
+
+	// The new process starts with no alert raised.
+	f.failing = false
+	f.audit = f.open()
+	if standing := f.audit.Listing(); f.failing || !standing.Since.IsZero() {
+		t.Errorf("after a restart, before the follower ran: failing %v, status %+v; want nothing yet", f.failing, standing)
+	}
+	f.follow()
+	if standing := f.audit.Listing(); !f.failing || !standing.Since.Equal(since) || standing.Fault != "Microsoft returned 403 accessDenied" || f.lines() != 1 || !f.stored().Equal(since) {
+		t.Errorf("after a restart during the outage: failing %v, status %+v, stored failure %v, log %s; want the alert raised again, the outage since %v, its fault, and no second log line", f.failing, standing, f.stored(), f.logs, since)
+	}
+
+	// SharePoint is unavailable when the service starts again. The alert
+	// is raised before the run's own failure, which alone would not raise
+	// it.
+	f.failing = false
+	f.site.Grant = "write"
+	f.provider.Down = true
+	f.audit = f.open()
+	f.follow()
+	if standing := f.audit.Listing(); !f.failing || !standing.Since.Equal(since) || f.lines() != 1 {
+		t.Errorf("after a second restart during the outage: failing %v, status %+v, log %s; want the alert raised again, the outage since %v and no second log line", f.failing, standing, f.logs, since)
+	}
+
+	// The list accepts the visit after a third restart.
+	f.provider.Down = false
+	f.audit = f.open()
+	f.follow()
+	if standing := f.audit.Listing(); f.failing || !standing.Since.IsZero() || f.item(1) == nil || !f.stored().IsZero() || f.lines() != 2 || !strings.Contains(f.logs.String(), "is accepting visits for the visitor log again") {
+		t.Errorf("after the list accepted the visit: failing %v, status %+v, stored failure %v, log %s; want no alert, no outage, the visit's item, nothing stored and the log line for the recovery", f.failing, standing, f.stored(), f.logs)
+	}
+	f.failing = true
+	f.audit = f.open()
+	f.follow()
+	if f.failing || f.lines() != 2 {
+		t.Errorf("after a restart with a working list: failing %v, log %s; want the alert cleared and no new log line", f.failing, f.logs)
+	}
+
+	// A restore or a reset clears what is stored, and with it the alert:
+	// the visit that blocked the list is skipped, and no recovery is
+	// logged.
+	f.site.Grant = "read"
+	f.checkIn(2, "Ada Lovelace")
+	f.follow()
+	if !f.failing || f.stored().IsZero() || f.lines() != 3 {
+		t.Fatalf("after SharePoint rejected a second visit: failing %v, stored failure %v, log %s; want the alert, stored, and a third log line", f.failing, f.stored(), f.logs)
+	}
+	if err := f.store.Follower("audit_syslog").Fail(t.Context(), since); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.audit.Skip(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	away, err := f.store.Follower("audit_syslog").Failing(t.Context())
+	if kept, _ := f.store.Kept(t.Context(), "audit_sharepoint"); err != nil || !away.IsZero() || !f.stored().IsZero() || kept != "" {
+		t.Errorf("after Skip: the list's position %q, its stored failure %v, the collector's stored failure %v, error %v; want nothing stored", kept, f.stored(), away, err)
+	}
+	f.follow()
+	if f.failing || f.item(2) != nil || f.lines() != 3 {
+		t.Errorf("after Skip and a run: failing %v, items %+v, log %s; want no alert, no item for the skipped visit and no new log line", f.failing, f.provider.Items(f.site, "Visitor Log"), f.logs)
+	}
+}
+
+// A run writes visits for twenty seconds and leaves the rest for the next
+// minute: a visit is started while no more than twenty seconds have passed,
+// and none after that.
+func TestFollowStopsStartingVisitsAfterTwentySeconds(t *testing.T) {
+	t.Parallel()
+	f := listed(t, true)
+	f.on()
+	for n := 1; n <= 5; n++ {
+		f.checkIn(n, "Guest "+strconv.Itoa(n))
+	}
+	// Each item takes ten seconds, so the third is started exactly twenty
+	// seconds into the run.
+	f.mu.Lock()
+	f.tick = 10 * time.Second
+	f.mu.Unlock()
+	f.follow()
+	if items := f.provider.Items(f.site, "Visitor Log"); len(items) != 3 || f.item(3) == nil || f.failing {
+		t.Fatalf("after one run in which each item took ten seconds: %d items in the list, failing %v; want the first 3 visits and no alert", len(items), f.failing)
+	}
+	head, err := f.store.Head(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept, err := f.store.Kept(t.Context(), "audit_sharepoint"); err != nil || kept != strconv.FormatInt(head.Seq-2, 10) {
+		t.Errorf("the list's stored position after the run that ran out of time: %q, error %v; want %d, the third of the five visits", kept, err, head.Seq-2)
+	}
+	f.mu.Lock()
+	f.tick = 0
+	f.mu.Unlock()
+	f.follow()
+	if items := f.provider.Items(f.site, "Visitor Log"); len(items) != 5 {
+		t.Errorf("after the next run: %d items in the list, want all 5", len(items))
 	}
 }
 

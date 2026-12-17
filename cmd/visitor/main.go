@@ -281,7 +281,8 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 
 	// Email delivery, with the organization's name, accent color and logo as
 	// the Settings and Appearance pages have them at sending time.
-	// Incomplete settings turn email off without preventing startup.
+	// Incomplete settings turn email off without preventing startup, and
+	// the alert for email stays raised until the Notifications page is saved.
 	mail, err := email.Open(email.Options{Root: root, M365: registration, Templates: templates, Look: func() email.Look {
 		now := live.Get()
 		return email.Look{Organization: now.Organization, Accent: now.Theme.Light.Accent, Logo: library.Read(media.Logo, email.MaxLogo)}
@@ -307,10 +308,13 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 		return name
 	})
 	auditing, err := audit.Open(audit.Options{Root: root, Forward: p.forward, Store: db, M365: registration, Logger: logger,
-		Alert: func(failing bool) { alerts.Set(web.SharePointFailed, failing) }})
+		Alert: func(failing bool) { alerts.Set(web.SharePointFailed, failing) },
+		Away:  func(failing bool) { alerts.Set(web.SyslogFailed, failing) }})
 	if err != nil {
 		return err
 	}
+	// The alert of each destination that the settings had turned on stays
+	// raised until the Auditing page is saved.
 	if err := auditing.Fault(); err != nil {
 		logger.Error("the stored auditing settings could not be loaded: the log is not forwarded and no visit is written to SharePoint", slog.String("error", err.Error()))
 	}
@@ -431,7 +435,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 
 	var work sync.WaitGroup
 	work.Go(func() {
-		sched.Run(ctx, logger, time.Minute, jobs(logger, live, db, backups, alerts, desk, registration, adminRoutes.ReadDirectory, telling, p.forward, auditing)...)
+		sched.Run(ctx, logger, time.Minute, jobs(logger, live, db, backups, alerts, desk, registration, adminRoutes.ReadDirectory, telling, auditing)...)
 	})
 	work.Go(func() {
 		// A panic ends one delivery loop, and the next wake-up starts
@@ -474,10 +478,9 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 // jobs returns every job the scheduler runs. Each job brings its state up to
 // date and is idempotent, so all of them run at startup and at every tick.
 func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *backup.Service, alerts *web.Alerts, desk *system.Desk,
-	registration *m365.Service, readDirectory func(context.Context) (admin.Directory, error), telling *notify.Service, forward *audit.Forwarder, auditing *audit.Service) []sched.Job {
+	registration *m365.Service, readDirectory func(context.Context) (admin.Directory, error), telling *notify.Service, auditing *audit.Service) []sched.Job {
 	var logged time.Time    // when the chain head was last logged
 	var directory time.Time // when the directories are read next
-	var away bool           // whether the log collector was unreachable last time
 	return []sched.Job{
 		{Name: "close the visits still open at midnight", Run: func(ctx context.Context, now time.Time) error {
 			var errs []error
@@ -555,22 +558,7 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 			logged = now
 			return nil
 		}},
-		// The log file has every line. Lines the collector missed are
-		// reported once in the file, and to the collector itself when it is
-		// reachable again.
-		{Name: "check whether the syslog collector is unreachable", Run: func(ctx context.Context, _ time.Time) error {
-			failing := forward.Failing()
-			alerts.Set(web.SyslogFailed, failing)
-			switch status := forward.Status(); {
-			case failing && !away:
-				logger.ErrorContext(ctx, "the syslog collector is not accepting lines, and lines are queued",
-					slog.String("syslog_error", status.Fault), slog.Int("waiting", status.Waiting), slog.Int64("lost", status.Lost))
-			case away && !failing:
-				logger.InfoContext(ctx, "the syslog collector is accepting lines again", slog.Int64("lost", status.Lost))
-			}
-			away = failing
-			return nil
-		}},
+		{Name: "check whether the syslog collector is unreachable", Run: auditing.Watch},
 		// The jobs from here on call another server and can take as long as
 		// it does not respond, so they run after the local jobs. SharePoint
 		// comes first among them, so that the changes of the close and purge

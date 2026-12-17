@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/admin"
-	"github.com/agentoranger/belvedere/internal/audit"
 	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/backup"
 	"github.com/agentoranger/belvedere/internal/m365"
@@ -701,10 +700,10 @@ func newScheduled(t *testing.T) *scheduled {
 		s.reads++
 		return admin.Directory{}, s.directory
 	}
-	// The two jobs that belong to the notifications and to the SharePoint
-	// visitor log are those services' own methods, and no test here runs
-	// them, so the jobs are made without the two services.
-	s.jobs = jobs(slog.New(slog.NewJSONHandler(s.logs, nil)), s.live, s.db, s.backups, s.alerts, desk, registration, read, nil, audit.NewForwarder("belvedere", nil), nil)
+	// The jobs that belong to the notifications, to log forwarding and to
+	// the SharePoint visitor log are those services' own methods, and no
+	// test here runs them, so the jobs are made without the two services.
+	s.jobs = jobs(slog.New(slog.NewJSONHandler(s.logs, nil)), s.live, s.db, s.backups, s.alerts, desk, registration, read, nil, nil)
 	return s
 }
 
@@ -811,17 +810,12 @@ func TestJobsRaiseAndClearAlerts(t *testing.T) {
 	s := newScheduled(t)
 	now := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
 
-	// No Microsoft 365 certificate is stored and no log collector is set, so
-	// an alert that an earlier state raised is cleared.
-	for _, cleared := range [][2]string{
-		{"check whether the Microsoft 365 certificate is about to expire", web.M365CertificateExpiring},
-		{"check whether the syslog collector is unreachable", web.SyslogFailed},
-	} {
-		job, code := cleared[0], cleared[1]
-		s.alerts.Set(code, true)
-		if err := s.run(job, now); err != nil || s.raised(code) {
-			t.Errorf("the job %q with nothing to report: error %v, the alert %s raised: %v; want no error and the alert cleared", job, err, code, s.raised(code))
-		}
+	// No Microsoft 365 certificate is stored, so an alert that an earlier
+	// state raised is cleared.
+	const expiring = "check whether the Microsoft 365 certificate is about to expire"
+	s.alerts.Set(web.M365CertificateExpiring, true)
+	if err := s.run(expiring, now); err != nil || s.raised(web.M365CertificateExpiring) {
+		t.Errorf("the job %q with nothing to report: error %v, the alert %s raised: %v; want no error and the alert cleared", expiring, err, web.M365CertificateExpiring, s.raised(web.M365CertificateExpiring))
 	}
 
 	// The update run leaves one alert code per line.

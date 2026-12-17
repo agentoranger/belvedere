@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/store"
@@ -138,8 +139,9 @@ func TestInvalidStoredSettingsDisableForwarding(t *testing.T) {
 	}
 }
 
-// Open fails if any option but the clock is missing: a service that lacks
-// one would fail later, at its first use of it.
+// Open fails if any option is missing but the clock and Away, which have a
+// default: a service that lacks one would fail later, at its first use of
+// it.
 func TestOpenRejectsMissingOption(t *testing.T) {
 	t.Parallel()
 	root, err := os.OpenRoot(t.TempDir())
@@ -155,8 +157,12 @@ func TestOpenRejectsMissingOption(t *testing.T) {
 		Root: root, Forward: NewForwarder("belvedere", nil), Store: storetest.Open(t, filepath.Join(t.TempDir(), "visitor.db"), store.Open),
 		M365: registration, Alert: func(bool) {}, Logger: slog.New(slog.DiscardHandler),
 	}
-	if _, err := Open(complete); err != nil {
-		t.Fatalf("Open with every option but the clock: error %v, want none", err)
+	bare, err := Open(complete)
+	if err != nil {
+		t.Fatalf("Open with every option but the clock and Away: error %v, want none", err)
+	}
+	if err := bare.Watch(t.Context(), time.Now()); err != nil {
+		t.Errorf("Watch of a service without Away: error %v, want none", err)
 	}
 	for name, drop := range map[string]func(*Options){
 		"Root":    func(o *Options) { o.Root = nil },
@@ -170,6 +176,237 @@ func TestOpenRejectsMissingOption(t *testing.T) {
 		drop(&o)
 		if _, err := Open(o); err == nil {
 			t.Errorf("Open without the option %s: error nil, want an error", name)
+		}
+	}
+}
+
+// watcher is auditing over a forwarder whose clock and waits the test
+// controls, with the alerts it raises and the log it writes. The data
+// directory, the record and the log outlive a restart of the service.
+type watcher struct {
+	t      *testing.T
+	dir    string
+	record *store.Store
+	logs   *strings.Builder
+	sender *sender
+	audit  *Service
+	// away and listed are the last values passed to Away and to Alert.
+	away, listed bool
+}
+
+// watching opens auditing on a new data directory. If body is not empty,
+// it is the stored settings file.
+func watching(t *testing.T, body string) *watcher {
+	t.Helper()
+	w := &watcher{t: t, dir: t.TempDir(), logs: &strings.Builder{}}
+	w.record = storetest.Open(t, filepath.Join(t.TempDir(), "visitor.db"), store.Open)
+	if body != "" {
+		if err := os.Mkdir(filepath.Join(w.dir, "audit"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(w.dir, "audit", "settings.json"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.open()
+	return w
+}
+
+// open starts the service, as a restart does if it ran before: with a new
+// forwarder, no alert raised, and the clock where it was.
+func (w *watcher) open() {
+	w.t.Helper()
+	was := w.sender
+	w.sender = start(w.t)
+	if was != nil {
+		was.stop()
+		w.sender.clock.add(was.clock.Now().Sub(w.sender.clock.Now()))
+	}
+	root, err := os.OpenRoot(w.dir)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.t.Cleanup(func() { root.Close() })
+	registration, err := m365.Open(m365.Options{Root: root})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.away, w.listed = false, false
+	w.audit, err = Open(Options{Root: root, Forward: w.sender.forward, Store: w.record, M365: registration,
+		Alert: func(failing bool) { w.listed = failing }, Away: func(failing bool) { w.away = failing },
+		Logger: slog.New(slog.NewJSONHandler(w.logs, nil)), Now: w.sender.clock.Now})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// run runs the scheduler's two jobs of auditing.
+func (w *watcher) run() {
+	w.t.Helper()
+	now := w.sender.clock.Now()
+	if err := w.audit.Watch(w.t.Context(), now); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := w.audit.Follow(w.t.Context(), now); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// save saves the syslog settings.
+func (w *watcher) save(to Syslog) {
+	w.t.Helper()
+	if err := w.audit.Save(w.t.Context(), Settings{Syslog: to}); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// stored returns since when the collector has been unreachable, as the
+// record keeps it for the next start of the service.
+func (w *watcher) stored() time.Time {
+	w.t.Helper()
+	since, err := w.record.Follower("audit_syslog").Failing(w.t.Context())
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return since
+}
+
+// lines returns the number of lines in the service log.
+func (w *watcher) lines() int {
+	return strings.Count(w.logs.String(), "\n")
+}
+
+// The alert for log forwarding is raised when the collector has been
+// unreachable for five minutes, and the log records that once. A restart
+// of the service neither clears the alert nor reports the outage again: it
+// continues from its start, and ends when a connection has lasted five
+// seconds.
+func TestSyslogAlertIsRaisedOnceAndSurvivesRestart(t *testing.T) {
+	t.Parallel()
+	collector := listen(t)
+	w := watching(t, "")
+	w.save(collector.to)
+	collector.next().Close()
+	w.sender.backoff()
+	began := w.sender.clock.Now()
+	w.run()
+	w.sender.clock.add(Patience - time.Nanosecond)
+	w.run()
+	if w.away || w.lines() != 0 || !w.stored().IsZero() {
+		t.Errorf("just under five minutes into the outage: alert %v, stored outage %v, log %s; want no alert, nothing stored and an empty log", w.away, w.stored(), w.logs)
+	}
+	w.sender.clock.add(time.Nanosecond)
+	w.run()
+	w.sender.clock.add(time.Minute)
+	w.run()
+	if logs := w.logs.String(); !w.away || !w.stored().Equal(began) || w.lines() != 1 || !strings.Contains(logs, `"level":"ERROR"`) ||
+		!strings.Contains(logs, "the syslog collector is not accepting lines, and lines are queued") || !strings.Contains(logs, `"syslog_error":"connection closed by the syslog server`) {
+		t.Errorf("five minutes into the outage, after two runs: alert %v, stored outage %v, log %s; want the alert, the outage stored with its start, %v, and one ERROR line with the reason as syslog_error", w.away, w.stored(), logs, began)
+	}
+
+	// The collector accepts the new process's connection, which has not
+	// lasted five seconds at the first run.
+	w.open()
+	eventually(t, "the forwarder is connected after the restart", func() bool { return w.audit.Forwarding().Connected })
+	w.run()
+	if status := w.audit.Forwarding(); !w.away || !status.Away.Equal(began) || status.Fault == "" || w.lines() != 1 || !w.stored().Equal(began) {
+		t.Errorf("after a restart during the outage: alert %v, status %+v, stored outage %v, log %s; want the alert raised at the first run, the outage since %v with a reason, and no second log line", w.away, status, w.stored(), w.logs, began)
+	}
+	w.sender.clock.add(brief)
+	w.run()
+	if logs := w.logs.String(); w.away || !w.stored().IsZero() || w.lines() != 2 || !strings.Contains(logs, "the syslog collector is accepting lines again") {
+		t.Errorf("after a connection lasted five seconds: alert %v, stored outage %v, log %s; want no alert, nothing stored and a second log line, for the recovery", w.away, w.stored(), logs)
+	}
+	w.open()
+	eventually(t, "the forwarder is connected after the second restart", func() bool { return w.audit.Forwarding().Connected })
+	w.run()
+	if w.away || w.lines() != 2 || !w.audit.Forwarding().Away.IsZero() {
+		t.Errorf("after a restart with a working collector: alert %v, status %+v, log %s; want no alert, no outage and no new log line", w.away, w.audit.Forwarding(), w.logs)
+	}
+}
+
+// The log records a recovery only for a collector that is connected. When
+// forwarding is turned off during an outage, or given another collector
+// that has accepted nothing, the alert is cleared and nothing is logged.
+func TestSyslogRecoveryIsLoggedOnlyForConnectedCollector(t *testing.T) {
+	t.Parallel()
+	collector := listen(t)
+	w := watching(t, "")
+	fail := func() {
+		t.Helper()
+		w.save(collector.to)
+		collector.next().Close()
+		w.sender.backoff()
+		w.sender.clock.add(Patience)
+		w.run()
+		if !w.away || w.stored().IsZero() {
+			t.Fatalf("five minutes into an outage: alert %v, stored outage %v; want the alert, stored", w.away, w.stored())
+		}
+	}
+	fail()
+	// A save that leaves the collector as it is leaves its alert too.
+	w.save(collector.to)
+	if !w.away {
+		t.Error("the alert was cleared by a save that did not change the syslog settings, during an outage")
+	}
+	w.save(Syslog{})
+	w.run()
+	if w.away || !w.stored().IsZero() || w.lines() != 1 {
+		t.Errorf("after forwarding was turned off during an outage: alert %v, stored outage %v, log %s; want no alert, nothing stored, and no line but the outage's", w.away, w.stored(), w.logs)
+	}
+
+	// The other collector refuses connections: nothing listens at its
+	// address.
+	fail()
+	other := listen(t)
+	other.close()
+	w.save(other.to)
+	w.sender.backoff()
+	w.run()
+	if w.away || !w.stored().IsZero() || w.lines() != 2 {
+		t.Errorf("after forwarding was given another collector, which is unreachable: alert %v, stored outage %v, log %s; want no alert for the first five minutes, nothing stored, and no line but the two outages'", w.away, w.stored(), w.logs)
+	}
+	w.sender.clock.add(Patience)
+	w.run()
+	if !w.away || w.lines() != 3 || !strings.Contains(w.logs.String(), "refused") {
+		t.Errorf("five minutes after forwarding was given an unreachable collector: alert %v, log %s; want the alert and a third ERROR line, with the reason that the connection was refused", w.away, w.logs)
+	}
+}
+
+// Stored settings that do not load turn their destinations off. Until the
+// page is saved again, the alert of each destination that the file had
+// turned on is raised, from the first run of the jobs.
+func TestUnreadSettingsRaiseTheirAlertsUntilSaved(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, body   string
+		away, listed bool
+	}{
+		{"a file that is not JSON", "{", true, true},
+		{"syslog on with no hostname", `{"syslog":{"way":"tls","port":6514}}`, true, false},
+		{"the visitor log on with no list", `{"sharepoint":{"on":true,"site":"` + desk + `","list":"Visitor Log"}}`, false, true},
+		{"both on, and an unknown syslog protocol", `{"syslog":{"way":"smoke","host":"logs.example.com","port":514},"sharepoint":{"on":true,"site":"` + desk + `","list":"Visitor Log"}}`, true, true},
+	} {
+		name := c.name
+		w := watching(t, c.body)
+		if w.audit.Fault() == nil || w.audit.Settings() != (Settings{}) {
+			t.Errorf("%s: loaded as %+v, fault %v; want empty settings and a fault", name, w.audit.Settings(), w.audit.Fault())
+		}
+		for range 2 {
+			w.run()
+			if w.away != c.away || w.listed != c.listed {
+				t.Errorf("%s, after the jobs ran: syslog alert %v, visitor log alert %v; want %v and %v", name, w.away, w.listed, c.away, c.listed)
+			}
+		}
+		// The save clears the alerts itself, before the page is shown
+		// again.
+		w.save(Syslog{})
+		if w.audit.Fault() != nil || w.away || w.listed {
+			t.Errorf("%s, after the page was saved: fault %v, syslog alert %v, visitor log alert %v; want no fault and no alert", name, w.audit.Fault(), w.away, w.listed)
+		}
+		w.run()
+		if w.away || w.listed || w.lines() != 0 {
+			t.Errorf("%s, after the save and a run of the jobs: syslog alert %v, visitor log alert %v, log %s; want no alert and an empty log", name, w.away, w.listed, w.logs)
 		}
 	}
 }

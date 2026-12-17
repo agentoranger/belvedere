@@ -354,6 +354,7 @@ func TestForwarderMovesToNewDestination(t *testing.T) {
 type peers struct {
 	t        *testing.T
 	to       Syslog
+	listener net.Listener
 	accepted chan net.Conn
 }
 
@@ -364,7 +365,7 @@ func listen(t *testing.T) *peers {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { listener.Close() })
-	p := &peers{t: t, accepted: make(chan net.Conn, 64)}
+	p := &peers{t: t, listener: listener, accepted: make(chan net.Conn, 64)}
 	go func() {
 		for {
 			conn, err := listener.Accept()
@@ -388,6 +389,11 @@ func listen(t *testing.T) *peers {
 	}
 	p.to = Syslog{Way: TCP, Host: host, Port: number}
 	return p
+}
+
+// close stops the collector, so that its address refuses connections.
+func (p *peers) close() {
+	p.listener.Close()
 }
 
 // next returns the forwarder's next connection.
