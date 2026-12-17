@@ -171,14 +171,9 @@ lab_mac() {
 # parallel.
 lab_make() {
   create_id=$(lab_free_vmid)
-  create_net="name=eth0,bridge=$LAB_BRIDGE,hwaddr=$(lab_mac "$create_id")"
+  create_net="name=eth0,bridge=$LAB_BRIDGE,hwaddr=$(lab_mac "$create_id"),ip=dhcp"
   if [ -n "${LAB_VLAN:-}" ]; then
     create_net="$create_net,tag=$LAB_VLAN"
-  fi
-  if [ "${LAB_NET:-dhcp}" = dhcp ]; then
-    create_net="$create_net,ip=dhcp"
-  else
-    die "only LAB_NET=dhcp is supported"
   fi
   say "creating container $create_id ($1)"
   upid=$(api POST "/nodes/$LAB_NODE/lxc" \
