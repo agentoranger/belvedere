@@ -649,6 +649,14 @@ func (h *Handler) when(site string, t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
+// here returns the current time in the time zone of the first site, in
+// which the pages show every time that belongs to no site. The certificate
+// package writes the dates of its notices in the zone of the time it is
+// given, so a notice and the page under it name the same day.
+func (h *Handler) here() time.Time {
+	return h.now().In(h.settings.Get().Zone())
+}
+
 	return t.In(h.zone(site)).Format(timeLayout)
 }
 

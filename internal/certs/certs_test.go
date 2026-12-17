@@ -858,3 +858,56 @@ func TestEncryptedKeyPadding(t *testing.T) {
 		}
 	}
 }
+
+// A date in a note or in a Problem is written in the time zone of the time
+// that the caller passes, which is the zone of the page that shows it. The
+// notice and the page under it then name the same day for a certificate.
+func TestDatesAreWrittenInTheCallersTimeZone(t *testing.T) {
+	t.Parallel()
+	p := newPKI(t)
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8(t, p.key)})
+	// Three in the morning in UTC is nine in the evening of the day before,
+	// six hours to the west.
+	west := time.FixedZone("CST", -6*60*60)
+	leaf := func(from, until time.Time) []byte {
+		return certPEM(issue(t, func(c *x509.Certificate) {
+			c.Subject, c.DNSNames = pkix.Name{CommonName: "visitor.example.com"}, []string{"visitor.example.com"}
+			c.NotBefore, c.NotAfter = from, until
+		}, p.authority, p.authorityKey, p.key), p.authority)
+	}
+	early := func(month time.Month, day int) time.Time { return time.Date(2026, month, day, 3, 0, 0, 0, time.UTC) }
+	said := func(files []byte, at time.Time) string {
+		_, notes, err := Parse([][]byte{files, keyPEM}, "", at)
+		return strings.Join(notes, " ") + problem(err)
+	}
+	for _, test := range []struct {
+		what       string
+		files      []byte
+		here, away string
+	}{
+		{"a certificate that expires soon", leaf(now.Add(-time.Hour), early(time.December, 20)),
+			"The certificate expires on Dec 20, 2026, within 30 days.", "The certificate expires on Dec 19, 2026, within 30 days."},
+		{"a certificate that has expired", leaf(now.AddDate(-1, 0, 0), early(time.December, 10)),
+			"The certificate expired on Dec 10, 2026.", "The certificate expired on Dec 9, 2026."},
+		{"a certificate that is not valid yet", leaf(early(time.December, 11), now.AddDate(1, 0, 0)),
+			"The certificate is not valid before Dec 11, 2026, 3:00:00 AM UTC.", "The certificate is not valid before Dec 10, 2026, 9:00:00 PM CST."},
+	} {
+		if got := said(test.files, now); got != test.here {
+			t.Errorf("Parse on %s, at a time in UTC: %q, want %q", test.what, got, test.here)
+		}
+		if got := said(test.files, now.In(west)); got != test.away {
+			t.Errorf("Parse on %s, at the same time six hours to the west: %q, want %q", test.what, got, test.away)
+		}
+	}
+
+	old := certPEM(issue(t, func(c *x509.Certificate) {
+		c.Subject, c.IsCA, c.KeyUsage = pkix.Name{CommonName: "Old Root"}, true, x509.KeyUsageCertSign
+		c.NotBefore, c.NotAfter = now.AddDate(-1, 0, 0), early(time.December, 10)
+	}, nil, nil, ecKey(t)))
+	if _, _, err := Authorities(old, now); problem(err) != "The CA certificate Old Root expired on Dec 10, 2026." {
+		t.Errorf("Authorities on an expired CA certificate, at a time in UTC: %v, want the Problem \"The CA certificate Old Root expired on Dec 10, 2026.\"", err)
+	}
+	if _, _, err := Authorities(old, now.In(west)); problem(err) != "The CA certificate Old Root expired on Dec 9, 2026." {
+		t.Errorf("Authorities on an expired CA certificate, at the same time six hours to the west: %v, want the Problem \"The CA certificate Old Root expired on Dec 9, 2026.\"", err)
+	}
+}

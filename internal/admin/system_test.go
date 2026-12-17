@@ -692,3 +692,74 @@ func TestNewerRequestFileBlocksCertificate(t *testing.T) {
 		t.Errorf("generating a certificate while the request file is from a newer release: status %d, want 400 with \"These settings were saved by a newer release\" and no certificate offered to the root job; body %s", w.Code, w.Body)
 	}
 }
+
+// A notice about a certificate and the page under it name the same day,
+// in the time zone of the first site, and the notice uses the two formats
+// of the staff pages. The certificate here expires at three in the morning
+// in UTC, which is the evening before in that zone.
+func TestCertificateNoticeAndPageNameTheSameDay(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	zone := f.settings.Get().Zone()
+	rootKey, _, _ := certs.Request([]string{"ca.example.com"}, "", certs.KeyECDSA)
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Example Root"}, NotBefore: f.now.Add(-time.Hour), NotAfter: f.now.AddDate(5, 0, 0),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, rootKey.Public(), rootKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authority, _ := x509.ParseCertificate(der)
+	key, _, _ := certs.Request([]string{"visitor.example.com"}, "", certs.KeyECDSA)
+	keyPEM, _ := certs.KeyPEM(key)
+	issued := func(from, until time.Time) *x509.Certificate {
+		t.Helper()
+		leaf := &x509.Certificate{
+			SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: "visitor.example.com"}, DNSNames: []string{"visitor.example.com"},
+			NotBefore: from, NotAfter: until, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		}
+		der, err := x509.CreateCertificate(rand.Reader, leaf, authority, key.Public(), rootKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cert, _ := x509.ParseCertificate(der)
+		return cert
+	}
+	files := func(leaf *x509.Certificate) []byte {
+		var out bytes.Buffer
+		for _, cert := range []*x509.Certificate{leaf, authority} {
+			pem.Encode(&out, &pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})
+		}
+		return out.Bytes()
+	}
+
+	soon := issued(f.now.Add(-time.Hour), time.Date(2026, 12, 20, 3, 0, 0, 0, time.UTC))
+	day := soon.NotAfter.In(zone).Format(dateLayout)
+	if day != "Dec 19, 2026" {
+		t.Fatalf("the day on which the certificate expires in the first site's time zone, %s: %s, want Dec 19, 2026", zone, day)
+	}
+	w := f.sendFiles(session, "", keyPEM, files(soon))
+	if want := "The certificate expires on " + day + ", within 30 days."; w.Code != http.StatusOK || !strings.Contains(w.Body.String(), want) {
+		t.Errorf("importing a certificate that expires soon: status %d, body %s; want 200 and %q", w.Code, w.Body, want)
+	}
+	f.rootAnswers("", &certs.Bundle{Leaf: soon, Chain: []*x509.Certificate{authority}, Key: key})
+	if page := f.request("GET", CertificatePath, session, nil).Body.String(); !strings.Contains(page, "<dt>Validity Period</dt><dd>"+day+" (") {
+		t.Errorf("the page of the certificate that the notice said expires on %s does not show that day as the end of its validity period: %s", day, page)
+	}
+
+	later := issued(time.Date(2026, 12, 11, 3, 0, 0, 0, time.UTC), f.now.AddDate(1, 0, 0))
+	w = f.sendFiles(session, "", keyPEM, files(later))
+	if want := "The certificate is not valid before " + later.NotBefore.In(zone).Format(timeLayout) + "."; w.Code != http.StatusOK || !strings.Contains(w.Body.String(), want) ||
+		!strings.Contains(want, "Dec 10, 2026, 10:00:00 PM EST") {
+		t.Errorf("importing a certificate that is not valid yet: status %d, body %s; want 200 and %q, the time in the format of the staff pages", w.Code, w.Body, want)
+	}
+
+	past := issued(f.now.AddDate(-1, 0, 0), time.Date(2026, 12, 10, 3, 0, 0, 0, time.UTC))
+	w = f.sendFiles(session, "", keyPEM, files(past))
+	if want := "The certificate expired on " + past.NotAfter.In(zone).Format(dateLayout) + "."; w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), want) ||
+		!strings.Contains(want, "Dec 9, 2026") {
+		t.Errorf("importing a certificate that has expired: status %d, body %s; want 422 and %q", w.Code, w.Body, want)
+	}
+}

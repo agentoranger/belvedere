@@ -195,7 +195,7 @@ type trusted struct{ Subject, Until string }
 // time: the certificate has expired. The connection then fails with a
 // certificate error, and the page says where the cause is.
 func (h *Handler) authorities(ca string) ([]trusted, string) {
-	_, list, err := certs.Authorities([]byte(ca), h.now())
+	_, list, err := certs.Authorities([]byte(ca), h.here())
 	if err != nil {
 		problem, _ := wordsOf[certs.Problem](err)
 		return nil, cmp.Or(problem, "The CA certificate cannot be read.")
