@@ -180,3 +180,34 @@ func TestStylesheetsHaveNoVendorPrefixes(t *testing.T) {
 		}
 	}
 }
+
+// A browser ignores autocomplete="off" on a password field and fills in the
+// sign-in it saved for the site, which on a staff page is the staff member's
+// own. A field for another system's password (the mail server's, the
+// directory's, a certificate file's) would then be saved with it. Every
+// password field therefore says which password it takes: the user's current
+// one, or a new one, which a browser does not fill in.
+func TestPasswordFieldsSayWhichPasswordTheyTake(t *testing.T) {
+	t.Parallel()
+	pages, err := fs.Glob(Files, "templates/*.html")
+	if err != nil || len(pages) == 0 {
+		t.Fatalf("files that match templates/*.html: %v, error %v, want at least one", pages, err)
+	}
+	field := regexp.MustCompile(`<input type="password"[^>]*>`)
+	found := 0
+	for _, page := range pages {
+		text, err := Files.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, input := range field.FindAllString(string(text), -1) {
+			found++
+			if !strings.Contains(input, `autocomplete="current-password"`) && !strings.Contains(input, `autocomplete="new-password"`) {
+				t.Errorf("%s: the password field %s has neither autocomplete=\"current-password\" nor autocomplete=\"new-password\"", page, input)
+			}
+		}
+	}
+	if found < 10 {
+		t.Errorf("found %d password fields in the templates, want at least 10: the test no longer recognizes them", found)
+	}
+}
