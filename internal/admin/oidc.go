@@ -89,6 +89,14 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 		h.refuse(w, r, "the provider answered "+code)
 		return
 	}
+	// The state lives only in the browser's cookie, so any client can make
+	// up a callback that reaches this point, and redeeming its code signs
+	// an assertion and calls Microsoft. These requests count against the
+	// same limit per address as a password sign-in.
+	if !h.byAddress.Allow(web.ClientAddr(r), h.now()) {
+		h.tooMany(w, r, loginPage{Microsoft: h.microsoft()})
+		return
+	}
 
 	id, err := h.sources.Redeem(ctx, l, query.Get("code"))
 	var refusal auth.Refusal

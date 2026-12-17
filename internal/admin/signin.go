@@ -36,6 +36,13 @@ func (h *Handler) loginPage(w http.ResponseWriter, r *http.Request) {
 	h.render(w, r, "login", store.User{}, loginPage{Microsoft: h.microsoft()})
 }
 
+// tooMany answers a sign-in that a rate limit refused, by password or
+// through Entra ID.
+func (h *Handler) tooMany(w http.ResponseWriter, r *http.Request, page loginPage) {
+	web.Note(r.Context(), slog.String("refused", "too many sign-in attempts"))
+	h.reply(w, r, http.StatusTooManyRequests, "login", store.User{}, page, "Too many attempts. Try again in 10 minutes.")
+}
+
 // signIn checks a name, a password and, for an account that has a second
 // factor, its verification code. The response is the same whatever is
 // wrong, so that the page does not reveal which names are accounts.
@@ -54,12 +61,8 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 	// The address is checked first, and the name only for an address that
 	// is still within its limit. A client that is already rate-limited
 	// uses up no account's attempts and cannot add names to the limiter.
-	tooMany := func() {
-		web.Note(ctx, slog.String("refused", "too many sign-in attempts"))
-		h.reply(w, r, http.StatusTooManyRequests, "login", store.User{}, page, "Too many attempts. Try again in 10 minutes.")
-	}
 	if !h.byAddress.Allow(web.ClientAddr(r), now) || !h.byName.Allow(name, now) {
-		tooMany()
+		h.tooMany(w, r, page)
 		return
 	}
 
@@ -76,7 +79,7 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 		user, why, err = h.directory(r, name, password)
 		switch {
 		case errors.Is(err, auth.ErrLimited):
-			tooMany()
+			h.tooMany(w, r, page)
 			return
 		case errors.Is(err, auth.ErrUnavailable):
 			web.Note(ctx, slog.String("error", err.Error()))

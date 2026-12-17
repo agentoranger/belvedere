@@ -485,6 +485,57 @@ func TestEntraIDSignIn(t *testing.T) {
 	}
 }
 
+// The state of an Entra ID sign-in lives only in the browser's cookie, so a
+// client can make up a callback whose code the service then redeems at
+// Microsoft. Such callbacks count against the limit per address that the
+// password sign-in has.
+func TestEntraIDCallbackCountsAgainstTheAddressLimit(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.local("boss", store.RoleAdministrator)
+	madeUp := func(address string) *httptest.ResponseRecorder {
+		return f.request("GET", "/admin/callback?state=ASTATE&code=MADEUPCODE", map[string]string{"__Host-login": "ASTATE.ANONCE.AVERIFIER"}, nil, from(address))
+	}
+	for i := range signInsPerAddress {
+		if w := madeUp("198.51.100.7"); w.Code != http.StatusBadRequest {
+			t.Fatalf("made-up callback %d from one address: status %d, body %s; want 400", i+1, w.Code, w.Body)
+		}
+	}
+	redeemed := f.provider.Asked("refused")
+	if redeemed != signInsPerAddress {
+		t.Fatalf("token requests the tenant refused after %d made-up callbacks: %d, want one each", signInsPerAddress, redeemed)
+	}
+	w := madeUp("198.51.100.7")
+	if w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "Too many attempts. Try again in 10 minutes.") || f.provider.Asked("refused") != redeemed {
+		t.Errorf("made-up callback %d from one address: status %d, %d more token requests to the tenant, body %s; want 429, \"Too many attempts. Try again in 10 minutes.\" and no request to the tenant",
+			signInsPerAddress+1, w.Code, f.provider.Asked("refused")-redeemed, w.Body)
+	}
+	if !strings.Contains(f.logs.String(), `"refused":"too many sign-in attempts"`) {
+		t.Errorf("the log does not record the callback that the limit refused: %s", f.logs)
+	}
+	// The limit is the one of the password sign-in, and it is per address.
+	if w := f.request("POST", "/admin/login", nil, url.Values{"name": {"boss"}, "password": {chosen}}, from("198.51.100.7")); w.Code != http.StatusTooManyRequests {
+		t.Errorf("a password sign-in from the address that is over the limit: status %d, want 429", w.Code)
+	}
+	if w := madeUp("198.51.100.8"); w.Code != http.StatusBadRequest {
+		t.Errorf("a made-up callback from another address: status %d, want 400", w.Code)
+	}
+	// A callback that fails before its code is redeemed costs nothing and
+	// is not counted.
+	for i := range signInsPerAddress + 1 {
+		if w := f.request("GET", "/admin/callback?state=ANOTHERSTATE&code=MADEUPCODE", map[string]string{"__Host-login": "ASTATE.ANONCE.AVERIFIER"}, nil, from("198.51.100.9")); w.Code != http.StatusBadRequest {
+			t.Fatalf("callback %d with the state of another sign-in: status %d, want 400", i+1, w.Code)
+		}
+	}
+	if w := madeUp("198.51.100.9"); w.Code != http.StatusBadRequest {
+		t.Errorf("a made-up callback after %d callbacks that failed the state check: status %d, want 400, as those are not counted", signInsPerAddress+1, w.Code)
+	}
+	f.now = f.now.Add(signInWindow)
+	if w := madeUp("198.51.100.7"); w.Code != http.StatusBadRequest {
+		t.Errorf("a made-up callback ten minutes after the limit was reached: status %d, want 400", w.Code)
+	}
+}
+
 func TestEntraIDSignInFailuresCreateNoSession(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
