@@ -170,6 +170,16 @@ func (s *Store) CreateLocalUser(ctx context.Context, subject, name, role, passwo
 	return s.UserBySubject(ctx, SourceLocal, subject)
 }
 
+// HasUsers reports whether the database has any user. A start asks this
+// before it hashes the first account's password, which is slow by design.
+func (s *Store) HasUsers(ctx context.Context) (bool, error) {
+	var some bool
+	if err := s.read.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM user)`).Scan(&some); err != nil {
+		return false, fmt.Errorf("users: %w", err)
+	}
+	return some, nil
+}
+
 // EnsureFirstUser creates the first account in a database that has no
 // users, and reports whether it did.
 func (s *Store) EnsureFirstUser(ctx context.Context, subject, password string, now time.Time) (bool, error) {

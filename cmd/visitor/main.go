@@ -609,8 +609,8 @@ const resetFile = "reset-admin"
 func firstUser(ctx context.Context, logger *slog.Logger, root *os.Root, db *store.Store, passwords auth.Passwords) error {
 	_, err := root.Lstat(resetFile)
 	reset := err == nil
-	users, err := db.Users(ctx)
-	if err != nil || !reset && len(users) > 0 {
+	some, err := db.HasUsers(ctx)
+	if err != nil || !reset && some {
 		return err
 	}
 	// The password is hashed only at this point, because hashing is slow by

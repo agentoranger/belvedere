@@ -21,7 +21,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -175,7 +175,7 @@ func loadMigrations() ([]migration, error) {
 	if err != nil {
 		return nil, err
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	var list []migration
 	for i, name := range names {
 		number, _, ok := strings.Cut(path.Base(name), "_")

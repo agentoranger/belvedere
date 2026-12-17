@@ -11,9 +11,15 @@ func TestFirstUserCreatedOnceAndReset(t *testing.T) {
 	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
+	if some, err := s.HasUsers(ctx); err != nil || some {
+		t.Errorf("HasUsers in an empty database: %v, error %v, want false", some, err)
+	}
 	made, err := s.EnsureFirstUser(ctx, "admin", "hash-1", t0)
 	if err != nil || !made {
 		t.Fatalf("EnsureFirstUser in an empty database: created %v, error %v, want true", made, err)
+	}
+	if some, err := s.HasUsers(ctx); err != nil || !some {
+		t.Errorf("HasUsers after the first account was created: %v, error %v, want true", some, err)
 	}
 	if made, err = s.EnsureFirstUser(ctx, "admin", "hash-2", t0); err != nil || made {
 		t.Fatalf("second EnsureFirstUser: created %v, error %v, want false", made, err)
