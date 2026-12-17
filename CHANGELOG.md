@@ -2,6 +2,56 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## v0.19.0 (2026-12-17)
+
+**The web server restarts once after this update, and four points may need attention.** The update changes the web server's configuration, so Caddy restarts within a minute of the new release starting; tablets and staff pages reconnect by themselves. A TLS certificate with an Ed25519 key or an ECDSA key on P-521 is rejected when it is imported: no Chromium browser connects with either, so use RSA of 2,048 bits or more, or ECDSA on P-256 or P-384. A front desk address, a From address or an alerts address with a character outside ASCII is rejected when it is saved; enter an internationalized domain in its `xn--` form. A kiosk that was set up before v0.14.0 needs `chmod 600 /etc/visitor/repository` run once as root. And the web server's log may hold the address of a search from before this update (see Security): to remove such lines, run `truncate -s 0 /var/log/caddy/caddy.log` and `rm -f /var/log/caddy/caddy-*.log*` as root.
+
+### Security
+
+- **Web server:** Caddy no longer writes a request that failed to its log. While the service was stopped, a search on the Visits page that Caddy answered with 502 left its address, with the name that was typed, in `/var/log/caddy/caddy.log`. That log now holds only what Caddy reports about itself.
+- **Kiosk:** I agree stays disabled when a new agreement text arrives while a check-in is being sent. A guest could agree to a text that had not been shown to its end.
+- **Sign-in:** A sign-in through Entra ID counts against the limit of 20 sign-in attempts per source address in 10 minutes, and a callback without a started sign-in is refused before Microsoft is asked.
+- **Rate limits:** Each limit counts at most 1,024 kiosks, source addresses or accounts at one time, so a flood of addresses cannot take memory without limit. While a limit is full, an attempt from a new address is refused as one over the limit is. The limit on sign-in attempts per name has room for every name the addresses can try, so a flood of names does not keep an account from signing in.
+- **Email:** An SMTP session reads at most 64 KB from the mail server, so a faulty server cannot fill the memory. The server's reply shown after a failed test message is cut at 300 characters.
+- **Staff forms:** A form sent as a file upload to a page that takes no file is refused with status 415. Such a form could be saved with every field empty.
+- **Update run:** Only root can read the copy of the repository that the update run fetches.
+- **Backups:** The stored SMB password is deleted when the Backups page is saved with another destination or without an SMB username. The public key and the host key record of the SSH destination have mode 0600.
+
+### Fixed
+
+- **Directory sync:** A group that no longer exists in Active Directory or Entra ID is skipped, and every other group is read. Active Directory answered for a deleted, renamed or moved group as for an empty one, so the nightly sync removed the accounts of its members who had not signed in yet, with their sites, and emptied a site's list of suggested names, without an alert. A missing Entra ID group stopped the reading of every later group. The alert is raised, and the notice names the group or the site.
+- **Directory sync:** A sync that is canceled, by a restart or by leaving the page, no longer raises the directory alert. A group that could not be read is asked for once in a sync, not once for every site that uses it. With two directories that list the same 2,000 people, a sync holds check-ins back for half a second at most, where it was up to two seconds.
+- **Alerts:** The alerts for email, Teams, the syslog server and the SharePoint visitor log stay raised across a restart. A restart cleared them, and the alerts address was told of a recovery that had not happened.
+- **Alerts:** One timeout or throttling answer from Microsoft no longer raises the Teams or SharePoint alert. The alert is raised at once when Microsoft rejects the request, and otherwise when the next attempt, a minute later, fails too.
+- **Alerts:** A syslog server or load balancer that accepts a connection and closes it at once no longer clears and raises the alert every minute. The outage ends when a connection has lasted five seconds.
+- **Alerts:** Notification or auditing settings that could not be loaded at startup raise the alert of what they had turned on, and the page states the reason, until the page is saved. They were turned off with one line in the log.
+- **Log:** An email that cannot be sent is logged once when its alert is raised, not every minute while the mail server is down.
+- **Microsoft 365:** A From address with a slash, a question mark, a number sign or a percent sign is sent from. Every message from such a mailbox was skipped, and no alert was raised.
+- **Kiosks:** A tablet whose site is not configured, as after a restore of an earlier snapshot, keeps its key and works again when the site is added. It was told to enroll again. A registration that fails leaves no kiosk behind.
+- **Restore and reset:** A restore that a second start completes leaves every kept tablet its key, and every restore and reset is recorded in the log, also one whose first start was interrupted.
+- **Settings:** An address or a retention period that is set and cleared before the next restart is not read from the settings file again, and neither are sites that were all removed.
+- **Staff pages:** An answer that is not a page of the service, such as the web server's own error while the service restarts, reloads the page. It left an empty page.
+- **Staff pages:** An internal error keeps the navigation of the signed-in user. It showed the layout of the sign-in page.
+- **Staff pages:** A browser no longer offers to fill the certificate import password, the SMTP password and the bind password with a saved sign-in password.
+- **Update run:** The daily start only rebuilds a release that cannot start on this host's processor. It also upgraded packages and installed a newer release, also where automatic updates were off. A fetched copy of the repository that is damaged is made again.
+- **Update run:** A run that waited five minutes for another run and did nothing ends with exit status 75, and provisioning says so. It ended with 0.
+- **Provisioning:** A run that was cut short while it installed a file can be run again, and a second run from a clone of another repository says that the kiosk does not follow that clone.
+- **Certificates:** The dates in a certificate notice are in the time zone of the first site, as on the page under it. They were in UTC.
+
+### Changed
+
+- **Log:** A request whose handler fails unexpectedly is answered with status 500 and logged as an error with its route and request ID. Every rejected form records its reason in a `refused` field. A refused directory sign-in names the account. Three fallbacks at startup are logged: database tuning, a site's time zone, and a logo or background that could not be loaded.
+- **Authentication, Notifications, Auditing:** A CA certificate that has expired is named on the page, where the list of certificates was. The Authentication page says when its saved settings were rejected at startup.
+- **Agreements:** A text with a character that cannot be seen, such as a zero-width space pasted from a word processor, is not published. The notice names the line.
+- **Staff pages:** Ten more pages open with one line that says what they configure. A label is the name of its setting alone, with (optional) where the field may be empty, and limits are in a note under the field. Numbers have a comma between the thousands, sizes are in KB or MB, and a count of one reads 1 day and 1 event.
+- **Staff pages:** On site is a tag on every page that shows a visit. Buttons side by side have the same gap on every page, and every button of a card has an icon. The Integrity check button on the Database page is Check integrity.
+- **Backups:** The two buttons of Manual Backup are explained in a table. A saved SMB password is stated in a note under the field.
+- **Appearance:** Links, tags and the current navigation entry meet the contrast for text with every accent color, so a link is slightly darker with several of the ready-made themes. The mode and theme buttons state to a screen reader which one is selected.
+- **Web Server:** The root job asks Caddy for its version only after the program was replaced, not every minute.
+- **Email:** The log line for a recipient whose address cannot be mailed says so, without a reply code.
+- **Documentation:** The README states the project's status, its requirements and its limits. The operator reference gains the format of the settings file, every file location, the first steps for a kiosk that does not answer, a database that cannot be opened, a snapshot over 64 MB, and the complete list of what a rebuild configures again. The integrations are tested against stand-ins only, and the documents say so.
+- **Development:** A test can make one statement of its database fail, and tests set the clock of the syslog sender and the visitor log, so tests now reach the handling of a failed database statement and of waits that fault planting had shown to be untested. The end-to-end run updates a kiosk from the previous release and checks that a failed search leaves nothing in the web server's log.
+
 ## v0.18.0 (2026-12-16)
 
 **Log messages are reworded.** A rule on a syslog collector that matches a message by its text needs the new text. The keys of a log line and the structure of the log are unchanged. Nothing else in this release requires action.
