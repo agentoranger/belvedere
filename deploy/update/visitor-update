@@ -367,8 +367,7 @@ fi
 
 # The target: the highest release tag on main that is higher than the
 # running release and has not failed here before. A tag that is not on a
-# commit of main is not a release, whoever pushed it. The daily start, which
-# has no argument, looks for none: it only rebuilds the running release.
+# commit of main is not a release, whoever pushed it.
 begin 'Selecting the release'
 running=
 if [ -L "$releases/current" ]; then
@@ -377,19 +376,21 @@ fi
 running_tag=${running%%-*}
 skipped=
 target=
-if [ -n "$mode" ]; then
-  for tag in $(git -C "$repo" tag --list 'v*' --merged refs/heads/main |
-    grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1.2,1nr -k2,2nr -k3,3nr); do
-    higher "$tag" "$running_tag" || break
-    if failed_before "$tag"; then
-      note "$tag failed previously and is skipped."
-      skipped=1
-      continue
-    fi
-    target=$tag
-    break
-  done
-fi
+for tag in $(git -C "$repo" tag --list 'v*' --merged refs/heads/main |
+  grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1.2,1nr -k2,2nr -k3,3nr); do
+  higher "$tag" "$running_tag" || break
+  if failed_before "$tag"; then
+    note "$tag failed previously and is skipped."
+    skipped=1
+    continue
+  fi
+  # The daily start, which has no argument, installs no newer release: it
+  # only rebuilds the running one. It has still looked at the tags above,
+  # so that the alert for a newest release that failed stays raised.
+  [ -n "$mode" ] || break
+  target=$tag
+  break
+done
 # With no newer release, a changed Go package means the standard library
 # changed, so the running release is rebuilt with it. A processor level
 # that differs from the one the release was built for also causes a
