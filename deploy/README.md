@@ -191,4 +191,4 @@ rc-service visitor start
 
 The folder contains all settings configured on the pages except the certificate, which must be uploaded again.
 
-In both cases, verify afterwards that `/healthz` responds `ok` and that Verify on the Visit Log Integrity page reports that the visit log is intact.
+In both cases, verify afterwards that `/healthz` responds with the status `ok` (`degraded` means that an alert is raised, and `alerts` names it) and that Verify on the Visit Log Integrity page reports that the visit log is intact.
