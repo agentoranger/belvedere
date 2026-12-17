@@ -8,6 +8,9 @@
 // those bytes to the test's own file and opens that, which finds nothing
 // left to migrate. A test of the migrations themselves opens its database
 // directly.
+//
+// A test of what the service does when the database fails gets its database
+// from OpenFaulty, and chooses the statement that fails with Faults.
 package storetest
 
 import (

@@ -38,7 +38,12 @@ type fixture struct {
 
 func setup(t *testing.T) fixture {
 	t.Helper()
-	s := open(t)
+	return fit(t, open(t))
+}
+
+// fit publishes the NDA and enrolls the kiosk in an empty store.
+func fit(t *testing.T, s *Store) fixture {
+	t.Helper()
 	ctx := t.Context()
 	nda, err := s.PublishNDA(ctx, "Keep it confidential.", "admin@example.com", t0)
 	if err != nil {

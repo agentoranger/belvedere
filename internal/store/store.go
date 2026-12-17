@@ -72,15 +72,28 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	return openFile(ctx, path, true)
 }
 
+// OpenWith is Open through another driver of database/sql. Only tests call
+// it. A test passes a driver of internal/storetest, which wraps the SQLite
+// driver and fails a statement that the test chooses, to see what the
+// service does when the database fails.
+func OpenWith(ctx context.Context, path, driver string) (*Store, error) {
+	return openWith(ctx, driver, path, true)
+}
+
 // openFile is Open with an optional safety copy before a migration: a file
 // that is itself an upload or a copy does not need one.
 func openFile(ctx context.Context, path string, keepCopy bool) (*Store, error) {
+	return openWith(ctx, "sqlite", path, keepCopy)
+}
+
+// openWith opens both handles through the named driver.
+func openWith(ctx context.Context, driver, path string, keepCopy bool) (*Store, error) {
 	dir, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
 	tuning := readTuning(dir.FS())
-	write, err := sql.Open("sqlite", dsn(path, false, tuning))
+	write, err := sql.Open(driver, dsn(path, false, tuning))
 	if err != nil {
 		dir.Close()
 		return nil, fmt.Errorf("open database: %w", err)
@@ -100,7 +113,7 @@ func openFile(ctx context.Context, path string, keepCopy bool) (*Store, error) {
 
 	// The read pool is opened after the migrations, so that it never sees a
 	// file that does not exist yet.
-	read, err := sql.Open("sqlite", dsn(path, true, tuning))
+	read, err := sql.Open(driver, dsn(path, true, tuning))
 	if err != nil {
 		write.Close()
 		dir.Close()

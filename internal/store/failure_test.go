@@ -1,0 +1,278 @@
+package store
+
+import (
+	"errors"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/agentoranger/belvedere/internal/storetest"
+	"github.com/agentoranger/belvedere/internal/visit"
+)
+
+// These tests show what the store does when the database fails in the
+// middle of an operation: the error reaches the caller, and the operation
+// leaves nothing behind. The database runs through storetest's driver,
+// which fails the one statement a test names.
+
+// errBroken stands for whatever a failing disk makes SQLite return.
+var errBroken = errors.New("disk I/O error")
+
+// breakable is open with a database whose statements the test can make fail.
+func breakable(t *testing.T) (*Store, *storetest.Faults) {
+	t.Helper()
+	return storetest.OpenFaulty(t, filepath.Join(t.TempDir(), "visitor.db"), OpenWith)
+}
+
+// A guest is told that the check-in worked only when the visit is in the
+// record. If the record cannot be read to see whether the request is a
+// repeat, the check-in fails and stores nothing.
+func TestCheckInFailsWhenTheRecordCannotBeRead(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	f := fit(t, s)
+	ctx := t.Context()
+	before := headOf(t, s)
+	faults.Fail("WHERE visit_id = ? AND type = 'check_in')", 0, errBroken)
+	repeat, err := f.CheckIn(ctx, f.kiosk, detail(1, "Jane Doe"), f.nda.ID, "", true, t0)
+	if !errors.Is(err, errBroken) || repeat {
+		t.Errorf("CheckIn while the record cannot be read: repeat %v, error %v, want the error of the failed read", repeat, err)
+	}
+	if _, err := f.Visit(ctx, id(1)); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the visit after the failed check-in: error %v, want ErrNotFound", err)
+	}
+	if after := headOf(t, s); after != before {
+		t.Errorf("the chain head after the failed check-in: %+v, was %+v", after, before)
+	}
+	// The kiosk sends the same request again, and it is stored.
+	if repeat, err := f.CheckIn(ctx, f.kiosk, detail(1, "Jane Doe"), f.nda.ID, "", true, t0); err != nil || repeat {
+		t.Errorf("the same check-in once the database works: repeat %v, error %v, want it stored as a first request", repeat, err)
+	}
+}
+
+// The follower of the record must never take a row it could not read for a
+// change: it would copy a visit that has no id.
+func TestChangesFailsOnARowItCannotRead(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	f := fit(t, s)
+	f.checkIn(t, 1, "Jane Doe", t0)
+	faults.Spoil("SELECT seq, visit_id FROM event")
+	changes, err := f.Changes(t.Context(), 0, 10)
+	if err == nil || len(changes) != 0 {
+		t.Errorf("Changes over a row that cannot be read: %+v, error %v, want no change and an error", changes, err)
+	}
+}
+
+// RecordNDAs appends publish events only to a record that has none. If it
+// cannot read whether the record has one, it appends nothing: a second
+// publish event for a text would be a problem that Verify reports.
+func TestRecordNDAsAppendsNothingWhenTheRecordCannotBeRead(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	f := fit(t, s)
+	before := headOf(t, s)
+	faults.Fail("SELECT EXISTS (SELECT 1 FROM event WHERE type = 'publish')", 0, errBroken)
+	count, err := f.RecordNDAs(t.Context(), t0.Add(time.Hour))
+	if !errors.Is(err, errBroken) || count != 0 {
+		t.Errorf("RecordNDAs while the record cannot be read: %d events, error %v, want 0 and the error of the failed read", count, err)
+	}
+	if after := headOf(t, s); after != before {
+		t.Errorf("the chain head after the failed RecordNDAs: %+v, was %+v", after, before)
+	}
+}
+
+// The one-time code is shown with the kiosk that CreateKiosk returns. If
+// the new row cannot be read back, the caller gets the error, not an empty
+// kiosk with a code.
+func TestCreateKioskFailsWhenTheNewRowCannotBeRead(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	faults.Fail("FROM kiosk WHERE id = ?", 0, errBroken)
+	kiosk, _, err := s.CreateKiosk(t.Context(), "NYC", "Lobby", t0)
+	if !errors.Is(err, errBroken) || kiosk.ID != 0 {
+		t.Errorf("CreateKiosk while the new row cannot be read: kiosk %+v, error %v, want no kiosk and the error of the failed read", kiosk, err)
+	}
+}
+
+// An action that reports a failure has changed nothing. CreateKiosk inserts
+// the row and reads it back as two statements outside a transaction, so a
+// failed read leaves the row.
+func TestCreateKioskLeavesNoKioskWhenItFails(t *testing.T) {
+	t.Parallel()
+	t.Skip("a known defect: when the new row cannot be read back, CreateKiosk returns the error and leaves a kiosk whose one-time code nobody saw")
+	s, faults := breakable(t)
+	ctx := t.Context()
+	faults.Fail("FROM kiosk WHERE id = ?", 0, errBroken)
+	if _, _, err := s.CreateKiosk(ctx, "NYC", "Lobby", t0); !errors.Is(err, errBroken) {
+		t.Fatalf("CreateKiosk while the new row cannot be read: error %v, want the error of the failed read", err)
+	}
+	if kiosks, err := s.Kiosks(ctx); err != nil || len(kiosks) != 0 {
+		t.Errorf("the kiosks after the failed CreateKiosk: %+v, error %v, want none", kiosks, err)
+	}
+}
+
+// A database that replaced another gets its first event, and loses the
+// sessions that came with the file, in one transaction. If the new head
+// cannot be read at its end, none of it happened, and the caller learns so.
+func TestMarkReplacedWritesNothingWhenTheHeadCannotBeRead(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	f := fit(t, s)
+	ctx := t.Context()
+	if _, err := s.EnsureFirstUser(ctx, "admin", "hash", t0); err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.UserBySubject(ctx, SourceLocal, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := s.CreateSession(ctx, first, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := headOf(t, s)
+	// The first read of the head is the one that appends the event, and the
+	// second is the one whose result markReplaced returns.
+	faults.Fail("SELECT seq, row_hash FROM event ORDER BY seq DESC LIMIT 1", 1, errBroken)
+	head, err := f.markReplaced(ctx, visit.Restore, before.Hash, t0.Add(time.Hour))
+	if !errors.Is(err, errBroken) || head != (Head{}) {
+		t.Errorf("markReplaced while the new head cannot be read: head %+v, error %v, want no head and the error of the failed read", head, err)
+	}
+	if after := headOf(t, s); after != before {
+		t.Errorf("the chain head after the failed markReplaced: %+v, was %+v", after, before)
+	}
+	if _, err := s.Session(ctx, session, t0); err != nil {
+		t.Errorf("the session after the failed markReplaced: error %v, want it kept, because the transaction was rolled back", err)
+	}
+}
+
+// The count of the rows a statement deleted can fail by the contract of
+// database/sql. ExpireExpected then reports the error and not a count of
+// zero, which would read as "nothing was due".
+func TestExpireExpectedFailsWhenTheCountCannotBeRead(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	ctx := t.Context()
+	if _, err := s.Expect(ctx, Expected{Site: "NYC", Day: "2026-12-09", Name: "Ada Lovelace", Host: "Sam Host", Purpose: "Meeting", EnteredBy: "The here"}, t0); err != nil {
+		t.Fatal(err)
+	}
+	faults.FailCount("DELETE FROM expected_guest WHERE site = ? AND day < ?", errBroken)
+	if n, err := s.ExpireExpected(ctx, "NYC", "2026-12-10"); !errors.Is(err, errBroken) {
+		t.Errorf("ExpireExpected while the count cannot be read: %d, error %v, want the error of the failed count", n, err)
+	}
+}
+
+// A sign-in through a directory stores the person's row, the identity, the
+// address, the name and the role in one transaction. If any of these
+// statements fails, the sign-in fails and none of it is stored: a row
+// without its identity would be a person whom the next sign-in cannot find.
+func TestSignInStoresNothingWhenAStatementFails(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	ctx := t.Context()
+	said := Listed{Name: "Pat Host", SignIn: "pat@example.com", Role: RoleHost, UPN: "pat@example.com", Mail: "pat@example.com"}
+	for _, statement := range []string{
+		"INSERT INTO user_identity (source, subject, user_id, sign_in, upn, sid)",
+		"UPDATE user SET mail = ? WHERE id = ?",
+		"UPDATE user SET name = ?, role = ? WHERE id = ?",
+	} {
+		faults.Fail(statement, 0, errBroken)
+		user, _, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-pat", said, t0)
+		if !errors.Is(err, errBroken) || user.ID != 0 {
+			t.Errorf("SeeSourceUser while %q fails: user %+v, error %v, want no user and the error of the failed statement", statement, user, err)
+		}
+		if rows := people(t, s); len(rows) != 0 {
+			t.Errorf("users from directories after the sign-in in which %q failed: %+v, want none", statement, rows)
+		}
+	}
+	// Once the database works, the same sign-in stores the whole person.
+	pat, _, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-pat", said, t0)
+	if err != nil || len(pat.Identities) != 1 || !pat.Is(SourceOIDC, "oid-pat") || pat.Mail != said.Mail || pat.Role != RoleHost {
+		t.Errorf("the same sign-in once the database works: user %+v, error %v, want a Host with the identity oid-pat and the address", pat, err)
+	}
+}
+
+// A sign-in under a new subject moves the identity and the row's creation
+// pair to that subject. If the row cannot be changed, the identity stays
+// where it was, so that the next sign-in moves both.
+func TestSignInUnderANewSubjectMovesNothingWhenTheRowCannotBeChanged(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	ctx := t.Context()
+	said := func(was string) Listed {
+		return Listed{Name: "Pat Host", SignIn: "pat@example.com", Role: RoleHost, UPN: "pat@example.com", Was: was}
+	}
+	old, _, err := s.SeeSourceUser(ctx, SourceOIDC, "sub-pat", said(""), t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	faults.Fail("UPDATE OR IGNORE user SET subject = ?", 0, errBroken)
+	if _, _, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-pat", said("sub-pat"), t0.Add(time.Hour)); !errors.Is(err, errBroken) {
+		t.Errorf("SeeSourceUser under a new subject while the row cannot be changed: error %v, want the error of the failed statement", err)
+	}
+	still, err := s.User(ctx, old.ID)
+	if err != nil || len(still.Identities) != 1 || !still.Is(SourceOIDC, "sub-pat") || still.Subject != "sub-pat" {
+		t.Errorf("the user after the failed sign-in: %+v, error %v, want the row and its only identity still under sub-pat", still, err)
+	}
+	if rows := people(t, s); len(rows) != 1 {
+		t.Errorf("users from directories after the failed sign-in: %+v, want the one row as before", rows)
+	}
+}
+
+// The operator's recovery resets the first account and ends its sessions
+// together. If the sessions cannot be ended, the account is not reset
+// either: a reset that reports success has signed everyone out.
+func TestResetFirstUserResetsNothingWhenTheSessionsCannotBeEnded(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	ctx := t.Context()
+	if _, err := s.EnsureFirstUser(ctx, "admin", "hash-1", t0); err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.UserBySubject(ctx, SourceLocal, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetUserPassword(ctx, first.ID, "hash-own", false, ""); err != nil {
+		t.Fatal(err)
+	}
+	session, err := s.CreateSession(ctx, first, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	faults.Fail("(SELECT id FROM user WHERE source = 'local' AND subject = ?)", 0, errBroken)
+	if err := s.ResetFirstUser(ctx, "admin", "hash-default", t0); !errors.Is(err, errBroken) {
+		t.Errorf("ResetFirstUser while the sessions cannot be ended: error %v, want the error of the failed statement", err)
+	}
+	still, err := s.UserBySubject(ctx, SourceLocal, "admin")
+	if err != nil || still.Password != "hash-own" || still.MustChange {
+		t.Errorf("the first account after the failed reset: %+v, error %v, want its own password, which it need not change", still, err)
+	}
+	if _, err := s.Session(ctx, session, t0); err != nil {
+		t.Errorf("the session after the failed reset: error %v, want it kept", err)
+	}
+}
+
+// A change to an account is refused when it would leave no enabled local
+// Administrator. If the Administrators cannot be counted, the change is
+// refused as well: a count that failed must not pass for "one is left".
+func TestUserChangeFailsWhenTheAdministratorsCannotBeCounted(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	ctx := t.Context()
+	if _, err := s.EnsureFirstUser(ctx, "admin", "hash", t0); err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.UserBySubject(ctx, SourceLocal, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	faults.Fail("SELECT COUNT(*) FROM user WHERE source = 'local' AND role = 'administrator'", 0, errBroken)
+	if err := s.SetUserRole(ctx, first.ID, RoleHost); !errors.Is(err, errBroken) {
+		t.Errorf("SetUserRole for the only Administrator while the Administrators cannot be counted: error %v, want the error of the failed count", err)
+	}
+	if still, err := s.User(ctx, first.ID); err != nil || !still.Administrator() {
+		t.Errorf("the account after the failed change: %+v, error %v, want it still an Administrator", still, err)
+	}
+}

@@ -1,0 +1,210 @@
+package storetest
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+)
+
+// Faults makes statements of one test's database fail. The database of
+// OpenFaulty runs through a driver that wraps the SQLite driver. Every
+// statement reaches SQLite unchanged, except the one a test names by a
+// fragment of its text: that statement fails the way a failing disk makes
+// it fail, with an error from the driver. A fault is used once, and the
+// statements after it run again.
+//
+// A fault that no statement reached fails the test: the statement's text
+// has changed, and the test no longer shows anything.
+type Faults struct {
+	name  string
+	mu    sync.Mutex
+	plans []*plan
+}
+
+// plan is one fault that waits for its statement.
+type plan struct {
+	fragment string
+	// after is the number of statements with the fragment that still run
+	// before the one that fails.
+	after int
+	where int
+	err   error
+}
+
+// The places where a statement can fail.
+const (
+	atStatement = iota
+	atCount
+	atRows
+)
+
+// Fail makes one statement fail with err before it reaches the database:
+// the next statement whose text contains fragment or, when after is greater
+// than zero, the one that follows that many of them.
+func (f *Faults) Fail(fragment string, after int, err error) {
+	f.plant(&plan{fragment: fragment, after: after, where: atStatement, err: err})
+}
+
+// FailCount lets the next statement whose text contains fragment run, and
+// makes the count of the rows it changed fail with err.
+func (f *Faults) FailCount(fragment string, err error) {
+	f.plant(&plan{fragment: fragment, where: atCount, err: err})
+}
+
+// Spoil lets the next query whose text contains fragment run, and returns
+// every value of its rows as NULL. Reading such a row into a variable that
+// cannot hold NULL fails, as it does for any value of the wrong type.
+func (f *Faults) Spoil(fragment string) {
+	f.plant(&plan{fragment: fragment, where: atRows})
+}
+
+func (f *Faults) plant(p *plan) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.plans = append(f.plans, p)
+}
+
+// take returns the fault that a statement meets, if any.
+func (f *Faults) take(query string) *plan {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, p := range f.plans {
+		if !strings.Contains(query, p.fragment) {
+			continue
+		}
+		if p.after > 0 {
+			p.after--
+			continue
+		}
+		f.plans = slices.Delete(f.plans, i, i+1)
+		return p
+	}
+	return nil
+}
+
+// drivers numbers the drivers of a test binary: database/sql keeps every
+// registered driver under a name of its own.
+var drivers atomic.Int64
+
+// OpenFaulty is Open for a test of what the service does when the database
+// fails. open is store.OpenWith. The returned Faults chooses the statements
+// that fail. Until a fault is planted, the database works as that of Open
+// does.
+func OpenFaulty[S io.Closer](t testing.TB, path string, open func(ctx context.Context, path, driver string) (S, error)) (S, *Faults) {
+	t.Helper()
+	// The SQLite driver is registered by internal/store, which this package
+	// does not import: the driver is taken from a handle that connects to
+	// nothing.
+	plain, err := sql.Open("sqlite", "")
+	if err != nil {
+		t.Fatalf("storetest: the SQLite driver is not registered: %v", err)
+	}
+	f := &Faults{name: fmt.Sprintf("storetest-%d", drivers.Add(1))}
+	sql.Register(f.name, wrapper{plain.Driver(), f})
+	plain.Close()
+	// Registered before the store is opened, so that it runs after the
+	// store is closed.
+	t.Cleanup(func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		for _, p := range f.plans {
+			t.Errorf("storetest: no statement reached the fault planted for %q", p.fragment)
+		}
+	})
+	return Open(t, path, func(ctx context.Context, path string) (S, error) { return open(ctx, path, f.name) }), f
+}
+
+// wrapper is the SQLite driver with one test's faults.
+type wrapper struct {
+	driver.Driver
+	faults *Faults
+}
+
+func (w wrapper) Open(name string) (driver.Conn, error) {
+	c, err := w.Driver.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	whole, ok := c.(conn)
+	if !ok {
+		c.Close()
+		return nil, errors.New("storetest: a connection of the SQLite driver lacks a method that the wrapper passes on")
+	}
+	return faulty{whole, w.faults}, nil
+}
+
+// conn is every optional interface that a connection of the SQLite driver
+// implements and database/sql calls. A wrapper that left one out would make
+// database/sql take another path than it takes in the service.
+type conn interface {
+	driver.Conn
+	driver.ConnBeginTx
+	driver.ConnPrepareContext
+	driver.ExecerContext
+	driver.QueryerContext
+	driver.Pinger
+	driver.SessionResetter
+	driver.Validator
+}
+
+// faulty is a connection that passes everything on, except a statement
+// that meets a fault. The store prepares no statement, so the two methods
+// below see every statement it runs.
+type faulty struct {
+	conn
+	faults *Faults
+}
+
+func (c faulty) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	p := c.faults.take(query)
+	if p != nil && p.where == atStatement {
+		return nil, p.err
+	}
+	result, err := c.conn.ExecContext(ctx, query, args)
+	if p != nil && p.where == atCount && err == nil {
+		result = uncounted{result, p.err}
+	}
+	return result, err
+}
+
+func (c faulty) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	p := c.faults.take(query)
+	if p != nil && p.where == atStatement {
+		return nil, p.err
+	}
+	rows, err := c.conn.QueryContext(ctx, query, args)
+	if p != nil && p.where == atRows && err == nil {
+		rows = spoiled{rows}
+	}
+	return rows, err
+}
+
+// uncounted is the result of a statement that ran, whose count of changed
+// rows cannot be read.
+type uncounted struct {
+	driver.Result
+	err error
+}
+
+func (r uncounted) RowsAffected() (int64, error) {
+	return 0, r.err
+}
+
+// spoiled is the rows of a query with every value replaced by NULL.
+type spoiled struct {
+	driver.Rows
+}
+
+func (r spoiled) Next(dest []driver.Value) error {
+	err := r.Rows.Next(dest)
+	clear(dest)
+	return err
+}
