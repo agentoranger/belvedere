@@ -136,7 +136,7 @@ func TestM365SetupOnNewInstallation(t *testing.T) {
 	// The download contains the certificate and never the private key.
 	w = f.request("GET", "/admin/m365/certificate.cer", session, nil)
 	certificate := w.Body.Bytes()
-	if w.Code != http.StatusOK || !bytes.HasPrefix(certificate, []byte("-----BEGIN CERTIFICATE-----\n")) || bytes.Contains(certificate, []byte("KEY")) ||
+	if w.Code != http.StatusOK || !bytes.HasPrefix(certificate, []byte("-----BEGIN CERTIFICATE-----\n")) || bytes.Contains(certificate, []byte("PRIVATE KEY")) ||
 		w.Header().Get("Content-Disposition") != `attachment; filename="belvedere-microsoft365.cer"` || !bytes.Contains(key, certificate) {
 		t.Fatalf("GET /admin/m365/certificate.cer: status %d, Content-Disposition %q, want 200 and the certificate of the key file without a private key; body\n%s", w.Code, w.Header().Get("Content-Disposition"), certificate)
 	}
@@ -304,7 +304,7 @@ func TestCertificateRenewalSwitchesAfterFirstToken(t *testing.T) {
 	download := func() []byte {
 		t.Helper()
 		w := f.request("GET", "/admin/m365/certificate.cer", session, nil)
-		if w.Code != http.StatusOK || bytes.Contains(w.Body.Bytes(), []byte("KEY")) {
+		if w.Code != http.StatusOK || bytes.Contains(w.Body.Bytes(), []byte("PRIVATE KEY")) {
 			t.Fatalf("GET /admin/m365/certificate.cer: status %d, want 200 and no private key; body %s", w.Code, w.Body)
 		}
 		return w.Body.Bytes()
