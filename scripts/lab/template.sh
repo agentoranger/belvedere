@@ -42,21 +42,19 @@ lab_alpine_template() {
   wait_task "$(printf '%s' "$upid" | json_field data)"
   rm -f "$LAB_STATE/$template_name"
 
-  # The harness keeps one template file on the storage: it removes the ones
-  # it built before, each by its full name. The first version had no number
-  # in its name.
-  template_count=1
-  while [ "$template_count" -lt "$LAB_TEMPLATE_MADE" ]; do
-    template_old=$template_storage:vztmpl/$LAB_TAG-$template_count-$template_official
-    [ "$template_count" -gt 1 ] || template_old=$template_storage:vztmpl/$LAB_TAG-$template_official
-    case $template_have in
-    *"\"$template_old\""*)
+  # The harness keeps one template file on the storage: it removes every
+  # other template whose name starts with the harness's tag, whichever
+  # version of the build script or official file it was made from. No other
+  # file on the storage has a name that starts with the tag.
+  printf '%s' "$template_have" | grep -o '"volid":"[^"]*"' | cut -d'"' -f4 | while read -r template_old; do
+    case $template_old in
+    "$template_volume") ;;
+    "$template_storage:vztmpl/$LAB_TAG-"*)
       say "removing the lab template ${template_old##*/}"
       api DELETE "/nodes/$LAB_NODE/storage/$template_storage/content/$template_old" >/dev/null ||
         say "cannot remove ${template_old##*/}: it stays on $template_storage"
       ;;
     esac
-    template_count=$((template_count + 1))
   done
   printf '%s\n' "$template_volume"
 }
