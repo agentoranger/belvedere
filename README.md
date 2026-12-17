@@ -48,7 +48,7 @@ The script installs the required packages, builds the latest release and starts 
 4. **TLS Certificate**: import a certificate, or generate a CSR on the page for your certificate authority.
 5. **Agreements**: publish the NDA that guests accept.
 6. **Kiosks**: register each tablet, and enter its enrollment code in that tablet's browser at `https://<the kiosk's address>/`. A code is for one tablet, is valid once, and expires after 10 minutes.
-7. **Backups**: scheduled backups are disabled until a schedule is set, and backups are stored only on the server until an SSH or SMB destination is configured. A notice on every staff page states which of the two is missing.
+7. **Backups**: scheduled backups are disabled until a schedule is set, and backups are stored only on the server until an SSH or SMB destination is configured. A notice on every Administrator page states which of the two is missing.
 
 The Setup Checklist on the Dashboard lists the remaining steps. [deploy/README.md](deploy/README.md) is the operator reference. It covers the files that can be provided for an installation that is fully configured before the first sign-in, the location of every file, and recovery procedures for a failed release, a lost Administrator sign-in and a kiosk rebuild.
 

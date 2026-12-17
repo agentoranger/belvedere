@@ -17,7 +17,7 @@ The container settings and the setup commands are on the main page. The containe
 
 The script's actions are described in "Operations" in the design. Its last step is the first update run, which builds and starts the latest release of the repository the clone came from; the script then prints the result of that run. If the run fails, the script prints the end of `/var/log/visitor-update.log` and stops. Resolve the cause and run the script again. Running it again changes nothing.
 
-Until the initial password is changed at the first sign-in, `/healthz` and every page report that the default password is still in use.
+Until the initial password is changed at the first sign-in, `/healthz` and every Administrator page report that the default password is still in use.
 
 ### Seed files
 
