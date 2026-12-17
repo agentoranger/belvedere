@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -39,16 +40,39 @@ func TestLimiter(t *testing.T) {
 	}
 }
 
-func TestLimiterDropsIdleKeys(t *testing.T) {
+// The limiter holds a fixed number of keys, so that a flood of keys cannot
+// take memory without limit. While it is full of keys that are inside their
+// window, a new key is rejected and the keys it holds are served as before.
+// A key that has left its window makes room.
+func TestLimiterHoldsLimitedNumberOfKeys(t *testing.T) {
 	t.Parallel()
-	l := NewLimiter(1, time.Minute)
+	l := NewLimiter(2, time.Minute)
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
-	for i := range 2000 {
-		l.Allow(string(rune('a'+i%26))+string(rune('0'+i/26%10))+string(rune('0'+i/260)), now)
+	for i := range limiterKeys {
+		if !l.Allow("key "+strconv.Itoa(i), now) {
+			t.Fatalf("the first event of key %d of %d was rejected", i+1, limiterKeys)
+		}
 	}
-	l.Allow("late", now.Add(2*time.Minute))
-	if len(l.seen) > 2 {
-		t.Errorf("the limiter keeps %d keys after the window passed, want at most 2", len(l.seen))
+	later := now.Add(30 * time.Second)
+	if l.Allow("one more", later) {
+		t.Errorf("a new key was allowed while the limiter held %d keys inside their window", limiterKeys)
+	}
+	if len(l.seen) != limiterKeys {
+		t.Errorf("the limiter holds %d keys after a flood, want %d", len(l.seen), limiterKeys)
+	}
+	if !l.Allow("key 0", later) {
+		t.Error("the second event of a key the full limiter holds was rejected, want it allowed: its limit is 2")
+	}
+	if l.Allow("key 0", later) {
+		t.Error("the third event of a key the full limiter holds was allowed, want it rejected: its limit is 2")
+	}
+	// A minute after the flood, every key but the one that had a second
+	// event has left its window.
+	if !l.Allow("one more", now.Add(time.Minute)) {
+		t.Error("a new key was rejected after the other keys left their window")
+	}
+	if len(l.seen) != 2 {
+		t.Errorf("the limiter holds %d keys after the window passed, want 2: the key that is still inside its window, and the new one", len(l.seen))
 	}
 }
 

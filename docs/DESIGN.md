@@ -304,6 +304,7 @@ Paths are not settings: the socket is `/run/visitor/visitor.sock` and the data d
 | A challenge for a tablet's key | Valid for 1 minute, and only until the service restarts |
 | A local account's password | 12 to 128 characters, any characters, no character-class rules |
 | Sign-in attempts | Within 10 minutes: 5 per name and 20 per source address. An Active Directory user has 5 in total, across both of their sign-in names. The Account page allows 5 checks of the current password or of a verification code per account in 10 minutes |
+| Keys a rate limit counts | 1,024 at one time, in each of the limits on check-ins, enrollment attempts and sign-in attempts. While a limit counts that many kiosks, source addresses, names or accounts with an attempt inside its window, an attempt under a new key is refused like one over the limit |
 | A second factor's code | 6 digits, 30 seconds, one step early or late accepted, each code usable once |
 | A kiosk's label | 1 to 50 characters |
 | Visits | 500 rows on the page; the export has no limit |

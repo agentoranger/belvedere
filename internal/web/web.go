@@ -278,6 +278,11 @@ type Limiter struct {
 	seen map[string][]time.Time
 }
 
+// limiterKeys is the number of keys a Limiter holds at one time. Normal use
+// stays far below it: the keys are the addresses, the account names and the
+// kiosks of one organization that had an event inside one window.
+const limiterKeys = 1024
+
 // NewLimiter returns a limiter of limit events per window for each key.
 func NewLimiter(limit int, window time.Duration) *Limiter {
 	return &Limiter{limit: limit, window: window, seen: map[string][]time.Time{}}
@@ -289,17 +294,25 @@ func (l *Limiter) Allow(key string, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	// Once there are many keys, drop the inactive ones, so that a flood of
-	// addresses cannot grow the map without limit.
-	if len(l.seen) > 1024 {
+	times, held := l.seen[key]
+	if !held && len(l.seen) >= limiterKeys {
+		// There is no room for a new key. The keys with no event inside the
+		// window are dropped, and if that makes no room, the event is
+		// rejected: every key that is left is still needed to hold its own
+		// limit, so a flood of keys costs new keys their events for one
+		// window, and never memory without limit. Only a new key at a full
+		// limiter pays for this walk, and it visits at most limiterKeys
+		// keys.
 		for k, times := range l.seen {
 			if len(times) == 0 || now.Sub(times[len(times)-1]) >= l.window {
 				delete(l.seen, k)
 			}
 		}
+		if len(l.seen) >= limiterKeys {
+			return false
+		}
 	}
 
-	times := l.seen[key]
 	first := 0
 	for first < len(times) && now.Sub(times[first]) >= l.window {
 		first++
