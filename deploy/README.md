@@ -50,6 +50,8 @@ A kiosk reads a public repository over HTTPS without credentials. To follow a pr
 
 To start an update immediately, select Update now on the Updates page, or run `/etc/periodic/daily/visitor-update --now`. To check for newer packages and a newer release without changing anything, select Check for updates on the same page, or run the script with `--check`.
 
+The schedule is read in the container's time zone, which the Updates page shows beside the start time. Provisioning sets it from the first site in `visitor.env`. A container that was set up without that file has no time zone of its own, and its schedule is read in UTC: choose a start time on the Updates page that suits that, or set the time zone. To set it on an installed kiosk, place a `visitor.env` with a `VISITOR_SITES` line in a seed folder and run the provisioning script again, from a new clone as on the main page. The script links `/etc/localtime` to the time zone of the first site in that line, restarts cron and the service, and ends with an update run. Sites that the Sites page already has do not change.
+
 ## File locations
 
 | Path | Description |

@@ -55,7 +55,7 @@ The Setup Checklist on the Dashboard lists the remaining steps. [deploy/README.m
 
 ## Updates
 
-A release is a version tag on `main`. Each kiosk checks for a new release daily after 02:00, or when an Administrator selects **Update now** on the Updates page. The update days and start time are also configured on that page. An update run upgrades the container's packages, builds the highest new tag from the vendored source, switches to it, and runs a health check. A release that fails the health check is rolled back and is not attempted again. Updates require no manual intervention.
+A release is a version tag on `main`. Each kiosk checks for a new release daily after 02:00, or when an Administrator selects **Update now** on the Updates page. The time is in the container's time zone: UTC for a kiosk set up as above, or the time zone of the first site if a settings file named one. The update days and the start time are also configured on that page, which shows the time zone beside the start time. An update run upgrades the container's packages, builds the highest new tag from the vendored source, switches to it, and runs a health check. A release that fails the health check is rolled back and is not attempted again. Updates require no manual intervention.
 
 Releases are not signed. A kiosk builds and runs, unattended, whatever the repository it follows tags as a release on `main`, so anyone who can push to that repository ships code to every kiosk that follows it. The two controls are to follow your own fork, or to disable automatic updates on the Updates page and start each update with **Update now**.
 
