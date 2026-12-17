@@ -694,7 +694,7 @@ The harness has API access to a lab Proxmox host and uses it to create, test and
 | `scripts/lab/go` | Runs one Go command in the builder against the working tree and copies the changed files back |
 | `scripts/lab/run` | Runs one shell command in the builder against the working tree |
 | `scripts/lab/mutate` | Plants one small fault at a time in the service's code, runs the tests that execute the changed statement, and lists the faults that no test noticed. It measures the tests and is not part of the check. A run over every package takes about 45 minutes |
-| `scripts/lab/e2e` | Tests the whole deployment in fresh Alpine containers, then destroys them. Takes about seven minutes |
+| `scripts/lab/e2e` | Tests the whole deployment in fresh Alpine containers, then destroys them. Takes about nine minutes |
 | `scripts/lab/show` | Keeps one kiosk running with the working tree's build. The kiosk is provisioned once, then updated to each new build by its own update run, keeping its record, users and settings. `--new` replaces it with a fresh kiosk |
 | `scripts/lab/reap` | Destroys any harness container older than 24 hours, and with `--all` every harness container |
 
