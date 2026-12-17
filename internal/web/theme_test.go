@@ -43,6 +43,46 @@ func TestStatusColorsMeetContrastOnMidToneSurface(t *testing.T) {
 	}
 }
 
+// A palette's accent needs a contrast of only 3 with its surface. Where the
+// accent is the color of text (a link, a tag, the current entry of the
+// navigation), it still meets the minimum for text on every background such
+// text appears on. An accent on which neither white nor near-black text
+// reads gets black text on a filled button.
+func TestAccentAsTextMeetsContrastWithALowContrastAccent(t *testing.T) {
+	t.Parallel()
+	for _, p := range []Palette{
+		{Ink: "#102027", Accent: "#909090", Surface: "#FFFFFF"},
+		{Ink: "#102027", Accent: "#7C7C7C", Surface: "#FFFFFF"},
+		{Ink: "#F5F8FB", Accent: "#787878", Surface: "#19293A"},
+	} {
+		if err := (Theme{Light: p, Dark: p, Corners: "soft", Icons: "duotone"}).Valid(); err != nil {
+			t.Fatalf("the palette with the accent %s is not a valid theme: %v", p.Accent, err)
+		}
+		css := Theme{}.tokens(p)
+		token := func(name string) rgb {
+			found := regexp.MustCompile(`--` + name + `:(#[0-9A-F]{6});`).FindStringSubmatch(css)
+			if found == nil {
+				t.Fatalf("no --%s token in %s", name, css)
+			}
+			c, _ := parseColor(found[1])
+			return c
+		}
+		if c := contrast(token("accent"), token("surface")); c >= inkContrast {
+			t.Fatalf("the accent %s on the surface %s has a contrast of %.2f, want one under 4.5 for this test", p.Accent, p.Surface, c)
+		}
+		for _, text := range []string{"accent-text", "accent-strong"} {
+			for _, on := range []string{"surface", "page", "field", "accent-soft", "warn-soft"} {
+				if c := contrast(token(text), token(on)); c < inkContrast-0.01 {
+					t.Errorf("with the accent %s on the surface %s, --%s on --%s has a contrast of %.2f, want at least 4.5", p.Accent, p.Surface, text, on, c)
+				}
+			}
+		}
+		if c := contrast(token("on-accent"), token("accent")); c < inkContrast-0.01 {
+			t.Errorf("with the accent %s on the surface %s, --on-accent on --accent has a contrast of %.2f, want at least 4.5", p.Accent, p.Surface, c)
+		}
+	}
+}
+
 // Every preset the Appearance page offers meets the contrast minimums in
 // both of its palettes, and survives a round trip through storage.
 func TestPresetsMeetContrastAndRoundTrip(t *testing.T) {
@@ -69,10 +109,10 @@ func TestPresetsMeetContrastAndRoundTrip(t *testing.T) {
 			t.Errorf("the preset %s after a round trip through storage: %+v, error %v, want the same theme in dark mode", preset.Name, back, err)
 		}
 		// The colors mixed from the three base colors also meet the
-		// contrast minimums: button text on the accent, muted text on
-		// every background it appears on, the status colors, and a
-		// field's border next to it. Colors are written rounded, which
-		// the tolerance of 0.01 allows for.
+		// contrast minimums: button text on the accent, the accent as
+		// text and muted text on every background they appear on, the
+		// status colors, and a field's border next to it. Colors are
+		// written rounded, which the tolerance of 0.01 allows for.
 		for _, palette := range []Palette{preset.Theme.Light, preset.Theme.Dark} {
 			css := preset.Theme.tokens(palette)
 			token := func(name string) rgb {
@@ -87,7 +127,11 @@ func TestPresetsMeetContrastAndRoundTrip(t *testing.T) {
 				text, on string
 				least    float64
 			}{
-				{"on-accent", "accent", inkContrast},
+				{"on-accent", "accent", inkContrast}, {"on-accent", "accent-strong", inkContrast},
+				{"accent-text", "surface", inkContrast}, {"accent-text", "page", inkContrast}, {"accent-text", "field", inkContrast},
+				{"accent-text", "accent-soft", inkContrast}, {"accent-text", "warn-soft", inkContrast},
+				{"accent-strong", "surface", inkContrast}, {"accent-strong", "page", inkContrast}, {"accent-strong", "field", inkContrast},
+				{"accent-strong", "accent-soft", inkContrast}, {"accent-strong", "warn-soft", inkContrast},
 				{"muted", "surface", inkContrast}, {"muted", "page", inkContrast}, {"muted", "field", inkContrast},
 				{"danger", "surface", inkContrast}, {"danger", "danger-soft", inkContrast},
 				{"ok", "surface", inkContrast}, {"ok", "ok-soft", inkContrast},

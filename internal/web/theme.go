@@ -113,8 +113,9 @@ func (t Theme) Stored(mode string) string {
 }
 
 // The minimum contrast ratios of a palette: body text against its surface,
-// as WCAG requires, and the accent (used for links, outlines and large
-// shapes) against the same surface.
+// as WCAG requires, and the accent (used for fills, outlines and icons)
+// against the same surface. Where the accent is the color of text, tokens
+// mixes it with ink until it meets the minimum for text.
 const (
 	inkContrast    = 4.5
 	accentContrast = 3
@@ -233,29 +234,43 @@ func (t Theme) tokens(p Palette) string {
 		danger, ok, warn = rgb{255, 138, 128}, rgb{108, 233, 166}, rgb{253, 176, 34}
 		shadow = "0 1px 2px rgb(0 0 0 / .4), 0 4px 16px rgb(0 0 0 / .3)"
 	}
-	// The red, green and amber above are chosen for the lightest and the
-	// darkest surfaces, and a palette's surface may lie in between. Each is
-	// mixed with as much ink as it needs to meet the contrast minimum on the
-	// surface and on its own soft background. Colors are written rounded,
-	// which the margin of 0.05 above the minimum allows for.
-	reads := func(c rgb, soft float64) rgb {
+	// reads returns a color for text: c, mixed with as much ink as it needs
+	// to meet the contrast minimum on every background that behind returns
+	// for it. Colors are written rounded, which the margin of 0.05 above
+	// the minimum allows for.
+	reads := func(c rgb, behind func(rgb) []rgb) rgb {
 		for share := 0.0; share < 1; share += 0.04 {
 			mixed := mix(c, ink, share)
-			if min(contrast(mixed, surface), contrast(mixed, mix(surface, mixed, soft))) >= inkContrast+0.05 {
+			lowest := math.Inf(1)
+			for _, back := range behind(mixed) {
+				lowest = min(lowest, contrast(mixed, back))
+			}
+			if lowest >= inkContrast+0.05 {
 				return mixed
 			}
 		}
 		return ink
 	}
-	danger, ok, warn = reads(danger, softShare), reads(ok, softShare), reads(warn, warnShare)
+	// The red, green and amber above are chosen for the lightest and the
+	// darkest surfaces, and a palette's surface may lie in between. Each
+	// reads on the surface and on its own soft background.
+	state := func(c rgb, soft float64) rgb {
+		return reads(c, func(mixed rgb) []rgb { return []rgb{surface, mix(surface, mixed, soft)} })
+	}
+	danger, ok, warn = state(danger, softShare), state(ok, softShare), state(warn, warnShare)
 	// Text on a filled button is white or near-black, whichever has more
 	// contrast with the fill: white on the red of a light palette, dark on
-	// the lighter red of a dark palette.
+	// the lighter red of a dark palette. On a fill between the two, neither
+	// meets the minimum, and black does.
 	on := func(fill rgb) rgb {
-		if contrast(white, fill) < contrast(rgb{16, 24, 40}, fill) {
-			return rgb{16, 24, 40}
+		text := white
+		if dark := (rgb{16, 24, 40}); contrast(white, fill) < contrast(dark, fill) {
+			text = dark
 		}
-		return white
+		if contrast(text, fill) < inkContrast {
+			text = black
+		}
+		return text
 	}
 	onAccent := on(accent)
 	tint := float64(t.Tint) / 100
@@ -283,6 +298,15 @@ func (t Theme) tokens(p Palette) string {
 	for share := 0.4; share < 1 && min(contrast(edge, surface), contrast(edge, page)) < accentContrast; share += 0.02 {
 		edge = mix(surface, ink, share)
 	}
+	// The accent is also a color of text: a link, a tag, the current entry
+	// of the navigation. A palette's accent needs a contrast of only 3 with
+	// its surface, so as text it is mixed with ink like a state color, until
+	// it reads on every background such text appears on: the surface, the
+	// page, a field, a notice, and the accent's own soft background.
+	accentSoft, warnSoft := mix(surface, accent, softShare), mix(surface, warn, warnShare)
+	text := func(c rgb) rgb {
+		return reads(c, func(rgb) []rgb { return []rgb{surface, page, field, accentSoft, warnSoft} })
+	}
 
 	var b strings.Builder
 	set := func(name string, value any) { fmt.Fprintf(&b, "--%s:%v;", name, value) }
@@ -300,8 +324,9 @@ func (t Theme) tokens(p Palette) string {
 	// The backdrop over the page while a modal dialog is open.
 	set("scrim", fmt.Sprintf("rgb(%.0f %.0f %.0f / .45)", ink[0], ink[1], ink[2]))
 	set("on-accent", onAccent)
-	set("accent-soft", mix(surface, accent, 0.12))
-	set("accent-strong", mix(accent, ink, 0.18))
+	set("accent-soft", accentSoft)
+	set("accent-text", text(accent))
+	set("accent-strong", text(mix(accent, ink, 0.18)))
 	set("danger", danger)
 	set("on-danger", on(danger))
 	set("danger-soft", mix(surface, danger, softShare))
@@ -309,7 +334,7 @@ func (t Theme) tokens(p Palette) string {
 	set("ok", ok)
 	set("ok-soft", mix(surface, ok, softShare))
 	set("warn", warn)
-	set("warn-soft", mix(surface, warn, warnShare))
+	set("warn-soft", warnSoft)
 	set("shadow", shadow)
 	set("corner", corner)
 	set("corner-small", small)
