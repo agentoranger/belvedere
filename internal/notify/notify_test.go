@@ -50,8 +50,12 @@ type fixture struct {
 	server  *smtptest.Server
 	alerts  *web.Alerts
 	service *Service
-	// options is the complete set of options the service was made with.
+	// options is the complete set of options the service was made with,
+	// and mailing the options of the email service. dir is the data
+	// directory.
 	options Options
+	mailing email.Options
+	dir     string
 	logs    *bytes.Buffer
 	nda     store.NDA
 	kiosks  map[string]store.Kiosk
@@ -125,7 +129,8 @@ func setup(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.mail, err = email.Open(email.Options{Root: root, M365: f.m365, Templates: templates, Now: func() time.Time { return f.now }}); err != nil {
+	f.dir, f.mailing = dir, email.Options{Root: root, M365: f.m365, Templates: templates, Now: func() time.Time { return f.now }}
+	if f.mail, err = email.Open(f.mailing); err != nil {
 		t.Fatal(err)
 	}
 	if f.server, err = smtptest.Start("127.0.0.1:0", smtptest.StartTLS); err != nil {
@@ -154,6 +159,26 @@ func (f *fixture) email(alerts string) {
 	if err != nil {
 		f.t.Fatal(err)
 	}
+}
+
+// restart starts the service again, as a new process does: with no alert
+// raised, over the same record and the same data directory.
+func (f *fixture) restart() {
+	f.t.Helper()
+	var err error
+	if f.mail, err = email.Open(f.mailing); err != nil {
+		f.t.Fatal(err)
+	}
+	f.alerts = &web.Alerts{}
+	f.options.Mail, f.options.Alerts = f.mail, f.alerts
+	if f.service, err = New(f.options); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// failures returns how often the log says that a channel fails.
+func (f *fixture) failures() int {
+	return strings.Count(f.logs.String(), `"msg":"a notification could not be sent, and none is sent until the problem is fixed"`)
 }
 
 // deliver runs the scheduler's per-minute job.
@@ -721,5 +746,180 @@ func TestRecordErrorsReachTheCaller(t *testing.T) {
 	}
 	if text := logs.String(); !strings.Contains(text, "a notification was sent") || strings.Contains(text, "sending notifications failed") {
 		t.Errorf("the log of a follower stopped in the middle of a delivery: %s, want the line for the email that was sent and no line that sending failed", text)
+	}
+}
+
+// A channel's alert survives a restart of the service: the next delivery
+// raises it again from what the record stores, and the log does not record
+// the failure a second time. The log records it once however long it
+// lasts. What is stored is cleared when a message is sent, by a restore,
+// and while the channel is off.
+func TestChannelAlertSurvivesRestart(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	seen := 0
+	if err := f.store.SetSitePeople(ctx, "NYC", []store.Person{{Key: pat, Name: "Pat Smith", Mail: pat}}); err != nil {
+		t.Fatal(err)
+	}
+	f.deliver()
+	if kept := f.kept(); kept[placeKey+"_failed"] != "" {
+		t.Fatalf("stored settings of a working channel: %v, want no failure stored", kept)
+	}
+
+	// No arrival waits. The alerts address is owed an email for a change
+	// of the alert list, which is tried again in every run.
+	f.server.RefuseAll("451 4.3.0 Try again later")
+	f.alerts.Set(web.BackupFailed, true)
+	for range 3 {
+		f.now = f.now.Add(time.Minute)
+		f.deliver()
+	}
+	if kept := f.kept(); !f.alerts.Raised(web.MailFailed) || kept[placeKey+"_failed"] == "" || f.failures() != 1 {
+		t.Fatalf("after three runs in which the mail server refused the alert email: alerts %v, stored settings %v, failures logged %d; want the MailFailed alert, stored, and one log line", f.alerts.List(), kept, f.failures())
+	}
+
+	f.restart()
+	f.alerts.Set(web.BackupFailed, true)
+	if f.alerts.Raised(web.MailFailed) {
+		t.Fatal("the MailFailed alert is raised in a new process before its first delivery")
+	}
+	for range 2 {
+		f.now = f.now.Add(time.Minute)
+		f.deliver()
+	}
+	if kept := f.kept(); !f.alerts.Raised(web.MailFailed) || kept[placeKey+"_failed"] == "" || f.failures() != 1 || len(f.took(&seen)) != 0 {
+		t.Errorf("after a restart while the mail server still refuses: alerts %v, stored settings %v, failures logged %d; want the MailFailed alert raised again, still stored, no second log line and no email", f.alerts.List(), kept, f.failures())
+	}
+
+	// The mail server accepts the alert email of the next run.
+	f.server.RefuseAll("")
+	f.now = f.now.Add(time.Minute)
+	f.deliver()
+	if got, kept := f.took(&seen), f.kept(); len(got) != 1 || got[0].subject != "Belvedere: alert raised" || f.alerts.Raised(web.MailFailed) || kept[placeKey+"_failed"] != "" {
+		t.Errorf("after the mail server accepted a message: emails %+v, alerts %v, stored settings %v; want the alert email, no MailFailed alert and no failure stored", got, f.alerts.List(), kept)
+	}
+	f.restart()
+	f.alerts.Set(web.BackupFailed, true)
+	f.deliver()
+	if f.alerts.Raised(web.MailFailed) || len(f.took(&seen)) != 0 {
+		t.Errorf("after a restart with a working mail server: alerts %v; want no MailFailed alert and no email", f.alerts.List())
+	}
+
+	// A restore clears the stored failure with the position.
+	fail := func() {
+		t.Helper()
+		f.server.RefuseAll("451 4.3.0 Try again later")
+		f.arrive("NYC", "Ada One", "Pat Smith", "")
+		f.deliver()
+		if kept := f.kept(); !f.alerts.Raised(web.MailFailed) || kept[placeKey+"_failed"] == "" {
+			t.Fatalf("after the mail server refused an arrival email: alerts %v, stored settings %v; want the MailFailed alert, stored", f.alerts.List(), kept)
+		}
+	}
+	fail()
+	if err := f.service.Skip(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if kept := f.kept(); len(kept) != 0 {
+		t.Errorf("stored settings after a restore: %v, want none", kept)
+	}
+	// Turning the channel off clears it too, and the alert with it.
+	f.deliver()
+	fail()
+	if err := f.mail.Save(email.Settings{}, ""); err != nil {
+		t.Fatal(err)
+	}
+	f.service.Wake()
+	if f.alerts.Raised(web.MailFailed) {
+		t.Error("the MailFailed alert is still raised after the save that turned email off")
+	}
+	f.deliver()
+	if kept := f.kept(); len(kept) != 0 || f.alerts.Raised(web.MailFailed) {
+		t.Errorf("with email off: alerts %v, stored settings %v; want no MailFailed alert and nothing stored", f.alerts.List(), kept)
+	}
+	f.restart()
+	f.deliver()
+	if f.alerts.Raised(web.MailFailed) {
+		t.Error("the MailFailed alert is raised after a restart with email off")
+	}
+}
+
+// Stored email settings that do not load turn email off. From the first
+// delivery until the page is saved again, the MailFailed alert is raised,
+// so that notifications that stopped are not silent. The save that
+// replaces the settings clears the alert at once, whatever it stores.
+func TestUnreadEmailSettingsRaiseAlertUntilSaved(t *testing.T) {
+	t.Parallel()
+	for name, save := range map[string]func(f *fixture) error{
+		"with everything empty": func(f *fixture) error { return f.mail.Save(email.Settings{}, "") },
+		"with Teams only":       func(f *fixture) error { return f.mail.Save(email.Settings{Teams: true}, "") },
+		"with email on": func(f *fixture) error {
+			return f.mail.Save(email.Settings{Way: email.SMTP, From: sender, Host: f.server.Host(), Port: f.server.Port(), Security: email.StartTLS, CA: string(f.server.CA())}, "")
+		},
+	} {
+		f := setup(t)
+		if err := os.WriteFile(filepath.Join(f.dir, "mail", "settings.json"), []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f.restart()
+		if f.mail.Fault() == nil || f.mail.On() || f.alerts.Raised(web.MailFailed) {
+			t.Fatalf("a new process over a settings file that is not JSON: fault %v, email on %v, alerts %v; want a fault, email off and no alert before the first delivery", f.mail.Fault(), f.mail.On(), f.alerts.List())
+		}
+		for range 2 {
+			f.deliver()
+			f.service.Wake()
+			if kept := f.kept(); !f.alerts.Raised(web.MailFailed) || f.alerts.Raised(web.TeamsFailed) || len(kept) != 0 {
+				t.Errorf("after a delivery with email settings that did not load: alerts %v, stored settings %v; want only the MailFailed alert and nothing stored", f.alerts.List(), kept)
+			}
+		}
+		if err := save(f); err != nil {
+			t.Fatal(err)
+		}
+		// The page's save wakes the follower, and that call settles the
+		// alert before the page is shown again.
+		f.service.Wake()
+		if f.alerts.Raised(web.MailFailed) {
+			t.Errorf("the MailFailed alert is still raised after the page was saved %s", name)
+		}
+		f.deliver()
+		if len(f.alerts.List()) != 0 || f.failures() != 0 {
+			t.Errorf("after the page was saved %s, and a delivery: alerts %v, failures logged %d; want no alert and none logged", name, f.alerts.List(), f.failures())
+		}
+	}
+	// Email that an Administrator turned off raises nothing.
+	f := setup(t)
+	if err := f.mail.Save(email.Settings{}, ""); err != nil {
+		t.Fatal(err)
+	}
+	f.restart()
+	f.deliver()
+	f.service.Wake()
+	if len(f.alerts.List()) != 0 {
+		t.Errorf("alerts with email turned off: %v, want none", f.alerts.List())
+	}
+}
+
+// A send that the service's shutdown interrupts says nothing about the
+// channel: it raises no alert and logs no failure, on either channel.
+func TestInterruptedSendIsNoFailure(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.inTeams(true)
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	n := notice{kind: "arrival", letter: email.Letter{Subject: "Ada One has arrived", Heading: "Ada One has arrived"},
+		activity: m365.Activity{Kind: m365.GuestArrived, Values: map[string]string{"guest": "Ada One"}, Topic: "Head Office", Preview: "Ada One checked in."}}
+	for _, w := range f.service.ways {
+		for range 2 {
+			if f.service.send(gone, w, pat, n) {
+				t.Errorf("send by %s with a cancelled context reported that the next notification can be sent", w.name)
+			}
+		}
+		if w.misses != 0 {
+			t.Errorf("failing runs counted for %s after two interrupted sends: %d, want 0", w.name, w.misses)
+		}
+	}
+	if len(f.alerts.List()) != 0 || f.logs.Len() != 0 {
+		t.Errorf("after interrupted sends: alerts %v, log %s; want no alert and an empty log", f.alerts.List(), f.logs)
 	}
 }

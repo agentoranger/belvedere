@@ -232,9 +232,11 @@ func TestTeamsRejectionLimits(t *testing.T) {
 	}
 }
 
-// Neither channel waits for the other. While Teams fails, the email is
-// sent, the alert stays raised, the alerts address is notified of it, and
-// Teams notifications wait until Teams responds again.
+// Neither channel waits for the other. One run in which Teams does not
+// answer is not an outage. When the next run fails too, the alert is
+// raised and stays raised, the log records the failure once, the alerts
+// address is notified, and the email is sent meanwhile. Teams
+// notifications wait until Teams responds again.
 func TestTeamsFailureDoesNotBlockEmail(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -249,11 +251,31 @@ func TestTeamsFailureDoesNotBlockEmail(t *testing.T) {
 	mails, feeds := 0, 0
 	f.deliver()
 
+	// Teams is busy in one run and answers in the next.
+	f.tenant.Busy = true
+	f.arrive("NYC", "Early Guest", ada.Name, "")
+	f.deliver()
+	if got, kept := f.took(&mails), f.kept(); len(got) != 1 || got[0].to != ada.Mail || len(f.alerts.List()) != 0 || f.failures() != 0 || kept[teamsKey+"_failed"] != "" || len(f.notified(&feeds)) != 0 {
+		t.Errorf("after one run in which Teams was busy: emails %+v, alerts %v, failures logged %d, stored settings %v; want the arrival email to the host, no alert, no log line, nothing stored and no Teams notification", got, f.alerts.List(), f.failures(), kept)
+	}
+	f.tenant.Busy = false
+	f.deliver()
+	if told := f.notified(&feeds); len(told) != 1 || told[0].Values["guest"] != "Early Guest" || len(f.alerts.List()) != 0 || f.failures() != 0 || len(f.took(&mails)) != 0 {
+		t.Errorf("after the next run, in which Teams answered: Teams notifications %+v, alerts %v, failures logged %d; want the waiting notification, no alert, no log line and no email", told, f.alerts.List(), f.failures())
+	}
+
+	// Busy again: the failure before the run that worked does not count.
 	f.tenant.Busy = true
 	f.arrive("NYC", "First Guest", ada.Name, "")
 	f.deliver()
-	if got := f.took(&mails); len(got) != 2 || got[0].to != ada.Mail || got[1].to != it || got[1].subject != "Belvedere: alert raised" || !has(got[1].text, "Raised: Words of teams_failed.") {
-		t.Errorf("emails while Teams is failing: %+v, want the arrival email to the host and a \"Belvedere: alert raised\" email to the alerts address", got)
+	if got := f.took(&mails); len(got) != 1 || got[0].to != ada.Mail || len(f.alerts.List()) != 0 {
+		t.Errorf("after a first failing run that follows a working one: emails %+v, alerts %v; want the arrival email to the host and no alert", got, f.alerts.List())
+	}
+	for range 2 {
+		f.deliver()
+	}
+	if got := f.took(&mails); len(got) != 1 || got[0].to != it || got[0].subject != "Belvedere: alert raised" || !has(got[0].text, "Raised: Words of teams_failed.") {
+		t.Errorf("emails after Teams failed in three runs in a row: %+v, want one \"Belvedere: alert raised\" email to the alerts address", got)
 	}
 	if list := f.alerts.List(); len(list) != 1 || list[0] != web.TeamsFailed || len(f.notified(&feeds)) != 0 {
 		t.Errorf("alerts while Teams is failing: %v, want only TeamsFailed, and no Teams notification", list)
@@ -262,11 +284,19 @@ func TestTeamsFailureDoesNotBlockEmail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if kept := f.kept(); kept[placeKey] == kept[teamsKey] || kept[placeKey] == "" || kept[teamsKey] == "" {
-		t.Errorf("positions while Teams is failing: email %q, Teams %q, chain head %d; want two different positions, both set", kept[placeKey], kept[teamsKey], head.Seq)
+	if kept := f.kept(); kept[placeKey] == kept[teamsKey] || kept[placeKey] == "" || kept[teamsKey] == "" || kept[teamsKey+"_failed"] == "" || kept[placeKey+"_failed"] != "" {
+		t.Errorf("stored settings while Teams is failing: %v, chain head %d; want two different positions, both set, and a failure stored for Teams only", kept, head.Seq)
 	}
-	if logs := f.logs.String(); !has(logs, `"msg":"a notification could not be sent, and none is sent until the problem is fixed"`, `"by":"teams"`, `"teams_error":"`, `Microsoft returned 429 TooManyRequests`) {
-		t.Errorf("the log lacks the entry for the failing Teams delivery: %s", logs)
+	if logs := f.logs.String(); f.failures() != 1 || !has(logs, `"by":"teams"`, `"teams_error":"`, `Microsoft returned 429 TooManyRequests`) {
+		t.Errorf("the log after Teams failed in three runs in a row: %s, want one entry for the failing Teams delivery, with Microsoft's status code", logs)
+	}
+
+	// A new process raises the alert again at its first delivery, without
+	// a second log line or a second alert email.
+	f.restart()
+	f.deliver()
+	if list := f.alerts.List(); len(list) != 1 || list[0] != web.TeamsFailed || f.failures() != 1 || len(f.took(&mails)) != 0 {
+		t.Errorf("after a restart while Teams is failing: alerts %v, failures logged %d; want only TeamsFailed, raised again, no second log line and no email", list, f.failures())
 	}
 
 	// Teams responds again: the waiting notifications are sent in order,
@@ -281,18 +311,23 @@ func TestTeamsFailureDoesNotBlockEmail(t *testing.T) {
 	if got := f.took(&mails); len(got) != 2 || got[0].subject != "Second Guest has arrived" || got[1].subject != "Belvedere: alert cleared" {
 		t.Errorf("emails after Teams responds again: %+v, want \"Second Guest has arrived\", then \"Belvedere: alert cleared\"", got)
 	}
-	if kept := f.kept(); len(f.alerts.List()) != 0 || kept[placeKey] != kept[teamsKey] {
-		t.Errorf("after Teams responds again: alerts %v, email position %q, Teams position %q; want no alert and equal positions", f.alerts.List(), kept[placeKey], kept[teamsKey])
+	if kept := f.kept(); len(f.alerts.List()) != 0 || kept[placeKey] != kept[teamsKey] || kept[teamsKey+"_failed"] != "" {
+		t.Errorf("after Teams responds again: alerts %v, stored settings %v; want no alert, equal positions and no failure stored", f.alerts.List(), kept)
 	}
 
 	// With Teams turned off, nothing is stored for it, and its alert is
 	// cleared.
 	f.tenant.Busy = true
 	f.arrive("NYC", "Third Guest", ada.Name, "")
-	f.deliver()
+	for range 2 {
+		f.deliver()
+	}
+	if kept := f.kept(); !f.alerts.Raised(web.TeamsFailed) || kept[teamsKey+"_failed"] == "" {
+		t.Fatalf("after Teams failed in two runs in a row: alerts %v, stored settings %v; want the TeamsFailed alert, stored", f.alerts.List(), kept)
+	}
 	f.inTeams(false)
 	f.deliver()
-	if kept := f.kept(); len(f.alerts.List()) != 0 || kept[teamsKey] != "" || kept[missedKey] != "" || kept[placeKey] == "" {
+	if kept := f.kept(); len(f.alerts.List()) != 0 || kept[teamsKey] != "" || kept[teamsKey+"_failed"] != "" || kept[missedKey] != "" || kept[placeKey] == "" {
 		t.Errorf("with Teams turned off: alerts %v, stored settings %v; want no alert, nothing stored for Teams and the email position kept", f.alerts.List(), kept)
 	}
 	f.tenant.Busy = false
@@ -321,5 +356,37 @@ func TestTeamsFailureDoesNotBlockEmail(t *testing.T) {
 	}
 	if kept := f.kept(); len(kept) != 0 {
 		t.Errorf("stored settings after a restore: %v, want none", kept)
+	}
+}
+
+// A rejection by Microsoft that is not about one user raises the Teams
+// alert in the first run: it does not pass by itself.
+func TestTeamsRejectionRaisesAlertAtOnce(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	ada := oidctest.Person("ada@example.com", "Ada Lovelace")
+	f.tenant.Groups = map[string][]oidctest.Member{"0f0f0f0f-0000-4000-8000-000000000001": {ada}}
+	f.tenant.Installed = map[string]bool{ada.UPN: true}
+	if err := f.store.SetSitePeople(ctx, "NYC", []store.Person{{Key: ada.UPN, Name: ada.Name, UPN: ada.UPN, Entra: ada.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	f.inTeams(true)
+	f.deliver()
+	// The registration names a Teams endpoint that is not the tenant's, so
+	// Microsoft rejects the link in every notification.
+	registration := f.m365.Settings()
+	registration.Teams = "https://teams.example.com"
+	if err := f.m365.Save(registration); err != nil {
+		t.Fatal(err)
+	}
+	f.arrive("NYC", "First Guest", ada.Name, "")
+	f.deliver()
+	if logs := f.logs.String(); !f.alerts.Raised(web.TeamsFailed) || f.failures() != 1 || !has(logs, `"by":"teams"`, `"teams_error":"Microsoft returned 400 BadRequest"`) {
+		t.Errorf("after one run in which Microsoft rejected the request: alerts %v, log %s; want the TeamsFailed alert and one entry for the failing Teams delivery, with \"Microsoft returned 400 BadRequest\"", f.alerts.List(), logs)
+	}
+	f.deliver()
+	if f.failures() != 1 {
+		t.Errorf("failures logged after a second run that Microsoft rejected: %d, want still 1", f.failures())
 	}
 }

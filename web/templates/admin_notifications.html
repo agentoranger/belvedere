@@ -5,6 +5,7 @@
   <div class="flow">
   <section class="card stack wide">
   <h2>Email</h2>
+  {{if .Unread}}<p class="problem">The stored settings could not be loaded: {{.Unread}}. No notifications are sent until this page is saved.</p>{{end}}
   <label>Delivery method
     <select name="way">
       <option value="">Disabled</option>

@@ -42,6 +42,10 @@ type notificationsPage struct {
 	// rejected a notification in the last week.
 	HasTeams, InTeams bool
 	Missed            int
+	// Unread is why the stored settings did not load at startup, while
+	// that stands. Email is then off, and its alert is raised for nothing
+	// else, until this page is saved.
+	Unread string
 }
 
 func (h *Handler) notificationsData(ctx context.Context, settings email.Settings) notificationsPage {
@@ -50,6 +54,9 @@ func (h *Handler) notificationsData(ctx context.Context, settings email.Settings
 		HasTeams: h.m365.HasTeams(), InTeams: h.teams()}
 	if page.InTeams {
 		page.Missed = h.missed(ctx)
+	}
+	if fault := h.mail.Fault(); fault != nil && !page.Ready && h.alerts.Raised(web.MailFailed) {
+		page.Unread = strings.TrimSuffix(fault.Error(), ".")
 	}
 	page.Authorities, page.Untrusted = h.authorities(settings.CA)
 	page.Port = shownPort(settings.Port, email.Usual(settings.Security))
