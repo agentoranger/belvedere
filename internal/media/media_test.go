@@ -309,3 +309,72 @@ func TestReadReturnsFileUpToSizeLimit(t *testing.T) {
 		t.Errorf("Read with a limit of %d bytes, of a file that grew to %d bytes in the folder, returned %d bytes; want none", len(other), len(other)+1, len(got))
 	}
 }
+
+// An upload that replaced a logo by one of another type, and was interrupted
+// between its two steps, leaves two files for the slot. The next start keeps
+// one, removes the other, and says so for the log.
+func TestOpenReportsSecondFileOfSlot(t *testing.T) {
+	t.Parallel()
+	root, dir := data(t)
+	if err := os.Mkdir(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string][]byte{
+		Logo + ".png":       picture(t, "png", 4, 4),
+		Logo + ".svg":       []byte(plainSVG),
+		Background + ".jpg": picture(t, "jpg", 4, 4),
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if shown := l.Shown(); shown.Logo.Type != "image/png" || shown.Background.Type != "image/jpeg" {
+		t.Errorf("files shown after Open found two logos: %+v, want the PNG logo and the JPEG background", shown)
+	}
+	if fault := l.Fault(); fault == nil || !strings.Contains(fault.Error(), "media/logo.svg: removed") || strings.Contains(fault.Error(), Background) {
+		t.Errorf("Fault after Open found two logos: %v, want an error that says media/logo.svg was removed, and nothing about the background", fault)
+	}
+	if _, err := os.Stat(filepath.Join(dir, Logo+".svg")); !os.IsNotExist(err) {
+		t.Errorf("the second logo after Open: os.Stat returned %v, want the file removed", err)
+	}
+	// The next start finds one file per slot, and nothing to report.
+	again, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fault := again.Fault(); fault != nil || again.Shown().Logo.Type != "image/png" {
+		t.Errorf("the library opened again: fault %v, logo %+v, want no fault and the PNG logo", fault, again.Shown().Logo)
+	}
+}
+
+// A stored file that cannot be read leaves its slot empty and does not stop
+// the start. The library gives the reason, for the log.
+func TestOpenReportsFileItCannotRead(t *testing.T) {
+	t.Parallel()
+	root, dir := data(t)
+	if err := os.Mkdir(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, Logo+".png")
+	if err := os.WriteFile(path, picture(t, "png", 4, 4), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	if probe, err := os.Open(path); err == nil {
+		probe.Close()
+		t.Skip("this user reads a file whose mode allows nobody to, so the test cannot make a file unreadable")
+	}
+	l, err := Open(root)
+	if err != nil {
+		t.Fatalf("Open with a logo that cannot be read: %v, want no error", err)
+	}
+	if fault := l.Fault(); l.Shown().Logo.Name != "" || fault == nil || !strings.Contains(fault.Error(), "logo.png") {
+		t.Errorf("the library opened with a logo that cannot be read: logo %+v, fault %v; want no logo and a fault that names logo.png", l.Shown().Logo, fault)
+	}
+}

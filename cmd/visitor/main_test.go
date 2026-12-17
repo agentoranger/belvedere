@@ -186,7 +186,10 @@ func TestRun(t *testing.T) {
 	}
 	// Work that found nothing to do is not logged: no NDA text to add to the
 	// chain at startup, and nothing for the jobs to close, remove or purge.
-	for _, unwanted := range []string{"the published NDA texts were added to the chain", "visits closed at midnight", "expected guests removed after their date", "visitor details purged"} {
+	// Neither is a fallback that the start did not need: the tuning, the
+	// sites' time zones and the stored logo were all used as they are.
+	for _, unwanted := range []string{"the published NDA texts were added to the chain", "visits closed at midnight", "expected guests removed after their date", "visitor details purged",
+		"the stored database tuning could not be loaded", "stored time zone could not be loaded", "a stored logo or background was not loaded"} {
 		if strings.Contains(logs.String(), unwanted) {
 			t.Errorf("the log of a fresh install contains %q: %s", unwanted, logs)
 		}
@@ -448,6 +451,49 @@ func TestRunReportsReplacementOfInterruptedStart(t *testing.T) {
 	}
 	if logs := served(t, p, nil); strings.Contains(logs, "the database was replaced") {
 		t.Errorf("the second start after the interrupted one reports the replacement again:\n%s", logs)
+	}
+}
+
+// Three things an installation stored can be unusable at a start, and each
+// is replaced by a fallback so that the lobby keeps working: the database
+// tuning by the defaults, a site's time zone by UTC, and a second file of a
+// media slot by nothing. Each changes what the service does, so each gets a
+// log line that says what was replaced and why.
+func TestRunLogsFallbacksForStoredValuesItCannotUse(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	p := paths{socket: filepath.Join(dir, "visitor.sock"), data: dir, answers: dir, passwords: auth.Passwords{Rounds: 1000}}
+	ctx := t.Context()
+	db, err := store.Open(ctx, filepath.Join(dir, "visitor.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = db.PutSite(ctx, store.Site{Code: "OLD", Name: "Old", Zone: "Mars/Olympus"})
+	if err = errors.Join(err, db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "media"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"database.json":  `{"synchronous":"OFF","cache_mb":2,"busy_seconds":5,"checkpoint_pages":1000}`,
+		"media/logo.gif": "GIF89a",
+		"media/logo.svg": `<svg xmlns="http://www.w3.org/2000/svg"/>`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	logs := served(t, p, nil)
+	for _, want := range []string{
+		`"level":"ERROR","msg":"the stored database tuning could not be loaded, and the defaults are in use","error":"database.json: Synchronous must be`,
+		`"level":"ERROR","msg":"a site's stored time zone could not be loaded, and the site's day follows UTC until a time zone is entered again","error":"site OLD: unknown time zone Mars/Olympus"`,
+		`"level":"ERROR","msg":"a stored logo or background was not loaded","error":"media/logo.svg: removed, because media/logo.gif is already the logo"`,
+	} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("the log does not contain %s:\n%s", want, logs)
+		}
 	}
 }
 

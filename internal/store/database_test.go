@@ -21,6 +21,9 @@ func TestTuningFallsBackToDefaults(t *testing.T) {
 	if now, next := s.Tuning(); now != DefaultTuning() || next != want {
 		t.Errorf("Tuning after SaveTuning: open with %+v, next %+v, want the defaults and then %+v", now, next, want)
 	}
+	if err := s.TuningFault(); err != nil {
+		t.Errorf("TuningFault for a file that SaveTuning wrote: %v, want nil", err)
+	}
 	// Synchronous OFF is not among the allowed modes.
 	stored := `{"synchronous":"OFF","cache_mb":8,"busy_seconds":10,"checkpoint_pages":4000}`
 	if err := os.WriteFile(s.sibling(tuningFile), []byte(stored), 0o600); err != nil {
@@ -28,6 +31,27 @@ func TestTuningFallsBackToDefaults(t *testing.T) {
 	}
 	if _, next := s.Tuning(); next != DefaultTuning() {
 		t.Errorf("Tuning for the next start, read from a file with a mode that is not allowed: %+v, want the defaults", next)
+	}
+	// The defaults are then in use without anyone having chosen them, and
+	// the store gives the reason, for the log.
+	if err := s.TuningFault(); err == nil || !strings.Contains(err.Error(), tuningFile) || !strings.Contains(err.Error(), "Synchronous must be") {
+		t.Errorf("TuningFault for a file with a mode that is not allowed: %v, want an error that names %s and the setting", err, tuningFile)
+	}
+	if err := os.WriteFile(s.sibling(tuningFile), []byte(`{"synchronous":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.TuningFault(); err == nil || !strings.Contains(err.Error(), tuningFile) {
+		t.Errorf("TuningFault for a file that is not complete JSON: %v, want an error that names %s", err, tuningFile)
+	}
+	if again := reopen(t, s.path); again.tuning != DefaultTuning() {
+		t.Errorf("the tuning of a database opened beside a file that is not complete JSON: %+v, want the defaults", again.tuning)
+	}
+	// Without a file, the defaults are the tuning and nothing is wrong.
+	if err := os.Remove(s.sibling(tuningFile)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.TuningFault(); err != nil {
+		t.Errorf("TuningFault without a stored file: %v, want nil", err)
 	}
 }
 

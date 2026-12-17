@@ -152,6 +152,8 @@ type Current struct {
 	// ever set, here or from the file. None of them is read from the file
 	// again, so a value that an Administrator cleared stays empty.
 	seeded string
+	// fault names each site whose stored time zone this build cannot load.
+	fault error
 	// Look names the stylesheets for this build and this theme. It changes
 	// whenever any setting here that a page displays changes.
 	Look string
@@ -224,6 +226,15 @@ func (l *Live) Get() *Current {
 	return l.current.Load()
 }
 
+// Fault names each site whose stored time zone this build cannot load, or
+// returns nil. Such a site's day follows UTC until an Administrator enters
+// a time zone again: its open visits are closed, and its expected guests
+// removed, at midnight UTC. Only the Sites page shows it, so the start logs
+// it.
+func (l *Live) Fault() error {
+	return l.Get().fault
+}
+
 // reload reads the database into a new Current.
 func (l *Live) reload(ctx context.Context) error {
 	stored, err := l.store.Sites(ctx)
@@ -235,6 +246,7 @@ func (l *Live) reload(ctx context.Context) error {
 		return err
 	}
 	c := &Current{Organization: values[keyOrganization], Mode: web.ModeLight, Theme: web.DefaultTheme()}
+	var faults []error
 	for _, site := range stored {
 		// A zone missing from this build's time zone data is read as UTC.
 		// The site is kept, and the Sites page shows UTC for it until a
@@ -242,9 +254,11 @@ func (l *Live) reload(ctx context.Context) error {
 		zone, err := time.LoadLocation(site.Zone)
 		if err != nil {
 			zone = time.UTC
+			faults = append(faults, fmt.Errorf("site %s: %w", site.Code, err))
 		}
 		c.Sites = append(c.Sites, Site{Code: site.Code, Name: site.Name, Zone: zone, Desk: site.DeskMail})
 	}
+	c.fault = errors.Join(faults...)
 	if address, err := parseAddress(values[keyAddress]); err == nil {
 		c.Address = address
 	}

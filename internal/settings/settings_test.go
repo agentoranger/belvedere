@@ -229,7 +229,13 @@ func TestRetentionPeriodLimits(t *testing.T) {
 func TestLoadReplacesInvalidStoredValuesWithDefaults(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	_, db := load(t)
+	fresh, db := load(t)
+	if err := fresh.Fault(); err != nil {
+		t.Errorf("Fault of a new installation's settings: %v, want nil", err)
+	}
+	if err := db.PutSite(ctx, store.Site{Code: "NYC", Name: "New York", Zone: "America/New_York"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.PutSite(ctx, store.Site{Code: "OLD", Name: "Old", Zone: "Mars/Olympus"}); err != nil {
 		t.Fatal(err)
 	}
@@ -243,6 +249,17 @@ func TestLoadReplacesInvalidStoredValuesWithDefaults(t *testing.T) {
 	now := again.Get()
 	if site, ok := now.Site("OLD"); !ok || site.Zone != time.UTC {
 		t.Errorf("site stored with the unknown time zone Mars/Olympus: %+v, want the site loaded with the zone UTC", site)
+	}
+	// The site's day then follows UTC, and the settings say which site and
+	// which zone, for the log, until a zone this build knows is entered.
+	if err := again.Fault(); err == nil || !strings.Contains(err.Error(), "site OLD") || !strings.Contains(err.Error(), "Mars/Olympus") || strings.Contains(err.Error(), "NYC") {
+		t.Errorf("Fault after a site was loaded with the unknown time zone Mars/Olympus: %v, want an error that names the site OLD and the zone, and not the site NYC", err)
+	}
+	if err := again.SaveSite(ctx, "OLD", "Old", "America/Chicago", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := again.Fault(); err != nil {
+		t.Errorf("Fault after the site got a time zone that this build knows: %v, want nil", err)
 	}
 	if now.Theme != web.DefaultTheme() || now.Address != nil || now.Retention != 0 {
 		t.Errorf("settings loaded from invalid stored values: %+v, want the default theme, no address and no retention", now)

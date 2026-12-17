@@ -205,6 +205,9 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 			logger.Error("closing the database", slog.String("error", err.Error()))
 		}
 	}()
+	if err := db.TuningFault(); err != nil {
+		logger.Error("the stored database tuning could not be loaded, and the defaults are in use", slog.String("error", err.Error()))
+	}
 	// A record created before the chain included the NDA texts gets events
 	// for them now.
 	if texts, err := db.RecordNDAs(ctx, time.Now()); err != nil {
@@ -229,9 +232,15 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	if err != nil {
 		return fmt.Errorf("settings: %w", err)
 	}
+	if err := live.Fault(); err != nil {
+		logger.Error("a site's stored time zone could not be loaded, and the site's day follows UTC until a time zone is entered again", slog.String("error", err.Error()))
+	}
 	library, err := media.Open(root)
 	if err != nil {
 		return err
+	}
+	if err := library.Fault(); err != nil {
+		logger.Error("a stored logo or background was not loaded", slog.String("error", err.Error()))
 	}
 	if err := live.UseMedia(ctx, library); err != nil {
 		return err

@@ -72,21 +72,42 @@ const tuningFile = "database.json"
 // valid, it returns the defaults: a file that SaveTuning could not have
 // written does not prevent the database from opening.
 func readTuning(dir fs.FS) Tuning {
+	tuning, _ := storedTuning(dir)
+	return tuning
+}
+
+// storedTuning returns the stored tuning. For a file that cannot be used it
+// returns the defaults and the reason. No file is not a fault.
+func storedTuning(dir fs.FS) (Tuning, error) {
 	text, err := fs.ReadFile(dir, tuningFile)
-	if err != nil {
-		return DefaultTuning()
+	if errors.Is(err, fs.ErrNotExist) {
+		return DefaultTuning(), nil
 	}
 	var tuning Tuning
-	if json.Unmarshal(text, &tuning) != nil || tuning.Valid() != nil {
-		return DefaultTuning()
+	if err == nil {
+		err = json.Unmarshal(text, &tuning)
 	}
-	return tuning
+	if err == nil {
+		err = tuning.Valid()
+	}
+	if err != nil {
+		return DefaultTuning(), fmt.Errorf("%s: %w", tuningFile, err)
+	}
+	return tuning, nil
 }
 
 // Tuning returns the tuning the database was opened with, and the tuning
 // stored for the next start.
 func (s *Store) Tuning() (open, next Tuning) {
 	return s.tuning, readTuning(s.dir.FS())
+}
+
+// TuningFault returns the reason the stored tuning cannot be used, so that
+// the database opens with the defaults, or nil. Nothing else shows that an
+// Administrator's tuning is not in effect, so the start logs it.
+func (s *Store) TuningFault() error {
+	_, err := storedTuning(s.dir.FS())
+	return err
 }
 
 // SaveTuning stores a tuning for the next start.

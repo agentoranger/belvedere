@@ -135,6 +135,8 @@ const home = "media"
 // the data directory's root.
 type Library struct {
 	root *os.Root
+	// fault is what Open found wrong with the stored files.
+	fault error
 
 	mu    sync.RWMutex
 	files map[string]File
@@ -151,6 +153,7 @@ func Open(root *os.Root) (*Library, error) {
 		return nil, fmt.Errorf("media: %w", err)
 	}
 	l := &Library{root: root, files: map[string]File{}}
+	var faults []error
 	for _, entry := range entries {
 		path := home + "/" + entry.Name()
 		slot, ext, _ := strings.Cut(entry.Name(), ".")
@@ -161,27 +164,39 @@ func Open(root *os.Root) (*Library, error) {
 			}
 			continue
 		}
-		if _, twice := l.files[slot]; twice {
+		if first, twice := l.files[slot]; twice {
 			// A replacement was interrupted between its two steps. Keep
 			// one file per slot and remove the other.
 			_ = root.Remove(path)
+			faults = append(faults, fmt.Errorf("%s: removed, because %s is already the %s", path, first.path, slot))
 			continue
 		}
 		// A file that cannot be read leaves its slot empty. A picture is not
 		// a reason for the service to fail to start.
 		file, err := root.Open(path)
 		if err != nil {
+			faults = append(faults, err)
 			continue
 		}
 		sum := sha256.New()
 		size, err := io.Copy(sum, file)
 		file.Close()
 		if err != nil {
+			faults = append(faults, fmt.Errorf("%s: %w", path, err))
 			continue
 		}
 		l.files[slot] = kept(slot, k, sum.Sum(nil), size, path)
 	}
+	l.fault = errors.Join(faults...)
 	return l, nil
+}
+
+// Fault returns what Open found wrong with the stored files, or nil: a file
+// that could not be read, whose slot is empty for that reason, and a second
+// file in a slot, which Open removed. Nothing else shows why a logo or a
+// background is gone, so the start logs it.
+func (l *Library) Fault() error {
+	return l.fault
 }
 
 const uploadPrefix = ".upload-"
