@@ -74,10 +74,11 @@ func TestSlowRoutesExtendDeadlines(t *testing.T) {
 		{"POST", "/admin/auditing/list", http.StatusBadRequest},
 		{"POST", "/admin/backup/run", http.StatusOK},
 		{"GET", "/admin/backup/download", http.StatusOK},
-		// The two uploads are sent without a file: the deadlines are for
+		// The three uploads are sent without a file: the deadlines are for
 		// reading the upload, so the route sets them before it reads.
 		{"POST", RestorePath, http.StatusBadRequest},
 		{"POST", MediaPath, http.StatusBadRequest},
+		{"POST", BackgroundPath, http.StatusBadRequest},
 		{"POST", "/admin/notifications/test", http.StatusBadRequest},
 		{"POST", "/admin/notifications/teams", http.StatusBadRequest},
 		{"GET", "/admin/export.csv", http.StatusOK},

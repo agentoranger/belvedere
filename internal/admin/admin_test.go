@@ -1070,6 +1070,9 @@ func TestNDAHeadingIsSavedAndValidated(t *testing.T) {
 		!strings.Contains(w.Body.String(), `name="heading" value="Site access agreement"`) || f.settings.Get().Heading != "Site access agreement" {
 		t.Errorf("saving a heading: status %d, stored heading %q, want 200, \"Heading saved.\" and \"Site access agreement\"", w.Code, f.settings.Get().Heading)
 	}
+	if !strings.Contains(f.logs.String(), `"changed":"agreement heading"`) {
+		t.Errorf("the log of saving a heading lacks \"changed\":\"agreement heading\": %s", f.logs)
+	}
 	if f.settings.Get().Look == look {
 		t.Error("saving a heading did not change the Look value of the settings, so the kiosks are not notified of the new heading")
 	}

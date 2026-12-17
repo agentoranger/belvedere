@@ -531,13 +531,15 @@ func TestMessageHeadersAreEncodedAndInjectionSafe(t *testing.T) {
 			t.Errorf("a line of the message with long headers is %d bytes long, want at most 78: %q", len(line), line)
 		}
 	}
-	// A control character that is not white space becomes a space as well.
-	bell, err := f.mail.message(mailbox, "sam@example.com", Letter{Subject: "Fire\adrill", Heading: "H"}, f.look, noon, "abc123")
+	// A control character that is not white space becomes a space as well,
+	// the delete character included. The spaces the subject already has
+	// stay as they are.
+	bell, err := f.mail.message(mailbox, "sam@example.com", Letter{Subject: "Fire\adrill\x7fat  noon", Heading: "H"}, f.look, noon, "abc123")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if subject := read(t, bell).header.Get("Subject"); subject != "Fire drill" {
-		t.Errorf("Subject header for the subject \"Fire\\adrill\": %q, want \"Fire drill\"", subject)
+	if subject := read(t, bell).header.Get("Subject"); subject != "Fire drill at  noon" {
+		t.Errorf("Subject header for the subject \"Fire\\adrill\\x7fat  noon\": %q, want \"Fire drill at  noon\"", subject)
 	}
 }
 
