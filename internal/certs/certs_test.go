@@ -6,6 +6,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/pbkdf2"
 	"crypto/rand"
@@ -713,6 +714,10 @@ func TestParsePublicKeyRules(t *testing.T) {
 		}
 		return key
 	}
+	_, edwards, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
 	smallest, err := rsa.GenerateKey(rand.Reader, minRSABits)
 	if err != nil {
 		t.Fatal(err)
@@ -724,8 +729,12 @@ func TestParsePublicKeyRules(t *testing.T) {
 	}{
 		{"an RSA key of 2048 bits, the fewest allowed", smallest, ""},
 		{"a P-384 key", onCurve(elliptic.P384()), ""},
-		{"a P-521 key", onCurve(elliptic.P521()), ""},
-		{"a P-224 key", onCurve(elliptic.P224()), "The certificate's public key uses an unsupported curve."},
+		{"a P-256 key", onCurve(elliptic.P256()), ""},
+		// The web server would serve the next two, and no Chromium browser
+		// could then connect to it.
+		{"a P-521 key", onCurve(elliptic.P521()), "The certificate's public key uses an unsupported curve. Use ECDSA on P-256 or P-384, or RSA."},
+		{"an Ed25519 key", edwards, "The certificate's public key type is not supported. Use RSA of 2,048 bits or more, or ECDSA on P-256 or P-384."},
+		{"a P-224 key", onCurve(elliptic.P224()), "The certificate's public key uses an unsupported curve. Use ECDSA on P-256 or P-384, or RSA."},
 	}
 	for _, test := range tests {
 		leaf := issue(t, func(c *x509.Certificate) {

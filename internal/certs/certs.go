@@ -47,8 +47,11 @@ const dayLayout = "Jan 2, 2006"
 const (
 	MaxFile  = 256 << 10
 	maxCerts = 32
-	// minRSABits is the minimum RSA key size. Elliptic-curve keys are
-	// limited to the curves the web server supports.
+	// minRSABits is the minimum RSA key size. The only other key accepted
+	// is ECDSA on P-256 or P-384. The web server would start with an
+	// Ed25519 key or a key on P-521 as well, but no Chromium browser
+	// accepts either in a handshake: the tablets and the staff pages
+	// would be cut off, the page that replaces the certificate with them.
 	minRSABits = 2048
 	// Expiring is how close to its expiry a certificate must be before the
 	// pages warn about it. The update run uses the same threshold for its
@@ -225,12 +228,11 @@ func (b *Bundle) check(now time.Time) ([]string, error) {
 			return nil, Problem(fmt.Sprintf("The certificate's RSA public key has %d bits. At least %d are required.", key.N.BitLen(), minRSABits))
 		}
 	case *ecdsa.PublicKey:
-		if key.Curve != elliptic.P256() && key.Curve != elliptic.P384() && key.Curve != elliptic.P521() {
-			return nil, Problem("The certificate's public key uses an unsupported curve. Use P-256, P-384, or P-521.")
+		if key.Curve != elliptic.P256() && key.Curve != elliptic.P384() {
+			return nil, Problem("The certificate's public key uses an unsupported curve. Use ECDSA on P-256 or P-384, or RSA.")
 		}
-	case ed25519.PublicKey:
 	default:
-		return nil, Problem("The certificate's public key type is not supported. Use RSA, ECDSA, or Ed25519.")
+		return nil, Problem("The certificate's public key type is not supported. Use RSA of 2,048 bits or more, or ECDSA on P-256 or P-384.")
 	}
 	switch leaf.SignatureAlgorithm {
 	case x509.MD2WithRSA, x509.MD5WithRSA, x509.SHA1WithRSA, x509.DSAWithSHA1, x509.ECDSAWithSHA1:
