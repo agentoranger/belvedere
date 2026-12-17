@@ -341,3 +341,4 @@ The code waits for none of these. Each is for the organization to settle.
 | `latest-stable` | Whether unattended upgrades to a new Alpine release meet the organization's change control. |
 | Backup destination | A location inside the organization's boundary, an account that can write to only one folder there, and the firewall rule to it. |
 | Sign-in sources | For Entra ID, the app registration as `docs/MICROSOFT365.md` sets it up: its certificate, its two permissions, the two groups and a group per site. For Active Directory, a read-only account, the two groups, a group per site, the authority certificate and the firewall rule. The first sign-in against the real source is its test. |
+| Notifications and auditing | The firewall rules from the container to the SMTP server and to the syslog collector, each one host on its configured port. The test email and the first line that the collector receives are their tests. |
