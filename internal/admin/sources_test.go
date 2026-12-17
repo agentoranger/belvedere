@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +24,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/oidctest"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/web"
+	frontend "github.com/agentoranger/belvedere/web"
 )
 
 // The test directory: two groups whose members may sign in, each with a
@@ -1415,6 +1419,76 @@ func TestOversizedSourcesFormChangesNothing(t *testing.T) {
 	}
 	if !reflect.DeepEqual(f.sources.Settings(), before) || !before.OIDC.On {
 		t.Error("the oversized form changed the stored settings, or Entra ID was not enabled before it was sent")
+	}
+}
+
+// The check of a form before its handler runs does not read a multipart
+// body, and a handler that read the fields of one that is cut short would
+// see every field empty. Only the routes that take a file accept such a
+// form.
+func TestMultipartFormIsRefusedOnARouteThatTakesNoFile(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	before, general := f.sources.Settings(), f.settings.Get()
+	refused := func(what string, w *httptest.ResponseRecorder) {
+		t.Helper()
+		if w.Code != http.StatusUnsupportedMediaType || !strings.Contains(w.Body.String(), "No Changes Saved") ||
+			!strings.Contains(w.Body.String(), "The form was submitted in a format that this page does not accept.") {
+			t.Errorf("%s: status %d, body %s; want 415, \"No Changes Saved\" and \"The form was submitted in a format that this page does not accept.\"", what, w.Code, w.Body)
+		}
+	}
+	// A complete multipart form, and one that is cut off after its headers.
+	refused("POST /admin/sources with a multipart form", f.sendForm("/admin/sources", session, field("factor", "on")))
+	refused("POST /admin/settings with a multipart form", f.sendForm("/admin/settings", session, field("organization", "Example Aerospace")))
+	refused("POST /admin/sources with a multipart form that is cut off", f.request("POST", "/admin/sources", session, nil, func(r *http.Request) {
+		const cut = "--BOUNDARY\r\nContent-Disposition: form-data; name=\"oidc_on\"\r\n\r\no"
+		r.Body, r.ContentLength = io.NopCloser(strings.NewReader(cut)), int64(len(cut))
+		r.Header.Set("Content-Type", "Multipart/Form-Data; boundary=BOUNDARY")
+	}))
+	if !reflect.DeepEqual(f.sources.Settings(), before) || !before.OIDC.On {
+		t.Errorf("a multipart form changed the sign-in settings, or Entra ID was not enabled before it was sent: %+v", f.sources.Settings())
+	}
+	if now := f.settings.Get(); now.Organization != general.Organization {
+		t.Errorf("a multipart form changed the organization from %q to %q", general.Organization, now.Organization)
+	}
+	if !strings.Contains(f.logs.String(), `"refused":"a multipart form on a route that takes no file"`) {
+		t.Errorf("the log does not record the refused multipart form: %s", f.logs)
+	}
+
+	// The routes that take a file are the ones whose form a page sends as
+	// multipart.
+	templates, err := fs.Sub(frontend.Files, "templates")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages, err := fs.Glob(templates, "admin_*.html")
+	if err != nil || len(pages) == 0 {
+		t.Fatalf("the staff templates: %v, error %v", pages, err)
+	}
+	var sent, marked []string
+	multipartForm := regexp.MustCompile(`<form method="post" action="([^"]+)" enctype="multipart/form-data"`)
+	for _, page := range pages {
+		text, err := fs.ReadFile(templates, page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(text), "enctype=") != len(multipartForm.FindAllSubmatch(text, -1)) {
+			t.Errorf("%s has a form with an enctype that this test does not read", page)
+		}
+		for _, form := range multipartForm.FindAllSubmatch(text, -1) {
+			sent = append(sent, "POST "+string(form[1]))
+		}
+	}
+	for _, route := range f.admin.routes() {
+		if route.upload {
+			marked = append(marked, route.pattern)
+		}
+	}
+	slices.Sort(sent)
+	slices.Sort(marked)
+	if !slices.Equal(sent, marked) || len(marked) != 4 {
+		t.Errorf("the routes marked as taking a file are %v, and the pages send a multipart form to %v; want the same four", marked, sent)
 	}
 }
 

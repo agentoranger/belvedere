@@ -495,7 +495,7 @@ The visitor log is the visits in the form an assessment requires, kept under the
 - An uploaded file is stored as the type its content shows, never as the type its name or the browser claims: a logo is a PNG or a GIF with a valid header, or a well-formed SVG that declares no entities; a background is a PNG, a JPEG, a GIF, an MP4 or a WebM.
 - A page shows a logo only as an image, where nothing in an SVG runs, and the file's own route responds with `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`, so that an SVG opened directly is equally inert.
 - Cross-site request protection on every state-changing route uses `http.CrossOriginProtection`, with no bypass patterns.
-- All input is validated server-side for type, length and character set. All output goes through `html/template` contextual escaping. All SQL is parameterized.
+- All input is validated server-side for type, length and character set. A staff form is read whole before its handler runs: a form that is incomplete or over the size limit is refused with 413 and saves nothing, and a multipart form is accepted only on the four routes that take a file and refused with 415 on every other. All output goes through `html/template` contextual escaping. All SQL is parameterized.
 - In the CSV export, a cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading apostrophe, so that nothing typed in the lobby runs as a formula on a staff computer.
 
 ### Host and process

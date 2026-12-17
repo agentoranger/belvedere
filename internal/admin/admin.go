@@ -17,6 +17,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"mime"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -252,10 +253,13 @@ const (
 )
 
 // route is one route and the access level it requires. open is the handler
-// of a route for anyone; run is the handler of every other route.
+// of a route for anyone; run is the handler of every other route. upload
+// marks a route whose form carries a file: its handler reads the multipart
+// body itself, part by part. Every other POST is a plain form.
 type route struct {
 	pattern string
 	needs   int
+	upload  bool
 	open    http.HandlerFunc
 	run     func(http.ResponseWriter, *http.Request, store.User)
 }
@@ -294,7 +298,7 @@ func (h *Handler) routes() []route {
 		{pattern: "POST /admin/backup", needs: admin, run: h.saveBackup},
 		{pattern: "POST /admin/backup/run", needs: admin, run: h.runBackup},
 		{pattern: "GET /admin/backup/download", needs: admin, run: h.downloadBackup},
-		{pattern: "POST " + RestorePath, needs: admin, run: h.restore},
+		{pattern: "POST " + RestorePath, needs: admin, upload: true, run: h.restore},
 		{pattern: "POST /admin/backup/reset", needs: admin, run: h.reset},
 		{pattern: "GET /admin/users", needs: admin, run: h.users},
 		{pattern: "POST /admin/users", needs: admin, run: h.changeUsers},
@@ -323,13 +327,13 @@ func (h *Handler) routes() []route {
 		{pattern: "GET /admin/appearance", needs: admin, run: h.appearancePage},
 		{pattern: "POST /admin/appearance", needs: admin, run: h.saveAppearance},
 		{pattern: "POST /admin/appearance/welcome", needs: admin, run: h.saveWelcome},
-		{pattern: "POST " + BackgroundPath, needs: admin, run: h.saveBackground},
-		{pattern: "POST " + MediaPath, needs: admin, run: h.uploadMedia},
+		{pattern: "POST " + BackgroundPath, needs: admin, upload: true, run: h.saveBackground},
+		{pattern: "POST " + MediaPath, needs: admin, upload: true, run: h.uploadMedia},
 		{pattern: "POST /admin/appearance/media/remove", needs: admin, run: h.removeMedia},
 		{pattern: "GET /admin/web", needs: admin, run: h.webPage},
 		{pattern: "POST /admin/web", needs: admin, run: h.saveWeb},
 		{pattern: "GET " + CertificatePath, needs: admin, run: h.certificatePage},
-		{pattern: "POST " + CertificatePath, needs: admin, run: h.uploadCertificate},
+		{pattern: "POST " + CertificatePath, needs: admin, upload: true, run: h.uploadCertificate},
 		{pattern: "POST /admin/certificate/self", needs: admin, run: h.selfSign},
 		{pattern: "POST /admin/certificate/request", needs: admin, run: h.requestCertificate},
 		{pattern: "GET /admin/certificate/request.csr", needs: admin, run: h.downloadRequest},
@@ -351,7 +355,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 		if route.needs == anyone {
 			mux.HandleFunc(route.pattern, route.open)
 		} else {
-			mux.HandleFunc(route.pattern, h.signedIn(route.needs, route.run))
+			mux.HandleFunc(route.pattern, h.signedIn(route))
 		}
 	}
 }
@@ -364,8 +368,14 @@ func (h *Handler) Register(mux *http.ServeMux) {
 // refresh its content is served but does not count as session activity,
 // so a page left open times out like any idle session. The browser marks
 // such requests in a header that no script can set.
-func (h *Handler) signedIn(needs int, run func(http.ResponseWriter, *http.Request, store.User)) http.HandlerFunc {
+func (h *Handler) signedIn(route route) http.HandlerFunc {
+	needs, run := route.needs, route.run
 	return func(w http.ResponseWriter, r *http.Request) {
+		// A POST to a route that takes no file is a plain form, and it is
+		// checked here before its handler runs. An upload route's handler
+		// reads the body itself and reports an upload that is incomplete or
+		// too large.
+		form := r.Method == http.MethodPost && !route.upload
 		session := h.store.Session
 		if r.Method == http.MethodGet && r.Header.Get("Sec-Fetch-Dest") == "empty" {
 			session = h.store.Watching
@@ -388,7 +398,15 @@ func (h *Handler) signedIn(needs int, run func(http.ResponseWriter, *http.Reques
 		case needs == admin && !user.Administrator():
 			web.Note(r.Context(), slog.String("refused", "not an Administrator"))
 			h.say(w, r, http.StatusForbidden, user, "Access Denied", message{Text: "This page requires the Administrator role.", Link: "/admin/visits", LinkText: "Back to Visits"})
-		case r.Method == http.MethodPost && !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") && r.ParseForm() != nil:
+		case form && multipartForm(r):
+			// The check below does not read a multipart body. The handler's
+			// first read of a field would, without an error to check, and a
+			// body that is truncated or too large would be saved as a form
+			// with every field empty. No page sends such a form to a route
+			// that takes no file.
+			web.Note(r.Context(), slog.String("refused", "a multipart form on a route that takes no file"))
+			h.say(w, r, http.StatusUnsupportedMediaType, user, "No Changes Saved", message{Text: "The form was submitted in a format that this page does not accept. Go back and try again.", Link: "/admin/", LinkText: "Back to Dashboard"})
+		case form && r.ParseForm() != nil:
 			// A form that is truncated or over the size limit would parse
 			// as one with every field empty and every switch off, and
 			// would be saved that way.
@@ -398,6 +416,14 @@ func (h *Handler) signedIn(needs int, run func(http.ResponseWriter, *http.Reques
 			run(w, r, user)
 		}
 	}
+}
+
+// multipartForm reports whether a request's body is a multipart form, as a
+// form with a file is sent. The media type is compared as the standard
+// library reads it, whatever its case.
+func multipartForm(r *http.Request) bool {
+	kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return strings.HasPrefix(kind, "multipart/")
 }
 
 // owes reports whether an account is restricted to its own Account page:
