@@ -39,9 +39,16 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	// looks counts the requests that the browser marks as script requests.
 	// These requests do not extend the session.
 	var looks atomic.Int64
+	// down makes the next POST get the answer that the web server gives
+	// while the service is not running.
+	var down atomic.Bool
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Sec-Fetch-Dest") == "empty" {
 			looks.Add(1)
+		}
+		if r.Method == http.MethodPost && down.CompareAndSwap(true, false) {
+			http.Error(w, "Bad Gateway", http.StatusBadGateway)
+			return
 		}
 		f.handler.ServeHTTP(w, r)
 	}))
@@ -309,6 +316,16 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	if asks := b.Do(leaving); asks != false || f.settings.Get().Welcome != "Good morning" {
 		t.Errorf("the saved welcome message is %q, want \"Good morning\"; leaving the page asks for confirmation: %v, want false", f.settings.Get().Welcome, asks)
 	}
+	// An answer that is no page of this service, such as the web server's
+	// own error while the service restarts, is not shown in place, which
+	// would leave an empty page. The browser loads the page again.
+	down.Store(true)
+	b.Click(`button[name=mode][value=light]`)
+	b.Wait("the page loaded again after an answer that is no page", loaded+` && window.kept !== true && !!document.querySelector('button[name=mode][value=light]')`, patience)
+	if mode := f.settings.Get().Mode; mode != "dark" {
+		t.Errorf("a POST that the service did not get changed the mode to %q, want \"dark\"", mode)
+	}
+	b.Do(`window.kept = true`)
 	// A response from another URL, such as the sign-in page after the
 	// session ended, is shown at that URL.
 	if err := f.store.DeleteSession(t.Context(), session["__Host-admin"]); err != nil {

@@ -17,6 +17,9 @@ document.documentElement.classList.add('scripted');
 const live = () => document.querySelectorAll('[data-live][id]');
 const dialog = () => document.querySelector('dialog');
 const read = async (answer) => new DOMParser().parseFromString(await answer.text(), 'text/html');
+// A page of this release names this script. Any other answer is for the browser
+// to load: the web server's own error, or a page of the release that follows.
+const ours = (page) => page.querySelector(`script[src="${new URL(import.meta.url).pathname}"]`);
 
 // The forms with typed input that was not submitted. A form marked data-guard
 // is not left without confirmation: not by a link, not by closing the window,
@@ -48,15 +51,14 @@ function renew(old, now) {
   if ('tail' in old.dataset) return grow(old, now.textContent);
   const was = [...old.childNodes];
   const is = [...now.childNodes];
-  let [first, last, end] = [0, was.length, is.length];
-  while (first < Math.min(last, end) && was[first].isEqualNode(is[first])) first++;
-  while (first < Math.min(last, end) && was[last - 1].isEqualNode(is[end - 1])) {
-    [last, end] = [last - 1, end - 1];
-  }
-  const gone = was.slice(first, last);
-  const come = is.slice(first, end);
+  const most = Math.min(was.length, is.length);
+  let [first, tail] = [0, 0];
+  while (first < most && was[first].isEqualNode(is[first])) first++;
+  while (first + tail < most && was.at(-1 - tail).isEqualNode(is.at(-1 - tail))) tail++;
+  const gone = was.slice(first, was.length - tail);
+  const come = is.slice(first, is.length - tail);
   if (gone.length === come.length) return gone.forEach((node, i) => renew(node, come[i]));
-  for (const node of come) old.insertBefore(node, was[last] ?? null);
+  for (const node of come) old.insertBefore(node, was[was.length - tail] ?? null);
   for (const node of gone) node.remove();
 }
 
@@ -108,10 +110,8 @@ async function look(mine = due) {
   // No response, or a 5xx from a restarting server: poll again. Any other
   // error status: stop polling.
   if (!fresh || !response.ok) return (!fresh || response.status >= 500) && follow();
-  // Signed out, or a page with another release's script: the browser loads it.
-  const script = fresh.querySelector('script')?.getAttribute('src');
-  const elsewhere = response.redirected || new URL(script, location).href !== import.meta.url;
-  if (elsewhere) return location.replace(response.url);
+  // Signed out, or not a page of this release: the browser loads it.
+  if (response.redirected || !ours(fresh)) return location.replace(response.url);
   for (const old of live()) renew(old, fresh.getElementById(old.id)?.cloneNode(true));
   return live().length ? follow() : show(fresh);
 }
@@ -132,13 +132,14 @@ document.addEventListener('submit', async (event) => {
     const body = form.getAttribute('enctype') ? sent : new URLSearchParams(sent);
     const response = await fetch(form.getAttribute('action'), { method: 'post', body });
     const fresh = await read(response);
+    if (!ours(fresh)) throw new Error('not a page of this release');
     if (response.redirected) history.replaceState(null, '', response.url);
     // The form shows the server's values, not what was typed into it.
     HTMLFormElement.prototype.reset.call(form);
     touched.delete(form);
     show(fresh);
   } catch {
-    // No response: reload the page to show the current state.
+    // No response, or none to show in place: reload the page to show the current state.
     form.removeAttribute('aria-busy');
     location.reload();
   }
