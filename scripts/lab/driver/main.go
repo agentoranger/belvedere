@@ -1474,7 +1474,7 @@ func webServer(admin *browser, kiosk string) {
 		"handshake with a new installation: TLS version %x, key exchange group %v, want TLS 1.3 (304) with X25519MLKEM768", agreed.Version, agreed.CurveID)
 	want(answers(kiosk, kiosk), "a new installation does not respond to a request that uses its address as the host name")
 	p := admin.get("/admin/web")
-	want(strings.Contains(p.body, `name="tls" value="1.3" checked`) && strings.Contains(p.body, "Current: <code>"+kioskHost+"</code>"),
+	want(strings.Contains(p.body, `name="tls" value="1.3" checked`) && strings.Contains(p.body, "<dt>Current</dt><dd><code>"+kioskHost+"</code></dd>"),
 		"the Web server page does not show the defaults (TLS 1.3 selected, the kiosk's host name as the current name):\n%s", p.body)
 
 	// The page rejects a name list that would lock out the current browser.
