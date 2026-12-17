@@ -499,6 +499,16 @@ func TestEntraIDSignInFailuresCreateNoSession(t *testing.T) {
 		{name: "callback without the login cookie",
 			callback: func(_ url.Values, cookies map[string]string) { delete(cookies, "__Host-login") },
 			code:     400, logged: "no sign-in was started"},
+		// A cookie of three empty parts would match a callback that has no
+		// state at all.
+		{name: "login cookie of empty parts and a callback without a state",
+			callback: func(query url.Values, cookies map[string]string) { cookies["__Host-login"] = ".."; query.Del("state") },
+			code:     400, logged: "no sign-in was started"},
+		{name: "login cookie without a verifier",
+			callback: func(query url.Values, cookies map[string]string) {
+				cookies["__Host-login"] = query.Get("state") + ".ANONCE."
+			},
+			code: 400, logged: "no sign-in was started"},
 		{name: "state of another sign-in",
 			callback: func(query url.Values, _ map[string]string) { query.Set("state", "SOMEONEELSESSTATE") },
 			code:     400, logged: "the state is not this sign-in's"},

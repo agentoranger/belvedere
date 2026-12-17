@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -72,7 +73,10 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(web.Cookie(r, loginCookie), ".")
 	web.ClearCookie(w, loginCookie)
 	query := r.URL.Query()
-	if len(parts) != 3 {
+	// A sign-in that this service started has a state, a nonce and a
+	// verifier. A cookie with an empty part is refused, so that a request
+	// without a state cannot match an empty one.
+	if len(parts) != 3 || slices.Contains(parts, "") {
 		h.refuse(w, r, "no sign-in was started in this browser")
 		return
 	}
