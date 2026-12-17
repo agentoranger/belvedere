@@ -102,7 +102,20 @@ The Web Server page accepts a hostname restriction only from a browser that open
 
 The container is disposable. The only data it holds that exists nowhere else is in `/var/lib/visitor/`.
 
-**From a backup.** Set up a new container as described above, with the same hostname. Sign in with the new installation's initial account, change its password, and open Backups. Under Restore, select the latest `visitor-<weekday>.db` from the backup destination as the snapshot file and select Restore database. The service restarts with the restored database: the visits up to the snapshot are restored, with the sites and settings, the tablets remain enrolled, and verification on the Visit Log Integrity page succeeds. Visits after the snapshot are lost. User accounts are restored from the snapshot with their passwords, two-factor authentication and sites, so sign in again with one of them. Settings that a snapshot does not contain must be configured again: upload the certificate, the logo and the background again; configure the backup schedule and destination again (for SSH, install the new container's public key on the target); configure the Microsoft 365 page again if Entra ID was enabled, and generate a new certificate there and upload it to the app registration; configure the Authentication page again if Entra ID or Active Directory were enabled; and configure the Web Server, Updates and Database pages again.
+**From a backup.** Set up a new container as described above, with the same hostname. Sign in with the new installation's initial account, change its password, and open Backups. Under Restore, select the latest `visitor-<weekday>.db` from the backup destination as the snapshot file and select Restore database. The service restarts with the restored database: the visits up to the snapshot are restored, with the sites and settings, the tablets remain enrolled, and verification on the Visit Log Integrity page succeeds. Visits after the snapshot are lost. User accounts are restored from the snapshot with their passwords, two-factor authentication and sites, so sign in again with one of them.
+
+A snapshot holds the database and nothing else. Configure the following again. No alert reports any of them as missing, because a feature without its settings file is disabled:
+
+| Page | Configure again |
+| --- | --- |
+| TLS Certificate | The certificate: import it again. |
+| Appearance | The logo and the background: upload them again. |
+| Backups | The schedule and the destination. For SSH, install the new container's public key on the target. For SMB, enter the password. |
+| Microsoft 365 | Only if Entra ID, email through Microsoft 365, Teams notifications or the SharePoint visitor log was in use: the cloud and the two IDs, and a new certificate, uploaded to the app registration ("After a rebuild" in [docs/MICROSOFT365.md](../docs/MICROSOFT365.md)). |
+| Authentication | Require two-factor authentication, also on an installation with local accounts only. Entra ID and Active Directory, each with its groups, the suggestion group of each site, and the bind password. |
+| Notifications | The delivery method, the From address, the alert email address, the SMTP server with its password, and Teams notifications. |
+| Auditing | The syslog collector and the SharePoint visitor log. |
+| Web Server, Updates, Database | Every value that differed from its default. |
 
 **From the old disk.** If the old disk is still readable, no data is lost. Stop the old service if it is running and copy `/var/lib/visitor/` from it (from the Proxmox host if the container does not start: `pct mount <id>` mounts its disk under `/var/lib/lxc/<id>/rootfs`). Set up the new container, and then run:
 

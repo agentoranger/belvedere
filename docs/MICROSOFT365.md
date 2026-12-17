@@ -219,4 +219,12 @@ The certificate is valid for two years. Belvedere raises an alert 30 days before
 
 ## After a rebuild
 
-A backup does not contain the app registration settings or the private key. On a rebuilt installation, enter the two IDs again, generate a certificate, upload it, and delete the previous certificate from the app registration. Then enable the SharePoint visitor log again on the Auditing page: the list and its grant belong to the tenant and are unchanged.
+A backup does not contain the app registration settings or the private key. On a rebuilt installation, select the cloud and enter the two IDs again, generate a certificate, upload it, and delete the previous certificate from the app registration.
+
+Then configure again what used the app registration, because a backup does not contain these settings either:
+
+- On the Authentication page: **Enable Sign in with Microsoft** and the group object IDs from step 7.
+- On the Notifications page: the delivery method and the From address, and **Enable Teams notifications**.
+- On the Auditing page: the SharePoint visitor log.
+
+Nothing changes in the tenant: the groups, the role assignment for the mailbox, the Teams app, and the list with its grant remain as they were. "Rebuild a kiosk" in [deploy/README.md](../deploy/README.md) lists everything else that a backup does not contain.
