@@ -13,7 +13,7 @@ This is the operator reference. The three setup steps are on the [main page](../
 
 ## Setup
 
-The container settings and the four setup commands are on the main page. The container is unprivileged, with nesting disabled and no bind mounts. Its size is determined by the build that runs inside it, not by the service, which uses about 20 MB.
+The container settings and the setup commands are on the main page. The container is unprivileged, with nesting disabled and no bind mounts. Its size is determined by the build that runs inside it, not by the service, which uses about 20 MB.
 
 The script's actions are described in "Operations" in the design. Its last step is the first update run, which builds and starts the latest release of the repository the clone came from; the script then prints the result of that run. If the run fails, the script prints the end of `/var/log/visitor-update.log` and stops. Resolve the cause and run the script again. Running it again changes nothing.
 

@@ -35,11 +35,10 @@ pct enter <id>
 ```sh
 apk update && apk add git
 git clone https://github.com/agentoranger/belvedere.git /root/belvedere
-sh /root/belvedere/deploy/provision/provision.sh
-rm -rf /root/belvedere
+sh /root/belvedere/deploy/provision/provision.sh && rm -rf /root/belvedere
 ```
 
-The script installs the required packages, builds the latest release and starts it. It takes a few minutes, most of which is the build, and finishes by printing the result of the first update run. The script is idempotent: running it again changes nothing.
+The script installs the required packages, builds the latest release and starts it. It takes a few minutes, most of which is the build, and finishes by printing the result of the first update run. The script is idempotent: running it again changes nothing. If it fails, the clone stays in place: resolve the cause and run the last line again.
 
 **3. Sign in** at `https://<the container's name or address>/admin/` with the username `admin` and the password `password`. The browser shows a certificate warning once, because the container uses a self-generated certificate. Then complete these steps in order:
 
@@ -48,7 +47,7 @@ The script installs the required packages, builds the latest release and starts 
 3. **Sites**: add each site with its time zone. **Settings**: enter the organization name, the public address and the retention period.
 4. **TLS Certificate**: import a certificate, or generate a CSR on the page for your certificate authority.
 5. **Agreements**: publish the NDA that guests accept.
-6. **Kiosks**: generate an enrollment code and enter it in each tablet's browser at `https://<the kiosk's address>/`.
+6. **Kiosks**: register each tablet, and enter its enrollment code in that tablet's browser at `https://<the kiosk's address>/`. A code is for one tablet, is valid once, and expires after 10 minutes.
 7. **Backups**: scheduled backups are disabled until a schedule is set, and backups are stored only on the server until an SSH or SMB destination is configured. A notice on every staff page states which of the two is missing.
 
 The Setup Checklist on the Dashboard lists the remaining steps. [deploy/README.md](deploy/README.md) is the operator reference. It covers the files that can be provided for an installation that is fully configured before the first sign-in, the location of every file, and recovery procedures for a failed release, a lost Administrator sign-in and a kiosk rebuild.
