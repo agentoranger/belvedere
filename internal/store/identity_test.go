@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -464,4 +465,54 @@ func TestUserMailFollowsDirectory(t *testing.T) {
 	if err != nil || went == 0 || lee.Mail != "lee@example.com" {
 		t.Errorf("Lee's sign-in with the security identifier: user %+v, removed row %d, error %v, want a row removed and the mail address lee@example.com", lee, went, err)
 	}
+}
+
+// The directory sync looks every listed person up in the other directory,
+// by security identifier and by user principal name, inside one write
+// transaction. Each lookup reads its index and nothing else. A lookup that
+// read every identity made the sync of two full directories take seconds,
+// and no guest can check in while that transaction is open.
+func TestSamePersonLookupsReadOnlyTheirIndex(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	ctx := t.Context()
+	check := func(when string) {
+		t.Helper()
+		for _, lookup := range []struct {
+			column    string
+			unlessSID bool
+		}{{"sid", false}, {"upn", false}, {"upn", true}} {
+			args := []any{"value", SourceOIDC, 1, SourceOIDC}
+			if lookup.unlessSID {
+				args = append(args, sidPat)
+			}
+			got := queryPlan(t, s.write, samePersonQuery(lookup.column, lookup.unlessSID), args...)
+			want := "SEARCH i USING INDEX user_identity_" + lookup.column + " (" + lookup.column + "=?)\n"
+			if !strings.HasPrefix(got, want) || strings.Contains(got, "SCAN") || strings.Contains(got, "LIST SUBQUERY") {
+				t.Errorf("%s, the query plan of the lookup by %s (with another security identifier excluded: %v) does not start with %q, or it reads a whole table or a whole directory:\n%s",
+					when, lookup.column, lookup.unlessSID, want, got)
+			}
+		}
+	}
+	check("in a new database")
+
+	// SQLite chooses a plan by its statistics once it has them, which the
+	// Database page's Optimize collects.
+	for _, source := range []string{SourceLDAP, SourceOIDC} {
+		listed := map[string]Listed{}
+		for n := range 50 {
+			number := strconv.Itoa(n)
+			listed[source+"-"+number] = Listed{Name: "Person " + number, Role: RoleHost, UPN: "person" + number + "@example.com", SID: "S-1-5-21-1-2-3-" + number}
+		}
+		if _, err := s.KnowSourceUsers(ctx, source, listed, t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if listed := people(t, s); len(listed) != 50 {
+		t.Fatalf("users after two directories listed the same 50 people: %d, want 50", len(listed))
+	}
+	if _, err := s.write.ExecContext(ctx, "ANALYZE"); err != nil {
+		t.Fatal(err)
+	}
+	check("after SQLite analyzed two directories of 50 people")
 }

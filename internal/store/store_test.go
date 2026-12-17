@@ -76,6 +76,29 @@ func (f fixture) checkIn(t *testing.T, n int, name string, at time.Time) {
 	}
 }
 
+// queryPlan returns SQLite's plan for a statement, one step per line.
+func queryPlan(t *testing.T, db *sql.DB, query string, args ...any) string {
+	t.Helper()
+	rows, err := db.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var b strings.Builder
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		b.WriteString(detail + "\n")
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
 func (f fixture) verify(t *testing.T, recorded *Head) Report {
 	t.Helper()
 	report, err := f.Verify(t.Context(), recorded)
@@ -905,23 +928,7 @@ func TestPurgeTracksOldestKeptCheckIn(t *testing.T) {
 func TestPerMinuteQueriesDoNotScanWholeRecord(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
-	plan := func(query string, args ...any) string {
-		rows, err := f.read.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer rows.Close()
-		var b strings.Builder
-		for rows.Next() {
-			var a, p, n int
-			var detail string
-			if err := rows.Scan(&a, &p, &n, &detail); err != nil {
-				t.Fatal(err)
-			}
-			b.WriteString(detail + "\n")
-		}
-		return b.String()
-	}
+	plan := func(query string, args ...any) string { return queryPlan(t, f.read, query, args...) }
 	// The purge starts from the details that still exist, and so does its
 	// query for the oldest of them.
 	if got := plan(purgeDue, formatTime(t0)); !strings.HasPrefix(got, "SCAN d") {
@@ -950,21 +957,7 @@ func TestSearchQueryPlansUseCheckInIndexes(t *testing.T) {
 	const day = 24 * time.Hour
 	plan := func(filter Filter) string {
 		query, args := visitsQuery(filter)
-		rows, err := f.read.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer rows.Close()
-		var b strings.Builder
-		for rows.Next() {
-			var a, p, n int
-			var detail string
-			if err := rows.Scan(&a, &p, &n, &detail); err != nil {
-				t.Fatal(err)
-			}
-			b.WriteString(detail + "\n")
-		}
-		return b.String()
+		return queryPlan(t, f.read, query, args...)
 	}
 	for name, c := range map[string]struct {
 		filter Filter

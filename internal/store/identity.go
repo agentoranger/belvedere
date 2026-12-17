@@ -151,15 +151,12 @@ func samePerson(ctx context.Context, tx *sql.Tx, source string, own int64, upn, 
 		if by.value == "" {
 			continue
 		}
-		query := `SELECT DISTINCT i.user_id FROM user_identity i
-			WHERE i.` + by.column + ` = ? AND i.source <> ? AND i.user_id <> ?
-			  AND i.user_id NOT IN (SELECT user_id FROM user_identity WHERE source = ?)`
 		args := []any{by.value, source, own, source}
-		if by.column == "upn" && sid != "" {
-			query += ` AND NOT EXISTS (SELECT 1 FROM user_identity x WHERE x.user_id = i.user_id AND x.sid <> '' AND x.sid <> ?)`
+		unlessSID := by.column == "upn" && sid != ""
+		if unlessSID {
 			args = append(args, sid)
 		}
-		rows, err := tx.QueryContext(ctx, query+" LIMIT 2", args...)
+		rows, err := tx.QueryContext(ctx, samePersonQuery(by.column, unlessSID), args...)
 		found, err := collect(rows, err, func(row scanner) (id int64, err error) { return id, row.Scan(&id) })
 		if err != nil {
 			return 0, err
@@ -178,6 +175,29 @@ func samePerson(ctx context.Context, tx *sql.Tx, source string, own int64, upn, 
 		}
 	}
 	return 0, nil
+}
+
+// samePersonQuery returns the statement that lists the rows, at most two,
+// that have the given value in a column of an identity from another
+// directory, and no identity from this one. With unlessSID, a row is left
+// out if any of its identities has a security identifier other than the
+// given one.
+//
+// The directory sync runs the statement once or twice for every person a
+// directory lists, inside one write transaction, so it must read only the
+// rows that match. The column's index does that, and SQLite uses a partial
+// index only for a statement that repeats the index's own condition, which
+// is why the statement says that the column is not empty. The row's other
+// identities are looked up through the row, not through the directory: a
+// directory has as many identities as it lists people.
+func samePersonQuery(column string, unlessSID bool) string {
+	query := `SELECT DISTINCT i.user_id FROM user_identity i
+		WHERE i.` + column + ` = ? AND i.` + column + ` <> '' AND i.source <> ? AND i.user_id <> ?
+		  AND NOT EXISTS (SELECT 1 FROM user_identity s WHERE s.user_id = i.user_id AND s.source = ?)`
+	if unlessSID {
+		query += ` AND NOT EXISTS (SELECT 1 FROM user_identity x WHERE x.user_id = i.user_id AND x.sid <> '' AND x.sid <> ?)`
+	}
+	return query + " LIMIT 2"
 }
 
 // join merges two rows that are the same person into one, and returns the
