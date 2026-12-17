@@ -49,7 +49,10 @@ func TestM365SetupOnNewInstallation(t *testing.T) {
 	for _, want := range []string{"<h1>Microsoft 365</h1>", `<option value="commercial" selected>`, `name="tenant" value=""`, "No certificate has been generated.",
 		"<span>Generate certificate</span>", "<td>Entra ID</td>", "<td>Not in use</td>", "Not verified since the service started.", "<h2>Microsoft Entra Setup</h2>",
 		`<a href="https://entra.microsoft.com" rel="noreferrer" target="_blank">Microsoft Entra admin center</a>`, "<b>Entra ID</b> &gt; <b>App registrations</b> &gt; <b>New registration</b>",
-		`<code id="redirect">` + origin + `/admin/callback</code>`, "No client secret is used."} {
+		// The admin center shows the Authentication page in one of two
+		// layouts, and the step gives the path in each.
+		"<b>Authentication</b> &gt; <b>Add Redirect URI</b> &gt; <b>Web</b>", "Under <b>Platform configurations</b>: <b>Add a platform</b> &gt; <b>Web</b>",
+		`<b>Redirect URI</b>: <code id="redirect">` + origin + `/admin/callback</code>`, "<code>AADSTS500113</code>", "No client secret is used."} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the Microsoft 365 page of a new installation lacks %q", want)
 		}

@@ -42,9 +42,11 @@
       <span><b>Upload certificate</b> &gt; <b>Add</b></span></li>
     <li><strong>Add the redirect URI</strong>
       <span><b>Authentication</b> &gt; <b>Add Redirect URI</b> &gt; <b>Web</b></span>
-      {{if .Redirect}}<span><code id="redirect">{{.Redirect}}</code> {{template "copy" "redirect"}}</span>
+      <span>Under <b>Platform configurations</b>: <b>Add a platform</b> &gt; <b>Web</b></span>
+      {{if .Redirect}}<span><b>Redirect URI</b>: <code id="redirect">{{.Redirect}}</code> {{template "copy" "redirect"}}</span>
       {{else}}<span>Set the public address on the <a href="/admin/settings">Settings</a> page first.</span>
-      {{end}}<span><b>Configure</b></span></li>
+      {{end}}<span><b>Configure</b></span>
+      <span>Without it, sign-in fails with <code>AADSTS500113</code>.</span></li>
     <li><strong>Add the permissions</strong>
       <span><b>API permissions</b> &gt; <b>Add a permission</b> &gt; <b>Microsoft Graph</b></span>
       <span><b>Application permissions</b> &gt; <code>GroupMember.Read.All</code></span>

@@ -42,8 +42,13 @@ Never grant the following: `Directory.Read.All`, `User.Read.All`, `Group.Read.Al
 ## 4. Add the redirect URI
 
 1. The Microsoft 365 page in Belvedere shows the redirect URI: the public address of the installation followed by `/admin/callback`. The public address is configured on the Settings page.
-2. In the app registration, go to **Authentication**, select **Add Redirect URI**, select **Web**, enter the redirect URI, and select **Configure**.
-3. Leave both check boxes under **Implicit grant and hybrid flows** cleared.
+2. In the app registration, go to **Authentication**. The admin center shows this page in one of two layouts:
+   - With a **Redirect URI configuration** tab: select **Add Redirect URI**, then **Web**.
+   - With a **Platform configurations** heading: select **Add a platform**, then **Web**.
+3. Enter the redirect URI exactly as Belvedere shows it, and select **Configure**.
+4. Leave both check boxes under **Implicit grant and hybrid flows** cleared.
+
+Without this step, Microsoft refuses every sign-in with `AADSTS500113: No reply address is registered for the application`. Reply address and reply URL are Microsoft's other names for the redirect URI.
 
 ## 5. Add the API permissions
 
@@ -82,7 +87,10 @@ On the Microsoft 365 page in Belvedere, select **Test connection**.
 - A permission that shows **Required** is needed by an enabled feature and has not been verified: Microsoft has issued no access token since the service started or the app registration changed, or the token did not list the granted permissions. This is the status, for example, when the first connection test fails.
 - A permission that shows **Remove** is granted and not used by Belvedere: remove it from the app registration. **Granted, not in use** is a permission of a feature that is disabled, and **Not in use** is a permission that is neither granted nor required.
 
-Then sign out, and sign in with Microsoft.
+Then sign out, and sign in with Microsoft. The connection test does not cover the redirect URI, which Microsoft checks only at a sign-in:
+
+- `AADSTS500113: No reply address is registered for the application`: the app registration has no redirect URI. Complete step 4.
+- `AADSTS50011`, a redirect URI that does not match those configured for the application: the app registration has another redirect URI than the one Belvedere shows, for example after the public address changed. Add the one shown, and remove the other.
 
 ## Email through Microsoft 365
 
