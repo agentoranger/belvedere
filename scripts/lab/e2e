@@ -585,8 +585,12 @@ story_bare() {
     no 'the bare kiosk is not configured to update from the repository it was cloned from'
   in_kiosk 'test ! -e /etc/visitor/deploy_key' || no 'the bare kiosk has a deploy key, and none was provided'
   # Its own update run reads the repository again, and finds nothing newer.
+  # Its copy of the repository is damaged first, the way a run cut short
+  # could leave it: the run has to make the copy again.
+  in_kiosk 'rm /var/lib/visitor-update/repo.git/HEAD'
   in_kiosk '/etc/periodic/daily/visitor-update --now && grep -q "No newer release" /var/lib/visitor-update/status' ||
-    no "the bare kiosk's update run failed, or its status is not 'No newer release'"
+    no "the bare kiosk's update run failed with a damaged copy of the repository, or its status is not 'No newer release'"
+  in_kiosk 'test -f /var/lib/visitor-update/repo.git/HEAD' || no 'the update run did not make the damaged copy of the repository again'
   in_kiosk 'curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz' | grep -q '"alerts":\["default_password"\]' ||
     no "the bare kiosk's health check does not report exactly the alert default_password"
   lab_ssh "$builder" "curl --fail --silent --insecure --max-time 5 https://$kiosk/admin/login" | grep -q 'Sign in' ||

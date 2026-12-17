@@ -335,7 +335,13 @@ level=$(processor_level)
 # SSH uses only the deploy key, none of root's other credentials, and only
 # a host whose key is known. The fetch never prompts for input.
 begin 'Fetching the repository'
-[ -d "$repo" ] || git init --quiet --bare "$repo"
+# The copy of the repository is a cache: everything in it comes from the
+# fetch. A folder that is not a repository, which a run cut short while it
+# made the copy can leave, is made again.
+if ! git --git-dir="$repo" rev-parse --git-dir >/dev/null 2>&1; then
+  rm -rf "$repo"
+  git init --quiet --bare "$repo"
+fi
 if [ -f /etc/visitor/deploy_key ]; then
   GIT_SSH_COMMAND="ssh -F none -i /etc/visitor/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes \
 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/visitor/known_hosts \
