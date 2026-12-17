@@ -1,0 +1,20 @@
+#!/bin/sh
+# Plants one small fault at a time in the service's code, in the lab's
+# builder, and lists the faults that no test notices (see
+# scripts/lab/mutator). Not part of the check: every fault costs a test run,
+# and all of them take about 45 minutes. Run no other lab command while it
+# runs: it uses every core of the builder, and a test that waits too long
+# for a core counts as a fault that made the tests hang.
+#
+#   scripts/lab/mutate ./internal/visit       one package
+#   scripts/lab/mutate -max 50                50 faults per package, at random
+#   scripts/lab/mutate -list                  only counts the faults
+set -eu
+# shellcheck source=scripts/lab/lib.sh
+. "$(dirname "$0")/lib.sh"
+# shellcheck source=scripts/lab/builder.sh
+. "$(dirname "$0")/builder.sh"
+
+lab_init
+address=$(lab_builder)
+lab_ssh "$address" "cd /src && go run ./scripts/lab/mutator $(quote "$@")"
