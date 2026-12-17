@@ -271,21 +271,30 @@ func Cookie(r *http.Request, name string) string {
 // state is in memory only, so a restart resets it. At these limits, that
 // gives an attacker no useful advantage.
 type Limiter struct {
-	limit  int
-	window time.Duration
+	limit, keys int
+	window      time.Duration
 
 	mu   sync.Mutex
 	seen map[string][]time.Time
 }
 
-// limiterKeys is the number of keys a Limiter holds at one time. Normal use
+// LimiterKeys is the number of keys a Limiter holds at one time. Normal use
 // stays far below it: the keys are the addresses, the account names and the
 // kiosks of one organization that had an event inside one window.
-const limiterKeys = 1024
+const LimiterKeys = 1024
 
 // NewLimiter returns a limiter of limit events per window for each key.
 func NewLimiter(limit int, window time.Duration) *Limiter {
-	return &Limiter{limit: limit, window: window, seen: map[string][]time.Time{}}
+	return &Limiter{limit: limit, keys: LimiterKeys, window: window, seen: map[string][]time.Time{}}
+}
+
+// Holding sets the number of keys the limiter holds at one time, and returns
+// the limiter. It is for a limiter whose every event has passed another
+// limiter first: what that one allows in one window bounds the keys of this
+// one, and with room for that many, no flood of keys fills it.
+func (l *Limiter) Holding(keys int) *Limiter {
+	l.keys = keys
+	return l
 }
 
 // Allow counts an event for the key and reports whether it is within the
@@ -295,20 +304,19 @@ func (l *Limiter) Allow(key string, now time.Time) bool {
 	defer l.mu.Unlock()
 
 	times, held := l.seen[key]
-	if !held && len(l.seen) >= limiterKeys {
+	if !held && len(l.seen) >= l.keys {
 		// There is no room for a new key. The keys with no event inside the
 		// window are dropped, and if that makes no room, the event is
 		// rejected: every key that is left is still needed to hold its own
 		// limit, so a flood of keys costs new keys their events for one
 		// window, and never memory without limit. Only a new key at a full
-		// limiter pays for this walk, and it visits at most limiterKeys
-		// keys.
+		// limiter pays for this walk.
 		for k, times := range l.seen {
 			if len(times) == 0 || now.Sub(times[len(times)-1]) >= l.window {
 				delete(l.seen, k)
 			}
 		}
-		if len(l.seen) >= limiterKeys {
+		if len(l.seen) >= l.keys {
 			return false
 		}
 	}

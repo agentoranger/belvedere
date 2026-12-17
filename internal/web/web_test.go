@@ -48,17 +48,17 @@ func TestLimiterHoldsLimitedNumberOfKeys(t *testing.T) {
 	t.Parallel()
 	l := NewLimiter(2, time.Minute)
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
-	for i := range limiterKeys {
+	for i := range LimiterKeys {
 		if !l.Allow("key "+strconv.Itoa(i), now) {
-			t.Fatalf("the first event of key %d of %d was rejected", i+1, limiterKeys)
+			t.Fatalf("the first event of key %d of %d was rejected", i+1, LimiterKeys)
 		}
 	}
 	later := now.Add(30 * time.Second)
 	if l.Allow("one more", later) {
-		t.Errorf("a new key was allowed while the limiter held %d keys inside their window", limiterKeys)
+		t.Errorf("a new key was allowed while the limiter held %d keys inside their window", LimiterKeys)
 	}
-	if len(l.seen) != limiterKeys {
-		t.Errorf("the limiter holds %d keys after a flood, want %d", len(l.seen), limiterKeys)
+	if len(l.seen) != LimiterKeys {
+		t.Errorf("the limiter holds %d keys after a flood, want %d", len(l.seen), LimiterKeys)
 	}
 	if !l.Allow("key 0", later) {
 		t.Error("the second event of a key the full limiter holds was rejected, want it allowed: its limit is 2")
@@ -73,6 +73,22 @@ func TestLimiterHoldsLimitedNumberOfKeys(t *testing.T) {
 	}
 	if len(l.seen) != 2 {
 		t.Errorf("the limiter holds %d keys after the window passed, want 2: the key that is still inside its window, and the new one", len(l.seen))
+	}
+}
+
+// A limiter whose events all pass another limiter first is given room for
+// every key that one lets through, and holds that many keys and no more.
+func TestLimiterHoldsNumberOfKeysItIsGiven(t *testing.T) {
+	t.Parallel()
+	l := NewLimiter(1, time.Minute).Holding(LimiterKeys + 1)
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	for i := range LimiterKeys + 1 {
+		if !l.Allow("key "+strconv.Itoa(i), now) {
+			t.Fatalf("the first event of key %d was rejected, want room for %d keys", i+1, LimiterKeys+1)
+		}
+	}
+	if l.Allow("one more", now) {
+		t.Errorf("a new key was allowed while the limiter held the %d keys it was given room for", LimiterKeys+1)
 	}
 }
 

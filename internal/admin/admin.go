@@ -216,7 +216,12 @@ func New(o Options) (*Handler, error) {
 		teams:     o.Teams,
 		missed:    o.Missed,
 		passwords: o.Passwords,
-		byName:    web.NewLimiter(signInsPerName, signInWindow),
+		// A sign-in is counted under its name only after its address was
+		// allowed, and under at most two names: the one typed and, for a
+		// directory account, the person found. So the names have room for
+		// everything the addresses of one window can bring, and a flood of
+		// names never keeps a name that was not tried from signing in.
+		byName:    web.NewLimiter(signInsPerName, signInWindow).Holding(2 * signInsPerAddress * web.LimiterKeys),
 		byAddress: web.NewLimiter(signInsPerAddress, signInWindow),
 		byAccount: web.NewLimiter(signInsPerName, signInWindow),
 		settings:  o.Settings,

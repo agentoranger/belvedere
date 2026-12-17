@@ -371,6 +371,27 @@ func TestSignInRateLimitPerNameAndAddress(t *testing.T) {
 	}
 }
 
+// A flood of names cannot keep a name that was not tried from signing in.
+// Each address is allowed twenty attempts, so 52 addresses bring more names
+// than any other limit holds keys. The limit per name has room for every
+// name the addresses of one window can bring, so it is never full.
+func TestFloodOfNamesLeavesOtherNamesTheirSignIn(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.local("boss", store.RoleAdministrator)
+	// What the addresses would let through, counted at the limit itself: a
+	// sign-in request for each name would hash a password each time.
+	for i := range signInsPerAddress * web.LimiterKeys {
+		if !f.admin.byName.Allow("flood"+strconv.Itoa(i), f.now) {
+			t.Fatalf("name %d of a flood was not counted, want room for every name the address limit lets through", i+1)
+		}
+	}
+	w := f.request("POST", "/admin/login", nil, url.Values{"name": {"boss"}, "password": {chosen}}, from("203.0.113.5"))
+	if w.Code != http.StatusSeeOther {
+		t.Errorf("sign-in with the right password during a flood of other names: status %d, want 303", w.Code)
+	}
+}
+
 // The Account page allows five checks of the current password in ten
 // minutes, the same limit as for one name at sign-in. A new password that
 // is rejected on its own merits checks nothing and is not counted.
