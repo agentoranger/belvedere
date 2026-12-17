@@ -536,6 +536,13 @@ func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 		}
 		errs = append(errs, h.store.SetSitePeople(ctx, site.Code, people))
 	}
+	// A sync that was canceled, by a shutdown or by a browser that left
+	// the page before the answer, did not find a directory failing: every
+	// group after the cancellation failed for that reason alone. The alert
+	// and the directories it names stay as the last complete sync set them.
+	if err := ctx.Err(); err != nil {
+		return found, err
+	}
 	// A sync succeeds while either of the two servers responds. Each server
 	// is also checked separately, so that a server that is down is reported
 	// as a sync error and raises the alert before the other one fails too.

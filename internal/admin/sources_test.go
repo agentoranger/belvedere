@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -907,6 +908,48 @@ func TestDirectorySyncRemovesUsersWhoNeverSignedIn(t *testing.T) {
 	}
 	if got := names(); len(got) != 4 {
 		t.Errorf("directory users after a failed sync: %v, want the same 4", got)
+	}
+}
+
+// A sync whose request was canceled, as by a browser that left the page
+// before the answer, found nothing out about the directories: the alert
+// and the directories it names stay as the last complete sync set them.
+func TestCanceledSyncLeavesTheAlertAsItWas(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	server, session := f.directory()
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	banner := func() string {
+		t.Helper()
+		page := f.request("GET", "/admin/visits", session, nil).Body.String()
+		_, after, found := strings.Cut(page, `role="alert">The last synchronization of `)
+		if !found {
+			return ""
+		}
+		names, _, _ := strings.Cut(after, " failed")
+		return names
+	}
+
+	if _, err := f.admin.ReadDirectory(canceled); !errors.Is(err, context.Canceled) || slices.Contains(f.alerts.List(), web.DirectoryFailed) || banner() != "" {
+		t.Errorf("a canceled sync after a sync that succeeded: error %v, alerts %v, banner names %q; want context.Canceled and no web.DirectoryFailed alert", err, f.alerts.List(), banner())
+	}
+	users, err := f.store.Users(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(users, func(user store.User) bool { return user.Name == "Holly Host" }) {
+		t.Errorf("after a canceled sync, Holly Host, who never signed in, is not a user any more: %+v", users)
+	}
+
+	// Only Active Directory fails. A canceled sync after that neither
+	// clears the alert nor adds Entra ID to what it names.
+	server.Close()
+	if _, err := f.admin.ReadDirectory(t.Context()); err == nil || banner() != "Active Directory" {
+		t.Fatalf("a sync while Active Directory is down: error %v, banner names %q; want an error and a banner that names Active Directory", err, banner())
+	}
+	if _, err := f.admin.ReadDirectory(canceled); !errors.Is(err, context.Canceled) || !slices.Contains(f.alerts.List(), web.DirectoryFailed) || banner() != "Active Directory" {
+		t.Errorf("a canceled sync after a sync that failed: error %v, alerts %v, banner names %q; want context.Canceled, the web.DirectoryFailed alert and a banner that still names Active Directory alone", err, f.alerts.List(), banner())
 	}
 }
 
