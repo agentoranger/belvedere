@@ -1,4 +1,6 @@
 {{define "content"}}
+<p class="lead">Configure automatic updates. An update upgrades the system packages, then builds and starts the newest release.</p>
+
 <div class="cards" id="run"{{if .Busy}} data-live="1"{{end}}>
 {{if not .Busy}}{{template "answer" .Answer}}{{end}}
 

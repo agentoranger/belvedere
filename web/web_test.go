@@ -211,3 +211,35 @@ func TestPasswordFieldsSayWhichPasswordTheyTake(t *testing.T) {
 		t.Errorf("found %d password fields in the templates, want at least 10: the test no longer recognizes them", found)
 	}
 }
+
+// Every page that configures or maintains something opens with one sentence
+// that says what it is for, short enough for one line across the page. The
+// pages named here are the ones that configure nothing: the sign-in pages,
+// the Dashboard, the two pages of visits, and the user's own account.
+func TestConfigurationPagesOpenWithOneLine(t *testing.T) {
+	t.Parallel()
+	pages, err := fs.Glob(Files, "templates/admin_*.html")
+	if err != nil || len(pages) < 20 {
+		t.Fatalf("files that match templates/admin_*.html: %v, error %v, want at least 20", pages, err)
+	}
+	without := []string{"layout", "login", "message", "home", "visits", "record", "account"}
+	opening := regexp.MustCompile(`^\{\{define "content"\}\}\n<p class="lead">([^<\n]+)</p>\n`)
+	for _, page := range pages {
+		name := strings.TrimSuffix(strings.TrimPrefix(page, "templates/admin_"), ".html")
+		if slices.Contains(without, name) {
+			continue
+		}
+		text, err := Files.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lead := opening.FindSubmatch(text)
+		if lead == nil {
+			t.Errorf("%s does not open with a <p class=\"lead\"> on the line after {{define \"content\"}}", page)
+			continue
+		}
+		if length := len(lead[1]); length > 135 {
+			t.Errorf("%s: the opening line has %d characters, want at most 135, which is one line across the page: %s", page, length, lead[1])
+		}
+	}
+}
