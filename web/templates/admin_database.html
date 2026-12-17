@@ -16,7 +16,7 @@
 
 <section class="card">
 <h2>Maintenance</h2>
-<form method="post" action="/admin/database/run" class="filters">
+<form method="post" action="/admin/database/run" class="actions">
   <button name="action" value="check">{{icon "verified"}}<span>Check integrity</span></button>
   <button name="action" value="checkpoint">{{icon "storage"}}<span>Checkpoint</span></button>
   <button name="action" value="optimize">{{icon "analytics"}}<span>Optimize</span></button>
@@ -54,7 +54,7 @@
     <dt>Busy timeout</dt><dd>How long a statement waits for a lock before it fails, 1 to 60 seconds.</dd>
     <dt>WAL autocheckpoint</dt><dd>The log size at which it is written into the database file.</dd>
   </dl>
-  <p>
+  <p class="actions">
     <button class="primary">{{icon "save"}}<span>Save</span></button>
     <button name="defaults" value="1">{{icon "sync"}}<span>Restore defaults</span></button>
   </p>

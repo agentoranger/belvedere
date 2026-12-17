@@ -320,3 +320,39 @@ func TestStaffPagesInABrowser(t *testing.T) {
 		t.Errorf("a POST without a session changed the mode to %q, want \"dark\"", mode)
 	}
 }
+
+// Two buttons side by side are the same distance apart on every page,
+// whether they are a form's own buttons, a card's actions or a Save bar.
+// Not parallel, for the reason given above.
+func TestButtonsSideBySideHaveOneGapInABrowser(t *testing.T) {
+	f := setup(t)
+	session := f.signIn()
+	server := httptest.NewTLSServer(f.handler)
+	t.Cleanup(server.Close)
+	b := browsertest.Start(t)
+	b.Cookie("__Host-admin", session["__Host-admin"], server.URL)
+	// gaps lists the distance, in rem, between each button and the next
+	// one on the same line of the same card or Save bar. The buttons of a
+	// table row and of a row of labeled fields are laid out by their own
+	// rules.
+	gaps := `(() => {
+		const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+		const buttons = [...document.querySelectorAll('main button, main a.button')]
+			.filter((b) => b.getClientRects().length && !b.closest('table, .filters, .presets, [popover]'));
+		const found = [];
+		buttons.forEach((b, i) => {
+			const next = buttons[i + 1];
+			if (!next || next.closest('section, .save') !== b.closest('section, .save')) return;
+			const [here, there] = [b.getBoundingClientRect(), next.getBoundingClientRect()];
+			if (Math.abs(there.top - here.top) < 1) found.push(((there.left - here.right) / rem).toFixed(2));
+		});
+		return found.length + ' pairs: ' + [...new Set(found)].join(' ');
+	})()`
+	for _, path := range []string{"/admin/database", "/admin/backup", "/admin/updates", "/admin/web"} {
+		b.Open(server.URL + path)
+		b.Wait("the page "+path, `document.readyState === 'complete' && document.documentElement.classList.contains('scripted') && !!document.querySelector('main section')`, 5*time.Second)
+		if found, _ := b.Do(gaps).(string); strings.HasPrefix(found, "0 ") || !strings.HasSuffix(found, " pairs: 0.80") {
+			t.Errorf("%s: the gaps between buttons side by side are %q, want at least one pair and 0.80 rem between every two", path, found)
+		}
+	}
+}

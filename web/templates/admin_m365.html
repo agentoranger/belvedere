@@ -63,7 +63,7 @@
   </ol>
   </section>
   </div>
-  <p class="save actions"><button class="primary">{{icon "save"}}<span>Save</span></button></p>
+  <p class="save"><button class="primary">{{icon "save"}}<span>Save</span></button></p>
 </form>
 
 <section class="card">
@@ -82,7 +82,7 @@
   <dt>SHA-256 Fingerprint</dt><dd><code id="next">{{.Fingerprint}}</code> {{template "copy" "next"}}</dd>
 </dl>
 {{end}}
-<div class="filters">
+<div class="actions">
   {{if .Active}}<a class="button" href="/admin/m365/certificate.cer">{{icon "download"}}<span>Download certificate</span></a>{{end}}
   <form method="post" action="/admin/m365/certificate"><button{{if not .Active}} class="primary"{{end}}>{{icon "key"}}<span>{{if .Active}}Generate new certificate{{else}}Generate certificate{{end}}</span></button></form>
   {{if .Next}}<form method="post" action="/admin/m365/certificate/remove"><button data-confirm="Discard the pending certificate? Its private key is deleted.">{{icon "deny"}}<span>Discard pending certificate</span></button></form>{{end}}
@@ -126,9 +126,7 @@
 <p class="note">Available once the application (client) ID is saved.</p>
 {{else}}
 {{if not .HasTeams}}<p class="notice">The Teams endpoint is not configured. No Teams notifications are sent.</p>{{end}}
-<div class="filters">
-  <a class="button" href="/admin/m365/teams.zip">{{icon "download"}}<span>Download Teams app</span></a>
-</div>
+<p class="actions"><a class="button" href="/admin/m365/teams.zip">{{icon "download"}}<span>Download Teams app</span></a></p>
 <p class="note">{{if .TeamsAdmin}}<a href="{{.TeamsAdmin}}" rel="noreferrer" target="_blank">Teams admin center</a>{{else}}Teams admin center{{end}}, as a Teams Administrator:</p>
 <ol class="guide">
   <li><strong>Upload the app</strong>

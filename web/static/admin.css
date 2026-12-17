@@ -553,6 +553,7 @@ legend {
   }
 }
 
+/* A row of labeled fields with the button that submits them. */
 .filters {
   display: flex;
   flex-wrap: wrap;
@@ -657,7 +658,10 @@ button.danger {
   inline-size: 100%;
 }
 
-.actions {
+/* A row of buttons. The Save bar of a form with several cards is such a
+   row, and stays at the bottom of the window. */
+.actions,
+.save {
   display: flex;
   flex-wrap: wrap;
   gap: .8rem;
@@ -1424,7 +1428,7 @@ code.key {
     display: inline-flex;
   }
 
-  :not(.filters, .actions) > & {
+  :not(.actions) > & {
     min-block-size: 0;
     padding: .15rem .55rem;
     font-size: .85rem;

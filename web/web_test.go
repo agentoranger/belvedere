@@ -424,3 +424,43 @@ func TestPortFieldsHaveTheSameAttributes(t *testing.T) {
 		t.Errorf("found %d port fields in the staff templates, want at least 4: the test no longer recognizes them", found)
 	}
 }
+
+// A row of buttons is built one way: the class actions, or save for the
+// Save bar of a form with several cards, which has the same layout. A row
+// of labeled fields with its button is the class filters, and a single
+// button is a child of its form. No paragraph without a class holds a
+// button, where the space between two buttons would be a blank.
+func TestRowsOfButtonsAreBuiltOneWay(t *testing.T) {
+	t.Parallel()
+	pages, err := fs.Glob(Files, "templates/admin_*.html")
+	if err != nil || len(pages) < 20 {
+		t.Fatalf("files that match templates/admin_*.html: %v, error %v, want at least 20", pages, err)
+	}
+	bar := regexp.MustCompile(`class="save [^"]*"|class="[^"]* save"`)
+	bare := regexp.MustCompile(`<p>\s*(<button|<a class="button")[^>]*>`)
+	fields := regexp.MustCompile(`(?s)<(form|div)[^>]* class="filters">.*?</(form|div)>`)
+	for _, page := range pages {
+		text, err := Files.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, found := range bar.FindAllString(string(text), -1) {
+			t.Errorf("%s: the Save bar has %s, want class=\"save\" alone, which is laid out as a row of buttons", page, found)
+		}
+		for _, found := range bare.FindAllString(string(text), -1) {
+			t.Errorf("%s: a paragraph without a class holds %s, want class=\"actions\" for a row, or the button as a child of its form", page, found)
+		}
+		for _, found := range fields.FindAllString(string(text), -1) {
+			if !strings.Contains(found, "<label") {
+				t.Errorf("%s: a row of the class filters has no labeled field, want the class actions for a row of buttons: %s", page, found)
+			}
+		}
+	}
+	sheet, err := Files.ReadFile("static/admin.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(sheet), "\n.actions,\n.save {\n") {
+		t.Error("static/admin.css does not lay out .actions and .save in one rule, so a Save bar and a row of buttons can differ")
+	}
+}

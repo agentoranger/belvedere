@@ -64,7 +64,7 @@
   </section>
   </div>
 
-  <p class="save actions"><button class="primary">{{icon "save"}}<span>Save</span></button></p>
+  <p class="save"><button class="primary">{{icon "save"}}<span>Save</span></button></p>
 </form>
 
 <section class="card">
@@ -83,7 +83,7 @@
 <section class="card">
 <h2>Test Teams Notification</h2>
 {{if .InTeams}}
-<form method="post" action="/admin/notifications/teams" class="filters">
+<form method="post" action="/admin/notifications/teams" class="actions">
   <button>{{icon "email"}}<span>Send test notification</span></button>
 </form>
 <p class="note">Sent to the signed-in account in Teams. Confirms that the Teams app is installed for it.</p>

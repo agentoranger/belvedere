@@ -29,7 +29,7 @@
 <form method="post" action="/admin/certificate" enctype="multipart/form-data" class="stack wide">
   <label>Certificate files <input type="file" name="file" multiple required accept=".pem,.crt,.cer,.key,.pfx,.p12,.der,.p7b,.txt"></label>
   <label>Password (optional) <input type="password" name="password" maxlength="1024" autocomplete="new-password"></label>
-  <p><button class="primary">{{icon "upload"}}<span>Validate and install</span></button></p>
+  <button class="primary">{{icon "upload"}}<span>Validate and install</span></button>
 </form>
 </section>
 
@@ -40,7 +40,7 @@
 <p class="note">Submit this CSR to the CA, then import the issued certificate.</p>
 <p class="note">The private key stays on the server.</p>
 <textarea id="request" rows="10" readonly spellcheck="false" aria-label="CSR">{{.Pending}}</textarea>
-<div class="filters">
+<div class="actions">
   <a class="button" href="/admin/certificate/request.csr">{{icon "download"}}<span>Download CSR</span></a>
   <button type="button" data-copy="request">{{icon "duplicate"}}<span aria-live="polite">Copy CSR</span></button>
   <form method="post" action="/admin/certificate/request/remove"><button data-confirm="Discard the CSR? Its private key is deleted, and a certificate issued for it can no longer be imported.">{{icon "deny"}}<span>Discard CSR</span></button></form>
@@ -57,7 +57,7 @@
     <label class="choice"><input type="radio" name="key" value="ecdsa" checked> ECDSA P-256 <small>Recommended. Smaller and faster.</small></label>
     <label class="choice"><input type="radio" name="key" value="rsa"> RSA 3072 <small>For certificate authorities that do not issue ECDSA certificates.</small></label>
   </fieldset>
-  <p><button class="primary">{{icon "key"}}<span>Generate CSR</span></button></p>
+  <button class="primary">{{icon "key"}}<span>Generate CSR</span></button>
 </form>
 {{end}}
 </section>
@@ -68,7 +68,7 @@
 <form method="post" action="/admin/certificate/self" class="stack wide">
   <label>Hostnames and IP addresses (one per line)
     <textarea name="names" rows="3" maxlength="4096" spellcheck="false" autocomplete="off">{{.Names}}</textarea></label>
-  <p><button class="primary">{{icon "lock"}}<span>Generate and install</span></button></p>
+  <button class="primary">{{icon "lock"}}<span>Generate and install</span></button>
 </form>
 </section>
 </div>

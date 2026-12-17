@@ -113,7 +113,7 @@
 </form>
 {{else}}
 {{if .File.Name}}
-<form method="post" action="/admin/appearance/media/remove" class="filters">
+<form method="post" action="/admin/appearance/media/remove" class="actions">
   <input type="hidden" name="slot" value="{{.Slot}}">
   <span class="note">{{.File.Type}}, {{.Size}}</span>
   <button data-confirm="Remove this file? Kiosks stop displaying it within one minute.">{{icon "deny"}}<span>Remove</span></button>
