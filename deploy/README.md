@@ -48,7 +48,7 @@ A kiosk reads a public repository over HTTPS without credentials. To follow a pr
 - **Daily after 02:00** in the container's time zone, plus a random delay of up to 30 minutes, unless the Updates page specifies other days, another start time, another delay, or disables automatic updates: `visitor-update`, whose steps are described in "Update run" in the design. It upgrades the packages, builds the highest release tag on `main` that is newer than the running release, switches to it, and requests `/healthz` through Caddy. A release that fails the health check is rolled back, and its tag is recorded in `/var/lib/visitor-update/failed` and not attempted again. The exception: if the previously running release also fails the same check, the cause is likely a system package, so the run reports this and stops. If the Go package changed and there is no newer release, the running release is rebuilt.
 - **The result** is written to `/var/lib/visitor-update/status`: the time, a few notes, and an `update_failed` or `certificate_expiring` line while that alert is raised. Only an update run raises or clears these alerts, so `certificate_expiring` is raised and cleared only when runs take place: with automatic updates enabled, or when Update now is selected. The service reads the file every minute and shows the alerts in `/healthz` and on every Administrator's page. The step-by-step output of a run is in `/var/lib/visitor-update/log`. This file holds one run (the current or the most recent), and the Updates page displays it as it is written.
 
-To start an update immediately, select Update now on the Updates page, or run `/etc/periodic/daily/visitor-update --now`. To check for newer packages and a newer release without changing anything, select Check for updates on the same page, or run the script with `--check`.
+To start an update immediately, select Update now on the Updates page, or run `/etc/periodic/daily/visitor-update --now`. To check for newer packages and a newer release without changing anything, select Check for updates on the same page, or run the script with `--check`. The script's exit status is 0 for a run that reached its end, 1 for a run that a step stopped, and 75 for a run that waited five minutes for another run to end and did nothing.
 
 The schedule is read in the container's time zone, which the Updates page shows beside the start time. Provisioning sets it from the first site in `visitor.env`. A container that was set up without that file has no time zone of its own, and its schedule is read in UTC: choose a start time on the Updates page that suits that, or set the time zone. To set it on an installed kiosk, place a `visitor.env` with a `VISITOR_SITES` line in a seed folder and run the provisioning script again, from a new clone as on the main page. The script links `/etc/localtime` to the time zone of the first site in that line, restarts cron and the service, and ends with an update run. Sites that the Sites page already has do not change.
 
@@ -63,7 +63,7 @@ The schedule is read in the container's time zone, which the Updates page shows 
 | `/etc/conf.d/caddy` | Written by the root job once the web server configuration has been changed on a page: it starts Caddy with the configuration in `/etc/visitor/web/` |
 | `/var/lib/visitor/` | The database (`visitor.db`), the snapshots (`snapshots/`), the safety copies (`before-*.db`) and the database tuning (`database.json`). One folder of settings, with their secrets, for each of the backups (`backup/`), the sign-in sources (`auth/`), the Microsoft 365 registration and its private key (`m365/`), email and the SMTP password (`mail/`), and auditing (`audit/`). In `system/` the requests from the pages to the root job, and in `media/` the uploaded logo and background. This is the only folder that needs to be preserved. |
 | `/var/lib/visitor-update/` | The fetched repository, the status file, the output of the last run, the list of failed releases, and the root job's responses to the pages |
-| `/var/log/` | `visitor/visitor.log`, the service log in JSON lines, written by the supervisor and not writable by the service; `visitor-update.log`, the output of every update run; `caddy/caddy.log`, Caddy's own log, which is not an access log |
+| `/var/log/` | `visitor/visitor.log`, the service log in JSON lines, written by the supervisor and not writable by the service; `visitor-update.log`, the output of every update run; `caddy/caddy.log`, Caddy's own log, which holds no request, not even one that failed |
 
 ## The kiosk does not answer
 
@@ -106,11 +106,13 @@ The next run updates to the newer release again unless that release is recorded 
 
 ## Move the container to another host
 
-On x86-64, a release is built for the processor of the host it was built on, and its folder name ends with the microarchitecture level (`+v3`). On a host whose processor supports only a lower level, neither the service nor the root job starts. The daily job detects this and rebuilds the release within one day. To rebuild immediately:
+On x86-64, a release is built for the processor of the host it was built on, and its folder name ends with the microarchitecture level (`+v3`). On a host whose processor supports only a lower level, neither the service nor the root job starts. The daily job detects this and rebuilds the release within one day. It does only that: it upgrades no package and installs no newer release. To rebuild immediately, start the daily job by hand:
 
 ```sh
-/etc/periodic/daily/visitor-update --now
+/etc/periodic/daily/visitor-update
 ```
+
+With `--now`, the run rebuilds as well, and also upgrades the packages and installs a newer release, as Update now does.
 
 ## Recover Administrator access
 
