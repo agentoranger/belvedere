@@ -79,6 +79,7 @@ On the Microsoft 365 page in Belvedere, select **Test connection**.
 
 - "Connection succeeded. The certificate was accepted.": the app registration, the tenant and the certificate match.
 - Every permission of an enabled feature shows **Granted**. A permission that shows **Missing** was not added or not granted admin consent. A new grant can take several minutes to appear.
+- A permission that shows **Required** is needed by an enabled feature and has not been verified: Microsoft has issued no access token since the service started or the app registration changed, or the token did not list the granted permissions. This is the status, for example, when the first connection test fails.
 - A permission that shows **Remove** is granted and not used by Belvedere: remove it from the app registration. **Granted, not in use** is a permission of a feature that is disabled, and **Not in use** is a permission that is neither granted nor required.
 
 Then sign out, and sign in with Microsoft.
@@ -197,7 +198,7 @@ Notes:
 - Belvedere rewrites an item's state, end time and details-purged flag whenever the visit changes; manual changes to these three columns are overwritten. The other columns are written once.
 - Belvedere never deletes items from the list. A retention policy or retention label of the tenant determines how long an item is kept.
 - Visits from before the visitor log was enabled are not written. The CSV export on the Visits page includes them, in a file that SharePoint can import into the same list.
-- While SharePoint rejects visits, a banner on every Administrator's page reports the failure, the Auditing page shows the time of the last successful write and the last error returned by Microsoft, and visits remain pending in order. **Verify list** on the same page checks the list again, for example after a column was added or the list was recreated under the same name.
+- While SharePoint rejects visits, a banner on every Administrator's page reports the failure, the Auditing page shows since when no visit was written and the last error returned by Microsoft, and visits remain pending in order. **Verify list** on the same page checks the list again, for example after a column was added or the list was recreated under the same name.
 
 ## One person, one account
 
