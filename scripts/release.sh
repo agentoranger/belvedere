@@ -78,12 +78,12 @@ page() {
   id=$(github "$api/tags/$tag" | sed -n 's/^  "id": \([0-9][0-9]*\),$/\1/p' | head -n 1)
   if [ -n "$id" ]; then
     github --fail --output /dev/null --request PATCH --data-binary "@$body" "$api/$id" ||
-      die "GitHub did not take the page of $tag"
+      die "GitHub rejected the release page of $tag"
   else
     github --fail --output /dev/null --request POST --data-binary "@$body" "$api" ||
-      die "GitHub did not take the page of $tag"
+      die "GitHub rejected the release page of $tag"
   fi
-  printf 'release: the page of %s is on GitHub\n' "$tag"
+  printf 'release: the release page of %s is on GitHub\n' "$tag"
 }
 
 only=
@@ -100,7 +100,7 @@ if [ -n "$only" ]; then
   exit
 fi
 
-[ "$(git rev-parse --abbrev-ref HEAD)" = main ] || die 'this is not the branch main'
+[ "$(git rev-parse --abbrev-ref HEAD)" = main ] || die 'the current branch is not main'
 [ -z "$(git status --porcelain)" ] || die 'the working tree is not clean'
 
 # A tag carries its tagger's email address into a public repository.
@@ -111,7 +111,7 @@ esac
 
 git fetch --quiet --tags origin main
 head=$(git rev-parse HEAD)
-[ "$head" = "$(git rev-parse origin/main)" ] || die 'main is not level with origin/main'
+[ "$head" = "$(git rev-parse origin/main)" ] || die 'main is not at the same commit as origin/main'
 
 # A kiosk only ever moves to a higher tag, so a lower one would never run.
 last=$(git tag --list 'v*' | newest)
@@ -141,7 +141,7 @@ git tag --annotate --message "$tag" "$tag"
 # no release with that number.
 git push origin "$tag" || {
   git tag --delete "$tag"
-  die 'the push failed, and the tag was taken back'
+  die 'the push failed, and the local tag was deleted'
 }
 printf 'release: %s is on GitHub, at %s\n' "$tag" "$head"
 # The tag is the release, and remains valid whatever happens to its page.

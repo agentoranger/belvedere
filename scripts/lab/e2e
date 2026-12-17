@@ -81,11 +81,11 @@ cleanup() {
   else
     for name in $stories; do
       if [ -f "$run/$name.address" ] && [ ! -e "$run/$name.lost" ]; then
-        say "kept: the container of the story $name, at $(cat "$run/$name.address") (a kiosk answers as https://visitor.lab.test)"
+        say "kept: the container of the $name story, at $(cat "$run/$name.address") (a kiosk responds as https://visitor.lab.test)"
       fi
     done
-    say "  The first account is admin, and its password is what"
-    say "  sh scripts/lab/run 'cat /srv/e2e/state/admin-password'  prints, or the default where the run ended early"
+    say "  The first account is admin. Its password is printed by"
+    say "  sh scripts/lab/run 'cat /srv/e2e/state/admin-password'  or is still the default if the run ended early"
   fi
   if [ -n "$builder" ]; then
     lab_ssh "$builder" 'sh /src/scripts/lab/e2e-builder.sh stop' || true
@@ -158,11 +158,12 @@ mark() {
 after() {
   waited=0
   until [ -e "$run/$1.$2" ]; do
-    [ ! -e "$run/$1.failed" ] || no "the story $1 failed, and this one needs what it makes"
-    [ "$waited" -lt 900 ] || no "the story $1 left no mark $2 in a quarter of an hour"
+    [ ! -e "$run/$1.failed" ] || no "the $1 story failed, and the $story story depends on it"
+    [ "$waited" -lt 900 ] || no "the $1 story did not reach its mark '$2' in 15 minutes"
     waited=$((waited + 1))
     sleep 1
   done
+  [ "$waited" -lt 5 ] || say "waited $waited seconds for the $1 story to reach its mark '$2'"
 }
 
 # measure NAME VALUE: records a number for the summary at the end of the run.
@@ -241,26 +242,26 @@ looked_at() {
     sed 's/udp:546 //; s/udp:68 //')
   # Port 22 is the lab template's SSH server, which the harness uses, and the
   # two UDP ports removed above are the lab's DHCP clients.
-  [ "$listening" = 'tcp:22 tcp:443 tcp:80 ' ] || no "the container listens on: $listening"
+  [ "$listening" = 'tcp:22 tcp:443 tcp:80 ' ] || no "the container listens on unexpected ports: $listening"
   # Every line this prints is a problem.
   wrong=$(
     in_kiosk 'sh -s' <<'EOF'
 find / -xdev \( -user visitor -o -group visitor \) ! -path /var/lib/visitor ! -path '/var/lib/visitor/*' |
-  sed 's/^/the service owns, outside its data: /'
-find / -xdev -user visitor-build ! -path /var/lib/visitor-build | sed 's/^/a build left behind: /'
-find / -xdev -type f -perm -0002 | sed 's/^/anyone can write the file /'
-find / -xdev -type d -perm -0002 ! -perm -1000 | sed 's/^/anyone can write the folder /'
+  sed 's/^/the service user owns a file outside its data directory: /'
+find / -xdev -user visitor-build ! -path /var/lib/visitor-build | sed 's/^/the build user left a file behind: /'
+find / -xdev -type f -perm -0002 | sed 's/^/world-writable file: /'
+find / -xdev -type d -perm -0002 ! -perm -1000 | sed 's/^/world-writable directory without the sticky bit: /'
 for user in visitor visitor-build caddy; do
-  [ "$(getent passwd "$user" | cut -d: -f7)" = /sbin/nologin ] || echo "$user has a shell"
+  [ "$(getent passwd "$user" | cut -d: -f7)" = /sbin/nologin ] || echo "the user $user has a login shell"
   case $(grep "^$user:" /etc/shadow | cut -d: -f2) in
   '!'* | '*'*) ;;
-  *) echo "$user has a password" ;;
+  *) echo "the user $user has a password" ;;
   esac
 done
-grep -q 'NoNewPrivs:.1' "/proc/$(pgrep -x -f /usr/local/bin/visitor)/status" || echo 'the service could gain privileges'
-[ "$(stat -c %U "/proc/$(pgrep -x -f /usr/local/bin/visitor)")" = visitor ] || echo 'the service does not run as its own user'
-[ "$(stat -c %U "/proc/$(pidof caddy)")" = caddy ] || echo 'Caddy does not run as its own user'
-[ "$(stat -c '%U %a' /var/log/visitor/visitor.log)" = 'root 640' ] || echo 'the service log is not root-only'
+grep -q 'NoNewPrivs:.1' "/proc/$(pgrep -x -f /usr/local/bin/visitor)/status" || echo 'the service runs without no_new_privs'
+[ "$(stat -c %U "/proc/$(pgrep -x -f /usr/local/bin/visitor)")" = visitor ] || echo 'the service does not run as the user visitor'
+[ "$(stat -c %U "/proc/$(pidof caddy)")" = caddy ] || echo 'Caddy does not run as the user caddy'
+[ "$(stat -c '%U %a' /var/log/visitor/visitor.log)" = 'root 640' ] || echo 'the service log is not owned by root with mode 640'
 EOF
   )
   [ -z "$wrong" ] || no "$wrong"
@@ -269,11 +270,11 @@ EOF
   # exists only where the seed provided one.
   for secret in /etc/visitor/visitor.env /etc/visitor/tls/key.pem /etc/visitor/repository /etc/visitor/deploy_key; do
     in_kiosk "test -f $secret" || {
-      [ "$secret" = /etc/visitor/deploy_key ] || no "the secret $secret is not there to be tried"
+      [ "$secret" = /etc/visitor/deploy_key ] || no "the secret $secret does not exist, so the read test cannot run"
       continue
     }
     in_kiosk "su -s /bin/sh visitor -c 'cat $secret' >/dev/null 2>&1" &&
-      no "the service can read $secret, a secret that is not its own"
+      no "the service user can read $secret, which is not one of its secrets"
   done
   in_kiosk "su -s /bin/sh visitor-build -c 'ls /var/lib/visitor' 2>/dev/null" &&
     no 'the build user can read the data directory'
@@ -281,7 +282,7 @@ EOF
 }
 
 story_target() {
-  step 'a second container takes the backups'
+  step 'set up the backup target container'
   read -r target_id task <"$run/target.container"
   lab_made "$target_id" "$task"
   target=$(lab_address "$target_id")
@@ -294,7 +295,7 @@ story_target() {
 # fixes it, and a rebuild for another Go version. This story changes the
 # repository, which every kiosk in the run follows.
 story_updates() {
-  step 'provisioning takes an empty container to a serving kiosk'
+  step 'provision an empty container as a kiosk'
   kiosk_up long
   provision
   # A new installation has one account, and reports this until that account
@@ -311,29 +312,29 @@ story_updates() {
   measure build_peak "$build_peak"
   measure build_seconds "$build_seconds"
   in_kiosk 'run-parts --test /etc/periodic/daily' | grep -q visitor-update ||
-    no 'the update script is not among the daily jobs'
-  in_kiosk 'crontab -l' | grep -q '/usr/local/bin/visitor system' || no 'root has no minute run'
+    no 'the update script is not among the daily cron jobs'
+  in_kiosk 'crontab -l' | grep -q '/usr/local/bin/visitor system' || no "root's crontab does not start the root job"
 
   # The day story's kiosk is built from the repository as it is now, and that
   # story does not test a release that cannot start.
   after day provisioned
-  step 'a broken release is rolled back, and a tag that is not on main is ignored'
+  step 'a release that cannot start is rolled back, and a tag that is not on main is ignored'
   in_builder broken v0.2.0
   in_builder side v0.3.0
   if in_kiosk "$update --now"; then
     no 'the update run reports success for a release that cannot start'
   fi
   in_kiosk 'cat /var/lib/visitor-update/status' >&2
-  in_kiosk 'grep -qx update_failed /var/lib/visitor-update/status' || no 'the status file does not raise update_failed'
+  in_kiosk 'grep -qx update_failed /var/lib/visitor-update/status' || no 'the status file does not contain the alert update_failed'
   in_kiosk 'grep -q "^v0\.2\.0 go" /var/lib/visitor-update/failed' || no 'v0.2.0 is not recorded as failed'
-  in_kiosk "ls $releases" | grep -q -e '^v0\.2\.0' -e '^v0\.3\.0' && no 'a release that failed or is not on main is installed'
+  in_kiosk "ls $releases" | grep -q -e '^v0\.2\.0' -e '^v0\.3\.0' && no 'the failed release v0.2.0 or the release v0.3.0, which is not on main, is installed'
   play health v0.1.0 update_failed
 
-  step 'the next run does not build it again, and the alert stays'
-  in_kiosk "$update --now" || no 'the update run fails with nothing to do'
+  step 'the next update run skips the failed release, and the alert stays raised'
+  in_kiosk "$update --now" || no 'an update run with nothing to install failed'
   [ "$(in_kiosk 'grep -c "Built v0\.2\.0" /var/log/visitor-update.log')" = 1 ] || no 'v0.2.0 was built a second time'
   in_kiosk 'grep -q "v0\.2\.0 failed previously and is skipped" /var/log/visitor-update.log' ||
-    no 'the run does not say that it left v0.2.0 alone'
+    no 'the update log does not say that v0.2.0 was skipped'
   # A check (--check) follows the same steps as that run: it logs what the run
   # logged, line for line, except for the name of the step that would have
   # upgraded packages, and the last line. The run ends as failed because of
@@ -342,48 +343,48 @@ story_updates() {
     in_kiosk "sed -n -e 1d -e 's/^[0-9-]* [0-9:]* //p' /var/lib/visitor-update/log"
   }
   ran=$(said)
-  in_kiosk "$update --check" || no 'a look fails with nothing to do'
+  in_kiosk "$update --check" || no 'an update check (--check) with nothing to install failed'
   [ "$(said | sed -e 's/^Checking for package upgrades$/Upgrading system packages/' -e 's/^Update check completed$/Update failed/')" = "$ran" ] ||
-    no 'a look and a run with nothing to do do not go the same way'
+    no 'an update check (--check) and an update run with nothing to install logged different steps'
   play health v0.1.0 update_failed
 
-  step 'the release that fixes it is asked for on the Updates page, and the alert clears'
+  step 'the fixed release is installed from the Updates page, and the alert clears'
   in_builder fixed v0.2.1
   # From here on the repository does not change, and the release at its head
   # starts: the two kiosks that are built from it now wait for this mark.
   mark fixed
-  root_answers || no 'root does not answer on the first kiosk'
+  root_answers || no 'the root job wrote no result on the first kiosk in 90 seconds'
   play update v0.2.1
   play health v0.2.1 none
-  in_kiosk "ls $releases" | grep -q '^v0\.1\.0' || no 'the release before the running one is not kept'
+  in_kiosk "ls $releases" | grep -q '^v0\.1\.0' || no 'the previous release, v0.1.0, was not kept'
 
-  step 'a changed Go package rebuilds the running release'
+  step 'a different Go version rebuilds the running release'
   # Rename the running release's folder as if another Go version had built it.
   in_kiosk "cd $releases && now=\$(readlink current) && old=\${now%-go*}-go1.0.0 &&
     mv \"\$now\" \"\$old\" && ln -sfn \"\$old\" current.new && mv -Tf current.new current"
-  in_kiosk "$update --now" || no 'the update run fails to rebuild the running release'
+  in_kiosk "$update --now" || no 'the update run that rebuilds the running release failed'
   case $(in_kiosk "readlink $releases/current") in
   v0.2.1-*-go1.0.0) no 'the running release was not rebuilt' ;;
   v0.2.1-*-go*) ;;
-  *) no 'the rebuild left another release running' ;;
+  *) no 'after the rebuild, the running release is not v0.2.1' ;;
   esac
   # A release is built for the microarchitecture level of the processor it
   # runs on: its binary records the level, and its folder's name ends with it.
   built_for=$(in_kiosk "go version -m $releases/current/visitor | sed -n 's/.*GOAMD64=//p'")
   case $(in_kiosk "readlink $releases/current") in
   *-go*+"$built_for") ;;
-  *) no "the release's name does not end in the level its program was built for ($built_for)" ;;
+  *) no "the release folder's name does not end with the microarchitecture level its binary was built for ($built_for)" ;;
   esac
   measure built_for "$built_for"
   play health v0.2.1 none
 
-  step 'the kiosk after a rollback, an update and a rebuild, looked at from inside'
+  step 'inspect the kiosk from inside after a rollback, an update and a rebuild'
   looked_at
 }
 
 # A day of work, on a kiosk that stays on the release it was built from.
 story_day() {
-  step 'a kiosk for a day of work'
+  step 'provision the kiosk for a day of work'
   kiosk_up long
   provision
   mark provisioned
@@ -393,27 +394,27 @@ story_day() {
   # first time, as the first scene of the updates story does with every
   # rejection along the way.
   play still
-  root_answers || no 'root does not answer on the new kiosk'
+  root_answers || no 'the root job wrote no result on the new kiosk in 90 seconds'
   after target ended
   target=$(cat "$run/target.address")
 
-  step 'a day at the kiosk: the transport, an admin, a guest, the record'
+  step 'a day at the kiosk: sign-in sources, transport checks, setup by an Administrator, a visit, the visit log'
   play sources
   play first "$target"
 
-  step 'who is told: a scheduled guest, an arrival and an alert, by SMTP, through Microsoft 365 and in Teams'
+  step 'notifications: an expected guest, an arrival and an alert, by SMTP, by Microsoft 365 and in Teams'
   play told
 
-  step 'the log reaches a syslog collector over TLS'
+  step 'the service log is forwarded to a syslog collector over TLS'
   play forwarded
 
-  step 'a visit is written to the visitor log in SharePoint, and its item follows the check-out'
+  step 'a visit is written to the visitor log in SharePoint, and the check-out updates its item'
   play listed
 
-  step 'the web server takes its choices and its certificate from the staff pages'
+  step 'the web server applies the settings and the certificate saved on the staff pages'
   play web
 
-  step 'what a service that was taken over could hand to root is looked at and refused'
+  step 'the root job rejects invalid files that a compromised service could give it'
   certificate_before=$(in_kiosk 'sha256sum </etc/visitor/tls/cert.pem; sha256sum </etc/visitor/tls/key.pem')
   # Text that is not a certificate, a link out of the folder, and a pipe that
   # would block a reader forever: each placed in the only file from which
@@ -422,46 +423,46 @@ story_day() {
     in_kiosk 'rm -f /var/lib/visitor-update/system.json'
     in_kiosk "su -s /bin/sh visitor -c 'cd /var/lib/visitor/system && $offer'"
     in_kiosk "for try in \$(seq 20); do [ -e /var/lib/visitor/system/offer.pem ] || [ -L /var/lib/visitor/system/offer.pem ] || exit 0; sleep 1; done; exit 1" ||
-      no "what was handed over still lies in the data directory ($offer)"
+      no "the root job did not remove the offered file from the data directory ($offer)"
     in_kiosk "for try in \$(seq 20); do grep -q 'Certificate rejected' /var/lib/visitor-update/system.json 2>/dev/null && exit 0; sleep 1; done; exit 1" ||
-      no "root does not say that it refused ($offer)"
+      no "the root job's result does not say 'Certificate rejected' ($offer)"
   done
   [ "$(in_kiosk 'sha256sum </etc/visitor/tls/cert.pem; sha256sum </etc/visitor/tls/key.pem')" = "$certificate_before" ] ||
-    no 'the web server was given what a taken-over service wrote'
-  in_kiosk 'test -s /etc/shadow' || no 'a link in the data directory reached a file outside it'
+    no 'the web server certificate or key changed after the rejected offers'
+  in_kiosk 'test -s /etc/shadow' || no '/etc/shadow is empty or gone: a symbolic link in the data directory reached a file outside it'
   play health v0.1.0 none
 
-  step 'a scheduled backup arrives over SSH'
+  step 'a scheduled backup is delivered over SSH'
   lab_ssh "$builder" 'cat /srv/e2e/state/backup.pub' |
     lab_ssh "$target" 'cat >/home/backup/.ssh/authorized_keys && chown backup:backup /home/backup/.ssh/authorized_keys'
   play ssh "$target"
   lab_ssh "$target" 'ls -l /home/backup/backups/' >&2
-  lab_ssh "$target" 'ls /home/backup/backups/visitor-*.db >/dev/null' || no 'no snapshot arrived over SSH'
+  lab_ssh "$target" 'ls /home/backup/backups/visitor-*.db >/dev/null' || no 'the backup target received no snapshot over SSH'
 
-  step 'a scheduled backup arrives over SMB'
+  step 'a scheduled backup is delivered over SMB'
   play smb "$target"
   lab_ssh "$target" 'ls -l /srv/share/from-kiosk/' >&2
-  lab_ssh "$target" 'ls /srv/share/from-kiosk/visitor-*.db >/dev/null' || no 'no snapshot arrived over SMB'
+  lab_ssh "$target" 'ls /srv/share/from-kiosk/visitor-*.db >/dev/null' || no 'the backup target received no snapshot over SMB'
   play download
 
   # The last scene that needs the staff pages: removing the request returns
   # the settings it held to a new installation's, and the web server answers
   # under every name again.
-  step 'root takes the names back'
+  step 'the root job restores the default web server settings'
   in_kiosk 'curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz >/dev/null' &&
-    no 'the kiosk answers under an address while it is held to a name'
+    no 'the kiosk responds at an IP address while it is restricted to a hostname'
   in_kiosk 'rm /var/lib/visitor/system/request.json'
   in_kiosk "for try in \$(seq 20); do curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz >/dev/null && exit 0; sleep 1; done; exit 1" ||
-    no 'the kiosk does not answer under every name again'
+    no 'the kiosk did not respond at an IP address within 20 seconds after the restriction was removed'
   in_kiosk 'curl --fail --silent --insecure --tls-max 1.2 --max-time 5 https://127.0.0.1/healthz >/dev/null' &&
-    no 'TLS 1.2 is still taken after the choices were removed'
-  in_kiosk 'cmp -s /etc/visitor/web/Caddyfile /etc/caddy/Caddyfile' || no 'the configuration is not the defaults again'
+    no 'the kiosk still accepts TLS 1.2 after the web server settings were removed'
+  in_kiosk 'cmp -s /etc/visitor/web/Caddyfile /etc/caddy/Caddyfile' || no 'the running Caddyfile is not the default one after the web server settings were removed'
 
-  step 'the kiosk after its day, looked at from inside'
+  step 'inspect the kiosk from inside after its day'
   service_rss=$(in_kiosk "sed -n 's/^VmRSS:[^0-9]*\([0-9]*\).*/\1/p' /proc/\$(pgrep -x -f /usr/local/bin/visitor)/status")
   disk_used=$(in_kiosk "df -hP / | awk 'NR==2 { print \$3 }'")
   binary_size=$(in_kiosk "wc -c <$releases/current/visitor")
-  [ "$service_rss" -lt 51200 ] || no "the service holds $service_rss kB, over the budget of 50 MB"
+  [ "$service_rss" -lt 51200 ] || no "the service uses $service_rss kB of resident memory, over the budget of 50 MB"
   # A cold start, from the supervisor's start to the first healthy response.
   cold_start=$(
     in_kiosk 'sh -s' <<'EOF'
@@ -478,7 +479,7 @@ done
 echo $(($(now) - began))
 EOF
   )
-  [ "$cold_start" -lt 2000 ] || no "a cold start takes $cold_start ms, over the budget of two seconds"
+  [ "$cold_start" -lt 2000 ] || no "a cold start took $cold_start ms, over the budget of 2000 ms"
   measure service_rss "$service_rss"
   measure disk_used "$disk_used"
   measure binary_size "$binary_size"
@@ -488,14 +489,14 @@ EOF
   typed=$(lab_ssh "$builder" "cd /srv/e2e/state && for word in admin-password directory-password reader-password; do printf ' -e %s' \"\$(cat \$word)\"; done")
   case $typed in
   ' -e '?*' -e '?*' -e '?*) ;;
-  *) no 'the passwords of the run cannot be read' ;;
+  *) no "the run's three passwords cannot be read from the builder" ;;
   esac
   in_kiosk "grep -l -e Lovelace -e ada@example -e Hamilton$typed /var/log/visitor/visitor.log /var/log/caddy/caddy.log /var/log/visitor-update.log" &&
-    no 'a log names a guest or holds a password'
+    no "a log file contains a guest's name or email address, or a password"
   in_kiosk 'su -s /bin/sh visitor -c "echo x >>/var/log/visitor/visitor.log" 2>/dev/null' &&
-    no 'the service can write its own log file'
+    no 'the service user can write to the service log'
   in_kiosk "su -s /bin/sh visitor -c 'cat /etc/alpine-release' >/dev/null 2>&1" ||
-    no 'nothing can be tried as the service: su ran no command as visitor'
+    no 'su cannot run a command as the user visitor, so the permission tests prove nothing'
   looked_at
   # The container itself: unprivileged, with no feature such as nesting
   # enabled and no host folder mounted.
@@ -505,10 +506,10 @@ EOF
   *) no 'the kiosk container is not unprivileged' ;;
   esac
   case $config in
-  *'"features"'* | *'"mp0"'*) no 'the kiosk container has a feature turned on or a folder of the host' ;;
+  *'"features"'* | *'"mp0"'*) no 'the kiosk container has a feature enabled or a host directory mounted' ;;
   esac
 
-  step 'the kiosk is lost, and its snapshot at the target is what is left of it'
+  step 'the kiosk is destroyed, and only its snapshot at the backup target remains'
   lab_ssh "$target" 'cat /srv/share/from-kiosk/visitor-*.db' | lab_ssh "$builder" 'cat >/srv/e2e/state/restore.db'
   (lab_destroy "$kiosk_id")
   mark lost
@@ -517,7 +518,7 @@ EOF
 # The rebuild: a new kiosk, with the record of the kiosk that was lost.
 story_restore() {
   after updates fixed
-  step 'a new kiosk is rebuilt from the snapshot at the target'
+  step 'a new kiosk is restored from the snapshot at the backup target'
   # This kiosk has the size the guide suggests, half the first kiosk's
   # memory, which shows that a release can be built in it.
   kiosk_up short
@@ -528,31 +529,31 @@ story_restore() {
   play health v0.2.1 certificate_expiring,default_password
   after day lost
   play restore /srv/e2e/state/restore.db
-  in_kiosk 'test -f /var/lib/visitor/before-restore.db' || no 'the database of before the restore is not kept'
-  in_kiosk 'grep -q "the database was replaced" /var/log/visitor/visitor.log' || no 'the log does not say that the database was replaced'
+  in_kiosk 'test -f /var/lib/visitor/before-restore.db' || no 'the safety copy before-restore.db does not exist'
+  in_kiosk 'grep -q "the database was replaced" /var/log/visitor/visitor.log' || no "the service log does not contain 'the database was replaced'"
 
-  step 'provisioning again changes nothing'
+  step 'a second provisioning changes nothing'
   # The first result of root's per-minute job writes files that this
   # comparison covers, at most a minute after the first provisioning.
-  root_answers || no 'root does not answer on the rebuilt kiosk'
+  root_answers || no 'the root job wrote no result on the restored kiosk in 90 seconds'
   before=$(state)
   again=$(provision)
   after=$(state)
   printf '%s\n' "$again" >&2
   case $again in
   *'provision: nothing changed'*) ;;
-  *) no 'the second provisioning says it changed something' ;;
+  *) no "the second provisioning did not print 'provision: nothing changed'" ;;
   esac
   if [ "$before" != "$after" ]; then
     printf '%s\n' "$before" >"$LAB_STATE/before"
     printf '%s\n' "$after" >"$LAB_STATE/after"
     diff "$LAB_STATE/before" "$LAB_STATE/after" >&2 || true
-    no 'the second provisioning changed the container'
+    no 'the second provisioning changed files or processes in the container (the difference is printed above)'
   fi
 
-  step 'a reset'
+  step 'a reset to a new installation'
   play reset
-  in_kiosk 'test -f /var/lib/visitor/before-reset.db' || no 'the database of before the reset is not kept'
+  in_kiosk 'test -f /var/lib/visitor/before-reset.db' || no 'the safety copy before-reset.db does not exist'
 }
 
 # The instructions on the repository's main page, on a container that was
@@ -560,23 +561,23 @@ story_restore() {
 # script.
 story_bare() {
   after updates fixed
-  step 'a kiosk from a clone alone: no key, no certificate, no name, no settings'
+  step 'a kiosk from a clone of the repository alone: no deploy key, no certificate, no hostname, no settings'
   kiosk_up none
   in_kiosk "apk update --quiet && apk add --quiet git && git clone --quiet http://$builder:8080/visitor.git /root/belvedere &&
     sh /root/belvedere/deploy/provision/provision.sh"
   [ "$(in_kiosk 'cat /etc/visitor/repository')" = "http://$builder:8080/visitor.git" ] ||
-    no 'the bare kiosk does not follow the repository it was cloned from'
-  in_kiosk 'test ! -e /etc/visitor/deploy_key' || no 'the bare kiosk holds a deploy key'
+    no 'the bare kiosk is not configured to update from the repository it was cloned from'
+  in_kiosk 'test ! -e /etc/visitor/deploy_key' || no 'the bare kiosk has a deploy key, and none was provided'
   # Its own update run reads the repository again, and finds nothing newer.
   in_kiosk '/etc/periodic/daily/visitor-update --now && grep -q "No newer release" /var/lib/visitor-update/status' ||
-    no 'the bare kiosk cannot run its update'
+    no "the bare kiosk's update run failed, or its status is not 'No newer release'"
   in_kiosk 'curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz' | grep -q '"alerts":\["default_password"\]' ||
-    no 'the bare kiosk does not answer healthy'
+    no "the bare kiosk's health check does not report exactly the alert default_password"
   lab_ssh "$builder" "curl --fail --silent --insecure --max-time 5 https://$kiosk/admin/login" | grep -q 'Sign in' ||
-    no 'the bare kiosk does not offer its sign-in under its address'
+    no 'the bare kiosk does not serve the sign-in page at its IP address'
   in_kiosk 'openssl x509 -in /etc/visitor/tls/cert.pem -noout -ext subjectAltName' | grep -q "IP Address:$kiosk" ||
-    no 'the certificate the bare kiosk made does not hold its address'
-  root_answers || no 'root does not answer on the bare kiosk'
+    no "the bare kiosk's self-signed certificate does not list its IP address"
+  root_answers || no 'the root job wrote no result on the bare kiosk in 90 seconds'
 }
 
 lab_init
@@ -585,7 +586,7 @@ trap 'exit 130' INT TERM
 rm -rf "$run"
 mkdir -p "$run"
 
-step 'the builder plays GitHub, the PKI, Entra ID and the people'
+step 'prepare the builder: it simulates GitHub, the PKI, Entra ID and the users'
 builder=$(lab_builder)
 template=$(lab_alpine_template "$builder")
 in_builder prepare "$builder"
@@ -595,14 +596,14 @@ lab_ssh "$builder" "printf '%s' $(quote "$smb_password") >/srv/e2e/state/smb-pas
 # VMID at the same moment would find the same one, and created in parallel.
 # The first kiosk has twice the memory the guide suggests, to show what a
 # build needs; the others have the guide's size.
-step 'five containers: one takes the backups, and each kiosk has its own'
+step 'request five containers: the backup target and four kiosks'
 make target target 512 2 1
 make kiosk updates 2048 4 2
 make kiosk day 1024 4 2
 make kiosk restore 1024 4 2
 make kiosk bare 1024 4 2
 
-step 'four stories, told side by side'
+step 'run the stories in parallel'
 for name in $stories; do
   tell "$name"
 done
@@ -623,7 +624,7 @@ while [ -z "$failed" ]; do
       *)
         heard="$heard $name"
         gone=$(($(date +%s) - began))
-        say "the story $name is told ($((gone / 60)):$(printf '%02d' "$((gone % 60))"))"
+        say "the $name story finished ($((gone / 60)):$(printf '%02d' "$((gone % 60))"))"
         ;;
       esac
     fi
@@ -635,10 +636,10 @@ done
 for name in $stories; do
   cat "$run/$name.log" >&2
 done
-[ -z "$failed" ] || no "the run failed in the story$failed"
+[ -z "$failed" ] || no "these stories failed:$failed"
 
-step 'measured'
-say "the first build: $(measured build_seconds) seconds, and the container's memory peaked at $(($(measured build_peak) / 1048576)) MB of 2048"
-say "the second build, in 1024 MB: $(measured small_seconds) seconds"
-say "the service: $(measured service_rss) kB resident at rest, $(measured cold_start) ms from a cold start to healthy; the binary: $(measured binary_size) bytes, built for $(measured built_for)"
-say "the container: $(measured disk_used) of its disk used"
+step 'measurements'
+say "first build: $(measured build_seconds) seconds, container memory peak $(($(measured build_peak) / 1048576)) MB of 2048"
+say "second build, in a 1024 MB container: $(measured small_seconds) seconds"
+say "service: $(measured service_rss) kB resident memory at rest, $(measured cold_start) ms from a cold start to the first healthy response; binary: $(measured binary_size) bytes, built for $(measured built_for)"
+say "container: $(measured disk_used) of disk used"

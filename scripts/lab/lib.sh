@@ -44,7 +44,7 @@ lab_init() {
     die "cannot read the certificate of $lab_hostport"
   lab_seen=$(printf '%s\n' "$lab_cert" | openssl x509 -noout -fingerprint -sha256 | cut -d= -f2)
   [ "$lab_seen" = "$LAB_API_FINGERPRINT" ] ||
-    die "the certificate of $lab_hostport is not the recorded one ($lab_seen)"
+    die "the certificate of $lab_hostport does not match the recorded fingerprint (got $lab_seen)"
   LAB_PIN=$(printf '%s\n' "$lab_cert" | openssl x509 -noout -pubkey |
     openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | openssl base64)
 
@@ -98,7 +98,7 @@ wait_task() {
     tries=$((tries + 1))
     sleep 2
   done
-  die "task $1 did not end"
+  die "task $1 did not finish in ten minutes"
 }
 
 in_range() {
@@ -213,7 +213,7 @@ lab_make() {
 lab_made() {
   wait_task "$2"
   api GET "/nodes/$LAB_NODE/lxc/$1/config" | grep -qiF "hwaddr=$(lab_mac "$1")" ||
-    die "container $1 has not the MAC address of its VMID"
+    die "container $1 does not have the MAC address of its VMID"
 }
 
 # lab_create ROLE TEMPLATE MEMORY_MB DISK_GB CORES: creates and starts such
@@ -247,7 +247,7 @@ lab_address() {
     if [ -n "$address" ]; then
       mkdir -p "$LAB_STATE/addresses"
       if [ -f "$LAB_STATE/addresses/$1" ] && [ "$(cat "$LAB_STATE/addresses/$1")" != "$address" ]; then
-        say "container $1 has a new address: it did not get the lease of the one before"
+        say "container $1 has a new address: it did not get the lease of the previous container with this VMID"
       fi
       printf '%s\n' "$address" >"$LAB_STATE/addresses/$1"
       printf '%s\n' "$address"
@@ -279,7 +279,7 @@ lab_wait_ssh() {
     tries=$((tries + 1))
     sleep 2
   done
-  die "no SSH sign-in at $1"
+  die "cannot sign in over SSH at $1"
 }
 
 # lab_push ADDRESS: replaces /src in the container with the working tree as

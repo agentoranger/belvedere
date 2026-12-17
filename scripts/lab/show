@@ -53,7 +53,7 @@ fi
 # builder created after the kiosk has neither, and the kiosk cannot be
 # updated.
 if [ -n "$kiosk_id" ] && [ "$(lab_ssh "$builder" 'cat /srv/show/kiosk 2>/dev/null || true')" != "$kiosk_id" ]; then
-  say 'the builder does not have the repository of the kept kiosk, which is made anew'
+  say "the builder does not have the kept kiosk's repository: creating it again"
   (lab_destroy "$kiosk_id")
   kiosk_id=
 fi
@@ -108,13 +108,13 @@ while [ "$tries" -lt 30 ]; do
 done
 case $answer in
 *"\"version\":\"$tag-"*) ;;
-*) die "the kept kiosk at $kiosk does not answer https://$name/healthz as $tag: ${answer:-no answer}" ;;
+*) die "the kept kiosk at $kiosk does not report $tag at https://$name/healthz: ${answer:-no response}" ;;
 esac
 
 say "the kiosk runs $tag: $answer"
 # The tag numbers the builds shown here and is not a release of the project.
-say "  $tag is the lab's own count of builds. The tree is $(cd "$LAB_ROOT" && git describe --tags --always --dirty) of the project."
+say "  $tag is the lab's own build number. The project tree is $(cd "$LAB_ROOT" && git describe --tags --always --dirty)."
 say "  staff:   https://$name/admin/"
 say "  tablet:  https://$name/  (enroll this browser with a code from the Kiosks page)"
-say "  A new kiosk's first account is admin, with the password password, until it chooses its own."
-say "  The certificate is signed by the authority in .lab/show-ca.pem, which the browser does not know."
+say "  A new kiosk's first account is admin with the password \"password\", until that account sets a new one."
+say "  The certificate is signed by the CA in .lab/show-ca.pem, which a browser does not trust until it is imported."

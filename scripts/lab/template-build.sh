@@ -58,4 +58,4 @@ grep -qx 'duid ll' "$work/root/etc/dhcpcd.conf" || {
 
 tar -cJf "/tmp/$name" -C "$work/root" --numeric-owner .
 rm -rf "$work"
-echo "template: made /tmp/$name" >&2
+echo "template: built /tmp/$name" >&2

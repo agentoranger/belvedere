@@ -33,7 +33,7 @@ lab_alpine_template() {
     ;;
   esac
 
-  say "making the lab template $template_name"
+  say "building the lab template $template_name"
   lab_ssh "$1" "sh /src/scripts/lab/template-build.sh $(quote "$template_official" "$template_name")" >&2
   lab_ssh "$1" "cat /tmp/$template_name" >"$LAB_STATE/$template_name"
   upid=$(api POST "/nodes/$LAB_NODE/storage/$template_storage/upload" \

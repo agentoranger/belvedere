@@ -19,7 +19,7 @@ fi
 
 want=$(sed -n 's/^go \([0-9]*\.[0-9]*\).*/\1/p' go.mod)
 [ -n "$want" ] || {
-  echo "builder: go.mod names no Go version" >&2
+  echo "builder: go.mod does not name a Go version" >&2
   exit 1
 }
 have=$(head -n 1 /usr/local/go/VERSION 2>/dev/null || true)

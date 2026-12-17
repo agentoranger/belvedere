@@ -89,9 +89,9 @@ sed 's/\tcoverage: .*//' "$work/tests"
 step 'coverage'
 floor=85
 total=$(go tool cover -func="$work/cover" | awk '$1 == "total:" { sub("%", "", $3); print $3 }')
-echo "the tests run $total% of the statements of the service's packages"
+echo "coverage: the tests execute $total% of the statements in the service's packages"
 if ! awk -v total="$total" -v floor="$floor" 'BEGIN { exit !(total >= floor) }'; then
-  echo "that is under the floor of $floor%"
+  echo "that is below the floor of $floor%"
   go tool cover -func="$work/cover" | awk '$3 == "0.0%" { print "  never run: " $1 " " $2 }'
   exit 1
 fi
