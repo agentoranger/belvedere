@@ -405,6 +405,23 @@ func TestDirectoryUserHasOneSignInAttemptCounter(t *testing.T) {
 			t.Errorf("a sixth attempt, as %s with the correct password: status %d, body %s, want 429 and \"Too many attempts. Try again in 10 minutes.\"", name, w.Code, w.Body)
 		}
 	}
+	// The log names the person for the five wrong passwords and for the two
+	// attempts that the limit refused.
+	wrong, limited := 0, 0
+	for line := range strings.Lines(f.logs.String()) {
+		if !strings.Contains(line, `"admin":"Hal Host"`) {
+			continue
+		}
+		if strings.Contains(line, `"refused":"the directory refused the name or the password"`) {
+			wrong++
+		}
+		if strings.Contains(line, `"refused":"too many sign-in attempts"`) {
+			limited++
+		}
+	}
+	if wrong != 5 || limited != 2 {
+		t.Errorf("log lines that name Hal Host: %d of a wrong password and %d of the limit, want 5 and 2: %s", wrong, limited, f.logs)
+	}
 	if w := f.post("ann", dirPass, ""); w.Code != http.StatusSeeOther {
 		t.Errorf("sign-in of another user while Hal is rate limited: status %d, body %s, want 303", w.Code, w.Body)
 	}
@@ -496,6 +513,27 @@ func TestDirectorySignIn(t *testing.T) {
 	for _, why := range []string{"the directory refused the name or the password", "in neither group of the directory"} {
 		if !strings.Contains(f.logs.String(), `"refused":"`+why+`"`) {
 			t.Errorf("the log does not contain the \"refused\" reason %q", why)
+		}
+	}
+	// A rejected password for a person the directory found names the
+	// person, which is what the log of a guessing attack is read for. A
+	// name that matched no person, or two, names nobody.
+	named := 0
+	for line := range strings.Lines(f.logs.String()) {
+		if !strings.Contains(line, `"refused":"the directory refused the name or the password"`) || !strings.Contains(line, `"admin":`) {
+			continue
+		}
+		named++
+		if !strings.Contains(line, `"admin":"Hal Host"`) {
+			t.Errorf("the log line of a sign-in that the directory refused names an account other than Hal Host, the one person whose password was wrong: %s", line)
+		}
+	}
+	if named != 1 {
+		t.Errorf("%d log lines of a sign-in that the directory refused name an account, want 1: Hal Host's wrong password", named)
+	}
+	for _, name := range []string{"stranger", "twin"} {
+		if strings.Contains(f.logs.String(), name) {
+			t.Errorf("the log contains %q, a typed name that matched no single person", name)
 		}
 	}
 	// An empty password is rejected before anything is sent: a directory

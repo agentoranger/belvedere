@@ -313,6 +313,41 @@ func TestDirectoryRefusesEmptyAndOverlongInputUnsent(t *testing.T) {
 	}
 }
 
+// A sign-in that is refused after the name matched one person still names
+// that person, so that the log says whose password was guessed. A name that
+// matched nobody names nobody.
+func TestDirectoryNamesThePersonOfARefusedSignIn(t *testing.T) {
+	t.Parallel()
+	server, authority, err := ldaptest.Start(
+		ldaptest.User(dirReader, "svc-visitor", "The reader", dirSecret),
+		ldaptest.Group(dirAdmins), ldaptest.Group(dirHosts),
+		ldaptest.User("CN=Hal Host,OU=People,"+dirBase, "hal", "Hal Host", "hal's password", dirHosts),
+		ldaptest.User("CN=Nora None,OU=People,"+dirBase, "nora", "Nora None", "nora's password"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(server.Close)
+	s := directoryIn(t, server.Port(), authority, "")
+	never := func(string) bool { return false }
+	for _, test := range []struct {
+		what, name, password string
+		try                  func(string) bool
+		want                 error
+		named                string
+	}{
+		{"a wrong password", "hal", "not the password", always, ErrRefused, "Hal Host"},
+		{"a person who is out of attempts", "hal", "hal's password", never, ErrLimited, "Hal Host"},
+		{"a person in neither group", "nora", "nora's password", always, ErrNoRole, "Nora None"},
+		{"a name that matches nobody", "stranger", "a password", always, ErrRefused, ""},
+	} {
+		id, err := s.Directory(t.Context(), test.name, test.password, test.try)
+		if !errors.Is(err, test.want) || id.Name != test.named || (test.named != "") != (id.Subject != "") {
+			t.Errorf("Directory with %s: error %v, identity %+v; want the error %v and the name %q", test.what, err, id, test.want, test.named)
+		}
+	}
+}
+
 // A group of exactly MaxPeople members is read whole. With one member more,
 // it is not read at all.
 func TestMembersReadsGroupOfAtMostMaxPeople(t *testing.T) {

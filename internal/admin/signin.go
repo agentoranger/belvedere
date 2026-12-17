@@ -126,13 +126,18 @@ func (h *Handler) directory(r *http.Request, name, password string) (store.User,
 	id, err := h.sources.Directory(ctx, name, password, func(subject string) bool {
 		return h.byName.Allow(" "+subject, h.now())
 	})
+	// A refused sign-in for a person the directory found names the person,
+	// as a refused sign-in for a local account does. A name that matched
+	// nobody comes with an empty identity and is not logged.
+	if err != nil && id.Name != "" {
+		web.Note(ctx, slog.String("admin", id.Name))
+	}
 	switch {
 	case errors.Is(err, auth.ErrOff):
 		return store.User{}, "no such account", nil
 	case errors.Is(err, auth.ErrRefused):
 		return store.User{}, "the directory refused the name or the password", nil
 	case errors.Is(err, auth.ErrNoRole):
-		web.Note(ctx, slog.String("admin", id.Name))
 		return store.User{}, "in neither group of the directory", nil
 	case err != nil:
 		return store.User{}, "", err

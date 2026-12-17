@@ -202,8 +202,11 @@ func person(entry *ldap.Entry) Person {
 // sAMAccountName or userPrincipalName equals the name, binds as that person
 // with the password, and then checks which of the two groups the person
 // belongs to, including nested groups. A member of both is an
-// Administrator. With ErrNoRole, the returned identity still names the
-// person who was refused.
+// Administrator. Once the name has matched one person, the returned
+// identity names that person also when the sign-in is refused: with
+// ErrRefused for a rejected password, with ErrLimited and with ErrNoRole.
+// The log of a guessing attack then says which account it was for. With
+// ErrRefused for a name that matched nobody, the identity is empty.
 //
 // A person has two sign-in names, so attempts at one person's password are
 // counted per person found, not per name typed: try is called with the
@@ -240,12 +243,12 @@ func (s *Sources) Directory(ctx context.Context, name, password string, try func
 	found := person(entries[0])
 	id := Identity{Person: found}
 	if !try(found.Subject) {
-		return Identity{}, ErrLimited
+		return id, ErrLimited
 	}
 
 	if err := conn.Bind(entries[0].DN, password); err != nil {
 		if ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) {
-			return Identity{}, ErrRefused
+			return id, ErrRefused
 		}
 		return Identity{}, unavailable(err)
 	}
