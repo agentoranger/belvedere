@@ -485,6 +485,22 @@ EOF
   measure binary_size "$binary_size"
   measure cold_start "$cold_start"
 
+  # While the service is down, the web server holds a request for 15 seconds
+  # and then answers 502 itself. It must not write that request down: the URL
+  # and the Referer header of a search hold what an Administrator typed. The
+  # word is made up, so that only this request can have left it in a log.
+  step 'a search that fails while the service is down leaves nothing in the web server log'
+  in_kiosk 'rc-service --quiet visitor stop'
+  answered=$(in_kiosk "curl --silent --insecure --max-time 40 --output /dev/null --write-out '%{http_code}' \
+    --header 'Referer: https://127.0.0.1/admin/visits?q=Quillfeather' 'https://127.0.0.1/admin/visits?q=Quillfeather'") || true
+  in_kiosk 'rc-service --quiet visitor start'
+  in_kiosk "for try in \$(seq 20); do curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz >/dev/null && exit 0; sleep 1; done; exit 1" ||
+    no 'the service did not respond within 20 seconds after it was started again'
+  [ "$answered" = 502 ] || no "a search while the service was stopped got the status $answered, want 502 from the web server after 15 seconds"
+  in_kiosk 'test -s /var/log/caddy/caddy.log' || no 'the web server log is empty or missing, so its content proves nothing'
+  in_kiosk 'grep -q Quillfeather /var/log/caddy/caddy.log' &&
+    no 'the web server log contains the word of a search that failed while the service was stopped'
+
   # Both guests by name, and the three passwords the run signed in and bound with.
   typed=$(lab_ssh "$builder" "cd /srv/e2e/state && for word in admin-password directory-password reader-password; do printf ' -e %s' \"\$(cat \$word)\"; done")
   case $typed in

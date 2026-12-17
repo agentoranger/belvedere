@@ -316,8 +316,9 @@ func (w Web) Caddyfile() string {
 # with its own lines in the marked places.
 #
 # The security headers are set by the service, where its tests cover them.
-# No access log is kept: a search's URL holds what an admin typed, which can
-# be a visitor's name. The service's own log names the route instead.
+# No request is logged, not even one that failed: a search's URL holds what
+# an admin typed, which can be a visitor's name. The service's own log names
+# the route instead.
 {
 	# No admin endpoint: nothing on the container can reconfigure Caddy. A
 	# change to this file takes a restart, which root's own run does.
@@ -339,6 +340,10 @@ func (w Web) Caddyfile() string {
 			roll_size 10MiB
 			roll_keep 5
 		}
+		# Caddy writes a request that ended in an error to this logger, with
+		# its URL and its headers. No access log is configured, so this is
+		# the only logger that would write a request down.
+		exclude http.log.error
 	}
 }
 

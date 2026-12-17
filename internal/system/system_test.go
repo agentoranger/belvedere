@@ -36,6 +36,39 @@ func TestRepositoryCaddyfileMatchesDefaults(t *testing.T) {
 	}
 }
 
+// Caddy writes the URL and the headers of a request that ended in an error
+// to the logger http.log.error, and a search's URL can hold a visitor's name.
+// The default log must leave that logger out, whatever an Administrator
+// chose on the Web server page.
+func TestCaddyfileLogsNoFailedRequest(t *testing.T) {
+	t.Parallel()
+	chosen, err := Web{
+		TLS12: true, HTTP3: true, Restrict: true,
+		Groups: []string{"x25519"}, Suites: []string{"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"},
+		Names: []string{"visitor.example.com"},
+	}.Clean()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, web := range map[string]Web{"the defaults": Defaults().Web, "every choice made": chosen} {
+		text := web.Caddyfile()
+		_, block, found := strings.Cut(text, "\n\tlog {\n")
+		block, _, closed := strings.Cut(block, "\n\t}\n")
+		if !found || !closed {
+			t.Errorf("the Caddyfile generated from %s has no global log block:\n%s", name, text)
+			continue
+		}
+		if !strings.Contains(block, "\n\t\texclude http.log.error") {
+			t.Errorf("the global log block generated from %s does not hold the line \"exclude http.log.error\"; the block is:\n%s", name, block)
+		}
+		// A log directive in a site block would be an access log.
+		_, sites, _ := strings.Cut(text, "\n}\n")
+		if strings.Contains(sites, "\tlog") {
+			t.Errorf("a site block generated from %s holds a log directive, want none:\n%s", name, sites)
+		}
+	}
+}
+
 func TestWebCleanAndCaddyfile(t *testing.T) {
 	t.Parallel()
 	web, err := Web{
