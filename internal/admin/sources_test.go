@@ -116,6 +116,44 @@ func TestNamedNormalizesDisplayNameOrUsesFallback(t *testing.T) {
 	}
 }
 
+// The values that link a person's identities are stored whole or not at
+// all: a user principal name of up to 254 characters, and an earlier
+// subject of up to 255. A person of a site is keyed by the user principal
+// name, or without one by the directory's own identifier.
+func TestDirectoryLinkValuesAreKeptWholeOrDropped(t *testing.T) {
+	t.Parallel()
+	for _, n := range []int{254, 255} {
+		upn := strings.Repeat("u", n-len("@example.com")) + "@example.com"
+		want, key := upn, upn
+		if n > 254 {
+			want, key = "", store.SourceLDAP+":guid-1"
+		}
+		if got := known(auth.Person{Subject: "guid-1", Name: "Ada Lovelace", UPN: upn}, store.RoleHost).UPN; got != want {
+			t.Errorf("known with a user principal name of %d characters: stored a UPN of %d characters, want %d", n, len(got), len(want))
+		}
+		if got := sitePerson(store.SourceLDAP, auth.Person{Subject: "guid-1", Name: "Ada Lovelace", UPN: upn}); got.UPN != want || got.Key != key {
+			t.Errorf("sitePerson with a user principal name of %d characters: key of %d characters, UPN of %d characters; want %d and %d", n, len(got.Key), len(got.UPN), len(key), len(want))
+		}
+	}
+	for _, n := range []int{255, 256} {
+		was, want := strings.Repeat("w", n), strings.Repeat("w", n)
+		if n > 255 {
+			want = ""
+		}
+		if got := known(auth.Person{Subject: "guid-1", Name: "Ada Lovelace", Was: was}, store.RoleHost).Was; got != want {
+			t.Errorf("known with an earlier subject of %d characters: stored one of %d characters, want %d", n, len(got), len(want))
+		}
+	}
+	// The key is the user principal name in lower case, which is the same in
+	// both directories.
+	if got := sitePerson(store.SourceOIDC, auth.Person{Subject: "object-1", Name: "Ada Lovelace", UPN: "Ada@Example.com"}); got.Key != "ada@example.com" || got.UPN != "Ada@Example.com" || got.Entra != "object-1" {
+		t.Errorf("sitePerson for an Entra ID person with the UPN Ada@Example.com: %+v, want the key ada@example.com, the UPN as given and the object ID", got)
+	}
+	if got := sitePerson(store.SourceOIDC, auth.Person{Subject: "object-1", Name: "Ada Lovelace"}); got.Key != store.SourceOIDC+":object-1" || got.UPN != "" {
+		t.Errorf("sitePerson for a person without a user principal name: %+v, want the key %s:object-1 and no UPN", got, store.SourceOIDC)
+	}
+}
+
 func TestSourcesPage(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -129,9 +167,18 @@ func TestSourcesPage(t *testing.T) {
 
 	page := f.request("GET", "/admin/sources", session, nil).Body.String()
 	for _, want := range []string{`href="/admin/m365"`, "LDAPS (port 636, recommended)", `name="oidc_admins" value="` + adminGroup + `"`, `name="oidc_hosts" value="` + hostGroup + `"`,
-		`name="oidc_suggest_NYC" value=""`, `name="oidc_on" checked`, "Local accounts can always sign in and are matched first."} {
+		`name="oidc_suggest_NYC" value=""`, `name="oidc_on" checked`, "Local accounts can always sign in and are matched first.",
+		// No port is saved, so the field is empty and the default applies.
+		`name="ldap_port" value=""`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the /admin/sources page does not contain %q", want)
+		}
+	}
+	// The registration and the public address both exist, so the page asks
+	// for neither.
+	for _, notice := range []string{"Configure the app registration on the", "Configure the public address on the"} {
+		if strings.Contains(page, notice) {
+			t.Errorf("the /admin/sources page contains the notice %q although the registration and the public address are configured", notice)
 		}
 	}
 	if strings.Contains(page, "app registration is not configured") || strings.Contains(page, "The public address is not configured") || strings.Contains(page, `name="ldap_on" checked`) || strings.Contains(page, "in plain text") {
@@ -190,6 +237,13 @@ func TestSourcesPage(t *testing.T) {
 	}
 	if !strings.Contains(f.logs.String(), `"sources":"save","entra_id":true,"active_directory":true,"plain_ldap":false,"require_factor":false`) {
 		t.Errorf("the log does not record the save: %s", f.logs)
+	}
+	if !strings.Contains(f.logs.String(), `"changed":"authentication"`) {
+		t.Errorf("the log does not record the save as a settings change (\"changed\":\"authentication\"): %s", f.logs)
+	}
+	// No site has a suggestion group, so the result names none.
+	if strings.Contains(body, "Suggestion group members") {
+		t.Errorf("the result of a save without suggestion groups contains \"Suggestion group members\": %s", body)
 	}
 	// The files are accessible only to the service user, and no secret is
 	// stored where a database snapshot would include it.
@@ -549,13 +603,15 @@ func TestPlainLDAPIsAllowedWithWarning(t *testing.T) {
 	// uses 636 and plain LDAP uses 389. Nothing listens on either port here,
 	// so the save stores the settings and reports the connection failure.
 	form.Del("ldap_port")
-	if w := f.request("POST", "/admin/sources", session, form); w.Code != http.StatusBadGateway || f.sources.Settings().LDAP.Port != auth.PortLDAP {
-		t.Errorf("saving plain LDAP without a port: status %d, stored port %d, want 502 and port 389", w.Code, f.sources.Settings().LDAP.Port)
+	// The page shows a port only when it differs from the default.
+	const noPort = `name="ldap_port" value=""`
+	if w := f.request("POST", "/admin/sources", session, form); w.Code != http.StatusBadGateway || f.sources.Settings().LDAP.Port != auth.PortLDAP || !strings.Contains(w.Body.String(), noPort) {
+		t.Errorf("saving plain LDAP without a port: status %d, stored port %d, want 502, port 389 and an empty port field; body %s", w.Code, f.sources.Settings().LDAP.Port, w.Body)
 	}
 	form.Set("ldap_security", "ldaps")
 	form.Set("ldap_ca", mustAuthority(t))
-	if w := f.request("POST", "/admin/sources", session, form); w.Code != http.StatusBadGateway || f.sources.Settings().LDAP.Port != auth.PortLDAPS || strings.Contains(w.Body.String(), "in plain text") {
-		t.Errorf("saving LDAPS without a port: status %d, stored port %d, want 502, port 636 and no plain text warning", w.Code, f.sources.Settings().LDAP.Port)
+	if w := f.request("POST", "/admin/sources", session, form); w.Code != http.StatusBadGateway || f.sources.Settings().LDAP.Port != auth.PortLDAPS || strings.Contains(w.Body.String(), "in plain text") || !strings.Contains(w.Body.String(), noPort) {
+		t.Errorf("saving LDAPS without a port: status %d, stored port %d, want 502, port 636, an empty port field and no plain text warning; body %s", w.Code, f.sources.Settings().LDAP.Port, w.Body)
 	}
 }
 
@@ -729,8 +785,10 @@ func TestSecondaryLDAPServerFailover(t *testing.T) {
 	if w := f.post("hal", dirPass, ""); w.Code == http.StatusSeeOther {
 		t.Error("a directory sign-in succeeded while both servers are down")
 	}
-	if code, body := sync(); code != http.StatusBadGateway || !strings.Contains(body, "Active Directory sign-in is unavailable") {
-		t.Errorf("a sync while both servers are down: status %d, body %s, want 502 and \"Active Directory sign-in is unavailable\"", code, body)
+	// The directory as a whole failed, which the result says once: the two
+	// servers are not also reported one by one.
+	if code, body := sync(); code != http.StatusBadGateway || !strings.Contains(body, "Active Directory sign-in is unavailable") || strings.Contains(body, "Server 127.0.0.") {
+		t.Errorf("a sync while both servers are down: status %d, body %s, want 502, \"Active Directory sign-in is unavailable\" and no line for a single server", code, body)
 	}
 }
 
@@ -1310,7 +1368,13 @@ func TestDirectorySyncCombinesBothDirectories(t *testing.T) {
 	if got := suggested(); got != "Alan Turing; Dorothy Vaughan; Grace Hopper" {
 		t.Errorf("suggestions for NYC after a sync of two groups with more than 1000 members combined: %q, want the previous list", got)
 	}
+	// Exactly as many as a tablet suggests are accepted: the directory's
+	// group has Alan and Grace, and the tenant's group the others.
 	server.Set(entries...)
+	f.provider.Groups[nycGroup] = crowd[:store.MaxSuggested-2]
+	if code, body := sync(); code != http.StatusOK || !strings.Contains(body, fmt.Sprintf("Suggestion group members: NYC %d.", store.MaxSuggested)) {
+		t.Errorf("a sync of two suggestion groups with %d members combined: status %d, body %s, want 200 and that number of suggestion group members for NYC", store.MaxSuggested, code, body)
+	}
 	f.provider.Groups[nycGroup] = nyc
 
 	// Both fail, and the alert names both.
@@ -1336,6 +1400,63 @@ func TestDirectorySyncCombinesBothDirectories(t *testing.T) {
 	}
 	if code, body := sync(); code != http.StatusOK || !strings.Contains(body, entra) || strings.Contains(body, "Connected to Active Directory") {
 		t.Errorf("a sync with only Entra ID enabled: status %d, body %s, want 200, the Entra ID result and no \"Connected to Active Directory\"", code, body)
+	}
+}
+
+// A sync reads the suggestion group of each site in turn. A group that the
+// directory answered for but that cannot be used, because it has too many
+// members, does not stop the sync of the next site's group. A directory
+// that gave no usable answer is not asked again for the remaining sites.
+func TestDirectorySyncAfterOneSuggestionGroupFails(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	const (
+		nycGroup = "7e57ab1e-0000-4000-8000-0000000000c1"
+		stlGroup = "7e57ab1e-0000-4000-8000-0000000000c2"
+	)
+	alan, grace, katherine := oidctest.Person("alan@example.com", "Alan Turing"), oidctest.Person("grace@example.com", "Grace Hopper"), oidctest.Person("katherine@example.com", "Katherine Johnson")
+	f.provider.Groups[nycGroup], f.provider.Groups[stlGroup] = []oidctest.Member{alan}, []oidctest.Member{grace}
+	settings := f.sources.Settings()
+	settings.OIDC.Suggest = map[string]string{"NYC": nycGroup, "STL": stlGroup}
+	if err := f.sources.Save(settings, ""); err != nil {
+		t.Fatal(err)
+	}
+	suggested := func(site string) string {
+		t.Helper()
+		names, err := f.store.Suggestions(ctx, site)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(names, "; ")
+	}
+	if _, err := f.admin.ReadDirectory(ctx); err != nil || suggested("NYC") != "Alan Turing" || suggested("STL") != "Grace Hopper" {
+		t.Fatalf("the first sync: error %v, suggestions for NYC %q and for STL %q, want no error, Alan Turing and Grace Hopper", err, suggested("NYC"), suggested("STL"))
+	}
+
+	// The group of NYC, the first site, grows over the limit. The tenant
+	// still answers, so the group of STL is read, with its new member.
+	crowd := make([]oidctest.Member, auth.MaxPeople+1)
+	for i := range crowd {
+		crowd[i] = oidctest.Person(fmt.Sprintf("p%d@example.com", i), fmt.Sprintf("Person %04d", i))
+	}
+	f.provider.Groups[nycGroup], f.provider.Groups[stlGroup] = crowd, []oidctest.Member{grace, katherine}
+	if _, err := f.admin.ReadDirectory(ctx); !errors.Is(err, auth.ErrTooMany) || suggested("NYC") != "Alan Turing" || suggested("STL") != "Grace Hopper; Katherine Johnson" {
+		t.Errorf("a sync while the group of NYC is over the limit: error %v, suggestions for NYC %q and for STL %q, want auth.ErrTooMany, NYC unchanged and Katherine Johnson added for STL", err, suggested("NYC"), suggested("STL"))
+	}
+
+	// The tenant no longer has the group of NYC, which reaches the sync as a
+	// directory that is not available: after the two sign-in groups and that
+	// group, it asks the tenant nothing more, and STL keeps its names.
+	delete(f.provider.Groups, nycGroup)
+	f.provider.Groups[stlGroup] = []oidctest.Member{grace}
+	asked := f.provider.Asked("members")
+	_, err := f.admin.ReadDirectory(ctx)
+	if got := f.provider.Asked("members") - asked; !errors.Is(err, auth.ErrUnavailable) || got != 3 || suggested("STL") != "Grace Hopper; Katherine Johnson" {
+		t.Errorf("a sync after the group of NYC was deleted: error %v, %d member requests to the tenant, suggestions for STL %q; want auth.ErrUnavailable, 3 requests and STL unchanged", err, got, suggested("STL"))
+	}
+	if !slices.Contains(f.alerts.List(), web.DirectoryFailed) {
+		t.Errorf("alerts after the failed sync: %v, want web.DirectoryFailed", f.alerts.List())
 	}
 }
 

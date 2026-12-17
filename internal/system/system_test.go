@@ -88,8 +88,17 @@ func TestWebCleanAndCaddyfile(t *testing.T) {
 			t.Errorf("Web.Clean: want a problem containing \"%s\", got %v", want, err)
 		}
 	}
-	// Only valid names can appear in the configuration.
-	for _, name := range []string{"a b", "a.example {", "a.example\nabort", "https://a.example", "a.example/x", "*.example.com", "::1", "a_b.example", "{$HOME}", "a.example;"} {
+	// Exactly MaxNames names are still accepted.
+	most := base
+	for i := range MaxNames {
+		most.Names = append(most.Names, string(rune('a'+i))+".example")
+	}
+	if cleaned, err := most.Clean(); err != nil || len(cleaned.Names) != MaxNames {
+		t.Errorf("Web.Clean with %d names: %d names and the error %v; want all %d names and no error", MaxNames, len(cleaned.Names), err, MaxNames)
+	}
+	// Only valid names can appear in the configuration. An IPv4 address
+	// written in the IPv6 form contains colons, so it is not one.
+	for _, name := range []string{"a b", "a.example {", "a.example\nabort", "https://a.example", "a.example/x", "*.example.com", "::1", "::ffff:192.0.2.5", "a_b.example", "{$HOME}", "a.example;"} {
 		w := base
 		w.Names = []string{name}
 		if _, err := w.Clean(); !strings.Contains(problem(err), "Invalid hostname or IPv4 address") {
@@ -140,6 +149,13 @@ func TestUpdateScheduleDueNextAndClean(t *testing.T) {
 	} {
 		if _, err := updates.Clean(); !strings.Contains(problem(err), want) {
 			t.Errorf("Updates.Clean: want a problem containing \"%s\", got %v", want, err)
+		}
+	}
+	// The start time is an hour of the day, from 0 to 23.
+	for hour, want := range map[int]bool{-1: false, 0: true, 23: true, 24: false} {
+		_, err := Updates{Automatic: true, Hour: hour, Days: []string{"mon"}}.Clean()
+		if (err == nil) != want || err != nil && !strings.Contains(problem(err), "Invalid start time") {
+			t.Errorf("Updates.Clean with the hour %d: error %v; want no error for an hour from 0 to 23, and the problem \"Invalid start time\" for any other", hour, err)
 		}
 	}
 }
@@ -205,10 +221,23 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 	if strings.Contains(string(text), "version") {
 		t.Errorf("the request file contains \"version\", want no version field:\n%s", text)
 	}
-	for _, bad := range []string{`{"serial":1,"web":{"groups":["x25519"],"extra":true}}`, `{"serial":1,"shell":"rm"}`, `{"serial":-1}`, `{"version":-1,"serial":1,"web":{"groups":["x25519"]}}`, `{"serial":1,"update_now":2,"web":{"groups":["x25519"]}}`, `{"serial":1,"check":2,"web":{"groups":["x25519"]}}`, `nothing`, `{"serial":1}{"serial":2}`, `{"serial":1}}`} {
+	for _, bad := range []string{`{"serial":1,"web":{"groups":["x25519"],"extra":true}}`, `{"serial":1,"shell":"rm"}`, `{"serial":-1}`, `{"version":-1,"serial":1,"web":{"groups":["x25519"]}}`, `{"serial":1,"update_now":2,"web":{"groups":["x25519"]}}`, `{"serial":1,"check":2,"web":{"groups":["x25519"]}}`, `nothing`, `{"serial":1}{"serial":2}`, `{"serial":1}}`,
+		`{"serial":-1,"web":{"groups":["x25519"]}}`, `{"serial":1,"update_now":-1,"web":{"groups":["x25519"]}}`, `{"serial":1,"check":-1,"web":{"groups":["x25519"]}}`} {
 		if _, err := ReadRequest([]byte(bad)); err == nil {
 			t.Errorf("ReadRequest accepted the invalid request %s", bad)
 		}
+	}
+	// The same request with its serial numbers in order is accepted, so each
+	// request above is rejected for its numbers and not for its other fields.
+	if _, err := ReadRequest([]byte(`{"serial":1,"update_now":1,"check":1,"web":{"groups":["x25519"]}}`)); err != nil {
+		t.Errorf("ReadRequest rejected a request with the serial 1 and an update run and a check requested at 1: %v", err)
+	}
+	// Clean itself rejects a format this release does not know, for a caller
+	// that did not read the request with ReadRequest.
+	later := Defaults()
+	later.Version = Format + 1
+	if _, err := later.Clean(); problem(err) == "" {
+		t.Errorf("Request.Clean of the defaults with the format version %d: error %v, want a Problem", later.Version, err)
 	}
 	// A request from before the delay was configurable keeps the 30 minutes
 	// every scheduled run had, and one that sets a delay of 0 has none.
@@ -298,6 +327,18 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 	if _, _, ok := desk.Pending(); ok || desk.DropPending() != nil {
 		t.Error("after DropPending, Pending still returned a signing request, or a second DropPending returned an error")
 	}
+	// A signing request that cannot be deleted is reported. Here the name of
+	// its key belongs to a folder that is not empty.
+	blocked := filepath.Join(folder, "data", Folder, PendingKey)
+	if err := os.MkdirAll(filepath.Join(blocked, "kept"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := desk.DropPending(); err == nil {
+		t.Error("DropPending returned no error although the key's name belongs to a folder that is not empty")
+	}
+	if err := os.RemoveAll(blocked); err != nil {
+		t.Fatal(err)
+	}
 
 	// Root's response files.
 	certificate, _, _ := bundle.PEM()
@@ -376,6 +417,15 @@ func TestProgressReportsUpdateRunState(t *testing.T) {
 	if p := desk.Progress(now); !p.Busy || !p.Starting {
 		t.Error("a run that started 3 seconds ago is not reported as busy and starting")
 	}
+	// A run has ten seconds to write its first line.
+	answer(now.Add(-9 * time.Second))
+	if p := desk.Progress(now); !p.Busy || !p.Starting {
+		t.Errorf("Progress of a run that started 9 seconds ago and wrote no output: %+v; want busy and starting", p)
+	}
+	answer(now.Add(-10 * time.Second))
+	if p := desk.Progress(now); p.Busy || p.Starting {
+		t.Errorf("Progress of a run that started 10 seconds ago and wrote no output: %+v; want neither busy nor starting", p)
+	}
 	answer(now.Add(-time.Minute))
 	if desk.Progress(now).Busy {
 		t.Error("a run that started a minute ago and wrote no output is reported as busy")
@@ -410,6 +460,24 @@ func TestProgressReportsUpdateRunState(t *testing.T) {
 	if p := desk.Progress(now); p.Busy || p.Output == "" {
 		t.Errorf("Progress of a run that wrote nothing for longer than Silence and has no final line: %+v; want not busy, with its output", p)
 	}
+	// Output of exactly MaxFile bytes is shown whole, from its first line.
+	const first, last = "12:00:01 Fetching the repository\n", "\n12:00:09 Update completed\n"
+	output(first+strings.Repeat("x", MaxFile-len(first)-len(last))+last, time.Second)
+	if p := desk.Progress(now); p.Busy || len(p.Output) != MaxFile-1 || !strings.HasPrefix(p.Output, first) {
+		t.Errorf("Progress of a run with exactly MaxFile bytes of output: busy %v, output of %d bytes; want not busy, and all of the output but its last line break, starting at its first line", p.Busy, len(p.Output))
+	}
+	// A run that started before its output was last written counts as
+	// running until that is Silence ago.
+	answer(now.Add(-Silence - time.Minute))
+	output("12:00:01 Fetching the repository\n", Silence-time.Second)
+	if p := desk.Progress(now); !p.Busy || p.Starting || p.Output == "" {
+		t.Errorf("Progress of a run that last wrote a second less than Silence ago and has no final line: %+v; want busy, not starting, with its output", p)
+	}
+	output("12:00:01 Fetching the repository\n", Silence)
+	if p := desk.Progress(now); p.Busy || p.Output == "" {
+		t.Errorf("Progress of a run that last wrote exactly Silence ago and has no final line: %+v; want not busy, with its output", p)
+	}
+	answer(now.Add(-time.Minute))
 	// Requested again: the next run is starting, and the previous run's
 	// output is not shown as its own.
 	output("12:00:01 Fetching the repository\n12:00:09 Update completed\n", time.Second)

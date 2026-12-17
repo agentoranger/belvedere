@@ -336,6 +336,10 @@ func TestRunDoesNotFollowLinksInServiceFolder(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(folder, system.Offered)); err == nil || !strings.Contains(b.desk.Status().Problem, "Certificate rejected") {
 		t.Errorf("status after a named pipe in place of the offered file: %+v; want the pipe removed and a problem that contains \"Certificate rejected\"", b.desk.Status())
 	}
+	// The pipe is rejected for what it is, and nothing is read from it.
+	if problem := b.desk.Status().Problem; !strings.Contains(problem, "not a file") {
+		t.Errorf("the problem in the status after a named pipe in place of the offered file is %q, want one that contains \"not a file\"", problem)
+	}
 
 	// A symbolic link instead of the folder: root deletes nothing through
 	// it.
@@ -444,6 +448,61 @@ func TestUpdateRunStartsOnScheduleAndOnRequest(t *testing.T) {
 	}
 	if ran := b.run(later.Add(5 * time.Minute)); ran != "started visitor-update --now" {
 		t.Errorf("the run after the first Update now request since the request file was deleted ran %q, want \"started visitor-update --now\"", ran)
+	}
+}
+
+// The first run counts the day's scheduled run as started when it runs in
+// the scheduled hour itself, so an installation does not update in the
+// minutes after this code first runs on it. The next day's run starts.
+func TestFirstRunInScheduledHourStartsNoRun(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	night := time.Date(2026, 12, 11, 2, 0, 0, 0, time.UTC)
+	if ran := b.run(night); ran != "" {
+		t.Errorf("the first run, at the scheduled hour, ran %q, want no program", ran)
+	}
+	if ran := b.run(night.Add(time.Minute)); ran != "" {
+		t.Errorf("the run one minute after a first run at the scheduled hour ran %q, want no program", ran)
+	}
+	if ran := b.run(night.AddDate(0, 0, 1)); ran != "started visitor-update --scheduled 30" {
+		t.Errorf("the run at the scheduled hour of the next day ran %q, want \"started visitor-update --scheduled 30\"", ran)
+	}
+}
+
+// A file the service hands over may be as large as system.MaxFile, and no
+// larger.
+func TestRequestFileSizeLimit(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.run(noon)
+	web := system.Defaults().Web
+	web.TLS12 = true
+	if err := b.desk.SaveWeb(web); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(b.paths.Data, system.Folder, system.RequestFile)
+	request := b.read(path)
+	// Line breaks after a request change nothing but the size of its file.
+	b.write(path, request+strings.Repeat("\n", system.MaxFile-len(request)))
+	b.run(noon.Add(time.Minute))
+	if status := b.desk.Status(); status.Serial != 1 || status.Problem != "" || !strings.Contains(b.config(), "tls1.2") {
+		t.Errorf("status after a request file of exactly system.MaxFile bytes: %+v; want serial 1, no problem and TLS 1.2 in the Caddyfile", status)
+	}
+	b.write(path, request+strings.Repeat("\n", system.MaxFile+1-len(request)))
+	b.run(noon.Add(2 * time.Minute))
+	if status := b.desk.Status(); !strings.Contains(status.Problem, "too large") {
+		t.Errorf("status after a request file of system.MaxFile+1 bytes: %+v, want a problem that contains \"too large\"", status)
+	}
+}
+
+// What Caddy says about a rejected configuration is shown on a page, so a
+// long last line is cut to 400 bytes.
+func TestLastLineKeepsAtMost400Bytes(t *testing.T) {
+	t.Parallel()
+	for n, want := range map[int]int{1: 1, 400: 400, 401: 400, 900: 400} {
+		if got := lastLine("an earlier line\n" + strings.Repeat("x", n) + "\n"); got != strings.Repeat("x", want) {
+			t.Errorf("lastLine of output whose last line has %d bytes returned %d bytes, want the first %d bytes of that line", n, len(got), want)
+		}
 	}
 }
 
@@ -635,6 +694,16 @@ func TestZoneNameReadsLocaltimeLink(t *testing.T) {
 	}
 	if got := zoneName(); got != "UTC" {
 		t.Errorf("zone name for a link to a zone that does not exist: %s, want UTC", got)
+	}
+	// A link that does not lead into a zoneinfo folder names no zone.
+	if err := os.Remove(localtime); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/etc/zones/America/Chicago", localtime); err != nil {
+		t.Fatal(err)
+	}
+	if got := zoneName(); got != "UTC" {
+		t.Errorf("zone name for a link that does not lead into a zoneinfo folder: %q, want UTC", got)
 	}
 }
 

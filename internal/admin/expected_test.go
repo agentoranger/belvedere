@@ -125,8 +125,11 @@ func TestHostRegistersExpectedGuestsAtOwnSitesOnly(t *testing.T) {
 		!strings.Contains(body, `min="`+f.day(0)+`" max="`+f.day(90)+`" value="`+f.day(0)+`"`) || !strings.Contains(body, "No expected guests.") {
 		t.Fatalf("GET /admin/expected as a Host of NYC: status %d, body %s; want 200, only the NYC site, the Host as the person visited, dates from today to 90 days ahead, and \"No expected guests.\"", page.Code, body)
 	}
-	if page := f.request("GET", "/admin/expected", f.as("nowhere"), nil); page.Code != http.StatusOK || strings.Contains(page.Body.String(), "<form method=\"post\" action=\"/admin/expected\"") {
-		t.Errorf("GET /admin/expected as a Host without a site: status %d; want 200 and no registration form", page.Code)
+	// A Host without a site is told that no site is assigned to them, not
+	// that an Administrator has yet to add one.
+	if page := f.request("GET", "/admin/expected", f.as("nowhere"), nil); page.Code != http.StatusOK || strings.Contains(page.Body.String(), "<form method=\"post\" action=\"/admin/expected\"") ||
+		!strings.Contains(page.Body.String(), "No sites are assigned to your account.") || strings.Contains(page.Body.String(), "No sites configured.") {
+		t.Errorf("GET /admin/expected as a Host without a site: status %d, body %s; want 200, no registration form, \"No sites are assigned to your account.\" and not \"No sites configured.\"", page.Code, page.Body)
 	}
 
 	w := f.request("POST", "/admin/expected", here, guest("NYC", f.day(0), "  Ada   Lovelace "))
@@ -259,6 +262,16 @@ func TestStaffCheckOutClosesVisit(t *testing.T) {
 	if !strings.Contains(page, "Closed by staff") || strings.Contains(page, `action="`+close+`"`) || strings.Contains(page, "Checked out") {
 		t.Errorf("the Visit Record page after the staff check-out must show \"Closed by staff\", no check-out form and no \"Checked out\": %s", page)
 	}
+	// The list of events names the kiosk of the check-in, and no kiosk for
+	// the event that staff added.
+	for _, event := range []string{
+		"<td>Checked in; agreed to the NDA</td><td>Dec 10, 2026, 12:00:00 PM EST</td><td>Kiosk 1</td>",
+		"<td>Closed by staff (guest left without checking out)</td><td>Dec 10, 2026, 12:10:00 PM EST</td><td></td>",
+	} {
+		if !strings.Contains(page, event) {
+			t.Errorf("the Visit Record page after the staff check-out lacks the event row %s: %s", event, page)
+		}
+	}
 	for _, path := range []string{"/admin/visits", "/admin/export.csv"} {
 		if body := f.request("GET", path, here, nil).Body.String(); !strings.Contains(body, "Closed by staff") || strings.Contains(body, "Checked out") {
 			t.Errorf("GET %s after the staff check-out must show \"Closed by staff\" and not \"Checked out\": %s", path, body)
@@ -378,6 +391,16 @@ func TestExpectedGuestHostMatchesSitePeople(t *testing.T) {
 	form.Set("host", "Eve Elsewhere")
 	if w := f.request("POST", "/admin/expected", both, form); w.Code != http.StatusOK {
 		t.Errorf("entering a person of another site by name only: status %d, want 200", w.Code)
+	}
+	// A person listed at both sites is a person of the selected site, and is
+	// accepted as the list shows them.
+	if err := f.store.SetSitePeople(ctx, "STL", []store.Person{{Key: "ldap:guid-grace", Name: "Grace Hopper", Mail: "grace@example.com"}}); err != nil {
+		t.Fatal(err)
+	}
+	form.Set("name", "Ida Lupino")
+	form.Set("host", "Grace Hopper (grace@example.com)")
+	if w := f.request("POST", "/admin/expected", both, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Guest registered.`) {
+		t.Errorf("entering a person who is listed at both sites, as the datalist offers them: status %d, body %s; want 200 and the status \"Guest registered.\"", w.Code, w.Body)
 	}
 	list, err := f.store.ExpectedGuests(ctx, nil)
 	if err != nil {

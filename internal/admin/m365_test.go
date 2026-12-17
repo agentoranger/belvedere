@@ -5,12 +5,14 @@ import (
 	"bytes"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/m365"
@@ -110,8 +112,8 @@ func TestM365SetupOnNewInstallation(t *testing.T) {
 	if stored := f.m365.Settings(); stored != want {
 		t.Errorf("the saved registration: %+v, want the form's values, normalized", stored)
 	}
-	if !strings.Contains(f.logs.String(), `"m365":"save","cloud":"other"`) {
-		t.Errorf("the log does not record the save: %s", f.logs)
+	if !strings.Contains(f.logs.String(), `"m365":"save","cloud":"other"`) || !strings.Contains(f.logs.String(), `"changed":"microsoft 365"`) {
+		t.Errorf("the log does not record the save with \"m365\":\"save\",\"cloud\":\"other\" and \"changed\":\"microsoft 365\": %s", f.logs)
 	}
 
 	// The service generates the certificate. Until it is uploaded to the
@@ -137,6 +139,9 @@ func TestM365SetupOnNewInstallation(t *testing.T) {
 	if w.Code != http.StatusOK || !bytes.HasPrefix(certificate, []byte("-----BEGIN CERTIFICATE-----\n")) || bytes.Contains(certificate, []byte("KEY")) ||
 		w.Header().Get("Content-Disposition") != `attachment; filename="belvedere-microsoft365.cer"` || !bytes.Contains(key, certificate) {
 		t.Fatalf("GET /admin/m365/certificate.cer: status %d, Content-Disposition %q, want 200 and the certificate of the key file without a private key; body\n%s", w.Code, w.Header().Get("Content-Disposition"), certificate)
+	}
+	if got := w.Header().Get("Content-Type"); got != "application/x-pem-file" {
+		t.Errorf("GET /admin/m365/certificate.cer: Content-Type %q, want application/x-pem-file", got)
 	}
 	f.registers(certificate)
 	w = f.request("POST", "/admin/m365/check", session, url.Values{})
@@ -339,8 +344,12 @@ func TestCertificateRenewalSwitchesAfterFirstToken(t *testing.T) {
 	// A new pending certificate, uploaded beside the first, replaces it at
 	// the next connection test. The first can then be removed from the
 	// registration.
-	if code, body := post("/admin/m365/certificate"); code != http.StatusOK {
-		t.Fatalf("generating a second pending certificate: status %d, body %s; want 200", code, body)
+	// Generating a key takes a moment, so the route gets five minutes for
+	// its response.
+	began := time.Now()
+	if w := f.patiently("POST", "/admin/m365/certificate", session, url.Values{}); w.Code != http.StatusOK || !w.extended(began) {
+		t.Fatalf("generating a second pending certificate: status %d, read deadline %s after the request, write deadline %s after the request, body %s; want 200 and both deadlines %s after the request",
+			w.Code, w.read.Sub(began).Round(time.Second), w.write.Sub(began).Round(time.Second), w.Body, patient)
 	}
 	next = download()
 	f.registers(first, next)
@@ -359,7 +368,7 @@ func TestCertificateRenewalSwitchesAfterFirstToken(t *testing.T) {
 		t.Errorf("connection test after the first certificate was removed from the app registration: status %d, want 200; body %s", code, body)
 	}
 	f.signIn()
-	for _, action := range []string{`"m365":"certificate"`, `"m365":"discard the next certificate"`} {
+	for _, action := range []string{`"m365":"certificate"`, `"m365":"discard the next certificate"`, `"changed":"microsoft 365 certificate"`, `"changed":"microsoft 365 certificate discarded"`} {
 		if !strings.Contains(f.logs.String(), action) {
 			t.Errorf("the log does not record %s", action)
 		}
@@ -443,5 +452,41 @@ func TestTeamsAppPackageDownload(t *testing.T) {
 	without.Set("teams", "teams.example.com")
 	if w = g.request("POST", "/admin/m365", session, without); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Teams endpoint must be an https:// URL.") {
 		t.Errorf("saving a Teams endpoint that is not an https:// URL: status %d, want 400 with \"Teams endpoint must be an https:// URL.\"; body %s", w.Code, w.Body)
+	}
+}
+
+// A token that does not list the registration's permissions shows only that
+// the registration was accepted. The page says so, and lists what is
+// required instead of reporting permissions as missing.
+func TestM365PageWhenTokenDoesNotListPermissions(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.local("boss", store.RoleAdministrator)
+	session := f.as("boss")
+	const unlisted = "The access token did not list the granted permissions."
+	w := f.request("POST", "/admin/m365/check", session, url.Values{})
+	if body := w.Body.String(); w.Code != http.StatusOK || strings.Count(body, "<td>Granted</td>") != 2 || strings.Contains(body, unlisted) {
+		t.Fatalf("connection test with a token that lists the permissions: status %d, body %s; want 200, 2 permissions Granted and no notice %q", w.Code, body, unlisted)
+	}
+
+	// A sign-in endpoint that issues a token no one can read as a list of
+	// permissions. The service's client trusts every test server.
+	opaque := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"access_token":"an-opaque-token","token_type":"Bearer","expires_in":3599}`)
+	}))
+	t.Cleanup(opaque.Close)
+	now := f.m365.Settings()
+	now.Login = opaque.URL
+	if err := f.m365.Save(now); err != nil {
+		t.Fatal(err)
+	}
+	w = f.request("POST", "/admin/m365/check", session, url.Values{})
+	body := w.Body.String()
+	if w.Code != http.StatusOK || !strings.Contains(body, "Connection succeeded.") || !strings.Contains(body, "Last verified:") || !strings.Contains(body, unlisted) {
+		t.Errorf("connection test with a token that does not list the permissions: status %d, body %s; want 200, \"Connection succeeded.\", \"Last verified:\" and the notice %q", w.Code, body, unlisted)
+	}
+	if strings.Count(body, "<td>Required</td>") != 2 || strings.Contains(body, `class="tag off">Missing</span>`) || strings.Contains(body, "<td>Granted") {
+		t.Errorf("the permissions after a token that does not list them: want 2 as Required, none as Missing and none as Granted; body %s", body)
 	}
 }

@@ -47,10 +47,11 @@ func TestSitesKeepOrderAndRemoveSiteRequiresNoKiosk(t *testing.T) {
 	}
 
 	// A site with a tablet cannot be removed until the tablet is revoked. Its
-	// visits stay in the record after the removal. The visit that was still
+	// visits stay in the record after the removal. Every visit that was still
 	// open is closed by the system at the time of the removal, because the
 	// midnight close would never reach it.
 	f.checkIn(t, 1, "Jane Doe", t0)
+	f.checkIn(t, 2, "John Roe", t0)
 	if err := f.RemoveSite(ctx, "NYC", t0); !errors.Is(err, ErrInUse) {
 		t.Errorf("removing a site with an enrolled kiosk: error %v, want ErrInUse", err)
 	}
@@ -63,9 +64,14 @@ func TestSitesKeepOrderAndRemoveSiteRequiresNoKiosk(t *testing.T) {
 	if err := f.RemoveSite(ctx, "NYC", t0); !errors.Is(err, ErrNotFound) {
 		t.Errorf("removing a site that was already removed: error %v, want ErrNotFound", err)
 	}
-	if visits, err := f.Visits(ctx, Filter{Site: "NYC"}); err != nil || len(visits) != 1 ||
-		visits[0].State != StateClosedBySystem || !visits[0].Ended.Equal(t0.Add(time.Hour)) {
-		t.Errorf("visits of the removed site NYC: %v, error %v, want 1 visit, closed by the system at the time of the removal", visits, err)
+	visits, err := f.Visits(ctx, Filter{Site: "NYC"})
+	if err != nil || len(visits) != 2 {
+		t.Errorf("visits of the removed site NYC: %v, error %v, want 2 visits", visits, err)
+	}
+	for _, v := range visits {
+		if v.State != StateClosedBySystem || !v.Ended.Equal(t0.Add(time.Hour)) {
+			t.Errorf("visit %s of the removed site NYC: state %s, ended %s, want it closed by the system at the time of the removal", v.ID, v.State, v.Ended)
+		}
 	}
 	if report := f.verify(t, nil); !report.OK() {
 		t.Errorf("Verify of the record after a site was removed: report %+v, want OK", report)

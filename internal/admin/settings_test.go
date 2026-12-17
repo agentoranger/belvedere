@@ -3,6 +3,7 @@ package admin
 import (
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -20,10 +21,25 @@ func TestSites(t *testing.T) {
 		return w.Code, w.Body.String()
 	}
 
+	// A revoked kiosk no longer counts as one of its site's kiosks.
+	old, _, err := f.store.CreateKiosk(t.Context(), "NYC", "Old tablet", f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.RevokeKiosk(t.Context(), old.ID, f.now); err != nil {
+		t.Fatal(err)
+	}
+
 	page := f.request("GET", "/admin/sites", session, nil).Body.String()
 	for _, want := range []string{`<strong>NYC</strong> <span class="note">Primary</span>`, `<strong>STL</strong>`, `value="America/Chicago"`, `<option value="Europe/London">`, "Thu 12:00 PM EST"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the Sites page does not contain %s", want)
+		}
+	}
+	// Each site's row shows its local time, then the number of its kiosks.
+	for site, row := range map[string]string{"NYC": `<td>Thu 12:00 PM EST</td>\s*<td>1</td>`, "STL": `<td>Thu 11:00 AM CST</td>\s*<td>0</td>`} {
+		if !regexp.MustCompile(row).MatchString(page) {
+			t.Errorf("the Sites page does not show the row %s for %s, with one kiosk that is not revoked at NYC and none at STL: %s", row, site, page)
 		}
 	}
 
@@ -97,6 +113,9 @@ func TestSites(t *testing.T) {
 	if _, ok := f.settings.Get().Site("STL"); ok {
 		t.Error("the removed site STL is still in the settings")
 	}
+	if !strings.Contains(f.logs.String(), `"changed":"site STL removed"`) {
+		t.Errorf("the log lacks \"changed\":\"site STL removed\": %s", f.logs)
+	}
 	if user, err := f.store.User(t.Context(), there.ID); err != nil || user.Allows("STL") {
 		t.Errorf("the Host of the removed site: %+v, error %v; want no assignment to STL", user, err)
 	}
@@ -131,6 +150,9 @@ func TestSettings(t *testing.T) {
 	if now.Look == look {
 		t.Error("the look name did not change when the organization name changed, so a tablet would not reload its page")
 	}
+	if !strings.Contains(f.logs.String(), `"changed":"settings"`) {
+		t.Errorf("the log lacks \"changed\":\"settings\": %s", f.logs)
+	}
 	// The restore and reset confirmations ask for the new host name.
 	if backups := f.request("GET", "/admin/backup", session, nil).Body.String(); !strings.Contains(backups, "<code>desk.example.com</code>") {
 		t.Error("/admin/backup does not show the new host name desk.example.com for its confirmations")
@@ -160,8 +182,8 @@ func TestSettings(t *testing.T) {
 	// Clearing the fields returns each setting to unset, and every page an
 	// Administrator sees explains the effect. A Host does not see the
 	// message.
-	if w := f.request("POST", "/admin/settings", session, url.Values{}); w.Code != http.StatusOK {
-		t.Errorf("saving an empty settings form: status %d, want 200", w.Code)
+	if w := f.request("POST", "/admin/settings", session, url.Values{}); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `name="retention" value=""`) {
+		t.Errorf("saving an empty settings form: status %d, body %s; want 200 and an empty retention field", w.Code, w.Body)
 	}
 	if now := f.settings.Get(); now.Organization != "" || now.Address != nil || now.Retention != 0 {
 		t.Errorf("the settings after the empty form: %+v; want no organization, no address and no retention period", now)
@@ -221,6 +243,10 @@ func TestAppearance(t *testing.T) {
 	f.request("POST", "/admin/appearance", session, url.Values{"preset": {"Teal"}})
 	if now := f.settings.Get(); now.Mode != web.ModeDark || now.Theme != web.Presets[1].Theme {
 		t.Errorf("after the preset theme Teal was selected: mode %s, theme %+v; want the mode dark and the Teal theme", now.Mode, now.Theme)
+	}
+	// The first preset of the list can be selected like any other.
+	if w := f.request("POST", "/admin/appearance", session, url.Values{"preset": {web.Presets[0].Name}}); w.Code != http.StatusOK || f.settings.Get().Theme != web.Presets[0].Theme {
+		t.Errorf("selecting the first preset theme, %s: status %d, theme %+v; want 200 and the preset's theme", web.Presets[0].Name, w.Code, f.settings.Get().Theme)
 	}
 
 	own := url.Values{"corners": {"square"}, "icons": {"mono"}, "tint": {"30"},

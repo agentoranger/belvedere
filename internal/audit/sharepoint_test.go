@@ -1,13 +1,19 @@
 package audit
 
 import (
+	"bytes"
+	"context"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -47,6 +53,9 @@ type fixture struct {
 	// service log.
 	failing bool
 	logs    *strings.Builder
+	// made holds the body of each request that created a list item.
+	mu   sync.Mutex
+	made []string
 }
 
 // listed builds the fixture. If registered is true, the registration is
@@ -82,7 +91,23 @@ func listed(t *testing.T, registered bool) *fixture {
 	}
 	f.site = &oidctest.Site{Host: "example.sharepoint.com", Path: "/sites/desk", Grant: "write", Lists: []*oidctest.SiteList{f.list}}
 	f.provider.Sites = []*oidctest.Site{f.site}
-	idp := httptest.NewTLSServer(f.provider.Handler())
+	// The stand-in does not keep an empty column of a new item, so the
+	// request that creates an item is kept here as it was sent.
+	stand := f.provider.Handler()
+	idp := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/items") {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			f.mu.Lock()
+			f.made = append(f.made, string(body))
+			f.mu.Unlock()
+		}
+		stand.ServeHTTP(w, r)
+	}))
 	t.Cleanup(idp.Close)
 	f.provider.Base = idp.URL
 	if registered {
@@ -131,9 +156,9 @@ func (f *fixture) open() *Service {
 	return s
 }
 
-// id is a valid version 4 UUID that ends in a digit.
+// id is a valid version 4 UUID that ends in the number.
 func id(n int) string {
-	return "3f2b8c1e-5d4a-4f6b-9a7c-00000000000" + strconv.Itoa(n)
+	return fmt.Sprintf("3f2b8c1e-5d4a-4f6b-9a7c-%012d", n)
 }
 
 // checkIn checks in a guest at the fixture's current time.
@@ -160,6 +185,14 @@ func (f *fixture) on() {
 	if err := f.audit.Save(f.t.Context(), Settings{SharePoint: SharePoint{On: true, Site: desk, List: "Visitor Log"}}); err != nil {
 		f.t.Fatal(err)
 	}
+}
+
+// creations returns the bodies of the requests that created list items, in
+// order.
+func (f *fixture) creations() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.made...)
 }
 
 // item returns the list item of a visit, or nil if there is none.
@@ -206,6 +239,11 @@ func TestSharePointListFollowsEveryVisit(t *testing.T) {
 	}
 	if len(got) != len(want) {
 		t.Errorf("the item has more or fewer columns than expected: %+v", got)
+	}
+	// The new item of an open visit does not name the column for the end
+	// time: it has no value for it, and nothing to clear.
+	if made := f.creations(); len(made) != 1 || !strings.Contains(made[0], id(2)) || strings.Contains(made[0], "VisitEnded") {
+		t.Errorf("requests that created the item of an open visit: %v, want one request with the visit ID and without the column VisitEnded", made)
 	}
 
 	// A run with no new changes sends no request to SharePoint.
@@ -306,6 +344,13 @@ func TestSharePointListFollowsEveryVisit(t *testing.T) {
 	f.follow()
 	if f.item(6) == nil {
 		t.Error("the visit checked in after the restore has no item")
+	}
+	// Skip reports a record that it cannot read, so that its caller does
+	// not take the position as cleared.
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := f.audit.Skip(gone); err == nil {
+		t.Error("Skip with a cancelled context returned no error")
 	}
 }
 
@@ -424,6 +469,11 @@ func TestSaveValidatesSharePointList(t *testing.T) {
 			t.Errorf("saving SharePoint settings with %s: error %v, want the page's validation message for it", name, err)
 		}
 	}
+	// The page shows its own message, and the log has Microsoft's response.
+	if logs := f.logs.String(); !strings.Contains(logs, `"level":"WARN"`) || !strings.Contains(logs, "list in SharePoint was not found") ||
+		!strings.Contains(logs, `"sharepoint_error":"Microsoft returned 403 accessDenied"`) {
+		t.Errorf("the log after saves that did not find the list: %s, want WARN lines that the list was not found, one of them with the sharepoint_error \"Microsoft returned 403 accessDenied\"", logs)
+	}
 	// A column of the wrong type is reported with its required type.
 	err := f.audit.Save(ctx, Settings{SharePoint: SharePoint{On: true, Site: desk, List: "Guests"}})
 	if problem, is := errors.AsType[Problem](err); !is || !strings.Contains(string(problem), "VisitEnded (wrong type, must be Date and time)") || strings.Contains(string(problem), "VisitSite") {
@@ -447,6 +497,10 @@ func TestSaveValidatesSharePointList(t *testing.T) {
 	if err := f.audit.Save(ctx, Settings{SharePoint: SharePoint{Site: " " + desk + " "}}); err != nil || f.audit.Settings().SharePoint != (SharePoint{Site: desk}) {
 		t.Fatalf("saving incomplete settings while the visitor log is off: stored %+v, error %v; want only the trimmed site URL", f.audit.Settings(), err)
 	}
+	// No position in the record is stored while the visitor log is off.
+	if kept, err := f.store.Kept(ctx, "audit_sharepoint"); err != nil || kept != "" {
+		t.Errorf("the list's stored position after a save that leaves the visitor log off: %q, error %v; want \"\"", kept, err)
+	}
 	f.on()
 	stored := f.audit.Settings()
 	if found := stored.SharePoint.Found; found.Site != f.site.ID() || found.ID == "" || !stored.SharePoint.On {
@@ -464,6 +518,20 @@ func TestSaveValidatesSharePointList(t *testing.T) {
 		t.Errorf("saving a change to the syslog settings only: settings %+v, error %v; want the stored settings unchanged and no request to SharePoint", f.audit.Settings(), err)
 	}
 	f.provider.Down = false
+	// A save that names another list looks that list up, also while the
+	// visitor log is on, and stores nothing if the list is not found.
+	for name, c := range map[string]struct {
+		to   SharePoint
+		want string
+	}{
+		"another list on the same site":      {SharePoint{On: true, Site: desk, List: "Visitors"}, "SharePoint: Site or list not found."},
+		"the same list name on another site": {SharePoint{On: true, Site: "https://example.sharepoint.com/sites/hr", List: "Visitor Log"}, "SharePoint: Access denied (403 accessDenied)."},
+	} {
+		err := f.audit.Save(ctx, Settings{Syslog: stored.Syslog, SharePoint: c.to})
+		if problem, is := errors.AsType[Problem](err); !is || !strings.HasPrefix(string(problem), c.want) || f.audit.Settings() != stored {
+			t.Errorf("saving %s while the visitor log is on: settings %+v, error %v; want the page's message that it was not found, and the stored settings unchanged", name, f.audit.Settings(), err)
+		}
+	}
 
 	// Find looks up the list again on request: it reports the current
 	// problem, and finds a list that was recreated under the same name.
@@ -485,6 +553,14 @@ func TestSaveValidatesSharePointList(t *testing.T) {
 	if err := f.audit.Find(ctx); err != nil {
 		t.Errorf("Find with another list on the site: %v", err)
 	}
+	// A list that was created again under the same name has new IDs, which
+	// Find stores. The stand-in derives its IDs from the site's path as it
+	// is written, so a path in another case stands for that: the same URL
+	// and name, and other IDs.
+	f.site.Path = "/sites/Desk"
+	if err := f.audit.Find(ctx); err != nil || f.audit.Settings().SharePoint.Found == stored.SharePoint.Found || f.audit.Settings().SharePoint.Found.Site != f.site.ID() {
+		t.Errorf("Find for a list that was created again: stored IDs %+v, error %v; want no error, the new site ID %s, and a list ID other than %s", f.audit.Settings().SharePoint.Found, err, f.site.ID(), stored.SharePoint.Found.ID)
+	}
 
 	// A settings file with the visitor log on and no list does not prevent
 	// startup, and turns nothing on.
@@ -503,6 +579,25 @@ func TestSaveValidatesSharePointList(t *testing.T) {
 	bare := listed(t, false)
 	if problem, _ := errors.AsType[Problem](bare.audit.Save(ctx, Settings{SharePoint: SharePoint{On: true, Site: desk, List: "Visitor Log"}})); problem != "SharePoint: The Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page." {
 		t.Errorf("saving without a registration: problem %v, want the message that the Microsoft 365 app registration is not configured", problem)
+	}
+}
+
+// One run copies at most 200 changes of the record and leaves the rest for
+// the next minute.
+func TestFollowCopiesAtMostTwoHundredChangesPerRun(t *testing.T) {
+	t.Parallel()
+	f := listed(t, true)
+	f.on()
+	for n := range 201 {
+		f.checkIn(n, "Guest "+strconv.Itoa(n))
+	}
+	f.follow()
+	if items := f.provider.Items(f.site, "Visitor Log"); len(items) != 200 || f.failing {
+		t.Fatalf("after one run with 201 visits waiting: %d items in the list, failing %v; want 200 items and no alert", len(items), f.failing)
+	}
+	f.follow()
+	if items := f.provider.Items(f.site, "Visitor Log"); len(items) != 201 || f.item(200) == nil {
+		t.Errorf("after the next run: %d items in the list, want 201 with the last visit among them", len(items))
 	}
 }
 

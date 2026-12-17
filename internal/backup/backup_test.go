@@ -224,6 +224,11 @@ func TestSaveRejectsValuesOutsideAllowList(t *testing.T) {
 		if err := f.Save(t.Context(), s, "secret", false); err != nil {
 			t.Errorf("%s %s was rejected: %v", field.name, good, err)
 		}
+		// So is the longest value, of 255 characters.
+		field.set(&s, strings.Repeat("a", 255))
+		if err := f.Save(t.Context(), s, "secret", false); err != nil {
+			t.Errorf("%s of 255 characters was rejected: %v", field.name, err)
+		}
 		f.save(before, "")
 	}
 
@@ -256,6 +261,19 @@ func TestSaveRejectsValuesOutsideAllowList(t *testing.T) {
 	for _, password := range []string{"two\nlines", " leading", "trailing ", "tab\tinside", strings.Repeat("p", 256)} {
 		refused("the password "+password, overSMB, password)
 	}
+	// The ends of the two ranges are accepted: the SSH ports 1 and 65535,
+	// and an SMB password of 255 characters.
+	for _, port := range []int{1, 65535} {
+		s := overSSH
+		s.SSHPort = port
+		if err := f.Save(t.Context(), s, "", false); err != nil {
+			t.Errorf("SSH port %d was rejected: %v", port, err)
+		}
+	}
+	if err := f.Save(t.Context(), overSMB, strings.Repeat("p", 255), false); err != nil {
+		t.Errorf("an SMB password of 255 characters was rejected: %v", err)
+	}
+	f.save(before, "")
 
 	// None of the rejected values was stored, and no copy program was
 	// started for them.
@@ -282,6 +300,11 @@ func TestRunCommandArgumentsPerDestination(t *testing.T) {
 	home := filepath.Join(f.dir, "backup")
 	folder := filepath.Join(f.dir, "snapshots")
 
+	// Half a key pair, left behind by an interrupted ssh-keygen, is deleted
+	// before the program runs: it would ask before replacing the file.
+	if err := os.WriteFile(filepath.Join(home, "id_ed25519.pub"), []byte("half a key pair\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	f.save(overSSH, "")
 	wantKey := call{dir: home, program: "/usr/bin/ssh-keygen", args: []string{
 		"-q", "-t", "ed25519", "-N", "", "-C", "belvedere", "-f", filepath.Join(home, "id_ed25519"),
@@ -425,6 +448,20 @@ func TestStoredFilesAreOwnerOnly(t *testing.T) {
 func TestSMBPasswordIsNeverReturned(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
+	// A password is stored only for an SMB account: a password without a
+	// username and a username without a password write no credentials.
+	local := Settings{Schedule: Daily, Time: "02:30", Destination: Local, SSHPort: 22}
+	named := local
+	named.SMBUser = "svc_kiosk"
+	for what, save := range map[string]func(){
+		"a password without an SMB username": func() { f.save(local, "s3cret-Pa55") },
+		"an SMB username without a password": func() { f.save(named, "") },
+	} {
+		save()
+		if _, err := os.Stat(filepath.Join(f.dir, "backup", "smb.credentials")); !errors.Is(err, os.ErrNotExist) || f.HasPassword() {
+			t.Errorf("after a save of %s: Stat of backup/smb.credentials returned %v, HasPassword %v; want no such file and no password", what, err, f.HasPassword())
+		}
+	}
 	f.save(overSMB, "s3cret-Pa55")
 	if !f.HasPassword() {
 		t.Error("HasPassword is false after a save with an SMB password")
@@ -687,6 +724,107 @@ func TestDownload(t *testing.T) {
 	}
 }
 
+// A download hands out a file only if its snapshot exists and was deleted
+// again. A failed snapshot reports its own error alone where it left no
+// file, and with it the reason where its partial file could not be deleted.
+func TestSnapshotFailuresAreReported(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	full := errors.New("disk full")
+	// folder puts a folder that is not empty where the snapshot belongs,
+	// which cannot be deleted as a file is.
+	folder := func(path string) error { return os.MkdirAll(filepath.Join(path, "inside"), 0o700) }
+
+	f.Service.snapshot = func(context.Context, string) error { return full }
+	if err := f.Run(t.Context(), start); err == nil || err.Error() != "disk full" || f.Last().Error != "disk full" {
+		t.Errorf("a backup whose snapshot failed and left no file: error %q, last result %+v; want the error \"disk full\" alone in both", err, f.Last())
+	}
+	if file, err := f.Download(t.Context()); err == nil || err.Error() != "disk full" || file != nil {
+		t.Errorf("a download whose snapshot failed and left no file: file %v, error %q; want no file and the error \"disk full\" alone", file, err)
+	}
+
+	for what, snapshot := range map[string]func(context.Context, string) error{
+		"wrote no file":           func(context.Context, string) error { return nil },
+		"cannot be deleted again": func(_ context.Context, path string) error { return folder(path) },
+	} {
+		f.Service.snapshot = snapshot
+		file, err := f.Download(t.Context())
+		if err == nil || file != nil {
+			t.Errorf("a download whose snapshot %s: file %v, error %v; want no file and an error", what, file, err)
+		}
+		if file != nil {
+			file.Close()
+		}
+	}
+
+	f.Service.snapshot = func(_ context.Context, path string) error { return errors.Join(folder(path), full) }
+	if err := f.Run(t.Context(), start); !errors.Is(err, full) || !strings.Contains(err.Error(), "new-visitor-thursday.db") {
+		t.Errorf("a backup whose partial snapshot cannot be deleted: error %q, want the error of the snapshot and the error of deleting new-visitor-thursday.db", err)
+	}
+}
+
+// A partial snapshot that an earlier run left behind does not stop the next
+// backup, which replaces it.
+func TestRunReplacesLeftoverPartialSnapshot(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	partial := filepath.Join(f.dir, "snapshots", "new-visitor-thursday.db")
+	if err := os.WriteFile(partial, []byte("half a snapshot"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Run(t.Context(), start); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.file("snapshots/visitor-thursday.db"); got != "snapshot 1" {
+		t.Errorf("content of visitor-thursday.db after a backup that found a partial file: %q, want \"snapshot 1\"", got)
+	}
+	if _, err := os.Stat(partial); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the partial file after the backup: Stat returned %v, want a not-exist error", err)
+	}
+}
+
+// The output of a failed program is reported on one line, and of a long
+// output only the last 400 bytes.
+func TestProgramOutputIsCutToItsEnd(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.save(overSSH, "")
+	f.fail = errors.New("exit status 1")
+	end := strings.Repeat("b", 400)
+	for _, output := range []string{end, "a" + end} {
+		f.output = output
+		if err := f.Run(t.Context(), start); err == nil || err.Error() != "scp: exit status 1: "+end {
+			t.Errorf("a failed scp that printed %d bytes: error %q, want \"scp: exit status 1: \" and the last 400 bytes of the output", len(output), err)
+		}
+	}
+}
+
+// Stored settings that cannot be read, or that the allow-list rejects, are
+// not used: no backup is scheduled, and the failed-backup alert says why
+// until an Administrator saves the page.
+func TestUnusableStoredSettingsRaiseAlert(t *testing.T) {
+	t.Parallel()
+	for what, stored := range map[string]string{
+		"are not JSON":                       "{",
+		"name a host outside the allow-list": `{"schedule":"daily","time":"02:30","destination":"ssh","ssh_host":"-oProxyCommand=id","ssh_port":22,"ssh_user":"kiosk"}`,
+	} {
+		f := setup(t)
+		if err := os.WriteFile(filepath.Join(f.dir, "backup", "settings.json"), []byte(stored), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f.open()
+		unset := Settings{Schedule: Off, Time: "01:00", Destination: Local, SSHPort: 22}
+		if got, last := f.Settings(), f.Last(); got != unset || !f.Failed() || f.Due(start) ||
+			!strings.HasPrefix(last.Error, "The stored backup settings could not be read, so no backup is scheduled: ") {
+			t.Errorf("startup with stored settings that %s: settings %+v, last result %+v; want the settings of a new install and a failed result that says the settings could not be read", what, got, last)
+		}
+		f.save(overSSH, "")
+		if f.Failed() || f.Settings() != overSSH {
+			t.Errorf("after a save over stored settings that %s: settings %+v, last result %+v; want the saved settings and no failed result", what, f.Settings(), f.Last())
+		}
+	}
+}
+
 // The recorded host key is shown as the fingerprint ssh-keygen prints, and
 // is deleted on request.
 func TestHostKeys(t *testing.T) {
@@ -713,8 +851,10 @@ func TestHostKeys(t *testing.T) {
 	}
 
 	// The same key, written as a target's host key in ssh's known_hosts
-	// file.
-	hosts := "# a comment\n[backup.example.com]:2222 " + fields[0] + " " + fields[1] + "\nhalf a line\n"
+	// file. A line that is empty, incomplete or commented out is no host
+	// key, also where the comment is a complete entry.
+	hosts := "# a comment\n\n#[old.example.com]:22 " + fields[0] + " " + fields[1] + "\ntwo fields\n" +
+		"[backup.example.com]:2222 " + fields[0] + " " + fields[1] + "\nhalf a line\n"
 	if err := os.WriteFile(filepath.Join(f.dir, "backup", "known_hosts"), []byte(hosts), 0o600); err != nil {
 		t.Fatal(err)
 	}

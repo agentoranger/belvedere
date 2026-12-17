@@ -137,3 +137,39 @@ func TestInvalidStoredSettingsDisableForwarding(t *testing.T) {
 		t.Error("Open with empty options returned no error")
 	}
 }
+
+// Open fails if any option but the clock is missing: a service that lacks
+// one would fail later, at its first use of it.
+func TestOpenRejectsMissingOption(t *testing.T) {
+	t.Parallel()
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { root.Close() })
+	registration, err := m365.Open(m365.Options{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	complete := Options{
+		Root: root, Forward: NewForwarder("belvedere", nil), Store: storetest.Open(t, filepath.Join(t.TempDir(), "visitor.db"), store.Open),
+		M365: registration, Alert: func(bool) {}, Logger: slog.New(slog.DiscardHandler),
+	}
+	if _, err := Open(complete); err != nil {
+		t.Fatalf("Open with every option but the clock: error %v, want none", err)
+	}
+	for name, drop := range map[string]func(*Options){
+		"Root":    func(o *Options) { o.Root = nil },
+		"Forward": func(o *Options) { o.Forward = nil },
+		"Store":   func(o *Options) { o.Store = nil },
+		"M365":    func(o *Options) { o.M365 = nil },
+		"Alert":   func(o *Options) { o.Alert = nil },
+		"Logger":  func(o *Options) { o.Logger = nil },
+	} {
+		o := complete
+		drop(&o)
+		if _, err := Open(o); err == nil {
+			t.Errorf("Open without the option %s: error nil, want an error", name)
+		}
+	}
+}

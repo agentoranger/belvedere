@@ -37,6 +37,32 @@ func TestPasswordHashAndCheck(t *testing.T) {
 			t.Errorf("Check accepted a password for the malformed stored hash %q", broken)
 		}
 	}
+
+	// A hash of a single round is the weakest stored form that still
+	// verifies.
+	weak, err := (Passwords{Rounds: 1}).Hash("correct horse battery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.Check(weak, "correct horse battery") {
+		t.Errorf("Check rejected the correct password for the stored hash %s, which has one round", weak)
+	}
+	// A stored form that cannot be parsed never matches, even where the
+	// parts of it that can be read are the hash of the password. The hash
+	// that is cut short keeps its first 40 characters, which decode to the
+	// first 30 bytes of the key, and ends in a character outside base64.
+	parts := strings.Split(stored, "$")
+	for name, broken := range map[string]string{
+		"a fifth part":     stored + "$more",
+		"another scheme":   "pbkdf2-sha512$" + strings.Join(parts[1:], "$"),
+		"zero rounds":      strings.Replace(weak, "$1$", "$0$", 1),
+		"negative rounds":  strings.Replace(weak, "$1$", "$-1$", 1),
+		"a hash cut short": stored[:len(stored)-3] + "!",
+	} {
+		if p.Check(broken, "correct horse battery") {
+			t.Errorf("Check accepted the correct password for a stored hash with %s: %s", name, broken)
+		}
+	}
 }
 
 func TestAcceptable(t *testing.T) {

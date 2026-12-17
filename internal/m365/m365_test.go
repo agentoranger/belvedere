@@ -8,6 +8,9 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -18,6 +21,7 @@ import (
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/brand"
+	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/oidctest"
 )
 
@@ -118,7 +122,9 @@ func TestRegistrationSettingsAreValidatedAndStored(t *testing.T) {
 		t.Errorf("Assertion without a registration: error %v, want ErrNotSetUp", err)
 	}
 
-	// Invalid settings are not stored.
+	// Invalid settings are not stored. An endpoint is at most 255 characters
+	// long.
+	longest := "https://login.example.com/" + strings.Repeat("a", 255-len("https://login.example.com/"))
 	for _, no := range []struct {
 		want     string
 		settings Settings
@@ -129,6 +135,7 @@ func TestRegistrationSettingsAreValidatedAndStored(t *testing.T) {
 		{"Sign-in endpoint and Microsoft Graph endpoint are required", Settings{Cloud: Other, Tenant: tenant, ClientID: client, Login: "http://login.example.com", Graph: "https://graph.example.com"}},
 		{"Sign-in endpoint and Microsoft Graph endpoint are required", Settings{Cloud: Other, Tenant: tenant, ClientID: client, Login: "https://login.example.com", Graph: "https://graph.example.com/?to=elsewhere"}},
 		{"Sign-in endpoint and Microsoft Graph endpoint are required", Settings{Cloud: Other, Tenant: tenant, ClientID: client, Login: "https://login.example.com"}},
+		{"Sign-in endpoint and Microsoft Graph endpoint are required", Settings{Cloud: Other, Tenant: tenant, ClientID: client, Login: longest + "a", Graph: "https://graph.example.com"}},
 	} {
 		err := fresh.Save(no.settings)
 		if problem, ok := errors.AsType[Problem](err); !ok || !strings.Contains(string(problem), no.want) {
@@ -137,6 +144,9 @@ func TestRegistrationSettingsAreValidatedAndStored(t *testing.T) {
 	}
 	if got := fresh.Settings(); got != (Settings{Cloud: Commercial}) {
 		t.Errorf("settings after the rejected saves: %+v, want only the Commercial cloud", got)
+	}
+	if err := fresh.Save(Settings{Cloud: Other, Tenant: tenant, ClientID: client, Login: longest, Graph: "https://graph.example.com"}); err != nil || fresh.Settings().Login != longest {
+		t.Errorf("saving a sign-in endpoint of %d characters: error %v, stored endpoint %q; want no error and the endpoint stored", len(longest), err, fresh.Settings().Login)
 	}
 
 	// The IDs are stored in lowercase, and a known cloud uses its own
@@ -162,6 +172,12 @@ func TestRegistrationSettingsAreValidatedAndStored(t *testing.T) {
 	// certificate.
 	if _, _, ok := fresh.Registration(); ok {
 		t.Error("Registration reports a usable registration without a certificate")
+	}
+	if _, err := fresh.Assertion("https://login.example.com/token"); !errors.Is(err, ErrNotSetUp) {
+		t.Errorf("Assertion for a registration without a certificate: error %v, want ErrNotSetUp", err)
+	}
+	if _, err := fresh.Token(t.Context()); !errors.Is(err, ErrNotSetUp) {
+		t.Errorf("Token for a registration without a certificate: error %v, want ErrNotSetUp", err)
 	}
 	file := filepath.Join(dir, settingsFile)
 	if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
@@ -260,6 +276,12 @@ func TestCertificateCreationAndRenewal(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(f.dir, nextFile)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the pending certificate's file after the promotion: stat error %v, want os.ErrNotExist", err)
 	}
+	// The token that Microsoft issued for the new certificate is kept, so
+	// the next call requests no other.
+	issued := f.provider.Asked("token")
+	if token, err := f.service.Token(ctx); err != nil || token == "" || f.provider.Asked("token") != issued {
+		t.Errorf("Token after the promotion: token %q, error %v, new token requests %d; want the token of the promotion, no error and no request", token, err, f.provider.Asked("token")-issued)
+	}
 	if current, waiting := f.open().Certificates(); !current.Equal(next) || waiting != nil {
 		t.Fatal("after a restart, the promoted certificate is not the current one, or a certificate is still pending")
 	}
@@ -282,6 +304,10 @@ func TestCertificateCreationAndRenewal(t *testing.T) {
 	}
 	if _, waiting := f.open().Certificates(); waiting != nil {
 		t.Error("the discarded pending certificate is loaded again after a restart")
+	}
+	// Discarding when no certificate is pending does nothing.
+	if err := f.service.DropNext(); err != nil {
+		t.Errorf("DropNext without a pending certificate: error %v, want none", err)
 	}
 
 	// A month before expiry, the certificate reports as expiring.
@@ -442,6 +468,9 @@ func TestGraphGroupMembersAndMemberOf(t *testing.T) {
 	if _, err := f.service.Members(ctx, hosts, 4); !errors.Is(err, ErrTooMany) {
 		t.Errorf("Members of a group of five with a limit of four: error %v, want ErrTooMany", err)
 	}
+	if got, err := f.service.Members(ctx, hosts, 5); err != nil || len(got) != 5 {
+		t.Errorf("Members of a group of five with a limit of five: %d members, error %v; want all five and no error", len(got), err)
+	}
 	if _, err := f.service.Members(ctx, "0a0a0a0a-0000-4000-8000-00000000000f", 10); refused(err) != "Request_ResourceNotFound" {
 		t.Errorf("Members of a group that does not exist in the tenant: error %v, want Request_ResourceNotFound", err)
 	}
@@ -530,5 +559,255 @@ func TestSendMailSubmitsMessageAsMailbox(t *testing.T) {
 	}
 	if f.provider.Asked("mail") != asked || len(f.provider.Mail()) != 1 {
 		t.Errorf("the invalid mailbox names sent %d requests to Exchange Online, want 0 and no new message", f.provider.Asked("mail")-asked)
+	}
+}
+
+// A stored credential is used only if its key is an RSA key and its
+// certificate is that key's. Entra ID accepts no other.
+func TestStoredCredentialMustBeRSAKeyWithItsCertificate(t *testing.T) {
+	t.Parallel()
+	pair, err := oidctest.Credential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsaKey, rsaCert := pem.Decode(pair)
+	if rsaKey == nil {
+		t.Fatal("the stand-in's credential does not start with a key")
+	}
+	other, err := certs.SelfSigned([]string{"visitor.example.com"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherCert, otherKey, err := other.PEM()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name   string
+		stored []byte
+	}{
+		{"an RSA key with another key's certificate", append(pem.EncodeToMemory(rsaKey), otherCert...)},
+		{"an elliptic-curve key with an RSA certificate", append(slices.Clone(otherKey), rsaCert...)},
+		{"an elliptic-curve key with its own certificate", append(slices.Clone(otherKey), otherCert...)},
+	} {
+		dir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(dir, home), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, credentialFile), test.stored, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { root.Close() })
+		s, err := Open(Options{Root: root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if current, _ := s.Certificates(); s.Fault() == nil || current != nil || s.Upload() != nil {
+			t.Errorf("startup with %s as the stored credential: fault %v, a certificate in use %v; want a fault and no certificate", test.name, s.Fault(), current != nil)
+		}
+	}
+}
+
+// answers adapts a function to http.RoundTripper.
+type answers func(*http.Request) (*http.Response, error)
+
+func (a answers) RoundTrip(r *http.Request) (*http.Response, error) { return a(r) }
+
+// scripted is a registration in the commercial cloud whose requests never
+// leave the test, for the answers that the stand-in tenant does not give.
+type scripted struct {
+	service *Service
+	// tokens counts the token requests. Each is answered with a new token:
+	// token-1, token-2 and so on.
+	tokens int
+	// calls holds the calls to Microsoft Graph, in order.
+	calls []*http.Request
+}
+
+// script returns a registration with a certificate. The test answers each
+// call to Microsoft Graph with a status and a body.
+func script(t *testing.T, graph func(*http.Request) (int, string)) *scripted {
+	t.Helper()
+	dir := t.TempDir()
+	pair, err := oidctest.Credential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, home), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, credentialFile), pair, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { root.Close() })
+	f := &scripted{}
+	reply := func(status int, body string) (*http.Response, error) {
+		return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+	}
+	caller := &http.Client{Transport: answers(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "login.microsoftonline.com" {
+			f.tokens++
+			return reply(http.StatusOK, fmt.Sprintf(`{"access_token":"token-%d","expires_in":3600}`, f.tokens))
+		}
+		f.calls = append(f.calls, r)
+		return reply(graph(r))
+	})}
+	if f.service, err = Open(Options{Root: root, Client: caller}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.service.Save(Settings{Cloud: Commercial, Tenant: tenant, ClientID: client}); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// A call to Microsoft Graph goes to the cloud's Graph endpoint, carries the
+// registration's token and asks for JSON.
+func TestGraphCallCarriesTokenAndAsksForJSON(t *testing.T) {
+	t.Parallel()
+	person := oidctest.ObjectID("ann@example.com")
+	f := script(t, func(*http.Request) (int, string) {
+		return http.StatusOK, `{"value":["` + strings.ToUpper(admins) + `"]}`
+	})
+	in, err := f.service.MemberOf(t.Context(), person, admins, hosts)
+	if err != nil || !slices.Equal(in, []string{admins}) || len(f.calls) != 1 {
+		t.Fatalf("MemberOf: groups %v, error %v, calls to Microsoft Graph %d; want the Administrators group in lower case, no error and 1 call", in, err, len(f.calls))
+	}
+	call := f.calls[0]
+	if call.Method != http.MethodPost || call.URL.String() != "https://graph.microsoft.com/v1.0/users/"+person+"/checkMemberGroups" {
+		t.Errorf("the call: %s %s; want POST to the person's checkMemberGroups under https://graph.microsoft.com/v1.0", call.Method, call.URL)
+	}
+	for _, header := range [][2]string{{"Authorization", "Bearer token-1"}, {"Accept", "application/json"}, {"Content-Type", "application/json"}} {
+		if got := call.Header.Get(header[0]); got != header[1] {
+			t.Errorf("the call's %s header: %q, want %q", header[0], got, header[1])
+		}
+	}
+}
+
+// The status of Microsoft Graph's answer decides the outcome of a call: 2xx
+// is success, 4xx other than 429 is a rejection with Microsoft's code, and
+// every other status means that Microsoft is unavailable for now.
+func TestGraphStatusDecidesSuccessRejectionOrOutage(t *testing.T) {
+	t.Parallel()
+	const success, rejection, outage = "success", "a rejection", "an outage"
+	status := http.StatusOK
+	f := script(t, func(*http.Request) (int, string) {
+		return status, `{"error":{"code":"Some_Code","message":"Some words."}}`
+	})
+	for _, test := range []struct {
+		status int
+		want   string
+	}{
+		{200, success},
+		{204, success},
+		{299, success},
+		{300, outage},
+		{399, outage},
+		{400, rejection},
+		{404, rejection},
+		{429, outage},
+		{499, rejection},
+		{500, outage},
+		{503, outage},
+	} {
+		status = test.status
+		err := f.service.SendMail(t.Context(), "visitors@example.com", []byte("Subject: A test\r\n\r\n"))
+		r, rejected := errors.AsType[*Refused](err)
+		got := "neither"
+		switch {
+		case err == nil:
+			got = success
+		case rejected && r.Status == test.status && r.Code == "Some_Code" && !errors.Is(err, ErrUnavailable):
+			got = rejection
+		case !rejected && errors.Is(err, ErrUnavailable):
+			got = outage
+		}
+		if got != test.want {
+			t.Errorf("a call that Microsoft Graph answers with the status %d: error %v, which is %s; want %s", test.status, err, got, test.want)
+		}
+	}
+}
+
+// A token that Microsoft Graph rejects is discarded, so that the next call
+// requests a new one. Any other rejection keeps the token.
+func TestGraphRejectedTokenIsDiscarded(t *testing.T) {
+	t.Parallel()
+	status := http.StatusForbidden
+	f := script(t, func(*http.Request) (int, string) {
+		return status, `{"error":{"code":"Some_Code","message":"Some words."}}`
+	})
+	send := func() error {
+		return f.service.SendMail(t.Context(), "visitors@example.com", []byte("Subject: A test\r\n\r\n"))
+	}
+	if err := send(); refused(err) != "Some_Code" {
+		t.Fatalf("a call that Microsoft Graph answers with 403: error %v, want the rejection Some_Code", err)
+	}
+	status = http.StatusAccepted
+	if err := send(); err != nil || f.tokens != 1 {
+		t.Errorf("the call after Microsoft Graph answered 403: error %v, token requests so far %d; want no error and still 1 request", err, f.tokens)
+	}
+	status = http.StatusUnauthorized
+	if err := send(); refused(err) != "Some_Code" {
+		t.Fatalf("a call that Microsoft Graph answers with 401: error %v, want the rejection Some_Code", err)
+	}
+	status = http.StatusAccepted
+	if err := send(); err != nil || f.tokens != 2 || f.calls[len(f.calls)-1].Header.Get("Authorization") != "Bearer token-2" {
+		t.Errorf("the call after Microsoft Graph answered 401: error %v, token requests so far %d; want no error and a second token, sent with the call", err, f.tokens)
+	}
+}
+
+// A rejection keeps the first line of Microsoft's description, cut to 300
+// characters, apart from its own text, which is what gets logged.
+func TestRefusalDetailIsFirstLineOfAtMost300Characters(t *testing.T) {
+	t.Parallel()
+	var message string
+	f := script(t, func(*http.Request) (int, string) {
+		body, _ := json.Marshal(map[string]any{"error": map[string]string{"code": "Some_Code", "message": message}})
+		return http.StatusBadRequest, string(body)
+	})
+	longest := strings.Repeat("d", 300)
+	for _, test := range []struct {
+		name, message, want string
+	}{
+		{"two lines", "  The first line. \r\nTrace ID: 1234", "The first line."},
+		{"300 characters", longest, longest},
+		{"301 characters", longest + "e", longest},
+	} {
+		message = test.message
+		err := f.service.SendMail(t.Context(), "visitors@example.com", []byte("Subject: A test\r\n\r\n"))
+		r, ok := errors.AsType[*Refused](err)
+		if !ok {
+			t.Errorf("a call that Microsoft Graph answers with 400 and a description of %s: error %v, want a rejection", test.name, err)
+			continue
+		}
+		if r.Detail != test.want || err.Error() != "Microsoft returned 400 Some_Code" {
+			t.Errorf("a rejection with a description of %s: error %v with the detail %q; want \"Microsoft returned 400 Some_Code\" with the detail %q", test.name, err, r.Detail, test.want)
+		}
+	}
+}
+
+// An answer of exactly 4 MiB is read whole. A longer one is not used.
+func TestAnswerOfAtMost4MiBIsRead(t *testing.T) {
+	t.Parallel()
+	size := maxAnswer
+	f := script(t, func(*http.Request) (int, string) {
+		start := `{"value":["` + admins + `"],"padding":"`
+		return http.StatusOK, start + strings.Repeat("a", size-len(start)-2) + `"}`
+	})
+	person := oidctest.ObjectID("ann@example.com")
+	if in, err := f.service.MemberOf(t.Context(), person, admins); err != nil || !slices.Equal(in, []string{admins}) {
+		t.Errorf("MemberOf with an answer of %d bytes: groups %v, error %v; want the Administrators group and no error", size, in, err)
+	}
+	size++
+	if in, err := f.service.MemberOf(t.Context(), person, admins); !errors.Is(err, ErrUnavailable) || in != nil {
+		t.Errorf("MemberOf with an answer of %d bytes: groups %v, error %v; want none and ErrUnavailable", size, in, err)
 	}
 }

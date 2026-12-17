@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -56,6 +57,7 @@ func TestClientAddr(t *testing.T) {
 	tests := []struct{ forwarded, remote, want string }{
 		{"10.0.0.7", "@", "10.0.0.7"},
 		{"1.2.3.4, 10.0.0.7", "@", "10.0.0.7"}, // only the entry Caddy appended is used
+		{", 10.0.0.7", "@", "10.0.0.7"},        // also after an empty entry from the client
 		{"", "192.0.2.1:5000", "192.0.2.1"},
 		{"", "@", "@"},
 	}
@@ -67,6 +69,51 @@ func TestClientAddr(t *testing.T) {
 		}
 		if got := ClientAddr(r); got != tt.want {
 			t.Errorf("X-Forwarded-For %q, RemoteAddr %q: ClientAddr returned %q, want %q", tt.forwarded, tt.remote, got, tt.want)
+		}
+	}
+}
+
+// The pages share their buffers, and still each response is one page alone
+// and complete. A page that fails to render sends nothing.
+func TestPagesWriteSendsEachPageAlone(t *testing.T) {
+	t.Parallel()
+	var pages Pages
+	write := func(text string) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		err := pages.Write(w, http.StatusAccepted, func(out io.Writer) error {
+			_, err := io.WriteString(out, text)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	long := strings.Repeat("a long page ", 100)
+	// A buffer is not reused on every call, so the pair is written many
+	// times.
+	for range 100 {
+		if first, second := write(long), write("a short page"); first.Body.String() != long || second.Body.String() != "a short page" {
+			t.Fatalf("a long page and then a short page were sent as %d and %d bytes, want %d and 12: the second is %q", first.Body.Len(), second.Body.Len(), len(long), second.Body.String())
+		}
+	}
+	if w := write("a page"); w.Code != http.StatusAccepted || w.Header().Get("Content-Type") != "text/html; charset=utf-8" {
+		t.Errorf("a page written with status 202: status %d, Content-Type %q; want 202 and text/html; charset=utf-8", w.Code, w.Header().Get("Content-Type"))
+	}
+
+	broken := errors.New("no such row")
+	for range 100 {
+		w := httptest.NewRecorder()
+		err := pages.Write(w, http.StatusOK, func(out io.Writer) error {
+			_, _ = io.WriteString(out, "half a page")
+			return broken
+		})
+		if !errors.Is(err, broken) || w.Body.Len() != 0 || w.Header().Get("Content-Type") != "" {
+			t.Fatalf("a page that failed to render: error %v, %d bytes sent, headers %v; want the error of the rendering, nothing sent and no header", err, w.Body.Len(), w.Header())
+		}
+		if next := write("the next page"); next.Body.String() != "the next page" {
+			t.Fatalf("the page after one that failed to render was sent as %q, want \"the next page\"", next.Body.String())
 		}
 	}
 }
@@ -87,6 +134,9 @@ func TestHealth(t *testing.T) {
 		var s Status
 		if err := json.Unmarshal(w.Body.Bytes(), &s); err != nil {
 			t.Fatal(err)
+		}
+		if kind := w.Header().Get("Content-Type"); kind != "application/json; charset=utf-8" {
+			t.Errorf("Content-Type of the health route: %q, want application/json; charset=utf-8", kind)
 		}
 		return w.Code, s
 	}

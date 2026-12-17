@@ -305,6 +305,15 @@ func TestPasswordSignIn(t *testing.T) {
 	if len(slices.Compact(answers)) != 1 {
 		t.Error("the pages of the rejected sign-ins differ, so they reveal which part was wrong")
 	}
+	// The form gets the typed name back, up to the longest name an account
+	// can have. A longer name is dropped.
+	for _, n := range []int{maxName, maxName + 1} {
+		name := strings.Repeat("n", n)
+		w := f.post(name, chosen, "")
+		if back := strings.Contains(w.Body.String(), `value="`+name+`"`); w.Code != http.StatusUnauthorized || back != (n == maxName) {
+			t.Errorf("sign-in with an unknown name of %d characters: status %d, the name is returned to the form: %v; want 401 and the name returned only if it has at most %d characters", n, w.Code, back, maxName)
+		}
+	}
 	for _, why := range []string{"wrong password", "no such account", "the account is disabled"} {
 		if !strings.Contains(f.logs.String(), `"refused":"`+why+`"`) {
 			t.Errorf("the log lacks a sign-in rejected with the reason %q", why)
@@ -719,6 +728,9 @@ func TestUsersPage(t *testing.T) {
 	if code, body := change(jo.ID, url.Values{"action": {"password"}, "password": {"short"}}); code != http.StatusBadRequest || !strings.Contains(body, "at least 12") {
 		t.Errorf("setting a temporary password that is too short: status %d, want 400 with \"at least 12\"", code)
 	}
+	if still, _ := f.store.User(ctx, jo.ID); !passwords.Check(still.Password, chosen) || still.MustChange {
+		t.Errorf("the rejected temporary password changed Jo's account: must change the password: %v, want the password Jo set and no required change", still.MustChange)
+	}
 	if code, body := change(jo.ID, url.Values{"action": {"password"}, "password": {"a second password"}}); code != http.StatusOK || !strings.Contains(body, "The password must be changed at the next sign-in") {
 		t.Errorf("setting a temporary password: status %d, want 200 with \"The password must be changed at the next sign-in\"; body %s", code, body)
 	}
@@ -809,7 +821,7 @@ func TestUsersPage(t *testing.T) {
 	if still, _ := f.store.User(ctx, boss.ID); still.Disabled || !still.Administrator() {
 		t.Errorf("the Administrator's account after the rejected requests: %+v, want an enabled Administrator", still)
 	}
-	for _, logged := range []string{`"made_user":`, `"change":"disable"`, `"changed_user":`} {
+	for _, logged := range []string{`"made_user":`, `"change":"disable"`, `"changed_user":`, `"refused":"Username is already in use."`, `"refused":"You cannot disable your own account."`} {
 		if !strings.Contains(f.logs.String(), logged) {
 			t.Errorf("the log lacks %s", logged)
 		}
@@ -925,6 +937,13 @@ func TestLocalAccountEmailAddress(t *testing.T) {
 		!strings.Contains(w.Body.String(), `role="alert">Invalid email address.`) || !strings.Contains(w.Body.String(), `name="mail" value="hal at example.com"`) {
 		t.Errorf("creating an account with an invalid email address: status %d, lookup error %v, want 400 with \"Invalid email address.\" and no account", w.Code, err)
 	}
+	// A username that is in use is reported as such, with or without an
+	// address, and the account that has it keeps its own address.
+	form.Set("signin", "hedy")
+	form.Set("mail", "other@example.com")
+	if w := f.request("POST", "/admin/users", session, form); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `role="alert">Username is already in use.`) || mail(hedy.ID) != "hedy@example.com" {
+		t.Errorf("creating an account with a username that is in use and an email address: status %d, address of the existing account %q, want 400 with \"Username is already in use.\" and hedy@example.com", w.Code, mail(hedy.ID))
+	}
 
 	// The row shows the address under the name, and the row's Edit panel
 	// changes it, removes it, and rejects an invalid one.
@@ -943,6 +962,11 @@ func TestLocalAccountEmailAddress(t *testing.T) {
 	if code, body := save("hedy.host@example.com"); code != http.StatusOK || mail(hedy.ID) != "hedy.host@example.com" || !strings.Contains(body, "Email saved for Hedy Host.") {
 		t.Errorf("saving a new email address: status %d, stored address %q, want 200 and hedy.host@example.com", code, mail(hedy.ID))
 	}
+	// The log records that the account has an address now, and not the
+	// address itself.
+	if logs := f.logs.String(); !strings.Contains(logs, `"mail":true`) || strings.Contains(logs, `"mail":false`) || strings.Contains(logs, "hedy.host@example.com") {
+		t.Errorf("the log after an address was saved lacks \"mail\":true, or contains \"mail\":false or the address: %s", logs)
+	}
 	if code, body := save("hedy.host@example.com"); code != http.StatusOK || !strings.Contains(body, "No changes to save.") {
 		t.Errorf("saving the same email address again: status %d, want 200 with \"No changes to save.\"", code)
 	}
@@ -951,6 +975,9 @@ func TestLocalAccountEmailAddress(t *testing.T) {
 	}
 	if code, _ := save(""); code != http.StatusOK || mail(hedy.ID) != "" {
 		t.Errorf("saving an empty email address: status %d, stored address %q, want 200 and no address", code, mail(hedy.ID))
+	}
+	if !strings.Contains(f.logs.String(), `"mail":false`) {
+		t.Errorf("the log after the address was removed lacks \"mail\":false: %s", f.logs)
 	}
 
 	// A directory user has the directory's address, which no form changes.
@@ -996,5 +1023,54 @@ func TestUsersPageSearch(t *testing.T) {
 	w := f.request("POST", fmt.Sprintf("/admin/users/%d?q=grace", grace.ID), session, url.Values{"action": {"disable"}})
 	if w.Code != http.StatusOK || rows(w.Body.String()) != 1 || !strings.Contains(w.Body.String(), `value="grace"`) {
 		t.Errorf("disabling an account from a filtered list: status %d, %d rows, want 200 and the same filtered list of 1 row", w.Code, rows(w.Body.String()))
+	}
+}
+
+// Each row of the Users page shows the account's own role, sites and second
+// factor, and names a sign-in name only where it differs from the name
+// beside it.
+func TestUsersPageShowsRoleSitesAndTwoFactor(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	f.local("boss", store.RoleAdministrator)
+	here := f.local("here", store.RoleHost, "NYC")
+	f.local("nowhere", store.RoleHost)
+	if err := f.store.SetUserTOTP(t.Context(), here.ID, auth.NewKey(), 0); err != nil {
+		t.Fatal(err)
+	}
+	page := f.request("GET", "/admin/users", session, nil).Body.String()
+	const (
+		host          = `<option value="host" selected>Host</option>`
+		administrator = `<option value="administrator" selected>Administrator</option>`
+		reset         = `value="factor-off"`
+	)
+	for _, account := range []struct {
+		name         string
+		want, absent []string
+	}{
+		{"The boss", []string{administrator, `<span>All sites</span>`, `<small class="facts"><span>boss</span><span>Local account</span>`}, []string{host, reset}},
+		{"The here", []string{host, `aria-label="Sites of The here"><span>NYC</span>`, `<span class="state">On</span>`, reset}, []string{administrator}},
+		{"The nowhere", []string{host, `<span>No sites</span>`}, []string{administrator, reset}},
+		// The only sign-in name of the Entra ID account is the name the row
+		// already shows, so the row does not repeat it.
+		{"admin@example.com", []string{administrator, `<span>All sites</span>`, ` <span class="tag">You</span><small class="facts"><span>Entra ID</span>`}, []string{host, reset}},
+	} {
+		_, row, found := strings.Cut(page, "<strong>"+account.name+"</strong>")
+		if !found {
+			t.Errorf("the Users page has no row for %s", account.name)
+			continue
+		}
+		row, _, _ = strings.Cut(row, "</tr>")
+		for _, want := range account.want {
+			if !strings.Contains(row, want) {
+				t.Errorf("the row of %s on the Users page does not contain %s: %s", account.name, want, row)
+			}
+		}
+		for _, absent := range account.absent {
+			if strings.Contains(row, absent) {
+				t.Errorf("the row of %s on the Users page contains %s, want it absent: %s", account.name, absent, row)
+			}
+		}
 	}
 }

@@ -340,6 +340,10 @@ func TestCheckInRetryDoesNotChangeRecord(t *testing.T) {
 	if logs := f.logs.String(); !strings.Contains(logs, id(1)) || strings.Contains(logs, "Jane") || strings.Contains(logs, "Sam Host") {
 		t.Errorf("the log lacks the visit id, or contains the guest's name or the host's name: %s", logs)
 	}
+	// A check-in that names no expected guest logs none.
+	if logs := f.logs.String(); strings.Contains(logs, `"expected"`) {
+		t.Errorf("the log of check-ins that name no expected guest contains the field \"expected\": %s", logs)
+	}
 }
 
 func TestCheckInRejectsInvalidRequests(t *testing.T) {

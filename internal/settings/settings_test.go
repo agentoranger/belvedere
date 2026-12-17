@@ -187,6 +187,45 @@ func TestInvalidSettingsReturnProblem(t *testing.T) {
 	}
 }
 
+// A site code is 2 to 8 capital letters or digits. The shortest and the
+// longest code are accepted, with the first and the last letter and digit.
+// A code one character shorter or longer is rejected, and so is a character
+// just outside the letters or the digits.
+func TestSiteCodeLimits(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	live, _ := load(t)
+	for code, want := range map[string]bool{
+		"A": false, "AZ": true, "09": true, "AZ09AZ09": true, "AZ09AZ09A": false,
+		"A@": false, "A[": false, "A/": false, "A:": false,
+	} {
+		err := live.SaveSite(ctx, code, "", "UTC", "")
+		var problem Problem
+		if got := ValidCode(code); got != want || (err == nil) != want || err != nil && !errors.As(err, &problem) {
+			t.Errorf("the site code %q: ValidCode returned %v and SaveSite the error %v; want %v, and from SaveSite no error for a valid code and a Problem for any other", code, got, err, want)
+		}
+	}
+}
+
+// A retention period is 1 to MaxRetention days: both ends are accepted, and
+// the day below and the day above are rejected and change nothing.
+func TestRetentionPeriodLimits(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	live, _ := load(t)
+	for _, days := range []int{1, MaxRetention} {
+		if err := live.SaveGeneral(ctx, "", "", fmt.Sprint(days)); err != nil || live.Get().RetentionDays() != days {
+			t.Errorf("SaveGeneral with a retention period of %d days: error %v, stored period %d days; want no error and %d days", days, err, live.Get().RetentionDays(), days)
+		}
+	}
+	for _, days := range []int{0, MaxRetention + 1} {
+		var problem Problem
+		if err := live.SaveGeneral(ctx, "", "", fmt.Sprint(days)); !errors.As(err, &problem) || live.Get().RetentionDays() != MaxRetention {
+			t.Errorf("SaveGeneral with a retention period of %d days: error %v, stored period %d days; want a Problem and the period unchanged at %d days", days, err, live.Get().RetentionDays(), MaxRetention)
+		}
+	}
+}
+
 func TestLoadReplacesInvalidStoredValuesWithDefaults(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -207,6 +246,21 @@ func TestLoadReplacesInvalidStoredValuesWithDefaults(t *testing.T) {
 	}
 	if now.Theme != web.DefaultTheme() || now.Address != nil || now.Retention != 0 {
 		t.Errorf("settings loaded from invalid stored values: %+v, want the default theme, no address and no retention", now)
+	}
+	// A stored retention period that is not a positive number of days counts
+	// as none. A negative period would put the purge's cutoff in the future,
+	// and every visit would be purged.
+	for _, stored := range []string{"0", "-30", "99999999999999999999"} {
+		if err := db.PutSettings(ctx, map[string]string{"retention_days": stored}); err != nil {
+			t.Fatal(err)
+		}
+		again, err := Load(ctx, db, "v1.2.3")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := again.Get().Retention; got != 0 {
+			t.Errorf("settings loaded with the stored retention period %q: a retention of %v, want none", stored, got)
+		}
 	}
 }
 

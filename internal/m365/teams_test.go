@@ -244,4 +244,41 @@ func TestTeamsAppPackageManifestAndIcons(t *testing.T) {
 	if file, err = f.service.TeamsApp("Belvedere", "", "https://visitors.example.com"); err != nil || !bytes.Contains(file, []byte("manifest.json")) {
 		t.Errorf("TeamsApp without an organization name: error %v, want a package that contains manifest.json", err)
 	}
+
+	// Teams takes a developer name of at most 32 characters. A name of 32
+	// characters is kept whole, whatever its length in bytes, and a longer
+	// one is cut to its first 32.
+	const exact = "Thirty-Two Characters Of Company"
+	accented := strings.Repeat(string(rune(0xE9)), 32) // e with an acute accent, two bytes each
+	for _, name := range [][2]string{{exact, exact}, {exact + "s", exact}, {accented, accented}, {accented + "s", accented}} {
+		file, err := f.service.TeamsApp("Belvedere", name[0], "https://visitors.example.com")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := developer(t, file); got != name[1] {
+			t.Errorf("the developer name in the package for the organization %q: %q, want %q", name[0], got, name[1])
+		}
+	}
+}
+
+// developer returns the developer name in the manifest of a Teams app
+// package.
+func developer(t *testing.T, file []byte) string {
+	t.Helper()
+	pack, err := zip.NewReader(bytes.NewReader(file), int64(len(file)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	part, err := pack.Open("manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer part.Close()
+	var manifest struct {
+		Developer struct{ Name string }
+	}
+	if err := json.NewDecoder(part).Decode(&manifest); err != nil {
+		t.Fatal(err)
+	}
+	return manifest.Developer.Name
 }

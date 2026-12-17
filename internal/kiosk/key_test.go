@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/agentoranger/belvedere/internal/store"
 )
 
 // challenged loads the page as a browser without the cookie would, and
@@ -78,6 +80,10 @@ func TestKioskKeyRestoresLostCookie(t *testing.T) {
 	refused("a signature made with another key", answer(public, otherPrivate, challenge), http.StatusBadRequest)
 	refused("a key that belongs to no kiosk", answer(other, otherPrivate, challenge), http.StatusNotFound)
 	refused("a challenge that the service did not issue", answer(public, private, made), http.StatusBadRequest)
+	// The mark belongs to one expiry time, so the mark of a real challenge
+	// does not make a later time the service's own.
+	_, mark, _ := strings.Cut(challenge, ".")
+	refused("the mark of a real challenge under a later expiry time", answer(public, private, "9999999999."+mark), http.StatusBadRequest)
 	refused("a truncated body", f.request("POST", "/enroll/key", "", "", string(public)), http.StatusBadRequest)
 	if k, err := f.store.KioskByToken(t.Context(), first); err != nil || k.Label != "Side door" {
 		t.Fatalf("after the rejected requests the tablet's token no longer finds its kiosk: %+v, error %v", k, err)
@@ -116,4 +122,65 @@ func TestKioskKeyRestoresLostCookie(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused("a revoked kiosk's key", answer(public, private, f.challenged()), http.StatusNotFound)
+
+	// Only a whole key is stored: one that is a byte short is ignored, and
+	// so is one followed by text that is not base64. Each tablet is still
+	// enrolled. The requests come from another address, which keeps them
+	// clear of the enrollment rate limit.
+	for _, partial := range [][2]string{
+		{"a key of 31 bytes", base64.StdEncoding.EncodeToString(other[:ed25519.PublicKeySize-1])},
+		{"a key followed by text that is not base64", base64.StdEncoding.EncodeToString(other) + "!"},
+	} {
+		what, key := partial[0], partial[1]
+		_, code, err := f.store.CreateKiosk(t.Context(), "NYC", "Back door", f.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := f.request("POST", "/enroll", "", "application/x-www-form-urlencoded", url.Values{"code": {code}, "key": {key}}.Encode(),
+			func(r *http.Request) { r.Header.Set("X-Forwarded-For", "10.0.0.8") })
+		cookies := w.Result().Cookies()
+		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/" || len(cookies) != 1 {
+			t.Fatalf("enrolling a kiosk with %s: status %d, redirect to %q, %d cookies, want 303 to \"/\" and 1 cookie", what, w.Code, w.Header().Get("Location"), len(cookies))
+		}
+		if k, err := f.store.KioskByToken(t.Context(), cookies[0].Value); err != nil || k.Key != nil {
+			t.Errorf("the kiosk enrolled with %s: stored key %x, error %v; want no stored key and no error", what, k.Key, err)
+		}
+	}
+}
+
+// A key gets no new cookie for a kiosk whose site the settings no longer
+// have, just as the kiosk's own cookie opens no route then.
+func TestKioskKeyOfRemovedSiteGetsNoCookie(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	// The site is stored without the settings learning of it, which leaves
+	// its kiosk as one whose site was removed from the settings.
+	if err := f.store.PutSite(ctx, store.Site{Code: "LAX", Name: "LAX", Zone: "America/Los_Angeles"}); err != nil {
+		t.Fatal(err)
+	}
+	public, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, code, err := f.store.CreateKiosk(ctx, "LAX", "Lobby", f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enrolled := f.post("/enroll", "", url.Values{"code": {code}, "key": {base64.StdEncoding.EncodeToString(public)}}).Result().Cookies()
+	if len(enrolled) != 1 {
+		t.Fatalf("enrolling the kiosk set %d cookies, want 1", len(enrolled))
+	}
+	if k, err := f.store.KioskByKey(ctx, public); err != nil || k.Site != "LAX" {
+		t.Fatalf("the kiosk found by the key sent at enrollment: %+v, error %v, want the kiosk of the site LAX", k, err)
+	}
+	challenge := f.challenged()
+	w := f.request("POST", "/enroll/key", "", "", string(public)+string(ed25519.Sign(private, []byte(challenge)))+challenge)
+	if w.Code != http.StatusNotFound || reason(t, w).Error != "unenrolled" || len(w.Result().Cookies()) != 0 {
+		t.Errorf("POST /enroll/key with the key of a kiosk whose site is not in the settings: status %d, body %s, %d cookies, want 404 with the error \"unenrolled\" and no cookie", w.Code, w.Body, len(w.Result().Cookies()))
+	}
+	// The kiosk's token was not replaced.
+	if _, err := f.store.KioskByToken(ctx, enrolled[0].Value); err != nil {
+		t.Errorf("after the rejected request the tablet's token no longer finds its kiosk: %v", err)
+	}
 }

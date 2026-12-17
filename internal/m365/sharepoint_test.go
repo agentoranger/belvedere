@@ -114,6 +114,7 @@ func TestFindListAndWriteListItems(t *testing.T) {
 	for name, address := range map[string]string{
 		"no scheme": "example.sharepoint.com/sites/desk", "http instead of https": "http://example.sharepoint.com", "a port": "https://example.sharepoint.com:8443",
 		"a query": "https://example.sharepoint.com/sites/desk?web=1", "empty": "",
+		"a fragment": "https://example.sharepoint.com/sites/desk#top", "a user name": "https://someone@example.sharepoint.com/sites/desk",
 	} {
 		if _, _, err := f.service.FindList(ctx, address, "Visitor Log"); refused(err) != "not_a_site" {
 			t.Errorf("FindList for an invalid site URL (%s): error %v, want not_a_site", name, err)

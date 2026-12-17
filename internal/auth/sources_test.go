@@ -1,13 +1,21 @@
 package auth
 
 import (
+	"crypto/tls"
 	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/agentoranger/belvedere/internal/ldaptest"
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/oidctest"
 )
@@ -155,15 +163,19 @@ func TestSourcesStartOffAndPersistSavedSettings(t *testing.T) {
 
 func TestInvalidStoredSettingsTurnSourcesOffAtStartup(t *testing.T) {
 	t.Parallel()
+	// The last file has everything that Active Directory requires, and the
+	// read-only account's password is stored, but one group is named by a
+	// space.
 	for name, damaged := range map[string]string{
 		"file is not JSON":                                 "{not json",
 		"group is not an object ID":                        `{"oidc":{"on":true,"admin_group":"Kiosk Admins"}}`,
 		"Active Directory on with required fields missing": `{"oidc":{"on":true,"admin_group":"` + entraAdmins + `"},"ldap":{"on":true,"host":"dc1.example.com"}}`,
+		"Active Directory on with a group that is a space": `{"oidc":{"on":true,"admin_group":"` + entraAdmins + `"},"ldap":{"on":true,"host":"dc1.example.com","port":389,"plain":true,"bind_dn":"` + dirReader + `","base_dn":"` + dirBase + `","admin_group":" "}}`,
 	} {
 		dir := t.TempDir()
 		s := sourcesIn(t, dir, true)
 		on := Settings{OIDC: OIDC{On: true, AdminGroup: entraAdmins}}
-		if err := s.Save(on, ""); err != nil {
+		if err := s.Save(on, dirSecret); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(dir, "auth", "settings.json"), []byte(damaged), 0o600); err != nil {
@@ -209,6 +221,342 @@ func TestLegacyEntraIDSettingsStayOffAndSecretIsDeleted(t *testing.T) {
 		}
 		if _, err := s.AuthCodeURL(t.Context(), NewLogin()); !errors.Is(err, ErrOff) {
 			t.Errorf("app registration present %v: AuthCodeURL with an earlier version's settings: error %v, want ErrOff", registered, err)
+		}
+	}
+}
+
+// The directory of the tests: the base that people are searched under, the
+// read-only account with its password, and the two groups.
+const (
+	dirBase   = "DC=lab,DC=test"
+	dirReader = "CN=svc-visitor,OU=Service," + dirBase
+	dirSecret = "the reader's password"
+	dirAdmins = "CN=Kiosk Admins,OU=Groups," + dirBase
+	dirHosts  = "CN=Kiosk Hosts,OU=Groups," + dirBase
+)
+
+// always allows every sign-in attempt.
+func always(string) bool { return true }
+
+// directoryIn returns sources with Active Directory on, for a stand-in
+// directory that listens on a port of 127.0.0.1 and, if secondary is not
+// empty, on the same port of a second address.
+func directoryIn(t *testing.T, port int, authority, secondary string) *Sources {
+	t.Helper()
+	s := sourcesIn(t, t.TempDir(), false)
+	on := Settings{LDAP: LDAP{
+		On: true, Host: "127.0.0.1", Secondary: secondary, Port: port, CA: authority,
+		BindDN: dirReader, BaseDN: dirBase, AdminGroup: dirAdmins, HostGroup: dirHosts,
+	}}
+	if err := s.Save(on, dirSecret); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// The binary form of a security identifier is a revision, a count of
+// subauthorities, a 6-byte authority and the subauthorities. Bytes whose
+// length does not fit their own count are not an identifier.
+func TestSIDTextReadsBinaryIdentifier(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name   string
+		binary []byte
+		want   string
+	}{
+		{"a domain account", []byte{1, 5, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 0x50, 4, 0, 0}, "S-1-5-21-1-2-3-1104"},
+		{"one subauthority", []byte{1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0}, "S-1-1-0"},
+		{"no subauthority", []byte{1, 0, 0, 0, 0, 0, 0, 5}, "S-1-5"},
+		{"no bytes", nil, ""},
+		{"seven bytes", []byte{1, 0, 0, 0, 0, 0, 0}, ""},
+		{"fewer subauthorities than the count", []byte{1, 2, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0}, ""},
+		{"more subauthorities than the count", []byte{1, 0, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0}, ""},
+	} {
+		if got := sidText(test.binary); got != test.want {
+			t.Errorf("sidText of %s (% x): %q, want %q", test.name, test.binary, got, test.want)
+		}
+	}
+}
+
+// An empty name, an empty password and a name of more than 254 characters
+// are refused before anything is sent to the directory. A directory takes a
+// bind with an empty password for an anonymous one and answers success, so
+// that password must never be sent. A name of 254 characters is looked up
+// like any other.
+func TestDirectoryRefusesEmptyAndOverlongInputUnsent(t *testing.T) {
+	t.Parallel()
+	longest := strings.Repeat("n", 254)
+	server, authority, err := ldaptest.Start(
+		ldaptest.User(dirReader, "svc-visitor", "The reader", dirSecret),
+		ldaptest.Group(dirAdmins), ldaptest.Group(dirHosts),
+		ldaptest.User("CN=Longest Name,OU=People,"+dirBase, longest, "Longest Name", "a long password", dirHosts),
+		ldaptest.User("CN=Longer Name,OU=People,"+dirBase, longest+"n", "Longer Name", "a long password", dirHosts),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(server.Close)
+	s := directoryIn(t, server.Port(), authority, "")
+	id, err := s.Directory(t.Context(), longest, "a long password", always)
+	if err != nil || id.Name != "Longest Name" || id.Administrator {
+		t.Errorf("Directory with a sign-in name of 254 characters: identity %+v, error %v; want the Host Longest Name and no error", id, err)
+	}
+	sent := len(server.Binds())
+	for _, typed := range [][3]string{
+		{"a sign-in name of 255 characters", longest + "n", "a long password"},
+		{"an empty name", "", "a long password"},
+		{"an empty password", longest, ""},
+	} {
+		if _, err := s.Directory(t.Context(), typed[1], typed[2], always); !errors.Is(err, ErrRefused) || len(server.Binds()) != sent {
+			t.Errorf("Directory with %s: error %v, binds sent to the directory %d; want ErrRefused and no bind", typed[0], err, len(server.Binds())-sent)
+		}
+	}
+}
+
+// A group of exactly MaxPeople members is read whole. With one member more,
+// it is not read at all.
+func TestMembersReadsGroupOfAtMostMaxPeople(t *testing.T) {
+	t.Parallel()
+	const staff = "CN=Staff,OU=Groups," + dirBase
+	entries := []ldaptest.Entry{ldaptest.User(dirReader, "svc-visitor", "The reader", dirSecret), ldaptest.Group(staff)}
+	for i := range MaxPeople {
+		account := fmt.Sprintf("person%04d", i)
+		entries = append(entries, ldaptest.User("CN="+account+",OU=People,"+dirBase, account, fmt.Sprintf("Person %d", i), "", staff))
+	}
+	server, authority, err := ldaptest.Start(entries...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(server.Close)
+	s := directoryIn(t, server.Port(), authority, "")
+	people, err := s.Members(t.Context(), staff)
+	if err != nil || len(people) != MaxPeople {
+		t.Errorf("Members of a group of %d people: %d people, error %v; want all of them and no error", MaxPeople, len(people), err)
+	}
+	server.Set(append(entries, ldaptest.User("CN=one-more,OU=People,"+dirBase, "one-more", "One More", "", staff))...)
+	if people, err := s.Members(t.Context(), staff); !errors.Is(err, ErrTooMany) || people != nil {
+		t.Errorf("Members of a group of %d people: %d people, error %v; want none and ErrTooMany", MaxPeople+1, len(people), err)
+	}
+}
+
+// gate is a listener that can go out of service: while shut is set, it
+// closes every connection as soon as it accepts it.
+type gate struct {
+	net.Listener
+	shut atomic.Bool
+}
+
+func (g *gate) Accept() (net.Conn, error) {
+	conn, err := g.Listener.Accept()
+	if err == nil && g.shut.Load() {
+		conn.Close()
+	}
+	return conn, err
+}
+
+// Of a directory's two servers, the one that responded last is tried first,
+// so that a server that is out of service does not delay every sign-in.
+func TestDirectoryTriesServerThatRespondedLastFirst(t *testing.T) {
+	t.Parallel()
+	certificate, authority, err := ldaptest.Authority("127.0.0.1", "127.0.0.2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := []ldaptest.Entry{
+		ldaptest.User(dirReader, "svc-visitor", "The reader", dirSecret),
+		ldaptest.Group(dirAdmins), ldaptest.Group(dirHosts),
+		ldaptest.User("CN=Ann Admin,OU=People,"+dirBase, "ann", "Ann Admin", "ann's password", dirAdmins),
+	}
+	listen := func(address string) (*gate, *ldaptest.Server) {
+		t.Helper()
+		plain, err := net.Listen("tcp", address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		door := &gate{Listener: plain}
+		server := ldaptest.Serve(tls.NewListener(door, &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12}), entries...)
+		t.Cleanup(server.Close)
+		return door, server
+	}
+	firstDoor, first := listen("127.0.0.1:0")
+	secondDoor, second := listen("127.0.0.2:" + strconv.Itoa(first.Port()))
+	s := directoryIn(t, first.Port(), authority, "127.0.0.2")
+
+	// A sign-in binds three times, all on the server that serves it: as the
+	// read-only account, as the person, and as the read-only account again.
+	signIn := func(when string, wantFirst, wantSecond int) {
+		t.Helper()
+		if id, err := s.Directory(t.Context(), "ann", "ann's password", always); err != nil || !id.Administrator {
+			t.Fatalf("a sign-in %s: identity %+v, error %v; want the Administrator and no error", when, id, err)
+		}
+		if onFirst, onSecond := len(first.Binds()), len(second.Binds()); onFirst != wantFirst || onSecond != wantSecond {
+			t.Fatalf("a sign-in %s: binds so far on the first server %d and on the second %d; want %d and %d", when, onFirst, onSecond, wantFirst, wantSecond)
+		}
+	}
+	signIn("with both servers in service", 3, 0)
+	signIn("with both servers in service, a second time", 6, 0)
+	firstDoor.shut.Store(true)
+	signIn("while the first server is out of service", 6, 3)
+	firstDoor.shut.Store(false)
+	signIn("after the first server came back", 6, 6)
+	secondDoor.shut.Store(true)
+	signIn("while the second server is out of service", 9, 6)
+	secondDoor.shut.Store(false)
+	signIn("after the second server came back", 12, 6)
+}
+
+// The tenant's sign-in configuration is fetched when it is first needed and
+// then kept. It is one tenant's configuration: once the registration names
+// another tenant, it is not used again.
+func TestEntraConfigurationIsKeptForOneTenant(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	const callback = "https://visitor.example.com/admin/callback"
+	provider, err := oidctest.New(entraTenant, entraClient, callback)
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes := provider.Handler()
+	var fetched atomic.Int32
+	idp := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/.well-known/openid-configuration") {
+			fetched.Add(1)
+		}
+		routes.ServeHTTP(w, r)
+	}))
+	t.Cleanup(idp.Close)
+	provider.Base = idp.URL
+
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { root.Close() })
+	credential, err := oidctest.Credential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "m365"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "m365", "credential.pem"), credential, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	registration, err := m365.Open(m365.Options{Root: root, Client: idp.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entered := m365.Settings{Cloud: m365.Other, Tenant: entraTenant, ClientID: entraClient, Login: provider.Login(), Graph: provider.Graph()}
+	if err := registration.Save(entered); err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(Options{Root: root, M365: registration, Client: idp.Client(), Redirect: func() string { return callback }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save(Settings{OIDC: OIDC{On: true, AdminGroup: entraAdmins}}, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	login := NewLogin()
+	for range 2 {
+		to, err := s.AuthCodeURL(ctx, login)
+		if err != nil || !strings.HasPrefix(to, idp.URL+"/"+entraTenant+"/oauth2/v2.0/authorize?") {
+			t.Fatalf("AuthCodeURL: %q, error %v; want a URL at the tenant's authorization endpoint and no error", to, err)
+		}
+	}
+	if err := s.Reach(ctx); err != nil || fetched.Load() != 1 {
+		t.Errorf("after two sign-ins were started and Reach was called: error %v, the tenant's configuration was fetched %d times; want no error and 1 fetch", err, fetched.Load())
+	}
+	// The provider has no other tenant, so a sign-in for another tenant can
+	// only fail. A URL would be the first tenant's.
+	entered.Tenant = "7e57ab1e-0000-4000-8000-0000000000ff"
+	if err := registration.Save(entered); err != nil {
+		t.Fatal(err)
+	}
+	if to, err := s.AuthCodeURL(ctx, login); !errors.Is(err, ErrUnavailable) || to != "" {
+		t.Errorf("AuthCodeURL after the registration was moved to a tenant that the provider does not have: %q, error %v; want no URL and ErrUnavailable", to, err)
+	}
+}
+
+// The read-only account's password is a single line of at most 1,024
+// characters. A rejected password does not replace the stored one.
+func TestBindPasswordLimits(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	s := sourcesIn(t, dir, false)
+	longest := strings.Repeat("p", 1024)
+	if err := s.Save(Settings{}, longest); err != nil || !s.HasPassword() {
+		t.Fatalf("Save with a bind password of 1,024 characters: error %v, HasPassword %v; want no error and a stored password", err, s.HasPassword())
+	}
+	for name, password := range map[string]string{
+		"1,025 characters":    longest + "p",
+		"two lines":           "first\nsecond",
+		"a control character": "pass\x00word",
+		"invalid UTF-8":       "pass\xffword",
+	} {
+		err := s.Save(Settings{}, password)
+		if problem, ok := errors.AsType[Problem](err); !ok || !strings.Contains(string(problem), "Bind password must be a single line of at most 1,024 characters") {
+			t.Errorf("Save with a bind password of %s: error %v, want a Problem that contains \"Bind password must be a single line of at most 1,024 characters\"", name, err)
+		}
+	}
+	if stored, err := os.ReadFile(filepath.Join(dir, "auth", "ldap-password")); err != nil || string(stored) != longest {
+		t.Errorf("auth/ldap-password after the rejected passwords: %d bytes, error %v; want the accepted password of 1,024 characters", len(stored), err)
+	}
+}
+
+// A distinguished name is at most 512 characters of valid UTF-8 without
+// control characters, and every part of it is an attribute with a value.
+func TestDirectorySettingsRequireDistinguishedNames(t *testing.T) {
+	t.Parallel()
+	s := sourcesIn(t, t.TempDir(), false)
+	on := Settings{LDAP: LDAP{On: true, Host: "dc1.example.com", Plain: true, BindDN: dirReader, BaseDN: dirBase, AdminGroup: dirAdmins, HostGroup: dirHosts}}
+	if err := s.Save(on, dirSecret); err != nil {
+		t.Fatal(err)
+	}
+	longest := "CN=" + strings.Repeat("h", 512-len("CN=,"+dirBase)) + "," + dirBase
+	fits := on
+	fits.LDAP.HostGroup = longest
+	if err := s.Save(fits, ""); err != nil || s.Settings().LDAP.HostGroup != longest {
+		t.Errorf("Save with a Hosts group DN of %d characters: error %v; want no error and the DN stored", len(longest), err)
+	}
+	for _, wrong := range [][2]string{
+		{"513 characters", "CN=h" + longest[len("CN="):]},
+		{"invalid UTF-8", "CN=Kiosk \xff Hosts,OU=Groups," + dirBase},
+		{"a control character", "CN=Kiosk\tHosts,OU=Groups," + dirBase},
+		{"no attribute with a value", "Kiosk Hosts"},
+		{"a last part that is no attribute with a value", "CN=Kiosk Hosts,OU=Groups,lab.test"},
+	} {
+		typed := on
+		typed.LDAP.HostGroup = wrong[1]
+		err := s.Save(typed, "")
+		if problem, ok := errors.AsType[Problem](err); !ok || !strings.Contains(string(problem), "Hosts group DN must be a valid distinguished name") {
+			t.Errorf("Save with a Hosts group DN of %s (%q): error %v, want a Problem that contains \"Hosts group DN must be a valid distinguished name\"", wrong[0], wrong[1], err)
+		}
+	}
+	if got := s.Settings().LDAP.HostGroup; got != longest {
+		t.Errorf("the Hosts group DN after the rejected saves: %q, want the last one that was accepted", got)
+	}
+}
+
+// A stored CA certificate of more than 64 KiB is rejected at startup, also
+// while Active Directory is off.
+func TestStoredCACertificateSizeLimit(t *testing.T) {
+	t.Parallel()
+	const most = 64 << 10
+	for _, size := range []int{most, most + 1} {
+		dir := t.TempDir()
+		if err := os.Mkdir(filepath.Join(dir, "auth"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		stored := `{"ldap":{"ca":"` + strings.Repeat("A", size) + `"}}`
+		if err := os.WriteFile(filepath.Join(dir, "auth", "settings.json"), []byte(stored), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		fault := sourcesIn(t, dir, false).Fault()
+		if size <= most && fault != nil || size > most && (fault == nil || !strings.Contains(fault.Error(), "CA certificate is too large")) {
+			t.Errorf("startup with a stored CA certificate of %d bytes: fault %v; want none up to %d bytes, and \"CA certificate is too large\" above", size, fault, most)
 		}
 	}
 }

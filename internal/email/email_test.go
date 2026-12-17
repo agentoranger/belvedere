@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"image"
+	"image/jpeg"
 	"image/png"
 	"io"
 	"io/fs"
@@ -404,6 +405,82 @@ func TestLogoEmbeddingByFormatAndSize(t *testing.T) {
 	}
 }
 
+// screen returns the first bytes of a GIF file, which hold its size: all
+// that is read of a logo to learn its format and dimensions.
+func screen(width, height int) []byte {
+	return []byte{'G', 'I', 'F', '8', '9', 'a', byte(width), byte(width >> 8), byte(height), byte(height >> 8), 0, 0, 0}
+}
+
+// The limits of an embedded logo: at most MaxLogo bytes, a PNG or a GIF and
+// no other format that can be decoded, and at least one pixel each way.
+func TestLogoEmbeddingLimits(t *testing.T) {
+	t.Parallel()
+	// padded returns a PNG of the given size in bytes. A decoder ignores the
+	// bytes after the end of the image.
+	padded := func(size int) []byte {
+		small := drawing(t, 10, 10)
+		return append(small, make([]byte, size-len(small))...)
+	}
+	var photo bytes.Buffer
+	if err := jpeg.Encode(&photo, image.NewNRGBA(image.Rect(0, 0, 10, 10)), nil); err != nil {
+		t.Fatal(err)
+	}
+	for name, tt := range map[string]struct {
+		logo          []byte
+		kind          string
+		width, height int
+	}{
+		"PNG of exactly MaxLogo bytes": {padded(MaxLogo), "png", 10, 10},
+		"PNG one byte over MaxLogo":    {padded(MaxLogo + 1), "", 0, 0},
+		"PNG one pixel wide":           {drawing(t, 1, 30), "png", 1, 30},
+		"PNG one pixel high":           {drawing(t, 30, 1), "png", 30, 1},
+		"GIF":                          {screen(60, 20), "gif", 60, 20},
+		"GIF without a width":          {screen(0, 20), "", 0, 0},
+		"GIF without a height":         {screen(60, 0), "", 0, 0},
+		"JPEG":                         {photo.Bytes(), "", 0, 0},
+	} {
+		shown := drawn(tt.logo, "id")
+		switch {
+		case tt.kind == "" && shown != nil:
+			t.Errorf("%s: embedded as a %s of %d by %d, want no image", name, shown.kind, shown.Width, shown.Height)
+		case tt.kind != "" && shown == nil:
+			t.Errorf("%s: not embedded, want a %s of %d by %d", name, tt.kind, tt.width, tt.height)
+		case tt.kind != "" && (shown.kind != tt.kind || shown.Width != tt.width || shown.Height != tt.height):
+			t.Errorf("%s: embedded as a %s of %d by %d, want a %s of %d by %d", name, shown.kind, shown.Width, shown.Height, tt.kind, tt.width, tt.height)
+		}
+	}
+}
+
+// The logo is written in base64 lines of 76 characters, and the last line
+// is followed by the closing boundary alone, also where the logo fills its
+// last line exactly.
+func TestLogoIsWrappedAtLineLength(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	small := drawing(t, 10, 10)
+	// 57 bytes fill one line, so these logos end one byte short of a line,
+	// at its end, and one byte into the next.
+	full := (len(small)/57 + 1) * 57
+	for _, size := range []int{full - 1, full, full + 1} {
+		logo := append(bytes.Clone(small), make([]byte, size-len(small))...)
+		message, err := f.mail.message(mailbox, "sam@example.com", arrived, Look{Logo: logo}, noon, "abc123")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want strings.Builder
+		want.WriteString("\r\n\r\n")
+		encoded := base64.StdEncoding.EncodeToString(logo)
+		for ; len(encoded) > 76; encoded = encoded[76:] {
+			want.WriteString(encoded[:76] + "\r\n")
+		}
+		want.WriteString(encoded + "\r\n\r\n--=_r_abc123--\r\n")
+		if !bytes.Contains(message, []byte(want.String())) {
+			_, part, _ := bytes.Cut(message, []byte("Content-Type: image/png"))
+			t.Errorf("a logo of %d bytes: the message does not contain its base64 text in lines of 76 characters, followed by the closing boundary; the logo part is:\n%s", size, part)
+		}
+	}
+}
+
 // A header is a single line whatever the letter's text contains, encodes
 // non-ASCII text as a header must, and is folded where it is long.
 func TestMessageHeadersAreEncodedAndInjectionSafe(t *testing.T) {
@@ -443,6 +520,46 @@ func TestMessageHeadersAreEncodedAndInjectionSafe(t *testing.T) {
 	if a, b := read(t, one).header.Get("Message-ID"), read(t, two).header.Get("Message-ID"); a == b || !strings.HasSuffix(a, "@example.com>") {
 		t.Errorf("Message-ID headers of two messages: %s, %s; want two different IDs that end in @example.com>", a, b)
 	}
+	// Its date is the time of the service's clock.
+	if when, err := read(t, one).header.Date(); err != nil || !when.Equal(noon) {
+		t.Errorf("Date header of a message the service composed: %v, error %v; want the time of the service's clock, %v", when, err, noon)
+	}
+	// No line is longer than 76 characters and its line ending: the long
+	// Subject and From headers are folded.
+	for _, line := range strings.SplitAfter(string(message), "\n") {
+		if len(line) > 78 {
+			t.Errorf("a line of the message with long headers is %d bytes long, want at most 78: %q", len(line), line)
+		}
+	}
+	// A control character that is not white space becomes a space as well.
+	bell, err := f.mail.message(mailbox, "sam@example.com", Letter{Subject: "Fire\adrill", Heading: "H"}, f.look, noon, "abc123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if subject := read(t, bell).header.Get("Subject"); subject != "Fire drill" {
+		t.Errorf("Subject header for the subject \"Fire\\adrill\": %q, want \"Fire drill\"", subject)
+	}
+}
+
+// A header of more than 76 characters is folded at the last space within
+// that width, and each continuation line starts with that space.
+func TestLongHeadersAreFolded(t *testing.T) {
+	t.Parallel()
+	x := func(n int) string { return strings.Repeat("x", n) }
+	for name, tt := range map[string]struct{ header, want string }{
+		"76 characters":                    {"Subject: " + x(62) + " tail", "Subject: " + x(62) + " tail"},
+		"77 characters":                    {"Subject: " + x(63) + " tail", "Subject: " + x(63) + "\r\n tail"},
+		"a space as the 77th character":    {"Subject: " + x(67) + " tail", "Subject: " + x(67) + "\r\n tail"},
+		"three lines":                      {"Subject: " + x(60) + " " + x(70) + " " + x(70), "Subject: " + x(60) + "\r\n " + x(70) + "\r\n " + x(70)},
+		"a first word longer than a line":  {x(80) + " tail", x(80) + "\r\n tail"},
+		"no space to break at":             {x(100), x(100)},
+		"a short header":                   {"To: <sam@example.com>", "To: <sam@example.com>"},
+		"76 characters without any spaces": {x(76), x(76)},
+	} {
+		if got := fold(tt.header); got != tt.want {
+			t.Errorf("folding a header of %s:\n got %q\nwant %q", name, got, tt.want)
+		}
+	}
 }
 
 // The settings an Administrator enters must be complete for the selected
@@ -464,6 +581,7 @@ func TestSaveValidatesSettings(t *testing.T) {
 		"SMTP: Username must be a single line.":                                 func(s *Settings) { s.User = "re\x00lay" },
 		"SMTP: Authentication requires encryption.":                             func(s *Settings) { s.Security = Plain },
 		"From address, SMTP hostname, or SMTP username is too long":             func(s *Settings) { s.User = strings.Repeat("u", 300) },
+		"Alert email address must be a single email address":                    func(s *Settings) { s.Alerts = "it@example.com, ops@example.com" },
 	} {
 		settings := good
 		edit(&settings)
@@ -478,6 +596,12 @@ func TestSaveValidatesSettings(t *testing.T) {
 	if err := f.mail.Save(good, "two\nlines"); !strings.Contains(errorText(err), "SMTP: Password must be a single line") {
 		t.Errorf("saving a password with a line break: error %v, want the \"SMTP: Password must be a single line\" problem", err)
 	}
+	// The password's limit is 1,024 bytes, and it must be valid UTF-8.
+	for what, password := range map[string]string{"of 1,025 characters": strings.Repeat("p", 1025), "that is not valid UTF-8": "pass\xffword"} {
+		if err := f.mail.Save(good, password); !strings.Contains(errorText(err), "SMTP: Password must be a single line of at most 1,024 characters.") {
+			t.Errorf("saving a password %s: error %v, want the \"SMTP: Password must be a single line of at most 1,024 characters.\" problem", what, err)
+		}
+	}
 	if f.mail.On() || f.mail.HasPassword() {
 		t.Fatalf("a rejected save turned email on or stored a password: %+v", f.mail.Settings())
 	}
@@ -489,12 +613,16 @@ func TestSaveValidatesSettings(t *testing.T) {
 	// service can read the two files.
 	typed := good
 	typed.From, typed.Host, typed.Port, typed.Security = "  "+mailbox+" ", " "+server.Host()+" ", 0, ""
+	typed.Alerts = " it@example.com "
 	if err := f.mail.Save(typed, "a password"); err != nil {
 		t.Fatal(err)
 	}
 	stored := f.mail.Settings()
 	if stored.From != mailbox || stored.Host != server.Host() || stored.Port != 587 || stored.Security != StartTLS || !strings.HasPrefix(stored.CA, "-----BEGIN CERTIFICATE-----") {
 		t.Errorf("stored settings: %+v, want trimmed values, port 587, STARTTLS and the CA certificate", stored)
+	}
+	if stored.Alerts != "it@example.com" {
+		t.Errorf("stored alert address: %q, want it@example.com", stored.Alerts)
 	}
 	for _, file := range []string{settingsFile, passwordFile} {
 		if info, err := os.Stat(filepath.Join(f.dir, file)); err != nil || info.Mode().Perm() != 0o600 {
@@ -511,6 +639,11 @@ func TestSaveValidatesSettings(t *testing.T) {
 	}
 	if err := f.mail.Save(stored, ""); err != nil || !f.mail.HasPassword() {
 		t.Errorf("a save without a password: error %v; want no error and the stored password kept", err)
+	}
+	// The longest password that is accepted.
+	longest := strings.Repeat("p", 1024)
+	if err := f.mail.Save(stored, longest); err != nil || f.mail.secret() != longest {
+		t.Errorf("saving a password of 1,024 characters: error %v; want no error and that password stored", err)
 	}
 	stored.User = ""
 	if err := f.mail.Save(stored, "another"); err != nil || f.mail.HasPassword() {
@@ -538,6 +671,14 @@ func TestSaveValidatesSettings(t *testing.T) {
 	}
 	if broken := f.open(); broken.On() || broken.Fault() == nil || !strings.Contains(broken.Fault().Error(), "mail/settings.json") {
 		t.Errorf("startup with invalid stored settings: settings %+v, fault %v; want email off and a fault that names mail/settings.json", broken.Settings(), broken.Fault())
+	}
+	// A stored alert address must be exactly one address, as a save stores
+	// it: here a space precedes it.
+	if err := os.WriteFile(filepath.Join(f.dir, settingsFile), []byte(`{"alerts":" it@example.com"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if untidy := f.open(); untidy.Fault() == nil || untidy.Settings().Alerts != "" {
+		t.Errorf("startup with the stored alert address \" it@example.com\": settings %+v, fault %v; want a fault and no alert address", untidy.Settings(), untidy.Fault())
 	}
 }
 
@@ -622,6 +763,11 @@ func TestSMTPRejectionsAreClassified(t *testing.T) {
 		if failed := send(); failed.Recipient || !strings.HasPrefix(failed.Words, "The SMTP server did not accept the recipient. Server response: "+line[:3]) {
 			t.Errorf("server response %s: failure %+v, want Recipient false and the reply code in Words", line, failed)
 		}
+	}
+	// The permanent rejections start at reply code 500.
+	server.Refuse("sam@example.com", "500 5.5.2 Syntax error")
+	if failed := send(); !failed.Recipient || failed.Words != "The SMTP server rejected the recipient. Server response: 500 5.5.2 Syntax error" {
+		t.Errorf("server response 500 5.5.2 Syntax error: failure %+v, want Recipient true and the server response in Words", failed)
 	}
 	server.Refuse("sam@example.com", "")
 	// A rejected message.

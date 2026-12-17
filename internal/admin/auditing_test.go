@@ -90,6 +90,9 @@ func TestAuditingPageSyslogForwarding(t *testing.T) {
 	if logs := f.logs.String(); !strings.Contains(logs, `"auditing":"save"`) || !strings.Contains(logs, `"syslog":"tls"`) || !strings.Contains(logs, `"plain_syslog":false`) {
 		t.Errorf("the log of the save lacks \"auditing\":\"save\", \"syslog\":\"tls\" or \"plain_syslog\":false: %s", logs)
 	}
+	if !strings.Contains(f.logs.String(), `"changed":"auditing"`) {
+		t.Errorf("the log of the save lacks \"changed\":\"auditing\": %s", f.logs)
+	}
 	shows("Status: Connected.")
 	if _, err := f.forward.Write([]byte(`{"time":"2026-12-11T15:00:00Z","level":"INFO","msg":"a line"}` + "\n")); err != nil {
 		t.Fatal(err)

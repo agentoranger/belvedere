@@ -131,6 +131,12 @@ func TestThemeValidRejectsBadChoicesAndLowContrast(t *testing.T) {
 			t.Errorf("a theme with %s: Valid returned the error %v, want an error that contains %q", test.name, err, test.want)
 		}
 	}
+	// The two ends of the icon fill opacity's range are valid.
+	for _, tint := range []int{0, 40} {
+		if err := edit(func(t *Theme) { t.Tint = tint }).Valid(); err != nil {
+			t.Errorf("a theme with a tint of %d: Valid returned the error %v, want none", tint, err)
+		}
+	}
 	for _, text := range []string{"", "{", `{"mode":"auto"}`, `[1]`, DefaultTheme().Stored(""), DefaultTheme().Stored("sepia")} {
 		if _, _, err := ParseLook(text); err == nil {
 			t.Errorf("ParseLook accepted %q, want an error", text)
@@ -155,6 +161,12 @@ func TestThemeCSS(t *testing.T) {
 		"@media (prefers-color-scheme:dark){:root{color-scheme:dark;--ink:#F4F7FB;--accent:#7EA2FF;--surface:#0F1B2D;",
 		".look-light{color-scheme:light;", ".look-dark{color-scheme:dark;",
 		"--corner:10px;", "--desk-ink:currentColor;--desk-accent:var(--accent);--desk-tint:0.15;",
+		// A field's border and muted text are mixed no further than their
+		// contrast minimums require. On white, the border is the surface
+		// with 54 percent ink and muted text the ink with 32 percent
+		// surface. On the dark surface, the first mixes already meet the
+		// minimums: 38 percent ink and 36 percent surface.
+		"--edge:#7F8D9D;--muted:#5E6F83;", "--edge:#666F7B;--muted:#A2A8B1;",
 	} {
 		if !strings.Contains(auto, want) {
 			t.Errorf("the stylesheet lacks %s:\n%s", want, auto)
@@ -248,6 +260,12 @@ func TestStylesPrependsThemeAndSetsCacheHeaders(t *testing.T) {
 	theme = Presets[1].Theme
 	if w := get("/look/another/admin.css"); w.Code != 200 || !strings.Contains(w.Body.String(), "--accent:#008477;") || w.Header().Get("Cache-Control") != "no-store" {
 		t.Errorf("GET /look/another/admin.css after a theme change: status %d, want 200, the new theme and Cache-Control no-store", w.Code)
+	}
+	// The handler sets that header itself, whatever is in front of it.
+	bare := httptest.NewRecorder()
+	mux.ServeHTTP(bare, httptest.NewRequest("GET", "/look/another/admin.css", nil))
+	if got := bare.Header().Get("Cache-Control"); bare.Code != 200 || got != "no-store" {
+		t.Errorf("GET /look/another/admin.css without the middleware: status %d, Cache-Control %q; want 200 and no-store", bare.Code, got)
 	}
 	// This route serves only the two stylesheets.
 	for _, path := range []string{"/look/x/kiosk.js", "/look/x/other.css", "/look/x/", "/look/admin.css", "/look/x/..%2Fadmin.css"} {

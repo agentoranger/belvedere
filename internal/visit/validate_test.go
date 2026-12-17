@@ -87,6 +87,20 @@ func TestNormalizeCountsCharactersNotBytes(t *testing.T) {
 	}
 }
 
+// An email address is limited by its length in bytes: one of exactly
+// MaxEmail bytes is accepted, and one byte more is rejected.
+func TestEmailLengthLimit(t *testing.T) {
+	t.Parallel()
+	const domain = "@example.com"
+	for _, n := range []int{MaxEmail, MaxEmail + 1} {
+		address := strings.Repeat("a", n-len(domain)) + domain
+		got, ok := Email(address)
+		if want := n <= MaxEmail; ok != want || ok && got != address {
+			t.Errorf("Email with an address of %d bytes: returned %q and %v; want %v, and the address unchanged if it is accepted", n, got, ok, want)
+		}
+	}
+}
+
 func TestValidID(t *testing.T) {
 	t.Parallel()
 	valid := []string{

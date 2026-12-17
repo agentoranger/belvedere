@@ -50,6 +50,8 @@ type fixture struct {
 	server  *smtptest.Server
 	alerts  *web.Alerts
 	service *Service
+	// options is the complete set of options the service was made with.
+	options Options
 	logs    *bytes.Buffer
 	nda     store.NDA
 	kiosks  map[string]store.Kiosk
@@ -132,12 +134,12 @@ func setup(t *testing.T) *fixture {
 	t.Cleanup(func() { f.server.Close() })
 	f.email(it)
 
-	f.service, err = New(Options{
+	f.options = Options{
 		Store: f.store, Mail: f.mail, M365: f.m365, Settings: f.live, Alerts: f.alerts, Now: func() time.Time { return f.now },
 		Words:  func(code string) string { return "Words of " + code + "." },
 		Logger: slog.New(slog.NewJSONHandler(f.logs, nil)),
-	})
-	if err != nil {
+	}
+	if f.service, err = New(f.options); err != nil {
 		t.Fatal(err)
 	}
 	return f
@@ -395,6 +397,10 @@ func TestOldEventsAreNotNotified(t *testing.T) {
 	if place() != "" {
 		t.Errorf("follower position after a restore: %q, want \"\"", place())
 	}
+	// The alert list last emailed is cleared with the position.
+	if all, err := f.store.Settings(ctx); err != nil || len(all) != 0 {
+		t.Errorf("settings stored after a restore: %v, error %v; want none", all, err)
+	}
 	quiet("for an arrival that a restore added", true)
 
 	// A reset leaves a stored position beyond the end of the new record.
@@ -408,6 +414,13 @@ func TestOldEventsAreNotNotified(t *testing.T) {
 	f.deliver()
 	if got := f.took(&seen); len(got) != 1 || got[0].subject != "Right Now has arrived" || place() != head() {
 		t.Errorf("for a current arrival: emails sent %+v, follower position %s, chain head %s; want one arrival email and the position at the chain head", got, place(), head())
+	}
+	// An arrival that waited exactly an hour is still notified.
+	f.arrive("NYC", "Just In Time", "Pat Smith", "")
+	f.now = f.now.Add(Fresh)
+	f.deliver()
+	if got := f.took(&seen); len(got) != 1 || got[0].subject != "Just In Time has arrived" {
+		t.Errorf("for an arrival that is exactly an hour old: emails sent %+v, want one arrival email", got)
 	}
 	// A day later, no visit has a selected person any more.
 	entry := f.expect("Kept One", people[0])
@@ -611,9 +624,102 @@ func TestCheckInWakesFollower(t *testing.T) {
 }
 
 // New fails if any option is missing.
-func TestNewRejectsEmptyOptions(t *testing.T) {
+func TestNewRejectsMissingOption(t *testing.T) {
 	t.Parallel()
 	if _, err := New(Options{}); err == nil {
 		t.Error("New with empty options returned no error")
+	}
+	complete := setup(t).options
+	for name, drop := range map[string]func(*Options){
+		"Store":    func(o *Options) { o.Store = nil },
+		"Mail":     func(o *Options) { o.Mail = nil },
+		"M365":     func(o *Options) { o.M365 = nil },
+		"Settings": func(o *Options) { o.Settings = nil },
+		"Alerts":   func(o *Options) { o.Alerts = nil },
+		"Words":    func(o *Options) { o.Words = nil },
+		"Logger":   func(o *Options) { o.Logger = nil },
+		"Now":      func(o *Options) { o.Now = nil },
+	} {
+		o := complete
+		drop(&o)
+		if _, err := New(o); err == nil {
+			t.Errorf("New without the option %s: error nil, want an error", name)
+		}
+	}
+}
+
+// stopper is a log that cancels a context when a line with a given text is
+// written to it. A test uses it to cancel a delivery at a known step.
+type stopper struct {
+	bytes.Buffer
+	at     string
+	cancel context.CancelFunc
+}
+
+func (s *stopper) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), s.at) {
+		s.cancel()
+	}
+	return s.Buffer.Write(p)
+}
+
+// A delivery that cannot use the record returns the error to the scheduler,
+// which logs it, and so does a clearing of the positions. A follower that is
+// being stopped logs nothing about the delivery it abandons.
+func TestRecordErrorsReachTheCaller(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	if err := f.store.SetSitePeople(t.Context(), "NYC", []store.Person{{Key: pat, Name: "Pat Smith", Mail: pat}}); err != nil {
+		t.Fatal(err)
+	}
+	f.deliver()
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := f.service.Deliver(gone, f.now); err == nil {
+		t.Error("Deliver with a cancelled context returned no error")
+	}
+	if err := f.service.Skip(gone); err == nil {
+		t.Error("Skip with a cancelled context returned no error")
+	}
+
+	// The context is cancelled once the first email is sent, so the record
+	// fails for one channel in the middle of the delivery: the position
+	// behind that email cannot be stored.
+	f.arrive("NYC", "Ada One", "Pat Smith", "")
+	stopped := func() (*Service, *stopper, context.Context) {
+		t.Helper()
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		logs := &stopper{at: "a notification was sent", cancel: cancel}
+		o := f.options
+		o.Logger = slog.New(slog.NewJSONHandler(logs, nil))
+		service, err := New(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return service, logs, ctx
+	}
+	service, logs, ctx := stopped()
+	if err := service.Deliver(ctx, f.now); err == nil || ctx.Err() == nil {
+		t.Errorf("Deliver whose context was cancelled after the first email: error %v, context error %v; want an error from each", err, ctx.Err())
+	}
+	if !strings.Contains(logs.String(), "a notification was sent") {
+		t.Fatalf("the log of that delivery: %s, want the line for the email that was sent", logs)
+	}
+
+	service, logs, ctx = stopped()
+	done := make(chan struct{})
+	go func() {
+		service.Follow(ctx)
+		close(done)
+	}()
+	service.Wake()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for the follower to stop after its context was cancelled")
+	}
+	if text := logs.String(); !strings.Contains(text, "a notification was sent") || strings.Contains(text, "sending notifications failed") {
+		t.Errorf("the log of a follower stopped in the middle of a delivery: %s, want the line for the email that was sent and no line that sending failed", text)
 	}
 }

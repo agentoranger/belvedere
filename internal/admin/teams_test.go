@@ -10,6 +10,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/oidctest"
 	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // Teams notifications are one setting on the Notifications page, beside the
@@ -61,11 +62,17 @@ func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 	}
 	// With the app installed, the notification arrives in Teams for the
 	// signed-in account.
+	// A test notification that Teams accepts clears the alert that delivery
+	// failed.
 	f.provider.Installed = map[string]bool{me.UPN: true}
+	f.alerts.Set(web.TeamsFailed, true)
 	code, body = post(test, session, nil)
 	told := f.provider.Activities()
 	if code != http.StatusOK || !strings.Contains(body, `role="status">Test notification sent. Check Activity in Teams.`) || len(told) != 1 {
 		t.Fatalf("sending a test notification with the Teams app installed: status %d, activities %+v, body %s; want 200, the status \"Test notification sent. Check Activity in Teams.\" and one activity", code, told, body)
+	}
+	if slices.Contains(f.alerts.List(), web.TeamsFailed) {
+		t.Errorf("alerts after Teams accepted a test notification: %v, want web.TeamsFailed cleared", f.alerts.List())
 	}
 	organization := f.settings.Get().Headline()
 	if got := told[0]; got.Person != me.UPN || got.Kind != m365.TeamsTest || len(got.Values) != 1 || got.Values["organization"] != organization || got.Topic != organization ||

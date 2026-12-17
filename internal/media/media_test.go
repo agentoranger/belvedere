@@ -85,10 +85,16 @@ func TestPutAcceptsOnlyAllowedFileTypesPerSlot(t *testing.T) {
 		video bool
 	}{
 		{Logo, small, "image/png", false},
+		// A file of exactly the maximum size is accepted.
+		{Logo, append(small, make([]byte, MaxLogo-len(small))...), "image/png", false},
 		{Logo, animated, "image/gif", false},
 		{Logo, []byte(plainSVG), "image/svg+xml", false},
 		{LogoDark, []byte(plainSVG), "image/svg+xml", false},
 		{Background, small, "image/png", false},
+		{Background, append(small, make([]byte, MaxImage-len(small))...), "image/png", false},
+		// So is a picture of exactly the maximum width or height.
+		{Background, picture(t, "png", maxSide, 1), "image/png", false},
+		{Background, picture(t, "png", 1, maxSide), "image/png", false},
 		{Background, photo, "image/jpeg", false},
 		{Background, animated, "image/gif", false},
 		// An animated picture may be as large as a video.
@@ -141,6 +147,9 @@ func TestPutAcceptsOnlyAllowedFileTypesPerSlot(t *testing.T) {
 		{"GIF truncated to its signature", Background, []byte("GIF89a"), "corrupt or does not match its file type"},
 		{"animated GIF logo over the size limit", Logo, append(animated, make([]byte, MaxLogo)...), "exceeds the maximum size of 1 MB"},
 		{"PNG wider than the maximum", Background, huge, "maximum is 8192 pixels per side"},
+		{"PNG taller than the maximum", Background, picture(t, "png", 1, maxSide+1), "maximum is 8192 pixels per side"},
+		{"PNG logo one byte over the size limit", Logo, append(small, make([]byte, MaxLogo+1-len(small))...), "exceeds the maximum size of 1 MB"},
+		{"PNG background one byte over the size limit", Background, append(small, make([]byte, MaxImage+1-len(small))...), "exceeds the maximum size of 8 MB"},
 		{"XML that is not SVG", Logo, []byte(`<html xmlns="http://www.w3.org/1999/xhtml"/>`), "not an SVG"},
 		{"SVG without the SVG namespace", Logo, []byte(`<svg/>`), "not an SVG"},
 		{"SVG that is not well-formed", Logo, []byte(`<svg xmlns="http://www.w3.org/2000/svg"><g></svg>`), "not valid XML"},
@@ -197,8 +206,12 @@ func TestLibraryServesStoredFilesByName(t *testing.T) {
 	}
 
 	// The files on disk are read again at the next start, under the same
-	// names, and an unfinished upload is removed.
+	// names, and an unfinished upload is removed. A file of a type that the
+	// library does not store fills no slot, whatever its name.
 	if err := os.WriteFile(filepath.Join(dir, uploadPrefix+"123"), []byte("half"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, LogoDark+".txt"), []byte("not a logo"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	again, err := Open(root)
@@ -230,6 +243,14 @@ func TestLibraryServesStoredFilesByName(t *testing.T) {
 	if get(l, other.URL()).Code != http.StatusNotFound || l.Shown().Logo.URL() != "" {
 		t.Error("after Remove, the logo's URL does not return 404, or Shown still has a logo")
 	}
+	// A slot whose file is already gone from the folder is emptied all the
+	// same.
+	if err := os.Remove(filepath.Join(dir, Background+".webm")); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Remove(Background); err != nil || l.Shown().Background.URL() != "" {
+		t.Errorf("Remove of a slot whose file was deleted from the folder: error %v, background URL %q; want no error and an empty slot", err, l.Shown().Background.URL())
+	}
 
 	// A nil Library has no files and accepts no uploads.
 	var none *Library
@@ -248,7 +269,7 @@ func TestLibraryServesStoredFilesByName(t *testing.T) {
 // is no larger than the limit the caller gives.
 func TestReadReturnsFileUpToSizeLimit(t *testing.T) {
 	t.Parallel()
-	root, _ := data(t)
+	root, dir := data(t)
 	l, err := Open(root)
 	if err != nil {
 		t.Fatal(err)
@@ -268,5 +289,23 @@ func TestReadReturnsFileUpToSizeLimit(t *testing.T) {
 	}
 	if l.Read(Logo, int64(len(small))-1) != nil || l.Read(LogoDark, MaxLogo) != nil {
 		t.Error("Read returned data for a file one byte over the limit, or for the empty dark logo slot")
+	}
+
+	// A file that replaces one of the same type takes its place in the
+	// folder, and is the one read from then on.
+	other := picture(t, "png", 2, 2)
+	if _, err := l.Put(Logo, bytes.NewReader(other)); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.Read(Logo, MaxLogo); !bytes.Equal(got, other) {
+		t.Errorf("Read after the logo was replaced by another PNG returned %d bytes, want the %d bytes of the new file", len(got), len(other))
+	}
+	// The limit holds for the bytes that are read, also when the file grew
+	// in the folder after it was stored.
+	if err := os.WriteFile(filepath.Join(dir, Logo+".png"), append(bytes.Clone(other), 0), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.Read(Logo, int64(len(other))); got != nil {
+		t.Errorf("Read with a limit of %d bytes, of a file that grew to %d bytes in the folder, returned %d bytes; want none", len(other), len(other)+1, len(got))
 	}
 }

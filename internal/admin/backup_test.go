@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -194,6 +195,9 @@ func TestBackupSettings(t *testing.T) {
 		!strings.Contains(f.logs.String(), `"admin":"admin@example.com","user":1,"schedule":"daily","destination":"ssh"`) {
 		t.Errorf("the log does not record the save with the Administrator's name, the schedule and the destination: %s", f.logs)
 	}
+	if !strings.Contains(f.logs.String(), `"changed":"backup settings"`) {
+		t.Errorf("the log of the save lacks \"changed\":\"backup settings\": %s", f.logs)
+	}
 
 	// A field value outside its allow-list: the page shows an error and the
 	// submitted value, and nothing is saved.
@@ -374,6 +378,10 @@ func (f *fixture) download(session map[string]string) []byte {
 	}
 	if got := w.Header().Get("Content-Type"); got != "application/vnd.sqlite3" {
 		f.t.Errorf("the download's Content-Type: %s, want application/vnd.sqlite3", got)
+	}
+	// The length lets the browser show the progress of a large download.
+	if got := w.Header().Get("Content-Length"); got != strconv.Itoa(w.Body.Len()) {
+		f.t.Errorf("the download's Content-Length: %q, want the size of the file, %d", got, w.Body.Len())
 	}
 	return w.Body.Bytes()
 }

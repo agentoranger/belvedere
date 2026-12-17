@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"errors"
 	"os"
@@ -106,6 +107,11 @@ func TestOpenTwiceMigratesOnce(t *testing.T) {
 		if err := s.Close(); err != nil {
 			t.Fatal(err)
 		}
+		// A database that held nothing before its migrations gets no safety
+		// copy: there is no record in it to keep.
+		if left := beside(t, s); len(left) != 0 {
+			t.Errorf("files beside the database after Open: %v, want none", left)
+		}
 	}
 }
 
@@ -205,8 +211,9 @@ func TestCheckOutAndUndo(t *testing.T) {
 	if err := f.UndoCheckOut(ctx, f.kiosk, id(1), out.Add(UndoWindow+time.Second)); !errors.Is(err, ErrUndo) {
 		t.Errorf("undo after the undo window: error %v, want ErrUndo", err)
 	}
-	if err := f.UndoCheckOut(ctx, f.kiosk, id(1), out.Add(5*time.Second)); err != nil {
-		t.Fatal(err)
+	// The undo window includes its last second.
+	if err := f.UndoCheckOut(ctx, f.kiosk, id(1), out.Add(UndoWindow)); err != nil {
+		t.Fatalf("undo exactly UndoWindow after the check-out: error %v, want the undo accepted", err)
 	}
 	if list, _ := f.OpenVisits(ctx, "NYC", midnight); len(list) != 1 {
 		t.Errorf("open visits after the undo: %+v, want 1 visit", list)
@@ -378,6 +385,22 @@ func TestPurgeCheckpointRunsOnlyWhenDue(t *testing.T) {
 	if log, err := os.Stat(f.path + "-wal"); err != nil || log.Size() != 0 {
 		t.Errorf("the write-ahead log file after the checkpoint: %v, error %v, want a size of 0 and no error", log, err)
 	}
+
+	// With no checkpoint due and nothing to purge, Purge runs no checkpoint,
+	// so a reader that would block one does not make it fail.
+	f.checkIn(t, 2, "New Guest", t0)
+	if reader, err = f.read.BeginTx(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := reader.QueryRow("SELECT COUNT(*) FROM event").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if purged, err := f.Purge(ctx, t0.Add(-24*time.Hour), t0); purged != 0 || err != nil || owed() {
+		t.Errorf("Purge with nothing to purge and no checkpoint due, while a reader holds a transaction open: purged %d, checkpoint due %v, error %v, want 0, false and no error", purged, owed(), err)
+	}
+	if err := reader.Rollback(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestTriggersRejectChanges(t *testing.T) {
@@ -428,6 +451,11 @@ func TestVerifyDetectsForcedEdits(t *testing.T) {
 			"detail row deleted without a purge event",
 			[]string{"DELETE FROM visitor_detail WHERE visit_id = '" + id(1) + "'"},
 			"guest details missing without a purge event",
+		},
+		{
+			"detail row inserted without a check-in event",
+			[]string{"INSERT INTO visitor_detail (visit_id, salt, name, company, host, purpose, us_person) VALUES ('" + id(9) + "', '00', 'Nobody', 'Acme', 'Sam Host', 'Meeting', 1)"},
+			"Visit " + id(9) + ": guest details present without a check-in event",
 		},
 		{
 			"event with an unparseable time",
@@ -798,14 +826,17 @@ func TestAutoCloseClosesVisitReopenedAfterScan(t *testing.T) {
 	if closed, err := f.AutoClose(ctx, "NYC", midnight, midnight.Add(time.Minute)); err != nil || closed != 1 {
 		t.Fatalf("AutoClose after the undo of the check-out: closed %d, error %v, want 1 and no error", closed, err)
 	}
+	// A guest arrives after midnight, before the next scan for that midnight.
+	f.checkIn(t, 3, "Came Early", midnight.Add(30*time.Minute))
 	if closed, err := f.AutoClose(ctx, "NYC", midnight, midnight.Add(2*time.Minute)); err != nil || closed != 0 {
 		t.Fatalf("third AutoClose for the same midnight: closed %d, error %v, want 0 and no error", closed, err)
 	}
-	// For the next midnight the site is scanned in full again.
+	// For the next midnight the site is scanned in full again: the visit that
+	// the last scan already saw is closed, and so is the one after it.
 	f.checkIn(t, 2, "Stayed", midnight.Add(time.Hour))
 	next := midnight.Add(24 * time.Hour)
-	if closed, err := f.AutoClose(ctx, "NYC", next, next); err != nil || closed != 1 {
-		t.Fatalf("AutoClose for the next midnight: closed %d, error %v, want 1 and no error", closed, err)
+	if closed, err := f.AutoClose(ctx, "NYC", next, next); err != nil || closed != 2 {
+		t.Fatalf("AutoClose for the next midnight: closed %d, error %v, want 2 and no error", closed, err)
 	}
 }
 
@@ -1029,5 +1060,234 @@ func TestChangesReturnsVisitEventsInOrder(t *testing.T) {
 	}
 	if _, err := f.Visit(ctx, id(3)); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Visit for an unknown visit id: error %v, want ErrNotFound", err)
+	}
+}
+
+// A report describes its first problems in full and counts the rest.
+func TestVerifyCountsProblemsItDoesNotDescribe(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	// One more NDA text without a publish event than a report describes.
+	edit(t, "file:"+f.path, "BEGIN; "+strings.Repeat(olderText("Tell everyone.")+"; ", maxProblems+1)+"COMMIT")
+	report := f.verify(t, nil)
+	if report.OK() || len(report.Problems) != maxProblems || report.Total != maxProblems+1 {
+		t.Errorf("Verify of a record with %d problems: %d described, Total %d, want %d described and all of them counted", maxProblems+1, len(report.Problems), report.Total, maxProblems)
+	}
+}
+
+// The design opens the database twice: through a write handle with a single
+// connection, whose transactions take the write lock when they begin, and
+// through a pool that cannot write.
+func TestWriteHandleAndReadPool(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	if most := f.write.Stats().MaxOpenConnections; most != 1 {
+		t.Errorf("connections the write handle may open: %d, want 1", most)
+	}
+
+	// A transaction that has not yet run a statement already holds the write
+	// lock, so a write from any other connection is refused at once.
+	tx, err := f.write.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := sql.Open("sqlite", "file:"+f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if _, err := other.ExecContext(ctx, "DELETE FROM setting"); err == nil || !strings.Contains(err.Error(), "locked") {
+		t.Errorf("write from another connection while a transaction of the write handle is open: error %v, want \"database is locked\"", err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+
+	// The pool opened the file read-only. Turning off the pragma that also
+	// forbids writes does not let one through.
+	reader, err := f.read.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if _, err := reader.ExecContext(ctx, "PRAGMA query_only = OFF"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.ExecContext(ctx, "DELETE FROM setting"); err == nil {
+		t.Error("write through the read pool after query_only was turned off: no error, want the write refused")
+	}
+}
+
+// The health check reports a database that does not accept a transaction,
+// and it leaves the single write connection free for the next write.
+func TestWritable(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	stopped, stop := context.WithCancel(ctx)
+	stop()
+	if err := f.Writable(stopped); err == nil {
+		t.Error("Writable with a canceled context: no error, want one")
+	}
+	if err := f.Writable(ctx); err != nil {
+		t.Fatalf("Writable for an open database: %v", err)
+	}
+	if busy := f.write.Stats().InUse; busy != 0 {
+		t.Fatalf("connections of the write handle in use after Writable: %d, want 0", busy)
+	}
+	f.checkIn(t, 1, "Jane Doe", t0)
+}
+
+// A request that was canceled gets an error from the store, not an empty
+// result that reads like an answer.
+func TestCanceledContextIsReported(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.checkIn(t, 1, "Jane Doe", t0)
+	guest, err := f.Expect(t.Context(), Expected{Site: "NYC", Day: "2026-12-10", Name: "Ada Lovelace", Host: "Sam Host", Purpose: "Meeting", EnteredBy: "admin"}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	for _, c := range []struct {
+		name string
+		call func() error
+	}{
+		{"Verify", func() error { _, err := f.Verify(stopped, nil); return err }},
+		{"Visits", func() error { _, err := f.Visits(stopped, Filter{}); return err }},
+		{"Visit", func() error { _, err := f.Visit(stopped, id(1)); return err }},
+		{"ExpectedGuest", func() error { _, err := f.ExpectedGuest(stopped, guest.ID); return err }},
+		{"Kept", func() error { _, err := f.Kept(stopped, "notify_mail"); return err }},
+		{"Told", func() error { return f.Told(stopped, ByMail, guest.ID, t0) }},
+		{"KnowSourceUsers", func() error { _, err := f.KnowSourceUsers(stopped, SourceLDAP, nil, t0); return err }},
+	} {
+		if err := c.call(); err == nil {
+			t.Errorf("%s with a canceled context: no error, want one", c.name)
+		}
+	}
+}
+
+// An action is done only when its event is in the record. If the event
+// cannot be appended, the action reports the failure and changes nothing.
+func TestActionFailsWhenItsEventIsNotAppended(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	f.checkIn(t, 1, "Jane Doe", t0)
+	f.checkIn(t, 2, "Raj Patel", t0)
+	out := t0.Add(time.Hour)
+	if err := f.CheckOut(ctx, f.kiosk, id(2), midnight, out); err != nil {
+		t.Fatal(err)
+	}
+	before := headOf(t, f.Store)
+	// The trigger stands in for whatever makes the insert of an event fail.
+	if _, err := f.write.ExecContext(ctx, "CREATE TRIGGER event_refused BEFORE INSERT ON event BEGIN SELECT RAISE(ABORT, 'refused'); END"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		act  func() error
+	}{
+		{"CheckOut", func() error { return f.CheckOut(ctx, f.kiosk, id(1), midnight, out) }},
+		{"UndoCheckOut", func() error { return f.UndoCheckOut(ctx, f.kiosk, id(2), out.Add(time.Second)) }},
+		{"StaffCheckOut", func() error { return f.StaffCheckOut(ctx, id(1), User{Role: RoleAdministrator}, out) }},
+		{"PublishNDA", func() error { _, err := f.PublishNDA(ctx, "A newer text.", admin, out); return err }},
+	} {
+		if err := c.act(); err == nil || !strings.Contains(err.Error(), "refused") {
+			t.Errorf("%s while the record accepts no event: error %v, want the error of the refused event", c.name, err)
+		}
+	}
+	if after := headOf(t, f.Store); after != before {
+		t.Errorf("the chain head after the failed actions: %+v, was %+v", after, before)
+	}
+	if current, err := f.CurrentNDA(ctx); err != nil || current.ID != f.nda.ID {
+		t.Errorf("the current NDA after the failed publication: version %d, error %v, want version %d as before", current.ID, err, f.nda.ID)
+	}
+}
+
+// A stored time that cannot be read is reported as an error. It is never
+// returned as a zero time in a result that looks complete.
+func TestUnreadableTimesAreReported(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	// Three visits: one open, one checked out, and one whose check-out was
+	// undone, so that it has an event that is neither its first nor its
+	// newest.
+	for n, name := range []string{"Jane Doe", "Raj Patel", "Ana Silva"} {
+		f.checkIn(t, n+1, name, t0)
+	}
+	out := t0.Add(time.Hour)
+	for _, n := range []int{2, 3} {
+		if err := f.CheckOut(ctx, f.kiosk, id(n), midnight, out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.UndoCheckOut(ctx, f.kiosk, id(3), out.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	guest, err := f.Expect(ctx, Expected{Site: "NYC", Day: "2026-12-10", Name: "Ada Lovelace", Host: "Sam Host", Purpose: "Meeting", EnteredBy: "admin"}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := Listed{Name: "Pat Host", Role: RoleHost}
+	pat, _, err := f.SeeSourceUser(ctx, SourceOIDC, "oid-pat", said, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := f.CreateSession(ctx, pat, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The visits agreed to the first NDA text. Only the second one is made
+	// unreadable, so that the record of a visit can still be read up to its
+	// events.
+	if _, err := f.PublishNDA(ctx, "A newer text.", admin, t0); err != nil {
+		t.Fatal(err)
+	}
+
+	path := "file:" + f.path
+	past(t, path, "event_no_update", "UPDATE event SET at = 'never' WHERE type = 'check_out' OR visit_id = '"+id(1)+"'")
+	past(t, path, "nda_version_no_update", "UPDATE nda_version SET published_at = 'never' WHERE id = 2")
+	edit(t, path, "UPDATE expected_guest SET entered_at = 'never'", "UPDATE user SET seen_at = 'never'")
+
+	for _, c := range []struct {
+		name string
+		read func() error
+	}{
+		{"OpenVisits, with a check-in at an unreadable time", func() error { _, err := f.OpenVisits(ctx, "NYC", midnight); return err }},
+		{"Arrivals, with a check-in at an unreadable time", func() error { _, err := f.Arrivals(ctx, 0, 10); return err }},
+		{"Record, with an earlier event at an unreadable time", func() error { _, err := f.Record(ctx, id(3)); return err }},
+		{"CurrentNDA, published at an unreadable time", func() error { _, err := f.CurrentNDA(ctx); return err }},
+		{"ExpectedGuest, entered at an unreadable time", func() error { _, err := f.ExpectedGuest(ctx, guest.ID); return err }},
+		{"User, last seen at an unreadable time", func() error { _, err := f.User(ctx, pat.ID); return err }},
+		{"Session of a user last seen at an unreadable time", func() error { _, err := f.Session(ctx, session, t0); return err }},
+		{"SeeSourceUser for a user last seen at an unreadable time", func() error { _, _, err := f.SeeSourceUser(ctx, SourceOIDC, "oid-pat", said, t0); return err }},
+		{"UndoCheckOut, with the check-out at an unreadable time", func() error { return f.UndoCheckOut(ctx, f.kiosk, id(2), out.Add(time.Second)) }},
+		{"StaffCheckOut, with the newest event at an unreadable time", func() error { return f.StaffCheckOut(ctx, id(2), User{Role: RoleAdministrator}, out) }},
+	} {
+		// ErrUndo and ErrNotOpen are answers about a visit that was read.
+		if err := c.read(); err == nil || errors.Is(err, ErrUndo) || errors.Is(err, ErrNotOpen) {
+			t.Errorf("%s: error %v, want the error of the time that cannot be read", c.name, err)
+		}
+	}
+}
+
+// The label of a visit's kiosk is an addition to the record of the visit,
+// not a condition of it: a visit whose kiosk has no row is shown without a
+// label.
+func TestRecordOfVisitWhoseKioskHasNoRow(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	gone := Kiosk{ID: f.kiosk.ID + 98, Site: f.kiosk.Site}
+	if _, err := f.CheckIn(ctx, gone, detail(1, "Jane Doe"), f.nda.ID, "", true, t0); err != nil {
+		t.Fatal(err)
+	}
+	record, err := f.Record(ctx, id(1))
+	if err != nil || record.Kiosk != "" || record.Visit.KioskID != gone.ID || len(record.Events) != 1 {
+		t.Errorf("Record of a visit whose kiosk has no row: kiosk label %q, kiosk id %d, %d events, error %v, want no label, the id %d, 1 event and no error", record.Kiosk, record.Visit.KioskID, len(record.Events), err, gone.ID)
 	}
 }

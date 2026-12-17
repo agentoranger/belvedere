@@ -1,6 +1,8 @@
 package notify
 
 import (
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -151,6 +153,82 @@ func TestHostNotifiedInTeamsAndByEmail(t *testing.T) {
 	f.now = f.now.Add(Week + time.Minute)
 	if f.service.Missed(ctx) != 0 {
 		t.Errorf("Missed for a rejection more than a week old: %d, want 0", f.service.Missed(ctx))
+	}
+}
+
+// A person Teams does not know is rejected like a person the app is not
+// installed for: counted, with no alert, and nobody waits behind them. A
+// rejection is counted for exactly a week, and for at most 200 people: of
+// more, the person rejected longest ago is dropped.
+func TestTeamsRejectionLimits(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	// The app is installed for Ada and not for Bob, and Cy is not in the
+	// tenant.
+	ada, bob := oidctest.Person("ada@example.com", "Ada Lovelace"), oidctest.Person("bob@example.com", "Bob Typed")
+	f.tenant.Groups = map[string][]oidctest.Member{"0f0f0f0f-0000-4000-8000-000000000001": {ada, bob}}
+	f.tenant.Installed = map[string]bool{ada.UPN: true}
+	people := []store.Person{
+		{Key: ada.UPN, Name: ada.Name, UPN: ada.UPN, Entra: ada.ID},
+		{Key: bob.UPN, Name: bob.Name, UPN: bob.UPN},
+		{Key: "cy@example.com", Name: "Cy Unknown", UPN: "cy@example.com"},
+	}
+	if err := f.store.SetSitePeople(ctx, "NYC", people); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.mail.Save(email.Settings{Teams: true}, ""); err != nil {
+		t.Fatal(err)
+	}
+	feeds := 0
+	f.deliver()
+
+	f.arrive("NYC", "First Guest", "Cy Unknown", "")
+	f.arrive("NYC", "Second Guest", ada.Name, "")
+	f.deliver()
+	told := f.notified(&feeds)
+	if list := f.alerts.List(); len(list) != 0 || f.service.Missed(ctx) != 1 || len(told) != 1 || told[0].Values["guest"] != "Second Guest" {
+		t.Errorf("after an arrival for a person Teams does not know: alerts %v, Missed %d, Teams notifications %+v; want no alert, Missed 1 and the notification for Second Guest", list, f.service.Missed(ctx), told)
+	}
+	if logs := f.logs.String(); !has(logs, `"msg":"a notification was rejected, and the next one is tried"`, `"teams_error":"Microsoft returned 404 NotFound"`) {
+		t.Errorf("the log of a rejection for a person Teams does not know lacks the rejection entry with \"Microsoft returned 404 NotFound\": %s", logs)
+	}
+
+	// Exactly a week later the rejection still counts, also for a run that
+	// stores another rejection at that moment. A second later it does not.
+	f.now = f.now.Add(Week)
+	f.arrive("NYC", "Third Guest", bob.Name, "")
+	f.deliver()
+	if missed := f.service.Missed(ctx); missed != 2 {
+		t.Errorf("Missed with one rejection exactly a week old and one new: %d, want 2", missed)
+	}
+	f.now = f.now.Add(time.Second)
+	if missed := f.service.Missed(ctx); missed != 1 {
+		t.Errorf("Missed with one rejection a week and a second old and one new: %d, want 1", missed)
+	}
+
+	// The stored list is filled here directly with 199 people: as many
+	// rejections by Teams would only repeat the two that follow.
+	rejected := map[string]time.Time{"oldest@example.com": f.now.Add(-time.Hour)}
+	for n := range 198 {
+		rejected[fmt.Sprintf("person%d@example.com", n)] = f.now.Add(-time.Minute)
+	}
+	list, err := json.Marshal(rejected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.Keep(ctx, missedKey, string(list)); err != nil {
+		t.Fatal(err)
+	}
+	f.arrive("NYC", "Fourth Guest", bob.Name, "")
+	f.deliver()
+	if missed := f.service.Missed(ctx); missed != 200 {
+		t.Errorf("Missed after the 200th person was rejected: %d, want 200", missed)
+	}
+	f.arrive("NYC", "Fifth Guest", "Cy Unknown", "")
+	f.deliver()
+	if missed, kept := f.service.Missed(ctx), f.kept()[missedKey]; missed != 200 || strings.Contains(kept, "oldest@example.com") || !has(kept, bob.UPN, "cy@example.com", "person0@example.com") {
+		t.Errorf("after the 201st person was rejected: Missed %d, stored list %s; want 200, without the person rejected longest ago and with the two rejected last", missed, kept)
 	}
 }
 

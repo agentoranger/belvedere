@@ -218,6 +218,39 @@ func TestUseTOTPStepAcceptsOnlyLaterSteps(t *testing.T) {
 	if used, _ := s.UseTOTPStep(ctx, admin.ID, 101); used {
 		t.Error("UseTOTPStep accepted step 101 a second time")
 	}
+	if err := s.SetUserTOTP(ctx, admin.ID+1, []byte("key"), 100); !errors.Is(err, ErrNotFound) {
+		t.Errorf("SetUserTOTP for a user id that does not exist: error %v, want ErrNotFound", err)
+	}
+}
+
+// A session's last use is stored to the minute, so that loading a staff page
+// does not write to the database: a request within a minute of the stored
+// time leaves it as it is, and a request a minute after it replaces it.
+func TestSessionStoresLastUseOncePerMinute(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	ctx := t.Context()
+	host, err := s.CreateLocalUser(ctx, "host", "A Host", RoleHost, "hash", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := s.CreateSession(ctx, host, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct{ after, stored time.Duration }{
+		{seenEvery - time.Second, 0},
+		{seenEvery, seenEvery},
+	} {
+		if _, err := s.Session(ctx, session, t0.Add(step.after)); err != nil {
+			t.Fatalf("Session %s after sign-in: %v", step.after, err)
+		}
+		var seen string
+		err := s.read.QueryRowContext(ctx, "SELECT last_seen_at FROM admin_session").Scan(&seen)
+		if want := formatTime(t0.Add(step.stored)); err != nil || seen != want {
+			t.Errorf("stored last use of the session after a request %s after sign-in: %s, error %v, want %s", step.after, seen, err, want)
+		}
+	}
 }
 
 func TestSeeSourceUserUpdatesNamesAndRole(t *testing.T) {

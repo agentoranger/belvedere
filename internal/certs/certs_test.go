@@ -10,6 +10,7 @@ import (
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -19,6 +20,7 @@ import (
 	"errors"
 	"math/big"
 	"net"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -149,6 +151,84 @@ func problem(err error) string {
 	return ""
 }
 
+// opaque is a working signer of a type that has no PKCS #8 form.
+type opaque struct{ crypto.Signer }
+
+var (
+	oidHMACSHA256 = asn1.ObjectIdentifier{1, 2, 840, 113549, 2, 9}
+	oidAES256CBC  = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 1, 42}
+)
+
+// sealed is an encrypted key taken apart. A test changes one part to state
+// what no tool writes, and der puts the file together.
+type sealed struct {
+	kdf, prf, cipher asn1.ObjectIdentifier
+	salt, iv, data   []byte
+	iterations       int
+}
+
+// padded adds the PKCS #7 padding that the encryption of a key ends with.
+func padded(plain []byte) []byte {
+	pad := aes.BlockSize - len(plain)%aes.BlockSize
+	return append(bytes.Clone(plain), bytes.Repeat([]byte{byte(pad)}, pad)...)
+}
+
+// seal encrypts whole blocks of plain text with AES-256-CBC and a key that
+// PBKDF2 derives with the given iteration count. With a PRF, which must be
+// HMAC-SHA256, the file names it. Without one the file names none, which
+// means HMAC-SHA1.
+func seal(t *testing.T, blocks []byte, password string, prf asn1.ObjectIdentifier, iterations int) sealed {
+	t.Helper()
+	s := sealed{
+		kdf: oidPBKDF2, prf: prf, cipher: oidAES256CBC, iterations: iterations,
+		salt: make([]byte, 16), iv: make([]byte, aes.BlockSize), data: make([]byte, len(blocks)),
+	}
+	rand.Read(s.salt)
+	rand.Read(s.iv)
+	hash := sha1.New
+	if prf != nil {
+		hash = sha256.New
+	}
+	derived, err := pbkdf2.Key(hash, password, s.salt, iterations, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := aes.NewCipher(derived)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cipher.NewCBCEncrypter(block, s.iv).CryptBlocks(s.data, blocks)
+	return s
+}
+
+// der returns the encrypted key as the content of an ENCRYPTED PRIVATE KEY
+// block.
+func (s sealed) der(t *testing.T) []byte {
+	t.Helper()
+	raw := func(v any) asn1.RawValue {
+		der, err := asn1.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return asn1.RawValue{FullBytes: der}
+	}
+	derive := pbkdf2Params{Salt: s.salt, Iterations: s.iterations}
+	if s.prf != nil {
+		derive.PRF = algorithm{ID: s.prf, Params: asn1.NullRawValue}
+	}
+	der, err := asn1.Marshal(encryptedKey{
+		Algorithm: algorithm{ID: oidPBES2, Params: raw(pbes2Params{
+			Derivation: algorithm{ID: s.kdf, Params: raw(derive)},
+			Scheme:     algorithm{ID: s.cipher, Params: raw(s.iv)},
+		})},
+		Data: s.data,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return der
+}
+
 func TestParseAcceptsEveryUploadFormat(t *testing.T) {
 	t.Parallel()
 	p := newPKI(t)
@@ -233,6 +313,11 @@ func TestParseAcceptsEveryUploadFormat(t *testing.T) {
 	if back, err := ReadChain(cert); err != nil || len(back) != 2 || !back[0].Equal(p.leaf) {
 		t.Errorf("ReadChain on the PEM output: error %v; want no error and 2 certificates, the server certificate first", err)
 	}
+	// A key that cannot be written is an error, never a certificate file
+	// with an empty key file beside it.
+	if cert, key, err := (&Bundle{Leaf: p.leaf, Key: opaque{p.key}}).PEM(); err == nil {
+		t.Errorf("PEM for a bundle whose key has no PKCS #8 form: %d bytes of certificate, %d bytes of key and no error; want an error", len(cert), len(key))
+	}
 }
 
 func TestParseNotesDescribeAndCovers(t *testing.T) {
@@ -266,6 +351,19 @@ func TestParseNotesDescribeAndCovers(t *testing.T) {
 	if got := notes(certPEM(soon, p.authority), keyPEM); !strings.Contains(got, "within 30 days") {
 		t.Errorf("notes for a certificate that expires in 10 days: %s, want \"within 30 days\"", got)
 	}
+	// The warning is for less than 30 days, so the last moment without it
+	// is 30 days exactly.
+	expires := func(in time.Duration) *x509.Certificate {
+		return issue(t, func(c *x509.Certificate) {
+			c.Subject, c.DNSNames, c.NotAfter = pkix.Name{CommonName: "edge"}, []string{"edge.example.com"}, now.Add(in)
+		}, p.authority, p.authorityKey, p.key)
+	}
+	if got := notes(certPEM(expires(Expiring), p.authority), keyPEM); got != "" {
+		t.Errorf("notes for a certificate that expires in exactly 30 days: %s, want none", got)
+	}
+	if got := notes(certPEM(expires(Expiring-time.Second), p.authority), keyPEM); !strings.Contains(got, "within 30 days") {
+		t.Errorf("notes for a certificate that expires in 30 days less a second: %s, want \"within 30 days\"", got)
+	}
 	// A root that issued the certificate directly is kept as its chain.
 	rootKey := ecKey(t)
 	root := issue(t, func(c *x509.Certificate) {
@@ -288,6 +386,9 @@ func TestParseNotesDescribeAndCovers(t *testing.T) {
 	}
 	if Describe(p.leaf, nil).Stapling {
 		t.Error("Describe reports stapling without the issuer's certificate")
+	}
+	if Describe(p.authority, []*x509.Certificate{p.root}).Stapling {
+		t.Error("Describe reports stapling for a certificate that names no OCSP responder")
 	}
 	if !Covers(p.leaf, "visitor.example.com") || !Covers(p.leaf, "192.0.2.5") || Covers(p.leaf, "other.example.com") || Covers(p.leaf, "192.0.2.6") {
 		t.Error("Covers is wrong: want true for visitor.example.com and 192.0.2.5, false for other.example.com and 192.0.2.6")
@@ -324,6 +425,7 @@ func TestParseRejectsInvalidUploadsWithReason(t *testing.T) {
 	}{
 		{"no files", nil, "", "No certificate or private key was found"},
 		{"plain text", [][]byte{[]byte("Dear administrator, please find attached")}, "", "is not PEM, DER"},
+		{"base64 of a certificate followed by other text", [][]byte{[]byte(base64.StdEncoding.EncodeToString(p.leaf.Raw) + "!"), keyPEM}, "", "is not PEM, DER"},
 		{"a certificate without a key", [][]byte{certPEM(p.leaf, p.authority)}, "", "but no private key"},
 		{"a key without a certificate", [][]byte{keyPEM}, "", "but no certificate"},
 		{"a key that does not match the certificate", [][]byte{certPEM(p.leaf), otherKey}, "", "The private key does not match any of the certificates"},
@@ -398,6 +500,15 @@ func TestSelfSignedCredentialAndRequest(t *testing.T) {
 		}
 	}
 
+	// With addresses only, the certificate is named for the application.
+	only, err := SelfSigned([]string{"192.0.2.5"}, now)
+	if err != nil {
+		t.Fatalf("SelfSigned for the address 192.0.2.5 alone: error %v, want a certificate", err)
+	}
+	if got := only.Leaf.Subject.CommonName; got != brand.Name || !Covers(only.Leaf, "192.0.2.5") {
+		t.Errorf("SelfSigned for the address 192.0.2.5 alone: subject %q, covers the address: %t; want the subject %q and the address covered", got, Covers(only.Leaf, "192.0.2.5"), brand.Name)
+	}
+
 	// The credential for authenticating elsewhere: an RSA key, as Entra ID
 	// requires, in a certificate that names the application and no host.
 	proof, err := Credential(now)
@@ -436,6 +547,28 @@ func TestSelfSignedCredentialAndRequest(t *testing.T) {
 		if _, _, err := Pair([][]byte{certPEM(p.leaf, p.authority)}, key, now); !strings.Contains(problem(err), "matches the CSR") {
 			t.Errorf("Pair for the %s request with a certificate issued for another key: error %v, want a Problem that contains \"matches the CSR\"", kind, err)
 		}
+		// Any other rejection reaches the Administrator as it is.
+		old := issue(t, func(c *x509.Certificate) {
+			c.Subject, c.DNSNames = request.Subject, request.DNSNames
+			c.NotBefore, c.NotAfter = now.AddDate(-2, 0, 0), now.AddDate(0, 0, -1)
+		}, p.authority, p.authorityKey, key)
+		if bundle, _, err := Pair([][]byte{certPEM(old, p.authority)}, key, now); bundle != nil || !strings.Contains(problem(err), "The certificate expired on Dec 9, 2026.") {
+			t.Errorf("Pair for the %s request with an expired certificate: a bundle: %t, error %v; want no bundle and a Problem that contains \"The certificate expired on Dec 9, 2026.\"", kind, bundle != nil, err)
+		}
+	}
+	// A request for addresses only is named for the first of them.
+	_, text, err := Request([]string{"192.0.2.5", "192.0.2.6"}, "", KeyECDSA)
+	if err != nil {
+		t.Fatalf("Request for two addresses and no host name: error %v, want a signing request", err)
+	}
+	block, _ := pem.Decode(text)
+	request, err := x509.ParseCertificateRequest(block.Bytes)
+	if err != nil {
+		t.Fatalf("the signing request for two addresses does not parse: %v", err)
+	}
+	if request.Subject.CommonName != "192.0.2.5" || len(request.Subject.Organization) != 0 || len(request.DNSNames) != 0 || len(request.IPAddresses) != 2 {
+		t.Errorf("the signing request for two addresses and no organization: subject %q, organization %q, %d DNS names, %d IP addresses; want the subject 192.0.2.5, no organization, no DNS name and 2 IP addresses",
+			request.Subject.CommonName, request.Subject.Organization, len(request.DNSNames), len(request.IPAddresses))
 	}
 	if _, _, err := Request([]string{"visitor.example.com"}, "", "dsa"); problem(err) == "" {
 		t.Error("Request with the key type \"dsa\" returned no Problem")
@@ -462,6 +595,257 @@ func TestHandedAcceptsOnlyPEM(t *testing.T) {
 	} {
 		if _, _, err := Handed(file, now); err == nil {
 			t.Errorf("Handed accepted %s, want an error", name)
+		}
+	}
+	// Half a pair is reported as that, not as a key that matches nothing.
+	for name, file := range map[string][]byte{"a certificate without a key": certPEM(p.leaf), "a key without a certificate": keyPEM} {
+		if _, _, err := Handed(file, now); problem(err) != "Expected one certificate with its private key." {
+			t.Errorf("Handed on %s: error %v, want the Problem \"Expected one certificate with its private key.\"", name, err)
+		}
+	}
+}
+
+func TestUploadLimits(t *testing.T) {
+	t.Parallel()
+	p := newPKI(t)
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8(t, p.key)})
+	// filled makes a PEM file exactly size bytes long with blank lines,
+	// which every reader ignores.
+	filled := func(file []byte, size int) []byte {
+		return append(bytes.Clone(file), bytes.Repeat([]byte("\n"), size-len(file))...)
+	}
+	sized := []struct {
+		name string
+		read func(size int) error
+		want string
+	}{
+		{"Parse", func(size int) error {
+			_, _, err := Parse([][]byte{filled(append(certPEM(p.leaf, p.authority), keyPEM...), size)}, "", now)
+			return err
+		}, "A file is too large to be a certificate file."},
+		{"Pair", func(size int) error {
+			_, _, err := Pair([][]byte{filled(certPEM(p.leaf, p.authority), size)}, p.key, now)
+			return err
+		}, "A file is too large to be a certificate file."},
+		{"Authorities", func(size int) error {
+			_, _, err := Authorities(filled(certPEM(p.root, p.authority), size), now)
+			return err
+		}, "The text is too large to be a certificate."},
+	}
+	for _, test := range sized {
+		if err := test.read(MaxFile); err != nil {
+			t.Errorf("%s on a file of %d bytes, the largest allowed: error %v, want none", test.name, MaxFile, err)
+		}
+		if err := test.read(MaxFile + 1); problem(err) != test.want {
+			t.Errorf("%s on a file of %d bytes, one more than allowed: error %v, want the Problem %q", test.name, MaxFile+1, err, test.want)
+		}
+	}
+
+	// The limit on certificates counts every certificate in the files,
+	// repeated or not.
+	counted := func(count int) []byte {
+		certs := []*x509.Certificate{p.leaf}
+		for len(certs) < count {
+			certs = append(certs, p.authority)
+		}
+		return certPEM(certs...)
+	}
+	if bundle, _, err := Parse([][]byte{counted(maxCerts), keyPEM}, "", now); err != nil || len(bundle.Chain) != 1 {
+		t.Errorf("Parse on %d certificates, the most allowed: error %v; want no error and a chain of 1", maxCerts, err)
+	}
+	if _, _, err := Parse([][]byte{counted(maxCerts + 1), keyPEM}, "", now); problem(err) != "The files contain 33 certificates. A certificate chain may have at most 32." {
+		t.Errorf("Parse on %d certificates, one more than allowed: error %v, want the Problem \"The files contain 33 certificates. A certificate chain may have at most 32.\"", maxCerts+1, err)
+	}
+	if bundle, _, err := Handed(append(counted(maxCerts), keyPEM...), now); err != nil || len(bundle.Chain) != 1 {
+		t.Errorf("Handed on %d certificates, the most allowed: error %v; want no error and a chain of 1", maxCerts, err)
+	}
+	if _, _, err := Handed(append(counted(maxCerts+1), keyPEM...), now); problem(err) != "Expected one certificate with its private key." {
+		t.Errorf("Handed on %d certificates, one more than allowed: error %v, want the Problem \"Expected one certificate with its private key.\"", maxCerts+1, err)
+	}
+}
+
+func TestParseChainFollowsSignatures(t *testing.T) {
+	t.Parallel()
+	p := newPKI(t)
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8(t, p.key)})
+	ca := func(name string) func(*x509.Certificate) {
+		return func(c *x509.Certificate) {
+			c.Subject, c.IsCA, c.KeyUsage = pkix.Name{CommonName: name}, true, x509.KeyUsageCertSign
+		}
+	}
+	// A CA certificate with the issuer's name and another key did not sign
+	// the certificate, even where the file has it first.
+	namesake := issue(t, ca("Example Issuing"), nil, nil, ecKey(t))
+	bundle, notes, err := Parse([][]byte{certPEM(p.leaf, namesake, p.authority), keyPEM}, "", now)
+	if err != nil {
+		t.Fatalf("Parse with a second CA certificate of the issuer's name: error %v, want none", err)
+	}
+	if len(bundle.Chain) != 1 || !bundle.Chain[0].Equal(p.authority) || !strings.Contains(strings.Join(notes, "\n"), "1 of the certificates are not part") {
+		t.Errorf("Parse with a second CA certificate of the issuer's name: a chain of %d, notes %q; want a chain of the one certificate that signed, and the note \"1 of the certificates are not part\"", len(bundle.Chain), notes)
+	}
+
+	// A certificate that has its issuer's name is not self-signed: only its
+	// signature decides that.
+	sharedKey := ecKey(t)
+	shared := issue(t, ca("Example Shared Name"), nil, nil, sharedKey)
+	twin := issue(t, func(c *x509.Certificate) {
+		c.Subject, c.DNSNames = pkix.Name{CommonName: "Example Shared Name"}, []string{"twin.example.com"}
+	}, shared, sharedKey, p.key)
+	bundle, notes, err = Parse([][]byte{certPEM(twin, shared), keyPEM}, "", now)
+	if err != nil {
+		t.Fatalf("Parse on a certificate that has its issuer's name: error %v, want none", err)
+	}
+	if len(bundle.Chain) != 1 || !bundle.Chain[0].Equal(shared) || len(notes) != 0 {
+		t.Errorf("Parse on a certificate that has its issuer's name: a chain of %d, notes %q; want a chain of its issuer and no notes", len(bundle.Chain), notes)
+	}
+	if Describe(twin, nil).SelfSigned {
+		t.Error("Describe calls a certificate self-signed that has its issuer's name and the signature of another key")
+	}
+}
+
+func TestParsePublicKeyRules(t *testing.T) {
+	t.Parallel()
+	p := newPKI(t)
+	onCurve := func(curve elliptic.Curve) crypto.Signer {
+		key, err := ecdsa.GenerateKey(curve, rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+	smallest, err := rsa.GenerateKey(rand.Reader, minRSABits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name string
+		key  crypto.Signer
+		want string
+	}{
+		{"an RSA key of 2048 bits, the fewest allowed", smallest, ""},
+		{"a P-384 key", onCurve(elliptic.P384()), ""},
+		{"a P-521 key", onCurve(elliptic.P521()), ""},
+		{"a P-224 key", onCurve(elliptic.P224()), "The certificate's public key uses an unsupported curve."},
+	}
+	for _, test := range tests {
+		leaf := issue(t, func(c *x509.Certificate) {
+			c.Subject, c.DNSNames = pkix.Name{CommonName: "visitor.example.com"}, []string{"visitor.example.com"}
+		}, p.authority, p.authorityKey, test.key)
+		keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8(t, test.key)})
+		bundle, _, err := Parse([][]byte{certPEM(leaf, p.authority), keyPEM}, "", now)
+		switch {
+		case test.want == "" && (err != nil || !bundle.Leaf.Equal(leaf)):
+			t.Errorf("Parse on a certificate for %s: error %v; want no error and that certificate", test.name, err)
+		case test.want != "" && !strings.Contains(problem(err), test.want):
+			t.Errorf("Parse on a certificate for %s: error %v, want a Problem that contains %q", test.name, err, test.want)
+		}
+	}
+}
+
+func TestHostNameLimits(t *testing.T) {
+	t.Parallel()
+	var hosts []string
+	for i := 1; i <= 19; i++ {
+		hosts = append(hosts, "host"+strconv.Itoa(i)+".example.com")
+	}
+	hosts = append(hosts, "192.0.2.5")
+	if names, addresses, err := Hosts(hosts); err != nil || len(names) != 19 || len(addresses) != 1 {
+		t.Errorf("Hosts for 19 host names and 1 address, the most allowed: %d names, %d addresses, error %v; want 19 names, 1 address and no error", len(names), len(addresses), err)
+	}
+	if _, _, err := Hosts(append(hosts, "192.0.2.6")); problem(err) != "A maximum of 20 hostnames and IP addresses is allowed." {
+		t.Errorf("Hosts for 19 host names and 2 addresses, one more than allowed: error %v, want the Problem \"A maximum of 20 hostnames and IP addresses is allowed.\"", err)
+	}
+
+	label := strings.Repeat("a", 63)
+	longest := label + "." + label + "." + label + "." + strings.Repeat("a", 61)
+	tests := []struct {
+		what string
+		host string
+		want bool
+	}{
+		{"a name of 253 characters, the longest allowed", longest, true},
+		{"a name of 254 characters", longest + "a", false},
+		{"a label of 63 characters, the longest allowed", label + ".example.com", true},
+		{"a label of 64 characters", label + "a.example.com", false},
+		{"the first and last letter and digit", "a0z9.az-09.example.com", true},
+		{"the character before a", "a`.example.com", false},
+		{"the character after z", "a{.example.com", false},
+		{"the character before 0", "a/.example.com", false},
+		{"the character after 9", "a:.example.com", false},
+	}
+	for _, test := range tests {
+		if got := ValidName(test.host); got != test.want {
+			t.Errorf("ValidName for %s (%d characters in all): %t, want %t", test.what, len(test.host), got, test.want)
+		}
+	}
+}
+
+func TestEncryptedKeyRules(t *testing.T) {
+	t.Parallel()
+	p := newPKI(t)
+	plain := padded(pkcs8(t, p.key))
+	// file encrypts the key and lets a test change what the file states.
+	file := func(prf asn1.ObjectIdentifier, iterations int, edit func(*sealed)) []byte {
+		s := seal(t, plain, "s3cret", prf, iterations)
+		if edit != nil {
+			edit(&s)
+		}
+		return s.der(t)
+	}
+	const (
+		unsupported = "The private key's password protection is not supported."
+		damaged     = "A private key in the file is damaged or incomplete."
+	)
+	tests := []struct {
+		name string
+		der  []byte
+		want string
+	}{
+		{"no PRF named, which means HMAC-SHA1", file(nil, 2048, nil), ""},
+		{"1 iteration, the fewest allowed", file(oidHMACSHA256, 1, nil), ""},
+		{"0 iterations", file(oidHMACSHA256, 1, func(s *sealed) { s.iterations = 0 }), unsupported},
+		{"a negative iteration count", file(oidHMACSHA256, 1, func(s *sealed) { s.iterations = -1 }), unsupported},
+		{"one iteration more than the limit", file(oidHMACSHA256, 1, func(s *sealed) { s.iterations = maxIterations + 1 }), unsupported},
+		{"a key derivation other than PBKDF2", file(oidHMACSHA256, 1, func(s *sealed) { s.kdf = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 11591, 4, 11} }), unsupported},
+		{"a cipher other than AES", file(oidHMACSHA256, 1, func(s *sealed) { s.cipher = asn1.ObjectIdentifier{1, 2, 840, 113549, 3, 7} }), unsupported},
+		{"an IV of half a block", file(oidHMACSHA256, 1, func(s *sealed) { s.iv = s.iv[:aes.BlockSize/2] }), unsupported},
+		{"no encrypted data", file(oidHMACSHA256, 1, func(s *sealed) { s.data = nil }), unsupported},
+		{"encrypted data that ends inside a block", file(oidHMACSHA256, 1, func(s *sealed) { s.data = s.data[:len(s.data)-1] }), unsupported},
+		{"a byte after the encrypted key", append(file(oidHMACSHA256, 1, nil), 0), damaged},
+		{"content that is not an encrypted key", []byte("not an encrypted key"), damaged},
+	}
+	for _, test := range tests {
+		block := pem.EncodeToMemory(&pem.Block{Type: "ENCRYPTED PRIVATE KEY", Bytes: test.der})
+		bundle, _, err := Parse([][]byte{certPEM(p.leaf, p.authority), block}, "s3cret", now)
+		switch {
+		case test.want == "" && (err != nil || !p.key.Equal(bundle.Key)):
+			t.Errorf("Parse on an encrypted key with %s: error %v; want no error and the key", test.name, err)
+		case test.want != "" && !strings.Contains(problem(err), test.want):
+			t.Errorf("Parse on an encrypted key with %s: error %v, want a Problem that contains %q", test.name, err, test.want)
+		}
+	}
+}
+
+func TestEncryptedKeyPadding(t *testing.T) {
+	t.Parallel()
+	fill := func(count int, b byte) []byte { return bytes.Repeat([]byte{b}, count) }
+	tests := []struct {
+		name   string
+		blocks []byte
+		plain  int // the length of what comes out, or -1 for a rejection
+	}{
+		{"1 byte of padding, the least there is", append(fill(15, 'k'), 1), 15},
+		{"a whole block of padding, the most there is", append(fill(16, 'k'), fill(16, 16)...), 16},
+		{"a last byte of 0", fill(16, 0), -1},
+		{"17 bytes of padding, one more than a block", append(fill(15, 'k'), fill(17, 17)...), -1},
+	}
+	for _, test := range tests {
+		plain, err := decryptPKCS8(seal(t, test.blocks, "s3cret", oidHMACSHA256, 1).der(t), "s3cret")
+		switch {
+		case test.plain >= 0 && (err != nil || !bytes.Equal(plain, test.blocks[:test.plain])):
+			t.Errorf("decrypting a key with %s: %d bytes, error %v; want the %d bytes before the padding and no error", test.name, len(plain), err, test.plain)
+		case test.plain < 0 && problem(err) != "Incorrect password for the private key.":
+			t.Errorf("decrypting a key with %s: %d bytes, error %v; want the Problem \"Incorrect password for the private key.\"", test.name, len(plain), err)
 		}
 	}
 }

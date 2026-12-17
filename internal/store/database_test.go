@@ -1,0 +1,99 @@
+package store
+
+import (
+	"errors"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// A stored tuning takes effect at the next start. A file that SaveTuning
+// could not have written is not used, also when it is well-formed: the
+// database then opens with the defaults.
+func TestTuningFallsBackToDefaults(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	want := Tuning{Synchronous: "NORMAL", CacheMB: 8, BusySeconds: 10, CheckpointPages: 4000}
+	if err := s.SaveTuning(want); err != nil {
+		t.Fatal(err)
+	}
+	if now, next := s.Tuning(); now != DefaultTuning() || next != want {
+		t.Errorf("Tuning after SaveTuning: open with %+v, next %+v, want the defaults and then %+v", now, next, want)
+	}
+	// Synchronous OFF is not among the allowed modes.
+	stored := `{"synchronous":"OFF","cache_mb":8,"busy_seconds":10,"checkpoint_pages":4000}`
+	if err := os.WriteFile(s.sibling(tuningFile), []byte(stored), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, next := s.Tuning(); next != DefaultTuning() {
+		t.Errorf("Tuning for the next start, read from a file with a mode that is not allowed: %+v, want the defaults", next)
+	}
+}
+
+// The Database page shows the file as it is and the settings the write
+// connection runs with.
+func TestDatabaseFacts(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	facts, err := f.Database(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Stat(f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The setup wrote to the database, so its write-ahead log is not empty.
+	log, err := os.Stat(f.path + "-wal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if facts.Size != file.Size() || facts.Log != log.Size() || facts.Log == 0 {
+		t.Errorf("sizes in the facts: file %d, log %d, want %d and %d, the sizes of the files", facts.Size, facts.Log, file.Size(), log.Size())
+	}
+	list, err := loadMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// What depends on the build of SQLite is taken as read, and only has to
+	// be there.
+	want := facts
+	want.File, want.Size, want.Log = f.path, file.Size(), log.Size()
+	want.Journal, want.Synchronous, want.AutoVacuum = "WAL", "FULL", "NONE"
+	want.SecureDelete, want.ForeignKeys = true, true
+	want.BusyTimeout, want.CacheKB, want.CheckpointPages, want.Schema = 5000, 2000, 1000, int64(len(list))
+	if facts.SQLite == "" || facts.PageSize == 0 || facts.Pages == 0 || len(facts.Options) == 0 || !reflect.DeepEqual(facts, want) {
+		t.Errorf("facts of a database opened with the default tuning: %+v, want %+v, with a version, a page size, a page count and compile options", facts, want)
+	}
+
+	// A value of a setting that has no name is shown as its number.
+	names := []string{"NONE", "FULL"}
+	for n, name := range map[int64]string{-1: "-1", 0: "NONE", 1: "FULL", 2: "2"} {
+		if got := word(names, n); got != name {
+			t.Errorf("word for the value %d of a setting with 2 names: %q, want %q", n, got, name)
+		}
+	}
+}
+
+// The integrity check passes a file only when SQLite's whole answer is
+// "ok". A single message of damage is a failed check.
+func TestMaintainCheckReportsDamage(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	if message, err := f.Maintain(ctx, Check); err != nil || message != "Integrity check passed." {
+		t.Fatalf("Maintain with the check, on an intact database: message %q, error %v, want \"Integrity check passed.\" and no error", message, err)
+	}
+	// Closing the store writes the whole database into its file.
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	miscount(t, f.path)
+	s := reopen(t, f.path)
+	message, err := s.Maintain(ctx, Check)
+	var refused Refused
+	if !errors.As(err, &refused) || !strings.Contains(string(refused), "Integrity check failed: ") {
+		t.Errorf("Maintain with the check, on a file whose free page count is wrong: message %q, error %v, want a Refused error that starts with \"Integrity check failed: \"", message, err)
+	}
+}

@@ -78,6 +78,13 @@ func TestSameUPNInTwoSourcesIsOneUser(t *testing.T) {
 	if err != nil || again.ID != pat.ID || again.Name != "Pat Host-Smith" || again.Administrator() {
 		t.Errorf("directory sign-in after a rename: user %+v, error %v, want the same row with the name Pat Host-Smith and without the Administrator role", again, err)
 	}
+	// A source that reports the current subject as the earlier one as well
+	// has nothing to move. The identity stays in its row, also when the
+	// sign-in provides no value that could find the row again.
+	same, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-pat", Listed{Name: "Pat Host-Smith", Role: RoleHost, Was: "oid-pat"}, t0.Add(3*time.Hour))
+	if err != nil || went != 0 || same.ID != pat.ID || !slices.Equal(sources(same), []string{SourceLDAP, SourceOIDC}) {
+		t.Errorf("sign-in whose earlier subject is the current one: user %+v, removed row %d, error %v, want the same row with both identities and no row removed", same, went, err)
+	}
 	if len(people(t, s)) != 1 {
 		t.Errorf("users from directories: %+v, want 1", people(t, s))
 	}
@@ -257,8 +264,19 @@ func TestSignInMigratesIdentityToCurrentSubject(t *testing.T) {
 		t.Errorf("Lee's identities: %+v, users from directories: %+v, want only oid-lee and 2 users", one.Identities, people(t, s))
 	}
 	// An earlier subject that matches no row is ignored.
-	if kim, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-kim", said("Kim Host", "kim@example.com", "sub-kim"), t0.Add(5*time.Hour)); err != nil || went != 0 || len(kim.Identities) != 1 {
+	kim, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-kim", said("Kim Host", "kim@example.com", "sub-kim"), t0.Add(5*time.Hour))
+	if err != nil || went != 0 || len(kim.Identities) != 1 {
 		t.Errorf("first sign-in with an earlier subject that matches no row: user %+v, removed row %d, error %v, want 1 identity and no row removed", kim, went, err)
+	}
+	// One row can hold the identity under the earlier subject and the one
+	// under the current subject. The sign-in then removes the earlier
+	// identity and keeps the row: there is no second row to join.
+	if _, err := s.write.ExecContext(ctx, "INSERT INTO user_identity (source, subject, user_id) VALUES (?, 'sub-kim', ?)", SourceOIDC, kim.ID); err != nil {
+		t.Fatal(err)
+	}
+	still, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-kim", said("Kim Host", "kim@example.com", "sub-kim"), t0.Add(6*time.Hour))
+	if err != nil || went != 0 || still.ID != kim.ID || len(still.Identities) != 1 || !still.Is(SourceOIDC, "oid-kim") {
+		t.Errorf("sign-in of a row that holds the earlier subject and the current one: user %+v, removed row %d, error %v, want the same row with only oid-kim and no row removed", still, went, err)
 	}
 }
 

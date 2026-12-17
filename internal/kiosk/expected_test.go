@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -120,6 +121,10 @@ func TestExpectedListShowsOnlyTodaysGuestsAtSite(t *testing.T) {
 	if !strings.Contains(f.logs.String(), `"expected":"`+ada.ID+`"`) {
 		t.Errorf("the log does not contain the expected guest's id: %s", f.logs)
 	}
+	// The line of the check-in itself names the entry it used.
+	if !regexp.MustCompile(`"route":"PUT /api/visits/\{id\}","status":201,[^\n]*"expected":"` + ada.ID + `"`).MatchString(f.logs.String()) {
+		t.Errorf("the log has no line for PUT /api/visits/{id} with status 201 and the expected guest's id: %s", f.logs)
+	}
 	if list, raw := f.expected(f.token); len(list) != 1 || list[0]["first"] != "Grace" {
 		t.Errorf("the expected list after the check-in is %s, want only Grace", raw)
 	}
@@ -169,6 +174,26 @@ func TestExpectedGuestEmailIsNotSentToKiosk(t *testing.T) {
 	visits, err := f.store.Visits(t.Context(), store.Filter{})
 	if err != nil || len(visits) != 1 || visits[0].Detail.Email != "ahead@example.org" {
 		t.Errorf("stored visits: %+v, error %v, want one visit with the email address ahead@example.org that the host entered", visits, err)
+	}
+}
+
+// A guest who was expected and answers the US person question keeps that
+// answer, whether the host left the question open or answered it otherwise.
+func TestExpectedGuestKeepsOwnUSPersonAnswer(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	for n, guest := range []store.Expected{f.expect("NYC", 0, "Ada Lovelace"), f.expect("NYC", 0, "Grace Hopper", false)} {
+		body, _ := json.Marshal(map[string]any{
+			"nda": f.nda.ID, "name": guest.Name, "company": "", "email": "",
+			"host": "Sam Host", "purpose": "A demonstration", "us_person": true, "expected": guest.ID,
+		})
+		if w := f.send("PUT", "/api/visits/"+id(n), f.token, string(body)); w.Code != http.StatusCreated {
+			t.Fatalf("check-in of the expected guest %s with the guest's own answer: status %d, body %s, want 201", guest.Name, w.Code, w.Body)
+		}
+	}
+	visits, err := f.store.Visits(t.Context(), store.Filter{})
+	if err != nil || len(visits) != 2 || !visits[0].Detail.USPerson || !visits[1].Detail.USPerson {
+		t.Errorf("stored visits: %+v, error %v, want two visits, each with the guest's own answer (a US person)", visits, err)
 	}
 }
 

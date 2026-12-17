@@ -6,6 +6,7 @@ import (
 	"image/png"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/oidctest"
 	"github.com/agentoranger/belvedere/internal/smtptest"
 	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // An Administrator configures email delivery and sends a test email to
@@ -89,9 +91,17 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 	if code != http.StatusOK || strings.Contains(body, "the relay's password") || strings.Contains(body, "the relay&#39;s password") {
 		t.Fatalf("saving the SMTP settings: status %d, body %s; want 200 and a page that does not contain the SMTP password", code, body)
 	}
+	if !strings.Contains(f.logs.String(), `"changed":"notifications"`) {
+		t.Errorf("the log lacks \"changed\":\"notifications\" after the SMTP settings were saved: %s", f.logs)
+	}
+	// A test email that is delivered clears the alert that delivery failed.
+	f.alerts.Set(web.MailFailed, true)
 	code, body = post("/admin/notifications/test", url.Values{"to": {"sam@example.com"}})
 	if code != http.StatusOK || !strings.Contains(body, `role="status">Test email sent to sam@example.com.`) || !strings.Contains(body, `name="to" value="sam@example.com"`) {
 		t.Fatalf("sending a test email through SMTP: status %d, body %s; want 200, the status \"Test email sent to sam@example.com.\" and the recipient in the form", code, body)
+	}
+	if slices.Contains(f.alerts.List(), web.MailFailed) {
+		t.Errorf("alerts after a test email was delivered: %v, want web.MailFailed cleared", f.alerts.List())
 	}
 	took := server.Messages()
 	if len(took) != 1 || took[0].From != "visitors@example.com" || took[0].To[0] != "sam@example.com" || !took[0].Secure || took[0].Account != "relay" {
@@ -127,10 +137,17 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 
 	// Without encryption the page shows a warning for as long as the
 	// setting is in effect, and rejects SMTP authentication.
+	// The log of each save records whether SMTP is used without encryption.
+	if logs := f.logs.String(); strings.Contains(logs, `"plain_smtp":true`) || !strings.Contains(logs, `"plain_smtp":false`) {
+		t.Errorf("the log of the saves with encryption must contain \"plain_smtp\":false and not \"plain_smtp\":true: %s", logs)
+	}
 	plain := url.Values{"way": {"smtp"}, "from": {"visitors@example.com"}, "smtp_host": {"mail.example.com"}, "smtp_security": {"plain"}}
 	if code, body := post("/admin/notifications", plain); code != http.StatusOK || !strings.Contains(body, `<p class="problem">Not encrypted.`) || !strings.Contains(body, `name="smtp_port" value=""`) ||
 		strings.Contains(body, "A password is saved") {
 		t.Errorf("saving SMTP without encryption: status %d, body %s; want 200, the warning \"Not encrypted.\", an empty port field and no saved password", code, body)
+	}
+	if !strings.Contains(f.logs.String(), `"plain_smtp":true`) {
+		t.Errorf("the log of the save without encryption lacks \"plain_smtp\":true: %s", f.logs)
 	}
 	plain.Set("smtp_user", "relay")
 	if code, body := post("/admin/notifications", plain); code != http.StatusBadRequest || !strings.Contains(body, "SMTP: Authentication requires encryption.") {

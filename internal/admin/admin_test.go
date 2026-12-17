@@ -466,6 +466,13 @@ func TestEntraIDSignIn(t *testing.T) {
 	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "admin@example.com") {
 		t.Errorf("GET /admin/visits after the sign-in: status %d, body %s, want 200 and a page that contains admin@example.com", page.Code, page.Body)
 	}
+	// The navigation names a page by its title, or by its shorter label
+	// where the page has one.
+	for _, entry := range []string{`<span>Dashboard</span></a>`, `<span>Expected</span></a>`, `<span>Integrity</span></a>`, `<span>Web Server</span></a>`} {
+		if !strings.Contains(page.Body.String(), entry) {
+			t.Errorf("the navigation of GET /admin/visits does not contain %s", entry)
+		}
+	}
 	// The log names the admin and never contains the session ID.
 	if !strings.Contains(f.logs.String(), `"admin":"admin@example.com"`) || strings.Contains(f.logs.String(), session.Value) {
 		t.Errorf("the log does not name the admin, or contains the session ID: %s", f.logs)

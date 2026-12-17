@@ -55,6 +55,9 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `name="welcome" value="Good to see you."`) || f.settings.Get().Welcome != "Good to see you." {
 		t.Errorf("saving a welcome message: status %d, stored message %q; want 200 and \"Good to see you.\" stored and shown in the form", w.Code, f.settings.Get().Welcome)
 	}
+	if !strings.Contains(w.Body.String(), `role="status">Welcome message saved.`) {
+		t.Errorf("saving a welcome message: the page does not report \"Welcome message saved.\": %s", w.Body)
+	}
 	if f.settings.Get().Look == look {
 		t.Error("the look name did not change with the welcome message, so a tablet would not reload its page")
 	}
@@ -104,6 +107,11 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 			t.Errorf("uploading an invalid file to the slot %q: status %d, body %s; want 400 and the message %q", test.slot, w.Code, w.Body, test.want)
 		}
 	}
+	// A form that is not an upload form gets an error message, not an empty
+	// response.
+	if w := f.request("POST", MediaPath, session, url.Values{"slot": {media.Logo}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `role="alert">Unable to read the upload. Try again.`) {
+		t.Errorf("posting a form without multipart encoding to %s: status %d, body %s; want 400 and the alert \"Unable to read the upload. Try again.\"", MediaPath, w.Code, w.Body)
+	}
 	if now := f.settings.Get().Media; now.Logo.URL() != address[1] || now.LogoDark.URL() != "" || now.Background.URL() != "" {
 		t.Errorf("a rejected upload changed the stored media: %+v", now)
 	}
@@ -120,9 +128,13 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 	}
 	// Without a file the same form saves the choice, and the stored file is
 	// kept.
-	if w := f.sendBackground(session, "none", "", nil); w.Code != http.StatusOK || f.settings.Get().Background != settings.BackgroundNone || !f.settings.Get().Media.Background.Video {
+	w = f.sendBackground(session, "none", "", nil)
+	if w.Code != http.StatusOK || f.settings.Get().Background != settings.BackgroundNone || !f.settings.Get().Media.Background.Video {
 		t.Errorf("saving the choice of no background without a file: status %d, background setting %q, stored file is a video: %v; want 200, the background set to none, and the stored video kept",
 			w.Code, f.settings.Get().Background, f.settings.Get().Media.Background.Video)
+	}
+	if !strings.Contains(w.Body.String(), `role="status">Background saved.`) {
+		t.Errorf("saving the choice of no background without a file: the page does not report \"Background saved.\": %s", w.Body)
 	}
 	if w := f.sendBackground(session, "media", "", nil); w.Code != http.StatusOK || f.settings.Get().Background != settings.BackgroundMedia {
 		t.Errorf("saving the choice of the stored file without a new file: status %d, background setting %q; want 200 and the background set to the file", w.Code, f.settings.Get().Background)
@@ -169,5 +181,21 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 	}
 	if f.request("GET", address[1], nil, nil).Code != http.StatusNotFound || !f.settings.Get().Media.Background.Video {
 		t.Error("the URL of the removed logo does not return 404, or the background video was removed with the logo")
+	}
+}
+
+// The page shows a stored file's size in kilobytes below one megabyte, and
+// in megabytes from there on.
+func TestAppearancePageFileSizeUnits(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	header := []byte("\x1a\x45\xdf\xa3\x9fB\x82\x84webm")
+	for size, want := range map[int]string{1<<20 - 1: ", 1024 KB</p>", 1 << 20: ", 1.0 MB</p>"} {
+		video := append(header[:len(header):len(header)], make([]byte, size-len(header))...)
+		w := f.sendBackground(session, "media", "", video)
+		if stored := f.settings.Get().Media.Background.Size; w.Code != http.StatusOK || stored != int64(size) || !strings.Contains(w.Body.String(), want) {
+			t.Errorf("uploading a background video of %d bytes: status %d, stored size %d; want 200, the same size stored, and a page that contains %q", size, w.Code, stored, want)
+		}
 	}
 }
