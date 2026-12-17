@@ -115,7 +115,7 @@ func (s *Service) viaSMTP(ctx context.Context, settings Settings, to string, mes
 			// A saved CA certificate was valid when it was saved. The
 			// usual fault is that it has expired since, and the reason
 			// says so in words for a page.
-			if problem, ok := errors.AsType[certs.Problem](err); ok {
+			if problem, ok := errors.AsType[Problem](err); ok {
 				return &Failure{Words: "The saved CA certificate is invalid. " + string(problem)}
 			}
 			return &Failure{Words: "The saved CA certificate is invalid. Save the Notifications page again.", cause: err}

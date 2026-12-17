@@ -95,9 +95,7 @@ type Settings struct {
 
 // Problem is a validation error for settings entered by an Administrator,
 // worded for display on the page.
-type Problem string
-
-func (p Problem) Error() string { return string(p) }
+type Problem = certs.Problem
 
 // ErrOff is returned for a message sent while email is off.
 var ErrOff = errors.New("email is off")

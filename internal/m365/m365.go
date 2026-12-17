@@ -101,9 +101,7 @@ func (s Settings) tokenURL() string {
 
 // Problem is a validation error for settings entered by an Administrator,
 // worded for display on the page.
-type Problem string
-
-func (p Problem) Error() string { return string(p) }
+type Problem = certs.Problem
 
 var identifier = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
