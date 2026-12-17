@@ -94,6 +94,7 @@ cleanup() {
     lab_ssh "$builder" 'sh /src/scripts/lab/e2e-builder.sh stop' || true
   fi
   if [ "$code" = 0 ]; then
+    lab_passed e2e "$commit"
     say 'the end-to-end run passed'
   else
     say 'the end-to-end run FAILED'
@@ -628,6 +629,7 @@ story_bare() {
 }
 
 lab_init
+commit=$(lab_commit)
 # The previous release: the newest release tag that the working tree descends
 # from. The updates story provisions its kiosk from that release, so the tag
 # has to be in this clone.

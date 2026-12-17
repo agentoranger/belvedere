@@ -4,7 +4,8 @@
 #   scripts/release.sh vMAJOR.MINOR.PATCH
 #
 # It refuses a working tree that is not clean and identical to origin/main,
-# runs the check and the end-to-end run in the lab against that tree, and
+# runs the check and the end-to-end run in the lab against that tree, unless
+# the lab has recorded in the last day that they passed on that commit, and
 # creates and pushes the annotated tag only when both pass. The tag
 # therefore means "this commit passed", and every kiosk builds it on its
 # next update run. Finally it creates the release's page on GitHub, which
@@ -129,8 +130,24 @@ case $(grep -m 1 '^## ' CHANGELOG.md) in
 *) die "CHANGELOG.md does not begin with the section for $tag" ;;
 esac
 
-sh scripts/lab/check
-sh scripts/lab/e2e
+# The lab records the commit that passed a run, when the working tree was
+# exactly that commit (lab_passed in scripts/lab/lib.sh). A run that passed
+# on this commit in the last day is not repeated: the same tree would be
+# tested the same way a second time. After a day it is, because the lab
+# installs the packages and the Go patch release of the day it runs.
+for run in check e2e; do
+  at=0
+  if [ -f ".lab/passed-$run" ]; then
+    read -r commit at <".lab/passed-$run" || at=0
+    [ "$commit" = "$head" ] || at=0
+  fi
+  age=$((($(date +%s) - at) / 60))
+  if [ "$age" -lt 1440 ]; then
+    printf 'release: scripts/lab/%s passed on this commit %d minutes ago, and is not repeated\n' "$run" "$age"
+  else
+    sh "scripts/lab/$run"
+  fi
+done
 
 # The lab tested the working tree, so the tree must still match the commit.
 if [ -n "$(git status --porcelain)" ] || [ "$(git rev-parse HEAD)" != "$head" ]; then

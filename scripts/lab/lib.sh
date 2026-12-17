@@ -65,6 +65,20 @@ lab_leave() {
   [ "${LAB_TURN:-}" != $$ ] || rm -rf "$LAB_STATE/turn"
 }
 
+# lab_commit prints the commit of the working tree, if the tree is exactly
+# that commit: no file changed, and none that git does not know.
+lab_commit() {
+  (cd "$LAB_ROOT" && [ -z "$(git status --porcelain)" ] && git rev-parse HEAD) || true
+}
+
+# lab_passed NAME COMMIT: records that a commit passed the check or the
+# end-to-end run, if the tree was that commit when the run began and still
+# is. scripts/release.sh reads the record, and does not repeat a run that
+# passed on the commit it releases.
+lab_passed() {
+  [ -n "$2" ] && [ "$(lab_commit)" = "$2" ] || return 0
+  printf '%s %s\n' "$2" "$(date +%s)" >"$LAB_STATE/passed-$1"
+}
 
 # lab_init takes this command's turn, reads .env.lab and stops unless the API
 # host is the one the file allows and presents the certificate the file

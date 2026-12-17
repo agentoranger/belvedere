@@ -8,5 +8,7 @@ set -eu
 . "$(dirname "$0")/builder.sh"
 
 lab_init
+commit=$(lab_commit)
 address=$(lab_builder)
 lab_ssh "$address" 'cd /src && sh scripts/check.sh'
+lab_passed check "$commit"
