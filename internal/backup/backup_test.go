@@ -422,24 +422,75 @@ func same(a, b call) bool {
 func TestStoredFilesAreOwnerOnly(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
-	f.save(overSMB, "s3cret")
-	if err := f.Run(t.Context(), start); err != nil {
-		t.Fatal(err)
+	// ssh-keygen and ssh create the public key and the recorded host key
+	// themselves, with the mode that the umask leaves. The fake ssh-keygen
+	// writes its public key with mode 0644, and so does this scp its record
+	// of the host key, at its first connection and before the copy fails.
+	hosts := filepath.Join(f.dir, "backup", "known_hosts")
+	f.Service.run = func(ctx context.Context, dir, program string, args ...string) ([]byte, error) {
+		if program == scp {
+			if err := os.WriteFile(hosts, []byte("[backup.example.com]:2222 ssh-ed25519 AAAA\n"), 0o644); err != nil {
+				return nil, err
+			}
+		}
+		return f.run(ctx, dir, program, args...)
 	}
-	for name, want := range map[string]os.FileMode{
-		"backup":                        0o700,
-		"snapshots":                     0o700,
-		"backup/settings.json":          0o600,
-		"backup/smb.credentials":        0o600,
-		"backup/last.json":              0o600,
-		"snapshots/visitor-thursday.db": 0o600,
-	} {
+	mode := func(name string) os.FileMode {
+		t.Helper()
 		info, err := os.Stat(filepath.Join(f.dir, filepath.FromSlash(name)))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := info.Mode().Perm(); got != want {
+		return info.Mode().Perm()
+	}
+	f.save(overSSH, "")
+	f.fail = errors.New("exit status 1")
+	if err := f.Run(t.Context(), start); err == nil {
+		t.Fatal("a copy that fails returned no error")
+	}
+	if got := mode("backup/known_hosts"); got != 0o600 {
+		t.Errorf("backup/known_hosts has mode %o after a copy that failed, want 600", got)
+	}
+	f.fail = nil
+	if err := os.Remove(hosts); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Run(t.Context(), start); err != nil {
+		t.Fatal(err)
+	}
+	// The key pair stays when SMB becomes the destination.
+	f.save(overSMB, "s3cret")
+	if err := f.Run(t.Context(), start); err != nil {
+		t.Fatal(err)
+	}
+	stored := map[string]os.FileMode{
+		"backup":                        0o700,
+		"snapshots":                     0o700,
+		"backup/settings.json":          0o600,
+		"backup/smb.credentials":        0o600,
+		"backup/id_ed25519":             0o600,
+		"backup/id_ed25519.pub":         0o600,
+		"backup/known_hosts":            0o600,
+		"backup/last.json":              0o600,
+		"snapshots/visitor-thursday.db": 0o600,
+	}
+	for name, want := range stored {
+		if got := mode(name); got != want {
 			t.Errorf("%s has mode %o, want %o", name, got, want)
+		}
+	}
+
+	// The two files as an earlier release left them are set right at the
+	// next start.
+	for _, name := range []string{"backup/id_ed25519.pub", "backup/known_hosts"} {
+		if err := os.Chmod(filepath.Join(f.dir, filepath.FromSlash(name)), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.open()
+	for _, name := range []string{"backup/id_ed25519.pub", "backup/known_hosts"} {
+		if got := mode(name); got != 0o600 {
+			t.Errorf("%s has mode %o after a start that found it with mode 640, want 600", name, got)
 		}
 	}
 }

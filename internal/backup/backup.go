@@ -281,6 +281,12 @@ func New(o Options) (*Service, error) {
 		// service treats it as if no backup had been attempted.
 		s.last = Result{}
 	}
+	// An earlier release left the public key and the recorded host key with
+	// the mode that ssh gave them. A file whose mode cannot be changed does
+	// not prevent the lobby from opening.
+	for _, name := range []string{keyFile + ".pub", hostsFile} {
+		_ = s.own(name)
+	}
 
 	// Any other file in the snapshots folder was left behind by an
 	// interrupted run, so it is removed.
@@ -472,6 +478,22 @@ func (s *Service) makeKey(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("backup: make the key pair: %w: %s", err, tail(out))
 	}
+	for _, name := range []string{keyFile, keyFile + ".pub"} {
+		if err := s.own(name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// own gives a file that ssh or ssh-keygen created the mode 0600, which
+// every file in the backup folder has. Those programs create the public key
+// and the recorded host key with the mode that the service's umask leaves.
+// A file that does not exist is not an error.
+func (s *Service) own(name string) error {
+	if err := s.root.Chmod(name, 0o600); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("backup: %w", err)
+	}
 	return nil
 }
 
@@ -612,7 +634,13 @@ func (s *Service) backUp(ctx context.Context, settings Settings, name string) er
 	defer cancel()
 	switch settings.Destination {
 	case SSH:
-		return s.program(ctx, "scp", scp, scpArgs(settings, name, s.abs(keyFile), s.abs(hostsFile))...)
+		err := s.program(ctx, "scp", scp, scpArgs(settings, name, s.abs(keyFile), s.abs(hostsFile))...)
+		// ssh records the host key at the first connection, also when the
+		// copy then fails.
+		if owned := s.own(hostsFile); owned != nil {
+			return errors.Join(err, owned)
+		}
+		return err
 	case SMB:
 		return s.program(ctx, "smbclient", smbclient, smbArgs(settings, name, s.abs(credsFile))...)
 	}
