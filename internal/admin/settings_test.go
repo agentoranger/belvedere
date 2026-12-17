@@ -208,8 +208,8 @@ func TestAppearance(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 	page := f.request("GET", "/admin/appearance", session, nil).Body.String()
-	for _, want := range []string{`<button name="preset" value="Original" class="on" aria-pressed="true">`, `<button name="preset" value="Mono">`,
-		`name="light_accent" value="#265DFA"`, `<button name="mode" value="light" class="on" aria-pressed="true">Light mode</button>`, `<button name="mode" value="auto">Follow device</button>`, `<option value="soft" selected>`, `fill="#69E5D0"`, `class="look-dark sample"`} {
+	for _, want := range []string{`<button name="preset" value="Original" class="on" aria-pressed="true">`, `<button name="preset" value="Mono" aria-pressed="false">`,
+		`name="light_accent" value="#265DFA"`, `<button name="mode" value="light" class="on" aria-pressed="true">Light mode</button>`, `<button name="mode" value="auto" aria-pressed="false">Follow device</button>`, `<option value="soft" selected>`, `fill="#69E5D0"`, `class="look-dark sample"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the Appearance page does not contain %s", want)
 		}

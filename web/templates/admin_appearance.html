@@ -4,7 +4,7 @@
 <section class="card">
 <h2>Themes</h2>
 <form method="post" action="/admin/appearance" class="presets">
-  {{range .Presets}}<button name="preset" value="{{.Name}}"{{if .On}} class="on" aria-pressed="true"{{end}}>
+  {{range .Presets}}<button name="preset" value="{{.Name}}"{{if .On}} class="on" aria-pressed="true"{{else}} aria-pressed="false"{{end}}>
     <svg viewBox="0 0 96 40" aria-hidden="true" focusable="false">
       <rect width="48" height="40" fill="{{.Light.Surface}}"/><circle cx="17" cy="20" r="8" fill="{{.Light.Ink}}"/><circle cx="33" cy="20" r="8" fill="{{.Light.Accent}}"/>
       <rect x="48" width="48" height="40" fill="{{.Dark.Surface}}"/><circle cx="63" cy="20" r="8" fill="{{.Dark.Ink}}"/><circle cx="79" cy="20" r="8" fill="{{.Dark.Accent}}"/>
@@ -18,9 +18,9 @@
 <section class="card">
 <h2>Mode</h2>
 <form method="post" action="/admin/appearance" class="presets">
-  <button name="mode" value="light"{{if eq .Mode "light"}} class="on" aria-pressed="true"{{end}}>Light mode</button>
-  <button name="mode" value="dark"{{if eq .Mode "dark"}} class="on" aria-pressed="true"{{end}}>Dark mode</button>
-  <button name="mode" value="auto"{{if eq .Mode "auto"}} class="on" aria-pressed="true"{{end}}>Follow device</button>
+  <button name="mode" value="light"{{if eq .Mode "light"}} class="on" aria-pressed="true"{{else}} aria-pressed="false"{{end}}>Light mode</button>
+  <button name="mode" value="dark"{{if eq .Mode "dark"}} class="on" aria-pressed="true"{{else}} aria-pressed="false"{{end}}>Dark mode</button>
+  <button name="mode" value="auto"{{if eq .Mode "auto"}} class="on" aria-pressed="true"{{else}} aria-pressed="false"{{end}}>Follow device</button>
 </form>
 </section>
 

@@ -230,6 +230,14 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	if sites := stored().Sites; !slices.Equal(sites, []string{"STL"}) {
 		t.Errorf("the stored sites of the Host are %v, want [STL]", sites)
 	}
+	// The button's accessible name says which sites it shows, and follows
+	// them.
+	if name := b.Do(`document.querySelector('[popovertarget="sites-` + id + `"]').getAttribute('aria-label')`); name != "Sites of The jo: STL" {
+		t.Errorf("the accessible name of the sites button is %q after STL was selected, want \"Sites of The jo: STL\"", name)
+	}
+	if name := b.Do(`document.querySelector('[popovertarget="account-` + id + `"]').getAttribute('aria-label')`); name != "Edit email and password of The jo" {
+		t.Errorf("the accessible name of the Edit button is %q, want \"Edit email and password of The jo\", which contains the word on the button", name)
+	}
 	b.Click(`[popovertarget="account-` + id + `"]`)
 	b.Do(typed("#account-"+id+" input[name=mail]", "jo@example.com"))
 	b.Click(`#account-` + id + ` button[value=edit]`)
@@ -273,6 +281,13 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	}
 	if mode := f.settings.Get().Mode; mode != "dark" {
 		t.Errorf("the saved mode is %q, want \"dark\"", mode)
+	}
+	// Every theme and mode button says whether it is the selected one.
+	if modes := b.Do(`[...document.querySelectorAll('button[name=mode]')].map((b) => b.value + ' ' + b.getAttribute('aria-pressed')).join(', ')`); modes != "light false, dark true, auto false" {
+		t.Errorf("the mode buttons say %q about which one is pressed, want \"light false, dark true, auto false\"", modes)
+	}
+	if b.Do(`document.querySelectorAll('button[name=preset]').length > 0 && !document.querySelector('button[name=preset]:not([aria-pressed])')`) != true {
+		t.Error("a theme button has no aria-pressed attribute, so it is not announced as a button that is pressed or not")
 	}
 	// A form marked for it is submitted as soon as one of its fields
 	// changes. Its button is hidden, and remains for a browser without

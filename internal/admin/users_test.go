@@ -1071,7 +1071,7 @@ func TestUsersPageShowsRoleSitesAndTwoFactor(t *testing.T) {
 		want, absent []string
 	}{
 		{"The boss", []string{administrator, `<span>All sites</span>`, `<small class="facts"><span>boss</span><span>Local account</span>`}, []string{host, reset}},
-		{"The here", []string{host, `aria-label="Sites of The here"><span>NYC</span>`, `<span class="state">On</span>`, reset}, []string{administrator}},
+		{"The here", []string{host, `aria-label="Sites of The here: NYC"><span>NYC</span>`, `<span class="state">On</span>`, reset}, []string{administrator}},
 		{"The nowhere", []string{host, `<span>No sites</span>`}, []string{administrator, reset}},
 		// The only sign-in name of the Entra ID account is the name the row
 		// already shows, so the row does not repeat it.

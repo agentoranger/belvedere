@@ -49,7 +49,7 @@
       <td>
         {{if and .Host .Sites}}
         <input type="hidden" name="host" value="1" form="edit-{{.ID}}">
-        <button type="button" class="pick" popovertarget="sites-{{.ID}}" aria-label="Sites of {{.Name}}"><span>{{.SitesLabel}}</span></button>
+        <button type="button" class="pick" popovertarget="sites-{{.ID}}" aria-label="Sites of {{.Name}}: {{.SitesLabel}}"><span>{{.SitesLabel}}</span></button>
         <div class="menu" id="sites-{{.ID}}" popover>
           {{$id := .ID}}{{range .Sites}}<label class="choice"><input type="checkbox" name="site" value="{{.Code}}" form="edit-{{$id}}"{{if .On}} checked{{end}}> {{.Code}}</label>
           {{end}}
@@ -64,7 +64,7 @@
       </td>
       <td>
         <form method="post" action="{{.Action}}" class="end">
-          {{if .Local}}<button type="button" class="opens" popovertarget="account-{{.ID}}" aria-label="Email and password of {{.Name}}">Edit</button>
+          {{if .Local}}<button type="button" class="opens" popovertarget="account-{{.ID}}" aria-label="Edit email and password of {{.Name}}">Edit</button>
           {{end}}{{if .Disabled}}<button name="action" value="enable" aria-label="Enable {{.Name}}">Enable</button>
           {{else}}<button name="action" value="disable"{{if .Self}} disabled{{end}} aria-label="Disable {{.Name}}">Disable</button>{{end}}
         </form>
