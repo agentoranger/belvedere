@@ -335,6 +335,207 @@ func TestSignInDoesNotJoinUnrelatedAccounts(t *testing.T) {
 	}
 }
 
+const sidAdmin = "S-1-5-21-1004336348-1177238915-682003330-1190"
+
+// An administrative account often exists separately in each directory. The
+// Entra ID account is not synchronized from Active Directory, so it has no
+// security identifier, and the Active Directory account's user principal
+// name is in the forest's own domain. What the two have in common is the
+// address: the email address of the Active Directory account is the user
+// principal name of the Entra ID account. They are one row, whichever
+// directory is read first, at a sign-in as well, and also where each
+// already had a row of its own.
+func TestEmailAddressLinksAccountsWithoutCommonPrincipalName(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	lists := map[string]map[string]Listed{
+		SourceLDAP: {"guid-admin": {Name: "Pat Host (Admin)", SignIn: "pat_admin", Role: RoleAdministrator,
+			UPN: "pat_admin@corp.example.com", SID: sidAdmin, Mail: "Pat_Admin@example.com"}},
+		SourceOIDC: {"oid-admin": {Name: "Pat Host (Admin)", SignIn: "pat_admin@example.com", Role: RoleAdministrator, UPN: "pat_admin@example.com"}},
+	}
+	one := func(t *testing.T, s *Store, when string) {
+		t.Helper()
+		if all := people(t, s); len(all) != 1 || !slices.Equal(sources(all[0]), []string{SourceLDAP, SourceOIDC}) {
+			t.Errorf("users %s: %+v, want one row with both identities", when, all)
+		}
+	}
+	for name, order := range map[string][]string{"Entra ID first": {SourceOIDC, SourceLDAP}, "Active Directory first": {SourceLDAP, SourceOIDC}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := open(t)
+			for _, source := range order {
+				if _, err := s.KnowSourceUsers(ctx, source, lists[source], t0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			one(t, s, "after a sync of both directories")
+		})
+	}
+	t.Run("at a sign-in", func(t *testing.T) {
+		t.Parallel()
+		s := open(t)
+		if _, err := s.KnowSourceUsers(ctx, SourceLDAP, lists[SourceLDAP], t0); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-admin", lists[SourceOIDC]["oid-admin"], t0); err != nil {
+			t.Fatal(err)
+		}
+		one(t, s, "after the Entra ID sign-in of an account that only Active Directory had listed")
+	})
+	t.Run("two rows of an earlier release", func(t *testing.T) {
+		t.Parallel()
+		s := open(t)
+		// The earlier release stored no address with an identity, and both
+		// accounts have signed in.
+		before := lists[SourceLDAP]["guid-admin"]
+		before.Mail = ""
+		for source, said := range map[string]Listed{SourceLDAP: before, SourceOIDC: lists[SourceOIDC]["oid-admin"]} {
+			subject := "guid-admin"
+			if source == SourceOIDC {
+				subject = "oid-admin"
+			}
+			if _, _, err := s.SeeSourceUser(ctx, source, subject, said, t0); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if all := people(t, s); len(all) != 2 {
+			t.Fatalf("users before the sync: %+v, want two rows", all)
+		}
+		joined := 0
+		for _, source := range []string{SourceOIDC, SourceLDAP} {
+			n, err := s.KnowSourceUsers(ctx, source, lists[source], t0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			joined += n
+		}
+		if joined != 1 {
+			t.Errorf("rows joined by the first sync of both directories: %d, want 1", joined)
+		}
+		one(t, s, "after that sync")
+	})
+	// The same address in both directories links too, where neither user
+	// principal name is the other's.
+	t.Run("address equals address", func(t *testing.T) {
+		t.Parallel()
+		s := open(t)
+		if _, err := s.KnowSourceUsers(ctx, SourceOIDC, map[string]Listed{
+			"oid-lee": {Name: "Lee Host", Role: RoleHost, UPN: "lee@tenant.example.com", Mail: "Lee.Host@example.com"},
+		}, t0); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{
+			"guid-lee": {Name: "Lee Host", Role: RoleHost, UPN: "lee@corp.example.com", SID: sidLee, Mail: "lee.host@example.com"},
+		}, t0); err != nil {
+			t.Fatal(err)
+		}
+		one(t, s, "after a sync of two accounts with one address")
+	})
+}
+
+// An address links two accounts only if it is one account's in each
+// directory. An address that a directory gives to two of its accounts links
+// neither, and an address that is another account's user principal name is
+// that account's: an administrative account whose address is the mailbox
+// of the person's everyday account is not taken for the everyday account.
+// A user principal name is a better anchor than an address, and two
+// different security identifiers are two accounts whatever their names.
+func TestEmailAddressLinksOnlyOneAccountOnEachSide(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	sync := func(t *testing.T, s *Store, source string, list map[string]Listed) {
+		t.Helper()
+		if _, err := s.KnowSourceUsers(ctx, source, list, t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// rows returns each row's identities as one text, sorted.
+	rows := func(t *testing.T, s *Store) string {
+		t.Helper()
+		var list []string
+		for _, u := range people(t, s) {
+			var subjects []string
+			for _, id := range u.Identities {
+				subjects = append(subjects, id.Subject)
+			}
+			list = append(list, strings.Join(subjects, "+"))
+		}
+		slices.Sort(list)
+		return strings.Join(list, " ")
+	}
+	everyday := Listed{Name: "Pat Host", Role: RoleHost, UPN: "pat@example.com", SID: sidPat, Mail: "pat@example.com"}
+	admin := Listed{Name: "Pat Host (Admin)", Role: RoleAdministrator, UPN: "pat_admin@corp.example.com", SID: sidAdmin, Mail: "pat@example.com"}
+	entra := map[string]Listed{"oid-pat": {Name: "Pat Host", Role: RoleHost, UPN: "pat@example.com"}}
+	for name, test := range map[string]struct {
+		directory map[string]Listed
+		want      string
+	}{
+		"two accounts of the directory have the address": {
+			map[string]Listed{"guid-admin": admin, "guid-other": {Name: "Lee Host (Admin)", Role: RoleAdministrator, UPN: "lee_admin@corp.example.com", SID: sidLee, Mail: "pat@example.com"}},
+			"guid-admin guid-other oid-pat"},
+		"the address is the everyday account's, which has it too": {
+			map[string]Listed{"guid-admin": admin, "guid-pat": everyday},
+			"guid-admin guid-pat+oid-pat"},
+		"the address is the everyday account's user principal name": {
+			map[string]Listed{"guid-admin": admin, "guid-pat": {Name: "Pat Host", Role: RoleHost, UPN: "pat@example.com", SID: sidPat}},
+			"guid-admin guid-pat+oid-pat"},
+	} {
+		for _, order := range [][]string{{SourceOIDC, SourceLDAP}, {SourceLDAP, SourceOIDC}} {
+			t.Run(name+", "+order[0]+" first", func(t *testing.T) {
+				t.Parallel()
+				s := open(t)
+				// Two syncs: the second finds every account stored.
+				for range 2 {
+					for _, source := range order {
+						if source == SourceLDAP {
+							sync(t, s, source, test.directory)
+						} else {
+							sync(t, s, source, entra)
+						}
+					}
+				}
+				if got := rows(t, s); got != test.want {
+					t.Errorf("rows after two syncs: %s, want %s", got, test.want)
+				}
+			})
+		}
+	}
+
+	t.Run("the user principal name decides before the address", func(t *testing.T) {
+		t.Parallel()
+		s := open(t)
+		sync(t, s, SourceOIDC, map[string]Listed{
+			"oid-kim":    {Name: "Kim Host", Role: RoleHost, UPN: "kim@example.com"},
+			"oid-shared": {Name: "Front Desk", Role: RoleHost, UPN: "desk@tenant.example.com", Mail: "kim@example.com"},
+		})
+		sync(t, s, SourceLDAP, map[string]Listed{"guid-kim": {Name: "Kim Host", Role: RoleHost, UPN: "kim@example.com", SID: sidPat, Mail: "kim@example.com"}})
+		if got := rows(t, s); got != "guid-kim+oid-kim oid-shared" {
+			t.Errorf("rows: %s, want guid-kim+oid-kim oid-shared", got)
+		}
+	})
+
+	t.Run("two security identifiers are two accounts", func(t *testing.T) {
+		t.Parallel()
+		s := open(t)
+		// Lee's Entra ID account was synchronized from an Active Directory
+		// account that the app does not list, and a sign-in stored its
+		// security identifier. The administrative account in Active
+		// Directory has Lee's address and another security identifier.
+		if _, _, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-lee", Listed{Name: "Lee Host", Role: RoleHost, UPN: "lee@example.com", SID: sidLee}, t0); err != nil {
+			t.Fatal(err)
+		}
+		directory := map[string]Listed{"guid-admin": {Name: "Lee Host (Admin)", Role: RoleAdministrator, UPN: "lee_admin@corp.example.com", SID: sidAdmin, Mail: "lee@example.com"}}
+		sync(t, s, SourceLDAP, directory)
+		// A sync of Entra ID provides no security identifier, and the one
+		// that the sign-in stored still counts.
+		sync(t, s, SourceOIDC, map[string]Listed{"oid-lee": {Name: "Lee Host", Role: RoleHost, UPN: "lee@example.com"}})
+		sync(t, s, SourceLDAP, directory)
+		if got := rows(t, s); got != "guid-admin oid-lee" {
+			t.Errorf("rows: %s, want guid-admin oid-lee", got)
+		}
+	})
+}
+
 func TestDirectorySyncRemovesIdentityThenUser(t *testing.T) {
 	t.Parallel()
 	s := open(t)
@@ -516,11 +717,12 @@ func TestUserMailFollowsDirectory(t *testing.T) {
 	}
 
 	// Lee has two rows until a sign-in provides the security identifier that
-	// shows they are one person. The row that signed in has no address, and
-	// takes the other row's.
+	// shows they are one person: the two directories have no name for Lee in
+	// common. The row that signed in has no address, and takes the other
+	// row's.
 	if _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{
 		"guid-pat": {Name: "Pat Host", Role: RoleHost, UPN: "pat@example.com"},
-		"guid-lee": {Name: "Lee Host", Role: RoleHost, UPN: "lee@corp.example", SID: sidLee, Mail: "lee@example.com"},
+		"guid-lee": {Name: "Lee Host", Role: RoleHost, UPN: "lee@corp.example", SID: sidLee, Mail: "lee.host@example.com"},
 	}, t0); err != nil {
 		t.Fatal(err)
 	}
@@ -532,8 +734,8 @@ func TestUserMailFollowsDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	lee, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-lee", Listed{Name: "Lee Host", Role: RoleHost, UPN: "lee@example.com", SID: sidLee}, t0)
-	if err != nil || went == 0 || lee.Mail != "lee@example.com" {
-		t.Errorf("Lee's sign-in with the security identifier: user %+v, removed row %d, error %v, want a row removed and the mail address lee@example.com", lee, went, err)
+	if err != nil || went == 0 || lee.Mail != "lee.host@example.com" {
+		t.Errorf("Lee's sign-in with the security identifier: user %+v, removed row %d, error %v, want a row removed and the mail address lee.host@example.com", lee, went, err)
 	}
 }
 
@@ -551,7 +753,7 @@ func TestSamePersonLookupsReadOnlyTheirIndex(t *testing.T) {
 		for _, lookup := range []struct {
 			column    string
 			unlessSID bool
-		}{{"sid", false}, {"upn", false}, {"upn", true}} {
+		}{{"sid", false}, {"upn", false}, {"upn", true}, {"mail", false}, {"mail", true}} {
 			args := []any{"value", SourceOIDC, 1, SourceOIDC}
 			if lookup.unlessSID {
 				args = append(args, sidPat)
@@ -563,6 +765,13 @@ func TestSamePersonLookupsReadOnlyTheirIndex(t *testing.T) {
 					when, lookup.column, lookup.unlessSID, want, got)
 			}
 		}
+		for _, column := range []string{"upn", "mail"} {
+			got := queryPlan(t, s.write, secondAccountQuery(column), "value", SourceOIDC, "subject")
+			want := "SEARCH o USING COVERING INDEX user_identity_" + column + " (" + column + "=?"
+			if !strings.Contains(got, want) || strings.Contains(got, "SCAN o") {
+				t.Errorf("%s, the query plan of the lookup of a second account by %s lacks %q, or it reads the whole table:\n%s", when, column, want, got)
+			}
+		}
 	}
 	check("in a new database")
 
@@ -572,7 +781,8 @@ func TestSamePersonLookupsReadOnlyTheirIndex(t *testing.T) {
 		listed := map[string]Listed{}
 		for n := range 50 {
 			number := strconv.Itoa(n)
-			listed[source+"-"+number] = Listed{Name: "Person " + number, Role: RoleHost, UPN: "person" + number + "@example.com", SID: "S-1-5-21-1-2-3-" + number}
+			listed[source+"-"+number] = Listed{Name: "Person " + number, Role: RoleHost, UPN: "person" + number + "@example.com",
+				Mail: "person" + number + "@example.com", SID: "S-1-5-21-1-2-3-" + number}
 		}
 		if _, err := s.KnowSourceUsers(ctx, source, listed, t0); err != nil {
 			t.Fatal(err)

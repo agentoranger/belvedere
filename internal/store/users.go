@@ -20,6 +20,10 @@ const (
 	SourceLDAP  = "ldap"
 )
 
+// directories is the number of sources that are directories, which list
+// people: Entra ID and Active Directory.
+const directories = 2
+
 // The two roles.
 const (
 	RoleAdministrator = "administrator"
@@ -494,6 +498,35 @@ type Listed struct {
 	// source, if the source still reports it. The identity stored under it
 	// belongs to this person, and is moved to the current subject.
 	Was string
+	// sharedUPN and sharedMail mark a user principal name or an email
+	// address that the list this person came in gives to a second person as
+	// well, in the way that samePerson describes. Such a value links
+	// nobody, whichever of the two the sync comes to first.
+	sharedUPN, sharedMail bool
+}
+
+// markShared marks the names that a directory's list gives to more than one
+// of its people.
+func markShared(people map[string]Listed) {
+	upns, mails := map[string]int{}, map[string]int{}
+	for _, person := range people {
+		if person.UPN != "" {
+			upns[strings.ToLower(person.UPN)]++
+		}
+		if person.Mail != "" {
+			mails[strings.ToLower(person.Mail)]++
+		}
+	}
+	for subject, person := range people {
+		upn, mail := strings.ToLower(person.UPN), strings.ToLower(person.Mail)
+		// The person's own user principal name is not a second account's.
+		others := upns[mail]
+		if mail == upn {
+			others--
+		}
+		person.sharedUPN, person.sharedMail = upns[upn] > 1, mails[mail] > 1 || others > 0
+		people[subject] = person
+	}
 }
 
 // KnowSourceUsers adds the people a source lists before they first sign in,
@@ -508,6 +541,9 @@ type Listed struct {
 // joined counts the rows removed because the list showed that two rows were
 // the same person.
 func (s *Store) KnowSourceUsers(ctx context.Context, source string, people map[string]Listed, now time.Time) (joined int, err error) {
+	// The marks are made on a copy: the list is the caller's.
+	people = maps.Clone(people)
+	markShared(people)
 	err = s.tx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT i.user_id, i.subject FROM user_identity i JOIN user u ON u.id = i.user_id
 			WHERE i.source = ? AND u.seen_at IS NULL AND u.disabled = 0`, source)

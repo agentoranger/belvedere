@@ -210,12 +210,15 @@ Notes:
 
 ## One person, one account
 
-A user who exists in both Active Directory and Entra ID maps to one Belvedere account when the two directories identify the user consistently:
+A user who exists in both Active Directory and Entra ID maps to one Belvedere account when the two directories identify the user consistently. Belvedere uses the best of three values that the two accounts have in common:
 
-- Use the same user principal name in both directories. It links the two accounts before the user's first sign-in.
-- Add the `onprem_sid` claim from step 6. It links the two accounts precisely, by security identifier, at the user's first sign-in through Entra ID, even if the user principal names differ.
+1. The security identifier. Add the `onprem_sid` claim from step 6. It links the two accounts precisely at the user's first sign-in through Entra ID, even if every name differs. Only an Entra ID account that is synchronized from Active Directory has it.
+2. The user principal name. The same name in both directories links the two accounts before the user's first sign-in.
+3. The email address. The two accounts are linked if the email address of one is the email address or the user principal name of the other. This links accounts that are kept separately in each directory, such as an administrative account: for example `pat_admin@corp.example.com` in Active Directory, with the email address `pat_admin@example.com`, and `pat_admin@example.com` in Entra ID.
 
-An email address or a display name does not link accounts.
+A name or an address links two accounts only if exactly one account has it in each directory, and never if the two accounts have different security identifiers. Give each account its own address: an administrative account whose email address is the mailbox of the user's everyday account is not linked by that address. A display name does not link accounts.
+
+Each directory still assigns the role for its own sign-ins. Add the user's accounts to the corresponding groups in both directories, so that the role is the same regardless of the sign-in method.
 
 ## Renewing the certificate
 

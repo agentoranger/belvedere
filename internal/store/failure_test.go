@@ -172,7 +172,7 @@ func TestSignInStoresNothingWhenAStatementFails(t *testing.T) {
 	ctx := t.Context()
 	said := Listed{Name: "Pat Host", SignIn: "pat@example.com", Role: RoleHost, UPN: "pat@example.com", Mail: "pat@example.com"}
 	for _, statement := range []string{
-		"INSERT INTO user_identity (source, subject, user_id, sign_in, upn, sid)",
+		"INSERT INTO user_identity (source, subject, user_id, sign_in, upn, mail, sid)",
 		"UPDATE user SET mail = ? WHERE id = ?",
 		"UPDATE user SET name = ?, role = ? WHERE id = ?",
 	} {
