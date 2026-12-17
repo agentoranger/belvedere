@@ -177,7 +177,7 @@ func TestSaveRejectsValuesOutsideAllowList(t *testing.T) {
 	t.Parallel()
 	hostile := []string{
 		"-oProxyCommand=id", "host;id", "host name", "$(id)", "`id`", "a|b", "a&b", "user@host", "host:22",
-		"back\\slash", "new\nline", "quo\"te", "quo'te", "héllo", strings.Repeat("a", 256),
+		"back\\slash", "new\nline", "quo\"te", "quo'te", "h\u00e9llo", strings.Repeat("a", 256),
 	}
 	fields := []struct {
 		name   string
