@@ -74,7 +74,8 @@ h1 {
 
 small,
 .hint,
-.who {
+.who,
+.ahead span {
   font-size: 0.875rem;
   font-weight: 400;
   color: var(--muted);
@@ -111,7 +112,9 @@ button,
   background: var(--surface);
   font-weight: 600;
   cursor: pointer;
+}
 
+button {
   &.primary {
     border-color: var(--accent);
     background: var(--accent);
@@ -296,8 +299,6 @@ header {
 
   & span {
     flex: 1;
-    font-size: 0.875rem;
-    color: var(--muted);
     text-align: end;
     text-wrap: balance;
   }

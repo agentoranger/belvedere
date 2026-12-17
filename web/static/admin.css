@@ -599,10 +599,10 @@ input:disabled,
 select:disabled {
   opacity: .45;
   cursor: not-allowed;
+}
 
-  &:hover {
-    border-color: var(--line);
-  }
+button:disabled:hover {
+  border-color: var(--line);
 }
 
 input:disabled:hover,
@@ -682,12 +682,16 @@ table {
   border-collapse: collapse;
 }
 
+/* A table row is one line: a heading, a name, a time and a status do not
+   wrap. The one column that holds running text may wrap, and is marked with
+   the text class. */
 th,
 td {
   padding: .6rem .7rem;
   border-block-end: 1px solid var(--line);
   text-align: start;
   vertical-align: middle;
+  white-space: nowrap;
 }
 
 th {
@@ -696,14 +700,6 @@ th {
   font-weight: 600;
   letter-spacing: .05em;
   text-transform: uppercase;
-}
-
-/* A table row is one line: a heading, a name, a time and a status do not
-   wrap. The one column that holds running text may wrap, and is marked with
-   the text class. */
-th,
-td {
-  white-space: nowrap;
 }
 
 td.text {
@@ -736,8 +732,7 @@ td form {
   gap: .4rem;
   align-items: center;
 
-  & input:not([type="checkbox"]),
-  & select {
+  & input {
     flex: 1 1 9rem;
     inline-size: auto;
     min-inline-size: 7rem;
@@ -756,22 +751,6 @@ td small {
   color: var(--muted);
 }
 
-/* A table whose rows all have the same controls, each row on one line. */
-.even td {
-  & form {
-    flex-wrap: nowrap;
-  }
-
-  & select {
-    inline-size: auto;
-    min-inline-size: 9.5rem;
-  }
-
-  & .state {
-    min-inline-size: 1.8rem;
-  }
-}
-
 /* The details under an account's name, with a dot after each except the
    last. Each is an inline block, so a line breaks only between two of
    them. */
@@ -784,22 +763,27 @@ td small {
   }
 }
 
-/* The Users table fits a 1366 pixel window without scrolling sideways. Its
-   fields are narrower than those of other tables, the details under a name
-   wrap only between two details, and the last column's buttons are aligned
-   to its end edge. */
+/* The Users table fits a 1366 pixel window without scrolling sideways. All
+   of its rows have the same controls, each row on one line: a form does not
+   wrap, a drop-down list is only as wide as its longest option, the details
+   under a name wrap only between two details, and the last column's
+   buttons are aligned to its end edge. */
 .users {
-  & .facts span,
-  & .tag {
+  & .facts span {
     white-space: nowrap;
   }
 
+  & td form {
+    flex-wrap: nowrap;
+  }
+
   & td > select {
+    inline-size: auto;
     min-inline-size: 8.5rem;
   }
 
-  & .pick {
-    min-inline-size: 7.5rem;
+  & .state {
+    min-inline-size: 1.8rem;
   }
 
   & form.end {
@@ -856,7 +840,7 @@ td:has(> .pick, .opens) {
 .pick {
   anchor-name: --pick;
   justify-content: space-between;
-  min-inline-size: 9.5rem;
+  min-inline-size: 7.5rem;
   border-color: transparent;
   background: var(--field);
   font-weight: 400;
