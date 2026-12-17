@@ -170,11 +170,12 @@ func TestInABrowser(t *testing.T) {
 	}
 
 	// A screen with a guest's data on it resets when nobody touches it (after
-	// 60 seconds, here 6).
+	// 60 seconds, here 1.2). Half that time after the last touch, the screen
+	// has not reset yet.
 	b.Click(`[data-go=about]`)
 	b.screen("about")
 	b.Do(`document.querySelector('#about form').elements.name.value = 'Left Behind'`)
-	time.Sleep(3 * time.Second)
+	time.Sleep(600 * time.Millisecond)
 	b.screen("about")
 	b.Wait("the idle reset", `!document.querySelector('#welcome').hidden`, 5*time.Second)
 	if left := b.Do(`document.querySelector('#about form').elements.name.value`); left != "" {
@@ -182,7 +183,7 @@ func TestInABrowser(t *testing.T) {
 	}
 
 	// A new NDA text: the idle kiosk reloads itself (it polls every 30
-	// seconds, here 3). The text is long, so I agree stays disabled until
+	// seconds, here 0.6). The text is long, so I agree stays disabled until
 	// the guest scrolls to its end.
 	long := strings.Repeat("Everything you see here is confidential.\n\n", 80)
 	if _, err := f.store.PublishNDA(t.Context(), long, "admin@example.com", f.now); err != nil {
@@ -228,7 +229,7 @@ func TestInABrowser(t *testing.T) {
 	b.screen("welcome")
 
 	// The text is replaced while a guest types: the page's own poll loads it
-	// (every 30 seconds, here 3), and the form keeps its contents.
+	// (every 30 seconds, here 0.6), and the form keeps its contents.
 	b.Click(`[data-go=about]`)
 	b.screen("about")
 	b.Do(`document.querySelector('#about form').elements.name.value = 'Half Typed'`)
@@ -346,7 +347,7 @@ func TestInABrowser(t *testing.T) {
 
 	// An Administrator sets the organization's name and chooses another
 	// look: the idle kiosk reloads itself and shows both (it polls every 30
-	// seconds, here 3).
+	// seconds, here 0.6).
 	if err := f.settings.SaveGeneral(t.Context(), "Example Aerospace", "", ""); err != nil {
 		t.Fatal(err)
 	}
