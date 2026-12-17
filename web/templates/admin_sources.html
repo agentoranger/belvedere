@@ -52,6 +52,7 @@
     <textarea name="ldap_ca" rows="6" maxlength="40000" spellcheck="false" autocomplete="off">{{.LDAP.CA}}</textarea></label>
   <p class="note">Required for LDAPS. One or more PEM-encoded certificates.</p>
   {{template "trusted" .Authorities}}
+  {{with .Untrusted}}<p class="problem">{{.}}</p>{{end}}
   <label>Bind DN <input name="ldap_bind" value="{{.LDAP.BindDN}}" maxlength="512" placeholder="CN=svc-visitor,OU=Service,DC=example,DC=com" autocomplete="off" spellcheck="false"></label>
   <label>Bind password <input type="password" name="ldap_password" maxlength="1024" autocomplete="off"></label>
   {{if .HasPassword}}<p class="note">A password is saved. Leave blank to keep it.</p>{{end}}

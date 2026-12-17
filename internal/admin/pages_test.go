@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/ldaptest"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/visit"
 )
@@ -254,6 +255,43 @@ func TestInternalErrorKeepsTheStaffLayout(t *testing.T) {
 		f.admin.fail(w, r, errors.New("an internal error"))
 		if page := w.Body.String(); w.Code != http.StatusInternalServerError || !strings.Contains(page, text) || !strings.Contains(page, `<body class="door">`) {
 			t.Errorf("the error page with %s: status %d, body %s; want 500, %q and the layout without a user", name, w.Code, page, text)
+		}
+	}
+}
+
+// A stored CA certificate that has expired cannot be used any more, and the
+// connection it was stored for fails with a certificate error. Each of the
+// three pages that hold a CA certificate says so where its list of trusted
+// certificates would be: an empty list would point at the server.
+func TestPagesSayThatAStoredCACertificateHasExpired(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	_, session := f.directory()
+	_, authority, err := ldaptest.Authority("mail.example.com", "logs.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, form := range map[string]url.Values{
+		"/admin/notifications": {"way": {"smtp"}, "from": {"visitors@example.com"}, "smtp_host": {"mail.example.com"}, "smtp_security": {"starttls"}, "smtp_ca": {authority}},
+		"/admin/auditing":      {"syslog_way": {"tls"}, "syslog_host": {"logs.example.com"}, "syslog_ca": {authority}},
+	} {
+		if w := f.request("POST", path, session, form); w.Code != http.StatusOK {
+			t.Fatalf("POST %s with a CA certificate: status %d, body %s; want 200", path, w.Code, w.Body)
+		}
+	}
+	pages := []string{"/admin/sources", "/admin/notifications", "/admin/auditing"}
+	const listed, expired = "Trusted CA certificates: the stand-in directory (expires ", `<p class="problem">The CA certificate the stand-in directory expired on `
+	for _, path := range pages {
+		if page := f.request("GET", path, session, nil).Body.String(); !strings.Contains(page, listed) || strings.Contains(page, expired) {
+			t.Errorf("GET %s while its CA certificate is valid: want %q and not %q: %s", path, listed, expired, page)
+		}
+	}
+	// The stand-in's certificates are valid for three days.
+	f.now = time.Now().Add(4 * 24 * time.Hour)
+	session = f.as("boss")
+	for _, path := range pages {
+		if page := f.request("GET", path, session, nil).Body.String(); !strings.Contains(page, expired) || strings.Contains(page, "Trusted CA certificates:") {
+			t.Errorf("GET %s after its CA certificate expired: want %q and no list of trusted certificates: %s", path, expired, page)
 		}
 	}
 }

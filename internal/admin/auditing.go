@@ -20,6 +20,9 @@ type auditingPage struct {
 	// Authorities are the stored CA certificates against which the
 	// collector's certificate is checked.
 	Authorities []trusted
+	// Untrusted is the reason why the CA certificates cannot be used, as
+	// when one has expired, and empty otherwise.
+	Untrusted string
 	// Forwarding is the status of log forwarding. Away is the time since
 	// which the collector has accepted no line, in the first site's time
 	// zone, or empty while it accepts lines.
@@ -49,7 +52,7 @@ func (h *Handler) auditingData(settings audit.Settings) auditingPage {
 	if !page.Listing.Since.IsZero() {
 		page.Held = page.Listing.Since.In(zone).Format(timeLayout)
 	}
-	page.Authorities = h.authorities(settings.Syslog.CA)
+	page.Authorities, page.Untrusted = h.authorities(settings.Syslog.CA)
 	if port := settings.Syslog.Port; port != 0 && port != audit.Usual(settings.Syslog.Way) {
 		page.Port = strconv.Itoa(port)
 	}

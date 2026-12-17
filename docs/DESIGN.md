@@ -359,7 +359,7 @@ Entra ID:
 
 Active Directory:
 
-- The default is LDAPS on TCP 636: TLS 1.2 or newer, with the server's certificate checked against the CA certificate that an Administrator pasted. That check cannot be turned off. There is no StartTLS.
+- The default is LDAPS on TCP 636: TLS 1.2 or newer, with the server's certificate checked against the CA certificate that an Administrator pasted. That check cannot be turned off. There is no StartTLS. Each page that holds a pasted CA certificate (Authentication, Notifications and Auditing) lists the certificates with their expiry dates, and names the certificate that has expired in place of the list once one has.
 - The directory can have a secondary server next to the first, with the same port, connection type and CA certificate. A sign-in or a sync uses whichever server responds, and the server that responded last is tried first. A sync also tests each server separately: if one server does not respond while the other does, the page that started the sync shows this, and the `directory_failed` alert is raised until a sync reaches both servers.
 - An Administrator can choose plain LDAP on TCP 389 for a directory that offers nothing else. Names and passwords then cross the network unencrypted, and the page shows a warning for as long as that choice is in effect.
 - People are searched for under one search base and nowhere else, both at sign-in and during a sync, wherever the groups themselves are located. A search base that is a single organizational unit excludes the accounts of the neighbouring unit.

@@ -54,6 +54,7 @@
     <textarea name="smtp_ca" rows="6" maxlength="40000" spellcheck="false" autocomplete="off">{{.CA}}</textarea></label>
   <p class="note">Required only for a certificate issued by a private CA.</p>
   {{template "trusted" .Authorities}}
+  {{with .Untrusted}}<p class="problem">{{.}}</p>{{end}}
   <label>Username (optional) <input name="smtp_user" value="{{.User}}" maxlength="255" autocomplete="off" spellcheck="false"></label>
   <label>Password <input type="password" name="smtp_password" maxlength="1024" autocomplete="off"></label>
   {{if .HasPassword}}<p class="note">A password is saved. Leave blank to keep it.</p>{{end}}

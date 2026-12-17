@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"cmp"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -179,18 +180,22 @@ func port(r *http.Request, name string) int {
 type trusted struct{ Subject, Until string }
 
 // authorities returns the CA certificates of a setting, formatted for a
-// page.
-func (h *Handler) authorities(ca string) []trusted {
+// page, or the reason why none of them can be used. A stored certificate
+// passed its check when it was saved, so the reason is one that came with
+// time: the certificate has expired. The connection then fails with a
+// certificate error, and the page says where the cause is.
+func (h *Handler) authorities(ca string) ([]trusted, string) {
 	_, list, err := certs.Authorities([]byte(ca), h.now())
 	if err != nil {
-		return nil
+		problem, _ := wordsOf[certs.Problem](err)
+		return nil, cmp.Or(problem, "The CA certificate cannot be read.")
 	}
 	zone := h.settings.Get().Zone()
 	var all []trusted
 	for _, authority := range list {
 		all = append(all, trusted{Subject: certs.Describe(authority, nil).Subject, Until: authority.NotAfter.In(zone).Format(dateLayout)})
 	}
-	return all
+	return all, ""
 }
 
 // number returns a form field as a number, or -1 if it is not a number.

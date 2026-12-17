@@ -29,6 +29,9 @@ type notificationsPage struct {
 	// Authorities are the stored CA certificates against which the SMTP
 	// server's certificate is checked.
 	Authorities []trusted
+	// Untrusted is the reason why the CA certificates cannot be used, as
+	// when one has expired, and empty otherwise.
+	Untrusted string
 	// To is the address the test email was last sent to. Ready reports
 	// whether one can be sent, that is, whether email is enabled in the
 	// saved settings.
@@ -49,7 +52,7 @@ func (h *Handler) notificationsData(ctx context.Context, settings email.Settings
 	if page.InTeams {
 		page.Missed = h.missed(ctx)
 	}
-	page.Authorities = h.authorities(settings.CA)
+	page.Authorities, page.Untrusted = h.authorities(settings.CA)
 	if settings.Port != 0 && settings.Port != email.Usual(settings.Security) {
 		page.Port = strconv.Itoa(settings.Port)
 	}

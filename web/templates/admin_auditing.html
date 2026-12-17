@@ -22,6 +22,7 @@
     <textarea name="syslog_ca" rows="6" maxlength="40000" spellcheck="false" autocomplete="off">{{.Syslog.CA}}</textarea></label>
   <p class="note">Required only for a certificate issued by a private CA.</p>
   {{template "trusted" .Authorities}}
+  {{with .Untrusted}}<p class="problem">{{.}}</p>{{end}}
   {{if .Forwarding.On}}
   {{if .Away}}<p class="problem">Not connected since {{.Away}}. Last error: {{.Forwarding.Fault}}. Queued messages: {{.Forwarding.Waiting}}.</p>
   {{else if eq .Syslog.Way "udp"}}<p class="note">Status: Sending. UDP delivery is not acknowledged.</p>
