@@ -65,6 +65,30 @@ The schedule is read in the container's time zone, which the Updates page shows 
 | `/var/lib/visitor-update/` | The fetched repository, the status file, the output of the last run, the list of failed releases, and the root job's responses to the pages |
 | `/var/log/` | `visitor/visitor.log`, the service log in JSON lines, written by the supervisor and not writable by the service; `visitor-update.log`, the output of every update run; `caddy/caddy.log`, Caddy's own log, which is not an access log |
 
+## The kiosk does not answer
+
+The tablets and the staff pages get no page, or an error from the web server. Enter the container from the Proxmox host with `pct enter <id>`, and look in this order:
+
+```sh
+rc-service caddy status                    # the web server
+rc-service visitor status                  # the service
+curl --insecure https://localhost/healthz  # the service, through the web server
+tail -n 20 /var/log/visitor/visitor.log    # the service log
+tail -n 20 /var/log/caddy/caddy.log        # the web server's own log
+cat /var/lib/visitor-update/status         # the last update run: its time, its notes, its alerts
+tail -n 40 /var/lib/visitor-update/log     # the output of that run
+```
+
+Where the web server is restricted to hostnames on the Web Server page, it does not answer `localhost`: use the name in `/etc/visitor/web/host` and add `--connect-to '::127.0.0.1:'` to the `curl` command.
+
+| Finding | Next step |
+| --- | --- |
+| The service log ends with `the service stopped` and an error about the database | "Recover from a database that cannot be opened" |
+| The service has not answered since an update run switched to a new release | The manual rollback under "Recover from a failed release" |
+| The status file says `A system package is the likely cause.` | Neither the new release nor the previous one passed the health check after the packages were upgraded, and the run stopped. Repair the package, or wait for its fix, and then run `/etc/periodic/daily/visitor-update --now`. |
+| Both are started, and the web server answers the container but not the network | "Recover from a web server lockout" |
+| The container was moved to another host, and neither the service nor the root job starts | "Move the container to another host" |
+
 ## Recover from a failed release
 
 The staff pages show `update_failed`, the kiosk runs the previous release, and the status file names the failed tag. To resolve it, publish a new release with a higher tag: the next run builds it, and the alert clears. To retry the same tag, for example after a package turned out to be the cause, remove its line from `/var/lib/visitor-update/failed` and run the update.
