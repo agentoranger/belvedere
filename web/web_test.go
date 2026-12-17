@@ -272,3 +272,22 @@ func TestLabelsCarryNoLimit(t *testing.T) {
 		t.Errorf("found %d labels in the staff templates, want at least 100: the test no longer recognizes them", found)
 	}
 }
+
+// The computer the service runs on is the server on every page. What kind
+// of computer it is, a container, is the setup script's business.
+func TestPagesCallTheServerTheServer(t *testing.T) {
+	t.Parallel()
+	pages, err := fs.Glob(Files, "templates/*.html")
+	if err != nil || len(pages) < 20 {
+		t.Fatalf("files that match templates/*.html: %v, error %v, want at least 20", pages, err)
+	}
+	for _, page := range pages {
+		text, err := Files.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(strings.ToLower(string(text)), "container") {
+			t.Errorf("%s says \"container\", want \"server\", the one name the pages have for the computer", page)
+		}
+	}
+}
