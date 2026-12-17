@@ -406,6 +406,76 @@ func TestSessionKeepsSignInSource(t *testing.T) {
 	}
 }
 
+// A session has the role that its own sign-in was given. A person in both
+// directories can be a Host in one and an Administrator in the other, and
+// a sign-in through one changes nothing for a session of the other. The
+// session of a local account follows the account, whose role an
+// Administrator changes with immediate effect.
+func TestSessionKeepsRoleOfItsSignIn(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	ctx := t.Context()
+	signIn := func(source, subject, role string) (User, string) {
+		t.Helper()
+		user, _, err := s.SeeSourceUser(ctx, source, subject, Listed{Name: "Pat Host", Role: role, UPN: "pat@example.com"}, t0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		user.Via = source
+		session, err := s.CreateSession(ctx, user, t0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return user, session
+	}
+	role := func(session string) string {
+		t.Helper()
+		user, err := s.Session(ctx, session, t0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return user.Role
+	}
+	pat, asHost := signIn(SourceLDAP, "guid-pat", RoleHost)
+	same, asAdministrator := signIn(SourceOIDC, "oid-pat", RoleAdministrator)
+	if same.ID != pat.ID {
+		t.Fatalf("the two sign-ins of one person: rows %d and %d, want one row", pat.ID, same.ID)
+	}
+	if role(asHost) != RoleHost || role(asAdministrator) != RoleAdministrator {
+		t.Errorf("after a sign-in as Host and one as Administrator: the sessions have the roles %q and %q, want each its own",
+			role(asHost), role(asAdministrator))
+	}
+	signIn(SourceLDAP, "guid-pat", RoleHost)
+	if role(asAdministrator) != RoleAdministrator {
+		t.Errorf("the Administrator session after a later sign-in as Host: role %q, want it unchanged", role(asAdministrator))
+	}
+	// The row itself shows the role of the last sign-in.
+	if row, err := s.User(ctx, pat.ID); err != nil || row.Role != RoleHost {
+		t.Errorf("the row after the last sign-in, as Host: %+v, error %v, want the Host role", row, err)
+	}
+
+	// Two local Administrators, so that one of them can be demoted.
+	for _, name := range []string{"admin", "other"} {
+		if _, err := s.CreateLocalUser(ctx, name, name, RoleAdministrator, "hash", t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	local, err := s.UserBySubject(ctx, SourceLocal, "other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := s.CreateSession(ctx, local, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetUserRole(ctx, local.ID, RoleHost); err != nil {
+		t.Fatal(err)
+	}
+	if got := role(session); got != RoleHost {
+		t.Errorf("the session of a local Administrator who was made a Host: role %q, want host at once", got)
+	}
+}
+
 // A person's email address comes from a directory. A sync or a sign-in
 // that provides no address keeps the existing one. When two rows are joined
 // as one person, the row that remains takes the other row's address if it

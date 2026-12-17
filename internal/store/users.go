@@ -51,7 +51,11 @@ type User struct {
 	SignIn string
 	// Via is the source the session was signed in through, for a user
 	// returned by a session lookup.
-	Via  string
+	Via string
+	// Role is the role of the account: what an Administrator selected for a
+	// local account, and what a directory gave its person at their last
+	// sign-in, or lists them with before the first one. A user returned by
+	// a session lookup has the role of that session's sign-in.
 	Role string
 	// Mail is the address that messages for the person are sent to: the
 	// directory's address for a directory user, and the address an
@@ -386,12 +390,21 @@ const (
 
 // CreateSession signs a user in and returns the session id; only its hash is
 // stored. The session stores the source the user signed in through, which
-// is the user's Via.
+// is the user's Via, and for a directory's person the role that this
+// sign-in was given. A person in both directories can have a different
+// role in each, and what a session may do must not change because the same
+// person, or a row that was wrongly joined with theirs, signs in through
+// the other directory. A local account's role is the account's own, so its
+// session stores none.
 func (s *Store) CreateSession(ctx context.Context, user User, now time.Time) (string, error) {
 	id := rand.Text() + rand.Text()
+	role := user.Role
+	if cmp.Or(user.Via, user.Source) == SourceLocal {
+		role = ""
+	}
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO admin_session (id_hash, user, user_id, source, created_at, last_seen_at)
-			VALUES (?, ?, ?, ?, ?, ?)`, hashSecret(id), user.Name, user.ID, user.Via, formatTime(now), formatTime(now)); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO admin_session (id_hash, user, user_id, source, role, created_at, last_seen_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`, hashSecret(id), user.Name, user.ID, user.Via, role, formatTime(now), formatTime(now)); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, "UPDATE user SET seen_at = ? WHERE id = ?", formatTime(now), user.ID)
@@ -409,10 +422,11 @@ func (s *Store) CreateSession(ctx context.Context, user User, now time.Time) (st
 // write connection.
 const seenEvery = time.Minute
 
-// Session returns the user a session belongs to, in their current state,
-// and marks the session as used. For a session that is unknown, idle for
-// longer than SessionIdle, older than SessionAbsolute, or owned by a
-// disabled user, it returns ErrNotFound.
+// Session returns the user a session belongs to, in their current state
+// and with the role of the session's own sign-in, and marks the session as
+// used. For a session that is unknown, idle for longer than SessionIdle,
+// older than SessionAbsolute, or owned by a disabled user, it returns
+// ErrNotFound.
 func (s *Store) Session(ctx context.Context, id string, now time.Time) (User, error) {
 	return s.session(ctx, id, now, true)
 }
@@ -429,11 +443,11 @@ func (s *Store) session(ctx context.Context, id string, now time.Time, used bool
 		return User{}, ErrNotFound
 	}
 	var user int64
-	var seen, via string
+	var seen, via, role string
 	hash := hashSecret(id)
-	err := s.read.QueryRowContext(ctx, `SELECT user_id, last_seen_at, source FROM admin_session
+	err := s.read.QueryRowContext(ctx, `SELECT user_id, last_seen_at, source, role FROM admin_session
 		WHERE id_hash = ? AND last_seen_at > ? AND created_at > ? AND user_id IS NOT NULL`,
-		hash, formatTime(now.Add(-SessionIdle)), formatTime(now.Add(-SessionAbsolute))).Scan(&user, &seen, &via)
+		hash, formatTime(now.Add(-SessionIdle)), formatTime(now.Add(-SessionAbsolute))).Scan(&user, &seen, &via, &role)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrNotFound
 	}
@@ -449,7 +463,7 @@ func (s *Store) session(ctx context.Context, id string, now time.Time, used bool
 	if err == nil && u.Disabled {
 		return User{}, ErrNotFound
 	}
-	u.Via = cmp.Or(via, u.Source)
+	u.Via, u.Role = cmp.Or(via, u.Source), cmp.Or(role, u.Role)
 	return u, err
 }
 
