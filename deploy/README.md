@@ -128,6 +128,8 @@ The container is disposable. The only data it holds that exists nowhere else is 
 
 **From a backup.** Set up a new container as described above, with the same hostname. Sign in with the new installation's initial account, change its password, and open Backups. Under Restore, select the latest `visitor-<weekday>.db` from the backup destination as the snapshot file and select Restore database. The service restarts with the restored database: the visits up to the snapshot are restored, with the sites and settings, the tablets remain enrolled, and verification on the Visit Log Integrity page succeeds. Visits after the snapshot are lost. User accounts are restored from the snapshot with their passwords, two-factor authentication and sites, so sign in again with one of them.
 
+Restore accepts a file of at most 64 MB. A larger snapshot is put in place by hand: copy it into the new container (on the Proxmox host, `pct push <id> <file> /root/<file>`) and follow "Put a database file in place by hand" above, in place of the sign-in and the upload.
+
 A snapshot holds the database and nothing else. Configure the following again. No alert reports any of them as missing, because a feature without its settings file is disabled:
 
 | Page | Configure again |
