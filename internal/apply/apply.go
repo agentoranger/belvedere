@@ -57,6 +57,9 @@ type Paths struct {
 	// Options is the file that tells Caddy's service which configuration to
 	// run.
 	Options string
+	// Caddy is the web server's program, as the package installs it. It is
+	// asked for its version.
+	Caddy string
 	// Lock is the update run's lock, so the two never change the web server
 	// at the same time.
 	Lock string
@@ -79,6 +82,7 @@ var Production = Paths{
 	Certificate: system.CertificateFile,
 	Key:         system.KeyFile,
 	Options:     "/etc/conf.d/caddy",
+	Caddy:       "/usr/sbin/caddy",
 	Lock:        "/run/visitor-update.lock",
 	Watch:       "/run/visitor-system.lock",
 	Update:      "/etc/periodic/daily/visitor-update",
@@ -192,6 +196,11 @@ type state struct {
 	// in effect until another change is requested.
 	Problem string `json:"problem,omitempty"`
 	Serial  int64  `json:"serial"`
+	// Caddy is the web server's version, and CaddyFile the size and
+	// modification time of the program that reported it. The program is
+	// asked again only when those have changed.
+	Caddy     string `json:"caddy,omitempty"`
+	CaddyFile string `json:"caddy_file,omitempty"`
 }
 
 // The timings of the root job. Span is how long one start watches for
@@ -274,8 +283,8 @@ func asked(data *os.Root) string {
 // run started, and the status written. The steps must stay in this order:
 // load the previous run's state and the current request, change the web
 // server, copy the certificate for the service, start the update run (after
-// releasing the lock), and finally write the state for the next run and the
-// status for the pages.
+// releasing the lock), ask a web server that was replaced for its version,
+// and finally write the state for the next run and the status for the pages.
 func Run(ctx context.Context, p Paths, tools Tools, now time.Time) error {
 	if err := os.MkdirAll(p.Web, 0o755); err != nil {
 		return err
@@ -303,10 +312,35 @@ func Run(ctx context.Context, p Paths, tools Tools, now time.Time) error {
 	// The update run acquires the lock itself.
 	lock.Close()
 	unstarted := st.updateRun(p, tools, request, first, problem != "", now)
+	st.version(ctx, p, tools)
 	if err := st.remember(p); err != nil {
 		return err
 	}
-	return errors.Join(st.answer(ctx, p, tools, request, unstarted, now), unstarted)
+	return errors.Join(st.answer(p, request, unstarted, now), unstarted)
+}
+
+// version keeps the web server's version in the state. Only a package
+// upgrade changes it, and that replaces the program, so the program is
+// started when its file is not the one that was asked last, not in every
+// run.
+func (st *state) version(ctx context.Context, p Paths, tools Tools) {
+	file := ""
+	if info, err := os.Stat(p.Caddy); err == nil {
+		file = fmt.Sprintf("%d %d", info.Size(), info.ModTime().UnixNano())
+	}
+	if file == st.CaddyFile {
+		return
+	}
+	// An answer that did not come is asked for again in the next run, and
+	// until then no version is shown in place of one that may be wrong.
+	st.Caddy, st.CaddyFile = "", ""
+	if file == "" {
+		return
+	}
+	if out, err := tools.Run(ctx, p.Caddy, "version"); err == nil {
+		st.Caddy, _, _ = strings.Cut(strings.TrimSpace(out), " ")
+		st.CaddyFile = file
+	}
 }
 
 // remembered loads the state the last run saved. first is true if there is
@@ -403,13 +437,10 @@ func (st *state) updateRun(p Paths, tools Tools, request system.Request, first, 
 }
 
 // answer writes this run's status for the pages.
-func (st *state) answer(ctx context.Context, p Paths, tools Tools, request system.Request, unstarted error, now time.Time) error {
-	status := system.Status{Serial: request.Serial, At: now, Problem: st.Problem, Zone: zoneName(), Started: st.Started, Repository: repository(p.Repository)}
+func (st *state) answer(p Paths, request system.Request, unstarted error, now time.Time) error {
+	status := system.Status{Serial: request.Serial, At: now, Problem: st.Problem, Zone: zoneName(), Started: st.Started, Repository: repository(p.Repository), Caddy: st.Caddy}
 	if unstarted != nil && status.Problem == "" {
 		status.Problem = "The update run could not be started: " + unstarted.Error() + "."
-	}
-	if out, err := tools.Run(ctx, "caddy", "version"); err == nil {
-		status.Caddy, _, _ = strings.Cut(strings.TrimSpace(out), " ")
 	}
 	text, err := json.MarshalIndent(status, "", "\t")
 	if err != nil {

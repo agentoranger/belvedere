@@ -28,23 +28,31 @@ type box struct {
 	refuse, down bool
 	// asked is the host name used for the last health check.
 	asked string
+	// version is what Caddy answers when it is asked for its version, and
+	// mute makes it fail in place of an answer. restless replaces the
+	// program after every answer, as a package upgrade does, so that every
+	// run asks again. queries counts the times it was asked.
+	version        string
+	mute, restless bool
+	queries        int
 }
 
 func newBox(t *testing.T) *box {
 	t.Helper()
 	folder := t.TempDir()
-	b := &box{t: t, paths: Paths{
+	b := &box{t: t, version: "v2.11.9 h1:abc=\n", paths: Paths{
 		Data:        filepath.Join(folder, "data"),
 		Answers:     filepath.Join(folder, "answers"),
 		Web:         filepath.Join(folder, "etc", "web"),
 		Certificate: filepath.Join(folder, "etc", "tls", "cert.pem"),
 		Key:         filepath.Join(folder, "etc", "tls", "key.pem"),
 		Options:     filepath.Join(folder, "etc", "conf.d", "caddy"),
+		Caddy:       filepath.Join(folder, "sbin", "caddy"),
 		Lock:        filepath.Join(folder, "lock"),
 		Watch:       filepath.Join(folder, "watch"),
 		Update:      "visitor-update",
 	}}
-	for _, dir := range []string{b.paths.Data, b.paths.Answers, filepath.Dir(b.paths.Certificate)} {
+	for _, dir := range []string{b.paths.Data, b.paths.Answers, filepath.Dir(b.paths.Certificate), filepath.Dir(b.paths.Caddy)} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -57,19 +65,34 @@ func newBox(t *testing.T) *box {
 	if b.desk, err = system.Open(root, b.paths.Answers); err != nil {
 		t.Fatal(err)
 	}
-	// The certificate installed by provisioning.
+	// The certificate installed by provisioning, and the web server's
+	// program.
 	b.write(b.paths.Certificate, "the first certificate\n")
 	b.write(b.paths.Key, "the first key\n")
+	b.write(b.paths.Caddy, "the web server\n")
 	return b
 }
 
 func (b *box) tools() Tools {
 	return Tools{
 		Run: func(_ context.Context, name string, args ...string) (string, error) {
+			// The web server's program is recorded by its name, whatever
+			// folder the test has it in.
+			if name == b.paths.Caddy {
+				name = "caddy"
+			}
 			b.ran = append(b.ran, strings.Join(append([]string{name}, args...), " "))
 			switch {
 			case name == "caddy":
-				return "v2.11.9 h1:abc=\n", nil
+				b.queries++
+				if b.restless {
+					// A file of another size is another program.
+					_ = os.WriteFile(b.paths.Caddy, []byte(strings.Repeat("x", 100+b.queries)), 0o644)
+				}
+				if b.mute {
+					return "", errors.New("exit status 1")
+				}
+				return b.version, nil
 			case name == "su" && b.refuse:
 				return "2026/12/10 info\nError: adapting config: unrecognized directive\n", errors.New("exit status 1")
 			}
@@ -90,7 +113,8 @@ func (b *box) tools() Tools {
 }
 
 // run performs one run of the root job. It returns the programs that ran,
-// without the Caddy version query that every run makes.
+// without the query for Caddy's version, which a run makes only for a
+// program it has not asked yet.
 func (b *box) run(now time.Time) string {
 	b.t.Helper()
 	b.ran = nil
@@ -598,6 +622,9 @@ func TestWatchRunsAgainOnNewRequest(t *testing.T) {
 	if err := b.desk.SaveUpdates(system.Updates{Hour: 2, Days: []string{"sat"}}); err != nil {
 		t.Fatal(err)
 	}
+	// Every run finds the web server's program replaced and asks for its
+	// version, so the queries count the runs.
+	b.restless = true
 	b.run(noon)
 	b.ran = nil
 	done := make(chan error, 1)
@@ -618,6 +645,53 @@ func TestWatchRunsAgainOnNewRequest(t *testing.T) {
 	if status := b.desk.Status(); status.Serial != b.desk.Request().Serial || b.desk.Waiting() {
 		t.Errorf("status after Watch: %+v, want the serial of the request and no request waiting", status)
 	}
+}
+
+// The web server's version is asked of its program once and kept for the
+// runs that follow. It is asked again when the program was replaced, as a
+// package upgrade does, and in the run after one in which it did not
+// answer.
+func TestCaddyVersionIsAskedOnlyOfProgramNotAskedBefore(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	minute := 0
+	// check performs the next minute's run. It compares how often the
+	// program was asked in that run, and the version the status then has.
+	check := func(what string, queries int, version string) {
+		t.Helper()
+		before := b.queries
+		b.run(noon.Add(time.Duration(minute) * time.Minute))
+		minute++
+		if got, has := b.queries-before, b.desk.Status().Caddy; got != queries || has != version {
+			t.Errorf("%s: the program was asked %d times and the status has the version %q; want %d times and %q", what, got, has, queries, version)
+		}
+	}
+	check("the first run", 1, "v2.11.9")
+	for range 3 {
+		check("a run with the program that was asked before", 0, "v2.11.9")
+	}
+	b.version = "v2.12.0 h1:def=\n"
+	b.write(b.paths.Caddy, "a newer web server\n")
+	check("the run after an upgrade replaced the program", 1, "v2.12.0")
+	check("the run after that", 0, "v2.12.0")
+
+	// A program that does not answer has no version, which is better than
+	// the version of the program it replaced, and is asked again.
+	b.mute = true
+	b.write(b.paths.Caddy, "a web server that does not start\n")
+	check("a run with a replaced program that does not answer", 1, "")
+	check("the next run, with the same program still not answering", 1, "")
+	b.mute = false
+	check("the run in which that program answers", 1, "v2.12.0")
+	check("the run after that", 0, "v2.12.0")
+
+	// Without the program there is nothing to ask.
+	if err := os.Remove(b.paths.Caddy); err != nil {
+		t.Fatal(err)
+	}
+	check("a run without the program", 0, "")
+	b.write(b.paths.Caddy, "the web server\n")
+	check("the run after the program was installed again", 1, "v2.12.0")
 }
 
 func TestRunDoesNothingWhileUpdateRunHoldsLock(t *testing.T) {
