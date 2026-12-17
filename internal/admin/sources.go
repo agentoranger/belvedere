@@ -124,8 +124,7 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 
 	err := h.sources.Save(settings, r.PostFormValue("ldap_password"))
 	if problem, ok := wordsOf[auth.Problem](err); ok {
-		web.Note(ctx, slog.String("refused", problem))
-		h.reply(w, r, http.StatusBadRequest, "sources", user, h.sourcesData(settings), problem)
+		h.reject(w, r, "sources", user, h.sourcesData(settings), problem)
 		return
 	}
 	if err != nil {

@@ -49,7 +49,7 @@ func (h *Handler) verify(w http.ResponseWriter, r *http.Request, user store.User
 				return
 			}
 			page.Head = head
-			h.reply(w, r, http.StatusBadRequest, "verify", user, page, "Enter both a sequence number and its 64-character hash.")
+			h.reject(w, r, "verify", user, page, "Enter both a sequence number and its 64-character hash.")
 			return
 		}
 		page.Recorded = &store.Head{Seq: seq, Hash: page.Hash}

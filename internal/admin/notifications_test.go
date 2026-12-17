@@ -129,6 +129,12 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 		!strings.Contains(logs, `"notifications":"test message"`) {
 		t.Errorf("the log must contain \"the message was refused (550)\" and \"notifications\":\"test message\", and neither the recipient's address nor the SMTP password: %s", logs)
 	}
+	// The mail server's own response line can name a person, so it is shown
+	// on the page and stays out of the log, whose "refused" field holds only
+	// the service's own messages.
+	if logs := f.logs.String(); strings.Contains(logs, "User unknown") {
+		t.Errorf("the log contains the SMTP server's response \"User unknown\", which the page alone shows: %s", logs)
+	}
 	// An unreachable server fails every message.
 	server.Close()
 	if code, body := post("/admin/notifications/test", url.Values{"to": {"sam@example.com"}}); code != http.StatusBadGateway || !strings.Contains(body, `role="alert">The SMTP server did not respond.`) {

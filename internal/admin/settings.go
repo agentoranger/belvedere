@@ -41,7 +41,7 @@ func (h *Handler) saveSettings(w http.ResponseWriter, r *http.Request, user stor
 	if problem, ok := problemOf(err); ok {
 		page := h.settingsData(r)
 		page.Organization, page.Address, page.Retention = organization, address, retention
-		h.reply(w, r, http.StatusBadRequest, "settings", user, page, problem)
+		h.reject(w, r, "settings", user, page, problem)
 		return
 	}
 	if err != nil {

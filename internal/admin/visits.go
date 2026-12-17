@@ -120,7 +120,7 @@ func (h *Handler) visits(w http.ResponseWriter, r *http.Request, user store.User
 	s, f, err := h.filter(r, user)
 	page := visitsPage{Search: s, Sites: h.sitesOf(user)}
 	if err != nil {
-		h.reply(w, r, http.StatusBadRequest, "visits", user, page, "Invalid search: "+err.Error()+".")
+		h.reject(w, r, "visits", user, page, "Invalid search: "+err.Error()+".")
 		return
 	}
 	f.Limit = shown + 1
@@ -302,6 +302,7 @@ func (h *Handler) export(w http.ResponseWriter, r *http.Request, user store.User
 	bePatient(w)
 	s, f, err := h.filter(r, user)
 	if err != nil {
+		declined(r, "Invalid search: "+err.Error()+".")
 		h.say(w, r, http.StatusBadRequest, user, "Export Failed", message{Text: "Invalid search: " + err.Error() + ".", Link: "/admin/visits", LinkText: "Back to Visits"})
 		return
 	}

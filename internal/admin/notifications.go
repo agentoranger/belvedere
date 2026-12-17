@@ -72,8 +72,7 @@ func (h *Handler) saveNotifications(w http.ResponseWriter, r *http.Request, user
 		slog.Bool("plain_smtp", settings.Way == email.SMTP && settings.Security == email.Plain))
 	err := h.mail.Save(settings, r.PostFormValue("smtp_password"))
 	if problem, ok := wordsOf[email.Problem](err); ok {
-		web.Note(r.Context(), slog.String("refused", problem))
-		h.reply(w, r, http.StatusBadRequest, "notifications", user, h.notificationsData(r.Context(), settings), problem)
+		h.reject(w, r, "notifications", user, h.notificationsData(r.Context(), settings), problem)
 		return
 	}
 	if err != nil {
@@ -110,7 +109,7 @@ func (h *Handler) testNotifications(w http.ResponseWriter, r *http.Request, user
 		h.alerts.Set(web.MailFailed, false)
 		h.reply(w, r, http.StatusOK, "notifications", user, page, "Test email sent to "+page.To+". If it does not arrive, check the junk email folder.")
 	case errors.Is(err, email.ErrOff):
-		h.reply(w, r, http.StatusBadRequest, "notifications", user, page, "Email is disabled. Select a delivery method and save.")
+		h.reject(w, r, "notifications", user, page, "Email is disabled. Select a delivery method and save.")
 	case isFailure && failed.Recipient:
 		h.reply(w, r, http.StatusBadRequest, "notifications", user, page, failed.Words)
 	case isFailure:
@@ -153,10 +152,10 @@ func (h *Handler) testTeams(w http.ResponseWriter, r *http.Request, user store.U
 	person := inTeams(user)
 	switch {
 	case !h.teams():
-		h.reply(w, r, http.StatusBadRequest, "notifications", user, page, "Teams notifications are disabled or not configured. Enable them and save.")
+		h.reject(w, r, "notifications", user, page, "Teams notifications are disabled or not configured. Enable them and save.")
 		return
 	case person == "":
-		h.reply(w, r, http.StatusBadRequest, "notifications", user, page,
+		h.reject(w, r, "notifications", user, page,
 			"This account has no Entra ID or Active Directory identity and cannot receive Teams notifications. Sign in with a directory account to send a test notification.")
 		return
 	}

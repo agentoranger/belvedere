@@ -2,8 +2,10 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -336,5 +338,62 @@ func TestPublishNDARefusesACharacterThatCannotBeSeen(t *testing.T) {
 	current, err := f.store.CurrentNDA(t.Context())
 	if w.Code != http.StatusOK || err != nil || current.Body != written {
 		t.Errorf("publishing a text of visible characters, tabs and line breaks: status %d, error %v, stored text %q; want 200 and the text as written, %q", w.Code, err, current.Body, written)
+	}
+}
+
+// A form that the service's own validation rejects says why in the log, on
+// every page: the "refused" field of the request's log line is the notice
+// that the page shows.
+func TestRejectedFormNamesItsReasonInTheLog(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	const opens = `<p class="problem" role="alert">`
+	for _, test := range []struct {
+		what, method, target string
+		form                 url.Values
+		code                 int
+	}{
+		{"a retention period of zero days", "POST", "/admin/settings", url.Values{"retention": {"0"}}, 400},
+		{"a site whose code exists", "POST", "/admin/sites", url.Values{"add": {"1"}, "code": {"nyc"}, "name": {"Typed Twice"}, "zone": {"America/Denver"}}, 400},
+		{"a kiosk at an unknown site", "POST", "/admin/kiosks", url.Values{"site": {"XYZ"}, "label": {"Lobby"}}, 400},
+		{"a kiosk without a label", "POST", "/admin/kiosks", url.Values{"site": {"NYC"}, "label": {" "}}, 400},
+		{"an agreement text with a NUL", "POST", "/admin/nda", url.Values{"text": {"Keep it\x00 confidential."}}, 400},
+		{"a heading of 81 characters", "POST", "/admin/nda/heading", url.Values{"heading": {strings.Repeat("a", 81)}}, 400},
+		{"an expected guest for yesterday", "POST", "/admin/expected", guest("NYC", f.day(-1), "Mallory"), 400},
+		{"an unknown preset theme", "POST", "/admin/appearance", url.Values{"preset": {"Neon"}}, 400},
+		{"web settings without a key exchange group", "POST", "/admin/web", url.Values{"tls": {"1.3"}}, 400},
+		{"an update schedule without a day", "POST", "/admin/updates", url.Values{"automatic": {"on"}, "hour": {"2"}, "delay": {"30"}}, 400},
+		{"a self-signed certificate for an invalid name", "POST", "/admin/certificate/self", url.Values{"names": {"not a name!"}}, 400},
+		{"an unknown database action", "POST", "/admin/database/run", url.Values{"action": {"defragment"}}, 400},
+		{"a search from a day that is no date", "GET", "/admin/visits?from=yesterday", nil, 400},
+		{"a verification without a hash", "POST", "/admin/verify", url.Values{"seq": {"1"}}, 400},
+		{"a test email while email is disabled", "POST", "/admin/notifications/test", url.Values{"to": {"sam@example.com"}}, 400},
+		{"a reset without its confirmation", "POST", "/admin/backup/reset", url.Values{"confirm": {"no"}}, 400},
+	} {
+		before := f.logs.Len()
+		w := f.request(test.method, test.target, session, test.form)
+		_, notice, shown := strings.Cut(w.Body.String(), opens)
+		notice, _, _ = strings.Cut(notice, "<")
+		notice = html.UnescapeString(strings.TrimSpace(notice))
+		if w.Code != test.code || !shown || notice == "" {
+			t.Errorf("%s: status %d and the notice %q, want %d and a notice", test.what, w.Code, notice, test.code)
+			continue
+		}
+		reason, err := json.Marshal(notice)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if logged := f.logs.String()[before:]; !strings.Contains(logged, `"refused":`+string(reason)) {
+			t.Errorf("%s: the log lacks the \"refused\" field with the notice %q: %s", test.what, notice, logged)
+		}
+	}
+
+	// The export answers with a message page, and its reason is logged the
+	// same way.
+	before := f.logs.Len()
+	w := f.request("GET", "/admin/export.csv?from=yesterday", session, nil)
+	if logged := f.logs.String()[before:]; w.Code != http.StatusBadRequest || !strings.Contains(logged, `"refused":"Invalid search: `) {
+		t.Errorf("an export from a day that is no date: status %d, want 400 and a \"refused\" field that begins with \"Invalid search: \": %s", w.Code, logged)
 	}
 }

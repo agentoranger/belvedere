@@ -125,7 +125,7 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 		wanted = system.Defaults().Web
 	}
 	refuse := func(problem string) {
-		h.reply(w, r, http.StatusBadRequest, "web", user, h.webData(r, wanted), problem)
+		h.reject(w, r, "web", user, h.webData(r, wanted), problem)
 	}
 	clean, err := wanted.Clean()
 	if problem, ok := wordsOf[certs.Problem](err); ok {
@@ -228,7 +228,7 @@ const maxCertificateFiles = 8
 func (h *Handler) offer(w http.ResponseWriter, r *http.Request, user store.User, bundle *certs.Bundle, notes []string, what string) bool {
 	err := h.system.Offer(bundle)
 	if problem, ok := wordsOf[certs.Problem](err); ok {
-		h.reply(w, r, http.StatusBadRequest, "certificate", user, h.certificateData(r), problem)
+		h.reject(w, r, "certificate", user, h.certificateData(r), problem)
 		return false
 	}
 	if err != nil {
@@ -246,6 +246,7 @@ func (h *Handler) offer(w http.ResponseWriter, r *http.Request, user store.User,
 // certificate issued for a signing request that this installation made.
 func (h *Handler) uploadCertificate(w http.ResponseWriter, r *http.Request, user store.User) {
 	refuse := func(code int, problem string) {
+		declined(r, problem)
 		h.reply(w, r, code, "certificate", user, h.certificateData(r), problem)
 	}
 	form, err := newUpload(r)
@@ -292,7 +293,6 @@ func (h *Handler) uploadCertificate(w http.ResponseWriter, r *http.Request, user
 		}
 	}
 	if problem, ok := wordsOf[certs.Problem](err); ok {
-		web.Note(r.Context(), slog.String("refused", problem))
 		refuse(http.StatusUnprocessableEntity, problem)
 		return
 	}
@@ -318,7 +318,7 @@ func names(r *http.Request) []string {
 func (h *Handler) selfSign(w http.ResponseWriter, r *http.Request, user store.User) {
 	bundle, err := certs.SelfSigned(names(r), h.now())
 	if problem, ok := wordsOf[certs.Problem](err); ok {
-		h.reply(w, r, http.StatusBadRequest, "certificate", user, h.certificateData(r), problem)
+		h.reject(w, r, "certificate", user, h.certificateData(r), problem)
 		return
 	}
 	if err != nil {
@@ -337,7 +337,7 @@ func (h *Handler) requestCertificate(w http.ResponseWriter, r *http.Request, use
 	}
 	key, request, err := certs.Request(names(r), strings.TrimSpace(r.PostFormValue("organization")), kind)
 	if problem, ok := wordsOf[certs.Problem](err); ok {
-		h.reply(w, r, http.StatusBadRequest, "certificate", user, h.certificateData(r), problem)
+		h.reject(w, r, "certificate", user, h.certificateData(r), problem)
 		return
 	}
 	if err == nil {
@@ -496,7 +496,7 @@ func (h *Handler) saveUpdates(w http.ResponseWriter, r *http.Request, user store
 	wanted := system.Updates{Automatic: r.PostForm.Get("automatic") == "on", Hour: number(r, "hour"), Delay: number(r, "delay"), Days: r.PostForm["day"]}
 	err := h.system.SaveUpdates(wanted)
 	if problem, ok := wordsOf[certs.Problem](err); ok {
-		h.reply(w, r, http.StatusBadRequest, "updates", user, h.updatesData(wanted), problem)
+		h.reject(w, r, "updates", user, h.updatesData(wanted), problem)
 		return
 	}
 	if err != nil {
@@ -589,6 +589,7 @@ func (h *Handler) saveDatabase(w http.ResponseWriter, r *http.Request, user stor
 	}
 	err := h.store.SaveTuning(tuning)
 	if refused, ok := wordsOf[store.Refused](err); ok {
+		declined(r, refused)
 		h.showDatabase(w, r, user, http.StatusBadRequest, refused, func(p *databasePage) { p.Next = tuning })
 		return
 	}
@@ -612,6 +613,7 @@ func (h *Handler) maintainDatabase(w http.ResponseWriter, r *http.Request, user 
 		web.Note(r.Context(), slog.String("database", action), slog.String("found", found))
 		h.showDatabase(w, r, user, http.StatusInternalServerError, "Integrity check failed.", func(p *databasePage) { p.Damage = found })
 	case errors.Is(err, store.ErrNotFound):
+		declined(r, "Unknown action.")
 		h.showDatabase(w, r, user, http.StatusBadRequest, "Unknown action.", nil)
 	case err != nil:
 		h.fail(w, r, err)

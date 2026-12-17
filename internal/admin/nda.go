@@ -115,6 +115,7 @@ func (h *Handler) publishNDA(w http.ResponseWriter, r *http.Request, user store.
 	if problem != "" {
 		// A rejected text is returned to the form. After a publish the form
 		// is empty.
+		declined(r, problem)
 		h.showNDA(w, r, user, http.StatusBadRequest, problem, func(p *ndaPage) { p.Draft = text })
 		return
 	}
@@ -134,6 +135,7 @@ func (h *Handler) saveHeading(w http.ResponseWriter, r *http.Request, user store
 	heading := r.PostFormValue("heading")
 	err := h.settings.SaveHeading(r.Context(), heading)
 	if problem, refused := problemOf(err); refused {
+		declined(r, problem)
 		h.showNDA(w, r, user, http.StatusBadRequest, problem, func(p *ndaPage) { p.Heading = heading })
 		return
 	}

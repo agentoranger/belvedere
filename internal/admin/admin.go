@@ -531,6 +531,25 @@ func (h *Handler) reply(w http.ResponseWriter, r *http.Request, code int, name s
 	h.show(w, r, code, name, h.info[name].title, user, page, said)
 }
 
+// declined adds the reason why a form was rejected to the request's log
+// line, as its "refused" field, so that the log answers why a save was
+// refused on every page. The reason is a message of the service's own
+// validation. A notice that quotes another system, such as a mail server's
+// response or a text from Microsoft, is never passed here: such a text can
+// name a person.
+func declined(r *http.Request, problem string) {
+	web.Note(r.Context(), slog.String("refused", problem))
+}
+
+// reject answers a form that the service's own validation rejected: it
+// logs the reason and shows the page again with the reason as its notice.
+// A page that rebuilds itself through a helper of its own, or that answers
+// with another status code, calls declined and then that helper.
+func (h *Handler) reject(w http.ResponseWriter, r *http.Request, name string, user store.User, page any, problem string) {
+	declined(r, problem)
+	h.reply(w, r, http.StatusBadRequest, name, user, page, problem)
+}
+
 // show writes a whole page or, when the template fails, none of it.
 func (h *Handler) show(w http.ResponseWriter, r *http.Request, code int, name, title string, user store.User, page any, said string) {
 	now := h.settings.Get()
@@ -630,6 +649,14 @@ func (h *Handler) zone(code string) *time.Location {
 	return h.settings.Get().Zone()
 }
 
+// here returns the current time in the time zone of the first site, in
+// which the pages show every time that belongs to no site. The certificate
+// package writes the dates of its notices in the zone of the time it is
+// given, so a notice and the page under it name the same day.
+func (h *Handler) here() time.Time {
+	return h.now().In(h.settings.Get().Zone())
+}
+
 // The staff pages use one format for dates and one for times. Times include
 // the time zone, because sites can be in different time zones.
 const (
@@ -649,14 +676,6 @@ func (h *Handler) when(site string, t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
-// here returns the current time in the time zone of the first site, in
-// which the pages show every time that belongs to no site. The certificate
-// package writes the dates of its notices in the zone of the time it is
-// given, so a notice and the page under it name the same day.
-func (h *Handler) here() time.Time {
-	return h.now().In(h.settings.Get().Zone())
-}
-
 	return t.In(h.zone(site)).Format(timeLayout)
 }
 

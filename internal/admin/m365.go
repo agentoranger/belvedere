@@ -207,8 +207,7 @@ func (h *Handler) saveRegistration(w http.ResponseWriter, r *http.Request, user 
 	web.Note(r.Context(), slog.String("m365", "save"), slog.String("cloud", settings.Cloud))
 	err := h.m365.Save(settings)
 	if problem, ok := wordsOf[m365.Problem](err); ok {
-		web.Note(r.Context(), slog.String("refused", problem))
-		h.reply(w, r, http.StatusBadRequest, "m365", user, h.registrationData(settings), problem)
+		h.reject(w, r, "m365", user, h.registrationData(settings), problem)
 		return
 	}
 	if err != nil {

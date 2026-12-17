@@ -223,6 +223,7 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 	}
 	if problem != "" {
 		// A rejected form is shown again as it was submitted.
+		declined(r, problem)
 		h.showExpected(w, r, user, http.StatusBadRequest, problem, func(p *expectedPage) { p.Form = form })
 		return
 	}

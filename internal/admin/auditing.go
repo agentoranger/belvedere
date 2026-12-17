@@ -80,8 +80,7 @@ func (h *Handler) saveAuditing(w http.ResponseWriter, r *http.Request, user stor
 		slog.Bool("plain_syslog", settings.Syslog.Way == audit.TCP || settings.Syslog.Way == audit.UDP), slog.Bool("sharepoint", settings.SharePoint.On))
 	err := h.audit.Save(r.Context(), settings)
 	if problem, ok := wordsOf[audit.Problem](err); ok {
-		web.Note(r.Context(), slog.String("refused", problem))
-		h.reply(w, r, http.StatusBadRequest, "auditing", user, h.auditingData(settings), problem)
+		h.reject(w, r, "auditing", user, h.auditingData(settings), problem)
 		return
 	}
 	if err != nil {
@@ -107,8 +106,7 @@ func (h *Handler) findList(w http.ResponseWriter, r *http.Request, user store.Us
 	web.Note(r.Context(), slog.String("auditing", "find the list"))
 	err := h.audit.Find(r.Context())
 	if problem, ok := wordsOf[audit.Problem](err); ok {
-		web.Note(r.Context(), slog.String("refused", problem))
-		h.reply(w, r, http.StatusBadRequest, "auditing", user, h.auditingData(h.audit.Settings()), problem)
+		h.reject(w, r, "auditing", user, h.auditingData(h.audit.Settings()), problem)
 		return
 	}
 	if err != nil {

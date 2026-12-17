@@ -90,6 +90,7 @@ func (h *Handler) saveSite(w http.ResponseWriter, r *http.Request, user store.Us
 		problem, refused = problemOf(err)
 	}
 	if refused {
+		declined(r, problem)
 		h.showSites(w, r, user, http.StatusBadRequest, problem, func(p *sitesPage) {
 			if adding || !known {
 				p.Code, p.Name, p.Zone, p.Desk = code, name, zone, desk
@@ -114,6 +115,7 @@ func (h *Handler) removeSite(w http.ResponseWriter, r *http.Request, user store.
 	err := h.settings.RemoveSite(r.Context(), code, h.now())
 	switch problem, ok := problemOf(err); {
 	case ok:
+		declined(r, problem)
 		h.showSites(w, r, user, http.StatusConflict, problem, nil)
 	case errors.Is(err, store.ErrNotFound):
 		h.showSites(w, r, user, http.StatusNotFound, "Site not found.", nil)

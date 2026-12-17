@@ -62,7 +62,7 @@ func (h *Handler) saveAppearance(w http.ResponseWriter, r *http.Request, user st
 	case name != "":
 		i := slices.IndexFunc(web.Presets, func(p web.Preset) bool { return p.Name == name })
 		if i < 0 {
-			h.reply(w, r, http.StatusBadRequest, "appearance", user, h.appearanceData(theme), "Unknown theme.")
+			h.reject(w, r, "appearance", user, h.appearanceData(theme), "Unknown theme.")
 			return
 		}
 		theme = web.Presets[i].Theme
@@ -77,7 +77,7 @@ func (h *Handler) saveAppearance(w http.ResponseWriter, r *http.Request, user st
 	}
 	err := save()
 	if problem, ok := problemOf(err); ok {
-		h.reply(w, r, http.StatusBadRequest, "appearance", user, h.appearanceData(theme), problem)
+		h.reject(w, r, "appearance", user, h.appearanceData(theme), problem)
 		return
 	}
 	if err != nil {

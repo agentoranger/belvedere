@@ -76,6 +76,7 @@ func (h *Handler) appearanceChanged(w http.ResponseWriter, r *http.Request, user
 	}
 	page := h.appearanceData(h.settings.Get().Theme)
 	if problem != "" {
+		declined(r, problem)
 		h.reply(w, r, code, "appearance", user, page, problem)
 		return
 	}
@@ -118,6 +119,7 @@ func (h *Handler) uploadMedia(w http.ResponseWriter, r *http.Request, user store
 // file.
 func (h *Handler) unread(w http.ResponseWriter, r *http.Request, user store.User, err error) {
 	code, problem := uploadProblem(err)
+	declined(r, problem)
 	h.reply(w, r, code, "appearance", user, h.appearanceData(h.settings.Get().Theme), problem)
 }
 
