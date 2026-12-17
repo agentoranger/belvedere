@@ -295,3 +295,46 @@ func TestPagesSayThatAStoredCACertificateHasExpired(t *testing.T) {
 		}
 	}
 }
+
+// An agreement's text may hold line feeds, tabs and every character that a
+// reader can see. A published version cannot be taken back, so a character
+// that nobody can see is refused, and the notice says on which line it is.
+func TestPublishNDARefusesACharacterThatCannotBeSeen(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	for _, test := range []struct {
+		name, text string
+		line       int
+	}{
+		{"a NUL", "First line.\nSecond\x00 line.", 2},
+		{"an escape", "\x1b[1mFirst line.", 1},
+		{"a carriage return without a line feed", "First line.\nSecond line.\n\nFourth\rline.", 4},
+		{"a vertical tab", "First line.\n\tSecond\vline.", 2},
+		{"a zero-width space", "First\u200b line.", 1},
+		{"a right-to-left override", "First line.\r\nSecond line.\r\nThird \u202eline.", 3},
+		{"a byte order mark", "\ufeffFirst line.", 1},
+		{"a line separator", "First line.\u2028Second line.", 1},
+		{"a paragraph separator", "First line.\n\nThird\u2029line.", 3},
+	} {
+		want := "Text contains a non-printing character on line " + strconv.Itoa(test.line) + "."
+		w := f.request("POST", "/admin/nda", session, url.Values{"text": {test.text}})
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) {
+			t.Errorf("publishing a text with %s: status %d, body %s; want 400 and %q", test.name, w.Code, w.Body, want)
+		}
+	}
+	if list, err := f.store.NDAs(t.Context()); err != nil || len(list) != 1 {
+		t.Fatalf("NDA versions after the refused texts: %d, error %v; want the 1 of the fixture", len(list), err)
+	}
+
+	// Tabs, typographic quotes and dashes, a non-breaking space, accented
+	// and other letters and a pictograph are published as they were
+	// written.
+	const written = "1.\tThe \u201cRecipient\u201d \u2014 that is you \u2014 keeps it confidential.\n\n" +
+		"2.\tDamages of 10\u00a0000\u00a0\u20ac apply; see the caf\u00e9 notice, \u5951\u7d04, \U0001F512."
+	w := f.request("POST", "/admin/nda", session, url.Values{"text": {strings.ReplaceAll(written, "\n", "\r\n")}})
+	current, err := f.store.CurrentNDA(t.Context())
+	if w.Code != http.StatusOK || err != nil || current.Body != written {
+		t.Errorf("publishing a text of visible characters, tabs and line breaks: status %d, error %v, stored text %q; want 200 and the text as written, %q", w.Code, err, current.Body, written)
+	}
+}

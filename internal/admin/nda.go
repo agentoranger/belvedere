@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/agentoranger/belvedere/internal/store"
@@ -68,6 +69,29 @@ func (h *Handler) nda(w http.ResponseWriter, r *http.Request, user store.User) {
 	h.showNDA(w, r, user, http.StatusOK, "", nil)
 }
 
+// unseen returns the number of the first line of an agreement's text that
+// holds a character a reader cannot see, or 0 when no line does: a control
+// character other than the line feed and the tab, a format character such
+// as a zero-width space or a bidirectional control, or a line or paragraph
+// separator. A text pasted from a word processor can carry one, and a
+// published version is part of the record for good: of its hash and of
+// every printed visit. Every other character is allowed, typographic quotes
+// and a non-breaking space among them. The rule for a typed line does not
+// fit here: it replaces white space, and an agreement is published as it
+// was written.
+func unseen(text string) int {
+	line := 1
+	for _, r := range text {
+		switch {
+		case r == '\n':
+			line++
+		case r != '\t' && !unicode.IsGraphic(r):
+			return line
+		}
+	}
+	return 0
+}
+
 // publishNDA makes a new text the current NDA. Earlier visits keep
 // referring to the text that was agreed to, and every idle kiosk loads the
 // new text within a minute.
@@ -83,6 +107,8 @@ func (h *Handler) publishNDA(w http.ResponseWriter, r *http.Request, user store.
 		problem = "Text is required."
 	case !utf8.ValidString(text):
 		problem = "Text contains invalid characters."
+	case unseen(text) > 0:
+		problem = "Text contains a non-printing character on line " + strconv.Itoa(unseen(text)) + "."
 	case err == nil && current.Body == text:
 		problem = "This text is already the current NDA version."
 	}

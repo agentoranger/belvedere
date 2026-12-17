@@ -288,6 +288,7 @@ Paths are not settings: the socket is `/run/visitor/visitor.sock` and the data d
 | Organization's name | 60 characters |
 | Welcome message | 200 characters |
 | Agreement heading | 80 characters |
+| Agreement text | Within the request body. Line feeds, tabs and every visible character, a non-breaking space included; no other control character, no format character such as a zero-width space or a bidirectional control, and no line or paragraph separator. The notice names the line of the first such character |
 | Retention period | 1 to 36,500 days |
 | Restore upload | 64 MB, on that route only, which also sets its own read deadline |
 | Certificate upload | 1 MB, on that route only; 8 files of 256 KB each; 32 certificates |
