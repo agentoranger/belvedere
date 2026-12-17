@@ -28,6 +28,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/oidctest"
 	"github.com/agentoranger/belvedere/internal/settings"
 	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/storetest"
 	"github.com/agentoranger/belvedere/internal/system"
 	"github.com/agentoranger/belvedere/internal/visit"
 	"github.com/agentoranger/belvedere/internal/web"
@@ -110,11 +111,7 @@ func install(t *testing.T, registered bool) *fixture {
 	f := &fixture{t: t, now: start, alerts: &web.Alerts{}, logs: &strings.Builder{}}
 	f.dir = t.TempDir()
 	f.path = filepath.Join(f.dir, "visitor.db")
-	s, err := store.Open(ctx, f.path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { s.Close() })
+	s := storetest.Open(t, f.path, store.Open)
 	f.store = s
 
 	// The tenant: the app registration holds the certificate for this

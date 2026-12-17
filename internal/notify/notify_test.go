@@ -20,6 +20,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/settings"
 	"github.com/agentoranger/belvedere/internal/smtptest"
 	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/storetest"
 	"github.com/agentoranger/belvedere/internal/visit"
 	"github.com/agentoranger/belvedere/internal/web"
 	frontend "github.com/agentoranger/belvedere/web"
@@ -61,10 +62,7 @@ func setup(t *testing.T) *fixture {
 	ctx := t.Context()
 	f := &fixture{t: t, alerts: &web.Alerts{}, logs: &bytes.Buffer{}, kiosks: map[string]store.Kiosk{}, now: start}
 	var err error
-	if f.store, err = store.Open(ctx, filepath.Join(t.TempDir(), "visitor.db")); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { f.store.Close() })
+	f.store = storetest.Open(t, filepath.Join(t.TempDir(), "visitor.db"), store.Open)
 	if f.live, err = settings.Load(ctx, f.store, "v0-test"); err != nil {
 		t.Fatal(err)
 	}

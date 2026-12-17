@@ -10,6 +10,7 @@ import (
 
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/storetest"
 	"github.com/agentoranger/belvedere/internal/syslogtest"
 )
 
@@ -22,11 +23,7 @@ func open(t *testing.T, dir string) (*Service, *Forwarder) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { root.Close() })
-	record, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "visitor.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { record.Close() })
+	record := storetest.Open(t, filepath.Join(t.TempDir(), "visitor.db"), store.Open)
 	registration, err := m365.Open(m365.Options{Root: root})
 	if err != nil {
 		t.Fatal(err)

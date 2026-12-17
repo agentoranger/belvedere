@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/storetest"
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
@@ -23,12 +24,7 @@ var midnight = time.Date(2026, 12, 10, 5, 0, 0, 0, time.UTC)
 
 func open(t *testing.T) *Store {
 	t.Helper()
-	s, err := Open(t.Context(), filepath.Join(t.TempDir(), "visitor.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { s.Close() })
-	return s
+	return storetest.Open(t, filepath.Join(t.TempDir(), "visitor.db"), Open)
 }
 
 // fixture is a store with one NDA published and one kiosk enrolled.

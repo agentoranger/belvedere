@@ -14,16 +14,13 @@ import (
 
 	"github.com/agentoranger/belvedere/internal/media"
 	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/storetest"
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
 func load(t *testing.T) (*Live, *store.Store) {
 	t.Helper()
-	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "visitor.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
+	db := storetest.Open(t, filepath.Join(t.TempDir(), "visitor.db"), store.Open)
 	live, err := Load(t.Context(), db, "v1.2.3")
 	if err != nil {
 		t.Fatal(err)

@@ -16,6 +16,7 @@ import (
 
 	"github.com/agentoranger/belvedere/internal/settings"
 	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/storetest"
 	"github.com/agentoranger/belvedere/internal/web"
 	frontend "github.com/agentoranger/belvedere/web"
 )
@@ -61,11 +62,7 @@ func setupWithout(t *testing.T) *fixture {
 func build(t *testing.T, nda bool) *fixture {
 	t.Helper()
 	ctx := t.Context()
-	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "visitor.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { s.Close() })
+	s := storetest.Open(t, filepath.Join(t.TempDir(), "visitor.db"), store.Open)
 
 	f := &fixture{t: t, store: s, now: start, notified: &notified{}, logs: &strings.Builder{}}
 	templates, err := fs.Sub(frontend.Files, "templates")

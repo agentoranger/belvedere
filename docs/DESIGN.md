@@ -648,7 +648,7 @@ One repository holds the service, the frontend, the deployment scripts and the l
 | `sched` | The scheduler |
 | `notify` | Decides who is notified of what: follows the check-ins in the record, the expected guests and the alerts, and passes each letter to `email` and each Teams notification to `m365` |
 | `audit` | Log forwarding and the visitor log: the sender that forwards every log line to a syslog collector, and the follower that keeps a SharePoint list in sync with the record |
-| `oidctest`, `ldaptest`, `smtptest`, `syslogtest`, `browsertest` | Test doubles and the browser driver for the tests and the lab; never compiled into the binary |
+| `oidctest`, `ldaptest`, `smtptest`, `syslogtest`, `browsertest`, `storetest` | Test doubles, the browser driver and the migrated database for the tests and the lab; never compiled into the binary |
 
 Code standards (**must**):
 

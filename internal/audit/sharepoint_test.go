@@ -14,6 +14,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/oidctest"
 	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/storetest"
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
@@ -55,10 +56,7 @@ func listed(t *testing.T, registered bool) *fixture {
 	ctx := t.Context()
 	f := &fixture{t: t, dir: t.TempDir(), now: t0, logs: &strings.Builder{}}
 	var err error
-	if f.store, err = store.Open(ctx, filepath.Join(t.TempDir(), "visitor.db")); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { f.store.Close() })
+	f.store = storetest.Open(t, filepath.Join(t.TempDir(), "visitor.db"), store.Open)
 	if f.nda, err = f.store.PublishNDA(ctx, "Keep it confidential.", "admin@example.com", t0); err != nil {
 		t.Fatal(err)
 	}
