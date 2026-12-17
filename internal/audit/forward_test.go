@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -35,21 +34,39 @@ func (c *clock) add(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
+// backoff is one wait before the next attempt, as the sender asked for it.
+// The wait lasts until the test ends it.
+type backoff struct {
+	wait  time.Duration
+	timer *time.Timer
+}
+
+func (b backoff) end() {
+	b.timer.Reset(0)
+}
+
 // sender is a running forwarder, a logger that writes to both the
-// forwarder and a file, and that file.
+// forwarder and a file, and that file. Its clock stands still until the
+// test moves it, and so does each wait before another attempt.
 type sender struct {
 	t       *testing.T
 	forward *Forwarder
 	logger  *slog.Logger
 	file    *bytes.Buffer
 	clock   *clock
+	waits   chan backoff
 	stop    func()
 }
 
 func start(t *testing.T) *sender {
 	t.Helper()
-	s := &sender{t: t, file: &bytes.Buffer{}, clock: &clock{now: time.Date(2026, 12, 11, 15, 0, 0, 0, time.UTC)}}
+	s := &sender{t: t, file: &bytes.Buffer{}, clock: &clock{now: time.Date(2026, 12, 11, 15, 0, 0, 0, time.UTC)}, waits: make(chan backoff, 64)}
 	s.forward = NewForwarder("belvedere", s.clock.Now)
+	s.forward.timer = func(wait time.Duration) *time.Timer {
+		timer := time.NewTimer(time.Hour)
+		s.waits <- backoff{wait, timer}
+		return timer
+	}
 	s.forward.Named(func() string { return "visitors.example.com" })
 	s.logger = slog.New(slog.NewJSONHandler(io.MultiWriter(s.file, s.forward), nil))
 	ctx, cancel := context.WithCancel(t.Context())
@@ -64,6 +81,24 @@ func start(t *testing.T) *sender {
 	}
 	t.Cleanup(s.stop)
 	return s
+}
+
+// backoff returns the wait that the sender began after a failed attempt.
+func (s *sender) backoff() backoff {
+	s.t.Helper()
+	select {
+	case b := <-s.waits:
+		return b
+	case <-time.After(10 * time.Second):
+		s.t.Fatal("timed out waiting for the sender to wait before another attempt")
+		return backoff{}
+	}
+}
+
+// idle waits until the sender has taken every wake-up it was sent.
+func (s *sender) idle() {
+	s.t.Helper()
+	eventually(s.t, "the sender has taken its wake-up", func() bool { return len(s.forward.wake) == 0 })
 }
 
 // lines returns the lines of the file, as they were written.
@@ -205,12 +240,15 @@ func TestForwarderQueuesDuringOutageAndResends(t *testing.T) {
 		t.Error("Failing reports false after the outage has lasted Patience")
 	}
 
-	// The collector restarts at the same address.
+	// The collector restarts at the same address, and the sender's wait
+	// ends.
 	back, err := syslogtest.Start(address, syslogtest.TCP)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { back.Close() })
+	began := s.forward.Status().Away
+	s.backoff().end()
 	eventually(t, "the dropped-lines notice and the queued lines have arrived", func() bool { return len(back.Lines()) == Waiting+1 })
 	got := back.Lines()
 	if !strings.Contains(got[0].Text, `"msg":"lines of the log were not forwarded: the collector was away","lines":5}`) || got[0].Priority != 132 {
@@ -222,8 +260,17 @@ func TestForwarderQueuesDuringOutageAndResends(t *testing.T) {
 	if bad := back.Bad(); len(bad) != 0 {
 		t.Errorf("the collector rejected messages: %v", bad)
 	}
+	// A connection that the collector has just accepted does not end the
+	// outage, whatever was written to it: the collector may still close
+	// it. The outage ends when the connection has lasted five seconds.
+	eventually(t, "no line is waiting", func() bool { return s.forward.Status().Waiting == 0 })
+	s.clock.add(brief - time.Nanosecond)
+	if status := s.forward.Status(); !status.Connected || !status.Away.Equal(began) || status.Fault == "" || status.Lost != 5 || !s.forward.Failing() {
+		t.Errorf("status just under five seconds after the collector is back: %+v, failing %v; want connected, and still the outage that began at %v, its fault, 5 lines dropped and failing", status, s.forward.Failing(), began)
+	}
+	s.clock.add(time.Nanosecond)
 	if status := s.forward.Status(); !status.Connected || !status.Away.IsZero() || status.Fault != "" || status.Waiting != 0 || status.Lost != 5 || s.forward.Failing() {
-		t.Errorf("status after the collector is back: %+v, want connected, no fault, nothing queued, 5 lines dropped and not failing", status)
+		t.Errorf("status five seconds after the collector is back: %+v, want connected, no outage, no fault, nothing queued, 5 lines dropped and not failing", status)
 	}
 	// The dropped-lines notice is not sent twice.
 	s.logger.Info("after")
@@ -303,23 +350,21 @@ func TestForwarderMovesToNewDestination(t *testing.T) {
 	eventually(t, "the connection is closed after forwarding was turned off", func() bool { return !s.forward.Status().Connected })
 }
 
-// A line written while the collector is unreachable does not shorten the
-// backoff: the next connection is made a second after the failed one. A
-// connection that carried a line and was closed within the stable window is
-// a failed attempt like the one before it, so the outage keeps the start
-// time of the first failure.
-func TestClosedConnectionKeepsBackoffAndOutageStart(t *testing.T) {
-	t.Parallel()
+// peers is a collector whose connections the test handles one by one.
+type peers struct {
+	t        *testing.T
+	to       Syslog
+	accepted chan net.Conn
+}
+
+func listen(t *testing.T) *peers {
+	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { listener.Close() })
-	type taken struct {
-		conn net.Conn
-		at   time.Time
-	}
-	accepted := make(chan taken, 64)
+	p := &peers{t: t, accepted: make(chan net.Conn, 64)}
 	go func() {
 		for {
 			conn, err := listener.Accept()
@@ -327,38 +372,12 @@ func TestClosedConnectionKeepsBackoffAndOutageStart(t *testing.T) {
 				return
 			}
 			select {
-			case accepted <- taken{conn, time.Now()}:
+			case p.accepted <- conn:
 			default:
 				conn.Close()
 			}
 		}
 	}()
-	next := func() taken {
-		t.Helper()
-		select {
-		case c := <-accepted:
-			t.Cleanup(func() { c.conn.Close() })
-			return c
-		case <-time.After(10 * time.Second):
-			t.Fatal("timed out waiting for the forwarder to connect")
-			return taken{}
-		}
-	}
-	// received reads from a connection until a line with the text is there.
-	received := func(conn net.Conn, text string) {
-		t.Helper()
-		if err := conn.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
-			t.Fatal(err)
-		}
-		var got []byte
-		for part := make([]byte, 4096); !bytes.Contains(got, []byte(text)); {
-			n, err := conn.Read(part)
-			if err != nil {
-				t.Fatalf("reading from the forwarder's connection: received %q, error %v; want a line with %q", got, err, text)
-			}
-			got = append(got, part[:n]...)
-		}
-	}
 	host, port, err := net.SplitHostPort(listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
@@ -367,31 +386,146 @@ func TestClosedConnectionKeepsBackoffAndOutageStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	p.to = Syslog{Way: TCP, Host: host, Port: number}
+	return p
+}
+
+// next returns the forwarder's next connection.
+func (p *peers) next() net.Conn {
+	p.t.Helper()
+	select {
+	case conn := <-p.accepted:
+		p.t.Cleanup(func() { conn.Close() })
+		return conn
+	case <-time.After(10 * time.Second):
+		p.t.Fatal("timed out waiting for the forwarder to connect")
+		return nil
+	}
+}
+
+// received reads from a connection until a line with the text is there.
+func (p *peers) received(conn net.Conn, text string) {
+	p.t.Helper()
+	if err := conn.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		p.t.Fatal(err)
+	}
+	var got []byte
+	for part := make([]byte, 4096); !bytes.Contains(got, []byte(text)); {
+		n, err := conn.Read(part)
+		if err != nil {
+			p.t.Fatalf("reading from the forwarder's connection: received %q, error %v; want a line with %q", got, err, text)
+		}
+		got = append(got, part[:n]...)
+	}
+}
+
+// A line written while the collector is unreachable does not shorten the
+// wait before the next attempt. A connection that carried a line and was
+// closed within five seconds is a failed attempt like the one before it:
+// the outage keeps the start time of the first failure, and the next wait
+// is twice as long. A connection that lasts five seconds ends the outage,
+// and after it the forwarder connects again at once and waits one second
+// after the first failure.
+func TestClosedConnectionKeepsBackoffAndOutageStart(t *testing.T) {
+	t.Parallel()
+	collector := listen(t)
 	s := start(t)
-	s.forward.Set(Syslog{Way: TCP, Host: host, Port: number})
-	first := next()
-	first.conn.Close()
+	s.forward.Set(collector.to)
+	collector.next().Close()
 	eventually(t, "the forwarder reports that the collector closed the connection", func() bool {
 		return strings.Contains(s.forward.Status().Fault, "closed by the syslog server")
 	})
 	began := s.forward.Status().Away
-	s.clock.add(time.Minute)
-	s.logger.Info("written during the backoff")
-	second := next()
-	if gap := second.at.Sub(first.at); gap < time.Second {
-		t.Errorf("the forwarder connected again %v after a connection that the collector closed, with a line written meanwhile; want no sooner than 1s", gap)
+	first := s.backoff()
+	if first.wait != time.Second {
+		t.Errorf("the wait after the first connection that the collector closed: %v, want 1s", first.wait)
 	}
-	received(second.conn, "written during the backoff")
+	// Each written line wakes the sender. Once it has taken the second
+	// wake-up, it has decided about the first.
+	s.clock.add(time.Minute)
+	for _, text := range []string{"written during the wait", "also written during the wait"} {
+		s.idle()
+		s.logger.Info(text)
+	}
+	s.idle()
+	if status := s.forward.Status(); status.Connected || status.Waiting != 2 || len(collector.accepted) != 0 {
+		t.Errorf("status after two lines were written during the wait: %+v, connections made %d; want not connected, both lines waiting and no connection", status, len(collector.accepted))
+	}
+	first.end()
+	second := collector.next()
+	collector.received(second, "also written during the wait")
 
 	// The sender's next round finds the connection open and young. The
 	// collector closes it after that round's line.
 	s.logger.Info("written to the open connection")
-	received(second.conn, "written to the open connection")
+	collector.received(second, "written to the open connection")
 	eventually(t, "no line is waiting", func() bool { return s.forward.Status().Waiting == 0 })
-	second.conn.Close()
-	eventually(t, "the forwarder reports the collector as unreachable again", func() bool { return !s.forward.Status().Away.IsZero() })
-	if status := s.forward.Status(); status.Connected || began.IsZero() || !status.Away.Equal(began) {
-		t.Errorf("status after the collector closed a young connection that had carried two lines: %+v; want not connected, and the outage's start still at the first failure, %v", status, began)
+	if status := s.forward.Status(); !status.Connected || !status.Away.Equal(began) {
+		t.Errorf("status while a connection is open that has not lasted five seconds: %+v; want connected, and the outage's start still at the first failure, %v", status, began)
+	}
+	second.Close()
+	if again := s.backoff(); again.wait != 2*time.Second {
+		t.Errorf("the wait after a second connection that the collector closed, which had carried lines: %v, want 2s", again.wait)
+	}
+	if status := s.forward.Status(); status.Connected || began.IsZero() || !status.Away.Equal(began) || !strings.Contains(status.Fault, "closed by the syslog server") {
+		t.Errorf("status after the collector closed a young connection that had carried three lines: %+v; want not connected, the fault that the collector closed it, and the outage's start still at the first failure, %v", status, began)
+	}
+}
+
+// A connection ends the outage when it has lasted five seconds, not a
+// moment sooner. When the collector closes it after that, the forwarder
+// connects again at once, and the next failure starts a new outage with a
+// wait of one second.
+func TestConnectionThatLastsFiveSecondsEndsTheOutage(t *testing.T) {
+	t.Parallel()
+	collector := listen(t)
+	s := start(t)
+	s.forward.Set(collector.to)
+	// Two connections that the collector closes at once, so that the next
+	// wait would be four seconds.
+	collector.next().Close()
+	s.backoff().end()
+	collector.next().Close()
+	wait := s.backoff()
+	if wait.wait != 2*time.Second {
+		t.Fatalf("the wait after the second connection that the collector closed: %v, want 2s", wait.wait)
+	}
+	wait.end()
+	began := s.forward.Status().Away
+	third := collector.next()
+	eventually(t, "the forwarder has the third connection", func() bool { return s.forward.Status().Connected })
+	s.clock.add(brief - time.Nanosecond)
+	if status := s.forward.Status(); !status.Connected || began.IsZero() || !status.Away.Equal(began) || status.Fault == "" {
+		t.Errorf("status just under five seconds into a connection: %+v; want connected, and still the outage that began at %v with its fault", status, began)
+	}
+	s.clock.add(time.Nanosecond)
+	if status := s.forward.Status(); !status.Connected || !status.Away.IsZero() || status.Fault != "" {
+		t.Errorf("status five seconds into a connection: %+v; want connected, no outage and no fault", status)
+	}
+	// The sender finds the connection stable at its next round, which a
+	// written line starts.
+	s.logger.Info("written to the stable connection")
+	collector.received(third, "written to the stable connection")
+	eventually(t, "no line is waiting", func() bool { return s.forward.Status().Waiting == 0 })
+	s.idle()
+
+	// Closed exactly five seconds after it was made, the connection was
+	// stable: the forwarder connects again without a wait, and no outage
+	// begins.
+	third.Close()
+	fourth := collector.next()
+	eventually(t, "the forwarder has the fourth connection", func() bool { return s.forward.Status().Connected })
+	if status := s.forward.Status(); !status.Away.IsZero() || status.Fault != "" || len(s.waits) != 0 {
+		t.Errorf("status after the collector closed a connection that had lasted five seconds: %+v, waits begun %d; want no outage, no fault and a new connection without a wait", status, len(s.waits))
+	}
+	// The fourth connection is closed at once. That is the first failure
+	// of a new outage.
+	fourth.Close()
+	if wait := s.backoff(); wait.wait != time.Second {
+		t.Errorf("the wait after the first failure that follows a stable connection: %v, want 1s", wait.wait)
+	}
+	if status := s.forward.Status(); status.Connected || !status.Away.Equal(s.clock.Now()) || !strings.Contains(status.Fault, "closed by the syslog server") {
+		t.Errorf("status after the collector closed the next connection at once: %+v; want not connected, an outage that began now, at %v, and the fault that the collector closed it", status, s.clock.Now())
 	}
 }
 
@@ -524,51 +658,103 @@ func TestSeverityAndWord(t *testing.T) {
 
 // A collector that accepts each connection and closes it immediately counts
 // as unreachable, however often it accepts. It is retried with the same
-// backoff as a collector that refuses connections, and the outage lasts
-// until a connection proves stable.
+// backoff as a collector that refuses connections: after one second, then
+// at intervals that double up to thirty seconds, and never before a wait
+// has ended. The outage lasts until a connection proves stable.
 func TestCollectorThatClosesEveryConnectionCountsAsUnreachable(t *testing.T) {
 	t.Parallel()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { listener.Close() })
-	var taken atomic.Int32
-	go func() {
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			taken.Add(1)
-			conn.Close()
-		}
-	}()
-	host, port, err := net.SplitHostPort(listener.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	number, err := strconv.Atoi(port)
-	if err != nil {
-		t.Fatal(err)
-	}
+	collector := listen(t)
 	s := start(t)
-	s.forward.Set(Syslog{Way: TCP, Host: host, Port: number})
-	s.logger.Info("a line")
-	eventually(t, "the forwarder reports that the collector closed the connection", func() bool {
-		return strings.Contains(s.forward.Status().Fault, "closed by the syslog server")
-	})
-	// The next connection is made one second later, and the one after it
-	// two seconds after that, not in a tight loop.
-	time.Sleep(1500 * time.Millisecond)
-	if asked := taken.Load(); asked < 2 || asked > 3 {
-		t.Errorf("connections to the collector in 1.5 seconds: %d, want 2 or 3", asked)
+	s.forward.Set(collector.to)
+	waits := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, longest, longest}
+	for attempt, want := range waits {
+		collector.next().Close()
+		wait := s.backoff()
+		if wait.wait != want || len(collector.accepted) != 0 {
+			t.Errorf("after connection %d that the collector closed: a wait of %v, and %d more connections made before it ended; want a wait of %v and no connection", attempt+1, wait.wait, len(collector.accepted), want)
+		}
+		// The last wait is left to stand, so that no connection is open
+		// while the outage is measured.
+		if attempt < len(waits)-1 {
+			wait.end()
+		}
 	}
+	if status := s.forward.Status(); status.Connected || !strings.Contains(status.Fault, "closed by the syslog server") || !status.Away.Equal(s.clock.Now()) {
+		t.Errorf("status of a collector that closes every connection: %+v; want not connected, the fault that the collector closed the connection, and an outage since the first one, at %v", status, s.clock.Now())
+	}
+	s.clock.add(Patience - time.Nanosecond)
 	if s.forward.Failing() {
-		t.Error("Failing reports true before the outage has lasted Patience")
+		t.Error("Failing reports true just before the outage has lasted Patience")
 	}
-	s.clock.add(Patience)
+	s.clock.add(time.Nanosecond)
 	if !s.forward.Failing() {
 		t.Errorf("Failing reports false after Patience for a collector that closes every connection: status %+v", s.forward.Status())
+	}
+}
+
+// An outage that began before the service started continues from its
+// earlier start: the restart neither ends it nor starts it again. It ends as
+// any outage does, when a connection has lasted five seconds.
+func TestResumedOutageKeepsItsStartUntilConnectionIsStable(t *testing.T) {
+	t.Parallel()
+	collector := listen(t)
+	s := start(t)
+	began := s.clock.Now().Add(-time.Hour)
+
+	// Before a destination is set, and while forwarding is off, there is no
+	// outage to continue.
+	s.forward.Resume(began)
+	if status := s.forward.Status(); !status.Away.IsZero() || status.Fault != "" {
+		t.Errorf("status after resuming an outage before a destination was set: %+v, want no outage and no fault", status)
+	}
+	s.forward.Set(Syslog{})
+	s.forward.Resume(began)
+	if status := s.forward.Status(); !status.Away.IsZero() || status.Fault != "" || s.forward.Failing() {
+		t.Errorf("status after resuming an outage with forwarding off: %+v, failing %v; want no outage and no fault", status, s.forward.Failing())
+	}
+
+	// With a connection that has not lasted five seconds, the outage
+	// continues, and it counts as failing at once: it is older than
+	// Patience.
+	s.forward.Set(collector.to)
+	conn := collector.next()
+	eventually(t, "the forwarder is connected", func() bool { return s.forward.Status().Connected })
+	s.forward.Resume(began)
+	if status := s.forward.Status(); !status.Away.Equal(began) || status.Fault != resumed || !s.forward.Failing() {
+		t.Errorf("status after resuming an outage that began an hour ago: %+v, failing %v; want the outage since %v with the fault %q, and failing", status, s.forward.Failing(), began, resumed)
+	}
+	// Of two start times the earlier one stands.
+	s.forward.Resume(began.Add(time.Minute))
+	s.forward.Resume(began.Add(-time.Minute))
+	if away := s.forward.Status().Away; !away.Equal(began.Add(-time.Minute)) {
+		t.Errorf("the outage's start after resuming with a later and an earlier time: %v, want the earliest, %v", away, began.Add(-time.Minute))
+	}
+	s.clock.add(brief - time.Nanosecond)
+	if !s.forward.Failing() {
+		t.Error("a resumed outage ended before the connection had lasted five seconds")
+	}
+	s.clock.add(time.Nanosecond)
+	if status := s.forward.Status(); !status.Away.IsZero() || status.Fault != "" || s.forward.Failing() {
+		t.Errorf("status five seconds into the connection: %+v, failing %v; want no outage and no fault", status, s.forward.Failing())
+	}
+
+	// A stable connection is not in an outage, whatever was stored.
+	s.forward.Resume(began)
+	if status := s.forward.Status(); !status.Away.IsZero() || status.Fault != "" {
+		t.Errorf("status after resuming an outage while the connection is stable: %+v, want no outage and no fault", status)
+	}
+
+	// An outage that this run has met already keeps its own reason, and
+	// takes the earlier start.
+	s.forward.Set(collector.to)
+	conn.Close()
+	collector.next().Close()
+	s.backoff()
+	if status := s.forward.Status(); !status.Away.Equal(s.clock.Now()) || !strings.Contains(status.Fault, "closed by the syslog server") {
+		t.Fatalf("status after the collector closed a new connection: %+v; want an outage since %v, and the fault that the collector closed the connection", status, s.clock.Now())
+	}
+	s.forward.Resume(began)
+	if status := s.forward.Status(); !status.Away.Equal(began) || !strings.Contains(status.Fault, "closed by the syslog server") {
+		t.Errorf("status after resuming an earlier outage during one of this run: %+v; want the outage since %v, and still the fault that the collector closed the connection", status, began)
 	}
 }

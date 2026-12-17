@@ -33,8 +33,9 @@ const (
 	// longest is the maximum retry interval. The first retry is after one
 	// second.
 	longest = 30 * time.Second
-	// brief is the window after which a connection counts as stable. A
-	// connection the collector closes sooner counts as refused.
+	// brief is how long a connection must last to count as stable. A
+	// connection the collector closes sooner counts as refused, and only a
+	// stable connection ends an outage.
 	brief = 5 * time.Second
 	// datagram is the maximum size of a UDP message. A longer line is
 	// truncated.
@@ -64,9 +65,14 @@ type line struct {
 // sender goroutine. When the queue is full, the oldest line is dropped and
 // counted. The Forwarder never writes to the log itself.
 type Forwarder struct {
-	app  string
-	now  func() time.Time
-	wake chan struct{}
+	app string
+	// now is the clock: it gives each line its time and measures how long
+	// a connection and an outage have lasted. timer starts the wait before
+	// the next attempt. The deadlines of a connection are the network's
+	// own and follow the real clock.
+	now   func() time.Time
+	timer func(time.Duration) *time.Timer
+	wake  chan struct{}
 
 	mu sync.Mutex
 	// host returns the name of this installation.
@@ -85,15 +91,15 @@ type Forwarder struct {
 	// lost counts every line ever dropped.
 	dropped, lost int64
 	// away is when the collector became unreachable, or zero, and fault is
-	// the reason. was is the value of away before the current connection was
-	// made, kept until that connection proves stable: a connection that is
-	// closed immediately does not end the outage.
-	away, was time.Time
-	fault     string
-	// connected is true while a connection is open, and live is that
-	// connection.
+	// the reason. Making a connection changes neither: the outage ends
+	// when a connection has lasted brief, which settle finds out.
+	away  time.Time
+	fault string
+	// connected is true while a connection is open, live is that
+	// connection, and up is when it was made.
 	connected bool
 	live      net.Conn
+	up        time.Time
 }
 
 // NewForwarder returns a forwarder that queues lines until Set gives it a
@@ -102,7 +108,7 @@ func NewForwarder(app string, now func() time.Time) *Forwarder {
 	if now == nil {
 		now = time.Now
 	}
-	return &Forwarder{app: word(app, 48), host: func() string { return "" }, now: now, wake: make(chan struct{}, 1), held: true}
+	return &Forwarder{app: word(app, 48), host: func() string { return "" }, now: now, timer: time.NewTimer, wake: make(chan struct{}, 1), held: true}
 }
 
 // Named sets the function that returns this installation's name, which
@@ -150,7 +156,7 @@ func (f *Forwarder) Set(to Syslog) {
 	defer f.mu.Unlock()
 	f.held, f.to = false, to
 	f.turn++
-	f.away, f.was, f.fault, f.dropped = time.Time{}, time.Time{}, "", 0
+	f.away, f.fault, f.dropped = time.Time{}, "", 0
 	if to.Way == Off {
 		f.queue = nil
 	}
@@ -163,7 +169,9 @@ type Status struct {
 	// connection to the collector is open.
 	On, Connected bool
 	// Away is when the collector became unreachable, or zero, and Fault is
-	// the reason, worded for an Administrator.
+	// the reason, worded for an Administrator. Both stay until a
+	// connection has lasted five seconds, so Connected can be true
+	// meanwhile.
 	Away  time.Time
 	Fault string
 	// Waiting is the number of queued lines, and Lost the number dropped
@@ -176,7 +184,44 @@ type Status struct {
 func (f *Forwarder) Status() Status {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.settle()
 	return Status{On: !f.held && f.to.Way != Off, Connected: f.connected, Away: f.away, Fault: f.fault, Waiting: len(f.queue), Lost: f.lost}
+}
+
+// lasted reports whether a connection made at up has lasted long enough to
+// count as stable.
+func (f *Forwarder) lasted(up time.Time) bool {
+	return f.now().Sub(up) >= brief
+}
+
+// settle ends the outage once the open connection is stable. Nothing calls
+// the forwarder at that moment, so each reader and each change of the
+// connection's state settles first. The caller holds the lock.
+func (f *Forwarder) settle() {
+	if f.connected && f.lasted(f.up) {
+		f.away, f.fault = time.Time{}, ""
+	}
+}
+
+// resumed is the reason shown for an outage that began before the service
+// started, until an attempt of this run gives its own.
+const resumed = "the syslog server was unreachable when the service stopped"
+
+// Resume continues an outage that began before the service started, so
+// that a restart neither ends it nor starts it again. It changes nothing
+// while forwarding is off, or once a connection is stable.
+func (f *Forwarder) Resume(began time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.held || f.to.Way == Off || f.connected && f.lasted(f.up) {
+		return
+	}
+	if f.away.IsZero() || began.Before(f.away) {
+		f.away = began
+	}
+	if f.fault == "" {
+		f.fault = resumed
+	}
 }
 
 // Failing reports whether the collector has been unreachable for at least
@@ -193,24 +238,14 @@ func (f *Forwarder) failed(turn int, err error) {
 	if turn != f.turn {
 		return
 	}
+	// A stable connection that fails starts a new outage. One that fails
+	// sooner continues the outage it was made in.
+	f.settle()
 	f.connected = false
 	if f.away.IsZero() {
 		f.away = f.now()
-		if !f.was.IsZero() {
-			f.away = f.was
-		}
 	}
 	f.fault = err.Error()
-}
-
-// stood records that the connection proved stable, so the earlier outage
-// is over.
-func (f *Forwarder) stood(turn int) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if turn == f.turn {
-		f.was = time.Time{}
-	}
 }
 
 // Run is the single sender. It sends lines as they are written until the
@@ -249,16 +284,15 @@ func (f *Forwarder) Run(ctx context.Context) {
 		// counts as refused, even if lines were written to it: it is a
 		// failed attempt like any other, with the same backoff, and the
 		// outage keeps its earlier start time.
-		refused := gone && time.Since(up) < brief
+		refused := gone && !f.lasted(up)
 		if gone {
 			hang()
 		}
 		if refused {
 			shaky = true
 			f.failed(turn, errEnded)
-		} else if gone || conn != nil && time.Since(up) >= brief {
+		} else if gone || conn != nil && f.lasted(up) {
 			shaky = false
-			f.stood(turn)
 		}
 		// The lines logged during shutdown are sent after the context is
 		// cancelled, within a short deadline.
@@ -273,12 +307,9 @@ func (f *Forwarder) Run(ctx context.Context) {
 				if conn, err = connect(context.WithoutCancel(ctx), to, f.now(), within); err != nil {
 					f.failed(turn, err)
 				} else {
-					up = time.Now()
+					up = f.now()
 					f.mu.Lock()
-					if f.was.IsZero() {
-						f.was = f.away
-					}
-					f.connected, f.live, f.away, f.fault = true, conn, time.Time{}, ""
+					f.connected, f.live, f.up = true, conn, up
 					f.mu.Unlock()
 					// A collector never sends data, so anything that ends
 					// the read means the connection closed. Wake the sender
@@ -289,6 +320,7 @@ func (f *Forwarder) Run(ctx context.Context) {
 						conn.Close()
 						f.mu.Lock()
 						if f.live == conn {
+							f.settle()
 							f.connected, f.live = false, nil
 						}
 						f.nudge()
@@ -314,7 +346,7 @@ func (f *Forwarder) Run(ctx context.Context) {
 		var timer *time.Timer
 		if !held && to.Way != Off && !sent {
 			pause = min(max(2*pause, time.Second), longest)
-			timer = time.NewTimer(pause)
+			timer = f.timer(pause)
 			again = timer.C
 		} else if !shaky {
 			pause = 0
@@ -377,7 +409,6 @@ func (f *Forwarder) drain(conn net.Conn, turn int, until time.Time) error {
 			if len(f.queue) > 0 && f.queue[0].n == next.n {
 				f.queue = f.queue[1:]
 			}
-			f.away, f.fault = time.Time{}, ""
 		}
 		f.mu.Unlock()
 	}
