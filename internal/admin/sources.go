@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/agentoranger/belvedere/internal/auth"
@@ -81,9 +80,7 @@ func (h *Handler) sourcesData(settings auth.Settings) sourcesPage {
 	if settings.LDAP.Plain {
 		usual = auth.PortLDAP
 	}
-	if settings.LDAP.Port != usual && settings.LDAP.Port != 0 {
-		page.Port = strconv.Itoa(settings.LDAP.Port)
-	}
+	page.Port = shownPort(settings.LDAP.Port, usual)
 	return page
 }
 

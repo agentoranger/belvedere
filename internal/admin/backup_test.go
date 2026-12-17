@@ -694,3 +694,34 @@ func mustRoot(t *testing.T, dir string) *os.Root {
 	t.Cleanup(func() { root.Close() })
 	return root
 }
+
+// Every page with a port field shows the port the same way and reads what
+// was typed into it the same way: an empty field is the usual port, and
+// anything that is not a port is refused.
+func TestPortFieldsAreShownAndReadTheSameWay(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		port, usual int
+		want        string
+	}{
+		{0, 636, ""}, {636, 636, ""}, {389, 636, "389"}, {389, 389, ""}, {2525, 587, "2525"}, {-1, 6514, "-1"},
+	} {
+		if got := shownPort(test.port, test.usual); got != test.want {
+			t.Errorf("shownPort(%d, %d): %q, want %q", test.port, test.usual, got, test.want)
+		}
+	}
+
+	f := setup(t)
+	session := f.signIn()
+	f.save(session, with(sshForm, "ssh_port", " "))
+	if got := f.backups.Settings().SSHPort; got != 22 {
+		t.Errorf("the SSH port saved from an empty field: %d, want 22", got)
+	}
+	f.save(session, sshForm)
+	for _, typed := range []string{"0", "ssh", "70000", "-5", "22.5"} {
+		w := f.request("POST", "/admin/backup", session, with(sshForm, "ssh_port", typed))
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "SSH port must be") || f.backups.Settings().SSHPort != 2222 {
+			t.Errorf("saving the SSH port %q: status %d, saved port %d, body %s; want 400, \"SSH port must be\" and the saved port 2222 unchanged", typed, w.Code, f.backups.Settings().SSHPort, w.Body)
+		}
+	}
+}

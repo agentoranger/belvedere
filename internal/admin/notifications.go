@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/agentoranger/belvedere/internal/email"
@@ -53,9 +52,7 @@ func (h *Handler) notificationsData(ctx context.Context, settings email.Settings
 		page.Missed = h.missed(ctx)
 	}
 	page.Authorities, page.Untrusted = h.authorities(settings.CA)
-	if settings.Port != 0 && settings.Port != email.Usual(settings.Security) {
-		page.Port = strconv.Itoa(settings.Port)
-	}
+	page.Port = shownPort(settings.Port, email.Usual(settings.Security))
 	return page
 }
 

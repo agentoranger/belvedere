@@ -175,6 +175,16 @@ func port(r *http.Request, name string) int {
 	return -1
 }
 
+// shownPort returns a port for its form field: empty for the usual port
+// of the connection and for a port that is not set, so that the field
+// holds a port only where an Administrator chose one.
+func shownPort(port, usual int) string {
+	if port == 0 || port == usual {
+		return ""
+	}
+	return strconv.Itoa(port)
+}
+
 // trusted is one CA certificate against which a server's certificate is
 // checked, and the last day of its validity.
 type trusted struct{ Subject, Until string }

@@ -3,7 +3,6 @@ package admin
 import (
 	"log/slog"
 	"net/http"
-	"strconv"
 
 	"github.com/agentoranger/belvedere/internal/audit"
 	"github.com/agentoranger/belvedere/internal/store"
@@ -53,9 +52,7 @@ func (h *Handler) auditingData(settings audit.Settings) auditingPage {
 		page.Held = page.Listing.Since.In(zone).Format(timeLayout)
 	}
 	page.Authorities, page.Untrusted = h.authorities(settings.Syslog.CA)
-	if port := settings.Syslog.Port; port != 0 && port != audit.Usual(settings.Syslog.Way) {
-		page.Port = strconv.Itoa(port)
-	}
+	page.Port = shownPort(settings.Syslog.Port, audit.Usual(settings.Syslog.Way))
 	for _, column := range audit.Columns() {
 		page.Columns = append(page.Columns, listColumn{Name: column.Name, Kind: audit.KindWords(column.Kind), Holds: audit.Holds(column.Name)})
 	}
