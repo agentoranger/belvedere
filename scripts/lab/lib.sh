@@ -9,7 +9,15 @@
 
 LAB_TAG=visitor-kiosk-lab
 LAB_ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-LAB_STATE=$LAB_ROOT/.lab
+# The lab's settings and state belong to the clone, not to one working tree.
+# A second working tree of the clone (git worktree) has neither .env.lab nor
+# .lab, and uses those of the first, so that a command run there tests that
+# tree with the same lab.
+LAB_MAIN_TREE=$LAB_ROOT
+if lab_common=$(cd "$LAB_ROOT" && git rev-parse --git-common-dir 2>/dev/null); then
+  LAB_MAIN_TREE=$(cd "$LAB_ROOT" && cd "$lab_common/.." && pwd)
+fi
+LAB_STATE=$LAB_MAIN_TREE/.lab
 LAB_KEY=$LAB_STATE/id_ed25519
 
 die() {
@@ -21,12 +29,51 @@ say() {
   printf 'lab: %s\n' "$*" >&2
 }
 
-# lab_init reads .env.lab and stops unless the API host is the one the file
-# allows and presents the certificate the file records.
+# lab_turn waits until no other harness command runs, in this working tree or
+# in another one of the clone. The commands share the builder: each puts its
+# own tree in /src and builds there with one build cache, and two at the same
+# time would replace each other's tree, and leave tests too little processor
+# time to pass. The lock is a folder that holds the process ID of its
+# command. A command that was killed leaves the folder behind, and the next
+# command takes it over.
+lab_turn() {
+  [ -z "${LAB_TURN:-}" ] || return 0
+  mkdir -p "$LAB_STATE"
+  turn_told=
+  until mkdir "$LAB_STATE/turn" 2>/dev/null; do
+    turn_holder=$(cat "$LAB_STATE/turn/pid" 2>/dev/null) || turn_holder=
+    # Moving the file away decides which of several waiting commands gets
+    # the turn of a command that is gone.
+    if [ -n "$turn_holder" ] && ! kill -0 "$turn_holder" 2>/dev/null &&
+      mv "$LAB_STATE/turn/pid" "$LAB_STATE/turn/pid.$$" 2>/dev/null; then
+      rm -f "$LAB_STATE/turn/pid.$$"
+      break
+    fi
+    [ -n "$turn_told" ] || say 'waiting for another lab command to end'
+    turn_told=1
+    sleep 2
+  done
+  echo $$ >"$LAB_STATE/turn/pid"
+  LAB_TURN=$$
+  export LAB_TURN
+  trap lab_leave EXIT
+}
+
+# lab_leave ends the turn of this command. A command that sets its own trap
+# for its exit calls it there.
+lab_leave() {
+  [ "${LAB_TURN:-}" != $$ ] || rm -rf "$LAB_STATE/turn"
+}
+
+
+# lab_init takes this command's turn, reads .env.lab and stops unless the API
+# host is the one the file allows and presents the certificate the file
+# records.
 lab_init() {
-  [ -f "$LAB_ROOT/.env.lab" ] || die ".env.lab is missing"
+  [ -f "$LAB_MAIN_TREE/.env.lab" ] || die ".env.lab is missing"
+  lab_turn
   # shellcheck disable=SC1091
-  . "$LAB_ROOT/.env.lab"
+  . "$LAB_MAIN_TREE/.env.lab"
   for name in LAB_API_URL LAB_API_HOST_ALLOWED LAB_API_FINGERPRINT LAB_TOKEN_ID \
     LAB_TOKEN_SECRET LAB_NODE LAB_STORAGE LAB_BRIDGE LAB_VMID_FIRST LAB_VMID_LAST; do
     eval "value=\${$name:-}"

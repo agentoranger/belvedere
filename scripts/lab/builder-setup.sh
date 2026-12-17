@@ -2,8 +2,30 @@
 # Runs inside the builder container, from /src: installs what scripts/check.sh
 # needs, and the newest patch release of the Go version that go.mod names.
 # Safe to run before every check: it does nothing once everything is
-# installed.
+# installed. It also makes room for the run.
 set -eu
+
+# A harness command has the builder to itself (lab_turn), so whatever is in
+# the temporary folders was left by an earlier run: a test program that is
+# stopped at its first failure, or together with its run, does not remove the
+# folders of its tests.
+find /tmp /var/tmp -mindepth 1 -maxdepth 1 ! -name 'systemd-private-*' -exec rm -rf {} +
+# The build cache keeps every version of every package it ever built, and Go
+# removes an entry only when it was not used for five days. On the builder's
+# disk that is too late after a day of many changes, so a cache that leaves
+# less room than a run needs is emptied: the next run builds everything once.
+free() {
+  df -Pm /root | awk 'NR == 2 { print $4 }'
+}
+room=2048
+if [ "$(free)" -lt "$room" ] && command -v go >/dev/null 2>&1; then
+  echo "builder: $(free) MB are free, so the build cache is emptied" >&2
+  go clean -cache
+fi
+if [ "$(free)" -lt "$room" ]; then
+  echo "builder: $(free) MB are free and a run needs $room: the builder's disk holds something that is not the harness's" >&2
+  exit 1
+fi
 
 if ! command -v shellcheck >/dev/null 2>&1 || ! command -v gcc >/dev/null 2>&1 ||
   ! command -v chromium-headless-shell >/dev/null 2>&1 || ! command -v ssh-keygen >/dev/null 2>&1; then

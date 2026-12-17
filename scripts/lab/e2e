@@ -98,6 +98,7 @@ cleanup() {
   else
     say 'the end-to-end run FAILED'
   fi
+  lab_leave
   exit "$code"
 }
 
