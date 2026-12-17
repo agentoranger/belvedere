@@ -340,7 +340,7 @@ func TestSeedSetsOnlyUnsetValues(t *testing.T) {
 	}
 }
 
-// A value counts as set from the save that sets it, not from the next start.
+// A value counts as set before it can be cleared, not from the next start.
 // A retention period that an Administrator sets and clears again while the
 // service keeps running stays cleared at the next start: the settings file
 // does not bring it back, and with it a purge that cannot be undone. The

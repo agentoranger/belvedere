@@ -150,8 +150,10 @@ type Current struct {
 	SetupDismissed bool
 	// seeded lists which of the three values from the settings file were
 	// ever set, here or from the file. None of them is read from the file
-	// again, so a value that an Administrator cleared stays empty. A value
-	// is added to the list by the write that sets it.
+	// again, so a value that an Administrator cleared stays empty. The
+	// address and the retention period are added to the list by the save
+	// that sets them, the sites before a site is removed, and at a start
+	// whatever is set.
 	seeded string
 	// fault names each site whose stored time zone this build cannot load.
 	fault error
@@ -411,23 +413,26 @@ func (l *Live) SaveSite(ctx context.Context, code, name, zone, desk string) erro
 		return Problem(fmt.Sprintf("Maximum number of sites (%d) reached.", MaxSites))
 	}
 	return l.change(ctx, func() error {
-		if err := l.store.PutSite(ctx, store.Site{Code: code, Name: name, Zone: zone, DeskMail: desk}); err != nil {
-			return err
-		}
-		// The site is stored before the list says that there has been one. A
-		// list that said so without a site would keep the settings file's
-		// sites out for good.
-		c := l.Get()
-		if c.ever(everSites) {
-			return nil
-		}
-		return l.store.PutSettings(ctx, map[string]string{keySeeded: c.everSet(everSites)})
+		return l.store.PutSite(ctx, store.Site{Code: code, Name: name, Zone: zone, DeskMail: desk})
 	})
 }
 
 // RemoveSite removes a site. Its visits stay in the record, and any that
 // are still open are closed as of now.
 func (l *Live) RemoveSite(ctx context.Context, code string, now time.Time) error {
+	// The list learns that there has been a site before the last one can go,
+	// so that the settings file does not bring its sites back at the next
+	// start. It is a write of its own, made while there is a site: what it
+	// says is true whether or not the removal then succeeds, and the settings
+	// are read again after it, so that no later save writes an older list.
+	if c := l.Get(); len(c.Sites) > 0 && !c.ever(everSites) {
+		err := l.change(ctx, func() error {
+			return l.store.PutSettings(ctx, map[string]string{keySeeded: l.Get().everSet(everSites)})
+		})
+		if err != nil {
+			return err
+		}
+	}
 	return l.change(ctx, func() error {
 		err := l.store.RemoveSite(ctx, code, now)
 		if errors.Is(err, store.ErrInUse) {
@@ -651,9 +656,11 @@ func (l *Live) Seed(ctx context.Context, getenv func(string) string) (took []str
 			errs = append(errs, err)
 		}
 	}
-	// Every save adds its value to the list. A value that is set and not on
-	// the list came with a database that an earlier release wrote, which
-	// added it only at a start: it is added here, while it is still set.
+	// Whatever is set at a start is on the list from here on. The sites are
+	// added here, or before the first removal of a site if that comes first.
+	// An address or a retention period that is set and not on the list came
+	// with a database that an earlier release wrote, which added them only
+	// at a start.
 	c = l.Get()
 	var set []string
 	if len(c.Sites) > 0 {
