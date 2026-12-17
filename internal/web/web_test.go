@@ -217,6 +217,82 @@ func TestRequestLogRecordsRouteNotURL(t *testing.T) {
 	}
 }
 
+// A handler that panics is answered with 500 and still gets its request
+// line: at error level, with the route, what the handler noted before, the
+// panic and its stack. Without the line, a fault in a route has no route,
+// no request id and no error in the log.
+func TestRequestLogRecordsPanicOfHandler(t *testing.T) {
+	t.Parallel()
+	var out strings.Builder
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /admin/visits", func(_ http.ResponseWriter, r *http.Request) {
+		Note(r.Context(), slog.String("admin", "admin@example.com"))
+		panic(errors.New("the visits could not be listed"))
+	})
+	mux.HandleFunc("GET /admin/export", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "the first row\n")
+		panic("no second row")
+	})
+	mux.HandleFunc("GET /admin/stream", func(http.ResponseWriter, *http.Request) {
+		panic(http.ErrAbortHandler)
+	})
+	handler := Stack(slog.New(slog.NewJSONHandler(&out, nil)), nil, mux)
+	// serve returns the response, the panic that left the middleware, and
+	// the request's log line.
+	serve := func(path string) (*httptest.ResponseRecorder, any, map[string]any) {
+		t.Helper()
+		out.Reset()
+		rec := httptest.NewRecorder()
+		var left any
+		func() {
+			defer func() { left = recover() }()
+			handler.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		}()
+		var line map[string]any
+		if out.Len() > 0 {
+			if err := json.Unmarshal([]byte(out.String()), &line); err != nil {
+				t.Fatalf("the log of GET %s is not one JSON line: %v: %s", path, err, out.String())
+			}
+		}
+		return rec, left, line
+	}
+
+	rec, left, line := serve("/admin/visits?q=Jane+Doe")
+	if left != nil || rec.Code != http.StatusInternalServerError || rec.Header().Get("Content-Security-Policy") == "" {
+		t.Errorf("a handler that panics before it responds: panic %v left the middleware, status %d, headers %v; want no panic, status 500 and the security headers",
+			left, rec.Code, rec.Header())
+	}
+	stack, _ := line["stack"].(string)
+	if line["level"] != "ERROR" || line["route"] != "GET /admin/visits" || line["status"] != float64(500) ||
+		line["admin"] != "admin@example.com" || line["panic"] != "the visits could not be listed" ||
+		!strings.Contains(stack, "TestRequestLogRecordsPanicOfHandler") {
+		t.Errorf("the log line is %v, want level ERROR, the route GET /admin/visits, the status 500, the admin attribute, the panic and a stack that names the handler", line)
+	}
+	if strings.Contains(out.String(), "Jane") {
+		t.Errorf("the log contains the query string: %s", out.String())
+	}
+
+	// A response that has started cannot become an error response. Its
+	// connection is closed, which is what net/http does with this panic, so
+	// that the client does not take the part for the whole.
+	rec, left, line = serve("/admin/export")
+	if left != http.ErrAbortHandler || rec.Body.String() != "the first row\n" {
+		t.Errorf("a handler that panics after it began to respond: panic %v left the middleware, body %q; want http.ErrAbortHandler and only what the handler wrote",
+			left, rec.Body.String())
+	}
+	if line["level"] != "ERROR" || line["route"] != "GET /admin/export" || line["status"] != float64(200) || line["panic"] != "no second row" {
+		t.Errorf("the log line is %v, want level ERROR, the route GET /admin/export, the status 200 that was sent, and the panic", line)
+	}
+
+	// A handler that ends its response on purpose is none of the log's
+	// business: the panic passes through as it is.
+	rec, left, line = serve("/admin/stream")
+	if left != http.ErrAbortHandler || rec.Body.Len() != 0 || line != nil {
+		t.Errorf("a handler that aborts its response: panic %v left the middleware, body %q, log line %v; want http.ErrAbortHandler, no body and no line",
+			left, rec.Body.String(), line)
+	}
+}
+
 func TestRequestBodyOverLimitIsRejected(t *testing.T) {
 	t.Parallel()
 	read := func(w http.ResponseWriter, r *http.Request) {

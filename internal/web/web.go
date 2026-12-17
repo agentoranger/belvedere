@@ -11,10 +11,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -112,6 +114,14 @@ func (s *status) Unwrap() http.ResponseWriter {
 // logRequests writes one log line per request. It logs the matched route
 // pattern, never the URL, because a search query contains what an admin
 // typed, which can be a visitor's name.
+//
+// A handler that panics gets its line as well, at error level, with the
+// panic and its stack. Left to net/http, the panic would be a warning in
+// free text with no route, no request id and no kiosk or user, and the
+// client would get no response. The request is answered with 500. A
+// response that had already started cannot be turned into an error, so its
+// connection is closed, as net/http closes it: the client must not take
+// half of an export for all of it.
 func logRequests(logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -119,29 +129,46 @@ func logRequests(logger *slog.Logger, next http.Handler) http.Handler {
 		id := rand.Text()[:12]
 		sw := &status{ResponseWriter: w}
 		r = r.WithContext(context.WithValue(r.Context(), notedKey{}, n))
+		defer func() {
+			fault := recover()
+			if fault == http.ErrAbortHandler {
+				// A handler ends its own response this way on purpose, and
+				// net/http expects to see it.
+				panic(fault)
+			}
+			started := sw.code != 0
+			if fault != nil && !started {
+				http.Error(sw, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			}
+			if sw.code == 0 {
+				sw.code = http.StatusOK
+			}
+			level := slog.LevelInfo
+			switch {
+			case fault != nil || sw.code >= 500:
+				level = slog.LevelError
+			case r.Pattern == HealthPattern && sw.code == http.StatusOK:
+				// Every idle kiosk polls twice a minute.
+				level = slog.LevelDebug
+			}
+			attrs := []slog.Attr{
+				slog.String("request", id),
+				slog.String("route", r.Pattern),
+				slog.Int("status", sw.code),
+				slog.Duration("duration", time.Since(start)),
+			}
+			n.mu.Lock()
+			attrs = append(attrs, n.attrs...)
+			n.mu.Unlock()
+			if fault != nil {
+				attrs = append(attrs, slog.String("panic", fmt.Sprint(fault)), slog.String("stack", string(debug.Stack())))
+			}
+			logger.LogAttrs(r.Context(), level, "request", attrs...)
+			if fault != nil && started {
+				panic(http.ErrAbortHandler)
+			}
+		}()
 		next.ServeHTTP(sw, r)
-
-		if sw.code == 0 {
-			sw.code = http.StatusOK
-		}
-		level := slog.LevelInfo
-		switch {
-		case sw.code >= 500:
-			level = slog.LevelError
-		case r.Pattern == HealthPattern && sw.code == http.StatusOK:
-			// Every idle kiosk polls twice a minute.
-			level = slog.LevelDebug
-		}
-		attrs := []slog.Attr{
-			slog.String("request", id),
-			slog.String("route", r.Pattern),
-			slog.Int("status", sw.code),
-			slog.Duration("duration", time.Since(start)),
-		}
-		n.mu.Lock()
-		attrs = append(attrs, n.attrs...)
-		n.mu.Unlock()
-		logger.LogAttrs(r.Context(), level, "request", attrs...)
 	})
 }
 
