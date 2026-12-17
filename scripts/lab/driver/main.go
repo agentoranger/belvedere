@@ -306,7 +306,11 @@ func noted(person, kind, guest string) oidctest.Activity {
 		}
 		return false
 	}, func() string {
-		return fmt.Sprintf("no Teams notification of type %s for %s arrived within 2 minutes", kind, person)
+		about := ""
+		if guest != "" {
+			about = " about the guest " + guest
+		}
+		return fmt.Sprintf("no Teams notification of type %s for %s%s arrived within 2 minutes", kind, person, about)
 	})
 	return found
 }
@@ -830,10 +834,10 @@ func play(scene, kiosk string, args []string) {
 		// The first sign-in of a new installation: a wrong password is
 		// refused, and so is the default password once it was changed.
 		p := admin.stay().post("/admin/login", url.Values{"name": {firstAccount}, "password": {"not the password"}})
-		want(p.StatusCode == http.StatusUnauthorized, "sign-in as the first account with a wrong password: status %d, want 401", p.StatusCode)
+		want(p.StatusCode == http.StatusUnauthorized, "sign-in as the first account with a wrong password: status %d, want 401; body: %s", p.StatusCode, p.body)
 		admin.signIn()
 		p = admin.stay().post("/admin/login", url.Values{"name": {firstAccount}, "password": {defaultPassword}})
-		want(p.StatusCode == http.StatusUnauthorized, "sign-in with the default password after it was changed: status %d, want 401", p.StatusCode)
+		want(p.StatusCode == http.StatusUnauthorized, "sign-in with the default password after it was changed: status %d, want 401; body: %s", p.StatusCode, p.body)
 		p = admin.get("/admin/account")
 		want(strings.Contains(p.body, `class="qr"`) && strings.Contains(p.body, `class="key"`), "the account page does not show the QR code and the key for setting up a second factor:\n%s", p.body)
 		admin.until(time.Minute, "no default_password alert", func(h health) bool { return !slices.Contains(h.Alerts, "default_password") })
@@ -1034,9 +1038,9 @@ func first(admin, tablet *browser, kiosk, target string) {
 	want(p.StatusCode == http.StatusOK, "assigning the site ANNEX to the Host: status %d, want 200; body: %s", p.StatusCode, p.body)
 	host := newBrowser(kiosk, false)
 	p = host.post("/admin/login", url.Values{"name": {adHost}, "password": {"not the password"}})
-	want(p.StatusCode == http.StatusUnauthorized, "sign-in as the directory Host with a wrong password: status %d, want 401", p.StatusCode)
+	want(p.StatusCode == http.StatusUnauthorized, "sign-in as the directory Host with a wrong password: status %d, want 401; body: %s", p.StatusCode, p.body)
 	p = host.post("/admin/login", url.Values{"name": {"nora"}, "password": {state("directory-password")}})
-	want(p.StatusCode == http.StatusUnauthorized, "sign-in as a directory user who is in neither sign-in group: status %d, want 401", p.StatusCode)
+	want(p.StatusCode == http.StatusUnauthorized, "sign-in as a directory user who is in neither sign-in group: status %d, want 401; body: %s", p.StatusCode, p.body)
 	p = host.post("/admin/login", url.Values{"name": {adHost}, "password": {state("directory-password")}})
 	want(p.StatusCode == http.StatusSeeOther, "sign-in as the directory Host: status %d, want 303; body: %s", p.StatusCode, p.body)
 	p = host.get("/admin/visits?q=Lovelace")
@@ -1364,7 +1368,11 @@ func notices(admin *browser, kiosk string) {
 // restore uploads the snapshot from the backup target to a newly built
 // kiosk, and checks that the first kiosk's record is in it.
 func restore(admin *browser, kiosk, file string) {
-	h := admin.until(time.Minute, "a status that is not empty", func(h health) bool { return h.Status != "" })
+	// A kiosk that nobody has signed in to yet answers, and reports the
+	// default password of its first account, so its status is "degraded".
+	h := admin.until(time.Minute, "the status of a new installation (\"degraded\", with the alert default_password)", func(h health) bool {
+		return h.Status == "degraded" && slices.Contains(h.Alerts, "default_password")
+	})
 	want(h.NDA == 0, "the new kiosk has a published agreement before the restore: %+v, want nda 0", h)
 	admin.signIn()
 
