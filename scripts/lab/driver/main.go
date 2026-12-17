@@ -185,7 +185,9 @@ func idp() {
 		return uploaded
 	}
 	provider.Groups = map[string][]oidctest.Member{
-		entraAdmins: {oidctest.Person(entraAdmin, "Lab Admin")},
+		// Pat's administrative account is not synchronized from Active
+		// Directory. Its name here is the address of the account there.
+		entraAdmins: {oidctest.Person(entraAdmin, "Lab Admin"), oidctest.Person(adApart+"@lab.test", adApartIs)},
 		// Hal is in Active Directory too, under the same user principal name.
 		entraHosts: {oidctest.Person(adHost+"@lab.test", adHostIs)},
 		// One of the site's people is in both directories; one is only here.
@@ -222,6 +224,8 @@ const (
 	adAdmin   = "ann"
 	adHost    = "hal"
 	adHostIs  = "Hal Host"
+	adApart   = "pat_admin"
+	adApartIs = "Pat Admin"
 	adGuestOf = "Grace Hopper"
 )
 
@@ -237,6 +241,11 @@ func directory() {
 	person := func(account, name string, groups ...string) ldaptest.Entry {
 		return ldaptest.User("CN="+name+",OU=People,"+adBase, account, name, password, groups...)
 	}
+	// An administrative account that the organization keeps separately in
+	// each directory: its user principal name is in the forest's own domain,
+	// and its address is the name of the account in Entra ID.
+	apart := person(adApart, adApartIs, adStaff)
+	apart.Attributes["userprincipalname"] = []string{adApart + "@corp.lab.test"}
 	ldaptest.Serve(listener,
 		ldaptest.User(adReader, "svc-visitor", "The reader", state("reader-password")),
 		ldaptest.Group(adAdmins), ldaptest.Group(adHosts), ldaptest.Group(adStaff, adAdmins), ldaptest.Group(adDesk, adHosts),
@@ -246,6 +255,7 @@ func directory() {
 		person("katherine", "Katherine Johnson", adCrew),
 		person(adAdmin, "Ann Admin", adStaff),
 		person(adHost, adHostIs, adDesk),
+		apart,
 		person("grace", adGuestOf, adDesk),
 		person("nora", "Nora Nobody"),
 	)
@@ -768,6 +778,17 @@ func find(body, pattern, what string) []string {
 	return m
 }
 
+// userRows returns the rows of the Users page's table that show a name.
+func userRows(body, name string) []string {
+	var rows []string
+	for _, row := range strings.Split(body, "<tr>") {
+		if strings.Contains(row, "<strong>"+name+"</strong>") {
+			rows = append(rows, row)
+		}
+	}
+	return rows
+}
+
 // head reads the chain head from the Verify page.
 func head(body string) (seq int64, hash string) {
 	m := find(body, `<dt>Sequence number</dt><dd><code>(\d+)</code></dd>\s*<dt>Hash</dt><dd><code id="head">([0-9a-f]{64})</code>`, "the chain head (sequence number and hash)")
@@ -1206,8 +1227,8 @@ func sources(admin *browser, kiosk string) {
 	// Both directories are read. The site's people are the members of its
 	// two groups, and a person in both counts once.
 	p = admin.post("/admin/sources", form)
-	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Settings saved. Connected to Entra ID. Found in the groups: Administrators 1, Hosts 1. "+
-		"Connected to Active Directory. Found under the Base DN: Administrators 1, Hosts 2. Suggestion group members: LAB 3."),
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Settings saved. Connected to Entra ID. Found in the groups: Administrators 2, Hosts 1. "+
+		"Connected to Active Directory. Found under the Base DN: Administrators 2, Hosts 2. Suggestion group members: LAB 3."),
 		"saving the sign-in sources with both directories on: status %d, want 200 with the connection summary of Entra ID and Active Directory; body: %s", p.StatusCode, p.body)
 	want(!strings.Contains(p.body, state("reader-password")), "the response to saving the sign-in sources contains the password of the directory service account")
 	admin.until(time.Minute, "no directory_failed alert", func(h health) bool { return !slices.Contains(h.Alerts, "directory_failed") })
@@ -1221,12 +1242,32 @@ func sources(admin *browser, kiosk string) {
 	want(strings.Count(p.body, "<strong>"+adHostIs+"</strong>") == 1 && strings.Contains(p.body, "<span>Active Directory, Entra ID</span>"),
 		"the list of users does not show the Host who is in both directories as one account with the sources \"Active Directory, Entra ID\":\n%s", p.body)
 
+	// The administrative account that is kept separately in each directory
+	// has no security identifier and no user principal name in common. The
+	// address of the one is the name of the other, and that links the two.
+	rows := userRows(p.body, adApartIs)
+	want(len(rows) == 1 && strings.Contains(rows[0], "<span>Active Directory, Entra ID</span>") && strings.Contains(rows[0], `value="unlink"`),
+		"the list of users does not show the administrative account of both directories as one account with an Unlink button:\n%s", p.body)
+	// An Administrator unlinks the two, a sync leaves them unlinked, and a
+	// relink makes them one account again.
+	p = admin.post("/admin/users/"+find(rows[0], `action="/admin/users/(\d+)"`, "the form of the administrative account")[1], url.Values{"action": {"unlink"}})
+	want(p.StatusCode == http.StatusOK && len(userRows(p.body, adApartIs)) == 2 && strings.Contains(p.body, "Entra ID account of "+adApartIs+" unlinked."),
+		"unlinking the administrative account: status %d, want 200, the notice and two accounts; body: %s", p.StatusCode, p.body)
+	p = admin.post("/admin/users", url.Values{"action": {"sync"}})
+	rows = userRows(p.body, adApartIs)
+	unlinked := slices.IndexFunc(rows, func(row string) bool { return strings.Contains(row, `value="relink"`) })
+	want(p.StatusCode == http.StatusOK && len(rows) == 2 && unlinked >= 0,
+		"a directory sync after the unlink: status %d, want 200 and still two accounts, one of them with a Relink button; body: %s", p.StatusCode, p.body)
+	p = admin.post("/admin/users/"+find(rows[unlinked], `action="/admin/users/(\d+)"`, "the form of the unlinked account")[1], url.Values{"action": {"relink"}})
+	want(p.StatusCode == http.StatusOK && len(userRows(p.body, adApartIs)) == 1 && strings.Contains(p.body, "Accounts of "+adApartIs+" linked."),
+		"relinking the administrative account: status %d, want 200, the notice and one account; body: %s", p.StatusCode, p.body)
+
 	// An Administrator from the directory, through a nested group.
 	directoryAdmin := newBrowser(kiosk, true)
 	p = directoryAdmin.post("/admin/login", url.Values{"name": {adAdmin}, "password": {state("directory-password")}})
 	want(p.StatusCode == http.StatusOK && p.Request.URL.Path == "/admin/" && strings.Contains(p.body, `href="/admin/users"`),
 		"sign-in as the directory Administrator ended at %s with status %d, want /admin/ with 200 and a link to /admin/users; body: %s", p.Request.URL, p.StatusCode, p.body)
-	say("sign-in through Entra ID and through Active Directory is turned on, and an Administrator signed in through Active Directory over LDAPS")
+	say("sign-in through Entra ID and through Active Directory is turned on, an administrative account kept separately in each directory is one account, was unlinked and relinked, and an Administrator signed in through Active Directory over LDAPS")
 }
 
 // notices tests who is notified of what, through both email channels.
