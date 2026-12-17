@@ -150,13 +150,37 @@ type Current struct {
 	SetupDismissed bool
 	// seeded lists which of the three values from the settings file were
 	// ever set, here or from the file. None of them is read from the file
-	// again, so a value that an Administrator cleared stays empty.
+	// again, so a value that an Administrator cleared stays empty. A value
+	// is added to the list by the write that sets it.
 	seeded string
 	// fault names each site whose stored time zone this build cannot load.
 	fault error
 	// Look names the stylesheets for this build and this theme. It changes
 	// whenever any setting here that a page displays changes.
 	Look string
+}
+
+// The names under which the seeded list holds the three values.
+const (
+	everSites     = "sites"
+	everAddress   = "address"
+	everRetention = "retention"
+)
+
+// ever reports whether the named value was ever set.
+func (c *Current) ever(name string) bool {
+	return strings.Contains(c.seeded, name)
+}
+
+// everSet returns the seeded list with the given names added to it.
+func (c *Current) everSet(names ...string) string {
+	seeded := c.seeded
+	for _, name := range names {
+		if !strings.Contains(seeded, name) {
+			seeded = strings.TrimSpace(seeded + " " + name)
+		}
+	}
+	return seeded
 }
 
 // Site returns the site with the given code.
@@ -387,7 +411,17 @@ func (l *Live) SaveSite(ctx context.Context, code, name, zone, desk string) erro
 		return Problem(fmt.Sprintf("Maximum number of sites (%d) reached.", MaxSites))
 	}
 	return l.change(ctx, func() error {
-		return l.store.PutSite(ctx, store.Site{Code: code, Name: name, Zone: zone, DeskMail: desk})
+		if err := l.store.PutSite(ctx, store.Site{Code: code, Name: name, Zone: zone, DeskMail: desk}); err != nil {
+			return err
+		}
+		// The site is stored before the list says that there has been one. A
+		// list that said so without a site would keep the settings file's
+		// sites out for good.
+		c := l.Get()
+		if c.ever(everSites) {
+			return nil
+		}
+		return l.store.PutSettings(ctx, map[string]string{keySeeded: c.everSet(everSites)})
 	})
 }
 
@@ -425,7 +459,20 @@ func (l *Live) SaveGeneral(ctx context.Context, organization, address, retention
 		}
 	}
 	return l.change(ctx, func() error {
-		return l.store.PutSettings(ctx, map[string]string{keyOrganization: organization, keyAddress: address, keyRetention: retention})
+		// A value that is set here is added to the list in the same write, so
+		// that the list is never behind: a retention period that is set and
+		// then cleared before the next start must not come back from the
+		// settings file, because the purge that follows cannot be undone.
+		var set []string
+		if address != "" {
+			set = append(set, everAddress)
+		}
+		if retention != "" {
+			set = append(set, everRetention)
+		}
+		return l.store.PutSettings(ctx, map[string]string{
+			keyOrganization: organization, keyAddress: address, keyRetention: retention, keySeeded: l.Get().everSet(set...),
+		})
 	})
 }
 
@@ -567,8 +614,7 @@ func upper(p web.Palette) web.Palette {
 // values it could not apply; those errors do not stop the start.
 func (l *Live) Seed(ctx context.Context, getenv func(string) string) (took []string, errs []error) {
 	c := l.Get()
-	ever := func(name string) bool { return strings.Contains(c.seeded, name) }
-	if raw := strings.TrimSpace(getenv("VISITOR_SITES")); raw != "" && len(c.Sites) == 0 && !ever("sites") {
+	if raw := strings.TrimSpace(getenv("VISITOR_SITES")); raw != "" && len(c.Sites) == 0 && !c.ever(everSites) {
 		for _, part := range strings.Split(raw, ",") {
 			code, zone, _ := strings.Cut(strings.TrimSpace(part), "=")
 			if err := l.SaveSite(ctx, code, "", zone, ""); err != nil {
@@ -582,7 +628,7 @@ func (l *Live) Seed(ctx context.Context, getenv func(string) string) (took []str
 	address, retention := "", ""
 	if c.Address != nil {
 		address = c.Address.String()
-	} else if raw := strings.TrimSpace(getenv("VISITOR_BASE_URL")); raw != "" && !ever("address") {
+	} else if raw := strings.TrimSpace(getenv("VISITOR_BASE_URL")); raw != "" && !c.ever(everAddress) {
 		if _, err := parseAddress(raw); err != nil {
 			errs = append(errs, fmt.Errorf("VISITOR_BASE_URL: %w", err))
 		} else {
@@ -592,7 +638,7 @@ func (l *Live) Seed(ctx context.Context, getenv func(string) string) (took []str
 	}
 	if c.Retention > 0 {
 		retention = strconv.Itoa(c.RetentionDays())
-	} else if raw := strings.TrimSpace(getenv("VISITOR_RETENTION_DAYS")); raw != "" && !ever("retention") {
+	} else if raw := strings.TrimSpace(getenv("VISITOR_RETENTION_DAYS")); raw != "" && !c.ever(everRetention) {
 		if _, err := parseRetention(raw); err != nil {
 			errs = append(errs, fmt.Errorf("VISITOR_RETENTION_DAYS: %w", err))
 		} else {
@@ -605,17 +651,21 @@ func (l *Live) Seed(ctx context.Context, getenv func(string) string) (took []str
 			errs = append(errs, err)
 		}
 	}
+	// Every save adds its value to the list. A value that is set and not on
+	// the list came with a database that an earlier release wrote, which
+	// added it only at a start: it is added here, while it is still set.
 	c = l.Get()
-	seeded := c.seeded
-	for _, s := range []struct {
-		name string
-		set  bool
-	}{{"sites", len(c.Sites) > 0}, {"address", c.Address != nil}, {"retention", c.Retention > 0}} {
-		if s.set && !ever(s.name) {
-			seeded = strings.TrimSpace(seeded + " " + s.name)
-		}
+	var set []string
+	if len(c.Sites) > 0 {
+		set = append(set, everSites)
 	}
-	if seeded != c.seeded {
+	if c.Address != nil {
+		set = append(set, everAddress)
+	}
+	if c.Retention > 0 {
+		set = append(set, everRetention)
+	}
+	if seeded := c.everSet(set...); seeded != c.seeded {
 		err := l.change(ctx, func() error {
 			return l.store.PutSettings(ctx, map[string]string{keySeeded: seeded})
 		})

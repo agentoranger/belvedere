@@ -340,6 +340,65 @@ func TestSeedSetsOnlyUnsetValues(t *testing.T) {
 	}
 }
 
+// A value counts as set from the save that sets it, not from the next start.
+// A retention period that an Administrator sets and clears again while the
+// service keeps running stays cleared at the next start: the settings file
+// does not bring it back, and with it a purge that cannot be undone. The
+// same holds for the public address and for the sites.
+func TestValueSetAndClearedBetweenStartsIsNotSeeded(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	file := func(key string) string {
+		return map[string]string{
+			"VISITOR_SITES":          "LAX=America/Los_Angeles",
+			"VISITOR_BASE_URL":       "https://visitor.example.com",
+			"VISITOR_RETENTION_DAYS": "30",
+		}[key]
+	}
+	live, db := load(t)
+	// The start before the settings file had any of the three values.
+	if took, wrong := live.Seed(ctx, func(string) string { return "" }); len(took) != 0 || len(wrong) != 0 {
+		t.Fatalf("Seed without any values: applied %v, errors %v, want neither", took, wrong)
+	}
+	if err := live.SaveGeneral(ctx, "", "https://kiosk.example.com", "90"); err != nil {
+		t.Fatal(err)
+	}
+	if err := live.SaveGeneral(ctx, "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := live.SaveSite(ctx, "NYC", "", "America/New_York", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := live.RemoveSite(ctx, "NYC", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// The next start reads the same database, and a settings file that has
+	// all three values.
+	next, err := Load(ctx, db, "v1.2.3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	took, wrong := next.Seed(ctx, file)
+	if now := next.Get(); len(took) != 0 || len(wrong) != 0 || len(now.Sites) != 0 || now.Address != nil || now.Retention != 0 {
+		t.Errorf("Seed at the start after each value was set and cleared: applied %v, errors %v, settings %+v; want nothing applied, and no site, no address and no retention period", took, wrong, now)
+	}
+
+	// A save that is rejected sets nothing, so the file's value still
+	// applies at the next start.
+	live, db = load(t)
+	var problem Problem
+	if err := live.SaveGeneral(ctx, "", "", "0"); !errors.As(err, &problem) {
+		t.Fatalf("SaveGeneral with a retention period of 0 days: error %v, want a Problem", err)
+	}
+	if next, err = Load(ctx, db, "v1.2.3"); err != nil {
+		t.Fatal(err)
+	}
+	took, wrong = next.Seed(ctx, file)
+	if now := next.Get(); len(took) != 3 || len(wrong) != 0 || len(now.Sites) != 1 || now.Address == nil || now.RetentionDays() != 30 {
+		t.Errorf("Seed at the start after a rejected save: applied %v, errors %v, settings %+v; want the site, the public address and the retention period of the file applied", took, wrong, now)
+	}
+}
+
 // The heading above the agreement is the default until an Administrator
 // enters another, and an empty value restores the default. The heading is
 // part of what the tablets show.
