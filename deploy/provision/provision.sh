@@ -45,12 +45,15 @@ changed() {
 }
 
 # put SOURCE TARGET OWNER:GROUP MODE: installs a file unless the target
-# already has the same content, owner and mode.
+# already has the same content, owner and mode. The file is written under a
+# name beside the target and renamed, so that a run cut short leaves the
+# target as it was or whole, never a part of it.
 put() {
   if cmp -s "$1" "$2" && [ "$(stat -c '%U:%G %a' "$2")" = "$3 ${4#0}" ]; then
     return 0
   fi
-  install -o "${3%:*}" -g "${3#*:}" -m "$4" "$1" "$2"
+  install -o "${3%:*}" -g "${3#*:}" -m "$4" "$1" "$2.new"
+  mv -f "$2.new" "$2"
   changed "installed $2"
 }
 
@@ -214,8 +217,11 @@ else
     cat "$scratch" >&2
     die 'no certificate could be made'
   }
-  put "$made/cert.pem" /etc/visitor/tls/cert.pem root:caddy 0640
+  # The key first: this branch is chosen by the absence of a certificate,
+  # so a run cut short between the two files is followed by a run that
+  # makes a new pair, not by one that finds a certificate without its key.
   put "$made/key.pem" /etc/visitor/tls/key.pem root:caddy 0640
+  put "$made/cert.pem" /etc/visitor/tls/cert.pem root:caddy 0640
   rm -rf "$made"
 fi
 certificate_changed=$((changes - before))
