@@ -197,7 +197,7 @@ Notes:
 - Column headings, list views and read permissions belong to SharePoint and can be changed there. The internal column names in the script above are the names Belvedere writes to, and must not change.
 - Belvedere rewrites an item's state, end time and details-purged flag whenever the visit changes; manual changes to these three columns are overwritten. The other columns are written once.
 - Belvedere never deletes items from the list. A retention policy or retention label of the tenant determines how long an item is kept.
-- Visits from before the visitor log was enabled are not written. The CSV export on the Visits page includes them, in a file that SharePoint can import into the same list.
+- Visits from before the visitor log was enabled are not written. The CSV export on the Visits page includes them. Its column headings are not the list's internal column names, and importing the file into the list has not been tested.
 - While SharePoint rejects visits, a banner on every Administrator's page reports the failure, the Auditing page shows since when no visit was written and the last error returned by Microsoft, and visits remain pending in order. **Verify list** on the same page checks the list again, for example after a column was added or the list was recreated under the same name.
 
 ## One person, one account
