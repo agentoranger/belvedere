@@ -571,7 +571,12 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 				return nil
 			}
 			directory = now.Add(24 * time.Hour)
-			_, err := readDirectory(ctx)
+			found, err := readDirectory(ctx)
+			// Accounts that a sync links or unlinks lose sessions, and
+			// nobody is at a page to be told of it.
+			if found.Joined > 0 || found.Unlinked > 0 {
+				logger.InfoContext(ctx, "directory sync", slog.Int("joined_users", found.Joined), slog.Int("unlinked_users", found.Unlinked))
+			}
 			if err != nil {
 				directory = now.Add(time.Hour)
 			}

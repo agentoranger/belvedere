@@ -222,7 +222,7 @@ Each directory still assigns the role for its own sign-ins. Add the user's accou
 
 To separate two accounts that were linked by a name, select **Unlink** on the Users page. The Entra ID account is then listed as a separate user with no sites assigned, and its sessions end. The Active Directory account keeps the sites and two-factor authentication. Belvedere does not link an unlinked account by a name again. To link it again, select **Relink** on its row. Unlink is not available for accounts that a security identifier links.
 
-Belvedere unlinks two accounts itself if a name linked them and the security identifiers show that they are different accounts: for example, if the first sign-in through Entra ID returns an `onprem_sid` claim that is not the security identifier of the linked Active Directory account. The sync result and the log report it.
+Belvedere unlinks two accounts itself if a name linked them and the security identifiers show that they are different accounts: for example, if the first sign-in through Entra ID returns an `onprem_sid` claim that is not the security identifier of the linked Active Directory account. The log reports it, and so does the result of a sync that is started on a page.
 
 ## Renewing the certificate
 

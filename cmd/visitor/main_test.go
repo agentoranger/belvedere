@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -657,9 +658,11 @@ type scheduled struct {
 	logs    *safeBuilder
 	jobs    []sched.Job
 	// snapshot and directory are the errors that the next backup and the
-	// next read of the directories end with. reads counts those reads.
+	// next read of the directories end with. reads counts those reads, and
+	// found is what the next one reports.
 	snapshot, directory error
 	reads               int
+	found               admin.Directory
 }
 
 func newScheduled(t *testing.T) *scheduled {
@@ -698,7 +701,7 @@ func newScheduled(t *testing.T) *scheduled {
 	}
 	read := func(context.Context) (admin.Directory, error) {
 		s.reads++
-		return admin.Directory{}, s.directory
+		return s.found, s.directory
 	}
 	// The jobs that belong to the notifications, to log forwarding and to
 	// the SharePoint visitor log are those services' own methods, and no
@@ -912,6 +915,19 @@ func TestJobsLogChainHeadAndReadDirectoriesOnceADay(t *testing.T) {
 		s.directory = step.fails
 		if err := s.run(reading, now.Add(step.after)); err != step.fails || s.reads != step.reads {
 			t.Errorf("the job %q run %v after its first run: error %v, %d reads of the directories so far; want the error %v and %d reads", reading, step.after, err, s.reads, step.fails, step.reads)
+		}
+	}
+	// A sync that linked or unlinked accounts says so in the log, because
+	// those accounts lost sessions. A sync that changed neither logs
+	// nothing.
+	if strings.Contains(s.logs.String(), `"msg":"directory sync"`) {
+		t.Errorf("the log after syncs that linked and unlinked nobody contains a directory sync line: %s", s.logs)
+	}
+	for at, found := range []admin.Directory{{Joined: 2}, {Unlinked: 3}} {
+		s.found = found
+		want := fmt.Sprintf(`"msg":"directory sync","joined_users":%d,"unlinked_users":%d`, found.Joined, found.Unlinked)
+		if err := s.run(reading, now.Add(time.Duration(73+24*at)*time.Hour)); err != nil || !strings.Contains(s.logs.String(), want) {
+			t.Errorf("the sync that reports %+v: error %v, want the log to contain %s: %s", found, err, want, s.logs)
 		}
 	}
 }
