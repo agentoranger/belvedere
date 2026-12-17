@@ -98,7 +98,7 @@ func build(t *testing.T, nda bool) *fixture {
 	mux := http.NewServeMux()
 	h.Register(mux)
 	mux.Handle(web.StaticPattern, web.Static(version, static))
-	mux.Handle(web.LookPattern, web.Styles(static, func() (string, string) { now := live.Get(); return now.Look, now.CSS() }))
+	mux.Handle(web.LookPattern, web.Styles(static, func() (string, string, string) { now := live.Get(); return now.Look, now.CSS(), now.Theme.Samples() }))
 	mux.Handle(web.HealthPattern, web.Health{Version: version, Alerts: &web.Alerts{}, Writable: s.Writable, NDA: s.CurrentNDAID, Look: func() string { return live.Get().Look }})
 	f.handler = web.Stack(slog.New(slog.NewJSONHandler(f.logs, nil)), nil, mux)
 

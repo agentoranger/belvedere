@@ -203,7 +203,6 @@ func TestThemeCSS(t *testing.T) {
 	for _, want := range []string{
 		":root{color-scheme:light;--ink:#122B49;--accent:#265DFA;--surface:#FFFFFF;",
 		"@media (prefers-color-scheme:dark){:root{color-scheme:dark;--ink:#F4F7FB;--accent:#7EA2FF;--surface:#0F1B2D;",
-		".look-light{color-scheme:light;", ".look-dark{color-scheme:dark;",
 		"--corner:10px;", "--desk-ink:currentColor;--desk-accent:var(--accent);--desk-tint:0.15;",
 		// A field's border and muted text are mixed no further than their
 		// contrast minimums require. On white, the border is the surface
@@ -215,6 +214,11 @@ func TestThemeCSS(t *testing.T) {
 		if !strings.Contains(auto, want) {
 			t.Errorf("the stylesheet lacks %s:\n%s", want, auto)
 		}
+	}
+	// The two classes that apply one palette to a box, whatever the mode,
+	// are rules of their own: only the staff pages' stylesheet gets them.
+	if samples := theme.Samples(); !strings.HasPrefix(samples, ".look-light{color-scheme:light;--ink:#122B49;") || !strings.Contains(samples, "}.look-dark{color-scheme:dark;--ink:#F4F7FB;") || strings.Contains(auto, ".look-") {
+		t.Errorf("Samples returned %s, want the light palette for .look-light and the dark palette for .look-dark; and the theme's own rules must not contain either class:\n%s", samples, auto)
 	}
 	// A fixed mode forces every device to one palette.
 	if dark := theme.CSS(ModeDark); !strings.HasPrefix(dark, ":root{color-scheme:dark;") || strings.Contains(dark, "@media") {
@@ -283,7 +287,7 @@ func TestStylesPrependsThemeAndSetsCacheHeaders(t *testing.T) {
 	}
 	theme := DefaultTheme()
 	mux := http.NewServeMux()
-	mux.Handle(LookPattern, Styles(files, func() (string, string) { return "0123456789abcdef", theme.CSS(ModeAuto) }))
+	mux.Handle(LookPattern, Styles(files, func() (string, string, string) { return "0123456789abcdef", theme.CSS(ModeAuto), theme.Samples() }))
 	handler := Stack(slog.New(slog.DiscardHandler), nil, mux)
 	get := func(path string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
@@ -292,12 +296,13 @@ func TestStylesPrependsThemeAndSetsCacheHeaders(t *testing.T) {
 	}
 
 	w := get("/look/0123456789abcdef/admin.css")
-	if w.Code != 200 || w.Body.String() != theme.CSS(ModeAuto)+"body{color:var(--ink)}" ||
+	if w.Code != 200 || w.Body.String() != theme.CSS(ModeAuto)+theme.Samples()+"body{color:var(--ink)}" ||
 		w.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" || w.Header().Get("Content-Type") != "text/css; charset=utf-8" {
-		t.Errorf("GET /look/0123456789abcdef/admin.css: status %d, headers %v, want 200, the theme followed by the file, an immutable Cache-Control and a text/css Content-Type", w.Code, w.Header())
+		t.Errorf("GET /look/0123456789abcdef/admin.css: status %d, headers %v, want 200, the theme and the two palette classes followed by the file, an immutable Cache-Control and a text/css Content-Type", w.Code, w.Header())
 	}
-	if w := get("/look/0123456789abcdef/kiosk.css"); w.Code != 200 || !strings.HasSuffix(w.Body.String(), "main{color:var(--ink)}") {
-		t.Errorf("GET /look/0123456789abcdef/kiosk.css: status %d, want 200 and a body that ends with the file", w.Code)
+	// The tablet's stylesheet has no use for the two palette classes.
+	if w := get("/look/0123456789abcdef/kiosk.css"); w.Code != 200 || w.Body.String() != theme.CSS(ModeAuto)+"main{color:var(--ink)}" {
+		t.Errorf("GET /look/0123456789abcdef/kiosk.css: status %d, body %s; want 200 and the theme followed by the file, without the two palette classes", w.Code, w.Body)
 	}
 	// The current theme is served under any requested name, but is not
 	// cacheable under a name other than its own.

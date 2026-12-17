@@ -354,9 +354,7 @@ var own = Theme{Palette{"#142B40", "#15364F", "#FFFFFF"}, Palette{"#F5F8FB", "#B
 // CSS returns the theme in a mode as a stylesheet's first rules. A page
 // that contains the .door element (the pages around the sign-in) gets the
 // application's own colors after those rules, in the same mode and with
-// the theme's corners. The classes look-light and look-dark apply one
-// palette to any box, whatever the page's palette is. The Appearance page
-// uses them to show both palettes side by side.
+// the theme's corners.
 func (t Theme) CSS(mode string) string {
 	light, dark := t.tokens(t.Light), t.tokens(t.Dark)
 	door := own
@@ -374,8 +372,16 @@ func (t Theme) CSS(mode string) string {
 	}
 	rules(":root", light, dark)
 	rules(":root:has(.door)", door.tokens(door.Light), door.tokens(door.Dark))
-	fmt.Fprintf(&b, ".look-light{%s}.look-dark{%s}\n", light, dark)
+	b.WriteString("\n")
 	return b.String()
+}
+
+// Samples returns the rules of the classes look-light and look-dark, which
+// apply one palette to any box, whatever the page's palette is. The
+// Appearance page uses them to show both palettes side by side, so only the
+// staff pages' stylesheet starts with them.
+func (t Theme) Samples() string {
+	return fmt.Sprintf(".look-light{%s}.look-dark{%s}\n", t.tokens(t.Light), t.tokens(t.Dark))
 }
 
 // LookPattern is the route pattern of the two stylesheets as the pages link
@@ -405,10 +411,11 @@ func ValidColor(text string) bool {
 
 // Styles serves a stylesheet from the static files, prefixed with rules:
 // the theme's, and any other part of the look that is set as data, so that
-// the look needs no extra request. look returns the current look: its name
-// and its rules. The response is the same under every look name, so a page
-// rendered just before a change still gets a stylesheet.
-func Styles(files fs.FS, look func() (name, rules string)) http.Handler {
+// the look needs no extra request. look returns the current look: its name,
+// its rules, and the rules that only the staff pages' stylesheet needs. The
+// response is the same under every look name, so a page rendered just
+// before a change still gets a stylesheet.
+func Styles(files fs.FS, look func() (name, rules, staff string)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("file")
 		if name != "admin.css" && name != "kiosk.css" {
@@ -424,11 +431,14 @@ func Styles(files fs.FS, look func() (name, rules string)) http.Handler {
 		// The response is cached permanently only under the current look's
 		// name. Under any other name, the content is not the look the page
 		// requested.
-		name, rules := look()
-		if r.PathValue("look") == name {
+		current, rules, staff := look()
+		if r.PathValue("look") == current {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		} else {
 			w.Header().Set("Cache-Control", "no-store")
+		}
+		if name == "admin.css" {
+			rules += staff
 		}
 		// A write error means the client's connection is gone.
 		_, _ = w.Write(append([]byte(rules), body...))

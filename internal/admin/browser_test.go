@@ -251,6 +251,11 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	dark := `document.querySelector('button[name=mode][value=dark]')`
 	b.Open(server.URL + "/admin/appearance")
 	b.Wait("the Appearance page with the dark mode button", loaded+` && !!`+dark, patience)
+	// The two samples of the custom theme show the light and the dark
+	// palette side by side, whatever the page's own mode is.
+	if schemes := b.Do(`['.look-light', '.look-dark'].map((s) => getComputedStyle(document.querySelector('fieldset' + s)).colorScheme).join(' ')`); schemes != "light dark" {
+		t.Errorf("the two samples of the custom theme have the color schemes %q, want \"light dark\"", schemes)
+	}
 	b.Do(typed("input[name=color]", "#123456"))
 	b.Do(`(() => { window.kept = true; scrollTo(0, 300); window.place = scrollY; ` + dark + `.focus(); })()`)
 	b.Click(`button[name=mode][value=dark]`)
