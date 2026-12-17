@@ -145,4 +145,8 @@ git push origin "$tag" || {
 }
 printf 'release: %s is on GitHub, at %s\n' "$tag" "$head"
 # The tag is the release, and remains valid whatever happens to its page.
-page
+# The page step runs in a subshell, so that whatever stops it, the person
+# reads right after the pushed tag that the release stands and how to make
+# the page.
+(page) ||
+  die "the release page was not created, for the reason above. $tag is released all the same: to create its page, run scripts/release.sh page $tag"
