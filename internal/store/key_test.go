@@ -10,6 +10,7 @@ import (
 // lets the tablet obtain a new token, and it stops working when the tablet
 // is revoked.
 func TestATabletsKey(t *testing.T) {
+	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
 	enroll := func(label string) (Kiosk, string) {

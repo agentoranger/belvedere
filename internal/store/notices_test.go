@@ -10,6 +10,7 @@ import (
 // names somebody else, or whose host is only a typed name, has no person
 // stored with the visit.
 func TestThePersonPickedRidesWithTheVisit(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	sam := Person{Name: "Sam Host", Mail: "sam@example.com", UPN: "sam@example.com", Entra: "0b1f"}
@@ -88,6 +89,7 @@ func TestThePersonPickedRidesWithTheVisit(t *testing.T) {
 // notification is recorded as done. It is not due when the entry was created
 // as already notified, or when it is older than the requested time.
 func TestAnEntrySaysWhetherItsMessageIsOwed(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	pat := Person{Name: "Pat Smith", Mail: "pat@example.com"}
@@ -199,6 +201,7 @@ func TestAnEntrySaysWhetherItsMessageIsOwed(t *testing.T) {
 // The service stores its internal state in the setting table, and a site
 // stores its front desk's email address.
 func TestWhatTheServiceKeepsForItself(t *testing.T) {
+	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
 	if value, err := s.Kept(ctx, "notify_mail"); err != nil || value != "" {

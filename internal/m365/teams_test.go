@@ -18,6 +18,7 @@ import (
 // object ID or user principal name, with an activity type the app declares.
 // The token lists no permission for it.
 func TestTeamsTakesANotificationForAPersonTheAppIsInstalledFor(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	f := setup(t, true)
 	f.provider.Permissions = nil
@@ -110,6 +111,7 @@ func TestTeamsTakesANotificationForAPersonTheAppIsInstalledFor(t *testing.T) {
 // registration, requests the single permission and declares every activity
 // type that is sent, and the two icons in the sizes Teams requires.
 func TestTheTeamsAppNamesTheRegistrationAndAsksForOneRight(t *testing.T) {
+	t.Parallel()
 	f := setup(t, true)
 	file, err := f.service.TeamsApp("Belvedere", "An Organization With A Name Far Longer Than Teams Takes", "https://visitors.example.com")
 	if err != nil {

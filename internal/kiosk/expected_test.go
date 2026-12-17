@@ -51,6 +51,7 @@ func (f *fixture) expected(token string) (list []map[string]any, raw string) {
 }
 
 func TestTheTabletListsTodaysExpectedGuestsOfItsSite(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	elsewhere := f.enrollFrom("PIT", "10.0.0.9")
 	if list, raw := f.expected(f.token); len(list) != 0 || raw != `{"guests":[]}`+"\n" {
@@ -142,6 +143,7 @@ func TestTheTabletListsTodaysExpectedGuestsOfItsSite(t *testing.T) {
 // check-in sends no email address, the visit stores the one the host
 // entered.
 func TestAnExpectedGuestsEmailIsNotTheTabletsToKnow(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ada := f.expect("NYC", 0, "Ada Lovelace")
 	if err := f.store.RemoveExpected(t.Context(), ada.ID); err != nil {
@@ -174,6 +176,7 @@ func TestAnExpectedGuestsEmailIsNotTheTabletsToKnow(t *testing.T) {
 // asked. The tablet learns that there is an answer but never the answer
 // itself, and a check-in that sends no answer stores the entry's answer.
 func TestAnExpectedGuestWhoseHostAnsweredIsNotAsked(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	grace := f.expect("NYC", 0, "Grace Hopper", true)
 	ada := f.expect("NYC", 0, "Ada Lovelace")

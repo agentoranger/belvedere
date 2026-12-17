@@ -29,6 +29,7 @@ func load(t *testing.T) (*Live, *store.Store) {
 }
 
 func TestANewInstallationHasNothingSetAndSaysSo(t *testing.T) {
+	t.Parallel()
 	live, _ := load(t)
 	now := live.Get()
 	if len(now.Sites) != 0 || now.Organization != "" || now.Address != nil || now.Retention != 0 || now.Mode != web.ModeLight || now.Theme != web.DefaultTheme() {
@@ -40,6 +41,7 @@ func TestANewInstallationHasNothingSetAndSaysSo(t *testing.T) {
 }
 
 func TestAChangeIsReadBack(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	live, db := load(t)
 	before := live.Get()
@@ -131,6 +133,7 @@ func TestAChangeIsReadBack(t *testing.T) {
 }
 
 func TestWhatCannotBeASettingIsAProblemInWords(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	live, db := load(t)
 	problems := map[string]error{
@@ -185,6 +188,7 @@ func TestWhatCannotBeASettingIsAProblemInWords(t *testing.T) {
 }
 
 func TestAStoredValueThatIsNoLongerValidGivesWay(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	_, db := load(t)
 	if err := db.PutSite(ctx, store.Site{Code: "OLD", Name: "Old", Zone: "Mars/Olympus"}); err != nil {
@@ -207,6 +211,7 @@ func TestAStoredValueThatIsNoLongerValidGivesWay(t *testing.T) {
 }
 
 func TestTheSettingsFileSeedsWhatIsNotSet(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	live, _ := load(t)
 	env := func(values map[string]string) func(string) string {
@@ -268,6 +273,7 @@ func TestTheSettingsFileSeedsWhatIsNotSet(t *testing.T) {
 // enters another, and an empty value restores the default. The heading is
 // part of what the tablets show.
 func TestTheAgreementsHeading(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	live, _ := load(t)
 	first := live.Get()
@@ -295,6 +301,7 @@ func TestTheAgreementsHeading(t *testing.T) {
 // The welcome message and the uploaded files are part of what the tablets
 // show, so each change to them gives the look a new name.
 func TestTheWelcomeAndTheMediaAreShownAndRenameTheLook(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	live, _ := load(t)
 	const logo = `<svg xmlns="http://www.w3.org/2000/svg"/>`

@@ -16,6 +16,7 @@ import (
 // email delivery method. The test notification goes to the signed-in user,
 // and the response names any Teams setup step that is still missing.
 func TestPeopleAreToldInTeamsAsTheNotificationsPageSays(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	me := oidctest.Person("admin@example.com", "")
@@ -122,6 +123,7 @@ func TestPeopleAreToldInTeamsAsTheNotificationsPageSays(t *testing.T) {
 // Without an app registration the Teams setting is saved, but no Teams
 // notification is sent.
 func TestTeamsNeedsTheRegistration(t *testing.T) {
+	t.Parallel()
 	f := install(t, false)
 	f.local("boss", store.RoleAdministrator)
 	w := f.request("POST", "/admin/notifications", f.as("boss"), url.Values{"teams": {"on"}})
@@ -135,6 +137,7 @@ func TestTeamsNeedsTheRegistration(t *testing.T) {
 // is notified. Each channel tracks its pending notifications for an entry
 // separately.
 func TestAnEntrySaysByWhichWaysThePersonIsTold(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	session := f.signIn()
@@ -223,6 +226,7 @@ func TestAnEntrySaysByWhichWaysThePersonIsTold(t *testing.T) {
 // directory returned, whatever name they sign in with, and where the
 // directory returned none, by a sign-in name that contains an "@".
 func TestWhoAPersonIsInTeams(t *testing.T) {
+	t.Parallel()
 	directory := store.Identity{Source: store.SourceLDAP, Subject: "guid-pat", SignIn: "pat", UPN: "pat@example.com"}
 	for want, identities := range map[string][]store.Identity{
 		"object-pat":       {directory, {Source: store.SourceOIDC, Subject: "object-pat", SignIn: "pat@example.com", UPN: "pat@example.com"}},

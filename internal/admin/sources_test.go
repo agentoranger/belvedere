@@ -101,6 +101,7 @@ func readOf(read Directory, source string) SourceRead {
 // A display name from a directory follows the same rules as any line of
 // text typed into the service.
 func TestANameFromASourceIsALineOfText(t *testing.T) {
+	t.Parallel()
 	for _, tt := range [][2]string{
 		{"Ada Lovelace", "Ada Lovelace"},
 		{"  Ada \t Lovelace ", "Ada Lovelace"},
@@ -116,6 +117,7 @@ func TestANameFromASourceIsALineOfText(t *testing.T) {
 }
 
 func TestTheSourcesPage(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.local("boss", store.RoleAdministrator)
 	session := f.as("boss")
@@ -253,6 +255,7 @@ func TestTheSourcesPage(t *testing.T) {
 }
 
 func TestSourcesThatDoNotAnswerAreSavedAndSaidSo(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.local("boss", store.RoleAdministrator)
 	session := f.as("boss")
@@ -332,6 +335,7 @@ func TestSourcesThatDoNotAnswerAreSavedAndSaidSo(t *testing.T) {
 // includes the domain. Failed attempts for that user share one counter, not
 // one per name.
 func TestAPersonOfTheDirectoryHasOneCountOfTries(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.directory()
 	for try, name := range []string{"hal", "hal", "hal", "Hal@lab.test", "Hal@lab.test"} {
@@ -356,6 +360,7 @@ func TestAPersonOfTheDirectoryHasOneCountOfTries(t *testing.T) {
 }
 
 func TestSignInThroughTheDirectory(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	server, admin := f.directory()
 	ctx := t.Context()
@@ -508,6 +513,7 @@ func TestSignInThroughTheDirectory(t *testing.T) {
 }
 
 func TestPlainLDAPIsPossibleAndSaidOnThePage(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.local("boss", store.RoleAdministrator)
 	session := f.as("boss")
@@ -563,6 +569,7 @@ func mustAuthority(t *testing.T) string {
 }
 
 func TestARequiredSecondFactorHoldsAnAccountToItsPage(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	_, admin := f.directory()
 	ctx := t.Context()
@@ -637,6 +644,7 @@ func TestARequiredSecondFactorHoldsAnAccountToItsPage(t *testing.T) {
 // Two servers of one directory: either one can serve a sign-in and a sync,
 // and a sync reports the server that is down.
 func TestTheSecondaryServerAnswersWhenTheFirstDoesNot(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	certificate, authority, err := ldaptest.Authority("127.0.0.1", "127.0.0.2")
 	if err != nil {
@@ -729,6 +737,7 @@ func TestTheSecondaryServerAnswersWhenTheFirstDoesNot(t *testing.T) {
 // Sync directories, on the Users and the Authentication page, runs the daily
 // directory sync on demand. It saves nothing from either page.
 func TestSyncReadsTheDirectoryNow(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	server, session := f.directory()
 	pages := []string{"/admin/users", "/admin/sources"}
@@ -784,6 +793,7 @@ func TestSyncReadsTheDirectoryNow(t *testing.T) {
 }
 
 func TestTheDirectoryReadForgetsWhoLeftBeforeSigningIn(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	server, _ := f.directory()
 	ctx := t.Context()
@@ -843,6 +853,7 @@ func TestTheDirectoryReadForgetsWhoLeftBeforeSigningIn(t *testing.T) {
 }
 
 func TestEntraIDGivesTheRoleAndCanBeTurnedOff(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	f.local("boss", store.RoleAdministrator)
@@ -899,6 +910,7 @@ func TestEntraIDGivesTheRoleAndCanBeTurnedOff(t *testing.T) {
 }
 
 func TestTheNamesATabletSuggestsComeFromItsSitesGroup(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	server, session := f.directory()
 	ctx := t.Context()
@@ -1041,6 +1053,7 @@ func mustAuthorityOf(t *testing.T, f *fixture) string {
 }
 
 func TestAFormLargerThanAFormGetsSwitchesNothingOff(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	before := f.sources.Settings()
@@ -1067,6 +1080,7 @@ func rowsOf(t *testing.T, f *fixture, name string) []store.User {
 }
 
 func TestAPersonOfBothSourcesIsOneRow(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	_, session := f.directory()
 	both := func(rows []store.User) bool {
@@ -1138,6 +1152,7 @@ func TestAPersonOfBothSourcesIsOneRow(t *testing.T) {
 // and a directory that fails affects neither the other directory nor the
 // site's existing names.
 func TestBothDirectoriesAreReadAsOne(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	const (
@@ -1328,6 +1343,7 @@ func TestBothDirectoriesAreReadAsOne(t *testing.T) {
 // identified by that token's subject. The next sign-in finds that account
 // and keeps its sites, under the current ID.
 func TestASignInKeepsTheAccountAnEarlierVersionMade(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	f.plays("host@example.com", "Hedy Host", hostGroup)

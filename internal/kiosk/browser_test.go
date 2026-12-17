@@ -58,6 +58,8 @@ func (b browser) fill(name, company, host, purpose string) {
 	b.Do(`document.querySelector('#about form').requestSubmit()`)
 }
 
+// Not parallel: the page's timers are shortened, and a busy machine would
+// leave the test too little time to act within them.
 func TestInABrowser(t *testing.T) {
 	f := setup(t)
 	f.now = time.Now() // the page's requests are spread over real seconds
@@ -381,6 +383,9 @@ func TestInABrowser(t *testing.T) {
 
 // A tablet enrolls through the enrollment page, and stays enrolled however
 // its browser reaches the page afterwards.
+//
+// Not parallel: the page's timers are shortened, and a busy machine would
+// leave the test too little time to act within them.
 func TestEnrollmentInABrowser(t *testing.T) {
 	f := setup(t)
 	f.now = time.Now()

@@ -19,6 +19,7 @@ import (
 // The syslog destination is set on the Auditing page, which shows whether
 // the collector accepts the forwarded log.
 func TestTheLogIsForwardedAsTheAuditingPageSays(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -142,6 +143,7 @@ func TestTheLogIsForwardedAsTheAuditingPageSays(t *testing.T) {
 // verifies the list before it saves anything, shows the list's status, and
 // verifies the list again on request.
 func TestTheVisitsAreWrittenAsTheAuditingPageSays(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	f := setup(t)
 	list := &oidctest.SiteList{Name: "Visitor Log", Columns: map[string]string{}}

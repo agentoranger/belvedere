@@ -8,6 +8,7 @@ import (
 )
 
 func TestSitesKeepTheirOrderAndGoOnlyWithoutATablet(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	f := setup(t) // one kiosk, enrolled at NYC
 	nyc := Site{Code: "NYC", Name: "New York", Zone: "America/New_York"}
@@ -76,6 +77,7 @@ func TestSitesKeepTheirOrderAndGoOnlyWithoutATablet(t *testing.T) {
 }
 
 func TestSettingsAreStoredTogetherAndAnEmptyOneIsGone(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	s := open(t)
 	if settings, err := s.Settings(ctx); err != nil || len(settings) != 0 {

@@ -57,6 +57,7 @@ func sourcesIn(t *testing.T, dir string, registered bool) *Sources {
 }
 
 func TestSourcesStartOffAndKeepWhatIsSaved(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s := sourcesIn(t, dir, false)
 	if got := s.Settings(); got.OIDC.On || got.LDAP.On || got.RequireFactor || got.LDAP.Port != PortLDAPS || s.Fault() != nil || s.Registered() {
@@ -153,6 +154,7 @@ func TestSourcesStartOffAndKeepWhatIsSaved(t *testing.T) {
 }
 
 func TestStoredSourcesThatAreNotWholeStopNoStart(t *testing.T) {
+	t.Parallel()
 	for name, damaged := range map[string]string{
 		"a file that is no JSON":           "{not json",
 		"a group that is no object ID":     `{"oidc":{"on":true,"admin_group":"Kiosk Admins"}}`,
@@ -183,6 +185,7 @@ func TestStoredSourcesThatAreNotWholeStopNoStart(t *testing.T) {
 // until its groups are set. Active Directory keeps working as before, and
 // the client secret, which is no longer used, is deleted.
 func TestAnEarlierVersionsEntraIDIsOffAndItsSecretIsRemoved(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "auth"), 0o700); err != nil {
 		t.Fatal(err)

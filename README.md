@@ -59,7 +59,7 @@ The workstation requires only git, a POSIX shell, SSH and curl. All builds and t
 
 | Command | Description |
 | --- | --- |
-| `sh scripts/lab/check` | The quality gate: formatting, the linters, every test with the race detector, the scripts of both pages in a headless browser, the handler time budget, govulncheck, and a release build. Takes about one minute. |
+| `sh scripts/lab/check` | The quality gate: formatting, the linters, every test with the race detector, in parallel and in a random order, the scripts of both pages in a headless browser, the coverage floor, the handler time budget, govulncheck, and a release build. Takes about half a minute. |
 | `sh scripts/lab/e2e` | Runs the complete deployment in fresh containers, from setup to a rebuild from a snapshot, as described in "Lab test harness" in the design. Takes about seven minutes. |
 | `sh scripts/lab/show` | Leaves one kiosk running with a build of the working tree and prints its address. |
 | `sh scripts/release.sh vX.Y.Z` | Fails unless [CHANGELOG.md](CHANGELOG.md) begins with the release's section. Runs the first two commands, tags the commit, pushes the tag, and creates the GitHub release page with that section. Every kiosk builds the release on its next update run. This is the only way to create a release. |

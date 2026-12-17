@@ -129,6 +129,7 @@ var (
 )
 
 func TestEverythingIsOffUntilAnAdminTurnsItOn(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	want := Settings{Schedule: Off, Time: "01:00", Destination: Local, SSHPort: 22}
 	if got := f.Settings(); got != want {
@@ -158,6 +159,7 @@ func TestEverythingIsOffUntilAnAdminTurnsItOn(t *testing.T) {
 // Every field an Administrator enters is checked against the allow-list, so
 // no input on the page can become an option or a command.
 func TestSaveRefusesWhatIsOutsideTheAllowList(t *testing.T) {
+	t.Parallel()
 	hostile := []string{
 		"-oProxyCommand=id", "host;id", "host name", "$(id)", "`id`", "a|b", "a&b", "user@host", "host:22",
 		"back\\slash", "new\nline", "quo\"te", "quo'te", "héllo", strings.Repeat("a", 256),
@@ -260,6 +262,7 @@ func TestSaveRefusesWhatIsOutsideTheAllowList(t *testing.T) {
 // argument list, and the snapshot named without a path, run from inside its
 // folder.
 func TestTheArgumentsOfEachTransport(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	home := filepath.Join(f.dir, "backup")
 	folder := filepath.Join(f.dir, "snapshots")
@@ -379,6 +382,7 @@ func same(a, b call) bool {
 
 // Every file the service stores is readable only by the service user.
 func TestTheFilesAreTheServicesAlone(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.save(overSMB, "s3cret")
 	if err := f.Run(t.Context(), start); err != nil {
@@ -404,6 +408,7 @@ func TestTheFilesAreTheServicesAlone(t *testing.T) {
 
 // The SMB password can be stored but is never returned.
 func TestTheSMBPasswordIsNeverReturned(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.save(overSMB, "s3cret-Pa55")
 	if !f.HasPassword() {
@@ -437,6 +442,7 @@ func TestTheSMBPasswordIsNeverReturned(t *testing.T) {
 
 // A failed copy raises the alert, and the next success clears it.
 func TestAFailedCopyAndTheNextSuccess(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.save(overSSH, "")
 
@@ -505,6 +511,7 @@ func TestAFailedCopyAndTheNextSuccess(t *testing.T) {
 
 // Seven files are kept, and each replaces the one from a week before.
 func TestSnapshotsAreNamedForTheWeekday(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	for day := range 9 {
 		if err := f.Run(t.Context(), start.Add(time.Duration(day)*24*time.Hour)); err != nil {
@@ -552,6 +559,7 @@ func TestSnapshotsAreNamedForTheWeekday(t *testing.T) {
 }
 
 func TestDue(t *testing.T) {
+	t.Parallel()
 	// The schedule is 02:30 in New York, which is 07:30 UTC in December.
 	slot := time.Date(2026, 12, 10, 7, 30, 0, 0, time.UTC)
 	f := setup(t)
@@ -614,6 +622,7 @@ func TestDue(t *testing.T) {
 
 // One backup runs at a time.
 func TestOneBackupAtATime(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.save(overSSH, "")
 	started, release := make(chan struct{}), make(chan struct{})
@@ -639,6 +648,7 @@ func TestOneBackupAtATime(t *testing.T) {
 }
 
 func TestDownload(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	file, err := f.Download(t.Context())
 	if err != nil {
@@ -665,6 +675,7 @@ func TestDownload(t *testing.T) {
 // The recorded host key is shown as the fingerprint ssh-keygen prints, and
 // is deleted on request.
 func TestHostKeys(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	// The real ssh-keygen generates a key pair and prints its fingerprint.
 	f.Service.run = Exec
@@ -711,6 +722,8 @@ func TestHostKeys(t *testing.T) {
 
 // Exec runs a program with exactly the given arguments, an empty
 // environment, the given folder, no shell, and a timeout.
+//
+// Not parallel: it sets an environment variable of the test process.
 func TestExec(t *testing.T) {
 	t.Setenv("VISITOR_OIDC_CLIENT_SECRET", "not for a child")
 	dir := t.TempDir()

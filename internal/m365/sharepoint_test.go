@@ -12,6 +12,7 @@ import (
 // item is found by its title. An item is created with its column values and
 // updated by the named columns, with only a write grant on the one site.
 func TestAListIsFoundAndItsItemsAreMadeAndChanged(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	f := setup(t, true)
 	f.provider.Permissions = []string{SitesSelected}

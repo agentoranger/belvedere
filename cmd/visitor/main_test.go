@@ -53,6 +53,7 @@ func (s *safeBuilder) String() string {
 // The whole service, started as main starts it, on a socket in a temporary
 // folder: it serves, reports the update's result, and shuts down cleanly.
 func TestRun(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	p := paths{socket: filepath.Join(dir, "visitor.sock"), data: dir, answers: filepath.Join(dir, "update"), passwords: auth.Passwords{Rounds: 1000}}
 	// A socket left by a run that did not shut down cleanly is no obstacle.
@@ -157,6 +158,7 @@ func TestRun(t *testing.T) {
 // accepted is logged and does not prevent startup, and it never overwrites
 // a setting saved by an Administrator.
 func TestRunTakesTheSettingsFileOnceAndStartsWithoutIt(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	p := paths{socket: filepath.Join(dir, "visitor.sock"), data: dir, answers: dir, passwords: auth.Passwords{Rounds: 1000}}
 	start := func(values map[string]string) string {
@@ -253,6 +255,7 @@ func TestRunTakesTheSettingsFileOnceAndStartsWithoutIt(t *testing.T) {
 // next startup, before anything is served, and the log names the
 // Administrator and both chain heads.
 func TestRunReplacesTheDatabaseAtStartup(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	p := paths{socket: filepath.Join(dir, "visitor.sock"), data: dir, answers: dir, passwords: auth.Passwords{Rounds: 1000}}
 	ctx := t.Context()
@@ -327,6 +330,7 @@ func TestRunReplacesTheDatabaseAtStartup(t *testing.T) {
 // A record that cannot be read to the end does not prevent startup: the
 // service serves and reports that the record failed verification.
 func TestRunStartsOnARecordThatCannotBeRead(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	p := paths{socket: filepath.Join(dir, "visitor.sock"), data: dir, answers: dir, passwords: auth.Passwords{Rounds: 1000}}
 	ctx := t.Context()
@@ -378,6 +382,7 @@ func TestRunStartsOnARecordThatCannotBeRead(t *testing.T) {
 // The first account is created once, for a database with no user, and a
 // file that root creates in the data directory resets it.
 func TestTheFirstAccountAndTheWayBackIn(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	db, err := store.Open(ctx, filepath.Join(dir, "visitor.db"))

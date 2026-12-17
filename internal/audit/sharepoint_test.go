@@ -177,6 +177,7 @@ func (f *fixture) item(n int) map[string]any {
 // through check-out, reopening and closing. When the details are purged
 // here, the item is marked and SharePoint's copy is left unchanged.
 func TestEveryVisitGoesToTheList(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	f := listed(t, true)
 	f.checkIn(1, "Early Bird")
@@ -313,6 +314,7 @@ func TestEveryVisitGoesToTheList(t *testing.T) {
 // once, without a guest's name. For a rejection, the log contains only
 // Microsoft's status code and error code.
 func TestSharePointThatFailsHoldsTheLine(t *testing.T) {
+	t.Parallel()
 	f := listed(t, true)
 	f.on()
 	f.checkIn(1, "Grace Hopper")
@@ -397,6 +399,7 @@ func TestSharePointThatFailsHoldsTheLine(t *testing.T) {
 // site on which the registration has no grant, and a list that lacks a
 // column are reported then, worded for the page, and nothing is stored.
 func TestTheListIsFoundAtTheSave(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	f := listed(t, true)
 	other := &oidctest.SiteList{Name: "Guests", Columns: map[string]string{"VisitSite": oidctest.TextColumn, "VisitEnded": oidctest.TextColumn}}
@@ -504,6 +507,7 @@ func TestTheListIsFoundAtTheSave(t *testing.T) {
 // A single-line text column holds 255 UTF-16 code units. Longer text is
 // truncated at a character boundary.
 func TestATextIsCutToOneLine(t *testing.T) {
+	t.Parallel()
 	for text, want := range map[string]int{
 		"A demonstration":                       15,
 		strings.Repeat("a", 200):                200,

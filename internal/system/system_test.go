@@ -23,6 +23,7 @@ func problem(err error) string {
 // unchanged installation and one whose choices are the defaults run the
 // same text.
 func TestTheRepositorysCaddyfileIsTheDefaults(t *testing.T) {
+	t.Parallel()
 	file, err := os.ReadFile("../../deploy/caddy/Caddyfile")
 	if err != nil {
 		t.Fatal(err)
@@ -36,6 +37,7 @@ func TestTheRepositorysCaddyfileIsTheDefaults(t *testing.T) {
 }
 
 func TestTheChoicesAndWhatTheyMake(t *testing.T) {
+	t.Parallel()
 	web, err := Web{
 		TLS12: true, HTTP3: true, Restrict: true,
 		Groups:   []string{"secp256r1", "x25519mlkem768", "secp256r1"},
@@ -97,6 +99,7 @@ func TestTheChoicesAndWhatTheyMake(t *testing.T) {
 }
 
 func TestTheSchedule(t *testing.T) {
+	t.Parallel()
 	zone := time.FixedZone("here", -8*3600)
 	// 10 December 2026 is a Thursday.
 	at := func(day, hour, minute int) time.Time { return time.Date(2026, 12, day, hour, minute, 0, 0, zone) }
@@ -142,6 +145,7 @@ func TestTheSchedule(t *testing.T) {
 }
 
 func TestTheServicesSide(t *testing.T) {
+	t.Parallel()
 	folder := t.TempDir()
 	answers := filepath.Join(folder, "answers")
 	if err := os.MkdirAll(filepath.Join(folder, "data"), 0o700); err != nil {
@@ -331,6 +335,7 @@ func TestTheServicesSide(t *testing.T) {
 // output: requested, just started, in progress, ended, or silent without a
 // final line.
 func TestWhereARunStands(t *testing.T) {
+	t.Parallel()
 	folder := t.TempDir()
 	answers := filepath.Join(folder, "answers")
 	if err := os.Mkdir(answers, 0o755); err != nil {
@@ -417,6 +422,7 @@ func TestWhereARunStands(t *testing.T) {
 // The update run writes to the files the service reads, and ends its output
 // with the words the service recognizes as the end.
 func TestTheUpdateRunWritesWhatTheServiceReads(t *testing.T) {
+	t.Parallel()
 	script, err := os.ReadFile("../../deploy/update/visitor-update")
 	if err != nil {
 		t.Fatal(err)

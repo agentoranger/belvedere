@@ -126,6 +126,7 @@ func (b *box) config() string { return b.read(filepath.Join(b.paths.Web, configF
 var noon = time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC) // a Thursday
 
 func TestAnInstallationNobodyChangedIsLeftAsItIs(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	if ran := b.run(noon); ran != "" {
 		t.Errorf("ran %q", ran)
@@ -159,6 +160,7 @@ func TestAnInstallationNobodyChangedIsLeftAsItIs(t *testing.T) {
 }
 
 func TestChoicesAreAppliedOnceAndPutBackWhenTheyFail(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	b.run(noon)
 	web := system.Defaults().Web
@@ -236,6 +238,7 @@ func TestChoicesAreAppliedOnceAndPutBackWhenTheyFail(t *testing.T) {
 }
 
 func TestACertificateIsTakenCheckedAndRemovedFromTheServicesFolder(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	offered := func(name string) string { return filepath.Join(b.paths.Data, system.Folder, name) }
 	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, noon)
@@ -304,6 +307,7 @@ func TestACertificateIsTakenCheckedAndRemovedFromTheServicesFolder(t *testing.T)
 }
 
 func TestALinkInTheServicesFolderLeadsNowhere(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	secret := filepath.Join(t.TempDir(), "shadow")
 	b.write(secret, "root's own\n")
@@ -346,6 +350,7 @@ func TestALinkInTheServicesFolderLeadsNowhere(t *testing.T) {
 }
 
 func TestWhenAnUpdateRunStarts(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	// The very first run starts nothing for an hour that has already
 	// passed.
@@ -444,6 +449,7 @@ func TestWhenAnUpdateRunStarts(t *testing.T) {
 // the status explains why. The service does not overwrite the request
 // either.
 func TestARequestOfANewerReleaseIsLeftAlone(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	b.run(noon)
 	path := filepath.Join(b.paths.Data, system.Folder, system.RequestFile)
@@ -474,6 +480,7 @@ func TestARequestOfANewerReleaseIsLeftAlone(t *testing.T) {
 // it later is treated as new, including no request at all (the defaults)
 // once the file is deleted.
 func TestAfterARequestThatCouldNotBeReadTheNextIsTaken(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	b.run(noon)
 	web := system.Defaults().Web
@@ -500,6 +507,7 @@ func TestAfterARequestThatCouldNotBeReadTheNextIsTaken(t *testing.T) {
 // Nobody reads the output of the root job, so an update run that cannot be
 // started is reported in the status the pages show, until a run starts.
 func TestAnUpdateRunThatCannotBeStartedIsSaid(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	b.run(noon)
 	if err := b.desk.UpdateNow(); err != nil {
@@ -521,6 +529,7 @@ func TestAnUpdateRunThatCannotBeStartedIsSaid(t *testing.T) {
 // Root's minute watches for requests: it runs once when cron starts it, and
 // again as soon as the service makes a request, and not in between.
 func TestTheMinuteRunsAgainWhenTheServiceAsks(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	// No scheduled run, whatever the time of day this test runs at.
 	if err := b.desk.SaveUpdates(system.Updates{Hour: 2, Days: []string{"sat"}}); err != nil {
@@ -549,6 +558,7 @@ func TestTheMinuteRunsAgainWhenTheServiceAsks(t *testing.T) {
 }
 
 func TestARunWaitsWhileTheUpdateRunHoldsTheLock(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	web := system.Defaults().Web
 	web.HTTP3 = true
@@ -572,6 +582,7 @@ func TestARunWaitsWhileTheUpdateRunHoldsTheLock(t *testing.T) {
 }
 
 func TestOnlyARepositoryOnGitHubIsNamedAndNeverItsCredential(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "repository")
 	if got := repository(file); got != project {
 		t.Errorf("a container that names no repository: %q", got)
@@ -597,6 +608,8 @@ func TestOnlyARepositoryOnGitHubIsNamedAndNeverItsCredential(t *testing.T) {
 	}
 }
 
+// Not parallel: it replaces the package's path of the link that names the
+// clock, which every run in this package reads.
 func TestTheContainersClockIsNamedByItsLink(t *testing.T) {
 	was := localtime
 	t.Cleanup(func() { localtime = was })
@@ -625,6 +638,7 @@ func TestTheContainersClockIsNamedByItsLink(t *testing.T) {
 // rollback. An earlier limit could kill it with the web server's files only
 // partly restored.
 func TestTheLimitCoversTheLastRun(t *testing.T) {
+	t.Parallel()
 	if latest := Span + Patience + rollback; Limit <= latest {
 		t.Errorf("the limit, %v, falls inside the last run, which can take until %v", Limit, latest)
 	}

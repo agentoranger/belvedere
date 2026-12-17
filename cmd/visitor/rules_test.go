@@ -1,8 +1,10 @@
 package main
 
 import (
+	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -45,6 +47,7 @@ func imports(t *testing.T, dir string) []string {
 // of this module that are listed for it. Its tests may also import the
 // packages that cmd/visitor wires its code to.
 func TestImportDirection(t *testing.T) {
+	t.Parallel()
 	allowed := map[string][]string{
 		"visit":       {},
 		"brand":       {},
@@ -66,10 +69,10 @@ func TestImportDirection(t *testing.T) {
 		"smtptest":    {},
 		"syslogtest":  {},
 		"browsertest": {},
+		"storetest":   {},
 		"media":       {},
 		"settings":    {"internal/brand", "internal/visit", "internal/store", "internal/web", "internal/media"},
 		"kiosk":       {"internal/brand", "internal/visit", "internal/store", "internal/notify", "internal/web", "internal/settings", "internal/media"},
-		"storetest":   {},
 		"admin":       {"internal/brand", "internal/visit", "internal/store", "internal/web", "internal/backup", "internal/auth", "internal/settings", "internal/certs", "internal/system", "internal/media", "internal/m365", "internal/email", "internal/audit"},
 	}
 	dirs, err := os.ReadDir("../../internal")
@@ -96,6 +99,7 @@ func TestImportDirection(t *testing.T) {
 // another program: backup runs as the service, and apply runs as root's own
 // run. internal/browsertest starts the browser and is in neither build.
 func TestWhoMayImportWhat(t *testing.T) {
+	t.Parallel()
 	only := map[string][]string{
 		"modernc.org/sqlite":                 {"store"},
 		"os/exec":                            {"backup", "apply", "browsertest"},
@@ -124,6 +128,7 @@ func TestWhoMayImportWhat(t *testing.T) {
 // The dependency budget: the standard library plus exactly these direct
 // modules. Tools and what they bring with them are marked indirect.
 func TestDependencyBudget(t *testing.T) {
+	t.Parallel()
 	budget := []string{
 		"modernc.org/sqlite",
 		"github.com/coreos/go-oidc/v3",
@@ -146,4 +151,63 @@ func TestDependencyBudget(t *testing.T) {
 			t.Errorf("go.mod requires %s directly, which is outside the dependency budget", fields[0])
 		}
 	}
+}
+
+// Tests run in parallel, which is what keeps the check short: most of a
+// test's time is processor time, and the builder has several cores. Every
+// test starts with t.Parallel(), so it must not change anything that
+// another test of its package reads. A test that has to (it measures time,
+// sets an environment variable, or replaces a package variable) says why in
+// its comment, in a line that starts with "Not parallel:".
+func TestEveryTestIsParallelOrSaysWhyNot(t *testing.T) {
+	t.Parallel()
+	for _, root := range []string{"../../cmd", "../../internal", "../../web"} {
+		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() || !strings.HasSuffix(path, "_test.go") {
+				return err
+			}
+			file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ParseComments)
+			if err != nil {
+				return err
+			}
+			for _, decl := range file.Decls {
+				test, ok := decl.(*ast.FuncDecl)
+				if !ok || test.Recv != nil || !strings.HasPrefix(test.Name.Name, "Test") || test.Name.Name == "TestMain" {
+					continue
+				}
+				if strings.Contains(test.Doc.Text(), "Not parallel:") {
+					continue
+				}
+				if !startsParallel(test) {
+					t.Errorf("%s: %s does not start with t.Parallel(), and its comment has no line \"Not parallel:\" with the reason", filepath.ToSlash(path), test.Name.Name)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// startsParallel reports whether the first statement of a test is a call of
+// Parallel on the test's own parameter.
+func startsParallel(test *ast.FuncDecl) bool {
+	if len(test.Body.List) == 0 || len(test.Type.Params.List) != 1 || len(test.Type.Params.List[0].Names) != 1 {
+		return false
+	}
+	statement, ok := test.Body.List[0].(*ast.ExprStmt)
+	if !ok {
+		return false
+	}
+	call, ok := statement.X.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	method, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || method.Sel.Name != "Parallel" {
+		return false
+	}
+	receiver, ok := method.X.(*ast.Ident)
+	return ok && receiver.Name == test.Type.Params.List[0].Names[0].Name
 }

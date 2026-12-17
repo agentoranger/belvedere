@@ -71,6 +71,7 @@ func (f *fixture) sendFiles(session map[string]string, password string, files ..
 }
 
 func TestTheWebServerPage(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 
@@ -159,6 +160,7 @@ func TestTheWebServerPage(t *testing.T) {
 }
 
 func TestTheCertificatePage(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 
@@ -321,6 +323,7 @@ func TestTheCertificatePage(t *testing.T) {
 }
 
 func TestTheUpdatesPage(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	if err := os.WriteFile(filepath.Join(f.answers, system.UpdateFile), []byte("2026-12-10 02:11:40 -0500\nBuilt v1.2.3 in 35 seconds.\nv1.2.3 is running.\n"), 0o644); err != nil {
@@ -435,6 +438,7 @@ func TestTheUpdatesPage(t *testing.T) {
 }
 
 func TestTheDatabasePage(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	f.checkIn(1, "Jane Doe", "Acme", f.now)
@@ -505,6 +509,7 @@ func TestTheDatabasePage(t *testing.T) {
 }
 
 func TestAnUploadOfMoreFilesThanACertificateComesIn(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	files := make([][]byte, maxCertificateFiles+1)
@@ -520,6 +525,7 @@ func TestAnUploadOfMoreFilesThanACertificateComesIn(t *testing.T) {
 // A request file written by a newer release blocks a certificate as it
 // blocks a save: the page shows the reason, and no certificate is offered.
 func TestANewerRequestRefusesACertificate(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	if err := os.WriteFile(filepath.Join(f.dir, system.Folder, system.RequestFile), []byte(`{"version":99,"serial":9}`+"\n"), 0o600); err != nil {

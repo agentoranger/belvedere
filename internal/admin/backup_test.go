@@ -93,6 +93,7 @@ func (f *fixture) staged() []string {
 }
 
 func TestTheBackupNoticeIsOnEveryPageWhileNoBackupLeavesTheContainer(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	f.checkIn(1, "Jane Doe", "Acme", start)
@@ -150,6 +151,7 @@ func TestTheBackupNoticeIsOnEveryPageWhileNoBackupLeavesTheContainer(t *testing.
 }
 
 func TestBackupSettings(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 
@@ -249,6 +251,7 @@ func TestBackupSettings(t *testing.T) {
 
 // No page and no log line contains the SMB password.
 func TestTheSMBPasswordIsStoredOnceAndNeverShown(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	const password = "s3cret-Pa55"
@@ -295,6 +298,7 @@ func TestTheSMBPasswordIsStoredOnceAndNeverShown(t *testing.T) {
 // Back up now runs the same job as the schedule. A failed copy raises the
 // alert, and the next successful copy clears it.
 func TestBackUpNow(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	f.save(session, sshForm)
@@ -377,6 +381,7 @@ func (f *fixture) download(session map[string]string) []byte {
 // The browser sends the session cookie with a link from any site, so a
 // download requested by another site is refused.
 func TestADownloadStartsFromThesePages(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	for _, path := range []string{"/admin/backup/download", "/admin/export.csv"} {
@@ -397,6 +402,7 @@ func TestADownloadStartsFromThesePages(t *testing.T) {
 }
 
 func TestDownload(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	f.checkIn(1, "Jane Doe", "Acme", start)
@@ -442,6 +448,7 @@ func (f *fixture) backupFiles() map[string]string {
 }
 
 func TestRestoreFromAFile(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	f := setup(t)
 	session := f.signIn()
@@ -579,6 +586,7 @@ func TestRestoreFromAFile(t *testing.T) {
 }
 
 func TestReset(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	f := setup(t)
 	session := f.signIn()

@@ -27,6 +27,7 @@ func (f *fixture) get(path, token string) (int, string, http.Header) {
 // the application's own branding (its logo and colors) and a line of text
 // for a guest who sees it.
 func TestAnUnknownDeviceGetsThePageThatEnrollsIt(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.checkIn(1, "Jane Doe")
 	for _, token := range []string{"", strings.Repeat("A", 52)} {
@@ -73,6 +74,7 @@ func TestAnUnknownDeviceGetsThePageThatEnrollsIt(t *testing.T) {
 }
 
 func TestAnEnrolledKioskWithoutAnNDAGetsTheAttentionPage(t *testing.T) {
+	t.Parallel()
 	f := setupWithout(t)
 	code, body, _ := f.get("/", f.token)
 	if code != http.StatusOK || !strings.Contains(body, "This kiosk needs attention") || strings.Contains(body, `name="code"`) {
@@ -96,6 +98,7 @@ func TestAnEnrolledKioskWithoutAnNDAGetsTheAttentionPage(t *testing.T) {
 }
 
 func TestTheKioskPage(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	if _, err := f.store.PublishNDA(t.Context(), "First paragraph.\n\nSecond <script>alert(1)</script> paragraph.\r\n\r\nThird.", "admin@example.com", f.now); err != nil {
 		t.Fatal(err)
@@ -158,6 +161,7 @@ func TestTheKioskPage(t *testing.T) {
 // none: no script without a src, no style element or attribute, and no
 // event handler attribute.
 func TestThePagesHoldNothingInline(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	_, kiosk, _ := f.get("/", f.token)
 	_, enrolling, _ := f.get("/", "")
@@ -188,6 +192,7 @@ func TestThePagesHoldNothingInline(t *testing.T) {
 // budget for the scripts' line counts is checked in the web package, where
 // both scripts are.
 func TestTheKioskPageIsSmall(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	// A thousand names, each as long as names in a directory get.
 	var names []string
@@ -222,6 +227,7 @@ func TestTheKioskPageIsSmall(t *testing.T) {
 // by an Administrator. Without them, the page has neither the elements nor
 // space reserved for them.
 func TestTheFirstPageShowsWhatWasUploaded(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	_, body, _ := f.get("/", f.token)

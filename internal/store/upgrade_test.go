@@ -16,6 +16,7 @@ import (
 // older release writes, and adds a table and an index. It renames, drops and
 // retypes nothing.
 func TestUpgradeAndRollBack(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	list, err := loadMigrations()
 	if err != nil {

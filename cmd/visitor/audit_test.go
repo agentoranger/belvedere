@@ -21,6 +21,7 @@ import (
 // settings are read, to the shutdown line, under the host name of the
 // installation.
 func TestARunForwardsItsLog(t *testing.T) {
+	t.Parallel()
 	collector, err := syslogtest.Start("127.0.0.1:0", syslogtest.TCP)
 	if err != nil {
 		t.Fatal(err)

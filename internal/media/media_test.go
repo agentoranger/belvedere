@@ -70,6 +70,7 @@ func data(t *testing.T) (*os.Root, string) {
 }
 
 func TestEachPlaceKeepsWhatItIsForAndNothingElse(t *testing.T) {
+	t.Parallel()
 	root, dir := data(t)
 	l, err := Open(root)
 	if err != nil {
@@ -160,6 +161,7 @@ func TestEachPlaceKeepsWhatItIsForAndNothingElse(t *testing.T) {
 }
 
 func TestAKeptFileIsServedAsWhatItIsUnderItsOwnName(t *testing.T) {
+	t.Parallel()
 	root, dir := data(t)
 	l, err := Open(root)
 	if err != nil {
@@ -245,6 +247,7 @@ func TestAKeptFileIsServedAsWhatItIsUnderItsOwnName(t *testing.T) {
 // A picture used somewhere other than a page is read whole, and only if it
 // is no larger than the limit the caller gives.
 func TestAKeptFileIsReadWhereItIsSmallEnough(t *testing.T) {
+	t.Parallel()
 	root, _ := data(t)
 	l, err := Open(root)
 	if err != nil {

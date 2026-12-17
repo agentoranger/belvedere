@@ -7,6 +7,7 @@ import (
 )
 
 func TestAPasswordChecksAgainstItsHash(t *testing.T) {
+	t.Parallel()
 	p := Passwords{Rounds: 1000}
 	stored, err := p.Hash("correct horse battery")
 	if err != nil {
@@ -39,6 +40,7 @@ func TestAPasswordChecksAgainstItsHash(t *testing.T) {
 }
 
 func TestAcceptable(t *testing.T) {
+	t.Parallel()
 	for password, ok := range map[string]bool{
 		"twelve chars":            true,
 		"short":                   false,
@@ -57,6 +59,7 @@ func TestAcceptable(t *testing.T) {
 // The test vectors of RFC 6238, appendix B, for SHA-1, truncated to six
 // digits.
 func TestCodesAreRFC6238s(t *testing.T) {
+	t.Parallel()
 	key := []byte("12345678901234567890")
 	for at, want := range map[int64]string{
 		59:          "287082",
@@ -73,6 +76,7 @@ func TestCodesAreRFC6238s(t *testing.T) {
 }
 
 func TestACodeWorksOnceAndNearItsTime(t *testing.T) {
+	t.Parallel()
 	key := NewKey()
 	now := time.Unix(1_800_000_000, 0)
 	present := now.Unix() / 30
@@ -102,6 +106,7 @@ func TestACodeWorksOnceAndNearItsTime(t *testing.T) {
 }
 
 func TestAKeyAsTextAndAsAURI(t *testing.T) {
+	t.Parallel()
 	key := NewKey()
 	text := KeyText(key)
 	if len(text) != 32 || strings.Contains(text, "=") {

@@ -11,6 +11,7 @@ import (
 )
 
 func TestSites(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	post := func(path string, form url.Values) (int, string) {
@@ -105,6 +106,7 @@ func TestSites(t *testing.T) {
 }
 
 func TestSettings(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	page := f.request("GET", "/admin/settings", session, nil).Body.String()
@@ -180,6 +182,7 @@ func TestSettings(t *testing.T) {
 }
 
 func TestAppearance(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	page := f.request("GET", "/admin/appearance", session, nil).Body.String()
@@ -270,6 +273,7 @@ func TestAppearance(t *testing.T) {
 }
 
 func TestTheHomePage(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	f.checkIn(1, "Jane Doe", "Acme", f.now)
@@ -306,6 +310,7 @@ func TestTheHomePage(t *testing.T) {
 // today. A short list is filled with guests expected on later days and the
 // most recent ended visits. A long list drops only those extra rows.
 func TestTheHomePagesList(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	for n, name := range strings.Fields("One Two Three Four Five") {
@@ -358,6 +363,7 @@ func TestTheHomePagesList(t *testing.T) {
 }
 
 func TestTheSetupChecklistIsDismissed(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	f.local("here", store.RoleHost, "NYC")

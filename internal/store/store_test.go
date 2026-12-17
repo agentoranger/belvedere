@@ -85,6 +85,7 @@ func (f fixture) verify(t *testing.T, recorded *Head) Report {
 }
 
 func TestOpenTwiceMigratesOnce(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "visitor.db")
 	for range 2 {
 		s, err := Open(t.Context(), path)
@@ -109,6 +110,7 @@ func TestOpenTwiceMigratesOnce(t *testing.T) {
 }
 
 func TestCheckInAndRepeat(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 
@@ -143,6 +145,7 @@ func TestCheckInAndRepeat(t *testing.T) {
 }
 
 func TestCheckInAgainstAReplacedNDA(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	if _, err := f.PublishNDA(ctx, "A newer text.", "admin@example.com", t0); err != nil {
@@ -158,6 +161,7 @@ func TestCheckInAgainstAReplacedNDA(t *testing.T) {
 }
 
 func TestOpenVisitsShowOnlyTheList(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	f.checkIn(t, 1, "Jane Doe", t0)
@@ -177,6 +181,7 @@ func TestOpenVisitsShowOnlyTheList(t *testing.T) {
 }
 
 func TestCheckOutAndUndo(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	f.checkIn(t, 1, "Jane Doe", t0)
@@ -215,6 +220,7 @@ func TestCheckOutAndUndo(t *testing.T) {
 }
 
 func TestCheckOutRefusesWhatTheKioskMayNotSee(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	f.checkIn(t, 1, "Jane Doe", t0)
@@ -234,6 +240,7 @@ func TestCheckOutRefusesWhatTheKioskMayNotSee(t *testing.T) {
 }
 
 func TestAutoCloseCatchesUpAndRunsTwice(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	f.checkIn(t, 1, "Open Yesterday", midnight.Add(-2*time.Hour))
@@ -267,6 +274,7 @@ func TestAutoCloseCatchesUpAndRunsTwice(t *testing.T) {
 }
 
 func TestPurgeLeavesTheChainWhole(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	f.checkIn(t, 1, "Old Guest", t0.Add(-48*time.Hour))
@@ -328,6 +336,7 @@ func TestPurgeLeavesTheChainWhole(t *testing.T) {
 // is due: once after the store opens, after a purge, and again after a
 // checkpoint that a reader blocked.
 func TestTheCheckpointRunsOnlyWhenOwed(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	owed := func() bool {
@@ -372,6 +381,7 @@ func TestTheCheckpointRunsOnlyWhenOwed(t *testing.T) {
 }
 
 func TestTriggersRejectChanges(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.checkIn(t, 1, "Jane Doe", t0)
 	statements := []string{
@@ -393,6 +403,7 @@ func TestTriggersRejectChanges(t *testing.T) {
 }
 
 func TestVerifyDetectsForcedEdits(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		statements []string
@@ -467,6 +478,7 @@ func TestVerifyDetectsForcedEdits(t *testing.T) {
 // NDA version's text or the same visit's details does not override the
 // first one: Verify uses the first event of each kind.
 func TestVerifyTakesTheFirstEventOfItsKind(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	f.checkIn(t, 1, "Jane Doe", t0)
@@ -499,6 +511,7 @@ func TestVerifyTakesTheFirstEventOfItsKind(t *testing.T) {
 }
 
 func TestVerifyAgainstARecordedHead(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	f.checkIn(t, 1, "Jane Doe", t0)
@@ -539,6 +552,7 @@ func olderText(body string) string {
 // publish event for each text, once. From then on Verify checks the texts
 // against those events.
 func TestRecordNDAs(t *testing.T) {
+	t.Parallel()
 	f := fixture{Store: open(t)}
 	ctx := t.Context()
 	edit(t, "file:"+f.path, olderText("Keep it confidential."), olderText("Keep it very confidential."))
@@ -566,6 +580,7 @@ func TestRecordNDAs(t *testing.T) {
 }
 
 func TestKioskEnrollment(t *testing.T) {
+	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
 
@@ -615,6 +630,7 @@ func TestKioskEnrollment(t *testing.T) {
 }
 
 func TestSessionsExpire(t *testing.T) {
+	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
 	admin, _, err := s.SeeSourceUser(ctx, SourceOIDC, "subject-1", Listed{Name: "admin@example.com", Role: RoleAdministrator}, t0)
@@ -676,6 +692,7 @@ func TestSessionsExpire(t *testing.T) {
 }
 
 func TestSearchNarrowsToTheVisitsStillOpenOrEnded(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	f.checkIn(t, 1, "Jane Doe", t0)
@@ -700,6 +717,7 @@ func TestSearchNarrowsToTheVisitsStillOpenOrEnded(t *testing.T) {
 }
 
 func TestSearchTreatsTheQueryAsText(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	f.checkIn(t, 1, "Jane Doe", t0)
@@ -723,6 +741,7 @@ func TestSearchTreatsTheQueryAsText(t *testing.T) {
 }
 
 func TestSnapshotIsAWholeDatabase(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	f.checkIn(t, 1, "Jane Doe", t0)
@@ -742,6 +761,7 @@ func TestSnapshotIsAWholeDatabase(t *testing.T) {
 }
 
 func TestMigrationsAreNumberedInOrder(t *testing.T) {
+	t.Parallel()
 	list, err := loadMigrations()
 	if err != nil {
 		t.Fatal(err)
@@ -760,6 +780,7 @@ func TestMigrationsAreNumberedInOrder(t *testing.T) {
 // midnight check only the events written since. A visit that was reopened
 // in the meantime is still closed.
 func TestAutoCloseSeesWhatOpenedAgain(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	f.checkIn(t, 1, "Left Late", midnight.Add(-2*time.Hour))
@@ -789,6 +810,7 @@ func TestAutoCloseSeesWhatOpenedAgain(t *testing.T) {
 }
 
 func TestTodayCounts(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	f.checkIn(t, 1, "Yesterday", midnight.Add(-time.Hour))
@@ -814,6 +836,7 @@ func TestTodayCounts(t *testing.T) {
 // check-in it found is due. A check-in older than that one is not missed,
 // and neither is a retention period that was shortened.
 func TestThePurgeRemembersTheOldestKept(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	day := 24 * time.Hour
@@ -849,6 +872,7 @@ func TestThePurgeRemembersTheOldestKept(t *testing.T) {
 // The two queries the scheduler runs every minute use query plans whose cost
 // does not grow with the length of the record.
 func TestTheMinuteLooksStayShort(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	plan := func(query string, args ...any) string {
 		rows, err := f.read.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
@@ -890,6 +914,7 @@ func TestTheMinuteLooksStayShort(t *testing.T) {
 // without a site. The page of the newest visits, which has no date, is read
 // from the end of the record and needs no sort.
 func TestASearchByDateReadsItsSpanAlone(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	const day = 24 * time.Hour
 	plan := func(filter Filter) string {
@@ -946,6 +971,7 @@ func TestASearchByDateReadsItsSpanAlone(t *testing.T) {
 // closes and purges, in order, and no events that do not belong to a visit.
 // A visit is read in its current state.
 func TestTheChangesOfVisitsAreReadInOrder(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	start, err := f.Head(ctx)

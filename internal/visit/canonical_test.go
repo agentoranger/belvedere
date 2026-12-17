@@ -74,6 +74,7 @@ func goldenEvent2() Event {
 }
 
 func TestGoldenBytes(t *testing.T) {
+	t.Parallel()
 	want := "v1" +
 		"36:" + goldenID +
 		"32:000102030405060708090a0b0c0d0e0f" +
@@ -89,6 +90,7 @@ func TestGoldenBytes(t *testing.T) {
 }
 
 func TestGoldenHashes(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		got  string
@@ -107,6 +109,7 @@ func TestGoldenHashes(t *testing.T) {
 }
 
 func TestTimeIsUTCToTheSecond(t *testing.T) {
+	t.Parallel()
 	ev := goldenEvent1()
 	ev.At = time.Date(2026, 12, 10, 10, 4, 5, 987654321, time.FixedZone("EST", -5*60*60))
 	if got := RowHash(ev); got != goldenHash1 {
@@ -115,6 +118,7 @@ func TestTimeIsUTCToTheSecond(t *testing.T) {
 }
 
 func TestCheckLink(t *testing.T) {
+	t.Parallel()
 	first, second := goldenEvent1(), goldenEvent2()
 	if err := CheckLink(0, GenesisHash, first); err != nil {
 		t.Fatalf("first event: %v", err)

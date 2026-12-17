@@ -20,6 +20,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
+// Not parallel: it measures time, and nothing else may run beside it.
 func TestHandlerTimeBudget(t *testing.T) {
 	const (
 		rounds = 200

@@ -97,6 +97,7 @@ func wholeRows(t *testing.T, s *Store, table string) string {
 // column. This test gives every column a value and checks that each one
 // arrives.
 func TestWhatIsCarriedOverArrivesWhole(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 
 	// After a restore, a tablet that exists in both databases is identical in

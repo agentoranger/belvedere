@@ -557,7 +557,9 @@ Manual tasks: run the release command, merge Dependabot's pull requests and rele
 
 ### Releasing (**must**)
 
-- `scripts/check.sh` is the single quality gate: formatting, `go vet`, `staticcheck`, `shellcheck`, the search for em and en dashes, the tests with the race detector, both pages run in a headless browser, `govulncheck`, the handler time budget, and a release build. It runs where Go is installed, which is a lab container and never the workstation.
+- `scripts/check.sh` is the single quality gate: formatting, `go vet`, `staticcheck`, `shellcheck`, the search for em and en dashes, the tests with the race detector, both pages run in a headless browser, the coverage floor, `govulncheck`, the handler time budget, and a release build. It runs where Go is installed, which is a lab container and never the workstation.
+- The tests of a package run in parallel and in a random order. Every test starts with `t.Parallel()`, or says in its comment why it cannot (`Not parallel:`), and a test holds every test to that. A failed run prints the seed of its order.
+- The check fails when the tests run less than 85% of the statements of the service's own packages. The test doubles and the lab's driver are not counted.
 - `scripts/release.sh vMAJOR.MINOR.PATCH` is the only way to create a release. It refuses to run if the working tree is not clean or not level with `origin/main`, if `CHANGELOG.md` does not begin with the version's section, or if the tagger's address is not a GitHub noreply address. It then runs the check and the end-to-end test, and only when both pass does it create the annotated tag and push it. A tag therefore means "this commit passed". There is no Git hook. Finally, the script creates the release page on GitHub, named for the tag, with the release's section of `CHANGELOG.md` as it is in the tagged commit. `scripts/release.sh page vMAJOR.MINOR.PATCH` creates or updates only that page, for a tag that is already on GitHub.
 - Modules are vendored and committed. Every build uses `-mod=vendor`.
 - `main` on GitHub rejects force pushes and deletion, and tags matching `v*` cannot be moved or deleted. The kiosk does not rely on those rules alone: its fetch never forces, and a run stopped by the fetch raises `update_failed`.
@@ -683,7 +685,7 @@ The harness has API access to a lab Proxmox host and uses it to create, test and
 
 | Command | What it does |
 | --- | --- |
-| `scripts/lab/check` | Runs `scripts/check.sh` in a Debian builder container with the Go release that `go.mod` specifies |
+| `scripts/lab/check` | Runs `scripts/check.sh` in a Debian builder container (8 cores, 8 GB of memory) with the Go release that `go.mod` specifies. Takes about half a minute |
 | `scripts/lab/go` | Runs one Go command in the builder against the working tree and copies the changed files back |
 | `scripts/lab/run` | Runs one shell command in the builder against the working tree |
 | `scripts/lab/e2e` | Tests the whole deployment in fresh Alpine containers, then destroys them. Takes about seven minutes |

@@ -204,6 +204,7 @@ func (f *fixture) open(token string) []map[string]any {
 }
 
 func TestEnrollmentSetsTheKiosksCookie(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	_, code, err := f.store.CreateKiosk(t.Context(), "NYC", "Side door", f.now)
 	if err != nil {
@@ -237,6 +238,7 @@ func TestEnrollmentSetsTheKiosksCookie(t *testing.T) {
 }
 
 func TestEnrollmentAttemptsAreLimitedPerAddress(t *testing.T) {
+	t.Parallel()
 	f := setup(t) // setup already made one attempt from this address
 	for range 4 {
 		if w := f.post("/enroll", "", url.Values{"code": {"WRONGCOD"}}); w.Header().Get("Location") != "/?enroll=failed" {
@@ -259,6 +261,7 @@ func TestEnrollmentAttemptsAreLimitedPerAddress(t *testing.T) {
 }
 
 func TestOnlyAnEnrolledKioskReachesTheAPI(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.checkIn(1, "Jane Doe")
 	jane := f.expect("NYC", 0, "Jane Roe")
@@ -300,6 +303,7 @@ func TestOnlyAnEnrolledKioskReachesTheAPI(t *testing.T) {
 }
 
 func TestCheckInAndItsRepeat(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	first := f.send("PUT", "/api/visits/"+id(1), f.token, f.visitBody("  Jane   Doe "))
 	if first.Code != http.StatusCreated || !strings.Contains(first.Body.String(), `"host":"Sam Host"`) {
@@ -336,6 +340,7 @@ func TestCheckInAndItsRepeat(t *testing.T) {
 }
 
 func TestCheckInRefuses(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	edit := func(key string, value any) string {
 		var body map[string]any
@@ -381,6 +386,7 @@ func TestCheckInRefuses(t *testing.T) {
 }
 
 func TestCheckInAgainstAReplacedNDA(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	body := f.visitBody("Jane Doe") // names the NDA version the guest read
 	if _, err := f.store.PublishNDA(t.Context(), "A newer text.", "admin@example.com", f.now); err != nil {
@@ -393,6 +399,7 @@ func TestCheckInAgainstAReplacedNDA(t *testing.T) {
 }
 
 func TestCheckInsAreLimitedPerKiosk(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	for n := range 10 {
 		f.checkIn(n, "Guest Number")
@@ -432,6 +439,7 @@ func (f *fixture) enrollFrom(site, address string) string {
 }
 
 func TestTheOpenListHoldsFourFieldsOfTodaysVisitsHere(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	elsewhere := f.enrollFrom("PIT", "10.0.0.9")
 
@@ -473,6 +481,7 @@ func TestTheOpenListHoldsFourFieldsOfTodaysVisitsHere(t *testing.T) {
 }
 
 func TestCheckOutAndUndo(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	elsewhere := f.enrollFrom("PIT", "10.0.0.9")
 	second := f.enrollFrom("NYC", "10.0.0.10")
@@ -524,6 +533,7 @@ func TestCheckOutAndUndo(t *testing.T) {
 }
 
 func TestYesterdaysVisitCannotBeCheckedOut(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.now = start.Add(-20 * time.Hour)
 	f.checkIn(1, "Yesterday Guest")
@@ -534,6 +544,7 @@ func TestYesterdaysVisitCannotBeCheckedOut(t *testing.T) {
 }
 
 func TestACrossSiteRequestIsRefused(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.checkIn(1, "Jane Doe")
 	crossSite := func(r *http.Request) {
@@ -567,6 +578,7 @@ func TestACrossSiteRequestIsRefused(t *testing.T) {
 }
 
 func TestEveryAnswerCarriesTheSecurityHeaders(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	want := map[string]string{
 		"Strict-Transport-Security": "max-age=63072000; includeSubDomains",

@@ -78,6 +78,7 @@ func (f *fixture) as(name string) map[string]string {
 }
 
 func TestEveryRouteNamesWhoItAnswers(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	var listed, served []string
 	for _, route := range adminRoutes {
@@ -97,6 +98,7 @@ func TestEveryRouteNamesWhoItAnswers(t *testing.T) {
 }
 
 func TestEveryRouteAnswersOnlyItsRole(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	f.checkIn(1, "Jane Doe", "Acme", f.now)
@@ -188,6 +190,7 @@ func TestEveryRouteAnswersOnlyItsRole(t *testing.T) {
 }
 
 func TestAHostSeesItsSitesAndNoOther(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.checkIn(1, "Jane Doe", "Acme", f.now)
 	f.local("here", store.RoleHost, "NYC")
@@ -254,6 +257,7 @@ func TestAHostSeesItsSitesAndNoOther(t *testing.T) {
 }
 
 func TestSignInWithAPassword(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	user := f.local("boss", store.RoleAdministrator)
 
@@ -323,6 +327,7 @@ func TestSignInWithAPassword(t *testing.T) {
 }
 
 func TestSignInsAreLimitedPerNameAndPerAddress(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.local("boss", store.RoleAdministrator)
 	try := func(name, password, address string) int {
@@ -361,6 +366,7 @@ func TestSignInsAreLimitedPerNameAndPerAddress(t *testing.T) {
 // minutes, the same limit as for one name at sign-in. A new password that
 // is rejected on its own merits checks nothing and is not counted.
 func TestTheAccountPageLimitsPasswordChecks(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	hash, _ := passwords.Hash(auth.DefaultPassword)
 	if made, err := f.store.EnsureFirstUser(t.Context(), auth.DefaultUser, hash, f.now); err != nil || !made {
@@ -392,6 +398,7 @@ func TestTheAccountPageLimitsPasswordChecks(t *testing.T) {
 }
 
 func TestAGivenPasswordOpensOnlyTheAccountPage(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	// The first account, as on a fresh install.
@@ -491,6 +498,7 @@ var (
 )
 
 func TestTheSecondFactor(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	user := f.local("boss", store.RoleAdministrator)
@@ -615,6 +623,7 @@ func TestTheSecondFactor(t *testing.T) {
 }
 
 func TestTheUsersPage(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	boss := f.local("boss", store.RoleAdministrator)
@@ -808,6 +817,7 @@ func TestTheUsersPage(t *testing.T) {
 }
 
 func TestAUserOfEntraIDIsKeptAndCanBeDisabled(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	f.local("boss", store.RoleAdministrator)
@@ -846,6 +856,7 @@ func TestAUserOfEntraIDIsKeptAndCanBeDisabled(t *testing.T) {
 }
 
 func TestWhatAStrangerSendsDoesNotGrowTheCountOrUseUpAnAccountsTries(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.local("boss", store.RoleAdministrator)
 	try := func(name, password, address string) int {
@@ -879,6 +890,7 @@ func TestWhatAStrangerSendsDoesNotGrowTheCountOrUseUpAnAccountsTries(t *testing.
 // An Administrator enters the email address of a local account. A directory
 // user's address comes from the directory, and the page only displays it.
 func TestTheAddressOfALocalAccount(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	session := f.signIn()
@@ -951,6 +963,7 @@ func TestTheAddressOfALocalAccount(t *testing.T) {
 // The list can be searched by name, username and email address, and a
 // change made in a filtered list returns the same filtered list.
 func TestTheUsersListIsSearched(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	f.local("boss", store.RoleAdministrator)

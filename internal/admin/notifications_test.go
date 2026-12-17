@@ -19,6 +19,7 @@ import (
 // An Administrator configures email delivery and sends a test email to
 // verify it, through an SMTP server and through Microsoft 365.
 func TestMessagesLeaveAsTheNotificationsPageSays(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	session := f.signIn()
@@ -157,6 +158,7 @@ func TestMessagesLeaveAsTheNotificationsPageSays(t *testing.T) {
 
 // Email through Microsoft 365 requires the app registration.
 func TestEmailThroughMicrosoft365NeedsTheRegistration(t *testing.T) {
+	t.Parallel()
 	f := install(t, false)
 	f.local("boss", store.RoleAdministrator)
 	w := f.request("POST", "/admin/notifications", f.as("boss"), url.Values{"way": {"graph"}, "from": {"visitors@example.com"}})
@@ -169,6 +171,7 @@ func TestEmailThroughMicrosoft365NeedsTheRegistration(t *testing.T) {
 // mailbox (Mail.Send), the page shows what that permission covers and marks
 // it for removal, because email here uses the Exchange Online role instead.
 func TestThePermissionToSendAsEveryoneIsTooMuch(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	f.provider.Permissions = append(f.provider.Permissions, oidctest.MailSend)

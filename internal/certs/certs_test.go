@@ -150,6 +150,7 @@ func problem(err error) string {
 }
 
 func TestEveryFormACertificateComesIn(t *testing.T) {
+	t.Parallel()
 	p := newPKI(t)
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8(t, p.key)})
 	sec1, _ := x509.MarshalECPrivateKey(p.key)
@@ -235,6 +236,7 @@ func TestEveryFormACertificateComesIn(t *testing.T) {
 }
 
 func TestWhatIsToldAboutACertificateThatIsTaken(t *testing.T) {
+	t.Parallel()
 	p := newPKI(t)
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8(t, p.key)})
 	notes := func(files ...[]byte) string {
@@ -291,6 +293,7 @@ func TestWhatIsToldAboutACertificateThatIsTaken(t *testing.T) {
 }
 
 func TestWhatIsNotTakenAndWhy(t *testing.T) {
+	t.Parallel()
 	p := newPKI(t)
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8(t, p.key)})
 	otherKey := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8(t, ecKey(t))})
@@ -344,6 +347,7 @@ func TestWhatIsNotTakenAndWhy(t *testing.T) {
 }
 
 func TestTheAuthoritiesToTrust(t *testing.T) {
+	t.Parallel()
 	p := newPKI(t)
 	text := "subject=CN = Example Root\r\n" + strings.ReplaceAll(string(certPEM(p.root, p.authority, p.root)), "\n", "\r\n")
 	clean, list, err := Authorities([]byte(text), now)
@@ -371,6 +375,7 @@ func TestTheAuthoritiesToTrust(t *testing.T) {
 }
 
 func TestWhatAnInstallationMakesForItself(t *testing.T) {
+	t.Parallel()
 	bundle, err := SelfSigned([]string{" Visitor.Example.com ", "192.0.2.5", "", "::1"}, now)
 	if err != nil {
 		t.Fatal(err)
@@ -436,6 +441,7 @@ func TestWhatAnInstallationMakesForItself(t *testing.T) {
 }
 
 func TestWhatRootReadsIsPEMAlone(t *testing.T) {
+	t.Parallel()
 	p := newPKI(t)
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8(t, p.key)})
 	bundle, _, err := Handed(append(certPEM(p.leaf), keyPEM...), now)

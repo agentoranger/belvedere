@@ -20,6 +20,7 @@ func byName(names ...string) []Person {
 }
 
 func TestTheNamesATabletSuggests(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	suggested := func(site string) []string {
@@ -106,6 +107,7 @@ func TestTheNamesATabletSuggests(t *testing.T) {
 // assigned to it. Each person appears once, with the details from both
 // sources combined.
 func TestTheSitesPeople(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	people := func(site string) []Person {
@@ -206,6 +208,7 @@ func TestTheSitesPeople(t *testing.T) {
 // names until the first directory sync of this version replaces them with
 // the site's people.
 func TestASiteKeepsItsNamesUntilTheFirstRead(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	list, err := loadMigrations()
 	if err != nil {

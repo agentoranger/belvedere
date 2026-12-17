@@ -8,6 +8,7 @@ import (
 )
 
 func TestTheFirstUserIsMadeOnceAndPutBack(t *testing.T) {
+	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
 	made, err := s.EnsureFirstUser(ctx, "admin", "hash-1", t0)
@@ -55,6 +56,7 @@ func TestTheFirstUserIsMadeOnceAndPutBack(t *testing.T) {
 }
 
 func TestLocalUsers(t *testing.T) {
+	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
 	if _, err := s.EnsureFirstUser(ctx, "admin", "hash", t0); err != nil {
@@ -98,6 +100,7 @@ func TestLocalUsers(t *testing.T) {
 }
 
 func TestTheLastLocalAdministratorStays(t *testing.T) {
+	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
 	if _, err := s.EnsureFirstUser(ctx, "admin", "hash", t0); err != nil {
@@ -132,6 +135,7 @@ func TestTheLastLocalAdministratorStays(t *testing.T) {
 }
 
 func TestADisabledUserIsSignedOutAndAChangedPasswordEndsTheOtherSessions(t *testing.T) {
+	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
 	if _, err := s.EnsureFirstUser(ctx, "admin", "hash", t0); err != nil {
@@ -176,6 +180,7 @@ func TestADisabledUserIsSignedOutAndAChangedPasswordEndsTheOtherSessions(t *test
 }
 
 func TestASecondFactorsCodeCountsOnce(t *testing.T) {
+	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
 	if _, err := s.EnsureFirstUser(ctx, "admin", "hash", t0); err != nil {
@@ -196,6 +201,7 @@ func TestASecondFactorsCodeCountsOnce(t *testing.T) {
 }
 
 func TestASourcesUserFollowsTheSource(t *testing.T) {
+	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
 	first, _, err := s.SeeSourceUser(ctx, SourceLDAP, "guid-1", Listed{Name: "Pat Host", SignIn: "pat", Role: RoleHost}, t0)
@@ -221,6 +227,7 @@ func TestASourcesUserFollowsTheSource(t *testing.T) {
 }
 
 func TestAHostsSearchStaysInItsSites(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	f.checkIn(t, 1, "Ada Lovelace", t0)

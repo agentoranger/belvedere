@@ -33,6 +33,7 @@ func (s *seen) read() (runs []time.Duration, failures int, logs string) {
 }
 
 func TestRunRunsAtStartupAndAtEveryTick(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		s := &seen{}
@@ -86,6 +87,7 @@ func TestRunRunsAtStartupAndAtEveryTick(t *testing.T) {
 // A job that panics is treated as a failed job: the log records where the
 // panic happened, the jobs after it still run, and the next tick still runs.
 func TestAJobThatPanicsStopsNothing(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		s := &seen{}

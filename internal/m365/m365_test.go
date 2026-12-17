@@ -101,6 +101,7 @@ func refused(err error) string {
 }
 
 func TestTheRegistrationIsEnteredAndKept(t *testing.T) {
+	t.Parallel()
 	f := setup(t, false)
 	dir := t.TempDir()
 	fresh := (&fixture{t: t, dir: dir, idp: f.idp}).open()
@@ -185,6 +186,7 @@ func TestTheRegistrationIsEnteredAndKept(t *testing.T) {
 }
 
 func TestACertificateIsMadeAndRenewed(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	f := setup(t, false)
 	if err := f.service.MakeCertificate(); err != nil {
@@ -290,6 +292,7 @@ func TestACertificateIsMadeAndRenewed(t *testing.T) {
 }
 
 func TestTheProofIsWhatEntraAsksFor(t *testing.T) {
+	t.Parallel()
 	f := setup(t, true)
 	audience := "https://login.example.com/" + tenant + "/oauth2/v2.0/token"
 	proof, err := f.service.Assertion(audience)
@@ -342,6 +345,7 @@ func TestTheProofIsWhatEntraAsksFor(t *testing.T) {
 }
 
 func TestATokenIsAskedForOnceAndSaysWhatWasGranted(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	f := setup(t, true)
 	if grant := f.service.Grant(); !grant.At.IsZero() || grant.Named {
@@ -405,6 +409,7 @@ func TestATokenIsAskedForOnceAndSaysWhatWasGranted(t *testing.T) {
 }
 
 func TestGraphListsAGroupAndAnswersForAPerson(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	f := setup(t, true)
 	ann := oidctest.Person("ann@example.com", "Ann Admin")
@@ -490,6 +495,7 @@ func TestGraphListsAGroupAndAnswersForAPerson(t *testing.T) {
 // mailbox. The token lists no permission for it: Exchange Online decides
 // which mailboxes the registration may send as.
 func TestGraphTakesAMessageToSendAsAMailbox(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	f := setup(t, true)
 	f.provider.Permissions = nil

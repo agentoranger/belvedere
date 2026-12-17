@@ -24,6 +24,7 @@ func validForm() Form {
 }
 
 func TestNormalizeCleans(t *testing.T) {
+	t.Parallel()
 	f := validForm()
 	f.Name = "  Jane \t  Doe \n"
 	f.Company = ""
@@ -38,6 +39,7 @@ func TestNormalizeCleans(t *testing.T) {
 }
 
 func TestNormalizeRefuses(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		field  string
@@ -76,6 +78,7 @@ func TestNormalizeRefuses(t *testing.T) {
 }
 
 func TestLengthsCountCharacters(t *testing.T) {
+	t.Parallel()
 	f := validForm()
 	// 100 characters of two bytes each are within the limit.
 	f.Name = strings.Repeat("é", MaxName)
@@ -85,6 +88,7 @@ func TestLengthsCountCharacters(t *testing.T) {
 }
 
 func TestValidID(t *testing.T) {
+	t.Parallel()
 	valid := []string{
 		"3f2b8c1e-5d4a-4f6b-9a7c-0123456789ab",
 		"00000000-0000-4000-8000-000000000000",
@@ -113,6 +117,7 @@ func TestValidID(t *testing.T) {
 }
 
 func TestLine(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		in, want string
 		ok       bool
@@ -132,6 +137,7 @@ func TestLine(t *testing.T) {
 }
 
 func TestLabel(t *testing.T) {
+	t.Parallel()
 	tests := []struct{ name, first, initial string }{
 		{"Jane Doe", "Jane", "D"},
 		{"Jane van der Berg", "Jane", "B"},

@@ -47,6 +47,7 @@ func (f *fixture) kept() map[string]string {
 // user that Teams rejects is counted, raises no alert and blocks nobody,
 // and the front desk is notified by email only.
 func TestAPersonIsToldInTeamsAndByEmail(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	ada, bob := oidctest.Person("ada@example.com", "Ada Lovelace"), oidctest.Person("bob@example.com", "Bob Typed")
@@ -157,6 +158,7 @@ func TestAPersonIsToldInTeamsAndByEmail(t *testing.T) {
 // sent, the alert stays raised, the alerts address is notified of it, and
 // Teams notifications wait until Teams responds again.
 func TestTeamsThatFailsHoldsItsOwnLineAlone(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	ada := oidctest.Person("ada@example.com", "Ada Lovelace")

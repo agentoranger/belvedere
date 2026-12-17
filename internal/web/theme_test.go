@@ -16,6 +16,7 @@ import (
 // lack contrast. The danger color, and the other two status colors, still
 // meet the contrast minimum there.
 func TestTheColorsOfAStateReadOnASurfaceInBetween(t *testing.T) {
+	t.Parallel()
 	for _, p := range []Palette{
 		{Ink: "#102027", Accent: "#0B3954", Surface: "#B0BEC5"},
 		{Ink: "#F5F8FB", Accent: "#B3D4ED", Surface: "#37474F"},
@@ -45,6 +46,7 @@ func TestTheColorsOfAStateReadOnASurfaceInBetween(t *testing.T) {
 // Every preset the Appearance page offers meets the contrast minimums in
 // both of its palettes, and survives a round trip through storage.
 func TestEveryPresetIsAThemeThatCanBeRead(t *testing.T) {
+	t.Parallel()
 	if DefaultTheme() != Presets[0].Theme {
 		t.Error("the default is not the first look")
 	}
@@ -103,6 +105,7 @@ func TestEveryPresetIsAThemeThatCanBeRead(t *testing.T) {
 }
 
 func TestAThemeIsHeldToItsChoicesAndToContrast(t *testing.T) {
+	t.Parallel()
 	edit := func(change func(*Theme)) Theme {
 		theme := DefaultTheme()
 		change(&theme)
@@ -144,6 +147,7 @@ func TestAThemeIsHeldToItsChoicesAndToContrast(t *testing.T) {
 }
 
 func TestTheThemeAsAStylesheet(t *testing.T) {
+	t.Parallel()
 	theme := DefaultTheme()
 	auto := theme.CSS(ModeAuto)
 	for _, want := range []string{
@@ -202,6 +206,7 @@ func TestTheThemeAsAStylesheet(t *testing.T) {
 }
 
 func TestTheLooksNameFollowsTheBuildAndWhatIsShown(t *testing.T) {
+	t.Parallel()
 	name := Look("v1.2.3", "theme", "Example")
 	if len(name) != 16 || name != Look("v1.2.3", "theme", "Example") {
 		t.Errorf("the name %q", name)
@@ -214,6 +219,7 @@ func TestTheLooksNameFollowsTheBuildAndWhatIsShown(t *testing.T) {
 }
 
 func TestTheStylesheetsCarryTheThemeAndAreKeptForGood(t *testing.T) {
+	t.Parallel()
 	files := fstest.MapFS{
 		"admin.css": {Data: []byte("body{color:var(--ink)}")},
 		"kiosk.css": {Data: []byte("main{color:var(--ink)}")},
@@ -255,6 +261,7 @@ func TestTheStylesheetsCarryTheThemeAndAreKeptForGood(t *testing.T) {
 // palette applies to every rule. Only the QR code is black on white, for
 // the camera.
 func TestTheStylesheetsDrawOnlyFromTheTheme(t *testing.T) {
+	t.Parallel()
 	color := regexp.MustCompile(`#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|oklch|oklab|lab|lch)\(`)
 	for _, name := range []string{"../../web/static/admin.css", "../../web/static/kiosk.css"} {
 		raw, err := os.ReadFile(name)

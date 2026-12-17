@@ -13,6 +13,7 @@ import (
 // Every icon in the library's manifest can be written into a page, and no
 // icon contains anything the content security policy would block.
 func TestEveryIconOfTheLibrary(t *testing.T) {
+	t.Parallel()
 	list, err := os.ReadFile("icons/manifest.json")
 	if err != nil {
 		t.Fatal(err)
@@ -50,6 +51,7 @@ func TestEveryIconOfTheLibrary(t *testing.T) {
 // Every icon a template names exists in the library. A missing name would
 // make the page that uses it fail for the first person who opens it.
 func TestEveryIconATemplateNamesIsThere(t *testing.T) {
+	t.Parallel()
 	pages, err := fs.Glob(Files, "templates/*.html")
 	if err != nil || len(pages) == 0 {
 		t.Fatalf("the templates: %v, %v", pages, err)
@@ -71,6 +73,7 @@ func TestEveryIconATemplateNamesIsThere(t *testing.T) {
 // Only the layout shows the result of an action, once for every staff page.
 // A page that printed its own notice would be a second way of doing it.
 func TestOnlyTheLayoutSaysWhatAnActionCameTo(t *testing.T) {
+	t.Parallel()
 	pages, err := fs.Glob(Files, "templates/admin_*.html")
 	if err != nil || len(pages) == 0 {
 		t.Fatalf("the templates: %v, %v", pages, err)
@@ -97,6 +100,7 @@ func TestOnlyTheLayoutSaysWhatAnActionCameTo(t *testing.T) {
 // budget cannot be met by packing lines. A script that outgrows its budget
 // is a sign of a design problem; the fix is not a higher number.
 func TestTheScriptsKeepToTheirBudgets(t *testing.T) {
+	t.Parallel()
 	for name, budget := range map[string]int{"kiosk.js": 320, "admin.js": 110, "device.js": 50} {
 		text, err := Files.ReadFile("static/" + name)
 		if err != nil {
@@ -134,6 +138,7 @@ func TestTheScriptsKeepToTheirBudgets(t *testing.T) {
 // sets no color for the half of the page the picture is in, and leaves the
 // browser to center it.
 func TestTheApplicationsDrawings(t *testing.T) {
+	t.Parallel()
 	drawings, err := fs.Glob(Files, "static/*.svg")
 	if err != nil || len(drawings) != 5 {
 		t.Fatalf("the drawings: %v, %v", drawings, err)
@@ -163,6 +168,7 @@ func TestTheApplicationsDrawings(t *testing.T) {
 // prefixes, except for the one the design names: the tablet's tap
 // highlight, which no standard property removes.
 func TestTheStylesheetsCarryNoVendorPrefix(t *testing.T) {
+	t.Parallel()
 	prefixed := regexp.MustCompile(`-(?:webkit|moz|ms|o|apple)-[a-z-]+`)
 	for name, allowed := range map[string][]string{"admin.css": nil, "kiosk.css": {"-webkit-tap-highlight-color"}} {
 		text, err := Files.ReadFile("static/" + name)

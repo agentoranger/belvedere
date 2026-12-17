@@ -5,9 +5,20 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+# Each step's heading shows the seconds since the check began, so that the
+# output shows where the time goes.
+began=$(date +%s)
 step() {
-  printf '\n== %s\n' "$*"
+  printf '\n== %s (%ds)\n' "$*" "$(($(date +%s) - began))"
 }
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# The vulnerability check uses one core and needs nothing from the other
+# steps, so it runs beside them. Its result is read where its step is.
+go tool govulncheck ./... >"$work/govulncheck" 2>&1 &
+govulncheck=$!
 
 step gofmt
 unformatted=$(gofmt -l cmd internal migrations scripts web 2>/dev/null || true)
@@ -47,10 +58,43 @@ if [ -n "$dashed" ]; then
   exit 1
 fi
 
-# The browser tag adds the test that acts as a guest on the kiosk page in a
-# headless Chromium, which is installed in the builder.
-step 'tests, with the race detector and the browser'
-CGO_ENABLED=1 go test -race -count=1 -tags browser ./...
+# The browser tag adds the tests that act as a guest on the kiosk page and
+# as an Administrator on the staff pages in a headless Chromium, which is
+# installed in the builder.
+#
+# The tests of a package run in parallel and in a random order, so a test
+# that depends on another test, or on running alone, fails here. A failed
+# run prints its seed, and -shuffle=<seed> repeats its order.
+#
+# The race detector also checks every pointer conversion (checkptr). That is
+# turned off for the SQLite library alone: it is C translated to Go, it does
+# nothing else, and the check made the tests a third slower without testing
+# any code of this project.
+#
+# Coverage counts the statements of the service's own packages. The test
+# doubles (the packages whose names end in "test") and the lab's driver are
+# not part of the binary.
+step 'tests, with the race detector and the browser, in parallel and in random order'
+covered=$(go list ./cmd/... ./internal/... ./web/... ./migrations/... | grep -v 'test$' | paste -sd, -)
+if ! CGO_ENABLED=1 go test -race -count=1 -shuffle=on -tags browser \
+  -gcflags='modernc.org/...=-d=checkptr=0' \
+  -coverpkg="$covered" -coverprofile="$work/cover" ./... >"$work/tests" 2>&1; then
+  cat "$work/tests"
+  exit 1
+fi
+sed 's/\tcoverage: .*//' "$work/tests"
+
+# The floor is a little under what the tests cover today. It does not say
+# that the tests are good, only that new code did not arrive without any.
+step 'coverage'
+floor=85
+total=$(go tool cover -func="$work/cover" | awk '$1 == "total:" { sub("%", "", $3); print $3 }')
+echo "the tests run $total% of the statements of the service's packages"
+if ! awk -v total="$total" -v floor="$floor" 'BEGIN { exit !(total >= floor) }'; then
+  echo "that is under the floor of $floor%"
+  go tool cover -func="$work/cover" | awk '$3 == "0.0%" { print "  never run: " $1 " " $2 }'
+  exit 1
+fi
 
 # The handler time budget is absolute, with no stored baseline. It is
 # measured without the race detector, which is several times slower, and
@@ -63,15 +107,17 @@ fi
 printf '%s\n' "$measured" | grep percentile
 
 step govulncheck
-go tool govulncheck ./...
+if ! wait "$govulncheck"; then
+  cat "$work/govulncheck"
+  exit 1
+fi
+cat "$work/govulncheck"
 
 step 'release build'
-out=$(mktemp -d)
 CGO_ENABLED=0 go build -trimpath -mod=vendor \
   -ldflags "-s -w -X main.version=check -X main.commit=check" \
-  -o "$out/visitor" ./cmd/visitor
-size=$(wc -c <"$out/visitor")
-rm -rf "$out"
+  -o "$work/visitor" ./cmd/visitor
+size=$(wc -c <"$work/visitor")
 limit=$((30 * 1024 * 1024))
 if [ "$size" -gt "$limit" ]; then
   echo "the release binary is $size bytes, over the budget of $limit"
@@ -79,4 +125,4 @@ if [ "$size" -gt "$limit" ]; then
 fi
 echo "release binary: $size bytes"
 
-printf '\nall checks passed\n'
+printf '\nall checks passed in %d seconds\n' "$(($(date +%s) - began))"

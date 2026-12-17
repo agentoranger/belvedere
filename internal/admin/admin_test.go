@@ -113,6 +113,7 @@ func install(t *testing.T, registered bool) *fixture {
 	f.path = filepath.Join(f.dir, "visitor.db")
 	s := storetest.Open(t, f.path, store.Open)
 	f.store = s
+	var err error
 
 	// The tenant: the app registration holds the certificate for this
 	// installation's key and the two permissions that group reads require.
@@ -425,6 +426,7 @@ func (f *fixture) checkIn(n int, name, company string, at time.Time) {
 // A user who is not signed in sees the application's picture, which carries
 // the logo, and the organization's name above the page title.
 func TestTheSignInPage(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	page := f.request("GET", "/admin/login", nil, nil).Body.String()
 	for _, want := range []string{`<body class="door">`, `/bridge-panel.svg" alt="Belvedere. At your service" width="640" height="840">`,
@@ -448,6 +450,7 @@ func TestTheSignInPage(t *testing.T) {
 }
 
 func TestSignIn(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	query, login := f.begin()
 	w := f.request("GET", "/admin/callback?"+query.Encode(), map[string]string{"__Host-login": login}, nil)
@@ -476,6 +479,7 @@ func TestSignIn(t *testing.T) {
 }
 
 func TestSignInRefuses(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		// provider changes the provider's behavior; callback changes what is
@@ -559,6 +563,7 @@ func TestSignInRefuses(t *testing.T) {
 }
 
 func TestTheProviderIsOnlyNeededToSignIn(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	f.idp.Close()
@@ -674,6 +679,7 @@ func routeForm() url.Values {
 }
 
 func TestNoAdminRouteAnswersAStranger(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.checkIn(1, "Jane Doe", "Acme", f.now)
 	session := f.signIn()
@@ -736,6 +742,7 @@ func TestNoAdminRouteAnswersAStranger(t *testing.T) {
 }
 
 func TestSignOut(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	w := f.request("POST", "/admin/logout", session, url.Values{})
@@ -754,6 +761,7 @@ func TestSignOut(t *testing.T) {
 }
 
 func TestACrossSiteRequestIsRefused(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	crossSite := func(r *http.Request) {
@@ -821,6 +829,7 @@ func TestACrossSiteRequestIsRefused(t *testing.T) {
 }
 
 func TestSearch(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	f.checkIn(1, "Jane Doe", "Acme", start.Add(-48*time.Hour))
@@ -906,6 +915,7 @@ func TestSearch(t *testing.T) {
 }
 
 func TestTheVisitRecord(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	f.checkIn(1, "Jane Doe", "Acme", start)
@@ -983,6 +993,7 @@ func TestTheVisitRecord(t *testing.T) {
 }
 
 func TestExport(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	f.checkIn(1, "=HYPERLINK(\"http://evil.example\",\"Jane\")", "+1 Corp", start.Add(-48*time.Hour))
@@ -1037,6 +1048,7 @@ func TestExport(t *testing.T) {
 }
 
 func TestTheAgreementsHeadingIsSet(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	look := f.settings.Get().Look
@@ -1064,6 +1076,7 @@ func TestTheAgreementsHeadingIsSet(t *testing.T) {
 }
 
 func TestPublishingAnNDAText(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	page := f.request("GET", "/admin/nda", session, nil).Body.String()
@@ -1112,6 +1125,7 @@ func TestPublishingAnNDAText(t *testing.T) {
 }
 
 func TestKiosks(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 
@@ -1165,6 +1179,7 @@ func TestKiosks(t *testing.T) {
 }
 
 func TestVerifyAndTheAlertBanner(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	f.checkIn(1, "Jane Doe", "Acme", start)
@@ -1248,6 +1263,7 @@ func TestVerifyAndTheAlertBanner(t *testing.T) {
 // not count as use of the session: the browser marks the requests a script
 // makes, and a session that receives only those expires like an idle one.
 func TestAPageThatWatchesKeepsNoSessionAlive(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	watched, used := f.signIn(), f.signIn()
 	byScript := func(r *http.Request) { r.Header.Set("Sec-Fetch-Dest", "empty") }
@@ -1279,6 +1295,7 @@ func TestAPageThatWatchesKeepsNoSessionAlive(t *testing.T) {
 // The staff pages load one script, this build's module, and contain nothing
 // inline.
 func TestEveryAdminPageCarriesTheSecurityHeadersAndNothingInline(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	f.checkIn(1, "Jane Doe", "Acme", start)

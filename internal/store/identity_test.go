@@ -34,6 +34,7 @@ const (
 )
 
 func TestAPersonOfTwoDirectoriesIsOneRow(t *testing.T) {
+	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
 	// The directory sync lists Pat before anyone has signed in, and an
@@ -83,6 +84,7 @@ func TestAPersonOfTwoDirectoriesIsOneRow(t *testing.T) {
 }
 
 func TestTheIdentifierJoinsTwoRowsOfOnePerson(t *testing.T) {
+	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
 	// A local Administrator is needed: without one, no user could be
@@ -150,6 +152,7 @@ func TestTheIdentifierJoinsTwoRowsOfOnePerson(t *testing.T) {
 }
 
 func TestAReadJoinsTheRowsFromBeforeThereWereIdentities(t *testing.T) {
+	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
 	// The state an earlier release left: one row per source. Only the Entra
@@ -183,6 +186,7 @@ func TestAReadJoinsTheRowsFromBeforeThereWereIdentities(t *testing.T) {
 // the account's permanent ID, and also the subject the user was known by
 // before.
 func TestAnIdentityIsKeptUnderTheSubjectOfNow(t *testing.T) {
+	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
 	said := func(name, upn, was string) Listed {
@@ -259,6 +263,7 @@ func TestAnIdentityIsKeptUnderTheSubjectOfNow(t *testing.T) {
 }
 
 func TestWhoIsNeverJoined(t *testing.T) {
+	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
 	// A local account whose sign-in name equals someone's principal name.
@@ -312,6 +317,7 @@ func TestWhoIsNeverJoined(t *testing.T) {
 }
 
 func TestAListForgetsAnIdentityAndThenThePerson(t *testing.T) {
+	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
 	pat := Listed{Name: "Pat Host", SignIn: "pat", Role: RoleHost, UPN: "pat@example.com"}
@@ -355,6 +361,7 @@ func TestAListForgetsAnIdentityAndThenThePerson(t *testing.T) {
 }
 
 func TestASessionKeepsTheSourceItCameThrough(t *testing.T) {
+	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
 	said := Listed{Name: "Pat Host", SignIn: "pat", Role: RoleHost, UPN: "pat@example.com"}
@@ -385,6 +392,7 @@ func TestASessionKeepsTheSourceItCameThrough(t *testing.T) {
 // as one person, the row that remains takes the other row's address if it
 // has none of its own.
 func TestAPersonsAddressFollowsTheDirectory(t *testing.T) {
+	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
 	mail := func(id int64) string {

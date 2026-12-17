@@ -28,6 +28,7 @@ func (f *fixture) challenged() string {
 // enrollment code, and a signature gets the tablet a new cookie when it has
 // lost the old one.
 func TestATabletsKeyBringsItsCookieBack(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	public, private, err := ed25519.GenerateKey(nil)
 	if err != nil {

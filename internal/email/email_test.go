@@ -221,6 +221,7 @@ func read(t *testing.T, message []byte) parts {
 // A message without a logo, byte for byte: its headers, the plain text, and
 // the MIME boundaries.
 func TestTheMessageToTheByte(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	message, err := f.mail.message(mailbox, "sam@example.com", arrived, f.look, noon, "abc123")
 	if err != nil {
@@ -283,6 +284,7 @@ Content-Type: text/html; charset=utf-8
 // inline styles on each element, and nothing that is fetched, executed or
 // linked.
 func TestEveryMessageKeepsToTheRules(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	logo := drawing(t, 480, 96)
 	odd := Letter{
@@ -379,6 +381,7 @@ func drawing(t *testing.T, width, height int) []byte {
 // A logo is embedded in a message only if it is in a format every client
 // renders and is small enough for email.
 func TestWhichLogoAMessageCarries(t *testing.T) {
+	t.Parallel()
 	for name, tt := range map[string]struct {
 		logo          []byte
 		width, height int
@@ -404,6 +407,7 @@ func TestWhichLogoAMessageCarries(t *testing.T) {
 // A header is a single line whatever the letter's text contains, encodes
 // non-ASCII text as a header must, and is folded where it is long.
 func TestTheHeadersOfAMessage(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	letter := Letter{Subject: "Zo\u00eb M\u00fcller from \u00c7a\u011flar & S\u00f8n has arrived\r\nBcc: mallory@example.com\r\n\r\n" + strings.Repeat("and more ", 20), Heading: "H"}
 	look := Look{Organization: "S\u00f8ren & Co, \"The\" Works\r\nX-Injected: yes"}
@@ -444,6 +448,7 @@ func TestTheHeadersOfAMessage(t *testing.T) {
 // The settings an Administrator enters must be complete for the selected
 // delivery method, and a rejected save stores nothing.
 func TestTheSettingsAreChecked(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	server, good := f.server(StartTLS)
 	good.User = "relay"
@@ -546,6 +551,7 @@ func errorText(err error) string {
 // A message is sent through an SMTP server with each encryption option,
 // authenticating where the server requires it.
 func TestAMessageLeavesBySMTP(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	if err := f.mail.Send(t.Context(), "sam@example.com", arrived); !errors.Is(err, ErrOff) {
 		t.Fatalf("a message while email is off: %v", err)
@@ -584,6 +590,7 @@ func TestAMessageLeavesBySMTP(t *testing.T) {
 // Server rejections are classified: either only this message, which is
 // skipped, or every message, until the problem is fixed.
 func TestWhatAnSMTPServerRefuses(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	server, settings := f.server(StartTLS)
 	server.Account("relay", "the relay's password")
@@ -672,6 +679,7 @@ func TestWhatAnSMTPServerRefuses(t *testing.T) {
 // A message is sent through Microsoft 365 as the one mailbox the
 // registration has a role for, and Microsoft's rejections are classified.
 func TestAMessageLeavesThroughMicrosoft365(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	save := func(from string) {
 		t.Helper()

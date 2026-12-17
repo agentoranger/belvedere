@@ -216,6 +216,7 @@ func has(text string, words ...string) bool {
 // The person a Host selected is notified once when the guest is scheduled
 // and once when the guest arrives, and the log names neither of them.
 func TestThePersonPickedIsToldTwice(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	seen := 0
 	f.deliver()
@@ -273,6 +274,7 @@ func TestThePersonPickedIsToldTwice(t *testing.T) {
 // whose name matches the name the guest entered, otherwise to the site's
 // front desk, otherwise to nobody.
 func TestAWalkInIsToldToWhoeverHasTheName(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	seen := 0
@@ -328,6 +330,7 @@ func TestAWalkInIsToldToWhoeverHasTheName(t *testing.T) {
 // started, not events while email was off, not events added by a restore,
 // and not an arrival or an entry that waited for more than an hour.
 func TestNothingOldIsTold(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	seen := 0
@@ -420,6 +423,7 @@ func TestNothingOldIsTold(t *testing.T) {
 // delivery channel blocks every later notification, raises the alert, and
 // sends the waiting notifications in record order once it is fixed.
 func TestAWayOutThatFailsHoldsTheLine(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	seen := 0
@@ -485,6 +489,7 @@ func TestAWayOutThatFailsHoldsTheLine(t *testing.T) {
 // were raised, which were cleared and which are still active. It is never
 // notified of the alert that email is failing.
 func TestTheAlertsAddressIsToldOfAChange(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	seen := 0
 	f.deliver()
@@ -578,6 +583,7 @@ func TestTheAlertsAddressIsToldOfAChange(t *testing.T) {
 // A check-in wakes the follower, which sends the notification immediately,
 // without waiting for the per-minute job.
 func TestACheckInWakesTheFollower(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	if err := f.store.SetSitePeople(t.Context(), "NYC", []store.Person{{Key: pat, Name: "Pat Smith", Mail: pat}}); err != nil {
 		t.Fatal(err)
@@ -606,6 +612,7 @@ func TestACheckInWakesTheFollower(t *testing.T) {
 
 // New fails if any option is missing.
 func TestAServiceNeedsEveryPart(t *testing.T) {
+	t.Parallel()
 	if _, err := New(Options{}); err == nil {
 		t.Error("a service of nothing was made")
 	}

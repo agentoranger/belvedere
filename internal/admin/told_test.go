@@ -16,6 +16,7 @@ import (
 // Sites, the alert address on Notifications, and the person visited on
 // Expected Guests, whose response says who is notified.
 func TestWhoIsToldIsSetOnThePages(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	session := f.signIn()

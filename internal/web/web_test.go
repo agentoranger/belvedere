@@ -14,6 +14,7 @@ import (
 )
 
 func TestLimiter(t *testing.T) {
+	t.Parallel()
 	l := NewLimiter(3, time.Minute)
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	for i := range 3 {
@@ -38,6 +39,7 @@ func TestLimiter(t *testing.T) {
 }
 
 func TestLimiterForgetsQuietKeys(t *testing.T) {
+	t.Parallel()
 	l := NewLimiter(1, time.Minute)
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	for i := range 2000 {
@@ -50,6 +52,7 @@ func TestLimiterForgetsQuietKeys(t *testing.T) {
 }
 
 func TestClientAddr(t *testing.T) {
+	t.Parallel()
 	tests := []struct{ forwarded, remote, want string }{
 		{"10.0.0.7", "@", "10.0.0.7"},
 		{"1.2.3.4, 10.0.0.7", "@", "10.0.0.7"}, // only the entry Caddy appended is used
@@ -69,6 +72,7 @@ func TestClientAddr(t *testing.T) {
 }
 
 func TestHealth(t *testing.T) {
+	t.Parallel()
 	alerts := &Alerts{}
 	var broken error
 	h := Health{
@@ -108,6 +112,7 @@ func TestHealth(t *testing.T) {
 }
 
 func TestStaticIsImmutableUnderItsVersion(t *testing.T) {
+	t.Parallel()
 	files := fstest.MapFS{"kiosk.js": {Data: []byte("export {}")}}
 	mux := http.NewServeMux()
 	mux.Handle(StaticPattern, Static("v1.2.3", files))
@@ -132,6 +137,7 @@ func TestStaticIsImmutableUnderItsVersion(t *testing.T) {
 }
 
 func TestTheLogNamesTheRouteAndNeverTheURL(t *testing.T) {
+	t.Parallel()
 	var out strings.Builder
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /admin/visits", func(w http.ResponseWriter, r *http.Request) {
@@ -161,6 +167,7 @@ func TestTheLogNamesTheRouteAndNeverTheURL(t *testing.T) {
 }
 
 func TestABodyOverItsLimitIsCutOff(t *testing.T) {
+	t.Parallel()
 	read := func(w http.ResponseWriter, r *http.Request) {
 		buffer := make([]byte, 1<<20)
 		total := 0

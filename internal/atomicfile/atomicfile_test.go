@@ -8,6 +8,7 @@ import (
 )
 
 func TestWriteReplacesTheFileWhole(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -38,6 +39,7 @@ func TestWriteReplacesTheFileWhole(t *testing.T) {
 }
 
 func TestWriteLeavesTheOldFileWhenItFails(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	root, err := os.OpenRoot(dir)
 	if err != nil {

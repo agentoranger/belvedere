@@ -12,6 +12,7 @@ import (
 // A host's answer to the US person question is stored with the expected
 // guest entry, and it becomes the answer of a guest who was not asked.
 func TestAnExpectedGuestsAnswerAhead(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	yes, no := true, false
@@ -76,6 +77,7 @@ func TestAnExpectedGuestsAnswerAhead(t *testing.T) {
 // been removed, or that belongs to another site or another name, supplies no
 // address.
 func TestAnExpectedGuestsEmailAhead(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	enter := func(name string) Expected {
@@ -125,6 +127,7 @@ func TestAnExpectedGuestsEmailAhead(t *testing.T) {
 }
 
 func TestExpectedGuests(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	const today, tomorrow, yesterday = "2026-12-10", "2026-12-11", "2026-12-09"
@@ -223,6 +226,7 @@ func TestExpectedGuests(t *testing.T) {
 }
 
 func TestValidExpectedID(t *testing.T) {
+	t.Parallel()
 	for id, want := range map[string]bool{
 		"ABCDEFGHIJKLMNOPQRSTUVWXYZ": true,
 		"22334455667722334455667722": true,
@@ -239,6 +243,7 @@ func TestValidExpectedID(t *testing.T) {
 }
 
 func TestStaffCheckOut(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	f.checkIn(t, 1, "Jane Doe", t0)
@@ -292,6 +297,7 @@ func TestStaffCheckOut(t *testing.T) {
 // the entry as they were at that time. An entry whose host is only a typed
 // name has no person.
 func TestAnExpectedGuestsPerson(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	picked := Person{Name: "Sam Host", Mail: "sam@example.com", UPN: "sam.host@example.com", Entra: "oid-sam"}

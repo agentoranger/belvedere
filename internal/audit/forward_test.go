@@ -90,6 +90,7 @@ func to(server *syslogtest.Server, way string) Syslog {
 // file, as an RFC 5424 message over TLS. This includes the startup lines,
 // which are queued until a destination is set, and every line after them.
 func TestEveryLineOfTheLogReachesTheCollector(t *testing.T) {
+	t.Parallel()
 	server, err := syslogtest.Start("127.0.0.1:0", syslogtest.TLS)
 	if err != nil {
 		t.Fatal(err)
@@ -119,6 +120,9 @@ func TestEveryLineOfTheLogReachesTheCollector(t *testing.T) {
 	if bad := server.Bad(); len(bad) != 0 {
 		t.Errorf("the collector refused: %v", bad)
 	}
+	// The collector has a line before the forwarder has counted it as sent,
+	// so the count is waited for.
+	eventually(t, "no line is waiting", func() bool { return s.forward.Status().Waiting == 0 })
 	if status := s.forward.Status(); !status.On || !status.Connected || !status.Away.IsZero() || status.Fault != "" || status.Waiting != 0 || status.Lost != 0 {
 		t.Errorf("while the collector takes every line: %+v", status)
 	}
@@ -135,6 +139,7 @@ func TestEveryLineOfTheLogReachesTheCollector(t *testing.T) {
 // A collector whose certificate was not signed by the pasted CA receives
 // no lines.
 func TestACollectorOfAnotherAuthorityGetsNothing(t *testing.T) {
+	t.Parallel()
 	server, err := syslogtest.Start("127.0.0.1:0", syslogtest.TLS)
 	if err != nil {
 		t.Fatal(err)
@@ -164,6 +169,7 @@ func TestACollectorOfAnotherAuthorityGetsNothing(t *testing.T) {
 // first told how many were dropped. An outage longer than Patience counts
 // as failing, which raises an alert.
 func TestTheCollectorIsAwayAndComesBack(t *testing.T) {
+	t.Parallel()
 	server, err := syslogtest.Start("127.0.0.1:0", syslogtest.TCP)
 	if err != nil {
 		t.Fatal(err)
@@ -230,6 +236,7 @@ func TestTheCollectorIsAwayAndComesBack(t *testing.T) {
 // A datagram holds only the message, and a line too long for one is
 // truncated.
 func TestLinesGoAsDatagramsWhereNothingElseIsOffered(t *testing.T) {
+	t.Parallel()
 	server, err := syslogtest.Start("127.0.0.1:0", syslogtest.UDP)
 	if err != nil {
 		t.Fatal(err)
@@ -251,6 +258,7 @@ func TestLinesGoAsDatagramsWhereNothingElseIsOffered(t *testing.T) {
 
 // With forwarding off, nothing is queued and nothing is dropped.
 func TestForwardingThatIsOffKeepsNothing(t *testing.T) {
+	t.Parallel()
 	s := start(t)
 	s.logger.Info("a line of the start")
 	s.forward.Set(Syslog{})
@@ -261,6 +269,7 @@ func TestForwardingThatIsOffKeepsNothing(t *testing.T) {
 }
 
 func TestALineHasTheSeverityOfItsLevel(t *testing.T) {
+	t.Parallel()
 	for text, want := range map[string]int{
 		`{"time":"2026-12-11T15:00:00Z","level":"INFO","msg":"x"}`:    6,
 		`{"time":"2026-12-11T15:00:00Z","level":"WARN","msg":"x"}`:    4,
@@ -286,6 +295,7 @@ func TestALineHasTheSeverityOfItsLevel(t *testing.T) {
 // backoff as a collector that refuses connections, and the outage lasts
 // until a connection proves stable.
 func TestACollectorThatEndsEveryConnectionIsAway(t *testing.T) {
+	t.Parallel()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

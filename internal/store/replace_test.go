@@ -101,6 +101,7 @@ func headOf(t *testing.T, s *Store) Head {
 // The test has one rejected upload for each check a restore makes. A
 // rejected file is deleted, and nothing else changes.
 func TestStageRestoreRefuses(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		spoil func(t *testing.T, path string)
@@ -206,6 +207,7 @@ func reopen(t *testing.T, path string) *Store {
 }
 
 func TestRestore(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	f := setup(t)
 	f.checkIn(t, 1, "Ada Lovelace", t0)
@@ -296,6 +298,7 @@ func TestRestore(t *testing.T) {
 // A restore is the remedy for a database that can no longer be read, so it
 // does not require a readable database.
 func TestARestoreReplacesADatabaseThatCannotBeRead(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	f := setup(t)
 	f.checkIn(t, 1, "Ada Lovelace", t0)
@@ -331,6 +334,7 @@ func TestARestoreReplacesADatabaseThatCannotBeRead(t *testing.T) {
 }
 
 func TestReset(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	f := setup(t)
 	f.checkIn(t, 1, "Ada Lovelace", t0)
@@ -397,6 +401,7 @@ func TestReset(t *testing.T) {
 // A start that was interrupted at any point is completed by the next start,
 // and the record contains exactly one replacement event.
 func TestApplyPendingAfterAStartThatWasCutShort(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 
 	t.Run("before the staged file was accepted", func(t *testing.T) {
@@ -571,6 +576,7 @@ func TestApplyPendingAfterAStartThatWasCutShort(t *testing.T) {
 }
 
 func TestADatabaseIsCopiedBeforeItIsMigrated(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	f := setup(t)
 	f.checkIn(t, 1, "Ada Lovelace", t0)
@@ -617,6 +623,7 @@ func TestADatabaseIsCopiedBeforeItIsMigrated(t *testing.T) {
 }
 
 func TestSafetyCopiesAreRemovedAfterSevenDays(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	dir := filepath.Dir(f.path)
 	made := t0
@@ -651,6 +658,7 @@ func TestSafetyCopiesAreRemovedAfterSevenDays(t *testing.T) {
 }
 
 func TestARestoreTakesASnapshotThatWasAnalyzed(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.checkIn(t, 1, "Ada Lovelace", t0)
 	path := snapshot(t, f.Store)
@@ -668,6 +676,7 @@ func TestARestoreTakesASnapshotThatWasAnalyzed(t *testing.T) {
 // enrolled is not copied. A browser's key stays on the row under which that
 // browser is enrolled in this installation.
 func TestARestoreKeepsTheTabletsAsTheyAre(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	f := setup(t)
 	key := bytes.Repeat([]byte{7}, 32)
@@ -729,6 +738,7 @@ func TestARestoreKeepsTheTabletsAsTheyAre(t *testing.T) {
 // The tablet enrolled here keeps working under a new number, and the
 // snapshot's tablet keeps the number that its events reference.
 func TestARestoreFromElsewhereKeepsBothTablets(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	elsewhere := setup(t)
 	elsewhere.checkIn(t, 1, "Ada Lovelace", t0)

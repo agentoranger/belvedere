@@ -30,6 +30,7 @@ func guest(site, day, name string) url.Values {
 
 // A Host can enter the guest's email address, and the list shows it.
 func TestAHostEntersAnExpectedGuestsEmail(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.local("here", store.RoleHost, "NYC")
 	here := f.as("here")
@@ -56,6 +57,7 @@ func TestAHostEntersAnExpectedGuestsEmail(t *testing.T) {
 // A Host can answer the US person question for the guest, or leave it for
 // the guest to answer at check-in.
 func TestAHostAnswersTheUSPersonQuestionAhead(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.local("here", store.RoleHost, "NYC")
 	here := f.as("here")
@@ -97,6 +99,7 @@ func TestAHostAnswersTheUSPersonQuestionAhead(t *testing.T) {
 }
 
 func TestAHostExpectsAGuestAtItsOwnSite(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	f.local("boss", store.RoleAdministrator)
@@ -207,6 +210,7 @@ func TestAHostExpectsAGuestAtItsOwnSite(t *testing.T) {
 }
 
 func TestStaffCheckAGuestOut(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	f.checkIn(1, "Jane Doe", "Acme", f.now)
@@ -274,6 +278,7 @@ func TestStaffCheckAGuestOut(t *testing.T) {
 // When the host entered on the form matches one of the site's people, the
 // expected guest is linked to that person, and the entry stores their name.
 func TestThePersonVisitedIsOneOfTheSitesPeople(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
 	f.local("here", store.RoleHost, "NYC")

@@ -31,6 +31,8 @@ import (
 	"github.com/agentoranger/belvedere/internal/system"
 )
 
+// Not parallel: the page's timers are shortened, and a busy machine would
+// leave the test too little time to act within them.
 func TestTheStaffPagesInABrowser(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()

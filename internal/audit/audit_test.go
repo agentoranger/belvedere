@@ -39,6 +39,7 @@ func open(t *testing.T, dir string) (*Service, *Forwarder) {
 // The log destination is stored completely or not at all, in a file only
 // the service can read, and is loaded again at the next startup.
 func TestWhereTheLogGoesIsStored(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s, forward := open(t, dir)
 	if s.Fault() != nil || s.Settings() != (Settings{}) || s.Forwarding().On {
@@ -113,6 +114,7 @@ func TestWhereTheLogGoesIsStored(t *testing.T) {
 // Invalid stored settings do not prevent startup: nothing is forwarded
 // until the page is saved again.
 func TestStoredSettingsThatAreNotWholeForwardNothing(t *testing.T) {
+	t.Parallel()
 	for name, body := range map[string]string{
 		"not JSON":       "{",
 		"a way of none":  `{"syslog":{"way":"smoke","host":"logs.example.com","port":514}}`,

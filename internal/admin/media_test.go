@@ -35,6 +35,7 @@ func (f *fixture) sendBackground(session map[string]string, mode, color string, 
 const testLogo = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#C00"/></svg>`
 
 func TestTheTabletsFirstPageFromTheAppearancePage(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	page := f.request("GET", "/admin/appearance", session, nil).Body.String()
