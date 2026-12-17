@@ -228,9 +228,11 @@ function watchEndOfText() {
   endOfText.observe($('#nda-end'));
 }
 
+// Only watchEndOfText disables or enables I agree: a new text that arrives
+// while the check-in is pending keeps the button disabled when the request
+// comes back.
 agree.addEventListener('click', async () => {
-  agree.disabled = true;
-  agree.parentElement.inert = true; // no way back while the check-in is pending
+  agree.parentElement.inert = true; // no second tap and no way back while it is pending
   say('');
   const sent = visit;
   const result = await call('PUT', `/api/visits/${sent.id}`, sent.fields);
@@ -241,7 +243,6 @@ agree.addEventListener('click', async () => {
     finish(thanks, `You are checked in to see ${result.data.host}.`);
     return;
   }
-  agree.disabled = false;
   problem(result);
 });
 

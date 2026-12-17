@@ -219,6 +219,11 @@ button,
   &:has(> :only-child) {
     justify-content: center;
   }
+
+  /* The buttons while their request is pending. */
+  &[inert] {
+    opacity: 0.45;
+  }
 }
 
 form {

@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -66,9 +67,20 @@ func TestKioskPageInABrowser(t *testing.T) {
 	// asked counts the page's requests to the server after it has loaded:
 	// every request except static files and polls of the health route.
 	var asked atomic.Int64
+	// held, when set, keeps the next check-in at the server until the test
+	// lets it go, so that the test can act while the page waits for the
+	// response.
+	type gate struct{ arrived, release chan struct{} }
+	var held atomic.Pointer[gate]
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/healthz" && !strings.HasPrefix(r.URL.Path, "/static/") {
 			asked.Add(1)
+		}
+		if r.Method == http.MethodPut {
+			if g := held.Swap(nil); g != nil {
+				close(g.arrived)
+				<-g.release
+			}
 		}
 		f.handler.ServeHTTP(w, r)
 	}))
@@ -247,6 +259,59 @@ func TestKioskPageInABrowser(t *testing.T) {
 		t.Errorf("after the new NDA text the name field contains %v, want Half Typed on a visible About you screen", typed)
 	}
 	b.Click(`#about [data-reset]`)
+
+	// The text is replaced while a check-in is on its way to the server: the
+	// page's poll loads the new text, and the check-in is then rejected. The
+	// new text is long, so I agree is disabled when the response arrives and
+	// stays disabled until the guest has scrolled to the end of the text.
+	b.screen("welcome")
+	b.Click(`[data-go=about]`)
+	b.screen("about")
+	b.fill("Mid Flight", "", "Sam Host", "An audit")
+	b.screen("agreement")
+	b.Wait("the I agree button to be enabled for the fourth NDA text", `!document.querySelector('#agree').disabled`, 3*time.Second)
+	pending := &gate{make(chan struct{}), make(chan struct{})}
+	release := sync.OnceFunc(func() { close(pending.release) })
+	t.Cleanup(release) // a test that fails here must not leave the server waiting
+	held.Store(pending)
+	b.Click("#agree")
+	select {
+	case <-pending.arrived:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the check-in did not reach the server within 5 seconds")
+	}
+	if dimmed := b.Do(`getComputedStyle(document.querySelector('#agreement .actions')).opacity`); dimmed != "0.45" {
+		t.Errorf("the buttons of the agreement screen have the opacity %v while the check-in is pending, want 0.45", dimmed)
+	}
+	if _, err := f.store.PublishNDA(t.Context(), long, "admin@example.com", f.now); err != nil {
+		t.Fatal(err)
+	}
+	b.Wait("the page to load the fifth NDA text while the check-in is pending", `document.body.dataset.nda === '5' && document.querySelector('#agreement .actions').inert`, 5*time.Second)
+	release()
+	b.Wait("the response to the check-in that was held", `!document.querySelector('#agreement .actions').inert`, 5*time.Second)
+	time.Sleep(300 * time.Millisecond)
+	if b.Do(`document.querySelector('#agree').disabled`) != true {
+		t.Fatal("the I agree button is enabled for an NDA text that arrived during the check-in, before the guest scrolled to its end")
+	}
+	if notice := b.Text("#notice"); notice != "This agreement was just updated. Please read it again." {
+		t.Errorf("after the rejected check-in the agreement screen shows the notice %q, want \"This agreement was just updated. Please read it again.\"", notice)
+	}
+	if visits, _ = f.store.Visits(t.Context(), store.Filter{Query: "Mid Flight"}); len(visits) != 0 {
+		t.Errorf("%d visits of the guest whose check-in was rejected, want 0", len(visits))
+	}
+	b.Do(`document.querySelector('#nda').scrollTo(0, 1e6)`)
+	b.Wait("the I agree button to be enabled after scrolling to the end of the fifth NDA text", `!document.querySelector('#agree').disabled`, 3*time.Second)
+	b.Click("#agree")
+	b.screen("done")
+	if visits, _ = f.store.Visits(t.Context(), store.Filter{Query: "Mid Flight"}); len(visits) != 1 || visits[0].NDAVersion != 5 {
+		t.Errorf("visits of the guest after the check-in under the fifth NDA text: %+v, want 1 visit with NDA version 5", visits)
+	}
+	// The guests that follow agree without scrolling, so the text is short
+	// again. The idle kiosk reloads itself with it.
+	if _, err := f.store.PublishNDA(t.Context(), "A sixth text.", "admin@example.com", f.now); err != nil {
+		t.Fatal(err)
+	}
+	b.Wait("the idle page to load the sixth NDA text", `document.body.dataset.nda === '6'`, 10*time.Second)
 
 	// A guest whom a host entered before the visit taps I am expected, then
 	// the name, and the form is filled in. The guest answers the remaining
