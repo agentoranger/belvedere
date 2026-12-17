@@ -169,6 +169,10 @@ func (h *Handler) directorySaid(ctx context.Context) ([]string, bool) {
 		web.Note(ctx, slog.Int("joined_users", read.Joined))
 		said = append(said, fmt.Sprintf("Accounts linked across directories: %d.", read.Joined))
 	}
+	if read.Unlinked > 0 {
+		web.Note(ctx, slog.Int("unlinked_users", read.Unlinked))
+		said = append(said, fmt.Sprintf("Accounts unlinked by security identifier: %d.", read.Unlinked))
+	}
 	if len(read.Suggested) > 0 {
 		groups := make([]string, len(read.Suggested))
 		for i, site := range read.Suggested {
@@ -279,6 +283,10 @@ type Directory struct {
 	// Joined is the number of user rows removed because the sync showed
 	// that each was a person the record already had under another source.
 	Joined int
+	// Unlinked is the number of Entra ID accounts that left a person's row
+	// because the sync showed that the row's two accounts have different
+	// security identifiers.
+	Unlinked int
 	// Silent maps the name of an Active Directory server to the reason it
 	// did not respond, while the other server did and the sync completed.
 	Silent map[string]error
@@ -413,8 +421,8 @@ func (h *Handler) directories() []directory {
 // together, so when either group cannot be read, no account is changed:
 // a list without one group's members would remove every prepared account
 // of that role, with its sites.
-func (h *Handler) people(ctx context.Context, d directory) (SourceRead, int, error) {
-	read := SourceRead{Source: d.source, Label: d.label, HostGroup: d.hosts != ""}
+func (h *Handler) people(ctx context.Context, d directory) (read SourceRead, joined, unlinked int, _ error) {
+	read = SourceRead{Source: d.source, Label: d.label, HostGroup: d.hosts != ""}
 	listed := map[string]store.Listed{}
 	// Read the Hosts group first, so that someone in both groups ends up
 	// as an Administrator.
@@ -426,7 +434,7 @@ func (h *Handler) people(ctx context.Context, d directory) (SourceRead, int, err
 		}
 		people, err := d.members(ctx, of.group)
 		if err != nil {
-			return read, 0, &groupFault{of.name, err}
+			return read, 0, 0, &groupFault{of.name, err}
 		}
 		for _, person := range people {
 			listed[person.Subject] = known(person, of.role)
@@ -439,8 +447,8 @@ func (h *Handler) people(ctx context.Context, d directory) (SourceRead, int, err
 			read.Hosts++
 		}
 	}
-	joined, err := h.store.KnowSourceUsers(ctx, d.source, listed, h.now())
-	return read, joined, err
+	joined, unlinked, err := h.store.KnowSourceUsers(ctx, d.source, listed, h.now())
+	return read, joined, unlinked, err
 }
 
 // ReadDirectory runs the directory sync: it updates the record's data from
@@ -477,8 +485,9 @@ func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 		}
 	}
 	for i, d := range all {
-		read, joined, err := h.people(ctx, d)
-		found.Sources, found.Joined = append(found.Sources, read), found.Joined+joined
+		read, joined, unlinked, err := h.people(ctx, d)
+		found.Sources = append(found.Sources, read)
+		found.Joined, found.Unlinked = found.Joined+joined, found.Unlinked+unlinked
 		if err != nil {
 			fault(d, i, err)
 		}

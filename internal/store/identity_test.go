@@ -40,7 +40,7 @@ func TestSameUPNInTwoSourcesIsOneUser(t *testing.T) {
 	ctx := t.Context()
 	// The directory sync lists Pat before anyone has signed in, and an
 	// Administrator assigns the row a site.
-	joined, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{
+	joined, _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{
 		"guid-pat": {Name: "Pat Host", SignIn: "pat", Role: RoleHost, UPN: "Pat@Example.com", SID: sidPat},
 	}, t0)
 	if err != nil || joined != 0 {
@@ -59,8 +59,8 @@ func TestSameUPNInTwoSourcesIsOneUser(t *testing.T) {
 	// uses the same row, with the role from this sign-in and the sites the
 	// row already had.
 	pat, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-pat", Listed{Name: "Pat Host", SignIn: "pat@example.com", Role: RoleAdministrator, UPN: "pat@example.com"}, t0.Add(time.Hour))
-	if err != nil || went != 0 || pat.ID != listed[0].ID {
-		t.Fatalf("sign-in through Entra ID: user %+v, removed row %d, error %v, want the row of the directory sync and no row removed", pat, went, err)
+	if err != nil || went.Joined != 0 || pat.ID != listed[0].ID {
+		t.Fatalf("sign-in through Entra ID: user %+v, removed row %d, error %v, want the row of the directory sync and no row removed", pat, went.Joined, err)
 	}
 	if !slices.Equal(sources(pat), []string{SourceLDAP, SourceOIDC}) || pat.SignIn != "pat" || !pat.Administrator() || !slices.Equal(pat.Sites, []string{"NYC"}) {
 		t.Errorf("the user after the sign-in: %+v, want both identities, the sign-in name pat, the Administrator role and the site NYC", pat)
@@ -83,8 +83,8 @@ func TestSameUPNInTwoSourcesIsOneUser(t *testing.T) {
 	// has nothing to move. The identity stays in its row, also when the
 	// sign-in provides no value that could find the row again.
 	same, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-pat", Listed{Name: "Pat Host-Smith", Role: RoleHost, Was: "oid-pat"}, t0.Add(3*time.Hour))
-	if err != nil || went != 0 || same.ID != pat.ID || !slices.Equal(sources(same), []string{SourceLDAP, SourceOIDC}) {
-		t.Errorf("sign-in whose earlier subject is the current one: user %+v, removed row %d, error %v, want the same row with both identities and no row removed", same, went, err)
+	if err != nil || went.Joined != 0 || same.ID != pat.ID || !slices.Equal(sources(same), []string{SourceLDAP, SourceOIDC}) {
+		t.Errorf("sign-in whose earlier subject is the current one: user %+v, removed row %d, error %v, want the same row with both identities and no row removed", same, went.Joined, err)
 	}
 	if len(people(t, s)) != 1 {
 		t.Errorf("users from directories: %+v, want 1", people(t, s))
@@ -102,12 +102,12 @@ func TestSameSIDJoinsTwoUserRows(t *testing.T) {
 	}
 	// The directory lists Lee under a principal name that differs from the
 	// one Entra ID has, so a sync of each source creates a separate row.
-	if _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{
+	if _, _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{
 		"guid-lee": {Name: "Lee Host", SignIn: "lee", Role: RoleHost, UPN: "lee@corp.example.com", SID: sidLee},
 	}, t0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.KnowSourceUsers(ctx, SourceOIDC, map[string]Listed{
+	if _, _, err := s.KnowSourceUsers(ctx, SourceOIDC, map[string]Listed{
 		"oid-lee": {Name: "Lee Host", SignIn: "lee@example.com", Role: RoleHost, UPN: "lee@example.com"},
 	}, t0); err != nil {
 		t.Fatal(err)
@@ -142,8 +142,8 @@ func TestSameSIDJoinsTwoUserRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lee.ID != fromDirectory.ID || went != fromEntra.ID {
-		t.Errorf("the sign-in kept row %d and removed row %d, want it to keep row %d and remove row %d", lee.ID, went, fromDirectory.ID, fromEntra.ID)
+	if lee.ID != fromDirectory.ID || went.Joined != fromEntra.ID {
+		t.Errorf("the sign-in kept row %d and removed row %d, want it to keep row %d and remove row %d", lee.ID, went.Joined, fromDirectory.ID, fromEntra.ID)
 	}
 	if !slices.Equal(sources(lee), []string{SourceLDAP, SourceOIDC}) || !slices.Equal(lee.Sites, []string{"NYC", "SFO"}) ||
 		!lee.Disabled || string(lee.TOTPKey) != "a key" || lee.TOTPStep != 7 || lee.SeenAt.IsZero() {
@@ -169,7 +169,7 @@ func TestDirectorySyncJoinsLegacyRowsByUPN(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{"guid-pat": {Name: "Pat Host", SignIn: "pat", Role: RoleHost}}, t0); err != nil {
+	if _, _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{"guid-pat": {Name: "Pat Host", SignIn: "pat", Role: RoleHost}}, t0); err != nil {
 		t.Fatal(err)
 	}
 	if len(people(t, s)) != 2 {
@@ -177,7 +177,7 @@ func TestDirectorySyncJoinsLegacyRowsByUPN(t *testing.T) {
 	}
 	// The next directory sync supplies the principal name, and the two rows
 	// are joined into one.
-	joined, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{
+	joined, _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{
 		"guid-pat": {Name: "Pat Host", SignIn: "pat", Role: RoleHost, UPN: "pat@example.com", SID: sidPat},
 	}, t0.Add(time.Hour))
 	if err != nil || joined != 1 {
@@ -210,8 +210,8 @@ func TestSignInMigratesIdentityToCurrentSubject(t *testing.T) {
 	// The same row, now under the current subject and no longer under the
 	// old one.
 	pat, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-pat", said("Pat Host", "pat@example.com", "sub-pat"), t0.Add(time.Hour))
-	if err != nil || went != 0 || pat.ID != old.ID || !slices.Equal(pat.Sites, []string{"NYC"}) {
-		t.Fatalf("sign-in with the current subject and the earlier subject: user %+v, removed row %d, error %v, want the existing row with the site NYC and no row removed", pat, went, err)
+	if err != nil || went.Joined != 0 || pat.ID != old.ID || !slices.Equal(pat.Sites, []string{"NYC"}) {
+		t.Fatalf("sign-in with the current subject and the earlier subject: user %+v, removed row %d, error %v, want the existing row with the site NYC and no row removed", pat, went.Joined, err)
 	}
 	if len(pat.Identities) != 1 || !pat.Is(SourceOIDC, "oid-pat") || pat.Is(SourceOIDC, "sub-pat") {
 		t.Errorf("identities of the user: %+v, want only oid-pat from Entra ID", pat.Identities)
@@ -221,8 +221,8 @@ func TestSignInMigratesIdentityToCurrentSubject(t *testing.T) {
 	}
 	// Every later sign-in provides the same values and has nothing left to
 	// migrate.
-	if again, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-pat", said("Pat Host", "pat@example.com", "sub-pat"), t0.Add(2*time.Hour)); err != nil || went != 0 || again.ID != old.ID {
-		t.Errorf("the next sign-in: user %+v, removed row %d, error %v, want the same row and no row removed", again, went, err)
+	if again, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-pat", said("Pat Host", "pat@example.com", "sub-pat"), t0.Add(2*time.Hour)); err != nil || went.Joined != 0 || again.ID != old.ID {
+		t.Errorf("the next sign-in: user %+v, removed row %d, error %v, want the same row and no row removed", again, went.Joined, err)
 	}
 
 	// Lee also signed in under the old subject. Before Lee signs in again, a
@@ -241,7 +241,7 @@ func TestSignInMigratesIdentityToCurrentSubject(t *testing.T) {
 	if err := s.SetUserSites(ctx, lee.ID, []string{"NYC"}); err != nil {
 		t.Fatal(err)
 	}
-	if joined, err := s.KnowSourceUsers(ctx, SourceOIDC, map[string]Listed{
+	if joined, _, err := s.KnowSourceUsers(ctx, SourceOIDC, map[string]Listed{
 		"oid-pat": said("Pat Host", "pat@example.com", ""), "oid-lee": said("Lee Host", "lee@example.com", ""),
 	}, t0.Add(3*time.Hour)); err != nil || joined != 0 {
 		t.Fatalf("sync of Entra ID: joined %d rows, error %v, want 0 and no error", joined, err)
@@ -258,16 +258,16 @@ func TestSignInMigratesIdentityToCurrentSubject(t *testing.T) {
 		t.Fatal(err)
 	}
 	one, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-lee", said("Lee Host", "lee@example.com", "sub-lee"), t0.Add(4*time.Hour))
-	if err != nil || went != listed.ID || one.ID != lee.ID || !slices.Equal(one.Sites, []string{"NYC", "STL"}) {
-		t.Errorf("Lee's sign-in after the sync: user %+v, removed row %d, error %v, want the row Lee signed in with before, with the sites NYC and STL, and the row from the sync removed", one, went, err)
+	if err != nil || went.Joined != listed.ID || one.ID != lee.ID || !slices.Equal(one.Sites, []string{"NYC", "STL"}) {
+		t.Errorf("Lee's sign-in after the sync: user %+v, removed row %d, error %v, want the row Lee signed in with before, with the sites NYC and STL, and the row from the sync removed", one, went.Joined, err)
 	}
 	if len(one.Identities) != 1 || !one.Is(SourceOIDC, "oid-lee") || len(people(t, s)) != 2 {
 		t.Errorf("Lee's identities: %+v, users from directories: %+v, want only oid-lee and 2 users", one.Identities, people(t, s))
 	}
 	// An earlier subject that matches no row is ignored.
 	kim, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-kim", said("Kim Host", "kim@example.com", "sub-kim"), t0.Add(5*time.Hour))
-	if err != nil || went != 0 || len(kim.Identities) != 1 {
-		t.Errorf("first sign-in with an earlier subject that matches no row: user %+v, removed row %d, error %v, want 1 identity and no row removed", kim, went, err)
+	if err != nil || went.Joined != 0 || len(kim.Identities) != 1 {
+		t.Errorf("first sign-in with an earlier subject that matches no row: user %+v, removed row %d, error %v, want 1 identity and no row removed", kim, went.Joined, err)
 	}
 	// One row can hold the identity under the earlier subject and the one
 	// under the current subject. The sign-in then removes the earlier
@@ -276,8 +276,8 @@ func TestSignInMigratesIdentityToCurrentSubject(t *testing.T) {
 		t.Fatal(err)
 	}
 	still, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-kim", said("Kim Host", "kim@example.com", "sub-kim"), t0.Add(6*time.Hour))
-	if err != nil || went != 0 || still.ID != kim.ID || len(still.Identities) != 1 || !still.Is(SourceOIDC, "oid-kim") {
-		t.Errorf("sign-in of a row that holds the earlier subject and the current one: user %+v, removed row %d, error %v, want the same row with only oid-kim and no row removed", still, went, err)
+	if err != nil || went.Joined != 0 || still.ID != kim.ID || len(still.Identities) != 1 || !still.Is(SourceOIDC, "oid-kim") {
+		t.Errorf("sign-in of a row that holds the earlier subject and the current one: user %+v, removed row %d, error %v, want the same row with only oid-kim and no row removed", still, went.Joined, err)
 	}
 }
 
@@ -291,7 +291,7 @@ func TestSignInDoesNotJoinUnrelatedAccounts(t *testing.T) {
 	}
 	// Two people in one directory with the same principal name. A directory
 	// does not allow this, but a substitute for one can report it.
-	if _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{
+	if _, _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{
 		"guid-1": {Name: "Sam One", SignIn: "sam1", Role: RoleHost, UPN: "sam@example.com"},
 		"guid-2": {Name: "Sam Two", SignIn: "sam2", Role: RoleHost, UPN: "sam@example.com"},
 		"guid-3": {Name: "Lee Host", SignIn: "lee", Role: RoleHost, UPN: "lee@example.com", SID: sidLee},
@@ -310,8 +310,8 @@ func TestSignInDoesNotJoinUnrelatedAccounts(t *testing.T) {
 		"oid-who": {Name: "Lee Host", Role: RoleHost},
 	} {
 		user, went, err := s.SeeSourceUser(ctx, SourceOIDC, subject, said, t0)
-		if err != nil || went != 0 || !slices.Equal(sources(user), []string{SourceOIDC}) {
-			t.Errorf("sign-in with the subject %s: user %+v, removed row %d, error %v, want a row with only the Entra ID identity and no row removed", subject, user, went, err)
+		if err != nil || went.Joined != 0 || !slices.Equal(sources(user), []string{SourceOIDC}) {
+			t.Errorf("sign-in with the subject %s: user %+v, removed row %d, error %v, want a row with only the Entra ID identity and no row removed", subject, user, went.Joined, err)
 		}
 	}
 	if all := people(t, s); len(all) != 7 {
@@ -330,8 +330,8 @@ func TestSignInDoesNotJoinUnrelatedAccounts(t *testing.T) {
 		t.Fatalf("sign-in with the security identifier of the directory's row: user %+v, error %v, want a row with the directory identity and the Entra ID identity", lee, err)
 	}
 	second, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-lee-2", Listed{Name: "Lee Host", Role: RoleHost, UPN: "lee@example.com"}, t0)
-	if err != nil || went != 0 || second.ID == lee.ID || !slices.Equal(sources(second), []string{SourceOIDC}) {
-		t.Errorf("sign-in of a second Entra ID account with the same principal name: user %+v, removed row %d, error %v, want a separate row with only the Entra ID identity and no row removed", second, went, err)
+	if err != nil || went.Joined != 0 || second.ID == lee.ID || !slices.Equal(sources(second), []string{SourceOIDC}) {
+		t.Errorf("sign-in of a second Entra ID account with the same principal name: user %+v, removed row %d, error %v, want a separate row with only the Entra ID identity and no row removed", second, went.Joined, err)
 	}
 }
 
@@ -364,7 +364,7 @@ func TestEmailAddressLinksAccountsWithoutCommonPrincipalName(t *testing.T) {
 			t.Parallel()
 			s := open(t)
 			for _, source := range order {
-				if _, err := s.KnowSourceUsers(ctx, source, lists[source], t0); err != nil {
+				if _, _, err := s.KnowSourceUsers(ctx, source, lists[source], t0); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -374,7 +374,7 @@ func TestEmailAddressLinksAccountsWithoutCommonPrincipalName(t *testing.T) {
 	t.Run("at a sign-in", func(t *testing.T) {
 		t.Parallel()
 		s := open(t)
-		if _, err := s.KnowSourceUsers(ctx, SourceLDAP, lists[SourceLDAP], t0); err != nil {
+		if _, _, err := s.KnowSourceUsers(ctx, SourceLDAP, lists[SourceLDAP], t0); err != nil {
 			t.Fatal(err)
 		}
 		if _, _, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-admin", lists[SourceOIDC]["oid-admin"], t0); err != nil {
@@ -403,7 +403,7 @@ func TestEmailAddressLinksAccountsWithoutCommonPrincipalName(t *testing.T) {
 		}
 		joined := 0
 		for _, source := range []string{SourceOIDC, SourceLDAP} {
-			n, err := s.KnowSourceUsers(ctx, source, lists[source], t0)
+			n, _, err := s.KnowSourceUsers(ctx, source, lists[source], t0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -419,12 +419,12 @@ func TestEmailAddressLinksAccountsWithoutCommonPrincipalName(t *testing.T) {
 	t.Run("address equals address", func(t *testing.T) {
 		t.Parallel()
 		s := open(t)
-		if _, err := s.KnowSourceUsers(ctx, SourceOIDC, map[string]Listed{
+		if _, _, err := s.KnowSourceUsers(ctx, SourceOIDC, map[string]Listed{
 			"oid-lee": {Name: "Lee Host", Role: RoleHost, UPN: "lee@tenant.example.com", Mail: "Lee.Host@example.com"},
 		}, t0); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{
+		if _, _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{
 			"guid-lee": {Name: "Lee Host", Role: RoleHost, UPN: "lee@corp.example.com", SID: sidLee, Mail: "lee.host@example.com"},
 		}, t0); err != nil {
 			t.Fatal(err)
@@ -445,7 +445,7 @@ func TestEmailAddressLinksOnlyOneAccountOnEachSide(t *testing.T) {
 	ctx := t.Context()
 	sync := func(t *testing.T, s *Store, source string, list map[string]Listed) {
 		t.Helper()
-		if _, err := s.KnowSourceUsers(ctx, source, list, t0); err != nil {
+		if _, _, err := s.KnowSourceUsers(ctx, source, list, t0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -542,7 +542,7 @@ func TestDirectorySyncRemovesIdentityThenUser(t *testing.T) {
 	ctx := t.Context()
 	pat := Listed{Name: "Pat Host", SignIn: "pat", Role: RoleHost, UPN: "pat@example.com"}
 	for _, source := range []string{SourceLDAP, SourceOIDC} {
-		if _, err := s.KnowSourceUsers(ctx, source, map[string]Listed{"pat-of-" + source: pat}, t0); err != nil {
+		if _, _, err := s.KnowSourceUsers(ctx, source, map[string]Listed{"pat-of-" + source: pat}, t0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -552,7 +552,7 @@ func TestDirectorySyncRemovesIdentityThenUser(t *testing.T) {
 	}
 	// The directory no longer lists Pat: the row remains, with only the
 	// Entra ID identity.
-	if _, err := s.KnowSourceUsers(ctx, SourceLDAP, nil, t0); err != nil {
+	if _, _, err := s.KnowSourceUsers(ctx, SourceLDAP, nil, t0); err != nil {
 		t.Fatal(err)
 	}
 	if left := people(t, s); len(left) != 1 || left[0].ID != one[0].ID || !slices.Equal(sources(left[0]), []string{SourceOIDC}) {
@@ -563,7 +563,7 @@ func TestDirectorySyncRemovesIdentityThenUser(t *testing.T) {
 	// with.
 	renamed := pat
 	renamed.UPN = "pat@corp.example.com"
-	if _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{"pat-of-" + SourceLDAP: renamed}, t0); err != nil {
+	if _, _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{"pat-of-" + SourceLDAP: renamed}, t0); err != nil {
 		t.Fatal(err)
 	}
 	if back := people(t, s); len(back) != 1 || back[0].ID != one[0].ID || len(back[0].Identities) != 2 {
@@ -571,7 +571,7 @@ func TestDirectorySyncRemovesIdentityThenUser(t *testing.T) {
 	}
 	// Neither source lists Pat, so the row is removed.
 	for _, source := range []string{SourceLDAP, SourceOIDC} {
-		if _, err := s.KnowSourceUsers(ctx, source, nil, t0); err != nil {
+		if _, _, err := s.KnowSourceUsers(ctx, source, nil, t0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -693,7 +693,7 @@ func TestUserMailFollowsDirectory(t *testing.T) {
 		}
 		return u.Mail
 	}
-	if _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{
+	if _, _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{
 		"guid-pat": {Name: "Pat Host", Role: RoleHost, UPN: "pat@example.com", Mail: "pat.host@example.com"},
 	}, t0); err != nil {
 		t.Fatal(err)
@@ -707,7 +707,7 @@ func TestUserMailFollowsDirectory(t *testing.T) {
 	if err != nil || seen.ID != pat.ID || seen.Mail != "pat.host@example.com" {
 		t.Fatalf("sign-in that provides no mail address: user %+v, error %v, want the same row with pat.host@example.com", seen, err)
 	}
-	if _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{
+	if _, _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{
 		"guid-pat": {Name: "Pat Host", Role: RoleHost, UPN: "pat@example.com", Mail: "pat@example.com"},
 	}, t0); err != nil {
 		t.Fatal(err)
@@ -720,7 +720,7 @@ func TestUserMailFollowsDirectory(t *testing.T) {
 	// shows they are one person: the two directories have no name for Lee in
 	// common. The row that signed in has no address, and takes the other
 	// row's.
-	if _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{
+	if _, _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{
 		"guid-pat": {Name: "Pat Host", Role: RoleHost, UPN: "pat@example.com"},
 		"guid-lee": {Name: "Lee Host", Role: RoleHost, UPN: "lee@corp.example", SID: sidLee, Mail: "lee.host@example.com"},
 	}, t0); err != nil {
@@ -734,8 +734,8 @@ func TestUserMailFollowsDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	lee, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-lee", Listed{Name: "Lee Host", Role: RoleHost, UPN: "lee@example.com", SID: sidLee}, t0)
-	if err != nil || went == 0 || lee.Mail != "lee.host@example.com" {
-		t.Errorf("Lee's sign-in with the security identifier: user %+v, removed row %d, error %v, want a row removed and the mail address lee.host@example.com", lee, went, err)
+	if err != nil || went.Joined == 0 || lee.Mail != "lee.host@example.com" {
+		t.Errorf("Lee's sign-in with the security identifier: user %+v, removed row %d, error %v, want a row removed and the mail address lee.host@example.com", lee, went.Joined, err)
 	}
 }
 
@@ -751,14 +751,14 @@ func TestSamePersonLookupsReadOnlyTheirIndex(t *testing.T) {
 	check := func(when string) {
 		t.Helper()
 		for _, lookup := range []struct {
-			column    string
-			unlessSID bool
-		}{{"sid", false}, {"upn", false}, {"upn", true}, {"mail", false}, {"mail", true}} {
+			column           string
+			named, unlessSID bool
+		}{{"sid", false, false}, {"upn", true, false}, {"upn", true, true}, {"mail", true, false}, {"mail", true, true}} {
 			args := []any{"value", SourceOIDC, 1, SourceOIDC}
 			if lookup.unlessSID {
 				args = append(args, sidPat)
 			}
-			got := queryPlan(t, s.write, samePersonQuery(lookup.column, lookup.unlessSID), args...)
+			got := queryPlan(t, s.write, samePersonQuery(lookup.column, lookup.named, lookup.unlessSID), args...)
 			want := "SEARCH i USING INDEX user_identity_" + lookup.column + " (" + lookup.column + "=?)\n"
 			if !strings.HasPrefix(got, want) || strings.Contains(got, "SCAN") || strings.Contains(got, "LIST SUBQUERY") {
 				t.Errorf("%s, the query plan of the lookup by %s (with another security identifier excluded: %v) does not start with %q, or it reads a whole table or a whole directory:\n%s",
@@ -784,7 +784,7 @@ func TestSamePersonLookupsReadOnlyTheirIndex(t *testing.T) {
 			listed[source+"-"+number] = Listed{Name: "Person " + number, Role: RoleHost, UPN: "person" + number + "@example.com",
 				Mail: "person" + number + "@example.com", SID: "S-1-5-21-1-2-3-" + number}
 		}
-		if _, err := s.KnowSourceUsers(ctx, source, listed, t0); err != nil {
+		if _, _, err := s.KnowSourceUsers(ctx, source, listed, t0); err != nil {
 			t.Fatal(err)
 		}
 	}

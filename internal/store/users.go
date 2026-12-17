@@ -38,6 +38,11 @@ var ErrLastAdministrator = errors.New("the last local Administrator cannot be di
 // ErrTaken is returned for a local account whose name is already in use.
 var ErrTaken = errors.New("that name is taken")
 
+// ErrNotLinked is returned for an unlink of a person who has no accounts
+// that can be unlinked, and for a relink of a person who has no unlinked
+// account.
+var ErrNotLinked = errors.New("the person has no such account")
+
 // User is someone who may sign in to the staff pages.
 type User struct {
 	ID      int64
@@ -102,6 +107,26 @@ func (u User) SignsInWithAPassword() bool {
 	return via == SourceLocal || via == SourceLDAP
 }
 
+// Linked reports whether an Administrator can unlink the person's Entra ID
+// account: the person has an account in each directory, and it is not a
+// security identifier that links the two. Accounts with the same security
+// identifier are one Active Directory account, which nothing separates.
+func (u User) Linked() bool {
+	if len(u.Identities) < 2 {
+		return false
+	}
+	// The identities are sorted by source, so the first and the last are
+	// the person's account in each directory.
+	first, last := u.Identities[0], u.Identities[len(u.Identities)-1]
+	return first.Source != last.Source && (first.SID == "" || first.SID != last.SID)
+}
+
+// Unlinked reports whether the person is an account that an Administrator
+// unlinked from another person, which can be relinked.
+func (u User) Unlinked() bool {
+	return slices.ContainsFunc(u.Identities, func(id Identity) bool { return id.Unlinked })
+}
+
 // Is reports whether a directory lists the person under the given subject.
 func (u User) Is(source, subject string) bool {
 	return slices.ContainsFunc(u.Identities, func(id Identity) bool { return id.Source == source && id.Subject == subject })
@@ -110,8 +135,9 @@ func (u User) Is(source, subject string) bool {
 const userColumns = `u.id, u.source, u.subject, u.name, u.role, u.disabled, u.password, u.must_change,
 	u.totp_key, u.totp_step, u.seen_at, u.mail,
 	(SELECT group_concat(site, ',') FROM (SELECT site FROM user_site WHERE user_id = u.id ORDER BY site)),
-	(SELECT group_concat(source || char(31) || subject || char(31) || sign_in || char(31) || upn, char(30))
-		FROM (SELECT source, subject, sign_in, upn FROM user_identity WHERE user_id = u.id ORDER BY source, subject))`
+	(SELECT group_concat(source || char(31) || subject || char(31) || sign_in || char(31) || upn
+			|| char(31) || sid || char(31) || unlinked, char(30))
+		FROM (SELECT source, subject, sign_in, upn, sid, unlinked FROM user_identity WHERE user_id = u.id ORDER BY source, subject))`
 
 func scanUser(row scanner) (User, error) {
 	var (
@@ -224,22 +250,84 @@ func (s *Store) ResetFirstUser(ctx context.Context, subject, password string, no
 // SeeSourceUser records a sign-in through Entra ID or the directory. The
 // person's row is found or created as place does it, and its names and role
 // are updated from the source at every sign-in. The sites and the second
-// factor belong to this application and are kept. joined is the row that
-// was removed if the sign-in showed that two rows were the same person.
-func (s *Store) SeeSourceUser(ctx context.Context, source, subject string, said Listed, now time.Time) (user User, joined int64, err error) {
+// factor belong to this application and are kept. moved says which other
+// rows the sign-in changed: the row that was removed if it showed that two
+// rows were the same person, and the row that the account left if it
+// showed that the two accounts in it were not.
+func (s *Store) SeeSourceUser(ctx context.Context, source, subject string, said Listed, now time.Time) (user User, moved Moved, err error) {
 	var id int64
 	err = s.tx(ctx, func(tx *sql.Tx) (err error) {
-		if id, joined, err = place(ctx, tx, source, subject, said, now); err != nil {
+		if id, moved, err = place(ctx, tx, source, subject, said, now); err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, "UPDATE user SET name = ?, role = ? WHERE id = ?", said.Name, said.Role, id)
 		return err
 	})
 	if err != nil {
-		return User{}, 0, fmt.Errorf("see user: %w", err)
+		return User{}, Moved{}, fmt.Errorf("see user: %w", err)
 	}
 	user, err = s.User(ctx, id)
-	return user, joined, err
+	return user, moved, err
+}
+
+// UnlinkUser gives the Entra ID account of a person in both directories a
+// row of its own, as unlink does it, and marks the account so that no name
+// links it again. It returns the new row. It is how an Administrator
+// corrects a link that a name made between the accounts of two people, or
+// keeps two accounts of one person apart. Two accounts with the same
+// security identifier are not unlinked.
+func (s *Store) UnlinkUser(ctx context.Context, id int64, now time.Time) (made int64, err error) {
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		var same bool
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM user_identity a JOIN user_identity b ON b.user_id = a.user_id
+			WHERE a.user_id = ? AND a.source = 'oidc' AND b.source <> 'oidc' AND a.sid <> '' AND a.sid = b.sid)`, id).Scan(&same)
+		if err != nil {
+			return err
+		}
+		if same {
+			return ErrNotLinked
+		}
+		if made, err = unlink(ctx, tx, id, now); errors.Is(err, ErrNotFound) {
+			return ErrNotLinked
+		} else if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE user_identity SET unlinked = 1 WHERE user_id = ?", made)
+		return err
+	})
+	return made, err
+}
+
+// RelinkUser removes the mark of an account that an Administrator unlinked,
+// and links the account at once to the person in the other directory that
+// its stored names match, as place does it. It returns the row that the
+// account is in afterwards, and whether it was linked. An account that
+// matches nobody now is linked by a later sign-in or sync that finds a
+// match.
+func (s *Store) RelinkUser(ctx context.Context, id int64) (row int64, linked bool, err error) {
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		var source, subject string
+		var by names
+		err := tx.QueryRowContext(ctx, "SELECT source, subject, upn, mail, sid FROM user_identity WHERE user_id = ? AND unlinked <> 0",
+			id).Scan(&source, &subject, &by.upn, &by.mail, &by.sid)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotLinked
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE user_identity SET unlinked = 0 WHERE user_id = ?", id); err != nil {
+			return err
+		}
+		other, err := samePerson(ctx, tx, source, subject, id, by)
+		if row = id; err != nil || other == 0 {
+			return err
+		}
+		linked = true
+		row, _, err = join(ctx, tx, id, other)
+		return err
+	})
+	return row, linked, err
 }
 
 // localAdministrator is the condition on an account that can always sign
@@ -537,16 +625,19 @@ func markShared(people map[string]Listed) {
 // from the list. A person who has signed in keeps everything except the
 // names: the role is set by the source at sign-in. A person known only from
 // such a list, who has never signed in, is not disabled and is no longer
-// listed, loses that identity, and is deleted if it was their last one.
+// listed, loses that identity, and is deleted if it was their last one. An
+// account that an Administrator unlinked is kept like a disabled one: it
+// holds a decision that must not be lost if the account is listed again.
 // joined counts the rows removed because the list showed that two rows were
-// the same person.
-func (s *Store) KnowSourceUsers(ctx context.Context, source string, people map[string]Listed, now time.Time) (joined int, err error) {
+// the same person, and unlinked the accounts that left a row because it
+// showed that the two accounts in it were not.
+func (s *Store) KnowSourceUsers(ctx context.Context, source string, people map[string]Listed, now time.Time) (joined, unlinked int, err error) {
 	// The marks are made on a copy: the list is the caller's.
 	people = maps.Clone(people)
 	markShared(people)
 	err = s.tx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT i.user_id, i.subject FROM user_identity i JOIN user u ON u.id = i.user_id
-			WHERE i.source = ? AND u.seen_at IS NULL AND u.disabled = 0`, source)
+			WHERE i.source = ? AND u.seen_at IS NULL AND u.disabled = 0 AND i.unlinked = 0`, source)
 		if err != nil {
 			return err
 		}
@@ -581,12 +672,15 @@ func (s *Store) KnowSourceUsers(ctx context.Context, source string, people map[s
 		// produces the same rows whatever order the list arrived in.
 		for _, subject := range slices.Sorted(maps.Keys(people)) {
 			listed := people[subject]
-			id, went, err := place(ctx, tx, source, subject, listed, now)
+			id, moved, err := place(ctx, tx, source, subject, listed, now)
 			if err != nil {
 				return err
 			}
-			if went != 0 {
+			if moved.Joined != 0 {
 				joined++
+			}
+			if moved.Unlinked != 0 {
+				unlinked++
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE user SET name = ?, role = CASE WHEN seen_at IS NULL THEN ? ELSE role END
 				WHERE id = ?`, listed.Name, listed.Role, id); err != nil {
@@ -595,5 +689,5 @@ func (s *Store) KnowSourceUsers(ctx context.Context, source string, people map[s
 		}
 		return nil
 	})
-	return joined, err
+	return joined, unlinked, err
 }

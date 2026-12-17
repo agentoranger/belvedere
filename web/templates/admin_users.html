@@ -39,7 +39,7 @@
   <tbody>
     {{range .Rows}}
     <tr>
-      <td class="text"><strong>{{.Name}}</strong>{{if .Self}} <span class="tag">You</span>{{end}}{{if .Disabled}} <span class="tag off">Disabled</span>{{end}}{{if .Given}} <span class="tag">Temporary password</span>{{end}}<small class="facts">{{if .SignIn}}<span>{{.SignIn}}</span>{{end}}<span>{{.Source}}</span>{{if .MailFact}}<span>{{.Mail}}</span>{{end}}<span>{{if .Seen}}Last sign-in {{.Seen}}{{else}}Never signed in{{end}}</span></small></td>
+      <td class="text"><strong>{{.Name}}</strong>{{if .Self}} <span class="tag">You</span>{{end}}{{if .Disabled}} <span class="tag off">Disabled</span>{{end}}{{if .Given}} <span class="tag">Temporary password</span>{{end}}{{if .Unlinked}} <span class="tag">Unlinked</span>{{end}}<small class="facts">{{if .SignIn}}<span>{{.SignIn}}</span>{{end}}<span>{{.Source}}</span>{{if .MailFact}}<span>{{.Mail}}</span>{{end}}<span>{{if .Seen}}Last sign-in {{.Seen}}{{else}}Never signed in{{end}}</span></small></td>
       <td>
         <select name="role" form="edit-{{.ID}}" aria-label="Role of {{.Name}}"{{if or .Self (not .Local)}} disabled{{end}}>
           <option value="host"{{if .Host}} selected{{end}}>Host</option>
@@ -67,6 +67,9 @@
           {{if .Local}}<button type="button" class="opens" popovertarget="account-{{.ID}}" aria-label="Edit email and password of {{.Name}}">Edit</button>
           {{end}}{{if .Disabled}}<button name="action" value="enable" aria-label="Enable {{.Name}}">Enable</button>
           {{else}}<button name="action" value="disable"{{if .Self}} disabled{{end}} aria-label="Disable {{.Name}}">Disable</button>{{end}}
+          {{if .Linked}}<button name="action" value="unlink" aria-label="Unlink the Entra ID account of {{.Name}}" data-confirm="Unlink the Entra ID account of {{.Name}}? It is listed as a separate user with no sites assigned, and its sessions end. The Active Directory account keeps the sites and two-factor authentication.">Unlink</button>
+          {{end}}{{if .Unlinked}}<button name="action" value="relink" aria-label="Relink the account of {{.Name}}">Relink</button>
+          {{end}}
         </form>
         {{if .Local}}<div class="menu panel" id="account-{{.ID}}" popover>
           <form method="post" action="{{.Action}}">
@@ -90,6 +93,6 @@
   </tbody>
 </table>
 </div>
-<p class="note">Role and site changes apply immediately. Edit opens the email address and password of a local account.</p>
+<p class="note">Role and site changes apply immediately. Edit opens the email address and password of a local account. Unlink lists the Entra ID account of a person in both directories as a separate user, and Relink links it again.</p>
 </section>
 {{end}}

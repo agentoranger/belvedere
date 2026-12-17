@@ -145,9 +145,9 @@ func (h *Handler) directory(r *http.Request, name, password string) (store.User,
 	case err != nil:
 		return store.User{}, "", err
 	}
-	user, joined, err := h.store.SeeSourceUser(ctx, store.SourceLDAP, id.Subject, known(id.Person, roleOf(id)), h.now())
+	user, moved, err := h.store.SeeSourceUser(ctx, store.SourceLDAP, id.Subject, known(id.Person, roleOf(id)), h.now())
 	user.Via = store.SourceLDAP
-	noteJoined(ctx, joined)
+	noteMoved(ctx, moved)
 	if err == nil && user.Disabled {
 		return user, "the account is disabled", nil
 	}

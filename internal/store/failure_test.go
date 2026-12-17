@@ -275,3 +275,58 @@ func TestUserChangeFailsWhenTheAdministratorsCannotBeCounted(t *testing.T) {
 		t.Errorf("the account after the failed change: %+v, error %v, want it still an Administrator", still, err)
 	}
 }
+
+// An unlink and a relink each change several rows in one transaction. If
+// any statement fails, the person is as before: an account that left its
+// row without the mark would be linked again by the next sync, and one
+// that kept its sessions would act for a row that is no longer its own.
+func TestUnlinkAndRelinkChangeNothingWhenAStatementFails(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	ctx := t.Context()
+	pat := linkedAdmin(t, s)
+	session := sessionOf(t, s, pat, SourceOIDC)
+	for _, statement := range []string{
+		"FROM user_identity a JOIN user_identity b ON b.user_id = a.user_id",
+		"SELECT i.source, i.subject, i.mail, u.mail FROM user_identity i",
+		"UPDATE user SET source = ?, subject = ?, mail = ? WHERE id = ?",
+		"INSERT INTO user (source, subject, name, role, disabled, mail, created_at)",
+		"UPDATE user_identity SET user_id = ? WHERE source = ? AND subject = ?",
+		"DELETE FROM admin_session WHERE user_id = ? AND source = ?",
+		"UPDATE user_identity SET unlinked = 1 WHERE user_id = ?",
+	} {
+		faults.Fail(statement, 0, errBroken)
+		if _, err := s.UnlinkUser(ctx, pat.ID, t0); !errors.Is(err, errBroken) {
+			t.Errorf("UnlinkUser while %q fails: error %v, want the error of the failed statement", statement, err)
+		}
+		rows := people(t, s)
+		if len(rows) != 1 || len(rows[0].Identities) != 2 || rows[0].Source != pat.Source || rows[0].Unlinked() {
+			t.Errorf("users after the unlink in which %q failed: %+v, want the one row as it was", statement, rows)
+		}
+		if _, err := s.Session(ctx, session, t0); err != nil {
+			t.Errorf("the session through Entra ID after the unlink in which %q failed: error %v, want it kept", statement, err)
+		}
+	}
+	made, err := s.UnlinkUser(ctx, pat.ID, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range []string{
+		"SELECT source, subject, upn, mail, sid FROM user_identity WHERE user_id = ? AND unlinked <> 0",
+		"UPDATE user_identity SET unlinked = 0 WHERE user_id = ?",
+		"SELECT DISTINCT i.user_id FROM user_identity i",
+		"DELETE FROM user WHERE id = ?2",
+	} {
+		faults.Fail(statement, 0, errBroken)
+		if _, linked, err := s.RelinkUser(ctx, made); !errors.Is(err, errBroken) {
+			t.Errorf("RelinkUser while %q fails: linked %t, error %v, want the error of the failed statement", statement, linked, err)
+		}
+		rows := people(t, s)
+		if left, err := s.User(ctx, made); err != nil || len(rows) != 2 || !left.Unlinked() {
+			t.Errorf("users after the relink in which %q failed: %+v, error %v, want the two rows and the mark as they were", statement, rows, err)
+		}
+	}
+	if _, linked, err := s.RelinkUser(ctx, made); err != nil || !linked || len(people(t, s)) != 1 {
+		t.Errorf("the same relink once the database works: linked %t, error %v, users %+v, want the accounts linked in one row", linked, err, people(t, s))
+	}
+}

@@ -1159,7 +1159,7 @@ func TestCanceledContextIsReported(t *testing.T) {
 		{"ExpectedGuest", func() error { _, err := f.ExpectedGuest(stopped, guest.ID); return err }},
 		{"Kept", func() error { _, err := f.Kept(stopped, "notify_mail"); return err }},
 		{"Told", func() error { return f.Told(stopped, ByMail, guest.ID, t0) }},
-		{"KnowSourceUsers", func() error { _, err := f.KnowSourceUsers(stopped, SourceLDAP, nil, t0); return err }},
+		{"KnowSourceUsers", func() error { _, _, err := f.KnowSourceUsers(stopped, SourceLDAP, nil, t0); return err }},
 	} {
 		if err := c.call(); err == nil {
 			t.Errorf("%s with a canceled context: no error, want one", c.name)

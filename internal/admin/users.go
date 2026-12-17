@@ -48,6 +48,8 @@ type userRow struct {
 	Disabled bool
 	Given    bool // the password was assigned by an Administrator
 	Factor   bool
+	Linked   bool // Unlink is offered: a name links the person's account in each directory
+	Unlinked bool // Relink is offered: an Administrator unlinked the account
 	Seen     string
 	Sites    []siteBox
 	// SitesLabel lists the Host's sites on one line, as the collapsed list
@@ -90,6 +92,7 @@ func (h *Handler) usersData(r *http.Request, self store.User) (usersPage, error)
 			ID: u.ID, Name: u.Name, Source: sourceWords[u.Source], Mail: u.Mail,
 			Local: u.Source == store.SourceLocal, Host: !u.Administrator(), Disabled: u.Disabled,
 			Given: u.MustChange, Factor: len(u.TOTPKey) != 0, Seen: h.day(u.SeenAt), Self: u.ID == self.ID,
+			Linked: u.Linked(), Unlinked: u.Unlinked(),
 			Action: "/admin/users/" + strconv.FormatInt(u.ID, 10) + page.Query,
 		}
 		if row.Local {
@@ -306,7 +309,7 @@ func (h *Handler) createUser(w http.ResponseWriter, r *http.Request, user store.
 }
 
 // changeUser handles the buttons of a user's row: set a password, reset
-// the second factor, disable, and enable.
+// the second factor, disable, enable, unlink, and relink.
 func (h *Handler) changeUser(w http.ResponseWriter, r *http.Request, user store.User) {
 	ctx := r.Context()
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -360,11 +363,24 @@ func (h *Handler) changeUser(w http.ResponseWriter, r *http.Request, user store.
 			err = h.store.SetUserDisabled(ctx, id, action == "disable")
 			done = target.Name + " " + action + "d."
 		}
+	case "unlink":
+		_, err = h.store.UnlinkUser(ctx, id, h.now())
+		done = "Entra ID account of " + target.Name + " unlinked. It is listed as a separate user with no sites assigned."
+	case "relink":
+		var linked bool
+		_, linked, err = h.store.RelinkUser(ctx, id)
+		web.Note(ctx, slog.Bool("linked", linked))
+		if done = "Accounts of " + target.Name + " linked."; !linked {
+			done = "No account in the other directory matches " + target.Name + ". A directory sync links the account when one matches."
+		}
 	default:
 		problem = "Unknown action."
 	}
-	if errors.Is(err, store.ErrLastAdministrator) {
+	switch {
+	case errors.Is(err, store.ErrLastAdministrator):
 		problem, err = "Not changed. At least one enabled local Administrator is required.", nil
+	case errors.Is(err, store.ErrNotLinked):
+		problem, err = target.Name+" has no account to "+action+".", nil
 	}
 	if err != nil {
 		h.fail(w, r, err)

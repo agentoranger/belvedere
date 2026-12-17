@@ -1095,3 +1095,95 @@ func TestUsersPageShowsRoleSitesAndTwoFactor(t *testing.T) {
 		}
 	}
 }
+
+// An Administrator unlinks the Entra ID account of a person whose two
+// accounts a name linked, and relinks it. The page offers each action only
+// on a row it applies to.
+func TestUsersPageUnlinkAndRelink(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	ctx := t.Context()
+	lists := map[string]map[string]store.Listed{
+		store.SourceOIDC: {"oid-admin": {Name: "Pat Admin", Role: store.RoleAdministrator, UPN: "pat_admin@example.com"}},
+		store.SourceLDAP: {"guid-admin": {Name: "Pat Admin", SignIn: "pat_admin", Role: store.RoleAdministrator,
+			UPN: "pat_admin@corp.example.com", Mail: "pat_admin@example.com", SID: "S-1-5-21-1-2-3-1190"}},
+	}
+	sync := func(source string, list map[string]store.Listed) {
+		t.Helper()
+		if _, _, err := f.store.KnowSourceUsers(ctx, source, list, f.now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sync(store.SourceOIDC, lists[store.SourceOIDC])
+	sync(store.SourceLDAP, lists[store.SourceLDAP])
+	row := func(source, subject string) string {
+		t.Helper()
+		users, err := f.store.Users(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, user := range users {
+			if user.Is(source, subject) {
+				return "/admin/users/" + strconv.FormatInt(user.ID, 10)
+			}
+		}
+		t.Fatalf("no user has the account %s of %s", subject, source)
+		return ""
+	}
+	act := func(path, action string) (int, string) {
+		t.Helper()
+		w := f.request("POST", path, session, url.Values{"action": {action}})
+		return w.Code, w.Body.String()
+	}
+	const unlink, relink, tag = `value="unlink"`, `value="relink"`, `<span class="tag">Unlinked</span>`
+
+	page := f.request("GET", "/admin/users", session, nil).Body.String()
+	if strings.Count(page, unlink) != 1 || strings.Contains(page, relink) || strings.Contains(page, tag) ||
+		!strings.Contains(page, `data-confirm="Unlink the Entra ID account of Pat Admin?`) {
+		t.Errorf("the page with one person in both directories: want one Unlink with a confirmation that names Pat Admin, no Relink and no Unlinked tag:\n%s", page)
+	}
+	linked := row(store.SourceOIDC, "oid-admin")
+	code, page := act(linked, "unlink")
+	if code != http.StatusOK || !strings.Contains(page, "Entra ID account of Pat Admin unlinked. It is listed as a separate user with no sites assigned.") ||
+		strings.Contains(page, unlink) || strings.Count(page, relink) != 1 || strings.Count(page, tag) != 1 {
+		t.Errorf("unlink: status %d, want 200, the notice, one Relink, one Unlinked tag and no Unlink:\n%s", code, page)
+	}
+	if rows, err := f.store.Users(ctx); err != nil || len(rows) != 3 {
+		t.Fatalf("users after the unlink: %+v, error %v, want the local Administrator and the two accounts", rows, err)
+	}
+	if !strings.Contains(f.logs.String(), `"change":"unlink"`) {
+		t.Errorf("the log after the unlink lacks \"change\":\"unlink\": %s", f.logs)
+	}
+	// The row that kept the Active Directory account has nothing to unlink
+	// or to relink, and neither has a local account.
+	stays := row(store.SourceLDAP, "guid-admin")
+	local := "/admin/users/" + strconv.FormatInt(f.local("hedy", store.RoleHost).ID, 10)
+	for path, action := range map[string]string{stays: "unlink", local: "relink"} {
+		if code, page := act(path, action); code != http.StatusBadRequest || !strings.Contains(page, " has no account to "+action+".") {
+			t.Errorf("%s for %s: status %d, want 400 and \"has no account to %s.\"", action, path, code, action)
+		}
+	}
+	if code, _ := act(stays, "relink"); code != http.StatusBadRequest {
+		t.Errorf("relink for the row without an unlinked account: status %d, want 400", code)
+	}
+
+	unlinked := row(store.SourceOIDC, "oid-admin")
+	code, page = act(unlinked, "relink")
+	if code != http.StatusOK || !strings.Contains(page, "Accounts of Pat Admin linked.") || strings.Count(page, unlink) != 1 ||
+		strings.Contains(page, relink) || strings.Contains(page, tag) || !strings.Contains(f.logs.String(), `"linked":true`) {
+		t.Errorf("relink: status %d, want 200, the notice, the Unlink again, no Relink, no tag, and \"linked\":true in the log:\n%s", code, page)
+	}
+
+	// An unlinked account whose other account is no longer listed matches
+	// nobody. The relink removes the mark and says what happens next.
+	if code, _ := act(row(store.SourceOIDC, "oid-admin"), "unlink"); code != http.StatusOK {
+		t.Fatalf("the second unlink: status %d, want 200", code)
+	}
+	sync(store.SourceLDAP, nil)
+	code, page = act(row(store.SourceOIDC, "oid-admin"), "relink")
+	if code != http.StatusOK || !strings.Contains(page, "No account in the other directory matches Pat Admin. A directory sync links the account when one matches.") ||
+		strings.Contains(page, relink) || strings.Contains(page, tag) || !strings.Contains(f.logs.String(), `"linked":false`) {
+		t.Errorf("relink with no account to match: status %d, want 200, the notice, no Relink, no tag, and \"linked\":false in the log:\n%s", code, page)
+	}
+}

@@ -20,6 +20,12 @@ type Identity struct {
 	// UPN is their user principal name, if the directory provided one.
 	SignIn string
 	UPN    string
+	// SID is the security identifier of the Active Directory account, if
+	// the directory provided one.
+	SID string
+	// Unlinked marks an account that an Administrator unlinked from the
+	// person it was linked to. A name does not link it again.
+	Unlinked bool
 }
 
 // The separators between and within a person's identities in the text that
@@ -37,9 +43,11 @@ func identities(text string) []Identity {
 	}
 	var list []Identity
 	for one := range strings.SplitSeq(text, betweenIdentities) {
-		parts := strings.SplitN(one, withinAnIdentity, 4)
-		if len(parts) == 4 {
-			list = append(list, Identity{Source: parts[0], Subject: parts[1], SignIn: parts[2], UPN: parts[3]})
+		parts := strings.Split(one, withinAnIdentity)
+		if len(parts) == 6 {
+			list = append(list, Identity{
+				Source: parts[0], Subject: parts[1], SignIn: parts[2], UPN: parts[3], SID: parts[4], Unlinked: parts[5] == "1",
+			})
 		}
 	}
 	return list
@@ -60,53 +68,89 @@ func identities(text string) []Identity {
 //  5. Otherwise it gets a new row.
 //
 // If a known identity turns out to belong to a person who also has a second
-// row, the two rows are merged, and joined returns the row that was
-// removed. A local account has no identity, so no identity is ever placed
-// in a local account's row.
-func place(ctx context.Context, tx *sql.Tx, source, subject string, said Listed, now time.Time) (id, joined int64, err error) {
+// row, the two rows are merged.
+//
+// A link is also corrected here. Two accounts that a name linked while one
+// of them had no security identifier yet are unlinked as soon as both have
+// one and the two differ: they are two Active Directory accounts, which is
+// two people. The account is then placed again, as an unknown identity is.
+// Only an account's first identifier is compared. One that changes, as it
+// does when the account moves to another domain, states nothing against
+// the other account, which has the earlier identifier stored until its own
+// directory provides the new one.
+//
+// moved says which other rows changed. A local account has no identity, so
+// no identity is ever placed in a local account's row.
+func place(ctx context.Context, tx *sql.Tx, source, subject string, said Listed, now time.Time) (id int64, moved Moved, err error) {
 	upn, mail := strings.ToLower(said.UPN), strings.ToLower(said.Mail)
 	if said.Was != "" && said.Was != subject {
-		if joined, err = adopt(ctx, tx, source, said.Was, subject); err != nil {
-			return 0, 0, err
+		if moved.Joined, err = adopt(ctx, tx, source, said.Was, subject); err != nil {
+			return 0, Moved{}, err
 		}
 	}
 	// A sign-in or a sync that provides one of the three values not at all
 	// is matched by the value that the directory gave earlier.
 	var kept names
-	err = tx.QueryRowContext(ctx, "SELECT user_id, upn, mail, sid FROM user_identity WHERE source = ? AND subject = ?",
-		source, subject).Scan(&id, &kept.upn, &kept.mail, &kept.sid)
+	var unlinked bool
+	err = tx.QueryRowContext(ctx, "SELECT user_id, upn, mail, sid, unlinked FROM user_identity WHERE source = ? AND subject = ?",
+		source, subject).Scan(&id, &kept.upn, &kept.mail, &kept.sid, &unlinked)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return 0, 0, err
+		return 0, Moved{}, err
 	}
 	by := names{upn: cmp.Or(upn, kept.upn), mail: cmp.Or(mail, kept.mail), sid: cmp.Or(said.SID, kept.sid)}
 	// A name that the directory's own list gives to someone else as well
-	// identifies neither of them.
-	if said.sharedUPN {
+	// identifies neither of them, and no name links an account that an
+	// Administrator unlinked.
+	if said.sharedUPN || unlinked {
 		by.upn = ""
 	}
-	if said.sharedMail {
+	if said.sharedMail || unlinked {
 		by.mail = ""
 	}
 	// A person who has an identity in every other directory already has no
 	// second row to be found. At a sync that is nearly everyone a directory
-	// lists, and no lookup is made for them.
+	// lists, and no lookup is made for them. The same statement reports
+	// whether one of those identities has another security identifier than
+	// the first one that this identity is given.
 	var elsewhere int
+	var differs bool
 	if id != 0 {
-		err = tx.QueryRowContext(ctx, "SELECT COUNT(DISTINCT source) FROM user_identity WHERE user_id = ? AND source <> ?", id, source).Scan(&elsewhere)
+		var first string
+		if kept.sid == "" {
+			first = said.SID
+		}
+		err = tx.QueryRowContext(ctx, `SELECT COUNT(DISTINCT source), COALESCE(MAX(?1 <> '' AND sid <> '' AND sid <> ?1), 0)
+			FROM user_identity WHERE user_id = ?2 AND source <> ?3`, first, id, source).Scan(&elsewhere, &differs)
 		if err != nil {
-			return 0, 0, err
+			return 0, Moved{}, err
+		}
+	}
+	var made int64
+	if differs {
+		moved.Unlinked, elsewhere = id, 0
+		if made, err = unlink(ctx, tx, id, now); err != nil {
+			return 0, Moved{}, err
+		}
+		if source == SourceOIDC {
+			id = made
 		}
 	}
 	var other int64
 	if elsewhere < directories-1 {
 		if other, err = samePerson(ctx, tx, source, subject, id, by); err != nil {
-			return 0, 0, err
+			return 0, Moved{}, err
 		}
 	}
 	switch {
 	case id != 0 && other != 0:
-		if id, joined, err = join(ctx, tx, id, other); err != nil {
-			return 0, 0, err
+		var gone int64
+		if id, gone, err = join(ctx, tx, id, other); err != nil {
+			return 0, Moved{}, err
+		}
+		// The row that the unlinked account had for a moment is not a row
+		// that anyone saw.
+		if gone != made {
+			moved.Joined = gone
 		}
 	case other != 0:
 		id = other
@@ -118,7 +162,14 @@ func place(ctx context.Context, tx *sql.Tx, source, subject string, said Listed,
 			ON CONFLICT (source, subject) DO UPDATE SET name = excluded.name RETURNING id`,
 			source, subject, said.Name, said.Role, formatTime(now)).Scan(&id)
 		if err != nil {
-			return 0, 0, err
+			return 0, Moved{}, err
+		}
+	}
+	// Only a security identifier finds an account that an Administrator
+	// unlinked, and a link that it makes ends the separation.
+	if other != 0 {
+		if _, err = tx.ExecContext(ctx, "UPDATE user_identity SET unlinked = 0 WHERE user_id = ? AND unlinked <> 0", id); err != nil {
+			return 0, Moved{}, err
 		}
 	}
 	// A sync or a sign-in that provides no user principal name, email
@@ -134,7 +185,68 @@ func place(ctx context.Context, tx *sql.Tx, source, subject string, said Listed,
 	if err == nil && said.Mail != "" {
 		_, err = tx.ExecContext(ctx, "UPDATE user SET mail = ? WHERE id = ?", said.Mail, id)
 	}
-	return id, joined, err
+	return id, moved, err
+}
+
+// Moved says which other rows changed when a directory's person was placed.
+// Joined is the row that was removed because it was the same person's, and
+// Unlinked is the row that the person's Entra ID account left because the
+// two accounts in it were not the same person's. Each is 0 if there was
+// none.
+type Moved struct{ Joined, Unlinked int64 }
+
+// unlink gives the Entra ID account of a person in both directories a row
+// of its own, and returns that row. The Active Directory account keeps the
+// person's row with everything that belongs to this application: the sites,
+// and the second factor, which is asked for after a password and therefore
+// protects that account. The new row has the name, the role and the
+// disabled flag of the old one until its own directory states them again,
+// no sites, and has never signed in. The sessions that were signed in
+// through Entra ID end, because the row they acted for is no longer
+// theirs. Each row keeps the email address of its own account.
+func unlink(ctx context.Context, tx *sql.Tx, row int64, now time.Time) (made int64, err error) {
+	type account struct{ source, subject, mail string }
+	var address string
+	// The accounts are read with Entra ID's last.
+	rows, err := tx.QueryContext(ctx, `SELECT i.source, i.subject, i.mail, u.mail FROM user_identity i JOIN user u ON u.id = i.user_id
+		WHERE i.user_id = ? ORDER BY i.source = 'oidc', i.source, i.subject`, row)
+	accounts, err := collect(rows, err, func(found scanner) (a account, err error) {
+		return a, found.Scan(&a.source, &a.subject, &a.mail, &address)
+	})
+	if err != nil {
+		return 0, err
+	}
+	if len(accounts) < 2 {
+		return 0, ErrNotFound
+	}
+	stays, leaves := accounts[0], accounts[len(accounts)-1]
+	// An identity stores its address in lower case. The row keeps the
+	// address as the directory wrote it, where that is the same address.
+	written := func(mail string) string {
+		if strings.EqualFold(mail, address) {
+			return address
+		}
+		return mail
+	}
+	// The row is created with its account's source and subject, which no
+	// two rows share, so the old row takes those of the account that stays
+	// before the new row is created.
+	if _, err = tx.ExecContext(ctx, "UPDATE user SET source = ?, subject = ?, mail = ? WHERE id = ?",
+		stays.source, stays.subject, written(stays.mail), row); err != nil {
+		return 0, err
+	}
+	err = tx.QueryRowContext(ctx, `INSERT INTO user (source, subject, name, role, disabled, mail, created_at)
+		SELECT ?, ?, name, role, disabled, ?, ? FROM user WHERE id = ? RETURNING id`,
+		leaves.source, leaves.subject, written(leaves.mail), formatTime(now), row).Scan(&made)
+	if err != nil {
+		return 0, err
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE user_identity SET user_id = ? WHERE source = ? AND subject = ?",
+		made, leaves.source, leaves.subject); err != nil {
+		return 0, err
+	}
+	_, err = tx.ExecContext(ctx, "DELETE FROM admin_session WHERE user_id = ? AND source = ?", row, leaves.source)
+	return made, err
 }
 
 // adopt moves an identity to the subject its source now uses for the
@@ -190,7 +302,8 @@ type names struct{ upn, mail, sid string }
 //     names differ, such as an administrative account that exists
 //     separately in each directory.
 //
-// A name never decides against two security identifiers that differ. A
+// A name never decides against two security identifiers that differ, and
+// never finds an account that an Administrator unlinked. A
 // value that more than one row has matches nobody, and neither does a
 // value that this directory itself gives to a second account: a user
 // principal name that another of its accounts has, or an email address
@@ -238,11 +351,12 @@ func samePerson(ctx context.Context, tx *sql.Tx, source, subject string, own int
 			ids, done := asked[key]
 			if !done {
 				args := []any{look.value, source, own, source}
-				unlessSID := rung > 0 && by.sid != ""
+				named := rung > 0
+				unlessSID := named && by.sid != ""
 				if unlessSID {
 					args = append(args, by.sid)
 				}
-				rows, err := tx.QueryContext(ctx, samePersonQuery(look.column, unlessSID), args...)
+				rows, err := tx.QueryContext(ctx, samePersonQuery(look.column, named, unlessSID), args...)
 				if ids, err = collect(rows, err, func(row scanner) (id int64, err error) { return id, row.Scan(&id) }); err != nil {
 					return 0, err
 				}
@@ -288,9 +402,10 @@ func secondAccountQuery(column string) string {
 
 // samePersonQuery returns the statement that lists the rows, at most two,
 // that have the given value in a column of an identity from another
-// directory, and no identity from this one. With unlessSID, a row is left
-// out if any of its identities has a security identifier other than the
-// given one.
+// directory, and no identity from this one. named is set for a lookup by a
+// name, which does not find an account that an Administrator unlinked.
+// With unlessSID, a row is left out if any of its identities has a security
+// identifier other than the given one.
 //
 // The directory sync runs the statement a few times for every person a
 // directory lists, inside one write transaction, so it must read only the
@@ -299,10 +414,13 @@ func secondAccountQuery(column string) string {
 // is why the statement says that the column is not empty. The row's other
 // identities are looked up through the row, not through the directory: a
 // directory has as many identities as it lists people.
-func samePersonQuery(column string, unlessSID bool) string {
+func samePersonQuery(column string, named, unlessSID bool) string {
 	query := `SELECT DISTINCT i.user_id FROM user_identity i
 		WHERE i.` + column + ` = ? AND i.` + column + ` <> '' AND i.source <> ? AND i.user_id <> ?
 		  AND NOT EXISTS (SELECT 1 FROM user_identity s WHERE s.user_id = i.user_id AND s.source = ?)`
+	if named {
+		query += ` AND i.unlinked = 0`
+	}
 	if unlessSID {
 		query += ` AND NOT EXISTS (SELECT 1 FROM user_identity x WHERE x.user_id = i.user_id AND x.sid <> '' AND x.sid <> ?)`
 	}

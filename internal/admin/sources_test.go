@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -79,7 +80,14 @@ func (f *fixture) directoryForm(port int, authority string) url.Values {
 // Administrator's session.
 func (f *fixture) directory() (*ldaptest.Server, map[string]string) {
 	f.t.Helper()
-	server, authority, err := ldaptest.Start(directoryEntries()...)
+	return f.directoryOf(directoryEntries()...)
+}
+
+// directoryOf does what directory does, for a directory with the given
+// entries.
+func (f *fixture) directoryOf(entries ...ldaptest.Entry) (*ldaptest.Server, map[string]string) {
+	f.t.Helper()
+	server, authority, err := ldaptest.Start(entries...)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -1501,6 +1509,83 @@ func rowsOf(t *testing.T, f *fixture, name string) []store.User {
 		t.Fatal(err)
 	}
 	return slices.DeleteFunc(all, func(u store.User) bool { return u.Name != name })
+}
+
+// A name links Hal's two accounts while one of them has no security
+// identifier. As soon as both have one and the two differ, the accounts
+// are unlinked: at the sign-in through Entra ID whose token brings the
+// identifier, and at the directory sync that reads it.
+func TestSecurityIdentifierUnlinksAccountsLinkedByName(t *testing.T) {
+	t.Parallel()
+	// The Entra ID account is synchronized from another Active Directory
+	// account than the one that has its user principal name.
+	other := ldaptest.SID("CN=Hal Elsewhere,OU=People," + base)
+	sources := func(rows []store.User) (list []string) {
+		for _, row := range rows {
+			for _, id := range row.Identities {
+				list = append(list, id.Source)
+			}
+		}
+		return list
+	}
+
+	t.Run("at a sign-in", func(t *testing.T) {
+		t.Parallel()
+		f := setup(t)
+		f.directory()
+		f.plays("hal@lab.test", "Hal Host", hostGroup)
+		f.signIn()
+		if rows := rowsOf(t, f, "Hal Host"); len(rows) != 1 || len(rows[0].Identities) != 2 {
+			t.Fatalf("Hal's rows after a sign-in through Entra ID without an identifier: %+v, want one row with both accounts", rows)
+		}
+		if strings.Contains(f.logs.String(), `"unlinked_user"`) {
+			t.Error("the log contains \"unlinked_user\" before any account was unlinked")
+		}
+		f.provider.SID = other
+		hal := f.signIn()
+		if rows := rowsOf(t, f, "Hal Host"); len(rows) != 2 || !slices.Equal(sources(rows), []string{store.SourceLDAP, store.SourceOIDC}) {
+			t.Errorf("Hal's rows after a sign-in whose token carried another account's identifier: %+v, want the two accounts in a row each", rows)
+		}
+		if !strings.Contains(f.logs.String(), `"unlinked_user":`) {
+			t.Error("the log does not contain \"unlinked_user\" for the row that the account left")
+		}
+		// The session is the Entra ID account's own, which no site was
+		// assigned to.
+		if home := f.request("GET", "/admin/", hal, nil); home.Code != http.StatusOK {
+			t.Errorf("the home page for the session of that sign-in: status %d, want 200", home.Code)
+		}
+	})
+
+	t.Run("at a directory sync", func(t *testing.T) {
+		t.Parallel()
+		f := setup(t)
+		// The directory first lists Hal without a security identifier, as a
+		// row of an earlier release has him.
+		entries := directoryEntries()
+		at := slices.IndexFunc(entries, func(e ldaptest.Entry) bool { return e.DN == "CN=Hal Host,OU=People,"+base })
+		early := maps.Clone(entries[at].Attributes)
+		delete(early, "objectsid")
+		entries[at].Attributes = early
+		server, session := f.directoryOf(entries...)
+		f.plays("hal@lab.test", "Hal Host", hostGroup)
+		f.provider.SID = other
+		f.signIn()
+		if rows := rowsOf(t, f, "Hal Host"); len(rows) != 1 || len(rows[0].Identities) != 2 {
+			t.Fatalf("Hal's rows while the directory's account has no identifier: %+v, want one row with both accounts", rows)
+		}
+		server.Set(directoryEntries()...)
+		w := f.request("POST", "/admin/users", session, url.Values{"action": {"sync"}})
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Accounts unlinked by security identifier: 1.") ||
+			!strings.Contains(f.logs.String(), `"unlinked_users":1`) {
+			t.Errorf("the sync that reads the identifier: status %d, body %s, want 200, \"Accounts unlinked by security identifier: 1.\" and \"unlinked_users\":1 in the log", w.Code, w.Body)
+		}
+		if rows := rowsOf(t, f, "Hal Host"); len(rows) != 2 {
+			t.Errorf("Hal's rows after that sync: %+v, want the two accounts in a row each", rows)
+		}
+		if w := f.request("POST", "/admin/users", session, url.Values{"action": {"sync"}}); strings.Contains(w.Body.String(), "Accounts unlinked") {
+			t.Errorf("the next sync: body %s, want no \"Accounts unlinked\"", w.Body)
+		}
+	})
 }
 
 func TestUserInBothDirectoriesHasOneRow(t *testing.T) {

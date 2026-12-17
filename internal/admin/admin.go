@@ -46,7 +46,9 @@ type Store interface {
 	UserBySubject(ctx context.Context, source, subject string) (store.User, error)
 	Users(ctx context.Context) ([]store.User, error)
 	CreateLocalUser(ctx context.Context, subject, name, role, password string, now time.Time) (store.User, error)
-	SeeSourceUser(ctx context.Context, source, subject string, said store.Listed, now time.Time) (user store.User, joined int64, err error)
+	SeeSourceUser(ctx context.Context, source, subject string, said store.Listed, now time.Time) (user store.User, moved store.Moved, err error)
+	UnlinkUser(ctx context.Context, id int64, now time.Time) (made int64, err error)
+	RelinkUser(ctx context.Context, id int64) (row int64, linked bool, err error)
 	SetUserRole(ctx context.Context, id int64, role string) error
 	SetUserDisabled(ctx context.Context, id int64, disabled bool) error
 	SetUserPassword(ctx context.Context, id int64, password string, given bool, keepSession string) error
@@ -55,7 +57,7 @@ type Store interface {
 	SetUserSites(ctx context.Context, id int64, sites []string) error
 	SetUserMail(ctx context.Context, id int64, mail string) error
 	GivenPasswords(ctx context.Context) (bool, error)
-	KnowSourceUsers(ctx context.Context, source string, people map[string]store.Listed, now time.Time) (joined int, err error)
+	KnowSourceUsers(ctx context.Context, source string, people map[string]store.Listed, now time.Time) (joined, unlinked int, err error)
 	SetSitePeople(ctx context.Context, site string, people []store.Person) error
 	People(ctx context.Context, site string) ([]store.Person, error)
 
