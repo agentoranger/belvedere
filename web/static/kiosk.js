@@ -300,14 +300,12 @@ for (const search of document.querySelectorAll('input[type=search]')) {
 
 // A tap on a name checks the guest out immediately. A visit that someone else
 // closed a moment ago is closed all the same, so the guest gets the same
-// goodbye.
+// goodbye, without Undo: this tap closed nothing.
 async function checkOut(v) {
   const result = await call('POST', `/api/visits/${v.id}/checkout`);
   if (current !== 'checkout') return;
-  if (result.ok) {
-    finish(`Goodbye, ${v.first}.`, 'Thank you for visiting.', v.id);
-  } else if (result.data?.error === 'not_open') {
-    finish(`Goodbye, ${v.first}.`, 'Thank you for visiting.');
+  if (result.ok || result.data?.error === 'not_open') {
+    finish(`Goodbye, ${v.first}.`, 'Thank you for visiting.', result.ok ? v.id : null);
   } else {
     problem(result);
   }
