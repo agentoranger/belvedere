@@ -830,6 +830,68 @@ func TestRestoreFromOtherInstallationKeepsBothKiosks(t *testing.T) {
 	}
 }
 
+// A restore whose start was interrupted before the rename is completed by
+// the next start, which copies the tablets into the staged database a second
+// time. A tablet that the first start added under a new number keeps its
+// browser's key, so it can still get a new cookie by its key.
+func TestRestoreCompletedBySecondStartKeepsKioskKey(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	elsewhere := setup(t)
+	path := snapshot(t, elsewhere.Store)
+
+	here := open(t)
+	_, code, err := here.CreateKiosk(ctx, "NYC", "Lobby", t0.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := here.Enroll(ctx, code, t0.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	enrolled, err := here.KioskByToken(ctx, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := bytes.Repeat([]byte{7}, 32)
+	if err := here.SetKioskKey(ctx, enrolled.ID, key); err != nil {
+		t.Fatal(err)
+	}
+	if err := stage(t, here, path); err != nil {
+		t.Fatal(err)
+	}
+	here.Close()
+
+	// The first start does every step except the rename.
+	dir, err := os.OpenRoot(filepath.Dir(here.path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	note, err := dir.ReadFile(pendingNote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := replace(ctx, dir, here.path, note, t0.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if replaced, err := ApplyPending(ctx, here.path, t0.Add(3*time.Hour)); err != nil || replaced == nil {
+		t.Fatalf("ApplyPending after the interrupted start: replacement %+v, error %v, want a replacement and no error", replaced, err)
+	}
+
+	s := reopen(t, here.path)
+	ours, err := s.KioskByToken(ctx, token)
+	if err != nil || ours.ID == elsewhere.kiosk.ID || !bytes.Equal(ours.Key, key) {
+		t.Errorf("the kiosk that was enrolled in this installation, after the second start: %+v, error %v, want a number other than the snapshot's kiosk has, and the key of its browser", ours, err)
+	}
+	if k, err := s.KioskByKey(ctx, key); err != nil || k.ID != ours.ID {
+		t.Errorf("KioskByKey after the second start: %+v, error %v, want the kiosk that was enrolled in this installation", k, err)
+	}
+	if list, err := s.Kiosks(ctx); err != nil || len(list) != 2 {
+		t.Errorf("kiosks after the second start: %+v, error %v, want 2", list, err)
+	}
+}
+
 // Every restore leaves its own event. A snapshot that itself ends with the
 // event of a restore gets another one when it is restored: over a record
 // that has continued since, and over an empty database, whose chain head is

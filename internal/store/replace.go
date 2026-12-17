@@ -351,7 +351,11 @@ func (s *Store) tablets(ctx context.Context) ([]tablet, error) {
 func (s *Store) keepTablets(ctx context.Context, list []tablet) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		for _, t := range list {
-			if _, err := tx.ExecContext(ctx, `UPDATE kiosk SET device_key = NULL WHERE device_key = ?`, t.key); err != nil {
+			// The key is taken from every other row. The row that holds this
+			// tablet's token is the tablet itself: a start that was interrupted
+			// after this function ran added the row, under an id of its own,
+			// and the start that completes the restore must leave it its key.
+			if _, err := tx.ExecContext(ctx, `UPDATE kiosk SET device_key = NULL WHERE device_key = ? AND token_hash IS NOT ?`, t.key, t.tokenHash); err != nil {
 				return err
 			}
 			// A row is the same tablet if its id, site and creation time
