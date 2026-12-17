@@ -15,7 +15,6 @@
 
 <section class="card">
 <h2>Maintenance</h2>
-<p class="note">Not required for routine operation. The visit log is unchanged.</p>
 <form method="post" action="/admin/database/run" class="filters">
   <button name="action" value="check">{{icon "verified"}}<span>Integrity check</span></button>
   <button name="action" value="checkpoint">{{icon "storage"}}<span>Checkpoint</span></button>
@@ -23,17 +22,18 @@
   <button name="action" value="compact">{{icon "storage"}}<span>Compact</span></button>
 </form>
 {{with .Damage}}<p class="problem">{{.}}</p>
-{{end}}<p class="note">Integrity check: every page and index (<code>PRAGMA integrity_check</code>).</p>
-<p class="note">Checkpoint: writes the write-ahead log into the database file.</p>
-<p class="note">Optimize: updates query planner statistics (<code>PRAGMA optimize</code>).</p>
-<p class="note">Compact: removes free pages (<code>VACUUM</code>). Writes wait until it ends.</p>
-<p class="note">Hash chain: see the <a href="/admin/verify">Visit Log Integrity</a> page.</p>
+{{end}}<dl>
+  <dt>Integrity check</dt><dd>Every page and index (<code>PRAGMA integrity_check</code>).</dd>
+  <dt>Checkpoint</dt><dd>Writes the write-ahead log into the database file.</dd>
+  <dt>Optimize</dt><dd>Updates query planner statistics (<code>PRAGMA optimize</code>).</dd>
+  <dt>Compact</dt><dd>Removes free pages (<code>VACUUM</code>). Writes wait until it ends.</dd>
+  <dt>Hash chain</dt><dd>See the <a href="/admin/verify">Visit Log Integrity</a> page.</dd>
+</dl>
 </section>
 </div>
 
 <section class="card">
 <h2>Performance Tuning</h2>
-<p class="note">SQLite settings that trade performance against memory use and durability. Changes take effect when the service restarts.</p>
 <form method="post" action="/admin/database" class="stack wide" data-guard>
   <fieldset>
     <legend>Synchronous</legend>
@@ -48,9 +48,11 @@
     <label>WAL autocheckpoint
       <select name="checkpoint">{{range .Checkpoints}}<option value="{{.}}"{{if eq . $.Next.CheckpointPages}} selected{{end}}>{{.}} pages</option>{{end}}</select></label>
   </div>
-  <p class="note">Defaults: FULL, 2 MB cache, 5-second busy timeout, autocheckpoint at 1,000 pages.</p>
-  <p class="note">Busy timeout: how long a statement waits for a lock before it fails, 1 to 60 seconds.</p>
-  <p class="note">WAL autocheckpoint: the log size at which it is written into the database file.</p>
+  <dl>
+    <dt>Defaults</dt><dd>FULL, 2 MB cache, 5-second busy timeout, autocheckpoint at 1,000 pages.</dd>
+    <dt>Busy timeout</dt><dd>How long a statement waits for a lock before it fails, 1 to 60 seconds.</dd>
+    <dt>WAL autocheckpoint</dt><dd>The log size at which it is written into the database file.</dd>
+  </dl>
   <p>
     <button class="primary">{{icon "save"}}<span>Save</span></button>
     <button name="defaults" value="1">{{icon "sync"}}<span>Restore defaults</span></button>

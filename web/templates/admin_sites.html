@@ -11,7 +11,11 @@
   <button class="primary" name="add" value="1">{{icon "add"}}<span>Add site</span></button>
 </form>
 <datalist id="zones">{{range .Zones}}<option value="{{.}}">{{end}}</datalist>
-<p class="note">Site code: 2 to 8 letters or digits, permanent. Name: defaults to the site code. Time zone: an IANA name such as Europe/Vienna.</p>
+<dl>
+  <dt>Site code</dt><dd>2 to 8 letters or digits, permanent.</dd>
+  <dt>Name</dt><dd>Defaults to the site code.</dd>
+  <dt>Time zone</dt><dd>An IANA name such as Europe/Vienna.</dd>
+</dl>
 <p class="note">The front desk is notified of a check-in whose host has no known email address.</p>
 </section>
 

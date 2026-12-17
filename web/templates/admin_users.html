@@ -15,7 +15,10 @@
   <label>Temporary password <input type="password" name="password" required minlength="{{.MinPass}}" maxlength="128" autocomplete="new-password"></label>
   <button class="primary">{{icon "add"}}<span>Add account</span></button>
 </form>
-<p class="note">Username: lowercase letters, digits, periods, hyphens, and underscores. Password: minimum {{.MinPass}} characters, changed at first sign-in.</p>
+<dl>
+  <dt>Username</dt><dd>Lowercase letters, digits, periods, hyphens, and underscores.</dd>
+  <dt>Password</dt><dd>Minimum {{.MinPass}} characters, changed at first sign-in.</dd>
+</dl>
 <p class="note">A Host has no access until a site is assigned.</p>
 </section>
 

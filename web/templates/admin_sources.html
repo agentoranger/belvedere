@@ -6,9 +6,11 @@
   <section class="card stack wide">
   <h2>Two-Factor Authentication</h2>
   <label class="choice"><input type="checkbox" name="factor"{{if .RequireFactor}} checked{{end}}> Require two-factor authentication <small>Applies to local and Active Directory accounts.</small></label>
-  <p class="note">Disabled: optional, configured by each user on the Account page.</p>
-  <p class="note">Enabled: an account without it can open only the Account page.</p>
-  <p class="note">Microsoft accounts: enforced by Conditional Access in Entra ID.</p>
+  <dl>
+    <dt>Disabled</dt><dd>Optional, configured by each user on the Account page.</dd>
+    <dt>Enabled</dt><dd>An account without it can open only the Account page.</dd>
+    <dt>Microsoft accounts</dt><dd>Enforced by Conditional Access in Entra ID.</dd>
+  </dl>
   </section>
 
   <section class="card stack wide switched">

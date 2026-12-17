@@ -12,20 +12,25 @@
   <h2>Public Address</h2>
   <label>Address <input type="url" name="address" value="{{.Address}}" maxlength="255" placeholder="{{.Here}}" spellcheck="false" autocomplete="off"></label>
   <p class="note">The HTTPS address for staff and kiosks, without a path.</p>
-  <p class="note">Current address: <code>{{.Here}}</code>.</p>
   <p class="note">Required for Sign in with Microsoft.</p>
-  {{with .Callback}}<p class="note">Redirect URI: <code>{{.}}</code></p>
-  {{end}}<p class="note">Restore and reset ask for its hostname as confirmation.</p>
+  <p class="note">Restore and reset ask for its hostname as confirmation.</p>
+  <dl>
+    <dt>Current address</dt><dd><code>{{.Here}}</code></dd>
+    {{with .Callback}}<dt>Redirect URI</dt><dd><code>{{.}}</code></dd>
+  {{end}}</dl>
   </section>
 
   <section class="card stack wide">
   <h2>Data Retention</h2>
   <label>Retention period (days, optional) <input name="retention" value="{{.Retention}}" inputmode="numeric" maxlength="5" autocomplete="off"></label>
   <p class="note">Guest details of older visits are permanently deleted.</p>
-  <p class="note">Details: name, company, email, host, purpose, U.S. person.</p>
   <p class="note">The visit's events remain in the visit log.</p>
-  <p class="note">Blank: details are never deleted. Maximum: 36,500.</p>
   <p class="note">A shorter period deletes older details within one minute.</p>
+  <dl>
+    <dt>Details</dt><dd>Name, company, email, host, purpose, U.S. person.</dd>
+    <dt>Blank</dt><dd>Details are never deleted.</dd>
+    <dt>Maximum</dt><dd>36,500 days.</dd>
+  </dl>
   </section>
   </div>
 

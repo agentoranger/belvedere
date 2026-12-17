@@ -38,7 +38,10 @@
 
   <section class="card stack wide">
   <h2>Hostnames</h2>
-  <p class="note">Default: any hostname or IP address. Current: <code>{{.Here}}</code>.</p>
+  <dl>
+    <dt>Default</dt><dd>Any hostname or IP address.</dd>
+    <dt>Current</dt><dd><code>{{.Here}}</code></dd>
+  </dl>
   <label>Hostnames and IPv4 addresses (one per line)
     <textarea name="names" rows="4" maxlength="4096" spellcheck="false" autocomplete="off" placeholder="visitor.example.com">{{.Names}}</textarea></label>
   <label class="choice"><input type="checkbox" name="restrict"{{if .Web.Restrict}} checked{{end}}> Restrict to listed hostnames <small>Requests for any other hostname are dropped.</small></label>

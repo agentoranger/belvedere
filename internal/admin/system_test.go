@@ -78,7 +78,7 @@ func TestTheWebServerPage(t *testing.T) {
 	body := w.Body.String()
 	for _, want := range []string{
 		`name="tls" value="1.3" checked`, `name="group" value="x25519mlkem768" checked`, `name="group" value="secp521r1">`,
-		`name="compress" value="zstd" checked`, `Current: <code>visitor.example.com</code>`, "Status is not available yet",
+		`name="compress" value="zstd" checked`, `<dt>Current</dt><dd><code>visitor.example.com</code></dd>`, "Status is not available yet",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)

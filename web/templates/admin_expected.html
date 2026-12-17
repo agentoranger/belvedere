@@ -27,7 +27,10 @@
   <button class="primary">{{icon "invite"}}<span>Register guest</span></button>
 </form>
 <datalist id="people">{{range .People}}<option value="{{.}}">{{end}}</datalist>
-<p class="note">Visit date: today to 90 days ahead. Host: a name from the site's directory, or any other name, which is saved as entered.</p>
+<dl>
+  <dt>Visit date</dt><dd>Today to 90 days ahead.</dd>
+  <dt>Host</dt><dd>A name from the site's directory, or any other name, which is saved as entered.</dd>
+</dl>
 {{else if .Unassigned}}
 <p class="note">No sites are assigned to your account. An Administrator assigns sites to Hosts on the Users page.</p>
 {{else}}
