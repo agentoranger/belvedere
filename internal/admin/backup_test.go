@@ -259,8 +259,8 @@ func TestSMBPasswordIsStoredAndNeverShown(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 	const password = "s3cret-Pa55"
-	if page := f.backupPage(session); strings.Contains(page, "Saved. Leave blank to keep.") {
-		t.Error("the page shows \"Saved. Leave blank to keep.\" before any password was saved")
+	if page := f.backupPage(session); strings.Contains(page, "A password is saved. Leave blank to keep it.") {
+		t.Error("the page shows \"A password is saved. Leave blank to keep it.\" before any password was saved")
 	}
 	f.save(session, smbForm)
 
@@ -278,8 +278,8 @@ func TestSMBPasswordIsStoredAndNeverShown(t *testing.T) {
 	refused := f.request("POST", "/admin/backup", session, with(smbForm, "smb_server", "bad server"))
 
 	page := f.backupPage(session)
-	if !strings.Contains(page, "Saved. Leave blank to keep.") || !strings.Contains(page, `value="Archive"`) {
-		t.Errorf("the page lacks \"Saved. Leave blank to keep.\" or the share Archive: %s", page)
+	if !strings.Contains(page, "A password is saved. Leave blank to keep it.") || !strings.Contains(page, `value="Archive"`) {
+		t.Errorf("the page lacks \"A password is saved. Leave blank to keep it.\" or the share Archive: %s", page)
 	}
 	for what, text := range map[string]string{
 		"the Backups page":                      page,

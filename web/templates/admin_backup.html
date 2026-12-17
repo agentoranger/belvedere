@@ -79,8 +79,9 @@
       <label>Folder (optional) <input name="smb_folder" maxlength="255" spellcheck="false" value="{{.Settings.SMBFolder}}"></label>
       <label>Username <input name="smb_user" maxlength="255" spellcheck="false" value="{{.Settings.SMBUser}}"></label>
       <label>Domain (optional) <input name="smb_domain" maxlength="255" spellcheck="false" value="{{.Settings.SMBDomain}}"></label>
-      <label>Password <input type="password" name="smb_password" maxlength="255" autocomplete="new-password"{{if .HasPassword}} placeholder="Saved. Leave blank to keep."{{end}}></label>
+      <label>Password <input type="password" name="smb_password" maxlength="255" autocomplete="new-password"></label>
     </div>
+    {{if .HasPassword}}<p class="note">A password is saved. Leave blank to keep it.</p>{{end}}
     <p class="note">The password is write-only and is not displayed after it is saved. Connections require SMB 3 or later and are encrypted.</p>
   </fieldset>
 

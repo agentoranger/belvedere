@@ -291,3 +291,25 @@ func TestPagesCallTheServerTheServer(t *testing.T) {
 		}
 	}
 }
+
+// A placeholder is an example of what to type, the same for every reader.
+// What the server knows, such as that a password is saved, is a note under
+// the field, which is drawn at full contrast and stays when the field has
+// the keyboard.
+func TestNoPlaceholderDependsOnThePageData(t *testing.T) {
+	t.Parallel()
+	pages, err := fs.Glob(Files, "templates/*.html")
+	if err != nil || len(pages) < 20 {
+		t.Fatalf("files that match templates/*.html: %v, error %v, want at least 20", pages, err)
+	}
+	conditional := regexp.MustCompile(`\{\{(if|with)[^}]*\}\}\s*placeholder="[^"]*"`)
+	for _, page := range pages {
+		text, err := Files.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, found := range conditional.FindAllString(string(text), -1) {
+			t.Errorf("%s: the placeholder in %s is shown only for some data, want a note under the field instead", page, found)
+		}
+	}
+}
