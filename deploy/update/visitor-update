@@ -93,7 +93,9 @@ processor_level() {
 # start normally has nothing to do. The one exception is a release built
 # for a higher level than this processor's, which happens when a container
 # moves to another host. Such a release does not start, and neither does
-# root's per-minute job, so this start rebuilds the release.
+# root's per-minute job, so this start rebuilds the release. It does only
+# that: it upgrades no package and installs no newer release, which an
+# installation with automatic updates off gets on Update now alone.
 if [ $# = 0 ]; then
   built=$(readlink "$releases/current" || true)
   built=${built##*+v}
@@ -296,21 +298,24 @@ fi
 # A check simulates the upgrade and installs nothing. Whether an upgrade
 # replaced the Caddy binary is detected from the file's metadata, not its
 # content: reading its 60 MB twice would add two thirds of a second to
-# every run.
-begin "$([ -n "$look" ] && echo 'Checking for package upgrades' || echo 'Upgrading system packages')"
-caddy_was=$(stat -c '%i %s %Y' /usr/sbin/caddy)
-# The run does not report the index fetch from the mirrors, only what is
-# upgraded and any errors.
-apk update --quiet
-apk upgrade --available ${look:+--simulate}
-if [ "$(stat -c '%i %s %Y' /usr/sbin/caddy)" != "$caddy_was" ]; then
-  # Restart Caddy now: if a later step stopped the run, the old binary
-  # would keep serving, and the next run would find nothing to do. The
-  # health check decides whether it serves.
-  if rc-service caddy restart 9>&-; then
-    note 'Web server upgraded and restarted.'
-  else
-    note 'Web server upgraded. Its restart failed.'
+# every run. The daily start, which has no argument, upgrades nothing: it
+# rebuilds with the packages the container has.
+if [ -n "$mode" ]; then
+  begin "$([ -n "$look" ] && echo 'Checking for package upgrades' || echo 'Upgrading system packages')"
+  caddy_was=$(stat -c '%i %s %Y' /usr/sbin/caddy)
+  # The run does not report the index fetch from the mirrors, only what is
+  # upgraded and any errors.
+  apk update --quiet
+  apk upgrade --available ${look:+--simulate}
+  if [ "$(stat -c '%i %s %Y' /usr/sbin/caddy)" != "$caddy_was" ]; then
+    # Restart Caddy now: if a later step stopped the run, the old binary
+    # would keep serving, and the next run would find nothing to do. The
+    # health check decides whether it serves.
+    if rc-service caddy restart 9>&-; then
+      note 'Web server upgraded and restarted.'
+    else
+      note 'Web server upgraded. Its restart failed.'
+    fi
   fi
 fi
 # What a release is built with, which forms the end of its folder name: the
@@ -347,7 +352,8 @@ fi
 
 # The target: the highest release tag on main that is higher than the
 # running release and has not failed here before. A tag that is not on a
-# commit of main is not a release, whoever pushed it.
+# commit of main is not a release, whoever pushed it. The daily start, which
+# has no argument, looks for none: it only rebuilds the running release.
 begin 'Selecting the release'
 running=
 if [ -L "$releases/current" ]; then
@@ -356,17 +362,19 @@ fi
 running_tag=${running%%-*}
 skipped=
 target=
-for tag in $(git -C "$repo" tag --list 'v*' --merged refs/heads/main |
-  grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1.2,1nr -k2,2nr -k3,3nr); do
-  higher "$tag" "$running_tag" || break
-  if failed_before "$tag"; then
-    note "$tag failed previously and is skipped."
-    skipped=1
-    continue
-  fi
-  target=$tag
-  break
-done
+if [ -n "$mode" ]; then
+  for tag in $(git -C "$repo" tag --list 'v*' --merged refs/heads/main |
+    grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1.2,1nr -k2,2nr -k3,3nr); do
+    higher "$tag" "$running_tag" || break
+    if failed_before "$tag"; then
+      note "$tag failed previously and is skipped."
+      skipped=1
+      continue
+    fi
+    target=$tag
+    break
+  done
+fi
 # With no newer release, a changed Go package means the standard library
 # changed, so the running release is rebuilt with it. A processor level
 # that differs from the one the release was built for also causes a
