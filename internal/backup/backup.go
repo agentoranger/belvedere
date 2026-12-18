@@ -21,7 +21,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -265,14 +264,16 @@ func New(o Options) (*Service, error) {
 	// opening. The service starts with no backup scheduled and reports this
 	// as a failed backup, which raises an alert until an Administrator saves
 	// the page.
-	err := s.read(settingsFile, &s.settings)
-	if err == nil {
+	_, err := atomicfile.ReadJSON(s.root, settingsFile, &s.settings)
+	if err != nil {
+		err = fmt.Errorf("backup: %s: %w", settingsFile, err)
+	} else {
 		err = s.settings.check()
 	}
 	if err != nil {
 		s.settings, s.unread = unset, true
 		s.last = Result{At: time.Now(), Error: "The stored backup settings could not be loaded, so no backup is scheduled: " + err.Error()}
-	} else if s.read(lastFile, &s.last) != nil {
+	} else if _, err := atomicfile.ReadJSON(s.root, lastFile, &s.last); err != nil {
 		// The last result is informational only. If it cannot be read, the
 		// service treats it as if no backup had been attempted.
 		s.last = Result{}
@@ -299,22 +300,6 @@ func New(o Options) (*Service, error) {
 		}
 	}
 	return s, nil
-}
-
-// read decodes a JSON file into a value. If the file does not exist yet, it
-// leaves the value unchanged.
-func (s *Service) read(name string, into any) error {
-	body, err := s.root.ReadFile(name)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err == nil {
-		err = json.Unmarshal(body, into)
-	}
-	if err != nil {
-		return fmt.Errorf("backup: %s: %w", name, err)
-	}
-	return nil
 }
 
 // abs returns the absolute path of a file in the data directory, for passing
@@ -418,11 +403,7 @@ func (s *Service) Save(ctx context.Context, settings Settings, password string, 
 			return fmt.Errorf("backup: forget the host key: %w", err)
 		}
 	}
-	body, err := json.MarshalIndent(settings, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := atomicfile.Write(s.root, settingsFile, body); err != nil {
+	if err := atomicfile.WriteJSON(s.root, settingsFile, settings); err != nil {
 		return fmt.Errorf("backup: store the settings: %w", err)
 	}
 	s.mu.Lock()
@@ -438,11 +419,7 @@ func (s *Service) Save(ctx context.Context, settings Settings, password string, 
 // account fields but not the password. No code outside this package can
 // read it.
 func (s *Service) password() string {
-	body, err := s.root.ReadFile(credsFile)
-	if err != nil {
-		return ""
-	}
-	for line := range strings.Lines(string(body)) {
+	for line := range strings.Lines(atomicfile.ReadText(s.root, credsFile)) {
 		if value, ok := strings.CutPrefix(line, "password = "); ok {
 			return strings.TrimSuffix(value, "\n")
 		}
@@ -584,11 +561,7 @@ func (s *Service) Run(ctx context.Context, now time.Time) error {
 	s.last = result
 	s.mu.Unlock()
 
-	body, jsonErr := json.MarshalIndent(result, "", "  ")
-	if jsonErr == nil {
-		jsonErr = atomicfile.Write(s.root, lastFile, body)
-	}
-	return errors.Join(err, jsonErr)
+	return errors.Join(err, atomicfile.WriteJSON(s.root, lastFile, result))
 }
 
 // place returns a snapshot's location at its destination, in the form a
