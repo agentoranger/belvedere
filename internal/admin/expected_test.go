@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
@@ -409,6 +410,36 @@ func TestExpectedGuestHostMatchesSitePeople(t *testing.T) {
 	for _, e := range list {
 		if strings.Contains(e.Host, "@") {
 			t.Errorf("the host of an expected guest contains an email address: %+v", e)
+		}
+	}
+}
+
+// asked is a store that counts how often the people of sites are read.
+type asked struct {
+	Store
+	people *int
+}
+
+func (a asked) PeopleOf(ctx context.Context, sites []string) (map[string][]store.Person, error) {
+	*a.people++
+	return a.Store.PeopleOf(ctx, sites)
+}
+
+// Registering a guest reads the people of the Host's sites once: the page
+// that answers lists the people that the check of the form has read. With
+// many sites that read is the larger part of the request.
+func TestRegisteringAGuestReadsThePeopleOnce(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.local("here", store.RoleHost, "NYC")
+	here := f.as("here")
+	var reads int
+	f.admin.store = asked{Store: f.admin.store, people: &reads}
+	for name, day := range map[string]string{"a guest": f.day(0), "a guest with a date that is rejected": "never"} {
+		reads = 0
+		w := f.request("POST", "/admin/expected", here, guest("NYC", day, "Ada Lovelace"))
+		if reads != 1 || !strings.Contains(w.Body.String(), `<option value="The here">`) {
+			t.Errorf("registering %s: %d reads of the people, want 1 and the page that lists them: %s", name, reads, w.Body)
 		}
 	}
 }

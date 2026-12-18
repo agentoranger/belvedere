@@ -96,17 +96,21 @@ func days(site Site, now time.Time) (first, last string) {
 }
 
 // expectedData loads the page: the expected guests of the user's sites,
-// and a form with the user as the host, which is the common case.
-func (h *Handler) expectedData(r *http.Request, user store.User) (expectedPage, error) {
+// and a form with the user as the host, which is the common case. people
+// are the people of the user's sites when the request has read them, and
+// nil otherwise.
+func (h *Handler) expectedData(r *http.Request, user store.User, people map[string][]store.Person) (expectedPage, error) {
 	page := expectedPage{Sites: h.sitesOf(user), Form: expectedForm{Host: user.Name}, Unassigned: !user.Administrator()}
 	if len(page.Sites) == 0 {
 		return page, nil
 	}
 	page.First, page.Last = days(page.Sites[0], h.now())
 	page.Form.Day = page.First
-	people, err := h.peopleOf(r, page.Sites)
-	if err != nil {
-		return page, err
+	if people == nil {
+		var err error
+		if people, err = h.peopleOf(r, page.Sites); err != nil {
+			return page, err
+		}
 	}
 	for _, listed := range people {
 		for _, p := range listed {
@@ -115,7 +119,7 @@ func (h *Handler) expectedData(r *http.Request, user store.User) (expectedPage, 
 	}
 	// A person listed at two sites appears once.
 	page.People = slices.Compact(slices.Sorted(slices.Values(page.People)))
-	list, err := h.store.ExpectedGuests(r.Context(), reach(user))
+	list, err := h.store.ExpectedGuests(r.Context(), codesOf(page.Sites))
 	for _, e := range list {
 		row := expectedRow{Expected: e, Date: date(e.Day)}
 		if e.USPerson != nil {
@@ -129,22 +133,28 @@ func (h *Handler) expectedData(r *http.Request, user store.User) (expectedPage, 
 // peopleOf reads the people of all the given sites at once, by site. The
 // page lists them all, so one read per site would be up to 50 on each view.
 func (h *Handler) peopleOf(r *http.Request, sites []Site) (map[string][]store.Person, error) {
+	return h.store.PeopleOf(r.Context(), codesOf(sites))
+}
+
+// codesOf returns the codes of the given sites, in their order.
+func codesOf(sites []Site) []string {
 	codes := make([]string, len(sites))
 	for i, site := range sites {
 		codes[i] = site.Code
 	}
-	return h.store.PeopleOf(r.Context(), codes)
+	return codes
 }
 
 // showExpected responds with the current page and, after an action, the
-// action's result.
-func (h *Handler) showExpected(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, fill func(*expectedPage)) {
-	page, err := h.expectedData(r, user)
+// action's result. people are the people of the user's sites when the
+// action has read them, and nil otherwise.
+func (h *Handler) showExpected(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, people map[string][]store.Person, fill func(*expectedPage)) {
+	page, err := h.expectedData(r, user, people)
 	reloaded(h, w, r, user, code, page, err, said, fill)
 }
 
 func (h *Handler) expected(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.showExpected(w, r, user, http.StatusOK, "", nil)
+	h.showExpected(w, r, user, http.StatusOK, "", nil, nil)
 }
 
 // expectedFields maps each form field to the label that starts its
@@ -173,10 +183,11 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 	// and the record stores their name. Any other text is kept as a plain
 	// name, as a guest at the tablet may type one.
 	host, person, several, elsewhere := form.Host, store.Person{}, false, ""
+	var people map[string][]store.Person
 	if typed, ok := visit.Line(form.Host); ok && typed != "" && known {
 		sites := h.sitesOf(user)
-		people, err := h.peopleOf(r, sites)
-		if err != nil {
+		var err error
+		if people, err = h.peopleOf(r, sites); err != nil {
 			h.fail(w, r, user, err)
 			return
 		}
@@ -223,7 +234,7 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		}
 	}
 	if problem != "" {
-		h.showExpected(w, r, user, http.StatusBadRequest, problem, func(p *expectedPage) { p.Form = form })
+		h.showExpected(w, r, user, http.StatusBadRequest, problem, people, func(p *expectedPage) { p.Form = form })
 		return
 	}
 	var answer *bool
@@ -264,7 +275,7 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		said += " " + person.Name + " is notified " + how + " now, and again when the guest checks in."
 		h.told()
 	}
-	h.showExpected(w, r, user, http.StatusOK, said, nil)
+	h.showExpected(w, r, user, http.StatusOK, said, people, nil)
 }
 
 // removeExpected removes an expected guest that was not used. For a Host,
@@ -284,5 +295,5 @@ func (h *Handler) removeExpected(w http.ResponseWriter, r *http.Request, user st
 		h.fail(w, r, user, err)
 		return
 	}
-	h.showExpected(w, r, user, code, said, nil)
+	h.showExpected(w, r, user, code, said, nil, nil)
 }

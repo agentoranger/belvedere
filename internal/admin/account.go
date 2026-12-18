@@ -150,11 +150,11 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 		password := r.PostFormValue("new")
 		// The new password is validated first, so that a mistake in it does
 		// not use up an attempt.
-		switch {
+		switch weak := auth.Acceptable(password); {
 		case password != r.PostFormValue("again"):
 			problem = "The new passwords do not match."
-		case auth.Acceptable(password) != "":
-			problem = auth.Acceptable(password)
+		case weak != "":
+			problem = weak
 		case password == r.PostFormValue("current"):
 			problem = "The new password must differ from the current one."
 		case !allowed():

@@ -93,7 +93,7 @@ func (h *Handler) publishNDA(w http.ResponseWriter, r *http.Request, user store.
 	text := strings.TrimSpace(strings.ReplaceAll(r.PostFormValue("text"), "\r\n", "\n"))
 	problem := ""
 	current, err := h.store.CurrentNDA(r.Context())
-	switch {
+	switch line := unseen(text); {
 	case err != nil && !errors.Is(err, store.ErrNotFound):
 		h.fail(w, r, user, err)
 		return
@@ -101,8 +101,8 @@ func (h *Handler) publishNDA(w http.ResponseWriter, r *http.Request, user store.
 		problem = "Text is required."
 	case !utf8.ValidString(text):
 		problem = "Text contains invalid characters."
-	case unseen(text) > 0:
-		problem = "Text contains a non-printing character on line " + strconv.Itoa(unseen(text)) + "."
+	case line > 0:
+		problem = "Text contains a non-printing character on line " + strconv.Itoa(line) + "."
 	case err == nil && current.Body == text:
 		problem = "This text is already the current NDA version."
 	}

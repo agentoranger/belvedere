@@ -74,19 +74,9 @@ func (h *Handler) showHome(w http.ResponseWriter, r *http.Request, user store.Us
 	ctx, now := r.Context(), h.now()
 	sites := h.sitesOf(user)
 	page := homePage{NoSites: len(sites) == 0, Unassigned: !user.Administrator(), Day: now.In(h.settings.Get().Zone()).Format(dateLayout)}
-	// The list loads the open visits since the earliest midnight among the
-	// sites. Each site's own current date determines which of its expected
-	// guests are due today.
-	codes, today := make([]string, 0, len(sites)), map[string]string{}
-	days := make([]store.SiteDay, 0, len(sites))
-	var since time.Time
-	for _, site := range sites {
-		midnight := site.Midnight(now)
-		if since.IsZero() || midnight.Before(since) {
-			since = midnight
-		}
-		codes, today[site.Code] = append(codes, site.Code), site.Day(now)
-		days = append(days, store.SiteDay{Site: site.Code, Since: midnight, Day: today[site.Code]})
+	days := make([]store.SiteDay, len(sites))
+	for i, site := range sites {
+		days[i] = store.SiteDay{Site: site.Code, Since: site.Midnight(now), Day: site.Day(now)}
 	}
 	// The page refreshes itself every 30 seconds, so the days of all sites
 	// are counted in one query.
@@ -100,8 +90,8 @@ func (h *Handler) showHome(w http.ResponseWriter, r *http.Request, user store.Us
 		page.Sites = append(page.Sites, row)
 		page.Here, page.Today, page.Expected = page.Here+row.Here, page.Today+row.Today, page.Expected+row.Expected
 	}
-	if len(codes) > 0 {
-		if err := h.list(ctx, &page, codes, since, today); err != nil {
+	if len(days) > 0 {
+		if err := h.list(ctx, &page, days); err != nil {
 			h.fail(w, r, user, err)
 			return
 		}
@@ -124,10 +114,18 @@ func (h *Handler) showHome(w http.ResponseWriter, r *http.Request, user store.Us
 	h.reply(w, r, user, http.StatusOK, page, said)
 }
 
-// list fills the home page's list for the given sites: the visits open
-// since the given time, the guests expected today by their site's date,
-// and the rows that fill up a short list.
-func (h *Handler) list(ctx context.Context, page *homePage, sites []string, since time.Time, today map[string]string) error {
+// list fills the home page's list for the given sites, of which there is
+// at least one: the visits open since the earliest midnight among the
+// sites, the guests expected today by their own site's date, and the rows
+// that fill up a short list.
+func (h *Handler) list(ctx context.Context, page *homePage, days []store.SiteDay) error {
+	sites, today, since := make([]string, len(days)), make(map[string]string, len(days)), days[0].Since
+	for i, day := range days {
+		sites[i], today[day.Site] = day.Site, day.Day
+		if day.Since.Before(since) {
+			since = day.Since
+		}
+	}
 	// A visit from today at its site shows the time of day, and an earlier
 	// visit shows the date. The visit's own page shows the full time.
 	when := func(v store.Visit) string {
