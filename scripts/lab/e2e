@@ -115,6 +115,12 @@ in_kiosk() {
   lab_ssh "$kiosk" "$@"
 }
 
+# kiosk_until TRIES COMMAND: runs a command in the kiosk once a second until
+# it succeeds, and fails when it has not succeeded after that many tries.
+kiosk_until() {
+  in_kiosk "for try in \$(seq $1); do if $2; then exit 0; fi; sleep 1; done; exit 1"
+}
+
 # play SCENE [ARGUMENTS]: runs the driver, acting as an Administrator's
 # browser and as a tablet.
 play() {
@@ -219,7 +225,7 @@ provision() {
 # cron starts at the next full minute. For up to a minute after a kiosk is
 # provisioned, nothing processes the requests a staff page makes.
 root_answers() {
-  in_kiosk "for try in \$(seq 30); do [ -f /var/lib/visitor-update/system.json ] && exit 0; sleep 3; done; exit 1"
+  kiosk_until 90 '[ -f /var/lib/visitor-update/system.json ]'
 }
 
 # The state that a second provisioning must leave unchanged: every file and
@@ -459,9 +465,9 @@ story_day() {
   for offer in 'echo not-a-certificate >offer.pem' 'ln -s /etc/shadow offer.pem' 'mkfifo offer.pem'; do
     in_kiosk 'rm -f /var/lib/visitor-update/system.json'
     in_kiosk "su -s /bin/sh visitor -c 'cd /var/lib/visitor/system && $offer'"
-    in_kiosk "for try in \$(seq 20); do [ -e /var/lib/visitor/system/offer.pem ] || [ -L /var/lib/visitor/system/offer.pem ] || exit 0; sleep 1; done; exit 1" ||
+    kiosk_until 20 '! [ -e /var/lib/visitor/system/offer.pem ] && ! [ -L /var/lib/visitor/system/offer.pem ]' ||
       no "the root job did not remove the offered file from the data directory ($offer)"
-    in_kiosk "for try in \$(seq 20); do grep -q 'Failed to apply the certificate' /var/lib/visitor-update/system.json 2>/dev/null && exit 0; sleep 1; done; exit 1" ||
+    kiosk_until 20 "grep -q 'Failed to apply the certificate' /var/lib/visitor-update/system.json 2>/dev/null" ||
       no "the root job's result does not say 'Failed to apply the certificate' ($offer)"
   done
   [ "$(in_kiosk 'sha256sum </etc/visitor/tls/cert.pem; sha256sum </etc/visitor/tls/key.pem')" = "$certificate_before" ] ||
@@ -489,7 +495,7 @@ story_day() {
   in_kiosk 'curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz >/dev/null' &&
     no 'the kiosk responds at an IP address while it is restricted to a hostname'
   in_kiosk 'rm /var/lib/visitor/system/request.json'
-  in_kiosk "for try in \$(seq 20); do curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz >/dev/null && exit 0; sleep 1; done; exit 1" ||
+  kiosk_until 20 'curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz >/dev/null' ||
     no 'the kiosk did not respond at an IP address within 20 seconds after the restriction was removed'
   in_kiosk 'curl --fail --silent --insecure --tls-max 1.2 --max-time 5 https://127.0.0.1/healthz >/dev/null' &&
     no 'the kiosk still accepts TLS 1.2 after the web server settings were removed'
@@ -531,7 +537,7 @@ EOF
   answered=$(in_kiosk "curl --silent --insecure --max-time 40 --output /dev/null --write-out '%{http_code}' \
     --header 'Referer: https://127.0.0.1/admin/visits?q=Quillfeather' 'https://127.0.0.1/admin/visits?q=Quillfeather'") || true
   in_kiosk 'rc-service --quiet visitor start'
-  in_kiosk "for try in \$(seq 20); do curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz >/dev/null && exit 0; sleep 1; done; exit 1" ||
+  kiosk_until 20 'curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz >/dev/null' ||
     no 'the service did not respond within 20 seconds after it was started again'
   [ "$answered" = 502 ] || no "a search while the service was stopped got the status $answered, want 502 from the web server after 15 seconds"
   in_kiosk 'test -s /var/log/caddy/caddy.log' || no 'the web server log is empty or missing, so its content proves nothing'
