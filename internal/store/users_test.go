@@ -72,11 +72,15 @@ func TestLocalUsers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UserBySubject for the first user: %v", err)
 	}
-	host, err := s.CreateLocalUser(ctx, "Jo.Host", "Jo Host", RoleHost, "hash-jo", t0)
-	if err != nil || host.Subject != "jo.host" || host.Role != RoleHost || !host.MustChange || host.Sites != nil {
-		t.Fatalf("CreateLocalUser for Jo.Host: %+v, error %v, want subject jo.host, role Host, a password that must be changed and no sites", host, err)
+	id, err := s.CreateLocalUser(ctx, "Jo.Host", "Jo Host", RoleHost, "jo@example.com", "hash-jo", t0)
+	if err != nil {
+		t.Fatalf("CreateLocalUser for Jo.Host: %v", err)
 	}
-	if _, err := s.CreateLocalUser(ctx, "jo.host", "Another Jo", RoleHost, "hash", t0); !errors.Is(err, ErrTaken) {
+	host, err := s.User(ctx, id)
+	if err != nil || host.Subject != "jo.host" || host.Role != RoleHost || host.Mail != "jo@example.com" || host.Password != "hash-jo" || !host.MustChange || host.Sites != nil {
+		t.Fatalf("the account that CreateLocalUser made for Jo.Host: %+v, error %v, want subject jo.host, role Host, the address, a password that must be changed and no sites", host, err)
+	}
+	if _, err := s.CreateLocalUser(ctx, "jo.host", "Another Jo", RoleHost, "", "hash", t0); !errors.Is(err, ErrTaken) {
 		t.Errorf("CreateLocalUser with a username that is taken: error %v, want ErrTaken", err)
 	}
 
@@ -137,14 +141,14 @@ func TestLastLocalAdministratorIsProtected(t *testing.T) {
 		t.Errorf("the Administrator after the rejected changes: %+v, want enabled and still an Administrator", still)
 	}
 
-	second, err := s.CreateLocalUser(ctx, "second", "Second Admin", RoleAdministrator, "hash", t0)
+	second, err := s.CreateLocalUser(ctx, "second", "Second Admin", RoleAdministrator, "", "hash", t0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SetUserDisabled(ctx, admin.ID, true); err != nil {
 		t.Errorf("disabling one of two local Administrators: %v", err)
 	}
-	if err := s.SetUserRole(ctx, second.ID, RoleHost); !errors.Is(err, ErrLastAdministrator) {
+	if err := s.SetUserRole(ctx, second, RoleHost); !errors.Is(err, ErrLastAdministrator) {
 		t.Errorf("changing the only enabled local Administrator to a Host: error %v, want ErrLastAdministrator", err)
 	}
 }
@@ -156,7 +160,11 @@ func TestPasswordChangeAndDisableEndSessions(t *testing.T) {
 	if _, err := s.EnsureFirstUser(ctx, "admin", "hash", t0); err != nil {
 		t.Fatal(err)
 	}
-	host, err := s.CreateLocalUser(ctx, "host", "A Host", RoleHost, "hash", t0)
+	id, err := s.CreateLocalUser(ctx, "host", "A Host", RoleHost, "", "hash", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := s.User(ctx, id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +244,11 @@ func TestSessionStoresLastUseOncePerMinute(t *testing.T) {
 	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
-	host, err := s.CreateLocalUser(ctx, "host", "A Host", RoleHost, "hash", t0)
+	id, err := s.CreateLocalUser(ctx, "host", "A Host", RoleHost, "", "hash", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := s.User(ctx, id)
 	if err != nil {
 		t.Fatal(err)
 	}

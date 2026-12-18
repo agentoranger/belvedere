@@ -139,9 +139,16 @@ func (s *Store) ExpectedGuest(ctx context.Context, id string) (Expected, error) 
 	return e, err
 }
 
-// RemoveExpected removes an expected guest that was not used.
-func (s *Store) RemoveExpected(ctx context.Context, id string) error {
-	n, err := changed(s.write.ExecContext(ctx, "DELETE FROM expected_guest WHERE id = ?", id))
+// RemoveExpected removes an expected guest that was not used. A guest who
+// does not exist returns ErrNotFound, and so does a guest at a site the
+// user has no access to: for that user the guest does not exist.
+func (s *Store) RemoveExpected(ctx context.Context, id string, by User) error {
+	where, args := "", []any{id}
+	if !by.Administrator() {
+		in, sites := among(by.Sites)
+		where, args = " AND site "+in, append(args, sites...)
+	}
+	n, err := changed(s.write.ExecContext(ctx, "DELETE FROM expected_guest WHERE id = ?"+where, args...))
 	if err == nil && n == 0 {
 		err = ErrNotFound
 	}

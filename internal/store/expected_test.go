@@ -199,10 +199,20 @@ func TestExpectedGuests(t *testing.T) {
 		t.Errorf("expected guests after the check-ins: %s, want \"Yes Terday; aaron Zed; Other Site; Tom Morrow; \"", got)
 	}
 
-	if err := f.RemoveExpected(ctx, zed.ID); err != nil {
-		t.Fatal(err)
+	// For a Host, an expected guest at a site that is not assigned to them
+	// does not exist. An Administrator removes a guest at any site.
+	for _, sites := range [][]string{nil, {"STL"}, {"STL", "PIT"}} {
+		if err := f.RemoveExpected(ctx, zed.ID, User{Role: RoleHost, Sites: sites}); !errors.Is(err, ErrNotFound) {
+			t.Errorf("a Host of the sites %v removing an expected guest at NYC: error %v, want ErrNotFound", sites, err)
+		}
 	}
-	if err := f.RemoveExpected(ctx, zed.ID); !errors.Is(err, ErrNotFound) {
+	if got := names(f.ExpectedGuests(ctx, nil)); got != "Yes Terday; aaron Zed; Other Site; Tom Morrow; " {
+		t.Fatalf("expected guests after Hosts of other sites removed one at NYC: %s, want the same four as before", got)
+	}
+	if err := f.RemoveExpected(ctx, zed.ID, User{Role: RoleHost, Sites: []string{"STL", "NYC"}}); err != nil {
+		t.Fatalf("a Host of STL and NYC removing an expected guest at NYC: %v", err)
+	}
+	if err := f.RemoveExpected(ctx, zed.ID, User{Role: RoleAdministrator}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("removing an expected guest a second time: error %v, want ErrNotFound", err)
 	}
 

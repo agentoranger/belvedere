@@ -268,20 +268,13 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 }
 
 // removeExpected removes an expected guest that was not used. For a Host,
-// an expected guest at a site not assigned to them is reported as not
-// found.
+// the store reports an expected guest at a site not assigned to them as
+// not found.
 func (h *Handler) removeExpected(w http.ResponseWriter, r *http.Request, user store.User) {
-	id := r.PathValue("id")
-	guest, err := store.Expected{}, store.ErrNotFound
+	id, err := r.PathValue("id"), store.ErrNotFound
 	if store.ValidExpectedID(id) {
 		web.Note(r.Context(), slog.String("expected", id))
-		guest, err = h.store.ExpectedGuest(r.Context(), id)
-	}
-	if err == nil && !user.Allows(guest.Site) {
-		err = store.ErrNotFound
-	}
-	if err == nil {
-		err = h.store.RemoveExpected(r.Context(), id)
+		err = h.store.RemoveExpected(r.Context(), id, user)
 	}
 	code, said := http.StatusOK, "Successfully removed the expected guest."
 	switch {

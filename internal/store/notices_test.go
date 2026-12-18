@@ -137,7 +137,7 @@ func TestUntoldListsEntriesDueForNotification(t *testing.T) {
 	}
 	// An entry that was removed in the meantime needs no notification, and
 	// marking it as notified is not an error.
-	if err := f.RemoveExpected(ctx, later.ID); err != nil {
+	if err := f.RemoveExpected(ctx, later.ID, User{Role: RoleAdministrator}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.Told(ctx, ByMail, later.ID, t0); err != nil {

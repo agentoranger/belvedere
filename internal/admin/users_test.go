@@ -36,17 +36,18 @@ func (f *fixture) local(signIn, role string, sites ...string) store.User {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	user, err := f.store.CreateLocalUser(ctx, signIn, "The "+signIn, role, hash, f.now)
+	id, err := f.store.CreateLocalUser(ctx, signIn, "The "+signIn, role, "", hash, f.now)
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	if err := f.store.SetUserPassword(ctx, user.ID, hash, false, ""); err != nil {
+	if err := f.store.SetUserPassword(ctx, id, hash, false, ""); err != nil {
 		f.t.Fatal(err)
 	}
-	if err := f.store.SetUserSites(ctx, user.ID, sites); err != nil {
+	if err := f.store.SetUserSites(ctx, id, sites); err != nil {
 		f.t.Fatal(err)
 	}
-	if user, err = f.store.User(ctx, user.ID); err != nil {
+	user, err := f.store.User(ctx, id)
+	if err != nil {
 		f.t.Fatal(err)
 	}
 	return user
@@ -107,7 +108,7 @@ func TestRoutesEnforceRequiredRole(t *testing.T) {
 	f.local("there", store.RoleHost, "STL")
 	gone := f.local("gone", store.RoleHost, "NYC")
 	hash, _ := passwords.Hash(chosen)
-	if _, err := f.store.CreateLocalUser(ctx, "held", "The held", store.RoleAdministrator, hash, f.now); err != nil {
+	if _, err := f.store.CreateLocalUser(ctx, "held", "The held", store.RoleAdministrator, "", hash, f.now); err != nil {
 		t.Fatal(err)
 	}
 

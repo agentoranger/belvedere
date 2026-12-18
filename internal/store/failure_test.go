@@ -483,20 +483,15 @@ func TestVerifyReportsDetailsItCannotRead(t *testing.T) {
 
 // The count of the rows a statement changed can fail by the contract of
 // database/sql. A count that could not be read says nothing about the rows,
-// so no operation takes it for "no row changed": none reports that a name
-// is taken, that a code is wrong or used, or that nothing was found. Each
-// reports the error of the count, as it reports the error of a statement
-// that failed.
+// so no operation takes it for "no row changed": none reports that a code
+// is wrong or used, or that nothing was found. Each reports the error of
+// the count, as it reports the error of a statement that failed.
 func TestNoOperationTakesACountThatCannotBeReadForZero(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct {
 		statement string
 		run       func(ctx context.Context, f fixture, pat User, code string) error
 	}{
-		"CreateLocalUser": {"ON CONFLICT (source, subject) DO NOTHING", func(ctx context.Context, f fixture, pat User, code string) error {
-			_, err := f.CreateLocalUser(ctx, "lee", "Lee Host", RoleHost, "hash", t0)
-			return err
-		}},
 		"EnsureFirstUser": {"WHERE NOT EXISTS (SELECT 1 FROM user)", func(ctx context.Context, f fixture, pat User, code string) error {
 			made, err := f.EnsureFirstUser(ctx, "root", "hash", t0)
 			if made {
@@ -545,7 +540,7 @@ func TestNoOperationTakesACountThatCannotBeReadForZero(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			return f.RemoveExpected(ctx, e.ID)
+			return f.RemoveExpected(ctx, e.ID, User{Role: RoleAdministrator})
 		}},
 	} {
 		for _, fails := range []string{"the count cannot be read", "the statement fails"} {
@@ -557,7 +552,7 @@ func TestNoOperationTakesACountThatCannotBeReadForZero(t *testing.T) {
 				var pat User
 				var err error
 				if name != "EnsureFirstUser" {
-					if pat, err = f.CreateLocalUser(ctx, "pat", "Pat Host", RoleHost, "hash", t0); err != nil {
+					if pat.ID, err = f.CreateLocalUser(ctx, "pat", "Pat Host", RoleHost, "", "hash", t0); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -574,8 +569,8 @@ func TestNoOperationTakesACountThatCannotBeReadForZero(t *testing.T) {
 					faults.FailCount(test.statement, errBroken)
 				}
 				err = test.run(ctx, f, pat, code)
-				if !errors.Is(err, errBroken) || errors.Is(err, ErrNotFound) || errors.Is(err, ErrTaken) {
-					t.Errorf("%s while %s: error %v, want that error and neither ErrNotFound nor ErrTaken", name, fails, err)
+				if !errors.Is(err, errBroken) || errors.Is(err, ErrNotFound) {
+					t.Errorf("%s while %s: error %v, want that error and not ErrNotFound", name, fails, err)
 				}
 			})
 		}
@@ -624,5 +619,34 @@ func TestFaultStaysPlantedForAStatementOfTheWrongKind(t *testing.T) {
 	want := []string{fmt.Sprintf(unreached, executed), fmt.Sprintf(unreached, executed), fmt.Sprintf(unreached, queried)}
 	if !slices.Equal(r.errors, want) {
 		t.Errorf("the test with the three faults ended with\n%s\nwant\n%s", strings.Join(r.errors, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A local account is one statement, with its address. When the statement
+// fails, the error is not that the name is taken, no account exists, and a
+// second try creates the account whole.
+func TestCreateLocalUserThatFailsLeavesNoAccount(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	ctx := t.Context()
+	create := func() (int64, error) {
+		return s.CreateLocalUser(ctx, "lee", "Lee Host", RoleHost, "lee@example.com", "hash", t0)
+	}
+	faults.Fail("INSERT INTO user", 0, errBroken)
+	if _, err := create(); !errors.Is(err, errBroken) || errors.Is(err, ErrTaken) {
+		t.Errorf("CreateLocalUser while the statement fails: error %v, want that error and not ErrTaken", err)
+	}
+	if _, err := s.UserBySubject(ctx, SourceLocal, "lee"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the account after the failed statement: error %v, want ErrNotFound", err)
+	}
+	id, err := create()
+	if err != nil {
+		t.Fatalf("CreateLocalUser after the failed statement: %v", err)
+	}
+	if lee, err := s.User(ctx, id); err != nil || lee.Subject != "lee" || lee.Mail != "lee@example.com" {
+		t.Errorf("the account of the second try: %+v, error %v, want lee with the address", lee, err)
+	}
+	if _, err := create(); !errors.Is(err, ErrTaken) {
+		t.Errorf("CreateLocalUser with a name that is taken: error %v, want ErrTaken", err)
 	}
 }

@@ -164,19 +164,22 @@ func (s *Store) Users(ctx context.Context) ([]User, error) {
 }
 
 // CreateLocalUser creates a local account with a password that must be
-// changed at the first sign-in. The sign-in name is stored in lower case.
-func (s *Store) CreateLocalUser(ctx context.Context, subject, name, role, password string, now time.Time) (User, error) {
-	subject = strings.ToLower(subject)
-	n, err := changed(s.write.ExecContext(ctx, `INSERT INTO user (source, subject, name, role, password, must_change, created_at)
-		VALUES ('local', ?, ?, ?, ?, 1, ?) ON CONFLICT (source, subject) DO NOTHING`,
-		subject, name, role, password, formatTime(now)))
-	if err != nil {
-		return User{}, fmt.Errorf("create user: %w", err)
+// changed at the first sign-in, and returns the account's ID. The sign-in
+// name is stored in lower case, and mail is the account's email address or
+// empty. The account is one statement, so a failure leaves no account whose
+// name a second try would find taken.
+func (s *Store) CreateLocalUser(ctx context.Context, subject, name, role, mail, password string, now time.Time) (int64, error) {
+	var id int64
+	err := s.write.QueryRowContext(ctx, `INSERT INTO user (source, subject, name, role, mail, password, must_change, created_at)
+		VALUES ('local', ?, ?, ?, ?, ?, 1, ?) ON CONFLICT (source, subject) DO NOTHING RETURNING id`,
+		strings.ToLower(subject), name, role, mail, password, formatTime(now)).Scan(&id)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return 0, ErrTaken
+	case err != nil:
+		return 0, fmt.Errorf("create user: %w", err)
 	}
-	if n == 0 {
-		return User{}, ErrTaken
-	}
-	return s.UserBySubject(ctx, SourceLocal, subject)
+	return id, nil
 }
 
 // HasUsers reports whether the database has any user. A start asks this

@@ -45,7 +45,7 @@ type Store interface {
 	User(ctx context.Context, id int64) (store.User, error)
 	UserBySubject(ctx context.Context, source, subject string) (store.User, error)
 	Users(ctx context.Context) ([]store.User, error)
-	CreateLocalUser(ctx context.Context, subject, name, role, password string, now time.Time) (store.User, error)
+	CreateLocalUser(ctx context.Context, subject, name, role, mail, password string, now time.Time) (int64, error)
 	SeeSourceUser(ctx context.Context, source, subject string, said store.Listed, now time.Time) (user store.User, moved store.Moved, err error)
 	SetUserRole(ctx context.Context, id int64, role string) error
 	SetUserDisabled(ctx context.Context, id int64, disabled bool) error
@@ -66,8 +66,7 @@ type Store interface {
 	Expect(ctx context.Context, e store.Expected, now time.Time) (store.Expected, error)
 	ExpectedGuests(ctx context.Context, sites []string) ([]store.Expected, error)
 	Today(ctx context.Context, sites []store.SiteDay) ([]store.Day, error)
-	ExpectedGuest(ctx context.Context, id string) (store.Expected, error)
-	RemoveExpected(ctx context.Context, id string) error
+	RemoveExpected(ctx context.Context, id string, by store.User) error
 
 	CurrentNDA(ctx context.Context) (store.NDA, error)
 	CurrentNDAID(ctx context.Context) (int64, error)

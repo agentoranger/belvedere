@@ -308,7 +308,7 @@ func TestSignInDoesNotJoinUnrelatedAccounts(t *testing.T) {
 	s := open(t)
 	ctx := t.Context()
 	// A local account whose sign-in name equals someone's principal name.
-	if _, err := s.CreateLocalUser(ctx, "pat@example.com", "Pat Local", RoleAdministrator, "hash", t0); err != nil {
+	if _, err := s.CreateLocalUser(ctx, "pat@example.com", "Pat Local", RoleAdministrator, "", "hash", t0); err != nil {
 		t.Fatal(err)
 	}
 	// Two people in one directory with the same principal name. A directory
@@ -733,7 +733,7 @@ func TestSessionKeepsRoleOfItsSignIn(t *testing.T) {
 
 	// Two local Administrators, so that one of them can be demoted.
 	for _, name := range []string{"admin", "other"} {
-		if _, err := s.CreateLocalUser(ctx, name, name, RoleAdministrator, "hash", t0); err != nil {
+		if _, err := s.CreateLocalUser(ctx, name, name, RoleAdministrator, "", "hash", t0); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -151,7 +151,7 @@ func TestExpectedGuestEmailIsNotSentToKiosk(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ada := f.expect("NYC", 0, "Ada Lovelace")
-	if err := f.store.RemoveExpected(t.Context(), ada.ID); err != nil {
+	if err := f.store.RemoveExpected(t.Context(), ada.ID, store.User{Role: store.RoleAdministrator}); err != nil {
 		t.Fatal(err)
 	}
 	ada.Email = "ahead@example.org"

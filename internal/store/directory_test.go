@@ -33,14 +33,14 @@ func TestSuggestionsListSitePeopleAndHosts(t *testing.T) {
 	}
 	host := func(name string, disabled bool, sites ...string) {
 		t.Helper()
-		u, err := f.CreateLocalUser(ctx, name, "Host "+name, RoleHost, "hash", t0)
+		id, err := f.CreateLocalUser(ctx, name, "Host "+name, RoleHost, "", "hash", t0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := f.SetUserSites(ctx, u.ID, sites); err != nil {
+		if err := f.SetUserSites(ctx, id, sites); err != nil {
 			t.Fatal(err)
 		}
-		if err := f.SetUserDisabled(ctx, u.ID, disabled); err != nil {
+		if err := f.SetUserDisabled(ctx, id, disabled); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -58,7 +58,7 @@ func TestSuggestionsListSitePeopleAndHosts(t *testing.T) {
 	if err := f.SetSitePeople(ctx, "STL", byName("Katherine Johnson")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.CreateLocalUser(ctx, "boss", "The boss", RoleAdministrator, "hash", t0); err != nil {
+	if _, err := f.CreateLocalUser(ctx, "boss", "The boss", RoleAdministrator, "", "hash", t0); err != nil {
 		t.Fatal(err)
 	}
 	host("here", false, "NYC")
@@ -146,27 +146,24 @@ func TestPeopleMergesDirectoryAndHosts(t *testing.T) {
 	// appears with its name and the address an Administrator entered. A
 	// directory user appears under their user principal name, with their
 	// object ID if Entra ID has one for them.
-	if _, err := f.CreateLocalUser(ctx, "boss", "The boss", RoleAdministrator, "hash", t0); err != nil {
+	if _, err := f.CreateLocalUser(ctx, "boss", "The boss", RoleAdministrator, "", "hash", t0); err != nil {
 		t.Fatal(err)
 	}
-	local, err := f.CreateLocalUser(ctx, "hedy", "Hedy Host", RoleHost, "hash", t0)
+	local, err := f.CreateLocalUser(ctx, "hedy", "Hedy Host", RoleHost, "hedy@example.com", "hash", t0)
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.SetUserMail(ctx, local.ID, "hedy@example.com"); err != nil {
 		t.Fatal(err)
 	}
 	pat, _, err := f.SeeSourceUser(ctx, SourceOIDC, "oid-pat", Listed{Name: "Pat Host", Role: RoleHost, UPN: "Pat@Example.com", Mail: "pat.host@example.com"}, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []int64{local.ID, pat.ID} {
+	for _, id := range []int64{local, pat.ID} {
 		if err := f.SetUserSites(ctx, id, []string{"STL"}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	want := []Person{
-		{Key: "user:" + strconv.FormatInt(local.ID, 10), Name: "Hedy Host", Mail: "hedy@example.com"},
+		{Key: "user:" + strconv.FormatInt(local, 10), Name: "Hedy Host", Mail: "hedy@example.com"},
 		{Key: "pat@example.com", Name: "Pat Host", Mail: "pat.host@example.com", UPN: "pat@example.com", Entra: "oid-pat"},
 	}
 	if got := people("STL"); !slices.Equal(got, want) {
@@ -202,7 +199,7 @@ func TestPeopleMergesDirectoryAndHosts(t *testing.T) {
 	// A disabled Host is not one of the site's people. An address entered
 	// for a directory user is rejected, because the directory supplies that
 	// user's address.
-	if err := f.SetUserDisabled(ctx, local.ID, true); err != nil {
+	if err := f.SetUserDisabled(ctx, local, true); err != nil {
 		t.Fatal(err)
 	}
 	if got := people("STL"); len(got) != 1 || got[0].Name != "Patricia Host" {
@@ -211,10 +208,10 @@ func TestPeopleMergesDirectoryAndHosts(t *testing.T) {
 	if err := f.SetUserMail(ctx, pat.ID, "other@example.com"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("SetUserMail for a directory user: error %v, want ErrNotFound", err)
 	}
-	if err := f.SetUserMail(ctx, local.ID, ""); err != nil {
+	if err := f.SetUserMail(ctx, local, ""); err != nil {
 		t.Fatal(err)
 	}
-	if u, err := f.User(ctx, local.ID); err != nil || u.Mail != "" {
+	if u, err := f.User(ctx, local); err != nil || u.Mail != "" {
 		t.Errorf("email address of the local user after it was cleared: %q, error %v, want empty", u.Mail, err)
 	}
 }

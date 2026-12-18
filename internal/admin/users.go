@@ -286,17 +286,14 @@ func (h *Handler) createUser(w http.ResponseWriter, r *http.Request, user store.
 		h.usersAnswer(w, r, user, http.StatusBadRequest, problem, back)
 		return
 	}
-	made, err := h.store.CreateLocalUser(r.Context(), signIn, name, role, stored, h.now())
-	if err == nil && mail != "" {
-		err = h.store.SetUserMail(r.Context(), made.ID, mail)
-	}
+	made, err := h.store.CreateLocalUser(r.Context(), signIn, name, role, mail, stored, h.now())
 	switch {
 	case errors.Is(err, store.ErrTaken):
 		h.usersAnswer(w, r, user, http.StatusBadRequest, "Username is already in use.", back)
 	case err != nil:
 		h.fail(w, r, user, err)
 	default:
-		web.Note(r.Context(), slog.Int64("made_user", made.ID), slog.String("role", role))
+		web.Note(r.Context(), slog.Int64("made_user", made), slog.String("role", role))
 		h.usersAnswer(w, r, user, http.StatusOK, "Successfully created the account "+signIn+". The password must be changed at the first sign-in.", nil)
 	}
 }
