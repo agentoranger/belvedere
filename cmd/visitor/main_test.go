@@ -70,6 +70,21 @@ func (s *safeBuilder) String() string {
 	return s.b.String()
 }
 
+// A command line with a word too many is refused: "visitor system" followed
+// by anything but the root job's own "watch" must not run the root job, and
+// "visitor version" followed by a word is not a question about the build.
+func TestCommandLineWithAWordTooManyIsRefused(t *testing.T) {
+	t.Parallel()
+	for line, want := range map[string]bool{
+		"": false, "version": false, "system": false, "system watch": false, "serve": false,
+		"system now": true, "version extra": true, "watch system": true, "system watch again": true,
+	} {
+		if got := surplus(strings.Fields(line)); got != want {
+			t.Errorf("the words %q after the program's name: one too many is %v, want %v", line, got, want)
+		}
+	}
+}
+
 // The whole service, started as main starts it, on a socket in a temporary
 // folder: it serves, reports the update's result, and shuts down cleanly.
 func TestRun(t *testing.T) {

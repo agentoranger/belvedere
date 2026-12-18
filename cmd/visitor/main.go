@@ -56,6 +56,9 @@ var (
 
 func main() {
 	build := version + "-" + commit
+	if surplus(os.Args[1:]) {
+		usage()
+	}
 	if len(os.Args) > 1 && os.Args[1] == "version" {
 		fmt.Println(build)
 		return
@@ -69,10 +72,7 @@ func main() {
 	// would take over the running service's socket and open its database a
 	// second time.
 	if len(os.Args) > 1 || os.Geteuid() == 0 {
-		fmt.Fprintln(os.Stderr, "usage: visitor            the service, as its own user and never as root")
-		fmt.Fprintln(os.Stderr, "       visitor version    the build")
-		fmt.Fprintln(os.Stderr, "       visitor system     the root job, which cron starts each minute")
-		os.Exit(2)
+		usage()
 	}
 	// Every log line goes to the log file and to the forwarder that sends
 	// it to a collector, from the first line at startup to the last line at
@@ -103,6 +103,22 @@ func main() {
 	if err != nil {
 		os.Exit(1)
 	}
+}
+
+// surplus reports whether the words after the program's name are one too
+// many. A command takes no further word, so that a mistyped line is not run
+// as the command it starts with. The one exception is the second process
+// of the root job, which the first starts as "system watch".
+func surplus(words []string) bool {
+	return len(words) > 1 && !(len(words) == 2 && words[0] == "system" && words[1] == "watch")
+}
+
+// usage prints the forms of the command line and ends the process.
+func usage() {
+	fmt.Fprintln(os.Stderr, "usage: visitor            the service, as its own user and never as root")
+	fmt.Fprintln(os.Stderr, "       visitor version    the build")
+	fmt.Fprintln(os.Stderr, "       visitor system     the root job, which cron starts each minute")
+	os.Exit(2)
 }
 
 // wiring is what differs between the service in production and a test of
