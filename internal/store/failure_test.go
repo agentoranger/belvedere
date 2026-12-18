@@ -649,3 +649,29 @@ func TestCreateLocalUserThatFailsLeavesNoAccount(t *testing.T) {
 		t.Errorf("CreateLocalUser with a name that is taken: error %v, want ErrTaken", err)
 	}
 }
+
+// A maintenance task whose statement fails reports the failure, so the page
+// never says that a check, a checkpoint or a compaction succeeded when it did
+// not.
+func TestMaintainReportsAStatementThatFails(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		action, statement string
+		after             int
+	}{
+		{Check, "PRAGMA integrity_check", 0},
+		{Checkpoint, "PRAGMA wal_checkpoint", 0},
+		{Optimize, "PRAGMA optimize", 0},
+		{Compact, "PRAGMA page_count", 0},
+		{Compact, "VACUUM", 0},
+		{Compact, "PRAGMA wal_checkpoint", 0},
+		// The size of the file after the compaction.
+		{Compact, "PRAGMA page_count", 1},
+	} {
+		s, faults := breakable(t)
+		faults.Fail(c.statement, c.after, errBroken)
+		if did, err := s.Maintain(t.Context(), c.action); !errors.Is(err, errBroken) {
+			t.Errorf("Maintain(%s) with %q failing after %d: %+v, error %v, want %v", c.action, c.statement, c.after, did, err, errBroken)
+		}
+	}
+}
