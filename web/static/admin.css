@@ -104,7 +104,6 @@ code {
   gap: 1rem;
   block-size: 100dvh;
   padding: 1.1rem .8rem;
-  overflow-y: auto;
   background: var(--surface);
   border-inline-end: 1px solid var(--line);
 }
@@ -137,9 +136,16 @@ code {
   block-size: 2.4rem;
 }
 
+/* The list of pages scrolls by itself when the window is too short for it,
+   so the account and Sign out stay in view below it. Its padding keeps a
+   link's focus outline inside the part that scrolls. */
 .side nav {
   display: grid;
   gap: .15rem;
+  min-block-size: 0;
+  margin: -.3rem;
+  padding: .3rem;
+  overflow-y: auto;
 
   & h2 {
     margin-block-start: .9rem;
