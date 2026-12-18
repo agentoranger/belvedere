@@ -178,7 +178,7 @@ func installOn(t *testing.T, registered bool, open func(path string) *store.Stor
 	if err != nil || f.m365.Fault() != nil {
 		t.Fatal(err, f.m365.Fault())
 	}
-	f.sources, err = auth.New(auth.Options{Root: root, M365: f.m365, Redirect: func() string { return origin + "/admin/callback" }, Client: f.idp.Client()})
+	f.sources, err = auth.New(auth.Options{Root: root, M365: f.m365, Redirect: func() string { return origin + "/admin/callback" }})
 	if err != nil {
 		t.Fatal(err)
 	}

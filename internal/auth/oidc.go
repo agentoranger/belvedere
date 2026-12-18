@@ -102,7 +102,7 @@ func (s *Sources) find(ctx context.Context, issuer string, missed uint32) (*oidc
 	if s.missed.Load() != missed {
 		return nil, s.miss
 	}
-	provider, err := oidc.NewProvider(oidc.ClientContext(ctx, s.client), issuer)
+	provider, err := oidc.NewProvider(oidc.ClientContext(ctx, s.m365.Client()), issuer)
 	if err != nil {
 		err = unavailable(reason(err))
 		// A fetch that ended with its request says nothing about Microsoft,
@@ -178,7 +178,7 @@ func (s *Sources) Redeem(ctx context.Context, l Login, code string) (Identity, e
 	if err != nil {
 		return Identity{}, unavailable(err)
 	}
-	ctx = oidc.ClientContext(ctx, s.client)
+	ctx = oidc.ClientContext(ctx, s.m365.Client())
 	token, err := config.Exchange(ctx, code, oauth2.VerifierOption(l.Verifier),
 		oauth2.SetAuthURLParam("client_assertion_type", m365.AssertionType), oauth2.SetAuthURLParam("client_assertion", proof))
 	if err != nil {

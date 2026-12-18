@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -163,9 +162,6 @@ type Options struct {
 	// called on every use, so it follows changes to the public address. Nil
 	// means no URL.
 	Redirect func() string
-	// Client sends the requests to Entra ID. When nil, the service uses the
-	// same client as for every other call to Microsoft.
-	Client *http.Client
 	// Now is the clock. If nil, time.Now is used.
 	Now func() time.Time
 }
@@ -177,7 +173,6 @@ type Sources struct {
 	root     *os.Root
 	m365     *m365.Service
 	redirect func() string
-	client   *http.Client
 	now      func() time.Time
 
 	// saving serializes Save. Two concurrent saves would write the same
@@ -213,15 +208,12 @@ func New(o Options) (*Sources, error) {
 	if o.Root == nil || o.M365 == nil {
 		return nil, errors.New("sign-in sources: an option is missing")
 	}
-	s := &Sources{root: o.Root, m365: o.M365, redirect: o.Redirect, client: o.Client, now: o.Now}
+	s := &Sources{root: o.Root, m365: o.M365, redirect: o.Redirect, now: o.Now}
 	if s.redirect == nil {
 		s.redirect = func() string { return "" }
 	}
 	if s.now == nil {
 		s.now = time.Now
-	}
-	if s.client == nil {
-		s.client = m365.NewClient()
 	}
 	s.settings.LDAP.Port = PortLDAPS
 	if err := s.root.MkdirAll(home, 0o700); err != nil {

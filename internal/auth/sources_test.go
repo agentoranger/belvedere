@@ -673,7 +673,7 @@ func tenant(t *testing.T, wrap func(http.Handler) http.Handler, redirect func() 
 	if err := registration.Save(entered); err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(Options{Root: root, M365: registration, Client: idp.Client(), Redirect: redirect})
+	s, err := New(Options{Root: root, M365: registration, Redirect: redirect})
 	if err != nil {
 		t.Fatal(err)
 	}

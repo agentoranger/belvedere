@@ -346,7 +346,7 @@ func TestAuthenticationPageSaysThatSavedSettingsWereRejected(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { root.Close() })
-		started, err := auth.New(auth.Options{Root: root, M365: f.m365, Redirect: func() string { return origin + "/admin/callback" }, Client: f.idp.Client()})
+		started, err := auth.New(auth.Options{Root: root, M365: f.m365, Redirect: func() string { return origin + "/admin/callback" }})
 		if err != nil || started.Fault() == nil {
 			t.Fatalf("a start with %s as the saved settings: error %v, fault %v; want no error and a fault", test.name, err, started.Fault())
 		}

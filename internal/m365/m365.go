@@ -192,7 +192,8 @@ type credential struct {
 type Options struct {
 	// Root is the data directory.
 	Root *os.Root
-	// Client makes the requests to Microsoft 365. If nil, NewClient is used.
+	// Client makes the requests to Microsoft 365. If nil, the service makes
+	// its own.
 	Client *http.Client
 	// Now is the clock. If nil, time.Now is used.
 	Now func() time.Time
@@ -227,11 +228,11 @@ type Service struct {
 	grant Grant
 }
 
-// NewClient returns the HTTP client for all calls to Microsoft. It has a
+// newClient returns the HTTP client for all calls to Microsoft. It has a
 // 15-second timeout. It follows no redirects, so a response that would send a
 // token to another host is not followed. It reads at most 4 MiB of a
 // response body.
-func NewClient() *http.Client {
+func newClient() *http.Client {
 	return &http.Client{
 		Timeout:       15 * time.Second,
 		Transport:     capped{http.DefaultTransport},
@@ -258,7 +259,7 @@ func (c capped) RoundTrip(request *http.Request) (*http.Response, error) {
 func Open(o Options) (*Service, error) {
 	s := &Service{root: o.Root, client: o.Client, now: o.Now}
 	if s.client == nil {
-		s.client = NewClient()
+		s.client = newClient()
 	}
 	if s.now == nil {
 		s.now = time.Now
@@ -347,6 +348,12 @@ func (s *Service) Save(settings Settings) error {
 	s.settings = settings
 	s.mu.Unlock()
 	return nil
+}
+
+// Client returns the HTTP client that makes every call to Microsoft, so that
+// a sign-in through Entra ID uses it too.
+func (s *Service) Client() *http.Client {
+	return s.client
 }
 
 // Registration returns what a sign-in through the tenant needs: the issuer
