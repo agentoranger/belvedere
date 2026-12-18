@@ -24,7 +24,7 @@ var t0 = time.Date(2026, 12, 10, 15, 0, 0, 0, time.UTC)
 // midnight is the start of the test's day.
 var midnight = time.Date(2026, 12, 10, 5, 0, 0, 0, time.UTC)
 
-func open(t *testing.T) *Store {
+func open(t testing.TB) *Store {
 	t.Helper()
 	return storetest.Open(t, filepath.Join(t.TempDir(), "visitor.db"), Open)
 }
@@ -37,13 +37,13 @@ type fixture struct {
 	token string
 }
 
-func setup(t *testing.T) fixture {
+func setup(t testing.TB) fixture {
 	t.Helper()
 	return fit(t, open(t))
 }
 
 // fit publishes the NDA and enrolls the kiosk in an empty store.
-func fit(t *testing.T, s *Store) fixture {
+func fit(t testing.TB, s *Store) fixture {
 	t.Helper()
 	ctx := t.Context()
 	nda, err := s.PublishNDA(ctx, "Keep it confidential.", "admin@example.com", t0)

@@ -38,7 +38,14 @@ func TestHandlerTimeBudget(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	session := f.signIn()
+	// The record is as the service leaves it: every visit of an earlier day
+	// was closed at the site's midnight, and only today's are open. This
+	// first close reads the whole record.
+	site, _ := f.settings.Get().Site("NYC")
+	midnight := site.Midnight(f.now)
+	if _, err := f.store.AutoClose(ctx, "NYC", midnight, f.now); err != nil {
+		t.Fatal(err)
+	}
 	measure := func(name string, run func() error) {
 		t.Helper()
 		times := make([]time.Duration, 0, rounds)
@@ -51,12 +58,12 @@ func TestHandlerTimeBudget(t *testing.T) {
 		}
 		slices.Sort(times)
 		p99 := times[rounds*99/100-1]
-		t.Logf("%-31s median %-12s 99th percentile %s", name, times[rounds/2], p99)
+		t.Logf("%-39s median %-12s 99th percentile %s", name, times[rounds/2], p99)
 		if p99 > budget {
 			t.Errorf("%s: the 99th percentile is %s, over the budget of %s", name, p99, budget)
 		}
 	}
-	page := func(target string) func() error {
+	page := func(session map[string]string, target string) func() error {
 		return func() error {
 			if code := f.request("GET", target, session, nil).Code; code != http.StatusOK {
 				return fmt.Errorf("status %d", code)
@@ -64,13 +71,27 @@ func TestHandlerTimeBudget(t *testing.T) {
 			return nil
 		}
 	}
-	measure("GET /admin/", page("/admin/"))
-	measure("GET /admin/visits", page("/admin/visits"))
+	administrator := f.signIn()
+	measure("GET /admin/", page(administrator, "/admin/"))
+	measure("GET /admin/visits", page(administrator, "/admin/visits"))
+
+	// A Host's lists are limited to the Host's sites. Two sites without a
+	// visit, beside the 5,000 visits of another site, are the case in which
+	// a list that is read from every site's visits never fills and reads
+	// them all.
+	if err := f.settings.SaveSite(ctx, "LON", "", "Europe/London", ""); err != nil {
+		t.Fatal(err)
+	}
+	f.local("quiet", store.RoleHost, "STL", "LON")
+	quiet := f.as("quiet")
+	measure("GET /admin/ as a Host of 2 sites", page(quiet, "/admin/"))
+	measure("GET /admin/visits as a Host of 2 sites", page(quiet, "/admin/visits"))
 
 	// The Dashboard counts the day of every site, and the Expected Guests
 	// page lists the people of every site. Both are measured again with as
 	// many sites as an installation can have, each with people of its own
-	// and a guest expected today.
+	// and a guest expected today. A Host of all of them has the longest
+	// list of sites that a search can be limited to.
 	const people = 20
 	for i := len(f.settings.Get().Sites); i < settings.MaxSites; i++ {
 		code := fmt.Sprintf("S%02d", i)
@@ -90,16 +111,19 @@ func TestHandlerTimeBudget(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	measure("GET /admin/ at 50 sites", page("/admin/"))
-	measure("GET /admin/expected at 50 sites", page("/admin/expected"))
-
-	// The first midnight auto-close scans the whole record and closes the
-	// open visits. Each later call is the check that runs every minute.
-	site, _ := f.settings.Get().Site("NYC")
-	midnight := site.Midnight(f.now)
-	if _, err := f.store.AutoClose(ctx, "NYC", midnight, f.now); err != nil {
-		t.Fatal(err)
+	measure("GET /admin/ at 50 sites", page(administrator, "/admin/"))
+	measure("GET /admin/expected at 50 sites", page(administrator, "/admin/expected"))
+	var codes []string
+	for _, site := range f.settings.Get().Sites {
+		codes = append(codes, site.Code)
 	}
+	f.local("everywhere", store.RoleHost, codes...)
+	everywhere := f.as("everywhere")
+	measure("GET /admin/ as a Host of 50 sites", page(everywhere, "/admin/"))
+	measure("GET /admin/visits as a Host of 50 sites", page(everywhere, "/admin/visits"))
+
+	// The visits were closed above, so each call is the check that runs
+	// every minute.
 	measure("midnight auto-close", func() error {
 		_, err := f.store.AutoClose(ctx, "NYC", midnight, f.now)
 		return err
