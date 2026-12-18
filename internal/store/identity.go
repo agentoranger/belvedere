@@ -267,9 +267,17 @@ func unlink(ctx context.Context, tx *sql.Tx, row int64, now time.Time) (made int
 	}
 	// No two rows share a source and subject. Before the new row is created
 	// with those of its account, no other row may hold either pair, and the
-	// old row takes those of the account that stays.
+	// old row takes those of the account that stays. A row that has a pair
+	// and no account at all gives nothing up in release: an older release
+	// created it for the account after a rollback, nobody can sign in to it
+	// while another row has the account, and it is removed. What it holds is
+	// not carried over, because an unlinked account starts with nothing.
 	for _, account := range accounts {
 		if err = release(ctx, tx, account.source, account.subject); err != nil {
+			return 0, err
+		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM user WHERE source = ? AND subject = ?
+			AND NOT EXISTS (SELECT 1 FROM user_identity i WHERE i.user_id = user.id)`, account.source, account.subject); err != nil {
 			return 0, err
 		}
 	}

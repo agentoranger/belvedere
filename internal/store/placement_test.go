@@ -131,6 +131,80 @@ func TestUnlinkWhenAnotherRowHasAnAccountsSourceAndSubject(t *testing.T) {
 	}
 }
 
+// After a rollback, an older release creates a row for an account that the
+// newer release had linked into a person's row. That row remains without
+// any account, and with the account's source and subject, which an unlink
+// needs for the account's own row. Nobody can sign in to such a row, and the
+// unlink removes it: the unlink that an Administrator asks for, and the one
+// that two differing security identifiers cause at a sign-in.
+func TestUnlinkWhenARowWithoutAccountsHasAnAccountsSourceAndSubject(t *testing.T) {
+	t.Parallel()
+	everyday := Listed{Name: "Pat Host", SignIn: "pat@example.com", Role: RoleHost, UPN: "pat@example.com", Mail: "pat.host@example.com"}
+	admin := Listed{Name: "Pat Admin", SignIn: "pat_admin", Role: RoleAdministrator,
+		UPN: "pat_admin@corp.example.com", Mail: "pat@example.com", SID: sidAdmin}
+	lists := map[string]map[string]Listed{SourceOIDC: {"oid-pat": everyday}, SourceLDAP: {"guid-admin": admin}}
+	for name, test := range map[string]struct {
+		order          []string
+		source, taken  string
+		atSignIn       bool
+		created, taker string
+	}{
+		"the account that stays, unlinked by an Administrator":  {[]string{SourceOIDC, SourceLDAP}, SourceLDAP, "guid-admin", false, SourceOIDC, "stays"},
+		"the account that leaves, unlinked by an Administrator": {[]string{SourceLDAP, SourceOIDC}, SourceOIDC, "oid-pat", false, SourceLDAP, "leaves"},
+		"the account that stays, unlinked by a sign-in":         {[]string{SourceOIDC, SourceLDAP}, SourceLDAP, "guid-admin", true, SourceOIDC, "stays"},
+		"the account that leaves, unlinked by a sign-in":        {[]string{SourceLDAP, SourceOIDC}, SourceOIDC, "oid-pat", true, SourceLDAP, "leaves"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := open(t)
+			ctx := t.Context()
+			for _, source := range test.order {
+				syncList(t, s, source, lists[source])
+			}
+			linked := people(t, s)
+			if len(linked) != 1 || len(linked[0].Identities) != 2 || linked[0].Source != test.created {
+				t.Fatalf("users after the two syncs: %+v, want one row with both accounts, created with the %s account", linked, test.created)
+			}
+			row := linked[0].ID
+			result, err := s.write.ExecContext(ctx, `INSERT INTO user (source, subject, name, role, created_at)
+				VALUES (?, ?, 'Pat', 'host', ?)`, test.source, test.taken, formatTime(t0))
+			if err != nil {
+				t.Fatal(err)
+			}
+			stale, _ := result.LastInsertId()
+			if err := s.SetUserSites(ctx, stale, []string{"NYC"}); err != nil {
+				t.Fatal(err)
+			}
+
+			var made int64
+			if test.atSignIn {
+				signedIn := everyday
+				signedIn.SID = sidPat
+				pat, moved, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-pat", signedIn, t0)
+				if err != nil || moved != (Moved{Unlinked: row}) {
+					t.Fatalf("the sign-in with another security identifier, while a row without accounts has the source and subject of the account that %s: moved %+v, error %v, want the account unlinked from row %d",
+						test.taker, moved, err, row)
+				}
+				made = pat.ID
+			} else if made, err = s.UnlinkUser(ctx, row, t0); err != nil {
+				t.Fatalf("UnlinkUser while a row without accounts has the source and subject of the account that %s: error %v, want none", test.taker, err)
+			}
+			// The new row may have the number of the row that was removed, so
+			// the rows are counted, and the new row must not have its site.
+			if all := people(t, s); len(all) != 2 {
+				t.Errorf("users after the unlink: %+v, want the two rows of the two accounts and no row without accounts", all)
+			}
+			stays, _ := s.User(ctx, row)
+			left, _ := s.User(ctx, made)
+			if got := rows(t, s); got != "guid-admin oid-pat" || stays.Source != SourceLDAP || stays.Subject != "guid-admin" ||
+				left.Source != SourceOIDC || left.Subject != "oid-pat" || len(left.Sites) != 0 {
+				t.Errorf("after the unlink: rows %s, the row that stays is that of %s %s, the new row that of %s %s with sites %v, want guid-admin oid-pat, ldap guid-admin, and oidc oid-pat with no site",
+					got, stays.Source, stays.Subject, left.Source, left.Subject, left.Sites)
+			}
+		})
+	}
+}
+
 // An account that an Administrator unlinked still has its names. A name
 // that it shares with a second account of its directory identifies neither
 // of them, and does not link the second account in its place.
