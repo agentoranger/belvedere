@@ -56,37 +56,54 @@ func web(ctx context.Context, p Paths, data *os.Root, tools Tools, choices syste
 		return refused
 	}
 
-	before := []saved{save(config), save(p.Options), save(filepath.Join(p.Web, hostFile))}
-	back := func() {
-		for _, file := range before {
-			file.restore("")
-		}
+	before := []saved{save(config, ""), save(p.Options, ""), save(filepath.Join(p.Web, hostFile), "")}
+	if bundle != nil {
+		before = append(before, save(p.Certificate, p.Group), save(p.Key, p.Group))
 	}
-	err := errors.Join(put(config, []byte(wanted), 0o644, ""), put(p.Options, []byte(options(p)), 0o644, ""))
+	problem, down := change(ctx, p, tools, choices, bundle)
+	if problem == "" && down == nil {
+		return refused
+	}
+	for _, file := range before {
+		file.restore()
+	}
+	if down == nil {
+		return problem
+	}
+	// Caddy runs with the files that were just taken back. The restart with
+	// the restored files gets its own timeout, because the failure may have
+	// been this run's timeout expiring.
+	problem = "Failed to apply the change: the web server did not respond. The previous settings were restored"
+	again, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollback)
+	defer cancel()
+	if _, err := tools.Run(again, "rc-service", "caddy", "restart"); err != nil {
+		problem += ", but the web server still did not start. Check it from the container's console"
+	}
+	return problem + ". (" + down.Error() + ")"
+}
+
+// change puts the new files in place and proves that the web server runs
+// with them. It stops at the first step that fails and returns the reason,
+// worded for the page. If that step is the restart or the health check,
+// Caddy runs with the new files, and change returns the cause as down in
+// place of a problem: the caller words it once it knows whether Caddy
+// starts again with the previous files.
+func change(ctx context.Context, p Paths, tools Tools, choices system.Web, bundle *certs.Bundle) (problem string, down error) {
+	config := filepath.Join(p.Web, configFile)
+	err := errors.Join(put(config, []byte(choices.Caddyfile()), 0o644, ""), put(p.Options, []byte(options(p)), 0o644, ""))
 	if bundle != nil && err == nil {
-		pair := []saved{save(p.Certificate), save(p.Key)}
-		previous := back
-		back = func() {
-			previous()
-			for _, file := range pair {
-				file.restore(p.Group)
-			}
-		}
 		var certificate, key []byte
 		if certificate, key, err = bundle.PEM(); err == nil {
 			err = errors.Join(put(p.Certificate, certificate, 0o640, p.Group), put(p.Key, key, 0o640, p.Group))
 		}
 	}
 	if err != nil {
-		back()
-		return "Failed to write the files of the web server: " + err.Error()
+		return "Failed to write the files of the web server: " + err.Error(), nil
 	}
-
 	// Caddy validates the configuration as the user it runs as, which also
 	// proves that it can read the key.
 	if out, err := tools.Run(ctx, "su", "-s", "/bin/sh", "caddy", "-c", "caddy validate --config "+config+" --adapter caddyfile"); err != nil {
-		back()
-		return "Failed to apply the change: the web server rejected it and was left unchanged. Web server output: " + lastLine(out)
+		return "Failed to apply the change: the web server rejected it and was left unchanged. Web server output: " + lastLine(out), nil
 	}
 	// The host name for the health check, used here and by the update run,
 	// which reads it from the file.
@@ -95,25 +112,12 @@ func web(ctx context.Context, p Paths, data *os.Root, tools Tools, choices syste
 		host, named = choices.Names[0], choices.Names[0]
 	}
 	if err := put(filepath.Join(p.Web, hostFile), []byte(named+"\n"), 0o644, ""); err != nil {
-		back()
-		return "Failed to write the files of the web server: " + err.Error()
+		return "Failed to write the files of the web server: " + err.Error(), nil
 	}
-	_, err = tools.Run(ctx, "rc-service", "caddy", "restart")
-	if err == nil {
-		err = tools.Healthy(ctx, host)
+	if _, err := tools.Run(ctx, "rc-service", "caddy", "restart"); err != nil {
+		return "", err
 	}
-	if err != nil {
-		back()
-		// The restart with the restored files gets its own timeout, because
-		// the failure may have been this run's timeout expiring.
-		again, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollback)
-		defer cancel()
-		if _, failed := tools.Run(again, "rc-service", "caddy", "restart"); failed != nil {
-			return "Failed to apply the change: the web server did not respond. The previous settings were restored, but the web server still did not start. Check it from the container's console. (" + err.Error() + ")"
-		}
-		return "Failed to apply the change: the web server did not respond. The previous settings were restored. (" + err.Error() + ")"
-	}
-	return refused
+	return "", tools.Healthy(ctx, host)
 }
 
 // lastLine returns the last line of a program's output, which is where
@@ -185,16 +189,17 @@ func options(p Paths) string {
 		"caddy_opts=\"--config " + filepath.Join(p.Web, configFile) + " --adapter caddyfile\"\n"
 }
 
-// saved is a copy of a file as it was before a change, for a rollback.
+// saved is a copy of a file as it was before a change, for a rollback, and
+// the group that put gives the file when it is restored.
 type saved struct {
-	path string
-	body []byte
-	mode fs.FileMode
-	was  bool
+	path, group string
+	body        []byte
+	mode        fs.FileMode
+	was         bool
 }
 
-func save(path string) saved {
-	s := saved{path: path}
+func save(path, group string) saved {
+	s := saved{path: path, group: group}
 	if info, err := os.Stat(path); err == nil {
 		if body, err := os.ReadFile(path); err == nil {
 			s.body, s.mode, s.was = body, info.Mode().Perm(), true
@@ -203,12 +208,12 @@ func save(path string) saved {
 	return s
 }
 
-func (s saved) restore(group string) {
+func (s saved) restore() {
 	if !s.was {
 		_ = os.Remove(s.path)
 		return
 	}
-	_ = put(s.path, s.body, s.mode, group)
+	_ = put(s.path, s.body, s.mode, s.group)
 }
 
 // keep writes a file as put does, unless it already has that content.
