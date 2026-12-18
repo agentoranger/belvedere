@@ -43,9 +43,11 @@ func imports(t *testing.T, dir string) []string {
 	return list
 }
 
-// The guide's dependency direction. A package may import only the packages
-// of this module that are listed for it. Its tests may also import the
-// packages that cmd/visitor wires its code to.
+// The guide's dependency direction. A package imports exactly the packages
+// of this module that are listed for it, so the table is the program's
+// shape: an import that is not listed fails, and so does a listed one that
+// no file imports any more. Its tests may also import the packages that
+// cmd/visitor wires its code to.
 func TestImportDirection(t *testing.T) {
 	t.Parallel()
 	allowed := map[string][]string{
@@ -85,12 +87,21 @@ func TestImportDirection(t *testing.T) {
 			t.Errorf("internal/%s is not in the guide's list of packages (the allowed map of this test)", dir.Name())
 			continue
 		}
+		delete(allowed, dir.Name())
+		var used []string
 		for _, path := range imports(t, filepath.Join("../../internal", dir.Name())) {
-			rest, own := strings.CutPrefix(path, module)
-			if own && !slices.Contains(list, rest) {
-				t.Errorf("internal/%s imports %s, which is not in its list of allowed imports", dir.Name(), rest)
+			if rest, own := strings.CutPrefix(path, module); own {
+				used = append(used, rest)
 			}
 		}
+		slices.Sort(used)
+		slices.Sort(list)
+		if used = slices.Compact(used); !slices.Equal(used, list) {
+			t.Errorf("internal/%s imports %v of this module, and its list of allowed imports is %v", dir.Name(), used, list)
+		}
+	}
+	for name := range allowed {
+		t.Errorf("the allowed map of this test lists internal/%s, which is no package", name)
 	}
 }
 
