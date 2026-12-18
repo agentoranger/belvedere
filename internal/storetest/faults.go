@@ -107,8 +107,23 @@ func (f *Faults) plant(p *plan) {
 	f.plans = append(f.plans, p)
 }
 
-// take returns the fault that a statement meets, if any.
-func (f *Faults) take(query string) *plan {
+// acts reports whether the fault can act on a statement of that kind: only a
+// statement that is executed has a count of changed rows, and only a query
+// has rows.
+func (p *plan) acts(queried bool) bool {
+	switch p.where {
+	case atCount:
+		return !queried
+	case atRows, atClose:
+		return queried
+	}
+	return true
+}
+
+// take returns the fault that a statement meets, if any. A fault that cannot
+// act on the statement stays planted: taken, it would do nothing, and the
+// test would not learn that its fault reached no statement.
+func (f *Faults) take(query string, queried bool) *plan {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, c := range f.counts {
@@ -117,7 +132,7 @@ func (f *Faults) take(query string) *plan {
 		}
 	}
 	for i, p := range f.plans {
-		if !strings.Contains(query, p.fragment) {
+		if !strings.Contains(query, p.fragment) || !p.acts(queried) {
 			continue
 		}
 		if p.after > 0 {
@@ -204,7 +219,7 @@ type faulty struct {
 }
 
 func (c faulty) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
-	p := c.faults.take(query)
+	p := c.faults.take(query, false)
 	if p != nil && p.where == atStatement {
 		return nil, p.err
 	}
@@ -216,7 +231,7 @@ func (c faulty) ExecContext(ctx context.Context, query string, args []driver.Nam
 }
 
 func (c faulty) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	p := c.faults.take(query)
+	p := c.faults.take(query, true)
 	if p != nil && p.where == atStatement {
 		return nil, p.err
 	}

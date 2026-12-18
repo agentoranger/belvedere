@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -578,5 +579,50 @@ func TestNoOperationTakesACountThatCannotBeReadForZero(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// recorded is a test whose failures and cleanups are kept and not acted on,
+// for a test of what storetest reports when a test ends.
+type recorded struct {
+	testing.TB
+	cleanups []func()
+	errors   []string
+}
+
+func (r *recorded) Errorf(format string, args ...any) {
+	r.errors = append(r.errors, fmt.Sprintf(format, args...))
+}
+
+func (r *recorded) Cleanup(f func()) {
+	r.cleanups = append(r.cleanups, f)
+}
+
+// A fault acts on one kind of statement: the count of changed rows belongs to
+// a statement that is executed, and rows belong to a query. A fault that
+// meets only statements of the other kind does nothing to them. It stays
+// planted and fails its test, like a fault that no statement reached.
+func TestFaultStaysPlantedForAStatementOfTheWrongKind(t *testing.T) {
+	t.Parallel()
+	r := &recorded{TB: t}
+	s, faults := storetest.OpenFaulty(r, filepath.Join(t.TempDir(), "visitor.db"), OpenWith)
+	ctx := t.Context()
+	const executed, queried = "DELETE FROM expected_guest WHERE site = ? AND day < ?", "SELECT seq, visit_id FROM event"
+	faults.Spoil(executed)
+	faults.After(executed, func() { t.Error("the statement that is executed was followed like a query") })
+	faults.FailCount(queried, errBroken)
+	if _, err := s.ExpireExpected(ctx, "NYC", "2026-12-10"); err != nil {
+		t.Errorf("ExpireExpected with faults planted for a query's rows: error %v, want none", err)
+	}
+	if _, err := s.Changes(ctx, 0, 10); err != nil {
+		t.Errorf("Changes with a fault planted for a count of changed rows: error %v, want none", err)
+	}
+	for _, cleanup := range slices.Backward(r.cleanups) {
+		cleanup()
+	}
+	const unreached = "storetest: no statement reached the fault planted for %q"
+	want := []string{fmt.Sprintf(unreached, executed), fmt.Sprintf(unreached, executed), fmt.Sprintf(unreached, queried)}
+	if !slices.Equal(r.errors, want) {
+		t.Errorf("the test with the three faults ended with\n%s\nwant\n%s", strings.Join(r.errors, "\n"), strings.Join(want, "\n"))
 	}
 }
