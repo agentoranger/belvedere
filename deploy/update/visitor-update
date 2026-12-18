@@ -44,12 +44,12 @@ state=/var/lib/visitor-update
 work=/var/lib/visitor-build/work
 certificate=/etc/visitor/tls/cert.pem
 mode=${1:-}
-# A check (look) is a run that changes nothing it finds.
-look=
+# A check is a run that changes nothing it finds.
+check=
 kind='Update'
 case $mode in
 --check)
-  look=1
+  check=1
   kind='Update check'
   headline="$kind started"
   ;;
@@ -180,7 +180,7 @@ finish() {
   # A check leaves the outcome of the last run unchanged. So does a run
   # that cannot write its outcome: an empty file or half an outcome would
   # say less than the last one.
-  if [ -z "$look" ]; then
+  if [ -z "$check" ]; then
     if {
       date '+%Y-%m-%d %H:%M:%S %z' &&
         printf '%s' "$notes" &&
@@ -276,7 +276,7 @@ fi
 # Root's per-minute job applies the web server settings an Administrator
 # saves, and starts this run on its schedule. The first run of an
 # installation adds that job's line to root's crontab here.
-if [ -z "$look" ] && ! crontab -l 2>/dev/null | grep -q '/usr/local/bin/visitor system'; then
+if [ -z "$check" ] && ! crontab -l 2>/dev/null | grep -q '/usr/local/bin/visitor system'; then
   begin 'Installing the system task'
   {
     crontab -l 2>/dev/null || true
@@ -305,12 +305,12 @@ fi
 # every run. The daily start, which has no argument, upgrades nothing: it
 # rebuilds with the packages the container has.
 if [ -n "$mode" ]; then
-  begin "$([ -n "$look" ] && echo 'Checking for package upgrades' || echo 'Upgrading system packages')"
+  begin "$([ -n "$check" ] && echo 'Checking for package upgrades' || echo 'Upgrading system packages')"
   caddy_was=$(stat -c '%i %s %Y' /usr/sbin/caddy)
   # The run does not report the index fetch from the mirrors, only what is
   # upgraded and any errors.
   apk update --quiet
-  apk upgrade --available ${look:+--simulate}
+  apk upgrade --available ${check:+--simulate}
   if [ "$(stat -c '%i %s %Y' /usr/sbin/caddy)" != "$caddy_was" ]; then
     # Restart Caddy now: if a later step stopped the run, the old binary
     # would keep serving, and the next run would find nothing to do. The
@@ -438,7 +438,7 @@ if [ -z "$target" ]; then
     exit 1
   fi
   note "No newer release. $running_tag is running."
-elif [ -n "$look" ]; then
+elif [ -n "$check" ]; then
   if [ "$target" = "$running_tag" ]; then
     say "Rebuild available: $target with $go."
   else
@@ -549,4 +549,4 @@ fi
 # a check that reached this point has done what was requested.
 step=
 failed=$skipped
-[ -z "$look" ] || failed=
+[ -z "$check" ] || failed=
