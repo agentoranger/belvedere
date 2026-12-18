@@ -702,6 +702,13 @@ func (h *Handler) day(t time.Time) string {
 	return t.In(h.zone("")).Format(dateLayout)
 }
 
+// validity returns the date on which a certificate expires and the number
+// of full days left until then, which is negative once it expired a day
+// ago or longer.
+func (h *Handler) validity(until time.Time) (date string, days int) {
+	return h.day(until), int(until.Sub(h.now()) / (24 * time.Hour))
+}
+
 // sitesOf returns the sites a user can access, in their configured order.
 func (h *Handler) sitesOf(user store.User) []Site {
 	var list []Site

@@ -205,11 +205,10 @@ func (h *Handler) certificateData(r *http.Request) certificatePage {
 	if leaf, chain := h.system.Served(); leaf != nil {
 		info := certs.Describe(leaf, chain)
 		page.Served, page.Covered = &info, certs.Covers(leaf, page.Here)
-		page.Until = info.Until.In(now.Zone()).Format(dateLayout)
+		page.Until, page.Days = h.validity(info.Until)
 		if info.From.After(h.now()) {
-			page.From = info.From.In(now.Zone()).Format(dateLayout)
+			page.From = h.day(info.From)
 		}
-		page.Days = int(info.Until.Sub(h.now()).Hours() / 24)
 	}
 	if request, _, ok := h.system.Pending(); ok {
 		page.Pending = string(request)

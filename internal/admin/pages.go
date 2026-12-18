@@ -200,10 +200,9 @@ func (h *Handler) authorities(ca string) ([]trusted, string) {
 		problem, _ := wordsOf[certs.Problem](err)
 		return nil, cmp.Or(problem, "The CA certificate cannot be read.")
 	}
-	zone := h.settings.Get().Zone()
 	var all []trusted
 	for _, authority := range list {
-		all = append(all, trusted{Subject: certs.Describe(authority, nil).Subject, Until: authority.NotAfter.In(zone).Format(dateLayout)})
+		all = append(all, trusted{Subject: certs.Describe(authority, nil).Subject, Until: h.day(authority.NotAfter)})
 	}
 	return all, ""
 }

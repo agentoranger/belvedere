@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/m365"
@@ -106,10 +105,8 @@ func (h *Handler) describe(cert *x509.Certificate) *proof {
 		return nil
 	}
 	info := certs.Describe(cert, nil)
-	return &proof{
-		Until: info.Until.In(h.settings.Get().Zone()).Format(dateLayout), Days: int(info.Until.Sub(h.now()) / (24 * time.Hour)),
-		Fingerprint: info.Fingerprint,
-	}
+	until, days := h.validity(info.Until)
+	return &proof{Until: until, Days: days, Fingerprint: info.Fingerprint}
 }
 
 func (h *Handler) registrationData(settings m365.Settings) registrationPage {
@@ -120,7 +117,7 @@ func (h *Handler) registrationData(settings m365.Settings) registrationPage {
 	grant := h.m365.Grant()
 	checked := !grant.At.IsZero()
 	if checked {
-		page.Checked, page.Unnamed = grant.At.In(h.settings.Get().Zone()).Format(timeLayout), !grant.Named
+		page.Checked, page.Unnamed = h.when("", grant.At), !grant.Named
 	}
 	known := checked && grant.Named
 	for _, use := range graphUses {

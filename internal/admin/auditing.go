@@ -48,13 +48,7 @@ type listColumn struct{ Name, Kind, Holds string }
 
 func (h *Handler) auditingData(settings audit.Settings) auditingPage {
 	page := auditingPage{Settings: settings, Forwarding: h.audit.Forwarding(), Most: audit.Waiting, Listing: h.audit.Listing()}
-	zone := h.settings.Get().Zone()
-	if !page.Forwarding.Away.IsZero() {
-		page.Away = page.Forwarding.Away.In(zone).Format(timeLayout)
-	}
-	if !page.Listing.Since.IsZero() {
-		page.Held = page.Listing.Since.In(zone).Format(timeLayout)
-	}
+	page.Away, page.Held = h.when("", page.Forwarding.Away), h.when("", page.Listing.Since)
 	if fault := h.audit.Fault(); fault != nil {
 		page.Unread = strings.TrimSuffix(fault.Error(), ".")
 	}
