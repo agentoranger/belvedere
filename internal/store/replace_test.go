@@ -249,7 +249,7 @@ func TestRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.CreateSession(ctx, signedIn, t0); err != nil {
+	if _, err := f.CreateSession(ctx, through(signedIn), t0); err != nil {
 		t.Fatal(err)
 	}
 	old := headOf(t, f.Store)

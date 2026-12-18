@@ -129,7 +129,7 @@ func TestMarkReplacedWritesNothingWhenTheHeadCannotBeRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, err := s.CreateSession(ctx, first, t0)
+	session, err := s.CreateSession(ctx, through(first), t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +241,7 @@ func TestResetFirstUserResetsNothingWhenTheSessionsCannotBeEnded(t *testing.T) {
 	if err := s.SetUserPassword(ctx, first.ID, "hash-own", false, ""); err != nil {
 		t.Fatal(err)
 	}
-	session, err := s.CreateSession(ctx, first, t0)
+	session, err := s.CreateSession(ctx, through(first), t0)
 	if err != nil {
 		t.Fatal(err)
 	}

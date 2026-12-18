@@ -82,6 +82,14 @@ func (f fixture) checkIn(t *testing.T, n int, name string, at time.Time) {
 	}
 }
 
+// through returns the user as a sign-in through the row's own source gives
+// it to CreateSession: a session stores the source that its sign-in went
+// through.
+func through(u User) User {
+	u.Via = u.Source
+	return u
+}
+
 // queryPlan returns SQLite's plan for a statement, one step per line.
 func queryPlan(t *testing.T, db *sql.DB, query string, args ...any) string {
 	t.Helper()
@@ -821,7 +829,7 @@ func TestSessionsExpire(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, err := s.CreateSession(ctx, admin, t0)
+	session, err := s.CreateSession(ctx, through(admin), t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -838,7 +846,7 @@ func TestSessionsExpire(t *testing.T) {
 	}
 
 	// A watching page gets a response, but does not keep the session alive.
-	watched, _ := s.CreateSession(ctx, admin, t0)
+	watched, _ := s.CreateSession(ctx, through(admin), t0)
 	if user, err := s.Watching(ctx, watched, t0.Add(20*time.Minute)); err != nil || user.ID != admin.ID {
 		t.Errorf("Watching 20 minutes after sign-in: user %+v, error %v, want the session's user", user, err)
 	}
@@ -847,7 +855,7 @@ func TestSessionsExpire(t *testing.T) {
 	}
 
 	// A session kept busy still ends after the absolute limit.
-	busy, _ := s.CreateSession(ctx, admin, t0)
+	busy, _ := s.CreateSession(ctx, through(admin), t0)
 	now := t0
 	for now.Sub(t0) < SessionAbsolute-SessionIdle {
 		now = now.Add(SessionIdle - time.Minute)
@@ -859,7 +867,7 @@ func TestSessionsExpire(t *testing.T) {
 		t.Errorf("session in regular use, SessionAbsolute after sign-in: error %v, want ErrNotFound", err)
 	}
 
-	gone, _ := s.CreateSession(ctx, admin, t0)
+	gone, _ := s.CreateSession(ctx, through(admin), t0)
 	if err := s.DeleteSession(ctx, gone); err != nil {
 		t.Fatal(err)
 	}
@@ -1445,7 +1453,7 @@ func TestUnreadableTimesAreReported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, err := f.CreateSession(ctx, pat, t0)
+	session, err := f.CreateSession(ctx, through(pat), t0)
 	if err != nil {
 		t.Fatal(err)
 	}

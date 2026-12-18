@@ -148,7 +148,7 @@ func TestSameSIDJoinsTwoUserRows(t *testing.T) {
 		s.SetUserTOTP(ctx, fromDirectory.ID, []byte("a key"), 7)); err != nil {
 		t.Fatal(err)
 	}
-	session, err := s.CreateSession(ctx, fromDirectory, t0)
+	session, err := s.CreateSession(ctx, through(fromDirectory), t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +257,7 @@ func TestSignInMigratesIdentityToCurrentSubject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateSession(ctx, lee, t0); err != nil {
+	if _, err := s.CreateSession(ctx, through(lee), t0); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SetUserSites(ctx, lee.ID, []string{"NYC"}); err != nil {
@@ -657,16 +657,14 @@ func TestSessionKeepsSignInSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for via, password := range map[string]bool{SourceLDAP: true, SourceOIDC: false, "": true} {
+	for via, password := range map[string]bool{SourceLDAP: true, SourceOIDC: false} {
 		pat.Via = via
 		session, err := s.CreateSession(ctx, pat, t0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		// A session that stores no source counts as one through the user's
-		// own source.
 		got, err := s.Session(ctx, session, t0)
-		if err != nil || got.SignsInWithAPassword() != password || via != "" && got.Via != via {
+		if err != nil || got.SignsInWithAPassword() != password || got.Via != via {
 			t.Errorf("session created with Via %q: Via %q, SignsInWithAPassword %t, error %v", via, got.Via, got.SignsInWithAPassword(), err)
 		}
 	}
@@ -730,7 +728,7 @@ func TestSessionKeepsRoleOfItsSignIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, err := s.CreateSession(ctx, local, t0)
+	session, err := s.CreateSession(ctx, through(local), t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -795,7 +793,7 @@ func TestUserMailFollowsDirectory(t *testing.T) {
 	if err != nil || lee.Mail != "" {
 		t.Fatalf("Lee's sign-in through Entra ID: user %+v, error %v, want a row without a mail address", lee, err)
 	}
-	if _, err := s.CreateSession(ctx, lee, t0); err != nil {
+	if _, err := s.CreateSession(ctx, through(lee), t0); err != nil {
 		t.Fatal(err)
 	}
 	lee, went, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-lee", Listed{Name: "Lee Host", Role: RoleHost, UPN: "lee@example.com", SID: sidLee}, t0)

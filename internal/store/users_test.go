@@ -42,7 +42,7 @@ func TestFirstUserCreatedOnceAndReset(t *testing.T) {
 	if given, _ := s.GivenPasswords(ctx); given {
 		t.Error("GivenPasswords is true after the first user chose a password")
 	}
-	session, err := s.CreateSession(ctx, first, t0)
+	session, err := s.CreateSession(ctx, through(first), t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,11 +160,11 @@ func TestPasswordChangeAndDisableEndSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	here, err := s.CreateSession(ctx, host, t0)
+	here, err := s.CreateSession(ctx, through(host), t0)
 	if err != nil {
 		t.Fatalf("CreateSession for the Host, first session: %v", err)
 	}
-	there, err := s.CreateSession(ctx, host, t0)
+	there, err := s.CreateSession(ctx, through(host), t0)
 	if err != nil {
 		t.Fatalf("CreateSession for the Host, second session: %v", err)
 	}
@@ -240,7 +240,7 @@ func TestSessionStoresLastUseOncePerMinute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, err := s.CreateSession(ctx, host, t0)
+	session, err := s.CreateSession(ctx, through(host), t0)
 	if err != nil {
 		t.Fatal(err)
 	}

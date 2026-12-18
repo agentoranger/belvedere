@@ -486,11 +486,12 @@ const (
 // role in each. What a session may do must not change because the same
 // person, or a row that was wrongly joined with theirs, signs in through
 // the other directory. A local account's role is the account's own, so its
-// session stores none.
+// session stores none. Every sign-in sets Via: a session that stores no
+// source is not found again.
 func (s *Store) CreateSession(ctx context.Context, user User, now time.Time) (string, error) {
 	id := rand.Text() + rand.Text()
 	role := user.Role
-	if cmp.Or(user.Via, user.Source) == SourceLocal {
+	if user.Via == SourceLocal {
 		role = ""
 	}
 	err := s.tx(ctx, func(tx *sql.Tx) error {
@@ -537,7 +538,7 @@ func (s *Store) session(ctx context.Context, id string, now time.Time, used bool
 	var seen, via, role string
 	hash := hashSecret(id)
 	err := s.read.QueryRowContext(ctx, `SELECT user_id, last_seen_at, source, role FROM admin_session
-		WHERE id_hash = ? AND last_seen_at > ? AND created_at > ? AND user_id IS NOT NULL`,
+		WHERE id_hash = ? AND last_seen_at > ? AND created_at > ?`,
 		hash, formatTime(now.Add(-SessionIdle)), formatTime(now.Add(-SessionAbsolute))).Scan(&user, &seen, &via, &role)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrNotFound
@@ -554,7 +555,7 @@ func (s *Store) session(ctx context.Context, id string, now time.Time, used bool
 	if err != nil {
 		return User{}, err
 	}
-	u.Via, u.Role = cmp.Or(via, u.Source), cmp.Or(role, u.Role)
+	u.Via, u.Role = via, cmp.Or(role, u.Role)
 	// A session through a directory acts for the row only while the row
 	// has an account in that directory. A sign-in that was on its way when
 	// its account was unlinked from the row gets no session for it.
