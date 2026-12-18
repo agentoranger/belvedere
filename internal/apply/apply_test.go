@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -406,6 +407,49 @@ func TestOfferFoundBeforeItsRequestIsAnsweredWithThatRequest(t *testing.T) {
 		// answer.
 		if ran := b.run(noon.Add(3 * time.Second)); ran != "" || !strings.Contains(b.desk.Status().Problem, c.want) {
 			t.Errorf("%s: the run after the answer ran %q, status %+v; want no program and the problem still in the status", name, ran, b.desk.Status())
+		}
+	}
+}
+
+// The offer names the request that announces it. A run that falls between
+// the two writes while an earlier request is still unanswered answers that
+// request and leaves the offer, so that the refusal is written for the
+// announcing request. An offer whose request was overtaken by a later one
+// is taken with the later one.
+func TestOfferFoundBesideAnEarlierUnansweredRequestWaitsForItsOwn(t *testing.T) {
+	t.Parallel()
+	other, _ := certs.SelfSigned([]string{"other.example.com"}, noon)
+	_, otherKey, _ := other.PEM()
+	good, _ := certs.SelfSigned([]string{"visitor.example.com"}, noon)
+	certificate, _, _ := good.PEM()
+	const want = "The private key does not match"
+	for name, later := range map[string]bool{"answered with its own request": false, "answered with a request that overtook its own": true} {
+		b := newBox(t)
+		b.run(noon)
+		// A request that root has not answered yet, and then the offer for
+		// the request after it.
+		web := system.Defaults().Web
+		web.TLS12 = true
+		if err := b.desk.SaveWeb(web); err != nil {
+			t.Fatal(err)
+		}
+		earlier := b.desk.Request().Serial
+		path := filepath.Join(b.paths.Data, system.Folder, system.Offered)
+		offer := fmt.Sprintf("request %d\n%s%s", earlier+1, certificate, otherKey)
+		b.write(path, offer)
+		b.run(noon.Add(time.Second))
+		if status := b.desk.Status(); status.Serial != earlier || status.Problem != "" || b.read(path) != offer {
+			t.Errorf("%s: status for the earlier request: %+v, offer left %v; want serial %d, no problem and the offer in place", name, status, b.read(path) == offer, earlier)
+		}
+
+		b.announce()
+		if later {
+			b.announce()
+		}
+		b.run(noon.Add(2 * time.Second))
+		status, last := b.desk.Status(), b.desk.Request().Serial
+		if status.Serial != last || !strings.Contains(status.Problem, want) || b.read(path) != "" {
+			t.Errorf("%s: status for the last request: %+v, offer removed %v; want serial %d, a problem that contains %q and the offer removed", name, status, b.read(path) == "", last, want)
 		}
 	}
 }

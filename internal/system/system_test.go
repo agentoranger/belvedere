@@ -339,6 +339,20 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 	if desk.Request().Serial != 1 {
 		t.Errorf("the request's serial after a certificate was offered: %d, want 1", desk.Request().Serial)
 	}
+	// The file names the request that announces it, in a line that a reader
+	// of PEM skips.
+	offer, _ := os.ReadFile(filepath.Join(folder, "data", Folder, Offered))
+	if read, _, err := certs.Handed(offer, now); Announced(offer) != 1 || err != nil || !read.Leaf.Equal(bundle.Leaf) {
+		t.Errorf("the offered certificate's file names request %d and is read with error %v; want request 1 and the offered certificate", Announced(offer), err)
+	}
+	for text, want := range map[string]int64{
+		"": 0, "request 7": 7, "request 7\nrest": 7, "request 12\n-----BEGIN CERTIFICATE-----\n": 12,
+		"-----BEGIN CERTIFICATE-----\n": 0, "request \n": 0, "request -3\n": 0, "request 7 \n": 0, "Request 7\n": 0, " request 7\n": 0,
+	} {
+		if got := Announced([]byte(text)); got != want {
+			t.Errorf("Announced(%q) = %d, want %d", text, got, want)
+		}
+	}
 
 	// A signing request is stored with its key, and then deleted.
 	key, csr, err := certs.Request([]string{"visitor.example.com"}, "", certs.KeyECDSA)

@@ -365,12 +365,14 @@ func (st *state) remember(p Paths) error {
 func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools Tools, request system.Request, asked bool, problem string, now time.Time) {
 	unread := problem != ""
 	// The service writes an offered certificate first and then the request
-	// that announces it. An offer found beside a request that was already
-	// answered is therefore left for the run that the request starts a
-	// moment later: the result of an offer taken now would be written for
-	// the answered request, where no page looks for it, and the run for
-	// the announcing request would find nothing wrong and report that.
-	offered := exists(data, system.Offered) && st.Serial != request.Serial
+	// that announces it, and the offer names that request's serial. A run
+	// that falls between the two writes leaves the offer for the run that
+	// the request starts a moment later, whether the request it finds was
+	// already answered or is an earlier one that is still unanswered. The
+	// result of an offer taken now would be written for that earlier
+	// request, and the run for the announcing request would find nothing
+	// wrong and report that.
+	offered := exists(data, system.Offered) && st.Serial != request.Serial && announced(data) != request.Serial+1
 	if _, err := os.Stat(filepath.Join(p.Web, configFile)); !asked && !offered && err != nil {
 		// Nothing is requested and nothing was generated here, so no
 		// problem remains.
@@ -493,6 +495,13 @@ func lockFile(file *os.File) error {
 func exists(data *os.Root, name string) bool {
 	_, err := data.Lstat(filepath.Join(system.Folder, name))
 	return err == nil
+}
+
+// announced returns the serial of the request that announces the offered
+// certificate, or 0 for an offer that names none or cannot be read.
+func announced(data *os.Root) int64 {
+	offer, _ := handed(data, system.Offered)
+	return system.Announced(offer)
 }
 
 // handed reads a file from the hand-over folder inside the data directory.

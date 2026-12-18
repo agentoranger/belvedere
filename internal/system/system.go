@@ -25,6 +25,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -595,19 +596,37 @@ func (d *Desk) CheckNow() error {
 
 // Offer hands a certificate and its key to root in one file, so root never
 // finds one without the other. The file is written before the request that
-// announces it, and root takes it only together with a request it has not
-// answered, so root's answer to that request says what became of the
-// certificate. The key stays in the data directory, which only the service
-// can read, until the root job takes it: a few seconds, or as long as a
-// running update run takes.
+// announces it, and its first line names that request's serial. Root takes
+// the file only together with a request it has not answered, and never
+// while the request it names is still to come, so root's answer to the
+// announcing request says what became of the certificate. The key stays in
+// the data directory, which only the service can read, until the root job
+// takes it: a few seconds, or as long as a running update run takes.
 func (d *Desk) Offer(bundle *certs.Bundle) error {
 	certificate, key, err := bundle.PEM()
 	if err != nil {
 		return err
 	}
-	return d.change(func(*Request) error {
-		return d.write(Offered, append(certificate, key...))
+	return d.change(func(r *Request) error {
+		return d.write(Offered, slices.Concat(fmt.Appendf(nil, "%s%d\n", announces, r.Serial+1), certificate, key))
 	})
+}
+
+// announces starts the first line of an offered certificate's file, which
+// ends with the serial of the request that announces the offer. A reader of
+// PEM skips text in front of the first block.
+const announces = "request "
+
+// Announced returns the serial of the request that announces an offered
+// certificate, or 0 for a file that names none.
+func Announced(offer []byte) int64 {
+	line, _, _ := bytes.Cut(offer, []byte("\n"))
+	text, named := strings.CutPrefix(string(line), announces)
+	serial, err := strconv.ParseInt(text, 10, 64)
+	if !named || err != nil || serial < 0 {
+		return 0
+	}
+	return serial
 }
 
 // Pending returns the signing request that is waiting for the CA's
