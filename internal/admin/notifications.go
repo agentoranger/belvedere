@@ -55,7 +55,7 @@ func (h *Handler) notificationsData(ctx context.Context, settings email.Settings
 	if page.InTeams {
 		page.Missed = h.missed(ctx)
 	}
-	if fault := h.mail.Fault(); fault != nil && !page.Ready && h.alerts.Raised(web.MailFailed) {
+	if fault := h.mail.Fault(); fault != nil {
 		page.Unread = strings.TrimSuffix(fault.Error(), ".")
 	}
 	page.Authorities, page.Untrusted = h.authorities(settings.CA)

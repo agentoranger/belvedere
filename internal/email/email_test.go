@@ -677,8 +677,17 @@ func TestSaveValidatesSettings(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.dir, settingsFile), []byte(`{"way":"smtp","from":"nobody"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if broken := f.open(); broken.On() || broken.Fault() == nil || !strings.Contains(broken.Fault().Error(), "mail/settings.json") {
+	broken := f.open()
+	if broken.On() || broken.Fault() == nil || !strings.Contains(broken.Fault().Error(), "mail/settings.json") {
 		t.Errorf("startup with invalid stored settings: settings %+v, fault %v; want email off and a fault that names mail/settings.json", broken.Settings(), broken.Fault())
+	}
+	// A save that is rejected changes nothing, so the fault stands. A save
+	// that stores the page ends it: the settings in use are the saved ones.
+	if err := broken.Save(Settings{Way: "pigeon"}, ""); err == nil || broken.Fault() == nil {
+		t.Errorf("a rejected save after that startup: error %v, fault %v; want an error and the fault still reported", err, broken.Fault())
+	}
+	if err := broken.Save(Settings{}, ""); err != nil || broken.Fault() != nil {
+		t.Errorf("a save with email off after that startup: error %v, fault %v; want no error and no fault", err, broken.Fault())
 	}
 	// A stored alert address must be exactly one address, as a save stores
 	// it: here a space precedes it.

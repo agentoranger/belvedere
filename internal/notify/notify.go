@@ -92,8 +92,6 @@ type Service struct {
 	logger   *slog.Logger
 	now      func() time.Time
 	ways     []*way
-	// unsaved holds the email settings as the service started with them.
-	unsaved email.Settings
 
 	// One delivery at a time: the per-minute job and a check-in never
 	// overlap.
@@ -159,16 +157,14 @@ func New(o Options) (*Service, error) {
 	}
 	s := &Service{
 		store: o.Store, mail: o.Mail, m365: o.M365, settings: o.Settings, alerts: o.Alerts, words: o.Words, logger: o.Logger, now: o.Now,
-		wake: make(chan struct{}, 1), unsaved: o.Mail.Settings(),
+		wake: make(chan struct{}, 1),
 	}
 	s.ways = []*way{{
 		name: store.ByMail, state: s.store.Follower(placeKey), failed: web.MailFailed, fault: "mail_error", desk: true,
 		on: s.mail.On,
-		// The email service reports settings that did not load for as long
-		// as it runs, so a later save is recognized by the settings
-		// themselves: a save fills in the port, which the settings after a
-		// failed load do not have.
-		unread: func() bool { return s.mail.Fault() != nil && s.mail.Settings() == s.unsaved },
+		// The email service reports settings that did not load until a save
+		// replaces them.
+		unread: func() bool { return s.mail.Fault() != nil },
 		reach:  func(p store.Person) string { return p.Mail },
 		send:   func(ctx context.Context, to string, n notice) error { return s.mail.Send(ctx, to, n.letter) },
 		own: func(err error) bool {

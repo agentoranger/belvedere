@@ -162,15 +162,13 @@ type Service struct {
 	html *htmltemplate.Template
 	text *texttemplate.Template
 
-	// fault is the error that prevented loading the stored settings at
-	// startup, or nil.
-	fault error
-
 	// saving serializes calls to Save.
 	saving sync.Mutex
 
 	mu       sync.Mutex
 	settings Settings
+	// fault is the error that Fault returns. A save clears it.
+	fault error
 }
 
 // Open loads the stored settings, or starts with email off.
@@ -215,8 +213,11 @@ func Open(o Options) (*Service, error) {
 }
 
 // Fault returns the error that prevented loading the stored settings at
-// startup, or nil.
+// startup, which left email off, or nil. A successful save clears it,
+// because the settings in use are then the saved ones.
 func (s *Service) Fault() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.fault
 }
 
@@ -289,7 +290,7 @@ func (s *Service) Save(settings Settings, password string) error {
 		return fmt.Errorf("email: store the settings: %w", err)
 	}
 	s.mu.Lock()
-	s.settings = settings
+	s.settings, s.fault = settings, nil
 	s.mu.Unlock()
 	return nil
 }
