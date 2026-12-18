@@ -1,6 +1,7 @@
 package m365
 
 import (
+	"context"
 	"crypto"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -537,6 +538,79 @@ func TestCallersThatWaitedShareOneFailedTokenRequest(t *testing.T) {
 	}
 	if _, err := s.Token(ctx); !errors.Is(err, ErrUnavailable) || asked.Load() != 2 {
 		t.Errorf("a caller after the failed request: error %v, token requests so far %d; want ErrUnavailable from a second request", err, asked.Load())
+	}
+}
+
+// A caller that gives up during its token request says nothing about
+// Microsoft: a caller that waited for it does not take its error, asks
+// Microsoft itself and is answered.
+func TestCallerThatGaveUpDoesNotFailTheCallerThatWaited(t *testing.T) {
+	t.Parallel()
+	f := setup(t, true)
+	var (
+		slow, stalled atomic.Bool
+		asked, looked atomic.Int32
+	)
+	began, waiting := make(chan struct{}), make(chan struct{})
+	root, err := os.OpenRoot(f.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { root.Close() })
+	s, err := Open(Options{
+		Root: root,
+		// The second caller reads the clock when it looks for a cached
+		// token, just before it waits for the request that is under way.
+		Now: func() time.Time {
+			if stalled.Load() && looked.Add(1) == 1 {
+				close(waiting)
+			}
+			return f.now
+		},
+		// Once slow is set, the first token request lasts until its caller
+		// gives up.
+		Client: &http.Client{Transport: answers(func(r *http.Request) (*http.Response, error) {
+			if slow.Load() && asked.Add(1) == 1 {
+				stalled.Store(true)
+				close(began)
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			}
+			return f.idp.Client().Transport.RoundTrip(r)
+		})},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// With a token that has expired, a caller reads the clock to find that
+	// it has.
+	if _, err := s.Token(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(time.Hour)
+	slow.Store(true)
+	first, give := context.WithCancel(t.Context())
+	defer give()
+	var (
+		gone, failed error
+		token        string
+		both         sync.WaitGroup
+	)
+	both.Go(func() { _, gone = s.Token(first) })
+	<-began
+	both.Go(func() { token, failed = s.Token(t.Context()) })
+	select {
+	case <-waiting:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the second caller did not look for a token while the first request was under way")
+	}
+	give()
+	both.Wait()
+	if !errors.Is(gone, context.Canceled) {
+		t.Errorf("the caller that gave up: error %v, want context.Canceled", gone)
+	}
+	if failed != nil || token == "" || asked.Load() != 2 {
+		t.Errorf("the caller that waited: error %v, a token %v, token requests %d; want no error and a token from a second request", failed, token != "", asked.Load())
 	}
 }
 
