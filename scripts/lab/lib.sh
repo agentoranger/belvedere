@@ -98,8 +98,12 @@ lab_init() {
   [ "${lab_hostport%:*}" = "$LAB_API_HOST_ALLOWED" ] ||
     die "the API host ${lab_hostport%:*} is not the allowed lab host"
 
-  lab_cert=$(echo | openssl s_client -connect "$lab_hostport" \
-    -servername "$LAB_API_HOST_ALLOWED" 2>/dev/null | openssl x509 2>/dev/null) ||
+  # curl prints the certificates the host presents, its own first. The
+  # request carries no token: the host is not trusted until the fingerprint
+  # below matches. (`openssl s_client` prints the certificate too, but on
+  # Windows it ends only two seconds after the answer.)
+  lab_cert=$(curl --silent --insecure --max-time 20 --output /dev/null --write-out '%{certs}' \
+    "https://$lab_hostport/" | openssl x509 2>/dev/null) ||
     die "cannot read the certificate of $lab_hostport"
   lab_seen=$(printf '%s\n' "$lab_cert" | openssl x509 -noout -fingerprint -sha256 | cut -d= -f2)
   [ "$lab_seen" = "$LAB_API_FINGERPRINT" ] ||
