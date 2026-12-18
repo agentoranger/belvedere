@@ -102,9 +102,8 @@ func (s *Sources) connect(ctx context.Context, l LDAP) (*ldap.Conn, error) {
 		}
 		errs = append(errs, err)
 		// If one server rejects the service account, the whole directory
-		// does, so the other server is not tried. Neither is it once the
-		// context has ended, which says nothing about a server.
-		if errors.Is(err, ErrReader) || ctx.Err() != nil {
+		// does, so the other server is not tried.
+		if errors.Is(err, ErrReader) {
 			break
 		}
 	}
