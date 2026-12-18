@@ -411,32 +411,27 @@ func (h *Handler) open(w http.ResponseWriter, r *http.Request, d device) {
 // response never says why a visit cannot be closed, so the kiosk learns
 // nothing about a visit it is not allowed to see.
 func (h *Handler) checkOut(w http.ResponseWriter, r *http.Request, d device) {
-	id, ok := visitID(w, r)
-	if !ok {
-		return
-	}
-	now := h.now()
-	err := h.store.CheckOut(r.Context(), d.Kiosk, id, d.place.Midnight(now), now)
-	switch {
-	case errors.Is(err, store.ErrNotOpen):
-		fail(w, http.StatusConflict, errNotOpen)
-	case err != nil:
-		internal(w, r, err)
-	default:
-		w.WriteHeader(http.StatusNoContent)
+	if id, ok := visitID(w, r); ok {
+		now := h.now()
+		err := h.store.CheckOut(r.Context(), d.Kiosk, id, d.place.Midnight(now), now)
+		closed(w, r, err, store.ErrNotOpen, errNotOpen)
 	}
 }
 
 // undo reopens a visit this kiosk checked out a moment ago.
 func (h *Handler) undo(w http.ResponseWriter, r *http.Request, d device) {
-	id, ok := visitID(w, r)
-	if !ok {
-		return
+	if id, ok := visitID(w, r); ok {
+		err := h.store.UndoCheckOut(r.Context(), d.Kiosk, id, h.now())
+		closed(w, r, err, store.ErrUndo, errUndoExpired)
 	}
-	err := h.store.UndoCheckOut(r.Context(), d.Kiosk, id, h.now())
+}
+
+// closed answers a check-out or its undo: 204, or 409 with the reason when
+// the store refused the visit with the error refused.
+func closed(w http.ResponseWriter, r *http.Request, err, refused error, reason string) {
 	switch {
-	case errors.Is(err, store.ErrUndo):
-		fail(w, http.StatusConflict, errUndoExpired)
+	case errors.Is(err, refused):
+		fail(w, http.StatusConflict, reason)
 	case err != nil:
 		internal(w, r, err)
 	default:
