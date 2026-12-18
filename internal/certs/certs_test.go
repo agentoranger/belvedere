@@ -544,6 +544,11 @@ func TestSelfSignedCredentialAndRequest(t *testing.T) {
 		if err != nil || !bundle.Leaf.Equal(signed) || len(bundle.Chain) != 1 {
 			t.Errorf("Pair for the %s request with the issued certificate: error %v; want no error, the issued certificate and a chain of 1", kind, err)
 		}
+		// An empty file among the files is skipped, as Parse skips it.
+		bundle, _, err = Pair([][]byte{nil, certPEM(signed), {}, certPEM(p.authority)}, key, now)
+		if err != nil || !bundle.Leaf.Equal(signed) || len(bundle.Chain) != 1 {
+			t.Errorf("Pair for the %s request with the issued certificate, its chain and two empty files: error %v; want no error, the issued certificate and a chain of 1", kind, err)
+		}
 		// A certificate issued for another request does not match.
 		if _, _, err := Pair([][]byte{certPEM(p.leaf, p.authority)}, key, now); !strings.Contains(problem(err), "matches the CSR") {
 			t.Errorf("Pair for the %s request with a certificate issued for another key: error %v, want a Problem that contains \"matches the CSR\"", kind, err)
@@ -656,6 +661,12 @@ func TestUploadLimits(t *testing.T) {
 	}
 	if _, _, err := Parse([][]byte{counted(maxCerts + 1), keyPEM}, "", now); problem(err) != "The files contain 33 certificates. A certificate chain may have at most 32." {
 		t.Errorf("Parse on %d certificates, one more than allowed: error %v, want the Problem \"The files contain 33 certificates. A certificate chain may have at most 32.\"", maxCerts+1, err)
+	}
+	if bundle, _, err := Pair([][]byte{counted(maxCerts)}, p.key, now); err != nil || len(bundle.Chain) != 1 {
+		t.Errorf("Pair on %d certificates, the most allowed: error %v; want no error and a chain of 1", maxCerts, err)
+	}
+	if _, _, err := Pair([][]byte{counted(maxCerts + 1)}, p.key, now); problem(err) != "The files contain 33 certificates. A certificate chain may have at most 32." {
+		t.Errorf("Pair on %d certificates, one more than allowed: error %v, want the Problem \"The files contain 33 certificates. A certificate chain may have at most 32.\"", maxCerts+1, err)
 	}
 	if bundle, _, err := Handed(append(counted(maxCerts), keyPEM...), now); err != nil || len(bundle.Chain) != 1 {
 		t.Errorf("Handed on %d certificates, the most allowed: error %v; want no error and a chain of 1", maxCerts, err)

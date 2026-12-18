@@ -87,20 +87,9 @@ type found struct {
 // certificate with its key and chain, plus notes for the Administrator about
 // a certificate that was accepted.
 func Parse(files [][]byte, password string, now time.Time) (*Bundle, []string, error) {
-	var all found
-	for _, file := range files {
-		if len(file) == 0 {
-			continue
-		}
-		if len(file) > MaxFile {
-			return nil, nil, Problem("A file is too large to be a certificate file.")
-		}
-		if err := all.read(file, password); err != nil {
-			return nil, nil, err
-		}
-	}
-	if len(all.certs) > maxCerts {
-		return nil, nil, Problem(fmt.Sprintf("The files contain %d certificates. A certificate chain may have at most %d.", len(all.certs), maxCerts))
+	all, err := gather(files, password)
+	if err != nil {
+		return nil, nil, err
 	}
 	switch {
 	case len(all.certs) == 0 && len(all.keys) == 0:
@@ -111,6 +100,27 @@ func Parse(files [][]byte, password string, now time.Time) (*Bundle, []string, e
 		return nil, nil, ErrNoKey
 	}
 	return assemble(all, now)
+}
+
+// gather reads the uploaded files into what they contain together, within
+// the limits of an upload. An empty file contains nothing and is skipped.
+func gather(files [][]byte, password string) (found, error) {
+	var all found
+	for _, file := range files {
+		if len(file) == 0 {
+			continue
+		}
+		if len(file) > MaxFile {
+			return all, Problem("A file is too large to be a certificate file.")
+		}
+		if err := all.read(file, password); err != nil {
+			return all, err
+		}
+	}
+	if len(all.certs) > maxCerts {
+		return all, Problem(fmt.Sprintf("The files contain %d certificates. A certificate chain may have at most %d.", len(all.certs), maxCerts))
+	}
+	return all, nil
 }
 
 // Handed reads a certificate with its chain and its key as PEM wrote them:
@@ -133,14 +143,9 @@ func Handed(file []byte, now time.Time) (*Bundle, []string, error) {
 // Pair reads a certificate that a CA issued for a key this installation
 // generated, and combines the two into a bundle.
 func Pair(files [][]byte, key crypto.Signer, now time.Time) (*Bundle, []string, error) {
-	var all found
-	for _, file := range files {
-		if len(file) > MaxFile {
-			return nil, nil, Problem("A file is too large to be a certificate file.")
-		}
-		if err := all.read(file, ""); err != nil {
-			return nil, nil, err
-		}
+	all, err := gather(files, "")
+	if err != nil {
+		return nil, nil, err
 	}
 	if len(all.certs) == 0 {
 		return nil, nil, Problem("No certificate was found in the selected files.")
