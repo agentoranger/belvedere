@@ -2,6 +2,43 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## v0.21.0 (2026-12-17)
+
+**Every notice on the staff pages and the tablet has new wording, and two points may need attention.** A log collector rule that matches the text of a notice, in the field `refused`, needs the new text (see Changed). And Verify is stricter: a record that someone rewrote in another form, which passed before, now raises `chain_broken`. A record that the service wrote passes as before. The update changes no table.
+
+### Security
+
+- **Record:** Verify, and a restore, report a row that is not stored in the form the service writes: a time in another notation, an empty text or a zero where the service writes no value, or a salt in capital letters. Such a row has the same hash, so it passed, and a rewritten time moved its visit to another day in the check-out list, the midnight close, the purge and a search by date.
+- **Update run:** Every update run sets `/etc/visitor/repository` to mode 0600. A kiosk that was set up before v0.14.0 kept the file readable by everyone until `chmod 600` was run by hand, and the address can contain a password.
+- **Safety copies:** A copy of the database that could not be finished before a migration is deleted, at once and by the daily clean-up. It stayed in the data directory under another name, with guests' details in it, and was never removed.
+- **Users:** A search on the Users page no longer matches the internal identifier of a directory account.
+
+### Fixed
+
+- **TLS Certificate:** A certificate that the root job refuses, or with which the web server does not start, is always reported on the page. If the root job ran between the two files the service writes, the page stopped waiting and showed no error, although the certificate was not installed.
+- **Tablet:** A clock that was set back no longer keeps a tablet on the enrollment page or delays its hourly reload.
+- **Sites:** Saving the row of a site that was removed meanwhile is answered with "not found". It added the site again.
+- **Users:** Unlink no longer fails when a user without accounts is left over from an earlier unlink.
+- **Authentication, Notifications, Auditing:** A CA certificate that has expired no longer refuses a save while the saved settings do not connect with it, as when its transport is turned off. An expired CA certificate of the directory is reported before a connection is tried.
+- **Notifications:** The reason why stored settings did not load is removed when the page is saved. It stayed until the next restart.
+- **Alerts:** The Teams alert counts two per-minute runs that fail one after the other. A run that a check-in or a saved page started counted as well, so two check-ins in a second could raise the alert for one timeout.
+- **Alerts:** An alert for email, Teams, the syslog server or the SharePoint visitor log stays raised across a restart also when the database write that stored it failed once: the write is tried again every minute.
+- **Email:** A subject or a name that holds both a control character and a byte that is not valid UTF-8 is sent as valid text.
+- **Directory sync:** A connection to Active Directory that is being made or signed in ends when the sync is canceled, by a restart or by leaving the page. It ran until its timeout.
+- **Update run:** The daily start, which rebuilds a release after a move to another host, no longer needs the repository: it goes on when the fetch fails, builds from its copy, and ends as failed so that the alert stays raised. A kiosk whose new host could not reach the repository yet stayed down for another day.
+- **Update run:** A lock file that a power failure left in the copy of the repository no longer stops every later update run. On a full disk the run still writes its last line and its log, and never replaces the status with half an outcome.
+
+### Changed
+
+- **Notices:** A notice that reports a result has one of two forms. A success reads "Successfully saved the settings." and a failure reads "Failed to synchronize from Entra ID: the app registration is missing a permission.", with the reason after the colon. A notice with several results shows each on a line of its own: "Successfully synchronized 3 administrators and 2 hosts from Entra ID." A message that rejects what was entered keeps its form (is required, must be). The root job's responses and the tablet's messages follow the same wording.
+- **Notices:** A checkpoint that a reader held up, and a Relink that found no matching account, are shown as problems, with status 409 and 400. They were shown as successes.
+- **Log:** Every staff form that is refused has the field `refused` with the notice the page shows, also one that is refused as not found, already under way or too large. The text of every notice changed with the wording above. A long request that cannot extend its deadline logs `deadline_error`.
+- **Retention:** One purge run takes at most 500 visits, and the following minutes take the rest. A purge of very many visits at once, as when a retention period is first set, held check-ins back until it ended.
+- **Visits:** A search by text with no start date reads no check-in from before the oldest visit that still has its details. It read every check-in of the record for a name that few visits match.
+- **Staff pages:** With 50 sites, the Dashboard takes 2.0 ms where it took 4.5, and Expected Guests 4.6 ms where it took 7.4: one query reads all sites. The Updates, Web Server and TLS Certificate pages read the root job's two files once per request, and a stylesheet's rules for the look are made once per change of the look.
+- **Midnight close:** A site's next midnight reads one day of check-ins, not all of the site's check-ins.
+- **Development:** The decisions state each decision once, under its subject, and the design guide has a map of what to read for a change. Comments that repeated the code or told its history are removed, and 21 wrong ones are corrected. A limit is never raised, removed or met by packing code. A lab command starts its work after 2 seconds where it took 6: the builder keeps `vendor/`, and the host's certificate is read in a tenth of a second. A lab command that cannot read a container stops and creates nothing. The end-to-end run plants a fetch that fails from an address with a password, a lock file in the copy of the repository and an address file that everyone can read.
+
 ## v0.20.0 (2026-12-17)
 
 **The first directory sync after this update links accounts by email address. Look at the Users page afterwards.** The sync runs when the new release starts. Two accounts of one person that Active Directory and Entra ID list separately, such as an administrative account that exists in each, become one user. The user that has signed in is kept, or the older one, with the sites of both, and it is disabled if either was. The sessions of the user that is removed end once. A link that is wrong can be undone with Unlink on the same page. The update adds three columns to the database at its first start and changes nothing that exists, so v0.19.0 still runs on the database afterwards. That version ignores the Unlinked tag, and links such an account again if both accounts have the same user principal name.
