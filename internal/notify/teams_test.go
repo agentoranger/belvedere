@@ -86,7 +86,7 @@ func TestHostNotifiedInTeamsAndByEmail(t *testing.T) {
 		t.Errorf("emails for the scheduled guest: %+v, want one scheduled-guest email to the selected person", got)
 	}
 	for _, way := range []string{store.ByMail, store.ByTeams} {
-		if owed, err := f.store.Untold(ctx, way, f.now.Add(-Fresh)); err != nil || len(owed) != 0 {
+		if owed, err := f.store.Untold(ctx, way, f.now.Add(-fresh)); err != nil || len(owed) != 0 {
 			t.Errorf("expected guest entries still waiting for a notification by %s: %+v, error %v; want none", way, owed, err)
 		}
 	}
@@ -150,7 +150,7 @@ func TestHostNotifiedInTeamsAndByEmail(t *testing.T) {
 	if f.service.Missed(ctx) != 1 {
 		t.Errorf("Missed after a rejection: %d, want 1", f.service.Missed(ctx))
 	}
-	f.now = f.now.Add(Week + time.Minute)
+	f.now = f.now.Add(week + time.Minute)
 	if f.service.Missed(ctx) != 0 {
 		t.Errorf("Missed for a rejection more than a week old: %d, want 0", f.service.Missed(ctx))
 	}
@@ -196,7 +196,7 @@ func TestTeamsRejectionLimits(t *testing.T) {
 
 	// Exactly a week later the rejection still counts, also for a run that
 	// stores another rejection at that moment. A second later it does not.
-	f.now = f.now.Add(Week)
+	f.now = f.now.Add(week)
 	f.arrive("NYC", "Third Guest", bob.Name, "")
 	f.deliver()
 	if missed := f.service.Missed(ctx); missed != 2 {

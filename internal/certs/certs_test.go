@@ -769,11 +769,11 @@ func TestHostNameLimits(t *testing.T) {
 		hosts = append(hosts, "host"+strconv.Itoa(i)+".example.com")
 	}
 	hosts = append(hosts, "192.0.2.5")
-	if names, addresses, err := Hosts(hosts); err != nil || len(names) != 19 || len(addresses) != 1 {
-		t.Errorf("Hosts for 19 host names and 1 address, the most allowed: %d names, %d addresses, error %v; want 19 names, 1 address and no error", len(names), len(addresses), err)
+	if names, addresses, err := splitHosts(hosts); err != nil || len(names) != 19 || len(addresses) != 1 {
+		t.Errorf("splitHosts for 19 host names and 1 address, the most allowed: %d names, %d addresses, error %v; want 19 names, 1 address and no error", len(names), len(addresses), err)
 	}
-	if _, _, err := Hosts(append(hosts, "192.0.2.6")); problem(err) != "A maximum of 20 hostnames and IP addresses is allowed." {
-		t.Errorf("Hosts for 19 host names and 2 addresses, one more than allowed: error %v, want the Problem \"A maximum of 20 hostnames and IP addresses is allowed.\"", err)
+	if _, _, err := splitHosts(append(hosts, "192.0.2.6")); problem(err) != "A maximum of 20 hostnames and IP addresses is allowed." {
+		t.Errorf("splitHosts for 19 host names and 2 addresses, one more than allowed: error %v, want the Problem \"A maximum of 20 hostnames and IP addresses is allowed.\"", err)
 	}
 
 	label := strings.Repeat("a", 63)

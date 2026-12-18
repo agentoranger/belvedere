@@ -33,17 +33,17 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// Fresh is the maximum age of an event that is still notified. An arrival
+// fresh is the maximum age of an event that is still notified. An arrival
 // or an entry older than this is skipped: a message delayed by an hour by
 // a delivery outage is no longer useful.
-const Fresh = time.Hour
+const fresh = time.Hour
 
-// Remembered is how long the person selected for a guest is kept with the
+// remembered is how long the person selected for a guest is kept with the
 // visit.
-const Remembered = 24 * time.Hour
+const remembered = 24 * time.Hour
 
-// Week is how long a user that Teams rejected is counted as unreachable.
-const Week = 7 * 24 * time.Hour
+// week is how long a user that Teams rejected is counted as unreachable.
+const week = 7 * 24 * time.Hour
 
 // The settings keys this package stores its state under: each channel's
 // position in the record and the time its alert was raised, the alert list
@@ -304,7 +304,7 @@ func (s *Service) forget(ctx context.Context, keys ...string) error {
 func (s *Service) deliver(ctx context.Context, now time.Time, minute bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.store.ForgetArrivals(ctx, now.Add(-Remembered)); err != nil {
+	if err := s.store.ForgetArrivals(ctx, now.Add(-remembered)); err != nil {
 		return err
 	}
 	// The channels run concurrently, so that a channel whose server is
@@ -380,7 +380,7 @@ func (s *Service) walk(ctx context.Context, w *way, now time.Time) (bool, error)
 			return false, err
 		}
 		for _, a := range arrivals {
-			if now.Sub(a.At) <= Fresh && a.Name != "" {
+			if now.Sub(a.At) <= fresh && a.Name != "" {
 				to, n, err := s.arrival(ctx, w, a)
 				if err != nil {
 					return false, err
@@ -403,7 +403,7 @@ func (s *Service) walk(ctx context.Context, w *way, now time.Time) (bool, error)
 	}
 
 	// Expected guests: the person they will visit is notified once.
-	owed, err := s.store.Untold(ctx, w.name, now.Add(-Fresh))
+	owed, err := s.store.Untold(ctx, w.name, now.Add(-fresh))
 	if err != nil {
 		return false, err
 	}
@@ -532,7 +532,7 @@ func (s *Service) reached(ctx context.Context, w *way, person string, took bool)
 		people[person] = now
 	}
 	for who, at := range people {
-		if now.Sub(at) > Week {
+		if now.Sub(at) > week {
 			delete(people, who)
 		}
 	}
@@ -567,7 +567,7 @@ func (s *Service) Missed(ctx context.Context) int {
 	}
 	count, now := 0, s.now()
 	for _, at := range people {
-		if now.Sub(at) <= Week {
+		if now.Sub(at) <= week {
 			count++
 		}
 	}

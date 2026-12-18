@@ -593,9 +593,9 @@ func newKey(kind string) (crypto.Signer, error) {
 	return nil, Problem("The private key type must be ECDSA or RSA.")
 }
 
-// Hosts splits the names an Administrator entered for a certificate into
+// splitHosts splits the names an Administrator entered for a certificate into
 // host names and IP addresses, and rejects any entry that is neither.
-func Hosts(entered []string) (names []string, addresses []net.IP, err error) {
+func splitHosts(entered []string) (names []string, addresses []net.IP, err error) {
 	for _, host := range entered {
 		host = strings.ToLower(strings.TrimSpace(host))
 		if host == "" {
@@ -659,7 +659,7 @@ func ValidName(host string) bool {
 // installation serves it until it is given a certificate issued by a CA.
 // Every browser shows a warning for it, correctly.
 func SelfSigned(hosts []string, now time.Time) (*Bundle, error) {
-	names, addresses, err := Hosts(hosts)
+	names, addresses, err := splitHosts(hosts)
 	if err != nil {
 		return nil, err
 	}
@@ -713,7 +713,7 @@ func vouch(kind string, template *x509.Certificate, now time.Time) (*Bundle, err
 // sign. The key never leaves the installation, and Pair combines it with the
 // certificate the CA returns. Request returns the CSR as PEM.
 func Request(hosts []string, organization, kind string) (crypto.Signer, []byte, error) {
-	names, addresses, err := Hosts(hosts)
+	names, addresses, err := splitHosts(hosts)
 	if err != nil {
 		return nil, nil, err
 	}

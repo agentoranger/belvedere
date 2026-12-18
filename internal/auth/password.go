@@ -33,9 +33,9 @@ const (
 	DefaultPassword = "password"
 )
 
-// Rounds is the PBKDF2-HMAC-SHA256 iteration count for a new hash, the count
-// that OWASP recommends.
-const Rounds = 600_000
+// fullRounds is the PBKDF2-HMAC-SHA256 iteration count for a new hash, the
+// count that OWASP recommends.
+const fullRounds = 600_000
 
 const (
 	scheme  = "pbkdf2-sha256"
@@ -43,8 +43,8 @@ const (
 	keyLen  = 32
 )
 
-// Passwords hashes and checks passwords. The zero value uses the full
-// Rounds; a test sets fewer rounds.
+// Passwords hashes and checks passwords. The zero value uses fullRounds; a
+// test sets fewer rounds.
 type Passwords struct {
 	Rounds int
 }
@@ -53,7 +53,7 @@ type Passwords struct {
 // own parameters, pbkdf2-sha256$rounds$salt$hash, so a hash made with an
 // older iteration count still verifies after the count is raised.
 func (p Passwords) Hash(password string) (string, error) {
-	rounds := cmp.Or(p.Rounds, Rounds)
+	rounds := cmp.Or(p.Rounds, fullRounds)
 	salt := make([]byte, saltLen)
 	rand.Read(salt)
 	key, err := pbkdf2.Key(sha256.New, password, salt, rounds, keyLen)
@@ -89,7 +89,7 @@ func (p Passwords) Check(stored, password string) bool {
 // unknown user name calls it, so that the response takes as long as for a
 // wrong password and reveals no more.
 func (p Passwords) Waste(password string) {
-	_, _ = pbkdf2.Key(sha256.New, password, make([]byte, saltLen), cmp.Or(p.Rounds, Rounds), keyLen)
+	_, _ = pbkdf2.Key(sha256.New, password, make([]byte, saltLen), cmp.Or(p.Rounds, fullRounds), keyLen)
 }
 
 // Acceptable returns the error message, as the page shows it, for a

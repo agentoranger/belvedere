@@ -422,7 +422,7 @@ func TestOldEventsAreNotNotified(t *testing.T) {
 
 	f.arrive("NYC", "Too Late", "Pat Smith", "")
 	f.expect("Entered Late", people[0])
-	f.now = f.now.Add(Fresh + time.Minute)
+	f.now = f.now.Add(fresh + time.Minute)
 	quiet("for an arrival and an expected guest entry that are more than an hour old", true)
 
 	f.arrive("NYC", "Restored One", "Pat Smith", "")
@@ -452,7 +452,7 @@ func TestOldEventsAreNotNotified(t *testing.T) {
 	}
 	// An arrival that waited exactly an hour is still notified.
 	f.arrive("NYC", "Just In Time", "Pat Smith", "")
-	f.now = f.now.Add(Fresh)
+	f.now = f.now.Add(fresh)
 	f.deliver()
 	if got := f.took(&seen); len(got) != 1 || got[0].subject != "Just In Time has arrived" {
 		t.Errorf("for an arrival that is exactly an hour old: emails sent %+v, want one arrival email", got)
@@ -460,7 +460,7 @@ func TestOldEventsAreNotNotified(t *testing.T) {
 	// A day later, no visit has a selected person any more.
 	entry := f.expect("Kept One", people[0])
 	f.arrive("NYC", "Kept One", "Pat Smith", entry.ID)
-	f.now = f.now.Add(Remembered + time.Minute)
+	f.now = f.now.Add(remembered + time.Minute)
 	f.deliver()
 	if arrivals, err := f.store.Arrivals(ctx, 0, 100); err != nil || slices.ContainsFunc(arrivals, func(a store.Arrival) bool { return a.Person != (store.Person{}) }) {
 		t.Errorf("arrivals a day later: %+v, error %v; want none with a selected person", arrivals, err)
@@ -489,7 +489,7 @@ func TestFailingEmailBlocksLaterNotificationsUntilFixed(t *testing.T) {
 	if got := f.took(&seen); len(got) != 1 || got[0].subject != "Bob Two has arrived" || len(f.alerts.List()) != 0 {
 		t.Errorf("after one address was rejected: emails sent %+v, alerts %v; want only the arrival email for Bob Two and no alert", got, f.alerts.List())
 	}
-	if untold, err := f.store.Untold(ctx, store.ByMail, f.now.Add(-Fresh)); err != nil || len(untold) != 0 {
+	if untold, err := f.store.Untold(ctx, store.ByMail, f.now.Add(-fresh)); err != nil || len(untold) != 0 {
 		t.Errorf("expected guest entries still waiting for an email after the address was rejected: %+v, error %v; want none", untold, err)
 	}
 	logs := f.logs.String()
