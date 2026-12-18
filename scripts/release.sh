@@ -41,7 +41,7 @@ page() {
     die "$tag is not a tag on GitHub"
   # The notes and the newest release are read from the local tags, which
   # may be out of date when the page is made by itself on another day.
-  git fetch --quiet --tags origin
+  git fetch --quiet --tags origin || die 'cannot fetch the tags from GitHub'
   notes=$(git show "$tag:CHANGELOG.md" | awk -v head="## $tag " '
     /^## / { on = index($0, head) == 1; next }
     on && (some || NF) { some = 1; print }')
