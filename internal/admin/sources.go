@@ -1,7 +1,6 @@
 package admin
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -325,6 +324,15 @@ func named(name, other string) string {
 	return name
 }
 
+// principal returns a source's user principal name for a person, and
+// whether it can be stored: it follows the rule for a typed line and is no
+// longer than a name that a sign-in accepts. A person without one has the
+// empty name, which passes.
+func principal(text string) (string, bool) {
+	upn, ok := visit.Line(text)
+	return upn, ok && len(upn) <= maxName
+}
+
 // securityIdentifier matches a security identifier (SID) in text form.
 var securityIdentifier = regexp.MustCompile(`^S-1(-[0-9]{1,20}){2,16}$`)
 
@@ -334,7 +342,7 @@ var securityIdentifier = regexp.MustCompile(`^S-1(-[0-9]{1,20}){2,16}$`)
 // truncated value could identify someone else.
 func known(p auth.Person, role string) store.Listed {
 	listed := store.Listed{Name: named(p.Name, p.Subject), SignIn: named(p.SignIn, ""), Role: role}
-	if upn, ok := visit.Line(p.UPN); ok && len(upn) <= 254 {
+	if upn, ok := principal(p.UPN); ok {
 		listed.UPN = upn
 	}
 	if securityIdentifier.MatchString(p.SID) {
@@ -356,7 +364,7 @@ func known(p auth.Person, role string) store.Listed {
 // displayed becomes empty, and the person is then left out.
 func sitePerson(source string, p auth.Person) store.Person {
 	one := store.Person{Key: source + ":" + p.Subject, Name: named(p.Name, "")}
-	if upn, ok := visit.Line(p.UPN); ok && upn != "" && len(upn) <= 254 {
+	if upn, ok := principal(p.UPN); ok && upn != "" {
 		one.Key, one.UPN = strings.ToLower(upn), upn
 	}
 	if mail, ok := visit.Email(p.Mail); ok {
@@ -366,25 +374,6 @@ func sitePerson(source string, p auth.Person) store.Person {
 		one.Entra = p.Subject
 	}
 	return one
-}
-
-// each merges a person listed by both directories into one entry. The
-// first directory to list the person provides the name, and each fills in
-// the values the other lacks.
-func each(people []store.Person) []store.Person {
-	at := map[string]int{}
-	once := make([]store.Person, 0, len(people))
-	for _, p := range people {
-		i, known := at[p.Key]
-		if !known {
-			at[p.Key] = len(once)
-			once = append(once, p)
-			continue
-		}
-		one := &once[i]
-		one.Mail, one.UPN, one.Entra = cmp.Or(one.Mail, p.Mail), cmp.Or(one.UPN, p.UPN), cmp.Or(one.Entra, p.Entra)
-	}
-	return once
 }
 
 // directory describes one directory for a sync: its two groups whose
@@ -531,7 +520,7 @@ func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 			continue
 		}
 		// A person listed in both directories counts once.
-		people = each(people)
+		people = store.OnePerKey(people)
 		// Each group can be within the read limit while the two together
 		// exceed what a tablet suggests. The list is never truncated
 		// silently: the site keeps its current people, and the sync

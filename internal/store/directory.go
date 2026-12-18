@@ -54,6 +54,28 @@ func (s *Store) SetSitePeople(ctx context.Context, site string, people []Person)
 	})
 }
 
+// OnePerKey merges the people who have the same key into one entry each,
+// in the order in which each key is first listed. The first entry of a key
+// provides the name, and each later one fills in the values that are still
+// empty. The directory sync merges a person whom both directories list this
+// way, and People merges a person who is in a site's group and is one of
+// its Hosts.
+func OnePerKey(people []Person) []Person {
+	at := map[string]int{}
+	once := make([]Person, 0, len(people))
+	for _, p := range people {
+		i, known := at[p.Key]
+		if !known {
+			at[p.Key] = len(once)
+			once = append(once, p)
+			continue
+		}
+		one := &once[i]
+		one.Mail, one.UPN, one.Entra = cmp.Or(one.Mail, p.Mail), cmp.Or(one.UPN, p.UPN), cmp.Or(one.Entra, p.Entra)
+	}
+	return once
+}
+
 // hostsOf selects the enabled Hosts assigned to a site as its people. Each
 // is keyed by the user principal name if a directory provided one, so that
 // a Host who is also in the site's group appears as one person.
@@ -77,18 +99,7 @@ func (s *Store) People(ctx context.Context, site string) ([]Person, error) {
 	if err != nil {
 		return nil, err
 	}
-	at := map[string]int{}
-	people := found[:0]
-	for _, p := range found {
-		i, known := at[p.Key]
-		if !known {
-			at[p.Key] = len(people)
-			people = append(people, p)
-			continue
-		}
-		one := &people[i]
-		one.Mail, one.UPN, one.Entra = cmp.Or(one.Mail, p.Mail), cmp.Or(one.UPN, p.UPN), cmp.Or(one.Entra, p.Entra)
-	}
+	people := OnePerKey(found)
 	slices.SortStableFunc(people, func(a, b Person) int {
 		return cmp.Or(cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(a.Key, b.Key))
 	})
