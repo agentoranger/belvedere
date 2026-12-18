@@ -349,6 +349,12 @@ chmod 0700 "$repo"
 # contain a password: an installation that an early release set up has the
 # file readable by everyone, and only this run reaches it.
 [ ! -f /etc/visitor/repository ] || chmod 0600 /etc/visitor/repository
+# A fetch that a power cut or a kill ended leaves its lock files behind, and
+# every later fetch that needs one of them would fail. Only this run writes
+# to the copy: the lock above keeps other runs out, and the fetch below
+# starts no housekeeping that would go on after it. So a lock file found
+# here belongs to no one.
+find "$repo" -name '*.lock' -type f -delete
 if [ -f /etc/visitor/deploy_key ]; then
   GIT_SSH_COMMAND="ssh -F none -i /etc/visitor/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes \
 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/visitor/known_hosts \
@@ -357,9 +363,13 @@ if [ -f /etc/visitor/deploy_key ]; then
 fi
 fetched=0
 # A stalled connection times out within a minute, over HTTPS and over SSH,
-# because the run holds the lock that root's per-minute job waits for.
+# because the run holds the lock that root's per-minute job waits for. git
+# would start its housekeeping in the background after some fetches, where
+# it would outlive the run and hold lock files of its own: both settings
+# turn that off, the first for a git that starts `gc`, the second for one
+# that starts `maintenance`.
 said=$(GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 \
-  -C "$repo" fetch --no-tags "$url" \
+  -c gc.auto=0 -c maintenance.auto=false -C "$repo" fetch --no-tags "$url" \
   'refs/heads/main:refs/heads/main' 'refs/tags/v*:refs/tags/v*' 2>&1 9>&-) || fetched=$?
 # git's output includes the URL, and a URL can contain a password, which
 # must not appear in a file the service reads.

@@ -351,6 +351,10 @@ story_updates() {
   step 'a release that cannot start is rolled back, and a tag that is not on main is ignored'
   in_builder broken v0.2.0
   in_builder side v0.3.0
+  # A fetch that a power cut ended leaves the lock file of the branch behind.
+  # The run removes it: with it the fetch could not move main, and the run
+  # would stop before it built anything.
+  in_kiosk 'touch /var/lib/visitor-update/repo.git/refs/heads/main.lock'
   if in_kiosk "$update --now"; then
     no 'the update run reports success for a release that cannot start'
   fi
