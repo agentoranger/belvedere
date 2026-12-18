@@ -691,6 +691,88 @@ func TestMigrateCopiesDatabaseBeforeMigrating(t *testing.T) {
 	}
 }
 
+// A safety copy that was not finished holds guests' details under a name
+// that no copy has, and the release that needed it may never start again. A
+// migration whose copy fails removes the file and migrates nothing. A folder
+// under the copy's name is what keeps the finished snapshot from getting it.
+func TestMigrateRemovesCopyItCouldNotFinish(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.checkIn(t, 1, "Ada Lovelace", t0)
+	list, err := loadMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(f.sibling(beforeMigration), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	next := migration{version: len(list) + 1, name: "next.sql", sql: "CREATE TABLE next (id INTEGER PRIMARY KEY) STRICT;"}
+	if err := f.migrate(t.Context(), append(list, next), true); err == nil {
+		t.Fatal("migrate, while the safety copy cannot get its name: no error, want the error of the copy")
+	}
+	if left := beside(t, f.Store); !slices.Equal(left, []string{beforeMigration}) {
+		t.Errorf("files beside the database after the failed copy: %v, want only the folder that was in the copy's way", left)
+	}
+	var version int
+	if err := f.write.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != len(list) {
+		t.Errorf("user_version after the failed copy: %d, error %v, want the version from before the migration", version, err)
+	}
+}
+
+// The same for the copy of a database that a restore replaces: the restore
+// is given up, the database stays, and no unfinished copy is left.
+func TestRestoreRemovesCopyItCouldNotFinish(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.checkIn(t, 1, "Ada Lovelace", t0)
+	path := snapshot(t, f.Store)
+	f.checkIn(t, 2, "Grace Hopper", t0.Add(time.Hour))
+	old := headOf(t, f.Store)
+	if err := stage(t, f.Store, path); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if err := os.Mkdir(f.sibling(beforeRestore), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if replaced, err := ApplyPending(t.Context(), f.path, t0.Add(2*time.Hour)); replaced != nil || err == nil {
+		t.Fatalf("ApplyPending, while the safety copy cannot get its name: replacement %+v, error %v, want none and the error of the copy", replaced, err)
+	}
+	s := reopen(t, f.path)
+	if left := beside(t, s); !slices.Equal(left, []string{beforeRestore}) {
+		t.Errorf("files beside the database after the failed copy: %v, want only the folder that was in the copy's way", left)
+	}
+	if head := headOf(t, s); head != old {
+		t.Errorf("the chain head after the restore that was given up: %+v, want %+v", head, old)
+	}
+}
+
+// A process that is stopped while it writes a safety copy removes nothing.
+// The file it leaves is never a copy, so it does not wait seven days.
+func TestUnfinishedSafetyCopiesAreRemovedAtOnce(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	left := []string{
+		unfinished(beforeMigration), unfinished(beforeRestore), unfinished(beforeReset),
+		unfinished(beforeRestore) + "-journal", beforeReset,
+	}
+	for _, name := range left {
+		path := f.sibling(name)
+		if err := os.WriteFile(path, []byte("a copy"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, t0, t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.ExpireSafetyCopies(t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if left := beside(t, f.Store); !slices.Equal(left, []string{beforeReset}) {
+		t.Errorf("files left a minute after they were written: %v, want only the finished safety copy", left)
+	}
+}
+
 func TestSafetyCopiesAreRemovedAfterSevenDays(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

@@ -92,24 +92,41 @@ func writeFile(dir *os.Root, name string, from io.Reader) error {
 	return errors.Join(err, file.Close())
 }
 
+// unfinished is the name a safety copy has while it is written. A file of
+// that name is never a usable copy, and it holds guests' details: whatever
+// fails to finish a copy removes the file, and ExpireSafetyCopies removes one
+// that a stopped process left.
+func unfinished(name string) string {
+	return name + ".new"
+}
+
 // keep writes a safety copy of the open database under the given name, in
 // place of an older copy of that name.
 func (s *Store) keep(ctx context.Context, name string) error {
-	fresh := name + ".new"
+	fresh := unfinished(name)
 	if err := removeDatabase(s.dir, fresh); err != nil {
 		return err
 	}
-	if err := s.Snapshot(ctx, s.sibling(fresh)); err != nil {
-		return err
+	err := s.Snapshot(ctx, s.sibling(fresh))
+	if err == nil {
+		err = s.dir.Rename(fresh, name)
 	}
-	return s.dir.Rename(fresh, name)
+	if err != nil {
+		// SQLite leaves the file of a snapshot that failed. keep runs only
+		// when there is something to migrate, so no later start would
+		// remove it.
+		return errors.Join(err, removeDatabase(s.dir, fresh))
+	}
+	return nil
 }
 
 // ExpireSafetyCopies removes each safety copy that is older than
-// SafetyCopyLife.
+// SafetyCopyLife, and at once a copy that was never finished: copies are
+// made only while the service starts.
 func (s *Store) ExpireSafetyCopies(now time.Time) error {
 	var errs []error
 	for _, name := range []string{beforeMigration, beforeRestore, beforeReset} {
+		errs = append(errs, removeDatabase(s.dir, unfinished(name)))
 		info, err := s.dir.Stat(name)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
@@ -566,7 +583,7 @@ func replace(ctx context.Context, dir *os.Root, path string, note []byte, now ti
 	}
 	// The closed file is the whole database, and it is copied byte for byte.
 	// A copy made through SQLite would need every page to be readable.
-	aside := copyName + ".new"
+	aside := unfinished(copyName)
 	if err := removeDatabase(dir, aside); err != nil {
 		return nil, err
 	}
@@ -575,12 +592,10 @@ func replace(ctx context.Context, dir *os.Root, path string, note []byte, now ti
 		return nil, err
 	}
 	if err := errors.Join(writeFile(dir, aside, file), file.Close()); err != nil {
-		// A partial copy holds guests' details under a file name that no
-		// expiry ever removes.
 		return nil, errors.Join(err, removeDatabase(dir, aside))
 	}
 	if err := dir.Rename(aside, copyName); err != nil {
-		return nil, err
+		return nil, errors.Join(err, removeDatabase(dir, aside))
 	}
 	// A database that was closed has no write-ahead log left. One that could
 	// not be read may still have one, and the transactions committed to it
