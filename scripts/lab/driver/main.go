@@ -146,37 +146,16 @@ func idp() {
 		"VisitSite": text, "CheckedIn": moment, "VisitorName": text, "VisitorCompany": text, "VisitorEmail": text, "VisitHost": text, "VisitPurpose": text,
 		"USPerson": yesNo, "NDAVersion": number, "VisitState": text, "VisitEnded": moment, "KioskID": number, "DetailsPurged": yesNo,
 	}}}}}
-	go func() {
-		for seen := 0; ; time.Sleep(200 * time.Millisecond) {
-			for _, w := range provider.Writings()[seen:] {
-				record(listSink, w)
-				seen++
-			}
-		}
-	}()
+	go follow(provider.Writings, func(w oidctest.Written) { record(listSink, w) })
 	// Exchange Online allows the registration to send as the one mailbox.
 	// Every accepted message is recorded for the scenes.
 	provider.Mailboxes = map[string]bool{mailFrom: true}
-	go func() {
-		for seen := 0; ; time.Sleep(200 * time.Millisecond) {
-			for _, m := range provider.Mail()[seen:] {
-				took(graphSink, m.To, m.Message)
-				seen++
-			}
-		}
-	}()
+	go follow(provider.Mail, func(m oidctest.Sent) { took(graphSink, m.To, m.Message) })
 	// The Teams app is installed for the lab's admin and for one of the
 	// site's people, as a tenant's app setup policy would do. Every
 	// accepted notification is recorded for the scenes.
 	provider.Installed = map[string]bool{entraAdmin: true, "alan@lab.test": true}
-	go func() {
-		for seen := 0; ; time.Sleep(200 * time.Millisecond) {
-			for _, activity := range provider.Activities()[seen:] {
-				record(teamsSink, activity)
-				seen++
-			}
-		}
-	}()
+	go follow(provider.Activities, func(a oidctest.Activity) { record(teamsSink, a) })
 	provider.Certificate = func() []byte {
 		uploaded, err := os.ReadFile(filepath.Join(lab, "state", entraCertificate))
 		if err != nil {
@@ -301,20 +280,41 @@ func took(sink, to string, message []byte) {
 	record(sink, taken{To: to, Subject: subject, Text: text})
 }
 
-// noted waits for a Teams notification of a given activity type for a
-// user, about a given guest if one is named, and returns it.
-func noted(person, kind, guest string) oidctest.Activity {
-	var found oidctest.Activity
+// follow passes everything a stand-in accepts to each, in the order of
+// arrival, and never returns. list returns all that it accepted so far.
+func follow[T any](list func() []T, each func(T)) {
+	for seen := 0; ; time.Sleep(200 * time.Millisecond) {
+		for _, item := range list()[seen:] {
+			each(item)
+			seen++
+		}
+	}
+}
+
+// awaited waits up to two minutes for an item that a stand-in recorded in a
+// sink and that fits, and returns the first one. If none arrives, it fails
+// the run with the message said returns.
+func awaited[T any](sink string, fits func(T) bool, said func() string) T {
+	var found T
 	eventually(2*time.Minute, func() bool {
-		body, _ := os.ReadFile(filepath.Join(lab, "state", teamsSink))
+		body, _ := os.ReadFile(filepath.Join(lab, "state", sink))
 		for line := range strings.Lines(string(body)) {
-			var a oidctest.Activity
-			if json.Unmarshal([]byte(line), &a) == nil && a.Person == person && a.Kind == kind && (guest == "" || a.Values["guest"] == guest) {
-				found = a
+			var item T
+			if json.Unmarshal([]byte(line), &item) == nil && fits(item) {
+				found = item
 				return true
 			}
 		}
 		return false
+	}, said)
+	return found
+}
+
+// noted waits for a Teams notification of a given activity type for a
+// user, about a given guest if one is named, and returns it.
+func noted(person, kind, guest string) oidctest.Activity {
+	return awaited(teamsSink, func(a oidctest.Activity) bool {
+		return a.Person == person && a.Kind == kind && (guest == "" || a.Values["guest"] == guest)
 	}, func() string {
 		about := ""
 		if guest != "" {
@@ -322,27 +322,14 @@ func noted(person, kind, guest string) oidctest.Activity {
 		}
 		return fmt.Sprintf("no Teams notification of type %s for %s%s arrived within 2 minutes", kind, person, about)
 	})
-	return found
 }
 
 // told waits for a message that a stand-in accepted for an address, with a
 // subject that contains the given text, and returns it.
 func told(sink, to, subject string) taken {
-	var found taken
-	eventually(2*time.Minute, func() bool {
-		body, _ := os.ReadFile(filepath.Join(lab, "state", sink))
-		for line := range strings.Lines(string(body)) {
-			var m taken
-			if json.Unmarshal([]byte(line), &m) == nil && m.To == to && strings.Contains(m.Subject, subject) {
-				found = m
-				return true
-			}
-		}
-		return false
-	}, func() string {
+	return awaited(sink, func(m taken) bool { return m.To == to && strings.Contains(m.Subject, subject) }, func() string {
 		return fmt.Sprintf("no message to %s with a subject containing %q was recorded in the state file %s within 2 minutes", to, subject, sink)
 	})
-	return found
 }
 
 // mailServer serves the stand-in for an SMTP server over STARTTLS, with a
@@ -353,12 +340,7 @@ func mailServer() {
 	server, err := smtptest.Start(":587", smtptest.StartTLS, mailHost)
 	must(err)
 	keep("mail-ca.pem", string(server.CA()))
-	for seen := 0; ; time.Sleep(200 * time.Millisecond) {
-		for _, m := range server.Messages()[seen:] {
-			took(smtpSink, m.To[0], m.Data)
-			seen++
-		}
-	}
+	follow(server.Messages, func(m smtptest.Message) { took(smtpSink, m.To[0], m.Data) })
 }
 
 // The lab's syslog collector: its host name, and the state file where it
@@ -376,6 +358,8 @@ func collector() {
 	server, err := syslogtest.Start(":6514", syslogtest.TLS, syslogHost)
 	must(err)
 	keep("syslog-ca.pem", string(server.CA()))
+	// As in follow, with a check of the rejected messages in every round,
+	// also in one in which no message arrived.
 	for seen := 0; ; time.Sleep(200 * time.Millisecond) {
 		for _, line := range server.Lines()[seen:] {
 			record(syslogSink, line)
@@ -388,21 +372,9 @@ func collector() {
 // logged waits for a line of the kiosk's log that the collector accepted
 // and that contains the given text, and returns it.
 func logged(words string) syslogtest.Line {
-	var found syslogtest.Line
-	eventually(2*time.Minute, func() bool {
-		body, _ := os.ReadFile(filepath.Join(lab, "state", syslogSink))
-		for text := range strings.Lines(string(body)) {
-			var line syslogtest.Line
-			if json.Unmarshal([]byte(text), &line) == nil && strings.Contains(line.Text, words) {
-				found = line
-				return true
-			}
-		}
-		return false
-	}, func() string {
+	return awaited(syslogSink, func(line syslogtest.Line) bool { return strings.Contains(line.Text, words) }, func() string {
 		return fmt.Sprintf("no log line containing %s reached the syslog collector within 2 minutes", words)
 	})
-	return found
 }
 
 // forwarded tests log forwarding: it is configured on the Auditing page,
@@ -448,19 +420,7 @@ const (
 // written waits for a write to the visitor log list that matches fits, and
 // returns it.
 func written(what string, fits func(oidctest.Written) bool) oidctest.Written {
-	var found oidctest.Written
-	eventually(2*time.Minute, func() bool {
-		body, _ := os.ReadFile(filepath.Join(lab, "state", listSink))
-		for line := range strings.Lines(string(body)) {
-			var w oidctest.Written
-			if json.Unmarshal([]byte(line), &w) == nil && fits(w) {
-				found = w
-				return true
-			}
-		}
-		return false
-	}, func() string { return "timed out after 2 minutes waiting for a write to the SharePoint list: " + what })
-	return found
+	return awaited(listSink, fits, func() string { return "timed out after 2 minutes waiting for a write to the SharePoint list: " + what })
 }
 
 // browser is one device: an admin's browser, which follows redirects, or a
