@@ -345,10 +345,20 @@ const stillOpen = `
 // openBefore scans all of a site's visits. openSince scans only the visits
 // that have an event after a given sequence number: it starts from those
 // events, so its cost grows only with their number.
+//
+// openNext is for a midnight other than the one the site was last scanned
+// for. A visit that was checked in before that earlier midnight is open only
+// if it has had an event since the scan, so openNext reads the visits of
+// openSince and the visits checked in at or after the earlier midnight,
+// which are one day of the site's check-ins.
 const (
 	openBefore = `SELECT c.visit_id FROM event c` + stillOpen + ` ORDER BY c.seq`
 	openSince  = `SELECT c.visit_id FROM event n
 	CROSS JOIN event c ON c.visit_id = n.visit_id` + stillOpen + ` AND n.seq > ? GROUP BY c.seq`
+	openNext = `SELECT visit_id FROM (
+	SELECT c.seq AS seq, c.visit_id AS visit_id FROM event c` + stillOpen + ` AND c.at >= ?
+	UNION SELECT c.seq, c.visit_id FROM event n
+	CROSS JOIN event c ON c.visit_id = n.visit_id` + stillOpen + ` AND n.seq > ?) ORDER BY seq`
 )
 
 // swept records how far a site's visits were scanned for the midnight
@@ -364,9 +374,11 @@ type swept struct {
 // day late, it closes what is still open and nothing else.
 //
 // It runs every minute, so it queries the read pool and takes the single
-// write connection only when there is a visit to close. Once it has scanned
-// all of a site's visits for a given midnight, it scans only the visits that
-// have had an event since then: no other visit can have reopened.
+// write connection only when there is a visit to close. Only the first scan
+// of a site after a start reads all of its visits. A later scan for the same
+// midnight reads the visits that have had an event since the last scan: no
+// other visit can have reopened. A scan for another midnight reads those
+// and the visits checked in since the midnight of the last scan.
 func (s *Store) AutoClose(ctx context.Context, site string, before, now time.Time) (int, error) {
 	var head int64
 	if err := s.read.QueryRowContext(ctx, "SELECT COALESCE(MAX(seq), 0) FROM event").Scan(&head); err != nil {
@@ -376,10 +388,13 @@ func (s *Store) AutoClose(ctx context.Context, site string, before, now time.Tim
 	last, again := s.swept[site]
 	s.sweeping.Unlock()
 	query, args := openBefore, []any{site, formatTime(before)}
-	if again && last.before.Equal(before) {
-		if last.seq == head {
-			return 0, nil
-		}
+	switch {
+	case !again:
+	case !last.before.Equal(before):
+		query, args = openNext, []any{site, formatTime(before), formatTime(last.before), site, formatTime(before), last.seq}
+	case last.seq == head:
+		return 0, nil
+	default:
 		query, args = openSince, []any{site, formatTime(before), last.seq}
 	}
 	due, err := queryIDs(ctx, s.read, query, args...)

@@ -2,7 +2,9 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -393,5 +395,79 @@ func TestPurgeDoesNotCacheAnAnswerThatACheckInOutran(t *testing.T) {
 	// The next run reads again, and caches what it reads.
 	if _, err := f.Purge(ctx, t0.Add(-2*day), t0); err != nil || f.kept != formatTime(t0.Add(-day)) {
 		t.Errorf("the stored time of the oldest kept check-in after the next Purge: %q, error %v, want the earlier guest's", f.kept, err)
+	}
+}
+
+// At a site's next midnight the close does not read all of the site's
+// visits again. It closes the visits of the day between, and a visit from
+// before the last midnight that was reopened after the last scan. The same
+// holds for an earlier midnight, which a change of the site's time zone
+// gives.
+func TestAutoCloseForAnotherMidnightDoesNotReadEveryVisit(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	f := fit(t, s)
+	ctx := t.Context()
+	f.checkIn(t, 1, "Left Late", midnight.Add(-2*time.Hour))
+	out := midnight.Add(-5 * time.Second)
+	if err := f.CheckOut(ctx, f.kiosk, id(1), midnight.Add(-24*time.Hour), out); err != nil {
+		t.Fatal(err)
+	}
+	f.checkIn(t, 2, "Stayed Over", midnight.Add(-3*time.Hour))
+	if closed, err := f.AutoClose(ctx, "NYC", midnight, midnight); err != nil || closed != 1 {
+		t.Fatalf("AutoClose for the first midnight: closed %d, error %v, want 1 and no error", closed, err)
+	}
+	// The guest undoes the check-out after the scan, and no scan for that
+	// midnight follows.
+	if err := f.UndoCheckOut(ctx, f.kiosk, id(1), out.Add(8*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	f.checkIn(t, 3, "Stayed", midnight.Add(time.Hour))
+	f.checkIn(t, 4, "Left", midnight.Add(2*time.Hour))
+	if err := f.CheckOut(ctx, f.kiosk, id(4), midnight, midnight.Add(3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	whole := faults.Count(openBefore)
+	next := midnight.Add(24 * time.Hour)
+	if closed, err := f.AutoClose(ctx, "NYC", next, next); err != nil || closed != 2 {
+		t.Fatalf("AutoClose for the next midnight: closed %d, error %v, want 2 and no error", closed, err)
+	}
+	states := func() string {
+		t.Helper()
+		var b strings.Builder
+		for n := 1; n <= 6; n++ {
+			v, err := f.Visit(ctx, id(n))
+			if errors.Is(err, ErrNotFound) {
+				break
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			fmt.Fprintf(&b, "%d %s; ", n, v.State)
+		}
+		return b.String()
+	}
+	if got, want := states(), "1 closed by the system; 2 closed by the system; 3 closed by the system; 4 checked out; "; got != want {
+		t.Errorf("the visits after the next midnight: %s, want %s", got, want)
+	}
+
+	// The site's midnight is set back by an hour. A guest whose check-in is
+	// recorded with a time before it is closed, and one after it is not.
+	f.checkIn(t, 5, "Before", next.Add(-2*time.Hour))
+	f.checkIn(t, 6, "After", next.Add(-30*time.Minute))
+	earlier := next.Add(-time.Hour)
+	if closed, err := f.AutoClose(ctx, "NYC", earlier, next.Add(time.Minute)); err != nil || closed != 1 {
+		t.Fatalf("AutoClose for an earlier midnight: closed %d, error %v, want 1 and no error", closed, err)
+	}
+	if got, want := states(), "1 closed by the system; 2 closed by the system; 3 closed by the system; 4 checked out; 5 closed by the system; 6 open; "; got != want {
+		t.Errorf("the visits after the earlier midnight: %s, want %s", got, want)
+	}
+	var closes int
+	if err := f.read.QueryRow("SELECT COUNT(*) FROM event WHERE type = 'auto_close'").Scan(&closes); err != nil || closes != 4 {
+		t.Errorf("auto-close events: %d, error %v, want 4 and no error: no visit is closed twice", closes, err)
+	}
+	if n := whole(); n != 0 {
+		t.Errorf("the scans for the two later midnights read all of the site's visits %d times, want 0", n)
 	}
 }

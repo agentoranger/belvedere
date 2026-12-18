@@ -1032,8 +1032,9 @@ func TestAutoCloseClosesVisitReopenedAfterScan(t *testing.T) {
 	if closed, err := f.AutoClose(ctx, "NYC", midnight, midnight.Add(2*time.Minute)); err != nil || closed != 0 {
 		t.Fatalf("third AutoClose for the same midnight: closed %d, error %v, want 0 and no error", closed, err)
 	}
-	// For the next midnight the site is scanned in full again: the visit that
-	// the last scan already saw is closed, and so is the one after it.
+	// For the next midnight the scan reads the check-ins since this one: the
+	// visit that the last scan already saw is closed, and so is the one after
+	// it.
 	f.checkIn(t, 2, "Stayed", midnight.Add(time.Hour))
 	next := midnight.Add(24 * time.Hour)
 	if closed, err := f.AutoClose(ctx, "NYC", next, next); err != nil || closed != 2 {
@@ -1138,7 +1139,14 @@ func TestPerMinuteQueriesDoNotScanWholeRecord(t *testing.T) {
 	if !strings.Contains(got, "SEARCH n USING INTEGER PRIMARY KEY (rowid>?)") || !strings.Contains(got, "SEARCH c USING INDEX event_check_in (visit_id=?)") {
 		t.Errorf("the query plan of openSince does not start from the events written since the last scan:\n%s", got)
 	}
+	// For another midnight it also reads the site's check-ins since the
+	// midnight of the last scan, and not the site's older ones.
+	next := plan(openNext, "NYC", formatTime(t0), formatTime(t0.Add(-24*time.Hour)), "NYC", formatTime(t0), 0)
+	if !strings.Contains(next, "SEARCH c USING INDEX event_check_in_at (site=? AND at>? AND at<?)") || !strings.Contains(next, "SEARCH n USING INTEGER PRIMARY KEY (rowid>?)") || strings.Contains(next, "SCAN c") || strings.Contains(next, "SCAN n") {
+		t.Errorf("the query plan of openNext does not start from the check-ins since the last midnight and from the events written since the last scan:\n%s", next)
+	}
 	t.Logf("query plan of purgeDue:\n%squery plan of openSince:\n%s", plan(purgeDue, formatTime(t0), purgeAtOnce), got)
+	t.Logf("query plan of openNext:\n%s", next)
 }
 
 // A search by date reads only the check-ins in its date range, with or
