@@ -462,9 +462,14 @@ story_day() {
   # Text that is not a certificate, a link out of the folder, and a pipe that
   # would block a reader forever: each placed in the only file from which
   # root accepts an offer.
+  # The root job takes an offer only together with a request that it has
+  # not answered, so each offer is announced as the service announces one:
+  # the request gets the next serial after the offer is written.
+  announce='awk "/\"serial\":/ { sub(/[0-9]+/, \$2 + 1) } { print }" request.json >request.json.new'
+  announce="$announce && mv request.json.new request.json"
   for offer in 'echo not-a-certificate >offer.pem' 'ln -s /etc/shadow offer.pem' 'mkfifo offer.pem'; do
     in_kiosk 'rm -f /var/lib/visitor-update/system.json'
-    in_kiosk "su -s /bin/sh visitor -c 'cd /var/lib/visitor/system && $offer'"
+    in_kiosk "su -s /bin/sh visitor -c 'cd /var/lib/visitor/system && $offer && $announce'"
     kiosk_until 20 '! [ -e /var/lib/visitor/system/offer.pem ] && ! [ -L /var/lib/visitor/system/offer.pem ]' ||
       fail "the root job did not remove the offered file from the data directory ($offer)"
     kiosk_until 20 "grep -q 'Failed to apply the certificate' /var/lib/visitor-update/system.json 2>/dev/null" ||
