@@ -31,9 +31,11 @@ import (
 	"github.com/agentoranger/belvedere/internal/system"
 )
 
-// Not parallel: the page's timers are shortened, and a busy machine would
-// leave the test too little time to act within them.
+// The page's timers are shortened, and the shortest still leave the test
+// time to act within them while the package's other tests use every core,
+// so it runs beside them.
 func TestStaffPagesInABrowser(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	// looks counts the requests that the browser marks as script requests.
@@ -347,9 +349,10 @@ func TestStaffPagesInABrowser(t *testing.T) {
 
 // Two buttons side by side are the same distance apart on every page,
 // whether they are a form's own buttons, a card's actions or a Save bar.
-// Not parallel: the handler tests run in parallel, after this test, and a
-// page that loads late on a busy machine would fail it for nothing.
+// Each page has five seconds to load, which is enough beside the package's
+// other tests, so it runs beside them.
 func TestButtonsSideBySideHaveOneGapInABrowser(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	server := httptest.NewTLSServer(f.handler)
@@ -389,9 +392,10 @@ func TestButtonsSideBySideHaveOneGapInABrowser(t *testing.T) {
 // its value. Fields side by side stand on one line with their labels. Sign
 // out is inside the window, and a field that takes the focus is not behind
 // the Save bar.
-// Not parallel: the handler tests run in parallel, after this test, and a
-// page that loads late on a busy machine would fail it for nothing.
+// Each page has five seconds to load, which is enough beside the package's
+// other tests, so it runs beside them.
 func TestStaffPagesFitTheirWindowInABrowser(t *testing.T) {
+	t.Parallel()
 	f := setup(t)
 	f.local("jo.host", store.RoleHost, "NYC")
 	f.checkIn(1, "Ada Guest", "Example Works", f.now.Add(-time.Hour))
