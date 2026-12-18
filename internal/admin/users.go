@@ -133,10 +133,15 @@ func (h *Handler) usersData(r *http.Request, self store.User) (usersPage, error)
 
 // matches reports whether a user's name, one of their sign-in names, or
 // their email address contains the search text. The match ignores case,
-// and an empty search matches everyone.
+// and an empty search matches everyone. Only a local account's subject is a
+// sign-in name. A directory account's subject is the directory's own
+// identifier, which no page shows, so a search finds nobody by it.
 func matches(u store.User, find string) bool {
 	find = strings.ToLower(find)
-	fields := []string{u.Name, u.Subject, u.Mail}
+	fields := []string{u.Name, u.Mail}
+	if u.Source == store.SourceLocal {
+		fields = append(fields, u.Subject)
+	}
 	for _, id := range u.Identities {
 		fields = append(fields, id.SignIn, id.UPN)
 	}

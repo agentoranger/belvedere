@@ -1024,8 +1024,15 @@ func TestUsersPageSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	grace := f.local("grace", store.RoleHost)
+	// A directory account's subject is the directory's identifier, which the
+	// page does not show. A search for a piece of it finds nobody, and the
+	// account is still found by its name and its sign-in name.
+	const subject = "0a1b2c3d4e5f60718293a4b5c6d7e8f9"
+	if _, _, err := f.store.SeeSourceUser(t.Context(), store.SourceLDAP, subject, store.Listed{Name: "Tony Quill", SignIn: "tquill", Role: store.RoleHost}, f.now); err != nil {
+		t.Fatal(err)
+	}
 	rows := func(page string) int { return strings.Count(page, `data-now>`) }
-	for find, want := range map[string]int{"": 4, "HEDY": 1, "lamarr@": 1, "grace": 1, "nobody at all": 0} {
+	for find, want := range map[string]int{"": 5, "HEDY": 1, "lamarr@": 1, "grace": 1, "nobody at all": 0, "Quill": 1, "tquill": 1, "0a1b2c3d": 0, subject: 0} {
 		page := f.request("GET", "/admin/users?"+url.Values{"q": {find}}.Encode(), session, nil).Body.String()
 		if rows(page) != want {
 			t.Errorf("a search for %q lists %d accounts, want %d", find, rows(page), want)
