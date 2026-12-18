@@ -259,8 +259,10 @@ func (r Request) Clean() (Request, error) {
 	if r.Updates, err = r.Updates.Clean(); err != nil {
 		return r, err
 	}
+	// No page sends such a request. The root job reports it, after "Failed to
+	// read the request: ", as it reports a file that is no request.
 	if r.Version < 0 || r.Version > Format || r.Serial < 0 || r.UpdateNow < 0 || r.UpdateNow > r.Serial || r.Check < 0 || r.Check > r.Serial {
-		return r, Problem("Invalid request file: serial numbers are out of order.")
+		return r, Problem("the serial numbers in the request file are out of order.")
 	}
 	return r, nil
 }
@@ -362,10 +364,10 @@ func ReadRequest(text []byte) (Request, error) {
 	decoder := json.NewDecoder(bytes.NewReader(text))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&request); err != nil {
-		return Request{}, Problem("Invalid request file.")
+		return Request{}, Problem("the request file is not valid.")
 	}
 	if _, err := decoder.Token(); err != io.EOF {
-		return Request{}, Problem("Invalid request file.")
+		return Request{}, Problem("the request file is not valid.")
 	}
 	return request.Clean()
 }

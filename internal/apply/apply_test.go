@@ -314,7 +314,7 @@ func TestOfferedCertificateIsValidatedInstalledAndRemoved(t *testing.T) {
 		"expired on":                       {string(oldCert), string(oldKey)},
 		"Expected one certificate":         {"caddy_opts=--config /etc/shadow\n", string(key)},
 		"certificate with its private key": {string(certificate), ""},
-		"too large":                        {strings.Repeat("A", system.MaxFile+1), string(key)},
+		"exceeds the maximum size of 1 MB": {strings.Repeat("A", system.MaxFile+1), string(key)},
 		"Failed to apply the certificate":  {string(certificate) + "\nabort\n}\n{\n", string(otherKey)},
 	} {
 		b.write(offered(system.Offered), pair[0]+pair[1])
@@ -485,8 +485,8 @@ func TestRunDoesNotFollowLinksInServiceFolder(t *testing.T) {
 		t.Errorf("status after a named pipe in place of the offered file: %+v; want the pipe removed and a problem that contains \"Failed to apply the certificate\"", b.desk.Status())
 	}
 	// The pipe is rejected for what it is, and nothing is read from it.
-	if problem := b.desk.Status().Problem; !strings.Contains(problem, "not a file") {
-		t.Errorf("the problem in the status after a named pipe in place of the offered file is %q, want one that contains \"not a file\"", problem)
+	if problem := b.desk.Status().Problem; !strings.HasSuffix(problem, ": it is not a regular file.") {
+		t.Errorf("the problem in the status after a named pipe in place of the offered file is %q, want one that ends with \": it is not a regular file.\"", problem)
 	}
 
 	// A symbolic link instead of the folder: root deletes nothing through
@@ -638,8 +638,8 @@ func TestRequestFileSizeLimit(t *testing.T) {
 	}
 	b.write(path, request+strings.Repeat("\n", system.MaxFile+1-len(request)))
 	b.run(noon.Add(2 * time.Minute))
-	if status := b.desk.Status(); !strings.Contains(status.Problem, "too large") {
-		t.Errorf("status after a request file of system.MaxFile+1 bytes: %+v, want a problem that contains \"too large\"", status)
+	if status := b.desk.Status(); !strings.Contains(status.Problem, "Failed to read the request: the file exceeds the maximum size of 1 MB.") {
+		t.Errorf("status after a request file of system.MaxFile+1 bytes: %+v, want the problem that the file exceeds the maximum size of 1 MB", status)
 	}
 }
 
@@ -703,8 +703,8 @@ func TestNextRequestAppliesAfterUnreadableRequest(t *testing.T) {
 	chosen := b.config()
 	path := filepath.Join(b.paths.Data, system.Folder, system.RequestFile)
 	b.write(path, "not a request\n")
-	if ran := b.run(noon.Add(2 * time.Minute)); ran != "" || b.config() != chosen || !strings.HasPrefix(b.desk.Status().Problem, "Failed to read the request: ") {
-		t.Errorf("an unreadable request: ran %q, status %+v; want no program, the Caddyfile unchanged and a problem that starts with \"Failed to read the request: \"", ran, b.desk.Status())
+	if ran := b.run(noon.Add(2 * time.Minute)); ran != "" || b.config() != chosen || b.desk.Status().Problem != "Failed to read the request: the request file is not valid." {
+		t.Errorf("an unreadable request: ran %q, status %+v; want no program, the Caddyfile unchanged and the problem \"Failed to read the request: the request file is not valid.\"", ran, b.desk.Status())
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)

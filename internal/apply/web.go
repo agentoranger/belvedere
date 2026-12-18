@@ -35,7 +35,7 @@ func taken(data *os.Root, offer []byte, unfit error, now time.Time) (*certs.Bund
 			return bundle, ""
 		}
 	}
-	return nil, "Failed to apply the certificate: " + unfit.Error()
+	return nil, "Failed to apply the certificate: " + reason(unfit)
 }
 
 // web applies the choices to the web server and installs the certificate, if
@@ -97,7 +97,7 @@ func change(ctx context.Context, p Paths, tools toolset, choices system.Web, bun
 		}
 	}
 	if err != nil {
-		return "Failed to write the files of the web server: " + err.Error(), nil
+		return "Failed to write the files of the web server: " + reason(err), nil
 	}
 	// Caddy validates the configuration as the user it runs as, which also
 	// proves that it can read the key.
@@ -111,7 +111,7 @@ func change(ctx context.Context, p Paths, tools toolset, choices system.Web, bun
 		host, named = choices.Names[0], choices.Names[0]
 	}
 	if err := put(filepath.Join(p.Web, hostFile), []byte(named+"\n"), 0o644, ""); err != nil {
-		return "Failed to write the files of the web server: " + err.Error(), nil
+		return "Failed to write the files of the web server: " + reason(err), nil
 	}
 	if _, err := tools.Run(ctx, "rc-service", "caddy", "restart"); err != nil {
 		return "", err

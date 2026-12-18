@@ -436,7 +436,7 @@ func (st *state) updateRun(p Paths, tools toolset, request system.Request, first
 func (st *state) answer(p Paths, request system.Request, unstarted error, now time.Time) error {
 	status := system.Status{Serial: request.Serial, At: now, Problem: st.Problem, Zone: zoneName(), Started: st.Started, Repository: repository(p.Repository), Caddy: st.Caddy}
 	if unstarted != nil && status.Problem == "" {
-		status.Problem = "Failed to start the update: " + unstarted.Error() + "."
+		status.Problem = "Failed to start the update: " + reason(unstarted)
 	}
 	text, err := json.MarshalIndent(status, "", "\t")
 	if err != nil {
@@ -473,9 +473,16 @@ func readRequest(data *os.Root) (request system.Request, asked bool, problem str
 		return system.Request{}, true, err.Error()
 	}
 	if err != nil {
-		return system.Defaults(), true, "Failed to read the request: " + err.Error()
+		return system.Defaults(), true, "Failed to read the request: " + reason(err)
 	}
 	return request, true, ""
+}
+
+// reason returns an error's text as the end of the sentence that a page
+// shows after "Failed to ...: ". A problem is worded that way already; the
+// error of a program or of the system gets its full stop.
+func reason(err error) string {
+	return strings.TrimSuffix(err.Error(), ".") + "."
 }
 
 // lockFile acquires a file's lock, or fails immediately if another process
@@ -497,11 +504,11 @@ func handed(data *os.Root, name string) ([]byte, error) {
 	}
 	defer file.Close()
 	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
-		return nil, errors.New("not a file")
+		return nil, errors.New("it is not a regular file")
 	}
 	text, err := io.ReadAll(io.LimitReader(file, system.MaxFile+1))
 	if err == nil && len(text) > system.MaxFile {
-		err = errors.New("too large")
+		err = fmt.Errorf("the file exceeds the maximum size of %d MB", system.MaxFile>>20)
 	}
 	return text, err
 }
