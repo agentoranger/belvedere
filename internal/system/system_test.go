@@ -348,6 +348,7 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 	for text, want := range map[string]int64{
 		"": 0, "request 7": 7, "request 7\nrest": 7, "request 12\n-----BEGIN CERTIFICATE-----\n": 12,
 		"-----BEGIN CERTIFICATE-----\n": 0, "request \n": 0, "request -3\n": 0, "request 7 \n": 0, "Request 7\n": 0, " request 7\n": 0,
+		"7\n": 0, "request +7\n": 0, "request 99999999999999999999\n": 0, "request 9223372036854775807\n": 9223372036854775807,
 	} {
 		if got := Announced([]byte(text)); got != want {
 			t.Errorf("Announced(%q) = %d, want %d", text, got, want)

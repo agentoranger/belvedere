@@ -622,11 +622,11 @@ const announces = "request "
 func Announced(offer []byte) int64 {
 	line, _, _ := bytes.Cut(offer, []byte("\n"))
 	text, named := strings.CutPrefix(string(line), announces)
-	serial, err := strconv.ParseInt(text, 10, 64)
-	if !named || err != nil || serial < 0 {
+	serial, err := strconv.ParseUint(text, 10, 63)
+	if !named || err != nil {
 		return 0
 	}
-	return serial
+	return int64(serial)
 }
 
 // Pending returns the signing request that is waiting for the CA's
