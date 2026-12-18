@@ -352,8 +352,7 @@ func suggested(typed map[string]string, tidy func(string) string) map[string]str
 // or 389 when plain LDAP is selected.
 func (s Settings) tidy() Settings {
 	for _, field := range []*string{
-		&s.OIDC.AdminGroup, &s.OIDC.HostGroup,
-		&s.LDAP.Host, &s.LDAP.CA, &s.LDAP.BindDN, &s.LDAP.BaseDN, &s.LDAP.AdminGroup, &s.LDAP.HostGroup,
+		&s.LDAP.Host, &s.LDAP.Secondary, &s.LDAP.CA, &s.LDAP.BindDN, &s.LDAP.BaseDN, &s.LDAP.AdminGroup, &s.LDAP.HostGroup,
 	} {
 		*field = strings.TrimSpace(*field)
 	}

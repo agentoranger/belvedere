@@ -92,12 +92,12 @@ func TestSourcesStartOffAndPersistSavedSettings(t *testing.T) {
 	objects := map[string]string{"NYC": " " + strings.ToUpper(entraHosts) + " ", "STL": ""}
 	half := Settings{
 		OIDC: OIDC{AdminGroup: " " + strings.ToUpper(entraAdmins) + " ", HostGroup: "the Hosts", Suggest: objects},
-		LDAP: LDAP{Host: " dc1.example.com ", Plain: true, Suggest: typed},
+		LDAP: LDAP{Host: " dc1.example.com ", Secondary: " dc2.example.com ", Plain: true, Suggest: typed},
 	}
 	if err := s.Save(half, ""); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.Settings(); got.OIDC.AdminGroup != entraAdmins || got.OIDC.HostGroup != "the hosts" || got.LDAP.Host != "dc1.example.com" || got.LDAP.Port != PortLDAP {
+	if got := s.Settings(); got.OIDC.AdminGroup != entraAdmins || got.OIDC.HostGroup != "the hosts" || got.LDAP.Host != "dc1.example.com" || got.LDAP.Secondary != "dc2.example.com" || got.LDAP.Port != PortLDAP {
 		t.Errorf("the saved settings were not normalized: %+v; want trimmed values, lowercase groups and the plain LDAP port", got)
 	}
 	// A site without a group gets no entry, and the maps passed in are not
