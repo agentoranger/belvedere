@@ -308,7 +308,9 @@ func (f *fixture) program(_ context.Context, _, program string, args ...string) 
 	return nil, nil
 }
 
-// request sends one request as a browser on the admin pages would.
+// request sends one request as a browser on the admin pages would. The
+// response is written to a connection whose deadlines can be set, as those
+// of a real connection can.
 func (f *fixture) request(method, target string, cookies map[string]string, form url.Values, edit ...func(*http.Request)) *httptest.ResponseRecorder {
 	f.t.Helper()
 	var body *strings.Reader
@@ -328,9 +330,9 @@ func (f *fixture) request(method, target string, cookies map[string]string, form
 	for _, fn := range edit {
 		fn(r)
 	}
-	w := httptest.NewRecorder()
+	w := &patientWriter{ResponseRecorder: httptest.NewRecorder()}
 	f.handler.ServeHTTP(w, r)
-	return w
+	return w.ResponseRecorder
 }
 
 // part is one field of an upload form: a file, or text.

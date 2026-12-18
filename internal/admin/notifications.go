@@ -100,7 +100,7 @@ func (h *Handler) saveNotifications(w http.ResponseWriter, r *http.Request, user
 // the saved delivery method, and reports the result. The log records the
 // result and never the address.
 func (h *Handler) testNotifications(w http.ResponseWriter, r *http.Request, user store.User) {
-	bePatient(w)
+	bePatient(w, r)
 	page := h.notificationsData(r.Context(), h.mail.Settings())
 	page.To = strings.TrimSpace(r.PostFormValue("to"))
 	web.Note(r.Context(), slog.String("notifications", "test message"))
@@ -153,7 +153,7 @@ func inTeams(user store.User) string {
 // reports the result. It tests the registration's Teams app: whether it is
 // uploaded, installed for this user, and allowed.
 func (h *Handler) testTeams(w http.ResponseWriter, r *http.Request, user store.User) {
-	bePatient(w)
+	bePatient(w, r)
 	page := h.notificationsData(r.Context(), h.mail.Settings())
 	web.Note(r.Context(), slog.String("notifications", "test notification"))
 	person := inTeams(user)

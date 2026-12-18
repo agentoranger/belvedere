@@ -584,7 +584,7 @@ func (h *Handler) saveDatabase(w http.ResponseWriter, r *http.Request, user stor
 }
 
 func (h *Handler) maintainDatabase(w http.ResponseWriter, r *http.Request, user store.User) {
-	bePatient(w)
+	bePatient(w, r)
 	action := r.PostFormValue("action")
 	said, err := h.store.Maintain(r.Context(), action)
 	switch found, refused := wordsOf[store.Refused](err); {

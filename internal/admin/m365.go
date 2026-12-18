@@ -232,7 +232,7 @@ func (h *Handler) checkRegistration(w http.ResponseWriter, r *http.Request, user
 // makeProof generates the registration's certificate, or its replacement.
 // Generating the key takes a moment.
 func (h *Handler) makeProof(w http.ResponseWriter, r *http.Request, user store.User) {
-	bePatient(w)
+	bePatient(w, r)
 	web.Note(r.Context(), slog.String("m365", "certificate"))
 	if err := h.m365.MakeCertificate(); err != nil {
 		h.fail(w, r, err)

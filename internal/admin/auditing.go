@@ -76,7 +76,7 @@ func (h *Handler) auditingPage(w http.ResponseWriter, r *http.Request, user stor
 func (h *Handler) saveAuditing(w http.ResponseWriter, r *http.Request, user store.User) {
 	// A list that is new to this installation is looked up in Microsoft 365
 	// before anything is saved.
-	bePatient(w)
+	bePatient(w, r)
 	was := h.audit.Settings()
 	settings := audit.Settings{
 		Syslog:     audit.Syslog{Way: formValue(r, "syslog_way"), Host: formValue(r, "syslog_host"), CA: formValue(r, "syslog_ca")},
@@ -109,7 +109,7 @@ func (h *Handler) saveAuditing(w http.ResponseWriter, r *http.Request, user stor
 // findList looks up the visitor log's list in Microsoft 365 again and
 // reports the result.
 func (h *Handler) findList(w http.ResponseWriter, r *http.Request, user store.User) {
-	bePatient(w)
+	bePatient(w, r)
 	web.Note(r.Context(), slog.String("auditing", "find the list"))
 	err := h.audit.Find(r.Context())
 	if problem, ok := wordsOf[audit.Problem](err); ok {

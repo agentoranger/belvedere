@@ -29,13 +29,15 @@ const (
 const patient = 5 * time.Minute
 
 // bePatient extends the deadlines of the current request. They are
-// connection deadlines, so they use the real clock. A writer whose
-// deadlines cannot be set is a test's recorder.
-func bePatient(w http.ResponseWriter) {
+// connection deadlines, so they use the real clock. A connection whose
+// deadlines cannot be set keeps the server's short ones, which cut a long
+// transfer off, so the request's log line then says why.
+func bePatient(w http.ResponseWriter, r *http.Request) {
 	c := http.NewResponseController(w)
 	until := time.Now().Add(patient)
-	_ = c.SetReadDeadline(until)
-	_ = c.SetWriteDeadline(until)
+	if err := errors.Join(c.SetReadDeadline(until), c.SetWriteDeadline(until)); err != nil {
+		web.Note(r.Context(), slog.String("deadline_error", err.Error()))
+	}
 }
 
 // lastBackup is the result of the last backup, formatted for the page.
@@ -125,7 +127,7 @@ func (h *Handler) saveBackup(w http.ResponseWriter, r *http.Request, user store.
 // runBackup handles Back up now. It runs the same job as the schedule,
 // and is also how a new destination is tested.
 func (h *Handler) runBackup(w http.ResponseWriter, r *http.Request, user store.User) {
-	bePatient(w)
+	bePatient(w, r)
 	err := h.backup.Run(r.Context(), h.now())
 	h.alerts.Set(web.BackupFailed, h.backup.Failed())
 	switch {
@@ -144,7 +146,7 @@ func (h *Handler) downloadBackup(w http.ResponseWriter, r *http.Request, user st
 	if h.elsewhere(w, r, user) {
 		return
 	}
-	bePatient(w)
+	bePatient(w, r)
 	file, err := h.backup.Download(r.Context())
 	if err != nil {
 		h.fail(w, r, err)
@@ -174,7 +176,7 @@ func (h *Handler) confirmed(r *http.Request, typed string) bool {
 // restore accepts an uploaded snapshot. The store checks and stages it;
 // the database is replaced at the restart that restore triggers.
 func (h *Handler) restore(w http.ResponseWriter, r *http.Request, user store.User) {
-	bePatient(w)
+	bePatient(w, r)
 	form, err := newUpload(r)
 	if err != nil {
 		h.reject(w, r, "backup", user, h.backupData(r), "Failed to read the upload. Try again.")

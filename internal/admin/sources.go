@@ -98,7 +98,7 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 		h.respond(w, r, code, "sources", user, h.sourcesData(h.sources.Settings()), said)
 		return
 	}
-	bePatient(w)
+	bePatient(w, r)
 	ctx := r.Context()
 	settings := auth.Settings{
 		RequireFactor: formValue(r, "factor") != "",
@@ -191,7 +191,7 @@ func (h *Handler) syncDirectory(w http.ResponseWriter, r *http.Request) (int, st
 	if len(h.directories()) == 0 {
 		return http.StatusConflict, "No directory is enabled."
 	}
-	bePatient(w)
+	bePatient(w, r)
 	web.Note(r.Context(), slog.String("sources", "sync"))
 	said, answered := h.directorySaid(r.Context())
 	if !answered {

@@ -92,7 +92,7 @@ func (h *Handler) saveWelcome(w http.ResponseWriter, r *http.Request, user store
 // before the file. The file is streamed directly into the media library,
 // which checks its type before it stores it.
 func (h *Handler) uploadMedia(w http.ResponseWriter, r *http.Request, user store.User) {
-	bePatient(w)
+	bePatient(w, r)
 	form, err := newUpload(r)
 	if err != nil {
 		h.appearanceChanged(w, r, user, settings.Problem("Failed to read the upload. Try again."), "", "")
@@ -125,7 +125,7 @@ const BackgroundPath = "/admin/appearance/background"
 // holds the choice, followed by a file field. If a file was selected, it
 // is stored and becomes the background. Otherwise the choice is saved.
 func (h *Handler) saveBackground(w http.ResponseWriter, r *http.Request, user store.User) {
-	bePatient(w)
+	bePatient(w, r)
 	form, err := newUpload(r)
 	if err != nil {
 		h.appearanceChanged(w, r, user, settings.Problem("Failed to read the upload. Try again."), "", "")

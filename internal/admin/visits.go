@@ -298,7 +298,7 @@ func (h *Handler) export(w http.ResponseWriter, r *http.Request, user store.User
 		return
 	}
 	// Sending years of visits takes longer than a page's deadline allows.
-	bePatient(w)
+	bePatient(w, r)
 	s, f, err := h.filter(r, user)
 	if err != nil {
 		declined(r, "Invalid search: "+err.Error()+".")

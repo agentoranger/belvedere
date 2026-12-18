@@ -161,7 +161,7 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 		case !allowed():
 			problem = tooMany
 		default:
-			if problem, _ = h.confirm(r, user); problem != "" {
+			if problem, err = h.confirm(r, user); problem != "" || err != nil {
 				break
 			}
 			var stored string

@@ -24,7 +24,7 @@ import (
 
 // patientWriter is a response writer whose connection deadlines can be set,
 // as those of a real connection can. It records the deadlines a handler
-// sets. The recorder that the other tests use cannot have any.
+// sets. A plain recorder cannot have any.
 type patientWriter struct {
 	*httptest.ResponseRecorder
 	read, write time.Time
@@ -101,6 +101,23 @@ func TestSlowRoutesExtendDeadlines(t *testing.T) {
 	}
 	if w := f.patiently("GET", "/admin/visits", session, nil); w.Code != http.StatusOK || !w.read.IsZero() || !w.write.IsZero() {
 		t.Errorf("GET /admin/visits: status %d, read deadline %v, write deadline %v; want 200 and no deadline set by the route", w.Code, w.read, w.write)
+	}
+	// A connection whose deadlines cannot be set keeps the short ones, which
+	// would cut the transfer off without a trace. The log line says so.
+	const unset = `"deadline_error":"`
+	if strings.Contains(f.logs.String(), unset) {
+		t.Errorf("the log reports deadlines that could not be set, on connections that accept them: %s", f.logs)
+	}
+	r := httptest.NewRequest("GET", origin+"/admin/export.csv", nil)
+	r.Header.Set("Sec-Fetch-Site", "same-origin")
+	for name, value := range session {
+		r.AddCookie(&http.Cookie{Name: name, Value: value})
+	}
+	before := f.logs.Len()
+	w := httptest.NewRecorder()
+	f.handler.ServeHTTP(w, r)
+	if logged := f.logs.String()[before:]; w.Code != http.StatusOK || !strings.Contains(logged, unset) {
+		t.Errorf("GET /admin/export.csv on a connection without deadlines: status %d, want 200 and a \"deadline_error\" field in its log line: %s", w.Code, logged)
 	}
 }
 
