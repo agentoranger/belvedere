@@ -40,12 +40,11 @@ type Problem string
 
 func (p Problem) Error() string { return string(p) }
 
-// dayLayout and timeLayout are the two formats in which the staff pages
-// show a date and a time (dateLayout and timeLayout in internal/admin,
-// which a test there compares with the notes written here). A date in a
-// note or a Problem is written in the time zone of the time that the
-// caller passes as now, which is the zone its page shows times in: a
-// notice and the page under it then name the same day for a certificate.
+// dayLayout and timeLayout are the formats in which the staff pages show a
+// date and a time. They match dateLayout and timeLayout in internal/admin,
+// and a test there compares the two. A note or a Problem writes a date in
+// the time zone of now, which is the zone the caller's page shows times in,
+// so a notice and the page under it name the same day.
 const (
 	dayLayout  = "Jan 2, 2006"
 	timeLayout = dayLayout + ", 3:04:05 PM MST"
@@ -56,10 +55,10 @@ const (
 	MaxFile  = 256 << 10
 	maxCerts = 32
 	// minRSABits is the minimum RSA key size. The only other key accepted
-	// is ECDSA on P-256 or P-384. The web server would start with an
-	// Ed25519 key or a key on P-521 as well, but no Chromium browser
-	// accepts either in a handshake: the tablets and the staff pages
-	// would be cut off, the page that replaces the certificate with them.
+	// is ECDSA on P-256 or P-384. The web server would also start with an
+	// Ed25519 key or a key on P-521, but no Chromium browser accepts either
+	// in a handshake. The tablets and the staff pages would be cut off,
+	// including the page that replaces the certificate.
 	minRSABits = 2048
 	// Expiring is how close to its expiry a certificate must be before the
 	// pages warn about it. The update run uses the same threshold for its
@@ -164,8 +163,8 @@ var errNoMatch = Problem("The private key does not match any of the certificates
 // certificates into its chain.
 func assemble(all found, now time.Time) (*Bundle, []string, error) {
 	var notes []string
-	// Several keys are an error, unless all but one match no certificate,
-	// which no export produces. Report the error.
+	// A key that matches no certificate is ignored. Keys that match two
+	// different certificates are an error.
 	b := &Bundle{}
 	for _, key := range all.keys {
 		for _, cert := range all.certs {
@@ -680,8 +679,9 @@ func Credential(now time.Time) (*Bundle, error) {
 }
 
 // vouch generates a key of the given type and uses it to self-sign the
-// certificate for that key. The certificate is valid from one hour ago, to
-// allow for a client clock that runs behind, for two years.
+// certificate for that key. The certificate is valid for two years. Its
+// validity starts one hour ago, to allow for a client clock that runs
+// behind.
 func vouch(kind string, template *x509.Certificate, now time.Time) (*Bundle, error) {
 	key, err := newKey(kind)
 	if err != nil {

@@ -72,10 +72,9 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	return openFile(ctx, path, true)
 }
 
-// OpenWith is Open through another driver of database/sql. Only tests call
-// it. A test passes a driver of internal/storetest, which wraps the SQLite
-// driver and fails a statement that the test chooses, to see what the
-// service does when the database fails.
+// OpenWith is Open through another database/sql driver. Only tests call it,
+// with a driver of internal/storetest that fails the statements a test
+// chooses.
 func OpenWith(ctx context.Context, path, driver string) (*Store, error) {
 	return openWith(ctx, driver, path, true)
 }

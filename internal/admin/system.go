@@ -62,10 +62,9 @@ func (h *Handler) answer() answer {
 	return a
 }
 
-// reload makes a browser without JavaScript reload the page every two
-// seconds while a change waits for the root job. With JavaScript the page
-// updates itself. The page does not mention the wait, because the notice
-// of the action that requested the change already did.
+// reload has the page reload every two seconds while a change waits for
+// the root job. The page does not mention the wait, because the notice of
+// the action that requested the change already did.
 func (a answer) reload() int {
 	if a.Waiting {
 		return 2
@@ -132,9 +131,9 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 		refuse(problem)
 		return
 	}
-	// Prevent an Administrator from locking themselves out: the list is
-	// accepted only from a browser that opened this page under one of its
-	// names.
+	// The list is accepted only from a browser that opened this page under
+	// one of its names, so that an Administrator cannot lock themselves
+	// out.
 	if clean.Restrict && !slices.Contains(clean.Names, hostOf(r)) {
 		refuse("Failed to save the settings: this page was opened as " + hostOf(r) + ", which is not a listed hostname. Add " +
 			hostOf(r) + " to the list, or open this page under a listed hostname.")
@@ -314,7 +313,6 @@ func names(r *http.Request) []string {
 	return strings.FieldsFunc(r.PostFormValue("names"), func(c rune) bool { return c == ',' || c == ';' || c == ' ' || c == '\n' || c == '\r' || c == '\t' })
 }
 
-// selfSign generates a self-signed certificate for the given names.
 func (h *Handler) selfSign(w http.ResponseWriter, r *http.Request, user store.User) {
 	bundle, err := certs.SelfSigned(names(r), h.now())
 	if problem, ok := wordsOf[certs.Problem](err); ok {
@@ -413,7 +411,6 @@ type numberChoice struct {
 	On    bool
 }
 
-// minutesWords formats a number of minutes in plain words.
 func minutesWords(minutes int) string {
 	switch {
 	case minutes == 60:
@@ -442,8 +439,7 @@ func (h *Handler) updatesData(updates system.Updates) updatesPage {
 	for value := range 24 {
 		page.Hours = append(page.Hours, numberChoice{Value: value, Label: time.Date(2000, 1, 1, value, 0, 0, 0, time.UTC).Format("3:04 PM"), On: value == updates.Hour})
 	}
-	// A release's changelog link points to its release page on GitHub,
-	// which contains the release's section of the changelog file.
+	// A release's page on GitHub holds its section of the changelog.
 	if tag, _, _ := strings.Cut(h.version, "-"); status.Repository != "" && strings.HasPrefix(tag, "v") {
 		page.Tag, page.Changelog = tag, status.Repository+"/releases/tag/"+tag
 	}
@@ -478,9 +474,7 @@ func (h *Handler) updatesData(updates system.Updates) updatesPage {
 	return page
 }
 
-// reload makes a browser without JavaScript reload the page every two
-// seconds while a run is in progress. With JavaScript the page updates
-// itself and keeps the reader's scroll position in the output.
+// reload has the page reload every two seconds while a run is in progress.
 func (p updatesPage) reload() int {
 	if p.Busy {
 		return 2
@@ -549,7 +543,7 @@ type databasePage struct {
 	Differs     bool
 	Caches      []int
 	Checkpoints []int
-	// Damage is the damage an integrity check found, shown on the page.
+	// Damage is what an integrity check found.
 	Damage string
 }
 

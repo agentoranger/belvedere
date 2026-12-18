@@ -17,8 +17,6 @@ import (
 	"github.com/go-ldap/ldap/v3"
 )
 
-// This file contains all of the service's LDAP code.
-
 const (
 	// ldapTimeout is the timeout for each operation with the directory.
 	ldapTimeout = 5 * time.Second
@@ -197,21 +195,19 @@ func person(entry *ldap.Entry) Person {
 	}
 }
 
-// Directory checks a name and a password against Active Directory. It binds
-// as the service account, finds exactly one enabled person whose
-// sAMAccountName or userPrincipalName equals the name, binds as that person
-// with the password, and then checks which of the two groups the person
-// belongs to, including nested groups. A member of both is an
-// Administrator. Once the name has matched one person, the returned
-// identity names that person also when the sign-in is refused: with
-// ErrRefused for a rejected password, with ErrLimited and with ErrNoRole.
-// The log of a guessing attack then says which account it was for. With
-// ErrRefused for a name that matched nobody, the identity is empty.
+// Directory checks a name and a password against Active Directory. It finds
+// the one enabled person whose sAMAccountName or userPrincipalName equals the
+// name, binds as that person, and reads which of the two groups the person
+// belongs to, nested groups included. A member of both is an Administrator.
 //
-// A person has two sign-in names, so attempts at one person's password are
-// counted per person found, not per name typed: try is called with the
-// person's subject before the password is sent, and if it returns false,
-// Directory returns ErrLimited.
+// A sign-in that is refused after the name matched one person still returns
+// that person's identity: with ErrRefused for a wrong password, with
+// ErrLimited and with ErrNoRole. The log of a guessing attack then names the
+// account. A name that matched nobody returns ErrRefused and no identity.
+//
+// A person has two sign-in names, so attempts are counted per person, not per
+// name typed. try is called with the person's subject before the password is
+// sent, and Directory returns ErrLimited if it returns false.
 func (s *Sources) Directory(ctx context.Context, name, password string, try func(subject string) bool) (Identity, error) {
 	l := s.Settings().LDAP
 	if !l.On {
@@ -226,8 +222,8 @@ func (s *Sources) Directory(ctx context.Context, name, password string, try func
 	if err != nil {
 		return Identity{}, err
 	}
-	// Closing the connection when the context ends aborts the LDAP
-	// operation if the service stops or the request is canceled.
+	// Closing the connection when the context ends aborts the operation in
+	// progress, when the service stops or the request is canceled.
 	defer context.AfterFunc(ctx, func() { conn.Close() })()
 	defer conn.Close()
 
@@ -284,17 +280,15 @@ func (s *Sources) Members(ctx context.Context, group string) ([]Person, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Closing the connection when the context ends aborts the LDAP
-	// operation if the service stops or the request is canceled.
+	// As in Directory, the end of the context closes the connection.
 	defer context.AfterFunc(ctx, func() { conn.Close() })()
 	defer conn.Close()
-	// The member search below matches nobody for a distinguished name that
-	// names nothing, and answers as it does for an empty group. A group that
-	// was renamed, moved or deleted would then empty its list without an
-	// error. So the group's own entry is read first, by its name and not
-	// under the Base DN, because a group may lie outside it. Only the answer
-	// that there is no such object is used: any other failure of this read
-	// is left to the member search, which then reports it.
+	// The member search answers a distinguished name that names nothing as
+	// it answers an empty group, so a group that was renamed, moved or
+	// deleted would empty its list without an error. The group's own entry
+	// is therefore read first, by its name, because a group may lie outside
+	// the Base DN. Only the answer that there is no such object is used
+	// here: the member search reports any other failure.
 	if _, _, err := search(conn, group, ldap.ScopeBaseObject, 1, "(objectClass=*)", "1.1"); ldap.IsErrorWithCode(err, ldap.LDAPResultNoSuchObject) {
 		return nil, ErrNoGroup
 	}

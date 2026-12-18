@@ -281,15 +281,15 @@ func New(o Options) (*Service, error) {
 		// service treats it as if no backup had been attempted.
 		s.last = Result{}
 	}
-	// An earlier release left the public key and the recorded host key with
-	// the mode that ssh gave them. A file whose mode cannot be changed does
+	// A public key or a recorded host key from an earlier release still has
+	// the mode that ssh gave it. A file whose mode cannot be changed does
 	// not prevent the lobby from opening.
 	for _, name := range []string{keyFile + ".pub", hostsFile} {
 		_ = s.own(name)
 	}
 
-	// Any other file in the snapshots folder was left behind by an
-	// interrupted run, so it is removed.
+	// A file in the snapshots folder that is not one of the seven snapshots
+	// was left behind by an interrupted run, so it is removed.
 	entries, err := fs.ReadDir(s.root.FS(), snapshots)
 	if err != nil {
 		return nil, fmt.Errorf("backup: %w", err)
@@ -378,7 +378,8 @@ func (s *Service) Notice() string {
 // Save validates and stores the settings. If password is not empty, it
 // replaces the stored password; otherwise the stored password is kept. A
 // password is stored only while the destination is SMB: a save with another
-// destination deletes it. forget deletes the recorded SSH host key, for a target that was rebuilt.
+// destination deletes it. forget deletes the recorded SSH host key, for a
+// target that was rebuilt.
 func (s *Service) Save(ctx context.Context, settings Settings, password string, forget bool) error {
 	s.saving.Lock()
 	defer s.saving.Unlock()
@@ -407,10 +408,9 @@ func (s *Service) Save(ctx context.Context, settings Settings, password string, 
 			return fmt.Errorf("backup: store the SMB credentials: %w", err)
 		}
 	} else {
-		// A password is stored only for the account that backups use. With
-		// another destination, which is also the only way to clear the SMB
-		// username, a stored one would stay on disk with nothing to remove
-		// it.
+		// Choosing another destination is the only way to stop using the SMB
+		// account, so a password left here would stay on disk with nothing
+		// to remove it.
 		if err := s.root.Remove(credsFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("backup: remove the SMB credentials: %w", err)
 		}

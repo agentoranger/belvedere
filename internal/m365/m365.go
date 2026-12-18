@@ -181,7 +181,6 @@ func (r *Refused) Error() string {
 	return fmt.Sprintf("Microsoft returned %d %s", r.Status, r.Code)
 }
 
-// credential is a key and its certificate.
 type credential struct {
 	key  crypto.Signer
 	cert *x509.Certificate
@@ -203,8 +202,7 @@ type Service struct {
 	client *http.Client
 	now    func() time.Time
 
-	// fault is the error that prevented loading the stored files at
-	// startup, or nil.
+	// fault is what Fault returns.
 	fault error
 
 	// saving is held while a registration file is written.

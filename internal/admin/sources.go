@@ -133,7 +133,6 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 	}
 	changed(r, "authentication")
 
-	// The save tests the sources and includes the results in its response.
 	// A source that did not respond makes the response an error, although
 	// the settings are saved.
 	page := h.sourcesData(h.sources.Settings())
@@ -153,10 +152,9 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 	h.reply(w, r, code, "sources", user, page, strings.Join(append(said, found...), "\n"))
 }
 
-// directorySaid runs the directory sync now, as the daily directory sync
-// does, and returns its results as text for a page, each of which the
-// notice shows on a line of its own. The second result reports whether
-// every directory responded.
+// directorySaid runs the directory sync now and returns its results as text
+// for a page, one line of the notice each. The second result reports
+// whether the sync finished without an error.
 func (h *Handler) directorySaid(ctx context.Context) ([]string, bool) {
 	read, err := h.ReadDirectory(ctx)
 	var said []string
@@ -188,8 +186,8 @@ func (h *Handler) directorySaid(ctx context.Context) ([]string, bool) {
 }
 
 // syncDirectory handles the Sync directories button of the Users page and
-// the Authentication page. It runs the daily directory sync now and
-// returns its results. Each page responds with itself.
+// the Authentication page. It returns the status code and the notice, and
+// each page responds with itself.
 func (h *Handler) syncDirectory(w http.ResponseWriter, r *http.Request) (int, string) {
 	if len(h.directories()) == 0 {
 		return http.StatusConflict, "No directory is enabled."
@@ -312,11 +310,10 @@ type SitePeople struct {
 	People int
 }
 
-// named applies the rule for every line a person types here, and the
-// limit on a name's length, to a name from a sign-in source. Directory
-// names were typed by someone too: a tablet suggests them, and a check-in
-// rejects a host name that breaks the rule. A name that cannot be
-// displayed is replaced by other.
+// named applies the rule for a typed line, and the limit on a name's
+// length, to a name from a sign-in source. A tablet suggests directory
+// names, and a check-in rejects a host name that breaks the rule. A name
+// that cannot be displayed is replaced by other.
 func named(name, other string) string {
 	name, ok := visit.Line(name)
 	if !ok || name == "" {
@@ -414,10 +411,9 @@ func (h *Handler) directories() []directory {
 }
 
 // people syncs the members of one directory's two sign-in groups into the
-// record and returns the counts. The accounts follow the two lists
-// together, so when either group cannot be read, no account is changed:
-// a list without one group's members would remove every prepared account
-// of that role, with its sites.
+// record and returns the counts. When either group cannot be read, no
+// account is changed: a list without one group's members would remove
+// every prepared account of that role, with its sites.
 func (h *Handler) people(ctx context.Context, d directory) (read SourceRead, joined, unlinked int, _ error) {
 	read = SourceRead{Source: d.source, Label: d.label, HostGroup: d.hosts != ""}
 	listed := map[string]store.Listed{}
@@ -448,19 +444,19 @@ func (h *Handler) people(ctx context.Context, d directory) (read SourceRead, joi
 	return read, joined, unlinked, err
 }
 
-// ReadDirectory runs the directory sync: it updates the record's data from
-// the directories. The members of each directory's two sign-in groups
-// become users before they first sign in, so that the Users page lists
-// everyone who can sign in and an Administrator can assign a Host's sites.
-// The members of each site's suggestion groups become that site's people,
-// whose names its tablet suggests. The scheduler runs the sync once a day,
-// and the sources page runs it after every save. A directory that fails
-// keeps the data from its last successful sync, does not stop the other
-// directory, and raises the alert, which names it. A group that cannot be
-// used, because it does not exist or has too many members, is skipped in
-// the same way: what it lists is kept as it was, the alert is raised, and
-// every other group is still read. A site without a group, or with every
-// directory disabled, is left with only its Hosts' names.
+// ReadDirectory runs the directory sync. The scheduler runs it once a day,
+// and the Authentication page after every save.
+//
+// The members of each directory's two sign-in groups become users before
+// they first sign in, so that the Users page lists everyone who can sign in
+// and an Administrator can assign a Host's sites. The members of each site's
+// suggestion groups become that site's people, whose names its tablet
+// suggests. A site without a group, or with every directory disabled, is
+// left with only its Hosts' names.
+//
+// A directory that fails, or a group that does not exist or has too many
+// members, keeps the data from its last successful sync and raises the
+// alert, which names the directory. Everything else is still read.
 func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 	var found Directory
 	var errs []error
@@ -475,8 +471,8 @@ func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 		}
 		// A directory that stopped responding, or a sync that was canceled,
 		// would cost every remaining group its timeout. A directory that
-		// answered, and whose answer is that one group cannot be used, is
-		// still asked for the others.
+		// answered that one group cannot be used is still asked for the
+		// others.
 		if errors.Is(err, auth.ErrUnavailable) || ctx.Err() != nil {
 			down[d.source] = true
 		}
@@ -553,10 +549,10 @@ func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 		}
 		errs = append(errs, h.store.SetSitePeople(ctx, site.Code, people))
 	}
-	// A sync that was canceled, by a shutdown or by a browser that left
-	// the page before the answer, did not find a directory failing: every
-	// group after the cancellation failed for that reason alone. The alert
-	// and the directories it names stay as the last complete sync set them.
+	// A sync that was canceled, by a shutdown or by a browser that left the
+	// page, found no directory failing: every group after the cancellation
+	// failed for that reason alone. The alert and the directories it names
+	// stay as the last complete sync set them.
 	if err := ctx.Err(); err != nil {
 		return found, err
 	}

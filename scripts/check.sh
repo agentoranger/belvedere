@@ -39,8 +39,8 @@ find scripts deploy -type f 2>/dev/null | while read -r file; do
   '#!/bin/sh') printf '%s\n' "$file" ;;
   esac
 done | xargs shellcheck --shell=sh --external-sources
-# An OpenRC service script is sh that OpenRC reads. The variables it sets are
-# used by OpenRC, and SC2034 would report nothing else about them.
+# An OpenRC service script is sh that OpenRC reads. OpenRC uses the variables
+# it sets, which SC2034 would report as unused.
 find deploy -type f 2>/dev/null | while read -r file; do
   case $(head -c 18 "$file") in
   '#!/sbin/openrc-run') printf '%s\n' "$file" ;;
@@ -59,17 +59,16 @@ if [ -n "$dashed" ]; then
 fi
 
 # The browser tag adds the tests that act as a guest on the kiosk page and
-# as an Administrator on the staff pages in a headless Chromium, which is
-# installed in the builder.
+# as an Administrator on the staff pages, in the builder's headless Chromium.
 #
 # The tests of a package run in parallel and in a random order, so a test
 # that depends on another test, or on running alone, fails here. A failed
 # run prints its seed, and -shuffle=<seed> repeats its order.
 #
 # The race detector also checks every pointer conversion (checkptr). That is
-# turned off for the SQLite library alone: it is C translated to Go, it does
-# nothing else, and the check made the tests a third slower without testing
-# any code of this project.
+# turned off for the SQLite library alone, which is C translated to Go: the
+# check makes the tests a third slower there and tests no code of this
+# project.
 #
 # Coverage counts the statements of the service's own packages. The test
 # doubles (the packages whose names end in "test") and the lab's driver are
@@ -84,8 +83,8 @@ if ! CGO_ENABLED=1 go test -race -count=1 -shuffle=on -tags browser \
 fi
 sed 's/\tcoverage: .*//' "$work/tests"
 
-# The floor is a little under what the tests cover today. It does not say
-# that the tests are good, only that new code did not arrive without any.
+# The floor is a little under what the tests cover. It does not say that the
+# tests are good, only that new code did not arrive without any.
 step 'coverage'
 floor=85
 total=$(go tool cover -func="$work/cover" | awk '$1 == "total:" { sub("%", "", $3); print $3 }')

@@ -202,8 +202,8 @@ func scanKiosk(row scanner) (Kiosk, error) {
 
 // CreateKiosk registers a tablet for a site and returns the one-time code
 // that enrolls it. Only the code's hash is stored: the code is shown once.
-// The row is inserted and read back in one transaction: a kiosk that the
-// caller did not get, with a code that nobody saw, is not left behind.
+// The row is inserted and read back in one transaction, so that a failed
+// read leaves no kiosk whose code nobody saw.
 func (s *Store) CreateKiosk(ctx context.Context, site, label string, now time.Time) (Kiosk, string, error) {
 	code := rand.Text()[:codeLength]
 	var k Kiosk

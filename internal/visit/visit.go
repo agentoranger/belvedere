@@ -14,8 +14,7 @@ import (
 // append-only, and a visit is defined entirely by its events.
 type EventType string
 
-// The event types. A visit is open when its latest event is CheckIn or
-// CheckOutUndone.
+// The event types.
 const (
 	CheckIn        EventType = "check_in"
 	CheckOut       EventType = "check_out"

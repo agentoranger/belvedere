@@ -276,7 +276,6 @@ func walk(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 	return report, nil
 }
 
-// scanDetail reads one visitor_detail row.
 func scanDetail(row scanner) (visit.Detail, error) {
 	var (
 		d     visit.Detail

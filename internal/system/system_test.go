@@ -272,8 +272,8 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 	if _, err := later.Clean(); problem(err) == "" {
 		t.Errorf("Request.Clean of the defaults with the format version %d: error %v, want a Problem", later.Version, err)
 	}
-	// A request from before the delay was configurable keeps the 30 minutes
-	// every scheduled run had, and one that sets a delay of 0 has none.
+	// A request that names no delay gets the default of 30 minutes, and one
+	// that sets a delay of 0 has none.
 	for updates, want := range map[string]int{`{"automatic":true,"hour":2,"days":["mon"]}`: 30, `{"automatic":true,"hour":2,"delay":0,"days":["mon"]}`: 0} {
 		request, err := ReadRequest([]byte(`{"serial":1,"web":{"groups":["x25519"]},"updates":` + updates + `}`))
 		if err != nil || request.Updates.Delay != want {

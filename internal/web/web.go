@@ -116,11 +116,10 @@ func (s *status) Unwrap() http.ResponseWriter {
 // typed, which can be a visitor's name.
 //
 // A handler that panics gets its line as well, at error level, with the
-// panic and its stack. Left to net/http, the panic would be a warning in
-// free text with no route, no request id and no kiosk or user, and the
-// client would get no response. The request is answered with 500. A
-// response that had already started cannot be turned into an error, so its
-// connection is closed, as net/http closes it: the client must not take
+// panic and its stack, and the request is answered with 500. net/http alone
+// would log free text with no route, request id, kiosk or user, and send no
+// response. A response that has already started cannot become an error, so
+// its connection is closed, as net/http closes it: the client must not take
 // half of an export for all of it.
 func logRequests(logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -174,8 +173,8 @@ func logRequests(logger *slog.Logger, next http.Handler) http.Handler {
 
 // Pages writes complete HTML pages: a page is rendered into a buffer, and
 // the client receives it only after rendering has finished. The buffers are
-// reused: otherwise a page of 500 rows grows a new buffer from empty, which
-// was measured at a quarter of all allocations for such a page.
+// reused, because growing a new buffer from empty is about a quarter of the
+// allocations of a page of 500 rows.
 type Pages struct{ buffers sync.Pool }
 
 // Write renders a page and sends it with the status code. If rendering
@@ -232,8 +231,8 @@ func ClientAddr(r *http.Request) string {
 // page, including a link or a redirect from another site, and never on a
 // request that another site initiates in the background. A Strict cookie
 // is not sent on such a navigation: the redirect back from the sign-in
-// provider arrived without the cookie, and a tablet that opened the kiosk
-// through a link looked as if it had never been enrolled.
+// provider would arrive without it, and a tablet that opens the kiosk
+// through a link would look as if it had never been enrolled.
 func SetCookie(w http.ResponseWriter, name, value string, life time.Duration) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     "__Host-" + name,
@@ -290,8 +289,8 @@ func NewLimiter(limit int, window time.Duration) *Limiter {
 
 // Holding sets the number of keys the limiter holds at one time, and returns
 // the limiter. It is for a limiter whose every event has passed another
-// limiter first: what that one allows in one window bounds the keys of this
-// one, and with room for that many, no flood of keys fills it.
+// limiter first. What that limiter allows in one window bounds the keys of
+// this one, so with room for that many, no flood of keys fills it.
 func (l *Limiter) Holding(keys int) *Limiter {
 	l.keys = keys
 	return l
@@ -306,10 +305,10 @@ func (l *Limiter) Allow(key string, now time.Time) bool {
 	times, held := l.seen[key]
 	if !held && len(l.seen) >= l.keys {
 		// There is no room for a new key. The keys with no event inside the
-		// window are dropped, and if that makes no room, the event is
-		// rejected: every key that is left is still needed to hold its own
-		// limit, so a flood of keys costs new keys their events for one
-		// window, and never memory without limit. Only a new key at a full
+		// window are dropped. If that makes no room, the event is rejected,
+		// because every key that is left is still needed to hold its own
+		// limit. A flood of keys therefore costs new keys their events for
+		// one window and never unbounded memory. Only a new key at a full
 		// limiter pays for this walk.
 		for k, times := range l.seen {
 			if len(times) == 0 || now.Sub(times[len(times)-1]) >= l.window {

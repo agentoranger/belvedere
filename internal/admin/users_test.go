@@ -371,16 +371,16 @@ func TestSignInRateLimitPerNameAndAddress(t *testing.T) {
 	}
 }
 
-// A flood of names cannot keep a name that was not tried from signing in.
-// Each address is allowed twenty attempts, so 52 addresses bring more names
-// than any other limit holds keys. The limit per name has room for every
-// name the addresses of one window can bring, so it is never full.
+// A flood of made-up names cannot keep another name from signing in. The
+// limit per name has room for every name that the limit per address lets
+// through in one window, so it is never full. A limiter of the default size
+// would be full after 52 addresses, at twenty attempts each.
 func TestFloodOfNamesLeavesOtherNamesTheirSignIn(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	f.local("boss", store.RoleAdministrator)
-	// What the addresses would let through, counted at the limit itself: a
-	// sign-in request for each name would hash a password each time.
+	// The names are counted at the limiter itself: a sign-in request for each
+	// name would hash a password.
 	for i := range signInsPerAddress * web.LimiterKeys {
 		if !f.admin.byName.Allow("flood"+strconv.Itoa(i), f.now) {
 			t.Fatalf("name %d of a flood was not counted, want room for every name the address limit lets through", i+1)
@@ -731,7 +731,6 @@ func TestUsersPage(t *testing.T) {
 	if jo, _ = f.store.User(ctx, jo.ID); !slices.Equal(jo.Sites, []string{"STL"}) {
 		t.Errorf("the Host's saved sites: %v, want only STL", jo.Sites)
 	}
-	// Jo signs in, sets a password and enables a second factor.
 	joSession := map[string]string{"__Host-admin": cookie(f.post("jo.host", "a first password", ""), "__Host-admin").Value}
 	if w := f.request("POST", "/admin/account", joSession, url.Values{"action": {"password"}, "current": {"a first password"}, "new": {chosen}, "again": {chosen}}); w.Code != http.StatusOK {
 		t.Fatalf("Jo changing the temporary password: status %d, want 200; body %s", w.Code, w.Body)
@@ -824,7 +823,7 @@ func TestUsersPage(t *testing.T) {
 	if code, body := edit(jo.ID, url.Values{"role": {"owner"}}); code != http.StatusBadRequest || !strings.Contains(body, "Select a role for") {
 		t.Errorf("saving an unknown role: status %d, want 400 with \"Select a role for\"; body %s", code, body)
 	}
-	// The table's old Save button was removed: what it sent is now a
+	// No form saves every row at once. A form that tries is read as a
 	// request to add an account, and is rejected for lacking the fields an
 	// account needs.
 	if w := f.request("POST", "/admin/users", session, url.Values{"action": {"save"}, fmt.Sprintf("role-%d", jo.ID): {"administrator"}}); w.Code != http.StatusBadRequest {
@@ -835,7 +834,7 @@ func TestUsersPage(t *testing.T) {
 			t.Errorf("POST %s: status %d, want 404", target, w.Code)
 		}
 	}
-	// An Entra ID user disabled here is rejected at its next sign-in.
+	// A directory account can be disabled here.
 	if code, _ := change(entra.ID, url.Values{"action": {"disable"}}); code != http.StatusOK {
 		t.Errorf("disabling an Entra ID user: status %d, want 200", code)
 	}

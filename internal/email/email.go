@@ -257,8 +257,6 @@ func (s *Service) Save(settings Settings, password string) error {
 	if len(password) > 1024 || !utf8.ValidString(password) || strings.ContainsFunc(password, unicode.IsControl) {
 		return Problem("SMTP: Password must be a single line of at most 1,024 characters.")
 	}
-	// The CA certificate is accepted in whatever form a tool exports it,
-	// and stored as plain PEM.
 	var err error
 	if settings.CA, err = certs.CleanCA(settings.CA, s.now()); err != nil {
 		return Problem("SMTP: Invalid CA certificate. " + err.Error())
@@ -266,7 +264,6 @@ func (s *Service) Save(settings Settings, password string) error {
 	if err := settings.check(password != "" || s.HasPassword()); err != nil {
 		return err
 	}
-	// Microsoft 365 delivery requires a configured registration.
 	if settings.Way == Graph {
 		if _, _, ready := s.m365.Registration(); !ready {
 			return Problem("The Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page.")
@@ -309,10 +306,10 @@ func (s Settings) tidy() Settings {
 	return s
 }
 
-// ascii reports whether an address has only ASCII characters. The headers
-// of a message and the commands of an SMTP session carry an address as it
-// is, and a server accepts any other character there only with an
-// extension that it need not have.
+// ascii reports whether an address has only ASCII characters. An address
+// goes into the headers of a message and the commands of an SMTP session
+// as it is, and a server accepts other characters there only with an
+// extension that it need not support.
 func ascii(address string) bool {
 	return !strings.ContainsFunc(address, func(r rune) bool { return r > unicode.MaxASCII })
 }
@@ -385,8 +382,8 @@ func (s *Service) Send(ctx context.Context, to string, letter Letter) error {
 		return &Failure{Recipient: true, Words: "the email address is invalid."}
 	}
 	if !ascii(address) {
-		// Such an address fails this message only, as an address that a
-		// server rejects does, and no server is asked.
+		// This fails only this message, like an address that a server
+		// rejects. No server is asked.
 		return &Failure{Recipient: true, Words: "the recipient address" + international}
 	}
 	message, err := s.compose(settings.From, address, letter)

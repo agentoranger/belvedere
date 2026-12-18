@@ -28,10 +28,10 @@ type Expected struct {
 	Host    string
 	Person  Person
 	Purpose string
-	// Told is set to true when the entry is created if the person visited
-	// is not to receive the email that the guest is scheduled: either they
-	// entered the guest themselves, or no email notifications are sent at
-	// that time. ToldTeams is the same for the Teams notification.
+	// Told is set when the entry is created, if the person visited is not to
+	// be emailed that the guest is scheduled: they entered the guest
+	// themselves, or email notifications are off at that time. ToldTeams is
+	// the same for the Teams notification.
 	Told, ToldTeams bool
 	// USPerson is the host's answer to the US person question, if the host
 	// gave one; the guest is then not asked. Nil leaves the question to the

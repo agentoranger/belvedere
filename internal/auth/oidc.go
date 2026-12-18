@@ -45,11 +45,11 @@ func (s *Sources) Registered() bool {
 	return ok
 }
 
-// discover fetches the OIDC configuration of the registration's tenant when
-// the first user signs in through Entra ID, not at startup, because the
-// lobby must work while Microsoft is unreachable. A failure is not cached;
-// the next sign-in retries. Without a usable registration, Entra ID is
-// treated as turned off.
+// discover returns the OIDC configuration of the registration's tenant. It
+// is fetched at the first sign-in through Entra ID, not at startup, because
+// the lobby must work while Microsoft is unreachable. A failure is not
+// cached: the next sign-in retries. Without a usable registration, Entra ID
+// is off.
 func (s *Sources) discover(ctx context.Context) (*oidc.Provider, *oauth2.Config, OIDC, error) {
 	issuer, client, registered := s.registration()
 	s.mu.Lock()
@@ -170,8 +170,8 @@ func (s *Sources) Redeem(ctx context.Context, l Login, code string) (Identity, e
 	}
 	// The object ID is the account's stable identifier in the tenant: it is
 	// the same in every token and in every group member list. The token's
-	// subject identifies the account only for this registration; earlier
-	// versions used it as the identifier.
+	// subject identifies the account only for this registration. It is kept
+	// as Was, because earlier versions stored it as the identifier.
 	object := strings.ToLower(claims.Object)
 	if !m365.Identifier(object) {
 		return Identity{}, Refusal("the ID token names no object ID")

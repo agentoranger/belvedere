@@ -192,9 +192,9 @@ func Open(root *os.Root) (*Library, error) {
 }
 
 // Fault returns what Open found wrong with the stored files, or nil: a file
-// that could not be read, whose slot is empty for that reason, and a second
-// file in a slot, which Open removed. Nothing else shows why a logo or a
-// background is gone, so the start logs it.
+// that could not be read, which leaves its slot empty, or a second file in a
+// slot, which Open removed. Nothing else shows why a logo or a background is
+// gone, so the start logs it.
 func (l *Library) Fault() error {
 	return l.fault
 }
@@ -402,10 +402,9 @@ func checkSVG(r io.Reader) error {
 	return nil
 }
 
-// open looks up the stored file with the given name and opens it. The
-// lookup and the open happen under one lock, because a replacement file is
-// renamed onto the old file's path, and it must not be served under the old
-// name, which browsers cache permanently.
+// open looks up the stored file with the given name and opens it, both under
+// one lock. A replacement file is renamed onto the old file's path, and it
+// must not be served under the old name, which browsers cache permanently.
 func (l *Library) open(name string) (File, *os.File) {
 	if l == nil {
 		return File{}, nil

@@ -146,8 +146,8 @@ func TestCheckLink(t *testing.T) {
 	}
 }
 
-// decode parses canonical bytes back into their fields. A null is returned
-// as nullField, a value that a text field can never have.
+// nullField is what decode returns for a null: a value that a text field
+// can never have.
 const nullField = "\x00null"
 
 func decode(t testing.TB, b []byte) []string {

@@ -54,20 +54,17 @@ func (h *Handler) fresh(challenge string, now time.Time) bool {
 	return err == nil && now.Unix() < at && hmac.Equal([]byte(mark), []byte(h.mark(until)))
 }
 
-// reenroll exchanges a signature made with a tablet's key for a new cookie.
-// It is the recovery path for a browser that lost the cookie but kept the
-// key. The body is the public key, the signature, and the challenge the
-// page was served with. A key that belongs to no enrolled kiosk gets the
-// unenrolled error, and the browser then generates a new key for its next
-// enrollment. Nothing here can be guessed, so the route has no rate limit:
-// the HMAC and the signature are checked before any database query.
+// reenroll exchanges a signature made with a tablet's key for a new cookie:
+// the recovery path for a browser that lost the cookie but kept the key. The
+// body is the public key, the signature, and the challenge the page was
+// served with. The HMAC and the signature cannot be guessed and are checked
+// before any database query, so the route has no rate limit.
 //
-// The key of a kiosk whose site is not configured gets no cookie, since the
-// cookie would open no route, and it does not get the unenrolled error
-// either: the kiosk is enrolled, and its key is the one its row holds. The
-// answer is 409, which the page treats as any failure that is not 404: it
-// keeps the key and asks again every minute. The tablet then gets its
-// cookie as soon as the site is configured again.
+// A key that belongs to no enrolled kiosk gets 404, and the browser then
+// generates a new key for its next enrollment. The key of an enrolled kiosk
+// whose site is not configured gets 409 and no cookie, since the cookie
+// would open no route. The page keeps that key and asks again every minute,
+// so the tablet gets its cookie once the site is configured again.
 func (h *Handler) reenroll(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil || len(body) <= ed25519.PublicKeySize+ed25519.SignatureSize {

@@ -118,9 +118,9 @@ func TestHomePageSetupChecklistSteps(t *testing.T) {
 	}
 }
 
-// The home page's list is the current day's: a visit from an earlier day is
-// not listed as on site, a row of today shows the time of day and an earlier
-// one the date. Rows fill the list only up to its length, and the note
+// The home page lists the current day. A visit from an earlier day is not
+// listed as on site. A row of today shows its time of day, and an earlier
+// row its date. Rows fill the list only up to its length, and the note
 // about guests who are not listed appears only when there are any.
 func TestHomePageListDatesAndLimits(t *testing.T) {
 	t.Parallel()

@@ -76,7 +76,7 @@ func (a *Alerts) List() []string {
 	return list
 }
 
-// HealthPattern is the pattern of the health route, the only status route.
+// HealthPattern is the pattern of the health route.
 const HealthPattern = "GET /healthz"
 
 // Health is the health route, the only status route. It returns 200 while
@@ -85,7 +85,7 @@ const HealthPattern = "GET /healthz"
 type Health struct {
 	Version string
 	Alerts  *Alerts
-	// Writable reports whether the database accepts writes.
+	// Writable returns an error unless the database accepts writes.
 	Writable func(ctx context.Context) error
 	// NDA returns the id of the current NDA text, or zero if there is none.
 	NDA func(ctx context.Context) (int64, error)
@@ -127,9 +127,9 @@ func (h Health) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // StaticPattern is the pattern of the embedded files.
 const StaticPattern = "GET /static/{version}/{file}"
 
-// Static serves the embedded files under the build's version, so that a new
-// release invalidates every cache without a hashing step: a file is
-// immutable under its version, and a path with another version returns 404.
+// Static serves the embedded files under the build's version. A file is
+// immutable under its version and a path with another version returns 404,
+// so a new release invalidates every cache without a hashing step.
 func Static(version string, files fs.FS) http.Handler {
 	server := http.FileServerFS(files)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

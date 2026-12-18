@@ -6,19 +6,19 @@
 #
 # The builder simulates everything around a kiosk (see e2e-builder.sh), a
 # second container receives the backups, and every kiosk is built from an
-# empty template by the same provisioning script an operator runs. One of
-# them is built by the previous release, the newest release tag that the
-# working tree descends from, and updated to the working tree by that
-# release's own update run, as every installed kiosk will be.
+# empty template by the provisioning script an operator runs. One kiosk is
+# built by the previous release, which is the newest release tag that the
+# working tree descends from. That release's own update run then updates it
+# to the working tree, as it will update every installed kiosk.
 #
-# The run executes four stories in parallel, each on its own kiosk: the
-# updates, a day of work, the rebuild from a backup, and the kiosk from a
-# clone alone. A story spends most of its time waiting, for a build and for
-# the next full minute, on which the service and root's per-minute job act.
-# Run one after another, the stories would take twice as long and show
-# nothing more. A story waits for another only where it needs something the
-# other produces. Each story's output is written to its own file under
-# .lab/e2e while it runs, and printed in full at the end.
+# Four stories run in parallel, each on its own kiosk: the updates, a day of
+# work, the rebuild from a backup, and the kiosk from a clone alone. A story
+# spends most of its time waiting for a build, or for the next full minute,
+# when the service and root's per-minute job act. One after another, the
+# stories would take twice as long and show nothing more. A story waits for
+# another only where it needs something the other produces. Each story's
+# output goes to its own file under .lab/e2e, and is printed in full at the
+# end.
 #
 # With --keep the containers that remain at the end are kept for inspection;
 # `reap` removes them a day later.
@@ -185,7 +185,7 @@ measured() {
 # named certificate, or nothing at all for `none`. It also adds the two
 # things only the lab needs: the lab's certificate authority among the
 # trusted ones (Entra ID's certificate comes from a public authority), and
-# the provider's host name.
+# the host names of the builder's stand-ins.
 kiosk_up() {
   read -r kiosk_id task <"$run/$story.container"
   lab_made "$kiosk_id" "$task"
@@ -304,12 +304,11 @@ story_target() {
 story_updates() {
   step "provision an empty container as a kiosk of the previous release, $previous"
   kiosk_up long
-  # This kiosk is set up the way the installed kiosks were: by the deploy
-  # folder of the previous release, from a repository whose newest release
-  # that is. The run's repository holds the working tree as a higher release
-  # already, so the kiosk first follows a copy of it that ends one release
-  # earlier, which it gets as a folder. The seed's own address is kept for
-  # the next scene.
+  # This kiosk is set up as an installed kiosk was: by the deploy folder of
+  # the previous release, from a repository whose newest release that is.
+  # The run's repository already holds the working tree as a higher release,
+  # so the kiosk first follows previous.git (see e2e-builder.sh), which it
+  # gets as a folder. The seed's own address is kept for the next scene.
   (cd "$LAB_ROOT" && git archive "$previous" deploy) | in_kiosk 'rm -rf /root/deploy && tar -xf - -C /root'
   lab_ssh "$builder" 'tar --owner=0 --group=0 -cf - -C /srv/e2e previous.git' |
     in_kiosk 'tar -xf - -C /root && mv /root/visitor-seed/repository /root/repository &&
@@ -326,13 +325,12 @@ story_updates() {
   in_kiosk 'cat /root/repository >/etc/visitor/repository'
   in_kiosk "$update --now" || no "the previous release's update run did not install the working tree"
   in_kiosk "ls $releases" | grep -q '^v0\.0\.1' || no 'the previous release, v0.0.1, was not kept beside the working tree'
-  # A new installation has one account, and reports this until that account
-  # has chosen a password to replace the default.
+  # A new installation reports the alert default_password until its one
+  # account has chosen a password to replace the default.
   play health v0.1.0 default_password
   play setup
-  # This story does not test the schedule either: a scheduled run that came
-  # due in these minutes would build a release the story has not requested
-  # yet.
+  # Automatic updates are turned off: a scheduled run that came due in these
+  # minutes would build a release before the story requests it.
   play still
   play health v0.1.0 none
   build_peak=$(in_kiosk 'cat /sys/fs/cgroup/memory.peak')
@@ -416,11 +414,10 @@ story_day() {
   kiosk_up long
   provision
   mark provisioned
-  # The repository changes under this kiosk while the updates story runs,
-  # and a scheduled run that came due in these minutes would follow it, so
-  # the kiosk is set not to update by itself. That scene signs in for the
-  # first time, as the first scene of the updates story does with every
-  # rejection along the way.
+  # The repository changes while the updates story runs, and a scheduled run
+  # would follow it, so automatic updates are turned off. That scene is also
+  # this kiosk's first sign-in. The updates story's first scene tests what a
+  # first sign-in rejects.
   play still
   root_answers || no 'the root job wrote no result on the new kiosk in 90 seconds'
   after target ended
@@ -473,9 +470,9 @@ story_day() {
   lab_ssh "$target" 'ls /srv/share/from-kiosk/visitor-*.db >/dev/null' || no 'the backup target received no snapshot over SMB'
   play download
 
-  # The last scene that needs the staff pages: removing the request returns
-  # the settings it held to a new installation's, and the web server answers
-  # under every name again.
+  # This is the last scene that needs the staff pages. Removing the request
+  # returns the web server's settings to those of a new installation, and
+  # the web server answers under every name again.
   step 'the root job restores the default web server settings'
   in_kiosk 'curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz >/dev/null' &&
     no 'the kiosk responds at an IP address while it is restricted to a hostname'
@@ -630,9 +627,8 @@ story_bare() {
 
 lab_init
 commit=$(lab_commit)
-# The previous release: the newest release tag that the working tree descends
-# from. The updates story provisions its kiosk from that release, so the tag
-# has to be in this clone.
+# The updates story provisions its kiosk from the previous release, so its
+# tag has to be in this clone.
 previous=$(cd "$LAB_ROOT" && git tag --list 'v*' --merged HEAD |
   grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1.2,1n -k2,2n -k3,3n | tail -n 1)
 [ -n "$previous" ] || die 'this clone has no release tag that the working tree descends from: run git fetch --tags'
@@ -651,10 +647,9 @@ template=$(lab_alpine_template "$builder")
 in_builder prepare "$builder" /srv/previous
 lab_ssh "$builder" "printf '%s' $(quote "$smb_password") >/srv/e2e/state/smb-password"
 
-# Requested one after another, because two requests that looked for a free
-# VMID at the same moment would find the same one, and created in parallel.
-# The first kiosk has twice the memory the guide suggests, to show what a
-# build needs; the others have the guide's size.
+# The containers are requested one after another and created in parallel
+# (lab_make). The first kiosk has twice the memory the guide suggests, to
+# show what a build needs. The others have the guide's size.
 step 'request five containers: the backup target and four kiosks'
 make target target 512 2 1
 make kiosk updates 2048 4 2

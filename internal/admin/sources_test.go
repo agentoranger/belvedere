@@ -1010,9 +1010,9 @@ func TestDirectorySyncRemovesUsersWhoNeverSignedIn(t *testing.T) {
 	}
 }
 
-// A sync whose request was canceled, as by a browser that left the page
-// before the answer, found nothing out about the directories: the alert
-// and the directories it names stay as the last complete sync set them.
+// A canceled sync, as when a browser leaves the page before the answer,
+// learns nothing about the directories. The alert and the directories it
+// names stay as the last complete sync set them.
 func TestCanceledSyncLeavesTheAlertAsItWas(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1052,10 +1052,9 @@ func TestCanceledSyncLeavesTheAlertAsItWas(t *testing.T) {
 	}
 }
 
-// renamed returns the directory's entries after a group got a new
-// distinguished name, as a rename or a move to another organizational unit
-// gives it: its members belong to it under the new name, and the old name
-// names nothing.
+// renamed returns the directory's entries after a group is renamed or moved
+// to another organizational unit: its members belong to it under the new
+// distinguished name, and the old name names nothing.
 func renamed(entries []ldaptest.Entry, group, to string) []ldaptest.Entry {
 	after := slices.Clone(entries)
 	for i, entry := range after {
@@ -1074,9 +1073,9 @@ func renamed(entries []ldaptest.Entry, group, to string) []ldaptest.Entry {
 
 // The Hosts group is moved in Active Directory, so the distinguished name on
 // the Authentication page names nothing. A search for the members of such a
-// name answers as it does for an empty group. The sync must not take that
-// for a list of nobody: it would delete every Host who was prepared and has
-// not signed in yet, with the sites assigned to them.
+// name answers as it does for an empty group. The sync must not read that as
+// an empty list: it would delete every Host who has not signed in yet, with
+// the sites assigned to them.
 func TestSyncKeepsAccountsWhenASignInGroupNoLongerExists(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1168,10 +1167,9 @@ func TestSyncKeepsAccountsWhenASignInGroupNoLongerExists(t *testing.T) {
 	}
 }
 
-// A site's suggestion group that no longer exists in Active Directory is
-// skipped. The site keeps the names of the last sync, where a search for the
-// members of the missing group answers with nobody, and the next site's group
-// is still read.
+// A site's suggestion group that does not exist in Active Directory is
+// skipped: the site keeps the names of the last sync, and the next site's
+// group is still read.
 func TestSyncKeepsSuggestionsWhenASiteGroupNoLongerExists(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1341,7 +1339,7 @@ func TestSiteSuggestionsComeFromSuggestionGroup(t *testing.T) {
 		t.Errorf("suggestions for NYC after Hal was assigned to the site: %q, want the two group members and Hal Host", got)
 	}
 
-	// The nightly sync picks up changes to the group.
+	// The daily sync picks up changes to the group.
 	server.Set(append(people, person("katherine", "Katherine Johnson", staff))...)
 	if read, err := f.admin.ReadDirectory(ctx); err != nil || len(read.Suggested) != 1 || read.Suggested[0] != (SitePeople{Site: "NYC", People: 3}) {
 		t.Fatalf("the directory sync: %+v, error %v, want 3 suggested people for NYC", read, err)
@@ -1861,11 +1859,10 @@ func TestDirectorySyncCombinesBothDirectories(t *testing.T) {
 	}
 }
 
-// A sync reads the suggestion group of each site in turn. A group that the
-// directory answered for but that cannot be used, because it has too many
-// members or does not exist, does not stop the sync of the next site's
-// group. A directory that gave no usable answer is not asked again for the
-// remaining sites.
+// A sync reads the suggestion group of each site in turn. A group that has
+// too many members or does not exist does not stop the sync of the next
+// site's group, because the directory answered. A directory that does not
+// answer is not asked again for the remaining sites.
 func TestDirectorySyncAfterOneSuggestionGroupFails(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

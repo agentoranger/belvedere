@@ -29,7 +29,6 @@ func sources(u User) []string {
 	return list
 }
 
-// syncList runs a directory sync with the given list.
 func syncList(t *testing.T, s *Store, source string, list map[string]Listed) {
 	t.Helper()
 	if _, _, err := s.KnowSourceUsers(t.Context(), source, list, t0); err != nil {
@@ -186,8 +185,8 @@ func TestDirectorySyncJoinsLegacyRowsByUPN(t *testing.T) {
 	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
-	// The state an earlier release left: one row per source. Only the Entra
-	// ID row has a principal name, because the user signed in with it.
+	// A database of an earlier release holds one row per source. Only the
+	// Entra ID row has a principal name, because the user signed in with it.
 	entra, _, err := s.SeeSourceUser(ctx, SourceOIDC, "sub-pat", Listed{Name: "Pat Host", SignIn: "pat@example.com", Role: RoleHost, UPN: "pat@example.com"}, t0)
 	if err != nil {
 		t.Fatal(err)
@@ -212,10 +211,10 @@ func TestDirectorySyncJoinsLegacyRowsByUPN(t *testing.T) {
 	}
 }
 
-// An earlier version identified an Entra ID user by the subject of their
-// token, which is specific to one app registration. A sign-in now provides
-// the account's permanent ID, and also the subject the user was known by
-// before.
+// A database of an earlier release identifies an Entra ID user by the
+// subject of their token, which is specific to one app registration. A
+// sign-in provides the account's permanent ID and that earlier subject, and
+// the identity moves to the permanent ID.
 func TestSignInMigratesIdentityToCurrentSubject(t *testing.T) {
 	t.Parallel()
 	s := open(t)
@@ -365,9 +364,9 @@ const sidAdmin = "S-1-5-21-1004336348-1177238915-682003330-1190"
 // security identifier, and the Active Directory account's user principal
 // name is in the forest's own domain. What the two have in common is the
 // address: the email address of the Active Directory account is the user
-// principal name of the Entra ID account. They are one row, whichever
-// directory is read first, at a sign-in as well, and also where each
-// already had a row of its own.
+// principal name of the Entra ID account. They become one row whichever
+// directory is read first, at a sync or at a sign-in, and also where each
+// already has a row of its own.
 func TestEmailAddressLinksAccountsWithoutCommonPrincipalName(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -408,8 +407,8 @@ func TestEmailAddressLinksAccountsWithoutCommonPrincipalName(t *testing.T) {
 	t.Run("two rows of an earlier release", func(t *testing.T) {
 		t.Parallel()
 		s := open(t)
-		// The earlier release stored no address with an identity, and both
-		// accounts have signed in.
+		// The identities have no stored address, as in a database of an
+		// earlier release, and both accounts have signed in.
 		before := lists[SourceLDAP]["guid-admin"]
 		before.Mail = ""
 		for source, said := range map[string]Listed{SourceLDAP: before, SourceOIDC: lists[SourceOIDC]["oid-admin"]} {
@@ -631,8 +630,8 @@ func TestSessionKeepsSignInSource(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// A session created before sessions stored their source counts as
-		// one through the user's own source.
+		// A session that stores no source counts as one through the user's
+		// own source.
 		got, err := s.Session(ctx, session, t0)
 		if err != nil || got.SignsInWithAPassword() != password || via != "" && got.Via != via {
 			t.Errorf("session created with Via %q: Via %q, SignsInWithAPassword %t, error %v", via, got.Via, got.SignsInWithAPassword(), err)
@@ -775,7 +774,7 @@ func TestUserMailFollowsDirectory(t *testing.T) {
 // The directory sync looks every listed person up in the other directory,
 // by security identifier and by user principal name, inside one write
 // transaction. Each lookup reads its index and nothing else. A lookup that
-// read every identity made the sync of two full directories take seconds,
+// reads every identity makes the sync of two full directories take seconds,
 // and no guest can check in while that transaction is open.
 func TestSamePersonLookupsReadOnlyTheirIndex(t *testing.T) {
 	t.Parallel()

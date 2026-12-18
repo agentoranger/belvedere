@@ -19,8 +19,7 @@ import (
 
 // Limits that apply while the collector is unreachable.
 const (
-	// Waiting is the queue size. When the queue is full, the oldest line
-	// is dropped and counted.
+	// Waiting is the number of lines the queue holds.
 	Waiting = 1000
 	// Patience is how long the collector may be unreachable before an
 	// alert is raised.
@@ -58,17 +57,16 @@ type line struct {
 	text     []byte
 }
 
-// Forwarder sends every line of the service log to a syslog collector as it
-// is written to the file. The log writes to it in addition to the file, and
-// it never blocks that writer: each line is queued and sent by a single
-// sender goroutine. When the queue is full, the oldest line is dropped and
-// counted. The Forwarder never writes to the log itself.
+// Forwarder sends every line of the service log to a syslog collector. The
+// log writes to it as well as to the file, and it never blocks that writer:
+// each line is queued and sent by a single sender goroutine. When the queue
+// is full, the oldest line is dropped and counted. The Forwarder never
+// writes to the log itself.
 type Forwarder struct {
 	app string
-	// now is the clock: it gives each line its time and measures how long
-	// a connection and an outage have lasted. timer starts the wait before
-	// the next attempt. The deadlines of a connection are the network's
-	// own and follow the real clock.
+	// now gives each line its time and measures how long a connection and
+	// an outage have lasted. timer starts the wait before the next attempt.
+	// The deadlines of a connection follow the real clock.
 	now   func() time.Time
 	timer func(time.Duration) *time.Timer
 	wake  chan struct{}
@@ -193,9 +191,9 @@ func (f *Forwarder) lasted(up time.Time) bool {
 	return f.now().Sub(up) >= brief
 }
 
-// settle ends the outage once the open connection is stable. Nothing calls
-// the forwarder at that moment, so each reader and each change of the
-// connection's state settles first. The caller holds the lock.
+// settle ends the outage once the open connection is stable. No event marks
+// that moment, so every read and every change of the connection's state
+// calls settle first. The caller holds the lock.
 func (f *Forwarder) settle() {
 	if f.connected && f.lasted(f.up) {
 		f.away, f.fault = time.Time{}, ""
@@ -278,11 +276,11 @@ func (f *Forwarder) Run(ctx context.Context) {
 			hang()
 			turn, pause, shaky, gone = now, 0, false, false
 		}
-		// The collector closed the connection. After a stable connection,
-		// reconnect immediately. A connection closed right after it was made
-		// counts as refused, even if lines were written to it: it is a
-		// failed attempt like any other, with the same backoff, and the
-		// outage keeps its earlier start time.
+		// gone: the collector closed the connection. After a stable
+		// connection, reconnect immediately. A connection closed sooner
+		// counts as refused, even if lines were written to it: a failed
+		// attempt like any other, with the same backoff, and the outage
+		// keeps its earlier start time.
 		refused := gone && !f.lasted(up)
 		if gone {
 			hang()
@@ -293,8 +291,8 @@ func (f *Forwarder) Run(ctx context.Context) {
 		} else if gone || conn != nil && f.lasted(up) {
 			shaky = false
 		}
-		// The lines logged during shutdown are sent after the context is
-		// cancelled, within a short deadline.
+		// The last round sends the lines logged during shutdown, within
+		// parting.
 		within, until := hurry, time.Time{}
 		if last {
 			within, until = parting, time.Now().Add(parting)
@@ -415,8 +413,8 @@ func (f *Forwarder) drain(conn net.Conn, turn int, until time.Time) error {
 
 // write sends one line as an RFC 5424 message. Over a stream connection
 // the message is prefixed with its length in octets (RFC 5425, RFC 6587).
-// A datagram holds the message alone (RFC 5426). The write must finish by
-// the deadline, if one is given.
+// A datagram holds the message alone (RFC 5426). The write must finish
+// within hurry, or by the deadline if that is sooner.
 func (f *Forwarder) write(conn net.Conn, host string, l line, until time.Time) error {
 	message := fmt.Appendf(nil, "<%d>1 %s %s %s %d - - ", facility*8+l.severity, l.at.UTC().Format("2006-01-02T15:04:05.000000Z"),
 		word(host, 255), f.app, os.Getpid())
@@ -480,7 +478,7 @@ func severity(text []byte) int {
 }
 
 // word makes a name valid for a syslog header field: printable ASCII with
-// no spaces, at most most bytes, and "-" if nothing is left.
+// no spaces, no longer than most bytes, and "-" if nothing is left.
 func word(name string, most int) string {
 	name = strings.Map(func(r rune) rune {
 		if r <= ' ' || r > '~' {

@@ -243,7 +243,6 @@ const (
 	searchDone    = 5
 )
 
-// serve handles one connection.
 func (s *Server) serve(conn net.Conn) {
 	defer conn.Close()
 	reader := bufio.NewReader(conn)
@@ -314,9 +313,8 @@ func (s *Server) bind(op node) int {
 	return invalidCredentials
 }
 
-// search runs a search request. It returns the entries in scope of the base
-// that match the filter, with the requested attributes, up to the size
-// limit.
+// search returns the entries in scope of the base that match the filter,
+// with the requested attributes, up to the size limit.
 func (s *Server) search(op node) ([]node, int) {
 	if len(op.children) != 8 {
 		return nil, unwillingToPerform
@@ -498,7 +496,6 @@ type node struct {
 	children    []node
 }
 
-// read reads one element from a connection.
 func read(r *bufio.Reader) (node, error) {
 	header, err := r.ReadByte()
 	if err != nil {
@@ -562,7 +559,6 @@ func (n node) integer() int {
 	return value
 }
 
-// encode returns the BER encoding of an element.
 func (n node) encode() []byte {
 	body := n.value
 	if n.constructed {

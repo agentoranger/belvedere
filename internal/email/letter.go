@@ -88,8 +88,8 @@ const defaultAccent = "#15364F"
 var color = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
 
 // Conditional comments for classic Outlook, which renders with Word's
-// engine and is the only client that reads them: they set the pixel
-// density, and wrap the layout in a fixed-width table because Outlook
+// engine and is the only client that reads them. They set the pixel
+// density and wrap the layout in a fixed-width table, because Outlook
 // ignores the layout's own width. html/template drops comments, so these
 // are passed to the template as data.
 const (
@@ -178,7 +178,8 @@ func (s *Service) compose(from, to string, letter Letter) ([]byte, error) {
 
 // message builds the complete message: its headers, the letter as plain
 // text, the letter as HTML and, if there is a suitable one, the logo the
-// HTML shows. id is used for the Message-ID and the MIME boundaries.
+// HTML shows. id is used for the Message-ID, the logo's Content-ID and the
+// MIME boundaries.
 func (s *Service) message(from, to string, letter Letter, look Look, now time.Time, id string) ([]byte, error) {
 	if look.Organization = line(look.Organization); look.Organization == "" {
 		look.Organization = brand.Name

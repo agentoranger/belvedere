@@ -16,13 +16,13 @@ import (
 )
 
 // The visitor log in SharePoint is a list with one item per visit and the
-// same columns as the visit export. There is no queue for it. The record
-// holds every change to a visit in order, so the list follows the record:
-// it stores the sequence number of the last event it copied and continues
-// from there. For each visit it writes the visit's current state, so
-// writing the same visit twice changes nothing. SharePoint retains what it
-// receives: this package never removes an item, and purging a visit's
-// details here marks the item as purged and leaves its text.
+// same columns as the visit export. It has no queue. The record holds every
+// change to a visit in order, so the list follows the record: it stores the
+// sequence number of the last event it copied and continues from there.
+// Each write is the visit's current state, so writing a visit twice changes
+// nothing. SharePoint retains what it receives: this package never removes
+// an item, and a purge of a visit's details here marks the item as purged
+// and leaves its text.
 
 // SharePoint is the list the visits are written to.
 type SharePoint struct {
@@ -181,10 +181,9 @@ func (s *Service) find(ctx context.Context, to SharePoint) (m365.List, error) {
 	return list, nil
 }
 
-// Find looks up the stored list again, to report its current state after
-// a missing column was added, the list was recreated under the same name,
-// or SharePoint rejected a visit. It returns nil if the list exists with
-// every column.
+// Find looks up the stored list again, for an Administrator who added a
+// missing column, recreated the list under the same name, or saw SharePoint
+// reject a visit. It returns nil if the list exists with every column.
 func (s *Service) Find(ctx context.Context) error {
 	s.saving.Lock()
 	defer s.saving.Unlock()
@@ -282,8 +281,8 @@ func (s *Service) Follow(ctx context.Context, now time.Time) error {
 		return s.listed.Forget(ctx)
 	}
 	// A list that had the alert raised when the service stopped has it
-	// raised again, until a run shows that it accepts visits: a restart
-	// neither clears the alert nor reports the failure a second time.
+	// raised again until a run shows that it accepts visits, so that a
+	// restart neither clears the alert nor reports the failure again.
 	if !s.resumed {
 		since, err := s.listed.Failing(ctx)
 		if err != nil {
@@ -363,8 +362,7 @@ func (s *Service) list(ctx context.Context, to m365.List, v store.Visit) error {
 		// The item keeps the details it was created with.
 		return s.m365.SetListItem(ctx, to, item, stands)
 	}
-	// A visit purged before it had an item has nothing to write to the
-	// list.
+	// A visit purged before it had an item has nothing to write.
 	if v.Purged {
 		return nil
 	}
@@ -379,8 +377,7 @@ func (s *Service) list(ctx context.Context, to m365.List, v store.Visit) error {
 	stands[colUS] = v.Detail.USPerson
 	stands[colNDA] = v.NDAVersion
 	stands[colKiosk] = v.KioskID
-	// A new item omits a column it has no value for, rather than clearing
-	// it.
+	// A new item omits a column it has no value for.
 	if stands[colEnded] == nil {
 		delete(stands, colEnded)
 	}
@@ -446,10 +443,10 @@ func (s *Service) works(ctx context.Context) error {
 }
 
 // oneLine truncates text to fit a single-line text column. SharePoint
-// allows 255 UTF-16 code units and rejects an item with more in one column,
-// and a rejected visit blocks every later one. Only a purpose written in
-// characters outside the Basic Multilingual Plane can be that long. It is
-// truncated for the list, and the record keeps it in full.
+// rejects an item with more than 255 UTF-16 code units in one column, and a
+// rejected visit blocks every later one. Only a purpose written in
+// characters outside the Basic Multilingual Plane can be that long. The
+// record keeps it in full.
 func oneLine(text string) string {
 	units := 0
 	for i, r := range text {

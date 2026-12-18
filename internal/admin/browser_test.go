@@ -316,8 +316,8 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	if asks := b.Do(leaving); asks != false || f.settings.Get().Welcome != "Good morning" {
 		t.Errorf("the saved welcome message is %q, want \"Good morning\"; leaving the page asks for confirmation: %v, want false", f.settings.Get().Welcome, asks)
 	}
-	// An answer that is no page of this service, such as the web server's
-	// own error while the service restarts, is not shown in place, which
+	// An answer that is not a page of this service, such as the web server's
+	// own error while the service restarts, is not applied in place: that
 	// would leave an empty page. The browser loads the page again.
 	down.Store(true)
 	b.Click(`button[name=mode][value=light]`)

@@ -42,9 +42,9 @@ type notificationsPage struct {
 	// rejected a notification in the last week.
 	HasTeams, InTeams bool
 	Missed            int
-	// Unread is why the stored settings did not load at startup, while
-	// that stands. Email is then off, and its alert is raised for nothing
-	// else, until this page is saved.
+	// Unread is why the stored settings did not load at startup, until
+	// this page is saved. Email is off meanwhile, so its raised alert has
+	// no other cause.
 	Unread string
 }
 

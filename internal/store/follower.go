@@ -7,12 +7,12 @@ import (
 )
 
 // Follower is the state that one follower of the record keeps between its
-// runs, in the setting table: under its key, the sequence number of the
-// last event it handled, and under a second key, since when its
-// destination has failed. Nothing is stored while there is nothing to say,
-// so a follower that is off leaves no state behind, and one that is turned
-// on starts at the end of the record. A follower's owner calls one method
-// at a time.
+// runs, in the setting table. Under its key it stores the sequence number
+// of the last event it handled, and under a second key the time since which
+// its destination has failed. Nothing is stored while there is nothing to
+// say, so a follower that is off leaves no state behind, and one that is
+// turned on starts at the end of the record. A follower's owner calls one
+// method at a time.
 type Follower struct {
 	store *Store
 	key   string
@@ -67,9 +67,9 @@ func (p *Place) Keep(ctx context.Context, seq int64) error {
 	return nil
 }
 
-// Failing returns since when the follower's destination has failed, as
-// Fail stored it, or the zero time if it works. The alert that a failing
-// destination raises is raised again from this after a restart.
+// Failing returns the time since which the follower's destination has
+// failed, as Fail stored it, or the zero time if it works. After a restart,
+// the alert for a failing destination is raised again from this value.
 func (f Follower) Failing(ctx context.Context) (time.Time, error) {
 	kept, err := f.store.Kept(ctx, f.key+failing)
 	if err != nil || kept == "" {
@@ -84,8 +84,8 @@ func (f Follower) Failing(ctx context.Context) (time.Time, error) {
 	return since, nil
 }
 
-// Fail stores since when the destination has failed. The zero time stores
-// that it works.
+// Fail stores the time since which the destination has failed. The zero
+// time stores that it works.
 func (f Follower) Fail(ctx context.Context, since time.Time) error {
 	value := ""
 	if !since.IsZero() {

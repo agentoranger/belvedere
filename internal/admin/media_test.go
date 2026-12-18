@@ -20,9 +20,8 @@ func (f *fixture) sendMedia(session map[string]string, slot string, file []byte)
 	return f.sendForm(MediaPath, session, field("slot", slot), fileNamed("upload.exe", file))
 }
 
-// sendBackground submits the single background form: the background choice,
-// the color, and the file field, which holds file when file is not nil and
-// is empty otherwise.
+// sendBackground submits the background form: the background choice, the
+// color, and the file field, which is empty when file is nil.
 func (f *fixture) sendBackground(session map[string]string, mode, color string, file []byte) *httptest.ResponseRecorder {
 	f.t.Helper()
 	name := ""
@@ -139,8 +138,7 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 	if w := f.sendBackground(session, "media", "", nil); w.Code != http.StatusOK || f.settings.Get().Background != settings.BackgroundMedia {
 		t.Errorf("saving the choice of the stored file without a new file: status %d, background setting %q; want 200 and the background set to the file", w.Code, f.settings.Get().Background)
 	}
-	// A truncated multipart body comes from the browser, and the page shows
-	// a plain error message.
+	// A multipart body that is cut short gets a plain error message.
 	for _, path := range []string{MediaPath, BackgroundPath} {
 		cut := "--x\r\nContent-Disposition: form-data; name=\"slot\"\r\n\r\nlogo\r\n--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.svg\"\r\n\r\n<svg"
 		w := f.request("POST", path, session, nil, func(r *http.Request) {
@@ -156,7 +154,8 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 		t.Errorf("uploading a file over the route's size limit: status %d; want 413 and \"exceeds the maximum size of 64 MB\"", w.Code)
 	}
 
-	// The background has three choices, and the upload selected the file.
+	// The background has three choices. The rejected uploads left the stored
+	// file selected.
 	if now := f.settings.Get(); now.Background != settings.BackgroundMedia {
 		t.Errorf("the background choice after the upload is %q, want settings.BackgroundMedia", now.Background)
 	}

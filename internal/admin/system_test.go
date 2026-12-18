@@ -49,9 +49,9 @@ func (f *fixture) rootAnswers(problem string, served *certs.Bundle) {
 }
 
 // rootStatus writes the root job's status file with the given values, as the
-// answer to the current request. rootAnswers always reports the time zone of
-// the installation's first site, which hides a schedule shown in the wrong
-// one.
+// answer to the current request. A test uses it to report a time zone:
+// rootAnswers always reports the zone of the installation's first site, and
+// a schedule shown in the wrong zone would pass.
 func (f *fixture) rootStatus(status system.Status) {
 	f.t.Helper()
 	status.Serial, status.At = f.system.Request().Serial, f.now

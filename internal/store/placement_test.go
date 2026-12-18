@@ -7,8 +7,8 @@ import (
 	"testing"
 )
 
-// creationPair sets the source and subject of a row, as an earlier release
-// left them on a row whose first account a sync had removed.
+// creationPair sets the source and subject of a row, as a database of an
+// earlier release holds them on a row whose first account a sync removed.
 func creationPair(t *testing.T, s *Store, row int64, source, subject string) {
 	t.Helper()
 	if _, err := s.write.ExecContext(t.Context(), "UPDATE user SET source = ?, subject = ? WHERE id = ?", source, subject, row); err != nil {
@@ -74,8 +74,8 @@ func TestRowGivesUpAccountItNoLongerHas(t *testing.T) {
 		t.Errorf("the first row afterwards: %+v, error %v, want the source and subject of its Active Directory account, and only that account", admin, err)
 	}
 
-	// A row without any account is one that a version before identities
-	// were stored created for exactly this account, which takes it.
+	// A row without any account comes from a database that stored no
+	// identities. It was created for exactly this account, which takes it.
 	result, err := s.write.ExecContext(ctx, `INSERT INTO user (source, subject, name, role, created_at)
 		VALUES ('oidc', 'oid-kim', 'Kim Host', 'host', ?)`, formatTime(t0))
 	if err != nil {

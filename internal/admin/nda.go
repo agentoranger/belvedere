@@ -70,15 +70,16 @@ func (h *Handler) nda(w http.ResponseWriter, r *http.Request, user store.User) {
 }
 
 // unseen returns the number of the first line of an agreement's text that
-// holds a character a reader cannot see, or 0 when no line does: a control
-// character other than the line feed and the tab, a format character such
-// as a zero-width space or a bidirectional control, or a line or paragraph
-// separator. A text pasted from a word processor can carry one, and a
-// published version is part of the record for good: of its hash and of
-// every printed visit. Every other character is allowed, typographic quotes
-// and a non-breaking space among them. The rule for a typed line does not
-// fit here: it replaces white space, and an agreement is published as it
-// was written.
+// holds a character a reader cannot see, or 0 when no line does. Such a
+// character is a control character other than the line feed and the tab, a
+// format character such as a zero-width space or a bidirectional control,
+// or a line or paragraph separator. Every other character is allowed,
+// typographic quotes and a non-breaking space among them.
+//
+// A text pasted from a word processor can carry one, and a published
+// version stays in the record for good: in its hash and in every printed
+// visit. The rule for a typed line does not fit here, because it replaces
+// white space, and an agreement is published as it was written.
 func unseen(text string) int {
 	line := 1
 	for _, r := range text {
@@ -113,8 +114,6 @@ func (h *Handler) publishNDA(w http.ResponseWriter, r *http.Request, user store.
 		problem = "This text is already the current NDA version."
 	}
 	if problem != "" {
-		// A rejected text is returned to the form. After a publish the form
-		// is empty.
 		declined(r, problem)
 		h.showNDA(w, r, user, http.StatusBadRequest, problem, func(p *ndaPage) { p.Draft = text })
 		return

@@ -191,9 +191,9 @@ type trusted struct{ Subject, Until string }
 
 // authorities returns the CA certificates of a setting, formatted for a
 // page, or the reason why none of them can be used. A stored certificate
-// passed its check when it was saved, so the reason is one that came with
-// time: the certificate has expired. The connection then fails with a
-// certificate error, and the page says where the cause is.
+// passed its check when it was saved, so the reason is that one has expired
+// since. The connection then fails with a certificate error, and the page
+// shows the cause.
 func (h *Handler) authorities(ca string) ([]trusted, string) {
 	_, list, err := certs.Authorities([]byte(ca), h.here())
 	if err != nil {

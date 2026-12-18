@@ -150,7 +150,6 @@ func (s *Store) StageRestore(ctx context.Context, upload io.Reader, by string, n
 	if err := s.notPending(); err != nil {
 		return err
 	}
-	// Delete whatever remains of the upload when this function returns.
 	defer removeDatabase(s.dir, uploadFile)
 
 	if err := removeDatabase(s.dir, uploadFile); err != nil {
@@ -351,10 +350,10 @@ func (s *Store) tablets(ctx context.Context) ([]tablet, error) {
 func (s *Store) keepTablets(ctx context.Context, list []tablet) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		for _, t := range list {
-			// The key is taken from every other row. The row that holds this
-			// tablet's token is the tablet itself: a start that was interrupted
-			// after this function ran added the row, under an id of its own,
-			// and the start that completes the restore must leave it its key.
+			// Every other row loses the key. The row that holds this tablet's
+			// token is the tablet itself, and keeps it: an interrupted start
+			// that got past this function added that row under an id of its
+			// own.
 			if _, err := tx.ExecContext(ctx, `UPDATE kiosk SET device_key = NULL WHERE device_key = ? AND token_hash IS NOT ?`, t.key, t.tokenHash); err != nil {
 				return err
 			}
@@ -385,12 +384,14 @@ func (s *Store) keepTablets(ctx context.Context, list []tablet) error {
 
 // markReplaced writes the first event of a database that replaces another:
 // a restore or reset event whose replaced head is the last row hash of the
-// chain it replaces, so that the chain itself shows that an earlier record
+// chain it replaces. The chain itself then shows that an earlier record
 // existed and where it ended. Every admin session that came with the file
-// is ended. Called twice for the same replacement, it writes the event only
-// once, except over a database that was empty. Every empty database has the
-// same head, so a snapshot that ends with such an event would otherwise be
-// taken for an interrupted start, and its restore would leave no event.
+// is ended.
+//
+// Called twice for the same replacement, it writes the event only once,
+// except over a database that was empty. Every empty database has the same
+// head, so a snapshot that ends with such an event would otherwise be taken
+// for an interrupted start, and its restore would leave no event.
 func (s *Store) markReplaced(ctx context.Context, kind visit.EventType, replaced string, now time.Time) (Head, error) {
 	var head Head
 	err := s.tx(ctx, func(tx *sql.Tx) error {

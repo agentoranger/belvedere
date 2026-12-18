@@ -1301,8 +1301,8 @@ func TestVerifyAndAlertBanner(t *testing.T) {
 		t.Fatalf("alerts before any Verify failed: %v, want none", f.alerts.List())
 	}
 
-	// A recorded head that the chain does not contain: according to it, the
-	// record was rewritten or truncated since the head was recorded.
+	// A recorded head that the chain does not contain means that the record
+	// was rewritten or truncated since the head was recorded.
 	wrong := strings.Repeat("ab", 32)
 	code, body := verify(url.Values{"seq": {"2"}, "hash": {wrong}})
 	if code != http.StatusOK || !strings.Contains(body, "Failed to verify the visit log: 1 problem found in 4 events") || !strings.Contains(body, "Recorded chain head not found (event 2, hash "+wrong) {

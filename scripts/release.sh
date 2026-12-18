@@ -3,19 +3,19 @@
 #
 #   scripts/release.sh vMAJOR.MINOR.PATCH
 #
-# It refuses a working tree that is not clean and identical to origin/main,
-# runs the check and the end-to-end run in the lab against that tree, unless
-# the lab has recorded in the last day that they passed on that commit, and
-# creates and pushes the annotated tag only when both pass. The tag
+# It refuses a working tree that is not clean and identical to origin/main.
+# It runs the check and the end-to-end run in the lab against that tree,
+# unless the lab recorded in the last day that they passed on that commit.
+# It creates and pushes the annotated tag only when both pass. The tag
 # therefore means "this commit passed", and every kiosk builds it on its
 # next update run. Finally it creates the release's page on GitHub, which
 # contains the release's section of the changelog.
 #
 #   scripts/release.sh page vMAJOR.MINOR.PATCH
 #
-# creates only that page, for a tag that is already on GitHub, or updates it
-# from the changelog in the tag: for a release whose page could not be
-# created, or never was.
+# creates only that page, or updates it from the changelog in the tag. The
+# tag must already be on GitHub. This is for a release whose page could not
+# be created.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -30,11 +30,11 @@ newest() {
     sort -t. -k1.2,1n -k2,2n -k3,3n | tail -n 1
 }
 
-# page creates the GitHub release page of a tag, named after the tag, with
-# the tag's section of the changelog as stored in the tag, or updates the
-# page if it exists. The credential is the one git pushes with: it is read
-# from git, kept in a variable and passed to curl on its standard input, so
-# that it is never in a file or on a command line.
+# page creates the GitHub release page of a tag, or updates the page if it
+# exists. The page is named after the tag and holds the tag's section of the
+# changelog, as stored in the tag. The credential is the one git pushes
+# with. It is read from git, kept in a variable and passed to curl on its
+# standard input, so that it is never in a file or on a command line.
 page() {
   # Asked for the page of a tag it does not have, GitHub creates the tag.
   git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null ||
@@ -130,11 +130,10 @@ case $(grep -m 1 '^## ' CHANGELOG.md) in
 *) die "CHANGELOG.md does not begin with the section for $tag" ;;
 esac
 
-# The lab records the commit that passed a run, when the working tree was
-# exactly that commit (lab_passed in scripts/lab/lib.sh). A run that passed
-# on this commit in the last day is not repeated: the same tree would be
-# tested the same way a second time. After a day it is, because the lab
-# installs the packages and the Go patch release of the day it runs.
+# The lab records the commit that passed a run (lab_passed in
+# scripts/lab/lib.sh). A run that passed on this commit in the last day is
+# not repeated. After a day it is, because the lab installs the packages and
+# the Go patch release of the day it runs.
 for run in check e2e; do
   at=0
   if [ -f ".lab/passed-$run" ]; then
@@ -162,8 +161,7 @@ git push origin "$tag" || {
 }
 printf 'release: %s is on GitHub, at %s\n' "$tag" "$head"
 # The tag is the release, and remains valid whatever happens to its page.
-# The page step runs in a subshell, so that whatever stops it, the person
-# reads right after the pushed tag that the release stands and how to make
-# the page.
+# The page step runs in a subshell, so that whatever stops it, the message
+# below says that the release stands and how to make the page.
 (page) ||
   die "the release page was not created, for the reason above. $tag is released all the same: to create its page, run scripts/release.sh page $tag"

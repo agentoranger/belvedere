@@ -159,7 +159,6 @@ func (p *Provider) Issuer() string {
 	return p.Base + "/" + p.Tenant + "/v2.0"
 }
 
-// tokenURL returns the tenant's token endpoint.
 func (p *Provider) tokenURL() string {
 	return p.Base + "/" + p.Tenant + "/oauth2/v2.0/token"
 }

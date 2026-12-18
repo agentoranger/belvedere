@@ -170,8 +170,8 @@ func (s *Service) SendMail(ctx context.Context, mailbox string, message []byte) 
 	// Graph expects MIME as base64 in a text/plain body.
 	encoded := make([]byte, base64.StdEncoding.EncodedLen(len(message)))
 	base64.StdEncoding.Encode(encoded, message)
-	// An address may hold a slash, a question mark, a number sign or a
-	// percent sign. Escaped, it is one segment of the path whatever it
-	// holds, and a name with an @ is never a segment of dots alone.
+	// Escaping keeps the address one segment of the path, even if it holds
+	// a slash, a question mark, a number sign or a percent sign. A name
+	// with an @ is never a segment of dots alone.
 	return s.graph(ctx, http.MethodPost, "/users/"+url.PathEscape(mailbox)+"/sendMail", plain(encoded), nil)
 }

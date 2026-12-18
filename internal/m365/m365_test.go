@@ -795,7 +795,8 @@ func TestGraphRejectedTokenIsDiscarded(t *testing.T) {
 }
 
 // A rejection keeps the first line of Microsoft's description, cut to 300
-// characters, apart from its own text, which is what gets logged.
+// characters, as its detail. Its error text, which is what gets logged,
+// leaves the description out.
 func TestRefusalDetailIsFirstLineOfAtMost300Characters(t *testing.T) {
 	t.Parallel()
 	var message string

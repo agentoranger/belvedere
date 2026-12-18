@@ -96,9 +96,9 @@ func (s Site) Label() string {
 }
 
 // Midnight returns the start of the site's day that contains the given
-// time. On a day when the zone's clock skips midnight, time.Date returns a
-// time in the previous evening, so the day starts at the first moment that
-// belongs to it.
+// time. On a day when the zone's clock skips midnight, time.Date may return
+// a time in the previous evening, so the day starts at the first moment
+// that belongs to it.
 func (s Site) Midnight(now time.Time) time.Time {
 	local := now.In(s.Zone)
 	start := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, s.Zone)
@@ -150,11 +150,11 @@ type Current struct {
 	// Dashboard's setup checklist before completing every step.
 	SetupDismissed bool
 	// seeded lists which of the three values from the settings file were
-	// ever set, here or from the file. None of them is read from the file
-	// again, so a value that an Administrator cleared stays empty. The
-	// address and the retention period are added to the list by the save
-	// that sets them, the sites before a site is removed, and at a start
-	// whatever is set.
+	// ever set, here or from the file. A listed value is never read from
+	// the file again, so one that an Administrator cleared stays empty.
+	// SaveGeneral adds the address and the retention period when it sets
+	// them, RemoveSite adds the sites, and Seed adds whatever is set at a
+	// start.
 	seeded string
 	// fault names each site whose stored time zone this build cannot load.
 	fault error
@@ -306,9 +306,8 @@ func (l *Live) reload(ctx context.Context) error {
 	if !web.ValidColor(c.Backdrop) {
 		c.Backdrop = defaultBackdrop
 	}
-	// If a background file exists but no background option is stored, the
-	// file is shown. This way an installation upgraded from a release
-	// without the option keeps its background.
+	// A database from a release without the option stores none. Its
+	// background file, if it has one, is still shown.
 	switch mode := values[keyBackground]; {
 	case mode == BackgroundColor:
 		c.Background = BackgroundColor
@@ -426,11 +425,11 @@ func (l *Live) SaveSite(ctx context.Context, code, name, zone, desk string) erro
 // RemoveSite removes a site. Its visits stay in the record, and any that
 // are still open are closed as of now.
 func (l *Live) RemoveSite(ctx context.Context, code string, now time.Time) error {
-	// The list learns that there has been a site before the last one can go,
-	// so that the settings file does not bring its sites back at the next
-	// start. It is a write of its own, made while there is a site: what it
-	// says is true whether or not the removal then succeeds, and the settings
-	// are read again after it, so that no later save writes an older list.
+	// The seeded list records the sites before the last one can go, so that
+	// the settings file does not bring its sites back at the next start. The
+	// write is separate and made while there is a site, so it is true
+	// whether or not the removal succeeds. The reload after it keeps a later
+	// save from writing an older list.
 	if c := l.Get(); len(c.Sites) > 0 && !c.ever(everSites) {
 		err := l.change(ctx, func() error {
 			return l.store.PutSettings(ctx, map[string]string{keySeeded: l.Get().everSet(everSites)})
@@ -470,10 +469,10 @@ func (l *Live) SaveGeneral(ctx context.Context, organization, address, retention
 		}
 	}
 	return l.change(ctx, func() error {
-		// A value that is set here is added to the list in the same write, so
-		// that the list is never behind: a retention period that is set and
-		// then cleared before the next start must not come back from the
-		// settings file, because the purge that follows cannot be undone.
+		// A value set here joins the seeded list in the same write. A
+		// retention period that is set and then cleared before the next
+		// start must not come back from the settings file: the purge that
+		// follows cannot be undone.
 		var set []string
 		if address != "" {
 			set = append(set, everAddress)
@@ -619,10 +618,10 @@ func upper(p web.Palette) web.Palette {
 
 // Seed reads VISITOR_BASE_URL, VISITOR_SITES and VISITOR_RETENTION_DAYS from
 // the optional provisioning settings file. Each value is applied only if its
-// setting has never been set, so that an installation with such a file
-// starts configured, and a value that was cleared later is not restored at
-// the next start. Seed returns the values it applied, and errors for the
-// values it could not apply; those errors do not stop the start.
+// setting has never been set: an installation with such a file starts
+// configured, and a value cleared later is not restored at the next start.
+// Seed returns the values it applied and an error for each value it could
+// not apply. Those errors do not stop the start.
 func (l *Live) Seed(ctx context.Context, getenv func(string) string) (took []string, errs []error) {
 	c := l.Get()
 	if raw := strings.TrimSpace(getenv("VISITOR_SITES")); raw != "" && len(c.Sites) == 0 && !c.ever(everSites) {
@@ -662,11 +661,9 @@ func (l *Live) Seed(ctx context.Context, getenv func(string) string) (took []str
 			errs = append(errs, err)
 		}
 	}
-	// Whatever is set at a start is on the list from here on. The sites are
-	// added here, or before the first removal of a site if that comes first.
-	// An address or a retention period that is set and not on the list came
-	// with a database that an earlier release wrote, which added them only
-	// at a start.
+	// Whatever is set at a start joins the seeded list: the sites, and an
+	// address or a retention period from a database whose release listed
+	// them only at a start.
 	c = l.Get()
 	var set []string
 	if len(c.Sites) > 0 {

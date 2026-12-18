@@ -102,8 +102,7 @@ func (h *Handler) saveBackup(w http.ResponseWriter, r *http.Request, user store.
 		SMBServer: formValue(r, "smb_server"), SMBShare: formValue(r, "smb_share"), SMBFolder: formValue(r, "smb_folder"),
 		SMBUser: formValue(r, "smb_user"), SMBDomain: formValue(r, "smb_domain"),
 	}
-	// An empty field is the usual port. A value that is not a port is
-	// passed on, and validation rejects it.
+	// An empty field means the usual port.
 	if typed := port(r, "ssh_port"); typed != 0 {
 		settings.SSHPort = typed
 	}

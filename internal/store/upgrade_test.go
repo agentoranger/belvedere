@@ -80,9 +80,9 @@ func TestUpgradeAndRollBack(t *testing.T) {
 		t.Errorf("rows that release N wrote to the host table, counted after the rollback: %d rows, error %v, want 1", hosts, err)
 	}
 
-	// Release N once more, on the night its fix is installed: there is
-	// nothing left to migrate, and the record includes what the older release
-	// wrote in the meantime.
+	// Release N once more, after the rollback: there is nothing left to
+	// migrate, and the record includes what the older release wrote in the
+	// meantime.
 	if err := old.migrate(ctx, append(list, next), true); err != nil {
 		t.Fatal(err)
 	}

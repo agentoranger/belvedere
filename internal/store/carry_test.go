@@ -93,9 +93,8 @@ func wholeRows(t *testing.T, s *Store, table string) string {
 // sites and the settings. The statements that copy them list their columns
 // explicitly. A column that a later migration adds to one of these tables is
 // therefore not copied until someone adds it to those statements, and
-// nothing reports the omission. The key of a tablet's browser was such a
-// column. This test gives every column a value and checks that each one
-// arrives.
+// nothing reports the omission. This test gives every column a value and
+// checks that each one arrives.
 func TestRestoreAndResetCopyEveryColumn(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

@@ -46,8 +46,7 @@ func TestSyslogSettingsAreValidatedAndStored(t *testing.T) {
 	if s.Fault() != nil || s.Settings() != (Settings{}) || s.Forwarding().On {
 		t.Fatalf("a new installation: settings %+v, fault %v; want empty settings, no fault and forwarding off", s.Settings(), s.Fault())
 	}
-	// Lines are queued until a destination is set. With forwarding off,
-	// they are not queued.
+	// Open has set the destination: with forwarding off, no line is queued.
 	if _, err := forward.Write([]byte("a line\n")); err != nil || forward.Status().Waiting != 0 {
 		t.Errorf("a line written while forwarding is off: status %+v, error %v; want no error and no queued line", forward.Status(), err)
 	}
@@ -80,8 +79,6 @@ func TestSyslogSettingsAreValidatedAndStored(t *testing.T) {
 		t.Errorf("the rejected saves created a settings file: stat error %v, want os.ErrNotExist", err)
 	}
 
-	// The input is trimmed, the protocol's default port is used when none
-	// is given, and the CA certificate is stored as plain PEM.
 	pasted := "Bag Attributes\r\n" + strings.ReplaceAll(string(server.CA()), "\n", "\r\n") + "\r\n"
 	if err := s.Save(t.Context(), Settings{Syslog: Syslog{Way: " tls ", Host: " logs.example.com ", CA: pasted}}); err != nil {
 		t.Fatal(err)
@@ -99,13 +96,11 @@ func TestSyslogSettingsAreValidatedAndStored(t *testing.T) {
 		}
 	}
 
-	// The next startup loads them.
 	again, _ := open(t, dir)
 	if again.Fault() != nil || again.Settings() != want || !again.Forwarding().On {
 		t.Errorf("after a restart: settings %+v, fault %v; want the stored settings, no fault and forwarding on", again.Settings(), again.Fault())
 	}
-	// Turning forwarding off keeps the other fields, for when it is turned
-	// on again.
+	// Turning forwarding off keeps the other fields.
 	want.Syslog.Way = Off
 	if err := again.Save(t.Context(), want); err != nil || again.Forwarding().On || again.Settings().Syslog.Host != "logs.example.com" {
 		t.Errorf("after turning forwarding off: settings %+v, error %v; want forwarding off and the hostname kept", again.Settings(), err)
@@ -139,9 +134,8 @@ func TestInvalidStoredSettingsDisableForwarding(t *testing.T) {
 	}
 }
 
-// Open fails if any option is missing but the clock and Away, which have a
-// default: a service that lacks one would fail later, at its first use of
-// it.
+// Open fails if an option is missing, rather than leave the service to
+// fail at its first use of it. Only the clock and Away have a default.
 func TestOpenRejectsMissingOption(t *testing.T) {
 	t.Parallel()
 	root, err := os.OpenRoot(t.TempDir())
@@ -252,7 +246,6 @@ func (w *watcher) run() {
 	}
 }
 
-// save saves the syslog settings.
 func (w *watcher) save(to Syslog) {
 	w.t.Helper()
 	if err := w.audit.Save(w.t.Context(), Settings{Syslog: to}); err != nil {
@@ -278,9 +271,8 @@ func (w *watcher) lines() int {
 
 // The alert for log forwarding is raised when the collector has been
 // unreachable for five minutes, and the log records that once. A restart
-// of the service neither clears the alert nor reports the outage again: it
-// continues from its start, and ends when a connection has lasted five
-// seconds.
+// neither clears the alert nor reports the outage again: the outage keeps
+// its start, and ends when a connection has lasted five seconds.
 func TestSyslogAlertIsRaisedOnceAndSurvivesRestart(t *testing.T) {
 	t.Parallel()
 	collector := listen(t)
@@ -398,8 +390,7 @@ func TestUnreadSettingsRaiseTheirAlertsUntilSaved(t *testing.T) {
 				t.Errorf("%s, after the jobs ran: syslog alert %v, visitor log alert %v; want %v and %v", name, w.away, w.listed, c.away, c.listed)
 			}
 		}
-		// The save clears the alerts itself, before the page is shown
-		// again.
+		// The save clears the alerts itself, without a run of the jobs.
 		w.save(Syslog{})
 		if w.audit.Fault() != nil || w.away || w.listed {
 			t.Errorf("%s, after the page was saved: fault %v, syslog alert %v, visitor log alert %v; want no fault and no alert", name, w.audit.Fault(), w.away, w.listed)

@@ -133,10 +133,10 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	h.begin(w, r, user)
 }
 
-// noteMoved logs the ID of the user row that was removed when a sign-in
-// showed that two rows belonged to the same person, and the ID of the row
-// that the account left when the sign-in showed that the two accounts in
-// it were not the same person's.
+// noteMoved logs the user rows that a sign-in changed: the ID of a row
+// that was removed because it and another row are one person's, and the ID
+// of a row that the account left because its two accounts are not one
+// person's.
 func noteMoved(ctx context.Context, moved store.Moved) {
 	if moved.Joined != 0 {
 		web.Note(ctx, slog.Int64("joined_user", moved.Joined))

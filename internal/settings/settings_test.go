@@ -173,7 +173,6 @@ func TestInvalidSettingsReturnProblem(t *testing.T) {
 		t.Errorf("settings stored after the rejected saves: %v, want none", stored)
 	}
 
-	// The limit is fifty sites.
 	for i := range MaxSites {
 		if err := live.SaveSite(ctx, fmt.Sprintf("S%02d", i), "", "UTC", ""); err != nil {
 			t.Fatal(err)
@@ -188,10 +187,9 @@ func TestInvalidSettingsReturnProblem(t *testing.T) {
 	}
 }
 
-// A site code is 2 to 8 capital letters or digits. The shortest and the
-// longest code are accepted, with the first and the last letter and digit.
-// A code one character shorter or longer is rejected, and so is a character
-// just outside the letters or the digits.
+// A site code is 2 to 8 capital letters or digits. A code one character
+// shorter or longer is rejected, and so is a character just outside the
+// letters or the digits.
 func TestSiteCodeLimits(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -342,10 +340,10 @@ func TestSeedSetsOnlyUnsetValues(t *testing.T) {
 }
 
 // A value counts as set before it can be cleared, not from the next start.
-// A retention period that an Administrator sets and clears again while the
-// service keeps running stays cleared at the next start: the settings file
-// does not bring it back, and with it a purge that cannot be undone. The
-// same holds for the public address and for the sites.
+// A retention period that is set and cleared while the service keeps running
+// stays cleared at the next start: the settings file does not bring it back,
+// and with it a purge that cannot be undone. The same holds for the public
+// address and for the sites.
 func TestValueSetAndClearedBetweenStartsIsNotSeeded(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

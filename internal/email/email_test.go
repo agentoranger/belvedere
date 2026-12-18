@@ -861,7 +861,7 @@ func TestSMTPRejectionsAreClassified(t *testing.T) {
 	}
 }
 
-// flooding starts a mail server that never stops talking: it sends the
+// flooding starts a mail server that never stops talking. It sends the
 // opening, waits for one line from the client if the opening is a complete
 // greeting, and then sends one megabyte of the filler, sixteen times what a
 // session reads. It returns the settings that connect to it, without

@@ -29,9 +29,8 @@ const (
 	home         = "auth"
 	settingsFile = home + "/settings.json"
 	passwordFile = home + "/ldap-password"
-	// oldSecretFile is the client secret used by earlier versions that
-	// signed in to Entra ID with one. It is no longer used, and the service
-	// deletes it at startup.
+	// oldSecretFile is the Entra ID client secret of earlier versions. The
+	// service deletes it at startup.
 	oldSecretFile = home + "/oidc-secret"
 )
 
@@ -77,13 +76,12 @@ type LDAP struct {
 	BindDN string `json:"bind_dn"`
 	// BaseDN is the search base for people.
 	BaseDN string `json:"base_dn"`
-	// AdminGroup and HostGroup are the two groups whose members, including
-	// members of nested groups, may sign in with that role.
+	// AdminGroup and HostGroup are the distinguished names of the two groups
+	// whose members, including members of nested groups, may sign in with
+	// that role.
 	AdminGroup string `json:"admin_group"`
 	HostGroup  string `json:"host_group"`
-	// Suggest maps a site code to the group whose members that site's tablet
-	// suggests when a guest enters whom they are visiting. Membership in this
-	// group does not allow anyone to sign in.
+	// Suggest is as in OIDC, with a group's distinguished name per site.
 	Suggest map[string]string `json:"suggest,omitempty"`
 }
 
@@ -189,9 +187,7 @@ type Sources struct {
 
 	mu       sync.Mutex
 	settings Settings
-	// fault is the reason the stored settings were rejected at startup, or
-	// nil. The next save clears it: the settings in use are then the
-	// saved ones again.
+	// fault is the error that Fault returns. A save clears it.
 	fault error
 	// provider is the OIDC discovery configuration of the tenant that issuer
 	// names. It is fetched when the first user signs in through Entra ID and
@@ -224,9 +220,9 @@ func New(o Options) (*Sources, error) {
 	case err == nil:
 		err = json.Unmarshal(body, &s.settings)
 	}
-	// A file from an earlier version, which configured Entra ID by an issuer
-	// and two app roles, names no group. Entra ID stays off until its groups
-	// are set, and the file's Active Directory settings still apply.
+	// A file from an earlier version names no group for Entra ID. Entra ID
+	// then stays off until its groups are set, and the file's Active
+	// Directory settings still apply.
 	if s.settings.OIDC.AdminGroup == "" {
 		s.settings.OIDC.On = false
 	}
@@ -245,8 +241,8 @@ func New(o Options) (*Sources, error) {
 }
 
 // Fault returns the reason the stored settings were rejected at startup,
-// which left both sources off, or nil. It is nil again once settings
-// were saved.
+// which left both sources off, or nil. A successful save clears it, because
+// the settings in use are then the saved ones.
 func (s *Sources) Fault() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -302,7 +298,6 @@ func (s *Sources) Save(settings Settings, password string) error {
 	if err := settings.check(password != "" || s.HasPassword()); err != nil {
 		return err
 	}
-	// Entra ID can be turned on only when an app registration exists.
 	if settings.OIDC.On && !s.Registered() {
 		return Problem("Entra ID: The Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page.")
 	}

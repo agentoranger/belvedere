@@ -22,9 +22,9 @@ const patience = 30 * time.Second
 
 // maxReplies is the most that one session reads from the SMTP server, the
 // TLS handshake included. A session's replies are a few hundred bytes and
-// a certificate chain a few thousand. Nothing else limits a reply: a line
-// that never ends would otherwise be kept in memory for as long as the
-// session may last.
+// a certificate chain a few thousand. Nothing else limits a reply: without
+// this, a line that never ends is kept in memory until the session times
+// out.
 const maxReplies = 64 << 10
 
 // maxReply is the most of a server's reply that a page shows.
@@ -93,9 +93,9 @@ func answered(words string, err error) *Failure {
 
 // refusal classifies a server's rejection of a recipient or a message. A
 // permanent (5xx) rejection applies to this message only, and the next one
-// is tried, unless the enhanced status code is 5.7.x (a sender or policy
-// problem): a relay that does not relay for this installation accepts no
-// message at all.
+// is tried. The exception is an enhanced status code of 5.7.x, a sender or
+// policy problem: a relay that does not relay for this installation
+// accepts no message at all.
 func refusal(words, otherwise string, err error) *Failure {
 	line, ok := errors.AsType[*textproto.Error](err)
 	if ok && line.Code >= 500 && !strings.HasPrefix(strings.TrimSpace(line.Msg), "5.7.") {

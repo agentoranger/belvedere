@@ -14,10 +14,8 @@ import (
 // trusted; otherwise the system's CAs are trusted. A caller that must never
 // trust the system's CAs refuses an empty ca itself.
 //
-// Pasted text that holds no certificate, a certificate that is not a CA
-// certificate and a CA certificate that has expired are errors, in the
-// words of Authorities, so that such a connection fails with its reason
-// before anything is sent.
+// Pasted text that Authorities rejects is an error in its words, so the
+// connection fails with its reason before anything is sent.
 func ClientTLS(host, ca string, now time.Time) (*tls.Config, error) {
 	_, authorities, err := Authorities([]byte(ca), now)
 	if err != nil {

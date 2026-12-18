@@ -5,12 +5,13 @@
 # builder. Never run.
 
 # repository_for FOLDER USER ADDRESS: makes an empty bare repository,
-# FOLDER/visitor.git, with a work tree to commit from, FOLDER/work, both
-# owned by USER, who is created if needed. It makes the only key that can
-# read the repository over SSH: whatever command the key's holder requests,
-# the server runs git-upload-pack, which only ever sends. It writes what an
-# operator would put in the seed folder, FOLDER/seed, which must exist: the
-# key, the builder's host key for ADDRESS, and the repository's address.
+# FOLDER/visitor.git, and a work tree to commit from, FOLDER/work. USER owns
+# both, and is created if needed. It makes the only key that can read the
+# repository over SSH. The key cannot write: whatever command its holder
+# requests, the server runs git-upload-pack, which only sends. It writes
+# what an operator would put in the seed folder, FOLDER/seed, which must
+# exist: the key, the builder's host key for ADDRESS, and the repository's
+# address.
 repository_for() {
   id "$2" >/dev/null 2>&1 || useradd --create-home --shell /bin/sh "$2"
   ssh-keygen -q -t ed25519 -N '' -C "visitor-kiosk-lab-$2" -f "$1/seed/deploy_key"

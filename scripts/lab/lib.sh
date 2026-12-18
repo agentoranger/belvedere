@@ -9,10 +9,9 @@
 
 LAB_TAG=visitor-kiosk-lab
 LAB_ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-# The lab's settings and state belong to the clone, not to one working tree.
-# A second working tree of the clone (git worktree) has neither .env.lab nor
-# .lab, and uses those of the first, so that a command run there tests that
-# tree with the same lab.
+# The lab's settings and state belong to the clone. A second working tree of
+# the clone (git worktree) uses the .env.lab and .lab of the first, so that a
+# command run there tests that tree with the same lab.
 LAB_MAIN_TREE=$LAB_ROOT
 if lab_common=$(cd "$LAB_ROOT" && git rev-parse --git-common-dir 2>/dev/null); then
   LAB_MAIN_TREE=$(cd "$LAB_ROOT" && cd "$lab_common/.." && pwd)
@@ -29,13 +28,12 @@ say() {
   printf 'lab: %s\n' "$*" >&2
 }
 
-# lab_turn waits until no other harness command runs, in this working tree or
-# in another one of the clone. The commands share the builder: each puts its
-# own tree in /src and builds there with one build cache, and two at the same
-# time would replace each other's tree, and leave tests too little processor
-# time to pass. The lock is a folder that holds the process ID of its
-# command. A command that was killed leaves the folder behind, and the next
-# command takes it over.
+# lab_turn waits until no other harness command runs, in any working tree of
+# the clone. The commands share the builder: each puts its own tree in /src
+# and builds there. Two at the same time would replace each other's tree and
+# leave the tests too little processor time to pass. The lock is a folder
+# that holds the process ID of its command. The next command takes over the
+# folder of a command that was killed.
 lab_turn() {
   [ -z "${LAB_TURN:-}" ] || return 0
   mkdir -p "$LAB_STATE"
@@ -212,14 +210,12 @@ lab_free_vmid() {
 }
 
 # lab_mac VMID: prints the MAC address of a container's network card, always
-# the same for a VMID, so that a container re-created under that VMID gets
-# the lease of the previous one. With a random MAC address from Proxmox,
-# every new container would hold its own lease until it expired, and the
-# DHCP pool would run out. The first byte marks the address as locally
-# administered. The MAC address is half of the fix: the lab template's DHCP
-# client requests a lease with an identifier derived from the MAC address
-# alone (template-build.sh), whereas the official template's client
-# generates a new identifier in every container.
+# the same for a VMID. A container re-created under a VMID then gets the
+# lease of the previous one. Otherwise every new container would hold its
+# own lease until it expired, and the DHCP pool would run out. This also
+# needs the lab template, whose DHCP client requests its lease by the MAC
+# address alone (template-build.sh). The first byte marks the address as
+# locally administered.
 lab_mac() {
   printf '02:56:4B:00:%02X:%02X\n' $(($1 / 256)) $(($1 % 256))
 }
@@ -264,16 +260,16 @@ lab_make() {
 }
 
 # lab_made VMID TASK: waits until the container is created, and checks that it
-# has the MAC address of its VMID. With any other MAC address its lease is not
-# the VMID's lease, and the run stops before it takes more leases.
+# has the MAC address of its VMID (lab_mac). With any other MAC address it
+# takes a new lease, so the run stops before it takes more.
 lab_made() {
   wait_task "$2"
   api GET "/nodes/$LAB_NODE/lxc/$1/config" | grep -qiF "hwaddr=$(lab_mac "$1")" ||
     die "container $1 does not have the MAC address of its VMID"
 }
 
-# lab_create ROLE TEMPLATE MEMORY_MB DISK_GB CORES: creates and starts such
-# a container, and waits until it is created. Prints its VMID.
+# lab_create ROLE TEMPLATE MEMORY_MB DISK_GB CORES: calls lab_make and waits
+# until the container is created. Prints its VMID.
 lab_create() {
   create_made=$(lab_make "$@")
   lab_made "${create_made%% *}" "${create_made#* }"
@@ -292,9 +288,9 @@ lab_destroy() {
 }
 
 # lab_address VMID: waits for the container's IPv4 address and prints it.
-# The address is stored in .lab/addresses, and a VMID that comes back with a
-# different address is reported: it was given a new lease, which the fixed
-# MAC address and the DHCP identifier exist to prevent.
+# The address is stored in .lab/addresses. A VMID that comes back with a
+# different address is reported: it got a new lease, which lab_mac exists to
+# prevent.
 lab_address() {
   tries=0
   while [ "$tries" -lt 60 ]; do

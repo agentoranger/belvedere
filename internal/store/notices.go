@@ -75,9 +75,9 @@ func told(way string) (column, reaches string, err error) {
 	return "", "", fmt.Errorf("store: %q is not a notification channel", way)
 }
 
-// Untold lists the expected guests entered since the given time whose
+// Untold lists the expected guests, entered since the given time, whose
 // person visited can be reached through the channel and has not yet been
-// notified through it that the guest is scheduled, oldest entry first.
+// told through it that the guest is scheduled. The oldest entry is first.
 func (s *Store) Untold(ctx context.Context, way string, since time.Time) ([]Expected, error) {
 	column, reaches, err := told(way)
 	if err != nil {

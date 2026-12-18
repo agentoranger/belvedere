@@ -207,8 +207,8 @@ func TestTeamsRejectionLimits(t *testing.T) {
 		t.Errorf("Missed with one rejection a week and a second old and one new: %d, want 1", missed)
 	}
 
-	// The stored list is filled here directly with 199 people: as many
-	// rejections by Teams would only repeat the two that follow.
+	// The stored list is written directly with 199 people. Having Teams
+	// reject that many would only repeat the two rejections that follow.
 	rejected := map[string]time.Time{"oldest@example.com": f.now.Add(-time.Hour)}
 	for n := range 198 {
 		rejected[fmt.Sprintf("person%d@example.com", n)] = f.now.Add(-time.Minute)

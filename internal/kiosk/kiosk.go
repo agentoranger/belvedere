@@ -2,12 +2,12 @@
 // check-in and check-out API.
 //
 // The tablet is an untrusted device in a public lobby. Its routes can add a
-// visit and close one of today's open visits at its own site. The data they
-// return is limited to the four fields of the check-out list for a visit;
-// for a guest expected today, the four fields the guest's host typed and
-// whether the host answered the US person question (never the answer); and
-// for staff, the display names the page suggests. The Store interface below
-// is all of the record that the routes can reach.
+// visit and close one of today's open visits at its own site. They return
+// only this data: for a visit, the four fields of the check-out list; for a
+// guest expected today, the four fields the guest's host typed and whether
+// the host answered the US person question (never the answer); for staff,
+// the display names the page suggests. The Store interface below is all of
+// the record that the routes can reach.
 package kiosk
 
 import (
@@ -170,12 +170,11 @@ func (d device) day(now time.Time) string {
 // store.ErrNotFound for a request without the cookie, with an unknown token,
 // from a revoked kiosk, or from a kiosk whose site is no longer configured.
 //
-// The request log distinguishes an unknown cookie from a missing one, which
-// shows how a tablet lost its enrollment. An unknown cookie means the server
-// ended the enrollment (by a revoke, a reset or a restore). A missing cookie
-// means the browser lost it, or the request was sent without it. A kiosk
-// whose site is not configured is neither: its line names the kiosk and
-// says that the site is missing, because a restore of a snapshot from
+// The request log tells these cases apart, which shows how a tablet lost its
+// enrollment. An unknown cookie means the server ended the enrollment (a
+// revoke, a reset or a restore). A missing cookie means the browser lost it,
+// or the request was sent without it. A kiosk whose site is not configured
+// is logged with its id and the missing site: a restore of a snapshot from
 // before the site was added leaves the site's tablets in that state.
 func (h *Handler) device(r *http.Request) (device, error) {
 	token := web.Cookie(r, cookieName)
@@ -379,10 +378,8 @@ func (h *Handler) checkIn(w http.ResponseWriter, r *http.Request, d device) {
 		internal(w, r, err)
 		return
 	}
-	// The response contains only data from this request, nothing from a
-	// stored visit. A retry gets the same response as the first attempt, and
-	// a request that reuses another visit's id learns nothing about that
-	// visit.
+	// The response contains only data from this request, so a request that
+	// reuses another visit's id learns nothing about that visit.
 	answer := checkedIn{Host: detail.Host}
 	if repeat {
 		web.JSON(w, http.StatusOK, answer)

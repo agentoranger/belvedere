@@ -1,18 +1,17 @@
 #!/bin/sh
 # The lab's Alpine template. Sourced after lib.sh and builder.sh.
 #
-# Proxmox's Alpine template has no SSH server, and the API cannot run a
-# command in a container, so the harness could not do anything inside one.
-# The lab template is the official one plus an SSH server, with a DHCP
-# client that requests its lease by the network card's MAC address only. It
-# is built in the builder from the file Proxmox publishes, and uploaded to
-# the lab host's template storage under a name that includes the harness's
-# tag. It is built once and found again by its name.
+# Proxmox's Alpine template has no SSH server, and the harness works inside
+# a container over SSH. The lab template is the official one plus an SSH
+# server, with a DHCP client that requests its lease by the network card's
+# MAC address alone. It is built in the builder from the file Proxmox
+# publishes, and uploaded to the lab host's template storage under a name
+# that includes the harness's tag. It is built once and found again by its
+# name.
 
 # The version of what template-build.sh produces. It is part of the
-# template's name, because a template built before a change to that script
-# must not be used, yet would still be found by an unversioned name.
-# 2: the DHCP client's identifier.
+# template's name, so that a template built before a change to that script
+# is not found and used.
 LAB_TEMPLATE_MADE=2
 
 # lab_alpine_template BUILDER_ADDRESS: prints the volume id of the lab
@@ -43,9 +42,8 @@ lab_alpine_template() {
   rm -f "$LAB_STATE/$template_name"
 
   # The harness keeps one template file on the storage: it removes every
-  # other template whose name starts with the harness's tag, whichever
-  # version of the build script or official file it was made from. No other
-  # file on the storage has a name that starts with the tag.
+  # other template whose name starts with the harness's tag. No other file
+  # on the storage has a name that starts with the tag.
   printf '%s' "$template_have" | grep -o '"volid":"[^"]*"' | cut -d'"' -f4 | while read -r template_old; do
     case $template_old in
     "$template_volume") ;;

@@ -194,17 +194,17 @@ func (h *Handler) changeUsers(w http.ResponseWriter, r *http.Request, user store
 	}
 }
 
-// editUser applies the values one row of the list submitted: the role and
-// the email address of a local account, and the sites of a Host. It
+// editUser applies the values that one row of the list submitted: the role
+// and the email address of a local account, and the sites of a Host. It
 // changes only values that differ. It returns what was rejected and what
 // was changed, one sentence each.
 func (h *Handler) editUser(r *http.Request, self, u store.User) (problems, done []string, err error) {
 	ctx := r.Context()
 	if role := r.PostFormValue("role"); role != "" && role != u.Role {
 		switch {
-		// A role applies as soon as it is selected, so one click on the own
-		// row would end the Administrator's access. Another Administrator
-		// can change it.
+		// A role applies as soon as it is selected, so one click on their
+		// own row would end an Administrator's access. Another
+		// Administrator can change it.
 		case u.ID == self.ID:
 			problems = append(problems, "You cannot change your own role.")
 		case u.Source != store.SourceLocal:

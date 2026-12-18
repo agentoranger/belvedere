@@ -107,9 +107,7 @@ type Options struct {
 	Mail *email.Service
 	// Audit receives this installation's audit log.
 	Audit *audit.Service
-	// Told wakes the notifier: after an expected guest is added whose
-	// person visited must be notified, and after the notification settings
-	// are saved. A nil Told does nothing.
+	// Told wakes the notifier. A nil Told does nothing.
 	Told func()
 	// Teams reports whether notifications are sent in Teams. Missed returns
 	// the number of people for whom Teams rejected a notification in the
@@ -218,11 +216,11 @@ func New(o Options) (*Handler, error) {
 		teams:     o.Teams,
 		missed:    o.Missed,
 		passwords: o.Passwords,
-		// A sign-in is counted under its name only after its address was
-		// allowed, and under at most two names: the one typed and, for a
-		// directory account, the person found. So the names have room for
-		// everything the addresses of one window can bring, and a flood of
-		// names never keeps a name that was not tried from signing in.
+		// A sign-in counts under a name only after its address was allowed,
+		// and under at most two names: the one typed and, for a directory
+		// account, the person found. The name limiter has room for all the
+		// names the addresses can bring in one window, so a flood of names
+		// never fills it.
 		byName:    web.NewLimiter(signInsPerName, signInWindow).Holding(2 * signInsPerAddress * web.LimiterKeys),
 		byAddress: web.NewLimiter(signInsPerAddress, signInWindow),
 		byAccount: web.NewLimiter(signInsPerName, signInWindow),
@@ -367,21 +365,20 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	}
 }
 
-// signedIn wraps a route that needs a session. Without a session the
-// browser is redirected to the sign-in page, whatever it requested: no
-// staff route serves an anonymous user. The user is loaded again on every
-// request, so a change an Administrator makes to them applies from the
-// next request on. A background request that the page's script makes to
-// refresh its content is served but does not count as session activity,
-// so a page left open times out like any idle session. The browser marks
-// such requests in a header that no script can set.
+// signedIn wraps a route that needs a session. Without one, the browser is
+// redirected to the sign-in page: no staff route serves an anonymous user.
+// The user is loaded on every request, so an Administrator's change to an
+// account applies from its next request.
+//
+// A background request by which a page's script refreshes its content does
+// not count as session activity, so a page left open times out like any
+// idle session. The browser marks such a request in a header that no script
+// can set.
 func (h *Handler) signedIn(route route) http.HandlerFunc {
 	needs, run := route.needs, route.run
 	return func(w http.ResponseWriter, r *http.Request) {
-		// A POST to a route that takes no file is a plain form, and it is
-		// checked here before its handler runs. An upload route's handler
-		// reads the body itself and reports an upload that is incomplete or
-		// too large.
+		// A plain form is checked here, before its handler runs. An upload
+		// route's handler checks its own body.
 		form := r.Method == http.MethodPost && !route.upload
 		session := h.store.Session
 		if r.Method == http.MethodGet && r.Header.Get("Sec-Fetch-Dest") == "empty" {
@@ -398,25 +395,22 @@ func (h *Handler) signedIn(route route) http.HandlerFunc {
 		case err != nil:
 			h.fail(w, r, err)
 		case needs != self && h.owes(user):
-			// An account with an assigned password, or with a required
-			// second factor that is not set up, can open only its own
-			// Account page.
 			http.Redirect(w, r, "/admin/account", http.StatusSeeOther)
 		case needs == admin && !user.Administrator():
 			web.Note(r.Context(), slog.String("refused", "not an Administrator"))
 			h.say(w, r, http.StatusForbidden, user, "Access Denied", message{Text: "This page requires the Administrator role.", Link: "/admin/visits", LinkText: "Back to Visits"})
 		case form && multipartForm(r):
-			// The check below does not read a multipart body. The handler's
-			// first read of a field would, without an error to check, and a
-			// body that is truncated or too large would be saved as a form
-			// with every field empty. No page sends such a form to a route
+			// ParseForm does not read a multipart body. The handler's first
+			// read of a field would read it and drop the error, so a body
+			// that is truncated or too large would be saved as a form with
+			// every field empty. No page sends a multipart form to a route
 			// that takes no file.
 			web.Note(r.Context(), slog.String("refused", "a multipart form on a route that takes no file"))
 			h.say(w, r, http.StatusUnsupportedMediaType, user, "No Changes Saved", message{Text: "The form was submitted in a format that this page does not accept. Go back and try again.", Link: "/admin/", LinkText: "Back to Dashboard"})
 		case form && r.ParseForm() != nil:
-			// A form that is truncated or over the size limit would parse
-			// as one with every field empty and every switch off, and
-			// would be saved that way.
+			// Without this check, a form that is truncated or over the size
+			// limit would be saved with every field empty and every switch
+			// off.
 			web.Note(r.Context(), slog.String("refused", "the form was incomplete or too large"))
 			h.say(w, r, http.StatusRequestEntityTooLarge, user, "No Changes Saved", message{Text: "The form submission was incomplete or exceeded the maximum size. Go back and try again.", Link: "/admin/", LinkText: "Back to Dashboard"})
 		default:
@@ -425,9 +419,9 @@ func (h *Handler) signedIn(route route) http.HandlerFunc {
 	}
 }
 
-// multipartForm reports whether a request's body is a multipart form, as a
-// form with a file is sent. The media type is compared as the standard
-// library reads it, whatever its case.
+// multipartForm reports whether a request's body is a multipart form. The
+// media type is parsed as the standard library parses it, so its case does
+// not matter.
 func multipartForm(r *http.Request) bool {
 	kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	return strings.HasPrefix(kind, "multipart/")
@@ -480,8 +474,8 @@ type view struct {
 	Held bool
 	// Alerts are the raised alerts, in the text shown to an Administrator.
 	Alerts []string
-	// Notice states plainly that no backup is copied out of the container,
-	// while that is the case.
+	// Notice says that no visit data leaves this server, while neither an
+	// external backup nor auditing is configured.
 	Notice string
 	// Undecided lists the settings an Administrator has not set yet, each
 	// with the page where it is set.
@@ -539,11 +533,10 @@ func (h *Handler) reply(w http.ResponseWriter, r *http.Request, code int, name s
 }
 
 // declined adds the reason why a form was rejected to the request's log
-// line, as its "refused" field, so that the log answers why a save was
-// refused on every page. The reason is a message of the service's own
-// validation. A notice that quotes another system, such as a mail server's
-// response or a text from Microsoft, is never passed here: such a text can
-// name a person.
+// line, as its "refused" field. The reason is a message of the service's
+// own validation. A notice that quotes another system, such as a mail
+// server's response or a text from Microsoft, is never passed here: such a
+// text can name a person.
 func declined(r *http.Request, problem string) {
 	web.Note(r.Context(), slog.String("refused", problem))
 }
@@ -625,12 +618,11 @@ func (h *Handler) elsewhere(w http.ResponseWriter, r *http.Request, user store.U
 // fail returns status 500 and adds the error to the request's log line.
 // The errors that reach it are internal ones, mostly from the database.
 //
-// The page keeps the staff layout for a user who is signed in. Without a
-// user, the layout is the sign-in page's, which reads as having been
-// signed out while the session is intact. The user is read again here, so
-// that no call site has to pass it, and without counting the request as
-// activity. When that read fails too, or nobody is signed in, the page has
-// no user.
+// The user is read again here, without counting the request as activity,
+// so that the page keeps the staff layout. A page without a user has the
+// sign-in page's layout, which would look like a sign-out while the session
+// is intact. The page has no user only when nobody is signed in or that
+// read fails too.
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	web.Note(r.Context(), slog.String("error", err.Error()))
 	user, err := h.store.Watching(r.Context(), web.Cookie(r, sessionCookie), h.now())
@@ -641,7 +633,6 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		message{Text: "The request could not be completed. See the service log for details.", Link: "/admin/", LinkText: "Back to Dashboard"})
 }
 
-// site returns the site with the given code.
 func (h *Handler) site(code string) (Site, bool) {
 	return h.settings.Get().Site(code)
 }
@@ -656,10 +647,10 @@ func (h *Handler) zone(code string) *time.Location {
 	return h.settings.Get().Zone()
 }
 
-// here returns the current time in the time zone of the first site, in
-// which the pages show every time that belongs to no site. The certificate
-// package writes the dates of its notices in the zone of the time it is
-// given, so a notice and the page under it name the same day.
+// here returns the current time in the first site's time zone, in which the
+// pages show every time that belongs to no site. The certificate package
+// writes the dates of its notices in the zone of the time it is given. Given
+// this time, a notice names the same day as the page under it.
 func (h *Handler) here() time.Time {
 	return h.now().In(h.settings.Get().Zone())
 }

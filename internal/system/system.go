@@ -509,8 +509,8 @@ func (d *Desk) write(name string, body []byte) error {
 	return atomicfile.Write(d.root, filepath.Join(Folder, name), body)
 }
 
-// Request returns the current request. If there is no request, or it cannot
-// be read, it returns the defaults, as the root job does.
+// Request returns the current request, or the defaults if there is no
+// request or it cannot be read.
 func (d *Desk) Request() Request {
 	request, _ := d.stored()
 	return request

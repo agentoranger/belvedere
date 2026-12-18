@@ -34,8 +34,8 @@ certificate() {
 }
 
 stop() {
-  # A scene still running when the run ended: its driver would keep
-  # requesting a kiosk that no longer exists until its timeout.
+  # The driver of a scene that is still running would keep requesting a
+  # kiosk that no longer exists until its timeout.
   pkill -f "$lab/driver play" || true
   for part in idp directory mail syslog repository; do
     if [ -f "$lab/$part.pid" ]; then
@@ -57,7 +57,8 @@ prepare)
   certificate idp 3
   certificate ad 3
   certificate visitor 90
-  # A second certificate for the kiosk, close enough to expiry to be flagged.
+  # The kiosk has two certificates: visitor-long, and visitor-short, which is
+  # close enough to expiry to be flagged.
   cp "$lab/pki/visitor.pem" "$lab/pki/visitor-long.pem"
   cp "$lab/pki/visitor.key" "$lab/pki/visitor-long.key"
   certificate visitor 10
@@ -75,15 +76,14 @@ prepare)
   openssl pkcs12 -in "$lab/state/long.pfx" -passin pass:x -nodes -out "$lab/state/long.pem" 2>/dev/null
   grep -q 'Bag Attributes' "$lab/state/long.pem"
 
-  # The repository, the only key that can read it, and what the operator
-  # would put in the seed folder.
   repository_for "$lab" git "$2"
   settings_for "$lab" visitor.lab.test
-  # Its history is the project's in two commits: the tree of the previous
-  # release as v0.0.1, then the working tree as v0.1.0. A second repository,
-  # previous.git, ends at the first commit. The kiosk of the updates story
-  # is set up from it, because a new kiosk installs the newest release of
-  # the repository it follows, and that kiosk has to start a release behind.
+  # The repository's history is the project's in two commits: the tree of
+  # the previous release as v0.0.1, then the working tree as v0.1.0. A second
+  # repository, previous.git, ends at the first commit. The kiosk of the
+  # updates story is set up from it: a new kiosk installs the newest release
+  # of the repository it follows, and that kiosk has to start a release
+  # behind.
   mkdir "$lab/previous.git"
   cp -a "$3/." "$lab/work/"
   chown -R git:git "$lab/work" "$lab/previous.git"
@@ -93,9 +93,10 @@ prepare)
   find "$lab/work" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
   cp -a /src/. "$lab/work/"
   chown -R git:git "$lab/work"
-  # Over HTTP the repository is read as plain files: each push writes the two
-  # index files that such a client starts from. A working tree that is the
-  # previous release itself still gets a commit and a tag of its own.
+  # Over HTTP the repository is read as plain files, so a hook writes the two
+  # index files that such a client starts from after each push. A working
+  # tree that is the previous release itself still gets a commit and a tag
+  # of its own.
   as_git "printf '#!/bin/sh\nexec git update-server-info\n' >$lab/visitor.git/hooks/post-update &&
     chmod +x $lab/visitor.git/hooks/post-update &&
     git add --all && git commit --quiet --allow-empty --message 'The working tree' &&

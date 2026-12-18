@@ -17,12 +17,12 @@ import (
 )
 
 // faster shortens every timer delay of a page. It is loaded before the
-// page's own script. A delay under 30 seconds is divided by 10: these are
-// the delays a test acts within, such as the five seconds for which Undo is
-// offered, and half a second is enough time to act even when the machine is
-// busy. A delay of 30 seconds or more is divided by 50: these are the
-// delays a test only waits for, such as the poll for a new NDA text and the
-// reset of an idle screen, and a one-minute wait takes 1.2 seconds.
+// page's own script. A delay under 30 seconds is one a test acts within,
+// such as the five seconds for which Undo is offered. It is divided by 10:
+// half a second is enough time to act even on a busy machine. A delay of
+// 30 seconds or more is one a test only waits for, such as the poll for a
+// new NDA text or the reset of an idle screen. It is divided by 50, so a
+// one-minute wait takes 1.2 seconds.
 const faster = `{
 	const timeout = window.setTimeout, interval = window.setInterval;
 	const sooner = ms => ms / (ms >= 30000 ? 50 : 10);

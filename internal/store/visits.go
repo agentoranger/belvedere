@@ -64,13 +64,12 @@ func (s *Store) tx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 // notification of the arrival.
 //
 // answered reports that the guest answered the US person question, and the
-// detail holds that answer. For a guest who was not asked, the answer is the
-// one the host entered in advance on the expected guest entry, which is read
-// here in the same transaction. If there is no such answer, CheckIn returns
-// ErrUnanswered and stores nothing. A guest who gave no email address gets
-// the address from the entry. Both values are taken from the entry only if
-// its name matches the name on the form: a form whose name was typed over
-// belongs to a different guest, who tapped the wrong line.
+// detail holds that answer. A guest who was not asked gets the answer the
+// host entered in advance on the expected guest entry. If there is none,
+// CheckIn returns ErrUnanswered and stores nothing. A guest who gave no
+// email address gets the address from the entry. Both values are taken from
+// the entry only if its name matches the name on the form: a form whose name
+// was typed over belongs to a different guest, who tapped the wrong line.
 func (s *Store) CheckIn(ctx context.Context, k Kiosk, d visit.Detail, ndaVersion int64, expected string, answered bool, now time.Time) (repeat bool, err error) {
 	err = s.tx(ctx, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM event
@@ -169,10 +168,10 @@ type OpenVisit struct {
 }
 
 // stands lists the event types that change a visit's state. The list is
-// explicit, not "every type except purge": an event that says nothing about
-// whether the guest left, as a purge event does not, is never a visit's
-// latest event, and a type added later does not affect a visit's state
-// until it is added here.
+// explicit, not "every type except purge". An event that says nothing about
+// whether the guest left, such as a purge, is then never a visit's latest
+// event, and a type added later does not affect a visit's state until it is
+// added here.
 const stands = `('check_in', 'check_out', 'check_out_undone', 'staff_check_out', 'auto_close')`
 
 // latestEvent is the subquery for a visit's state: the visit's newest
@@ -436,10 +435,8 @@ func (s *Store) due(ctx context.Context, before string) (bool, error) {
 // when it is owed: after a purge, after a checkpoint that a reader blocked,
 // and once after the service starts.
 //
-// Purge runs every minute. It queries the read pool, reads the details only
-// when the oldest of them is due, and opens a transaction only when there is
-// something to purge. In a minute with nothing to purge and no checkpoint
-// owed, it does not use the write connection.
+// Purge runs every minute. In a minute with nothing to purge (see due) and
+// no checkpoint owed, it does not use the write connection.
 func (s *Store) Purge(ctx context.Context, before, now time.Time) (int, error) {
 	purged := 0
 	due, err := s.due(ctx, formatTime(before))

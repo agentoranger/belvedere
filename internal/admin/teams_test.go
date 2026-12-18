@@ -230,8 +230,8 @@ func TestExpectedGuestConfirmationNamesNotificationChannels(t *testing.T) {
 
 // Teams identifies a person by their Entra ID object ID. A person known only
 // to Active Directory is identified by the user principal name that the
-// directory returned, whatever name they sign in with, and where the
-// directory returned none, by a sign-in name that contains an "@".
+// directory returned, whatever name they sign in with. Where the directory
+// returned none, a sign-in name that contains an "@" identifies them.
 func TestInTeamsIdentity(t *testing.T) {
 	t.Parallel()
 	directory := store.Identity{Source: store.SourceLDAP, Subject: "guid-pat", SignIn: "pat", UPN: "pat@example.com"}

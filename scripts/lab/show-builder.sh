@@ -1,9 +1,8 @@
 #!/bin/sh
 # Runs inside the builder, from /src, for scripts/lab/show. For the kept
 # kiosk, the builder plays the role that GitHub and the internal PKI play for
-# a real one. It keeps both in their own folder and under their own user, so
-# that an end-to-end run, which re-creates its own every time, leaves them
-# untouched.
+# a real one. Both have their own folder and their own user, so that an
+# end-to-end run, which makes its own anew every time, leaves them untouched.
 #
 #   show-builder.sh prepare VMID ADDRESS NAME   a certificate authority, the kiosk's certificate
 #                                               for NAME, a repository and its read-only key
@@ -36,8 +35,7 @@ prepare)
   openssl x509 -req -in "$show/pki/kiosk.csr" -CA "$show/pki/ca.pem" -CAkey "$show/pki/ca.key" \
     -CAcreateserial -copy_extensions copy -days 365 -out "$show/seed/cert.pem" 2>/dev/null
 
-  # The repository, the only key that can read it, and what the operator
-  # would put in the seed folder. The first `release` makes its first commit.
+  # The first `release` makes the repository's first commit.
   repository_for "$show" show-git "$3"
   settings_for "$show" "$4"
   ;;

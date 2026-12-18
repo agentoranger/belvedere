@@ -859,9 +859,6 @@ func TestEncryptedKeyPadding(t *testing.T) {
 	}
 }
 
-// A date in a note or in a Problem is written in the time zone of the time
-// that the caller passes, which is the zone of the page that shows it. The
-// notice and the page under it then name the same day for a certificate.
 func TestDatesAreWrittenInTheCallersTimeZone(t *testing.T) {
 	t.Parallel()
 	p := newPKI(t)

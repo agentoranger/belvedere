@@ -1,10 +1,9 @@
 // Package audit sends this installation's audit trail to systems where the
 // installation cannot alter it afterwards. Every line of the service log is
-// forwarded to a syslog collector as it is written. This package does not
-// decide what is logged: the whole log is forwarded, and it never contains
-// a visitor's name. Every visit is also written to a SharePoint list, which
-// retains it under the tenant's own policies. An Administrator configures
-// both destinations on one page.
+// forwarded to a syslog collector as it is written: the whole log, which
+// never contains a visitor's name. Every visit is also written to a
+// SharePoint list, which retains it under the tenant's own policies. An
+// Administrator configures both destinations on one page.
 package audit
 
 import (
@@ -127,10 +126,9 @@ type Service struct {
 
 	mu       sync.Mutex
 	settings Settings
-	// fault is the error that prevented loading the stored settings at
-	// startup, until a save replaces them, and otherwise nil. unsent and
-	// unlisted report whether those settings, as far as they could be read,
-	// had log forwarding and the visitor log turned on.
+	// fault is what Fault returns. unsent and unlisted report whether the
+	// settings that did not load, as far as they could be read, had log
+	// forwarding and the visitor log turned on.
 	fault            error
 	unsent, unlisted bool
 	// since is when SharePoint stopped accepting visits, and why is the
@@ -168,8 +166,8 @@ func Open(o Options) (*Service, error) {
 		}
 	}
 	if err != nil {
-		// Unreadable or invalid settings do not prevent startup: nothing is
-		// forwarded or written until an Administrator saves the page again.
+		// Settings that do not load do not prevent startup: both
+		// destinations stay off until an Administrator saves the page again.
 		// Until then the alert of each destination that the file turned on
 		// is raised, so that an audit trail that stopped is not silent. A
 		// file that cannot be parsed may have turned on both.
@@ -217,13 +215,12 @@ const sentKey = "audit_syslog"
 // Watch brings the alert for log forwarding up to date: it is raised while
 // the collector has been unreachable for Patience, and while the stored
 // settings that turned forwarding on did not load. The scheduler runs it,
-// one run at a time. The log records once that the collector fails and
-// once that it works again: the file has every line, and the collector
-// itself is told how many it missed when it is reachable again.
+// one run at a time. The log records the failure once and the recovery
+// once: the file has every line, and the collector is told how many it
+// missed.
 func (s *Service) Watch(ctx context.Context, _ time.Time) error {
-	// An outage that had raised the alert when the service stopped
-	// continues from its start, so that a restart neither clears the alert
-	// nor reports the outage a second time.
+	// The first run after a start resumes an outage that had raised the
+	// alert when the service stopped: see Forwarder.Resume.
 	if !s.watched {
 		began, err := s.sent.Failing(ctx)
 		if err != nil {
@@ -256,8 +253,7 @@ func (s *Service) Watch(ctx context.Context, _ time.Time) error {
 	return err
 }
 
-// put writes the complete settings, already validated by the caller, to
-// disk and makes them current.
+// put stores settings that the caller has validated and makes them current.
 func (s *Service) put(settings Settings) error {
 	body, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
@@ -312,8 +308,8 @@ func (s *Service) Save(ctx context.Context, settings Settings) error {
 	if err := s.put(Settings{Syslog: to, SharePoint: list}); err != nil {
 		return err
 	}
-	// The save replaced settings that did not load, so the alerts that
-	// stood for them are cleared before the page is shown again.
+	// If the save replaced settings that did not load, their alerts are
+	// cleared now, before the page is shown again.
 	if unsent {
 		s.away(false)
 	}

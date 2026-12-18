@@ -31,7 +31,7 @@ type kiosksPage struct {
 	Code      string
 	CodeSite  string
 	CodeLabel string
-	// Waiting is true when a tablet has not entered its code yet. The list
+	// Waiting is true while a tablet can still enter its code. The list
 	// then refreshes itself and shows the tablet as enrolled once it is.
 	Waiting bool
 }

@@ -149,13 +149,10 @@ func TestKioskKeyRestoresLostCookie(t *testing.T) {
 	}
 }
 
-// The key of a kiosk whose site the settings do not have gets no cookie,
-// just as the kiosk's own cookie opens no route then. The tablet is not told
-// that its key belongs to no kiosk either: its browser would replace a key
-// that the kiosk's row still holds, and the tablet would have to be enrolled
-// again. It keeps the key, and the key gets it a cookie once the site is
-// configured again. A restore of a snapshot from before the site was added
-// leaves a site's tablets in this state.
+// The key of a kiosk whose site the settings do not have gets no cookie. It
+// is not reported as unknown either: the browser would replace a key that
+// the kiosk's row still holds, and the tablet would have to be enrolled
+// again. The key gets a cookie once the site is configured again.
 func TestKioskKeyOfMissingSiteIsKeptWithoutCookie(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

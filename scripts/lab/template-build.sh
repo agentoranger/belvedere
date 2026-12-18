@@ -43,13 +43,11 @@ chroot "$work/root" /sbin/apk add --no-cache openssh-server >/dev/null
 chroot "$work/root" /sbin/rc-update add sshd default >/dev/null
 rm -f "$work/root/etc/resolv.conf"
 
-# The template's DHCP client identifies itself to the server with an
-# identifier it generates at first start from the MAC address and the time,
-# and the server assigns the lease to the identifier, not to the MAC
-# address. So every new container would hold its own lease until it
-# expired, whatever its MAC address. `duid ll` derives the identifier from
-# the MAC address alone, so a container re-created under the same VMID
-# requests the same lease as the one before it.
+# The official template's DHCP client requests its lease with an identifier
+# that it generates at first start from the MAC address and the time, so
+# every new container would take a new lease, whatever its MAC address.
+# `duid ll` derives the identifier from the MAC address alone, which is the
+# same for a VMID (lab_mac in lib.sh).
 sed -i 's/^duid$/duid ll/' "$work/root/etc/dhcpcd.conf"
 grep -qx 'duid ll' "$work/root/etc/dhcpcd.conf" || {
   echo "template: $official has no dhcpcd.conf with a duid line" >&2

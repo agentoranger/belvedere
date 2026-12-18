@@ -272,21 +272,20 @@ func TestSharePointListFollowsEveryVisit(t *testing.T) {
 	if len(got) != len(want) {
 		t.Errorf("the item has more or fewer columns than expected: %+v", got)
 	}
-	// The new item of an open visit does not name the column for the end
-	// time: it has no value for it, and nothing to clear.
+	// The new item of an open visit has no value for the end time, so the
+	// request does not name that column.
 	if made := f.creations(); len(made) != 1 || !strings.Contains(made[0], id(2)) || strings.Contains(made[0], "VisitEnded") {
 		t.Errorf("requests that created the item of an open visit: %v, want one request with the visit ID and without the column VisitEnded", made)
 	}
 
-	// A run with no new changes sends no request to SharePoint.
 	asked := f.provider.Asked("sharepoint")
 	f.follow()
 	if now := f.provider.Asked("sharepoint"); now != asked {
 		t.Errorf("a run with no new changes sent %d requests to SharePoint, want 0", now-asked)
 	}
 
-	// Check-out, then the check-out undone: several changes to one visit in
-	// one run produce a single write of the visit's current state.
+	// Several changes to one visit in one run produce a single write of the
+	// visit's current state.
 	out := f.now.Add(time.Hour)
 	if err := f.store.CheckOut(ctx, f.kiosk, id(2), t0.Add(-time.Hour), out); err != nil {
 		t.Fatal(err)
@@ -316,7 +315,7 @@ func TestSharePointListFollowsEveryVisit(t *testing.T) {
 	}
 
 	// The visit from before the visitor log was turned on gets its item
-	// when it ends. Both visits are closed at midnight.
+	// when it ends. The automatic close ends both visits.
 	closing := f.now.Add(6 * time.Hour)
 	if closed, err := f.store.AutoClose(ctx, "NYC", closing, closing); err != nil || closed != 2 {
 		t.Fatalf("AutoClose closed %d visits, error %v; want 2", closed, err)
@@ -330,8 +329,6 @@ func TestSharePointListFollowsEveryVisit(t *testing.T) {
 		t.Errorf("the item after the automatic close: %+v, want VisitState \"closed by the system\"", got)
 	}
 
-	// The local purge marks the item and leaves SharePoint's copy of the
-	// details.
 	if purged, err := f.store.Purge(ctx, f.now, f.now); err != nil || purged != 2 {
 		t.Fatalf("Purge purged %d visits, error %v; want 2", purged, err)
 	}
@@ -339,7 +336,6 @@ func TestSharePointListFollowsEveryVisit(t *testing.T) {
 	if got := f.item(2); got["DetailsPurged"] != true || got["VisitorName"] != "Grace Hopper" || got["VisitorEmail"] != "guest@example.org" || got["VisitState"] != "closed by the system" {
 		t.Errorf("the item after the purge: %+v, want DetailsPurged true and the details in SharePoint unchanged", got)
 	}
-	// The list's position is the record's chain head.
 	head, err := f.store.Head(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -351,7 +347,7 @@ func TestSharePointListFollowsEveryVisit(t *testing.T) {
 		t.Errorf("with a working list: failing %v, status %+v, log %s; want no alert, the visitor log on, no outage and an empty log", f.failing, f.audit.Listing(), f.logs)
 	}
 
-	// While the visitor log is off, nothing is owed, then or later: when it
+	// Visits from while the visitor log is off are never written: when it
 	// is turned on again, the list starts at that moment. Visits added by a
 	// restore are not written either.
 	if err := f.audit.Save(ctx, Settings{SharePoint: SharePoint{Site: desk, List: "Visitor Log"}}); err != nil {
@@ -444,9 +440,9 @@ func TestSharePointFailureBlocksLaterWrites(t *testing.T) {
 		t.Errorf("after SharePoint is available again: failing %v, status %+v, stored failure %v, log %s; want no alert, no fault, nothing stored and a second log line, for the recovery", f.failing, standing, f.stored(), f.logs)
 	}
 
-	// The write grant is removed: a rejection, whose error description from
-	// Microsoft is not shown or logged. It raises the alert at the first
-	// run.
+	// Without the write grant, Microsoft rejects the visit. A rejection
+	// raises the alert at the first run, and Microsoft's error description
+	// is neither shown nor logged.
 	f.logs.Reset()
 	f.site.Grant = "read"
 	f.checkIn(3, "Katherine Johnson")
@@ -506,7 +502,8 @@ func TestSharePointFailureBlocksLaterWrites(t *testing.T) {
 
 // One run that finds SharePoint unavailable is not an outage: when the next
 // run writes the visit, no alert was raised and the log has neither the
-// failure nor a recovery. A run that the shutdown interrupts is no failure.
+// failure nor a recovery. A run that the shutdown interrupts says nothing
+// about SharePoint and is no failure.
 func TestSingleUnavailableRunRaisesNoAlert(t *testing.T) {
 	t.Parallel()
 	f := listed(t, true)
@@ -524,8 +521,7 @@ func TestSingleUnavailableRunRaisesNoAlert(t *testing.T) {
 			t.Errorf("after the run that followed failure %d: failing %v, status %+v, log %s; want no alert, no fault, the visit's item and an empty log", n, f.failing, standing, f.logs)
 		}
 	}
-	// A run that the service's shutdown interrupts says nothing about
-	// SharePoint: it counts as no failure, alone or after one.
+	// Two interrupted runs in a row: neither counts as a failure.
 	f.checkIn(3, "Ada Lovelace")
 	for n := 1; n <= 2; n++ {
 		gone, cancel := context.WithCancel(t.Context())
@@ -583,7 +579,6 @@ func TestSharePointAlertSurvivesRestart(t *testing.T) {
 		t.Errorf("after a second restart during the outage: failing %v, status %+v, log %s; want the alert raised again, the outage since %v and no second log line", f.failing, standing, f.logs, since)
 	}
 
-	// The list accepts the visit after a third restart.
 	f.provider.Down = false
 	f.audit = f.open()
 	f.follow()
@@ -622,9 +617,8 @@ func TestSharePointAlertSurvivesRestart(t *testing.T) {
 	}
 }
 
-// A run writes visits for twenty seconds and leaves the rest for the next
-// minute: a visit is started while no more than twenty seconds have passed,
-// and none after that.
+// A run starts a visit while no more than twenty seconds have passed, and
+// leaves the rest for the next minute.
 func TestFollowStopsStartingVisitsAfterTwentySeconds(t *testing.T) {
 	t.Parallel()
 	f := listed(t, true)
@@ -709,12 +703,12 @@ func TestSaveValidatesSharePointList(t *testing.T) {
 		t.Errorf("the rejected saves created a settings file: stat error %v, want os.ErrNotExist", err)
 	}
 
-	// Incomplete settings are stored while the visitor log is off, and the
-	// list's IDs are stored with them once it is on.
+	// Incomplete settings are stored while the visitor log is off, without
+	// a position in the record. Once it is on, the list's IDs are stored
+	// with them.
 	if err := f.audit.Save(ctx, Settings{SharePoint: SharePoint{Site: " " + desk + " "}}); err != nil || f.audit.Settings().SharePoint != (SharePoint{Site: desk}) {
 		t.Fatalf("saving incomplete settings while the visitor log is off: stored %+v, error %v; want only the trimmed site URL", f.audit.Settings(), err)
 	}
-	// No position in the record is stored while the visitor log is off.
 	if kept, err := f.store.Kept(ctx, "audit_sharepoint"); err != nil || kept != "" {
 		t.Errorf("the list's stored position after a save that leaves the visitor log off: %q, error %v; want \"\"", kept, err)
 	}
@@ -771,9 +765,9 @@ func TestSaveValidatesSharePointList(t *testing.T) {
 		t.Errorf("Find with another list on the site: %v", err)
 	}
 	// A list that was created again under the same name has new IDs, which
-	// Find stores. The stand-in derives its IDs from the site's path as it
-	// is written, so a path in another case stands for that: the same URL
-	// and name, and other IDs.
+	// Find stores. The stand-in derives its IDs from the site's path as
+	// written, so a path in another case gives the same URL and name with
+	// other IDs.
 	f.site.Path = "/sites/Desk"
 	if err := f.audit.Find(ctx); err != nil || f.audit.Settings().SharePoint.Found == stored.SharePoint.Found || f.audit.Settings().SharePoint.Found.Site != f.site.ID() {
 		t.Errorf("Find for a list that was created again: stored IDs %+v, error %v; want no error, the new site ID %s, and a list ID other than %s", f.audit.Settings().SharePoint.Found, err, f.site.ID(), stored.SharePoint.Found.ID)

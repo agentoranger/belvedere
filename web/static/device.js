@@ -2,6 +2,7 @@
 // can lose that cookie by itself. So the browser also holds a key pair whose
 // private key no script can export, including this one, and the kiosk's row
 // stores the public key. A valid signature gets the tablet a new cookie.
+//
 // This module is the script of the page that a device gets before it is
 // enrolled. A browser that holds a key pair uses it to request the cookie.
 // A browser that holds none generates a pair, and the enrollment form sends

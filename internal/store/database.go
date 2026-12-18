@@ -102,9 +102,9 @@ func (s *Store) Tuning() (open, next Tuning) {
 	return s.tuning, readTuning(s.dir.FS())
 }
 
-// TuningFault returns the reason the stored tuning cannot be used, so that
-// the database opens with the defaults, or nil. Nothing else shows that an
-// Administrator's tuning is not in effect, so the start logs it.
+// TuningFault returns the reason the stored tuning cannot be used, or nil.
+// The database then opens with the defaults. Nothing else shows that an
+// Administrator's tuning is not in effect, so the start logs the reason.
 func (s *Store) TuningFault() error {
 	_, err := storedTuning(s.dir.FS())
 	return err

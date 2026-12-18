@@ -7,13 +7,12 @@ set -eu
 
 # A harness command has the builder to itself (lab_turn), so whatever is in
 # the temporary folders was left by an earlier run: a test program that is
-# stopped at its first failure, or together with its run, does not remove the
-# folders of its tests.
+# stopped does not remove the folders of its tests.
 find /tmp /var/tmp -mindepth 1 -maxdepth 1 ! -name 'systemd-private-*' -exec rm -rf {} +
-# The build cache keeps every version of every package it ever built, and Go
-# removes an entry only when it was not used for five days. On the builder's
-# disk that is too late after a day of many changes, so a cache that leaves
-# less room than a run needs is emptied: the next run builds everything once.
+# Go removes an entry from the build cache only after five days without use,
+# which is too late for the builder's disk on a day of many changes. A cache
+# that leaves less room than a run needs is emptied, and the next run builds
+# everything once.
 free() {
   df -Pm /root | awk 'NR == 2 { print $4 }'
 }
@@ -32,8 +31,9 @@ if ! command -v shellcheck >/dev/null 2>&1 || ! command -v gcc >/dev/null 2>&1 |
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
   # gcc and libc6-dev are for the race detector, which needs cgo. The
-  # headless browser runs the kiosk page's test, and the backup tests check
-  # their key fingerprints against the real ssh-keygen.
+  # headless browser runs the tests of the kiosk page and the staff pages,
+  # and the backup tests check their key fingerprints against the real
+  # ssh-keygen.
   apt-get install -y -qq --no-install-recommends \
     ca-certificates curl gcc libc6-dev git shellcheck chromium-headless-shell \
     openssh-client >/dev/null

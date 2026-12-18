@@ -84,7 +84,6 @@ type visitRow struct {
 	Here bool
 }
 
-// visitRow formats a visit as a table row.
 func (h *Handler) visitRow(v store.Visit) visitRow {
 	return visitRow{
 		ID: v.ID, When: h.when(v.Site, v.CheckedIn), Site: v.Site,
@@ -245,7 +244,7 @@ func (h *Handler) showRecord(w http.ResponseWriter, r *http.Request, user store.
 
 // checkOut closes an open visit for a guest who left without checking out
 // at the tablet. The event records that staff closed it, and this
-// request's log line records who. For a Host, a visit at a site not
+// request's log line records who. For a Host, a visit at a site that is not
 // assigned to them is not found.
 func (h *Handler) checkOut(w http.ResponseWriter, r *http.Request, user store.User) {
 	id := r.PathValue("id")
@@ -266,7 +265,6 @@ func (h *Handler) checkOut(w http.ResponseWriter, r *http.Request, user store.Us
 	h.showRecord(w, r, user, code, said)
 }
 
-// yesNo formats a boolean as "Yes" or "No" for a page.
 func yesNo(yes bool) string {
 	if yes {
 		return "Yes"
@@ -282,10 +280,9 @@ func cmpLabel(label string, id int64) string {
 	return fmt.Sprintf("%s (Kiosk %d)", label, id)
 }
 
-// cell makes a value safe to open in a spreadsheet. Everything a guest
-// typed is treated as potentially malicious: a cell that starts with =, +,
-// -, @, a tab or a carriage return gets a leading apostrophe, so that
-// nothing typed in the lobby runs as a formula on an admin's computer.
+// cell makes a value safe to open in a spreadsheet. A cell that starts
+// with =, +, -, @, a tab or a carriage return gets a leading apostrophe, so
+// that nothing typed in the lobby runs as a formula on a staff computer.
 func cell(value string) string {
 	if value != "" && strings.ContainsRune("=+-@\t\r", rune(value[0])) {
 		return "'" + value

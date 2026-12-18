@@ -204,9 +204,9 @@ func TestPeopleMergesDirectoryAndHosts(t *testing.T) {
 	}
 }
 
-// In earlier versions a site stored only names. It keeps suggesting those
-// names until the first directory sync of this version replaces them with
-// the site's people.
+// A database from before migration 13 stores only names for a site. The
+// site keeps suggesting those names until a directory sync replaces them
+// with the site's people.
 func TestSiteKeepsLegacyNamesUntilFirstSync(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

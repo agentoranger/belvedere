@@ -120,10 +120,10 @@ func (p *Provider) now() time.Time {
 }
 
 // Asked returns the number of requests of one kind the stand-in received:
-// "token" for tokens issued, "refused" for token requests rejected,
+// "token" for Graph tokens issued, "refused" for token requests rejected,
 // "members" and "membership" for the two Graph group reads, "mail" for
-// messages submitted, accepted or not, "teams" for notifications sent and
-// "sharepoint" for requests to the list.
+// messages and "teams" for notifications submitted, accepted or not, and
+// "sharepoint" for requests to SharePoint.
 func (p *Provider) Asked(what string) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()

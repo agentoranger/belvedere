@@ -76,8 +76,8 @@ func (f *Faults) Spoil(fragment string) {
 // Count returns a function that reports how many statements whose text
 // contains fragment have reached the driver since Count was called. A test
 // uses it to show how often an operation runs a statement, or that it does
-// not run it at all: a lookup that is not needed is not a wrong result,
-// and only its absence shows that it was left out.
+// not run it at all: a lookup that is not needed changes no result, so
+// only the count shows that it was left out.
 func (f *Faults) Count(fragment string) func() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -263,10 +263,10 @@ func TestInternalErrorKeepsTheStaffLayout(t *testing.T) {
 	}
 }
 
-// A stored CA certificate that has expired cannot be used any more, and the
+// A stored CA certificate that has expired cannot be used, and the
 // connection it was stored for fails with a certificate error. Each of the
-// three pages that hold a CA certificate says so where its list of trusted
-// certificates would be: an empty list would point at the server.
+// three pages that hold a CA certificate says so in place of its list of
+// trusted certificates: an empty list would suggest a fault of the server.
 func TestPagesSayThatAStoredCACertificateHasExpired(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

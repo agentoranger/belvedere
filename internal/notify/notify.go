@@ -52,8 +52,8 @@ const Remembered = 24 * time.Hour
 const Week = 7 * 24 * time.Hour
 
 // The settings keys this package stores its state under: each channel's
-// position in the record, and beside it since when the channel's alert has
-// been raised, the alert list last emailed, and the users Teams rejected.
+// position in the record and the time its alert was raised, the alert list
+// last emailed, and the users Teams rejected.
 const (
 	placeKey  = "notify_mail"
 	teamsKey  = "notify_teams"
@@ -104,9 +104,9 @@ type Service struct {
 // way is one notification channel.
 type way struct {
 	// name is the channel's name in the store and in the log. state is
-	// what the channel stores: its position in the record, and since when
-	// its alert has been raised. keys lists what else is stored for it.
-	// All of it is cleared while the channel is off.
+	// what the channel stores: its position in the record and the time its
+	// alert was raised. keys lists what else is stored for it. All of it is
+	// cleared while the channel is off.
 	name  string
 	state store.Follower
 	keys  []string
@@ -119,8 +119,8 @@ type way struct {
 	on   func() bool
 	// unread reports whether the channel is off because its stored settings
 	// did not load at startup, which raises its alert. unloaded is true
-	// while the alert is raised for that. A save of the page reads both,
-	// beside a delivery.
+	// while the alert is raised for that reason. A save of the page and a
+	// delivery may read both at the same time.
 	unread   func() bool
 	unloaded atomic.Bool
 	// reach returns the channel's address for a person, or "" if it has
@@ -130,15 +130,16 @@ type way struct {
 	// own reports whether an error rejects only this message or its
 	// recipient. Any other error means the channel is failing.
 	own func(error) bool
-	// sure reports whether one such error shows that the channel fails.
-	// After any other, the channel counts as failing when the next run
-	// meets a failure too.
+	// sure reports whether one such error is enough to show that the
+	// channel is failing. Otherwise the channel counts as failing only when
+	// the next run fails too.
 	sure func(error) bool
 
-	// The rest changes, and only a delivery uses it. misses counts the runs
-	// in a row in which the channel failed, and missed is true once it
-	// failed in the current run. stored is whether the alert is stored as
-	// raised, and resumed is true once a delivery has read that.
+	// The fields below change, and only a delivery uses them. misses counts
+	// the consecutive runs in which the channel failed, and missed is true
+	// once it failed in the current run. stored reports whether the alert
+	// is stored as raised, and resumed is true once a delivery has read
+	// that.
 	misses          int
 	missed          bool
 	stored, resumed bool
@@ -163,10 +164,10 @@ func New(o Options) (*Service, error) {
 	s.ways = []*way{{
 		name: store.ByMail, state: s.store.Follower(placeKey), failed: web.MailFailed, fault: "mail_error", desk: true,
 		on: s.mail.On,
-		// The email service reports the settings that did not load for as
-		// long as it runs. A save ends that, and is recognized by its
-		// settings: a save fills in the port, which the settings the
-		// service starts with after a failed load do not have.
+		// The email service reports settings that did not load for as long
+		// as it runs, so a later save is recognized by the settings
+		// themselves: a save fills in the port, which the settings after a
+		// failed load do not have.
 		unread: func() bool { return s.mail.Fault() != nil && s.mail.Settings() == s.unsaved },
 		reach:  func(p store.Person) string { return p.Mail },
 		send:   func(ctx context.Context, to string, n notice) error { return s.mail.Send(ctx, to, n.letter) },
@@ -178,8 +179,8 @@ func New(o Options) (*Service, error) {
 	}, {
 		name: store.ByTeams, state: s.store.Follower(teamsKey), keys: []string{missedKey}, failed: web.TeamsFailed, fault: "teams_error",
 		on: s.TeamsOn,
-		// Teams is turned on in the email settings, and those not loading
-		// is reported once, as email's.
+		// Teams is turned on in the email settings. When those do not load,
+		// one alert is raised, and it is email's.
 		unread: func() bool { return false },
 		// Teams identifies a user by object ID. A user listed only by Active
 		// Directory is identified by the UPN, which both directories share.
@@ -196,8 +197,8 @@ func New(o Options) (*Service, error) {
 			refused, known := errors.AsType[*m365.Refused](err)
 			return known && (refused.Status == http.StatusForbidden || refused.Status == http.StatusNotFound)
 		},
-		// A rejection by Microsoft. Anything else may be one timeout or one
-		// throttling answer, which is not an outage.
+		// Only a rejection by Microsoft is enough. Anything else may be one
+		// timeout or one throttling answer, which is not an outage.
 		sure: func(err error) bool {
 			_, rejected := errors.AsType[*m365.Refused](err)
 			return rejected
@@ -231,9 +232,9 @@ func (s *Service) Wake() {
 	}
 }
 
-// off reports whether a channel is off. While it is, its alert stands only
-// for stored settings that did not load: a channel that an Administrator
-// turned off does not fail.
+// off reports whether a channel is off, and settles its alert. While the
+// channel is off, its alert is raised only if its stored settings did not
+// load: a channel that an Administrator turned off does not fail.
 func (s *Service) off(w *way) bool {
 	if w.on() {
 		// The save that turned the channel on replaced those settings.
@@ -273,8 +274,8 @@ func (s *Service) Deliver(ctx context.Context, now time.Time) error {
 
 // Skip clears each channel's stored state, so that it starts again at the
 // current end of the record. Events added by a restore or a reset are not
-// notified, and a failure that the database brought with it is not taken
-// for a current one.
+// notified, and a failure stored in a restored database is not taken for a
+// current one.
 func (s *Service) Skip(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -330,11 +331,11 @@ func (s *Service) deliver(ctx context.Context, now time.Time, minute bool) error
 	case leaves[0]:
 		err = s.tell(ctx, mail, minute, s.mail.Settings().Alerts)
 	}
-	// Whether each channel's alert is raised is stored where it changed, so
-	// that a restart neither clears the alert nor reports it a second time.
+	// Each channel's alert state is stored when it changes, so that a
+	// restart neither clears the alert nor reports it a second time.
 	errs := []error{err}
 	for _, w := range s.ways {
-		// A run in which the channel did not fail ends its row of failures.
+		// A run without a failure ends the channel's run of failures.
 		if !w.missed {
 			w.misses = 0
 		}
@@ -400,8 +401,9 @@ func (s *Service) walk(ctx context.Context, w *way, now time.Time) (bool, error)
 					return false, err
 				}
 				if to != "" && !s.send(ctx, w, to, n, slog.String("visit", a.VisitID), slog.String("site", a.Site)) {
-					// The position is stored also where the channel only
-					// began, so that the next run starts at this check-in.
+					// Store the position even if the channel has only just
+					// started, so that the next run starts at this check-in
+					// and not at the end of the record.
 					return false, place.Keep(ctx, place.Seq)
 				}
 			}
@@ -476,7 +478,7 @@ func (s *Service) raised() []string {
 // continue: true if it was sent or was rejected for itself alone, false
 // while the channel is failing or off. The log records the notice's kind
 // and the channel, and never the recipient. A channel's failure is logged
-// once, when its alert is raised: the alert says that it lasts.
+// once, when its alert is raised. The alert shows that the failure lasts.
 func (s *Service) send(ctx context.Context, w *way, to string, n notice, about ...any) bool {
 	about = append([]any{slog.String("message", n.kind), slog.String("by", w.name)}, about...)
 	err := w.send(ctx, to, n)

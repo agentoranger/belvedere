@@ -300,9 +300,9 @@ func (t Theme) tokens(p Palette) string {
 	}
 	// The accent is also a color of text: a link, a tag, the current entry
 	// of the navigation. A palette's accent needs a contrast of only 3 with
-	// its surface, so as text it is mixed with ink like a state color, until
-	// it reads on every background such text appears on: the surface, the
-	// page, a field, a notice, and the accent's own soft background.
+	// its surface, so as text it is mixed with ink, like a state color,
+	// until it reads on every background such text appears on: the surface,
+	// the page, a field, a notice, and the accent's own soft background.
 	accentSoft, warnSoft := mix(surface, accent, softShare), mix(surface, warn, warnShare)
 	text := func(c rgb) rgb {
 		return reads(c, func(rgb) []rgb { return []rgb{surface, page, field, accentSoft, warnSoft} })
@@ -384,15 +384,13 @@ func (t Theme) Samples() string {
 	return fmt.Sprintf(".look-light{%s}.look-dark{%s}\n", t.tokens(t.Light), t.tokens(t.Dark))
 }
 
-// LookPattern is the route pattern of the two stylesheets as the pages link
-// them: under a name derived from the build and the theme, so that a
-// browser caches a stylesheet permanently and fetches it again as soon as
-// either changes.
+// LookPattern is the route pattern of the two stylesheets. Pages link them
+// under the look's name, so a browser caches a stylesheet permanently and
+// fetches it again as soon as the look changes.
 const LookPattern = "GET /look/{look}/{file}"
 
-// Look returns the name the stylesheets are linked under for a build and a
-// theme, together with every other displayed value that an Administrator
-// can change.
+// Look returns the name the stylesheets are linked under: a hash of the
+// build and of every displayed value that an Administrator can change.
 func Look(build string, shown ...string) string {
 	sum := sha256.New()
 	sum.Write([]byte(build))
@@ -409,12 +407,11 @@ func ValidColor(text string) bool {
 	return ok
 }
 
-// Styles serves a stylesheet from the static files, prefixed with rules:
-// the theme's, and any other part of the look that is set as data, so that
-// the look needs no extra request. look returns the current look: its name,
-// its rules, and the rules that only the staff pages' stylesheet needs. The
-// response is the same under every look name, so a page rendered just
-// before a change still gets a stylesheet.
+// Styles serves a stylesheet from the static files with the look's rules in
+// front of it, so the look needs no extra request. look returns the current
+// look: its name, its rules, and the rules that only the staff pages'
+// stylesheet needs. The body is the same under every look name, so a page
+// rendered just before a change still gets a stylesheet.
 func Styles(files fs.FS, look func() (name, rules, staff string)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("file")

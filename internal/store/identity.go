@@ -70,14 +70,14 @@ func identities(text string) []Identity {
 // If a known identity turns out to belong to a person who also has a second
 // row, the two rows are merged.
 //
-// A link is also corrected here. Two accounts that a name linked while one
-// of them had no security identifier yet are unlinked as soon as both have
-// one and the two differ: they are two Active Directory accounts, which is
-// two people. The account is then placed again, as an unknown identity is.
-// Only an account's first identifier is compared. One that changes, as it
-// does when the account moves to another domain, states nothing against
-// the other account, which has the earlier identifier stored until its own
-// directory provides the new one.
+// place also corrects a link. Two accounts that a name linked while one of
+// them had no security identifier are unlinked once both have one and the
+// two differ: they are two Active Directory accounts, so two people. The
+// account is then placed again as an unknown identity. Only an account's
+// first identifier is compared. A later change of identifier, as when the
+// account moves to another domain, says nothing about the other account,
+// which keeps the earlier identifier until its own directory provides the
+// new one.
 //
 // moved says which other rows changed. A local account has no identity, so
 // no identity is ever placed in a local account's row.
@@ -95,13 +95,11 @@ func place(ctx context.Context, tx *sql.Tx, source, subject string, said Listed,
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, Moved{}, err
 	}
-	// A directory's list states the user principal name and the email
-	// address of every account, so one that it leaves empty is one that the
-	// account no longer has, and it no longer links. A sign-in that provides
-	// a value not at all is matched by the value that the directory gave
-	// earlier: an Entra ID sign-in learns no email address. No list of Entra
-	// ID provides a security identifier, so the one that a sign-in stored
-	// stays.
+	// A value that a directory's list leaves empty is one the account no
+	// longer has (see Listed), and it no longer links. A sign-in may not
+	// provide a value at all: an Entra ID sign-in learns no email address.
+	// The stored value is then used. No Entra ID list provides a security
+	// identifier, so the one that a sign-in stored stays.
 	by := names{upn: upn, mail: mail, sid: cmp.Or(said.SID, kept.sid)}
 	if !said.whole {
 		by.upn, by.mail = cmp.Or(upn, kept.upn), cmp.Or(mail, kept.mail)
@@ -116,11 +114,11 @@ func place(ctx context.Context, tx *sql.Tx, source, subject string, said Listed,
 	if said.sharedMail || unlinked {
 		by.mail = ""
 	}
-	// A person who has an identity in every other directory already has no
-	// second row to be found. At a sync that is nearly everyone a directory
-	// lists, and no lookup is made for them. The same statement reports
-	// whether one of those identities has another security identifier than
-	// the first one that this identity is given.
+	// A person who has an identity in every other directory has no second
+	// row to find, so samePerson is not asked: at a sync that is nearly
+	// everyone a directory lists. The same statement reports whether one of
+	// those identities has a security identifier that differs from the first
+	// one this identity is given.
 	var elsewhere int
 	var differs bool
 	if id != 0 {
@@ -156,8 +154,8 @@ func place(ctx context.Context, tx *sql.Tx, source, subject string, said Listed,
 		if id, gone, err = join(ctx, tx, id, other); err != nil {
 			return 0, Moved{}, err
 		}
-		// The row that the unlinked account had for a moment is not a row
-		// that anyone saw.
+		// The row that unlink made a moment ago was never visible, so its
+		// removal is not reported.
 		if gone != made {
 			moved.Joined = gone
 		}
@@ -167,8 +165,8 @@ func place(ctx context.Context, tx *sql.Tx, source, subject string, said Listed,
 		if err = release(ctx, tx, source, subject); err != nil {
 			return 0, Moved{}, err
 		}
-		// A row that still has this source and subject has no account at
-		// all: an earlier version, which stored no identities, created it
+		// A row that still has this source and subject has no identity at
+		// all: it comes from a database that stored none. It was created
 		// for this account, and the account takes it.
 		err = tx.QueryRowContext(ctx, `INSERT INTO user (source, subject, name, role, created_at) VALUES (?, ?, ?, ?, ?)
 			ON CONFLICT (source, subject) DO UPDATE SET name = excluded.name RETURNING id`,
@@ -193,23 +191,23 @@ func place(ctx context.Context, tx *sql.Tx, source, subject string, said Listed,
 	case said.Mail != "":
 		_, err = tx.ExecContext(ctx, "UPDATE user SET mail = ? WHERE id = ?", said.Mail, id)
 	case said.whole && kept.mail != "":
-		// The directory took the account's address away. A person none of
-		// whose accounts has an address any more has none.
+		// The directory removed the account's address. The person keeps an
+		// address only while another of their accounts has one.
 		_, err = tx.ExecContext(ctx, `UPDATE user SET mail = '' WHERE id = ?1
 			AND NOT EXISTS (SELECT 1 FROM user_identity WHERE user_id = ?1 AND mail <> '')`, id)
 	}
 	return id, moved, err
 }
 
-// release gives a row that has the given source and subject, and no longer
-// that account, the source and subject of an account that it has. A row is
-// created with those of its first account. When a sync removes that account
-// and the row remains with the person's other one, the account must not
-// find the row again by the row's own record of it: an account that returns
-// is matched as any unknown account is, by what its directory says now, and
-// two accounts that nothing links are two rows. A row that kept the record
-// would also refuse the account a row of its own, because no two rows have
-// the same source and subject.
+// release takes the given source and subject off a row that no longer has
+// that account, and gives the row those of an account it does have. A row
+// is created with the source and subject of its first account. If a sync
+// removes that account and the row stays with the person's other one, the
+// row must not keep the pair. An account that returns is matched like any
+// unknown account, by what its directory says now, and two accounts that
+// nothing links are two rows. No two rows have the same source and subject,
+// so a row that kept the pair would also refuse the account a row of its
+// own.
 func release(ctx context.Context, tx *sql.Tx, source, subject string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE OR IGNORE user SET (source, subject) =
 			(SELECT i.source, i.subject FROM user_identity i WHERE i.user_id = user.id ORDER BY i.source, i.subject LIMIT 1)
@@ -260,16 +258,16 @@ func unlink(ctx context.Context, tx *sql.Tx, row int64, now time.Time) (made int
 		}
 		return mail
 	}
-	// An account of an earlier release has no stored address until its
-	// directory's next sync. The row then keeps the address it has, unless
-	// that is the address of the account that leaves.
+	// An identity may have no stored address until its directory's next
+	// sync. The row then keeps the address it has, unless that is the
+	// address of the account that leaves.
 	staying := written(stays.mail)
 	if stays.mail == "" && !strings.EqualFold(address, leaves.mail) {
 		staying = address
 	}
-	// The row is created with its account's source and subject, which no
-	// two rows share, so the old row takes those of the account that stays
-	// before the new row is created, and no third row keeps either.
+	// No two rows share a source and subject. Before the new row is created
+	// with those of its account, no other row may hold either pair, and the
+	// old row takes those of the account that stays.
 	for _, account := range accounts {
 		if err = release(ctx, tx, account.source, account.subject); err != nil {
 			return 0, err
@@ -346,23 +344,27 @@ type names struct{ upn, mail, sid string }
 //     names differ, such as an administrative account that exists
 //     separately in each directory.
 //
-// A name never decides against two security identifiers that differ, and
-// never links an account that an Administrator unlinked. Such an account
-// still counts as an account that has the name, so a name that it shares
-// with another account links neither of them. A
-// value that more than one row has matches nobody, and neither does a
-// value that this directory itself gives to a second account: a user
-// principal name that another of its accounts has, or an email address
-// that another of its accounts has as its address or as its user principal
-// name. An administrative account whose address is the mailbox of the
-// person's everyday account is therefore not taken for that account. The
-// other row must have no identity from this directory, and must share no
-// directory with own, the person's current row: two identities in the same
-// directory are two different people.
+// A name is limited in what it links:
+//
+//   - It never decides against two security identifiers that differ.
+//   - It never links an account that an Administrator unlinked. Such an
+//     account still counts as having the name, so a name that it shares
+//     with another account links neither of them.
+//   - A value that more than one row has matches nobody.
+//   - A value that this directory itself gives to a second account matches
+//     nobody: a user principal name that another of its accounts has, or an
+//     email address that another of its accounts has as its address or as
+//     its user principal name. An administrative account whose address is
+//     the mailbox of the person's everyday account is therefore not taken
+//     for that account.
+//
+// The other row must have no identity from this directory, and must share
+// no directory with own, the person's current row: two identities in the
+// same directory are two different people.
 func samePerson(ctx context.Context, tx *sql.Tx, source, subject string, own int64, by names) (int64, error) {
-	// alone reports whether this directory has a value in none of the given
-	// columns of a second account. It is asked only about a value that
-	// found someone, which for most people at a sync is none.
+	// alone reports whether no second account of this directory has the
+	// value in any of the given columns. It is asked only about a value
+	// that found someone, which for most people at a sync is none.
 	alone := func(value string, columns []string) (bool, error) {
 		for _, column := range columns {
 			var second bool
@@ -426,8 +428,8 @@ func samePerson(ctx context.Context, tx *sql.Tx, source, subject string, own int
 				}
 			}
 		}
-		// Only a security identifier links an account that an Administrator
-		// unlinked.
+		// Only the first rung, the security identifier, links an account
+		// that an Administrator unlinked.
 		if len(found) != 1 || rung > 0 && found[0].unlinked {
 			continue
 		}
@@ -455,10 +457,10 @@ func secondAccountQuery(column string) string {
 
 // samePersonQuery returns the statement that lists the rows, at most two,
 // that have the given value in a column of an identity from another
-// directory, and no identity from this one, each with whether that
-// identity is one that an Administrator unlinked. With unlessSID, a row is
-// left out if any of its identities has a security identifier other than
-// the given one.
+// directory, and no identity from this one. Each row comes with whether
+// that identity is one that an Administrator unlinked. With unlessSID, a
+// row is left out if any of its identities has a security identifier other
+// than the given one.
 //
 // The directory sync runs the statement a few times for every person a
 // directory lists, inside one write transaction, so it must read only the

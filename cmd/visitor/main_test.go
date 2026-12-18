@@ -330,7 +330,6 @@ func TestRunAppliesStagedResetAtStartup(t *testing.T) {
 	go func() {
 		done <- run(ctx, slog.New(slog.NewJSONHandler(logs, nil)), env(seed), "v1.2.3-abc1234", p)
 	}()
-	// Wait until the service is serving.
 	for range 500 {
 		if strings.Contains(logs.String(), `"msg":"serving"`) {
 			break
@@ -722,7 +721,6 @@ func (s *scheduled) run(name string, now time.Time) error {
 	return nil
 }
 
-// raised reports whether an alert is raised.
 func (s *scheduled) raised(code string) bool {
 	return slices.Contains(s.alerts.List(), code)
 }

@@ -203,7 +203,6 @@ func TestWebSettingsAppliedOnceAndRolledBackOnFailure(t *testing.T) {
 	if status := b.desk.Status(); status.Serial != 1 || status.Problem != "" || b.desk.Waiting() {
 		t.Errorf("status after applying web settings: %+v, want serial 1, no problem and no request waiting", status)
 	}
-	// The next minute has nothing to do.
 	if ran := b.run(noon.Add(2 * time.Minute)); ran != "" {
 		t.Errorf("the run after an applied request ran %q, want no program", ran)
 	}
@@ -638,7 +637,6 @@ func TestWatchRunsAgainOnNewRequest(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	// Two runs: the one at the start, and the one the request triggered.
 	if ran := strings.Join(b.ran, "\n"); ran != "caddy version\nstarted visitor-update --now\ncaddy version" {
 		t.Errorf("Watch ran %q; want two runs, one at the start and one for the Update now request", ran)
 	}

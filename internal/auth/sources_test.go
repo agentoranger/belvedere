@@ -71,7 +71,6 @@ func TestSourcesStartOffAndPersistSavedSettings(t *testing.T) {
 	if got := s.Settings(); got.OIDC.On || got.LDAP.On || got.RequireFactor || got.LDAP.Port != PortLDAPS || s.Fault() != nil || s.Registered() {
 		t.Fatalf("settings of a new installation: %+v, fault %v; want both sources off, no required second factor, the LDAPS port, no fault and no app registration", got, s.Fault())
 	}
-	// Both sources return ErrOff while they are off.
 	if _, err := s.Directory(t.Context(), "ann", "a password", func(string) bool { return true }); !errors.Is(err, ErrOff) {
 		t.Errorf("Directory while Active Directory is off: error %v, want ErrOff", err)
 	}
@@ -149,7 +148,6 @@ func TestSourcesStartOffAndPersistSavedSettings(t *testing.T) {
 		t.Errorf("auth/settings.json: file info %v, error %v; want a file that only its owner can access", info, err)
 	}
 
-	// The next startup loads the saved settings.
 	if again := sourcesIn(t, dir, true); !reflect.DeepEqual(again.Settings(), s.Settings()) || again.Fault() != nil {
 		t.Errorf("settings loaded at the next startup: %+v, fault %v; want the saved settings and no fault", again.Settings(), again.Fault())
 	}
@@ -197,10 +195,9 @@ func TestInvalidStoredSettingsTurnSourcesOffAtStartup(t *testing.T) {
 	}
 }
 
-// An earlier version configured Entra ID by an issuer, a client secret and
-// two app roles. Its stored settings name no group, so Entra ID stays off
-// until its groups are set. Active Directory keeps working as before, and
-// the client secret, which is no longer used, is deleted.
+// The stored settings of an earlier version name an issuer, a client secret
+// and two app roles, and no group. Entra ID stays off until its groups are
+// set, Active Directory keeps working, and the client secret is deleted.
 func TestLegacyEntraIDSettingsStayOffAndSecretIsDeleted(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -259,9 +256,8 @@ func directoryIn(t *testing.T, port int, authority, secondary string) *Sources {
 	return s
 }
 
-// The binary form of a security identifier is a revision, a count of
-// subauthorities, a 6-byte authority and the subauthorities. Bytes whose
-// length does not fit their own count are not an identifier.
+// Bytes whose length does not fit their own count of subauthorities are not
+// a security identifier.
 func TestSIDTextReadsBinaryIdentifier(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -284,10 +280,8 @@ func TestSIDTextReadsBinaryIdentifier(t *testing.T) {
 }
 
 // An empty name, an empty password and a name of more than 254 characters
-// are refused before anything is sent to the directory. A directory takes a
-// bind with an empty password for an anonymous one and answers success, so
-// that password must never be sent. A name of 254 characters is looked up
-// like any other.
+// are refused before anything is sent to the directory. A name of 254
+// characters is looked up like any other.
 func TestDirectoryRefusesEmptyAndOverlongInputUnsent(t *testing.T) {
 	t.Parallel()
 	longest := strings.Repeat("n", 254)
@@ -379,10 +373,8 @@ func TestMembersReadsGroupOfAtMostMaxPeople(t *testing.T) {
 	}
 }
 
-// A distinguished name that names no entry is not an empty group. The
-// directory answers a search for its members with success and nobody, as it
-// does for a group without members, so Members reads the group's own entry
-// to tell the two apart. The group may lie outside the Base DN.
+// A distinguished name that names no entry returns ErrNoGroup, not an empty
+// list. A group may lie outside the Base DN.
 func TestMembersTellsAMissingGroupFromAnEmptyOne(t *testing.T) {
 	t.Parallel()
 	const (

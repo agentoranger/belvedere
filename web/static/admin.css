@@ -333,13 +333,13 @@ p.note,
 }
 
 /* The notice about the outcome of the last action belongs to the layout,
-   once for every page, and is present whether it is empty or not. It floats
-   over the corner of the window, not inside the page, so it is visible
-   wherever the page is scrolled to and moves nothing when it appears. It
-   hides itself after 15 seconds, and the timer pauses while the pointer
-   rests on it. A message that must stay is shown inside the page. A notice
-   that reports several things has a line for each, and is wide enough
-   that a line breaks only in a window too narrow for it. */
+   and is present on every page whether it is empty or not. It floats over
+   the corner of the window, so it is visible wherever the page is scrolled
+   to and moves nothing when it appears. It hides itself after 15 seconds,
+   and the timer pauses while the pointer rests on it. A message that must
+   stay is shown inside the page. A notice that reports several things has
+   a line for each, and is wide enough that a line breaks only in a window
+   too narrow for it. */
 .problem:empty,
 .ok:empty {
   display: none;

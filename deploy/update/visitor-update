@@ -1,13 +1,13 @@
 #!/bin/sh
 # The update run. Root's per-minute job (`visitor system`) starts it in two
-# cases: when the schedule on the Updates page is due, with --scheduled and
-# the maximum number of minutes the run may wait before it starts, and when
-# an Administrator requests an update on that page, with --now.
-# Provisioning runs it once with --now, and that run builds the first
-# release. With --check it is a dry run: it performs every step of a run,
-# reports what a run would install, and changes nothing. A run that finds
-# no newer release therefore does the same work as a check, and takes as
-# long.
+# cases. When the schedule on the Updates page is due, the job passes
+# --scheduled and the maximum number of minutes the run may wait before it
+# starts. When an Administrator requests an update on that page, the job
+# passes --now. Provisioning runs it once with --now, and that run builds
+# the first release. With --check it is a dry run: it performs every step
+# of a run, reports what a run would install, and changes nothing. A run
+# that finds no newer release therefore does the same work as a check, and
+# takes as long.
 #
 # A release is a folder, /usr/local/lib/visitor/<tag>-<commit>-<go version>,
 # with +<level> at the end if it was built for an x86-64 level. It holds
@@ -23,13 +23,13 @@
 # and the run appends it to the log when it ends.
 #
 # An Administrator reads the run's output on that page, in a console 80
-# characters wide on a small screen, so no line the run writes is longer
-# than 60 characters after its timestamp. One line per step. A step reads
-# as the action in progress (Building v1.2.3), an outcome as a sentence
-# (Built v1.2.3 in 40 seconds.), a release is named by its tag, and the
-# step where a run stopped is prefixed ERROR. The run's last line is one of
-# four, which the page treats as the end of the run: Update completed,
-# Update failed, Update check completed, Update check failed.
+# characters wide on a small screen. So no line the run writes is longer
+# than 60 characters after its timestamp, and each step has one line. A
+# step reads as the action in progress (Building v1.2.3), and an outcome as
+# a sentence (Built v1.2.3 in 40 seconds.). A release is named by its tag.
+# The step where a run stopped is prefixed ERROR. The run's last line is
+# one of four, which the page treats as the end of the run: Update
+# completed, Update failed, Update check completed, Update check failed.
 #
 # The exit status is 0 for a run that reached its end, 1 for a run that a
 # step stopped, 2 for an unknown argument, and 75 (a temporary failure) for
@@ -98,8 +98,8 @@ processor_level() {
 # for a higher level than this processor's, which happens when a container
 # moves to another host. Such a release does not start, and neither does
 # root's per-minute job, so this start rebuilds the release. It does only
-# that: it upgrades no package and installs no newer release, which an
-# installation with automatic updates off gets on Update now alone.
+# that: it upgrades no package and installs no newer release. An
+# installation with automatic updates off gets those on Update now alone.
 if [ $# = 0 ]; then
   built=$(readlink "$releases/current" || true)
   built=${built##*+v}
@@ -263,11 +263,10 @@ restart() {
   fi
 }
 
-# The host name for the health check, chosen by the same rule as root's
-# per-minute job, which writes it to a file: the host name the web server
-# is restricted to, if an Administrator restricted it to host names;
-# otherwise localhost, which a web server that accepts every name also
-# accepts.
+# The host name for the health check. If an Administrator restricted the
+# web server to host names, it is the name that root's per-minute job
+# writes to a file. Otherwise it is localhost, which a web server that
+# accepts every name also accepts.
 host=
 if [ -f /etc/visitor/web/host ]; then
   host=$(head -n 1 /etc/visitor/web/host | tr -cd 'A-Za-z0-9.-')

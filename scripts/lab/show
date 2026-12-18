@@ -5,11 +5,11 @@
 #   scripts/lab/show [--new]
 #
 # The first run creates the container and provisions it with the script an
-# operator runs. Every later run updates the same kiosk to the new build the
-# way a real kiosk gets a release: the tree becomes the next tag of the
-# kiosk's repository, and the kiosk's own update run builds it. Its record,
-# its users and its settings stay as the person left them. --new destroys the
-# kiosk first, for an empty record and the first account.
+# operator runs. Every later run updates the same kiosk the way a real kiosk
+# gets a release: the tree becomes the next tag of the kiosk's repository,
+# and the kiosk's own update run builds it. Its record, its users and its
+# settings stay as the person left them. --new destroys the kiosk first, for
+# an empty record and the first account.
 #
 # This is the only container besides the builder that is kept between runs.
 # `reap` removes it like any other, and the next run creates a new one.
@@ -76,22 +76,21 @@ else
   kiosk=$(lab_address "$kiosk_id")
   lab_wait_ssh "$kiosk"
   name=$(lab_ssh "$builder" 'cat /srv/show/name')
-  # A kiosk kept from before the seed was removed still has the seed.
-  # Remove it before the provisioning script sees it.
+  # A seed that an earlier run left behind is removed before the
+  # provisioning script sees it (see below).
   in_kiosk 'rm -rf /root/visitor-seed'
 fi
 
 tag=$(in_builder release)
 (cd "$LAB_ROOT" && tar --owner=0 --group=0 -cf - deploy) | in_kiosk 'rm -rf /root/deploy && tar -xf - -C /root'
 in_kiosk 'sh /root/deploy/provision/provision.sh' >&2
-# The seed is for the first provisioning only and is removed after it, as
-# the guide says: a later provisioning that found it would replace the
-# certificate installed on the TLS Certificate page with the seed's.
+# The seed is for the first provisioning only, as the guide says. A later
+# provisioning that found it would replace the certificate installed on the
+# TLS Certificate page with the seed's.
 in_kiosk 'rm -rf /root/visitor-seed'
 
-# Query the kiosk the way the person's browser will: from this machine, by
-# its host name, trusting the certificate authority that signed its
-# certificate.
+# Query the kiosk as the person's browser will: from this machine, by its
+# host name, trusting the certificate authority that signed its certificate.
 lab_ssh "$builder" 'cat /srv/show/pki/ca.pem' >"$LAB_STATE/show-ca.pem"
 tries=0
 answer=

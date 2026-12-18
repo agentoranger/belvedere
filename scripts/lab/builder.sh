@@ -1,11 +1,11 @@
 #!/bin/sh
-# The builder: the only container the harness keeps between runs, so that a
-# check takes seconds and not minutes. Sourced after lib.sh. `reap` removes it
-# once it is a day old, and the next check creates a new one.
+# The builder: a container the harness keeps between runs, so that a check
+# takes seconds and not minutes. Sourced after lib.sh. `reap` removes it once
+# it is a day old, and the next command that needs it creates a new one.
 
-# The builder's size. The tests are limited by processor time, and the
-# packages with the most tests run their tests in parallel, so the test step
-# gets shorter with every core up to about this number.
+# The builder's size. The tests run in parallel and are limited by processor
+# time, so the test step gets shorter with every core up to about this
+# number.
 LAB_BUILDER_CORES=8
 LAB_BUILDER_MEMORY=8192
 

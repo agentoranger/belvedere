@@ -109,7 +109,6 @@ func TestBackupNoticeShownUntilExternalCopyConfigured(t *testing.T) {
 		}
 	}
 	shows(off)
-	// The message is a notice, not an alert.
 	if list := f.alerts.List(); len(list) != 0 {
 		t.Errorf("alerts while scheduled backups are disabled: %v, want none (the message is a notice, not an alert)", list)
 	}
@@ -445,7 +444,8 @@ func (f *fixture) upload(session map[string]string, confirm string, file []byte)
 }
 
 // backupFiles reads every file the backups keep, so that a test can compare
-// them before and after.
+// them before and after. The test first saves SSH and then SMB as the
+// destination: the key pair stays, so both secrets are on disk.
 func (f *fixture) backupFiles() map[string]string {
 	f.t.Helper()
 	files := map[string]string{}
@@ -461,8 +461,6 @@ func TestRestoreFromFile(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 	f.save(session, sshForm)
-	// The key pair stays when SMB becomes the destination, so both secrets
-	// are on disk.
 	f.save(session, smbForm)
 	f.request("POST", "/admin/backup/run", session, url.Values{})
 	settings := f.backupFiles()
@@ -516,7 +514,6 @@ func TestRestoreFromFile(t *testing.T) {
 			t.Errorf("restore with %s: staged files %v, %d restarts, want no staged files and 0 restarts", tt.name, left, f.restarts)
 		}
 	}
-	// A form without a file upload.
 	if w := f.request("POST", RestorePath, session, url.Values{"confirm": {host}}); w.Code != http.StatusBadRequest || f.restarts != 0 {
 		t.Errorf("restore form without a file: status %d, want 400 and no restart", w.Code)
 	}
@@ -601,8 +598,6 @@ func TestReset(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 	f.save(session, sshForm)
-	// The key pair stays when SMB becomes the destination, so both secrets
-	// are on disk.
 	f.save(session, smbForm)
 	f.request("POST", "/admin/backup/run", session, url.Values{})
 	settings := f.backupFiles()

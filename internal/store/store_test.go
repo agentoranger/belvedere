@@ -603,8 +603,9 @@ func TestVerifyDetectsTruncationWithRecordedHead(t *testing.T) {
 	}
 }
 
-// olderText returns the statement that stores an NDA text the way releases
-// did before the hash chain covered the texts: the row, without an event.
+// olderText returns the statement that stores an NDA text as a record from
+// before the hash chain covered the texts holds it: the row, without an
+// event.
 func olderText(body string) string {
 	return "INSERT INTO nda_version (body, body_sha256, published_at, published_by) VALUES ('" + body + "', '', '2026-12-01T00:00:00Z', 'admin@example.com')"
 }
@@ -1078,9 +1079,8 @@ func TestVerifyCountsProblemsItDoesNotDescribe(t *testing.T) {
 	}
 }
 
-// The design opens the database twice: through a write handle with a single
-// connection, whose transactions take the write lock when they begin, and
-// through a pool that cannot write.
+// The write handle has a single connection, whose transactions take the
+// write lock when they begin. The read pool cannot write.
 func TestWriteHandleAndReadPool(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

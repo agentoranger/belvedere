@@ -750,10 +750,9 @@ func TestRecordErrorsReachTheCaller(t *testing.T) {
 }
 
 // A channel's alert survives a restart of the service: the next delivery
-// raises it again from what the record stores, and the log does not record
-// the failure a second time. The log records it once however long it
-// lasts. What is stored is cleared when a message is sent, by a restore,
-// and while the channel is off.
+// raises it again from the stored state. The log records the failure once,
+// however long it lasts and across a restart. The stored state is cleared
+// when a message is sent, by a restore, and while the channel is off.
 func TestChannelAlertSurvivesRestart(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

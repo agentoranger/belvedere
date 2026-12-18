@@ -19,7 +19,6 @@ import (
 
 const admin = "admin@example.com"
 
-// snapshot writes a snapshot of a store's database to a new file.
 func snapshot(t *testing.T, s *Store) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "snapshot.db")
@@ -122,8 +121,8 @@ func headOf(t *testing.T, s *Store) Head {
 	return head
 }
 
-// The test has one rejected upload for each check a restore makes. A
-// rejected file is deleted, and nothing else changes.
+// Each check that a restore makes rejects an upload. A rejected file is
+// deleted, and nothing else changes.
 func TestStageRestoreRejectsInvalidUploads(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -213,7 +212,6 @@ func TestStageRestoreRejectsInvalidUploads(t *testing.T) {
 	}
 }
 
-// lastEvent reads the newest event of a store.
 func lastEvent(t *testing.T, s *Store) visit.Event {
 	t.Helper()
 	ev, err := scanEvent(s.read.QueryRowContext(t.Context(), `SELECT `+eventColumns+` FROM event ORDER BY seq DESC LIMIT 1`))
@@ -600,8 +598,7 @@ func TestApplyPendingAfterInterruptedStart(t *testing.T) {
 		}
 	})
 
-	// A restore is the remedy for a database that can no longer be read to
-	// the end, so it does not need to read the database to the end.
+	// A restore does not need to read the database it replaces to the end.
 	t.Run("restore over a database with a zeroed page", func(t *testing.T) {
 		f := setup(t)
 		f.checkIn(t, 1, "Ada Lovelace", t0)

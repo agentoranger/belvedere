@@ -67,7 +67,6 @@ func (s *Site) ID() string {
 	return s.Host + "," + ObjectID("site:"+s.Host+s.Path) + "," + ObjectID("web:"+s.Host+s.Path)
 }
 
-// listID returns the ID of the site's list with the given name.
 func (s *Site) listID(name string) string {
 	return ObjectID("list:" + s.Host + s.Path + ":" + strings.ToLower(name))
 }

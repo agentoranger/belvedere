@@ -22,9 +22,9 @@ type siteToday struct {
 }
 
 // The home page's list shows the current day: every guest on site, newest
-// first, and every guest still expected today. Each part is truncated only
-// at listMost, which only an unusual day reaches. A list of fewer than
-// listRows rows is filled up so that a quiet day does not show an empty
+// first, and every guest still expected today. Each part is cut at
+// listMost, which only an unusual day reaches. A list of fewer than
+// listRows rows is filled up, so that a quiet day does not show an empty
 // page: first with guests expected on later days (at most listAhead), then
 // with the most recent visits that ended.
 const (
@@ -122,9 +122,8 @@ func (h *Handler) showHome(w http.ResponseWriter, r *http.Request, user store.Us
 // since the given time, the guests expected today by their site's date,
 // and the rows that fill up a short list.
 func (h *Handler) list(ctx context.Context, page *homePage, sites []string, since time.Time, today map[string]string) error {
-	// The list shows the current day, so a visit from today at its site
-	// shows the time of day, and an earlier visit shows the date. The
-	// visit's own page shows the full time.
+	// A visit from today at its site shows the time of day, and an earlier
+	// visit shows the date. The visit's own page shows the full time.
 	when := func(v store.Visit) string {
 		at := v.CheckedIn.In(h.zone(v.Site))
 		if at.Format(time.DateOnly) == today[v.Site] {

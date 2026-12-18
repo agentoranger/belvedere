@@ -67,10 +67,9 @@ func offered(p store.Person) string {
 
 // pick finds the person among a site's people that a typed host refers to:
 // the one whose listed text matches, otherwise the only one with that name.
-// When two people share the name and have hints, no person matches until
-// one of them is selected, and several reports that case. When two people
-// share the name and have no hints, neither has an address to use, so the
-// name stays plain text.
+// When people share the name and have hints, nobody matches until one of
+// them is selected, and several reports that case. When they have no hints,
+// none has an address to use, so the name stays plain text.
 func pick(people []store.Person, typed string) (person store.Person, several bool) {
 	var listed, alike []store.Person
 	for _, p := range people {
@@ -167,10 +166,9 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 	problem := ""
 	site, known := h.site(form.Site)
 	known = known && user.Allows(form.Site)
-	// When the submitted text matches one of the site's people, that
-	// person is the person visited, and the record stores their name. Any
-	// other text is kept as a plain name, as a guest at the tablet may type
-	// one.
+	// Text that matches one of the site's people names the person visited,
+	// and the record stores their name. Any other text is kept as a plain
+	// name, as a guest at the tablet may type one.
 	host, person, several, elsewhere := form.Host, store.Person{}, false, ""
 	if typed, ok := visit.Line(form.Host); ok && typed != "" && known {
 		people, err := h.store.People(r.Context(), site.Code)
@@ -222,7 +220,6 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		}
 	}
 	if problem != "" {
-		// A rejected form is shown again as it was submitted.
 		declined(r, problem)
 		h.showExpected(w, r, user, http.StatusBadRequest, problem, func(p *expectedPage) { p.Form = form })
 		return
@@ -232,10 +229,10 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		yes := form.USPerson == "yes"
 		answer = &yes
 	}
-	// A user who registers their own guest is not notified of it now; they
-	// are notified when the guest arrives. A notification channel that is
-	// disabled, or has no address for the person, is marked as done: it
-	// sends nothing now, and nothing later if it is enabled.
+	// A user who registers their own guest is notified only when the guest
+	// arrives. A notification channel that is disabled, or has no address
+	// for the person, is marked as done: it sends nothing now, and nothing
+	// later if it is enabled.
 	self := person.Mail != "" && strings.EqualFold(person.Mail, user.Mail) || person.Entra != "" && user.Is(store.SourceOIDC, person.Entra)
 	byMail := h.mail.On() && person.Mail != ""
 	byTeams := h.teams() && (person.Entra != "" || person.UPN != "")

@@ -47,7 +47,6 @@ func TestWriteFailsForMissingFolderAndOutsideRoot(t *testing.T) {
 	}
 	defer root.Close()
 
-	// A write into a folder that does not exist fails.
 	if err := Write(root, "missing/settings.json", []byte("x")); err == nil {
 		t.Error("Write into a missing folder returned no error")
 	}

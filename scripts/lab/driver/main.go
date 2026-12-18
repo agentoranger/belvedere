@@ -1270,16 +1270,22 @@ func sources(admin *browser, kiosk string) {
 	say("sign-in through Entra ID and through Active Directory is turned on, an administrative account kept separately in each directory is one account, was unlinked and relinked, and an Administrator signed in through Active Directory over LDAPS")
 }
 
-// notices tests who is notified of what, through both email channels.
+// notices tests who is notified of what, through both email channels and in
+// Teams.
+//
 // Through the SMTP server: a test message, the person a Host selected when
 // registering an expected guest (at registration and again at check-in),
-// and the front desk for a guest who names nobody the site knows. Through
-// Microsoft 365: a test message, the person a walk-in names, and the alerts
-// address when an alert is raised and when it is cleared. In Teams, in
-// addition to email: a test notification, the person a walk-in names, and a
-// person the app is not installed for, who is counted and still notified by
-// email. The scene turns email and Teams off at the end and saves the new
-// chain head, because it wrote to the record.
+// and the front desk for a guest who names nobody the site knows.
+//
+// Through Microsoft 365: a test message, the person a walk-in names, and
+// the alerts address when an alert is raised and when it is cleared.
+//
+// In Teams, in addition to email: a test notification, the person a walk-in
+// names, and a person the app is not installed for, who is counted and
+// still notified by email.
+//
+// The scene turns email and Teams off at the end and saves the new chain
+// head, because it wrote to the record.
 func notices(admin *browser, kiosk string) {
 	admin.signIn()
 	sent := func(what string, form url.Values, said string) {
@@ -1492,7 +1498,8 @@ func answers(kiosk, host string) bool {
 // page just requested, and checks that the change was applied. The web
 // server restarts in the meantime, so a request that fails is retried.
 func (b *browser) applied(path string) {
-	// The root job runs every minute, so the result arrives within seconds.
+	// The root job watches for requests throughout each minute, so the result
+	// arrives within seconds.
 	eventually(30*time.Second, func() bool {
 		p, err := b.try(http.MethodGet, path, "", nil)
 		if err != nil || p.StatusCode != http.StatusOK || strings.Contains(p.body, `id="answer"`) || strings.Contains(p.body, "Status is not available yet") {

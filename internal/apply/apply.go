@@ -220,9 +220,7 @@ const (
 
 // Watch covers root's minute. It runs once when cron starts it, and again
 // whenever the service makes a request, until the minute is nearly over and
-// cron starts the next one. A change an Administrator requests on a page
-// therefore happens within a second or two, and an idle second costs only a
-// check of two files.
+// cron starts the next one. An idle second costs only a check of two files.
 //
 // span, tick and patience are Span, Tick and Patience, or a test's values.
 // Only one process watches at a time: a start that finds another still
@@ -353,7 +351,6 @@ func remembered(p Paths) (st *state, first bool) {
 	return st, first
 }
 
-// remember saves the state for the next run.
 func (st *state) remember(p Paths) error {
 	text, err := json.MarshalIndent(st, "", "\t")
 	if err != nil {

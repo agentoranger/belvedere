@@ -164,15 +164,13 @@ func TestNewInstallDefaultsAndNotice(t *testing.T) {
 	if got := f.Notice(); got != "" {
 		t.Errorf("notice with an SSH destination: %q, want none", got)
 	}
-	// The settings persist across a restart.
 	f.open()
 	if got := f.Settings(); got != overSSH {
 		t.Errorf("settings after a restart: %+v, want the saved SSH settings", got)
 	}
 }
 
-// Every field an Administrator enters is checked against the allow-list, so
-// no input on the page can become an option or a command.
+// Every field an Administrator enters is checked against the allow-list.
 func TestSaveRejectsValuesOutsideAllowList(t *testing.T) {
 	t.Parallel()
 	hostile := []string{
@@ -315,7 +313,6 @@ func TestRunCommandArgumentsPerDestination(t *testing.T) {
 	if got := f.PublicKey(); got != "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq belvedere" {
 		t.Errorf("public key: %q, want the line that ssh-keygen wrote, without its line ending", got)
 	}
-	// The key pair is generated only once.
 	f.save(overSSH, "")
 	if len(f.calls) != 1 {
 		t.Errorf("a second save ran a program again, want no second key pair: %+v", f.calls[1:])
@@ -422,10 +419,10 @@ func same(a, b call) bool {
 func TestStoredFilesAreOwnerOnly(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
-	// ssh-keygen and ssh create the public key and the recorded host key
-	// themselves, with the mode that the umask leaves. The fake ssh-keygen
-	// writes its public key with mode 0644, and so does this scp its record
-	// of the host key, at its first connection and before the copy fails.
+	// ssh-keygen and ssh create the public key and the recorded host key with
+	// the mode that the umask leaves. The fake ssh-keygen writes its public
+	// key with mode 0644, and this scp does the same with the host key before
+	// its copy fails.
 	hosts := filepath.Join(f.dir, "backup", "known_hosts")
 	f.Service.run = func(ctx context.Context, dir, program string, args ...string) ([]byte, error) {
 		if program == scp {
@@ -480,8 +477,8 @@ func TestStoredFilesAreOwnerOnly(t *testing.T) {
 		}
 	}
 
-	// The two files as an earlier release left them are set right at the
-	// next start.
+	// A start corrects the mode of the two files where an earlier release
+	// left it as ssh set it.
 	for _, name := range []string{"backup/id_ed25519.pub", "backup/known_hosts"} {
 		if err := os.Chmod(filepath.Join(f.dir, filepath.FromSlash(name)), 0o640); err != nil {
 			t.Fatal(err)
@@ -499,8 +496,8 @@ func TestStoredFilesAreOwnerOnly(t *testing.T) {
 func TestSMBPasswordIsNeverReturned(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
-	// A password is stored only for an SMB account: a password without a
-	// username and a username without a password write no credentials.
+	// With a destination other than SMB, neither a typed password nor an SMB
+	// username writes credentials.
 	local := Settings{Schedule: Daily, Time: "02:30", Destination: Local, SSHPort: 22}
 	named := local
 	named.SMBUser = "svc_kiosk"
@@ -543,9 +540,8 @@ func TestSMBPasswordIsNeverReturned(t *testing.T) {
 	}
 }
 
-// The SMB password is stored only for the account that backups use. A save
-// with another destination deletes it, which is also how the SMB username
-// is cleared, and the SMB destination then asks for it again.
+// A save with another destination deletes the stored SMB password, and the
+// SMB destination then asks for it again.
 func TestSMBPasswordIsDeletedWithAnotherDestination(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -809,9 +805,10 @@ func TestDownload(t *testing.T) {
 	}
 }
 
-// A download hands out a file only if its snapshot exists and was deleted
-// again. A failed snapshot reports its own error alone where it left no
-// file, and with it the reason where its partial file could not be deleted.
+// A download returns a file only if its snapshot exists and could be
+// deleted again. A failed snapshot that left no file reports its own error
+// alone. Where its partial file cannot be deleted, the error names that
+// reason too.
 func TestSnapshotFailuresAreReported(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

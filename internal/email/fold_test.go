@@ -6,10 +6,9 @@ import (
 	"time"
 )
 
-// folded returns what fold makes of a header. A fold that does not come
-// back writes line breaks without end, and a test that only waited for it
-// would fill the memory of the computer it runs on. So this stops the whole
-// test run after two seconds, which no other way of failing a test does.
+// folded returns what fold makes of a header. A fold that never returns
+// writes line breaks without end and would fill the machine's memory, so
+// folded panics after two seconds: only a panic stops the whole test run.
 func folded(header string) string {
 	done := make(chan string, 1)
 	go func() { done <- fold(header) }()
@@ -22,10 +21,9 @@ func folded(header string) string {
 }
 
 // A line of a header should have at most 78 characters, and a header can
-// be broken only where it has a space (RFC 5322, sections 2.1.1 and 2.2.3).
-// A word that is longer than a line therefore stays whole, also when it
-// comes after the first break: the continuation line then starts with the
-// space of that break and has no other space to break at. The header is
+// be broken only at a space (RFC 5322, sections 2.1.1 and 2.2.3). A word
+// longer than a line therefore stays whole, also on a continuation line,
+// which starts with the space of the break and has no other. The header is
 // broken again at the first space after the word, or not at all.
 func TestFoldKeepsALongWordWholeOnAContinuationLine(t *testing.T) {
 	t.Parallel()

@@ -62,10 +62,11 @@ type User struct {
 	// Via is the source the session was signed in through, for a user
 	// returned by a session lookup.
 	Via string
-	// Role is the role of the account: what an Administrator selected for a
-	// local account, and what a directory gave its person at their last
-	// sign-in, or lists them with before the first one. A user returned by
-	// a session lookup has the role of that session's sign-in.
+	// Role is the role of the account. For a local account it is what an
+	// Administrator selected. For a directory's person it is what the
+	// directory gave them at their last sign-in, or lists them with before
+	// the first one. A user returned by a session lookup has the role of
+	// that session's sign-in.
 	Role string
 	// Mail is the address that messages for the person are sent to: the
 	// directory's address for a directory user, and the address an
@@ -248,13 +249,11 @@ func (s *Store) ResetFirstUser(ctx context.Context, subject, password string, no
 	})
 }
 
-// SeeSourceUser records a sign-in through Entra ID or the directory. The
-// person's row is found or created as place does it, and its names and role
-// are updated from the source at every sign-in. The sites and the second
-// factor belong to this application and are kept. moved says which other
-// rows the sign-in changed: the row that was removed if it showed that two
-// rows were the same person, and the row that the account left if it
-// showed that the two accounts in it were not.
+// SeeSourceUser records a sign-in through Entra ID or the directory. place
+// finds or creates the person's row, and its names and role are updated
+// from the source at every sign-in. The sites and the second factor belong
+// to this application and are kept. moved says which other rows the sign-in
+// changed.
 func (s *Store) SeeSourceUser(ctx context.Context, source, subject string, said Listed, now time.Time) (user User, moved Moved, err error) {
 	var id int64
 	err = s.tx(ctx, func(tx *sql.Tx) (err error) {
@@ -489,7 +488,7 @@ const (
 // stored. The session stores the source the user signed in through, which
 // is the user's Via, and for a directory's person the role that this
 // sign-in was given. A person in both directories can have a different
-// role in each, and what a session may do must not change because the same
+// role in each. What a session may do must not change because the same
 // person, or a row that was wrongly joined with theirs, signs in through
 // the other directory. A local account's role is the account's own, so its
 // session stores none.
@@ -608,8 +607,8 @@ type Listed struct {
 	whole bool
 }
 
-// markShared marks the people of a directory's list as that, and the names
-// that the list gives to more than one of them.
+// markShared marks every person as one of a directory's list (whole), and
+// marks the names that the list gives to more than one of them.
 func markShared(people map[string]Listed) {
 	upns, mails := map[string]int{}, map[string]int{}
 	for _, person := range people {
@@ -636,14 +635,17 @@ func markShared(people map[string]Listed) {
 // KnowSourceUsers adds the people a source lists before they first sign in,
 // so that the Users page shows who can sign in, and an Administrator can
 // assign a Host's sites in advance. people maps each person's subject to
-// what the source reports about them, and each person is found or created
-// as place does it. A person who has never signed in takes names and role
-// from the list. A person who has signed in keeps everything except the
-// names: the role is set by the source at sign-in. A person known only from
-// such a list, who has never signed in, is not disabled and is no longer
-// listed, loses that identity, and is deleted if it was their last one. An
-// account that an Administrator unlinked is kept like a disabled one: it
-// holds a decision that must not be lost if the account is listed again.
+// what the source reports about them, and place finds or creates each row.
+//
+// A person who has never signed in takes names and role from the list. A
+// person who has signed in keeps everything except the names: the source
+// sets the role at sign-in.
+//
+// A person who is no longer listed, has never signed in and is not disabled
+// loses that identity, and is deleted if it was their last one. An account
+// that an Administrator unlinked is kept like a disabled one: it holds a
+// decision that must not be lost if the account is listed again.
+//
 // joined counts the rows removed because the list showed that two rows were
 // the same person, and unlinked the accounts that left a row because it
 // showed that the two accounts in it were not.
