@@ -17,7 +17,7 @@ The workstation has git, a POSIX shell, SSH and curl, but no Go. Builds and test
 | `sh scripts/lab/go test ./internal/visit` | Runs one Go command in the builder. `go fmt` and `go mod vendor` copy the files they change back. | Seconds | While working |
 | `sh scripts/lab/check` | The whole quality gate (`scripts/check.sh`) | About 40 seconds | Before any commit that changes code |
 | `sh scripts/lab/mutate -since COMMIT` | Plants faults in the lines changed since a commit and lists those no test notices | Under a minute | After a change that adds logic |
-| `sh scripts/lab/e2e` | The end-to-end run on new kiosks | About 9 minutes | Before any commit that changes `deploy/`, the lab driver or the run itself, and after a change to text or markup that a page shows |
+| `sh scripts/lab/e2e` | The end-to-end run on new kiosks | About 8 minutes | Before any commit that changes `deploy/`, the lab driver or the run itself, and after a change to text or markup that a page shows |
 | `sh scripts/lab/show` | Leaves one kiosk running the build at a stable address and prints the address | About 1 minute | After every commit |
 
 - **Text that a page shows is pinned in four places:** `scripts/lab/driver/main.go`, `scripts/lab/e2e`, `internal/admin/browser_test.go` and `internal/kiosk/browser_test.go` find pages by their text, and only the end-to-end run executes the first two. After changing such text, search these files for the old text before the run, not after it fails.
