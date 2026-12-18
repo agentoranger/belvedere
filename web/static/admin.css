@@ -389,7 +389,9 @@ form[aria-busy] {
   }
 }
 
-/* Forms: a label sits above its field. */
+/* Forms: a label sits above its field. A field's border has the contrast
+   that marks the edge of a control, so a field shows where it is without
+   the pointer on it, on any screen. */
 
 label {
   display: grid;
@@ -405,17 +407,13 @@ textarea {
   inline-size: 100%;
   min-block-size: 2.6rem;
   padding: .5rem .7rem;
-  border: 1px solid transparent;
+  border: 1px solid var(--edge);
   border-radius: var(--corner-small);
   color: var(--ink);
   background: var(--field);
   font: inherit;
   font-size: 1rem;
   font-weight: 400;
-
-  &:hover {
-    border-color: var(--line);
-  }
 
   &:focus-visible {
     border-color: var(--accent);
@@ -611,11 +609,6 @@ button:disabled:hover {
   border-color: var(--line);
 }
 
-input:disabled:hover,
-select:disabled:hover {
-  border-color: transparent;
-}
-
 /* The main action of a card. Its icon is drawn in the button's text color,
    because the button's background is the accent. */
 .primary {
@@ -727,12 +720,6 @@ tbody tr:last-child td {
 
 tbody tr:hover {
   background: var(--field);
-
-  /* A field has the same background color, so it gets a border on a
-     hovered row. */
-  & :is(input, select, .pick) {
-    border-color: var(--line);
-  }
 }
 
 td form {
@@ -850,7 +837,7 @@ td:has(> .pick, .opens) {
   anchor-name: --pick;
   justify-content: space-between;
   min-inline-size: 7.5rem;
-  border-color: transparent;
+  border-color: var(--edge);
   background: var(--field);
   font-weight: 400;
 
@@ -861,8 +848,10 @@ td:has(> .pick, .opens) {
     content: "";
   }
 
+  /* It is a field, so the pointer does not change its border as it does a
+     button's. */
   &:hover {
-    border-color: var(--line);
+    border-color: var(--edge);
   }
 
   &:has(+ .menu input:checked:not([checked]), + .menu input[checked]:not(:checked)) {
@@ -1249,17 +1238,13 @@ code.key {
     }
   }
 
-  /* A field here sits directly on the page, so it uses the surface color
-     and has its own border. With a font size under 16 pixels, a phone's
-     browser zooms the page in when the field is focused. */
+  /* A field here sits directly on the page, so it uses the surface color.
+     With a font size under 16 pixels, a phone's browser zooms the page in
+     when the field is focused. */
   & input {
     min-block-size: 3.2rem;
     background: var(--surface);
     font-size: max(1rem, 16px);
-
-    &:not(:focus-visible) {
-      border-color: var(--edge);
-    }
   }
 
   & .stack > button,

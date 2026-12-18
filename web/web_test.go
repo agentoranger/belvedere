@@ -489,7 +489,7 @@ func declarations(t *testing.T, name string) []declaration {
 		if char != '{' && char != '}' && char != ';' {
 			continue
 		}
-		text := strings.TrimSpace(sheet[start:i])
+		text := strings.Join(strings.Fields(sheet[start:i]), " ")
 		start = i + 1
 		if char == '{' {
 			within = append(within, text)
@@ -529,4 +529,17 @@ func TestStylesheetsDimOnlyWhatCannotBeUsed(t *testing.T) {
 			t.Errorf("static/%s dims nothing, want at least its disabled buttons: the test no longer finds the property", name)
 		}
 	}
+}
+
+// A field on a staff page shows where it is without the pointer on it: its
+// border at rest is the edge color, which the theme mixes to a contrast of
+// 3 against the card around the field and against the field's own fill.
+func TestStaffFieldsHaveAnEdge(t *testing.T) {
+	t.Parallel()
+	for _, d := range declarations(t, "admin.css") {
+		if d.within == "input, select, textarea" && d.property == "border" && strings.Contains(d.value, "var(--edge)") {
+			return
+		}
+	}
+	t.Error("static/admin.css: the rule for input, select and textarea does not draw their border in var(--edge)")
 }
