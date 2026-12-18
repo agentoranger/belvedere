@@ -247,16 +247,20 @@ func (s *Service) ask(ctx context.Context, settings Settings, c *credential) (st
 	return answer.Token, time.Duration(answer.Seconds) * time.Second, nil
 }
 
+// Brief returns as much of a text from another system as a page or a log
+// line shows: its first line, and of that at most 300 bytes.
+func Brief(text string) string {
+	text, _, _ = strings.Cut(strings.TrimSpace(text), "\n")
+	text = strings.TrimSpace(text)
+	// A cut inside a character leaves its first bytes, which are dropped.
+	return strings.ToValidUTF8(text[:min(len(text), 300)], "")
+}
+
 // refusal classifies an error response. A 4xx other than 429 is a rejection
 // (*Refused) with its reason. Anything else, 429 Too Many Requests
 // included, means Microsoft is temporarily unavailable (ErrUnavailable).
 func refusal(status int, code, detail string) error {
-	detail, _, _ = strings.Cut(strings.TrimSpace(detail), "\n")
-	detail = strings.TrimSpace(detail)
-	if len(detail) > 300 {
-		detail = detail[:300]
-	}
-	refused := &Refused{Status: status, Code: code, Detail: detail}
+	refused := &Refused{Status: status, Code: code, Detail: Brief(detail)}
 	if status < 400 || status >= 500 || status == http.StatusTooManyRequests {
 		// Wrap only the text, so that errors.As does not find a *Refused
 		// inside an outage error.

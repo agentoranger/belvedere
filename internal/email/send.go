@@ -27,9 +27,6 @@ const patience = 30 * time.Second
 // out.
 const maxReplies = 64 << 10
 
-// maxReply is the most of a server's reply that a page shows.
-const maxReply = 300
-
 // metered is the connection to the SMTP server. It refuses to read more
 // than the session's limit, and records that it did.
 type metered struct {
@@ -74,19 +71,13 @@ func (s *Service) viaGraph(ctx context.Context, settings Settings, message []byt
 }
 
 // answered builds the Failure for a failed step of the SMTP session. If
-// the server sent a reply, the page text ends with its first maxReply
-// bytes, and the log gets only the reply code.
+// the server sent a reply, the page text ends with the start of its first
+// line, and the log gets only the reply code.
 func answered(words string, err error) *Failure {
 	failure := &Failure{cause: err, Words: words}
 	if line, ok := errors.AsType[*textproto.Error](err); ok {
 		failure.code, failure.plain = line.Code, words
-		reply := strings.TrimSpace(line.Msg)
-		if len(reply) > maxReply {
-			// A cut inside a character leaves its first bytes, which are
-			// dropped.
-			reply = strings.ToValidUTF8(reply[:maxReply], "")
-		}
-		failure.Words += " Server response: " + strconv.Itoa(line.Code) + " " + reply
+		failure.Words += " Server response: " + strconv.Itoa(line.Code) + " " + m365.Brief(line.Msg)
 	}
 	return failure
 }

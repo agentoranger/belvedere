@@ -5,9 +5,11 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -605,25 +607,24 @@ func TestDirectoryTriesServerThatRespondedLastFirst(t *testing.T) {
 	signIn("after the second server came back", 12, 6)
 }
 
-// The tenant's sign-in configuration is fetched when it is first needed and
-// then kept. It is one tenant's configuration: once the registration names
-// another tenant, it is not used again.
-func TestEntraConfigurationIsKeptForOneTenant(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	const callback = "https://visitor.example.com/admin/callback"
+// callback is the redirect URI registered in the test tenant.
+const callback = "https://visitor.example.com/admin/callback"
+
+// tenant starts the stand-in for Entra ID, behind wrap if it is not nil. It
+// returns the stand-in with its server, and the sources that sign in through
+// it with their registration, which holds the certificate uploaded to the
+// stand-in. redirect is the sources' Redirect option.
+func tenant(t *testing.T, wrap func(http.Handler) http.Handler, redirect func() string) (*oidctest.Provider, *httptest.Server, *m365.Service, *Sources) {
+	t.Helper()
 	provider, err := oidctest.New(entraTenant, entraClient, callback)
 	if err != nil {
 		t.Fatal(err)
 	}
 	routes := provider.Handler()
-	var fetched atomic.Int32
-	idp := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/.well-known/openid-configuration") {
-			fetched.Add(1)
-		}
-		routes.ServeHTTP(w, r)
-	}))
+	if wrap != nil {
+		routes = wrap(routes)
+	}
+	idp := httptest.NewTLSServer(routes)
 	t.Cleanup(idp.Close)
 	provider.Base = idp.URL
 
@@ -637,6 +638,7 @@ func TestEntraConfigurationIsKeptForOneTenant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	provider.Certificate = func() []byte { return credential }
 	if err := os.MkdirAll(filepath.Join(dir, "m365"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -651,13 +653,31 @@ func TestEntraConfigurationIsKeptForOneTenant(t *testing.T) {
 	if err := registration.Save(entered); err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(Options{Root: root, M365: registration, Client: idp.Client(), Redirect: func() string { return callback }})
+	s, err := New(Options{Root: root, M365: registration, Client: idp.Client(), Redirect: redirect})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Save(Settings{OIDC: OIDC{On: true, AdminGroup: entraAdmins}}, ""); err != nil {
 		t.Fatal(err)
 	}
+	return provider, idp, registration, s
+}
+
+// The tenant's sign-in configuration is fetched when it is first needed and
+// then kept. It is one tenant's configuration: once the registration names
+// another tenant, it is not used again.
+func TestEntraConfigurationIsKeptForOneTenant(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	var fetched atomic.Int32
+	_, idp, registration, s := tenant(t, func(routes http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/.well-known/openid-configuration") {
+				fetched.Add(1)
+			}
+			routes.ServeHTTP(w, r)
+		})
+	}, func() string { return callback })
 
 	login := NewLogin()
 	for range 2 {
@@ -671,12 +691,96 @@ func TestEntraConfigurationIsKeptForOneTenant(t *testing.T) {
 	}
 	// The provider has no other tenant, so a sign-in for another tenant can
 	// only fail. A URL would be the first tenant's.
+	entered := registration.Settings()
 	entered.Tenant = "7e57ab1e-0000-4000-8000-0000000000ff"
 	if err := registration.Save(entered); err != nil {
 		t.Fatal(err)
 	}
 	if to, err := s.AuthCodeURL(ctx, login); !errors.Is(err, ErrUnavailable) || to != "" {
 		t.Errorf("AuthCodeURL after the registration was moved to a tenant that the provider does not have: %q, error %v; want no URL and ErrUnavailable", to, err)
+	}
+}
+
+// The error of a sign-in that failed on Microsoft's answer becomes a log
+// line. It holds the status and the error code of a rejected code exchange
+// and never the text sent with them, which can quote the request, and of
+// any other answer at most the start: an error page has no bound on its
+// length.
+func TestFailedEntraSignInLeavesOutMicrosoftsText(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	// What a gateway answers with its error page: nothing, every path, or
+	// only the path of the tenant's signing keys.
+	const (
+		nothing int32 = iota
+		everything
+		keys
+	)
+	page := "<html>" + strings.Repeat("The gateway timed out. ", 100<<10/23) + "</html>"
+	var down atomic.Int32
+	provider, idp, _, s := tenant(t, func(routes http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if what := down.Load(); what == nothing || what == keys && !strings.HasSuffix(r.URL.Path, "/keys") {
+				routes.ServeHTTP(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "text/html")
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = io.WriteString(w, page)
+		})
+	}, func() string { return callback })
+	// code starts a sign-in and returns its authorization code.
+	code := func(login Login) string {
+		t.Helper()
+		to, err := s.AuthCodeURL(ctx, login)
+		if err != nil {
+			t.Fatal(err)
+		}
+		browser := *idp.Client()
+		browser.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		response, err := browser.Get(to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		back, err := url.Parse(response.Header.Get("Location"))
+		if err != nil || back.Query().Get("code") == "" {
+			t.Fatalf("the stand-in's answer to %s: Location %q, error %v; want a redirect with a code", to, response.Header.Get("Location"), err)
+		}
+		return back.Query().Get("code")
+	}
+	// size is the length of an error's text, for a message that does not
+	// print a text of 100 KB.
+	size := func(err error) int { return len(fmt.Sprint(err)) }
+
+	down.Store(everything)
+	if err := s.Reach(ctx); !errors.Is(err, ErrUnavailable) || size(err) >= 400 || !strings.Contains(err.Error(), "502") {
+		t.Errorf("Reach while a gateway answers for Entra ID with a page of %d bytes: an error of %d bytes; want ErrUnavailable in fewer than 400 bytes that name the status 502", len(page), size(err))
+	}
+	down.Store(nothing)
+	login := NewLogin()
+	redeemed := code(login)
+	down.Store(everything)
+	if _, err := s.Redeem(ctx, login, redeemed); !errors.Is(err, ErrUnavailable) || size(err) >= 400 || !strings.Contains(err.Error(), "502") || strings.Contains(err.Error(), "gateway") {
+		t.Errorf("Redeem while a gateway answers for the token endpoint with a page of %d bytes: an error of %d bytes; want ErrUnavailable in fewer than 400 bytes that name the status 502 and nothing of the page", len(page), size(err))
+	}
+	// The stand-in's description of a rejection has a second line, as
+	// Microsoft's has.
+	down.Store(nothing)
+	uploaded := provider.Certificate
+	provider.Certificate = nil
+	if _, err := s.Redeem(ctx, NewLogin(), "a code"); !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "401 invalid_client") || strings.Contains(err.Error(), "AADSTS") || strings.Contains(err.Error(), "Trace ID") {
+		t.Errorf("Redeem with a certificate that Entra ID does not know: error %v; want ErrUnavailable with the status 401 and the code invalid_client, and nothing of the description", err)
+	}
+	// The code is redeemed, and the keys that the ID token is checked with
+	// cannot be fetched.
+	provider.Certificate = uploaded
+	login = NewLogin()
+	redeemed = code(login)
+	down.Store(keys)
+	_, err := s.Redeem(ctx, login, redeemed)
+	if refusal, ok := errors.AsType[Refusal](err); !ok || len(refusal) >= 400 || !strings.Contains(string(refusal), "502") {
+		t.Errorf("Redeem while a gateway answers for the tenant's keys with a page of %d bytes: an error of %d bytes; want a Refusal in fewer than 400 bytes that names the status 502", len(page), size(err))
 	}
 }
 

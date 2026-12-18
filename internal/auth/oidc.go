@@ -59,7 +59,7 @@ func (s *Sources) discover(ctx context.Context) (*oidc.Provider, *oauth2.Config,
 		// does not respond.
 		var err error
 		if provider, err = oidc.NewProvider(oidc.ClientContext(ctx, s.client), issuer); err != nil {
-			return nil, nil, o, unavailable(err)
+			return nil, nil, o, unavailable(reason(err))
 		}
 		s.mu.Lock()
 		s.provider, s.issuer = provider, issuer
@@ -78,6 +78,23 @@ func (s *Sources) discover(ctx context.Context) (*oidc.Provider, *oauth2.Config,
 		// data.
 		Scopes: []string{oidc.ScopeOpenID, "profile"},
 	}, o, nil
+}
+
+// reason returns the error of a call that a library made to Microsoft as a
+// log line may hold it. A rejected token request keeps its status and its
+// error code and loses the text sent with them, which can quote the
+// request. Any other error keeps the start of its text, because a failed
+// fetch is reported with the whole response. A request that ended with its
+// context stays the error it is.
+func reason(err error) error {
+	refused, isRefused := errors.AsType[*oauth2.RetrieveError](err)
+	switch {
+	case isRefused:
+		return &m365.Refused{Status: refused.Response.StatusCode, Code: refused.ErrorCode}
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return err
+	}
+	return errors.New(m365.Brief(err.Error()))
 }
 
 // Reach fetches the tenant's configuration from Entra ID, so that an
@@ -133,7 +150,7 @@ func (s *Sources) Redeem(ctx context.Context, l Login, code string) (Identity, e
 		if refused, ok := errors.AsType[*oauth2.RetrieveError](err); ok && refused.ErrorCode == "invalid_grant" {
 			return Identity{}, Refusal("the provider refused the code")
 		}
-		return Identity{}, unavailable(err)
+		return Identity{}, unavailable(reason(err))
 	}
 	raw, ok := token.Extra("id_token").(string)
 	if !ok {
@@ -141,7 +158,7 @@ func (s *Sources) Redeem(ctx context.Context, l Login, code string) (Identity, e
 	}
 	idToken, err := provider.Verifier(&oidc.Config{ClientID: config.ClientID}).Verify(ctx, raw)
 	if err != nil {
-		return Identity{}, Refusal("the ID token is not valid: " + err.Error())
+		return Identity{}, Refusal("the ID token is not valid: " + m365.Brief(err.Error()))
 	}
 	if subtle.ConstantTimeCompare([]byte(idToken.Nonce), []byte(l.Nonce)) != 1 {
 		return Identity{}, Refusal("the nonce is not this sign-in's")
