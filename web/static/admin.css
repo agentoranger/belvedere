@@ -418,12 +418,19 @@ body > .ok {
   display: none;
 }
 
-/* A form waiting for the response to its submission. */
+/* A form waiting for the response to its submission. A second submission is
+   not sent meanwhile, so the form's buttons take no click, and neither do
+   the fields of its table row, which belong to it without being inside
+   it. */
 form[aria-busy] {
   cursor: progress;
 
   & button {
     opacity: .45;
+    pointer-events: none;
+  }
+
+  tr:has(&) :is(input, select, button, label) {
     pointer-events: none;
   }
 }

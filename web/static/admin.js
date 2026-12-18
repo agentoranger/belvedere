@@ -74,16 +74,16 @@ function grow(old, has) {
 
 // show replaces the page with another. A new stylesheet is inserted after the
 // one it replaces, and the old one is removed once the new one has loaded, so
-// the page is never unstyled. The notice about the last action is inserted
-// again, so that it is shown again for its full duration.
+// the page is never unstyled. The notice about the last action stays the
+// element it is, which a screen reader watches, and its time on the page
+// starts again, so that it is shown for its full duration.
 function show(fresh) {
   const had = [...document.querySelectorAll('link[rel=stylesheet]')].at(-1);
   const has = fresh.querySelector('link[rel=stylesheet]');
   if (has && has.href !== had.href) had.after(Object.assign(has, { onload: () => had.remove() }));
   document.title = fresh.title || document.title;
   renew(document.body, fresh.body);
-  const notices = document.querySelectorAll('body > :is(.ok, .problem)');
-  for (const said of notices) said.replaceWith(said.cloneNode(true));
+  for (const run of document.getAnimations()) if (run.animationName === 'said') run.currentTime = 0;
   follow();
 }
 

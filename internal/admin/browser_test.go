@@ -289,6 +289,13 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	if mode := f.settings.Get().Mode; mode != "dark" {
 		t.Errorf("the saved mode is %q, want \"dark\"", mode)
 	}
+	// The notice stays the element it was, which a screen reader watches, and
+	// the same message a second time is shown again for its full duration.
+	if seen := b.Do(`(() => { window.note = document.querySelector('body > .ok'); document.getAnimations().find((run) => run.animationName === 'said').finish(); return getComputedStyle(window.note).visibility; })()`); seen != "hidden" {
+		t.Errorf("the notice has the visibility %v once its 15 seconds have passed, want hidden", seen)
+	}
+	b.Click(`button[name=mode][value=dark]`)
+	b.Wait("the notice shown again by the element that showed it before", `document.querySelector('body > .ok') === window.note && getComputedStyle(window.note).visibility === 'visible'`, patience)
 	// Every theme and mode button says whether it is the selected one.
 	if modes := b.Do(`[...document.querySelectorAll('button[name=mode]')].map((b) => b.value + ' ' + b.getAttribute('aria-pressed')).join(', ')`); modes != "light false, dark true, auto false" {
 		t.Errorf("the mode buttons say %q about which one is pressed, want \"light false, dark true, auto false\"", modes)
