@@ -207,9 +207,6 @@ type Service struct {
 	client *http.Client
 	now    func() time.Time
 
-	// fault is what Fault returns.
-	fault error
-
 	// saving is held while a registration file is written, and asking while
 	// a token is requested from Microsoft.
 	saving sync.Mutex
@@ -221,6 +218,8 @@ type Service struct {
 
 	mu       sync.Mutex
 	settings Settings
+	// fault is what Fault returns. A save clears it.
+	fault error
 	// current is the credential the registration authenticates with. next
 	// replaces it once Microsoft accepts next.
 	current, next *credential
@@ -294,8 +293,11 @@ func Open(o Options) (*Service, error) {
 }
 
 // Fault returns the error that prevented loading the stored files at
-// startup, or nil.
+// startup, or nil. A successful save clears it: the registration is then
+// what its page shows, with or without a certificate.
 func (s *Service) Fault() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.fault
 }
 
@@ -347,7 +349,7 @@ func (s *Service) Save(settings Settings) error {
 	if s.settings != settings {
 		s.token, s.grant = "", Grant{}
 	}
-	s.settings = settings
+	s.settings, s.fault = settings, nil
 	s.mu.Unlock()
 	return nil
 }

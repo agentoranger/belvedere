@@ -228,6 +228,17 @@ func shownPort(port, usual int) string {
 	return strconv.Itoa(port)
 }
 
+// unloaded returns why stored settings did not load at startup, for the
+// line that their page shows until it is saved, or "" if they loaded. The
+// line ends the reason with a period, and a reason for each of several
+// files is one line there too.
+func unloaded(fault error) string {
+	if fault == nil {
+		return ""
+	}
+	return strings.ReplaceAll(strings.TrimSuffix(fault.Error(), "."), "\n", "; ")
+}
+
 // trusted is one CA certificate against which a server's certificate is
 // checked, and the last day of its validity.
 type trusted struct{ Subject, Until string }

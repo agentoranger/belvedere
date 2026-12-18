@@ -5,6 +5,7 @@
   <div class="flow">
   <section class="card stack wide">
   <h2>App Registration</h2>
+  {{if .Unread}}<p class="problem">Failed to load the stored settings: {{.Unread}}. Microsoft 365 is not used until this page is saved.</p>{{end}}
   <label>Cloud
     <select name="cloud">
       <option value="commercial"{{if eq .Cloud "commercial"}} selected{{end}}>Commercial and GCC</option>

@@ -3,7 +3,6 @@ package admin
 import (
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"github.com/agentoranger/belvedere/internal/audit"
 	"github.com/agentoranger/belvedere/internal/store"
@@ -45,9 +44,7 @@ type listColumn struct{ Name, Kind, Holds string }
 func (h *Handler) auditingData(settings audit.Settings) auditingPage {
 	page := auditingPage{Settings: settings, Forwarding: h.audit.Forwarding(), Most: audit.Waiting, Listing: h.audit.Listing(), trust: h.authorities(settings.Syslog.CA)}
 	page.Away, page.Held = h.when("", page.Forwarding.Away), h.when("", page.Listing.Since)
-	if fault := h.audit.Fault(); fault != nil {
-		page.Unread = strings.TrimSuffix(fault.Error(), ".")
-	}
+	page.Unread = unloaded(h.audit.Fault())
 	page.Port = shownPort(settings.Syslog.Port, audit.Usual(settings.Syslog.Way))
 	for _, column := range audit.Columns() {
 		page.Columns = append(page.Columns, listColumn{Name: column.Name, Kind: audit.KindWords(column.Kind), Holds: audit.Holds(column.Name)})

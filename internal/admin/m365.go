@@ -40,6 +40,9 @@ type registrationPage struct {
 	// in the registration's cloud, or empty for a cloud for which this
 	// service does not know them.
 	Portal, TeamsAdmin string
+	// Unread is why the stored registration did not load at startup, until
+	// this page is saved. There is no registration meanwhile.
+	Unread string
 }
 
 // portals are the Microsoft Entra admin center and the Teams admin center
@@ -114,7 +117,7 @@ func (h *Handler) describe(cert *x509.Certificate) *proof {
 }
 
 func (h *Handler) registrationData(settings m365.Settings) registrationPage {
-	page := registrationPage{Settings: settings, Redirect: h.sources.RedirectURL(), HasTeams: settings.Cloud != m365.Other || settings.Teams != ""}
+	page := registrationPage{Settings: settings, Redirect: h.sources.RedirectURL(), HasTeams: settings.Cloud != m365.Other || settings.Teams != "", Unread: unloaded(h.m365.Fault())}
 	page.Portal, page.TeamsAdmin = portals[settings.Cloud][0], portals[settings.Cloud][1]
 	active, next := h.m365.Certificates()
 	page.Active, page.Next = h.describe(active), h.describe(next)

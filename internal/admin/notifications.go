@@ -51,9 +51,7 @@ func (h *Handler) notificationsData(ctx context.Context, settings email.Settings
 	if page.InTeams {
 		page.Missed = h.missed(ctx)
 	}
-	if fault := h.mail.Fault(); fault != nil {
-		page.Unread = strings.TrimSuffix(fault.Error(), ".")
-	}
+	page.Unread = unloaded(h.mail.Fault())
 	page.Port = shownPort(settings.Port, email.Usual(settings.Security))
 	return page
 }
