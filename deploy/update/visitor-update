@@ -345,6 +345,10 @@ fi
 # and nothing else in the container has a use for it. Every run closes it,
 # so that a copy an earlier release made is closed as well.
 chmod 0700 "$repo"
+# The repository's address is closed in the same way, because a URL can
+# contain a password: an installation that an early release set up has the
+# file readable by everyone, and only this run reaches it.
+[ ! -f /etc/visitor/repository ] || chmod 0600 /etc/visitor/repository
 if [ -f /etc/visitor/deploy_key ]; then
   GIT_SSH_COMMAND="ssh -F none -i /etc/visitor/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes \
 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/visitor/known_hosts \

@@ -316,6 +316,10 @@ story_updates() {
   provision
   in_kiosk 'curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz' | grep -q '"version":"v0\.0\.1-' ||
     no 'the kiosk that the previous release provisioned does not report the version v0.0.1'
+  # An installation that an early release set up has the repository's address
+  # readable by everyone. The update run closes the file, which the inspection
+  # at the end of this story shows.
+  in_kiosk 'chmod 0644 /etc/visitor/repository'
 
   # The release is published: the kiosk's repository gets the working tree as
   # v0.1.0. The update run that installs it is the previous release's script,
