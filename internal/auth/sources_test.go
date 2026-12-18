@@ -202,6 +202,25 @@ func TestInvalidStoredSettingsTurnSourcesOffAtStartup(t *testing.T) {
 	}
 }
 
+// A stored file of which one value cannot be read is not used at all: the
+// values that could be read do not stay in the settings.
+func TestDamagedStoredSettingsLeaveTheDefaults(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "auth"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// The port is a text where the file has a number.
+	damaged := `{"require_factor":true,"ldap":{"host":"dc1.example.com","port":"389","plain":true,"bind_dn":"` + dirReader + `"}}`
+	if err := os.WriteFile(filepath.Join(dir, "auth", "settings.json"), []byte(damaged), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := sourcesIn(t, dir, false)
+	if got, unset := s.Settings(), (Settings{LDAP: LDAP{Port: PortLDAPS}}); s.Fault() == nil || !reflect.DeepEqual(got, unset) {
+		t.Errorf("startup with a settings file of which one value cannot be read: fault %v, settings %+v; want a fault and the settings of a new installation", s.Fault(), got)
+	}
+}
+
 // New fails if the data directory or the registration is missing, rather
 // than leave the service to fail at its first use of it.
 func TestNewRejectsMissingOption(t *testing.T) {

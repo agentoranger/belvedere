@@ -918,7 +918,7 @@ func TestRefusalDetailIsFirstLineOfAtMost300Characters(t *testing.T) {
 		{"300 characters", longest, longest},
 		{"301 characters", longest + "e", longest},
 		// The 300th byte is the first half of a character of two bytes.
-		{"a cut inside a character", "a" + strings.Repeat("é", 200), "a" + strings.Repeat("é", 149)},
+		{"a cut inside a character", "a" + strings.Repeat("\u00e9", 200), "a" + strings.Repeat("\u00e9", 149)},
 	} {
 		message = test.message
 		err := f.service.SendMail(t.Context(), "visitors@example.com", []byte("Subject: A test\r\n\r\n"))

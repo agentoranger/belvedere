@@ -172,7 +172,7 @@ func (s *Sources) dial(ctx context.Context, l LDAP, host string) (*ldap.Conn, er
 	conn.SetTimeout(ldapTimeout)
 	// Closing the connection when the context ends aborts the bind.
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
-	err = conn.Bind(l.BindDN, s.secret(passwordFile))
+	err = conn.Bind(l.BindDN, s.secret())
 	stop()
 	if err != nil {
 		conn.Close()
@@ -268,7 +268,7 @@ func (s *Sources) Directory(ctx context.Context, name, password string, try func
 		return Identity{}, unavailable(err)
 	}
 	// Group membership is queried as the service account again.
-	if err := conn.Bind(l.BindDN, s.secret(passwordFile)); err != nil {
+	if err := conn.Bind(l.BindDN, s.secret()); err != nil {
 		return Identity{}, unavailable(err)
 	}
 	for _, group := range []string{l.AdminGroup, l.HostGroup} {

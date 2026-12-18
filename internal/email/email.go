@@ -9,7 +9,6 @@ package email
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	htmltemplate "html/template"
@@ -194,24 +193,19 @@ func Open(o Options) (*Service, error) {
 	if err := s.root.MkdirAll(home, 0o700); err != nil {
 		return nil, fmt.Errorf("email: %w", err)
 	}
-	body, err := s.root.ReadFile(settingsFile)
-	if errors.Is(err, fs.ErrNotExist) {
-		return s, nil
-	}
 	var stored Settings
-	if err == nil {
-		err = json.Unmarshal(body, &stored)
-	}
-	if err == nil {
+	found, err := atomicfile.ReadJSON(s.root, settingsFile, &stored)
+	if err == nil && found {
 		err = stored.check(s.HasPassword())
 	}
-	if err != nil {
+	switch {
+	case err != nil:
 		// Unreadable or invalid settings do not prevent startup: email is
 		// off until an Administrator saves the page again.
 		s.fault = fmt.Errorf("email: %s: %w", settingsFile, err)
-		return s, nil
+	case found:
+		s.settings = stored
 	}
-	s.settings = stored
 	return s, nil
 }
 
@@ -239,11 +233,7 @@ func (s *Service) On() bool {
 // secret reads the SMTP password, the only secret. No function outside
 // this package returns it.
 func (s *Service) secret() string {
-	body, err := s.root.ReadFile(passwordFile)
-	if err != nil {
-		return ""
-	}
-	return string(body)
+	return atomicfile.ReadText(s.root, passwordFile)
 }
 
 // HasPassword reports whether the SMTP account's password is stored.
@@ -258,7 +248,7 @@ func (s *Service) Save(settings Settings, password string) error {
 	s.saving.Lock()
 	defer s.saving.Unlock()
 	settings = settings.tidy()
-	if len(password) > 1024 || !utf8.ValidString(password) || strings.ContainsFunc(password, unicode.IsControl) {
+	if !atomicfile.Secret(password) {
 		return Problem("SMTP: Password must be a single line of at most 1,024 characters.")
 	}
 	var err error
@@ -285,11 +275,7 @@ func (s *Service) Save(settings Settings, password string) error {
 			return fmt.Errorf("email: store the password: %w", err)
 		}
 	}
-	body, err := json.MarshalIndent(settings, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := atomicfile.Write(s.root, settingsFile, body); err != nil {
+	if err := atomicfile.WriteJSON(s.root, settingsFile, settings); err != nil {
 		return fmt.Errorf("email: store the settings: %w", err)
 	}
 	s.mu.Lock()

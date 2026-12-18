@@ -8,10 +8,8 @@ package audit
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"os"
 	"strings"
@@ -150,16 +148,12 @@ func Open(o Options) (*Service, error) {
 	if err := s.root.MkdirAll(home, 0o700); err != nil {
 		return nil, fmt.Errorf("audit: %w", err)
 	}
-	body, err := s.root.ReadFile(settingsFile)
+	// Without a file, the settings are the zero value: everything off.
 	var stored Settings
-	parsed := false
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		err = nil
-	case err == nil:
-		if err = json.Unmarshal(body, &stored); err == nil {
-			parsed, err = true, stored.check()
-		}
+	_, err := atomicfile.ReadJSON(s.root, settingsFile, &stored)
+	parsed := err == nil
+	if parsed {
+		err = stored.check()
 	}
 	if err != nil {
 		// Settings that do not load do not prevent startup: both
@@ -247,11 +241,7 @@ func (s *Service) Watch(ctx context.Context, _ time.Time) error {
 
 // put stores settings that the caller has validated and makes them current.
 func (s *Service) put(settings Settings) error {
-	body, err := json.MarshalIndent(settings, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := atomicfile.Write(s.root, settingsFile, body); err != nil {
+	if err := atomicfile.WriteJSON(s.root, settingsFile, settings); err != nil {
 		return fmt.Errorf("audit: store the settings: %w", err)
 	}
 	s.mu.Lock()

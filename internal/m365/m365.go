@@ -11,7 +11,6 @@ import (
 	"crypto"
 	"crypto/rsa"
 	"crypto/x509"
-	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -268,20 +267,18 @@ func Open(o Options) (*Service, error) {
 	if err := s.root.MkdirAll(home, 0o700); err != nil {
 		return nil, fmt.Errorf("microsoft 365: %w", err)
 	}
-	body, err := s.root.ReadFile(settingsFile)
-	if err == nil {
-		var stored Settings
-		if err = json.Unmarshal(body, &stored); err == nil {
-			err = stored.check()
-		}
-		if err == nil {
-			s.settings = stored
-		}
+	var stored Settings
+	found, err := atomicfile.ReadJSON(s.root, settingsFile, &stored)
+	if err == nil && found {
+		err = stored.check()
 	}
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	switch {
+	case err != nil:
 		// An unreadable file does not prevent startup: there is no
 		// registration until an Administrator saves the page again.
 		s.fault = fmt.Errorf("microsoft 365: %s: %w", settingsFile, err)
+	case found:
+		s.settings = stored
 	}
 	for file, into := range map[string]**credential{credentialFile: &s.current, nextFile: &s.next} {
 		found, err := s.read(file)
@@ -340,11 +337,7 @@ func (s *Service) Save(settings Settings) error {
 	if err := settings.check(); err != nil {
 		return err
 	}
-	body, err := json.MarshalIndent(settings, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := atomicfile.Write(s.root, settingsFile, body); err != nil {
+	if err := atomicfile.WriteJSON(s.root, settingsFile, settings); err != nil {
 		return fmt.Errorf("microsoft 365: store the settings: %w", err)
 	}
 	s.mu.Lock()

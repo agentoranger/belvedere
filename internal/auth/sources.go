@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -231,21 +230,18 @@ func New(o Options) (*Sources, error) {
 	if err := s.root.Remove(oldSecretFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("sign-in sources: %w", err)
 	}
-	body, err := s.root.ReadFile(settingsFile)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return s, nil
-	case err == nil:
-		err = json.Unmarshal(body, &s.settings)
-	}
-	// A file from an earlier version names no group for Entra ID. Entra ID
-	// then stays off until its groups are set, and the file's Active
-	// Directory settings still apply.
-	if s.settings.OIDC.AdminGroup == "" {
-		s.settings.OIDC.On = false
-	}
-	if err == nil {
-		err = s.settings.check(s.HasPassword())
+	// The file is read over the defaults, and is used only if all of it
+	// could be read.
+	stored := s.settings
+	found, err := atomicfile.ReadJSON(s.root, settingsFile, &stored)
+	if err == nil && found {
+		// A file from an earlier version names no group for Entra ID. Entra
+		// ID then stays off until its groups are set, and the file's Active
+		// Directory settings still apply.
+		if stored.OIDC.AdminGroup == "" {
+			stored.OIDC.On = false
+		}
+		s.settings, err = stored, stored.check(s.HasPassword())
 	}
 	if err != nil {
 		// Settings that cannot be read or are incomplete do not prevent
@@ -281,19 +277,16 @@ func (s *Sources) RedirectURL() string {
 	return s.redirect()
 }
 
-// secret reads a stored secret. No code outside this package can read it.
-func (s *Sources) secret(name string) string {
-	body, err := s.root.ReadFile(name)
-	if err != nil {
-		return ""
-	}
-	return string(body)
+// secret reads the directory service account's password, the only secret.
+// No function outside this package returns it.
+func (s *Sources) secret() string {
+	return atomicfile.ReadText(s.root, passwordFile)
 }
 
 // HasPassword reports whether the directory service account's password is
 // stored.
 func (s *Sources) HasPassword() bool {
-	return s.secret(passwordFile) != ""
+	return s.secret() != ""
 }
 
 // Save validates and stores the settings. If password is not empty, it
@@ -303,7 +296,7 @@ func (s *Sources) Save(settings Settings, password string) error {
 	s.saving.Lock()
 	defer s.saving.Unlock()
 	settings = settings.tidy()
-	if len(password) > 1024 || !utf8.ValidString(password) || strings.ContainsFunc(password, unicode.IsControl) {
+	if !atomicfile.Secret(password) {
 		return Problem("Active Directory: Bind password must be a single line of at most 1,024 characters.")
 	}
 	// The CA certificate is accepted as any tool exports it, with its line
@@ -325,11 +318,7 @@ func (s *Sources) Save(settings Settings, password string) error {
 			return fmt.Errorf("sign-in sources: store the password: %w", err)
 		}
 	}
-	body, err := json.MarshalIndent(settings, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := atomicfile.Write(s.root, settingsFile, body); err != nil {
+	if err := atomicfile.WriteJSON(s.root, settingsFile, settings); err != nil {
 		return fmt.Errorf("sign-in sources: store the settings: %w", err)
 	}
 	s.mu.Lock()
