@@ -159,10 +159,6 @@ func (f *fixture) send(method, path, token, body string) *httptest.ResponseRecor
 	return f.request(method, path, token, "application/json", body)
 }
 
-func id(n int) string {
-	return "3f2b8c1e-5d4a-4f6b-9a7c-00000000000" + string(rune('0'+n))
-}
-
 func (f *fixture) visitBody(name string) string {
 	body, _ := json.Marshal(map[string]any{
 		"nda": f.nda.ID, "name": name, "company": "Acme", "email": "",
@@ -173,7 +169,7 @@ func (f *fixture) visitBody(name string) string {
 
 func (f *fixture) checkIn(n int, name string) {
 	f.t.Helper()
-	if w := f.send("PUT", "/api/visits/"+id(n), f.token, f.visitBody(name)); w.Code != http.StatusCreated {
+	if w := f.send("PUT", "/api/visits/"+storetest.VisitID(n), f.token, f.visitBody(name)); w.Code != http.StatusCreated {
 		f.t.Fatalf("check-in of %s: status %d, body %s, want 201", name, w.Code, w.Body)
 	}
 }
@@ -274,10 +270,10 @@ func TestAPIRequiresEnrolledKiosk(t *testing.T) {
 	}
 
 	routes := []struct{ method, path, body string }{
-		{"PUT", "/api/visits/" + id(2), f.visitBody("Raj Patel")},
+		{"PUT", "/api/visits/" + storetest.VisitID(2), f.visitBody("Raj Patel")},
 		{"GET", "/api/visits/open", ""},
-		{"POST", "/api/visits/" + id(1) + "/checkout", ""},
-		{"POST", "/api/visits/" + id(1) + "/checkout/undo", ""},
+		{"POST", "/api/visits/" + storetest.VisitID(1) + "/checkout", ""},
+		{"POST", "/api/visits/" + storetest.VisitID(1) + "/checkout/undo", ""},
 		{"GET", "/api/expected", ""},
 		{"GET", "/api/expected/" + jane.ID, ""},
 	}
@@ -308,25 +304,25 @@ func TestAPIRequiresEnrolledKiosk(t *testing.T) {
 func TestCheckInRetryDoesNotChangeRecord(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
-	first := f.send("PUT", "/api/visits/"+id(1), f.token, f.visitBody("  Jane   Doe "))
+	first := f.send("PUT", "/api/visits/"+storetest.VisitID(1), f.token, f.visitBody("  Jane   Doe "))
 	if first.Code != http.StatusCreated || !strings.Contains(first.Body.String(), `"host":"Sam Host"`) {
 		t.Fatalf("first check-in: status %d, body %s, want 201 and the host Sam Host in the body", first.Code, first.Body)
 	}
 	// A retry after a dropped connection, and a retry with changed content:
 	// both get the first response, and neither changes the record.
 	for _, body := range []string{f.visitBody("Jane Doe"), f.visitBody("Someone Else")} {
-		again := f.send("PUT", "/api/visits/"+id(1), f.token, body)
+		again := f.send("PUT", "/api/visits/"+storetest.VisitID(1), f.token, body)
 		if again.Code != http.StatusOK || again.Body.String() != first.Body.String() {
 			t.Errorf("repeated check-in: status %d, body %s, want 200 and the body of the first response", again.Code, again.Body)
 		}
 	}
 	// A request with the id of a stored visit learns nothing about that
 	// visit: the response names the host that the request itself sent.
-	other := f.send("PUT", "/api/visits/"+id(1), f.token, strings.ReplaceAll(f.visitBody("Jane Doe"), "Sam Host", "Another Host"))
+	other := f.send("PUT", "/api/visits/"+storetest.VisitID(1), f.token, strings.ReplaceAll(f.visitBody("Jane Doe"), "Sam Host", "Another Host"))
 	if other.Code != http.StatusOK || !strings.Contains(other.Body.String(), `"host":"Another Host"`) || strings.Contains(other.Body.String(), "Sam Host") {
 		t.Errorf("repeated check-in with another host: status %d, body %s, want 200 and only the host Another Host in the body", other.Code, other.Body)
 	}
-	record, err := f.store.Record(t.Context(), id(1))
+	record, err := f.store.Record(t.Context(), storetest.VisitID(1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,7 +333,7 @@ func TestCheckInRetryDoesNotChangeRecord(t *testing.T) {
 		t.Errorf("check-ins reported to the notifier: %d, want 1: the first check-in and none of its repeats", f.arrivals)
 	}
 	// The log identifies the visit by its id, never by the guest's name.
-	if logs := f.logs.String(); !strings.Contains(logs, id(1)) || strings.Contains(logs, "Jane") || strings.Contains(logs, "Sam Host") {
+	if logs := f.logs.String(); !strings.Contains(logs, storetest.VisitID(1)) || strings.Contains(logs, "Jane") || strings.Contains(logs, "Sam Host") {
 		t.Errorf("the log lacks the visit id, or contains the guest's name or the host's name: %s", logs)
 	}
 	// A check-in that names no expected guest logs none.
@@ -366,18 +362,18 @@ func TestCheckInRejectsInvalidRequests(t *testing.T) {
 		reason, field    string
 	}{
 		{"an id that is not a UUID", "/api/visits/1234", f.visitBody("Jane Doe"), 400, "invalid", "id"},
-		{"an id in capitals", "/api/visits/" + strings.ToUpper(id(1)), f.visitBody("Jane Doe"), 400, "invalid", "id"},
-		{"a body that is not JSON", "/api/visits/" + id(1), "name=Jane", 400, "invalid", ""},
-		{"an unknown field", "/api/visits/" + id(1), edit("site", "STL"), 400, "invalid", ""},
-		{"no name", "/api/visits/" + id(1), edit("name", "  "), 422, "invalid", "name"},
-		{"a name of 101 characters", "/api/visits/" + id(1), edit("name", strings.Repeat("a", 101)), 422, "invalid", "name"},
-		{"a name with a control character", "/api/visits/" + id(1), edit("name", "Jane\u0000Doe"), 422, "invalid", "name"},
-		{"no host", "/api/visits/" + id(1), edit("host", ""), 422, "invalid", "host"},
-		{"no purpose", "/api/visits/" + id(1), edit("purpose", ""), 422, "invalid", "purpose"},
-		{"an invalid email address", "/api/visits/" + id(1), edit("email", "jane at acme"), 422, "invalid", "email"},
-		{"no answer to the US person question", "/api/visits/" + id(1), edit("us_person", nil), 422, "invalid", "us_person"},
-		{"an NDA version that is not current", "/api/visits/" + id(1), edit("nda", f.nda.ID+1), 409, "stale_nda", ""},
-		{"a body over the limit", "/api/visits/" + id(1), edit("purpose", strings.Repeat("a", web.MaxBody)), 413, "too_large", ""},
+		{"an id in capitals", "/api/visits/" + strings.ToUpper(storetest.VisitID(1)), f.visitBody("Jane Doe"), 400, "invalid", "id"},
+		{"a body that is not JSON", "/api/visits/" + storetest.VisitID(1), "name=Jane", 400, "invalid", ""},
+		{"an unknown field", "/api/visits/" + storetest.VisitID(1), edit("site", "STL"), 400, "invalid", ""},
+		{"no name", "/api/visits/" + storetest.VisitID(1), edit("name", "  "), 422, "invalid", "name"},
+		{"a name of 101 characters", "/api/visits/" + storetest.VisitID(1), edit("name", strings.Repeat("a", 101)), 422, "invalid", "name"},
+		{"a name with a control character", "/api/visits/" + storetest.VisitID(1), edit("name", "Jane\u0000Doe"), 422, "invalid", "name"},
+		{"no host", "/api/visits/" + storetest.VisitID(1), edit("host", ""), 422, "invalid", "host"},
+		{"no purpose", "/api/visits/" + storetest.VisitID(1), edit("purpose", ""), 422, "invalid", "purpose"},
+		{"an invalid email address", "/api/visits/" + storetest.VisitID(1), edit("email", "jane at acme"), 422, "invalid", "email"},
+		{"no answer to the US person question", "/api/visits/" + storetest.VisitID(1), edit("us_person", nil), 422, "invalid", "us_person"},
+		{"an NDA version that is not current", "/api/visits/" + storetest.VisitID(1), edit("nda", f.nda.ID+1), 409, "stale_nda", ""},
+		{"a body over the limit", "/api/visits/" + storetest.VisitID(1), edit("purpose", strings.Repeat("a", web.MaxBody)), 413, "too_large", ""},
 	}
 	for _, tt := range tests {
 		f.now = f.now.Add(time.Minute) // keeps the check-in rate limit out of the way
@@ -401,7 +397,7 @@ func TestCheckInRejectsStaleNDA(t *testing.T) {
 	if _, err := f.store.PublishNDA(t.Context(), "A newer text.", "admin@example.com", f.now); err != nil {
 		t.Fatal(err)
 	}
-	w := f.send("PUT", "/api/visits/"+id(1), f.token, body)
+	w := f.send("PUT", "/api/visits/"+storetest.VisitID(1), f.token, body)
 	if w.Code != http.StatusConflict || reason(t, w).Error != "stale_nda" {
 		t.Errorf("check-in that names a replaced NDA version: status %d, body %s, want 409 with the error \"stale_nda\"", w.Code, w.Body)
 	}
@@ -415,7 +411,7 @@ func TestCheckInRateLimitPerKiosk(t *testing.T) {
 	}
 	// The eleventh request in a minute is rejected, even a retry of a
 	// stored visit.
-	if w := f.send("PUT", "/api/visits/"+id(0), f.token, f.visitBody("Guest Number")); w.Code != http.StatusTooManyRequests {
+	if w := f.send("PUT", "/api/visits/"+storetest.VisitID(0), f.token, f.visitBody("Guest Number")); w.Code != http.StatusTooManyRequests {
 		t.Errorf("the eleventh check-in request within a minute: status %d, body %s, want 429", w.Code, w.Body)
 	}
 	// Each kiosk has its own count.
@@ -425,7 +421,7 @@ func TestCheckInRateLimitPerKiosk(t *testing.T) {
 		t.Errorf("check-in from another kiosk: status %d, body %s, want 201", other.Code, other.Body)
 	}
 	f.now = f.now.Add(time.Minute)
-	if w := f.send("PUT", "/api/visits/"+id(0), f.token, f.visitBody("Guest Number")); w.Code != http.StatusOK {
+	if w := f.send("PUT", "/api/visits/"+storetest.VisitID(0), f.token, f.visitBody("Guest Number")); w.Code != http.StatusOK {
 		t.Errorf("retry of a stored check-in after the minute: status %d, body %s, want 200", w.Code, w.Body)
 	}
 }
@@ -459,7 +455,7 @@ func TestOpenListShowsOnlyTodaysVisitsAtSite(t *testing.T) {
 	f.checkIn(2, "Jane Doe")
 	f.now = start.Add(90 * time.Minute)
 	f.checkIn(3, "Raj van der Berg")
-	if w := f.request("PUT", "/api/visits/"+id(4), elsewhere, "application/json", f.visitBody("Other Site")); w.Code != http.StatusCreated {
+	if w := f.request("PUT", "/api/visits/"+storetest.VisitID(4), elsewhere, "application/json", f.visitBody("Other Site")); w.Code != http.StatusCreated {
 		t.Fatalf("check-in at the other site: status %d, want 201", w.Code)
 	}
 
@@ -468,8 +464,8 @@ func TestOpenListShowsOnlyTodaysVisitsAtSite(t *testing.T) {
 		t.Fatalf("the open list is %v, want 2 visits", list)
 	}
 	want := []map[string]any{
-		{"id": id(3), "first": "Raj", "initial": "B", "at": "1:30 PM"},
-		{"id": id(2), "first": "Jane", "initial": "D", "at": "12:00 PM"},
+		{"id": storetest.VisitID(3), "first": "Raj", "initial": "B", "at": "1:30 PM"},
+		{"id": storetest.VisitID(2), "first": "Jane", "initial": "D", "at": "12:00 PM"},
 	}
 	for i, line := range list {
 		if len(line) != 4 {
@@ -495,12 +491,12 @@ func TestCheckOutAndUndo(t *testing.T) {
 	elsewhere := f.enrollFrom("PIT", "10.0.0.9")
 	second := f.enrollFrom("NYC", "10.0.0.10")
 	f.checkIn(1, "Jane Doe")
-	out := "/api/visits/" + id(1) + "/checkout"
+	out := "/api/visits/" + storetest.VisitID(1) + "/checkout"
 
 	if w := f.send("POST", out, elsewhere, ""); w.Code != http.StatusConflict || reason(t, w).Error != "not_open" {
 		t.Errorf("check-out by a kiosk of another site: status %d, body %s, want 409 with the error \"not_open\"", w.Code, w.Body)
 	}
-	if w := f.send("POST", "/api/visits/"+id(9)+"/checkout", f.token, ""); w.Code != http.StatusConflict {
+	if w := f.send("POST", "/api/visits/"+storetest.VisitID(9)+"/checkout", f.token, ""); w.Code != http.StatusConflict {
 		t.Errorf("check-out of an unknown visit: status %d, body %s, want 409", w.Code, w.Body)
 	}
 	if w := f.send("POST", "/api/visits/nonsense/checkout", f.token, ""); w.Code != http.StatusBadRequest {
@@ -547,7 +543,7 @@ func TestCheckOutRejectsYesterdaysVisit(t *testing.T) {
 	f.now = start.Add(-20 * time.Hour)
 	f.checkIn(1, "Yesterday Guest")
 	f.now = start
-	if w := f.send("POST", "/api/visits/"+id(1)+"/checkout", f.token, ""); w.Code != http.StatusConflict {
+	if w := f.send("POST", "/api/visits/"+storetest.VisitID(1)+"/checkout", f.token, ""); w.Code != http.StatusConflict {
 		t.Errorf("check-out of a visit from yesterday: status %d, body %s, want 409", w.Code, w.Body)
 	}
 }
@@ -561,8 +557,8 @@ func TestCrossSiteRequestsAreRejected(t *testing.T) {
 		r.Header.Set("Origin", "https://evil.example")
 	}
 	routes := []struct{ method, path, body string }{
-		{"PUT", "/api/visits/" + id(2), f.visitBody("Raj Patel")},
-		{"POST", "/api/visits/" + id(1) + "/checkout", ""},
+		{"PUT", "/api/visits/" + storetest.VisitID(2), f.visitBody("Raj Patel")},
+		{"POST", "/api/visits/" + storetest.VisitID(1) + "/checkout", ""},
 		{"POST", "/enroll", "code=ABCDEFGH"},
 		{"POST", "/enroll/key", strings.Repeat("k", 160)},
 	}
@@ -577,7 +573,7 @@ func TestCrossSiteRequestsAreRejected(t *testing.T) {
 	}
 	// An older browser sends no Sec-Fetch-Site header, so the Origin header
 	// is checked instead.
-	w := f.request("POST", "/api/visits/"+id(1)+"/checkout", f.token, "", "", func(r *http.Request) {
+	w := f.request("POST", "/api/visits/"+storetest.VisitID(1)+"/checkout", f.token, "", "", func(r *http.Request) {
 		r.Header.Del("Sec-Fetch-Site")
 		r.Header.Set("Origin", "https://evil.example")
 	})

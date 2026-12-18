@@ -97,11 +97,7 @@ func TestAuditingPageSyslogForwarding(t *testing.T) {
 	if _, err := f.forward.Write([]byte(`{"time":"2026-12-11T15:00:00Z","level":"INFO","msg":"a line"}` + "\n")); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(10 * time.Second); len(server.Lines()) != 1; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("timed out after 10s waiting for the forwarded line to reach the collector")
-		}
-	}
+	server.Await(t, `"msg":"a line"`)
 
 	// The collector goes down: the page shows since when, and how many
 	// lines are queued and how many were dropped. The alert text appears as

@@ -400,13 +400,9 @@ func (f *fixture) signIn() map[string]string {
 	return map[string]string{"__Host-admin": session.Value}
 }
 
-func id(n int) string {
-	return "3f2b8c1e-5d4a-4f6b-9a7c-00000000000" + string(rune('0'+n))
-}
-
 func (f *fixture) checkIn(n int, name, company string, at time.Time) {
 	f.t.Helper()
-	d := visit.Detail{VisitID: id(n), Name: name, Company: company, Email: "guest@example.org", Host: "Sam Host", Purpose: "Meeting", USPerson: true}
+	d := visit.Detail{VisitID: storetest.VisitID(n), Name: name, Company: company, Email: "guest@example.org", Host: "Sam Host", Purpose: "Meeting", USPerson: true}
 	if _, err := f.store.CheckIn(f.t.Context(), f.kiosk, d, f.nda.ID, "", true, at); err != nil {
 		f.t.Fatal(err)
 	}
@@ -784,7 +780,7 @@ func TestAdminRoutesRedirectWithoutValidSession(t *testing.T) {
 	if list, _ := f.store.NDAs(t.Context()); len(list) != 1 {
 		t.Errorf("NDA versions after the rejected requests: %d, want 1", len(list))
 	}
-	if rec, err := f.store.Record(t.Context(), id(1)); err != nil || rec.Visit.State != store.StateOpen {
+	if rec, err := f.store.Record(t.Context(), storetest.VisitID(1)); err != nil || rec.Visit.State != store.StateOpen {
 		t.Errorf("a request without a valid session checked out a visit: state %+v, error %v", rec.Visit.State, err)
 	}
 	if list, _ := f.store.ExpectedGuests(t.Context(), nil); len(list) != 0 {
@@ -831,22 +827,22 @@ func TestCrossSitePostsAreRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	posts := map[string]url.Values{
-		"/admin/nda":                           {"text": {"Nothing is confidential."}},
-		"/admin/kiosks":                        {"site": {"NYC"}, "label": {"Mine"}},
-		"/admin/kiosks/1/revoke":               {},
-		"/admin/verify":                        {},
-		"/admin/backup":                        {"schedule": {"daily"}, "time": {"02:30"}, "destination": {"local"}},
-		"/admin/backup/run":                    {},
-		"/admin/backup/restore":                {"confirm": {"visitor.example.com"}},
-		"/admin/backup/reset":                  {"confirm": {"visitor.example.com"}},
-		"/admin/logout":                        {},
-		"/admin/login":                         {"name": {"admin"}, "password": {"password"}},
-		"/admin/account":                       {"action": {"password"}},
-		"/admin/users":                         {"signin": {"mallory"}, "name": {"Mallory"}, "role": {"administrator"}, "password": {"a password of length"}},
-		"/admin/users/1":                       {"action": {"disable"}},
-		"/admin/sources":                       {"factor": {"on"}},
-		"/admin/visits/" + id(1) + "/checkout": {},
-		"/admin/expected":                      {"site": {"NYC"}, "day": {f.day(0)}, "name": {"Mallory"}, "host": {"Sam Host"}, "purpose": {"Mischief"}},
+		"/admin/nda":             {"text": {"Nothing is confidential."}},
+		"/admin/kiosks":          {"site": {"NYC"}, "label": {"Mine"}},
+		"/admin/kiosks/1/revoke": {},
+		"/admin/verify":          {},
+		"/admin/backup":          {"schedule": {"daily"}, "time": {"02:30"}, "destination": {"local"}},
+		"/admin/backup/run":      {},
+		"/admin/backup/restore":  {"confirm": {"visitor.example.com"}},
+		"/admin/backup/reset":    {"confirm": {"visitor.example.com"}},
+		"/admin/logout":          {},
+		"/admin/login":           {"name": {"admin"}, "password": {"password"}},
+		"/admin/account":         {"action": {"password"}},
+		"/admin/users":           {"signin": {"mallory"}, "name": {"Mallory"}, "role": {"administrator"}, "password": {"a password of length"}},
+		"/admin/users/1":         {"action": {"disable"}},
+		"/admin/sources":         {"factor": {"on"}},
+		"/admin/visits/" + storetest.VisitID(1) + "/checkout": {},
+		"/admin/expected": {"site": {"NYC"}, "day": {f.day(0)}, "name": {"Mallory"}, "host": {"Sam Host"}, "purpose": {"Mischief"}},
 		"/admin/expected/" + entered.ID + "/remove": {},
 	}
 	for path, form := range posts {
@@ -871,7 +867,7 @@ func TestCrossSitePostsAreRejected(t *testing.T) {
 	if list, _ := f.store.NDAs(t.Context()); len(list) != 1 {
 		t.Error("a cross-site request published an NDA text")
 	}
-	if rec, err := f.store.Record(t.Context(), id(1)); err != nil || rec.Visit.State != store.StateOpen {
+	if rec, err := f.store.Record(t.Context(), storetest.VisitID(1)); err != nil || rec.Visit.State != store.StateOpen {
 		t.Errorf("a cross-site request checked out a visit: state %+v, error %v", rec.Visit.State, err)
 	}
 	if list, _ := f.store.ExpectedGuests(t.Context(), nil); len(list) != 1 || list[0].ID != entered.ID {
@@ -904,12 +900,12 @@ func TestSearch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	late := visit.Detail{VisitID: id(4), Name: "Nora Late", Host: "Sam Host", Purpose: "Meeting"}
+	late := visit.Detail{VisitID: storetest.VisitID(4), Name: "Nora Late", Host: "Sam Host", Purpose: "Meeting"}
 	if _, err := f.store.CheckIn(t.Context(), side, late, f.nda.ID, "", true, time.Date(2026, 12, 10, 5, 30, 0, 0, time.UTC)); err != nil {
 		t.Fatal(err)
 	}
 	f.checkIn(2, "Raj Patel", "Initech", start)
-	if err := f.store.CheckOut(t.Context(), f.kiosk, id(2), start.Add(-time.Hour), start.Add(time.Hour)); err != nil {
+	if err := f.store.CheckOut(t.Context(), f.kiosk, storetest.VisitID(2), start.Add(-time.Hour), start.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	f.checkIn(3, "<b>Mallory</b>", "", start)
@@ -923,7 +919,7 @@ func TestSearch(t *testing.T) {
 		return w.Body.String()
 	}
 	all := rows("/admin/visits")
-	for _, want := range []string{"Jane Doe", "Raj Patel", "&lt;b&gt;Mallory&lt;/b&gt;", "Checked out", "Dec 10, 2026, 12:00:00 PM EST", "Dec 10, 2026, 1:00:00 PM EST", "/admin/visits/" + id(1)} {
+	for _, want := range []string{"Jane Doe", "Raj Patel", "&lt;b&gt;Mallory&lt;/b&gt;", "Checked out", "Dec 10, 2026, 12:00:00 PM EST", "Dec 10, 2026, 1:00:00 PM EST", "/admin/visits/" + storetest.VisitID(1)} {
 		if !strings.Contains(all, want) {
 			t.Errorf("the visit list does not contain %q", want)
 		}
@@ -981,15 +977,15 @@ func TestVisitRecordPage(t *testing.T) {
 	if _, err := f.store.PublishNDA(t.Context(), "A newer text.", "admin@example.com", start.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.store.CheckOut(t.Context(), f.kiosk, id(1), start.Add(-time.Hour), start.Add(2*time.Hour)); err != nil {
+	if err := f.store.CheckOut(t.Context(), f.kiosk, storetest.VisitID(1), start.Add(-time.Hour), start.Add(2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	record, err := f.store.Record(t.Context(), id(1))
+	record, err := f.store.Record(t.Context(), storetest.VisitID(1))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	w := f.request("GET", "/admin/visits/"+id(1), session, nil)
+	w := f.request("GET", "/admin/visits/"+storetest.VisitID(1), session, nil)
 	body := w.Body.String()
 	for _, want := range []string{
 		"Jane Doe of Acme agreed to NDA version 1 at NYC on Dec 10, 2026, 12:00:00 PM EST.",
@@ -1010,11 +1006,11 @@ func TestVisitRecordPage(t *testing.T) {
 	if strings.Contains(body, "A newer text.") {
 		t.Errorf("the visit record page contains \"A newer text.\", the NDA text that was published after the visit:\n%s", body)
 	}
-	if !strings.Contains(f.logs.String(), `"visit":"`+id(1)+`"`) {
+	if !strings.Contains(f.logs.String(), `"visit":"`+storetest.VisitID(1)+`"`) {
 		t.Errorf("the log does not record the view with the visit's ID: %s", f.logs)
 	}
 
-	for _, target := range []string{"/admin/visits/" + id(9), "/admin/visits/nonsense"} {
+	for _, target := range []string{"/admin/visits/" + storetest.VisitID(9), "/admin/visits/nonsense"} {
 		if w := f.request("GET", target, session, nil); w.Code != http.StatusNotFound {
 			t.Errorf("GET %s: status %d, want 404", target, w.Code)
 		}
@@ -1024,7 +1020,7 @@ func TestVisitRecordPage(t *testing.T) {
 	if _, err := f.store.Purge(t.Context(), start.Add(time.Hour), start.Add(3*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	purged := f.request("GET", "/admin/visits/"+id(1), session, nil).Body.String()
+	purged := f.request("GET", "/admin/visits/"+storetest.VisitID(1), session, nil).Body.String()
 	if strings.Contains(purged, "Jane") || strings.Contains(purged, "Acme") || strings.Contains(purged, "guest@example.org") {
 		t.Errorf("the record page of a purged visit contains guest details: %s", purged)
 	}
@@ -1043,7 +1039,7 @@ func TestVisitRecordPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	at := slices.IndexFunc(export, func(row []string) bool { return row[0] == id(1) })
+	at := slices.IndexFunc(export, func(row []string) bool { return row[0] == storetest.VisitID(1) })
 	if at < 0 {
 		t.Fatalf("the export has no row for the purged visit: %q", export)
 	}
@@ -1370,7 +1366,7 @@ func TestAdminPagesSetSecurityHeadersAndNoInlineCode(t *testing.T) {
 		regexp.MustCompile(`\son[a-z]+=`),
 		regexp.MustCompile(`(?:src|href|action)="(?:https?:)?//`),
 	}
-	for _, target := range []string{"/admin/visits", "/admin/visits/" + id(1), "/admin/expected", "/admin/nda", "/admin/kiosks", "/admin/verify", "/admin/backup", "/admin/users", "/admin/sources", "/admin/login",
+	for _, target := range []string{"/admin/visits", "/admin/visits/" + storetest.VisitID(1), "/admin/expected", "/admin/nda", "/admin/kiosks", "/admin/verify", "/admin/backup", "/admin/users", "/admin/sources", "/admin/login",
 		"/admin/", "/admin/sites", "/admin/settings", "/admin/appearance", "/admin/web", "/admin/certificate", "/admin/updates", "/admin/database"} {
 		w := f.request("GET", target, session, nil)
 		if w.Code != http.StatusOK {

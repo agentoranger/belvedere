@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/storetest"
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
@@ -260,23 +261,23 @@ func TestStaffCheckOut(t *testing.T) {
 	left := t0.Add(time.Hour)
 
 	staff, elsewhere := User{Role: RoleAdministrator}, User{Role: RoleHost, Sites: []string{"STL"}}
-	if err := f.StaffCheckOut(ctx, id(2), staff, left); !errors.Is(err, ErrNotFound) {
+	if err := f.StaffCheckOut(ctx, storetest.VisitID(2), staff, left); !errors.Is(err, ErrNotFound) {
 		t.Errorf("staff check-out of a visit that does not exist: error %v, want ErrNotFound", err)
 	}
-	if err := f.StaffCheckOut(ctx, id(1), elsewhere, left); !errors.Is(err, ErrNotFound) {
+	if err := f.StaffCheckOut(ctx, storetest.VisitID(1), elsewhere, left); !errors.Is(err, ErrNotFound) {
 		t.Errorf("staff check-out by a Host without access to the visit's site: error %v, want ErrNotFound", err)
 	}
-	if err := f.StaffCheckOut(ctx, id(1), User{Role: RoleHost, Sites: []string{"NYC"}}, left); err != nil {
+	if err := f.StaffCheckOut(ctx, storetest.VisitID(1), User{Role: RoleHost, Sites: []string{"NYC"}}, left); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.StaffCheckOut(ctx, id(1), staff, left); !errors.Is(err, ErrNotOpen) {
+	if err := f.StaffCheckOut(ctx, storetest.VisitID(1), staff, left); !errors.Is(err, ErrNotOpen) {
 		t.Errorf("staff check-out of a visit that is already closed: error %v, want ErrNotOpen", err)
 	}
-	if err := f.StaffCheckOut(ctx, id(1), elsewhere, left); !errors.Is(err, ErrNotFound) {
+	if err := f.StaffCheckOut(ctx, storetest.VisitID(1), elsewhere, left); !errors.Is(err, ErrNotFound) {
 		t.Errorf("staff check-out of a closed visit by a Host without access to its site: error %v, want ErrNotFound", err)
 	}
 
-	rec, err := f.Record(ctx, id(1))
+	rec, err := f.Record(ctx, storetest.VisitID(1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +293,7 @@ func TestStaffCheckOut(t *testing.T) {
 	if list, err := f.OpenVisits(ctx, "NYC", midnight); err != nil || len(list) != 0 {
 		t.Errorf("open visits at NYC after the staff check-out: %+v, error %v, want none", list, err)
 	}
-	if err := f.UndoCheckOut(ctx, f.kiosk, id(1), left.Add(time.Second)); !errors.Is(err, ErrUndo) {
+	if err := f.UndoCheckOut(ctx, f.kiosk, storetest.VisitID(1), left.Add(time.Second)); !errors.Is(err, ErrUndo) {
 		t.Errorf("undo of a staff check-out from the kiosk: error %v, want ErrUndo", err)
 	}
 	if closed, err := f.AutoClose(ctx, "NYC", midnight.Add(24*time.Hour), midnight.Add(24*time.Hour)); err != nil || closed != 0 {

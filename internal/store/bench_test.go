@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/storetest"
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
@@ -34,7 +35,7 @@ func recorded(b *testing.B) fixture {
 	ctx := b.Context()
 	const record = 5000
 	for i := range record {
-		d := visit.Detail{VisitID: fmt.Sprintf("3f2b8c1e-5d4a-4f6b-9a7c-%012d", i), Name: fmt.Sprintf("Guest Number%d", i), Company: "Acme", Host: "Sam Host", Purpose: "Meeting"}
+		d := visit.Detail{VisitID: storetest.VisitID(i), Name: fmt.Sprintf("Guest Number%d", i), Company: "Acme", Host: "Sam Host", Purpose: "Meeting"}
 		if _, err := f.CheckIn(ctx, f.kiosk, d, f.nda.ID, "", true, t0.Add(-time.Duration(record-i)*72*time.Minute)); err != nil {
 			b.Fatal(err)
 		}

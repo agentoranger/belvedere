@@ -10,11 +10,13 @@
 // directly.
 //
 // A test of what the service does when the database fails gets its database
-// from OpenFaulty, and chooses the statement that fails with Faults.
+// from OpenFaulty, and chooses the statement that fails with Faults. A test
+// that checks visits in gets their IDs from VisitID.
 package storetest
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -68,4 +70,11 @@ func Open[S io.Closer](t testing.TB, path string, open func(context.Context, str
 	}
 	t.Cleanup(func() { s.Close() })
 	return s
+}
+
+// VisitID returns a valid version 4 UUID for a visit, one for each n from 0
+// to 999999999999. The IDs differ only in their last group, so a test can
+// name a visit by its number.
+func VisitID(n int) string {
+	return fmt.Sprintf("3f2b8c1e-5d4a-4f6b-9a7c-%012d", n)
 }

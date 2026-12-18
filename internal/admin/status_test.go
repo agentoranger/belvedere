@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/agentoranger/belvedere/internal/storetest"
 )
 
 // A guest who is on site has the same tag on the Dashboard, on Visits and
@@ -15,7 +17,7 @@ func TestOnSiteIsATagOnEveryPageThatShowsAVisit(t *testing.T) {
 	session := f.signIn()
 	f.checkIn(1, "Jane Doe", "Acme", f.now)
 	f.checkIn(2, "Raj Patel", "Initech", f.now)
-	if w := f.request("POST", "/admin/visits/"+id(2)+"/checkout", session, url.Values{}); w.Code >= http.StatusBadRequest {
+	if w := f.request("POST", "/admin/visits/"+storetest.VisitID(2)+"/checkout", session, url.Values{}); w.Code >= http.StatusBadRequest {
 		t.Fatalf("closing the second visit: status %d, body %s, want a status below 400", w.Code, w.Body)
 	}
 	const tag = `<span class="tag">On site</span>`
@@ -26,8 +28,8 @@ func TestOnSiteIsATagOnEveryPageThatShowsAVisit(t *testing.T) {
 	}{
 		{"the Dashboard", "/admin/", 1, "<td>Closed by staff</td>"},
 		{"Visits", "/admin/visits", 1, "<td>Closed by staff</td>"},
-		{"the record of the open visit", "/admin/visits/" + id(1), 1, ""},
-		{"the record of the closed visit", "/admin/visits/" + id(2), 0, "<dd>Closed by staff, "},
+		{"the record of the open visit", "/admin/visits/" + storetest.VisitID(1), 1, ""},
+		{"the record of the closed visit", "/admin/visits/" + storetest.VisitID(2), 0, "<dd>Closed by staff, "},
 	} {
 		w := f.request("GET", page.path, session, nil)
 		body := w.Body.String()

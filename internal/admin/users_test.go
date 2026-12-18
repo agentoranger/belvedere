@@ -19,6 +19,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/media"
 	"github.com/agentoranger/belvedere/internal/oidctest"
 	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/storetest"
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
@@ -216,7 +217,7 @@ func TestHostSeesOnlyAssignedSites(t *testing.T) {
 		if named := strings.Contains(list.Body.String(), "Jane Doe"); list.Code != http.StatusOK || named != tt.sees {
 			t.Errorf("Host %s: GET /admin/visits: status %d, the list names the guest: %v; want 200, and the list names the guest: %v", tt.name, list.Code, named, tt.sees)
 		}
-		record := f.request("GET", "/admin/visits/"+id(1), session, nil)
+		record := f.request("GET", "/admin/visits/"+storetest.VisitID(1), session, nil)
 		if want := map[bool]int{true: http.StatusOK, false: http.StatusNotFound}[tt.sees]; record.Code != want || strings.Contains(record.Body.String(), "Jane Doe") != tt.sees {
 			t.Errorf("Host %s: GET /admin/visits/{id}: status %d, want 200 with the guest's name for an assigned site and 404 otherwise", tt.name, record.Code)
 		}

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/storetest"
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
@@ -183,7 +184,7 @@ func TestStageRestoreRejectsInvalidUploads(t *testing.T) {
 		}, "failed verification (Visit log: hash chain broken: event 1 was modified after it was written"},
 		{"guest details edited", func(t *testing.T, path string) {
 			past(t, path, "visitor_detail_no_update", "UPDATE visitor_detail SET name = 'Somebody Else'")
-		}, "failed verification (Visit " + id(1) + ": guest details modified after check-in"},
+		}, "failed verification (Visit " + storetest.VisitID(1) + ": guest details modified after check-in"},
 		{"first event deleted", func(t *testing.T, path string) {
 			past(t, path, "event_no_delete", "DELETE FROM event WHERE seq = 1")
 		}, "failed verification"},
@@ -298,7 +299,7 @@ func TestRestore(t *testing.T) {
 	if report, err := s.Verify(ctx, &saved); err != nil || !report.OK() {
 		t.Errorf("Verify after the restore, against the snapshot's chain head: %+v, error %v, want no problems", report, err)
 	}
-	if _, err := s.Record(ctx, id(2)); !errors.Is(err, ErrNotFound) {
+	if _, err := s.Record(ctx, storetest.VisitID(2)); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Record for the visit that was made after the snapshot: error %v, want ErrNotFound", err)
 	}
 	if _, err := s.KioskByToken(ctx, f.token); err != nil {
@@ -318,7 +319,7 @@ func TestRestore(t *testing.T) {
 	if head := headOf(t, kept); head != old {
 		t.Errorf("chain head of the safety copy: %+v, want %+v", head, old)
 	}
-	if _, err := kept.Record(ctx, id(2)); err != nil {
+	if _, err := kept.Record(ctx, storetest.VisitID(2)); err != nil {
 		t.Errorf("the safety copy does not contain the newest visit: %v", err)
 	}
 

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/storetest"
 )
 
 // Not parallel: it measures time, and nothing else may run beside it.
@@ -28,9 +29,6 @@ func TestHandlerTimeBudget(t *testing.T) {
 		budget = 50 * time.Millisecond
 	)
 	f := setup(t)
-	visit := func(i int) string {
-		return fmt.Sprintf("3f2b8c1e-5d4a-4f6b-9a7c-%012d", i)
-	}
 	// measure times one kind of request over all rounds and checks the 99th
 	// percentile against the budget.
 	measure := func(name string, want int, request func(i int) int) {
@@ -77,7 +75,7 @@ func TestHandlerTimeBudget(t *testing.T) {
 		// Advance the clock so that the rate limit of ten check-ins per
 		// minute does not affect the measurement.
 		f.now = f.now.Add(7 * time.Second)
-		return f.send("PUT", "/api/visits/"+visit(i), f.token, f.visitBody("Guest Number")).Code
+		return f.send("PUT", "/api/visits/"+storetest.VisitID(i), f.token, f.visitBody("Guest Number")).Code
 	})
 	measure("the expected list", http.StatusOK, func(int) int {
 		return f.send("GET", "/api/expected", f.token, "").Code
@@ -90,9 +88,9 @@ func TestHandlerTimeBudget(t *testing.T) {
 		return f.send("GET", "/api/visits/open", f.token, "").Code
 	})
 	measure("a check-out", http.StatusNoContent, func(i int) int {
-		return f.send("POST", "/api/visits/"+visit(i)+"/checkout", f.token, "").Code
+		return f.send("POST", "/api/visits/"+storetest.VisitID(i)+"/checkout", f.token, "").Code
 	})
 	measure("an undo", http.StatusNoContent, func(i int) int {
-		return f.send("POST", "/api/visits/"+visit(i)+"/checkout/undo", f.token, "").Code
+		return f.send("POST", "/api/visits/"+storetest.VisitID(i)+"/checkout/undo", f.token, "").Code
 	})
 }

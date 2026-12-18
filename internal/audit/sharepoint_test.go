@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -154,15 +153,10 @@ func (f *fixture) open() *Service {
 	return s
 }
 
-// id is a valid version 4 UUID that ends in the number.
-func id(n int) string {
-	return fmt.Sprintf("3f2b8c1e-5d4a-4f6b-9a7c-%012d", n)
-}
-
 // checkIn checks in a guest at the fixture's current time.
 func (f *fixture) checkIn(n int, name string) {
 	f.t.Helper()
-	d := visit.Detail{VisitID: id(n), Name: name, Company: "Acme", Email: "guest@example.org", Host: "Sam Host", Purpose: "Meeting", USPerson: n%2 == 1}
+	d := visit.Detail{VisitID: storetest.VisitID(n), Name: name, Company: "Acme", Email: "guest@example.org", Host: "Sam Host", Purpose: "Meeting", USPerson: n%2 == 1}
 	if _, err := f.store.CheckIn(f.t.Context(), f.kiosk, d, f.nda.ID, "", true, f.now); err != nil {
 		f.t.Fatal(err)
 	}
@@ -196,7 +190,7 @@ func (f *fixture) creations() []string {
 // item returns the list item of a visit, or nil if there is none.
 func (f *fixture) item(n int) map[string]any {
 	for _, item := range f.provider.Items(f.site, "Visitor Log") {
-		if item["Title"] == id(n) {
+		if item["Title"] == storetest.VisitID(n) {
 			return item
 		}
 	}
@@ -225,7 +219,7 @@ func TestSharePointListFollowsEveryVisit(t *testing.T) {
 		t.Fatalf("items in the list: %+v, want 1", items)
 	}
 	want := map[string]any{
-		"Title": id(2), "VisitSite": "NYC", "CheckedIn": in.Format(time.RFC3339), "VisitorName": "Grace Hopper", "VisitorCompany": "Acme",
+		"Title": storetest.VisitID(2), "VisitSite": "NYC", "CheckedIn": in.Format(time.RFC3339), "VisitorName": "Grace Hopper", "VisitorCompany": "Acme",
 		"VisitorEmail": "guest@example.org", "VisitHost": "Sam Host", "VisitPurpose": "Meeting", "USPerson": false, "NDAVersion": float64(f.nda.ID),
 		"VisitState": "open", "KioskID": float64(f.kiosk.ID), "DetailsPurged": false,
 	}
@@ -240,7 +234,7 @@ func TestSharePointListFollowsEveryVisit(t *testing.T) {
 	}
 	// The new item of an open visit has no value for the end time, so the
 	// request does not name that column.
-	if made := f.creations(); len(made) != 1 || !strings.Contains(made[0], id(2)) || strings.Contains(made[0], "VisitEnded") {
+	if made := f.creations(); len(made) != 1 || !strings.Contains(made[0], storetest.VisitID(2)) || strings.Contains(made[0], "VisitEnded") {
 		t.Errorf("requests that created the item of an open visit: %v, want one request with the visit ID and without the column VisitEnded", made)
 	}
 
@@ -253,7 +247,7 @@ func TestSharePointListFollowsEveryVisit(t *testing.T) {
 	// Several changes to one visit in one run produce a single write of the
 	// visit's current state.
 	out := f.now.Add(time.Hour)
-	if err := f.store.CheckOut(ctx, f.kiosk, id(2), t0.Add(-time.Hour), out); err != nil {
+	if err := f.store.CheckOut(ctx, f.kiosk, storetest.VisitID(2), t0.Add(-time.Hour), out); err != nil {
 		t.Fatal(err)
 	}
 	f.now = out
@@ -262,13 +256,13 @@ func TestSharePointListFollowsEveryVisit(t *testing.T) {
 		t.Errorf("the item after the check-out: %+v, want VisitState \"checked out\", VisitEnded the check-out time, and the guest's name kept", got)
 	}
 	wrote := len(f.provider.Writings())
-	if err := f.store.UndoCheckOut(ctx, f.kiosk, id(2), out.Add(5*time.Second)); err != nil {
+	if err := f.store.UndoCheckOut(ctx, f.kiosk, storetest.VisitID(2), out.Add(5*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.store.CheckOut(ctx, f.kiosk, id(2), t0.Add(-time.Hour), out.Add(10*time.Second)); err != nil {
+	if err := f.store.CheckOut(ctx, f.kiosk, storetest.VisitID(2), t0.Add(-time.Hour), out.Add(10*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.store.UndoCheckOut(ctx, f.kiosk, id(2), out.Add(15*time.Second)); err != nil {
+	if err := f.store.UndoCheckOut(ctx, f.kiosk, storetest.VisitID(2), out.Add(15*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	f.follow()
@@ -392,7 +386,7 @@ func TestSharePointFailureBlocksLaterWrites(t *testing.T) {
 		t.Errorf("after a save that did not change the visitor log, during an outage: failing %v, stored failure %v; want the alert still raised and stored", f.failing, f.stored())
 	}
 	f.follow()
-	if logs := f.logs.String(); f.lines() != 1 || !strings.Contains(logs, `"visit":"`+id(1)+`"`) || !strings.Contains(logs, `"site":"NYC"`) ||
+	if logs := f.logs.String(); f.lines() != 1 || !strings.Contains(logs, `"visit":"`+storetest.VisitID(1)+`"`) || !strings.Contains(logs, `"site":"NYC"`) ||
 		!strings.Contains(logs, `"level":"ERROR"`) || !strings.Contains(logs, "a visit could not be written to the SharePoint visitor log") || strings.Contains(logs, "Hopper") {
 		t.Errorf("the log after three failing runs: %s, want one ERROR line that a visit could not be written, with the visit ID and the site, and without the guest's name", logs)
 	}

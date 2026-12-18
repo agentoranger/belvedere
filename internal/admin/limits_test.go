@@ -11,6 +11,7 @@ import (
 
 	"github.com/agentoranger/belvedere/internal/audit"
 	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/storetest"
 )
 
 // The routes that wait for a directory, and the one that runs database
@@ -130,7 +131,7 @@ func TestHomePageListDatesAndLimits(t *testing.T) {
 	yesterday := f.now.Add(-24 * time.Hour)
 	f.checkIn(1, "Guest Stale", "Acme", yesterday)
 	f.checkIn(2, "Guest Gone", "Acme", yesterday)
-	if err := f.store.CheckOut(ctx, f.kiosk, id(2), yesterday, yesterday.Add(time.Hour)); err != nil {
+	if err := f.store.CheckOut(ctx, f.kiosk, storetest.VisitID(2), yesterday, yesterday.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	f.checkIn(3, "Guest Today", "Acme", f.now)

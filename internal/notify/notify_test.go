@@ -176,7 +176,7 @@ func (f *fixture) deliver() {
 func (f *fixture) arrive(site, guest, host, expected string) string {
 	f.t.Helper()
 	f.visits++
-	id := "3f2b8c1e-5d4a-4f6b-9a7c-0000000000" + strconv.Itoa(10+f.visits)
+	id := storetest.VisitID(10 + f.visits)
 	d := visit.Detail{VisitID: id, Name: guest, Company: "Acme Tooling", Host: host, Purpose: "Meeting", USPerson: true}
 	if _, err := f.store.CheckIn(f.t.Context(), f.kiosks[site], d, f.nda.ID, expected, true, f.now); err != nil {
 		f.t.Fatal(err)

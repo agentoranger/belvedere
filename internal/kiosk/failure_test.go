@@ -37,7 +37,7 @@ func TestRoutesAnswerAFailingDatabase(t *testing.T) {
 	ctx := t.Context()
 	f.checkIn(1, "Jane Doe")
 	f.checkIn(2, "Joan Doe")
-	if w := f.send("POST", "/api/visits/"+id(2)+"/checkout", f.token, ""); w.Code != http.StatusNoContent {
+	if w := f.send("POST", "/api/visits/"+storetest.VisitID(2)+"/checkout", f.token, ""); w.Code != http.StatusNoContent {
 		t.Fatalf("check-out of Joan Doe: status %d, body %s, want 204", w.Code, w.Body)
 	}
 	jane := f.expect("NYC", 0, "Jane Roe")
@@ -90,10 +90,10 @@ func TestRoutesAnswerAFailingDatabase(t *testing.T) {
 		cookies int
 	}{
 		{"any route of the API, the kiosk's row", lookup, api("GET", "/api/visits/open", ""), false, 0},
-		{"a check-in", "INSERT INTO visitor_detail", api("PUT", "/api/visits/"+id(3), raj), false, 0},
+		{"a check-in", "INSERT INTO visitor_detail", api("PUT", "/api/visits/"+storetest.VisitID(3), raj), false, 0},
 		{"the check-out list", "JOIN visitor_detail d ON d.visit_id = c.visit_id", api("GET", "/api/visits/open", ""), false, 0},
-		{"a check-out", "INSERT INTO event", api("POST", "/api/visits/"+id(1)+"/checkout", ""), false, 0},
-		{"an undone check-out", "INSERT INTO event", api("POST", "/api/visits/"+id(2)+"/checkout/undo", ""), false, 0},
+		{"a check-out", "INSERT INTO event", api("POST", "/api/visits/"+storetest.VisitID(1)+"/checkout", ""), false, 0},
+		{"an undone check-out", "INSERT INTO event", api("POST", "/api/visits/"+storetest.VisitID(2)+"/checkout/undo", ""), false, 0},
 		{"the list of expected guests", "FROM expected_guest WHERE site = ? AND day = ?", api("GET", "/api/expected", ""), false, 0},
 		{"one expected guest", "FROM expected_guest WHERE id = ?", api("GET", "/api/expected/"+jane.ID, ""), false, 0},
 		{"a signature for a new cookie, the kiosk's row", "WHERE device_key = ? AND token_hash IS NOT NULL", func() *httptest.ResponseRecorder {
@@ -143,7 +143,7 @@ func TestRoutesAnswerAFailingDatabase(t *testing.T) {
 		t.Errorf("the check-out list after the failed requests: %v, want only Jane", list)
 	}
 	// The check-in that failed is a first check-in when it is sent again.
-	if w := f.send("PUT", "/api/visits/"+id(3), f.token, raj); w.Code != http.StatusCreated {
+	if w := f.send("PUT", "/api/visits/"+storetest.VisitID(3), f.token, raj); w.Code != http.StatusCreated {
 		t.Errorf("the failed check-in, sent again: status %d, body %s, want 201", w.Code, w.Body)
 	}
 	// The enrollment that failed twice left its code valid, and the tablet

@@ -2,12 +2,12 @@ package store
 
 import (
 	"errors"
-	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/storetest"
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
@@ -84,9 +84,8 @@ func TestSearchOfSeveralSitesMergesThePerSiteIndex(t *testing.T) {
 		visits = 60
 		hour   = time.Hour
 	)
-	visitID := func(i int) string { return fmt.Sprintf("3f2b8c1e-5d4a-4f6b-9a7c-%012d", i) }
 	for i := range visits {
-		d := visit.Detail{VisitID: visitID(i), Name: "Guest", Company: "Acme", Host: "Sam Host", Purpose: "Meeting"}
+		d := visit.Detail{VisitID: storetest.VisitID(i), Name: "Guest", Company: "Acme", Host: "Sam Host", Purpose: "Meeting"}
 		switch {
 		case i%7 == 0:
 			d.Name = "Dana Doe"
@@ -108,7 +107,7 @@ func TestSearchOfSeveralSitesMergesThePerSiteIndex(t *testing.T) {
 		}
 	}
 	for i := 0; i < visits; i += 5 {
-		if err := f.StaffCheckOut(ctx, visitID(i), User{Role: RoleAdministrator}, t0.Add(24*hour)); err != nil && !errors.Is(err, ErrNotOpen) {
+		if err := f.StaffCheckOut(ctx, storetest.VisitID(i), User{Role: RoleAdministrator}, t0.Add(24*hour)); err != nil && !errors.Is(err, ErrNotOpen) {
 			t.Fatal(err)
 		}
 	}

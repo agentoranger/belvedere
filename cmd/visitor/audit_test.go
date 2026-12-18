@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/agentoranger/belvedere/internal/audit"
 	"github.com/agentoranger/belvedere/internal/syslogtest"
@@ -39,6 +38,12 @@ func TestRunForwardsLogToCollector(t *testing.T) {
 	// forwarder, which outlives the run.
 	forward := audit.NewForwarder("belvedere", nil)
 	logs := &safeBuilder{}
+	// A line that never reaches the collector is explained by the log.
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("the service's log:\n%s", logs)
+		}
+	})
 	logger := slog.New(slog.NewJSONHandler(io.MultiWriter(logs, forward), nil))
 	sending, sent := context.WithCancel(t.Context())
 	left := make(chan struct{})
@@ -52,27 +57,14 @@ func TestRunForwardsLogToCollector(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- run(ctx, logger, env(seed), "v1.2.3-abc1234", p) }()
 
-	arrives := func(words string) {
-		t.Helper()
-		for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-			for _, line := range collector.Lines() {
-				if strings.Contains(line.Text, words) {
-					return
-				}
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("the collector did not receive a line containing %s within 20 seconds; the service's log:\n%s", words, logs)
-			}
-		}
-	}
-	arrives(`"msg":"serving"`)
+	collector.Await(t, `"msg":"serving"`)
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
 	sent()
 	<-left
-	arrives(`"msg":"shutting down"`)
+	collector.Await(t, `"msg":"shutting down"`)
 
 	wrote := strings.Split(strings.TrimRight(logs.String(), "\n"), "\n")
 	got := collector.Lines()

@@ -3,6 +3,8 @@ package store
 import (
 	"testing"
 	"time"
+
+	"github.com/agentoranger/belvedere/internal/storetest"
 )
 
 // TestUpgradeAndRollBack is the upgrade test described in the guide.
@@ -68,7 +70,7 @@ func TestUpgradeAndRollBack(t *testing.T) {
 		t.Errorf("after the rollback the schema is version %d, want %d", got, next.version)
 	}
 	old.checkIn(t, 3, "Katherine Johnson", t0.Add(2*time.Minute))
-	if err := old.CheckOut(ctx, old.kiosk, id(2), midnight, t0.Add(3*time.Minute)); err != nil {
+	if err := old.CheckOut(ctx, old.kiosk, storetest.VisitID(2), midnight, t0.Add(3*time.Minute)); err != nil {
 		t.Errorf("check-out on release N-1 of a visit that release N checked in: %v", err)
 	}
 	if report := old.verify(t, &second); !report.OK() {

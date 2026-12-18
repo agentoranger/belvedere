@@ -42,7 +42,7 @@ func TestCheckInFailsWhenTheRecordCannotBeRead(t *testing.T) {
 	if !errors.Is(err, errBroken) || repeat {
 		t.Errorf("CheckIn while the record cannot be read: repeat %v, error %v, want the error of the failed read", repeat, err)
 	}
-	if _, err := f.Visit(ctx, id(1)); !errors.Is(err, ErrNotFound) {
+	if _, err := f.Visit(ctx, storetest.VisitID(1)); !errors.Is(err, ErrNotFound) {
 		t.Errorf("the visit after the failed check-in: error %v, want ErrNotFound", err)
 	}
 	if after := headOf(t, s); after != before {
@@ -393,7 +393,7 @@ func TestAutoCloseForAnotherMidnightDoesNotReadEveryVisit(t *testing.T) {
 	ctx := t.Context()
 	f.checkIn(t, 1, "Left Late", midnight.Add(-2*time.Hour))
 	out := midnight.Add(-5 * time.Second)
-	if err := f.CheckOut(ctx, f.kiosk, id(1), midnight.Add(-24*time.Hour), out); err != nil {
+	if err := f.CheckOut(ctx, f.kiosk, storetest.VisitID(1), midnight.Add(-24*time.Hour), out); err != nil {
 		t.Fatal(err)
 	}
 	f.checkIn(t, 2, "Stayed Over", midnight.Add(-3*time.Hour))
@@ -402,12 +402,12 @@ func TestAutoCloseForAnotherMidnightDoesNotReadEveryVisit(t *testing.T) {
 	}
 	// The guest undoes the check-out after the scan, and no scan for that
 	// midnight follows.
-	if err := f.UndoCheckOut(ctx, f.kiosk, id(1), out.Add(8*time.Second)); err != nil {
+	if err := f.UndoCheckOut(ctx, f.kiosk, storetest.VisitID(1), out.Add(8*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	f.checkIn(t, 3, "Stayed", midnight.Add(time.Hour))
 	f.checkIn(t, 4, "Left", midnight.Add(2*time.Hour))
-	if err := f.CheckOut(ctx, f.kiosk, id(4), midnight, midnight.Add(3*time.Hour)); err != nil {
+	if err := f.CheckOut(ctx, f.kiosk, storetest.VisitID(4), midnight, midnight.Add(3*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -420,7 +420,7 @@ func TestAutoCloseForAnotherMidnightDoesNotReadEveryVisit(t *testing.T) {
 		t.Helper()
 		var b strings.Builder
 		for n := 1; n <= 6; n++ {
-			v, err := f.Visit(ctx, id(n))
+			v, err := f.Visit(ctx, storetest.VisitID(n))
 			if errors.Is(err, ErrNotFound) {
 				break
 			}

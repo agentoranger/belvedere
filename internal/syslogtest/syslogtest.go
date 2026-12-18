@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/ldaptest"
@@ -131,6 +132,24 @@ func (s *Server) Lines() []Line {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.lines)
+}
+
+// Await waits up to 20 seconds for a message whose text contains words,
+// and returns the first one. If none arrives, it fails the test with the
+// messages that did.
+func (s *Server) Await(t testing.TB, words string) Line {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		lines := s.Lines()
+		for _, line := range lines {
+			if strings.Contains(line.Text, words) {
+				return line
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no message containing %s reached the collector within 20 seconds; it received %+v", words, lines)
+		}
+	}
 }
 
 // Bad returns the reason for each rejected message, in order of arrival.

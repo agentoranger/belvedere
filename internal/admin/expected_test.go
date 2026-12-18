@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/storetest"
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
@@ -221,7 +222,7 @@ func TestStaffCheckOutClosesVisit(t *testing.T) {
 	f.local("here", store.RoleHost, "NYC")
 	f.local("there", store.RoleHost, "STL")
 	here, there := f.as("here"), f.as("there")
-	record, close := "/admin/visits/"+id(1), "/admin/visits/"+id(1)+"/checkout"
+	record, close := "/admin/visits/"+storetest.VisitID(1), "/admin/visits/"+storetest.VisitID(1)+"/checkout"
 
 	// The record of an open visit offers the check-out.
 	if page := f.request("GET", record, here, nil); !strings.Contains(page.Body.String(), `action="`+close+`"`) {
@@ -231,14 +232,14 @@ func TestStaffCheckOutClosesVisit(t *testing.T) {
 	// id.
 	for who, path := range map[string]string{
 		"a visit of the NYC site": close,
-		"an unknown visit id":     "/admin/visits/" + id(2) + "/checkout",
+		"an unknown visit id":     "/admin/visits/" + storetest.VisitID(2) + "/checkout",
 		"a malformed visit id":    "/admin/visits/1/checkout",
 	} {
 		if w := f.request("POST", path, there, url.Values{}); w.Code != http.StatusNotFound {
 			t.Errorf("checking out %s as a Host of the STL site: status %d, want 404", who, w.Code)
 		}
 	}
-	if rec, err := f.store.Record(ctx, id(1)); err != nil || rec.Visit.State != store.StateOpen {
+	if rec, err := f.store.Record(ctx, storetest.VisitID(1)); err != nil || rec.Visit.State != store.StateOpen {
 		t.Fatalf("the visit after the rejected check-outs: %+v, error %v; want the state open", rec.Visit, err)
 	}
 
@@ -247,13 +248,13 @@ func TestStaffCheckOutClosesVisit(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Successfully checked out the guest.`) || !strings.Contains(w.Body.String(), "<h1>Visit Record</h1>") {
 		t.Fatalf("checking the guest out as a Host of the site: status %d, body %s; want 200, the status \"Successfully checked out the guest.\" and the Visit Record page", w.Code, w.Body)
 	}
-	rec, err := f.store.Record(ctx, id(1))
+	rec, err := f.store.Record(ctx, storetest.VisitID(1))
 	if err != nil || rec.Visit.State != store.StateClosedByStaff || !rec.Visit.Ended.Equal(f.now) ||
 		rec.Events[len(rec.Events)-1].Type != visit.StaffCheckOut {
 		t.Fatalf("the visit after the staff check-out: %+v, error %v; want the state closed by staff, the end time of the check-out, and a last event of type staff check-out", rec, err)
 	}
 	// The log records who checked the guest out, and the visit.
-	if !strings.Contains(f.logs.String(), `"route":"POST /admin/visits/{id}/checkout"`) || !strings.Contains(f.logs.String(), `"admin":"The here"`) || !strings.Contains(f.logs.String(), `"visit":"`+id(1)+`"`) {
+	if !strings.Contains(f.logs.String(), `"route":"POST /admin/visits/{id}/checkout"`) || !strings.Contains(f.logs.String(), `"admin":"The here"`) || !strings.Contains(f.logs.String(), `"visit":"`+storetest.VisitID(1)+`"`) {
 		t.Errorf("the log lacks the route, the Host or the visit id of the staff check-out: %s", f.logs)
 	}
 
@@ -281,7 +282,7 @@ func TestStaffCheckOutClosesVisit(t *testing.T) {
 	if w := f.request("POST", close, here, url.Values{}); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "The visit is already closed") {
 		t.Errorf("checking out a visit that staff already closed: status %d, body %s; want 409 and \"The visit is already closed\"", w.Code, w.Body)
 	}
-	if err := f.store.UndoCheckOut(ctx, f.kiosk, id(1), f.now); !errors.Is(err, store.ErrUndo) {
+	if err := f.store.UndoCheckOut(ctx, f.kiosk, storetest.VisitID(1), f.now); !errors.Is(err, store.ErrUndo) {
 		t.Errorf("undoing a staff check-out from the kiosk: error %v, want store.ErrUndo", err)
 	}
 	if report, err := f.store.Verify(ctx, nil); err != nil || !report.OK() || report.Events != 3 {

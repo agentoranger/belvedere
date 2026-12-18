@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/storetest"
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
@@ -366,7 +367,7 @@ func TestHomePageGuestList(t *testing.T) {
 		f.checkIn(n+1, "Guest "+name, "Acme", f.now)
 	}
 	for _, n := range []int{1, 2} {
-		if err := f.store.CheckOut(t.Context(), f.kiosk, id(n), f.now.AddDate(0, 0, -1), f.now); err != nil {
+		if err := f.store.CheckOut(t.Context(), f.kiosk, storetest.VisitID(n), f.now.AddDate(0, 0, -1), f.now); err != nil {
 			t.Fatal(err)
 		}
 	}

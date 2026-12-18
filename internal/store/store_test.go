@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -65,14 +64,8 @@ func fit(t testing.TB, s *Store) fixture {
 	return fixture{Store: s, nda: nda, kiosk: kiosk, token: token}
 }
 
-// id returns a valid version 4 UUID; the ids differ only in their last
-// digit.
-func id(n int) string {
-	return "3f2b8c1e-5d4a-4f6b-9a7c-00000000000" + string(rune('0'+n))
-}
-
 func detail(n int, name string) visit.Detail {
-	return visit.Detail{VisitID: id(n), Name: name, Company: "Acme", Host: "Sam Host", Purpose: "Meeting", USPerson: true}
+	return visit.Detail{VisitID: storetest.VisitID(n), Name: name, Company: "Acme", Host: "Sam Host", Purpose: "Meeting", USPerson: true}
 }
 
 func (f fixture) checkIn(t *testing.T, n int, name string, at time.Time) {
@@ -175,7 +168,7 @@ func TestCheckInRetryIsIdempotent(t *testing.T) {
 	if !repeat {
 		t.Error("the retried check-in was not reported as a repeat")
 	}
-	record, err := f.Record(ctx, id(1))
+	record, err := f.Record(ctx, storetest.VisitID(1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,32 +223,32 @@ func TestCheckOutAndUndo(t *testing.T) {
 	f.checkIn(t, 1, "Jane Doe", t0)
 	out := t0.Add(time.Hour)
 
-	if err := f.CheckOut(ctx, f.kiosk, id(1), midnight, out); err != nil {
+	if err := f.CheckOut(ctx, f.kiosk, storetest.VisitID(1), midnight, out); err != nil {
 		t.Fatal(err)
 	}
 	if list, _ := f.OpenVisits(ctx, "NYC", midnight); len(list) != 0 {
 		t.Errorf("open visits after the check-out: %+v, want none", list)
 	}
-	if err := f.CheckOut(ctx, f.kiosk, id(1), midnight, out); !errors.Is(err, ErrNotOpen) {
+	if err := f.CheckOut(ctx, f.kiosk, storetest.VisitID(1), midnight, out); !errors.Is(err, ErrNotOpen) {
 		t.Errorf("second check-out of the same visit: error %v, want ErrNotOpen", err)
 	}
 
 	other := f.kiosk
 	other.ID = 99
-	if err := f.UndoCheckOut(ctx, other, id(1), out.Add(time.Second)); !errors.Is(err, ErrUndo) {
+	if err := f.UndoCheckOut(ctx, other, storetest.VisitID(1), out.Add(time.Second)); !errors.Is(err, ErrUndo) {
 		t.Errorf("undo from another kiosk: error %v, want ErrUndo", err)
 	}
-	if err := f.UndoCheckOut(ctx, f.kiosk, id(1), out.Add(UndoWindow+time.Second)); !errors.Is(err, ErrUndo) {
+	if err := f.UndoCheckOut(ctx, f.kiosk, storetest.VisitID(1), out.Add(UndoWindow+time.Second)); !errors.Is(err, ErrUndo) {
 		t.Errorf("undo after the undo window: error %v, want ErrUndo", err)
 	}
 	// The undo window includes its last second.
-	if err := f.UndoCheckOut(ctx, f.kiosk, id(1), out.Add(UndoWindow)); err != nil {
+	if err := f.UndoCheckOut(ctx, f.kiosk, storetest.VisitID(1), out.Add(UndoWindow)); err != nil {
 		t.Fatalf("undo exactly UndoWindow after the check-out: error %v, want the undo accepted", err)
 	}
 	if list, _ := f.OpenVisits(ctx, "NYC", midnight); len(list) != 1 {
 		t.Errorf("open visits after the undo: %+v, want 1 visit", list)
 	}
-	if err := f.UndoCheckOut(ctx, f.kiosk, id(1), out.Add(6*time.Second)); !errors.Is(err, ErrUndo) {
+	if err := f.UndoCheckOut(ctx, f.kiosk, storetest.VisitID(1), out.Add(6*time.Second)); !errors.Is(err, ErrUndo) {
 		t.Errorf("undo of a visit that is open: error %v, want ErrUndo", err)
 	}
 	if report := f.verify(t, nil); !report.OK() || report.Events != 4 {
@@ -272,13 +265,13 @@ func TestCheckOutRejectsVisitsNotListedAtKiosk(t *testing.T) {
 
 	elsewhere := f.kiosk
 	elsewhere.Site = "PIT"
-	if err := f.CheckOut(ctx, elsewhere, id(1), midnight, t0); !errors.Is(err, ErrNotOpen) {
+	if err := f.CheckOut(ctx, elsewhere, storetest.VisitID(1), midnight, t0); !errors.Is(err, ErrNotOpen) {
 		t.Errorf("check-out by a kiosk of another site: error %v, want ErrNotOpen", err)
 	}
-	if err := f.CheckOut(ctx, f.kiosk, id(2), midnight, t0); !errors.Is(err, ErrNotOpen) {
+	if err := f.CheckOut(ctx, f.kiosk, storetest.VisitID(2), midnight, t0); !errors.Is(err, ErrNotOpen) {
 		t.Errorf("check-out of a visit from yesterday: error %v, want ErrNotOpen", err)
 	}
-	if err := f.CheckOut(ctx, f.kiosk, id(9), midnight, t0); !errors.Is(err, ErrNotOpen) {
+	if err := f.CheckOut(ctx, f.kiosk, storetest.VisitID(9), midnight, t0); !errors.Is(err, ErrNotOpen) {
 		t.Errorf("check-out of an unknown visit: error %v, want ErrNotOpen", err)
 	}
 }
@@ -289,7 +282,7 @@ func TestAutoCloseClosesYesterdaysOpenVisitsOnce(t *testing.T) {
 	ctx := t.Context()
 	f.checkIn(t, 1, "Open Yesterday", midnight.Add(-2*time.Hour))
 	f.checkIn(t, 2, "Left Yesterday", midnight.Add(-2*time.Hour))
-	if err := f.CheckOut(ctx, f.kiosk, id(2), midnight.Add(-24*time.Hour), midnight.Add(-time.Hour)); err != nil {
+	if err := f.CheckOut(ctx, f.kiosk, storetest.VisitID(2), midnight.Add(-24*time.Hour), midnight.Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	f.checkIn(t, 3, "Here Today", t0)
@@ -349,7 +342,7 @@ func TestPurgeErasesDetailsAndKeepsChainValid(t *testing.T) {
 	if purged, err = f.Purge(ctx, t0.Add(-24*time.Hour), t0); err != nil || purged != 0 {
 		t.Fatalf("second Purge: purged %d visits, error %v, want 0 and no error", purged, err)
 	}
-	record, err := f.Record(ctx, id(1))
+	record, err := f.Record(ctx, storetest.VisitID(1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +358,7 @@ func TestPurgeErasesDetailsAndKeepsChainValid(t *testing.T) {
 	// a deleted row could survive in a free page or in the write-ahead log.
 	var hits int
 	err = f.read.QueryRow(`SELECT (SELECT COUNT(*) FROM visitor_detail WHERE name = 'Old Guest')
-		+ (SELECT COUNT(*) FROM event WHERE visit_id = ? AND detail_digest IS NULL AND type = 'check_in')`, id(1)).Scan(&hits)
+		+ (SELECT COUNT(*) FROM event WHERE visit_id = ? AND detail_digest IS NULL AND type = 'check_in')`, storetest.VisitID(1)).Scan(&hits)
 	if err != nil || hits != 0 {
 		t.Errorf("detail rows with the purged name plus check-in events of the visit without a detail digest: %d, error %v, want 0 and no error", hits, err)
 	}
@@ -384,11 +377,10 @@ func TestPurgeTakesALimitedNumberOfVisitsInOneRun(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
 	const most, rest = 4, 2
-	many := func(n int) string { return fmt.Sprintf("3f2b8c1e-5d4a-4f6b-9a7c-%012d", n) }
 	checkIn := func(n int, name string, at time.Time) {
 		t.Helper()
 		d := detail(0, name)
-		d.VisitID = many(n)
+		d.VisitID = storetest.VisitID(n)
 		if _, err := f.CheckIn(ctx, f.kiosk, d, f.nda.ID, "", true, at); err != nil {
 			t.Fatal(err)
 		}
@@ -537,18 +529,18 @@ func TestVerifyDetectsForcedEdits(t *testing.T) {
 		},
 		{
 			"detail row edited",
-			[]string{"DROP TRIGGER visitor_detail_no_update", "UPDATE visitor_detail SET name = 'Someone Else' WHERE visit_id = '" + id(1) + "'"},
+			[]string{"DROP TRIGGER visitor_detail_no_update", "UPDATE visitor_detail SET name = 'Someone Else' WHERE visit_id = '" + storetest.VisitID(1) + "'"},
 			"guest details modified after check-in",
 		},
 		{
 			"detail row deleted without a purge event",
-			[]string{"DELETE FROM visitor_detail WHERE visit_id = '" + id(1) + "'"},
+			[]string{"DELETE FROM visitor_detail WHERE visit_id = '" + storetest.VisitID(1) + "'"},
 			"guest details missing without a purge event",
 		},
 		{
 			"detail row inserted without a check-in event",
-			[]string{"INSERT INTO visitor_detail (visit_id, salt, name, company, host, purpose, us_person) VALUES ('" + id(9) + "', '00', 'Nobody', 'Acme', 'Sam Host', 'Meeting', 1)"},
-			"Visit " + id(9) + ": guest details present without a check-in event",
+			[]string{"INSERT INTO visitor_detail (visit_id, salt, name, company, host, purpose, us_person) VALUES ('" + storetest.VisitID(9) + "', '00', 'Nobody', 'Acme', 'Sam Host', 'Meeting', 1)"},
+			"Visit " + storetest.VisitID(9) + ": guest details present without a check-in event",
 		},
 		{
 			"event with an unparseable time",
@@ -567,17 +559,17 @@ func TestVerifyDetectsForcedEdits(t *testing.T) {
 		},
 		{
 			"detail row with an empty email address in place of none",
-			[]string{"DROP TRIGGER visitor_detail_no_update", "UPDATE visitor_detail SET email = '' WHERE visit_id = '" + id(1) + "'"},
-			"Visit " + id(1) + ": guest details are not stored in the form they were written in",
+			[]string{"DROP TRIGGER visitor_detail_no_update", "UPDATE visitor_detail SET email = '' WHERE visit_id = '" + storetest.VisitID(1) + "'"},
+			"Visit " + storetest.VisitID(1) + ": guest details are not stored in the form they were written in",
 		},
 		{
 			"detail row with its salt in capital letters",
-			[]string{"DROP TRIGGER visitor_detail_no_update", "UPDATE visitor_detail SET salt = upper(salt) WHERE visit_id = '" + id(1) + "'"},
-			"Visit " + id(1) + ": guest details are not stored in the form they were written in",
+			[]string{"DROP TRIGGER visitor_detail_no_update", "UPDATE visitor_detail SET salt = upper(salt) WHERE visit_id = '" + storetest.VisitID(1) + "'"},
+			"Visit " + storetest.VisitID(1) + ": guest details are not stored in the form they were written in",
 		},
 		{
 			"detail row with an invalid salt",
-			[]string{"DROP TRIGGER visitor_detail_no_update", "UPDATE visitor_detail SET salt = 'salt' WHERE visit_id = '" + id(1) + "'"},
+			[]string{"DROP TRIGGER visitor_detail_no_update", "UPDATE visitor_detail SET salt = 'salt' WHERE visit_id = '" + storetest.VisitID(1) + "'"},
 			"Failed to read the visit log to the end",
 		},
 		{
@@ -620,7 +612,7 @@ func TestVerifyDetectsForcedEdits(t *testing.T) {
 			f.checkIn(t, 1, "Jane Doe", t0)
 			f.checkIn(t, 2, "Raj Patel", t0)
 			f.checkIn(t, 3, "Ana Silva", t0)
-			if err := f.CheckOut(t.Context(), f.kiosk, id(3), midnight, t0); err != nil {
+			if err := f.CheckOut(t.Context(), f.kiosk, storetest.VisitID(3), midnight, t0); err != nil {
 				t.Fatal(err)
 			}
 			if report := f.verify(t, nil); !report.OK() {
@@ -683,7 +675,7 @@ func TestVerifyUsesFirstEventOfEachKind(t *testing.T) {
 		if _, err := appendEvent(ctx, tx, visit.Event{Type: visit.Publish, At: t0, NDAVersion: 1, DetailDigest: hashSecret("Tell everyone.")}); err != nil {
 			return err
 		}
-		_, err := appendEvent(ctx, tx, visit.Event{Type: visit.CheckIn, VisitID: id(1), Site: "NYC", At: t0, NDAVersion: 1, DetailDigest: hashSecret("other details")})
+		_, err := appendEvent(ctx, tx, visit.Event{Type: visit.CheckIn, VisitID: storetest.VisitID(1), Site: "NYC", At: t0, NDAVersion: 1, DetailDigest: hashSecret("other details")})
 		return err
 	})
 	if err != nil {
@@ -693,7 +685,7 @@ func TestVerifyUsesFirstEventOfEachKind(t *testing.T) {
 	for _, want := range []string{
 		"NDA version 1: duplicate publish event",
 		"NDA version 1: text modified after publication",
-		"Visit " + id(1) + ": duplicate check-in event",
+		"Visit " + storetest.VisitID(1) + ": duplicate check-in event",
 	} {
 		if !strings.Contains(said, want) {
 			t.Errorf("Verify reported %q, want a problem that contains %q", said, want)
@@ -726,7 +718,7 @@ func TestVerifyDetectsTruncationWithRecordedHead(t *testing.T) {
 	// alone would accept it.
 	edit(t, "file:"+f.path, "DROP TRIGGER event_no_delete",
 		"DELETE FROM event WHERE seq > 2",
-		"DELETE FROM visitor_detail WHERE visit_id <> '"+id(1)+"'")
+		"DELETE FROM visitor_detail WHERE visit_id <> '"+storetest.VisitID(1)+"'")
 	if report := f.verify(t, nil); !report.OK() {
 		t.Fatalf("Verify of the truncated chain without a recorded head reported problems: %+v", report.Problems)
 	}
@@ -892,7 +884,7 @@ func TestSearchFiltersOpenAndEndedVisits(t *testing.T) {
 	ctx := t.Context()
 	f.checkIn(t, 1, "Jane Doe", t0)
 	f.checkIn(t, 2, "John Roe", t0)
-	if err := f.CheckOut(ctx, f.kiosk, id(1), midnight, t0.Add(time.Hour)); err != nil {
+	if err := f.CheckOut(ctx, f.kiosk, storetest.VisitID(1), midnight, t0.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	sites := []string{f.kiosk.Site}
@@ -900,9 +892,9 @@ func TestSearchFiltersOpenAndEndedVisits(t *testing.T) {
 		filter Filter
 		want   string
 	}{
-		"open":                {Filter{Open: true}, id(2)},
-		"open since midnight": {Filter{Sites: sites, From: midnight, Open: true, Limit: 6}, id(2)},
-		"ended":               {Filter{Sites: sites, Ended: true, Limit: 6}, id(1)},
+		"open":                {Filter{Open: true}, storetest.VisitID(2)},
+		"open since midnight": {Filter{Sites: sites, From: midnight, Open: true, Limit: 6}, storetest.VisitID(2)},
+		"ended":               {Filter{Sites: sites, Ended: true, Limit: 6}, storetest.VisitID(1)},
 	} {
 		list, err := f.Visits(ctx, test.filter)
 		if err != nil || len(list) != 1 || list[0].ID != test.want {
@@ -1025,14 +1017,14 @@ func TestAutoCloseClosesVisitReopenedAfterScan(t *testing.T) {
 	ctx := t.Context()
 	f.checkIn(t, 1, "Left Late", midnight.Add(-2*time.Hour))
 	out := midnight.Add(-5 * time.Second)
-	if err := f.CheckOut(ctx, f.kiosk, id(1), midnight.Add(-24*time.Hour), out); err != nil {
+	if err := f.CheckOut(ctx, f.kiosk, storetest.VisitID(1), midnight.Add(-24*time.Hour), out); err != nil {
 		t.Fatal(err)
 	}
 	if closed, err := f.AutoClose(ctx, "NYC", midnight, midnight); err != nil || closed != 0 {
 		t.Fatalf("AutoClose with no open visit: closed %d, error %v, want 0 and no error", closed, err)
 	}
 	// The guest undoes the check-out, after midnight and after the scan.
-	if err := f.UndoCheckOut(ctx, f.kiosk, id(1), out.Add(8*time.Second)); err != nil {
+	if err := f.UndoCheckOut(ctx, f.kiosk, storetest.VisitID(1), out.Add(8*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if closed, err := f.AutoClose(ctx, "NYC", midnight, midnight.Add(time.Minute)); err != nil || closed != 1 {
@@ -1060,7 +1052,7 @@ func TestTodayCounts(t *testing.T) {
 	f.checkIn(t, 1, "Yesterday", midnight.Add(-time.Hour))
 	f.checkIn(t, 2, "Here", t0)
 	f.checkIn(t, 3, "Left", t0)
-	if err := f.CheckOut(ctx, f.kiosk, id(3), midnight, t0.Add(time.Minute)); err != nil {
+	if err := f.CheckOut(ctx, f.kiosk, storetest.VisitID(3), midnight, t0.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	day := t0.Format(time.DateOnly)
@@ -1230,10 +1222,10 @@ func TestChangesReturnsVisitEventsInOrder(t *testing.T) {
 	f.checkIn(t, 1, "Old Guest", t0.Add(-48*time.Hour))
 	f.checkIn(t, 2, "New Guest", t0)
 	out := t0.Add(time.Hour)
-	if err := f.CheckOut(ctx, f.kiosk, id(2), midnight, out); err != nil {
+	if err := f.CheckOut(ctx, f.kiosk, storetest.VisitID(2), midnight, out); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.UndoCheckOut(ctx, f.kiosk, id(2), out.Add(time.Second)); err != nil {
+	if err := f.UndoCheckOut(ctx, f.kiosk, storetest.VisitID(2), out.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.PublishNDA(ctx, "Keep it more confidential.", "admin@example.com", out); err != nil {
@@ -1268,15 +1260,15 @@ func TestChangesReturnsVisitEventsInOrder(t *testing.T) {
 		t.Errorf("Changes after the last change: %+v, error %v, want none", none, err)
 	}
 
-	old, err := f.Visit(ctx, id(1))
+	old, err := f.Visit(ctx, storetest.VisitID(1))
 	if err != nil || !old.Purged || old.State != StateClosedBySystem || old.Detail.Name != "" {
 		t.Errorf("Visit for the purged visit: %+v, error %v, want Purged true, StateClosedBySystem and no name", old, err)
 	}
-	fresh, err := f.Visit(ctx, id(2))
+	fresh, err := f.Visit(ctx, storetest.VisitID(2))
 	if err != nil || fresh.Purged || fresh.State != StateClosedBySystem || fresh.Detail.Name != "New Guest" || !fresh.Ended.Equal(t0.Add(24*time.Hour)) || fresh.KioskID != f.kiosk.ID {
 		t.Errorf("Visit for the visit that was not purged: %+v, error %v, want StateClosedBySystem, the name New Guest, the time of the close as its end and the kiosk's ID", fresh, err)
 	}
-	if _, err := f.Visit(ctx, id(3)); !errors.Is(err, ErrNotFound) {
+	if _, err := f.Visit(ctx, storetest.VisitID(3)); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Visit for an unknown visit id: error %v, want ErrNotFound", err)
 	}
 }
@@ -1374,7 +1366,7 @@ func TestCanceledContextIsReported(t *testing.T) {
 	}{
 		{"Verify", func() error { _, err := f.Verify(stopped, nil); return err }},
 		{"Visits", func() error { _, err := f.Visits(stopped, Filter{}); return err }},
-		{"Visit", func() error { _, err := f.Visit(stopped, id(1)); return err }},
+		{"Visit", func() error { _, err := f.Visit(stopped, storetest.VisitID(1)); return err }},
 		{"ExpectedGuest", func() error { _, err := f.ExpectedGuest(stopped, guest.ID); return err }},
 		{"Kept", func() error { _, err := f.Kept(stopped, "notify_mail"); return err }},
 		{"Told", func() error { return f.Told(stopped, ByMail, guest.ID, t0) }},
@@ -1395,7 +1387,7 @@ func TestActionFailsWhenItsEventIsNotAppended(t *testing.T) {
 	f.checkIn(t, 1, "Jane Doe", t0)
 	f.checkIn(t, 2, "Raj Patel", t0)
 	out := t0.Add(time.Hour)
-	if err := f.CheckOut(ctx, f.kiosk, id(2), midnight, out); err != nil {
+	if err := f.CheckOut(ctx, f.kiosk, storetest.VisitID(2), midnight, out); err != nil {
 		t.Fatal(err)
 	}
 	before := headOf(t, f.Store)
@@ -1407,9 +1399,9 @@ func TestActionFailsWhenItsEventIsNotAppended(t *testing.T) {
 		name string
 		act  func() error
 	}{
-		{"CheckOut", func() error { return f.CheckOut(ctx, f.kiosk, id(1), midnight, out) }},
-		{"UndoCheckOut", func() error { return f.UndoCheckOut(ctx, f.kiosk, id(2), out.Add(time.Second)) }},
-		{"StaffCheckOut", func() error { return f.StaffCheckOut(ctx, id(1), User{Role: RoleAdministrator}, out) }},
+		{"CheckOut", func() error { return f.CheckOut(ctx, f.kiosk, storetest.VisitID(1), midnight, out) }},
+		{"UndoCheckOut", func() error { return f.UndoCheckOut(ctx, f.kiosk, storetest.VisitID(2), out.Add(time.Second)) }},
+		{"StaffCheckOut", func() error { return f.StaffCheckOut(ctx, storetest.VisitID(1), User{Role: RoleAdministrator}, out) }},
 		{"PublishNDA", func() error { _, err := f.PublishNDA(ctx, "A newer text.", admin, out); return err }},
 	} {
 		if err := c.act(); err == nil || !strings.Contains(err.Error(), "refused") {
@@ -1438,11 +1430,11 @@ func TestUnreadableTimesAreReported(t *testing.T) {
 	}
 	out := t0.Add(time.Hour)
 	for _, n := range []int{2, 3} {
-		if err := f.CheckOut(ctx, f.kiosk, id(n), midnight, out); err != nil {
+		if err := f.CheckOut(ctx, f.kiosk, storetest.VisitID(n), midnight, out); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := f.UndoCheckOut(ctx, f.kiosk, id(3), out.Add(time.Second)); err != nil {
+	if err := f.UndoCheckOut(ctx, f.kiosk, storetest.VisitID(3), out.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	guest, err := f.Expect(ctx, Expected{Site: "NYC", Day: "2026-12-10", Name: "Ada Lovelace", Host: "Sam Host", Purpose: "Meeting", EnteredBy: "admin"}, t0)
@@ -1466,7 +1458,7 @@ func TestUnreadableTimesAreReported(t *testing.T) {
 	}
 
 	path := "file:" + f.path
-	past(t, path, "event_no_update", "UPDATE event SET at = 'never' WHERE type = 'check_out' OR visit_id = '"+id(1)+"'")
+	past(t, path, "event_no_update", "UPDATE event SET at = 'never' WHERE type = 'check_out' OR visit_id = '"+storetest.VisitID(1)+"'")
 	past(t, path, "nda_version_no_update", "UPDATE nda_version SET published_at = 'never' WHERE id = 2")
 	edit(t, path, "UPDATE expected_guest SET entered_at = 'never'", "UPDATE user SET seen_at = 'never'")
 
@@ -1476,14 +1468,14 @@ func TestUnreadableTimesAreReported(t *testing.T) {
 	}{
 		{"OpenVisits, with a check-in at an unreadable time", func() error { _, err := f.OpenVisits(ctx, "NYC", midnight); return err }},
 		{"Arrivals, with a check-in at an unreadable time", func() error { _, err := f.Arrivals(ctx, 0, 10); return err }},
-		{"Record, with an earlier event at an unreadable time", func() error { _, err := f.Record(ctx, id(3)); return err }},
+		{"Record, with an earlier event at an unreadable time", func() error { _, err := f.Record(ctx, storetest.VisitID(3)); return err }},
 		{"CurrentNDA, published at an unreadable time", func() error { _, err := f.CurrentNDA(ctx); return err }},
 		{"ExpectedGuest, entered at an unreadable time", func() error { _, err := f.ExpectedGuest(ctx, guest.ID); return err }},
 		{"User, last seen at an unreadable time", func() error { _, err := f.User(ctx, pat.ID); return err }},
 		{"Session of a user last seen at an unreadable time", func() error { _, err := f.Session(ctx, session, t0); return err }},
 		{"SeeSourceUser for a user last seen at an unreadable time", func() error { _, _, err := f.SeeSourceUser(ctx, SourceOIDC, "oid-pat", said, t0); return err }},
-		{"UndoCheckOut, with the check-out at an unreadable time", func() error { return f.UndoCheckOut(ctx, f.kiosk, id(2), out.Add(time.Second)) }},
-		{"StaffCheckOut, with the newest event at an unreadable time", func() error { return f.StaffCheckOut(ctx, id(2), User{Role: RoleAdministrator}, out) }},
+		{"UndoCheckOut, with the check-out at an unreadable time", func() error { return f.UndoCheckOut(ctx, f.kiosk, storetest.VisitID(2), out.Add(time.Second)) }},
+		{"StaffCheckOut, with the newest event at an unreadable time", func() error { return f.StaffCheckOut(ctx, storetest.VisitID(2), User{Role: RoleAdministrator}, out) }},
 	} {
 		// ErrUndo and ErrNotOpen are answers about a visit that was read.
 		if err := c.read(); err == nil || errors.Is(err, ErrUndo) || errors.Is(err, ErrNotOpen) {
@@ -1503,7 +1495,7 @@ func TestRecordOfVisitWhoseKioskHasNoRow(t *testing.T) {
 	if _, err := f.CheckIn(ctx, gone, detail(1, "Jane Doe"), f.nda.ID, "", true, t0); err != nil {
 		t.Fatal(err)
 	}
-	record, err := f.Record(ctx, id(1))
+	record, err := f.Record(ctx, storetest.VisitID(1))
 	if err != nil || record.Kiosk != "" || record.Visit.KioskID != gone.ID || len(record.Events) != 1 {
 		t.Errorf("Record of a visit whose kiosk has no row: kiosk label %q, kiosk id %d, %d events, error %v, want no label, the id %d, 1 event and no error", record.Kiosk, record.Visit.KioskID, len(record.Events), err, gone.ID)
 	}

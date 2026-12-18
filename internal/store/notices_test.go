@@ -3,6 +3,8 @@ package store
 import (
 	"testing"
 	"time"
+
+	"github.com/agentoranger/belvedere/internal/storetest"
 )
 
 // The person a Host picked is stored with the visit of a guest who names
@@ -46,7 +48,7 @@ func TestArrivalsIncludePickedPersonUntilForgotten(t *testing.T) {
 		t.Fatalf("Arrivals after four check-ins: %+v, error %v, want 4 arrivals", arrivals, err)
 	}
 	first := arrivals[0]
-	if first.VisitID != id(1) || first.Site != f.kiosk.Site || !first.At.Equal(t0) || first.Name != "Ada Lovelace" || first.Company != "Acme" || first.Host != "Sam Host" ||
+	if first.VisitID != storetest.VisitID(1) || first.Site != f.kiosk.Site || !first.At.Equal(t0) || first.Name != "Ada Lovelace" || first.Company != "Acme" || first.Host != "Sam Host" ||
 		first.Person != sam || first.EnteredBy != "Hal Host" {
 		t.Errorf("arrival of the guest whose host is a picked person: %+v, want the details of the check-in, the person Sam Host and EnteredBy Hal Host", first)
 	}
@@ -60,11 +62,11 @@ func TestArrivalsIncludePickedPersonUntilForgotten(t *testing.T) {
 	}
 
 	// Arrivals after a given position, up to a maximum count.
-	if after, err := f.Arrivals(ctx, arrivals[1].Seq, 1); err != nil || len(after) != 1 || after[0].VisitID != id(3) {
+	if after, err := f.Arrivals(ctx, arrivals[1].Seq, 1); err != nil || len(after) != 1 || after[0].VisitID != storetest.VisitID(3) {
 		t.Errorf("Arrivals after the second arrival with a limit of 1: %+v, error %v, want only the third visit", after, err)
 	}
 	// A check-out is not an arrival.
-	if err := f.CheckOut(ctx, f.kiosk, id(4), midnight, t0.Add(4*time.Minute)); err != nil {
+	if err := f.CheckOut(ctx, f.kiosk, storetest.VisitID(4), midnight, t0.Add(4*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if after, err := f.Arrivals(ctx, head.Seq, 10); err != nil || len(after) != 0 {

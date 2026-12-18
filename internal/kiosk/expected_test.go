@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/storetest"
 )
 
 // expect adds an expected guest as a host would on the staff pages. ahead
@@ -93,7 +94,7 @@ func TestExpectedListShowsOnlyTodaysGuestsAtSite(t *testing.T) {
 		"another site's guest": other.ID,
 		"an unknown id":        strings.Repeat("A", 26),
 		"a malformed id":       "1",
-		"a visit's id":         id(1),
+		"a visit's id":         storetest.VisitID(1),
 	} {
 		w := f.send("GET", "/api/expected/"+guest, f.token, "")
 		if w.Code != http.StatusNotFound || reason(t, w).Error != "not_expected" || strings.Contains(w.Body.String(), "Tom") || strings.Contains(w.Body.String(), "Other") {
@@ -110,7 +111,7 @@ func TestExpectedListShowsOnlyTodaysGuestsAtSite(t *testing.T) {
 			"nda": f.nda.ID, "name": "Ada Lovelace", "company": "Analytical Engines", "email": "ada@example.org",
 			"host": "Sam Host", "purpose": "A longer demonstration", "us_person": false, "expected": expected,
 		})
-		return f.send("PUT", "/api/visits/"+id(n), f.token, string(body)).Result()
+		return f.send("PUT", "/api/visits/"+storetest.VisitID(n), f.token, string(body)).Result()
 	}
 	if w := checkIn(1, "nobody"); w.StatusCode != http.StatusBadRequest {
 		t.Errorf("check-in with a malformed expected guest id: status %d, want 400", w.StatusCode)
@@ -168,7 +169,7 @@ func TestExpectedGuestEmailIsNotSentToKiosk(t *testing.T) {
 		"nda": f.nda.ID, "name": "Ada Lovelace", "company": "Analytical Engines", "email": "",
 		"host": "Sam Host", "purpose": "A demonstration", "us_person": false, "expected": ada.ID,
 	})
-	if w := f.send("PUT", "/api/visits/"+id(1), f.token, string(body)); w.Code != http.StatusCreated || strings.Contains(w.Body.String(), "example.org") {
+	if w := f.send("PUT", "/api/visits/"+storetest.VisitID(1), f.token, string(body)); w.Code != http.StatusCreated || strings.Contains(w.Body.String(), "example.org") {
 		t.Fatalf("check-in of the expected guest: status %d, body %s, want 201 and no email address in the body", w.Code, w.Body)
 	}
 	visits, err := f.store.Visits(t.Context(), store.Filter{})
@@ -187,7 +188,7 @@ func TestExpectedGuestKeepsOwnUSPersonAnswer(t *testing.T) {
 			"nda": f.nda.ID, "name": guest.Name, "company": "", "email": "",
 			"host": "Sam Host", "purpose": "A demonstration", "us_person": true, "expected": guest.ID,
 		})
-		if w := f.send("PUT", "/api/visits/"+id(n), f.token, string(body)); w.Code != http.StatusCreated {
+		if w := f.send("PUT", "/api/visits/"+storetest.VisitID(n), f.token, string(body)); w.Code != http.StatusCreated {
 			t.Fatalf("check-in of the expected guest %s with the guest's own answer: status %d, body %s, want 201", guest.Name, w.Code, w.Body)
 		}
 	}
@@ -219,7 +220,7 @@ func TestExpectedGuestWithHostAnswerSkipsUSPersonQuestion(t *testing.T) {
 			fields["us_person"] = answer
 		}
 		body, _ := json.Marshal(fields)
-		return f.send("PUT", "/api/visits/"+id(n), f.token, string(body))
+		return f.send("PUT", "/api/visits/"+storetest.VisitID(n), f.token, string(body))
 	}
 	unanswered := func(why string, w *httptest.ResponseRecorder) {
 		t.Helper()

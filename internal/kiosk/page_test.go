@@ -13,6 +13,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/media"
 	"github.com/agentoranger/belvedere/internal/settings"
 	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/storetest"
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
@@ -91,7 +92,7 @@ func TestKioskWithoutNDAGetsAttentionPage(t *testing.T) {
 		t.Errorf("the attention page shows the application's logo or colors: %s", body)
 	}
 	// The API rejects a check-in while there is no NDA text to agree to.
-	if w := f.send("PUT", "/api/visits/"+id(1), f.token, f.visitBody("Jane Doe")); w.Code != http.StatusConflict {
+	if w := f.send("PUT", "/api/visits/"+storetest.VisitID(1), f.token, f.visitBody("Jane Doe")); w.Code != http.StatusConflict {
 		t.Errorf("check-in without an NDA text: status %d, body %s, want 409", w.Code, w.Body)
 	}
 }

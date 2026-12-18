@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"html"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +18,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/ldaptest"
 	"github.com/agentoranger/belvedere/internal/media"
 	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/storetest"
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
@@ -175,7 +175,7 @@ func TestVisitsPageListsAtMost500(t *testing.T) {
 	enter := func(from, to int) {
 		t.Helper()
 		for i := from; i <= to; i++ {
-			d := visit.Detail{VisitID: fmt.Sprintf("3f2b8c1e-5d4a-4f6b-9a7c-%012d", i), Name: "Guest " + strconv.Itoa(i), Host: "Sam Host", Purpose: "Meeting"}
+			d := visit.Detail{VisitID: storetest.VisitID(i), Name: "Guest " + strconv.Itoa(i), Host: "Sam Host", Purpose: "Meeting"}
 			if _, err := f.store.CheckIn(t.Context(), f.kiosk, d, f.nda.ID, "", true, start.Add(time.Duration(i)*time.Second)); err != nil {
 				t.Fatal(err)
 			}
@@ -200,7 +200,7 @@ func TestVisitsPageListsAtMost500(t *testing.T) {
 	}
 	// The newest visit is listed, and the oldest is the one left out.
 	page := f.request("GET", "/admin/visits", session, nil).Body.String()
-	if !strings.Contains(page, fmt.Sprintf("3f2b8c1e-5d4a-4f6b-9a7c-%012d", shown+1)) || strings.Contains(page, fmt.Sprintf("3f2b8c1e-5d4a-4f6b-9a7c-%012d", 1)) {
+	if !strings.Contains(page, storetest.VisitID(shown+1)) || strings.Contains(page, storetest.VisitID(1)) {
 		t.Errorf("the Visits page with %d visits: want the newest visit listed and the oldest left out", shown+1)
 	}
 	if exported := strings.Count(f.request("GET", "/admin/export.csv", session, nil).Body.String(), "\n"); exported != shown+2 {
@@ -431,10 +431,10 @@ func TestRejectedFormNamesItsReasonInTheLog(t *testing.T) {
 	f.checkIn(1, "Jane Doe", "Acme", start)
 	// The same answer that logs a refusal logs none for what was done.
 	mark := f.logs.Len()
-	if w := post("/admin/visits/"+id(1)+"/checkout", nil)(); w.Code != http.StatusOK || strings.Contains(f.logs.String()[mark:], `"refused"`) {
+	if w := post("/admin/visits/"+storetest.VisitID(1)+"/checkout", nil)(); w.Code != http.StatusOK || strings.Contains(f.logs.String()[mark:], `"refused"`) {
 		t.Fatalf("checking out an open visit: status %d, want 200 and no \"refused\" field in the log: %s", w.Code, f.logs.String()[mark:])
 	}
-	refused("the check-out of a visit that is closed", 409, post("/admin/visits/"+id(1)+"/checkout", nil))
+	refused("the check-out of a visit that is closed", 409, post("/admin/visits/"+storetest.VisitID(1)+"/checkout", nil))
 	if err := f.system.UpdateNow(); err != nil {
 		t.Fatal(err)
 	}

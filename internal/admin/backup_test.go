@@ -17,6 +17,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/audit"
 	"github.com/agentoranger/belvedere/internal/backup"
 	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/storetest"
 	"github.com/agentoranger/belvedere/internal/visit"
 	"github.com/agentoranger/belvedere/internal/web"
 )
@@ -98,7 +99,7 @@ func TestBackupNoticeShownUntilExternalCopyConfigured(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 	f.checkIn(1, "Jane Doe", "Acme", start)
-	pages := []string{"/admin/visits", "/admin/visits/" + id(1), "/admin/nda", "/admin/kiosks", "/admin/verify", "/admin/backup"}
+	pages := []string{"/admin/visits", "/admin/visits/" + storetest.VisitID(1), "/admin/nda", "/admin/kiosks", "/admin/verify", "/admin/backup"}
 	shows := func(want string) {
 		t.Helper()
 		for _, target := range pages {
@@ -563,10 +564,10 @@ func TestRestoreFromFile(t *testing.T) {
 	if report, err := s.Verify(ctx, nil); err != nil || !report.OK() || report.Events != 3 {
 		t.Errorf("Verify after the restore: report %+v, error %v, want an OK report with 3 events", report, err)
 	}
-	if _, err := s.Record(ctx, id(1)); err != nil {
+	if _, err := s.Record(ctx, storetest.VisitID(1)); err != nil {
 		t.Errorf("reading the visit that the snapshot contains: %v", err)
 	}
-	if _, err := s.Record(ctx, id(2)); !errors.Is(err, store.ErrNotFound) {
+	if _, err := s.Record(ctx, storetest.VisitID(2)); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("reading the visit made after the snapshot: error %v, want store.ErrNotFound", err)
 	}
 	// Everyone must sign in again.
