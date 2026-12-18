@@ -8,17 +8,10 @@ package smtptest
 
 import (
 	"bytes"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/tls"
-	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/base64"
-	"encoding/pem"
 	"errors"
 	"io"
-	"math/big"
 	"mime"
 	"mime/multipart"
 	"mime/quotedprintable"
@@ -29,6 +22,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/agentoranger/belvedere/internal/ldaptest"
 )
 
 // The connection security modes a server offers, with the names the service
@@ -79,30 +74,14 @@ func Start(address, security string, names ...string) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{listener: listener, security: security, refused: map[string]string{}}
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	host, _, _ := net.SplitHostPort(listener.Addr().String())
+	certificate, authority, err := ldaptest.Certificate("a mail server", 365*24*time.Hour, append([]string{"localhost", host}, names...)...)
 	if err != nil {
 		listener.Close()
 		return nil, err
 	}
-	now := time.Now()
-	template := &x509.Certificate{
-		SerialNumber: big.NewInt(now.UnixNano()), Subject: pkix.Name{CommonName: "a mail server"},
-		NotBefore: now.Add(-time.Hour), NotAfter: now.AddDate(1, 0, 0),
-		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		IsCA: true, BasicConstraintsValid: true, DNSNames: append([]string{"localhost"}, names...),
-	}
-	if host, _, err := net.SplitHostPort(listener.Addr().String()); err == nil {
-		if ip := net.ParseIP(host); ip != nil {
-			template.IPAddresses = []net.IP{ip}
-		}
-	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
-	if err != nil {
-		listener.Close()
-		return nil, err
-	}
-	s.ca = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	s.config = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, MinVersion: tls.VersionTLS12}
+	s.ca = []byte(authority)
+	s.config = &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12}
 	go s.accept()
 	return s, nil
 }

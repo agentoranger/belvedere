@@ -133,19 +133,28 @@ func Serve(listener net.Listener, entries ...Entry) *Server {
 	return s
 }
 
-// Authority creates a self-signed certificate for a directory that is
-// reached under the given host names and IP addresses. The returned PEM is
-// the CA certificate that an Administrator would paste into the service.
+// Authority creates a certificate for a directory that is reached under the
+// given host names and IP addresses, valid for three days.
 func Authority(names ...string) (tls.Certificate, string, error) {
+	return Certificate("the stand-in directory", 72*time.Hour, names...)
+}
+
+// Certificate creates a self-signed certificate for a stand-in that is
+// reached under the given host names and IP addresses: the directory, and
+// the mail server and the syslog collector, which import it from here. It
+// has the common name that the pages show for it, and is valid for the
+// given time from now. The returned PEM is the CA certificate that an
+// Administrator would paste into the service.
+func Certificate(common string, valid time.Duration, names ...string) (tls.Certificate, string, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return tls.Certificate{}, "", err
 	}
 	template := &x509.Certificate{
 		SerialNumber:          big.NewInt(time.Now().UnixNano()),
-		Subject:               pkix.Name{CommonName: "the stand-in directory"},
+		Subject:               pkix.Name{CommonName: common},
 		NotBefore:             time.Now().Add(-time.Hour),
-		NotAfter:              time.Now().Add(72 * time.Hour),
+		NotAfter:              time.Now().Add(valid),
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
