@@ -1026,3 +1026,41 @@ func TestLimitExceedsLatestRunAndRollback(t *testing.T) {
 		t.Errorf("limit is %v, want more than span + patience + rollback, which is %v", limit, latest)
 	}
 }
+
+// The root job and the two scripts name the same files, and nothing else
+// would notice a path that changed on one side only. With two paths for the
+// lock, each program takes its own, both always succeed, and the root job
+// restarts Caddy in the middle of an update run's health check.
+func TestScriptsNameRootJobPaths(t *testing.T) {
+	t.Parallel()
+	p := Production
+	for file, wants := range map[string][]string{
+		"../../deploy/update/visitor-update": {
+			"exec 9>" + p.Lock + "\n",
+			"state=" + p.Answers + "\n",
+			"certificate=" + p.Certificate + "\n",
+			"[ -f " + p.Repository + " ]",
+			"[ -f " + filepath.Join(p.Web, hostFile) + " ]",
+			"stat -c '%i %s %Y' " + p.Caddy + ")",
+			"echo '*\t*\t*\t*\t*\t/usr/local/bin/visitor system'\n",
+		},
+		"../../deploy/provision/provision.sh": {
+			"folder " + p.Data + " visitor:visitor 0700\n",
+			"folder " + p.Answers + " root:root 0755\n",
+			" " + p.Certificate + " root:" + p.Group + " 0640\n",
+			" " + p.Key + " root:" + p.Group + " 0640\n",
+			" " + p.Repository + " root:root 0600\n",
+			"link \"$releases/current/visitor-update\" " + p.Update + "\n",
+		},
+	} {
+		script, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range wants {
+			if !strings.Contains(string(script), want) {
+				t.Errorf("%s does not contain %q", file, want)
+			}
+		}
+	}
+}
