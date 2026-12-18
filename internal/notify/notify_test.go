@@ -874,6 +874,12 @@ func TestUnreadEmailSettingsRaiseAlertUntilSaved(t *testing.T) {
 		if f.mail.Fault() == nil || f.mail.On() || f.alerts.Raised(web.MailFailed) {
 			t.Fatalf("a new process over a settings file that is not JSON: fault %v, email on %v, alerts %v; want a fault, email off and no alert before the first delivery", f.mail.Fault(), f.mail.On(), f.alerts.List())
 		}
+		// A check-in only wakes the follower: the alert is settled by a
+		// delivery and by the page's save, not by a tablet's request.
+		f.service.CheckedIn(t.Context(), "", "NYC")
+		if len(f.alerts.List()) != 0 {
+			t.Errorf("alerts after a check-in, before the first delivery: %v, want none", f.alerts.List())
+		}
 		for range 2 {
 			f.deliver()
 			f.service.Wake()

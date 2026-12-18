@@ -213,19 +213,25 @@ func (s *Service) TeamsOn() bool {
 	return s.mail.Settings().Teams && s.m365.HasTeams()
 }
 
-// CheckedIn wakes the follower and returns at once.
+// CheckedIn wakes the follower and returns at once. The follower reads
+// the record for what is due, so the visit is not passed on.
 func (s *Service) CheckedIn(context.Context, string, string) {
-	s.Wake()
+	s.stir()
 }
 
-// Wake signals that a notification may be due. It never blocks: calls
-// made before the follower runs are coalesced into one. A save of the
-// Notifications page calls it too, so the alert of a channel that is off is
-// settled here, before the page is shown again.
+// Wake wakes the follower after a save of the Notifications page. The
+// alert of a channel that is off is settled here, before the page is shown
+// again.
 func (s *Service) Wake() {
 	for _, w := range s.ways {
 		s.off(w)
 	}
+	s.stir()
+}
+
+// stir signals that a notification may be due. It never blocks: calls made
+// before the follower runs are coalesced into one.
+func (s *Service) stir() {
 	select {
 	case s.wake <- struct{}{}:
 	default:
