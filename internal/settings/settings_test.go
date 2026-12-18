@@ -557,6 +557,34 @@ func TestWelcomeMediaAndBackgroundChangeLook(t *testing.T) {
 	}
 }
 
+// A backup does not hold the uploaded files, so a database restored from a
+// backup that was made before the first background was uploaded stores no
+// choice of background, while the file is still in the library. The file
+// is shown, as the logos are, until an Administrator chooses otherwise.
+func TestBackgroundFileWithoutStoredChoiceIsShown(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	files := library(t)
+	var photo bytes.Buffer
+	if err := png.Encode(&photo, image.NewGray(image.Rect(0, 0, 4, 4))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := files.Put(media.Background, &photo); err != nil {
+		t.Fatal(err)
+	}
+	db := storetest.Open(t, filepath.Join(t.TempDir(), "visitor.db"), store.Open)
+	live, err := Load(ctx, db, "v1.2.3", files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if now := live.Get(); now.Background != BackgroundMedia || now.Media.Background.Name == "" {
+		t.Errorf("background of a database without a stored choice, beside a background file: %q, want BackgroundMedia", now.Background)
+	}
+	if err := live.SaveBackground(ctx, BackgroundNone, ""); err != nil || live.Get().Background != BackgroundNone {
+		t.Errorf("SaveBackground with BackgroundNone: error %v, background %q; want no error and BackgroundNone", err, live.Get().Background)
+	}
+}
+
 // The rules the stylesheets start with are made when the settings are read
 // and kept with them, so a request for a stylesheet computes nothing.
 //

@@ -310,8 +310,10 @@ func (l *Live) reload(ctx context.Context) error {
 	if !web.ValidColor(c.Backdrop) {
 		c.Backdrop = defaultBackdrop
 	}
-	// A database from a release without the option stores none. Its
-	// background file, if it has one, is still shown.
+	// A backup does not hold the uploaded files. A database restored from a
+	// backup that was made before the first background was uploaded stores
+	// no choice, while the file is still in the library: it is shown, as
+	// the logos are.
 	switch mode := values[keyBackground]; {
 	case mode == BackgroundColor:
 		c.Background = BackgroundColor
