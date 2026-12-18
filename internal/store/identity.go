@@ -50,8 +50,9 @@ func identities(text string) []Identity {
 }
 
 // place finds the row of the person a directory names, or creates it, and
-// updates the identity. It is the only way a directory's person is matched
-// to a row, both at sign-in and during a directory sync:
+// updates the identity and the row's name, role and address. It is the only
+// way a directory's person is matched to a row, both at sign-in and during a
+// directory sync:
 //
 //  1. A known identity belongs to its existing row.
 //  2. An unknown identity belongs to the row of the person with the same
@@ -173,11 +174,14 @@ func place(ctx context.Context, tx *sql.Tx, source, subject string, said Listed,
 		ON CONFLICT (source, subject) DO UPDATE SET user_id = excluded.user_id, sign_in = excluded.sign_in,
 			upn = excluded.upn, mail = excluded.mail, sid = excluded.sid`,
 		source, subject, id, said.SignIn, stored.upn, stored.mail, stored.sid)
-	switch {
-	case err != nil:
-	case said.Mail != "":
-		_, err = tx.ExecContext(ctx, "UPDATE user SET mail = ? WHERE id = ?", said.Mail, id)
-	case said.whole && kept.mail != "":
+	if err != nil {
+		return 0, Moved{}, err
+	}
+	// The row says what the directory said last. An address that the
+	// directory did not give leaves the row's as it is.
+	_, err = tx.ExecContext(ctx, `UPDATE user SET name = ?1, role = ?2, mail = CASE WHEN ?3 <> '' THEN ?3 ELSE mail END WHERE id = ?4`,
+		said.Name, said.Role, said.Mail, id)
+	if err == nil && said.Mail == "" && said.whole && kept.mail != "" {
 		// The directory removed the account's address. The person keeps an
 		// address only while another of their accounts has one.
 		_, err = tx.ExecContext(ctx, `UPDATE user SET mail = '' WHERE id = ?1

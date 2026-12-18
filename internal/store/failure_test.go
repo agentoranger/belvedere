@@ -178,8 +178,7 @@ func TestSignInStoresNothingWhenAStatementFails(t *testing.T) {
 	for _, statement := range []string{
 		"UPDATE OR IGNORE user SET (source, subject) =",
 		"INSERT INTO user_identity (source, subject, user_id, sign_in, upn, mail, sid)",
-		"UPDATE user SET mail = ? WHERE id = ?",
-		"UPDATE user SET name = ?, role = ? WHERE id = ?",
+		"UPDATE user SET name = ?1, role = ?2, mail =",
 		"SELECT u.id, u.source, u.subject, u.name, u.role",
 	} {
 		faults.Fail(statement, 0, errBroken)

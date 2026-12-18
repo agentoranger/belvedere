@@ -905,10 +905,15 @@ func TestSyncMakesOnlyTheLookupsItNeeds(t *testing.T) {
 	}
 	lookups := faults.Count("SELECT i.user_id FROM user_identity i")
 	seconds := faults.Count("SELECT EXISTS (SELECT 1 FROM user_identity o")
+	writes := faults.Count("UPDATE user SET")
 	sync(SourceLDAP, "both")
 	sync(SourceOIDC, "both")
 	if lookups() != 0 || seconds() != 0 {
 		t.Errorf("a sync of each directory for people who are in both: %d lookups of a person and %d of a second account, want none", lookups(), seconds())
+	}
+	// What a directory says about a person is written to the row once.
+	if writes() != 6 {
+		t.Errorf("a sync of each directory for three people who are in both: %d statements that write a person's row, want 6: one for each person a list names", writes())
 	}
 
 	// People whom only one directory lists are looked for in the other,

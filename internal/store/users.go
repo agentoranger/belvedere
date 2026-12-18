@@ -235,9 +235,6 @@ func (s *Store) SeeSourceUser(ctx context.Context, source, subject string, said 
 		if id, moved, err = place(ctx, tx, source, subject, said, now); err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, "UPDATE user SET name = ?, role = ? WHERE id = ?", said.Name, said.Role, id); err != nil {
-			return err
-		}
 		// The user is read before anyone else writes, so the role is the
 		// one that this sign-in was given, whoever signs in next.
 		user, err = scanUser(tx.QueryRowContext(ctx, "SELECT "+userColumns+" FROM user u WHERE u.id = ?", id))
@@ -603,8 +600,7 @@ func (s *Store) KnowSourceUsers(ctx context.Context, source string, people map[s
 		// Process the subjects in sorted order, so that a directory sync
 		// produces the same rows whatever order the list arrived in.
 		for _, subject := range slices.Sorted(maps.Keys(people)) {
-			listed := people[subject]
-			id, moved, err := place(ctx, tx, source, subject, listed, now)
+			_, moved, err := place(ctx, tx, source, subject, people[subject], now)
 			if err != nil {
 				return err
 			}
@@ -613,9 +609,6 @@ func (s *Store) KnowSourceUsers(ctx context.Context, source string, people map[s
 			}
 			if moved.Unlinked != 0 {
 				unlinked++
-			}
-			if _, err := tx.ExecContext(ctx, "UPDATE user SET name = ?, role = ? WHERE id = ?", listed.Name, listed.Role, id); err != nil {
-				return err
 			}
 		}
 		return nil

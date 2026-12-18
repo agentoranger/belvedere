@@ -37,7 +37,7 @@ func TestDirectorySignInFailsWhenTheUserCannotBeStored(t *testing.T) {
 	f, faults := failing(t)
 	f.directory()
 	broken := errors.New("disk I/O error")
-	faults.Fail("UPDATE user SET name = ?, role = ? WHERE id = ?", 0, broken)
+	faults.Fail("UPDATE user SET name = ?1, role = ?2, mail =", 0, broken)
 	earlier := f.logs.Len()
 	w := f.post("ann", dirPass, "")
 	if w.Code != http.StatusInternalServerError || cookie(w, "__Host-admin") != nil || !strings.Contains(w.Body.String(), "The request could not be completed.") {
