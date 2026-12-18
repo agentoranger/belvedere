@@ -44,20 +44,25 @@ type fixture struct {
 
 func setup(t *testing.T) *fixture {
 	t.Helper()
-	return build(t, true)
+	return build(t, open(t), true)
 }
 
 // setupWithout returns a kiosk enrolled before any NDA text is published,
 // which is also the state after a reset.
 func setupWithout(t *testing.T) *fixture {
 	t.Helper()
-	return build(t, false)
+	return build(t, open(t), false)
 }
 
-func build(t *testing.T, nda bool) *fixture {
+func open(t *testing.T) *store.Store {
+	t.Helper()
+	return storetest.Open(t, filepath.Join(t.TempDir(), "visitor.db"), store.Open)
+}
+
+// build serves the routes over a store, with one kiosk enrolled at NYC.
+func build(t *testing.T, s *store.Store, nda bool) *fixture {
 	t.Helper()
 	ctx := t.Context()
-	s := storetest.Open(t, filepath.Join(t.TempDir(), "visitor.db"), store.Open)
 
 	f := &fixture{t: t, store: s, now: start, logs: &strings.Builder{}}
 	templates, err := fs.Sub(frontend.Files, "templates")
