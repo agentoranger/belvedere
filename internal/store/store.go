@@ -53,10 +53,12 @@ type Store struct {
 	// keeps each job cheap. swept records how far each site's visits were
 	// scanned for the midnight auto-close. kept is the check-in time of the
 	// oldest visit whose details the purge found; it is empty until the
-	// purge has run its query.
+	// purge has run its query. arrived counts the check-ins, so that the
+	// purge does not cache an answer that a check-in outran.
 	sweeping sync.Mutex
 	swept    map[string]swept
 	kept     string
+	arrived  int64
 	// owed is true while the write-ahead log may still contain details that
 	// a purge deleted: from the purge until a checkpoint empties the log. It
 	// starts true, because the service may have stopped between the two.

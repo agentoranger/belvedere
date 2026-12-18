@@ -148,8 +148,10 @@ func (s *Store) CheckIn(ctx context.Context, k Kiosk, d visit.Detail, ndaVersion
 	})
 	if at := formatTime(now); err == nil && !repeat {
 		// Keep the purge's cached time no later than the oldest check-in
-		// among the stored details.
+		// among the stored details. The count tells a purge that was reading
+		// the details in the meantime that its answer may lack this visit.
 		s.sweeping.Lock()
+		s.arrived++
 		if s.kept > at {
 			s.kept = at
 		}
@@ -431,10 +433,11 @@ const oldestKept = `SELECT MIN(c.at) FROM visitor_detail d
 // check-in time among them, so that the per-minute job reads nothing until
 // that visit is due. A new check-in is normally newer; one that is not
 // lowers the cached time (see CheckIn). The cached time is never later than
-// the true oldest, so the worst case is one extra query.
+// the true oldest, so the worst case is one extra query. A search by text
+// relies on that as well (see visitsQuery).
 func (s *Store) due(ctx context.Context, before string) (bool, error) {
 	s.sweeping.Lock()
-	kept := s.kept
+	kept, arrived := s.kept, s.arrived
 	s.sweeping.Unlock()
 	if kept >= before {
 		return false, nil
@@ -444,7 +447,12 @@ func (s *Store) due(ctx context.Context, before string) (bool, error) {
 		return false, err
 	}
 	s.sweeping.Lock()
-	s.kept = oldest.String
+	// A visit that was checked in while the details were read may be older
+	// than the answer and missing from it. Such an answer is not cached, and
+	// the next run reads again.
+	if s.arrived == arrived {
+		s.kept = oldest.String
+	}
 	s.sweeping.Unlock()
 	return oldest.Valid && oldest.String < before, nil
 }
@@ -621,19 +629,36 @@ func scanVisit(row scanner) (Visit, error) {
 
 // Visits searches the visits, the newest first.
 func (s *Store) Visits(ctx context.Context, f Filter) ([]Visit, error) {
-	query, args := visitsQuery(f)
+	s.sweeping.Lock()
+	kept := s.kept
+	s.sweeping.Unlock()
+	query, args := visitsQuery(f, kept)
 	rows, err := s.read.QueryContext(ctx, query, args...)
 	return collect(rows, err, scanVisit)
 }
 
 // visitsQuery builds the SQL for a search separately from running it, so
-// that a test can inspect SQLite's query plan.
-func visitsQuery(f Filter) (string, []any) {
+// that a test can inspect SQLite's query plan. kept is the purge's cached
+// check-in time of the oldest visit that still has its details, or empty if
+// the purge has not read it.
+func visitsQuery(f Filter, kept string) (string, []any) {
 	query := `SELECT ` + visitColumns + visitFrom
 	var args []any
+	var since string
 	if !f.From.IsZero() {
+		since = formatTime(f.From)
+	}
+	// A text can match only a visit that still has its details, and those
+	// are the visits within the retention period. Without this bound, a
+	// search for a name that fewer visits match than a page holds reads
+	// every check-in of the record.
+	text := strings.TrimSpace(f.Query)
+	if text != "" && kept > since {
+		since = kept
+	}
+	if since != "" {
 		query += " AND c.at >= ?"
-		args = append(args, formatTime(f.From))
+		args = append(args, since)
 	}
 	if !f.To.IsZero() {
 		query += " AND c.at < ?"
@@ -664,10 +689,10 @@ func visitsQuery(f Filter) (string, []any) {
 		query += " AND " + site + " " + in
 		args = append(args, sites...)
 	}
-	if q := strings.TrimSpace(f.Query); q != "" {
+	if text != "" {
 		// The search text is matched literally: any % and _ in it are
 		// escaped.
-		like := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q) + "%"
+		like := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(text) + "%"
 		query += ` AND (d.name LIKE ? ESCAPE '\' OR d.company LIKE ? ESCAPE '\' OR d.host LIKE ? ESCAPE '\')`
 		args = append(args, like, like, like)
 	}

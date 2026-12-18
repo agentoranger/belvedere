@@ -369,3 +369,29 @@ func TestSyncRemovesNothingWhenAStatementFails(t *testing.T) {
 		}
 	}
 }
+
+// The purge caches the check-in time of the oldest visit that has details,
+// and a search by text reads no check-in from before it. A guest who is
+// checked in while the purge reads, with a time before every other because
+// the clock was set back, is not in the purge's answer. That answer is not
+// cached, and the guest is found.
+func TestPurgeDoesNotCacheAnAnswerThatACheckInOutran(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	f := fit(t, s)
+	ctx := t.Context()
+	const day = 24 * time.Hour
+	f.checkIn(t, 1, "First Guest", t0)
+	faults.After("SELECT MIN(c.at) FROM visitor_detail", func() { f.checkIn(t, 2, "Earlier Guest", t0.Add(-day)) })
+	if purged, err := f.Purge(ctx, t0.Add(-2*day), t0); err != nil || purged != 0 {
+		t.Fatalf("Purge: purged %d, error %v, want 0 and no error", purged, err)
+	}
+	if list, err := f.Visits(ctx, Filter{Query: "earlier"}); err != nil || len(list) != 1 {
+		t.Errorf("a search for the guest who was checked in while the purge read, with %q cached as the oldest check-in: %d visits, error %v, want 1",
+			f.kept, len(list), err)
+	}
+	// The next run reads again, and caches what it reads.
+	if _, err := f.Purge(ctx, t0.Add(-2*day), t0); err != nil || f.kept != formatTime(t0.Add(-day)) {
+		t.Errorf("the stored time of the oldest kept check-in after the next Purge: %q, error %v, want the earlier guest's", f.kept, err)
+	}
+}

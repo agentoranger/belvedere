@@ -875,6 +875,51 @@ func TestSearchTreatsQueryAsLiteralText(t *testing.T) {
 	}
 }
 
+// A text matches only a visit that still has its details, so a search by
+// text reads no check-in from before the oldest of those, which the purge
+// keeps in memory. The oldest visit itself is found, and so is one that was
+// checked in with an earlier time afterwards.
+func TestSearchByTextStartsAtOldestVisitWithDetails(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	const day = 24 * time.Hour
+	find := func(filter Filter, want ...string) {
+		t.Helper()
+		list, err := f.Visits(ctx, filter)
+		var got []string
+		for _, v := range list {
+			got = append(got, v.Detail.Name)
+		}
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("Visits(%+v) while the oldest visit with details is %q: guests %q, error %v, want %q", filter, f.kept, got, err, want)
+		}
+	}
+	f.checkIn(t, 1, "Purged Guest", t0.Add(-4*day))
+	f.checkIn(t, 2, "Oldest Guest", t0.Add(-2*day))
+	f.checkIn(t, 3, "Newest Guest", t0)
+	find(Filter{Query: "guest"}, "Newest Guest", "Oldest Guest", "Purged Guest")
+	// The first run purges, and the second reads which visit is the oldest
+	// now.
+	for _, want := range []int{1, 0} {
+		if purged, err := f.Purge(ctx, t0.Add(-3*day), t0); err != nil || purged != want {
+			t.Fatalf("Purge: purged %d, error %v, want %d and no error", purged, err, want)
+		}
+	}
+	if f.kept != formatTime(t0.Add(-2*day)) {
+		t.Fatalf("the stored time of the oldest kept check-in: %q, want the check-in of Oldest Guest", f.kept)
+	}
+	find(Filter{Query: "guest", Limit: 501}, "Newest Guest", "Oldest Guest")
+	find(Filter{Query: "oldest"}, "Oldest Guest")
+	find(Filter{Query: "guest", From: t0.Add(-5 * day)}, "Newest Guest", "Oldest Guest")
+	find(Filter{Query: "guest", From: t0.Add(-day)}, "Newest Guest")
+	find(Filter{Query: "guest", To: t0.Add(-day)}, "Oldest Guest")
+	// A search without a text lists the purged visit too.
+	find(Filter{}, "Newest Guest", "Oldest Guest", "")
+	f.checkIn(t, 4, "Earlier Guest", t0.Add(-60*time.Hour))
+	find(Filter{Query: "guest"}, "Newest Guest", "Oldest Guest", "Earlier Guest")
+}
+
 func TestSnapshotOpensAndVerifies(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1053,7 +1098,7 @@ func TestSearchQueryPlansUseCheckInIndexes(t *testing.T) {
 	f := setup(t)
 	const day = 24 * time.Hour
 	plan := func(filter Filter) string {
-		query, args := visitsQuery(filter)
+		query, args := visitsQuery(filter, "")
 		return queryPlan(t, f.read, query, args...)
 	}
 	for name, c := range map[string]struct {
@@ -1066,6 +1111,21 @@ func TestSearchQueryPlansUseCheckInIndexes(t *testing.T) {
 	} {
 		if got := plan(c.filter); !strings.Contains(got, c.want) {
 			t.Errorf("%s: the query plan of the search by date does not read only the check-ins in its date range:\n%s", name, got)
+		}
+	}
+	// A search by text with no date reads back to the oldest visit that still
+	// has its details, and no further, in index order.
+	for name, c := range map[string]struct {
+		filter Filter
+		want   string
+	}{
+		"every site":          {Filter{Query: "doe", Limit: 501}, "SEARCH c USING INDEX event_check_in_every_site (at>?)"},
+		"one site":            {Filter{Query: "doe", Site: "NYC", Limit: 501}, "SEARCH c USING INDEX event_check_in_at (site=? AND at>?)"},
+		"Host with two sites": {Filter{Query: "doe", Sites: []string{"NYC", "LON"}, Limit: 501}, "SEARCH c USING INDEX event_check_in_every_site (at>?)"},
+	} {
+		query, args := visitsQuery(c.filter, formatTime(t0))
+		if got := queryPlan(t, f.read, query, args...); !strings.Contains(got, c.want) || strings.Contains(got, "TEMP B-TREE") {
+			t.Errorf("%s: the query plan of the search by text reads check-ins from before the oldest visit with details, or it sorts:\n%s", name, got)
 		}
 	}
 	// A page of the newest visits is read backward from the newest check-in,

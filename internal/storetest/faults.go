@@ -44,6 +44,8 @@ type plan struct {
 	after int
 	where int
 	err   error
+	// then is what an atClose plan calls.
+	then func()
 }
 
 // The places where a statement can fail.
@@ -51,6 +53,7 @@ const (
 	atStatement = iota
 	atCount
 	atRows
+	atClose
 )
 
 // Fail makes one statement fail with err before it reaches the database:
@@ -71,6 +74,14 @@ func (f *Faults) FailCount(fragment string, err error) {
 // cannot hold NULL fails, as it does for any value of the wrong type.
 func (f *Faults) Spoil(fragment string) {
 	f.plant(&plan{fragment: fragment, where: atRows})
+}
+
+// After lets the next query whose text contains fragment run, and calls then
+// once the query's rows are read and closed, before the caller has the
+// answer. A test uses it for what another request does between a read and
+// the use of what was read.
+func (f *Faults) After(fragment string, then func()) {
+	f.plant(&plan{fragment: fragment, where: atClose, then: then})
 }
 
 // Count returns a function that reports how many statements whose text
@@ -213,6 +224,9 @@ func (c faulty) QueryContext(ctx context.Context, query string, args []driver.Na
 	if p != nil && p.where == atRows && err == nil {
 		rows = spoiled{rows}
 	}
+	if p != nil && p.where == atClose && err == nil {
+		rows = followed{rows, p.then}
+	}
 	return rows, err
 }
 
@@ -235,5 +249,18 @@ type spoiled struct {
 func (r spoiled) Next(dest []driver.Value) error {
 	err := r.Rows.Next(dest)
 	clear(dest)
+	return err
+}
+
+// followed is the rows of a query, with what a test does once they are
+// closed.
+type followed struct {
+	driver.Rows
+	then func()
+}
+
+func (r followed) Close() error {
+	err := r.Rows.Close()
+	r.then()
 	return err
 }
