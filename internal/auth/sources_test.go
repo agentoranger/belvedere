@@ -424,6 +424,33 @@ func TestMembersReadsGroupOfAtMostMaxPeople(t *testing.T) {
 	}
 }
 
+// A directory that sends more than a connection reads is not available:
+// the search ends there, and nothing of it is used. Two members with a name
+// of 9 MiB each are more than the 16 MiB of a connection.
+func TestMembersStopsReadingAtTheLimitOfAConnection(t *testing.T) {
+	t.Parallel()
+	const staff = "CN=Staff,OU=Groups," + dirBase
+	entries := []ldaptest.Entry{ldaptest.User(dirReader, "svc-visitor", "The reader", dirSecret), ldaptest.Group(staff)}
+	long := strings.Repeat("A", 9<<20)
+	for _, account := range []string{"first", "second"} {
+		entries = append(entries, ldaptest.User("CN="+account+",OU=People,"+dirBase, account, long, "", staff))
+	}
+	server, authority, err := ldaptest.Start(entries...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(server.Close)
+	s := directoryIn(t, server.Port(), authority, "")
+	if people, err := s.Members(t.Context(), staff); !errors.Is(err, ErrUnavailable) || people != nil {
+		t.Errorf("Members from a directory that sends 18 MiB: %d people, error %v; want none and ErrUnavailable", len(people), err)
+	}
+	// One such member is within the limit, and is read.
+	server.Set(entries[:3]...)
+	if people, err := s.Members(t.Context(), staff); err != nil || len(people) != 1 || len(people[0].Name) != len(long) {
+		t.Errorf("Members from a directory that sends 9 MiB: %d people, error %v; want the one member and no error", len(people), err)
+	}
+}
+
 // A distinguished name that names no entry returns ErrNoGroup, not an empty
 // list. A group may lie outside the Base DN.
 func TestMembersTellsAMissingGroupFromAnEmptyOne(t *testing.T) {

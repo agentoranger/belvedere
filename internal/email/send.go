@@ -27,24 +27,6 @@ const patience = 30 * time.Second
 // out.
 const maxReplies = 64 << 10
 
-// metered is the connection to the SMTP server. It refuses to read more
-// than the session's limit, and records that it did.
-type metered struct {
-	net.Conn
-	left int
-	over bool
-}
-
-func (m *metered) Read(p []byte) (int, error) {
-	if m.left <= 0 {
-		m.over = true
-		return 0, errors.New("email: the SMTP server sent more than a session reads")
-	}
-	n, err := m.Conn.Read(p[:min(len(p), m.left)])
-	m.left -= n
-	return n, err
-}
-
 // viaGraph submits a message to Exchange Online, to be sent as the mailbox
 // in the From address.
 func (s *Service) viaGraph(ctx context.Context, settings Settings, message []byte) error {
@@ -127,9 +109,9 @@ func (s *Service) viaSMTP(ctx context.Context, settings Settings, to string, mes
 	_ = dialed.SetDeadline(deadline)
 	// The limit is set on the dialed connection for the same reason: it
 	// then counts what a TLS layer reads as well.
-	conn := &metered{Conn: dialed, left: maxReplies}
+	conn := &certs.Metered{Conn: dialed, Left: maxReplies}
 	if err := s.session(ctx, conn, secure, settings, to, message); err != nil {
-		if conn.over {
+		if conn.Over {
 			// Whichever step was reading when the limit was reached, this
 			// is why it failed.
 			return &Failure{Words: "the SMTP server sent more than 64 KB in one session."}

@@ -21,6 +21,9 @@ import (
 const (
 	// ldapTimeout is the timeout for each operation with the directory.
 	ldapTimeout = 5 * time.Second
+	// maxAnswers is the most that one connection reads of the directory's
+	// answers. A group of MaxPeople members is well under 1 MiB.
+	maxAnswers = 16 << 20
 	// MaxPeople is the maximum number of members read from one group. A
 	// group with more members is not read at all.
 	MaxPeople = 1000
@@ -167,7 +170,7 @@ func (s *Sources) dial(ctx context.Context, l LDAP, host string) (*ldap.Conn, er
 	if err != nil {
 		return nil, unavailable(err)
 	}
-	conn := ldap.NewConn(raw, !l.Plain)
+	conn := ldap.NewConn(&certs.Metered{Conn: raw, Left: maxAnswers}, !l.Plain)
 	conn.Start()
 	conn.SetTimeout(ldapTimeout)
 	// Closing the connection when the context ends aborts the bind.

@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"net"
 	"strings"
 	"time"
 )
@@ -30,6 +31,26 @@ func ClientTLS(host, ca string, now time.Time) (*tls.Config, error) {
 		}
 	}
 	return secure, nil
+}
+
+// Metered is a connection to a server that an Administrator named. It
+// refuses to read more than Left bytes, and records in Over that it did:
+// the libraries that read a reply keep all of it in memory, whatever its
+// length.
+type Metered struct {
+	net.Conn
+	Left int
+	Over bool
+}
+
+func (m *Metered) Read(p []byte) (int, error) {
+	if m.Left <= 0 {
+		m.Over = true
+		return 0, errors.New("the server sent more than the connection reads")
+	}
+	n, err := m.Conn.Read(p[:min(len(p), m.Left)])
+	m.Left -= n
+	return n, err
 }
 
 // Untrusted reports whether a connection failed because the server's
