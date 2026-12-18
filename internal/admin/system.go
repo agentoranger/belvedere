@@ -245,8 +245,7 @@ func (h *Handler) offer(w http.ResponseWriter, r *http.Request, user store.User,
 // certificate issued for a signing request that this installation made.
 func (h *Handler) uploadCertificate(w http.ResponseWriter, r *http.Request, user store.User) {
 	refuse := func(code int, problem string) {
-		declined(r, problem)
-		h.reply(w, r, code, "certificate", user, h.certificateData(r), problem)
+		h.respond(w, r, code, "certificate", user, h.certificateData(r), problem)
 	}
 	form, err := newUpload(r)
 	if err != nil {
@@ -530,7 +529,7 @@ func (h *Handler) startRun(w http.ResponseWriter, r *http.Request, user store.Us
 	} else {
 		changed(r, what)
 	}
-	h.reply(w, r, code, "updates", user, h.updatesData(h.system.Request().Updates), said)
+	h.respond(w, r, code, "updates", user, h.updatesData(h.system.Request().Updates), said)
 }
 
 // The Database page.
@@ -551,19 +550,12 @@ type databasePage struct {
 // action's result.
 func (h *Handler) showDatabase(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, fill func(*databasePage)) {
 	facts, err := h.store.Database(r.Context())
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
 	open, next := h.store.Tuning()
 	page := databasePage{
 		Facts: facts, Next: next, Differs: open != next,
 		Caches: store.CacheSizes, Checkpoints: store.CheckpointSizes,
 	}
-	if fill != nil {
-		fill(&page)
-	}
-	h.reply(w, r, code, "database", user, page, said)
+	reloaded(h, w, r, user, code, "database", said, page, err, fill)
 }
 
 func (h *Handler) databasePage(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -580,7 +572,6 @@ func (h *Handler) saveDatabase(w http.ResponseWriter, r *http.Request, user stor
 	}
 	err := h.store.SaveTuning(tuning)
 	if refused, ok := wordsOf[store.Refused](err); ok {
-		declined(r, refused)
 		h.showDatabase(w, r, user, http.StatusBadRequest, refused, func(p *databasePage) { p.Next = tuning })
 		return
 	}
@@ -606,11 +597,8 @@ func (h *Handler) maintainDatabase(w http.ResponseWriter, r *http.Request, user 
 	case errors.Is(err, store.ErrHeldUp):
 		// The task ran and a reader kept it from finishing. Nothing is
 		// wrong with the database, and the same task finishes it later.
-		const heldUp = "Failed to complete the checkpoint: the write-ahead log was in use. Try again."
-		declined(r, heldUp)
-		h.showDatabase(w, r, user, http.StatusConflict, heldUp, nil)
+		h.showDatabase(w, r, user, http.StatusConflict, "Failed to complete the checkpoint: the write-ahead log was in use. Try again.", nil)
 	case errors.Is(err, store.ErrNotFound):
-		declined(r, "Unknown action.")
 		h.showDatabase(w, r, user, http.StatusBadRequest, "Unknown action.", nil)
 	case err != nil:
 		h.fail(w, r, err)

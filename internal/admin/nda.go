@@ -55,14 +55,7 @@ func (h *Handler) ndaData(r *http.Request) (ndaPage, error) {
 // action's result.
 func (h *Handler) showNDA(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, fill func(*ndaPage)) {
 	page, err := h.ndaData(r)
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	if fill != nil {
-		fill(&page)
-	}
-	h.reply(w, r, code, "nda", user, page, said)
+	reloaded(h, w, r, user, code, "nda", said, page, err, fill)
 }
 
 func (h *Handler) nda(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -114,7 +107,6 @@ func (h *Handler) publishNDA(w http.ResponseWriter, r *http.Request, user store.
 		problem = "This text is already the current NDA version."
 	}
 	if problem != "" {
-		declined(r, problem)
 		h.showNDA(w, r, user, http.StatusBadRequest, problem, func(p *ndaPage) { p.Draft = text })
 		return
 	}
@@ -134,7 +126,6 @@ func (h *Handler) saveHeading(w http.ResponseWriter, r *http.Request, user store
 	heading := r.PostFormValue("heading")
 	err := h.settings.SaveHeading(r.Context(), heading)
 	if problem, refused := problemOf(err); refused {
-		declined(r, problem)
 		h.showNDA(w, r, user, http.StatusBadRequest, problem, func(p *ndaPage) { p.Heading = heading })
 		return
 	}

@@ -96,7 +96,7 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 	// The page's other button sends no form fields and saves nothing.
 	if r.PostFormValue("action") == "sync" {
 		code, said := h.syncDirectory(w, r)
-		h.reply(w, r, code, "sources", user, h.sourcesData(h.sources.Settings()), said)
+		h.respond(w, r, code, "sources", user, h.sourcesData(h.sources.Settings()), said)
 		return
 	}
 	bePatient(w)

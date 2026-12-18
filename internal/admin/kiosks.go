@@ -65,14 +65,7 @@ func (h *Handler) kiosksData(r *http.Request) (kiosksPage, error) {
 // action's result.
 func (h *Handler) showKiosks(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, fill func(*kiosksPage)) {
 	page, err := h.kiosksData(r)
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	if fill != nil {
-		fill(&page)
-	}
-	h.reply(w, r, code, "kiosks", user, page, said)
+	reloaded(h, w, r, user, code, "kiosks", said, page, err, fill)
 }
 
 func (h *Handler) kiosks(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -89,11 +82,9 @@ func (h *Handler) createKiosk(w http.ResponseWriter, r *http.Request, user store
 	name, ok := visit.Line(r.PostFormValue("label"))
 	switch {
 	case !known:
-		declined(r, "Select a site.")
 		h.showKiosks(w, r, user, http.StatusBadRequest, "Select a site.", nil)
 		return
 	case !ok || name == "" || utf8.RuneCountInString(name) > maxLabel:
-		declined(r, "Label must be 1 to 50 characters.")
 		h.showKiosks(w, r, user, http.StatusBadRequest, "Label must be 1 to 50 characters.", nil)
 		return
 	}

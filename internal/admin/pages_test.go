@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/ldaptest"
 	"github.com/agentoranger/belvedere/internal/media"
 	"github.com/agentoranger/belvedere/internal/store"
@@ -394,8 +395,41 @@ func TestRejectedFormNamesItsReasonInTheLog(t *testing.T) {
 		{"a site that has a registered kiosk", "POST", "/admin/sites/NYC/remove", nil, 409},
 		{"a busy timeout of 61 seconds", "POST", "/admin/database", url.Values{"synchronous": {"FULL"}, "cache": {"2"}, "busy": {"61"}, "checkpoint": {"1000"}}, 400},
 		{"a certificate form without an upload", "POST", CertificatePath, url.Values{}, 400},
+		// What a form asks for can be gone, or under way, by the time it is
+		// submitted. These refusals are logged like a rejected field.
+		{"the row of a site that does not exist", "POST", "/admin/sites", url.Values{"code": {"LAX"}, "zone": {"America/Los_Angeles"}}, 404},
+		{"the removal of a site that does not exist", "POST", "/admin/sites/LAX/remove", nil, 404},
+		{"the revocation of a kiosk that does not exist", "POST", "/admin/kiosks/999/revoke", nil, 404},
+		{"the removal of an expected guest that does not exist", "POST", "/admin/expected/" + strings.Repeat("A", 26) + "/remove", nil, 404},
 	} {
 		refused(test.what, test.code, func() *httptest.ResponseRecorder { return f.request(test.method, test.target, session, test.form) })
+	}
+	post := func(target string, form url.Values) func() *httptest.ResponseRecorder {
+		return func() *httptest.ResponseRecorder { return f.request("POST", target, session, form) }
+	}
+	f.checkIn(1, "Jane Doe", "Acme", start)
+	if w := post("/admin/visits/"+id(1)+"/checkout", nil)(); w.Code != http.StatusOK {
+		t.Fatalf("checking out an open visit: status %d, want 200", w.Code)
+	}
+	refused("the check-out of a visit that is closed", 409, post("/admin/visits/"+id(1)+"/checkout", nil))
+	if err := f.system.UpdateNow(); err != nil {
+		t.Fatal(err)
+	}
+	refused("an update while one is requested", 409, post("/admin/updates/run", nil))
+	// A backup that is still copying its file keeps a second one out.
+	f.save(session, sshForm)
+	copying, release, done := make(chan struct{}), make(chan struct{}), make(chan int)
+	f.copying = func() {
+		close(copying)
+		<-release
+	}
+	go func() { done <- post("/admin/backup/run", nil)().Code }()
+	<-copying
+	f.copying = nil
+	refused("a backup while one is in progress", 409, post("/admin/backup/run", nil))
+	close(release)
+	if code := <-done; code != http.StatusOK {
+		t.Fatalf("the backup that was in progress: status %d, want 200", code)
 	}
 	// An upload that is refused is logged the same way, whatever status
 	// code the page answers with.
@@ -414,4 +448,13 @@ func TestRejectedFormNamesItsReasonInTheLog(t *testing.T) {
 	if logged := f.logs.String()[before:]; w.Code != http.StatusBadRequest || !strings.Contains(logged, `"refused":"Invalid search: `) {
 		t.Errorf("an export from a day that is no date: status %d, want 400 and a \"refused\" field that begins with \"Invalid search: \": %s", w.Code, logged)
 	}
+
+	if err := f.store.StageReset(t.Context(), "admin@example.com", f.now); err != nil {
+		t.Fatal(err)
+	}
+	refused("a reset while one is pending", 409, post("/admin/backup/reset", url.Values{"confirm": {host}}))
+	if err := f.sources.Save(auth.Settings{}, ""); err != nil {
+		t.Fatal(err)
+	}
+	refused("a directory sync while no directory is enabled", 409, post("/admin/sources", url.Values{"action": {"sync"}}))
 }

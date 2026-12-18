@@ -60,14 +60,7 @@ func (h *Handler) sitesData(r *http.Request) (sitesPage, error) {
 // action's result.
 func (h *Handler) showSites(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, fill func(*sitesPage)) {
 	page, err := h.sitesData(r)
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	if fill != nil {
-		fill(&page)
-	}
-	h.reply(w, r, code, "sites", user, page, said)
+	reloaded(h, w, r, user, code, "sites", said, page, err, fill)
 }
 
 func (h *Handler) sitesPage(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -96,7 +89,6 @@ func (h *Handler) saveSite(w http.ResponseWriter, r *http.Request, user store.Us
 		problem, refused = problemOf(err)
 	}
 	if refused {
-		declined(r, problem)
 		h.showSites(w, r, user, http.StatusBadRequest, problem, func(p *sitesPage) {
 			if adding {
 				p.Code, p.Name, p.Zone, p.Desk = code, name, zone, desk
@@ -121,7 +113,6 @@ func (h *Handler) removeSite(w http.ResponseWriter, r *http.Request, user store.
 	err := h.settings.RemoveSite(r.Context(), code, h.now())
 	switch problem, ok := problemOf(err); {
 	case ok:
-		declined(r, problem)
 		h.showSites(w, r, user, http.StatusConflict, problem, nil)
 	case errors.Is(err, store.ErrNotFound):
 		h.showSites(w, r, user, http.StatusNotFound, "Site not found.", nil)

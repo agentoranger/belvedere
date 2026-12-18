@@ -72,12 +72,14 @@ type fixture struct {
 	nda      store.NDA
 
 	// dir is the data directory. A fake replaces every program the backups
-	// start: programs records each start, and copyFails is the error each
-	// copy returns.
+	// start: programs records each start, copyFails is the error each copy
+	// returns, and a copy calls copying first, if it is set, so that a test
+	// can hold a backup while it is in progress.
 	dir       string
 	backups   *backup.Service
 	programs  []string
 	copyFails error
+	copying   func()
 	// told counts how often the notifier was woken, and missed is the number
 	// of people for whom it reports that Teams rejected a notification.
 	told, missed int
@@ -296,6 +298,9 @@ func (f *fixture) program(_ context.Context, _, program string, args ...string) 
 			return nil, err
 		}
 		return nil, os.WriteFile(key+".pub", []byte("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq belvedere\n"), 0o644)
+	}
+	if f.copying != nil {
+		f.copying()
 	}
 	if f.copyFails != nil {
 		return []byte("Connection refused\n"), f.copyFails

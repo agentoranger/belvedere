@@ -130,14 +130,7 @@ func (h *Handler) expectedData(r *http.Request, user store.User) (expectedPage, 
 // action's result.
 func (h *Handler) showExpected(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, fill func(*expectedPage)) {
 	page, err := h.expectedData(r, user)
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	if fill != nil {
-		fill(&page)
-	}
-	h.reply(w, r, code, "expected", user, page, said)
+	reloaded(h, w, r, user, code, "expected", said, page, err, fill)
 }
 
 func (h *Handler) expected(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -220,7 +213,6 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		}
 	}
 	if problem != "" {
-		declined(r, problem)
 		h.showExpected(w, r, user, http.StatusBadRequest, problem, func(p *expectedPage) { p.Form = form })
 		return
 	}

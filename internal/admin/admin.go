@@ -541,13 +541,36 @@ func declined(r *http.Request, problem string) {
 	web.Note(r.Context(), slog.String("refused", problem))
 }
 
+// respond writes a page as the response to an action whose result is the
+// service's own statement: what was done, or why the service refused. A
+// refusal is a status code from 400 to 499, and respond logs its reason, so
+// every page's refusals are logged in this one place. A notice that quotes
+// another system goes through reply and stays out of the log.
+func (h *Handler) respond(w http.ResponseWriter, r *http.Request, code int, name string, user store.User, page any, said string) {
+	if code >= http.StatusBadRequest && code < http.StatusInternalServerError {
+		declined(r, said)
+	}
+	h.reply(w, r, code, name, user, page, said)
+}
+
 // reject answers a form that the service's own validation rejected: it
 // logs the reason and shows the page again with the reason as its notice.
-// A page that rebuilds itself through a helper of its own, or that answers
-// with another status code, calls declined and then that helper.
 func (h *Handler) reject(w http.ResponseWriter, r *http.Request, name string, user store.User, page any, problem string) {
-	declined(r, problem)
-	h.reply(w, r, http.StatusBadRequest, name, user, page, problem)
+	h.respond(w, r, http.StatusBadRequest, name, user, page, problem)
+}
+
+// reloaded responds to an action with its page as loaded after the action,
+// and the action's result. err is the error of loading the page, and fill
+// returns to the page what a rejected form submitted.
+func reloaded[P any](h *Handler, w http.ResponseWriter, r *http.Request, user store.User, code int, name, said string, page P, err error, fill func(*P)) {
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	if fill != nil {
+		fill(&page)
+	}
+	h.respond(w, r, code, name, user, page, said)
 }
 
 // show writes a whole page or, when the template fails, none of it.

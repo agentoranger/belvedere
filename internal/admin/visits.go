@@ -239,7 +239,7 @@ func (h *Handler) showRecord(w http.ResponseWriter, r *http.Request, user store.
 		}
 		page.Events = append(page.Events, row)
 	}
-	h.reply(w, r, code, "record", user, page, said)
+	h.respond(w, r, code, "record", user, page, said)
 }
 
 // checkOut closes an open visit for a guest who left without checking out

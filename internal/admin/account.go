@@ -209,9 +209,7 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 		h.fail(w, r, err)
 		return
 	}
-	if problem != "" {
-		web.Note(ctx, slog.String("refused", problem))
-	} else {
+	if problem == "" {
 		h.raiseDefaultPassword(r)
 	}
 	// The page shows the account as it is after the change, with the same
@@ -231,7 +229,7 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 	if problem != "" {
 		code, said = http.StatusBadRequest, problem
 	}
-	h.reply(w, r, code, "account", user, page, said)
+	h.respond(w, r, code, "account", user, page, said)
 }
 
 // raiseDefaultPassword updates the default_password alert to match the

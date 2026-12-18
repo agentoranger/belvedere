@@ -130,7 +130,7 @@ func (h *Handler) runBackup(w http.ResponseWriter, r *http.Request, user store.U
 	h.alerts.Set(web.BackupFailed, h.backup.Failed())
 	switch {
 	case errors.Is(err, backup.ErrRunning):
-		h.reply(w, r, http.StatusConflict, "backup", user, h.backupData(r), "A backup is already in progress.")
+		h.respond(w, r, http.StatusConflict, "backup", user, h.backupData(r), "A backup is already in progress.")
 	case err != nil:
 		web.Note(r.Context(), slog.String("error", err.Error()))
 		h.reply(w, r, http.StatusInternalServerError, "backup", user, h.backupData(r), "Failed to complete the backup. Details are displayed under Last Backup.")
@@ -188,8 +188,7 @@ func (h *Handler) restore(w http.ResponseWriter, r *http.Request, user store.Use
 		h.reject(w, r, "backup", user, h.backupData(r), "Select a snapshot file to restore.")
 	case err != nil:
 		code, problem := uploadProblem(err)
-		declined(r, problem)
-		h.reply(w, r, code, "backup", user, h.backupData(r), problem)
+		h.respond(w, r, code, "backup", user, h.backupData(r), problem)
 	case !h.confirmed(r, form.fields["confirm"]):
 		h.reject(w, r, "backup", user, h.backupData(r), "Failed to restore the database: the confirmation does not match. Type "+h.hostName(r)+" to confirm.")
 	default:
@@ -216,15 +215,11 @@ func (h *Handler) replaced(w http.ResponseWriter, r *http.Request, user store.Us
 	var tooLarge *http.MaxBytesError
 	switch {
 	case errors.As(err, &refused):
-		problem := "Failed to " + kind + " the database: " + string(refused)
-		declined(r, problem)
-		h.reply(w, r, http.StatusUnprocessableEntity, "backup", user, h.backupData(r), problem)
+		h.respond(w, r, http.StatusUnprocessableEntity, "backup", user, h.backupData(r), "Failed to "+kind+" the database: "+string(refused))
 	case errors.As(err, &tooLarge):
-		problem := "Failed to " + kind + " the database: the file exceeds the maximum size of 64 MB."
-		declined(r, problem)
-		h.reply(w, r, http.StatusRequestEntityTooLarge, "backup", user, h.backupData(r), problem)
+		h.respond(w, r, http.StatusRequestEntityTooLarge, "backup", user, h.backupData(r), "Failed to "+kind+" the database: the file exceeds the maximum size of 64 MB.")
 	case errors.Is(err, store.ErrPending):
-		h.reply(w, r, http.StatusConflict, "backup", user, h.backupData(r), "A restore or reset is already pending.")
+		h.respond(w, r, http.StatusConflict, "backup", user, h.backupData(r), "A restore or reset is already pending.")
 	case err != nil:
 		h.fail(w, r, err)
 	default:

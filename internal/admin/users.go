@@ -162,19 +162,9 @@ func (h *Handler) users(w http.ResponseWriter, r *http.Request, user store.User)
 // usersAnswer responds to a change with the updated Users page and the
 // change's result.
 func (h *Handler) usersAnswer(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, edit func(*usersPage)) {
-	page, err := h.usersData(r, user)
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	if code >= http.StatusBadRequest {
-		web.Note(r.Context(), slog.String("refused", said))
-	}
-	if edit != nil {
-		edit(&page)
-	}
 	h.raiseDefaultPassword(r)
-	h.reply(w, r, code, "users", user, page, said)
+	page, err := h.usersData(r, user)
+	reloaded(h, w, r, user, code, "users", said, page, err, edit)
 }
 
 // givenPassword checks and hashes a password that an Administrator assigns
