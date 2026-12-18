@@ -18,6 +18,17 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
+// MaxSites is the largest number of sites an installation can have.
+const MaxSites = 50
+
+// Input limits. The pages' maxlength attributes repeat the lengths.
+const (
+	maxName      = 60
+	maxRetention = 36500
+	maxWelcome   = 200
+	maxHeading   = 80
+)
+
 // change runs one write under the lock and then reloads the settings.
 func (l *Live) change(ctx context.Context, write func() error) error {
 	l.mu.Lock()
@@ -28,9 +39,9 @@ func (l *Live) change(ctx context.Context, write func() error) error {
 	return l.reload(ctx)
 }
 
-// ValidCode reports whether a site code is 2 to 8 capital letters or
+// validCode reports whether a site code is 2 to 8 capital letters or
 // digits, so that it is safe wherever it is shown or sent.
-func ValidCode(code string) bool {
+func validCode(code string) bool {
 	if len(code) < 2 || len(code) > 8 {
 		return false
 	}
@@ -75,8 +86,8 @@ func line(what, text string, most int) (string, error) {
 // parseRetention reads a retention period: a whole number of days.
 func parseRetention(text string) (string, error) {
 	days, err := strconv.Atoi(text)
-	if err != nil || days < 1 || days > MaxRetention {
-		return "", Problem(fmt.Sprintf("Retention period must be a whole number of days from 1 to %d.", MaxRetention))
+	if err != nil || days < 1 || days > maxRetention {
+		return "", Problem(fmt.Sprintf("Retention period must be a whole number of days from 1 to %d.", maxRetention))
 	}
 	return strconv.Itoa(days), nil
 }
@@ -86,10 +97,10 @@ func parseRetention(text string) (string, error) {
 // changes, because the record refers to it.
 func (l *Live) SaveSite(ctx context.Context, code, name, zone, desk string) error {
 	code, zone, desk = strings.TrimSpace(code), strings.TrimSpace(zone), strings.TrimSpace(desk)
-	if !ValidCode(code) {
+	if !validCode(code) {
 		return Problem("Site code must be 2 to 8 uppercase letters or digits, for example HQ.")
 	}
-	name, err := line("Site name", name, MaxName)
+	name, err := line("Site name", name, maxName)
 	if err != nil {
 		return err
 	}
@@ -111,10 +122,12 @@ func (l *Live) SaveSite(ctx context.Context, code, name, zone, desk string) erro
 		}
 		desk = address
 	}
-	if _, known := l.Get().Site(code); !known && len(l.Get().Sites) >= MaxSites {
-		return Problem(fmt.Sprintf("Maximum number of sites (%d) reached.", MaxSites))
-	}
 	return l.change(ctx, func() error {
+		// The limit is tested here, under the lock, so that of two saves
+		// that arrive together the later one counts the earlier one's site.
+		if _, known := l.Get().Site(code); !known && len(l.Get().Sites) >= MaxSites {
+			return Problem(fmt.Sprintf("Maximum number of sites (%d) reached.", MaxSites))
+		}
 		return l.store.PutSite(ctx, store.Site{Code: code, Name: name, Zone: zone, DeskMail: desk})
 	})
 }
@@ -147,7 +160,7 @@ func (l *Live) RemoveSite(ctx context.Context, code string, now time.Time) error
 // SaveGeneral stores the organization's name, the public address and the
 // retention period, each as typed. An empty value clears the setting.
 func (l *Live) SaveGeneral(ctx context.Context, organization, address, retention string) error {
-	organization, err := line("Organization name", organization, MaxName)
+	organization, err := line("Organization name", organization, maxName)
 	if err != nil {
 		return err
 	}
@@ -216,13 +229,13 @@ func (l *Live) SaveMode(ctx context.Context, mode string) error {
 // SaveWelcome stores the line under the logo on the tablet's first screen.
 // An empty value removes the line.
 func (l *Live) SaveWelcome(ctx context.Context, text string) error {
-	return l.saveLine(ctx, keyWelcome, "Welcome message", text, MaxWelcome)
+	return l.saveLine(ctx, keyWelcome, "Welcome message", text, maxWelcome)
 }
 
 // SaveHeading stores the heading above the agreement on the tablet. An
 // empty value restores the default.
 func (l *Live) SaveHeading(ctx context.Context, text string) error {
-	return l.saveLine(ctx, keyHeading, "Heading", text, MaxHeading)
+	return l.saveLine(ctx, keyHeading, "Heading", text, maxHeading)
 }
 
 // saveLine stores one line of tablet text under its key.

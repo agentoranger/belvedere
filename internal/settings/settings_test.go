@@ -161,7 +161,7 @@ func TestInvalidSettingsReturnProblem(t *testing.T) {
 		"an empty time zone":                           live.SaveSite(ctx, "NYC", "", "", ""),
 		"the time zone Local":                          live.SaveSite(ctx, "NYC", "", "Local", ""),
 		"an unknown time zone":                         live.SaveSite(ctx, "NYC", "", "America/Gotham", ""),
-		"a site name longer than MaxName":              live.SaveSite(ctx, "NYC", strings.Repeat("n", MaxName+1), "UTC", ""),
+		"a site name longer than maxName":              live.SaveSite(ctx, "NYC", strings.Repeat("n", maxName+1), "UTC", ""),
 		"a site name with a control character":         live.SaveSite(ctx, "NYC", "New\aYork", "UTC", ""),
 		"a front desk address that is not ASCII":       live.SaveSite(ctx, "NYC", "", "UTC", "zo\u00eb@example.com"),
 		"an organization name that is not valid UTF-8": live.SaveGeneral(ctx, "Example\xff", "", ""),
@@ -204,6 +204,54 @@ func TestInvalidSettingsReturnProblem(t *testing.T) {
 	}
 }
 
+// The limit on the number of sites holds when two saves of new sites arrive
+// together. The limit is tested under the lock that puts the saves in an
+// order, so the later one sees the site of the earlier one.
+func TestSiteLimitHoldsForSavesThatArriveTogether(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	live, _ := load(t)
+	for i := range MaxSites - 1 {
+		if err := live.SaveSite(ctx, fmt.Sprintf("S%02d", i), "", "UTC", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := make(chan struct{})
+	saved := make(chan error)
+	for _, code := range []string{"LEFT", "RIGHT"} {
+		go func() {
+			<-start
+			saved <- live.SaveSite(ctx, code, "", "UTC", "")
+		}()
+	}
+	close(start)
+	refused := 0
+	for range 2 {
+		var problem Problem
+		if err := <-saved; errors.As(err, &problem) {
+			refused++
+		} else if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if refused != 1 || len(live.Get().Sites) != MaxSites {
+		t.Errorf("two saves of new sites that arrive together when one site is left: %d refused, %d sites; want 1 refused and MaxSites sites", refused, len(live.Get().Sites))
+	}
+}
+
+// The seeded list is a set of names. A name is in it only as a whole word,
+// so a name that is part of another is not taken for it.
+func TestSeededListHoldsWholeNames(t *testing.T) {
+	t.Parallel()
+	c := &Current{seeded: "sites retention"}
+	if c.ever("site") || c.ever("tent") || !c.ever("sites") || !c.ever("retention") {
+		t.Errorf("of the list %q, ever reports site %v, tent %v, sites %v and retention %v; want false, false, true and true", c.seeded, c.ever("site"), c.ever("tent"), c.ever("sites"), c.ever("retention"))
+	}
+	if got := c.everSet("site", "retention", "address"); got != "sites retention site address" {
+		t.Errorf("the list %q with site, retention and address added: %q, want \"sites retention site address\"", c.seeded, got)
+	}
+}
+
 // A site code is 2 to 8 capital letters or digits. A code one character
 // shorter or longer is rejected, and so is a character just outside the
 // letters or the digits.
@@ -217,27 +265,27 @@ func TestSiteCodeLimits(t *testing.T) {
 	} {
 		err := live.SaveSite(ctx, code, "", "UTC", "")
 		var problem Problem
-		if got := ValidCode(code); got != want || (err == nil) != want || err != nil && !errors.As(err, &problem) {
-			t.Errorf("the site code %q: ValidCode returned %v and SaveSite the error %v; want %v, and from SaveSite no error for a valid code and a Problem for any other", code, got, err, want)
+		if got := validCode(code); got != want || (err == nil) != want || err != nil && !errors.As(err, &problem) {
+			t.Errorf("the site code %q: validCode returned %v and SaveSite the error %v; want %v, and from SaveSite no error for a valid code and a Problem for any other", code, got, err, want)
 		}
 	}
 }
 
-// A retention period is 1 to MaxRetention days: both ends are accepted, and
+// A retention period is 1 to maxRetention days: both ends are accepted, and
 // the day below and the day above are rejected and change nothing.
 func TestRetentionPeriodLimits(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	live, _ := load(t)
-	for _, days := range []int{1, MaxRetention} {
+	for _, days := range []int{1, maxRetention} {
 		if err := live.SaveGeneral(ctx, "", "", fmt.Sprint(days)); err != nil || live.Get().RetentionDays() != days {
 			t.Errorf("SaveGeneral with a retention period of %d days: error %v, stored period %d days; want no error and %d days", days, err, live.Get().RetentionDays(), days)
 		}
 	}
-	for _, days := range []int{0, MaxRetention + 1} {
+	for _, days := range []int{0, maxRetention + 1} {
 		var problem Problem
-		if err := live.SaveGeneral(ctx, "", "", fmt.Sprint(days)); !errors.As(err, &problem) || live.Get().RetentionDays() != MaxRetention {
-			t.Errorf("SaveGeneral with a retention period of %d days: error %v, stored period %d days; want a Problem and the period unchanged at %d days", days, err, live.Get().RetentionDays(), MaxRetention)
+		if err := live.SaveGeneral(ctx, "", "", fmt.Sprint(days)); !errors.As(err, &problem) || live.Get().RetentionDays() != maxRetention {
+			t.Errorf("SaveGeneral with a retention period of %d days: error %v, stored period %d days; want a Problem and the period unchanged at %d days", days, err, live.Get().RetentionDays(), maxRetention)
 		}
 	}
 }
@@ -476,7 +524,7 @@ func TestSeedStoresValuesAndTheirRecordInOneWrite(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	db := storetest.Open(t, filepath.Join(t.TempDir(), "visitor.db"), store.Open)
-	long := strings.Repeat("x", MaxName+1)
+	long := strings.Repeat("x", maxName+1)
 	if err := db.PutSettings(ctx, map[string]string{keyOrganization: long}); err != nil {
 		t.Fatal(err)
 	}
@@ -535,8 +583,8 @@ func TestSaveHeadingNormalizesAndRestoresDefault(t *testing.T) {
 		t.Errorf("heading of a new installation: %q, want DefaultHeading", first.Heading)
 	}
 	var problem Problem
-	if err := live.SaveHeading(ctx, strings.Repeat("\u00e9", MaxHeading+1)); !errors.As(err, &problem) {
-		t.Errorf("SaveHeading with more than MaxHeading characters: error %v, want a Problem", err)
+	if err := live.SaveHeading(ctx, strings.Repeat("\u00e9", maxHeading+1)); !errors.As(err, &problem) {
+		t.Errorf("SaveHeading with more than maxHeading characters: error %v, want a Problem", err)
 	}
 	if err := live.SaveHeading(ctx, "  Site\taccess   agreement "); err != nil {
 		t.Fatal(err)
@@ -620,11 +668,11 @@ func TestWelcomeMediaAndBackgroundChangeLook(t *testing.T) {
 	if err := live.RemoveMedia(ctx, media.Background); err != nil || live.Get().Background != BackgroundNone {
 		t.Errorf("RemoveMedia for the background file: error %v, background %q; want no error and the background changed to BackgroundNone", err, live.Get().Background)
 	}
-	if err := live.SaveWelcome(ctx, strings.Repeat("é", MaxWelcome+1)); !errors.As(err, &problem) {
-		t.Errorf("SaveWelcome with more than MaxWelcome characters: error %v, want a Problem", err)
+	if err := live.SaveWelcome(ctx, strings.Repeat("é", maxWelcome+1)); !errors.As(err, &problem) {
+		t.Errorf("SaveWelcome with more than maxWelcome characters: error %v, want a Problem", err)
 	}
-	if err := live.SaveWelcome(ctx, strings.Repeat("é", MaxWelcome)); err != nil {
-		t.Errorf("SaveWelcome with exactly MaxWelcome characters: %v", err)
+	if err := live.SaveWelcome(ctx, strings.Repeat("é", maxWelcome)); err != nil {
+		t.Errorf("SaveWelcome with exactly maxWelcome characters: %v", err)
 	}
 	if err := live.PutMedia(ctx, media.Logo, strings.NewReader("words")); !errors.As(err, &problem) || live.Get().Media.Logo.URL() != "" {
 		t.Errorf("PutMedia with a logo file that is not an image: error %v, logo URL %q; want a Problem and no logo stored", err, live.Get().Media.Logo.URL())

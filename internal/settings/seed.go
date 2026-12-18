@@ -3,6 +3,7 @@ package settings
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -13,16 +14,17 @@ const (
 	everRetention = "retention"
 )
 
-// ever reports whether the named value was ever set.
+// ever reports whether the named value was ever set: whether the seeded
+// list, whose names are separated by spaces, holds the name.
 func (c *Current) ever(name string) bool {
-	return strings.Contains(c.seeded, name)
+	return slices.Contains(strings.Fields(c.seeded), name)
 }
 
 // everSet returns the seeded list with the given names added to it.
 func (c *Current) everSet(names ...string) string {
 	seeded := c.seeded
 	for _, name := range names {
-		if !strings.Contains(seeded, name) {
+		if !c.ever(name) {
 			seeded = strings.TrimSpace(seeded + " " + name)
 		}
 	}

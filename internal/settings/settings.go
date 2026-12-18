@@ -46,13 +46,8 @@ const (
 	keySeeded       = "seeded"
 )
 
-// Input limits, and defaults.
+// Defaults.
 const (
-	MaxSites        = 50
-	MaxName         = 60
-	MaxRetention    = 36500
-	MaxWelcome      = 200
-	MaxHeading      = 80
 	DefaultHeading  = "Our confidentiality agreement"
 	defaultBackdrop = "#1F2933"
 )
