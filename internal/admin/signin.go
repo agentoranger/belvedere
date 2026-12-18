@@ -52,7 +52,7 @@ func (h *Handler) tooMany(w http.ResponseWriter, r *http.Request, page loginPage
 // wrong, so that the page does not reveal which names are accounts.
 func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 	ctx, now := r.Context(), h.now()
-	name := strings.ToLower(strings.TrimSpace(r.PostFormValue("name")))
+	name := strings.ToLower(formValue(r, "name"))
 	// A name longer than any account name cannot match. It is replaced
 	// with the empty name, so all such attempts share one rate-limit count
 	// and none of these names is stored.

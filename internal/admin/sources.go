@@ -101,10 +101,10 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 	bePatient(w, r)
 	ctx := r.Context()
 	settings := auth.Settings{
-		RequireFactor: formValue(r, "factor") != "",
-		OIDC:          auth.OIDC{On: formValue(r, "oidc_on") != "", AdminGroup: formValue(r, "oidc_admins"), HostGroup: formValue(r, "oidc_hosts")},
+		RequireFactor: ticked(r, "factor"),
+		OIDC:          auth.OIDC{On: ticked(r, "oidc_on"), AdminGroup: formValue(r, "oidc_admins"), HostGroup: formValue(r, "oidc_hosts")},
 		LDAP: auth.LDAP{
-			On: formValue(r, "ldap_on") != "", Host: formValue(r, "ldap_host"), Secondary: formValue(r, "ldap_secondary"), Plain: formValue(r, "ldap_security") == "plain",
+			On: ticked(r, "ldap_on"), Host: formValue(r, "ldap_host"), Secondary: formValue(r, "ldap_secondary"), Plain: formValue(r, "ldap_security") == "plain",
 			CA: formValue(r, "ldap_ca"), BindDN: formValue(r, "ldap_bind"), BaseDN: formValue(r, "ldap_base"),
 			AdminGroup: formValue(r, "ldap_admins"), HostGroup: formValue(r, "ldap_hosts"),
 		},

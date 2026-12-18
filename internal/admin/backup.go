@@ -110,7 +110,7 @@ func (h *Handler) saveBackup(w http.ResponseWriter, r *http.Request, user store.
 	}
 	web.Note(r.Context(), slog.String("schedule", settings.Schedule), slog.String("destination", settings.Destination))
 
-	err := h.backup.Save(r.Context(), settings, r.PostFormValue("smb_password"), r.PostFormValue("forget") != "")
+	err := h.backup.Save(r.Context(), settings, r.PostFormValue("smb_password"), ticked(r, "forget"))
 	if unsaved[backup.Problem](h, w, r, user, err, func() content {
 		page := h.backupData(r)
 		page.Settings = settings

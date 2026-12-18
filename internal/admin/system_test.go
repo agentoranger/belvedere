@@ -815,3 +815,20 @@ func TestCertificateNoticeAndPageNameTheSameDay(t *testing.T) {
 		t.Errorf("importing a certificate that has expired: status %d, body %s; want 422 and %q", w.Code, w.Body, want)
 	}
 }
+
+// A browser sends a checkbox only when it is ticked, so a box is on
+// whatever value its form gives it, on the pages of the root job as on
+// every other page.
+func TestATickedBoxIsOnWhateverItsValue(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	w := f.request("POST", "/admin/updates", session, url.Values{"automatic": {"1"}, "hour": {"23"}, "delay": {"0"}, "day": {"sat"}})
+	if got := f.system.Request().Updates; w.Code != http.StatusOK || !got.Automatic {
+		t.Errorf("saving a schedule whose box has the value 1: status %d, schedule %+v, want 200 and automatic updates on", w.Code, got)
+	}
+	w = f.request("POST", "/admin/web", session, url.Values{"tls": {"1.3"}, "group": {"x25519"}, "http3": {"1"}, "restrict": {"1"}, "names": {"visitor.example.com"}})
+	if got := f.system.Request().Web; w.Code != http.StatusOK || !got.HTTP3 || !got.Restrict {
+		t.Errorf("saving web server settings whose boxes have the value 1: status %d, settings %+v, want 200, HTTP/3 on and the hostnames restricted", w.Code, got)
+	}
+}

@@ -208,6 +208,12 @@ func formValue(r *http.Request, name string) string {
 	return strings.TrimSpace(r.PostFormValue(name))
 }
 
+// ticked reports whether a form's checkbox is ticked. A browser sends a
+// box only when it is ticked, whatever its value.
+func ticked(r *http.Request, name string) bool {
+	return r.PostFormValue(name) != ""
+}
+
 // port returns a form's port field. An empty field is zero, which means
 // the default port for the connection. A value that is not a number, or
 // a typed zero, is -1, which validation rejects as out of range.
@@ -257,7 +263,7 @@ func (h *Handler) authorities(ca string) ([]trusted, string) {
 // number returns a form field as a number, or -1 if it is not a number.
 // No field here accepts -1.
 func number(r *http.Request, name string) int {
-	n, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue(name)))
+	n, err := strconv.Atoi(formValue(r, name))
 	if err != nil {
 		return -1
 	}

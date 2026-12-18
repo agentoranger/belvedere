@@ -74,7 +74,7 @@ func (h *Handler) saveAuditing(w http.ResponseWriter, r *http.Request, user stor
 	was := h.audit.Settings()
 	settings := audit.Settings{
 		Syslog:     audit.Syslog{Way: formValue(r, "syslog_way"), Host: formValue(r, "syslog_host"), CA: formValue(r, "syslog_ca")},
-		SharePoint: audit.SharePoint{On: r.PostFormValue("sharepoint") != "", Site: formValue(r, "sharepoint_site"), List: formValue(r, "sharepoint_list")},
+		SharePoint: audit.SharePoint{On: ticked(r, "sharepoint"), Site: formValue(r, "sharepoint_site"), List: formValue(r, "sharepoint_list")},
 	}
 	settings.Syslog.Port = port(r, "syslog_port")
 	web.Note(r.Context(), slog.String("auditing", "save"), slog.String("syslog", settings.Syslog.Way),

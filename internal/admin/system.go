@@ -119,11 +119,11 @@ func (h *Handler) webPage(w http.ResponseWriter, r *http.Request, user store.Use
 
 func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.User) {
 	wanted := system.Web{
-		TLS12: r.PostForm.Get("tls") == "1.2", HTTP3: r.PostForm.Get("http3") == "on", Restrict: r.PostForm.Get("restrict") == "on",
+		TLS12: r.PostFormValue("tls") == "1.2", HTTP3: ticked(r, "http3"), Restrict: ticked(r, "restrict"),
 		Groups: r.PostForm["group"], Suites: r.PostForm["suite"], Compress: r.PostForm["compress"],
 		Names: names(r),
 	}
-	if r.PostForm.Get("defaults") != "" {
+	if r.PostFormValue("defaults") != "" {
 		wanted = system.Defaults().Web
 	}
 	submitted := func() content { return h.webData(r, h.system.Look(), wanted) }
@@ -315,7 +315,7 @@ func (h *Handler) requestCertificate(w http.ResponseWriter, r *http.Request, use
 	if r.PostFormValue("key") == certs.KeyRSA {
 		kind = certs.KeyRSA
 	}
-	key, request, err := certs.Request(names(r), strings.TrimSpace(r.PostFormValue("organization")), kind)
+	key, request, err := certs.Request(names(r), formValue(r, "organization"), kind)
 	if err == nil {
 		err = h.system.SetPending(key, request)
 	}
@@ -498,7 +498,7 @@ func (h *Handler) updatesPage(w http.ResponseWriter, r *http.Request, user store
 }
 
 func (h *Handler) saveUpdates(w http.ResponseWriter, r *http.Request, user store.User) {
-	wanted := system.Updates{Automatic: r.PostForm.Get("automatic") == "on", Hour: number(r, "hour"), Delay: number(r, "delay"), Days: r.PostForm["day"]}
+	wanted := system.Updates{Automatic: ticked(r, "automatic"), Hour: number(r, "hour"), Delay: number(r, "delay"), Days: r.PostForm["day"]}
 	err := h.system.SaveUpdates(wanted)
 	if unsaved[certs.Problem](h, w, r, user, err, func() content { return h.updatesData(h.system.Look(), wanted) }) {
 		return

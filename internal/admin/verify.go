@@ -37,8 +37,8 @@ func (h *Handler) verifyPage(w http.ResponseWriter, r *http.Request, user store.
 // raises or clears the alert.
 func (h *Handler) verify(w http.ResponseWriter, r *http.Request, user store.User) {
 	page := verifyPage{
-		Seq:  strings.TrimSpace(r.PostFormValue("seq")),
-		Hash: strings.ToLower(strings.TrimSpace(r.PostFormValue("hash"))),
+		Seq:  formValue(r, "seq"),
+		Hash: strings.ToLower(formValue(r, "hash")),
 	}
 	if page.Seq != "" || page.Hash != "" {
 		seq, err := strconv.ParseInt(page.Seq, 10, 64)

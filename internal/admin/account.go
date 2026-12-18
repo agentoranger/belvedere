@@ -113,7 +113,7 @@ func (h *Handler) confirm(r *http.Request, user store.User) (string, error) {
 		return "", nil
 	}
 	// The caller already rate-limits attempts per signed-in account.
-	name := strings.ToLower(strings.TrimSpace(r.PostFormValue("name")))
+	name := strings.ToLower(formValue(r, "name"))
 	id, err := h.sources.Directory(r.Context(), name, password, func(string) bool { return true })
 	switch {
 	case errors.Is(err, auth.ErrUnavailable):

@@ -74,7 +74,7 @@ func (h *Handler) sitesPage(w http.ResponseWriter, r *http.Request, user store.U
 // of a site that was removed since the page was loaded does not add the
 // site again, without the Host assignments and expected guests it had.
 func (h *Handler) saveSite(w http.ResponseWriter, r *http.Request, user store.User) {
-	code, name, zone := strings.ToUpper(strings.TrimSpace(r.PostFormValue("code"))), r.PostFormValue("name"), r.PostFormValue("zone")
+	code, name, zone := strings.ToUpper(formValue(r, "code")), r.PostFormValue("name"), r.PostFormValue("zone")
 	desk := r.PostFormValue("desk")
 	_, known := h.site(code)
 	adding := r.PostFormValue("add") != ""

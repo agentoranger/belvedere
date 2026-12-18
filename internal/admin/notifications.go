@@ -72,7 +72,7 @@ func (h *Handler) notificationsPage(w http.ResponseWriter, r *http.Request, user
 func (h *Handler) saveNotifications(w http.ResponseWriter, r *http.Request, user store.User) {
 	settings := email.Settings{
 		Way: formValue(r, "way"), From: formValue(r, "from"), Host: formValue(r, "smtp_host"), Security: formValue(r, "smtp_security"),
-		CA: formValue(r, "smtp_ca"), User: formValue(r, "smtp_user"), Alerts: formValue(r, "alerts"), Teams: formValue(r, "teams") != "",
+		CA: formValue(r, "smtp_ca"), User: formValue(r, "smtp_user"), Alerts: formValue(r, "alerts"), Teams: ticked(r, "teams"),
 	}
 	settings.Port = port(r, "smtp_port")
 	web.Note(r.Context(), slog.String("notifications", "save"), slog.String("email", settings.Way), slog.Bool("teams", settings.Teams),
@@ -97,7 +97,7 @@ func (h *Handler) saveNotifications(w http.ResponseWriter, r *http.Request, user
 func (h *Handler) testNotifications(w http.ResponseWriter, r *http.Request, user store.User) {
 	bePatient(w, r)
 	page := h.notificationsData(r.Context(), h.mail.Settings())
-	page.To = strings.TrimSpace(r.PostFormValue("to"))
+	page.To = formValue(r, "to")
 	web.Note(r.Context(), slog.String("notifications", "test message"))
 	err := h.mail.Send(r.Context(), page.To, email.Test())
 	if err != nil {

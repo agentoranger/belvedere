@@ -256,10 +256,10 @@ func (h *Handler) editUser(r *http.Request, self, u store.User) (problems, done 
 
 // createUser creates a local account.
 func (h *Handler) createUser(w http.ResponseWriter, r *http.Request, user store.User) {
-	signIn := strings.ToLower(strings.TrimSpace(r.PostFormValue("signin")))
+	signIn := strings.ToLower(formValue(r, "signin"))
 	name, clean := visit.Line(r.PostFormValue("name"))
 	role := r.PostFormValue("role")
-	typed := strings.TrimSpace(r.PostFormValue("mail"))
+	typed := formValue(r, "mail")
 	mail, addressed := visit.Email(typed)
 	back := func(p *usersPage) { p.SignIn, p.Name, p.Role, p.Mail = signIn, name, role, typed }
 	problem := ""
