@@ -949,7 +949,7 @@ func TestSearchByTextStartsAtOldestVisitWithDetails(t *testing.T) {
 			got = append(got, v.Detail.Name)
 		}
 		if err != nil || !slices.Equal(got, want) {
-			t.Errorf("Visits(%+v) while the oldest visit with details is %q: guests %q, error %v, want %q", filter, f.kept, got, err, want)
+			t.Errorf("Visits(%+v) while the oldest visit with details is %q: guests %q, error %v, want %q", filter, f.oldestDetail, got, err, want)
 		}
 	}
 	f.checkIn(t, 1, "Purged Guest", t0.Add(-4*day))
@@ -963,8 +963,8 @@ func TestSearchByTextStartsAtOldestVisitWithDetails(t *testing.T) {
 			t.Fatalf("Purge: purged %d, error %v, want %d and no error", purged, err, want)
 		}
 	}
-	if f.kept != formatTime(t0.Add(-2*day)) {
-		t.Fatalf("the stored time of the oldest kept check-in: %q, want the check-in of Oldest Guest", f.kept)
+	if f.oldestDetail != formatTime(t0.Add(-2*day)) {
+		t.Fatalf("the stored time of the oldest kept check-in: %q, want the check-in of Oldest Guest", f.oldestDetail)
 	}
 	find(Filter{Query: "guest", Limit: 501}, "Newest Guest", "Oldest Guest")
 	find(Filter{Query: "oldest"}, "Oldest Guest")
@@ -1100,8 +1100,8 @@ func TestPurgeTracksOldestKeptCheckIn(t *testing.T) {
 		if err != nil || purged != want {
 			t.Errorf("Purge: purged %d, error %v, want %d and no error", purged, err, want)
 		}
-		if f.kept != kept {
-			t.Errorf("the stored time of the oldest kept check-in after Purge: %q, want %q", f.kept, kept)
+		if f.oldestDetail != kept {
+			t.Errorf("the stored time of the oldest kept check-in after Purge: %q, want %q", f.oldestDetail, kept)
 		}
 	}
 	purge(t0.Add(-3*day), 0, "")
@@ -1111,8 +1111,8 @@ func TestPurgeTracksOldestKeptCheckIn(t *testing.T) {
 
 	// A check-in older than the remembered value lowers it.
 	f.checkIn(t, 3, "Older Guest", t0.Add(-4*day))
-	if f.kept != formatTime(t0.Add(-4*day)) {
-		t.Errorf("the stored time of the oldest kept check-in after an older check-in: %q, want the time of that check-in", f.kept)
+	if f.oldestDetail != formatTime(t0.Add(-4*day)) {
+		t.Errorf("the stored time of the oldest kept check-in after an older check-in: %q, want the time of that check-in", f.oldestDetail)
 	}
 	purge(t0.Add(-3*day), 1, formatTime(t0.Add(-4*day)))
 	purge(t0.Add(-3*day), 0, formatTime(t0.Add(-2*day)))

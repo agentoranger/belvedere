@@ -51,14 +51,14 @@ type Store struct {
 	staging sync.Mutex
 	// sweeping guards the state cached by the two per-minute jobs, which
 	// keeps each job cheap. swept records how far each site's visits were
-	// scanned for the midnight auto-close. kept is the check-in time of the
-	// oldest visit whose details the purge found; it is empty until the
-	// purge has run its query. arrived counts the check-ins, so that the
+	// scanned for the midnight auto-close. oldestDetail is the check-in time
+	// of the oldest visit whose details the purge found; it is empty until
+	// the purge has run its query. arrived counts the check-ins, so that the
 	// purge does not cache an answer that a check-in outran.
-	sweeping sync.Mutex
-	swept    map[string]swept
-	kept     string
-	arrived  int64
+	sweeping     sync.Mutex
+	swept        map[string]swept
+	oldestDetail string
+	arrived      int64
 	// owed is true while the write-ahead log may still contain details that
 	// a purge deleted: from the purge until a checkpoint empties the log. It
 	// starts true, because the service may have stopped between the two.
@@ -222,7 +222,7 @@ func (s *Store) migrate(ctx context.Context, list []migration, keepCopy bool) er
 	// An existing database, which may hold a record, is copied before its
 	// schema changes.
 	if keepCopy && have > 0 && have < len(list) {
-		if err := s.keep(ctx, beforeMigration); err != nil {
+		if err := s.safetyCopy(ctx, beforeMigration); err != nil {
 			return fmt.Errorf("copy the database before its migration: %w", err)
 		}
 	}

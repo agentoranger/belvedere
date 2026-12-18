@@ -152,8 +152,8 @@ func (s *Store) CheckIn(ctx context.Context, k Kiosk, d visit.Detail, ndaVersion
 		// the details in the meantime that its answer may lack this visit.
 		s.sweeping.Lock()
 		s.arrived++
-		if s.kept > at {
-			s.kept = at
+		if s.oldestDetail > at {
+			s.oldestDetail = at
 		}
 		s.sweeping.Unlock()
 	}
@@ -461,9 +461,9 @@ const oldestKept = `SELECT MIN(c.at) FROM visitor_detail d
 // relies on that as well (see visitsQuery).
 func (s *Store) due(ctx context.Context, before string) (bool, error) {
 	s.sweeping.Lock()
-	kept, arrived := s.kept, s.arrived
+	cached, arrived := s.oldestDetail, s.arrived
 	s.sweeping.Unlock()
-	if kept >= before {
+	if cached >= before {
 		return false, nil
 	}
 	var oldest sql.NullString
@@ -475,7 +475,7 @@ func (s *Store) due(ctx context.Context, before string) (bool, error) {
 	// than the answer and missing from it. Such an answer is not cached, and
 	// the next run reads again.
 	if s.arrived == arrived {
-		s.kept = oldest.String
+		s.oldestDetail = oldest.String
 	}
 	s.sweeping.Unlock()
 	return oldest.Valid && oldest.String < before, nil
@@ -654,18 +654,18 @@ func scanVisit(row scanner) (Visit, error) {
 // Visits searches the visits, the newest first.
 func (s *Store) Visits(ctx context.Context, f Filter) ([]Visit, error) {
 	s.sweeping.Lock()
-	kept := s.kept
+	oldest := s.oldestDetail
 	s.sweeping.Unlock()
-	query, args := visitsQuery(f, kept)
+	query, args := visitsQuery(f, oldest)
 	rows, err := s.read.QueryContext(ctx, query, args...)
 	return collect(rows, err, scanVisit)
 }
 
 // visitsQuery builds the SQL for a search separately from running it, so
-// that a test can inspect SQLite's query plan. kept is the purge's cached
+// that a test can inspect SQLite's query plan. oldest is the purge's cached
 // check-in time of the oldest visit that still has its details, or empty if
 // the purge has not read it.
-func visitsQuery(f Filter, kept string) (string, []any) {
+func visitsQuery(f Filter, oldest string) (string, []any) {
 	query := `SELECT ` + visitColumns + visitFrom
 	var args []any
 	var since string
@@ -677,8 +677,8 @@ func visitsQuery(f Filter, kept string) (string, []any) {
 	// search for a name that fewer visits match than a page holds reads
 	// every check-in of the record.
 	text := strings.TrimSpace(f.Query)
-	if text != "" && kept > since {
-		since = kept
+	if text != "" && oldest > since {
+		since = oldest
 	}
 	if since != "" {
 		query += " AND c.at >= ?"

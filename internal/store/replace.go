@@ -100,9 +100,9 @@ func unfinished(name string) string {
 	return name + ".new"
 }
 
-// keep writes a safety copy of the open database under the given name, in
-// place of an older copy of that name.
-func (s *Store) keep(ctx context.Context, name string) error {
+// safetyCopy writes a safety copy of the open database under the given
+// name, in place of an older copy of that name.
+func (s *Store) safetyCopy(ctx context.Context, name string) error {
 	fresh := unfinished(name)
 	if err := removeDatabase(s.dir, fresh); err != nil {
 		return err
@@ -112,9 +112,9 @@ func (s *Store) keep(ctx context.Context, name string) error {
 		err = s.dir.Rename(fresh, name)
 	}
 	if err != nil {
-		// SQLite leaves the file of a snapshot that failed. keep runs only
-		// when there is something to migrate, so no later start would
-		// remove it.
+		// SQLite leaves the file of a snapshot that failed. A start makes
+		// this copy only when there is something to migrate, so no later
+		// start would remove the file.
 		return errors.Join(err, removeDatabase(s.dir, fresh))
 	}
 	return nil

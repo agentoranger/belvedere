@@ -391,11 +391,11 @@ func TestPurgeDoesNotCacheAnAnswerThatACheckInOutran(t *testing.T) {
 	}
 	if list, err := f.Visits(ctx, Filter{Query: "earlier"}); err != nil || len(list) != 1 {
 		t.Errorf("a search for the guest who was checked in while the purge read, with %q cached as the oldest check-in: %d visits, error %v, want 1",
-			f.kept, len(list), err)
+			f.oldestDetail, len(list), err)
 	}
 	// The next run reads again, and caches what it reads.
-	if _, err := f.Purge(ctx, t0.Add(-2*day), t0); err != nil || f.kept != formatTime(t0.Add(-day)) {
-		t.Errorf("the stored time of the oldest kept check-in after the next Purge: %q, error %v, want the earlier guest's", f.kept, err)
+	if _, err := f.Purge(ctx, t0.Add(-2*day), t0); err != nil || f.oldestDetail != formatTime(t0.Add(-day)) {
+		t.Errorf("the stored time of the oldest kept check-in after the next Purge: %q, error %v, want the earlier guest's", f.oldestDetail, err)
 	}
 }
 
