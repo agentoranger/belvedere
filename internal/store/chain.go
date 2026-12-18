@@ -36,10 +36,12 @@ func scanEvent(row scanner) (visit.Event, error) {
 // readEvent reads an event and, for Verify, says what its row does not hold
 // in the form appendEvent writes it in, or nothing. The hash of an event is
 // computed from the values, so it is the same for every text of one instant,
-// whatever its offset or its fraction of a second. The queries compare the
-// text: a time rewritten in another form passes the hash and moves the visit
-// to another day in the check-out list, the midnight close, the purge and
-// a search by date.
+// whatever its offset or its fraction of a second, and the same for no
+// value, an empty text and a zero. The queries compare what is stored: a
+// time rewritten in another form passes the hash and moves the visit to
+// another day in the check-out list, the midnight close, the purge and a
+// search by date, and an event with an empty visit id counts as a change to
+// a visit.
 func readEvent(row scanner) (ev visit.Event, odd string, err error) {
 	var (
 		visitID, site, digest, head sql.NullString
@@ -60,8 +62,13 @@ func readEvent(row scanner) (ev visit.Event, odd string, err error) {
 	if ev.At, err = parseTime(at); err != nil {
 		return visit.Event{}, "", fmt.Errorf("event %d: %w", ev.Seq, err)
 	}
-	if at != formatTime(ev.At) {
+	empty := func(text sql.NullString) bool { return text.Valid && text.String == "" }
+	zero := func(number sql.NullInt64) bool { return number.Valid && number.Int64 == 0 }
+	switch {
+	case at != formatTime(ev.At):
 		odd = "the time is not in the form it was written in"
+	case empty(visitID) || empty(site) || empty(digest) || empty(head) || zero(kioskID) || zero(ndaVersion):
+		odd = "an empty text or a zero is stored where no value was written"
 	}
 	return ev, odd, nil
 }
@@ -246,11 +253,14 @@ func walk(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 	defer details.Close()
 	present := map[string]bool{}
 	for details.Next() {
-		d, err := scanDetail(details)
+		d, exact, err := scanDetail(details)
 		if err != nil {
 			return report, err
 		}
 		present[d.VisitID] = true
+		if !exact {
+			report.problem("Visit %s: guest details are not stored in the form they were written in", d.VisitID)
+		}
 		switch digest, ok := digests[d.VisitID]; {
 		case !ok:
 			report.problem("Visit %s: guest details present without a check-in event", d.VisitID)
@@ -291,24 +301,25 @@ func walk(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 	return report, nil
 }
 
-func scanDetail(row scanner) (visit.Detail, error) {
+// scanDetail reads a detail row for Verify. exact reports whether the row
+// holds the detail in the form CheckIn writes it in: the salt in lowercase
+// hex, and no value where the guest gave no email address. The digest is the
+// same for the salt in capital letters and for an empty address.
+func scanDetail(row scanner) (d visit.Detail, exact bool, err error) {
 	var (
-		d     visit.Detail
 		salt  string
 		email sql.NullString
 		us    int64
 	)
 	if err := row.Scan(&d.VisitID, &salt, &d.Name, &d.Company, &email, &d.Host, &d.Purpose, &us); err != nil {
-		return visit.Detail{}, err
+		return visit.Detail{}, false, err
 	}
-	raw, err := hex.DecodeString(salt)
-	if err != nil {
-		return visit.Detail{}, fmt.Errorf("visit %s: salt: %w", d.VisitID, err)
+	if d.Salt, err = hex.DecodeString(salt); err != nil {
+		return visit.Detail{}, false, fmt.Errorf("visit %s: salt: %w", d.VisitID, err)
 	}
-	d.Salt = raw
 	d.Email = email.String
 	d.USPerson = us == 1
-	return d, nil
+	return d, salt == hex.EncodeToString(d.Salt) && (!email.Valid || email.String != ""), nil
 }
 
 // collect reads every row of a query through scan. It takes the query's

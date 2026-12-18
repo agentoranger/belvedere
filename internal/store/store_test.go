@@ -506,6 +506,16 @@ func TestVerifyDetectsForcedEdits(t *testing.T) {
 			"event 2: the time is not in the form it was written in",
 		},
 		{
+			"detail row with an empty email address in place of none",
+			[]string{"DROP TRIGGER visitor_detail_no_update", "UPDATE visitor_detail SET email = '' WHERE visit_id = '" + id(1) + "'"},
+			"Visit " + id(1) + ": guest details are not stored in the form they were written in",
+		},
+		{
+			"detail row with its salt in capital letters",
+			[]string{"DROP TRIGGER visitor_detail_no_update", "UPDATE visitor_detail SET salt = upper(salt) WHERE visit_id = '" + id(1) + "'"},
+			"Visit " + id(1) + ": guest details are not stored in the form they were written in",
+		},
+		{
 			"detail row with an invalid salt",
 			[]string{"DROP TRIGGER visitor_detail_no_update", "UPDATE visitor_detail SET salt = 'salt' WHERE visit_id = '" + id(1) + "'"},
 			"Failed to read the visit log to the end",
@@ -526,12 +536,33 @@ func TestVerifyDetectsForcedEdits(t *testing.T) {
 			"NDA version 1: text missing despite a publish event",
 		},
 	}
+	// The service writes NULL where an event has no value, and the hash is the
+	// same for an empty text or a zero in its place. Event 1 is the publish
+	// event, which has no visit, site or kiosk, and event 5 the check-out,
+	// which has no NDA version, digest or replaced head.
+	for _, edited := range []string{
+		"visit_id = '' WHERE seq = 1", "site = '' WHERE seq = 1", "kiosk_id = 0 WHERE seq = 1",
+		"nda_version_id = 0 WHERE seq = 5", "detail_digest = '' WHERE seq = 5", "replaced_head = '' WHERE seq = 5",
+	} {
+		tests = append(tests, struct {
+			name       string
+			statements []string
+			want       string
+		}{
+			"event with an empty value in place of none: " + edited,
+			[]string{"DROP TRIGGER event_no_update", "UPDATE event SET " + edited},
+			"event " + edited[len(edited)-1:] + ": an empty text or a zero is stored where no value was written",
+		})
+	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := setup(t)
 			f.checkIn(t, 1, "Jane Doe", t0)
 			f.checkIn(t, 2, "Raj Patel", t0)
 			f.checkIn(t, 3, "Ana Silva", t0)
+			if err := f.CheckOut(t.Context(), f.kiosk, id(3), midnight, t0); err != nil {
+				t.Fatal(err)
+			}
 			if report := f.verify(t, nil); !report.OK() {
 				t.Fatalf("Verify before the edit reported problems: %+v", report.Problems)
 			}
