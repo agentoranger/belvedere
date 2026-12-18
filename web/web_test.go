@@ -676,3 +676,36 @@ func TestAHintIsNamedByItsField(t *testing.T) {
 		t.Errorf("found %d notes directly under a label in the staff templates, want at least 15: the test no longer recognizes them", found)
 	}
 }
+
+// The staff stylesheet has one scale of text sizes and weights, which its
+// first rule defines. Every other rule takes a step of it and names no size
+// or weight of its own: two sizes a fraction of a pixel apart, or a weight
+// that only some fonts have, cannot come back one rule at a time. A media
+// query states a width as a range, the one form the file uses.
+func TestStaffStylesheetTakesSizesAndWeightsFromItsScale(t *testing.T) {
+	t.Parallel()
+	step := map[string]string{"font-size": "var(--text", "font-weight": "var(--weight-", "font": "var(--text"}
+	steps, uses := 0, 0
+	for _, d := range declarations(t, "admin.css") {
+		if strings.Contains(d.within, "max-width") || strings.Contains(d.within, "min-width") {
+			t.Errorf("static/admin.css has the media query %q, want a width written as a range, such as (width <= 56rem)", d.within)
+		}
+		if d.within == "html" {
+			if strings.HasPrefix(d.property, "--text") || strings.HasPrefix(d.property, "--weight-") {
+				steps++
+			}
+			continue
+		}
+		prefix, sized := step[d.property]
+		if !sized || d.value == "inherit" {
+			continue
+		}
+		uses++
+		if !strings.HasPrefix(d.value, prefix) {
+			t.Errorf("static/admin.css sets %s: %s in %s, want a step of the scale that the html rule defines", d.property, d.value, d.within)
+		}
+	}
+	if steps < 9 || uses < 30 {
+		t.Errorf("static/admin.css defines %d steps of text size and weight and uses them %d times, want at least 9 and 30: the test no longer reads the scale", steps, uses)
+	}
+}

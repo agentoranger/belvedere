@@ -9,9 +9,37 @@
   box-sizing: border-box;
 }
 
-/* The text is 15 pixels at the browser's default font size, and follows a
-   reader who set a larger one. */
+/* The scale of the staff pages. Every text size, weight and gap between
+   blocks is one of these steps, and no rule names one of its own, so the
+   density of the pages is set here. The text is 15 pixels at the browser's
+   default font size, and follows a reader who set a larger one. The weights
+   are the three that every system font has. The sizes after the title's
+   have one use each: a figure on the Dashboard, a one-time code, the title
+   of the sign-in page in a wide and in a narrow window and its larger
+   text, a field that a phone does not zoom into, code in a line of text,
+   and a hash. */
 html {
+  --text-tiny: .75rem;
+  --text-small: .87rem;
+  --text-note: .93rem;
+  --text: 1rem;
+  --text-large: 1.05rem;
+  --text-title: 1.5rem;
+  --text-figure: 2rem;
+  --text-code-big: 2.4rem;
+  --text-door: clamp(2.1rem, 3vw, 2.6rem);
+  --text-door-large: 1.1rem;
+  --text-door-narrow: 2.25rem;
+  --text-touch: max(1rem, 16px);
+  --text-code: .9em;
+  --text-hash: .8em;
+  --weight-normal: 400;
+  --weight-strong: 600;
+  --weight-bold: 700;
+  --gap-cards: 1.1rem;
+  --gap-fields: .9rem;
+  --gap-items: .8rem;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
   font: 93.75%/1.5 system-ui, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
 }
 
@@ -33,13 +61,13 @@ fieldset {
 }
 
 h1 {
-  font-size: 1.5rem;
+  font-size: var(--text-title);
   line-height: 1.25;
   letter-spacing: -.01em;
 }
 
 h2 {
-  font-size: 1.05rem;
+  font-size: var(--text-large);
   line-height: 1.3;
 }
 
@@ -60,7 +88,7 @@ a {
 }
 
 code {
-  font: .9em/1.4 ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
+  font: var(--text-code)/1.4 var(--mono);
   overflow-wrap: anywhere;
 }
 
@@ -151,8 +179,8 @@ code {
     margin-block-start: .9rem;
     padding: .2rem .7rem;
     color: var(--muted);
-    font-size: .72rem;
-    font-weight: 600;
+    font-size: var(--text-tiny);
+    font-weight: var(--weight-strong);
     letter-spacing: .08em;
     text-transform: uppercase;
   }
@@ -171,7 +199,7 @@ code {
   color: var(--ink);
   background: none;
   font: inherit;
-  font-weight: 500;
+  font-weight: var(--weight-normal);
   text-align: start;
   text-decoration: none;
 }
@@ -188,7 +216,7 @@ code {
   &[aria-current] {
     color: var(--accent-strong);
     background: var(--accent-soft);
-    font-weight: 650;
+    font-weight: var(--weight-bold);
   }
 }
 
@@ -235,7 +263,7 @@ main,
   /* The single column is as wide as the page and no wider, whatever a card
      contains. */
   grid-template-columns: minmax(0, 1fr);
-  gap: 1.1rem;
+  gap: var(--gap-cards);
   max-inline-size: 112rem;
 }
 
@@ -245,11 +273,11 @@ main,
    form's Save button is below all of them. */
 .flow {
   columns: 2 28rem;
-  column-gap: 1.1rem;
+  column-gap: var(--gap-cards);
 
   & > .card {
     break-inside: avoid;
-    margin-block-end: 1.1rem;
+    margin-block-end: var(--gap-cards);
   }
 
   & > .card:last-child {
@@ -257,18 +285,26 @@ main,
   }
 }
 
-/* A page is made of cards. */
+/* A page is made of cards. A card, a tile of the Dashboard, a menu and the
+   dialog are one box: a surface with an edge and a shadow. */
+
+.card,
+.tile,
+.menu,
+dialog {
+  border: 1px solid var(--line);
+  border-radius: var(--corner);
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
 
 .card {
   display: grid;
-  gap: .9rem;
+  gap: var(--gap-fields);
   align-content: start;
   min-inline-size: 0;
   padding: 1.25rem 1.35rem;
-  border: 1px solid var(--line);
-  border-radius: var(--corner);
-  background: var(--surface);
-  box-shadow: var(--shadow);
 }
 
 .card.narrow {
@@ -289,14 +325,14 @@ details.card {
   }
 
   &[open] > summary {
-    margin-block-end: .9rem;
+    margin-block-end: var(--gap-fields);
   }
 }
 
 .columns {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
-  gap: 1.1rem;
+  gap: var(--gap-cards);
   align-items: start;
 }
 
@@ -308,9 +344,12 @@ details.card {
 /* Help text: a note under a field or in a card, and the explanation under
    a choice. */
 .note,
-label.choice > small {
+label.choice > small,
+.guide span,
+.tree li,
+.door label small {
   color: var(--muted);
-  font-size: .93rem;
+  font-size: var(--text-note);
 }
 
 p.note,
@@ -358,7 +397,7 @@ label:not(.choice) + .note {
 .statement {
   border-color: var(--line);
   background: var(--surface);
-  font-weight: 600;
+  font-weight: var(--weight-strong);
 }
 
 /* The space under the layout's own notices, above the page. A notice inside
@@ -443,8 +482,8 @@ label {
   display: grid;
   gap: .3rem;
   color: var(--muted);
-  font-size: .87rem;
-  font-weight: 550;
+  font-size: var(--text-small);
+  font-weight: var(--weight-strong);
 }
 
 input,
@@ -460,8 +499,8 @@ textarea {
   color: var(--ink);
   background: var(--field);
   font: inherit;
-  font-size: 1rem;
-  font-weight: 400;
+  font-size: var(--text);
+  font-weight: var(--weight-normal);
 
   &:focus-visible {
     background-color: var(--surface);
@@ -522,8 +561,8 @@ label.choice {
   align-items: flex-start;
   gap: .15rem .55rem;
   color: var(--ink);
-  font-size: 1rem;
-  font-weight: 400;
+  font-size: var(--text);
+  font-weight: var(--weight-normal);
 
   /* A label longer than the line wraps beside the box, not under it. */
   &:not(:has(> small)) {
@@ -538,7 +577,7 @@ label.choice {
 
 fieldset {
   display: grid;
-  gap: .8rem;
+  gap: var(--gap-items);
   min-inline-size: 0;
   padding: 1rem 1.1rem;
   border: 1px solid var(--line);
@@ -547,12 +586,12 @@ fieldset {
 
 legend {
   padding-inline: .4rem;
-  font-weight: 650;
+  font-weight: var(--weight-bold);
 }
 
 .stack {
   display: grid;
-  gap: .9rem;
+  gap: var(--gap-fields);
   max-inline-size: 30rem;
 
   & > button {
@@ -579,15 +618,10 @@ legend {
   }
 }
 
-/* Choices with short labels, such as the days of a week, use narrower columns. */
-.fields.short {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.5rem), 1fr));
-}
-
 .fields {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
-  gap: .9rem;
+  gap: var(--gap-fields);
   align-items: end;
 
   & > button {
@@ -595,11 +629,16 @@ legend {
   }
 }
 
+/* Choices with short labels, such as the days of a week, use narrower columns. */
+.fields.short {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.5rem), 1fr));
+}
+
 /* A row of labeled fields with the button that submits them. */
 .filters {
   display: flex;
   flex-wrap: wrap;
-  gap: .9rem;
+  gap: var(--gap-fields);
   align-items: flex-end;
 
   & label {
@@ -629,7 +668,7 @@ button,
   color: var(--ink);
   background: var(--surface);
   font: inherit;
-  font-weight: 600;
+  font-weight: var(--weight-strong);
   text-decoration: none;
   cursor: pointer;
 
@@ -706,7 +745,7 @@ button.danger {
 .save {
   display: flex;
   flex-wrap: wrap;
-  gap: .8rem;
+  gap: var(--gap-items);
   align-items: center;
 }
 
@@ -749,8 +788,8 @@ td {
 
 th {
   color: var(--muted);
-  font-size: .78rem;
-  font-weight: 600;
+  font-size: var(--text-tiny);
+  font-weight: var(--weight-strong);
   letter-spacing: .05em;
   text-transform: uppercase;
 }
@@ -763,7 +802,7 @@ td.text {
 /* A hash or a fingerprint is the longest value in a row, and its Copy button
    stays beside it. */
 :is(td.text, dd:has(> [data-copy])) code {
-  font-size: .8em;
+  font-size: var(--text-hash);
 }
 
 tbody tr:last-child td {
@@ -799,6 +838,7 @@ td small {
    them. */
 .facts span {
   display: inline-block;
+  white-space: nowrap;
 
   &:not(:last-child)::after {
     margin-inline: .45em;
@@ -833,10 +873,6 @@ td small {
    only between two details, and the last column's buttons are aligned to
    its end edge. */
 .users {
-  & .facts span {
-    white-space: nowrap;
-  }
-
   & td > select {
     inline-size: auto;
     min-inline-size: 8.5rem;
@@ -878,8 +914,8 @@ td small {
   border-radius: 1rem;
   color: var(--accent-strong);
   background: var(--accent-soft);
-  font-size: .75rem;
-  font-weight: 650;
+  font-size: var(--text-tiny);
+  font-weight: var(--weight-bold);
   white-space: nowrap;
 
   &.off {
@@ -903,7 +939,7 @@ td:has(> .pick, .opens) {
   min-inline-size: 7.5rem;
   border-color: var(--edge);
   background: var(--field);
-  font-weight: 400;
+  font-weight: var(--weight-normal);
 
   &::after {
     margin-block-start: .3em;
@@ -923,7 +959,7 @@ td:has(> .pick, .opens) {
 
     & span::after {
       color: var(--accent-strong);
-      font-weight: 600;
+      font-weight: var(--weight-strong);
       content: " (changed)";
     }
   }
@@ -945,11 +981,7 @@ td > select:has(option:checked:not([selected])) {
   margin: .25rem 0;
   padding: .7rem .9rem;
   overflow-y: auto;
-  border: 1px solid var(--line);
   border-radius: var(--corner-small);
-  color: var(--ink);
-  background: var(--surface);
-  box-shadow: var(--shadow);
 
   &:popover-open {
     display: grid;
@@ -983,7 +1015,7 @@ dd {
 .tiles {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
-  gap: 1.1rem;
+  gap: var(--gap-cards);
 }
 
 .tile {
@@ -992,11 +1024,6 @@ dd {
   gap: 0 1rem;
   align-items: center;
   padding: 1.1rem 1.3rem;
-  border: 1px solid var(--line);
-  border-radius: var(--corner);
-  color: var(--ink);
-  background: var(--surface);
-  box-shadow: var(--shadow);
   text-decoration: none;
 
   & .icon {
@@ -1006,7 +1033,7 @@ dd {
   }
 
   & strong {
-    font-size: 2rem;
+    font-size: var(--text-figure);
     line-height: 1.1;
   }
 
@@ -1045,18 +1072,16 @@ dd {
   padding-inline-start: 1.5rem;
 
   & li::marker {
-    font-weight: 650;
+    font-weight: var(--weight-bold);
   }
 
   & span {
     display: block;
-    color: var(--muted);
-    font-size: .93rem;
   }
 
   & b {
     color: var(--ink);
-    font-weight: 600;
+    font-weight: var(--weight-strong);
   }
 }
 
@@ -1078,8 +1103,6 @@ dd {
     grid-template-columns: subgrid;
     grid-column: 1 / -1;
     padding: .12rem 0 .12rem 1.3rem;
-    color: var(--muted);
-    font-size: .93rem;
     white-space: nowrap;
 
     /* The branch line to a part, and the trunk line down to the next one. */
@@ -1145,7 +1168,7 @@ dd {
 
   & pre {
     margin: 0;
-    font: .87rem/1.55 ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
+    font: var(--text-small)/1.55 var(--mono);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
@@ -1157,13 +1180,13 @@ dd {
 }
 
 code.big {
-  font-size: 2.4rem;
-  font-weight: 700;
+  font-size: var(--text-code-big);
+  font-weight: var(--weight-bold);
   letter-spacing: .12em;
 }
 
 code.key {
-  font-size: 1.05rem;
+  font-size: var(--text-large);
   letter-spacing: .06em;
 }
 
@@ -1187,7 +1210,7 @@ code.key {
 .presets {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
-  gap: .8rem;
+  gap: var(--gap-items);
 
   & button {
     display: grid;
@@ -1265,14 +1288,14 @@ code.key {
 
   & hgroup p {
     color: var(--muted);
-    font-size: 1.1rem;
-    font-weight: 700;
+    font-size: var(--text-door-large);
+    font-weight: var(--weight-bold);
     overflow-wrap: anywhere;
   }
 
   & h1 {
     margin-block: .4rem .7rem;
-    font-size: clamp(2.1rem, 3vw, 2.6rem);
+    font-size: var(--text-door);
     line-height: 1.2;
     letter-spacing: -.035em;
     overflow-wrap: anywhere;
@@ -1292,13 +1315,11 @@ code.key {
   & label {
     gap: .45rem;
     color: var(--ink);
-    font-size: 1rem;
-    font-weight: 650;
+    font-size: var(--text);
+    font-weight: var(--weight-bold);
 
     & small {
-      color: var(--muted);
-      font-size: .93rem;
-      font-weight: 400;
+      font-weight: var(--weight-normal);
     }
   }
 
@@ -1308,20 +1329,20 @@ code.key {
   & input {
     block-size: 3.2rem;
     background: var(--surface);
-    font-size: max(1rem, 16px);
+    font-size: var(--text-touch);
   }
 
   & .stack > button,
   & .button.wide {
     justify-self: stretch;
     min-block-size: 3.3rem;
-    font-size: 1.1rem;
+    font-size: var(--text-door-large);
   }
 }
 
 .or {
   display: flex;
-  gap: .8rem;
+  gap: var(--gap-items);
   align-items: center;
   color: var(--muted);
 
@@ -1370,7 +1391,7 @@ code.key {
     }
 
     & h1 {
-      font-size: 2.25rem;
+      font-size: var(--text-door-narrow);
     }
   }
 
@@ -1381,7 +1402,7 @@ code.key {
 
 /* A narrow window: the navigation runs across the top. */
 
-@media (max-width: 56rem) {
+@media (width <= 56rem) {
   .app {
     display: block;
   }
@@ -1485,7 +1506,7 @@ code.key {
   :not(.actions) > & {
     min-block-size: 0;
     padding: .15rem .55rem;
-    font-size: .85rem;
+    font-size: var(--text-small);
     vertical-align: middle;
 
     & .icon {
@@ -1500,11 +1521,6 @@ code.key {
 dialog {
   max-inline-size: min(30rem, calc(100vw - 2rem));
   padding: 1.25rem 1.35rem;
-  border: 1px solid var(--line);
-  border-radius: var(--corner);
-  color: var(--ink);
-  background: var(--surface);
-  box-shadow: var(--shadow);
 
   &::backdrop {
     background: var(--scrim);
@@ -1512,7 +1528,7 @@ dialog {
 
   & form {
     display: grid;
-    gap: 1.1rem;
+    gap: var(--gap-cards);
   }
 
   & .actions {
