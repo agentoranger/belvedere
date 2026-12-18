@@ -16,7 +16,7 @@ The logo is a penguin in a bow tie who tips a top hat, beside the name in lower 
 
 The SVG files under `web/static` are the ones the binary embeds and serves. They hold shapes only: no script, no font, no reference to another file. The name and the line are drawn as outlines.
 
-The logo and the mark are the files as they were provided, with a line break at the end. The picture is the file as it was provided but for one thing: its ground, the first rectangle, reaches far past the drawing's edges. A browser lays a drawing in the middle of the box it is given and keeps its shape, so a page gives the picture a box of any shape and the room around the drawing is the picture's own blue, without the page naming a color. A new picture needs the same, or the half of the sign-in page it stands in shows the page's color around it. A test holds the file to it.
+The logo and the mark are the files as they were provided, with a line break at the end. The picture is the file as it was provided but for two things. It is written without the ids that the drawing does not refer to and with each element on one line, which draws the same in every pixel and is more than a third smaller. And its ground, the first rectangle, reaches far past the drawing's edges. A browser lays a drawing in the middle of the box it is given and keeps its shape, so a page gives the picture a box of any shape and the room around the drawing is the picture's own blue, without the page naming a color. A new picture needs the same, or the half of the sign-in page it stands in shows the page's color around it. A test holds the file to it.
 
 ## Light and dark
 
