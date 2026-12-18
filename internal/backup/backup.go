@@ -13,7 +13,7 @@
 // credentials are files in the backup folder of the data directory. They are
 // not in the database, so snapshots do not include them, and a restore or a
 // reset leaves them unchanged. Of this module, the package imports only
-// internal/atomicfile.
+// internal/atomicfile, and internal/web for the type of a rejected form.
 package backup
 
 import (
