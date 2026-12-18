@@ -13,15 +13,7 @@ LAB_BUILDER_MEMORY=8192
 # exist, with the working tree in /src and the toolchain installed.
 lab_builder() {
   [ -n "${LAB_TEMPLATE_DEBIAN:-}" ] || die "LAB_TEMPLATE_DEBIAN is not set in .env.lab"
-  builder_id=
-  for id in $(lab_list); do
-    case $(lab_note "$id") in
-    *role=builder*)
-      builder_id=$id
-      break
-      ;;
-    esac
-  done
+  builder_id=$(lab_find builder) || die 'cannot tell whether the lab has a builder, so none is created'
   if [ -z "$builder_id" ]; then
     builder_id=$(lab_create builder "$LAB_TEMPLATE_DEBIAN" "$LAB_BUILDER_MEMORY" 8 "$LAB_BUILDER_CORES")
   else

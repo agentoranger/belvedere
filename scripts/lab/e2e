@@ -75,9 +75,13 @@ cleanup() {
         # A container that is still being created has no tag yet, and
         # cannot be destroyed either: wait for its creation task first.
         (wait_task "$task") >/dev/null 2>&1 || true
-        if lab_owned "$id"; then
-          (lab_destroy "$id") || true
-        fi
+        left=0
+        lab_owned "$id" || left=$?
+        case $left in
+        0) (lab_destroy "$id") || true ;;
+        1) say "container $id of the $name story is not destroyed: it does not have the harness's tag" ;;
+        *) say "container $id of the $name story is not destroyed: its configuration cannot be read" ;;
+        esac
       } &
     done
     wait

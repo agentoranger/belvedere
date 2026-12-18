@@ -36,15 +36,7 @@ in_builder() {
 
 lab_init
 builder=$(lab_builder)
-kiosk_id=
-for id in $(lab_list); do
-  case $(lab_note "$id") in
-  *role=show*)
-    kiosk_id=$id
-    break
-    ;;
-  esac
-done
+kiosk_id=$(lab_find show) || die 'cannot tell whether the lab has a kept kiosk, so none is created'
 if [ -n "$kiosk_id" ] && [ "${1:-}" = --new ]; then
   (lab_destroy "$kiosk_id")
   kiosk_id=

@@ -166,9 +166,12 @@ in_range() {
 
 # lab_owned VMID: true only for a container inside the range that has the
 # harness's tag. Nothing is stopped, changed or destroyed without this check.
+# The status is 1 for a container that is not the harness's, and 2 for one
+# whose configuration cannot be read, about which nothing is known. The
+# configuration it read stays in owned_config.
 lab_owned() {
   in_range "$1" || return 1
-  owned_config=$(api GET "/nodes/$LAB_NODE/lxc/$1/config" 2>/dev/null) || return 1
+  owned_config=$(api GET "/nodes/$LAB_NODE/lxc/$1/config" 2>/dev/null) || return 2
   # Match the whole tag in the tag list, which Proxmox separates with
   # semicolons.
   case ";$(printf '%s' "$owned_config" | json_field tags);" in
@@ -177,20 +180,42 @@ lab_owned() {
   esac
 }
 
-# lab_list: prints the VMIDs of the harness's containers, one per line.
+# lab_list: prints each of the harness's containers on a line: its VMID, then
+# the description the harness gave it, "role=<role> created=<seconds since
+# 1970>". It fails when the node's list or a container in the range cannot
+# be read. A container left out for that reason would be taken for one that
+# does not exist, and the command that looked for it would create a second.
 lab_list() {
   list=$(api GET "/nodes/$LAB_NODE/lxc") || die "cannot list containers"
-  printf '%s' "$list" | grep -o '"vmid":"\{0,1\}[0-9]*' | grep -o '[0-9]*$' | while read -r id; do
-    if lab_owned "$id"; then
-      printf '%s\n' "$id"
-    fi
+  case $list in
+  *'"data":'*) ;;
+  *) die "the node's list of containers is not an answer of the API" ;;
+  esac
+  for list_id in $(printf '%s' "$list" | grep -o '"vmid":"\{0,1\}[0-9]*' | grep -o '[0-9]*$'); do
+    in_range "$list_id" || continue
+    list_owned=0
+    lab_owned "$list_id" || list_owned=$?
+    case $list_owned in
+    0) printf '%s %s\n' "$list_id" "$(printf '%s' "$owned_config" | json_field description)" ;;
+    1)
+      # A container gets its tag when its creation ends. One that is still
+      # being created may therefore be the harness's, requested by a command
+      # that was interrupted.
+      case $owned_config in
+      *'"lock":"create"'*) die "container $list_id is still being created: run the command again in a minute" ;;
+      esac
+      ;;
+    *) die "cannot read the configuration of container $list_id" ;;
+    esac
   done
 }
 
-# lab_note VMID: prints the description the harness gave a container, as
-# "role=<role> created=<seconds since 1970>".
-lab_note() {
-  api GET "/nodes/$LAB_NODE/lxc/$1/config" | json_field description
+# lab_find ROLE: prints the VMID of the harness's container with that role,
+# or nothing when it has none. It fails when lab_list does: its caller then
+# stops, and creates nothing.
+lab_find() {
+  find_all=$(lab_list) || return 1
+  printf '%s\n' "$find_all" | sed -n "s/^\([0-9]*\) .*role=$1.*/\1/p" | head -n 1
 }
 
 # lab_free_vmid: prints the first VMID in the range that no guest uses.
@@ -278,7 +303,7 @@ lab_create() {
 
 # lab_destroy VMID: stops and destroys one of the harness's own containers.
 lab_destroy() {
-  lab_owned "$1" || die "refusing to destroy $1: not a harness container"
+  lab_owned "$1" || die "refusing to destroy $1: it is not a harness container, or its configuration cannot be read"
   say "destroying container $1"
   if upid=$(api POST "/nodes/$LAB_NODE/lxc/$1/status/stop" 2>/dev/null); then
     wait_task "$(printf '%s' "$upid" | json_field data)"

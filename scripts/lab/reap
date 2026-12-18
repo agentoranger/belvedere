@@ -8,8 +8,9 @@ set -eu
 
 lab_init
 now=$(date +%s)
-for id in $(lab_list); do
-  created=$(lab_note "$id" | sed -n 's/.*created=\([0-9]*\).*/\1/p')
+harness=$(lab_list)
+for id in $(printf '%s\n' "$harness" | cut -d' ' -f1); do
+  created=$(printf '%s\n' "$harness" | sed -n "s/^$id .*created=\([0-9]*\).*/\1/p")
   if [ "${1:-}" = --all ] || [ -z "$created" ] || [ $((now - created)) -gt 86400 ]; then
     lab_destroy "$id"
   fi
