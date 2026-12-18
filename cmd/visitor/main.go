@@ -17,7 +17,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -502,12 +501,11 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 			return nil
 		}},
 		{Name: "read the outcome of the last update run", Run: func(context.Context, time.Time) error {
-			// The file holds one alert code per line, for the two alerts the
-			// update run can raise. A status file that cannot be read means
-			// the update was not healthy.
-			notes, err := desk.UpdateNotes()
-			alerts.Set(web.UpdateFailed, err != nil || slices.Contains(notes, web.UpdateFailed))
-			alerts.Set(web.CertificateExpiring, slices.Contains(notes, web.CertificateExpiring))
+			// An outcome that cannot be read means the update was not
+			// healthy.
+			outcome, err := desk.Outcome()
+			alerts.Set(web.UpdateFailed, err != nil || outcome.Failed)
+			alerts.Set(web.CertificateExpiring, outcome.Expiring)
 			return err
 		}},
 		{Name: "remove safety copies older than seven days", Run: func(_ context.Context, now time.Time) error {

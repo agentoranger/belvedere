@@ -302,22 +302,53 @@ func (d *Desk) Progress(state State, now time.Time) Progress {
 	return p
 }
 
-// UpdateNotes returns the notes of the last update run, one per line. No
-// file means that no run has finished yet. An error means the file cannot
-// be read, which a healthy update never leaves behind.
-func (d *Desk) UpdateNotes() ([]string, error) {
+// The update run writes its outcome as lines: the time it ended, in the
+// layout outcomeTime, then its notes, then the words that raise an alert,
+// each on a line of its own. A test holds the script to all three.
+const (
+	outcomeTime     = "2006-01-02 15:04:05 -0700"
+	outcomeFailed   = "update_failed"
+	outcomeExpiring = "certificate_expiring"
+)
+
+// Outcome is what the last update run left behind.
+type Outcome struct {
+	// Ended is when the run ended, or zero if the file names no time.
+	Ended time.Time
+	// Notes are the run's notes for a person, one per line.
+	Notes []string
+	// Failed reports a run that failed, and Expiring a certificate of the
+	// web server that expires within 30 days. Each raises an alert.
+	Failed, Expiring bool
+}
+
+// Outcome returns the outcome of the last update run. No file means that no
+// run has finished yet. An error means the file cannot be read, which a
+// healthy update never leaves behind.
+func (d *Desk) Outcome() (Outcome, error) {
+	var outcome Outcome
 	text, err := d.answer(UpdateFile)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return outcome, nil
 	}
 	if err != nil {
-		return nil, err
+		return outcome, err
 	}
-	var lines []string
 	for line := range strings.Lines(string(text)) {
-		if line = strings.TrimSpace(line); line != "" {
-			lines = append(lines, line)
+		switch line = strings.TrimSpace(line); line {
+		case "":
+		case outcomeFailed:
+			outcome.Failed = true
+		case outcomeExpiring:
+			outcome.Expiring = true
+		default:
+			outcome.Notes = append(outcome.Notes, line)
 		}
 	}
-	return lines, nil
+	if len(outcome.Notes) > 0 {
+		if at, err := time.Parse(outcomeTime, outcome.Notes[0]); err == nil {
+			outcome.Ended, outcome.Notes = at, outcome.Notes[1:]
+		}
+	}
+	return outcome, nil
 }

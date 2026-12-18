@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -220,8 +222,8 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 	if leaf, _ := desk.Served(); leaf != nil || desk.Status().Serial != 0 {
 		t.Error("Served returned a certificate, or Status a serial other than 0, before root wrote a response")
 	}
-	if notes, err := desk.UpdateNotes(); notes != nil || err != nil {
-		t.Errorf("UpdateNotes before any update run: notes %q, error %v; want neither", notes, err)
+	if outcome, err := desk.Outcome(); !reflect.DeepEqual(outcome, Outcome{}) || err != nil {
+		t.Errorf("Outcome before any update run: %+v, error %v; want the zero value and no error", outcome, err)
 	}
 
 	web := Defaults().Web
@@ -405,8 +407,25 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 	if leaf, chain := desk.Served(); leaf == nil || !leaf.Equal(bundle.Leaf) || len(chain) != 0 {
 		t.Error("Served did not return the certificate in root's file with an empty chain")
 	}
-	if notes, err := desk.UpdateNotes(); err != nil || len(notes) != 3 || notes[2] != "v0.4.0 is running." {
-		t.Errorf("UpdateNotes: notes %q, error %v; want 3 lines, the last \"v0.4.0 is running.\"", notes, err)
+	ended := time.Date(2026, 12, 10, 10, 11, 40, 0, time.UTC)
+	if outcome, err := desk.Outcome(); err != nil || !outcome.Ended.Equal(ended) || !slices.Equal(outcome.Notes, []string{"Built v0.4.0 in 35 seconds.", "v0.4.0 is running."}) || outcome.Failed || outcome.Expiring {
+		t.Errorf("Outcome: %+v, error %v; want the run ended at %v, its two notes and no alert", outcome, err, ended)
+	}
+	// What a run that failed leaves, and what a file without a time holds: a
+	// first line that is no time is a note like the others.
+	for text, want := range map[string]Outcome{
+		"2026-12-10 02:11:40 -0800\nFailed step: Building.\nupdate_failed\ncertificate_expiring\n": {Ended: ended, Notes: []string{"Failed step: Building."}, Failed: true, Expiring: true},
+		"v0.4.0 is running.\ncertificate_expiring\n":                                               {Notes: []string{"v0.4.0 is running."}, Expiring: true},
+		"update_failed\n": {Failed: true},
+		"The update_failed alert is raised by a line of its own.\n": {Notes: []string{"The update_failed alert is raised by a line of its own."}},
+	} {
+		if err := os.WriteFile(filepath.Join(answers, UpdateFile), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got, err := desk.Outcome()
+		if same := got.Ended.Equal(want.Ended); err != nil || !same || !slices.Equal(got.Notes, want.Notes) || got.Failed != want.Failed || got.Expiring != want.Expiring {
+			t.Errorf("Outcome for the file %q: %+v, error %v; want %+v", text, got, err, want)
+		}
 	}
 	// A notes file that is a symbolic link out of the folder is not
 	// followed and returns no notes; the caller gets a read error.
@@ -417,8 +436,8 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 	if err := errors.Join(os.Remove(filepath.Join(answers, UpdateFile)), os.Symlink(outside, filepath.Join(answers, UpdateFile))); err != nil {
 		t.Fatal(err)
 	}
-	if notes, err := desk.UpdateNotes(); err == nil || notes != nil {
-		t.Errorf("UpdateNotes for a symbolic link that leads out of the folder: notes %q, error %v; want no notes and an error", notes, err)
+	if outcome, err := desk.Outcome(); err == nil || !reflect.DeepEqual(outcome, Outcome{}) {
+		t.Errorf("Outcome for a symbolic link that leads out of the folder: %+v, error %v; want the zero value and an error", outcome, err)
 	}
 }
 
@@ -546,7 +565,11 @@ func TestUpdateScriptUsesServiceFileNamesAndEndLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{`exec >>"$state/` + OutputFile + `"`, `kind='Update'`, `kind='Update check'`,
-		`say "$kind $([ -n "$failed" ] && echo 'failed' || echo 'completed')"`, `>"$state/` + UpdateFile + `.new"`} {
+		`say "$kind $([ -n "$failed" ] && echo 'failed' || echo 'completed')"`, `>"$state/` + UpdateFile + `.new"`,
+		// The outcome's lines, as Outcome reads them: date's format is the
+		// layout outcomeTime in the words of strftime.
+		`date '+` + strings.NewReplacer("2006", "%Y", "01", "%m", "02", "%d", "15", "%H", "04", "%M", "05", "%S", "-0700", "%z").Replace(outcomeTime) + `'`,
+		`echo ` + outcomeFailed + `;`, `echo ` + outcomeExpiring + `;`} {
 		if !strings.Contains(string(script), want) {
 			t.Errorf("deploy/update/visitor-update does not contain %s", want)
 		}

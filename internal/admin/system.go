@@ -472,12 +472,15 @@ func (h *Handler) updatesData(state system.State, updates system.Updates) update
 	if named, ok := h.containerZone(status.Zone); ok {
 		zone = named
 	}
-	// Notes that cannot be read raise the update alert, and the page shows
-	// none.
-	notes, _ := h.system.UpdateNotes()
+	// An outcome that cannot be read raises the update alert, and the page
+	// shows none.
+	outcome, _ := h.system.Outcome()
 	page := updatesPage{
 		Version: h.version, Updates: updates, Days: choices(system.Days, updates.Days), Zone: zone.String(),
-		Notes: notes, Answer: h.answer(state),
+		Notes: outcome.Notes, Failed: outcome.Failed, Answer: h.answer(state),
+	}
+	if !outcome.Ended.IsZero() {
+		page.Ended = outcome.Ended.In(zone).Format(timeLayout)
 	}
 	for value, label := range hours {
 		page.Hours = append(page.Hours, numberChoice{Value: value, Label: label, On: value == updates.Hour})
@@ -504,16 +507,6 @@ func (h *Handler) updatesData(state system.State, updates system.Updates) update
 	}
 	progress := h.system.Progress(state, h.now())
 	page.Output, page.Busy, page.Starting = progress.Output, progress.Busy, progress.Starting
-	page.Failed = slices.Contains(page.Notes, web.UpdateFailed)
-	// The alert codes are for the service, not for people.
-	page.Notes = slices.DeleteFunc(page.Notes, func(line string) bool { return line == web.UpdateFailed || line == web.CertificateExpiring })
-	// The first note is the time the run ended. The page shows it in its
-	// own time format.
-	if len(page.Notes) > 0 {
-		if ended, err := time.Parse("2006-01-02 15:04:05 -0700", page.Notes[0]); err == nil {
-			page.Ended, page.Notes = ended.In(zone).Format(timeLayout), page.Notes[1:]
-		}
-	}
 	return page
 }
 

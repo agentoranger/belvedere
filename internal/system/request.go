@@ -312,7 +312,8 @@ const (
 	// ServedFile is a copy of the certificate the web server serves, without
 	// its key.
 	ServedFile = "certificate.pem"
-	// UpdateFile holds the notes of the last update run, one per line.
+	// UpdateFile holds the outcome of the last update run, which Outcome
+	// reads.
 	UpdateFile = "status"
 	// OutputFile holds the complete output of the running or the last update
 	// run, as it was written. The Updates page shows it while the run is in
