@@ -408,7 +408,15 @@ func samePerson(ctx context.Context, tx *sql.Tx, source, subject string, own int
 				continue
 			}
 			// An address that is also the user principal name was looked up
-			// as that already.
+			// as that already, and that answer is used again. This is right
+			// only in the order of the lookups above: of two lookups with
+			// the same column and value, the first has the shorter list in
+			// mine (asUPN before asMail), and a rung merges what its lookups
+			// find. The second lookup then finds only rows that the first
+			// was entitled to. In the other order the stricter answer would
+			// be stored: an everyday account whose user principal name is
+			// its address would match nobody while an administrative account
+			// has that address.
 			key := [2]string{look.column, look.value}
 			matches, done := asked[key]
 			if !done {

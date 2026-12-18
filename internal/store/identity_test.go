@@ -521,6 +521,39 @@ func TestEmailAddressLinksOnlyOneAccountOnEachSide(t *testing.T) {
 		}
 	})
 
+	// The everyday account's user principal name is also its address, and
+	// the administrative account of the same directory has that address too.
+	// The account in the other directory has the address and another user
+	// principal name. A sign-in brings no list, so nothing marks the address
+	// as shared: the everyday account still matches, because its user
+	// principal name is compared with the other accounts' user principal
+	// names only, and the administrative account does not.
+	for _, order := range [][]string{{"guid-pat", "guid-admin"}, {"guid-admin", "guid-pat"}} {
+		t.Run("a sign-in of the account whose user principal name is the address, "+order[0]+" first", func(t *testing.T) {
+			t.Parallel()
+			s := open(t)
+			syncList(t, s, SourceLDAP, map[string]Listed{"guid-admin": admin, "guid-pat": everyday})
+			// The sync of the other directory finds two stored accounts
+			// that have the address, and links neither.
+			syncList(t, s, SourceOIDC, map[string]Listed{"oid-pat": {Name: "Pat Host", Role: RoleHost, UPN: "pat.host@tenant.example.com", Mail: "pat@example.com"}})
+			if got := rows(t, s); got != "guid-admin guid-pat oid-pat" {
+				t.Fatalf("rows before the sign-ins: %s, want guid-admin guid-pat oid-pat", got)
+			}
+			// A sync marks the entries of its list, so each sign-in is given
+			// its account as the directory states it.
+			signIn := map[string]Listed{"guid-admin": admin, "guid-pat": everyday}
+			for _, subject := range order {
+				_, moved, err := s.SeeSourceUser(ctx, SourceLDAP, subject, signIn[subject], t0)
+				if linked := moved.Joined != 0; err != nil || linked != (subject == "guid-pat") {
+					t.Errorf("the sign-in of %s: moved %+v, error %v, want a row joined only for guid-pat", subject, moved, err)
+				}
+			}
+			if got := rows(t, s); got != "guid-admin guid-pat+oid-pat" {
+				t.Errorf("rows after both accounts signed in: %s, want guid-admin guid-pat+oid-pat", got)
+			}
+		})
+	}
+
 	t.Run("the user principal name decides before the address", func(t *testing.T) {
 		t.Parallel()
 		s := open(t)
