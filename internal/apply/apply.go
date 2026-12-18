@@ -84,9 +84,9 @@ var Production = Paths{
 	Group:       "caddy",
 }
 
-// Tools are the programs and the health check this run needs. The tests
+// toolset holds the programs and the health check this run needs. The tests
 // replace them.
-type Tools struct {
+type toolset struct {
 	// Run runs a program to completion and returns its output.
 	Run func(ctx context.Context, name string, args ...string) (string, error)
 	// Start starts a program without waiting for it.
@@ -96,8 +96,8 @@ type Tools struct {
 	Healthy func(ctx context.Context, host string) error
 }
 
-// System holds the real tools.
-var System = Tools{
+// real holds the programs and the health check of a container.
+var real = toolset{
 	Run: func(ctx context.Context, name string, args ...string) (string, error) {
 		command := exec.CommandContext(ctx, name, args...)
 		// If a service script leaves a child process holding its output
@@ -149,30 +149,61 @@ type state struct {
 	CaddyFile string `json:"caddy_file,omitempty"`
 }
 
-// The timings of the root job. Span is how long one start watches for
-// requests, Tick is the polling interval, and Patience is the timeout of one
+// The timings of the root job. span is how long one start watches for
+// requests, tick is the polling interval, and patience is the timeout of one
 // run. A run that fails restores the previous state and restarts the web
-// server with it, under a separate timeout (rollback). Limit is when the
+// server with it, under a separate timeout (rollback). limit is when the
 // process kills itself, because a hung run would keep holding the update
-// run's lock. Limit is later than the latest moment at which a run that
+// run's lock. limit is later than the latest moment at which a run that
 // started in the last second of the watch could still be restoring.
 const (
-	Span     = 57 * time.Second
-	Tick     = time.Second
-	Patience = 4 * time.Minute
+	span     = 57 * time.Second
+	tick     = time.Second
+	patience = 4 * time.Minute
 	rollback = time.Minute
-	Limit    = Span + Patience + rollback + 30*time.Second
+	limit    = span + patience + rollback + 30*time.Second
 )
 
-// Watch covers root's minute. It runs once when cron starts it, and again
+// Main is the root job: `visitor system`, as cron starts it, and
+// `visitor system watch`, the process that takes the minute. args are the
+// process's own, and the result is its exit code.
+func Main(args []string) int {
+	// Cron gives its jobs a short PATH that does not include the web server
+	// or the service manager.
+	os.Setenv("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+	if err := job(args, Production, real); err != nil {
+		fmt.Fprintln(os.Stderr, "visitor system:", err)
+		return 1
+	}
+	return 0
+}
+
+// job is one start of the root job. The process cron starts hands the minute
+// to a separate process and returns: cron does not start a job while its
+// previous start is still running, so a process that stayed for the whole
+// minute would let the job start only every other minute.
+func job(args []string, p Paths, tools toolset) error {
+	if len(args) == 2 {
+		return tools.Start(args[0], "system", "watch")
+	}
+	// The process has its own time limit, not only its programs: a run that
+	// hangs would keep the update run's lock.
+	time.AfterFunc(limit, func() {
+		fmt.Fprintln(os.Stderr, "visitor system: gave up after", limit)
+		os.Exit(1)
+	})
+	return watch(context.Background(), p, tools, span, tick, patience)
+}
+
+// watch covers root's minute. It runs once when cron starts it, and again
 // whenever the service makes a request, until the minute is nearly over and
 // cron starts the next one. An idle second costs only a check of two files.
 //
-// span, tick and patience are Span, Tick and Patience, or a test's values.
-// Only one process watches at a time: a start that finds another still
-// running, for example during a slow web server change, waits five ticks
-// for it and then leaves the minute to it.
-func Watch(ctx context.Context, p Paths, tools Tools, span, tick, patience time.Duration) error {
+// span, tick and patience are the constants of those names, or a test's
+// values. Only one process watches at a time: a start that finds another
+// still running, for example during a slow web server change, waits five
+// ticks for it and then leaves the minute to it.
+func watch(ctx context.Context, p Paths, tools toolset, span, tick, patience time.Duration) error {
 	only, err := os.OpenFile(p.Watch, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
@@ -196,8 +227,8 @@ func Watch(ctx context.Context, p Paths, tools Tools, span, tick, patience time.
 	for first := true; ; first = false {
 		if now := fingerprint(data); first || now != seen {
 			seen = now
-			run, cancel := context.WithTimeout(ctx, patience)
-			errs = append(errs, Run(run, p, tools, time.Now()))
+			limited, cancel := context.WithTimeout(ctx, patience)
+			errs = append(errs, run(limited, p, tools, time.Now()))
 			cancel()
 		}
 		if time.Since(start)+tick >= span {
@@ -223,13 +254,13 @@ func fingerprint(data *os.Root) string {
 	return b.String()
 }
 
-// Run performs one run: at most one web server change, at most one update
+// run performs one run: at most one web server change, at most one update
 // run started, and the status written. The steps must stay in this order:
 // load the previous run's state and the current request, change the web
 // server, copy the certificate for the service, start the update run (after
 // releasing the lock), ask a web server that was replaced for its version,
 // and finally write the state for the next run and the status for the pages.
-func Run(ctx context.Context, p Paths, tools Tools, now time.Time) error {
+func run(ctx context.Context, p Paths, tools toolset, now time.Time) error {
 	if err := os.MkdirAll(p.Web, 0o755); err != nil {
 		return err
 	}
@@ -267,7 +298,7 @@ func Run(ctx context.Context, p Paths, tools Tools, now time.Time) error {
 // upgrade changes it, and that replaces the program, so the program is
 // started when its file is not the one that was asked last, not in every
 // run.
-func (st *state) version(ctx context.Context, p Paths, tools Tools) {
+func (st *state) version(ctx context.Context, p Paths, tools toolset) {
 	file := ""
 	if info, err := os.Stat(p.Caddy); err == nil {
 		file = fmt.Sprintf("%d %d", info.Size(), info.ModTime().UnixNano())
@@ -308,7 +339,7 @@ func (st *state) remember(p Paths) error {
 // webServer is the web server step: it applies the request's choices and
 // any offered certificate. problem is the reason the request could not be
 // read, or empty.
-func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools Tools, request system.Request, asked bool, problem string, now time.Time) {
+func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools toolset, request system.Request, asked bool, problem string, now time.Time) {
 	unread := problem != ""
 	// The service writes an offered certificate first and then the request
 	// that announces it, and the offer names that request's serial. A run
@@ -351,7 +382,7 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools To
 // started, the error is returned so that this run's status reports it
 // (nobody reads this run's output), and the start is retried the next
 // minute. unread reports a request that could not be read.
-func (st *state) updateRun(p Paths, tools Tools, request system.Request, first, unread bool, now time.Time) (unstarted error) {
+func (st *state) updateRun(p Paths, tools toolset, request system.Request, first, unread bool, now time.Time) (unstarted error) {
 	// The saved serials never exceed the request's. A request file that was
 	// deleted, which is how to recover from choices that lock everyone out,
 	// counts from one again, and its Update now request is acted on.

@@ -64,32 +64,7 @@ func main() {
 	// The root job (internal/apply), which cron starts every minute. It is
 	// the only part of this binary that runs as root.
 	if len(os.Args) > 1 && os.Args[1] == "system" {
-		// Cron gives its jobs a short PATH that does not include the web
-		// server or the service manager.
-		os.Setenv("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
-		// The process cron starts hands the minute to a separate process and
-		// returns. Cron does not start a job while its previous start is
-		// still running, so a process that stays for the whole minute would
-		// let the job start only every other minute.
-		if len(os.Args) == 2 {
-			if err := apply.System.Start(os.Args[0], "system", "watch"); err != nil {
-				fmt.Fprintln(os.Stderr, "visitor system:", err)
-				os.Exit(1)
-			}
-			return
-		}
-		// The process has its own time limit, not only its programs: a run
-		// that hangs would keep the update run's lock.
-		time.AfterFunc(apply.Limit, func() {
-			fmt.Fprintln(os.Stderr, "visitor system: gave up after", apply.Limit)
-			os.Exit(1)
-		})
-		err := apply.Watch(context.Background(), apply.Production, apply.System, apply.Span, apply.Tick, apply.Patience)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "visitor system:", err)
-			os.Exit(1)
-		}
-		return
+		os.Exit(apply.Main(os.Args))
 	}
 	// Any other argument is an error, and so is running as root: either
 	// would take over the running service's socket and open its database a

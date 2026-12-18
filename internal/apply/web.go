@@ -25,7 +25,7 @@ import (
 // web applies the choices to the web server and, if offered reports a
 // certificate handed over with this request, installs it. On failure it
 // restores the previous state and returns the reason, worded for the page.
-func web(ctx context.Context, p Paths, data *os.Root, tools Tools, choices system.Web, offered bool, now time.Time) string {
+func web(ctx context.Context, p Paths, data *os.Root, tools toolset, choices system.Web, offered bool, now time.Time) string {
 	config := filepath.Join(p.Web, configFile)
 	wanted := choices.Caddyfile()
 
@@ -88,7 +88,7 @@ func web(ctx context.Context, p Paths, data *os.Root, tools Tools, choices syste
 // Caddy runs with the new files, and change returns the cause as down in
 // place of a problem: the caller words it once it knows whether Caddy
 // starts again with the previous files.
-func change(ctx context.Context, p Paths, tools Tools, choices system.Web, bundle *certs.Bundle) (problem string, down error) {
+func change(ctx context.Context, p Paths, tools toolset, choices system.Web, bundle *certs.Bundle) (problem string, down error) {
 	config := filepath.Join(p.Web, configFile)
 	err := errors.Join(put(config, []byte(choices.Caddyfile()), 0o644, ""), put(p.Options, []byte(options(p)), 0o644, ""))
 	if bundle != nil && err == nil {

@@ -74,8 +74,8 @@ func newBox(t *testing.T) *box {
 	return b
 }
 
-func (b *box) tools() Tools {
-	return Tools{
+func (b *box) tools() toolset {
+	return toolset{
 		Run: func(_ context.Context, name string, args ...string) (string, error) {
 			// The web server's program is recorded by its name, whatever
 			// folder the test has it in.
@@ -119,7 +119,7 @@ func (b *box) tools() Tools {
 func (b *box) run(now time.Time) string {
 	b.t.Helper()
 	b.ran = nil
-	if err := Run(context.Background(), b.paths, b.tools(), now); err != nil {
+	if err := run(context.Background(), b.paths, b.tools(), now); err != nil {
 		b.t.Fatal(err)
 	}
 	var ran []string
@@ -726,7 +726,7 @@ func TestUpdateRunStartFailureIsReportedInStatus(t *testing.T) {
 	}
 	tools := b.tools()
 	tools.Start = func(string, ...string) error { return errors.New("exec format error") }
-	if err := Run(context.Background(), b.paths, tools, noon.Add(time.Minute)); err == nil {
+	if err := run(context.Background(), b.paths, tools, noon.Add(time.Minute)); err == nil {
 		t.Error("Run returned no error although the update run could not be started")
 	}
 	if status := b.desk.Status(); status.Problem != "Failed to start the update: exec format error." {
@@ -734,6 +734,17 @@ func TestUpdateRunStartFailureIsReportedInStatus(t *testing.T) {
 	}
 	if ran := b.run(noon.Add(2 * time.Minute)); ran != "started visitor-update --now" || b.desk.Status().Problem != "" {
 		t.Errorf("the next run ran %q, status %+v; want \"started visitor-update --now\" and no problem", ran, b.desk.Status())
+	}
+}
+
+// Cron's start runs nothing itself: it starts the process that takes the
+// minute and returns, so that cron can start the next minute's.
+func TestCronStartHandsMinuteToWatchingProcess(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	err := job([]string{"/usr/local/bin/visitor", "system"}, b.paths, b.tools())
+	if ran := strings.Join(b.ran, "\n"); err != nil || ran != "started /usr/local/bin/visitor system watch" {
+		t.Errorf("cron's start ran %q and returned the error %v; want \"started /usr/local/bin/visitor system watch\" and no error", ran, err)
 	}
 }
 
@@ -753,7 +764,7 @@ func TestWatchRunsAgainOnNewRequest(t *testing.T) {
 	b.ran = nil
 	done := make(chan error, 1)
 	go func() {
-		done <- Watch(context.Background(), b.paths, b.tools(), 600*time.Millisecond, 5*time.Millisecond, time.Minute)
+		done <- watch(context.Background(), b.paths, b.tools(), 600*time.Millisecond, 5*time.Millisecond, time.Minute)
 	}()
 	time.Sleep(150 * time.Millisecond)
 	if err := b.desk.UpdateNow(); err != nil {
@@ -785,7 +796,7 @@ func TestWatchLeavesMinuteToWatcherThatIsStillRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	if err := Watch(context.Background(), b.paths, b.tools(), time.Minute, 10*time.Millisecond, time.Minute); err != nil {
+	if err := watch(context.Background(), b.paths, b.tools(), time.Minute, 10*time.Millisecond, time.Minute); err != nil {
 		t.Errorf("Watch beside a running watcher returned the error %v, want none", err)
 	}
 	if waited := time.Since(start); waited < 50*time.Millisecond || waited > 3*time.Second {
@@ -814,7 +825,7 @@ func TestWatchTakesOverFromWatcherThatEndsWithinWait(t *testing.T) {
 	tick := 200 * time.Millisecond
 	done := make(chan error, 1)
 	go func() {
-		done <- Watch(context.Background(), b.paths, b.tools(), tick, tick, time.Minute)
+		done <- watch(context.Background(), b.paths, b.tools(), tick, tick, time.Minute)
 	}()
 	time.Sleep(tick)
 	other.Close()
@@ -965,7 +976,7 @@ func TestZoneNameReadsLocaltimeLink(t *testing.T) {
 // partly restored.
 func TestLimitExceedsLatestRunAndRollback(t *testing.T) {
 	t.Parallel()
-	if latest := Span + Patience + rollback; Limit <= latest {
-		t.Errorf("Limit is %v, want more than Span + Patience + rollback, which is %v", Limit, latest)
+	if latest := span + patience + rollback; limit <= latest {
+		t.Errorf("limit is %v, want more than span + patience + rollback, which is %v", limit, latest)
 	}
 }
