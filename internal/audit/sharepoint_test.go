@@ -391,7 +391,7 @@ func (f *fixture) lines() int {
 // for the next start of the service.
 func (f *fixture) stored() time.Time {
 	f.t.Helper()
-	since, err := f.store.Follower("audit_sharepoint").Failing(f.t.Context())
+	since, err := f.store.Follower("audit_sharepoint").Resume(f.t.Context())
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -601,13 +601,13 @@ func TestSharePointAlertSurvivesRestart(t *testing.T) {
 	if !f.failing || f.stored().IsZero() || f.lines() != 3 {
 		t.Fatalf("after SharePoint rejected a second visit: failing %v, stored failure %v, log %s; want the alert, stored, and a third log line", f.failing, f.stored(), f.logs)
 	}
-	if err := f.store.Follower("audit_syslog").Fail(t.Context(), since); err != nil {
+	if err := f.store.Follower("audit_syslog").Fail(t.Context(), true, since); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.audit.Skip(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	away, err := f.store.Follower("audit_syslog").Failing(t.Context())
+	away, err := f.store.Follower("audit_syslog").Resume(t.Context())
 	if kept, _ := f.store.Kept(t.Context(), "audit_sharepoint"); err != nil || !away.IsZero() || !f.stored().IsZero() || kept != "" {
 		t.Errorf("after Skip: the list's position %q, its stored failure %v, the collector's stored failure %v, error %v; want nothing stored", kept, f.stored(), away, err)
 	}

@@ -100,7 +100,7 @@ type way struct {
 	// alert was raised. keys lists what else is stored for it. All of it is
 	// cleared while the channel is off.
 	name  string
-	state store.Follower
+	state *store.Follower
 	keys  []string
 	// failed is the alert code raised when the channel fails, and fault is
 	// the log key for the reason.
@@ -132,13 +132,10 @@ type way struct {
 	// per-minute runs in which the channel failed: a check-in or a save of
 	// the page starts a run too, and two of those can be seconds apart,
 	// within one timeout or one throttling answer. missed is true once the
-	// channel failed in the current run. stored reports whether the alert
-	// is stored as raised, and resumed is true once a delivery has read
-	// that.
-	minute          bool
-	misses          int
-	missed          bool
-	stored, resumed bool
+	// channel failed in the current run.
+	minute bool
+	misses int
+	missed bool
 }
 
 // notice is one notification, in the form for each channel.
@@ -283,7 +280,6 @@ func (s *Service) Skip(ctx context.Context) error {
 	errs := []error{s.forget(ctx, alertsKey, missedKey)}
 	for _, w := range s.ways {
 		// An alert that is raised now is stored again by the next delivery.
-		w.stored = false
 		errs = append(errs, w.state.Forget(ctx))
 	}
 	return errors.Join(errs...)
@@ -340,16 +336,8 @@ func (s *Service) deliver(ctx context.Context, now time.Time, minute bool) error
 		if !w.missed {
 			w.misses = 0
 		}
-		if raised := s.alerts.Raised(w.failed); w.on() && raised != w.stored {
-			since := time.Time{}
-			if raised {
-				since = now
-			}
-			if err := w.state.Fail(ctx, since); err != nil {
-				errs = append(errs, err)
-				continue
-			}
-			w.stored = raised
+		if w.on() {
+			errs = append(errs, w.state.Fail(ctx, s.alerts.Raised(w.failed), now))
 		}
 	}
 	return errors.Join(errs...)
@@ -363,21 +351,17 @@ func (s *Service) walk(ctx context.Context, w *way, now time.Time) (bool, error)
 	// While a channel is off, nothing is owed, then or later, and no state
 	// is stored: when turned on, it starts at the end.
 	if s.off(w) {
-		w.misses, w.stored, w.resumed = 0, false, true
+		w.misses = 0
 		return false, errors.Join(w.state.Forget(ctx), s.forget(ctx, w.keys...))
 	}
 	// A channel whose alert was raised when the service stopped has it
 	// raised again, until a message is sent through it.
-	if !w.resumed {
-		since, err := w.state.Failing(ctx)
-		if err != nil {
-			return false, err
-		}
-		if !since.IsZero() {
-			w.stored = true
-			s.alerts.Set(w.failed, true)
-		}
-		w.resumed = true
+	since, err := w.state.Resume(ctx)
+	if err != nil {
+		return false, err
+	}
+	if !since.IsZero() {
+		s.alerts.Set(w.failed, true)
 	}
 	head, err := s.store.Head(ctx)
 	if err != nil {

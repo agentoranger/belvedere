@@ -91,27 +91,30 @@ func TestPlaceIsStoredOnlyWhenItMoves(t *testing.T) {
 }
 
 // Since when a follower's destination has failed is stored beside its
-// position, read back as it was stored, and cleared with the position.
+// position, read back as it was stored by the follower of the next start,
+// and cleared with the position.
 func TestFollowerStoresSinceWhenItsDestinationFailed(t *testing.T) {
 	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
+	// stored returns what the follower of a new start reads for a key.
+	stored := func(key string) (time.Time, error) { return s.Follower(key).Resume(ctx) }
 	follower, other := s.Follower("notify_teams"), s.Follower("notify_mail")
-	if since, err := follower.Failing(ctx); err != nil || !since.IsZero() {
-		t.Errorf("Failing before anything is stored: %v, error %v; want the zero time", since, err)
+	if since, err := follower.Resume(ctx); err != nil || !since.IsZero() {
+		t.Errorf("Resume before anything is stored: %v, error %v; want the zero time", since, err)
 	}
 	if err := follower.Forget(ctx); err != nil {
 		t.Errorf("Forget with nothing stored: error %v, want none", err)
 	}
 	since := time.Date(2026, 12, 10, 15, 4, 5, 0, time.UTC)
-	if err := follower.Fail(ctx, since); err != nil {
+	if err := follower.Fail(ctx, true, since); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := follower.Failing(ctx); err != nil || !got.Equal(since) {
-		t.Errorf("Failing after Fail with %v: %v, error %v; want the same time", since, got, err)
+	if got, err := stored("notify_teams"); err != nil || !got.Equal(since) {
+		t.Errorf("Resume at the next start after Fail with %v: %v, error %v; want the same time", since, got, err)
 	}
-	if got, err := other.Failing(ctx); err != nil || !got.IsZero() {
-		t.Errorf("Failing of another follower: %v, error %v; want the zero time", got, err)
+	if got, err := other.Resume(ctx); err != nil || !got.IsZero() {
+		t.Errorf("Resume of another follower: %v, error %v; want the zero time", got, err)
 	}
 	// The position is stored under the follower's own key, and the failure
 	// under a second one.
@@ -125,21 +128,21 @@ func TestFollowerStoresSinceWhenItsDestinationFailed(t *testing.T) {
 	if all, err := s.Settings(ctx); err != nil || len(all) != 2 || all["notify_teams"] != "12" || all["notify_teams_failed"] != "2026-12-10T15:04:05Z" {
 		t.Errorf("the stored state of a failing follower at event 12: %v, error %v; want notify_teams 12 and notify_teams_failed 2026-12-10T15:04:05Z", all, err)
 	}
-	if err := follower.Fail(ctx, time.Time{}); err != nil {
+	if err := follower.Fail(ctx, false, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := follower.Failing(ctx); err != nil || !got.IsZero() {
-		t.Errorf("Failing after Fail with the zero time: %v, error %v; want the zero time", got, err)
+	if got, err := stored("notify_teams"); err != nil || !got.IsZero() {
+		t.Errorf("Resume at the next start after Fail for a destination that works: %v, error %v; want the zero time", got, err)
 	}
 	if all, err := s.Settings(ctx); err != nil || len(all) != 1 {
 		t.Errorf("the stored state after the destination works again: %v, error %v; want the position alone", all, err)
 	}
 
 	// Forget clears both and leaves every other setting.
-	if err := follower.Fail(ctx, since); err != nil {
+	if err := follower.Fail(ctx, true, since); err != nil {
 		t.Fatal(err)
 	}
-	if err := other.Fail(ctx, since); err != nil {
+	if err := other.Fail(ctx, true, since); err != nil {
 		t.Fatal(err)
 	}
 	if err := follower.Forget(ctx); err != nil {
@@ -160,15 +163,98 @@ func TestFollowerStoresSinceWhenItsDestinationFailed(t *testing.T) {
 	if err := s.Keep(ctx, "notify_teams_failed", "yes"); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := follower.Failing(ctx); err != nil || !got.IsZero() {
-		t.Errorf("Failing with a stored value that is not a time: %v, error %v; want the zero time and no error", got, err)
+	if got, err := stored("notify_teams"); err != nil || !got.IsZero() {
+		t.Errorf("Resume with a stored value that is not a time: %v, error %v; want the zero time and no error", got, err)
 	}
 	gone, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := follower.Failing(gone); err == nil {
-		t.Error("Failing with a cancelled context returned no error")
+	if _, err := s.Follower("notify_teams").Resume(gone); err == nil {
+		t.Error("Resume with a cancelled context returned no error")
 	}
 	if err := follower.Forget(gone); err == nil {
 		t.Error("Forget with a cancelled context returned no error")
 	}
+}
+
+// A follower knows what the record holds of its destination's failure once
+// it has read or written it. From then on it writes only a change, repeats
+// a write that failed, and has nothing more to resume.
+func TestFollowerWritesItsFailureOnlyWhenItChanges(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	ctx := t.Context()
+	const key = "audit_sharepoint_failed"
+	first := time.Date(2026, 12, 10, 15, 4, 5, 0, time.UTC)
+	kept := func(when, want string) {
+		t.Helper()
+		if got, err := s.Kept(ctx, key); err != nil || got != want {
+			t.Errorf("the stored failure %s: %q, error %v; want %q", when, got, err, want)
+		}
+	}
+	// The record holds a failure that the follower has not read. Whatever
+	// it is told first is written.
+	if err := s.Keep(ctx, key, "2026-12-01T08:00:00Z"); err != nil {
+		t.Fatal(err)
+	}
+	follower := s.Follower("audit_sharepoint")
+	if err := follower.Fail(ctx, false, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	kept("after a first Fail for a destination that works", "")
+	if since, err := follower.Resume(ctx); err != nil || !since.IsZero() {
+		t.Errorf("Resume after the follower wrote: %v, error %v; want the zero time", since, err)
+	}
+
+	// A write that fails is repeated by the next call.
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := follower.Fail(gone, true, first); err == nil {
+		t.Error("Fail with a cancelled context returned no error")
+	}
+	kept("after a Fail whose write failed", "")
+	if err := follower.Fail(ctx, true, first); err != nil {
+		t.Fatal(err)
+	}
+	kept("after the next Fail", "2026-12-10T15:04:05Z")
+
+	// A destination that stays failing keeps the time stored first, and
+	// what something else stored meanwhile shows that nothing is written.
+	if err := follower.Fail(ctx, true, first.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	kept("after a second Fail for a failing destination", "2026-12-10T15:04:05Z")
+	if err := s.Keep(ctx, key, "elsewhere"); err != nil {
+		t.Fatal(err)
+	}
+	if err := follower.Fail(ctx, true, first.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	kept("after a third Fail for a failing destination", "elsewhere")
+
+	// Forget is known to the follower too: the next failure is written.
+	if err := follower.Forget(ctx); err != nil {
+		t.Fatal(err)
+	}
+	kept("after Forget", "")
+	if err := follower.Fail(ctx, true, first); err != nil {
+		t.Fatal(err)
+	}
+	kept("after a Fail that follows Forget", "2026-12-10T15:04:05Z")
+
+	// What a follower read is what it knows: a second Resume has nothing to
+	// say, and a failure that is stored already is not written again.
+	again := s.Follower("audit_sharepoint")
+	if since, err := again.Resume(ctx); err != nil || !since.Equal(first) {
+		t.Errorf("Resume of a new follower: %v, error %v; want %v", since, err, first)
+	}
+	if since, err := again.Resume(ctx); err != nil || !since.IsZero() {
+		t.Errorf("a second Resume: %v, error %v; want the zero time", since, err)
+	}
+	if err := s.Keep(ctx, key, "elsewhere"); err != nil {
+		t.Fatal(err)
+	}
+	if err := again.Fail(ctx, true, first.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	kept("after a Fail for the failure that the follower read", "elsewhere")
 }

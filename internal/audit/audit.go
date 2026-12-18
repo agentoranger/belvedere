@@ -109,24 +109,16 @@ type Service struct {
 	// which brings the visitor log up to date with the record.
 	saving    sync.Mutex
 	following sync.Mutex
-	// listed is the follower's stored state. raised is true while the
-	// follower has the alert raised, stored while the record holds it as
-	// raised, and resumed once the follower has read whether the alert was
-	// raised when the service last stopped. The follower's lock guards the
-	// three.
-	listed  store.Follower
-	raised  bool
-	stored  bool
-	resumed bool
+	// listed is the follower's stored state, and raised is true while the
+	// follower has the alert raised. The follower's lock guards both.
+	listed *store.Follower
+	raised bool
 
-	// sent is the stored state of log forwarding. late is true while the
-	// collector counts as unreachable, kept while the record holds it as
-	// unreachable, and watched once Watch has read whether it was when the
-	// service last stopped. Only Watch uses them.
-	sent    store.Follower
-	late    bool
-	kept    bool
-	watched bool
+	// sent is the stored state of log forwarding, and late is true while
+	// the collector counts as unreachable. Watch uses them, and Skip, which
+	// runs before the first Watch.
+	sent *store.Follower
+	late bool
 
 	mu       sync.Mutex
 	settings Settings
@@ -225,16 +217,13 @@ const sentKey = "audit_syslog"
 func (s *Service) Watch(ctx context.Context, _ time.Time) error {
 	// The first run after a start resumes an outage that had raised the
 	// alert when the service stopped: see Forwarder.Resume.
-	if !s.watched {
-		began, err := s.sent.Failing(ctx)
-		if err != nil {
-			return err
-		}
-		if !began.IsZero() {
-			s.forward.Resume(began)
-			s.late, s.kept = true, true
-		}
-		s.watched = true
+	began, err := s.sent.Resume(ctx)
+	if err != nil {
+		return err
+	}
+	if !began.IsZero() {
+		s.forward.Resume(began)
+		s.late = true
 	}
 	status, failing := s.forward.Status(), s.forward.Failing()
 	unsent, _ := s.unread()
@@ -251,26 +240,9 @@ func (s *Service) Watch(ctx context.Context, _ time.Time) error {
 		}
 	}
 	s.late = failing
-	return remember(ctx, s.sent, &s.kept, failing, status.Away)
-}
-
-// remember stores a destination's alert state where the record holds the
-// other one: since when the destination has failed while its alert is
-// raised, and nothing while it is not. kept is what the record holds, and
-// changes only when the write worked, so the next run repeats a write that
-// failed: a restart reads the alert from the record.
-func remember(ctx context.Context, state store.Follower, kept *bool, raised bool, since time.Time) error {
-	if raised == *kept {
-		return nil
-	}
-	if !raised {
-		since = time.Time{}
-	}
-	if err := state.Fail(ctx, since); err != nil {
-		return err
-	}
-	*kept = raised
-	return nil
+	// The record holds the outage while its alert is raised, because a
+	// restart reads the alert from there.
+	return s.sent.Fail(ctx, failing, status.Away)
 }
 
 // put stores settings that the caller has validated and makes them current.

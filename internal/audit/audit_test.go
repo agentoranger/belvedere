@@ -303,7 +303,7 @@ func (w *watcher) save(to Syslog) {
 // record keeps it for the next start of the service.
 func (w *watcher) stored() time.Time {
 	w.t.Helper()
-	since, err := w.record.Follower("audit_syslog").Failing(w.t.Context())
+	since, err := w.record.Follower("audit_syslog").Resume(w.t.Context())
 	if err != nil {
 		w.t.Fatal(err)
 	}
