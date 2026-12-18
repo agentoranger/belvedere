@@ -34,7 +34,16 @@ func ClientTLS(host, ca string, now time.Time) (*tls.Config, error) {
 // CleanCA returns the CA certificates that an Administrator pasted, in
 // whatever form a tool exported them, as the plain PEM that a settings
 // file stores. Empty text stays empty. Its errors are those of Authorities.
-func CleanCA(pasted string, now time.Time) (string, error) {
+//
+// used reports whether the settings being saved connect with these
+// certificates. Text that no connection reads is stored as it was entered
+// if Authorities rejects it: a page posts every field with every save, so
+// a certificate that expired while its transport is off would otherwise
+// refuse the save of each other setting on its page.
+func CleanCA(pasted string, used bool, now time.Time) (string, error) {
 	clean, _, err := Authorities([]byte(pasted), now)
+	if err != nil && !used {
+		return strings.TrimSpace(pasted), nil
+	}
 	return strings.TrimSpace(clean), err
 }

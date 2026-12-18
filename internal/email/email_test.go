@@ -767,6 +767,44 @@ func TestSendReportsSavedCAThatHasExpired(t *testing.T) {
 	}
 }
 
+// A stored CA certificate that has expired refuses a save only if the saved
+// settings connect with it. The page posts the certificate with every save,
+// so every other setting can still be saved.
+func TestExpiredCARefusesOnlyASaveThatUsesIt(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	_, settings := f.server(TLS)
+	if err := f.mail.Save(settings, ""); err != nil {
+		t.Fatal(err)
+	}
+	stored := f.mail.Settings().CA
+	// The test server's certificate is valid for one year.
+	f.at = time.Now().AddDate(2, 0, 0)
+	for name, edit := range map[string]func(*Settings){
+		"email off":               func(s *Settings) { s.Way, s.Alerts = Off, "it@example.com" },
+		"Microsoft 365 delivery":  func(s *Settings) { s.Way = Graph },
+		"SMTP without encryption": func(s *Settings) { s.Security = Plain },
+	} {
+		changed := settings
+		edit(&changed)
+		if err := f.mail.Save(changed, ""); err != nil || f.mail.Settings().Way != changed.Way || f.mail.Settings().CA != stored {
+			t.Errorf("a save with %s and an expired CA certificate in the form: error %v, stored settings %+v; want no error, the delivery method saved and the certificate kept", name, err, f.mail.Settings())
+		}
+	}
+	was := f.mail.Settings()
+	for _, security := range []string{StartTLS, TLS} {
+		secure := settings
+		secure.Security = security
+		err := f.mail.Save(secure, "")
+		if problem, ok := errors.AsType[Problem](err); !ok || !strings.HasPrefix(string(problem), "SMTP: Invalid CA certificate. The CA certificate ") || !strings.Contains(string(problem), " expired on ") {
+			t.Errorf("a save of SMTP with %s and an expired CA certificate: error %v, want the Problem that names the expired certificate", security, err)
+		}
+	}
+	if f.mail.Settings() != was {
+		t.Errorf("the rejected saves changed the settings to %+v, want %+v", f.mail.Settings(), was)
+	}
+}
+
 // Server rejections are classified: either only this message, which is
 // skipped, or every message, until the problem is fixed.
 func TestSMTPRejectionsAreClassified(t *testing.T) {

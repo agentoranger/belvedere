@@ -258,7 +258,9 @@ func (s *Service) Save(settings Settings, password string) error {
 		return Problem("SMTP: Password must be a single line of at most 1,024 characters.")
 	}
 	var err error
-	if settings.CA, err = certs.CleanCA(settings.CA, s.now()); err != nil {
+	// Only an encrypted SMTP session reads the CA certificate.
+	used := settings.Way == SMTP && settings.Security != Plain
+	if settings.CA, err = certs.CleanCA(settings.CA, used, s.now()); err != nil {
 		return Problem("SMTP: Invalid CA certificate. " + err.Error())
 	}
 	if err := settings.check(password != "" || s.HasPassword()); err != nil {

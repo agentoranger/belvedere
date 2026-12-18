@@ -278,8 +278,8 @@ func (s *Service) Save(ctx context.Context, settings Settings) error {
 	defer s.saving.Unlock()
 	to, list := settings.Syslog.tidy(), settings.SharePoint
 	// The CA certificate is accepted in whatever form a tool exports it,
-	// and stored as plain PEM.
-	clean, err := certs.CleanCA(to.CA, s.now())
+	// and stored as plain PEM. Only syslog over TLS reads it.
+	clean, err := certs.CleanCA(to.CA, to.Way == TLS, s.now())
 	if err != nil {
 		return Problem("Syslog: Invalid CA certificate. " + err.Error())
 	}

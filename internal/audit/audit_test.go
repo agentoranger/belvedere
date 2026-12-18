@@ -19,6 +19,12 @@ import (
 // with its own record and a registration that was never entered.
 func open(t *testing.T, dir string) (*Service, *Forwarder) {
 	t.Helper()
+	return openAt(t, dir, nil)
+}
+
+// openAt is open with a clock of the test's.
+func openAt(t *testing.T, dir string, now func() time.Time) (*Service, *Forwarder) {
+	t.Helper()
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -30,11 +36,46 @@ func open(t *testing.T, dir string) (*Service, *Forwarder) {
 		t.Fatal(err)
 	}
 	forward := NewForwarder("belvedere", nil)
-	s, err := Open(Options{Root: root, Forward: forward, Store: record, M365: registration, Alert: func(bool) {}, Logger: slog.New(slog.DiscardHandler)})
+	s, err := Open(Options{Root: root, Forward: forward, Store: record, M365: registration, Alert: func(bool) {}, Logger: slog.New(slog.DiscardHandler), Now: now})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return s, forward
+}
+
+// A stored CA certificate that has expired refuses a save only if syslog
+// over TLS, which reads it, is selected. The page posts the certificate with
+// every save, so every other setting can still be saved.
+func TestExpiredCARefusesOnlyASaveThatUsesIt(t *testing.T) {
+	t.Parallel()
+	server, err := syslogtest.Start("127.0.0.1:0", syslogtest.TLS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { server.Close() })
+	at := time.Now()
+	s, _ := openAt(t, t.TempDir(), func() time.Time { return at })
+	secure := Syslog{Way: TLS, Host: "logs.example.com", CA: string(server.CA())}
+	if err := s.Save(t.Context(), Settings{Syslog: secure}); err != nil {
+		t.Fatal(err)
+	}
+	stored := s.Settings().Syslog.CA
+	// The collector's certificate is valid for one year.
+	at = at.AddDate(2, 0, 0)
+	for _, way := range []string{Off, TCP, UDP} {
+		other := Syslog{Way: way, Host: "other.example.com", CA: secure.CA}
+		if err := s.Save(t.Context(), Settings{Syslog: other}); err != nil || s.Settings().Syslog.Way != way || s.Settings().Syslog.Host != other.Host || s.Settings().Syslog.CA != stored {
+			t.Errorf("a save of the protocol %q with an expired CA certificate in the form: error %v, stored %+v; want no error, the protocol and the hostname saved and the certificate kept", way, err, s.Settings().Syslog)
+		}
+	}
+	was := s.Settings()
+	err = s.Save(t.Context(), Settings{Syslog: secure})
+	if problem, is := errors.AsType[Problem](err); !is || !strings.HasPrefix(string(problem), "Syslog: Invalid CA certificate. The CA certificate ") || !strings.Contains(string(problem), " expired on ") {
+		t.Errorf("a save of syslog over TLS with an expired CA certificate: error %v, want the Problem that names the expired certificate", err)
+	}
+	if s.Settings() != was {
+		t.Errorf("the rejected save changed the settings to %+v, want %+v", s.Settings(), was)
+	}
 }
 
 // The log destination is stored completely or not at all, in a file only

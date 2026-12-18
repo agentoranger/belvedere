@@ -165,6 +165,8 @@ type Options struct {
 	// Client sends the requests to Entra ID. When nil, the service uses the
 	// same client as for every other call to Microsoft.
 	Client *http.Client
+	// Now is the clock. If nil, time.Now is used.
+	Now func() time.Time
 }
 
 // Sources holds the sign-in sources that an Administrator configures: Entra
@@ -175,6 +177,7 @@ type Sources struct {
 	m365     *m365.Service
 	redirect func() string
 	client   *http.Client
+	now      func() time.Time
 
 	// saving serializes Save. Two concurrent saves would write the same
 	// temporary file, and the settings in memory could end up from one save
@@ -199,9 +202,12 @@ type Sources struct {
 // New loads the stored settings. Without stored settings, both sources start
 // turned off.
 func New(o Options) (*Sources, error) {
-	s := &Sources{root: o.Root, m365: o.M365, redirect: o.Redirect, client: o.Client}
+	s := &Sources{root: o.Root, m365: o.M365, redirect: o.Redirect, client: o.Client, now: o.Now}
 	if s.redirect == nil {
 		s.redirect = func() string { return "" }
+	}
+	if s.now == nil {
+		s.now = time.Now
 	}
 	if s.client == nil {
 		s.client = m365.NewClient()
@@ -289,8 +295,9 @@ func (s *Sources) Save(settings Settings, password string) error {
 		return Problem("Active Directory: Bind password must be a single line of at most 1,024 characters.")
 	}
 	// The CA certificate is accepted as any tool exports it, with its line
-	// endings and bag attributes, and is stored as plain PEM.
-	clean, err := certs.CleanCA(settings.LDAP.CA, time.Now())
+	// endings and bag attributes, and is stored as plain PEM. Only LDAPS
+	// reads it.
+	clean, err := certs.CleanCA(settings.LDAP.CA, settings.LDAP.On && !settings.LDAP.Plain, s.now())
 	if err != nil {
 		return Problem("Active Directory: Invalid CA certificate. " + err.Error())
 	}

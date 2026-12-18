@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/agentoranger/belvedere/internal/ldaptest"
 	"github.com/agentoranger/belvedere/internal/m365"
@@ -605,6 +606,66 @@ func TestDirectorySettingsRequireDistinguishedNames(t *testing.T) {
 	}
 	if got := s.Settings().LDAP.HostGroup; got != longest {
 		t.Errorf("the Hosts group DN after the rejected saves: %q, want the last one that was accepted", got)
+	}
+}
+
+// unregistered returns a Microsoft 365 app registration in which nothing
+// was entered, in a data directory of its own.
+func unregistered(t *testing.T) *m365.Service {
+	t.Helper()
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { root.Close() })
+	registration, err := m365.Open(m365.Options{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return registration
+}
+
+// A stored CA certificate that has expired refuses a save only if LDAPS,
+// which reads it, is on. The page posts the certificate with every save, so
+// every other setting can still be saved.
+func TestExpiredCARefusesOnlyASaveThatUsesIt(t *testing.T) {
+	t.Parallel()
+	_, authority, err := ldaptest.Authority("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { root.Close() })
+	at := time.Now()
+	s, err := New(Options{Root: root, M365: unregistered(t), Now: func() time.Time { return at }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	on := Settings{LDAP: LDAP{On: true, Host: "dc1.example.com", CA: authority, BindDN: dirReader, BaseDN: dirBase, AdminGroup: dirAdmins, HostGroup: dirHosts}}
+	if err := s.Save(on, dirSecret); err != nil {
+		t.Fatal(err)
+	}
+	stored := s.Settings().LDAP.CA
+	// The stand-in's certificate is valid for three days.
+	at = at.AddDate(0, 0, 7)
+	off, plain := on, on
+	off.LDAP.On, off.RequireFactor = false, true
+	plain.LDAP.Plain = true
+	for name, changed := range map[string]Settings{"Active Directory off": off, "LDAP without TLS": plain} {
+		if err := s.Save(changed, ""); err != nil || s.Settings().LDAP.On != changed.LDAP.On || s.Settings().RequireFactor != changed.RequireFactor || s.Settings().LDAP.CA != stored {
+			t.Errorf("a save with %s and an expired CA certificate in the form: error %v, stored settings %+v; want no error, the other settings saved and the certificate kept", name, err, s.Settings())
+		}
+	}
+	was := s.Settings()
+	err = s.Save(on, "")
+	if problem, ok := errors.AsType[Problem](err); !ok || !strings.HasPrefix(string(problem), "Active Directory: Invalid CA certificate. The CA certificate the stand-in directory expired on ") {
+		t.Errorf("a save of LDAPS with an expired CA certificate: error %v, want the Problem that names the expired certificate", err)
+	}
+	if !reflect.DeepEqual(s.Settings(), was) {
+		t.Errorf("the rejected save changed the settings to %+v, want %+v", s.Settings(), was)
 	}
 }
 

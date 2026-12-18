@@ -77,17 +77,39 @@ func TestCleanCAStoresPlainPEM(t *testing.T) {
 	p := newPKI(t)
 	want := strings.TrimSpace(string(certPEM(p.root, p.authority)))
 	pasted := "\r\n subject=CN = Example Root\r\n" + strings.ReplaceAll(string(certPEM(p.root, p.authority, p.root)), "\n", "\r\n") + "\r\n\r\n"
-	if clean, err := CleanCA(pasted, now); err != nil || clean != want {
-		t.Errorf("two CA certificates pasted with CR LF line endings, a subject line and one of them twice: error %v, cleaned to\n%s\nwant\n%s", err, clean, want)
+	// Text that can be read is cleaned whether a connection uses it or not.
+	for _, used := range []bool{true, false} {
+		if clean, err := CleanCA(pasted, used, now); err != nil || clean != want {
+			t.Errorf("two CA certificates pasted with CR LF line endings, a subject line and one of them twice, used %v: error %v, cleaned to\n%s\nwant\n%s", used, err, clean, want)
+		}
+		if clean, err := CleanCA(" \n", used, now); err != nil || clean != "" {
+			t.Errorf("blank text, used %v: error %v, cleaned to %q; want no error and no text", used, err, clean)
+		}
 	}
-	if clean, err := CleanCA(" \n", now); err != nil || clean != "" {
-		t.Errorf("blank text: error %v, cleaned to %q; want no error and no text", err, clean)
-	}
-	if clean, err := CleanCA(string(certPEM(p.leaf)), now); clean != "" || !strings.Contains(problem(err), "is not a CA certificate") {
+	if clean, err := CleanCA(string(certPEM(p.leaf)), true, now); clean != "" || !strings.Contains(problem(err), "is not a CA certificate") {
 		t.Errorf("a server certificate: error %v, cleaned to %q; want no text and the Problem \"is not a CA certificate\"", err, clean)
 	}
 	// What was cleaned is what ClientTLS reads.
 	if _, err := ClientTLS("visitor.example.com", want, now); err != nil {
 		t.Errorf("ClientTLS on the cleaned text: error %v, want none", err)
+	}
+}
+
+// A CA certificate that no connection uses does not refuse a save: what
+// cannot be used is stored as it was entered, without the white space
+// around it. The same text is refused once a connection uses it.
+func TestCleanCAStoresUnusedTextItCannotUse(t *testing.T) {
+	t.Parallel()
+	old := string(certPEM(issue(t, func(c *x509.Certificate) {
+		c.Subject, c.IsCA, c.NotAfter = pkix.Name{CommonName: "Old Root"}, true, now.Add(-time.Hour)
+	}, nil, nil, ecKey(t))))
+	for text, want := range map[string]string{old: "Old Root expired on", "mail.example.com": "is not PEM"} {
+		pasted := " \r\n" + text + "\n \n"
+		if clean, err := CleanCA(pasted, false, now); err != nil || clean != strings.TrimSpace(text) {
+			t.Errorf("unused text that cannot be used: error %v, stored as\n%q\nwant no error and the text as entered, trimmed:\n%q", err, clean, strings.TrimSpace(text))
+		}
+		if clean, err := CleanCA(pasted, true, now); clean != "" || !strings.Contains(problem(err), want) {
+			t.Errorf("the same text, used: error %v, cleaned to %q; want no text and a Problem that contains %q", err, clean, want)
+		}
 	}
 }
