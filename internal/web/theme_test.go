@@ -12,35 +12,76 @@ import (
 	"testing/fstest"
 )
 
+// pairs lists what the stylesheets draw on what: text on its background, a
+// filled button's text on its fill at rest and under the pointer, and a
+// field's border against what lies next to it, each with the least contrast
+// the two may have. A pair that a stylesheet starts to use is added here,
+// and holds from then on for every palette the tests know.
+var pairs = []struct {
+	over, under string
+	least       float64
+}{
+	{"ink", "surface", inkContrast}, {"on-console", "console", inkContrast},
+	{"muted", "surface", inkContrast}, {"muted", "page", inkContrast}, {"muted", "field", inkContrast},
+	{"on-accent", "accent", inkContrast}, {"on-accent", "accent-hover", inkContrast},
+	{"accent-text", "surface", inkContrast}, {"accent-text", "page", inkContrast}, {"accent-text", "field", inkContrast},
+	{"accent-text", "accent-soft", inkContrast}, {"accent-text", "warn-soft", inkContrast},
+	{"accent-strong", "surface", inkContrast}, {"accent-strong", "page", inkContrast}, {"accent-strong", "field", inkContrast},
+	{"accent-strong", "accent-soft", inkContrast}, {"accent-strong", "warn-soft", inkContrast},
+	{"danger", "surface", inkContrast}, {"danger", "danger-soft", inkContrast},
+	{"on-danger", "danger", inkContrast}, {"on-danger", "danger-hover", inkContrast},
+	{"ok", "surface", inkContrast}, {"ok", "ok-soft", inkContrast},
+	{"warn", "surface", inkContrast}, {"warn", "warn-soft", inkContrast},
+	{"edge", "surface", accentContrast}, {"edge", "page", accentContrast}, {"edge", "field", accentContrast},
+}
+
+// shades returns the colors derived from a palette by name, as a browser
+// gets them: rounded to whole channels.
+func shades(p Palette) map[string]rgb {
+	colors, _ := derive(p)
+	named := map[string]rgb{}
+	for _, c := range colors {
+		named[c.name], _ = parseColor(c.color.String())
+	}
+	return named
+}
+
+// meetsPairs fails the test for every pair whose contrast in a palette is
+// under its minimum. Colors are written rounded, which the tolerance of
+// 0.01 allows for.
+func meetsPairs(t *testing.T, what string, p Palette) {
+	t.Helper()
+	named := shades(p)
+	for _, pair := range pairs {
+		over, has := named[pair.over]
+		under, also := named[pair.under]
+		if !has || !also {
+			t.Fatalf("%s: the palette has no color named %s or none named %s", what, pair.over, pair.under)
+		}
+		if c := contrast(over, under); c < pair.least-0.01 {
+			t.Errorf("%s: --%s on --%s has a contrast of %.2f, want at least %.1f", what, pair.over, pair.under, c, pair.least)
+		}
+	}
+}
+
 // A custom palette from an Administrator may have a surface between the
 // lightest and the darkest, where the status colors chosen for those two
-// lack contrast. The danger color, and the other two status colors, still
-// meet the contrast minimum there.
-func TestStatusColorsMeetContrastOnMidToneSurface(t *testing.T) {
+// lack contrast, or an accent that is too light for white text on a filled
+// button. Every pair still meets its minimum there: the status colors, and
+// a button's text on its fill under the pointer, which moves away from the
+// text whichever of the two the text is.
+func TestCustomPalettesMeetContrast(t *testing.T) {
 	t.Parallel()
 	for _, p := range []Palette{
 		{Ink: "#102027", Accent: "#0B3954", Surface: "#B0BEC5"},
 		{Ink: "#F5F8FB", Accent: "#B3D4ED", Surface: "#37474F"},
+		{Ink: "#1F2933", Accent: "#D9730D", Surface: "#FFFFFF"},
+		{Ink: "#122B49", Accent: "#1FA24A", Surface: "#FFFFFF"},
 	} {
 		if err := (Theme{Light: p, Dark: p, Corners: "soft", Icons: "duotone"}).Valid(); err != nil {
-			t.Fatalf("the palette with the surface %s is not a valid theme: %v", p.Surface, err)
+			t.Fatalf("the palette with the accent %s on the surface %s is not a valid theme: %v", p.Accent, p.Surface, err)
 		}
-		css := Theme{}.tokens(p)
-		token := func(name string) rgb {
-			found := regexp.MustCompile(`--` + name + `:(#[0-9A-F]{6});`).FindStringSubmatch(css)
-			if found == nil {
-				t.Fatalf("no --%s token in %s", name, css)
-			}
-			c, _ := parseColor(found[1])
-			return c
-		}
-		for _, state := range []string{"danger", "ok", "warn"} {
-			for _, on := range []string{"surface", state + "-soft"} {
-				if c := contrast(token(state), token(on)); c < inkContrast-0.01 {
-					t.Errorf("with the surface %s, --%s on --%s has a contrast of %.2f, want at least 4.5", p.Surface, state, on, c)
-				}
-			}
-		}
+		meetsPairs(t, "the accent "+p.Accent+" on the surface "+p.Surface, p)
 	}
 }
 
@@ -59,28 +100,11 @@ func TestAccentAsTextMeetsContrastWithALowContrastAccent(t *testing.T) {
 		if err := (Theme{Light: p, Dark: p, Corners: "soft", Icons: "duotone"}).Valid(); err != nil {
 			t.Fatalf("the palette with the accent %s is not a valid theme: %v", p.Accent, err)
 		}
-		css := Theme{}.tokens(p)
-		token := func(name string) rgb {
-			found := regexp.MustCompile(`--` + name + `:(#[0-9A-F]{6});`).FindStringSubmatch(css)
-			if found == nil {
-				t.Fatalf("no --%s token in %s", name, css)
-			}
-			c, _ := parseColor(found[1])
-			return c
-		}
-		if c := contrast(token("accent"), token("surface")); c >= inkContrast {
+		named := shades(p)
+		if c := contrast(named["accent"], named["surface"]); c >= inkContrast {
 			t.Fatalf("the accent %s on the surface %s has a contrast of %.2f, want one under 4.5 for this test", p.Accent, p.Surface, c)
 		}
-		for _, text := range []string{"accent-text", "accent-strong"} {
-			for _, on := range []string{"surface", "page", "field", "accent-soft", "warn-soft"} {
-				if c := contrast(token(text), token(on)); c < inkContrast-0.01 {
-					t.Errorf("with the accent %s on the surface %s, --%s on --%s has a contrast of %.2f, want at least 4.5", p.Accent, p.Surface, text, on, c)
-				}
-			}
-		}
-		if c := contrast(token("on-accent"), token("accent")); c < inkContrast-0.01 {
-			t.Errorf("with the accent %s on the surface %s, --on-accent on --accent has a contrast of %.2f, want at least 4.5", p.Accent, p.Surface, c)
-		}
+		meetsPairs(t, "the accent "+p.Accent+" on the surface "+p.Surface, p)
 	}
 }
 
@@ -110,43 +134,13 @@ func TestPresetsMeetContrastAndRoundTrip(t *testing.T) {
 			t.Errorf("the preset %s after a round trip through storage: %+v, error %v, want the same theme in dark mode", preset.Name, back, err)
 		}
 		// The colors mixed from the three base colors also meet the
-		// contrast minimums: button text on the accent, the accent as
-		// text and muted text on every background they appear on, the
-		// status colors, and a field's border next to it. Colors are
-		// written rounded, which the tolerance of 0.01 allows for.
-		for _, palette := range []Palette{preset.Theme.Light, preset.Theme.Dark} {
-			css := preset.Theme.tokens(palette)
-			token := func(name string) rgb {
-				found := regexp.MustCompile(`--` + name + `:(#[0-9A-F]{6});`).FindStringSubmatch(css)
-				if found == nil {
-					t.Fatalf("the preset %s: no --%s token in %s", preset.Name, name, css)
-				}
-				c, _ := parseColor(found[1])
-				return c
-			}
-			for _, pair := range []struct {
-				text, on string
-				least    float64
-			}{
-				{"on-accent", "accent", inkContrast}, {"on-accent", "accent-strong", inkContrast},
-				{"accent-text", "surface", inkContrast}, {"accent-text", "page", inkContrast}, {"accent-text", "field", inkContrast},
-				{"accent-text", "accent-soft", inkContrast}, {"accent-text", "warn-soft", inkContrast},
-				{"accent-strong", "surface", inkContrast}, {"accent-strong", "page", inkContrast}, {"accent-strong", "field", inkContrast},
-				{"accent-strong", "accent-soft", inkContrast}, {"accent-strong", "warn-soft", inkContrast},
-				{"muted", "surface", inkContrast}, {"muted", "page", inkContrast}, {"muted", "field", inkContrast},
-				{"danger", "surface", inkContrast}, {"danger", "danger-soft", inkContrast},
-				{"ok", "surface", inkContrast}, {"ok", "ok-soft", inkContrast},
-				{"warn", "surface", inkContrast}, {"warn", "warn-soft", inkContrast},
-				{"on-danger", "danger", inkContrast}, {"on-danger", "danger-strong", inkContrast},
-				{"edge", "surface", accentContrast}, {"edge", "page", accentContrast},
-				{"on-console", "console", inkContrast},
-			} {
-				if c := contrast(token(pair.text), token(pair.on)); c < pair.least-0.01 {
-					t.Errorf("the preset %s: --%s on --%s has a contrast of %.2f, want at least %.1f", preset.Name, pair.text, pair.on, c, pair.least)
-				}
-			}
-		}
+		// contrast minimums.
+		meetsPairs(t, "the preset "+preset.Name+", light", preset.Theme.Light)
+		meetsPairs(t, "the preset "+preset.Name+", dark", preset.Theme.Dark)
 	}
+	// So do the application's own colors, which the sign-in page uses.
+	meetsPairs(t, "the application's own colors, light", own.Light)
+	meetsPairs(t, "the application's own colors, dark", own.Dark)
 }
 
 func TestThemeValidRejectsBadChoicesAndLowContrast(t *testing.T) {
@@ -208,9 +202,10 @@ func TestThemeCSS(t *testing.T) {
 		// A field's border and muted text are mixed no further than their
 		// contrast minimums require. On white, the border is the surface
 		// with 54 percent ink and muted text the ink with 32 percent
-		// surface. On the dark surface, the first mixes already meet the
-		// minimums: 38 percent ink and 36 percent surface.
-		"--edge:#7F8D9D;--muted:#5E6F83;", "--edge:#666F7B;--muted:#A2A8B1;",
+		// surface. On the dark surface, the border is the surface with 40
+		// percent ink, which a field's own fill requires, and muted text
+		// meets its minimum with the first mix, 36 percent surface.
+		"--edge:#7F8D9D;--muted:#5E6F83;", "--edge:#6B737F;--muted:#A2A8B1;",
 	} {
 		if !strings.Contains(auto, want) {
 			t.Errorf("the stylesheet lacks %s:\n%s", want, auto)

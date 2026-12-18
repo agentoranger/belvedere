@@ -211,31 +211,34 @@ var (
 // background; the rest is the surface.
 const softShare, warnShare = 0.12, 0.14
 
-// tokens writes the custom properties of one palette: the three colors and
-// every color mixed from them. The stylesheets use only these names, never
-// colors of their own. A palette counts as dark when its surface is dark,
-// whichever slot it is in, so the mixes are also correct for a dark surface
-// in the light slot.
-func (t Theme) tokens(p Palette) string {
+// A shade is one color of a palette, under the name of its custom property.
+type shade struct {
+	name  string
+	color rgb
+}
+
+// derive returns the colors of one palette, in the order they are written:
+// its three colors and every color mixed from them. A palette counts as dark
+// when its surface is dark, whichever slot it is in, so the mixes are also
+// correct for a dark surface in the light slot.
+func derive(p Palette) (colors []shade, dark bool) {
 	ink, _ := parseColor(p.Ink)
 	accent, _ := parseColor(p.Accent)
 	surface, _ := parseColor(p.Surface)
-	dark := luminance(surface) < 0.2
+	dark = luminance(surface) < 0.2
 
-	scheme, page := "light", mix(surface, ink, 0.045)
+	page := mix(surface, ink, 0.045)
 	// Output of an update run is shown as a terminal shows it, light text
 	// on a dark background. In a light palette the background is the ink;
 	// in a dark palette it is the page color, which is darker than the card
 	// that contains the box.
 	console, onConsole := ink, surface
 	danger, ok, warn := rgb{180, 35, 24}, rgb{6, 118, 71}, rgb{181, 71, 8}
-	shadow := "0 1px 2px rgb(0 0 0 / .06), 0 4px 16px rgb(0 0 0 / .05)"
 	if dark {
 		// With a dark surface, a card is lighter than the page behind it.
-		scheme, page = "dark", mix(surface, black, 0.3)
+		page = mix(surface, black, 0.3)
 		console, onConsole = page, ink
 		danger, ok, warn = rgb{255, 138, 128}, rgb{108, 233, 166}, rgb{253, 176, 34}
-		shadow = "0 1px 2px rgb(0 0 0 / .4), 0 4px 16px rgb(0 0 0 / .3)"
 	}
 	// reads returns a color for text: c, mixed with as much ink as it needs
 	// to meet the contrast minimum on every background that behind returns
@@ -275,7 +278,61 @@ func (t Theme) tokens(p Palette) string {
 		}
 		return text
 	}
-	onAccent := on(accent)
+	// Under the pointer a filled button's fill moves away from its text:
+	// darker under white text, lighter under dark text. The text then reads
+	// at least as well as on the button at rest, whatever the palette.
+	hover := func(fill rgb) rgb {
+		if on(fill) == white {
+			return mix(fill, black, 0.18)
+		}
+		return mix(fill, white, 0.18)
+	}
+
+	// Muted text is the ink mixed with as much of the surface as still meets
+	// the text contrast minimum on every background it appears on. The
+	// border of a field is the surface mixed with enough ink to meet the
+	// accent contrast minimum against what lies next to it: the card or the
+	// page around the field, and the field's own fill.
+	field := mix(surface, ink, 0.055)
+	muted, edge := mix(ink, surface, 0.36), mix(surface, ink, 0.38)
+	for share := 0.34; share > 0 && min(contrast(muted, surface), contrast(muted, page), contrast(muted, field)) < inkContrast; share -= 0.02 {
+		muted = mix(ink, surface, share)
+	}
+	for share := 0.4; share < 1 && min(contrast(edge, surface), contrast(edge, page), contrast(edge, field)) < accentContrast; share += 0.02 {
+		edge = mix(surface, ink, share)
+	}
+	// The accent is also a color of text: a link, a tag, the current entry
+	// of the navigation. A palette's accent needs a contrast of only 3 with
+	// its surface, so as text it is mixed with ink, like a state color,
+	// until it reads on every background such text appears on: the surface,
+	// the page, a field, a notice, and the accent's own soft background.
+	accentSoft, warnSoft := mix(surface, accent, softShare), mix(surface, warn, warnShare)
+	text := func(c rgb) rgb {
+		return reads(c, func(rgb) []rgb { return []rgb{surface, page, field, accentSoft, warnSoft} })
+	}
+
+	return []shade{
+		{"ink", ink}, {"accent", accent}, {"surface", surface}, {"page", page}, {"field", field},
+		{"console", console}, {"on-console", onConsole},
+		{"line", mix(surface, ink, 0.14)}, {"edge", edge}, {"muted", muted},
+		{"on-accent", on(accent)}, {"accent-hover", hover(accent)}, {"accent-soft", accentSoft},
+		{"accent-text", text(accent)}, {"accent-strong", text(mix(accent, ink, 0.18))},
+		{"danger", danger}, {"on-danger", on(danger)}, {"danger-hover", hover(danger)},
+		{"danger-soft", mix(surface, danger, softShare)},
+		{"ok", ok}, {"ok-soft", mix(surface, ok, softShare)},
+		{"warn", warn}, {"warn-soft", warnSoft},
+	}, dark
+}
+
+// tokens writes the custom properties of one palette: its colors, and the
+// shadow, the corners and the icon style that go with them. The stylesheets
+// use only these names, never colors of their own.
+func (t Theme) tokens(p Palette) string {
+	colors, dark := derive(p)
+	scheme, shadow := "light", "0 1px 2px rgb(0 0 0 / .06), 0 4px 16px rgb(0 0 0 / .05)"
+	if dark {
+		scheme, shadow = "dark", "0 1px 2px rgb(0 0 0 / .4), 0 4px 16px rgb(0 0 0 / .3)"
+	}
 	tint := float64(t.Tint) / 100
 	deskAccent := "var(--accent)"
 	if t.Icons == "mono" {
@@ -289,55 +346,15 @@ func (t Theme) tokens(p Palette) string {
 		corner, small = "18px", "12px"
 	}
 
-	// Muted text is the ink mixed with as much of the surface as still meets
-	// the text contrast minimum on every background it appears on. The
-	// border of a field that has no other boundary is the surface mixed with
-	// enough ink to meet the accent contrast minimum next to it.
-	field := mix(surface, ink, 0.055)
-	muted, edge := mix(ink, surface, 0.36), mix(surface, ink, 0.38)
-	for share := 0.34; share > 0 && min(contrast(muted, surface), contrast(muted, page), contrast(muted, field)) < inkContrast; share -= 0.02 {
-		muted = mix(ink, surface, share)
-	}
-	for share := 0.4; share < 1 && min(contrast(edge, surface), contrast(edge, page)) < accentContrast; share += 0.02 {
-		edge = mix(surface, ink, share)
-	}
-	// The accent is also a color of text: a link, a tag, the current entry
-	// of the navigation. A palette's accent needs a contrast of only 3 with
-	// its surface, so as text it is mixed with ink, like a state color,
-	// until it reads on every background such text appears on: the surface,
-	// the page, a field, a notice, and the accent's own soft background.
-	accentSoft, warnSoft := mix(surface, accent, softShare), mix(surface, warn, warnShare)
-	text := func(c rgb) rgb {
-		return reads(c, func(rgb) []rgb { return []rgb{surface, page, field, accentSoft, warnSoft} })
-	}
-
 	var b strings.Builder
 	set := func(name string, value any) { fmt.Fprintf(&b, "--%s:%v;", name, value) }
 	fmt.Fprintf(&b, "color-scheme:%s;", scheme)
-	set("ink", ink)
-	set("accent", accent)
-	set("surface", surface)
-	set("page", page)
-	set("field", field)
-	set("console", console)
-	set("on-console", onConsole)
-	set("line", mix(surface, ink, 0.14))
-	set("edge", edge)
-	set("muted", muted)
+	for _, c := range colors {
+		set(c.name, c.color)
+	}
 	// The backdrop over the page while a modal dialog is open.
+	ink, _ := parseColor(p.Ink)
 	set("scrim", fmt.Sprintf("rgb(%.0f %.0f %.0f / .45)", ink[0], ink[1], ink[2]))
-	set("on-accent", onAccent)
-	set("accent-soft", accentSoft)
-	set("accent-text", text(accent))
-	set("accent-strong", text(mix(accent, ink, 0.18)))
-	set("danger", danger)
-	set("on-danger", on(danger))
-	set("danger-soft", mix(surface, danger, softShare))
-	set("danger-strong", mix(danger, ink, 0.18))
-	set("ok", ok)
-	set("ok-soft", mix(surface, ok, softShare))
-	set("warn", warn)
-	set("warn-soft", warnSoft)
 	set("shadow", shadow)
 	set("corner", corner)
 	set("corner-small", small)

@@ -626,9 +626,9 @@ select:disabled:hover {
   }
 
   &:not(:disabled):hover {
-    border-color: var(--accent-strong);
+    border-color: var(--accent-hover);
     color: var(--on-accent);
-    background: var(--accent-strong);
+    background: var(--accent-hover);
   }
 }
 
@@ -651,9 +651,9 @@ button.danger {
   background: var(--danger);
 
   &:not(:disabled):hover {
-    border-color: var(--danger-strong);
+    border-color: var(--danger-hover);
     color: var(--on-danger);
-    background: var(--danger-strong);
+    background: var(--danger-hover);
   }
 }
 
