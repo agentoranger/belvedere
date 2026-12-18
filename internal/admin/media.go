@@ -38,11 +38,11 @@ type mediaPlace struct {
 func mediaPlaces(shown media.Shown) []mediaPlace {
 	places := []mediaPlace{
 		{Slot: media.Logo, Title: "Logo (Light Mode)", Accept: ".png,.svg,.gif", File: shown.Logo,
-			Notes: []string{"Replaces the heading on the start page.", "PNG, SVG, or GIF. Maximum 1 MB.", "Theme colors are not applied."}},
+			Notes: []string{"Replaces the heading on the start page.", "PNG, SVG, or GIF. Maximum " + megabytes(media.MaxLogo) + ".", "Theme colors are not applied."}},
 		{Slot: media.LogoDark, Title: "Logo (Dark Mode)", Accept: ".png,.svg,.gif", Dark: true, File: shown.LogoDark,
 			Notes: []string{"Optional. Used in dark mode.", "Default: the light mode logo."}},
 		{Slot: media.Background, Title: "Background", Accept: ".png,.jpg,.jpeg,.gif,.mp4,.webm", File: shown.Background,
-			Notes: []string{"Optional. Behind every kiosk screen.", "PNG or JPEG: maximum 8 MB.", "GIF, MP4, or WebM: maximum 64 MB.", "A video plays muted and loops."}},
+			Notes: []string{"Optional. Behind every kiosk screen.", "PNG or JPEG: maximum " + megabytes(media.MaxImage) + ".", "GIF, MP4, or WebM: maximum " + megabytes(media.MaxVideo) + ".", "A video plays muted and loops."}},
 	}
 	for i, place := range places {
 		if place.File.Size > 0 {
@@ -62,7 +62,7 @@ func (h *Handler) appearanceChanged(w http.ResponseWriter, r *http.Request, user
 	case refused:
 		problem = words
 	case errors.As(err, &tooLarge):
-		code, problem = http.StatusRequestEntityTooLarge, "The file exceeds the maximum size of 64 MB."
+		code, problem = http.StatusRequestEntityTooLarge, "The file exceeds the maximum size of "+megabytes(media.MaxVideo)+"."
 	case errors.Is(err, io.ErrUnexpectedEOF):
 		// The file ended before the form did, which is a browser error.
 		problem = incomplete

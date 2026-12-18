@@ -46,6 +46,18 @@ func size(bytes int64) string {
 	return thousands(tenths/10) + "." + strconv.FormatInt(tenths%10, 10) + " MB"
 }
 
+// megabytes writes a size limit of whole megabytes, as a message names it.
+func megabytes(limit int64) string {
+	return thousands(limit>>20) + " MB"
+}
+
+// lengthRule is the message for a text field that must hold from 1 to most
+// characters. A message that names a limit is built from the limit the
+// code enforces, so that the two cannot differ.
+func lengthRule(field string, most int) string {
+	return field + " must be 1 to " + thousands(int64(most)) + " characters."
+}
+
 // thousands writes a whole number with a comma between its thousands.
 func thousands(n int64) string {
 	digits := strconv.FormatInt(n, 10)

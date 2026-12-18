@@ -219,7 +219,7 @@ func (h *Handler) replaced(w http.ResponseWriter, r *http.Request, user store.Us
 	case errors.As(err, &refused):
 		h.respond(w, r, http.StatusUnprocessableEntity, "backup", user, h.backupData(r), "Failed to "+kind+" the database: "+string(refused))
 	case errors.As(err, &tooLarge):
-		h.respond(w, r, http.StatusRequestEntityTooLarge, "backup", user, h.backupData(r), "Failed to "+kind+" the database: the file exceeds the maximum size of 64 MB.")
+		h.respond(w, r, http.StatusRequestEntityTooLarge, "backup", user, h.backupData(r), "Failed to "+kind+" the database: the file exceeds the maximum size of "+megabytes(MaxUpload)+".")
 	case errors.Is(err, store.ErrPending):
 		h.respond(w, r, http.StatusConflict, "backup", user, h.backupData(r), "A restore or reset is already pending.")
 	case err != nil:

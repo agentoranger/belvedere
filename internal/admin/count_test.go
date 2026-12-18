@@ -1,6 +1,10 @@
 package admin
 
-import "testing"
+import (
+	"strconv"
+	"testing"
+	"time"
+)
 
 // A count has a comma between its thousands, and its word matches its
 // number: the singular for exactly one, the plural for every other number.
@@ -58,6 +62,25 @@ func TestSizeChoosesTheUnitAndGroupsThousands(t *testing.T) {
 	} {
 		if got := size(test.bytes); got != test.want {
 			t.Errorf("size(%d) = %q, want %q", test.bytes, got, test.want)
+		}
+	}
+}
+
+// A message that names a limit is built from the limit, and writes it the
+// way the pages write numbers. The notice for too many attempts names the
+// window of the rate limits that refuse them.
+func TestMessagesNameTheLimitTheyAreBuiltFrom(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct{ got, want string }{
+		{megabytes(64 << 20), "64 MB"},
+		{megabytes(2048 << 20), "2,048 MB"},
+		{megabytes(MaxUpload), strconv.Itoa(MaxUpload>>20) + " MB"},
+		{lengthRule("Label", 50), "Label must be 1 to 50 characters."},
+		{lengthRule("Display name", 1_000), "Display name must be 1 to 1,000 characters."},
+		{tooManyAttempts, "Too many attempts. Try again in " + strconv.Itoa(int(signInWindow/time.Minute)) + " minutes."},
+	} {
+		if test.got != test.want {
+			t.Errorf("a message reads %q, want %q", test.got, test.want)
 		}
 	}
 }

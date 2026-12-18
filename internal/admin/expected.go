@@ -158,7 +158,7 @@ var expectedFields = map[string]string{
 }
 
 // expect registers a guest ahead of the visit, for one of the user's own
-// sites and a date from today to 90 days ahead on that site's calendar.
+// sites and a date from today to aheadDays ahead on that site's calendar.
 func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User) {
 	form := expectedForm{
 		Site: r.PostFormValue("site"), Day: r.PostFormValue("day"),
@@ -219,7 +219,7 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		// Dates in this format sort in chronological order as strings.
 		first, last := days(site, h.now())
 		if _, err := time.Parse(time.DateOnly, form.Day); err != nil || form.Day < first || form.Day > last {
-			problem = "Visit date must be between today and 90 days from today."
+			problem = "Visit date must be between today and " + counted(aheadDays, "day") + " from today."
 		}
 	}
 	if problem != "" {

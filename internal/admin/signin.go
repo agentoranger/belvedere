@@ -25,6 +25,10 @@ const (
 	maxName = 254
 )
 
+// tooManyAttempts is the notice for a check that a rate limit refused, at
+// sign-in and on the Account page.
+var tooManyAttempts = "Too many attempts. Try again in " + counted(int(signInWindow/time.Minute), "minute") + "."
+
 type loginPage struct {
 	// Name returns the name to the form after a rejected sign-in.
 	Name string
@@ -40,7 +44,7 @@ func (h *Handler) loginPage(w http.ResponseWriter, r *http.Request) {
 // through Entra ID.
 func (h *Handler) tooMany(w http.ResponseWriter, r *http.Request, page loginPage) {
 	web.Note(r.Context(), slog.String("refused", "too many sign-in attempts"))
-	h.reply(w, r, http.StatusTooManyRequests, "login", store.User{}, page, "Too many attempts. Try again in 10 minutes.")
+	h.reply(w, r, http.StatusTooManyRequests, "login", store.User{}, page, tooManyAttempts)
 }
 
 // signIn checks a name, a password and, for an account that has a second

@@ -144,7 +144,6 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 	// against the account's rate limit, which is the same as for sign-in,
 	// so someone using a session that was left open does not get unlimited
 	// guesses. A request rejected before any check does not count.
-	const tooMany = "Too many attempts. Try again in 10 minutes."
 	allowed := func() bool { return h.byAccount.Allow(strconv.FormatInt(user.ID, 10), h.now()) }
 	switch {
 	case action == "password" && user.Source == store.SourceLocal:
@@ -159,7 +158,7 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 		case password == r.PostFormValue("current"):
 			problem = "The new password must differ from the current one."
 		case !allowed():
-			problem = tooMany
+			problem = tooManyAttempts
 		default:
 			if problem, err = h.confirm(r, user); problem != "" || err != nil {
 				break
@@ -180,7 +179,7 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 		if key, err = auth.ParseKey(r.PostFormValue("key")); err != nil {
 			key, err, problem = nil, nil, "The form has expired. Use the key displayed on this page."
 		} else if !allowed() {
-			problem = tooMany
+			problem = tooManyAttempts
 		} else if problem, err = h.confirm(r, user); problem != "" || err != nil {
 			// Report the problem as returned, and keep the key on the page.
 		} else if step, ok = auth.Verify(key, r.PostFormValue("code"), h.now(), 0); !ok {
@@ -190,7 +189,7 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 			done = "Successfully enabled two-factor authentication. A verification code is required at each sign-in."
 		}
 	case action == "factor-off" && len(user.TOTPKey) != 0 && !allowed():
-		problem = tooMany
+		problem = tooManyAttempts
 	case action == "factor-off" && len(user.TOTPKey) != 0:
 		ok, failed := h.secondFactor(r, user)
 		switch {

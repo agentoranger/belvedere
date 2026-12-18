@@ -85,7 +85,7 @@ func (h *Handler) createKiosk(w http.ResponseWriter, r *http.Request, user store
 		h.showKiosks(w, r, user, http.StatusBadRequest, "Select a site.", nil)
 		return
 	case !ok || name == "" || utf8.RuneCountInString(name) > maxLabel:
-		h.showKiosks(w, r, user, http.StatusBadRequest, "Label must be 1 to 50 characters.", nil)
+		h.showKiosks(w, r, user, http.StatusBadRequest, lengthRule("Label", maxLabel), nil)
 		return
 	}
 	k, code, err := h.store.CreateKiosk(r.Context(), site.Code, name, h.now())
