@@ -26,9 +26,7 @@ lab_builder() {
       say "resizing the builder to $LAB_BUILDER_CORES cores and $LAB_BUILDER_MEMORY MB"
       api PUT "/nodes/$LAB_NODE/lxc/$builder_id/config" --data-urlencode "cores=$LAB_BUILDER_CORES" \
         --data-urlencode "memory=$LAB_BUILDER_MEMORY" >/dev/null || die "cannot resize the builder"
-      if upid=$(api POST "/nodes/$LAB_NODE/lxc/$builder_id/status/stop" 2>/dev/null); then
-        wait_task "$(printf '%s' "$upid" | json_field data)"
-      fi
+      lab_stop "$builder_id"
       ;;
     esac
     # Start the builder: it was stopped above, or the host stopped it when

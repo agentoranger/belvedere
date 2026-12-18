@@ -304,13 +304,20 @@ lab_create() {
   printf '%s\n' "${create_made%% *}"
 }
 
+# lab_stop VMID: stops a container that its caller knows to be the harness's,
+# and waits until it has stopped. The host refuses the request for a
+# container that is not running, which stays as it is.
+lab_stop() {
+  if upid=$(api POST "/nodes/$LAB_NODE/lxc/$1/status/stop" 2>/dev/null); then
+    wait_task "$(printf '%s' "$upid" | json_field data)"
+  fi
+}
+
 # lab_destroy VMID: stops and destroys one of the harness's own containers.
 lab_destroy() {
   lab_owned "$1" || die "refusing to destroy $1: it is not a harness container, or its configuration cannot be read"
   say "destroying container $1"
-  if upid=$(api POST "/nodes/$LAB_NODE/lxc/$1/status/stop" 2>/dev/null); then
-    wait_task "$(printf '%s' "$upid" | json_field data)"
-  fi
+  lab_stop "$1"
   upid=$(api DELETE "/nodes/$LAB_NODE/lxc/$1?purge=1&force=1") || die "cannot destroy $1: $upid"
   wait_task "$(printf '%s' "$upid" | json_field data)"
 }
