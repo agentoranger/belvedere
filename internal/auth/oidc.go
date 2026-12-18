@@ -29,19 +29,10 @@ func NewLogin() Login {
 	return Login{State: rand.Text(), Nonce: rand.Text(), Verifier: oauth2.GenerateVerifier()}
 }
 
-// registration returns the tenant's issuer and the application (client) ID,
-// and whether the Microsoft 365 app registration is usable.
-func (s *Sources) registration() (issuer, client string, ok bool) {
-	if s.m365 == nil {
-		return "", "", false
-	}
-	return s.m365.Registration()
-}
-
 // Registered reports whether a usable Microsoft 365 app registration exists
 // for reaching Entra ID.
 func (s *Sources) Registered() bool {
-	_, _, ok := s.registration()
+	_, _, ok := s.m365.Registration()
 	return ok
 }
 
@@ -51,7 +42,7 @@ func (s *Sources) Registered() bool {
 // cached: the next sign-in retries. Without a usable registration, Entra ID
 // is off.
 func (s *Sources) discover(ctx context.Context) (*oidc.Provider, *oauth2.Config, OIDC, error) {
-	issuer, client, registered := s.registration()
+	issuer, client, registered := s.m365.Registration()
 	s.mu.Lock()
 	o, provider, redirect := s.settings.OIDC, s.provider, s.redirect()
 	// A cached configuration for a different tenant is discarded.

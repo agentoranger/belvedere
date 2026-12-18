@@ -699,6 +699,37 @@ func TestSaveValidatesSettings(t *testing.T) {
 	}
 }
 
+// Open fails if the data directory, the registration or the templates are
+// missing, rather than leave the service to fail at its first use of them.
+func TestOpenRejectsMissingOption(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { root.Close() })
+	templates, err := fs.Sub(frontend.Files, "templates")
+	if err != nil {
+		t.Fatal(err)
+	}
+	complete := Options{Root: root, M365: f.m365, Templates: templates}
+	if _, err := Open(complete); err != nil {
+		t.Fatalf("Open with the data directory, the registration and the templates: error %v, want none", err)
+	}
+	for name, drop := range map[string]func(*Options){
+		"Root":      func(o *Options) { o.Root = nil },
+		"M365":      func(o *Options) { o.M365 = nil },
+		"Templates": func(o *Options) { o.Templates = nil },
+	} {
+		o := complete
+		drop(&o)
+		if s, err := Open(o); err == nil || s != nil {
+			t.Errorf("Open without the option %s: error nil, want an error and no service", name)
+		}
+	}
+}
+
 func errorText(err error) string {
 	if err == nil {
 		return ""

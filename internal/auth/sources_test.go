@@ -32,8 +32,9 @@ const (
 	entraHosts  = "7e57ab1e-0000-4000-8000-00000000000b"
 )
 
-// sourcesIn creates the sources for a data directory, with or without a
-// Microsoft 365 app registration that has a tenant and a certificate.
+// sourcesIn creates the sources for a data directory, with a Microsoft 365
+// app registration that has a tenant and a certificate, or with one in
+// which nothing was entered.
 func sourcesIn(t *testing.T, dir string, registered bool) *Sources {
 	t.Helper()
 	root, err := os.OpenRoot(dir)
@@ -41,7 +42,7 @@ func sourcesIn(t *testing.T, dir string, registered bool) *Sources {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { root.Close() })
-	var registration *m365.Service
+	registration := unregistered(t)
 	if registered {
 		credential, err := oidctest.Credential()
 		if err != nil {
@@ -194,6 +195,31 @@ func TestInvalidStoredSettingsTurnSourcesOffAtStartup(t *testing.T) {
 		// in use are the saved ones: the fault is over.
 		if err := again.Save(on, ""); err != nil || !again.Settings().OIDC.On || again.Fault() != nil {
 			t.Errorf("%s: saving the settings again: error %v, fault %v; want Entra ID on and no fault", name, err, again.Fault())
+		}
+	}
+}
+
+// New fails if the data directory or the registration is missing, rather
+// than leave the service to fail at its first use of it.
+func TestNewRejectsMissingOption(t *testing.T) {
+	t.Parallel()
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { root.Close() })
+	complete := Options{Root: root, M365: unregistered(t)}
+	if _, err := New(complete); err != nil {
+		t.Fatalf("New with the data directory and the registration: error %v, want none", err)
+	}
+	for name, drop := range map[string]func(*Options){
+		"Root": func(o *Options) { o.Root = nil },
+		"M365": func(o *Options) { o.M365 = nil },
+	} {
+		o := complete
+		drop(&o)
+		if s, err := New(o); err == nil || s != nil {
+			t.Errorf("New without the option %s: error nil, want an error and no service", name)
 		}
 	}
 }

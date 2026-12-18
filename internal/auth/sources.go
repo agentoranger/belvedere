@@ -157,8 +157,8 @@ type Identity struct {
 type Options struct {
 	// Root is the data directory.
 	Root *os.Root
-	// M365 is the app registration used to reach Entra ID. If it is nil,
-	// Entra ID is off regardless of the settings.
+	// M365 is the app registration used to reach Entra ID. While nothing
+	// is entered in it, Entra ID is off regardless of the settings.
 	M365 *m365.Service
 	// Redirect returns this service's registered /admin/callback URL. It is
 	// called on every use, so it follows changes to the public address. Nil
@@ -204,6 +204,9 @@ type Sources struct {
 // New loads the stored settings. Without stored settings, both sources start
 // turned off.
 func New(o Options) (*Sources, error) {
+	if o.Root == nil || o.M365 == nil {
+		return nil, errors.New("sign-in sources: an option is missing")
+	}
 	s := &Sources{root: o.Root, m365: o.M365, redirect: o.Redirect, client: o.Client, now: o.Now}
 	if s.redirect == nil {
 		s.redirect = func() string { return "" }

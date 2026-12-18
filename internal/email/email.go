@@ -173,6 +173,9 @@ type Service struct {
 
 // Open loads the stored settings, or starts with email off.
 func Open(o Options) (*Service, error) {
+	if o.Root == nil || o.M365 == nil || o.Templates == nil {
+		return nil, errors.New("email: an option is missing")
+	}
 	s := &Service{root: o.Root, m365: o.M365, look: o.Look, now: o.Now}
 	if s.look == nil {
 		s.look = func() Look { return Look{} }
