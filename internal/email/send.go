@@ -131,9 +131,9 @@ func (s *Service) viaSMTP(ctx context.Context, settings Settings, to string, mes
 	// A service shutdown ends the session immediately by closing the dialed
 	// connection, whatever TLS layer is later added over it.
 	defer context.AfterFunc(ctx, func() { dialed.Close() })()
-	if deadline, ok := ctx.Deadline(); ok {
-		_ = dialed.SetDeadline(deadline)
-	}
+	// The context always has a deadline: at the latest the one set above.
+	deadline, _ := ctx.Deadline()
+	_ = dialed.SetDeadline(deadline)
 	// The limit is set on the dialed connection for the same reason: it
 	// then counts what a TLS layer reads as well.
 	conn := &metered{Conn: dialed, left: maxReplies}
