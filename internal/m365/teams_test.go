@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/agentoranger/belvedere/internal/oidctest"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // A user for whom the app is installed is notified in Teams, identified by
@@ -96,7 +97,7 @@ func TestNotifySendsTeamsActivityToInstalledUser(t *testing.T) {
 		t.Errorf("Notify without a Teams endpoint: error %v, HasTeams %v, requests sent to Teams %d; want ErrNotSetUp, false and 0", err, f.service.HasTeams(), f.provider.Asked("teams")-asked)
 	}
 	settings.Teams = "teams.example.com"
-	if problem, ok := errors.AsType[Problem](f.service.Save(settings)); !ok || !strings.Contains(string(problem), "Teams endpoint must be an https:// URL") {
+	if problem, ok := errors.AsType[web.Problem](f.service.Save(settings)); !ok || !strings.Contains(string(problem), "Teams endpoint must be an https:// URL") {
 		t.Errorf("saving a Teams endpoint without https://: problem %v, want \"Teams endpoint must be an https:// URL\"", problem)
 	}
 	// The known clouds use their own Teams endpoints.

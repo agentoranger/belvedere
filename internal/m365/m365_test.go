@@ -26,6 +26,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/brand"
 	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/oidctest"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // The IDs of the test tenant, its registration and two of its groups.
@@ -141,7 +142,7 @@ func TestRegistrationSettingsAreValidatedAndStored(t *testing.T) {
 		{"Sign-in endpoint and Microsoft Graph endpoint are required", Settings{Cloud: Other, Tenant: tenant, ClientID: client, Login: longest + "a", Graph: "https://graph.example.com"}},
 	} {
 		err := fresh.Save(no.settings)
-		if problem, ok := errors.AsType[Problem](err); !ok || !strings.Contains(string(problem), no.want) {
+		if problem, ok := errors.AsType[web.Problem](err); !ok || !strings.Contains(string(problem), no.want) {
 			t.Errorf("saving %+v: error %v, want a Problem that contains %q", no.settings, err, no.want)
 		}
 	}

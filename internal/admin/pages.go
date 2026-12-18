@@ -173,24 +173,18 @@ func changed(r *http.Request, what string) {
 	web.Note(r.Context(), slog.String("changed", what))
 }
 
-// reason is a validation error whose text is worded for a page.
-type reason interface {
-	~string
-	error
-}
-
-// wordsOf returns the message of a validation error of type P, and whether
+// problemOf returns the message of a form that was rejected, and whether
 // err is one. Any other error is not shown on the page.
-func wordsOf[P reason](err error) (string, bool) {
-	problem, ok := errors.AsType[P](err)
+func problemOf(err error) (string, bool) {
+	problem, ok := errors.AsType[web.Problem](err)
 	return string(problem), ok
 }
 
 // unsaved answers a save that did not happen, and reports whether it did
-// so. A reason of type P shows the page again as submitted, which is built
+// so. A rejected form shows the page again as submitted, which is built
 // only then, and any other error is a failure.
-func unsaved[P reason](h *Handler, w http.ResponseWriter, r *http.Request, user store.User, err error, submitted func() content) bool {
-	switch problem, ok := wordsOf[P](err); {
+func (h *Handler) unsaved(w http.ResponseWriter, r *http.Request, user store.User, err error, submitted func() content) bool {
+	switch problem, ok := problemOf(err); {
 	case ok:
 		h.reject(w, r, user, submitted(), problem)
 	case err != nil:
@@ -198,10 +192,6 @@ func unsaved[P reason](h *Handler, w http.ResponseWriter, r *http.Request, user 
 	}
 	return err != nil
 }
-
-// problemOf returns the message of a settings change that the settings
-// rejected.
-func problemOf(err error) (string, bool) { return wordsOf[settings.Problem](err) }
 
 // formValue returns a form field with surrounding white space removed.
 func formValue(r *http.Request, name string) string {
@@ -258,7 +248,7 @@ type trust struct {
 func (h *Handler) authorities(ca string) trust {
 	_, list, err := certs.Authorities([]byte(ca), h.here())
 	if err != nil {
-		problem, _ := wordsOf[certs.Problem](err)
+		problem, _ := problemOf(err)
 		return trust{Untrusted: cmp.Or(problem, "The CA certificate cannot be read.")}
 	}
 	var all []trusted

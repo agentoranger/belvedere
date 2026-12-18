@@ -127,7 +127,7 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 	}
 	submitted := func() content { return h.webData(r, h.system.Look(), wanted) }
 	clean, err := wanted.Clean()
-	if unsaved[certs.Problem](h, w, r, user, err, submitted) {
+	if h.unsaved(w, r, user, err, submitted) {
 		return
 	}
 	// The list is accepted only from a browser that opened this page under
@@ -138,7 +138,7 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 			hostOf(r)+" to the list, or open this page under a listed hostname.")
 		return
 	}
-	if unsaved[certs.Problem](h, w, r, user, h.system.SaveWeb(clean), submitted) {
+	if h.unsaved(w, r, user, h.system.SaveWeb(clean), submitted) {
 		return
 	}
 	changed(r, "web server")
@@ -218,7 +218,7 @@ const maxCertificateFiles = 8
 // reports whether it succeeded. The checks' notes are included in the
 // response.
 func (h *Handler) offer(w http.ResponseWriter, r *http.Request, user store.User, bundle *certs.Bundle, notes []string, what string) bool {
-	if unsaved[certs.Problem](h, w, r, user, h.system.Offer(bundle), func() content { return h.certificateData(r) }) {
+	if h.unsaved(w, r, user, h.system.Offer(bundle), func() content { return h.certificateData(r) }) {
 		return false
 	}
 	changed(r, "certificate "+certs.Describe(bundle.Leaf, bundle.Chain).Fingerprint)
@@ -277,7 +277,7 @@ func (h *Handler) uploadCertificate(w http.ResponseWriter, r *http.Request, user
 			what, paired = "Successfully imported the certificate and paired it with the private key of the CSR.", true
 		}
 	}
-	if problem, ok := wordsOf[certs.Problem](err); ok {
+	if problem, ok := problemOf(err); ok {
 		refuse(http.StatusUnprocessableEntity, problem)
 		return
 	}
@@ -301,7 +301,7 @@ func names(r *http.Request) []string {
 
 func (h *Handler) selfSign(w http.ResponseWriter, r *http.Request, user store.User) {
 	bundle, err := certs.SelfSigned(names(r), h.now())
-	if unsaved[certs.Problem](h, w, r, user, err, func() content { return h.certificateData(r) }) {
+	if h.unsaved(w, r, user, err, func() content { return h.certificateData(r) }) {
 		return
 	}
 	h.offer(w, r, user, bundle, nil, "Successfully generated a self-signed certificate.")
@@ -318,7 +318,7 @@ func (h *Handler) requestCertificate(w http.ResponseWriter, r *http.Request, use
 	if err == nil {
 		err = h.system.SetPending(key, request)
 	}
-	if unsaved[certs.Problem](h, w, r, user, err, func() content { return h.certificateData(r) }) {
+	if h.unsaved(w, r, user, err, func() content { return h.certificateData(r) }) {
 		return
 	}
 	changed(r, "certificate request")
@@ -499,7 +499,7 @@ func (h *Handler) updatesPage(w http.ResponseWriter, r *http.Request, user store
 func (h *Handler) saveUpdates(w http.ResponseWriter, r *http.Request, user store.User) {
 	wanted := system.Updates{Automatic: ticked(r, "automatic"), Hour: number(r, "hour"), Delay: number(r, "delay"), Days: r.PostForm["day"]}
 	err := h.system.SaveUpdates(wanted)
-	if unsaved[certs.Problem](h, w, r, user, err, func() content { return h.updatesData(h.system.Look(), wanted) }) {
+	if h.unsaved(w, r, user, err, func() content { return h.updatesData(h.system.Look(), wanted) }) {
 		return
 	}
 	changed(r, "update schedule")
@@ -577,8 +577,8 @@ func (h *Handler) saveDatabase(w http.ResponseWriter, r *http.Request, user stor
 		tuning = store.DefaultTuning()
 	}
 	err := h.store.SaveTuning(tuning)
-	if problem, refused := wordsOf[store.Refused](err); refused {
-		h.showDatabase(w, r, user, http.StatusBadRequest, problem, func(p *databasePage) { p.Next = tuning })
+	if problem, refused := errors.AsType[store.Refused](err); refused {
+		h.showDatabase(w, r, user, http.StatusBadRequest, string(problem), func(p *databasePage) { p.Next = tuning })
 		return
 	}
 	if err != nil {
@@ -593,13 +593,13 @@ func (h *Handler) maintainDatabase(w http.ResponseWriter, r *http.Request, user 
 	bePatient(w, r)
 	action := r.PostFormValue("action")
 	said, err := h.store.Maintain(r.Context(), action)
-	switch found, refused := wordsOf[store.Refused](err); {
+	switch found, refused := errors.AsType[store.Refused](err); {
 	case refused:
 		// Damage found by a check is a database failure (status 500), in
 		// the same way that a failed backup is a failure of its
 		// destination.
-		web.Note(r.Context(), slog.String("database", action), slog.String("found", found))
-		h.showDatabase(w, r, user, http.StatusInternalServerError, "The integrity check failed. Details are displayed on this page.", func(p *databasePage) { p.Damage = found })
+		web.Note(r.Context(), slog.String("database", action), slog.String("found", string(found)))
+		h.showDatabase(w, r, user, http.StatusInternalServerError, "The integrity check failed. Details are displayed on this page.", func(p *databasePage) { p.Damage = string(found) })
 	case errors.Is(err, store.ErrHeldUp):
 		// The task ran and a reader kept it from finishing. Nothing is
 		// wrong with the database, and the same task finishes it later.

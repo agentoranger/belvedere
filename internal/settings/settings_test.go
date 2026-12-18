@@ -178,7 +178,7 @@ func TestInvalidSettingsReturnProblem(t *testing.T) {
 		"a theme with ink and surface of one color":    live.SaveTheme(ctx, web.Theme{Light: web.Palette{Ink: "#FFFFFF", Accent: "#265DFA", Surface: "#FFFFFF"}, Dark: web.DefaultTheme().Dark, Tint: 15, Corners: "soft", Icons: "duotone"}),
 	}
 	for name, err := range problems {
-		var problem Problem
+		var problem web.Problem
 		if !errors.As(err, &problem) || !strings.HasSuffix(string(problem), ".") {
 			t.Errorf("saving %s: error %v, want a Problem whose text ends with a period", name, err)
 		}
@@ -195,7 +195,7 @@ func TestInvalidSettingsReturnProblem(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var problem Problem
+	var problem web.Problem
 	if err := live.SaveSite(ctx, "ONEMORE", "", "UTC", ""); !errors.As(err, &problem) {
 		t.Errorf("saving a new site when MaxSites sites exist: error %v, want a Problem", err)
 	}
@@ -227,7 +227,7 @@ func TestSiteLimitHoldsForSavesThatArriveTogether(t *testing.T) {
 	close(start)
 	refused := 0
 	for range 2 {
-		var problem Problem
+		var problem web.Problem
 		if err := <-saved; errors.As(err, &problem) {
 			refused++
 		} else if err != nil {
@@ -264,7 +264,7 @@ func TestSiteCodeLimits(t *testing.T) {
 		"A@": false, "A[": false, "A/": false, "A:": false,
 	} {
 		err := live.SaveSite(ctx, code, "", "UTC", "")
-		var problem Problem
+		var problem web.Problem
 		if got := validCode(code); got != want || (err == nil) != want || err != nil && !errors.As(err, &problem) {
 			t.Errorf("the site code %q: validCode returned %v and SaveSite the error %v; want %v, and from SaveSite no error for a valid code and a Problem for any other", code, got, err, want)
 		}
@@ -283,7 +283,7 @@ func TestRetentionPeriodLimits(t *testing.T) {
 		}
 	}
 	for _, days := range []int{0, maxRetention + 1} {
-		var problem Problem
+		var problem web.Problem
 		if err := live.SaveGeneral(ctx, "", "", fmt.Sprint(days)); !errors.As(err, &problem) || live.Get().RetentionDays() != maxRetention {
 			t.Errorf("SaveGeneral with a retention period of %d days: error %v, stored period %d days; want a Problem and the period unchanged at %d days", days, err, live.Get().RetentionDays(), maxRetention)
 		}
@@ -451,7 +451,7 @@ func TestValueSetAndClearedBetweenStartsIsNotSeeded(t *testing.T) {
 	// leaves a value empty or the removal of a site that does not exist, so
 	// the file's value still applies at the next start.
 	live, db = load(t)
-	var problem Problem
+	var problem web.Problem
 	if err := live.SaveGeneral(ctx, "", "", "0"); !errors.As(err, &problem) {
 		t.Fatalf("SaveGeneral with a retention period of 0 days: error %v, want a Problem", err)
 	}
@@ -582,7 +582,7 @@ func TestSaveHeadingNormalizesAndRestoresDefault(t *testing.T) {
 	if first.Heading != DefaultHeading {
 		t.Errorf("heading of a new installation: %q, want DefaultHeading", first.Heading)
 	}
-	var problem Problem
+	var problem web.Problem
 	if err := live.SaveHeading(ctx, strings.Repeat("\u00e9", maxHeading+1)); !errors.As(err, &problem) {
 		t.Errorf("SaveHeading with more than maxHeading characters: error %v, want a Problem", err)
 	}
@@ -607,7 +607,7 @@ func TestWelcomeMediaAndBackgroundChangeLook(t *testing.T) {
 	ctx := t.Context()
 	live, _ := load(t)
 	const logo = `<svg xmlns="http://www.w3.org/2000/svg"/>`
-	var problem Problem
+	var problem web.Problem
 	looks := map[string]bool{live.Get().Look: true}
 	for i, change := range []func() error{
 		func() error { return live.SaveWelcome(ctx, "  Good to\tsee you. ") },

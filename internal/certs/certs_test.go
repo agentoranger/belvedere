@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/brand"
+	"github.com/agentoranger/belvedere/internal/web"
 	"software.sslmate.com/src/go-pkcs12"
 )
 
@@ -145,7 +146,7 @@ func wrap(t *testing.T, key crypto.Signer, password string) []byte {
 }
 
 func problem(err error) string {
-	var p Problem
+	var p web.Problem
 	if errors.As(err, &p) {
 		return string(p)
 	}

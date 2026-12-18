@@ -13,6 +13,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/storetest"
 	"github.com/agentoranger/belvedere/internal/syslogtest"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // open opens auditing on a data directory, which outlives the service,
@@ -70,7 +71,7 @@ func TestExpiredCARefusesOnlyASaveThatUsesIt(t *testing.T) {
 	}
 	was := s.Settings()
 	err = s.Save(t.Context(), Settings{Syslog: secure})
-	if problem, is := errors.AsType[Problem](err); !is || !strings.HasPrefix(string(problem), "Syslog: Invalid CA certificate. The CA certificate ") || !strings.Contains(string(problem), " expired on ") {
+	if problem, is := errors.AsType[web.Problem](err); !is || !strings.HasPrefix(string(problem), "Syslog: Invalid CA certificate. The CA certificate ") || !strings.Contains(string(problem), " expired on ") {
 		t.Errorf("a save of syslog over TLS with an expired CA certificate: error %v, want the Problem that names the expired certificate", err)
 	}
 	if s.Settings() != was {
@@ -109,7 +110,7 @@ func TestSyslogSettingsAreValidatedAndStored(t *testing.T) {
 		"a CA that is not a certificate":       {Syslog{Way: TLS, Host: "logs.example.com", CA: "not a certificate"}, "Syslog: Invalid CA certificate."},
 	} {
 		err := s.Save(t.Context(), Settings{Syslog: c.to})
-		if problem, is := errors.AsType[Problem](err); !is || !strings.HasPrefix(string(problem), c.want) {
+		if problem, is := errors.AsType[web.Problem](err); !is || !strings.HasPrefix(string(problem), c.want) {
 			t.Errorf("saving syslog settings with %s: error %v, want the page's validation message for it", name, err)
 		}
 	}

@@ -59,12 +59,6 @@ const (
 	BackgroundMedia = "media" // the uploaded picture or video, likewise
 )
 
-// Problem is the reason a change was rejected, worded for display on the
-// page where it was entered.
-type Problem string
-
-func (p Problem) Error() string { return string(p) }
-
 // Site is one building: its code (stored in the record), its display name,
 // and the time zone that defines its day.
 type Site struct {

@@ -12,10 +12,11 @@ import (
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/certs"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 func problem(err error) string {
-	if p, ok := err.(Problem); ok {
+	if p, ok := err.(web.Problem); ok {
 		return string(p)
 	}
 	return ""

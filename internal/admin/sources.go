@@ -64,7 +64,7 @@ func (h *Handler) sourcesData(settings auth.Settings) sourcesPage {
 		page.Fault = "The stored settings were rejected at startup, and both directories are disabled."
 		// A setting that fails its check has a message for the page. Any
 		// other reason, such as a file that does not parse, is in the log.
-		if problem, ok := wordsOf[auth.Problem](err); ok {
+		if problem, ok := problemOf(err); ok {
 			page.Fault += " " + problem
 		}
 	}
@@ -118,7 +118,7 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 		slog.Bool("require_factor", settings.RequireFactor))
 
 	err := h.sources.Save(settings, r.PostFormValue("ldap_password"))
-	if unsaved[auth.Problem](h, w, r, user, err, func() content { return h.sourcesData(settings) }) {
+	if h.unsaved(w, r, user, err, func() content { return h.sourcesData(settings) }) {
 		return
 	}
 	changed(r, "authentication")

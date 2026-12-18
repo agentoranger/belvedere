@@ -56,7 +56,7 @@ func validCode(code string) bool {
 func parseZone(name string) (*time.Location, error) {
 	zone, err := time.LoadLocation(name)
 	if err != nil || name == "" || name == "Local" {
-		return nil, Problem(fmt.Sprintf("Unknown time zone %q. Enter an IANA time zone name, for example America/New_York.", name))
+		return nil, web.Problem(fmt.Sprintf("Unknown time zone %q. Enter an IANA time zone name, for example America/New_York.", name))
 	}
 	return zone, nil
 }
@@ -64,7 +64,7 @@ func parseZone(name string) (*time.Location, error) {
 func parseAddress(text string) (*url.URL, error) {
 	u, err := url.Parse(text)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
-		return nil, Problem("Public address must be an HTTPS URL without a path, for example https://visitor.example.com.")
+		return nil, web.Problem("Public address must be an HTTPS URL without a path, for example https://visitor.example.com.")
 	}
 	u.Path = ""
 	return u, nil
@@ -76,9 +76,9 @@ func line(what, text string, most int) (string, error) {
 	text, ok := visit.Line(text)
 	switch {
 	case !ok:
-		return "", Problem(what + " contains an invalid character.")
+		return "", web.Problem(what + " contains an invalid character.")
 	case utf8.RuneCountInString(text) > most:
-		return "", Problem(fmt.Sprintf("%s must be at most %d characters.", what, most))
+		return "", web.Problem(fmt.Sprintf("%s must be at most %d characters.", what, most))
 	}
 	return text, nil
 }
@@ -87,7 +87,7 @@ func line(what, text string, most int) (string, error) {
 func parseRetention(text string) (string, error) {
 	days, err := strconv.Atoi(text)
 	if err != nil || days < 1 || days > maxRetention {
-		return "", Problem(fmt.Sprintf("Retention period must be a whole number of days from 1 to %d.", maxRetention))
+		return "", web.Problem(fmt.Sprintf("Retention period must be a whole number of days from 1 to %d.", maxRetention))
 	}
 	return strconv.Itoa(days), nil
 }
@@ -98,7 +98,7 @@ func parseRetention(text string) (string, error) {
 func (l *Live) SaveSite(ctx context.Context, code, name, zone, desk string) error {
 	code, zone, desk = strings.TrimSpace(code), strings.TrimSpace(zone), strings.TrimSpace(desk)
 	if !validCode(code) {
-		return Problem("Site code must be 2 to 8 uppercase letters or digits, for example HQ.")
+		return web.Problem("Site code must be 2 to 8 uppercase letters or digits, for example HQ.")
 	}
 	name, err := line("Site name", name, maxName)
 	if err != nil {
@@ -113,12 +113,12 @@ func (l *Live) SaveSite(ctx context.Context, code, name, zone, desk string) erro
 	if desk != "" {
 		address, ok := visit.Email(desk)
 		if !ok {
-			return Problem("Front desk email address must be a single email address, for example frontdesk@example.com.")
+			return web.Problem("Front desk email address must be a single email address, for example frontdesk@example.com.")
 		}
 		// No message can be sent to an address that is not ASCII, so the
 		// page refuses it here, in the words of the Notifications page.
 		if strings.ContainsFunc(address, func(r rune) bool { return r > unicode.MaxASCII }) {
-			return Problem("Front desk email address must be ASCII. Enter an internationalized domain in its xn-- form.")
+			return web.Problem("Front desk email address must be ASCII. Enter an internationalized domain in its xn-- form.")
 		}
 		desk = address
 	}
@@ -126,7 +126,7 @@ func (l *Live) SaveSite(ctx context.Context, code, name, zone, desk string) erro
 		// The limit is tested here, under the lock, so that of two saves
 		// that arrive together the later one counts the earlier one's site.
 		if _, known := l.Get().Site(code); !known && len(l.Get().Sites) >= MaxSites {
-			return Problem(fmt.Sprintf("Maximum number of sites (%d) reached.", MaxSites))
+			return web.Problem(fmt.Sprintf("Maximum number of sites (%d) reached.", MaxSites))
 		}
 		return l.store.PutSite(ctx, store.Site{Code: code, Name: name, Zone: zone, DeskMail: desk})
 	})
@@ -151,7 +151,7 @@ func (l *Live) RemoveSite(ctx context.Context, code string, now time.Time) error
 	return l.change(ctx, func() error {
 		err := l.store.RemoveSite(ctx, code, now)
 		if errors.Is(err, store.ErrInUse) {
-			return Problem("Site " + code + " has a registered kiosk and cannot be removed. Revoke the kiosk on the Kiosks page first.")
+			return web.Problem("Site " + code + " has a registered kiosk and cannot be removed. Revoke the kiosk on the Kiosks page first.")
 		}
 		return err
 	})
@@ -208,7 +208,7 @@ func (l *Live) DismissSetup(ctx context.Context) error {
 func (l *Live) SaveTheme(ctx context.Context, theme web.Theme) error {
 	theme.Light, theme.Dark = upper(theme.Light), upper(theme.Dark)
 	if err := theme.Valid(); err != nil {
-		return Problem("Failed to save the theme: " + strings.ReplaceAll(err.Error(), "\n", "; ") + ".")
+		return web.Problem("Failed to save the theme: " + strings.ReplaceAll(err.Error(), "\n", "; ") + ".")
 	}
 	return l.change(ctx, func() error {
 		return l.store.PutSettings(ctx, map[string]string{keyTheme: theme.Stored(l.Get().Mode)})
@@ -219,7 +219,7 @@ func (l *Live) SaveTheme(ctx context.Context, theme web.Theme) error {
 // unchanged.
 func (l *Live) SaveMode(ctx context.Context, mode string) error {
 	if err := web.ValidMode(mode); err != nil {
-		return Problem(err.Error() + ".")
+		return web.Problem(err.Error() + ".")
 	}
 	return l.change(ctx, func() error {
 		return l.store.PutSettings(ctx, map[string]string{keyTheme: l.Get().Theme.Stored(mode)})
@@ -255,12 +255,7 @@ func (l *Live) PutMedia(ctx context.Context, slot string, upload io.Reader) erro
 	// The file is read before the settings lock is taken. Otherwise an
 	// upload over a slow connection would block every other change until
 	// it finished.
-	_, err := l.media.Put(slot, upload)
-	var refused media.Problem
-	if errors.As(err, &refused) {
-		return Problem(refused)
-	}
-	if err != nil {
+	if _, err := l.media.Put(slot, upload); err != nil {
 		return err
 	}
 	return l.change(ctx, func() error {
@@ -280,15 +275,15 @@ func (l *Live) SaveBackground(ctx context.Context, mode, color string) error {
 	case BackgroundColor:
 		color = strings.ToUpper(strings.TrimSpace(color))
 		if !web.ValidColor(color) {
-			return Problem("Background color must be in the format #RRGGBB.")
+			return web.Problem("Background color must be in the format #RRGGBB.")
 		}
 		change[keyBackdrop] = color
 	case BackgroundMedia:
 		if l.Get().Media.Background.Name == "" {
-			return Problem("No background image or video uploaded. Upload a file first.")
+			return web.Problem("No background image or video uploaded. Upload a file first.")
 		}
 	default:
-		return Problem("Invalid background. Select None, Solid color, or the uploaded image or video.")
+		return web.Problem("Invalid background. Select None, Solid color, or the uploaded image or video.")
 	}
 	return l.change(ctx, func() error {
 		return l.store.PutSettings(ctx, change)

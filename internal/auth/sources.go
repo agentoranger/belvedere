@@ -18,6 +18,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/atomicfile"
 	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/m365"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // The files of the sign-in sources, in the data directory. Database
@@ -93,12 +94,6 @@ type Settings struct {
 	RequireFactor bool `json:"require_factor"`
 }
 
-// Problem is a validation error for settings entered by an Administrator,
-// worded for display on the page.
-type Problem string
-
-func (p Problem) Error() string { return string(p) }
-
 // The errors a sign-in through a source returns when it does not return an
 // identity.
 var (
@@ -129,7 +124,7 @@ var (
 	// account, or its certificate was not issued by the pasted authority or
 	// does not match its host name. A pasted authority that can no longer
 	// be used, as when it has expired, is ErrCertificate too, with a
-	// certs.Problem that names it.
+	// web.Problem that names it.
 	ErrReader      = errors.New("the directory rejected the read-only account")
 	ErrCertificate = errors.New("the directory's certificate was not accepted")
 )
@@ -289,21 +284,21 @@ func (s *Sources) Save(settings Settings, password string) error {
 	defer s.saving.Unlock()
 	settings = settings.tidy()
 	if !atomicfile.Secret(password) {
-		return Problem("Active Directory: Bind password must be a single line of at most 1,024 characters.")
+		return web.Problem("Active Directory: Bind password must be a single line of at most 1,024 characters.")
 	}
 	// The CA certificate is accepted as any tool exports it, with its line
 	// endings and bag attributes, and is stored as plain PEM. Only LDAPS
 	// reads it.
 	clean, err := certs.CleanCA(settings.LDAP.CA, settings.LDAP.On && !settings.LDAP.Plain, s.now())
 	if err != nil {
-		return Problem("Active Directory: Invalid CA certificate. " + err.Error())
+		return web.Problem("Active Directory: Invalid CA certificate. " + err.Error())
 	}
 	settings.LDAP.CA = clean
 	if err := settings.check(password != "" || s.HasPassword()); err != nil {
 		return err
 	}
 	if settings.OIDC.On && !s.Registered() {
-		return Problem("Entra ID: The " + m365.Unregistered)
+		return web.Problem("Entra ID: The " + m365.Unregistered)
 	}
 	if password != "" {
 		if err := atomicfile.Write(s.root, passwordFile, []byte(password)); err != nil {
@@ -363,51 +358,51 @@ func (s Settings) check(hasPassword bool) error {
 	if o := s.OIDC; o.On {
 		switch {
 		case !m365.Identifier(o.AdminGroup):
-			return Problem("Entra ID: Administrators group object ID is required, in the form 00000000-0000-0000-0000-000000000000.")
+			return web.Problem("Entra ID: Administrators group object ID is required, in the form 00000000-0000-0000-0000-000000000000.")
 		case o.HostGroup != "" && !m365.Identifier(o.HostGroup):
-			return Problem("Entra ID: Hosts group object ID must be a valid object ID.")
+			return web.Problem("Entra ID: Hosts group object ID must be a valid object ID.")
 		case o.HostGroup == o.AdminGroup:
-			return Problem("Entra ID: Administrators group and Hosts group must be different groups.")
+			return web.Problem("Entra ID: Administrators group and Hosts group must be different groups.")
 		}
 		for site, group := range o.Suggest {
 			if !m365.Identifier(group) {
-				return Problem("Entra ID: Suggestion group object ID for " + site + " must be a valid object ID.")
+				return web.Problem("Entra ID: Suggestion group object ID for " + site + " must be a valid object ID.")
 			}
 		}
 	}
 	if l := s.LDAP; l.On {
 		switch {
 		case !certs.HostName(l.Host):
-			return Problem("Active Directory: A valid hostname is required.")
+			return web.Problem("Active Directory: A valid hostname is required.")
 		case l.Secondary != "" && !certs.HostName(l.Secondary):
-			return Problem("Active Directory: Secondary hostname must be a valid hostname.")
+			return web.Problem("Active Directory: Secondary hostname must be a valid hostname.")
 		case strings.EqualFold(l.Secondary, l.Host):
-			return Problem("Active Directory: Secondary hostname must differ from the hostname.")
+			return web.Problem("Active Directory: Secondary hostname must differ from the hostname.")
 		case l.Port < 1 || l.Port > 65535:
-			return Problem("Active Directory: Port must be between 1 and 65535.")
+			return web.Problem("Active Directory: Port must be between 1 and 65535.")
 		case !l.Plain && !certs.Readable(l.CA):
-			return Problem("Active Directory: CA certificate (PEM) is required for LDAPS.")
+			return web.Problem("Active Directory: CA certificate (PEM) is required for LDAPS.")
 		case !distinguished(l.BindDN):
-			return Problem("Active Directory: Bind DN is required, for example CN=svc-visitor,OU=Service,DC=example,DC=com.")
+			return web.Problem("Active Directory: Bind DN is required, for example CN=svc-visitor,OU=Service,DC=example,DC=com.")
 		case !hasPassword:
-			return Problem("Active Directory: Bind password is required.")
+			return web.Problem("Active Directory: Bind password is required.")
 		case !distinguished(l.BaseDN):
-			return Problem("Active Directory: Base DN is required, for example DC=example,DC=com.")
+			return web.Problem("Active Directory: Base DN is required, for example DC=example,DC=com.")
 		case !distinguished(l.AdminGroup):
-			return Problem("Active Directory: Administrators group DN must be a valid distinguished name.")
+			return web.Problem("Active Directory: Administrators group DN must be a valid distinguished name.")
 		case l.HostGroup != "" && !distinguished(l.HostGroup):
-			return Problem("Active Directory: Hosts group DN must be a valid distinguished name.")
+			return web.Problem("Active Directory: Hosts group DN must be a valid distinguished name.")
 		case strings.EqualFold(l.HostGroup, l.AdminGroup):
-			return Problem("Active Directory: Administrators group and Hosts group must be different groups.")
+			return web.Problem("Active Directory: Administrators group and Hosts group must be different groups.")
 		}
 		for site, group := range l.Suggest {
 			if !distinguished(group) {
-				return Problem("Active Directory: Suggestion group DN for " + site + " must be a valid distinguished name.")
+				return web.Problem("Active Directory: Suggestion group DN for " + site + " must be a valid distinguished name.")
 			}
 		}
 	}
 	if len(s.LDAP.CA) > certs.MaxCA {
-		return Problem("Active Directory: CA certificate is too large.")
+		return web.Problem("Active Directory: CA certificate is too large.")
 	}
 	return nil
 }

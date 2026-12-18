@@ -28,6 +28,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/m365test"
 	"github.com/agentoranger/belvedere/internal/oidctest"
 	"github.com/agentoranger/belvedere/internal/smtptest"
+	"github.com/agentoranger/belvedere/internal/web"
 	frontend "github.com/agentoranger/belvedere/web"
 )
 
@@ -569,7 +570,7 @@ func TestSaveValidatesSettings(t *testing.T) {
 		settings := good
 		edit(&settings)
 		err := f.mail.Save(settings, "a password")
-		if problem, ok := errors.AsType[Problem](err); !ok || !strings.HasPrefix(string(problem), strings.TrimSuffix(want, ",")) {
+		if problem, ok := errors.AsType[web.Problem](err); !ok || !strings.HasPrefix(string(problem), strings.TrimSuffix(want, ",")) {
 			t.Errorf("saving invalid settings: want a Problem that starts with %q, got %v", want, err)
 		}
 	}
@@ -807,7 +808,7 @@ func TestExpiredCARefusesOnlyASaveThatUsesIt(t *testing.T) {
 		secure := settings
 		secure.Security = security
 		err := f.mail.Save(secure, "")
-		if problem, ok := errors.AsType[Problem](err); !ok || !strings.HasPrefix(string(problem), "SMTP: Invalid CA certificate. The CA certificate ") || !strings.Contains(string(problem), " expired on ") {
+		if problem, ok := errors.AsType[web.Problem](err); !ok || !strings.HasPrefix(string(problem), "SMTP: Invalid CA certificate. The CA certificate ") || !strings.Contains(string(problem), " expired on ") {
 			t.Errorf("a save of SMTP with %s and an expired CA certificate: error %v, want the Problem that names the expired certificate", security, err)
 		}
 	}

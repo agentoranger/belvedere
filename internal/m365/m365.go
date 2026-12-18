@@ -27,6 +27,7 @@ import (
 
 	"github.com/agentoranger/belvedere/internal/atomicfile"
 	"github.com/agentoranger/belvedere/internal/certs"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // The registration's files in the data directory. Database snapshots do not
@@ -99,10 +100,6 @@ func (s Settings) tokenURL() string {
 	return login + "/" + s.Tenant + "/oauth2/v2.0/token"
 }
 
-// Problem is a validation error for settings entered by an Administrator,
-// worded for display on the page.
-type Problem = certs.Problem
-
 var identifier = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
 // Identifier reports whether text is a lowercase GUID, the form of the IDs
@@ -134,20 +131,20 @@ func address(text string) bool {
 // registration has been entered.
 func (s Settings) check() error {
 	if _, listed := clouds[s.Cloud]; !listed && s.Cloud != Other {
-		return Problem("Cloud is required.")
+		return web.Problem("Cloud is required.")
 	}
 	if s.Tenant == "" && s.ClientID == "" && s.Login == "" && s.Graph == "" && s.Teams == "" {
 		return nil
 	}
 	switch {
 	case !Identifier(s.Tenant):
-		return Problem("Directory (tenant) ID is required. Enter the GUID displayed on the app registration's Overview page.")
+		return web.Problem("Directory (tenant) ID is required. Enter the GUID displayed on the app registration's Overview page.")
 	case !Identifier(s.ClientID):
-		return Problem("Application (client) ID is required. Enter the GUID displayed on the app registration's Overview page.")
+		return web.Problem("Application (client) ID is required. Enter the GUID displayed on the app registration's Overview page.")
 	case s.Cloud == Other && (!address(s.Login) || !address(s.Graph)):
-		return Problem("Sign-in endpoint and Microsoft Graph endpoint are required for the Other cloud. Each must be an https:// URL.")
+		return web.Problem("Sign-in endpoint and Microsoft Graph endpoint are required for the Other cloud. Each must be an https:// URL.")
 	case s.Teams != "" && !address(s.Teams):
-		return Problem("Teams endpoint must be an https:// URL.")
+		return web.Problem("Teams endpoint must be an https:// URL.")
 	}
 	return nil
 }

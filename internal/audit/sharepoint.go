@@ -13,6 +13,7 @@ import (
 
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // The visitor log in SharePoint is a list with one item per visit and the
@@ -118,15 +119,15 @@ const (
 func (to SharePoint) check() error {
 	switch {
 	case len(to.Site) > 400:
-		return Problem("SharePoint: Site URL is too long.")
+		return web.Problem("SharePoint: Site URL is too long.")
 	case len(to.List) > 255:
-		return Problem("SharePoint: List name is too long.")
+		return web.Problem("SharePoint: List name is too long.")
 	case !to.On:
 		return nil
 	case !strings.HasPrefix(to.Site, "https://"):
-		return Problem("SharePoint: Site URL is required and must start with https://.")
+		return web.Problem("SharePoint: Site URL is required and must start with https://.")
 	case to.List == "":
-		return Problem("SharePoint: List name is required.")
+		return web.Problem("SharePoint: List name is required.")
 	}
 	return nil
 }
@@ -136,17 +137,17 @@ func unfound(err error) error {
 	refused, is := errors.AsType[*m365.Refused](err)
 	switch {
 	case errors.Is(err, m365.ErrNotSetUp):
-		return Problem("SharePoint: The " + m365.Unregistered)
+		return web.Problem("SharePoint: The " + m365.Unregistered)
 	case !is:
-		return Problem("SharePoint: Microsoft did not respond.")
+		return web.Problem("SharePoint: Microsoft did not respond.")
 	case refused.Code == "not_a_site" || refused.Code == "not_a_list":
-		return Problem("SharePoint: " + refused.Detail + ".")
+		return web.Problem("SharePoint: " + refused.Detail + ".")
 	case refused.Status == http.StatusNotFound:
-		return Problem("SharePoint: Site or list not found. Enter the site URL as displayed in the browser and the list name as displayed on the site.")
+		return web.Problem("SharePoint: Site or list not found. Enter the site URL as displayed in the browser and the list name as displayed on the site.")
 	case refused.Status == http.StatusUnauthorized || refused.Status == http.StatusForbidden:
-		return Problem("SharePoint: Access denied (" + strconv.Itoa(refused.Status) + " " + refused.Code + "). The app registration requires the " + m365.SitesSelected + " permission with admin consent, and a write grant on this site.")
+		return web.Problem("SharePoint: Access denied (" + strconv.Itoa(refused.Status) + " " + refused.Code + "). The app registration requires the " + m365.SitesSelected + " permission with admin consent, and a write grant on this site.")
 	}
-	return Problem("SharePoint: Microsoft Graph returned " + strconv.Itoa(refused.Status) + " " + refused.Code + ".")
+	return web.Problem("SharePoint: Microsoft Graph returned " + strconv.Itoa(refused.Status) + " " + refused.Code + ".")
 }
 
 // lacking returns the required columns that a list is missing or has with
@@ -176,7 +177,7 @@ func (s *Service) find(ctx context.Context, to SharePoint) (m365.List, error) {
 		return m365.List{}, unfound(err)
 	}
 	if lacks := lacking(has); len(lacks) > 0 {
-		return m365.List{}, Problem("SharePoint: Missing or invalid columns (internal names): " + strings.Join(lacks, ", ") + ". Add or correct them in the list.")
+		return m365.List{}, web.Problem("SharePoint: Missing or invalid columns (internal names): " + strings.Join(lacks, ", ") + ". Add or correct them in the list.")
 	}
 	return list, nil
 }
@@ -189,7 +190,7 @@ func (s *Service) Find(ctx context.Context) error {
 	defer s.saving.Unlock()
 	settings := s.Settings()
 	if !settings.SharePoint.On {
-		return Problem("SharePoint: The visitor log is disabled.")
+		return web.Problem("SharePoint: The visitor log is disabled.")
 	}
 	found, err := s.find(ctx, settings.SharePoint)
 	if err != nil || found == settings.SharePoint.Found {

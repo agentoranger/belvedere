@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // A Thursday, at noon in New York.
@@ -196,7 +198,7 @@ func TestSaveRejectsValuesOutsideAllowList(t *testing.T) {
 	before := f.Settings()
 	refused := func(what string, s Settings, password string) {
 		t.Helper()
-		var problem Problem
+		var problem web.Problem
 		if err := f.Save(t.Context(), s, password, false); !errors.As(err, &problem) {
 			t.Errorf("%s was not rejected: Save returned %v, want a Problem", what, err)
 		}
@@ -566,7 +568,7 @@ func TestSMBPasswordIsDeletedWithAnotherDestination(t *testing.T) {
 		if got := f.Settings(); got != other {
 			t.Errorf("after a save of %s: settings %+v, want %+v", what, got, other)
 		}
-		var problem Problem
+		var problem web.Problem
 		if err := f.Save(t.Context(), overSMB, "", false); !errors.As(err, &problem) || problem != "SMB password is required." {
 			t.Errorf("a save of the SMB destination without a password, after a save of %s: error %v, want the Problem \"SMB password is required.\"", what, err)
 		}

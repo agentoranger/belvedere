@@ -20,11 +20,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/ldaptest"
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/m365test"
 	"github.com/agentoranger/belvedere/internal/oidctest"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // The IDs of two groups in the test tenant.
@@ -110,13 +110,13 @@ func TestSourcesStartOffAndPersistSavedSettings(t *testing.T) {
 	} {
 		wrong := on
 		edit(&wrong.OIDC)
-		var problem Problem
+		var problem web.Problem
 		if err := s.Save(wrong, ""); !errors.As(err, &problem) || !strings.Contains(string(problem), want) {
 			t.Errorf("Save of invalid Entra ID settings: want a problem containing %q, got %v", want, err)
 		}
 	}
 	// It also requires an app registration.
-	var problem Problem
+	var problem web.Problem
 	if err := s.Save(on, ""); !errors.As(err, &problem) || !strings.Contains(string(problem), "the Microsoft 365 page") || s.Settings().OIDC.On {
 		t.Errorf("Save with Entra ID on and no app registration: error %v; want a problem that names \"the Microsoft 365 page\", and Entra ID still off", err)
 	}
@@ -527,7 +527,7 @@ func TestDirectoryIsNotContactedWithoutAUsableCA(t *testing.T) {
 	// The stand-in's certificate is valid for three days.
 	at = at.AddDate(0, 0, 7)
 	_, err = s.Members(ctx, dirAdmins)
-	problem, named := errors.AsType[certs.Problem](err)
+	problem, named := errors.AsType[web.Problem](err)
 	if !errors.Is(err, ErrCertificate) || !errors.Is(err, ErrUnavailable) || !named || !strings.Contains(string(problem), "the stand-in directory expired on ") || door.met.Load() != 1 {
 		t.Errorf("Members with a stored CA certificate that has expired: error %v, connections %d; want ErrCertificate and ErrUnavailable with the Problem that names the expired certificate, and no new connection", err, door.met.Load())
 	}
@@ -858,7 +858,7 @@ func TestBindPasswordLimits(t *testing.T) {
 		"invalid UTF-8":       "pass\xffword",
 	} {
 		err := s.Save(Settings{}, password)
-		if problem, ok := errors.AsType[Problem](err); !ok || !strings.Contains(string(problem), "Bind password must be a single line of at most 1,024 characters") {
+		if problem, ok := errors.AsType[web.Problem](err); !ok || !strings.Contains(string(problem), "Bind password must be a single line of at most 1,024 characters") {
 			t.Errorf("Save with a bind password of %s: error %v, want a Problem that contains \"Bind password must be a single line of at most 1,024 characters\"", name, err)
 		}
 	}
@@ -892,7 +892,7 @@ func TestDirectorySettingsRequireDistinguishedNames(t *testing.T) {
 		typed := on
 		typed.LDAP.HostGroup = wrong[1]
 		err := s.Save(typed, "")
-		if problem, ok := errors.AsType[Problem](err); !ok || !strings.Contains(string(problem), "Hosts group DN must be a valid distinguished name") {
+		if problem, ok := errors.AsType[web.Problem](err); !ok || !strings.Contains(string(problem), "Hosts group DN must be a valid distinguished name") {
 			t.Errorf("Save with a Hosts group DN of %s (%q): error %v, want a Problem that contains \"Hosts group DN must be a valid distinguished name\"", wrong[0], wrong[1], err)
 		}
 	}
@@ -953,7 +953,7 @@ func TestExpiredCARefusesOnlyASaveThatUsesIt(t *testing.T) {
 	}
 	was := s.Settings()
 	err = s.Save(on, "")
-	if problem, ok := errors.AsType[Problem](err); !ok || !strings.HasPrefix(string(problem), "Active Directory: Invalid CA certificate. The CA certificate the stand-in directory expired on ") {
+	if problem, ok := errors.AsType[web.Problem](err); !ok || !strings.HasPrefix(string(problem), "Active Directory: Invalid CA certificate. The CA certificate the stand-in directory expired on ") {
 		t.Errorf("a save of LDAPS with an expired CA certificate: error %v, want the Problem that names the expired certificate", err)
 	}
 	if !reflect.DeepEqual(s.Settings(), was) {

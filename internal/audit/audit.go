@@ -20,6 +20,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // The settings files in the data directory. Database snapshots do not
@@ -66,10 +67,6 @@ type Settings struct {
 	Syslog     Syslog     `json:"syslog"`
 	SharePoint SharePoint `json:"sharepoint"`
 }
-
-// Problem is a validation error for settings entered by an Administrator,
-// worded for display on the page.
-type Problem = certs.Problem
 
 // Options configures a Service.
 type Options struct {
@@ -263,13 +260,13 @@ func (s *Service) Save(ctx context.Context, settings Settings) error {
 	// and stored as plain PEM. Only syslog over TLS reads it.
 	clean, err := certs.CleanCA(to.CA, to.Way == TLS, s.now())
 	if err != nil {
-		return Problem("Syslog: Invalid CA certificate. " + err.Error())
+		return web.Problem("Syslog: Invalid CA certificate. " + err.Error())
 	}
 	to.CA = clean
 	list.Site, list.List, list.Found = strings.TrimSpace(list.Site), strings.TrimSpace(list.List), m365.List{}
 	if err := errors.Join(to.check(), list.check()); err != nil {
 		// The page shows only the first problem.
-		problem, _ := errors.AsType[Problem](err)
+		problem, _ := errors.AsType[web.Problem](err)
 		return problem
 	}
 	was := s.Settings()
@@ -327,7 +324,7 @@ func (s Settings) check() error {
 		return err
 	}
 	if s.SharePoint.On && s.SharePoint.Found == (m365.List{}) {
-		return Problem("SharePoint: The list has not been verified.")
+		return web.Problem("SharePoint: The list has not been verified.")
 	}
 	return nil
 }
@@ -337,22 +334,22 @@ func (s Settings) check() error {
 func (to Syslog) check() error {
 	switch {
 	case len(to.Host) > 253:
-		return Problem("Syslog: Hostname is too long.")
+		return web.Problem("Syslog: Hostname is too long.")
 	case len(to.CA) > certs.MaxCA:
-		return Problem("Syslog: CA certificate is too large.")
+		return web.Problem("Syslog: CA certificate is too large.")
 	case to.Way == Off:
 		return nil
 	}
 	_, known := usual[to.Way]
 	switch {
 	case !known:
-		return Problem("Syslog: Protocol is required. Select TLS, TCP, or UDP.")
+		return web.Problem("Syslog: Protocol is required. Select TLS, TCP, or UDP.")
 	case !certs.HostName(to.Host):
-		return Problem("Syslog: A valid hostname is required.")
+		return web.Problem("Syslog: A valid hostname is required.")
 	case to.Port < 1 || to.Port > 65535:
-		return Problem("Syslog: Port must be between 1 and 65535.")
+		return web.Problem("Syslog: Port must be between 1 and 65535.")
 	case to.CA != "" && !certs.Readable(to.CA):
-		return Problem("Syslog: CA certificate must be in PEM format.")
+		return web.Problem("Syslog: CA certificate must be in PEM format.")
 	}
 	return nil
 }

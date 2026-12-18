@@ -25,6 +25,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/visit"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // The settings files in the data directory. Database snapshots do not
@@ -91,10 +92,6 @@ type Settings struct {
 	// notification settings. No message of this package depends on it.
 	Teams bool `json:"teams,omitempty"`
 }
-
-// Problem is a validation error for settings entered by an Administrator,
-// worded for display on the page.
-type Problem = certs.Problem
 
 // ErrOff is returned for a message sent while email is off.
 var ErrOff = errors.New("email is off")
@@ -249,20 +246,20 @@ func (s *Service) Save(settings Settings, password string) error {
 	defer s.saving.Unlock()
 	settings = settings.tidy()
 	if !atomicfile.Secret(password) {
-		return Problem("SMTP: Password must be a single line of at most 1,024 characters.")
+		return web.Problem("SMTP: Password must be a single line of at most 1,024 characters.")
 	}
 	var err error
 	// Only an encrypted SMTP session reads the CA certificate.
 	used := settings.Way == SMTP && settings.Security != Plain
 	if settings.CA, err = certs.CleanCA(settings.CA, used, s.now()); err != nil {
-		return Problem("SMTP: Invalid CA certificate. " + err.Error())
+		return web.Problem("SMTP: Invalid CA certificate. " + err.Error())
 	}
 	if err := settings.check(password != "" || s.HasPassword()); err != nil {
 		return err
 	}
 	if settings.Way == Graph {
 		if _, _, ready := s.m365.Registration(); !ready {
-			return Problem("The " + m365.Unregistered)
+			return web.Problem("The " + m365.Unregistered)
 		}
 	}
 	switch {
@@ -315,27 +312,27 @@ const international = " must be ASCII. Enter an internationalized domain in its 
 func (s Settings) check(hasPassword bool) error {
 	switch {
 	case len(s.From) > visit.MaxEmail || len(s.Host) > 253 || len(s.User) > 255:
-		return Problem("From address, SMTP hostname, or SMTP username is too long.")
+		return web.Problem("From address, SMTP hostname, or SMTP username is too long.")
 	case len(s.CA) > certs.MaxCA:
-		return Problem("SMTP: CA certificate is too large.")
+		return web.Problem("SMTP: CA certificate is too large.")
 	}
 	if alerts, ok := visit.Email(s.Alerts); s.Alerts != "" && (!ok || alerts != s.Alerts) {
-		return Problem("Alert email address must be a single email address, for example it@example.com.")
+		return web.Problem("Alert email address must be a single email address, for example it@example.com.")
 	}
 	if !ascii(s.Alerts) {
-		return Problem("Alert email address" + international)
+		return web.Problem("Alert email address" + international)
 	}
 	switch {
 	case s.Way == Off:
 		return nil
 	case s.Way != Graph && s.Way != SMTP:
-		return Problem("Delivery method is required.")
+		return web.Problem("Delivery method is required.")
 	}
 	if from, ok := visit.Email(s.From); !ok || from != s.From {
-		return Problem("From address is required, for example visitors@example.com.")
+		return web.Problem("From address is required, for example visitors@example.com.")
 	}
 	if !ascii(s.From) {
-		return Problem("From address" + international)
+		return web.Problem("From address" + international)
 	}
 	if s.Way == Graph {
 		return nil
@@ -343,19 +340,19 @@ func (s Settings) check(hasPassword bool) error {
 	_, known := usual[s.Security]
 	switch {
 	case !certs.HostName(s.Host):
-		return Problem("SMTP: A valid hostname is required.")
+		return web.Problem("SMTP: A valid hostname is required.")
 	case !known:
-		return Problem("SMTP: Encryption is required. Select STARTTLS, implicit TLS, or None.")
+		return web.Problem("SMTP: Encryption is required. Select STARTTLS, implicit TLS, or None.")
 	case s.Port < 1 || s.Port > 65535:
-		return Problem("SMTP: Port must be between 1 and 65535.")
+		return web.Problem("SMTP: Port must be between 1 and 65535.")
 	case s.CA != "" && !certs.Readable(s.CA):
-		return Problem("SMTP: CA certificate must be in PEM format.")
+		return web.Problem("SMTP: CA certificate must be in PEM format.")
 	case !utf8.ValidString(s.User) || strings.ContainsFunc(s.User, unicode.IsControl):
-		return Problem("SMTP: Username must be a single line.")
+		return web.Problem("SMTP: Username must be a single line.")
 	case s.User != "" && s.Security == Plain:
-		return Problem("SMTP: Authentication requires encryption. Select STARTTLS or implicit TLS, or leave the username blank.")
+		return web.Problem("SMTP: Authentication requires encryption. Select STARTTLS or implicit TLS, or leave the username blank.")
 	case s.User != "" && !hasPassword:
-		return Problem("SMTP: Password is required when a username is entered.")
+		return web.Problem("SMTP: Password is required when a username is entered.")
 	}
 	return nil
 }

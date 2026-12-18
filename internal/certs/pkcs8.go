@@ -9,6 +9,8 @@ import (
 	"crypto/sha512"
 	"encoding/asn1"
 	"hash"
+
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // This file decrypts a password-protected PKCS #8 key (ENCRYPTED PRIVATE
@@ -61,16 +63,16 @@ type pbkdf2Params struct {
 // cannot keep the service busy.
 const maxIterations = 10_000_000
 
-var errWrapping = Problem("The private key's password protection is not supported. Export it as a PFX, or without a password.")
+var errWrapping = web.Problem("The private key's password protection is not supported. Export it as a PFX, or without a password.")
 
 // decryptPKCS8 decrypts the key and returns it as unencrypted PKCS #8. A
 // wrong password shows up either as invalid padding or as a key that does
 // not parse, and both produce the same error message.
 func decryptPKCS8(der []byte, password string) ([]byte, error) {
-	wrong := Problem("Incorrect password for the private key.")
+	wrong := web.Problem("Incorrect password for the private key.")
 	var outer encryptedKey
 	if rest, err := asn1.Unmarshal(der, &outer); err != nil || len(rest) != 0 {
-		return nil, Problem("A private key in the file is damaged or incomplete.")
+		return nil, web.Problem("A private key in the file is damaged or incomplete.")
 	}
 	if !outer.Algorithm.ID.Equal(oidPBES2) {
 		return nil, errWrapping

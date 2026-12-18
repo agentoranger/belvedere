@@ -23,11 +23,8 @@ import (
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/certs"
+	"github.com/agentoranger/belvedere/internal/web"
 )
-
-// Problem is the reason a choice was rejected, worded for display on the
-// page.
-type Problem = certs.Problem
 
 // Option is one value of a fixed list, with the label and note the page
 // shows for it.
@@ -118,7 +115,7 @@ const Format = 0
 // means the installation was rolled back to an older release. The request
 // holds an Administrator's choices that this release cannot read, so
 // neither the service nor root acts on it.
-const ErrNewer = Problem("These settings were saved by a newer release of Belvedere than the one installed. No changes are applied and automatic updates are suspended until Belvedere is updated.")
+const ErrNewer = web.Problem("These settings were saved by a newer release of Belvedere than the one installed. No changes are applied and automatic updates are suspended until Belvedere is updated.")
 
 // Request holds everything the service requests from root, in one file.
 type Request struct {
@@ -185,19 +182,19 @@ const maxNames = 16
 func (w Web) Clean() (Web, error) {
 	var ok bool
 	if w.Groups, ok = pick(Groups, w.Groups); !ok {
-		return w, Problem("Unknown key exchange group.")
+		return w, web.Problem("Unknown key exchange group.")
 	}
 	if len(w.Groups) == 0 {
-		return w, Problem("At least one key exchange group must be enabled.")
+		return w, web.Problem("At least one key exchange group must be enabled.")
 	}
 	if w.Suites, ok = pick(Suites, w.Suites); !ok {
-		return w, Problem("Unknown cipher suite.")
+		return w, web.Problem("Unknown cipher suite.")
 	}
 	if w.TLS12 && len(w.Suites) == 0 {
-		return w, Problem("At least one TLS 1.2 cipher suite must be enabled when TLS 1.2 is enabled.")
+		return w, web.Problem("At least one TLS 1.2 cipher suite must be enabled when TLS 1.2 is enabled.")
 	}
 	if w.Compress, ok = pick(Encodings, w.Compress); !ok {
-		return w, Problem("Unknown compression method.")
+		return w, web.Problem("Unknown compression method.")
 	}
 	names := []string{}
 	for _, name := range w.Names {
@@ -206,18 +203,18 @@ func (w Web) Clean() (Web, error) {
 			continue
 		}
 		if !validName(name) {
-			return w, Problem("Invalid hostname or IPv4 address: \"" + name + "\". Omit https:// and any path, for example visitor.example.com.")
+			return w, web.Problem("Invalid hostname or IPv4 address: \"" + name + "\". Omit https:// and any path, for example visitor.example.com.")
 		}
 		names = append(names, name)
 		// The limit is checked inside the loop, so a list of any length
 		// costs no more work than this.
 		if len(names) > maxNames {
-			return w, Problem(fmt.Sprintf("A maximum of %d hostnames and addresses is allowed.", maxNames))
+			return w, web.Problem(fmt.Sprintf("A maximum of %d hostnames and addresses is allowed.", maxNames))
 		}
 	}
 	w.Names = names
 	if w.Restrict && len(names) == 0 {
-		return w, Problem("At least one hostname or address is required to restrict access.")
+		return w, web.Problem("At least one hostname or address is required to restrict access.")
 	}
 	return w, nil
 }
@@ -235,16 +232,16 @@ func validName(name string) bool {
 func (u Updates) Clean() (Updates, error) {
 	var ok bool
 	if u.Days, ok = pick(Days, u.Days); !ok {
-		return u, Problem("Unknown day of the week.")
+		return u, web.Problem("Unknown day of the week.")
 	}
 	if u.Hour < 0 || u.Hour > 23 {
-		return u, Problem("Invalid start time.")
+		return u, web.Problem("Invalid start time.")
 	}
 	if !slices.Contains(Delays, u.Delay) {
-		return u, Problem("Unknown random delay.")
+		return u, web.Problem("Unknown random delay.")
 	}
 	if u.Automatic && len(u.Days) == 0 {
-		return u, Problem("At least one day is required for automatic updates.")
+		return u, web.Problem("At least one day is required for automatic updates.")
 	}
 	return u, nil
 }
@@ -261,7 +258,7 @@ func (r Request) Clean() (Request, error) {
 	// No page sends such a request. The root job reports it, after "Failed to
 	// read the request: ", as it reports a file that is no request.
 	if r.Version < 0 || r.Version > Format || r.Serial < 0 || r.UpdateNow < 0 || r.UpdateNow > r.Serial || r.Check < 0 || r.Check > r.Serial {
-		return r, Problem("the serial numbers in the request file are out of order.")
+		return r, web.Problem("the serial numbers in the request file are out of order.")
 	}
 	return r, nil
 }
@@ -368,10 +365,10 @@ func ReadRequest(text []byte) (Request, error) {
 	decoder := json.NewDecoder(bytes.NewReader(text))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&request); err != nil {
-		return Request{}, Problem("the request file is not valid.")
+		return Request{}, web.Problem("the request file is not valid.")
 	}
 	if _, err := decoder.Token(); err != io.EOF {
-		return Request{}, Problem("the request file is not valid.")
+		return Request{}, web.Problem("the request file is not valid.")
 	}
 	return request.Clean()
 }

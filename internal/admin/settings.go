@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/agentoranger/belvedere/internal/settings"
 	"github.com/agentoranger/belvedere/internal/store"
 )
 
@@ -39,7 +38,7 @@ func (h *Handler) settingsPage(w http.ResponseWriter, r *http.Request, user stor
 func (h *Handler) saveSettings(w http.ResponseWriter, r *http.Request, user store.User) {
 	organization, address, retention := r.PostFormValue("organization"), r.PostFormValue("address"), r.PostFormValue("retention")
 	err := h.settings.SaveGeneral(r.Context(), organization, address, retention)
-	if unsaved[settings.Problem](h, w, r, user, err, func() content {
+	if h.unsaved(w, r, user, err, func() content {
 		page := h.settingsData(r)
 		page.Organization, page.Address, page.Retention = organization, address, retention
 		return page

@@ -202,7 +202,7 @@ func (h *Handler) saveRegistration(w http.ResponseWriter, r *http.Request, user 
 	settings := m365.Settings{Cloud: formValue(r, "cloud"), Tenant: formValue(r, "tenant"), ClientID: formValue(r, "client"), Login: formValue(r, "login"), Graph: formValue(r, "graph"), Teams: formValue(r, "teams")}
 	web.Note(r.Context(), slog.String("m365", "save"), slog.String("cloud", settings.Cloud))
 	err := h.m365.Save(settings)
-	if unsaved[m365.Problem](h, w, r, user, err, func() content { return h.registrationData(settings) }) {
+	if h.unsaved(w, r, user, err, func() content { return h.registrationData(settings) }) {
 		return
 	}
 	changed(r, "microsoft 365")

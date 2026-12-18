@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 const plainSVG = "\xEF\xBB\xBF<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\">\r\n" +
@@ -158,7 +160,7 @@ func TestPutAcceptsOnlyAllowedFileTypesPerSlot(t *testing.T) {
 		{"SVG with entity declarations", Logo, []byte(`<!DOCTYPE svg [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;">]><svg xmlns="http://www.w3.org/2000/svg">&b;</svg>`), "entities"},
 	} {
 		_, err := l.Put(test.slot, bytes.NewReader(test.data))
-		var problem Problem
+		var problem web.Problem
 		if !errors.As(err, &problem) || !strings.Contains(string(problem), test.want) {
 			t.Errorf("Put, %s: got the error %v, want a Problem that contains %q", test.name, err, test.want)
 		}

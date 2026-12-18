@@ -29,6 +29,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // The slots a file can be uploaded to.
@@ -52,12 +54,6 @@ const (
 	// maxSide is the maximum number of pixels along one side of a picture.
 	maxSide = 8192
 )
-
-// Problem is the reason a file was rejected, worded for display on the page
-// where it was uploaded.
-type Problem string
-
-func (p Problem) Error() string { return string(p) }
 
 // File is one stored file.
 type File struct {
@@ -105,7 +101,7 @@ var kinds = map[string]kind{
 // other format.
 type place struct {
 	kinds []string
-	wants Problem
+	wants web.Problem
 }
 
 var places = map[string]place{
@@ -240,7 +236,7 @@ func (l *Library) Read(slot string, most int64) []byte {
 func (l *Library) Put(slot string, upload io.Reader) (File, error) {
 	p, ok := places[slot]
 	if !ok {
-		return File{}, Problem("Unknown upload target.")
+		return File{}, web.Problem("Unknown upload target.")
 	}
 	name := home + "/" + uploadPrefix + rand.Text()
 	tmp, err := l.root.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
@@ -258,7 +254,7 @@ func (l *Library) Put(slot string, upload io.Reader) (File, error) {
 		return File{}, err
 	}
 	if size == 0 {
-		return File{}, Problem("Select a file to upload.")
+		return File{}, web.Problem("Select a file to upload.")
 	}
 	head := make([]byte, 512)
 	n, _ := tmp.ReadAt(head, 0)
@@ -267,7 +263,7 @@ func (l *Library) Put(slot string, upload io.Reader) (File, error) {
 		return File{}, p.wants
 	}
 	if most := limit(slot, k); size > most {
-		return File{}, Problem(fmt.Sprintf("The file exceeds the maximum size of %d MB.", most>>20))
+		return File{}, web.Problem(fmt.Sprintf("The file exceeds the maximum size of %d MB.", most>>20))
 	}
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
 		return File{}, fmt.Errorf("media: %w", err)
@@ -354,10 +350,10 @@ func sniff(head []byte) string {
 func checkPicture(r io.Reader) error {
 	config, _, err := image.DecodeConfig(bufio.NewReader(r))
 	if err != nil {
-		return Problem("The image is corrupt or does not match its file type.")
+		return web.Problem("The image is corrupt or does not match its file type.")
 	}
 	if config.Width > maxSide || config.Height > maxSide {
-		return Problem(fmt.Sprintf("The image is %d x %d pixels. The maximum is %d pixels per side.", config.Width, config.Height, maxSide))
+		return web.Problem(fmt.Sprintf("The image is %d x %d pixels. The maximum is %d pixels per side.", config.Width, config.Height, maxSide))
 	}
 	return nil
 }
@@ -376,22 +372,22 @@ func checkSVG(r io.Reader) error {
 			break
 		}
 		if err != nil {
-			return Problem("The SVG file is not valid XML. Save it with UTF-8 encoding.")
+			return web.Problem("The SVG file is not valid XML. Save it with UTF-8 encoding.")
 		}
 		switch t := token.(type) {
 		case xml.Directive:
 			if bytes.Contains(bytes.ToUpper(t), []byte("ENTITY")) {
-				return Problem("SVG files that declare XML entities are not accepted. Export the file as plain SVG.")
+				return web.Problem("SVG files that declare XML entities are not accepted. Export the file as plain SVG.")
 			}
 		case xml.StartElement:
 			if !root && (t.Name.Local != "svg" || t.Name.Space != svgSpace) {
-				return Problem("The file is XML but not an SVG file.")
+				return web.Problem("The file is XML but not an SVG file.")
 			}
 			root = true
 		}
 	}
 	if !root {
-		return Problem("The file is not an SVG file.")
+		return web.Problem("The file is not an SVG file.")
 	}
 	return nil
 }

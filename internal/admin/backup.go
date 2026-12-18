@@ -110,7 +110,7 @@ func (h *Handler) saveBackup(w http.ResponseWriter, r *http.Request, user store.
 	web.Note(r.Context(), slog.String("schedule", settings.Schedule), slog.String("destination", settings.Destination))
 
 	err := h.backup.Save(r.Context(), settings, r.PostFormValue("smb_password"), ticked(r, "forget"))
-	if unsaved[backup.Problem](h, w, r, user, err, func() content {
+	if h.unsaved(w, r, user, err, func() content {
 		page := h.backupData(r)
 		page.Settings = settings
 		return page
@@ -210,9 +210,9 @@ func (h *Handler) reset(w http.ResponseWriter, r *http.Request, user store.User)
 // logs the admin and both chain heads, and writes the event that records
 // the old chain head.
 func (h *Handler) replaced(w http.ResponseWriter, r *http.Request, user store.User, kind string, err error) {
-	switch problem, refused := wordsOf[store.Refused](err); {
+	switch problem, refused := errors.AsType[store.Refused](err); {
 	case refused:
-		h.respond(w, r, user, http.StatusUnprocessableEntity, h.backupData(r), "Failed to "+kind+" the database: "+problem)
+		h.respond(w, r, user, http.StatusUnprocessableEntity, h.backupData(r), "Failed to "+kind+" the database: "+string(problem))
 	case tooLarge(err):
 		h.respond(w, r, user, http.StatusRequestEntityTooLarge, h.backupData(r), "Failed to "+kind+" the database: the file exceeds the maximum size of "+megabytes(maxUpload)+".")
 	case errors.Is(err, store.ErrPending):

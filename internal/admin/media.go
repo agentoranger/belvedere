@@ -6,7 +6,6 @@ import (
 	"net/http"
 
 	"github.com/agentoranger/belvedere/internal/media"
-	"github.com/agentoranger/belvedere/internal/settings"
 	"github.com/agentoranger/belvedere/internal/store"
 )
 
@@ -62,7 +61,7 @@ func (h *Handler) appearanceChanged(w http.ResponseWriter, r *http.Request, user
 	case errors.Is(err, io.ErrUnexpectedEOF):
 		// The file ended before the form did, which is a browser error.
 		h.refuseUpload(w, r, user, http.StatusBadRequest, incomplete)
-	case !unsaved[settings.Problem](h, w, r, user, err, func() content { return h.appearanceData(h.settings.Get().Theme) }):
+	case !h.unsaved(w, r, user, err, func() content { return h.appearanceData(h.settings.Get().Theme) }):
 		changed(r, what)
 		h.reply(w, r, user, http.StatusOK, h.appearanceData(h.settings.Get().Theme), done)
 	}

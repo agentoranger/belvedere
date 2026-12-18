@@ -38,6 +38,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/agentoranger/belvedere/internal/atomicfile"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // The schedules and destinations an Administrator can choose.
@@ -72,12 +73,6 @@ type Settings struct {
 	SMBDomain string `json:"smb_domain"`
 }
 
-// Problem is a validation error for settings entered by an Administrator,
-// worded for display on the page.
-type Problem string
-
-func (p Problem) Error() string { return string(p) }
-
 // ErrRunning is returned when a backup is requested while one is running.
 var ErrRunning = errors.New("a backup is already running")
 
@@ -103,16 +98,16 @@ func allowed(s string, folder bool) bool {
 // fields that the chosen destination needs.
 func (s Settings) check() error {
 	if s.Schedule != Off && s.Schedule != Daily {
-		return Problem("Schedule is required.")
+		return web.Problem("Schedule is required.")
 	}
 	if _, err := time.Parse("15:04", s.Time); err != nil {
-		return Problem("Time must be in HH:MM format, for example 02:30.")
+		return web.Problem("Time must be in HH:MM format, for example 02:30.")
 	}
 	if !slices.Contains([]string{Local, SSH, SMB}, s.Destination) {
-		return Problem("Destination is required.")
+		return web.Problem("Destination is required.")
 	}
 	if s.SSHPort < 1 || s.SSHPort > 65535 {
-		return Problem("SSH port must be between 1 and 65535.")
+		return web.Problem("SSH port must be between 1 and 65535.")
 	}
 	fields := []struct {
 		label, value   string
@@ -130,12 +125,12 @@ func (s Settings) check() error {
 	for _, f := range fields {
 		switch {
 		case f.value == "" && f.needed:
-			return Problem(f.label + " is required.")
+			return web.Problem(f.label + " is required.")
 		case f.value == "":
 		case !allowed(f.value, f.folder) && f.folder:
-			return Problem(f.label + " may contain only letters, digits, periods, hyphens, underscores, and forward slashes, and must not start with a hyphen.")
+			return web.Problem(f.label + " may contain only letters, digits, periods, hyphens, underscores, and forward slashes, and must not start with a hyphen.")
 		case !allowed(f.value, f.folder):
-			return Problem(f.label + " may contain only letters, digits, periods, hyphens, and underscores, and must not start with a hyphen.")
+			return web.Problem(f.label + " may contain only letters, digits, periods, hyphens, and underscores, and must not start with a hyphen.")
 		}
 	}
 	return nil
@@ -146,7 +141,7 @@ func (s Settings) check() error {
 // stripped.
 func checkPassword(p string) error {
 	if len(p) > 255 || !utf8.ValidString(p) || p != strings.TrimSpace(p) || strings.ContainsFunc(p, unicode.IsControl) {
-		return Problem("SMB password must be at most 255 characters, with no line breaks and no leading or trailing spaces.")
+		return web.Problem("SMB password must be at most 255 characters, with no line breaks and no leading or trailing spaces.")
 	}
 	return nil
 }
@@ -396,7 +391,7 @@ func (s *Service) Save(ctx context.Context, settings Settings, password string, 
 		password = s.password()
 	}
 	if settings.Destination == SMB && password == "" {
-		return Problem("SMB password is required.")
+		return web.Problem("SMB password is required.")
 	}
 	if settings.Destination == SSH {
 		if err := s.makeKey(ctx); err != nil {

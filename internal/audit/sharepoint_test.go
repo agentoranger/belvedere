@@ -22,6 +22,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/storetest"
 	"github.com/agentoranger/belvedere/internal/visit"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // desk is the URL of the site that has the list.
@@ -641,7 +642,7 @@ func TestSaveValidatesSharePointList(t *testing.T) {
 		"a site URL that is too long":  {SharePoint{Site: "https://" + strings.Repeat("a", 400)}, "SharePoint: Site URL is too long."},
 	} {
 		err := f.audit.Save(ctx, Settings{SharePoint: c.to})
-		if problem, is := errors.AsType[Problem](err); !is || !strings.HasPrefix(string(problem), c.want) {
+		if problem, is := errors.AsType[web.Problem](err); !is || !strings.HasPrefix(string(problem), c.want) {
 			t.Errorf("saving SharePoint settings with %s: error %v, want the page's validation message for it", name, err)
 		}
 	}
@@ -652,12 +653,12 @@ func TestSaveValidatesSharePointList(t *testing.T) {
 	}
 	// A column of the wrong type is reported with its required type.
 	err := f.audit.Save(ctx, Settings{SharePoint: SharePoint{On: true, Site: desk, List: "Guests"}})
-	if problem, is := errors.AsType[Problem](err); !is || !strings.Contains(string(problem), "VisitEnded (wrong type, must be Date and time)") || strings.Contains(string(problem), "VisitSite") {
+	if problem, is := errors.AsType[web.Problem](err); !is || !strings.Contains(string(problem), "VisitEnded (wrong type, must be Date and time)") || strings.Contains(string(problem), "VisitSite") {
 		t.Errorf("saving a list that has a column of the wrong type: error %v, want a Problem with \"VisitEnded (wrong type, must be Date and time)\" and no mention of VisitSite", err)
 	}
 	f.provider.Down = true
 	err = f.audit.Save(ctx, Settings{SharePoint: SharePoint{On: true, Site: desk, List: "Visitor Log"}})
-	if problem, is := errors.AsType[Problem](err); !is || !strings.HasPrefix(string(problem), "SharePoint: Microsoft did not respond.") {
+	if problem, is := errors.AsType[web.Problem](err); !is || !strings.HasPrefix(string(problem), "SharePoint: Microsoft did not respond.") {
 		t.Errorf("saving while SharePoint is unavailable: error %v, want a Problem that starts with \"SharePoint: Microsoft did not respond.\"", err)
 	}
 	f.provider.Down = false
@@ -704,7 +705,7 @@ func TestSaveValidatesSharePointList(t *testing.T) {
 		"the same list name on another site": {SharePoint{On: true, Site: "https://example.sharepoint.com/sites/hr", List: "Visitor Log"}, "SharePoint: Access denied (403 accessDenied)."},
 	} {
 		err := f.audit.Save(ctx, Settings{Syslog: stored.Syslog, SharePoint: c.to})
-		if problem, is := errors.AsType[Problem](err); !is || !strings.HasPrefix(string(problem), c.want) || f.audit.Settings() != stored {
+		if problem, is := errors.AsType[web.Problem](err); !is || !strings.HasPrefix(string(problem), c.want) || f.audit.Settings() != stored {
 			t.Errorf("saving %s while the visitor log is on: settings %+v, error %v; want the page's message that it was not found, and the stored settings unchanged", name, f.audit.Settings(), err)
 		}
 	}
@@ -716,7 +717,7 @@ func TestSaveValidatesSharePointList(t *testing.T) {
 	}
 	delete(f.list.Columns, "KioskID")
 	err = f.audit.Find(ctx)
-	if problem, is := errors.AsType[Problem](err); !is || !strings.Contains(string(problem), "Missing or invalid columns (internal names): KioskID (Number).") {
+	if problem, is := errors.AsType[web.Problem](err); !is || !strings.Contains(string(problem), "Missing or invalid columns (internal names): KioskID (Number).") {
 		t.Errorf("Find for a list that lost a column: error %v, want a Problem with \"Missing or invalid columns (internal names): KioskID (Number).\"", err)
 	}
 	f.list.Columns["KioskID"] = oidctest.NumberColumn
@@ -747,13 +748,13 @@ func TestSaveValidatesSharePointList(t *testing.T) {
 	if again.Fault() == nil || again.Settings() != (Settings{}) {
 		t.Errorf("a settings file with the visitor log on and no list IDs: settings %+v, fault %v; want empty settings and a fault", again.Settings(), again.Fault())
 	}
-	if problem, _ := errors.AsType[Problem](again.Find(ctx)); problem != "SharePoint: The visitor log is disabled." {
+	if problem, _ := errors.AsType[web.Problem](again.Find(ctx)); problem != "SharePoint: The visitor log is disabled." {
 		t.Errorf("Find while the visitor log is off: problem %v, want \"SharePoint: The visitor log is disabled.\"", problem)
 	}
 
 	// Without a registration, the list cannot be looked up.
 	bare := listed(t, false)
-	if problem, _ := errors.AsType[Problem](bare.audit.Save(ctx, Settings{SharePoint: SharePoint{On: true, Site: desk, List: "Visitor Log"}})); problem != "SharePoint: The Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page." {
+	if problem, _ := errors.AsType[web.Problem](bare.audit.Save(ctx, Settings{SharePoint: SharePoint{On: true, Site: desk, List: "Visitor Log"}})); problem != "SharePoint: The Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page." {
 		t.Errorf("saving without a registration: problem %v, want the message that the Microsoft 365 app registration is not configured", problem)
 	}
 }
