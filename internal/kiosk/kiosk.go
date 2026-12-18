@@ -154,18 +154,6 @@ type device struct {
 	site settings.Site
 }
 
-// midnight returns the start of the site's current day. The check-out list
-// and check-out itself cover only visits since then.
-func (d device) midnight(now time.Time) time.Time {
-	return d.site.Midnight(now)
-}
-
-// day returns the site's current day, in the format of an expected guest's
-// row.
-func (d device) day(now time.Time) string {
-	return d.site.Day(now)
-}
-
 // device returns the enrolled kiosk that sent a request. It returns
 // store.ErrNotFound for a request without the cookie, with an unknown token,
 // from a revoked kiosk, or from a kiosk whose site is no longer configured.
@@ -409,7 +397,7 @@ type openVisits struct {
 
 // open lists today's open visits at the kiosk's site, the newest first.
 func (h *Handler) open(w http.ResponseWriter, r *http.Request, d device) {
-	list, err := h.store.OpenVisits(r.Context(), d.Site, d.midnight(h.now()))
+	list, err := h.store.OpenVisits(r.Context(), d.Site, d.site.Midnight(h.now()))
 	if err != nil {
 		internal(w, r, err)
 		return
@@ -432,7 +420,7 @@ func (h *Handler) checkOut(w http.ResponseWriter, r *http.Request, d device) {
 		return
 	}
 	now := h.now()
-	err := h.store.CheckOut(r.Context(), d.Kiosk, id, d.midnight(now), now)
+	err := h.store.CheckOut(r.Context(), d.Kiosk, id, d.site.Midnight(now), now)
 	switch {
 	case errors.Is(err, store.ErrNotOpen):
 		fail(w, http.StatusConflict, errNotOpen)
@@ -475,7 +463,7 @@ type expectedList struct {
 // expected lists the names of the guests expected at the kiosk's site
 // today.
 func (h *Handler) expected(w http.ResponseWriter, r *http.Request, d device) {
-	list, err := h.store.ExpectedOn(r.Context(), d.Site, d.day(h.now()))
+	list, err := h.store.ExpectedOn(r.Context(), d.Site, d.site.Day(h.now()))
 	if err != nil {
 		internal(w, r, err)
 		return
@@ -510,7 +498,7 @@ func (h *Handler) expectedGuest(w http.ResponseWriter, r *http.Request, d device
 		web.Note(r.Context(), slog.String("expected", id))
 		e, err = h.store.ExpectedGuest(r.Context(), id)
 	}
-	if err == nil && (e.Site != d.Site || e.Day != d.day(h.now())) {
+	if err == nil && (e.Site != d.Site || e.Day != d.site.Day(h.now())) {
 		err = store.ErrNotFound
 	}
 	switch {

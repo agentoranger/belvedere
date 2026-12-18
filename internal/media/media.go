@@ -218,11 +218,11 @@ func (l *Library) Shown() Shown {
 func (l *Library) Read(slot string, most int64) []byte {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	kept, ok := l.files[slot]
-	if !ok || kept.Size > most {
+	stored, ok := l.files[slot]
+	if !ok || stored.Size > most {
 		return nil
 	}
-	file, err := l.root.Open(kept.path)
+	file, err := l.root.Open(stored.path)
 	if err != nil {
 		return nil
 	}

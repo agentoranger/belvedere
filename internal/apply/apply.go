@@ -248,7 +248,7 @@ func Watch(ctx context.Context, p Paths, tools Tools, span, tick, patience time.
 	var errs []error
 	seen := ""
 	for first := true; ; first = false {
-		if now := asked(data); first || now != seen {
+		if now := fingerprint(data); first || now != seen {
 			seen = now
 			run, cancel := context.WithTimeout(ctx, patience)
 			errs = append(errs, Run(run, p, tools, time.Now()))
@@ -265,9 +265,9 @@ func Watch(ctx context.Context, p Paths, tools Tools, span, tick, patience time.
 	}
 }
 
-// asked returns a fingerprint of the two request files (size and
-// modification time). A change in either one is a new request to process.
-func asked(data *os.Root) string {
+// fingerprint returns the size and the modification time of the two request
+// files. A change in either one is a new request to process.
+func fingerprint(data *os.Root) string {
 	var b strings.Builder
 	for _, name := range []string{system.RequestFile, system.Offered} {
 		if info, err := data.Lstat(filepath.Join(system.Folder, name)); err == nil {
