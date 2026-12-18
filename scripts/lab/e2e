@@ -641,6 +641,27 @@ story_bare() {
   in_kiosk 'openssl x509 -in /etc/visitor/tls/cert.pem -noout -ext subjectAltName' | grep -q "IP Address:$kiosk" ||
     no "the bare kiosk's self-signed certificate does not list its IP address"
   root_answers || no 'the root job wrote no result on the bare kiosk in 90 seconds'
+
+  # The address has a password in it, as the address of a private repository
+  # can have, and names a repository that does not exist. The word is made
+  # up, so that only this address can have left it in a file.
+  step 'a fetch that fails stops the update run, and the password in the address reaches no file of the run'
+  in_kiosk "echo http://reader:Thimblewick@$builder:8080/nothing.git >/etc/visitor/repository"
+  ended=0
+  in_kiosk '/etc/periodic/daily/visitor-update --now' || ended=$?
+  [ "$ended" = 1 ] || no "the update run whose fetch failed ended with the status $ended, want 1"
+  in_kiosk 'cat /var/lib/visitor-update/status' >&2
+  in_kiosk 'grep -qx update_failed /var/lib/visitor-update/status' ||
+    no 'after a failed fetch the status file does not contain the alert update_failed'
+  in_kiosk 'grep -qx "Failed step: Fetching the repository." /var/lib/visitor-update/status' ||
+    no 'after a failed fetch the status file does not name the fetch as the failed step'
+  in_kiosk 'curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz' | grep -q '"version":"v0\.2\.1-' ||
+    no 'the bare kiosk does not serve v0.2.1 after an update run that the fetch stopped'
+  in_kiosk 'grep -q "nothing\.git" /var/lib/visitor-update/log' ||
+    no "the output of the run does not name the repository, so the password's absence proves nothing"
+  in_kiosk 'grep -l Thimblewick /var/log/visitor-update.log /var/lib/visitor-update/log /var/lib/visitor-update/status' &&
+    no 'a file that the update run writes contains the password of the repository address'
+  return 0
 }
 
 lab_init
