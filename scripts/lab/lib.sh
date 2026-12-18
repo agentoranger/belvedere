@@ -275,13 +275,16 @@ lab_make() {
     --data-urlencode "description=role=$1 created=$(date +%s)" \
     --data-urlencode "ssh-public-keys=$(cat "$LAB_KEY.pub")") ||
     die "cannot create a container: $upid"
+  # The line is printed as soon as the container is requested, before the
+  # wait below: the caller destroys what the line names when it ends, also
+  # when an interrupt ends it during the wait.
+  printf '%s %s\n' "$create_id" "$(printf '%s' "$upid" | json_field data)"
   tries=0
   until api GET "/nodes/$LAB_NODE/lxc/$create_id/config" >/dev/null 2>&1; do
     tries=$((tries + 1))
     [ "$tries" -lt 30 ] || die "container $create_id did not appear"
     sleep 1
   done
-  printf '%s %s\n' "$create_id" "$(printf '%s' "$upid" | json_field data)"
 }
 
 # lab_made VMID TASK: waits until the container is created, and checks that it
@@ -296,7 +299,7 @@ lab_made() {
 # lab_create ROLE TEMPLATE MEMORY_MB DISK_GB CORES: calls lab_make and waits
 # until the container is created. Prints its VMID.
 lab_create() {
-  create_made=$(lab_make "$@")
+  create_made=$(lab_make "$@") || exit 1
   lab_made "${create_made%% *}" "${create_made#* }"
   printf '%s\n' "${create_made%% *}"
 }
