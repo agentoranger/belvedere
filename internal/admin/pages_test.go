@@ -425,8 +425,10 @@ func TestRejectedFormNamesItsReasonInTheLog(t *testing.T) {
 		return func() *httptest.ResponseRecorder { return f.request("POST", target, session, form) }
 	}
 	f.checkIn(1, "Jane Doe", "Acme", start)
-	if w := post("/admin/visits/"+id(1)+"/checkout", nil)(); w.Code != http.StatusOK {
-		t.Fatalf("checking out an open visit: status %d, want 200", w.Code)
+	// The same answer that logs a refusal logs none for what was done.
+	mark := f.logs.Len()
+	if w := post("/admin/visits/"+id(1)+"/checkout", nil)(); w.Code != http.StatusOK || strings.Contains(f.logs.String()[mark:], `"refused"`) {
+		t.Fatalf("checking out an open visit: status %d, want 200 and no \"refused\" field in the log: %s", w.Code, f.logs.String()[mark:])
 	}
 	refused("the check-out of a visit that is closed", 409, post("/admin/visits/"+id(1)+"/checkout", nil))
 	if err := f.system.UpdateNow(); err != nil {
