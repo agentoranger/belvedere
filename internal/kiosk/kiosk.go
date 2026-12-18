@@ -127,7 +127,7 @@ func New(o Options) (*Handler, error) {
 		settings:    o.Settings,
 		now:         o.Now,
 		version:     o.Version,
-		static:      "/static/" + o.Version,
+		static:      web.StaticPath(o.Version),
 		templates:   templates,
 		checkIns:    web.NewLimiter(checkInsPerMinute, time.Minute),
 		enrollments: web.NewLimiter(enrollmentsPerWindow, enrollmentWindow),

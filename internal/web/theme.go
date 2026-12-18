@@ -409,6 +409,12 @@ func (t Theme) Samples() string {
 // fetches it again as soon as the look changes.
 const LookPattern = "GET /look/{look}/{file}"
 
+// LookPath returns the path under which a page links the two stylesheets of
+// a look.
+func LookPath(look string) string {
+	return "/look/" + look
+}
+
 // Look returns the name the stylesheets are linked under: a hash of the
 // build and of every displayed value that an Administrator can change.
 func Look(build string, shown ...string) string {

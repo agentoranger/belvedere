@@ -218,7 +218,7 @@ func New(o Options) (*Handler, error) {
 		alerts:    o.Alerts,
 		now:       o.Now,
 		version:   o.Version,
-		static:    "/static/" + o.Version,
+		static:    web.StaticPath(o.Version),
 		templates: map[string]*template.Template{},
 		info:      map[string]page{},
 		nav:       navigation(),
@@ -590,7 +590,7 @@ func (h *Handler) show(w http.ResponseWriter, r *http.Request, user store.User, 
 	}
 	held := h.owes(user)
 	v := view{
-		Title: title, Static: h.static, Styles: "/look/" + now.Look, Organization: now.Headline(), Place: now.Organization, Mode: now.Mode, Nav: h.nav, Section: section, Page: page,
+		Title: title, Static: h.static, Styles: web.LookPath(now.Look), Organization: now.Headline(), Place: now.Organization, Mode: now.Mode, Nav: h.nav, Section: section, Page: page,
 		User: user.Name, Administrator: user.Administrator(), Account: user.SignsInWithAPassword(), Held: held, Path: h.info[name].path,
 	}
 	if code >= http.StatusBadRequest {

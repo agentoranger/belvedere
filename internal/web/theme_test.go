@@ -303,7 +303,7 @@ func TestStylesPrependsThemeAndSetsCacheHeaders(t *testing.T) {
 		return w
 	}
 
-	w := get("/look/0123456789abcdef/admin.css")
+	w := get(LookPath("0123456789abcdef") + "/admin.css")
 	if w.Code != 200 || w.Body.String() != theme.CSS(ModeAuto)+theme.Samples()+"body{color:var(--ink)}" ||
 		w.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" || w.Header().Get("Content-Type") != "text/css; charset=utf-8" {
 		t.Errorf("GET /look/0123456789abcdef/admin.css: status %d, headers %v, want 200, the theme and the two palette classes followed by the file, an immutable Cache-Control and a text/css Content-Type", w.Code, w.Header())

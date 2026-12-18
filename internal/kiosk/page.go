@@ -85,7 +85,7 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, name string, da
 // which carries the application's branding, not the organization's.
 func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 	now := h.settings.Get()
-	attention := attentionPage{Static: h.static, Mode: now.Mode, Styles: "/look/" + now.Look}
+	attention := attentionPage{Static: h.static, Mode: now.Mode, Styles: web.LookPath(now.Look)}
 	d, err := h.device(r)
 	switch {
 	case errors.Is(err, store.ErrNotFound):

@@ -237,7 +237,7 @@ func TestStaticFilesAreImmutableUnderVersion(t *testing.T) {
 		handler.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		return w
 	}
-	w := get("/static/v1.2.3/kiosk.js")
+	w := get(StaticPath("v1.2.3") + "/kiosk.js")
 	if w.Code != 200 || w.Body.String() != "export {}" ||
 		w.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" ||
 		!strings.Contains(w.Header().Get("Content-Type"), "javascript") {
