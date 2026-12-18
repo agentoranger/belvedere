@@ -2,10 +2,12 @@ package settings
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"image"
 	"image/png"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -446,6 +448,78 @@ func TestValueSetAndClearedBetweenStartsIsNotSeeded(t *testing.T) {
 	})
 	if now := next.Get(); len(took) != 0 || len(wrong) != 0 || now.Retention != 0 {
 		t.Errorf("Seed after a retention period of an earlier release's database was cleared: applied %v, errors %v, settings %+v; want nothing applied and no retention period", took, wrong, now)
+	}
+}
+
+// counted is a store that keeps every write of settings it is asked for,
+// and refuses them all while broken is set.
+type counted struct {
+	Store
+	writes []map[string]string
+	broken error
+}
+
+func (c *counted) PutSettings(ctx context.Context, settings map[string]string) error {
+	if c.broken != nil {
+		return c.broken
+	}
+	c.writes = append(c.writes, settings)
+	return c.Store.PutSettings(ctx, settings)
+}
+
+// The seeding stores the values it takes from the file, and the record
+// that they were set, in one write. It writes nothing else: not the
+// organization's name, which a database may hold in a form that the
+// Settings page refuses today, and which must not keep the file's values
+// out.
+func TestSeedStoresValuesAndTheirRecordInOneWrite(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db := storetest.Open(t, filepath.Join(t.TempDir(), "visitor.db"), store.Open)
+	long := strings.Repeat("x", MaxName+1)
+	if err := db.PutSettings(ctx, map[string]string{keyOrganization: long}); err != nil {
+		t.Fatal(err)
+	}
+	kept := &counted{Store: db}
+	live, err := Load(ctx, kept, "v1.2.3", library(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := func(key string) string {
+		return map[string]string{
+			"VISITOR_SITES":          "LAX=America/Los_Angeles",
+			"VISITOR_BASE_URL":       " https://visitor.example.com/ ",
+			"VISITOR_RETENTION_DAYS": "030",
+		}[key]
+	}
+	// A retention period that is no number of days is refused, and nothing
+	// is written.
+	took, wrong := live.Seed(ctx, func(key string) string { return map[string]string{"VISITOR_RETENTION_DAYS": "a year"}[key] })
+	if len(took) != 0 || len(wrong) != 1 || !strings.Contains(wrong[0].Error(), "VISITOR_RETENTION_DAYS") || len(kept.writes) != 0 {
+		t.Errorf("Seed with a retention period of \"a year\": applied %v, errors %v, %d writes of settings; want nothing applied, one error that names VISITOR_RETENTION_DAYS and no write", took, wrong, len(kept.writes))
+	}
+	// While the write fails, the start reports the error and only what was
+	// stored, and the next start takes the values.
+	kept.broken = errors.New("disk I/O error")
+	took, wrong = live.Seed(ctx, file)
+	if now := live.Get(); strings.Join(took, ", ") != "site LAX" || len(wrong) != 1 || !errors.Is(wrong[0], kept.broken) || now.Address != nil || now.Retention != 0 {
+		t.Errorf("Seed while the settings cannot be written: applied %v, errors %v, settings %+v; want only the site applied, the write's error, and neither address nor retention period", took, wrong, now)
+	}
+	kept.broken = nil
+	took, wrong = live.Seed(ctx, file)
+	if strings.Join(took, ", ") != "the public address, the retention period" || len(wrong) != 0 {
+		t.Errorf("Seed once the settings can be written: applied %v, errors %v; want the public address and the retention period, and no error", took, wrong)
+	}
+	want := map[string]string{keyAddress: "https://visitor.example.com", keyRetention: "30", keySeeded: "sites address retention"}
+	if len(kept.writes) != 1 || !maps.Equal(kept.writes[0], want) {
+		t.Errorf("the writes of settings during Seed: %v, want the one write %v", kept.writes, want)
+	}
+	if now := live.Get(); now.Organization != long || now.Callback() != "https://visitor.example.com/admin/callback" || now.RetentionDays() != 30 {
+		t.Errorf("settings after Seed: %+v, want the stored organization unchanged, the file's address and a retention of 30 days", now)
+	}
+	// A start that finds everything set and recorded writes nothing.
+	if took, wrong := live.Seed(ctx, file); len(took) != 0 || len(wrong) != 0 || len(kept.writes) != 1 {
+		t.Errorf("second Seed: applied %v, errors %v, %d writes of settings in all; want nothing applied, no error and still 1 write", took, wrong, len(kept.writes))
 	}
 }
 
