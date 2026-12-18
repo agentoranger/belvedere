@@ -168,29 +168,29 @@ note() {
 }
 
 finish() {
+  # Every line here runs, whatever fails before it: on a full disk a write
+  # fails, and the shell would otherwise end the report at that line.
+  set +e
   # A failed build leaves its work folder behind, including a cache of
   # hundreds of megabytes that would fill the disk space the next run needs.
   rm -rf "$work"
   if [ -n "$step" ]; then
     say "ERROR: Failed step: $step"
   fi
-  # A check leaves the outcome of the last run unchanged.
+  # A check leaves the outcome of the last run unchanged. So does a run
+  # that cannot write its outcome: an empty file or half an outcome would
+  # say less than the last one.
   if [ -z "$look" ]; then
-    {
-      date '+%Y-%m-%d %H:%M:%S %z'
-      printf '%s' "$notes"
-      if [ -n "$step" ]; then
-        echo "Failed step: $step."
-      fi
-      if [ -n "$failed" ]; then
-        echo update_failed
-      fi
-      if [ -n "$expiring" ]; then
-        echo certificate_expiring
-      fi
-    } >"$state/status.new"
-    chmod 0644 "$state/status.new"
-    mv -f "$state/status.new" "$state/status"
+    if {
+      date '+%Y-%m-%d %H:%M:%S %z' &&
+        printf '%s' "$notes" &&
+        { [ -z "$step" ] || echo "Failed step: $step."; } &&
+        { [ -z "$failed" ] || echo update_failed; } &&
+        { [ -z "$expiring" ] || echo certificate_expiring; }
+    } >"$state/status.new"; then
+      chmod 0644 "$state/status.new"
+      mv -f "$state/status.new" "$state/status"
+    fi
   fi
   # The page treats this line as the end of the run.
   say "$kind $([ -n "$failed" ] && echo 'failed' || echo 'completed')"
