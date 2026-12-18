@@ -1,8 +1,10 @@
 package store
 
 import (
+	"database/sql"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -324,4 +326,24 @@ func TestSecurityIdentifierCorrectsLinkByName(t *testing.T) {
 			}
 		}
 	})
+}
+
+// unlink is for a row with an account of each directory. For a row with one
+// account it changes nothing and says what it found: it does not answer
+// "not found", which every caller takes for a row that is missing.
+func TestUnlinkRefusesRowWithOneAccount(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	syncAdmin(t, s, SourceLDAP)
+	before := people(t, s)
+	err := s.tx(t.Context(), func(tx *sql.Tx) error {
+		_, err := unlink(t.Context(), tx, before[0].ID, t0)
+		return err
+	})
+	if err == nil || errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "accounts in the row: 1, want 2") {
+		t.Errorf("unlink of a row with one account: error %v, want one that states the number of accounts and is not ErrNotFound", err)
+	}
+	if after := people(t, s); len(after) != 1 || !slices.Equal(sources(after[0]), []string{SourceLDAP}) {
+		t.Errorf("users after that: %+v, want the one row with its one account", after)
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -232,8 +233,11 @@ func unlink(ctx context.Context, tx *sql.Tx, row int64, now time.Time) (made int
 	if err != nil {
 		return 0, err
 	}
+	// place calls this for a row in which it found an account of each
+	// directory. Anything else is a fault in this package, and not a row
+	// that is missing.
 	if len(accounts) < 2 {
-		return 0, ErrNotFound
+		return 0, fmt.Errorf("unlink user %d: accounts in the row: %d, want 2", row, len(accounts))
 	}
 	stays, leaves := accounts[0], accounts[len(accounts)-1]
 	// An identity stores its address in lower case. The row keeps the
