@@ -65,6 +65,9 @@ func scanExpected(row scanner) (Expected, error) {
 	var email sql.NullString
 	err := row.Scan(&e.ID, &e.Site, &e.Day, &e.Name, &e.Company, &e.Host, &e.Purpose, &e.EnteredBy, &at, &us, &email,
 		&e.Person.Mail, &e.Person.UPN, &e.Person.Entra)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Expected{}, ErrNotFound
+	}
 	if err != nil {
 		return Expected{}, err
 	}
@@ -130,13 +133,9 @@ func (s *Store) ExpectedOn(ctx context.Context, site, day string) ([]Expected, e
 	return s.expected(ctx, "WHERE site = ? AND day = ? ORDER BY name COLLATE NOCASE, id", site, day)
 }
 
-// ExpectedGuest returns one expected guest.
+// ExpectedGuest returns one expected guest, or ErrNotFound.
 func (s *Store) ExpectedGuest(ctx context.Context, id string) (Expected, error) {
-	e, err := scanExpected(s.read.QueryRowContext(ctx, `SELECT `+expectedColumns+` FROM expected_guest WHERE id = ?`, id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return Expected{}, ErrNotFound
-	}
-	return e, err
+	return scanExpected(s.read.QueryRowContext(ctx, `SELECT `+expectedColumns+` FROM expected_guest WHERE id = ?`, id))
 }
 
 // RemoveExpected removes an expected guest that was not used. A guest who

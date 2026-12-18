@@ -625,8 +625,12 @@ func scanVisit(row scanner) (Visit, error) {
 		name, company, email, host, purpose sql.NullString
 		err                                 error
 	)
-	if err := row.Scan(&v.ID, &v.Site, &kioskID, &ndaVersion, &checkedIn, &latestType, &latestAt,
-		&v.Purged, &name, &company, &email, &host, &purpose, &us, &seq); err != nil {
+	err = row.Scan(&v.ID, &v.Site, &kioskID, &ndaVersion, &checkedIn, &latestType, &latestAt,
+		&v.Purged, &name, &company, &email, &host, &purpose, &us, &seq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Visit{}, ErrNotFound
+	}
+	if err != nil {
 		return Visit{}, err
 	}
 	v.KioskID = kioskID.Int64
@@ -761,12 +765,8 @@ type Record struct {
 
 // Visit returns one visit in its current state, or ErrNotFound.
 func (s *Store) Visit(ctx context.Context, id string) (Visit, error) {
-	v, err := scanVisit(s.read.QueryRowContext(ctx,
+	return scanVisit(s.read.QueryRowContext(ctx,
 		`SELECT `+visitColumns+visitFrom+` AND c.visit_id = ?`, id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return Visit{}, ErrNotFound
-	}
-	return v, err
 }
 
 // Change is an event in the record that created a visit, changed its state,
