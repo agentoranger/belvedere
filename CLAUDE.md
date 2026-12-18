@@ -20,7 +20,7 @@ The workstation has git, a POSIX shell, SSH and curl, but no Go. Builds and test
 | `sh scripts/lab/e2e` | The end-to-end run on new kiosks | About 8 minutes | Before any commit that changes `deploy/`, the lab driver or the run itself, and after a change to text or markup that a page shows |
 | `sh scripts/lab/show` | Leaves one kiosk running the build at a stable address and prints the address | About 1 minute | After every commit |
 
-- **Text that a page shows is pinned in four places:** `scripts/lab/driver/main.go`, `scripts/lab/e2e`, `internal/admin/browser_test.go` and `internal/kiosk/browser_test.go` find pages by their text, and only the end-to-end run executes the first two. After changing such text, search these files for the old text before the run, not after it fails.
+- **Text that a page shows is pinned in four places:** `scripts/lab/driver` (`main.go` and `browser.go`), `scripts/lab/e2e`, `internal/admin/browser_test.go` and `internal/kiosk/browser_test.go` find pages by their text, and only the end-to-end run executes the first two. After changing such text, search these files for the old text before the run, not after it fails.
 - **The lab commands take turns**, and each copies the working tree to the builder. Do not edit files while a check or an end-to-end run is going: `scripts/release.sh` accepts a run that passed on the same clean commit within a day, and a tree that changed during the run gets no record.
 - **One end-to-end run per change.** What `go test`, the check or a look in the builder can show is not tried with the end-to-end run.
 
