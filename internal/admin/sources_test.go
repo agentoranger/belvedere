@@ -2017,3 +2017,13 @@ func TestEntraIDSignInKeepsAccountFromEarlierVersion(t *testing.T) {
 		t.Errorf("the directory sync after the next sign-in: error %v, rows of Hedy Host %+v, want 1 row", err, rowsOf(t, f, "Hedy Host"))
 	}
 }
+
+// A sync that finds no Microsoft 365 registration gives the reason in the
+// words every page uses for it, as the reason of a notice.
+func TestSyncNamesTheMissingRegistration(t *testing.T) {
+	t.Parallel()
+	const want = "the Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page."
+	if got := whyNotMicrosoft(auth.ErrOff); got != want {
+		t.Errorf("the reason of a sync without a registration: %q, want %q", got, want)
+	}
+}

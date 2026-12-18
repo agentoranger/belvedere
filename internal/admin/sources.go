@@ -238,7 +238,7 @@ func whyNotMicrosoft(err error) string {
 	refused, isRefused := errors.AsType[*m365.Refused](err)
 	switch {
 	case errors.Is(err, auth.ErrOff):
-		return "the Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page."
+		return "the " + m365.Unregistered
 	case isRefused && refused.Status == http.StatusForbidden:
 		return "the app registration is missing a permission. See the Microsoft 365 page."
 	case isRefused:
