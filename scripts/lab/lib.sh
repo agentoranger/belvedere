@@ -35,7 +35,6 @@ say() {
 # that holds the process ID of its command. The next command takes over the
 # folder of a command that was killed.
 lab_turn() {
-  [ -z "${LAB_TURN:-}" ] || return 0
   mkdir -p "$LAB_STATE"
   turn_told=
   until mkdir "$LAB_STATE/turn" 2>/dev/null; do
@@ -53,7 +52,6 @@ lab_turn() {
   done
   echo $$ >"$LAB_STATE/turn/pid"
   LAB_TURN=$$
-  export LAB_TURN
   trap lab_leave EXIT
 }
 
