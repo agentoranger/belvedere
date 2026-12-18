@@ -579,7 +579,7 @@ func TestQueueOverflowDuringWriteLosesNoOtherLine(t *testing.T) {
 	}
 	write(1)
 	done := make(chan error, 1)
-	go func() { done <- f.drain(near, turn, time.Time{}) }()
+	go func() { done <- f.drain(near, turn) }()
 	// A write to a pipe returns only when all of it was read, so once one
 	// byte has arrived the sender is in the middle of writing line 1.
 	if err := far.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
@@ -641,13 +641,14 @@ func TestLineWriteDeadline(t *testing.T) {
 	t.Parallel()
 	f := NewForwarder("belvedere", nil)
 	conn := &deadlined{}
-	for name, left := range map[string]time.Duration{"no limit of the caller's": 0, "one second left": time.Second, "one hour left": time.Hour} {
+	for name, left := range map[string]time.Duration{"no shutdown": 0, "one second left": time.Second, "one hour left": time.Hour} {
 		before := time.Now()
 		var until time.Time
 		if left > 0 {
 			until = before.Add(left)
 		}
-		if err := f.write(conn, "visitors.example.com", line{severity: 6, at: before, text: []byte("a line")}, until); err != nil {
+		f.until = until
+		if err := f.write(conn, "visitors.example.com", line{severity: 6, at: before, text: []byte("a line")}); err != nil {
 			t.Fatal(err)
 		}
 		earliest, latest := before.Add(hurry), time.Now().Add(hurry)
@@ -657,6 +658,60 @@ func TestLineWriteDeadline(t *testing.T) {
 		if conn.by.Before(earliest) || conn.by.After(latest) {
 			t.Errorf("writing a line with %s: write deadline %v, want from %v to %v", name, conn.by, earliest, latest)
 		}
+	}
+}
+
+// The stop ends an attempt that is under way, so that the lines still
+// waiting get their own attempt in the three seconds of a shutdown, and not
+// after the ten seconds an attempt may take. The attempt that the stop
+// ended is no failure of the collector.
+func TestStopEndsAttemptThatIsUnderWay(t *testing.T) {
+	t.Parallel()
+	// Over TLS, this collector accepts a connection and never answers.
+	collector := listen(t)
+	silent := collector.to
+	silent.Way = TLS
+	s := start(t)
+	s.forward.Set(silent)
+	s.logger.Info("a line")
+	collector.next()
+	stopped := make(chan struct{})
+	go func() {
+		s.stop()
+		close(stopped)
+	}()
+	var last net.Conn
+	select {
+	case last = <-collector.accepted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no attempt for the lines still waiting within 2 seconds of the stop: the attempt that was under way was not ended")
+	}
+	if status := s.forward.Status(); status.Fault != "" || !status.Away.IsZero() {
+		t.Errorf("status after the stop ended an attempt: %+v, want no fault and no outage", status)
+	}
+	// The sender returns as soon as its last attempt ends.
+	last.Close()
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the sender did not return within 2 seconds of the end of its last attempt")
+	}
+}
+
+// From the stop on, a write that is under way has no longer than the time
+// that is left for the queue: a collector that stopped reading holds the
+// shutdown for three seconds and not for ten.
+func TestStopShortensWriteThatIsUnderWay(t *testing.T) {
+	t.Parallel()
+	s := start(t)
+	conn := &deadlined{}
+	s.forward.mu.Lock()
+	s.forward.live = conn
+	s.forward.mu.Unlock()
+	before := time.Now()
+	s.stop()
+	if earliest, latest := before.Add(parting), time.Now().Add(parting); conn.by.Before(earliest) || conn.by.After(latest) {
+		t.Errorf("the write deadline of the open connection after the stop: %v, want from %v to %v", conn.by, earliest, latest)
 	}
 }
 

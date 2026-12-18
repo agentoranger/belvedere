@@ -97,6 +97,9 @@ type Forwarder struct {
 	connected bool
 	live      net.Conn
 	up        time.Time
+	// until is when the lines still waiting must have been sent: parting
+	// after the service began to stop. It is zero before that.
+	until time.Time
 }
 
 // NewForwarder returns a forwarder that queues lines until Set gives it a
@@ -246,7 +249,8 @@ func (f *Forwarder) failed(turn int, err error) {
 }
 
 // Run is the single sender. It sends lines as they are written until the
-// context is cancelled, and then sends the remaining queue for a short time.
+// context is cancelled, and then sends the remaining queue until parting
+// has passed since.
 func (f *Forwarder) Run(ctx context.Context) {
 	var (
 		conn  net.Conn
@@ -267,11 +271,27 @@ func (f *Forwarder) Run(ctx context.Context) {
 		f.mu.Unlock()
 	}
 	defer hang()
-	for last := false; ; {
+	// From the stop on, nothing waits for the collector longer than until.
+	// A write that is under way gets it as its deadline here, and every
+	// later write in write.
+	stopped := make(chan struct{})
+	defer context.AfterFunc(ctx, func() {
 		f.mu.Lock()
-		to, now, held := f.to, f.turn, f.held
+		defer f.mu.Unlock()
+		f.until = time.Now().Add(parting)
+		if f.live != nil {
+			_ = f.live.SetWriteDeadline(f.until)
+		}
+		close(stopped)
+	})()
+	for {
+		f.mu.Lock()
+		to, now, held, until := f.to, f.turn, f.held, f.until
 		gone := conn != nil && f.live != conn
 		f.mu.Unlock()
+		// The round that begins after the stop is the last. It sends the
+		// lines logged during shutdown.
+		last := !until.IsZero()
 		if now != turn {
 			hang()
 			turn, pause, shaky, gone = now, 0, false, false
@@ -291,19 +311,24 @@ func (f *Forwarder) Run(ctx context.Context) {
 		} else if gone || conn != nil && f.lasted(up) {
 			shaky = false
 		}
-		// The last round sends the lines logged during shutdown, within
-		// parting.
-		within, until := hurry, time.Time{}
+		// The stop ends an attempt that is under way. The last round makes
+		// its own, which has what is left of parting.
+		dial, within := ctx, hurry
 		if last {
-			within, until = parting, time.Now().Add(parting)
+			dial, within = context.WithoutCancel(ctx), time.Until(until)
 		}
 		sent := false
 		if !held && to.Way != Off {
 			if conn == nil && !refused {
 				var err error
-				if conn, err = connect(context.WithoutCancel(ctx), to, f.now(), within); err != nil {
+				conn, err = connect(dial, to, f.now(), within)
+				switch {
+				case errors.Is(err, context.Canceled):
+					// An attempt that the stop ended says nothing about the
+					// collector.
+				case err != nil:
 					f.failed(turn, err)
-				} else {
+				default:
 					up = f.now()
 					f.mu.Lock()
 					f.connected, f.live, f.up = true, conn, up
@@ -326,7 +351,7 @@ func (f *Forwarder) Run(ctx context.Context) {
 				}
 			}
 			if conn != nil {
-				if err := f.drain(conn, turn, until); err != nil {
+				if err := f.drain(conn, turn); err != nil {
 					f.failed(turn, err)
 					hang()
 				} else {
@@ -351,9 +376,8 @@ func (f *Forwarder) Run(ctx context.Context) {
 	wait:
 		for {
 			select {
-			case <-ctx.Done():
+			case <-stopped:
 				// One more round, for the lines logged during shutdown.
-				last = true
 				break wait
 			case <-again:
 				break wait
@@ -374,13 +398,13 @@ func (f *Forwarder) Run(ctx context.Context) {
 	}
 }
 
-// drain sends the queued lines in order, until the deadline if one is
-// given. A line is removed from the queue only after it was written, so a
+// drain sends the queued lines in order, and at shutdown no longer than
+// until. A line is removed from the queue only after it was written, so a
 // failed line is sent again: a duplicate is better than a lost line.
-func (f *Forwarder) drain(conn net.Conn, turn int, until time.Time) error {
+func (f *Forwarder) drain(conn net.Conn, turn int) error {
 	for {
 		f.mu.Lock()
-		if turn != f.turn || len(f.queue) == 0 || !until.IsZero() && time.Now().After(until) {
+		if turn != f.turn || len(f.queue) == 0 || !f.until.IsZero() && time.Now().After(f.until) {
 			f.mu.Unlock()
 			return nil
 		}
@@ -391,11 +415,11 @@ func (f *Forwarder) drain(conn net.Conn, turn int, until time.Time) error {
 		if dropped > 0 {
 			gap := line{severity: 4, at: next.at, text: []byte(`{"time":"` + next.at.UTC().Format(time.RFC3339Nano) +
 				`","level":"WARN","msg":"lines of the log were not forwarded: the collector was away","lines":` + strconv.FormatInt(dropped, 10) + `}`)}
-			if err := f.write(conn, host, gap, until); err != nil {
+			if err := f.write(conn, host, gap); err != nil {
 				return err
 			}
 		}
-		if err := f.write(conn, host, next, until); err != nil {
+		if err := f.write(conn, host, next); err != nil {
 			return err
 		}
 		f.mu.Lock()
@@ -414,8 +438,8 @@ func (f *Forwarder) drain(conn net.Conn, turn int, until time.Time) error {
 // write sends one line as an RFC 5424 message. Over a stream connection
 // the message is prefixed with its length in octets (RFC 5425, RFC 6587).
 // A datagram holds the message alone (RFC 5426). The write must finish
-// within hurry, or by the deadline if that is sooner.
-func (f *Forwarder) write(conn net.Conn, host string, l line, until time.Time) error {
+// within hurry, or at shutdown by until if that is sooner.
+func (f *Forwarder) write(conn net.Conn, host string, l line) error {
 	message := fmt.Appendf(nil, "<%d>1 %s %s %s %d - - ", facility*8+l.severity, l.at.UTC().Format("2006-01-02T15:04:05.000000Z"),
 		word(host, 255), f.app, os.Getpid())
 	message = append(message, l.text...)
@@ -424,14 +448,19 @@ func (f *Forwarder) write(conn net.Conn, host string, l line, until time.Time) e
 	} else {
 		message = append(fmt.Appendf(nil, "%d ", len(message)), message...)
 	}
+	// The lock keeps the stop, which shortens the deadline of a write that
+	// is under way, from being overtaken by this deadline.
+	f.mu.Lock()
 	deadline := time.Now().Add(hurry)
-	if !until.IsZero() && until.Before(deadline) {
-		deadline = until
+	if !f.until.IsZero() && f.until.Before(deadline) {
+		deadline = f.until
 	}
-	if err := conn.SetWriteDeadline(deadline); err != nil {
+	err := conn.SetWriteDeadline(deadline)
+	f.mu.Unlock()
+	if err != nil {
 		return err
 	}
-	_, err := conn.Write(message)
+	_, err = conn.Write(message)
 	return err
 }
 
