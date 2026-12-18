@@ -366,7 +366,12 @@ said=$(GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c http.lowSpeedLimit=100
 if [ -n "$said" ]; then
   printf '%s\n' "$said" | sed 's|://[^/@ ]*@|://|g'
 fi
-[ "$fetched" = 0 ]
+# A failed fetch stops every run but the daily start. That start rebuilds
+# the running release, whose commit the copy already holds, and nothing else
+# can bring back a kiosk whose release does not start: stopped here by a
+# repository it cannot reach from its new host, the kiosk would stay down
+# for another day.
+[ "$fetched" = 0 ] || [ -z "$mode" ]
 
 # The target: the highest release tag on main that is higher than the
 # running release and has not failed here before. A tag that is not on a
