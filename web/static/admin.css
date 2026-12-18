@@ -9,8 +9,10 @@
   box-sizing: border-box;
 }
 
+/* The text is 15 pixels at the browser's default font size, and follows a
+   reader who set a larger one. */
 html {
-  font: 15px/1.5 system-ui, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  font: 93.75%/1.5 system-ui, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
 }
 
 body {
