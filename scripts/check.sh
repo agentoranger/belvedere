@@ -39,7 +39,7 @@ shell_scripts >"$work/shellcheck" 2>&1 &
 shellcheck=$!
 
 step gofmt
-unformatted=$(gofmt -l cmd internal migrations scripts web 2>/dev/null || true)
+unformatted=$(gofmt -l cmd internal migrations scripts web)
 if [ -n "$unformatted" ]; then
   printf 'not formatted:\n%s\n' "$unformatted"
   exit 1
@@ -105,6 +105,15 @@ if ! awk -v total="$total" -v floor="$floor" 'BEGIN { exit !(total >= floor) }';
   exit 1
 fi
 
+# The vulnerability check is waited for before the time budget, so that no
+# process this script started runs beside a measurement.
+step govulncheck
+if ! wait "$govulncheck"; then
+  cat "$work/govulncheck"
+  exit 1
+fi
+cat "$work/govulncheck"
+
 # The handler time budget is absolute, with no stored baseline. It is
 # measured without the race detector, which is several times slower, and
 # with the database on disk, because /tmp may be in memory.
@@ -113,14 +122,13 @@ if ! measured=$(TMPDIR=/var/tmp go test -count=1 -tags budget -run TestHandlerTi
   printf '%s\n' "$measured"
   exit 1
 fi
-printf '%s\n' "$measured" | grep percentile
-
-step govulncheck
-if ! wait "$govulncheck"; then
-  cat "$work/govulncheck"
+# A package whose budget test is gone passes too, and the other package's
+# lines would satisfy the search below. Go says that it ran nothing there.
+if unmeasured=$(printf '%s\n' "$measured" | grep -e '\[no tests to run\]' -e '\[no test files\]'); then
+  printf '%s\nthe package above has no handler time budget test\n' "$unmeasured"
   exit 1
 fi
-cat "$work/govulncheck"
+printf '%s\n' "$measured" | grep percentile
 
 step 'release build'
 CGO_ENABLED=0 go build -trimpath -mod=vendor \
