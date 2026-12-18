@@ -2,6 +2,7 @@ package admin
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -830,5 +831,58 @@ func TestATickedBoxIsOnWhateverItsValue(t *testing.T) {
 	w = f.request("POST", "/admin/web", session, url.Values{"tls": {"1.3"}, "group": {"x25519"}, "http3": {"1"}, "restrict": {"1"}, "names": {"visitor.example.com"}})
 	if got := f.system.Request().Web; w.Code != http.StatusOK || !got.HTTP3 || !got.Restrict {
 		t.Errorf("saving web server settings whose boxes have the value 1: status %d, settings %+v, want 200, HTTP/3 on and the hostnames restricted", w.Code, got)
+	}
+}
+
+// maintained is a store whose maintenance tasks report what a test chose.
+type maintained struct {
+	Store
+	did store.Maintained
+}
+
+func (m maintained) Maintain(context.Context, string) (store.Maintained, error) {
+	return m.did, nil
+}
+
+// The Database page words what each maintenance task did. Damage that the
+// integrity check found is a failure with what SQLite found on the page and
+// in the log. A checkpoint that a reader held up is a refusal of the
+// Checkpoint task, and only a remark on a compaction, which did its work.
+func TestDatabasePageWordsWhatATaskDid(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	real := f.admin.store
+	for _, test := range []struct {
+		action string
+		did    store.Maintained
+		code   int
+		want   string
+	}{
+		{store.Check, store.Maintained{}, 200, `role="status">Successfully completed the integrity check. No problems were found.</p>`},
+		{store.Check, store.Maintained{Damage: []string{"Freelist: size is 3 but should be 2", "Page 9: never used"}}, 500,
+			`<p class="problem">Integrity check failed: Freelist: size is 3 but should be 2; Page 9: never used. Restore the most recent backup that passes verification.</p>`},
+		{store.Check, store.Maintained{Damage: []string{"Page 9: never used"}}, 500, `role="alert">The integrity check failed. Details are displayed on this page.</p>`},
+		{store.Optimize, store.Maintained{}, 200, `role="status">Successfully optimized the database.</p>`},
+		{store.Checkpoint, store.Maintained{}, 200, `role="status">Successfully completed the checkpoint.</p>`},
+		{store.Checkpoint, store.Maintained{HeldUp: true}, 409, `role="alert">Failed to complete the checkpoint: the write-ahead log was in use. Try again.</p>`},
+		{store.Compact, store.Maintained{HeldUp: true}, 200, `role="status">Successfully compacted the database. The write-ahead log was in use. Run Checkpoint to finish.</p>`},
+		{store.Compact, store.Maintained{Before: 5 << 20, After: 3<<20 + 1023}, 200, `role="status">Successfully compacted the database from 5120 KB to 3072 KB.</p>`},
+	} {
+		f.admin.store = maintained{Store: real, did: test.did}
+		f.logs.Reset()
+		w := f.request("POST", "/admin/database/run", session, url.Values{"action": {test.action}})
+		if w.Code != test.code || !strings.Contains(w.Body.String(), test.want) {
+			t.Errorf("the task %s that did %+v: status %d, body %s; want %d and %q", test.action, test.did, w.Code, w.Body, test.code, test.want)
+		}
+		// A task that did its work is in the log by its name, and damage
+		// with what was found.
+		logs := f.logs.String()
+		if done := strings.Contains(logs, `"database":"`+test.action+`"`); done != (test.code != 409) {
+			t.Errorf("the task %s that did %+v: named in the log as run: %t; log %s", test.action, test.did, done, logs)
+		}
+		if found := strings.Contains(logs, `"found":"Integrity check failed: `); found != (test.code == 500) {
+			t.Errorf("the task %s that did %+v: damage in the log: %t; log %s", test.action, test.did, found, logs)
+		}
 	}
 }

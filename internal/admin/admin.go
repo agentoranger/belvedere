@@ -86,7 +86,7 @@ type Store interface {
 	Database(ctx context.Context) (store.Facts, error)
 	Tuning() (open, next store.Tuning)
 	SaveTuning(tuning store.Tuning) error
-	Maintain(ctx context.Context, action string) (string, error)
+	Maintain(ctx context.Context, action string) (store.Maintained, error)
 }
 
 // Site is one building, as stored in the settings.

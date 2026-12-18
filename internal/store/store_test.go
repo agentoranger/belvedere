@@ -461,9 +461,12 @@ func TestPurgeCheckpointRunsOnlyWhenDue(t *testing.T) {
 		t.Fatalf("Purge while a reader holds a transaction open: purged %d, checkpoint due %v, error %v, want 1, true and an error that contains \"a reader blocked it\"", purged, owed(), err)
 	}
 	// The Checkpoint task of the Database page reports the same reader as
-	// a failure, with no message of a result.
-	if said, err := f.Maintain(ctx, Checkpoint); said != "" || !errors.Is(err, ErrHeldUp) {
-		t.Errorf("Maintain(Checkpoint) while a reader holds a transaction open: message %q, error %v, want no message and ErrHeldUp", said, err)
+	// holding it up, and so does the Compact task, which then has no sizes
+	// to compare.
+	for _, task := range []string{Checkpoint, Compact} {
+		if did, err := f.Maintain(ctx, task); err != nil || !did.HeldUp || did.Before != 0 || did.After != 0 {
+			t.Errorf("Maintain(%s) while a reader holds a transaction open: %+v, error %v; want held up, no sizes and no error", task, did, err)
+		}
 	}
 	if err := reader.Rollback(); err != nil {
 		t.Fatal(err)

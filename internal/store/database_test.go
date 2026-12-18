@@ -1,9 +1,9 @@
 package store
 
 import (
-	"errors"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -106,8 +106,8 @@ func TestMaintainCheckReportsDamage(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
-	if message, err := f.Maintain(ctx, Check); err != nil || message != "Successfully completed the integrity check. No problems were found." {
-		t.Fatalf("Maintain with the check, on an intact database: message %q, error %v, want \"Successfully completed the integrity check. No problems were found.\" and no error", message, err)
+	if did, err := f.Maintain(ctx, Check); err != nil || len(did.Damage) != 0 {
+		t.Fatalf("Maintain with the check, on an intact database: damage %q, error %v, want no damage and no error", did.Damage, err)
 	}
 	// Closing the store writes the whole database into its file.
 	if err := f.Close(); err != nil {
@@ -115,9 +115,30 @@ func TestMaintainCheckReportsDamage(t *testing.T) {
 	}
 	miscount(t, f.path)
 	s := reopen(t, f.path)
-	message, err := s.Maintain(ctx, Check)
-	var refused Refused
-	if !errors.As(err, &refused) || !strings.Contains(string(refused), "Integrity check failed: ") {
-		t.Errorf("Maintain with the check, on a file whose free page count is wrong: message %q, error %v, want a Refused error that starts with \"Integrity check failed: \"", message, err)
+	if did, err := s.Maintain(ctx, Check); err != nil || len(did.Damage) == 0 || slices.Contains(did.Damage, "ok") {
+		t.Errorf("Maintain with the check, on a file whose free page count is wrong: damage %q, error %v, want what SQLite found, without \"ok\", and no error", did.Damage, err)
+	}
+}
+
+// A compaction that no reader holds up reports the size of the database
+// file as it was before and as it is afterwards.
+func TestMaintainCompactReportsBothSizes(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	before, err := os.Stat(f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	did, err := f.Maintain(ctx, Compact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (Maintained{Before: before.Size(), After: after.Size()}); !reflect.DeepEqual(did, want) || did.After == 0 {
+		t.Errorf("Maintain with the compaction: %+v, want %+v with a size afterwards", did, want)
 	}
 }

@@ -592,25 +592,37 @@ func (h *Handler) saveDatabase(w http.ResponseWriter, r *http.Request, user stor
 func (h *Handler) maintainDatabase(w http.ResponseWriter, r *http.Request, user store.User) {
 	bePatient(w, r)
 	action := r.PostFormValue("action")
-	said, err := h.store.Maintain(r.Context(), action)
-	switch found, refused := errors.AsType[store.Refused](err); {
-	case refused:
-		// Damage found by a check is a database failure (status 500), in
-		// the same way that a failed backup is a failure of its
-		// destination.
-		web.Note(r.Context(), slog.String("database", action), slog.String("found", string(found)))
-		h.showDatabase(w, r, user, http.StatusInternalServerError, "The integrity check failed. Details are displayed on this page.", func(p *databasePage) { p.Damage = string(found) })
-	case errors.Is(err, store.ErrHeldUp):
-		// The task ran and a reader kept it from finishing. Nothing is
-		// wrong with the database, and the same task finishes it later.
-		h.showDatabase(w, r, user, http.StatusConflict, "Failed to complete the checkpoint: the write-ahead log was in use. Try again.", nil)
+	did, err := h.store.Maintain(r.Context(), action)
+	done := func(said string) {
+		web.Note(r.Context(), slog.String("database", action))
+		h.showDatabase(w, r, user, http.StatusOK, said, nil)
+	}
+	switch {
 	case errors.Is(err, store.ErrNotFound):
 		h.showDatabase(w, r, user, http.StatusBadRequest, "Unknown action.", nil)
 	case err != nil:
 		h.fail(w, r, user, err)
+	case len(did.Damage) > 0:
+		// Damage found by a check is a database failure (status 500), in
+		// the same way that a failed backup is a failure of its
+		// destination.
+		found := "Integrity check failed: " + strings.Join(did.Damage, "; ") + ". Restore the most recent backup that passes verification."
+		web.Note(r.Context(), slog.String("database", action), slog.String("found", found))
+		h.showDatabase(w, r, user, http.StatusInternalServerError, "The integrity check failed. Details are displayed on this page.", func(p *databasePage) { p.Damage = found })
+	case action == store.Check:
+		done("Successfully completed the integrity check. No problems were found.")
+	case action == store.Optimize:
+		done("Successfully optimized the database.")
+	case action == store.Checkpoint && did.HeldUp:
+		// The task ran and a reader kept it from finishing. Nothing is
+		// wrong with the database, and the same task finishes it later.
+		h.showDatabase(w, r, user, http.StatusConflict, "Failed to complete the checkpoint: the write-ahead log was in use. Try again.", nil)
+	case action == store.Checkpoint:
+		done("Successfully completed the checkpoint.")
+	case did.HeldUp:
+		done("Successfully compacted the database. The write-ahead log was in use. Run Checkpoint to finish.")
 	default:
-		web.Note(r.Context(), slog.String("database", action))
-		h.showDatabase(w, r, user, http.StatusOK, said, nil)
+		done(fmt.Sprintf("Successfully compacted the database from %d KB to %d KB.", did.Before/1024, did.After/1024))
 	}
 }
 

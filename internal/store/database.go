@@ -235,61 +235,55 @@ func (s *Store) checkpoint(ctx context.Context) (heldUp bool, err error) {
 	return false, nil
 }
 
-// ErrHeldUp reports that a checkpoint did not empty the write-ahead log,
-// because a reader was still using it.
-var ErrHeldUp = errors.New("the write-ahead log was in use")
+// Maintained is what a maintenance task did. The page that ran the task
+// puts it into words.
+type Maintained struct {
+	// HeldUp reports that a reader kept the checkpoint from emptying the
+	// write-ahead log. Nothing is wrong with the database: the Checkpoint
+	// task did not finish, or the file that Compact rebuilt has not shrunk
+	// yet, because its pages are still in the log. A later checkpoint
+	// finishes either.
+	HeldUp bool
+	// Damage is what the integrity check found, and is empty for an intact
+	// file.
+	Damage []string
+	// Before and After are the sizes in bytes of the database file around
+	// a compaction that was not held up.
+	Before, After int64
+}
 
-// Maintain runs one maintenance task and returns a message that describes
-// the result.
-func (s *Store) Maintain(ctx context.Context, action string) (string, error) {
+// Maintain runs one maintenance task and returns what it did. An unknown
+// task is ErrNotFound.
+func (s *Store) Maintain(ctx context.Context, action string) (Maintained, error) {
 	switch action {
 	case Checkpoint:
 		heldUp, err := s.checkpoint(ctx)
-		if err != nil {
-			return "", err
-		}
-		if heldUp {
-			return "", ErrHeldUp
-		}
-		return "Successfully completed the checkpoint.", nil
+		return Maintained{HeldUp: heldUp}, err
 	case Optimize:
-		if _, err := s.write.ExecContext(ctx, "PRAGMA optimize"); err != nil {
-			return "", err
-		}
-		return "Successfully optimized the database.", nil
+		_, err := s.write.ExecContext(ctx, "PRAGMA optimize")
+		return Maintained{}, err
 	case Check:
 		// Run on the read pool, so that a check-in does not wait for the
 		// check.
 		rows, err := s.read.QueryContext(ctx, "PRAGMA integrity_check(20)")
 		found, err := collect(rows, err, scanText)
-		if err != nil {
-			return "", err
+		if err != nil || slices.Equal(found, []string{"ok"}) {
+			return Maintained{}, err
 		}
-		if len(found) == 1 && found[0] == "ok" {
-			return "Successfully completed the integrity check. No problems were found.", nil
-		}
-		return "", Refused("Integrity check failed: " + strings.Join(found, "; ") + ". Restore the most recent backup that passes verification.")
+		return Maintained{Damage: found}, nil
 	case Compact:
 		before, err := s.Database(ctx)
 		if err != nil {
-			return "", err
+			return Maintained{}, err
 		}
 		if _, err := s.write.ExecContext(ctx, "VACUUM"); err != nil {
-			return "", err
+			return Maintained{}, err
 		}
-		heldUp, err := s.checkpoint(ctx)
-		if err != nil {
-			return "", err
-		}
-		if heldUp {
-			// The rebuilt pages are still in the log, so the file has not shrunk yet.
-			return "Successfully compacted the database. The write-ahead log was in use. Run Checkpoint to finish.", nil
+		if heldUp, err := s.checkpoint(ctx); err != nil || heldUp {
+			return Maintained{HeldUp: heldUp}, err
 		}
 		after, err := s.Database(ctx)
-		if err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("Successfully compacted the database from %d KB to %d KB.", before.Size/1024, after.Size/1024), nil
+		return Maintained{Before: before.Size, After: after.Size}, err
 	}
-	return "", errors.Join(ErrNotFound, errors.New("unknown maintenance task"))
+	return Maintained{}, errors.Join(ErrNotFound, errors.New("unknown maintenance task"))
 }
