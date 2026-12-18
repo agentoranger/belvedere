@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/ldaptest"
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/oidctest"
@@ -409,18 +411,121 @@ func TestMembersTellsAMissingGroupFromAnEmptyOne(t *testing.T) {
 }
 
 // gate is a listener that can go out of service: while shut is set, it
-// closes every connection as soon as it accepts it.
+// closes every connection as soon as it accepts it. met counts the
+// connections it accepted.
 type gate struct {
 	net.Listener
 	shut atomic.Bool
+	met  atomic.Int32
 }
 
 func (g *gate) Accept() (net.Conn, error) {
 	conn, err := g.Listener.Accept()
-	if err == nil && g.shut.Load() {
-		conn.Close()
+	if err == nil {
+		g.met.Add(1)
+		if g.shut.Load() {
+			conn.Close()
+		}
 	}
 	return conn, err
+}
+
+// A stored CA certificate that has expired fails a connection to the
+// directory with that reason, before the server is contacted. A directory
+// without a stored CA certificate is never contacted over TLS: the system's
+// CAs are not trusted for it.
+func TestDirectoryIsNotContactedWithoutAUsableCA(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	certificate, authority, err := ldaptest.Authority("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	door := &gate{Listener: plain}
+	server := ldaptest.Serve(tls.NewListener(door, &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12}),
+		ldaptest.User(dirReader, "svc-visitor", "The reader", dirSecret), ldaptest.Group(dirAdmins))
+	t.Cleanup(server.Close)
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { root.Close() })
+	at := time.Now()
+	s, err := New(Options{Root: root, M365: unregistered(t), Now: func() time.Time { return at }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	on := Settings{LDAP: LDAP{On: true, Host: "127.0.0.1", Port: server.Port(), CA: authority, BindDN: dirReader, BaseDN: dirBase, AdminGroup: dirAdmins}}
+	if err := s.Save(on, dirSecret); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Members(ctx, dirAdmins); err != nil || door.met.Load() != 1 {
+		t.Fatalf("Members with a valid CA certificate: error %v, connections %d; want no error and 1", err, door.met.Load())
+	}
+	// The stand-in's certificate is valid for three days.
+	at = at.AddDate(0, 0, 7)
+	_, err = s.Members(ctx, dirAdmins)
+	problem, named := errors.AsType[certs.Problem](err)
+	if !errors.Is(err, ErrCertificate) || !errors.Is(err, ErrUnavailable) || !named || !strings.Contains(string(problem), "the stand-in directory expired on ") || door.met.Load() != 1 {
+		t.Errorf("Members with a stored CA certificate that has expired: error %v, connections %d; want ErrCertificate and ErrUnavailable with the Problem that names the expired certificate, and no new connection", err, door.met.Load())
+	}
+	if silent := s.Silent(ctx); !errors.Is(silent["127.0.0.1"], ErrCertificate) || door.met.Load() != 1 {
+		t.Errorf("Silent with a stored CA certificate that has expired: %v, connections %d; want ErrCertificate for the server and no new connection", silent, door.met.Load())
+	}
+	at = time.Now()
+	bare := s.Settings().LDAP
+	bare.CA = " \n"
+	if conn, err := s.dial(ctx, bare, "127.0.0.1"); conn != nil || !errors.Is(err, ErrCertificate) || !errors.Is(err, ErrUnavailable) || door.met.Load() != 1 {
+		t.Errorf("a connection over TLS without a stored CA certificate: error %v, connections %d; want ErrCertificate and ErrUnavailable, and no new connection", err, door.met.Load())
+	}
+}
+
+// The end of the context ends a connection to a server that accepts it and
+// then says nothing, long before the timeout of an operation: over TLS in
+// the handshake, and without TLS in the bind.
+func TestEndOfContextEndsConnectionToSilentServer(t *testing.T) {
+	t.Parallel()
+	_, authority, err := ldaptest.Authority("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Nothing accepts or answers: the system completes each connection, and
+	// the client waits.
+	mute, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { mute.Close() })
+	for _, plain := range []bool{false, true} {
+		s := sourcesIn(t, t.TempDir(), false)
+		on := Settings{LDAP: LDAP{On: true, Host: "127.0.0.1", Port: mute.Addr().(*net.TCPAddr).Port, Plain: plain, CA: authority,
+			BindDN: dirReader, BaseDN: dirBase, AdminGroup: dirAdmins}}
+		if err := s.Save(on, dirSecret); err != nil {
+			t.Fatal(err)
+		}
+		for name, ask := range map[string]func(ctx context.Context) error{
+			"Members": func(ctx context.Context) error { _, err := s.Members(ctx, dirAdmins); return err },
+			"Directory": func(ctx context.Context) error {
+				_, err := s.Directory(ctx, "ann", "ann's password", always)
+				return err
+			},
+		} {
+			ctx, cancel := context.WithCancel(t.Context())
+			timer := time.AfterFunc(50*time.Millisecond, cancel)
+			began := time.Now()
+			err := ask(ctx)
+			took := time.Since(began)
+			timer.Stop()
+			cancel()
+			if !errors.Is(err, ErrUnavailable) || took >= ldapTimeout/2 {
+				t.Errorf("%s without TLS %v, with a context that ended after 50 ms: error %v after %v; want ErrUnavailable in well under the %v of an operation", name, plain, err, took, ldapTimeout)
+			}
+		}
+	}
 }
 
 // Of a directory's two servers, the one that responded last is tried first,

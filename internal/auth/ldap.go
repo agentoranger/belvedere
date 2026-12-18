@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -15,6 +14,8 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+
+	"github.com/agentoranger/belvedere/internal/certs"
 )
 
 const (
@@ -91,18 +92,19 @@ func (s *Sources) servers(l LDAP) []string {
 // connect connects to the first of the directory's servers that responds,
 // bound as the service account. If none responds, the error combines the
 // errors of every server.
-func (s *Sources) connect(l LDAP) (*ldap.Conn, error) {
+func (s *Sources) connect(ctx context.Context, l LDAP) (*ldap.Conn, error) {
 	var errs []error
 	for _, host := range s.servers(l) {
-		conn, err := s.dial(l, host)
+		conn, err := s.dial(ctx, l, host)
 		if err == nil {
 			s.second.Store(host != l.Host)
 			return conn, nil
 		}
 		errs = append(errs, err)
 		// If one server rejects the service account, the whole directory
-		// does, so the other server is not tried.
-		if errors.Is(err, ErrReader) {
+		// does, so the other server is not tried. Neither is it once the
+		// context has ended, which says nothing about a server.
+		if errors.Is(err, ErrReader) || ctx.Err() != nil {
 			break
 		}
 	}
@@ -113,14 +115,19 @@ func (s *Sources) connect(l LDAP) (*ldap.Conn, error) {
 // the error of each server that does not respond, keyed by host name. Sign-ins
 // and reads succeed while either server is up, so only this check reveals
 // that one of the two is down.
-func (s *Sources) Silent(context.Context) map[string]error {
+func (s *Sources) Silent(ctx context.Context) map[string]error {
 	l := s.Settings().LDAP
 	silent := map[string]error{}
 	if !l.On {
 		return silent
 	}
+	// The caller raises the directory's alert for every server named here,
+	// and clears it when none is. A check that the end of the context
+	// interrupted could be reported neither way, so each check runs to its
+	// own end, which the timeout of an operation bounds.
+	ctx = context.WithoutCancel(ctx)
 	for _, host := range s.servers(l) {
-		conn, err := s.dial(l, host)
+		conn, err := s.dial(ctx, l, host)
 		if err != nil {
 			silent[host] = err
 			continue
@@ -131,22 +138,29 @@ func (s *Sources) Silent(context.Context) map[string]error {
 }
 
 // dial connects to one of the directory's servers and binds as the service
-// account.
-func (s *Sources) dial(l LDAP, host string) (*ldap.Conn, error) {
+// account. The end of the context ends the connection attempt and the bind.
+func (s *Sources) dial(ctx context.Context, l LDAP, host string) (*ldap.Conn, error) {
 	address := net.JoinHostPort(host, strconv.Itoa(l.Port))
-	dialer := ldap.DialWithDialer(&net.Dialer{Timeout: ldapTimeout})
-	var conn *ldap.Conn
+	dialer := &net.Dialer{Timeout: ldapTimeout}
+	var raw net.Conn
 	var err error
 	if l.Plain {
-		conn, err = ldap.DialURL("ldap://"+address, dialer)
+		raw, err = dialer.DialContext(ctx, "tcp", address)
 	} else {
 		// The directory's certificate is verified only against the CA
 		// certificate that the Administrator pasted. No setting skips the
-		// check.
-		authorities := x509.NewCertPool()
-		authorities.AppendCertsFromPEM([]byte(l.CA))
-		conn, err = ldap.DialURL("ldaps://"+address, dialer,
-			ldap.DialWithTLSConfig(&tls.Config{RootCAs: authorities, ServerName: host, MinVersion: tls.VersionTLS12}))
+		// check, and without a pasted certificate nothing is trusted: the
+		// system's CAs never are. A pasted certificate that can no longer be
+		// used, as when it has expired, fails the connection with that
+		// reason before anything is sent.
+		secure, problem := certs.ClientTLS(host, l.CA, s.now())
+		switch {
+		case problem != nil:
+			return nil, unavailable(fmt.Errorf("%w: %w", ErrCertificate, problem))
+		case secure.RootCAs == nil:
+			return nil, unavailable(fmt.Errorf("%w: no CA certificate is stored", ErrCertificate))
+		}
+		raw, err = (&tls.Dialer{NetDialer: dialer, Config: secure}).DialContext(ctx, "tcp", address)
 	}
 	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
 		err = fmt.Errorf("%w: %w", ErrCertificate, err)
@@ -154,8 +168,14 @@ func (s *Sources) dial(l LDAP, host string) (*ldap.Conn, error) {
 	if err != nil {
 		return nil, unavailable(err)
 	}
+	conn := ldap.NewConn(raw, !l.Plain)
+	conn.Start()
 	conn.SetTimeout(ldapTimeout)
-	if err := conn.Bind(l.BindDN, s.secret(passwordFile)); err != nil {
+	// Closing the connection when the context ends aborts the bind.
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	err = conn.Bind(l.BindDN, s.secret(passwordFile))
+	stop()
+	if err != nil {
 		conn.Close()
 		if ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) {
 			err = fmt.Errorf("%w: %w", ErrReader, err)
@@ -218,7 +238,7 @@ func (s *Sources) Directory(ctx context.Context, name, password string, try func
 	if name == "" || password == "" || len(name) > 254 {
 		return Identity{}, ErrRefused
 	}
-	conn, err := s.connect(l)
+	conn, err := s.connect(ctx, l)
 	if err != nil {
 		return Identity{}, err
 	}
@@ -276,7 +296,7 @@ func (s *Sources) Members(ctx context.Context, group string) ([]Person, error) {
 	if !l.On {
 		return nil, ErrOff
 	}
-	conn, err := s.connect(l)
+	conn, err := s.connect(ctx, l)
 	if err != nil {
 		return nil, err
 	}

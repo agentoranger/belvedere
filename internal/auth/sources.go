@@ -129,7 +129,9 @@ var (
 	// ErrReader and ErrCertificate give the reason the directory was
 	// unavailable, where it is known: the directory rejected the service
 	// account, or its certificate was not issued by the pasted authority or
-	// does not match its host name.
+	// does not match its host name. A pasted authority that can no longer
+	// be used, as when it has expired, is ErrCertificate too, with a
+	// certs.Problem that names it.
 	ErrReader      = errors.New("the directory rejected the read-only account")
 	ErrCertificate = errors.New("the directory's certificate was not accepted")
 )
