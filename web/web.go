@@ -20,8 +20,6 @@ import (
 //go:embed static templates icons/desk.svg
 var Files embed.FS
 
-var symbol = regexp.MustCompile(`<symbol id="desk-([a-z0-9-]+)" viewBox="0 0 32 32">(.*?)</symbol>`)
-
 // icons reads the sprite once and returns each symbol's drawing by name.
 var icons = sync.OnceValues(func() (map[string]template.HTML, error) {
 	sprite, err := Files.ReadFile("icons/desk.svg")
@@ -32,6 +30,7 @@ var icons = sync.OnceValues(func() (map[string]template.HTML, error) {
 	// pages' content security policy does not allow. The same value works
 	// as an opacity attribute.
 	drawn := strings.ReplaceAll(string(sprite), `style="opacity:var(--desk-tint, .15)"`, `opacity="var(--desk-tint, .15)"`)
+	symbol := regexp.MustCompile(`<symbol id="desk-([a-z0-9-]+)" viewBox="0 0 32 32">(.*?)</symbol>`)
 	set := map[string]template.HTML{}
 	for _, found := range symbol.FindAllStringSubmatch(drawn, -1) {
 		set[found[1]] = template.HTML(`<svg class="icon" viewBox="0 0 32 32" aria-hidden="true" focusable="false">` + found[2] + `</svg>`)
