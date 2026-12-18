@@ -396,7 +396,7 @@ func TestOfferFoundBeforeItsRequestIsAnsweredWithThatRequest(t *testing.T) {
 		b.announce()
 		b.run(noon.Add(2 * time.Second))
 		status := b.desk.Status()
-		if status.Serial != answered+1 || b.desk.Waiting() || !strings.Contains(status.Problem, c.want) {
+		if status.Serial != answered+1 || b.desk.Look().Waiting() || !strings.Contains(status.Problem, c.want) {
 			t.Errorf("%s: status for the offer's request: %+v; want serial %d, no request waiting and a problem that contains %q", name, status, answered+1, c.want)
 		}
 		if b.read(path) != "" || b.read(b.paths.Certificate) != "the first certificate\n" || b.read(b.paths.Key) != "the first key\n" {
