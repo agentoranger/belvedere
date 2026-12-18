@@ -12,6 +12,7 @@
 {{end}}</head>
 <body class="{{if .User}}app{{else}}door{{end}}">
 {{if .User}}
+<a class="skip" href="#main">Skip to content</a>
 {{template "said" .}}
 <aside class="side">
   <a class="brand" href="/admin/">{{template "logo" .}}{{with .Place}}<small>{{.}}</small>{{end}}</a>
@@ -36,7 +37,7 @@
 {{end}}
 {{range .Undecided}}<p class="notice">{{.Text}} <a href="{{.Link}}">{{.LinkText}}</a></p>
 {{end}}</div>
-<main>
+<main id="main">
 {{template "content" .Page}}
 </main>
 </div>

@@ -64,6 +64,23 @@ code {
   overflow-wrap: anywhere;
 }
 
+/* The keyboard's first stop on a staff page leads past the navigation to
+   the page itself. It is shown only while it has the focus. */
+.skip {
+  position: absolute;
+  inset-block-start: .5rem;
+  inset-inline-start: .5rem;
+  z-index: 2;
+  padding: .5rem 1rem;
+  border-radius: var(--corner-small);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+
+  &:not(:focus) {
+    transform: translateY(-300%);
+  }
+}
+
 /* An icon's size. Its colors come from the theme. */
 .icon {
   flex: none;
@@ -1374,6 +1391,7 @@ code.key {
   }
 
   .side,
+  .skip,
   .screen,
   .alert,
   .notice,
@@ -1483,7 +1501,7 @@ dialog {
 
   .switched:has(> label.choice:first-of-type > input:not(:checked)) > h2 > &,
   .stack:not(:has(option[value="other"]:checked)) > fieldset.other > legend > &,
-  form:has(input[name="tls"][value="1.3"]:checked) .card:has(input[name="suite"]) > h2 > & {
+  form:has(input[name="tls"][value="1.3"]:checked) fieldset:has(input[name="suite"]) > legend > & {
     display: inline-block;
   }
 }

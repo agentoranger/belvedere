@@ -571,3 +571,53 @@ func TestACardThatOpensHasAHeading(t *testing.T) {
 		t.Error("found no summary in the staff templates, want at least one: the test no longer recognizes them")
 	}
 }
+
+// A set of radio buttons is one question, and its fieldset's legend is what
+// names the question to a screen reader: without it a button is announced
+// as "1 of 2" of nothing. Every radio button of a staff page is therefore
+// inside a fieldset.
+func TestRadioButtonsAreInAFieldset(t *testing.T) {
+	t.Parallel()
+	pages, err := fs.Glob(Files, "templates/admin_*.html")
+	if err != nil || len(pages) < 20 {
+		t.Fatalf("files that match templates/admin_*.html: %v, error %v, want at least 20", pages, err)
+	}
+	part := regexp.MustCompile(`<fieldset|</fieldset>|<input type="radio" name="([a-z_]+)"`)
+	found := 0
+	for _, page := range pages {
+		text, err := Files.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		open := 0
+		for _, match := range part.FindAllSubmatch(text, -1) {
+			switch {
+			case string(match[0]) == "<fieldset":
+				open++
+			case string(match[0]) == "</fieldset>":
+				open--
+			default:
+				found++
+				if open == 0 {
+					t.Errorf("%s: the radio button %s is in no fieldset, want one whose legend names the choice", page, match[1])
+				}
+			}
+		}
+	}
+	if found < 10 {
+		t.Errorf("found %d radio buttons in the staff templates, want at least 10: the test no longer recognizes them", found)
+	}
+}
+
+// The navigation comes before the page in every staff page, so the first
+// thing the keyboard reaches is a link past it, to the page's own content.
+func TestStaffLayoutStartsWithASkipLink(t *testing.T) {
+	t.Parallel()
+	layout, err := Files.ReadFile("templates/admin_layout.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := string(layout); !strings.Contains(text, "{{if .User}}\n<a class=\"skip\" href=\"#main\">Skip to content</a>\n") || !strings.Contains(text, `<main id="main">`) {
+		t.Error(`templates/admin_layout.html: the signed-in layout does not start with <a class="skip" href="#main">, or no <main id="main"> is its target`)
+	}
+}
