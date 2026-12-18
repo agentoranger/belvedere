@@ -380,8 +380,16 @@ fi
 # the running release, whose commit the copy already holds, and nothing else
 # can bring back a kiosk whose release does not start: stopped here by a
 # repository it cannot reach from its new host, the kiosk would stay down
-# for another day.
-[ "$fetched" = 0 ] || [ -z "$mode" ]
+# for another day. The daily start goes on only with a copy that holds main,
+# and still ends as failed, so that the alert for a repository that cannot
+# be reached stays raised.
+unfetched=
+if [ "$fetched" != 0 ]; then
+  [ -z "$mode" ]
+  git -C "$repo" rev-parse --quiet --verify refs/heads/main >/dev/null
+  note 'The repository could not be fetched.'
+  unfetched=1
+fi
 
 # The target: the highest release tag on main that is higher than the
 # running release and has not failed here before. A tag that is not on a
@@ -548,5 +556,5 @@ fi
 # code is not serving, so the run ends as failed. A check raises no alert:
 # a check that reached this point has done what was requested.
 step=
-failed=$skipped
+failed=$skipped$unfetched
 [ -z "$check" ] || failed=
