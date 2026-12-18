@@ -12,7 +12,7 @@
 {{end}}
 
 {{if .NoSites}}
-{{if .Unassigned}}<section class="card empty">{{icon "location"}}<p class="note">No sites are assigned to your account. An Administrator assigns sites to Hosts on the Users page.</p></section>{{end}}
+{{if .Unassigned}}<section class="card"><p class="note">No sites are assigned to your account. An Administrator assigns sites to Hosts on the Users page.</p></section>{{end}}
 {{else}}
 <div class="cards" id="day" data-live="30">
 <p class="lead">{{.Day}}</p>

@@ -71,11 +71,11 @@
 <section class="card">
 <h2>Test Email</h2>
 {{if .Ready}}
+<p class="note">Uses the saved settings and the layout of a notification email. Save any changes first.</p>
 <form method="post" action="/admin/notifications/test" class="filters">
   <label class="grow">Recipient <input type="email" name="to" value="{{.To}}" required maxlength="254" placeholder="you@example.com" autocomplete="off" spellcheck="false"></label>
   <button>{{icon "email"}}<span>Send test email</span></button>
 </form>
-<p class="note">Uses the saved settings and the layout of a notification email. Save any changes first.</p>
 {{else}}
 <p class="note">Email is disabled. Select a delivery method and save to send a test email.</p>
 {{end}}
@@ -84,10 +84,10 @@
 <section class="card">
 <h2>Test Teams Notification</h2>
 {{if .InTeams}}
+<p class="note">Sent to the signed-in account in Teams. Confirms that the Teams app is installed for it.</p>
 <form method="post" action="/admin/notifications/teams" class="actions">
   <button>{{icon "email"}}<span>Send test notification</span></button>
 </form>
-<p class="note">Sent to the signed-in account in Teams. Confirms that the Teams app is installed for it.</p>
 {{else}}
 <p class="note">Teams notifications are disabled or not configured.</p>
 {{end}}

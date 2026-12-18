@@ -31,7 +31,7 @@ func TestSites(t *testing.T) {
 	}
 
 	page := f.request("GET", "/admin/sites", session, nil).Body.String()
-	for _, want := range []string{`<strong>NYC</strong> <span class="note">Primary</span>`, `<strong>STL</strong>`, `value="America/Chicago"`, `<option value="Europe/London">`, "Thu 12:00 PM EST"} {
+	for _, want := range []string{`<strong>NYC</strong> <span class="tag">Primary</span>`, `<strong>STL</strong>`, `value="America/Chicago"`, `<option value="Europe/London">`, "Thu 12:00 PM EST"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the Sites page does not contain %s", want)
 		}

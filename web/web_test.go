@@ -621,3 +621,23 @@ func TestStaffLayoutStartsWithASkipLink(t *testing.T) {
 		t.Error(`templates/admin_layout.html: the signed-in layout does not start with <a class="skip" href="#main">, or no <main id="main"> is its target`)
 	}
 }
+
+// A list without rows says so in one line, a note in the list's card, on
+// every page. A table row that spans the columns to say it would be a
+// second way.
+func TestAnEmptyListIsANoteAndNotATableRow(t *testing.T) {
+	t.Parallel()
+	pages, err := fs.Glob(Files, "templates/admin_*.html")
+	if err != nil || len(pages) < 20 {
+		t.Fatalf("files that match templates/admin_*.html: %v, error %v, want at least 20", pages, err)
+	}
+	for _, page := range pages {
+		text, err := Files.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(text), "colspan") {
+			t.Errorf("%s has a table cell with colspan, want a <p class=\"note\"> in place of an empty table", page)
+		}
+	}
+}

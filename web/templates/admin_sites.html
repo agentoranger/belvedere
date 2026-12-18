@@ -20,7 +20,7 @@
 </section>
 
 <section class="card">
-<h2>Sites</h2>
+<h2>Configured Sites</h2>
 {{if .Rows}}
 <div class="scroll">
 <table>
@@ -30,7 +30,7 @@
   <tbody>
     {{range .Rows}}
     <tr>
-      <td><strong>{{.Code}}</strong>{{if .First}} <span class="note">Primary</span>{{end}}</td>
+      <td><strong>{{.Code}}</strong>{{if .First}} <span class="tag">Primary</span>{{end}}</td>
       <td>
         <form method="post" action="/admin/sites">
           <input type="hidden" name="code" value="{{.Code}}">

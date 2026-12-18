@@ -3,7 +3,7 @@
 
 <div class="columns">
 <section class="card">
-<h2>Database</h2>
+<h2>Properties</h2>
 <dl>
   <dt>SQLite</dt><dd>{{.Facts.SQLite}}</dd>
   <dt>File</dt><dd><code>{{.Facts.File}}</code></dd>
@@ -16,12 +16,6 @@
 
 <section class="card">
 <h2>Maintenance</h2>
-<form method="post" action="/admin/database/run" class="actions">
-  <button name="action" value="check">{{icon "verified"}}<span>Check integrity</span></button>
-  <button name="action" value="checkpoint">{{icon "storage"}}<span>Checkpoint</span></button>
-  <button name="action" value="optimize">{{icon "analytics"}}<span>Optimize</span></button>
-  <button name="action" value="compact">{{icon "storage"}}<span>Compact</span></button>
-</form>
 {{with .Damage}}<p class="problem">{{.}}</p>
 {{end}}<dl>
   <dt>Check integrity</dt><dd>Every page and index (<code>PRAGMA integrity_check</code>).</dd>
@@ -30,6 +24,12 @@
   <dt>Compact</dt><dd>Removes free pages (<code>VACUUM</code>). Writes wait until it ends.</dd>
   <dt>Hash chain</dt><dd>See the <a href="/admin/verify">Visit Log Integrity</a> page.</dd>
 </dl>
+<form method="post" action="/admin/database/run" class="actions">
+  <button name="action" value="check">{{icon "verified"}}<span>Check integrity</span></button>
+  <button name="action" value="checkpoint">{{icon "storage"}}<span>Checkpoint</span></button>
+  <button name="action" value="optimize">{{icon "analytics"}}<span>Optimize</span></button>
+  <button name="action" value="compact">{{icon "package"}}<span>Compact</span></button>
+</form>
 </section>
 </div>
 

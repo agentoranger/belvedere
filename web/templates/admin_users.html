@@ -31,7 +31,7 @@
   {{if .Sync}}<button name="action" value="sync" form="sync">{{icon "sync"}}<span>Sync directories</span></button>
 {{end}}</form>
 {{if .Sync}}<form id="sync" method="post" action="/admin/users{{.Query}}" hidden></form>
-{{end}}<div class="scroll">
+{{end}}{{if .Rows}}<div class="scroll">
 <table class="users">
   <thead>
     <tr><th>Account</th><th>Role</th><th>Sites</th><th>Two-factor</th><th>Actions</th></tr>
@@ -84,12 +84,13 @@
         </form>
       </td>
     </tr>
-    {{else}}
-    <tr><td colspan="5">No accounts match the search.</td></tr>
     {{end}}
   </tbody>
 </table>
 </div>
 <p class="note">Role and site changes apply immediately. Edit opens the email address and password of a local account.</p>
+{{else}}
+<p class="note">No accounts match the search.</p>
+{{end}}
 </section>
 {{end}}

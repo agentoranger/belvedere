@@ -18,14 +18,14 @@
 
 <section class="card">
 <h2>Manual Backup</h2>
-<div class="actions">
-  <form method="post" action="/admin/backup/run"><button class="primary">{{icon "backup"}}<span>Back up now</span></button></form>
-  <a class="button" href="/admin/backup/download">{{icon "download"}}<span>Download snapshot</span></a>
-</div>
 <dl>
   <dt>Back up now</dt><dd>Runs the scheduled backup immediately.</dd>
   <dt>Download snapshot</dt><dd>Creates a snapshot and downloads it.</dd>
 </dl>
+<div class="actions">
+  <form method="post" action="/admin/backup/run"><button class="primary">{{icon "backup"}}<span>Back up now</span></button></form>
+  <a class="button" href="/admin/backup/download">{{icon "download"}}<span>Download snapshot</span></a>
+</div>
 </section>
 </div>
 
@@ -53,8 +53,8 @@
     <div class="fields">
       <label>Hostname <input name="ssh_host" maxlength="255" spellcheck="false" value="{{.Settings.SSHHost}}"></label>
       <label>Port (optional) <input name="ssh_port" inputmode="numeric" maxlength="5" autocomplete="off" value="{{.Settings.SSHPort}}"></label>
-      <label>Username <input name="ssh_user" maxlength="255" spellcheck="false" value="{{.Settings.SSHUser}}"></label>
       <label>Folder (optional) <input name="ssh_folder" maxlength="255" spellcheck="false" value="{{.Settings.SSHFolder}}"></label>
+      <label>Username <input name="ssh_user" maxlength="255" spellcheck="false" value="{{.Settings.SSHUser}}"></label>
     </div>
     <p class="note">Default: 22.</p>
     {{if .PublicKey}}

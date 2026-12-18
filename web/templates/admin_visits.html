@@ -17,8 +17,8 @@
 
 {{if .Rows}}
 <section class="card">
-<p class="actions"><a class="button" href="{{.Export}}">{{icon "export"}}<span>Export CSV</span></a></p>
 {{if .More}}<p class="note">Showing the 500 most recent matching visits. The CSV export includes all of them.</p>{{end}}
+<p class="actions"><a class="button" href="{{.Export}}">{{icon "export"}}<span>Export CSV</span></a></p>
 <div class="scroll">
 <table>
   <thead>
@@ -39,6 +39,6 @@
 </div>
 </section>
 {{else if .Export}}
-<section class="card empty">{{icon "visitor-log"}}<p class="note">No matching visits.</p></section>
+<section class="card"><p class="note">No matching visits.</p></section>
 {{end}}
 {{end}}

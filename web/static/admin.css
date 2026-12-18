@@ -269,17 +269,6 @@ main,
   max-inline-size: 34rem;
 }
 
-.card.empty {
-  justify-items: center;
-  padding-block: 2.4rem;
-  text-align: center;
-
-  & .icon {
-    inline-size: 3rem;
-    block-size: 3rem;
-  }
-}
-
 /* A card that opens: its title is the control, on one line with the
    marker. A closed one has no gap under the title. */
 details.card {
@@ -310,7 +299,10 @@ details.card {
   color: var(--muted);
 }
 
-.note {
+/* Help text: a note under a field or in a card, and the explanation under
+   a choice. */
+.note,
+label.choice > small {
   color: var(--muted);
   font-size: .93rem;
 }

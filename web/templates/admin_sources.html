@@ -21,14 +21,9 @@
   {{else if not .Returns}}<p class="notice">Configure the public address on the <a href="/admin/settings">Settings</a> page first.</p>{{end}}
   <label>Administrators group object ID <input name="oidc_admins" value="{{.OIDC.AdminGroup}}" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false"></label>
   <label>Hosts group object ID (optional) <input name="oidc_hosts" value="{{.OIDC.HostGroup}}" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false"></label>
-  <p class="note">Nested group members are included.</p>
-  <p class="note">A member of both groups is an Administrator.</p>
-  <p class="note">Sites are assigned to a Host on the <a href="/admin/users">Users</a> page.</p>
   {{range .Suggest}}<label>Suggestion group object ID for {{.Site}} (optional) <input name="oidc_suggest_{{.Site}}" value="{{.Entra}}" maxlength="36" autocomplete="off" spellcheck="false"></label>
   {{end}}<p class="note">Members are suggested as hosts at the site's kiosk.</p>
   <p class="note">A person in both directories is suggested once.</p>
-  <p class="note">Groups of more than 1,000 members are not synchronized.</p>
-  <p class="note">Synchronized daily and when this page is saved.</p>
   </section>
 
   <section class="card stack wide switched">
@@ -60,12 +55,16 @@
   <label>Base DN <input name="ldap_base" value="{{.LDAP.BaseDN}}" maxlength="512" placeholder="DC=example,DC=com" autocomplete="off" spellcheck="false"></label>
   <label>Administrators group DN <input name="ldap_admins" value="{{.LDAP.AdminGroup}}" maxlength="512" autocomplete="off" spellcheck="false"></label>
   <label>Hosts group DN (optional) <input name="ldap_hosts" value="{{.LDAP.HostGroup}}" maxlength="512" autocomplete="off" spellcheck="false"></label>
-  <p class="note">Nested group members are included.</p>
-  <p class="note">A member of both groups is an Administrator.</p>
-  <p class="note">Sites are assigned to a Host on the <a href="/admin/users">Users</a> page.</p>
   {{range .Suggest}}<label>Suggestion group DN for {{.Site}} (optional) <input name="ldap_suggest_{{.Site}}" value="{{.Group}}" maxlength="512" autocomplete="off" spellcheck="false"></label>
   {{end}}<p class="note">The kiosk suggests these members and the site's Hosts as hosts.</p>
   <p class="note">Any other name can be entered. Membership grants no sign-in.</p>
+  </section>
+
+  <section class="card">
+  <h2>Directory Groups</h2>
+  <p class="note">Nested group members are included.</p>
+  <p class="note">A member of both groups is an Administrator.</p>
+  <p class="note">Sites are assigned to a Host on the <a href="/admin/users">Users</a> page.</p>
   <p class="note">Groups of more than 1,000 members are not synchronized.</p>
   <p class="note">Synchronized daily and when this page is saved.</p>
   </section>
