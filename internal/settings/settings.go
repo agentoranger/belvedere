@@ -205,17 +205,12 @@ func (c *Current) Callback() string {
 	return c.Address.String() + "/admin/callback"
 }
 
-// CSS returns the rules every stylesheet starts with: the theme's rules,
-// and the background color of the tablet's screens when the background is
-// a color.
-func (c *Current) CSS() string {
-	return c.css
-}
-
-// Samples returns the rules that only the staff pages' stylesheet starts
-// with: the two palettes as classes (web.Theme.Samples).
-func (c *Current) Samples() string {
-	return c.samples
+// Sheets returns what the stylesheets start with. The rules of both are
+// the theme's and, when the background of the tablet's screens is a color,
+// that color. Only the staff pages' stylesheet adds the two palettes as
+// classes (web.Theme.Samples).
+func (c *Current) Sheets() web.Sheets {
+	return web.Sheets{Look: c.Look, Rules: c.css, Staff: c.samples}
 }
 
 // Live holds the current settings and provides the methods that change

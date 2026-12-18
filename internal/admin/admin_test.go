@@ -250,10 +250,7 @@ func installOn(t *testing.T, registered bool, open func(path string) *store.Stor
 	h.Register(mux)
 	mux.Handle(media.Pattern, library)
 	mux.Handle(web.StaticPattern, web.Static(version, static))
-	mux.Handle(web.LookPattern, web.Styles(static, func() (string, string, string) {
-		now := f.settings.Get()
-		return now.Look, now.CSS(), now.Theme.Samples()
-	}))
+	mux.Handle(web.LookPattern, web.Styles(static, func() web.Sheets { return f.settings.Get().Sheets() }))
 	// The body limits are small here (1 MB for a restore, 2 MB for an
 	// upload for the tablet's first page) so that a test can exceed them.
 	f.handler = web.Stack(slog.New(slog.NewJSONHandler(f.logs, nil)), smaller(Bodies(), map[string]int64{restorePath: 1 << 20, mediaPath: 2 << 20, backgroundPath: 2 << 20}), mux)

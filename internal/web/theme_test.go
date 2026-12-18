@@ -300,7 +300,7 @@ func TestStylesPrependsThemeAndSetsCacheHeaders(t *testing.T) {
 	}, &reads}
 	theme := DefaultTheme()
 	mux := http.NewServeMux()
-	mux.Handle(LookPattern, Styles(files, func() (string, string, string) { return "0123456789abcdef", theme.CSS(ModeAuto), theme.Samples() }))
+	mux.Handle(LookPattern, Styles(files, func() Sheets { return Sheets{"0123456789abcdef", theme.CSS(ModeAuto), theme.Samples()} }))
 	handler := Stack(slog.New(slog.DiscardHandler), nil, mux)
 	get := func(path string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()

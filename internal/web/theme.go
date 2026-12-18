@@ -410,24 +410,28 @@ func ValidColor(text string) bool {
 	return ok
 }
 
+// Sheets is what the stylesheets of one look start with: the look's name,
+// the rules both stylesheets start with, and the rules that only the staff
+// pages' stylesheet adds.
+type Sheets struct{ Look, Rules, Staff string }
+
 // Styles serves a stylesheet from the static files with the look's rules in
-// front of it, so the look needs no extra request. look returns the current
-// look: its name, its rules, and the rules that only the staff pages'
-// stylesheet needs. The body is the same under every look name, so a page
-// rendered just before a change still gets a stylesheet.
+// front of it, so the look needs no extra request. now returns the current
+// look. The body is the same under every look name, so a page rendered just
+// before a change still gets a stylesheet.
 //
 // The two stylesheets do not change while the service runs, so they are
 // read here, once, and a request copies nothing.
-func Styles(files fs.FS, look func() (name, rules, staff string)) http.Handler {
-	sheets := map[string]string{}
+func Styles(files fs.FS, now func() Sheets) http.Handler {
+	bodies := map[string]string{}
 	for _, name := range []string{"admin.css", "kiosk.css"} {
 		if body, err := fs.ReadFile(files, name); err == nil {
-			sheets[name] = string(body)
+			bodies[name] = string(body)
 		}
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("file")
-		body, ok := sheets[name]
+		body, ok := bodies[name]
 		if !ok {
 			http.NotFound(w, r)
 			return
@@ -436,16 +440,16 @@ func Styles(files fs.FS, look func() (name, rules, staff string)) http.Handler {
 		// The response is cached permanently only under the current look's
 		// name. Under any other name, the content is not the look the page
 		// requested.
-		current, rules, staff := look()
-		if r.PathValue("look") == current {
+		sheets := now()
+		if r.PathValue("look") == sheets.Look {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		} else {
 			w.Header().Set("Cache-Control", "no-store")
 		}
 		// A write error means the client's connection is gone.
-		_, _ = io.WriteString(w, rules)
+		_, _ = io.WriteString(w, sheets.Rules)
 		if name == "admin.css" {
-			_, _ = io.WriteString(w, staff)
+			_, _ = io.WriteString(w, sheets.Staff)
 		}
 		_, _ = io.WriteString(w, body)
 	})

@@ -130,7 +130,7 @@ func TestSavedSettingsAreReadBack(t *testing.T) {
 	if err := errors.Join(live.SaveMode(ctx, web.ModeDark), live.SaveTheme(ctx, web.Presets[1].Theme)); err != nil {
 		t.Fatal(err)
 	}
-	if now := live.Get(); now.Mode != web.ModeDark || now.Theme != web.Presets[1].Theme || now.Look == look || !strings.HasPrefix(now.CSS(), ":root{color-scheme:dark;") {
+	if now := live.Get(); now.Mode != web.ModeDark || now.Theme != web.Presets[1].Theme || now.Look == look || !strings.HasPrefix(now.Sheets().Rules, ":root{color-scheme:dark;") {
 		t.Errorf("after SaveMode and SaveTheme: mode %q, theme %+v, want dark mode, the saved theme, a new stylesheet name (Look) and CSS that starts with :root{color-scheme:dark;", now.Mode, now.Theme)
 	}
 
@@ -516,7 +516,7 @@ func TestWelcomeMediaAndBackgroundChangeLook(t *testing.T) {
 	if err := png.Encode(&photo, image.NewGray(image.Rect(0, 0, 2, 2))); err != nil {
 		t.Fatal(err)
 	}
-	if now := live.Get(); now.Background != BackgroundNone || strings.Contains(now.CSS(), "--backdrop") {
+	if now := live.Get(); now.Background != BackgroundNone || strings.Contains(now.Sheets().Rules, "--backdrop") {
 		t.Errorf("background of a new installation: %q, want BackgroundNone and no --backdrop in the CSS", now.Background)
 	}
 	for _, refused := range [][2]string{{BackgroundMedia, ""}, {BackgroundColor, "red"}, {BackgroundColor, "#12345"}, {BackgroundColor, "#12345G;}body{display:none"}, {"stripes", "#123456"}, {"", ""}} {
@@ -528,13 +528,13 @@ func TestWelcomeMediaAndBackgroundChangeLook(t *testing.T) {
 	if err := live.SaveBackground(ctx, BackgroundColor, " #aa3300 "); err != nil {
 		t.Fatal(err)
 	}
-	if now := live.Get(); now.Background != BackgroundColor || now.Look == look || !strings.HasSuffix(now.CSS(), ":root{--backdrop:#AA3300}\n") {
+	if now := live.Get(); now.Background != BackgroundColor || now.Look == look || !strings.HasSuffix(now.Sheets().Rules, ":root{--backdrop:#AA3300}\n") {
 		t.Errorf("after SaveBackground with a color: background %q, backdrop %q, want BackgroundColor, a new stylesheet name (Look) and CSS that ends with :root{--backdrop:#AA3300}", now.Background, now.Backdrop)
 	}
 	if err := live.PutMedia(ctx, media.Background, &photo); err != nil {
 		t.Fatal(err)
 	}
-	if now := live.Get(); now.Background != BackgroundMedia || strings.Contains(now.CSS(), "--backdrop") || now.Backdrop != "#AA3300" {
+	if now := live.Get(); now.Background != BackgroundMedia || strings.Contains(now.Sheets().Rules, "--backdrop") || now.Backdrop != "#AA3300" {
 		t.Errorf("background after a background file was uploaded: %q, want BackgroundMedia, the backdrop #AA3300 kept and no --backdrop in the CSS", now.Background)
 	}
 	if err := live.SaveBackground(ctx, BackgroundNone, ""); err != nil || live.Get().Background != BackgroundNone || live.Get().Media.Background.Name == "" {
@@ -592,17 +592,18 @@ func TestBackgroundFileWithoutStoredChoiceIsShown(t *testing.T) {
 func TestLookRulesAreKeptWithSettings(t *testing.T) {
 	live, _ := load(t)
 	now := live.Get()
-	if now.CSS() != now.Theme.CSS(now.Mode) || now.Samples() != now.Theme.Samples() {
-		t.Errorf("the kept rules are %q and %q, want the rules of the theme and of its two palette classes", now.CSS(), now.Samples())
+	kept := now.Sheets()
+	if want := (web.Sheets{Look: now.Look, Rules: now.Theme.CSS(now.Mode), Staff: now.Theme.Samples()}); kept != want {
+		t.Errorf("the kept sheets are %+v, want the look's name, the rules of the theme and the rules of its two palette classes", kept)
 	}
-	if made := testing.AllocsPerRun(100, func() { _, _ = now.CSS(), now.Samples() }); made != 0 {
+	if made := testing.AllocsPerRun(100, func() { _ = now.Sheets() }); made != 0 {
 		t.Errorf("reading the look's rules allocated %v times, want 0: the rules are kept, not made for each request", made)
 	}
 	// A change of the theme makes the rules anew.
 	if err := live.SaveTheme(t.Context(), web.Presets[1].Theme); err != nil {
 		t.Fatal(err)
 	}
-	if next := live.Get(); next.CSS() == now.CSS() || next.Samples() == now.Samples() || next.CSS() != next.Theme.CSS(next.Mode) {
+	if next := live.Get(); next.Sheets().Rules == kept.Rules || next.Sheets().Staff == kept.Staff || next.Sheets().Rules != next.Theme.CSS(next.Mode) {
 		t.Error("after another theme was saved, the settings still hold the rules of the theme before it")
 	}
 }
