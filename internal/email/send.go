@@ -145,7 +145,7 @@ func (s *Service) viaSMTP(ctx context.Context, settings Settings, to string, mes
 func (s *Service) session(ctx context.Context, conn net.Conn, secure *tls.Config, settings Settings, to string, message []byte) error {
 	// untrusted builds the Failure for a failed TLS handshake.
 	untrusted := func(err error) *Failure {
-		if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
+		if certs.Untrusted(err) {
 			return &Failure{cause: err, Words: "the certificate of the SMTP server was rejected. It must match the hostname and be issued by the configured CA certificate or, if none is configured, by a CA the system trusts."}
 		}
 		return &Failure{cause: err, Words: "the SMTP server returned an unexpected response for this encryption setting."}

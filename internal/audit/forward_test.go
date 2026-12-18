@@ -190,12 +190,31 @@ func TestForwarderRejectsCollectorWithUntrustedCertificate(t *testing.T) {
 	s.forward.Set(wrong)
 	s.logger.Info("a line")
 	eventually(t, "the forwarder reports a fault", func() bool { return s.forward.Status().Fault != "" })
-	if status := s.forward.Status(); status.Connected || status.Away.IsZero() || !strings.Contains(status.Fault, "certificate") || len(server.Lines()) != 0 {
-		t.Errorf("with a collector whose certificate the pasted CA did not sign: status %+v, lines received %+v; want not connected, a certificate fault and no line", status, server.Lines())
+	if status := s.forward.Status(); status.Connected || status.Away.IsZero() || !strings.HasPrefix(status.Fault, "the certificate of the syslog server was rejected. It must match the hostname and be issued by the configured CA certificate") || len(server.Lines()) != 0 {
+		t.Errorf("with a collector whose certificate the pasted CA did not sign: status %+v, lines received %+v; want not connected, the fault that the certificate was rejected and no line", status, server.Lines())
 	}
 	// With the correct CA, the queued line is sent.
 	s.forward.Set(to(server, TLS))
 	eventually(t, "the queued line has arrived", func() bool { return len(server.Lines()) == 1 })
+}
+
+// Where nothing listens, the reason on the page is a sentence that an
+// Administrator can act on, without the network's own text and addresses.
+func TestForwarderSaysThatCollectorDidNotRespond(t *testing.T) {
+	t.Parallel()
+	server, err := syslogtest.Start("127.0.0.1:0", syslogtest.TCP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := to(server, TCP)
+	server.Close()
+	s := start(t)
+	s.forward.Set(gone)
+	s.logger.Info("a line")
+	eventually(t, "the forwarder reports a fault", func() bool { return s.forward.Status().Fault != "" })
+	if status := s.forward.Status(); status.Connected || status.Away.IsZero() || status.Fault != "the syslog server did not respond" {
+		t.Errorf("with no collector listening: status %+v; want not connected and the fault \"the syslog server did not respond\"", status)
+	}
 }
 
 // While the collector is unreachable, lines are queued. When the queue is

@@ -91,7 +91,7 @@ type Forwarder struct {
 	// the reason. Making a connection changes neither: the outage ends
 	// when a connection has lasted brief, which settle finds out.
 	away  time.Time
-	fault string
+	fault error
 	// connected is true while a connection is open, live is that
 	// connection, and up is when it was made.
 	connected bool
@@ -156,7 +156,7 @@ func (f *Forwarder) Set(to Syslog) {
 	defer f.mu.Unlock()
 	f.held, f.to = false, to
 	f.turn++
-	f.away, f.fault, f.dropped = time.Time{}, "", 0
+	f.away, f.fault, f.dropped = time.Time{}, nil, 0
 	if to.Way == Off {
 		f.queue = nil
 	}
@@ -168,12 +168,13 @@ type Status struct {
 	// On is true while forwarding is enabled, and Connected while a
 	// connection to the collector is open.
 	On, Connected bool
-	// Away is when the collector became unreachable, or zero, and Fault is
-	// the reason, worded for an Administrator. Both stay until a
-	// connection has lasted five seconds, so Connected can be true
+	// Away is when the collector became unreachable, or zero. Fault is the
+	// reason as the page shows it after "Last error:", and Cause is the
+	// same reason in the network's own words, for the log. They stay until
+	// a connection has lasted five seconds, so Connected can be true
 	// meanwhile.
-	Away  time.Time
-	Fault string
+	Away         time.Time
+	Fault, Cause string
 	// Waiting is the number of queued lines, and Lost the number dropped
 	// since the service started because the queue was full.
 	Waiting int
@@ -185,7 +186,11 @@ func (f *Forwarder) Status() Status {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.settle()
-	return Status{On: !f.held && f.to.Way != Off, Connected: f.connected, Away: f.away, Fault: f.fault, Waiting: len(f.queue), Lost: f.lost}
+	status := Status{On: !f.held && f.to.Way != Off, Connected: f.connected, Away: f.away, Waiting: len(f.queue), Lost: f.lost}
+	if f.fault != nil {
+		status.Fault, status.Cause = why(f.fault), f.fault.Error()
+	}
+	return status
 }
 
 // lasted reports whether a connection made at up has lasted long enough to
@@ -199,7 +204,7 @@ func (f *Forwarder) lasted(up time.Time) bool {
 // calls settle first. The caller holds the lock.
 func (f *Forwarder) settle() {
 	if f.connected && f.lasted(f.up) {
-		f.away, f.fault = time.Time{}, ""
+		f.away, f.fault = time.Time{}, nil
 	}
 }
 
@@ -219,8 +224,8 @@ func (f *Forwarder) Resume(began time.Time) {
 	if f.away.IsZero() || began.Before(f.away) {
 		f.away = began
 	}
-	if f.fault == "" {
-		f.fault = resumed
+	if f.fault == nil {
+		f.fault = errors.New(resumed)
 	}
 }
 
@@ -245,7 +250,21 @@ func (f *Forwarder) failed(turn int, err error) {
 	if f.away.IsZero() {
 		f.away = f.now()
 	}
-	f.fault = err.Error()
+	f.fault = err
+}
+
+// why words a failure for the page. The two that an Administrator can act
+// on have the words that a failed email has for an SMTP server. Any other
+// keeps its own text.
+func why(err error) string {
+	dial, _ := errors.AsType[*net.OpError](err)
+	switch {
+	case certs.Untrusted(err):
+		return "the certificate of the syslog server was rejected. It must match the hostname and be issued by the configured CA certificate or, if none is configured, by a CA the system trusts"
+	case dial != nil && dial.Op == "dial", errors.Is(err, context.DeadlineExceeded):
+		return "the syslog server did not respond"
+	}
+	return err.Error()
 }
 
 // Run is the single sender. It sends lines as they are written until the

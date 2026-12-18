@@ -161,7 +161,7 @@ func (s *Sources) dial(ctx context.Context, l LDAP, host string) (*ldap.Conn, er
 		}
 		raw, err = (&tls.Dialer{NetDialer: dialer, Config: secure}).DialContext(ctx, "tcp", address)
 	}
-	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
+	if certs.Untrusted(err) {
 		err = fmt.Errorf("%w: %w", ErrCertificate, err)
 	}
 	if err != nil {

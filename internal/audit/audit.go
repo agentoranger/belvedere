@@ -225,7 +225,7 @@ func (s *Service) Watch(ctx context.Context, _ time.Time) error {
 	switch {
 	case failing && !s.late:
 		s.logger.ErrorContext(ctx, "the syslog collector is not accepting lines, and lines are queued",
-			slog.String("syslog_error", status.Fault), slog.Int("waiting", status.Waiting), slog.Int64("lost", status.Lost))
+			slog.String("syslog_error", status.Cause), slog.Int("waiting", status.Waiting), slog.Int64("lost", status.Lost))
 	case s.late && !failing:
 		// Forwarding that was turned off, or given another collector that
 		// has accepted nothing yet, has not recovered.

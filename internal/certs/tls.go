@@ -3,6 +3,7 @@ package certs
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"strings"
 	"time"
 )
@@ -29,6 +30,13 @@ func ClientTLS(host, ca string, now time.Time) (*tls.Config, error) {
 		}
 	}
 	return secure, nil
+}
+
+// Untrusted reports whether a connection failed because the server's
+// certificate was not accepted.
+func Untrusted(err error) bool {
+	_, rejected := errors.AsType[*tls.CertificateVerificationError](err)
+	return rejected
 }
 
 // CleanCA returns the CA certificates that an Administrator pasted, in
