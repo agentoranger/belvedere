@@ -440,7 +440,7 @@ func TestDownload(t *testing.T) {
 // then the file.
 func (f *fixture) upload(session map[string]string, confirm string, file []byte) *httptest.ResponseRecorder {
 	f.t.Helper()
-	return f.sendForm(RestorePath, session, field("confirm", confirm), fileNamed("visitor.db", file))
+	return f.sendForm(restorePath, session, field("confirm", confirm), fileNamed("visitor.db", file))
 }
 
 // backupFiles reads every file the backups keep, so that a test can compare
@@ -514,7 +514,7 @@ func TestRestoreFromFile(t *testing.T) {
 			t.Errorf("restore with %s: staged files %v, %d restarts, want no staged files and 0 restarts", tt.name, left, f.restarts)
 		}
 	}
-	if w := f.request("POST", RestorePath, session, url.Values{"confirm": {host}}); w.Code != http.StatusBadRequest || f.restarts != 0 {
+	if w := f.request("POST", restorePath, session, url.Values{"confirm": {host}}); w.Code != http.StatusBadRequest || f.restarts != 0 {
 		t.Errorf("restore form without a file: status %d, want 400 and no restart", w.Code)
 	}
 	if head, _ := f.store.Head(ctx); head != old {

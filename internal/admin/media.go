@@ -13,12 +13,12 @@ import (
 // The logo, the welcome message and the background of the tablet's first
 // screen. The Appearance page manages them alongside the look.
 
-// MediaPath is the route to which a logo or a background is uploaded.
-// MaxMedia is its request body limit, which is larger than any form's
+// mediaPath is the route to which a logo or a background is uploaded.
+// maxMedia is its request body limit, which is larger than any form's
 // because a video is larger.
 const (
-	MediaPath = "/admin/appearance/media"
-	MaxMedia  = media.MaxUpload
+	mediaPath = "/admin/appearance/media"
+	maxMedia  = media.MaxUpload
 )
 
 // mediaPlace is one upload slot, as the page shows it.
@@ -115,9 +115,9 @@ func (h *Handler) unread(w http.ResponseWriter, r *http.Request, user store.User
 // noForm is the message for an upload route that was sent no upload form.
 const noForm = "Failed to read the upload. Try again."
 
-// BackgroundPath is the route of the single background form. The form can
+// backgroundPath is the route of the single background form. The form can
 // carry an image or a video, so it has the same body limit as an upload.
-const BackgroundPath = "/admin/appearance/background"
+const backgroundPath = "/admin/appearance/background"
 
 // saveBackground sets the background of the tablet's screens. The form
 // holds the choice, followed by a file field. If a file was selected, it

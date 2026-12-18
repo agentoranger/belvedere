@@ -85,9 +85,9 @@ func TestSlowRoutesExtendDeadlines(t *testing.T) {
 		{"GET", "/admin/backup/download", http.StatusOK},
 		// The three uploads are sent without a file: the deadlines are for
 		// reading the upload, so the route sets them before it reads.
-		{"POST", RestorePath, http.StatusBadRequest},
-		{"POST", MediaPath, http.StatusBadRequest},
-		{"POST", BackgroundPath, http.StatusBadRequest},
+		{"POST", restorePath, http.StatusBadRequest},
+		{"POST", mediaPath, http.StatusBadRequest},
+		{"POST", backgroundPath, http.StatusBadRequest},
 		{"POST", "/admin/notifications/test", http.StatusBadRequest},
 		{"POST", "/admin/notifications/teams", http.StatusBadRequest},
 		{"GET", "/admin/export.csv", http.StatusOK},
@@ -415,7 +415,7 @@ func TestRejectedFormNamesItsReasonInTheLog(t *testing.T) {
 		{"a reset without its confirmation", "POST", "/admin/backup/reset", url.Values{"confirm": {"no"}}, 400},
 		{"a site that has a registered kiosk", "POST", "/admin/sites/NYC/remove", nil, 409},
 		{"a busy timeout of 61 seconds", "POST", "/admin/database", url.Values{"synchronous": {"FULL"}, "cache": {"2"}, "busy": {"61"}, "checkpoint": {"1000"}}, 400},
-		{"a certificate form without an upload", "POST", CertificatePath, url.Values{}, 400},
+		{"a certificate form without an upload", "POST", certificatePath, url.Values{}, 400},
 		// What a form asks for can be gone, or under way, by the time it is
 		// submitted. These refusals are logged like a rejected field.
 		{"the row of a site that does not exist", "POST", "/admin/sites", url.Values{"code": {"LAX"}, "zone": {"America/Los_Angeles"}}, 404},

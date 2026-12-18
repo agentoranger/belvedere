@@ -23,12 +23,11 @@ import (
 // its response (internal/system). Nothing here changes the container
 // itself.
 
-// CertificatePath is the route to which a certificate is uploaded.
-// MaxCertificate is the maximum upload size: a few files of a few
-// kilobytes each.
+// certificatePath is the route to which a certificate is uploaded.
+// maxCertificate is its body limit: a few files of a few kilobytes each.
 const (
-	CertificatePath = "/admin/certificate"
-	MaxCertificate  = 1 << 20
+	certificatePath = "/admin/certificate"
+	maxCertificate  = 1 << 20
 )
 
 // hostOf returns the host name or address a request was sent to, without
@@ -340,7 +339,7 @@ func (h *Handler) dropRequest(w http.ResponseWriter, r *http.Request, user store
 func (h *Handler) downloadRequest(w http.ResponseWriter, r *http.Request, user store.User) {
 	request, _, ok := h.system.Pending()
 	if !ok {
-		h.say(w, r, user, http.StatusNotFound, "No CSR", message{Text: "No CSR is pending.", Link: CertificatePath, LinkText: "Back to TLS Certificate"})
+		h.say(w, r, user, http.StatusNotFound, "No CSR", message{Text: "No CSR is pending.", Link: certificatePath, LinkText: "Back to TLS Certificate"})
 		return
 	}
 	w.Header().Set("Content-Type", "application/pkcs10")

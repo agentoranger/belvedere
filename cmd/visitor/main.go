@@ -376,9 +376,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	mux.Handle(web.HealthPattern, web.Health{Version: build, Alerts: alerts, Writable: db.Writable, NDA: db.CurrentNDAID,
 		Look: func() string { return live.Get().Look }})
 	server := &http.Server{
-		Handler: web.Stack(logger, map[string]int64{
-			admin.RestorePath: admin.MaxUpload, admin.CertificatePath: admin.MaxCertificate, admin.MediaPath: admin.MaxMedia, admin.BackgroundPath: admin.MaxMedia,
-		}, mux),
+		Handler:           web.Stack(logger, admin.Bodies(), mux),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,

@@ -17,7 +17,7 @@ import (
 // does.
 func (f *fixture) sendMedia(session map[string]string, slot string, file []byte) *httptest.ResponseRecorder {
 	f.t.Helper()
-	return f.sendForm(MediaPath, session, field("slot", slot), fileNamed("upload.exe", file))
+	return f.sendForm(mediaPath, session, field("slot", slot), fileNamed("upload.exe", file))
 }
 
 // sendBackground submits the background form: the background choice, the
@@ -28,7 +28,7 @@ func (f *fixture) sendBackground(session map[string]string, mode, color string, 
 	if file != nil {
 		name = "background.bin"
 	}
-	return f.sendForm(BackgroundPath, session, field("background", mode), field("color", color), fileNamed(name, file))
+	return f.sendForm(backgroundPath, session, field("background", mode), field("color", color), fileNamed(name, file))
 }
 
 const testLogo = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#C00"/></svg>`
@@ -108,8 +108,8 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 	}
 	// A form that is not an upload form gets an error message, not an empty
 	// response.
-	if w := f.request("POST", MediaPath, session, url.Values{"slot": {media.Logo}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `role="alert">Failed to read the upload. Try again.`) {
-		t.Errorf("posting a form without multipart encoding to %s: status %d, body %s; want 400 and the alert \"Failed to read the upload. Try again.\"", MediaPath, w.Code, w.Body)
+	if w := f.request("POST", mediaPath, session, url.Values{"slot": {media.Logo}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `role="alert">Failed to read the upload. Try again.`) {
+		t.Errorf("posting a form without multipart encoding to %s: status %d, body %s; want 400 and the alert \"Failed to read the upload. Try again.\"", mediaPath, w.Code, w.Body)
 	}
 	if now := f.settings.Get().Media; now.Logo.URL() != address[1] || now.LogoDark.URL() != "" || now.Background.URL() != "" {
 		t.Errorf("a rejected upload changed the stored media: %+v", now)
@@ -139,7 +139,7 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 		t.Errorf("saving the choice of the stored file without a new file: status %d, background setting %q; want 200 and the background set to the file", w.Code, f.settings.Get().Background)
 	}
 	// A multipart body that is cut short gets a plain error message.
-	for _, path := range []string{MediaPath, BackgroundPath} {
+	for _, path := range []string{mediaPath, backgroundPath} {
 		cut := "--x\r\nContent-Disposition: form-data; name=\"slot\"\r\n\r\nlogo\r\n--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.svg\"\r\n\r\n<svg"
 		w := f.request("POST", path, session, nil, func(r *http.Request) {
 			r.Body, r.ContentLength = io.NopCloser(strings.NewReader(cut)), int64(len(cut))
@@ -172,7 +172,7 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 	// The page's form is a multipart form, with or without a file. The same
 	// fields as a plain form are refused like any upload that cannot be
 	// read, and nothing is saved.
-	w = f.request("POST", BackgroundPath, session, url.Values{"background": {"color"}, "color": {"#112233"}})
+	w = f.request("POST", backgroundPath, session, url.Values{"background": {"color"}, "color": {"#112233"}})
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `role="alert">Failed to read the upload. Try again.`) || f.settings.Get().Backdrop != "#3355AA" {
 		t.Errorf("posting the background as a plain form: status %d, backdrop color %q, body %s; want 400, \"Failed to read the upload. Try again.\" and the backdrop color still #3355AA", w.Code, f.settings.Get().Backdrop, w.Body)
 	}

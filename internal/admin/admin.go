@@ -248,13 +248,14 @@ const (
 )
 
 // route is one route and the access level it requires. open is the handler
-// of a route for anyone; run is the handler of every other route. upload
-// marks a route whose form carries a file: its handler reads the multipart
-// body itself, part by part. Every other POST is a plain form.
+// of a route for anyone; run is the handler of every other route. body is
+// the body limit of a route whose form carries a file: its handler reads
+// the multipart body itself, part by part. Every other POST is a plain
+// form and has no limit of its own.
 type route struct {
 	pattern string
 	needs   int
-	upload  bool
+	body    int64
 	open    http.HandlerFunc
 	run     func(http.ResponseWriter, *http.Request, store.User)
 }
@@ -293,7 +294,7 @@ func (h *Handler) routes() []route {
 		{pattern: "POST /admin/backup", needs: admin, run: h.saveBackup},
 		{pattern: "POST /admin/backup/run", needs: admin, run: h.runBackup},
 		{pattern: "GET /admin/backup/download", needs: admin, run: h.downloadBackup},
-		{pattern: "POST " + RestorePath, needs: admin, upload: true, run: h.restore},
+		{pattern: "POST " + restorePath, needs: admin, body: maxUpload, run: h.restore},
 		{pattern: "POST /admin/backup/reset", needs: admin, run: h.reset},
 		{pattern: "GET /admin/users", needs: admin, run: h.users},
 		{pattern: "POST /admin/users", needs: admin, run: h.changeUsers},
@@ -322,13 +323,13 @@ func (h *Handler) routes() []route {
 		{pattern: "GET /admin/appearance", needs: admin, run: h.appearancePage},
 		{pattern: "POST /admin/appearance", needs: admin, run: h.saveAppearance},
 		{pattern: "POST /admin/appearance/welcome", needs: admin, run: h.saveWelcome},
-		{pattern: "POST " + BackgroundPath, needs: admin, upload: true, run: h.saveBackground},
-		{pattern: "POST " + MediaPath, needs: admin, upload: true, run: h.uploadMedia},
+		{pattern: "POST " + backgroundPath, needs: admin, body: maxMedia, run: h.saveBackground},
+		{pattern: "POST " + mediaPath, needs: admin, body: maxMedia, run: h.uploadMedia},
 		{pattern: "POST /admin/appearance/media/remove", needs: admin, run: h.removeMedia},
 		{pattern: "GET /admin/web", needs: admin, run: h.webPage},
 		{pattern: "POST /admin/web", needs: admin, run: h.saveWeb},
-		{pattern: "GET " + CertificatePath, needs: admin, run: h.certificatePage},
-		{pattern: "POST " + CertificatePath, needs: admin, upload: true, run: h.uploadCertificate},
+		{pattern: "GET " + certificatePath, needs: admin, run: h.certificatePage},
+		{pattern: "POST " + certificatePath, needs: admin, body: maxCertificate, run: h.uploadCertificate},
 		{pattern: "POST /admin/certificate/self", needs: admin, run: h.selfSign},
 		{pattern: "POST /admin/certificate/request", needs: admin, run: h.requestCertificate},
 		{pattern: "GET /admin/certificate/request.csr", needs: admin, run: h.downloadRequest},
@@ -342,6 +343,19 @@ func (h *Handler) routes() []route {
 		{pattern: "POST /admin/database/run", needs: admin, run: h.maintainDatabase},
 		{pattern: "POST /admin/database/restart", needs: admin, run: h.restartService},
 	}
+}
+
+// Bodies returns the body limit of every route whose form carries a file,
+// by path, for the server to enforce. The route table is their one home.
+func Bodies() map[string]int64 {
+	limits := map[string]int64{}
+	// Only the patterns and the limits are read, so no handler is set up.
+	for _, route := range new(Handler).routes() {
+		if _, path, _ := strings.Cut(route.pattern, " "); route.body != 0 {
+			limits[path] = route.body
+		}
+	}
+	return limits
 }
 
 // Register adds the staff routes to the mux.
@@ -369,7 +383,7 @@ func (h *Handler) signedIn(route route) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// A plain form is checked here, before its handler runs. An upload
 		// route's handler checks its own body.
-		form := r.Method == http.MethodPost && !route.upload
+		form := r.Method == http.MethodPost && route.body == 0
 		session := h.store.Session
 		if r.Method == http.MethodGet && r.Header.Get("Sec-Fetch-Dest") == "empty" {
 			session = h.store.Watching

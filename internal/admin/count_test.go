@@ -74,7 +74,7 @@ func TestMessagesNameTheLimitTheyAreBuiltFrom(t *testing.T) {
 	for _, test := range []struct{ got, want string }{
 		{megabytes(64 << 20), "64 MB"},
 		{megabytes(2048 << 20), "2,048 MB"},
-		{megabytes(MaxUpload), strconv.Itoa(MaxUpload>>20) + " MB"},
+		{megabytes(maxUpload), strconv.Itoa(maxUpload>>20) + " MB"},
 		{lengthRule("Label", 50), "Label must be 1 to 50 characters."},
 		{lengthRule("Display name", 1_000), "Display name must be 1 to 1,000 characters."},
 		{tooManyAttempts, "Too many attempts. Try again in " + strconv.Itoa(int(signInWindow/time.Minute)) + " minutes."},

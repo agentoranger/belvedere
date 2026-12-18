@@ -1481,7 +1481,7 @@ func TestMultipartFormIsRefusedOnARouteThatTakesNoFile(t *testing.T) {
 		}
 	}
 	for _, route := range f.admin.routes() {
-		if route.upload {
+		if route.body != 0 {
 			marked = append(marked, route.pattern)
 		}
 	}
@@ -1489,6 +1489,18 @@ func TestMultipartFormIsRefusedOnARouteThatTakesNoFile(t *testing.T) {
 	slices.Sort(marked)
 	if !slices.Equal(sent, marked) || len(marked) != 4 {
 		t.Errorf("the routes marked as taking a file are %v, and the pages send a multipart form to %v; want the same four", marked, sent)
+	}
+	// The server gives each of them a body limit of its own, above that of
+	// a plain form, and no other path. Without one, the route would cut a
+	// file off at the size of a form.
+	limits := Bodies()
+	for _, pattern := range sent {
+		if path := strings.TrimPrefix(pattern, "POST "); limits[path] <= web.MaxBody {
+			t.Errorf("the body limit of %s is %d, want more than the %d of a plain form", path, limits[path], web.MaxBody)
+		}
+	}
+	if len(limits) != len(sent) {
+		t.Errorf("the paths with a body limit of their own are %v, want one for each of %v", limits, sent)
 	}
 }
 

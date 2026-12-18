@@ -15,13 +15,12 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// RestorePath is the route to which a snapshot is uploaded for a restore.
-// MaxUpload is the maximum upload size: a whole database file. main sets
-// this body limit on the route, and the route extends its own deadlines to
-// read the upload.
+// restorePath is the route to which a snapshot is uploaded for a restore.
+// maxUpload is its body limit: a whole database file. The route extends
+// its own deadlines to read the upload.
 const (
-	RestorePath = "/admin/backup/restore"
-	MaxUpload   = 64 << 20
+	restorePath = "/admin/backup/restore"
+	maxUpload   = 64 << 20
 )
 
 // patient is the time allowed to a route that transfers a database file.
@@ -215,7 +214,7 @@ func (h *Handler) replaced(w http.ResponseWriter, r *http.Request, user store.Us
 	case refused:
 		h.respond(w, r, user, http.StatusUnprocessableEntity, h.backupData(r), "Failed to "+kind+" the database: "+problem)
 	case tooLarge(err):
-		h.respond(w, r, user, http.StatusRequestEntityTooLarge, h.backupData(r), "Failed to "+kind+" the database: the file exceeds the maximum size of "+megabytes(MaxUpload)+".")
+		h.respond(w, r, user, http.StatusRequestEntityTooLarge, h.backupData(r), "Failed to "+kind+" the database: the file exceeds the maximum size of "+megabytes(maxUpload)+".")
 	case errors.Is(err, store.ErrPending):
 		h.respond(w, r, user, http.StatusConflict, h.backupData(r), "A restore or reset is already pending.")
 	case err != nil:

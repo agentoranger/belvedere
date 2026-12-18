@@ -256,7 +256,7 @@ func installOn(t *testing.T, registered bool, open func(path string) *store.Stor
 	}))
 	// The body limits are small here (1 MB for a restore, 2 MB for an
 	// upload for the tablet's first page) so that a test can exceed them.
-	f.handler = web.Stack(slog.New(slog.NewJSONHandler(f.logs, nil)), map[string]int64{RestorePath: 1 << 20, CertificatePath: MaxCertificate, MediaPath: 2 << 20, BackgroundPath: 2 << 20}, mux)
+	f.handler = web.Stack(slog.New(slog.NewJSONHandler(f.logs, nil)), smaller(Bodies(), map[string]int64{restorePath: 1 << 20, mediaPath: 2 << 20, backgroundPath: 2 << 20}), mux)
 
 	if f.nda, err = s.PublishNDA(ctx, "Keep it confidential.\n\nAll of it.", "first@example.com", f.now); err != nil {
 		t.Fatal(err)
@@ -273,6 +273,18 @@ func installOn(t *testing.T, registered bool, open func(path string) *store.Stor
 		t.Fatal(err)
 	}
 	return f
+}
+
+// smaller returns the body limits of the upload routes with those of the
+// given paths lowered. A path that has no limit gets none here either, so a
+// route that is missing from the service's limits is missing in the tests.
+func smaller(limits, lowered map[string]int64) map[string]int64 {
+	for path := range limits {
+		if less, ok := lowered[path]; ok {
+			limits[path] = less
+		}
+	}
+	return limits
 }
 
 // plays makes the next Entra ID sign-in use the given account, and puts the
