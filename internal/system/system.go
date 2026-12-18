@@ -582,9 +582,12 @@ func (d *Desk) CheckNow() error {
 }
 
 // Offer hands a certificate and its key to root in one file, so root never
-// finds one without the other. The key stays in the data directory, which
-// only the service can read, until the root job takes it: a few seconds, or as
-// long as a running update run takes.
+// finds one without the other. The file is written before the request that
+// announces it, and root takes it only together with a request it has not
+// answered, so root's answer to that request says what became of the
+// certificate. The key stays in the data directory, which only the service
+// can read, until the root job takes it: a few seconds, or as long as a
+// running update run takes.
 func (d *Desk) Offer(bundle *certs.Bundle) error {
 	certificate, key, err := bundle.PEM()
 	if err != nil {

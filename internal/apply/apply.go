@@ -364,8 +364,13 @@ func (st *state) remember(p Paths) error {
 // read, or empty.
 func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools Tools, request system.Request, asked bool, problem string, now time.Time) {
 	unread := problem != ""
-	// An offered certificate is processed whether or not there is a request.
-	offered := exists(data, system.Offered)
+	// The service writes an offered certificate first and then the request
+	// that announces it. An offer found beside a request that was already
+	// answered is therefore left for the run that the request starts a
+	// moment later: the result of an offer taken now would be written for
+	// the answered request, where no page looks for it, and the run for
+	// the announcing request would find nothing wrong and report that.
+	offered := exists(data, system.Offered) && st.Serial != request.Serial
 	if _, err := os.Stat(filepath.Join(p.Web, configFile)); !asked && !offered && err != nil {
 		// Nothing is requested and nothing was generated here, so no
 		// problem remains.
@@ -378,7 +383,7 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools To
 	// A failed request is not retried every minute, which would restart the
 	// web server every minute. It waits for the next change.
 	if problem == "" && (offered || st.Problem == "" || st.Serial != request.Serial) {
-		problem = web(ctx, p, data, tools, request.Web, now)
+		problem = web(ctx, p, data, tools, request.Web, offered, now)
 	}
 	if problem != "" || st.Serial != request.Serial || offered {
 		st.Problem = problem
@@ -582,19 +587,19 @@ func put(path string, body []byte, mode fs.FileMode, group string) error {
 	return os.Rename(fresh, path)
 }
 
-// web applies the choices to the web server and, if one was handed over,
-// installs the new certificate. On failure it restores the previous state
-// and returns the reason, worded for the page.
-func web(ctx context.Context, p Paths, data *os.Root, tools Tools, choices system.Web, now time.Time) string {
+// web applies the choices to the web server and, if offered reports a
+// certificate handed over with this request, installs it. On failure it
+// restores the previous state and returns the reason, worded for the page.
+func web(ctx context.Context, p Paths, data *os.Root, tools Tools, choices system.Web, offered bool, now time.Time) string {
 	config := filepath.Join(p.Web, configFile)
 	wanted := choices.Caddyfile()
 
 	// An offered certificate is read once and then deleted from the
-	// service's folder, whether or not it is accepted, so a key never stays
-	// there.
+	// service's folder, whether or not it is accepted, so a key does not
+	// stay there after the run that answers its request.
 	var bundle *certs.Bundle
 	refused := ""
-	if exists(data, system.Offered) {
+	if offered {
 		offer, err := handed(data, system.Offered)
 		if err == nil {
 			bundle, _, err = certs.Handed(offer, now)

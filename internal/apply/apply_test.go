@@ -130,6 +130,17 @@ func (b *box) run(now time.Time) string {
 	return strings.Join(ran, "\n")
 }
 
+// announce stores the request again under the next serial, which is what
+// Desk.Offer does after it wrote the offer. A test that writes an offer
+// file itself calls it, because root takes an offer only with a request it
+// has not answered.
+func (b *box) announce() {
+	b.t.Helper()
+	if err := b.desk.SaveWeb(b.desk.Request().Web); err != nil {
+		b.t.Fatal(err)
+	}
+}
+
 func (b *box) write(path, body string) {
 	b.t.Helper()
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
@@ -306,6 +317,7 @@ func TestOfferedCertificateIsValidatedInstalledAndRemoved(t *testing.T) {
 		"Failed to apply the certificate":  {string(certificate) + "\nabort\n}\n{\n", string(otherKey)},
 	} {
 		b.write(offered(system.Offered), pair[0]+pair[1])
+		b.announce()
 		ran := b.run(noon.Add(time.Minute))
 		if strings.Contains(ran, "restart") || b.read(b.paths.Certificate) != string(certificate) || b.read(b.paths.Key) != string(key) {
 			t.Errorf("an offer that must be rejected with %s: ran %q; want no restart and the installed certificate and key unchanged", want, ran)
@@ -331,6 +343,73 @@ func TestOfferedCertificateIsValidatedInstalledAndRemoved(t *testing.T) {
 	}
 }
 
+// The service writes an offered certificate first and the request that
+// announces it second. A run that falls between the two writes leaves the
+// offer for the run that the request starts. If it took the offer, its
+// refusal would be written for the request that was already answered, and
+// the run for the announcing request would find nothing wrong: the page
+// would show a certificate as applied that root refused.
+func TestOfferFoundBeforeItsRequestIsAnsweredWithThatRequest(t *testing.T) {
+	t.Parallel()
+	other, _ := certs.SelfSigned([]string{"other.example.com"}, noon)
+	_, otherKey, _ := other.PEM()
+	good, _ := certs.SelfSigned([]string{"visitor.example.com"}, noon)
+	certificate, key, _ := good.PEM()
+	for name, c := range map[string]struct {
+		// saved makes the installation one whose request root has answered;
+		// without it, the offer is the first request the installation makes.
+		saved bool
+		offer string
+		// down makes the web server fail its health check with the offered
+		// certificate.
+		down bool
+		want string
+	}{
+		"a certificate root refuses, as the first request":    {offer: string(certificate) + string(otherKey), want: "The private key does not match"},
+		"a certificate root refuses, after an answered one":   {saved: true, offer: string(certificate) + string(otherKey), want: "The private key does not match"},
+		"a certificate the web server does not start with":    {saved: true, offer: string(certificate) + string(key), down: true, want: "The previous settings were restored"},
+		"a certificate that does not start, as the first one": {offer: string(certificate) + string(key), down: true, want: "The previous settings were restored"},
+	} {
+		b := newBox(t)
+		if c.saved {
+			web := system.Defaults().Web
+			web.TLS12 = true
+			if err := b.desk.SaveWeb(web); err != nil {
+				t.Fatal(err)
+			}
+		}
+		b.run(noon)
+		b.down = c.down
+		answered := b.desk.Status().Serial
+		path := filepath.Join(b.paths.Data, system.Folder, system.Offered)
+
+		// Between the two writes: the offer is there, its request is not.
+		b.write(path, c.offer)
+		if ran := b.run(noon.Add(time.Second)); ran != "" || b.read(path) != c.offer {
+			t.Errorf("%s: the run before the offer's request ran %q and left the offer %v; want no program and the offer in place", name, ran, b.read(path) == c.offer)
+		}
+		if status := b.desk.Status(); status.Problem != "" || status.Serial != answered {
+			t.Errorf("%s: status before the offer's request: %+v, want no problem and serial %d", name, status, answered)
+		}
+
+		// The request arrives. Its answer holds what became of the offer.
+		b.announce()
+		b.run(noon.Add(2 * time.Second))
+		status := b.desk.Status()
+		if status.Serial != answered+1 || b.desk.Waiting() || !strings.Contains(status.Problem, c.want) {
+			t.Errorf("%s: status for the offer's request: %+v; want serial %d, no request waiting and a problem that contains %q", name, status, answered+1, c.want)
+		}
+		if b.read(path) != "" || b.read(b.paths.Certificate) != "the first certificate\n" || b.read(b.paths.Key) != "the first key\n" {
+			t.Errorf("%s: want the offer removed from the service's folder and the installed certificate and key unchanged", name)
+		}
+		// The removal of the offer starts one more run, which keeps the
+		// answer.
+		if ran := b.run(noon.Add(3 * time.Second)); ran != "" || !strings.Contains(b.desk.Status().Problem, c.want) {
+			t.Errorf("%s: the run after the answer ran %q, status %+v; want no program and the problem still in the status", name, ran, b.desk.Status())
+		}
+	}
+}
+
 func TestRunDoesNotFollowLinksInServiceFolder(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
@@ -342,6 +421,7 @@ func TestRunDoesNotFollowLinksInServiceFolder(t *testing.T) {
 	if err := os.Symlink(secret, filepath.Join(folder, system.Offered)); err != nil {
 		t.Skip("symbolic links cannot be created here")
 	}
+	b.announce()
 	b.run(noon)
 	if b.read(secret) != "root's own\n" || b.read(b.paths.Certificate) != "the first certificate\n" || !strings.Contains(b.desk.Status().Problem, "Failed to apply the certificate") {
 		t.Errorf("status after a symbolic link in place of the offered file: %+v; want the target of the link and the certificate unchanged, and a problem that contains \"Failed to apply the certificate\"", b.desk.Status())
@@ -355,6 +435,7 @@ func TestRunDoesNotFollowLinksInServiceFolder(t *testing.T) {
 	if err := syscall.Mkfifo(filepath.Join(folder, system.Offered), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	b.announce()
 	b.run(noon.Add(time.Minute))
 	if _, err := os.Lstat(filepath.Join(folder, system.Offered)); err == nil || !strings.Contains(b.desk.Status().Problem, "Failed to apply the certificate") {
 		t.Errorf("status after a named pipe in place of the offered file: %+v; want the pipe removed and a problem that contains \"Failed to apply the certificate\"", b.desk.Status())
