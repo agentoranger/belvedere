@@ -121,13 +121,34 @@ func permissions(token string) ([]string, bool) {
 // first and is promoted as soon as Microsoft issues a token for it. Until it
 // is uploaded Microsoft rejects it, and the current certificate is used.
 func (s *Service) Token(ctx context.Context) (string, error) {
-	s.mu.Lock()
-	settings, current, next, token := s.settings, s.current, s.next, s.token
-	fresh := token != "" && s.now().Before(s.until)
-	s.mu.Unlock()
-	if fresh {
+	if token, fresh := s.cached(); fresh {
 		return token, nil
 	}
+	// The two channels of a delivery, the visitor log and a sign-in can
+	// all find the token expired at the same moment. One of them asks, and
+	// the others wait and use the token it stored.
+	s.asking.Lock()
+	defer s.asking.Unlock()
+	if token, fresh := s.cached(); fresh {
+		return token, nil
+	}
+	return s.request(ctx)
+}
+
+// cached returns the token of an earlier request, and whether it can still
+// be used.
+func (s *Service) cached() (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.token, s.token != "" && s.now().Before(s.until)
+}
+
+// request asks Microsoft for a token and caches it. The caller holds
+// asking.
+func (s *Service) request(ctx context.Context) (string, error) {
+	s.mu.Lock()
+	settings, current, next := s.settings, s.current, s.next
+	s.mu.Unlock()
 	if !settings.entered() || current == nil {
 		return "", ErrNotSetUp
 	}
@@ -154,8 +175,13 @@ func (s *Service) Token(ctx context.Context) (string, error) {
 // age, so that an Administrator who changed the registration sees the
 // result.
 func (s *Service) Check(ctx context.Context) error {
+	// A request that another caller began before this one says nothing
+	// about the registration as it is now, so Check waits for it and then
+	// makes its own.
+	s.asking.Lock()
+	defer s.asking.Unlock()
 	s.forget()
-	_, err := s.Token(ctx)
+	_, err := s.request(ctx)
 	return err
 }
 

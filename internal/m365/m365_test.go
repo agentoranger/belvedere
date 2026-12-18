@@ -17,6 +17,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -431,6 +432,33 @@ func TestTokenIsCachedAndReportsGrantedPermissions(t *testing.T) {
 	f.idp.Close()
 	if _, err := f.service.Token(ctx); !errors.Is(err, ErrUnavailable) || refused(err) != "" {
 		t.Errorf("Token while the cloud does not respond: error %v, want ErrUnavailable and not a rejection", err)
+	}
+}
+
+// Callers that find no usable token at the same moment make one request
+// between them: the others wait for it and use its token.
+func TestConcurrentCallersShareOneTokenRequest(t *testing.T) {
+	t.Parallel()
+	f := setup(t, true)
+	const callers = 16
+	tokens, failed := make([]string, callers), make([]error, callers)
+	begin := make(chan struct{})
+	var all sync.WaitGroup
+	for i := range callers {
+		all.Go(func() {
+			<-begin
+			tokens[i], failed[i] = f.service.Token(t.Context())
+		})
+	}
+	close(begin)
+	all.Wait()
+	for i := range callers {
+		if failed[i] != nil || tokens[i] == "" || tokens[i] != tokens[0] {
+			t.Errorf("caller %d: token %q, error %v; want no error and the token of the first caller, %q", i, tokens[i], failed[i], tokens[0])
+		}
+	}
+	if asked := f.provider.Asked("token"); asked != 1 {
+		t.Errorf("token requests for %d callers at the same moment: %d, want 1", callers, asked)
 	}
 }
 

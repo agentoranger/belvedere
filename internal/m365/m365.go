@@ -205,8 +205,10 @@ type Service struct {
 	// fault is what Fault returns.
 	fault error
 
-	// saving is held while a registration file is written.
+	// saving is held while a registration file is written, and asking while
+	// a token is requested from Microsoft.
 	saving sync.Mutex
+	asking sync.Mutex
 
 	mu       sync.Mutex
 	settings Settings
