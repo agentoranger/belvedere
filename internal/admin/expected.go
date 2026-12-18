@@ -104,12 +104,12 @@ func (h *Handler) expectedData(r *http.Request, user store.User) (expectedPage, 
 	}
 	page.First, page.Last = days(page.Sites[0], h.now())
 	page.Form.Day = page.First
-	for _, site := range page.Sites {
-		people, err := h.store.People(r.Context(), site.Code)
-		if err != nil {
-			return page, err
-		}
-		for _, p := range people {
+	people, err := h.peopleOf(r, page.Sites)
+	if err != nil {
+		return page, err
+	}
+	for _, listed := range people {
+		for _, p := range listed {
 			page.People = append(page.People, offered(p))
 		}
 	}
@@ -124,6 +124,16 @@ func (h *Handler) expectedData(r *http.Request, user store.User) (expectedPage, 
 		page.Rows = append(page.Rows, row)
 	}
 	return page, err
+}
+
+// peopleOf reads the people of all the given sites at once, by site. The
+// page lists them all, so one read per site would be up to 50 on each view.
+func (h *Handler) peopleOf(r *http.Request, sites []Site) (map[string][]store.Person, error) {
+	codes := make([]string, len(sites))
+	for i, site := range sites {
+		codes[i] = site.Code
+	}
+	return h.store.PeopleOf(r.Context(), codes)
 }
 
 // showExpected responds with the current page and, after an action, the
@@ -164,29 +174,27 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 	// name, as a guest at the tablet may type one.
 	host, person, several, elsewhere := form.Host, store.Person{}, false, ""
 	if typed, ok := visit.Line(form.Host); ok && typed != "" && known {
-		people, err := h.store.People(r.Context(), site.Code)
+		sites := h.sitesOf(user)
+		people, err := h.peopleOf(r, sites)
 		if err != nil {
 			h.fail(w, r, err)
 			return
 		}
-		if person, several = pick(people, typed); person.Name != "" {
+		if person, several = pick(people[site.Code], typed); person.Name != "" {
 			host = person.Name
 		}
 		// The form lists the people of all of the user's sites. The text
 		// for a person at another site includes their hint, which is an
 		// address. If it were kept as a plain name, the tablet would show
-		// that address.
-		for _, other := range h.sitesOf(user) {
-			if person.Name != "" || several || other.Code == site.Code {
-				continue
+		// that address. The first such site in the configured order is the
+		// one the notice names.
+		for _, other := range sites {
+			if person.Name != "" || several {
+				break
 			}
-			others, err := h.store.People(r.Context(), other.Code)
-			if err != nil {
-				h.fail(w, r, err)
-				return
-			}
-			if p, _ := pick(others, typed); p.Name != "" && !strings.EqualFold(typed, p.Name) {
+			if p, _ := pick(people[other.Code], typed); other.Code != site.Code && p.Name != "" && !strings.EqualFold(typed, p.Name) {
 				elsewhere = other.Code
+				break
 			}
 		}
 	}

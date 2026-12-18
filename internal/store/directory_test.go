@@ -184,6 +184,21 @@ func TestPeopleMergesDirectoryAndHosts(t *testing.T) {
 		t.Errorf("people of STL with a Host who is also in the site's group: %+v, want Hedy Host and one Patricia Host with the account's details", got)
 	}
 
+	// Several sites are read at once, each with its own people: a person is
+	// merged with the Host of the same site only. A site without people has
+	// no entry.
+	elsewhere := Person{Key: "pat@example.com", Name: "Pat Elsewhere"}
+	if err := f.SetSitePeople(ctx, "NYC", []Person{grace, elsewhere}); err != nil {
+		t.Fatal(err)
+	}
+	all, err := f.PeopleOf(ctx, []string{"STL", "NYC", "LAX"})
+	if err != nil || len(all) != 2 || !slices.Equal(all["STL"], want) || !slices.Equal(all["NYC"], []Person{grace, elsewhere}) {
+		t.Errorf("people of STL, NYC and LAX read at once: %+v, error %v; want STL as before, and at NYC Grace Hopper and Pat Elsewhere without the details of the Host at STL", all, err)
+	}
+	if none, err := f.PeopleOf(ctx, nil); err != nil || len(none) != 0 {
+		t.Errorf("people of no site: %+v, error %v; want none and no error", none, err)
+	}
+
 	// A disabled Host is not one of the site's people. An address entered
 	// for a directory user is rejected, because the directory supplies that
 	// user's address.

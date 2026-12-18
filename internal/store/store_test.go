@@ -891,9 +891,22 @@ func TestTodayCounts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := f.Today(ctx, "NYC", midnight, day)
-	if want := (Day{Visits: 2, Open: 1, Expected: 1}); err != nil || got != want {
-		t.Errorf("Today for the site NYC: %+v, error %v, want %+v and no error", got, err, want)
+	// A site is counted from its own midnight and on its own date: STL's
+	// day here began an hour before the first check-in and is the next date.
+	got, err := f.Today(ctx, []SiteDay{{"NYC", midnight, day}, {"STL", midnight.Add(-2 * time.Hour), "2099-01-01"}, {"LAX", midnight, day}})
+	if want := []Day{{Visits: 2, Open: 1, Expected: 1}, {}, {}}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("Today for the sites NYC, STL and LAX: %+v, error %v, want %+v and no error", got, err, want)
+	}
+	if got, err := f.Today(ctx, []SiteDay{{"STL", midnight, day}, {"NYC", midnight.Add(-2 * time.Hour), "2099-01-01"}}); err != nil || !slices.Equal(got, []Day{{Expected: 1}, {Visits: 3, Open: 2, Expected: 1}}) {
+		t.Errorf("Today for STL, and for NYC from two hours before its midnight and on a later date: %+v, error %v, want 1 expected at STL, and 3 visits, 2 open and 1 expected at NYC", got, err)
+	}
+	if got, err := f.Today(ctx, nil); err != nil || len(got) != 0 {
+		t.Errorf("Today for no site: %+v, error %v, want nothing and no error", got, err)
+	}
+	// Each count reads only the site's own rows, through an index.
+	plan := queryPlan(t, f.read, todayQuery(2), 0, "NYC", formatTime(midnight), day, 1, "STL", formatTime(midnight), day)
+	if strings.Contains(plan, "SCAN c") || strings.Contains(plan, "SCAN expected_guest") || !strings.Contains(plan, "event_check_in_at") {
+		t.Errorf("the plan of Today scans a table, or does not use the index of check-ins by site and time:\n%s", plan)
 	}
 }
 

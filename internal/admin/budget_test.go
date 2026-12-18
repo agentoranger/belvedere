@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/settings"
+	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
@@ -49,7 +51,7 @@ func TestHandlerTimeBudget(t *testing.T) {
 		}
 		slices.Sort(times)
 		p99 := times[rounds*99/100-1]
-		t.Logf("%-22s median %-12s 99th percentile %s", name, times[rounds/2], p99)
+		t.Logf("%-31s median %-12s 99th percentile %s", name, times[rounds/2], p99)
 		if p99 > budget {
 			t.Errorf("%s: the 99th percentile is %s, over the budget of %s", name, p99, budget)
 		}
@@ -64,6 +66,32 @@ func TestHandlerTimeBudget(t *testing.T) {
 	}
 	measure("GET /admin/", page("/admin/"))
 	measure("GET /admin/visits", page("/admin/visits"))
+
+	// The Dashboard counts the day of every site, and the Expected Guests
+	// page lists the people of every site. Both are measured again with as
+	// many sites as an installation can have, each with people of its own
+	// and a guest expected today.
+	const people = 20
+	for i := len(f.settings.Get().Sites); i < settings.MaxSites; i++ {
+		code := fmt.Sprintf("S%02d", i)
+		if err := f.settings.SaveSite(ctx, code, "", "America/Chicago", ""); err != nil {
+			t.Fatal(err)
+		}
+		list := make([]store.Person, people)
+		for n := range list {
+			upn := fmt.Sprintf("person%d@%s.example.com", n, code)
+			list[n] = store.Person{Key: upn, Name: fmt.Sprintf("Person %d of %s", n, code), Mail: upn, UPN: upn}
+		}
+		if err := f.store.SetSitePeople(ctx, code, list); err != nil {
+			t.Fatal(err)
+		}
+		site, _ := f.settings.Get().Site(code)
+		if _, err := f.store.Expect(ctx, store.Expected{Site: code, Day: site.Day(f.now), Name: "Guest of " + code, Host: "Sam Host", EnteredBy: "admin"}, f.now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	measure("GET /admin/ at 50 sites", page("/admin/"))
+	measure("GET /admin/expected at 50 sites", page("/admin/expected"))
 
 	// The first midnight auto-close scans the whole record and closes the
 	// open visits. Each later call is the check that runs every minute.

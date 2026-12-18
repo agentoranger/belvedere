@@ -59,7 +59,7 @@ type Store interface {
 	GivenPasswords(ctx context.Context) (bool, error)
 	KnowSourceUsers(ctx context.Context, source string, people map[string]store.Listed, now time.Time) (joined, unlinked int, err error)
 	SetSitePeople(ctx context.Context, site string, people []store.Person) error
-	People(ctx context.Context, site string) ([]store.Person, error)
+	PeopleOf(ctx context.Context, sites []string) (map[string][]store.Person, error)
 
 	Visits(ctx context.Context, f store.Filter) ([]store.Visit, error)
 	Record(ctx context.Context, id string) (store.Record, error)
@@ -67,7 +67,7 @@ type Store interface {
 
 	Expect(ctx context.Context, e store.Expected, now time.Time) (store.Expected, error)
 	ExpectedGuests(ctx context.Context, sites []string) ([]store.Expected, error)
-	Today(ctx context.Context, site string, since time.Time, day string) (store.Day, error)
+	Today(ctx context.Context, sites []store.SiteDay) ([]store.Day, error)
 	ExpectedGuest(ctx context.Context, id string) (store.Expected, error)
 	RemoveExpected(ctx context.Context, id string) error
 

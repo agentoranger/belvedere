@@ -295,18 +295,43 @@ type Day struct {
 	Expected int // expected on the day and not yet arrived
 }
 
-// Today counts a site's day: the visits checked in since the given time (the
-// site's midnight), how many of them are still open, and the guests expected
-// on day, which is the site's date as text.
-func (s *Store) Today(ctx context.Context, site string, since time.Time, day string) (Day, error) {
-	var d Day
-	err := s.read.QueryRowContext(ctx, `SELECT
-		(SELECT COUNT(*) FROM event c WHERE c.type = 'check_in' AND c.site = ?1 AND c.at >= ?2),
-		(SELECT COUNT(*) FROM event c JOIN event l ON l.seq = `+latestEvent+`
-			WHERE c.type = 'check_in' AND c.site = ?1 AND c.at >= ?2 AND `+isOpen+`),
-		(SELECT COUNT(*) FROM expected_guest WHERE site = ?1 AND day = ?3)`,
-		site, formatTime(since), day).Scan(&d.Visits, &d.Open, &d.Expected)
-	return d, err
+// SiteDay names a site's current day: Since is the site's midnight, and Day
+// is the site's date as text.
+type SiteDay struct {
+	Site  string
+	Since time.Time
+	Day   string
+}
+
+// Today counts the current day of each given site and returns the counts in
+// the order of the sites: the visits checked in since the site's midnight,
+// how many of them are still open, and the guests expected on the site's
+// date. The Dashboard asks for every site at each refresh, so all sites are
+// counted in one query.
+func (s *Store) Today(ctx context.Context, sites []SiteDay) ([]Day, error) {
+	if len(sites) == 0 {
+		return nil, nil
+	}
+	args := make([]any, 0, 4*len(sites))
+	for i, site := range sites {
+		args = append(args, i, site.Site, formatTime(site.Since), site.Day)
+	}
+	rows, err := s.read.QueryContext(ctx, todayQuery(len(sites)), args...)
+	return collect(rows, err, func(row scanner) (d Day, err error) {
+		return d, row.Scan(&d.Visits, &d.Open, &d.Expected)
+	})
+}
+
+// todayQuery builds the SQL of Today for a number of sites separately from
+// running it, so that a test can inspect SQLite's query plan.
+func todayQuery(sites int) string {
+	return `WITH s(n, site, since, day) AS (VALUES ` + strings.TrimSuffix(strings.Repeat("(?,?,?,?),", sites), ",") + `)
+		SELECT
+		(SELECT COUNT(*) FROM event c WHERE c.type = 'check_in' AND c.site = s.site AND c.at >= s.since),
+		(SELECT COUNT(*) FROM event c JOIN event l ON l.seq = ` + latestEvent + `
+			WHERE c.type = 'check_in' AND c.site = s.site AND c.at >= s.since AND ` + isOpen + `),
+		(SELECT COUNT(*) FROM expected_guest WHERE site = s.site AND day = s.day)
+		FROM s ORDER BY s.n`
 }
 
 // stillOpen is the condition of a visit of a site that was checked in

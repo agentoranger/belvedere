@@ -76,33 +76,55 @@ func OnePerKey(people []Person) []Person {
 	return once
 }
 
-// hostsOf selects the enabled Hosts assigned to a site as its people. Each
-// is keyed by the user principal name if a directory provided one, so that
-// a Host who is also in the site's group appears as one person.
-const hostsOf = `SELECT COALESCE((SELECT upn FROM user_identity WHERE user_id = u.id AND upn <> '' ORDER BY source LIMIT 1), 'user:' || u.id),
+// hostsOf selects the enabled Hosts as the people of the sites they are
+// assigned to. Each is keyed by the user principal name if a directory
+// provided one, so that a Host who is also in the site's group appears as
+// one person. The condition on the site follows it.
+const hostsOf = `SELECT a.site, COALESCE((SELECT upn FROM user_identity WHERE user_id = u.id AND upn <> '' ORDER BY source LIMIT 1), 'user:' || u.id),
 		u.name, u.mail,
 		COALESCE((SELECT upn FROM user_identity WHERE user_id = u.id AND upn <> '' ORDER BY source LIMIT 1), ''),
 		COALESCE((SELECT subject FROM user_identity WHERE user_id = u.id AND source = 'oidc' LIMIT 1), '')
 	FROM user u JOIN user_site a ON a.user_id = u.id
-	WHERE a.site = ?1 AND u.role = ?2 AND u.disabled = 0`
+	WHERE u.role = ? AND u.disabled = 0 AND a.site `
 
 // People lists a site's people: those read from its directory groups and
 // the enabled Hosts assigned to it, each person once, sorted by name. Where
 // a person comes from both sources, any field the directory sync left empty
 // is taken from the user account.
 func (s *Store) People(ctx context.Context, site string) ([]Person, error) {
-	rows, err := s.read.QueryContext(ctx, `SELECT person, name, mail, upn, entra FROM site_person WHERE site = ?1
-		UNION ALL `+hostsOf, site, RoleHost)
-	found, err := collect(rows, err, func(row scanner) (p Person, err error) {
-		return p, row.Scan(&p.Key, &p.Name, &p.Mail, &p.UPN, &p.Entra)
+	people, err := s.PeopleOf(ctx, []string{site})
+	return people[site], err
+}
+
+// PeopleOf lists the people of each given site, by site, as People lists
+// them for one. The Expected Guests page lists the people of all of a
+// user's sites, so all sites are read in one query. A site without people
+// has no entry.
+func (s *Store) PeopleOf(ctx context.Context, sites []string) (map[string][]Person, error) {
+	type sited struct {
+		site string
+		Person
+	}
+	in, args := among(sites)
+	rows, err := s.read.QueryContext(ctx, `SELECT site, person, name, mail, upn, entra FROM site_person WHERE site `+in+`
+		UNION ALL `+hostsOf+in, slices.Concat(args, []any{RoleHost}, args)...)
+	found, err := collect(rows, err, func(row scanner) (p sited, err error) {
+		return p, row.Scan(&p.site, &p.Key, &p.Name, &p.Mail, &p.UPN, &p.Entra)
 	})
 	if err != nil {
 		return nil, err
 	}
-	people := OnePerKey(found)
-	slices.SortStableFunc(people, func(a, b Person) int {
-		return cmp.Or(cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(a.Key, b.Key))
-	})
+	people := map[string][]Person{}
+	for _, p := range found {
+		people[p.site] = append(people[p.site], p.Person)
+	}
+	for site, listed := range people {
+		listed = OnePerKey(listed)
+		slices.SortStableFunc(listed, func(a, b Person) int {
+			return cmp.Or(cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(a.Key, b.Key))
+		})
+		people[site] = listed
+	}
 	return people, nil
 }
 

@@ -78,6 +78,7 @@ func (h *Handler) showHome(w http.ResponseWriter, r *http.Request, user store.Us
 	// sites. Each site's own current date determines which of its expected
 	// guests are due today.
 	codes, today := make([]string, 0, len(sites)), map[string]string{}
+	days := make([]store.SiteDay, 0, len(sites))
 	var since time.Time
 	for _, site := range sites {
 		midnight := site.Midnight(now)
@@ -85,12 +86,17 @@ func (h *Handler) showHome(w http.ResponseWriter, r *http.Request, user store.Us
 			since = midnight
 		}
 		codes, today[site.Code] = append(codes, site.Code), site.Day(now)
-		day, err := h.store.Today(ctx, site.Code, midnight, today[site.Code])
-		if err != nil {
-			h.fail(w, r, err)
-			return
-		}
-		row := siteToday{Site: site, Here: day.Open, Today: day.Visits, Expected: day.Expected}
+		days = append(days, store.SiteDay{Site: site.Code, Since: midnight, Day: today[site.Code]})
+	}
+	// The page refreshes itself every 30 seconds, so the days of all sites
+	// are counted in one query.
+	counts, err := h.store.Today(ctx, days)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	for i, day := range counts {
+		row := siteToday{Site: sites[i], Here: day.Open, Today: day.Visits, Expected: day.Expected}
 		page.Sites = append(page.Sites, row)
 		page.Here, page.Today, page.Expected = page.Here+row.Here, page.Today+row.Today, page.Expected+row.Expected
 	}
