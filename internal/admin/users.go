@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"cmp"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -82,6 +83,7 @@ func (h *Handler) usersData(r *http.Request, self store.User) (usersPage, error)
 	if err != nil {
 		return page, err
 	}
+	sites := h.settings.Get().Sites
 	for _, u := range list {
 		if !matches(u, page.Find) {
 			continue
@@ -108,20 +110,19 @@ func (h *Handler) usersData(r *http.Request, self store.User) (usersPage, error)
 		}
 		row.SignIn = strings.Join(names, ", ")
 		row.MailFact = u.Mail != "" && !slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(name, u.Mail) })
-		var on []string
-		for _, site := range h.settings.Get().Sites {
-			row.Sites = append(row.Sites, siteBox{Code: site.Code, On: slices.Contains(u.Sites, site.Code)})
-			if slices.Contains(u.Sites, site.Code) {
-				on = append(on, site.Code)
+		// Only a Host's row shows the list of sites.
+		row.SitesLabel = "All sites"
+		if row.Host {
+			var assigned []string
+			row.Sites = make([]siteBox, len(sites))
+			for i, site := range sites {
+				on := slices.Contains(u.Sites, site.Code)
+				row.Sites[i] = siteBox{Code: site.Code, On: on}
+				if on {
+					assigned = append(assigned, site.Code)
+				}
 			}
-		}
-		switch {
-		case !row.Host:
-			row.SitesLabel = "All sites"
-		case len(on) == 0:
-			row.SitesLabel = "No sites"
-		default:
-			row.SitesLabel = strings.Join(on, ", ")
+			row.SitesLabel = cmp.Or(strings.Join(assigned, ", "), "No sites")
 		}
 		page.Rows = append(page.Rows, row)
 	}
