@@ -261,10 +261,11 @@ func guardLastAdministrator(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-// change runs one UPDATE on a user, followed by guardLastAdministrator.
-func (s *Store) change(ctx context.Context, id int64, statement string, args ...any) error {
+// SetUserRole sets a local account's role. For any other account the role
+// comes from its source.
+func (s *Store) SetUserRole(ctx context.Context, id int64, role string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		n, err := changed(tx.ExecContext(ctx, statement, append(args, id)...))
+		n, err := changed(tx.ExecContext(ctx, "UPDATE user SET role = ? WHERE source = 'local' AND id = ?", role, id))
 		if err != nil {
 			return err
 		}
@@ -273,12 +274,6 @@ func (s *Store) change(ctx context.Context, id int64, statement string, args ...
 		}
 		return guardLastAdministrator(ctx, tx)
 	})
-}
-
-// SetUserRole sets a local account's role. For any other account the role
-// comes from its source.
-func (s *Store) SetUserRole(ctx context.Context, id int64, role string) error {
-	return s.change(ctx, id, "UPDATE user SET role = ? WHERE source = 'local' AND id = ?", role)
 }
 
 // SetUserMail stores the email address of a local account, or clears it.
@@ -335,8 +330,6 @@ func (s *Store) SetUserPassword(ctx context.Context, id int64, password string, 
 // SetUserTOTP turns an account's second factor on, with a key and the step
 // of the code that confirmed it, or off, with a nil key.
 func (s *Store) SetUserTOTP(ctx context.Context, id int64, key []byte, step int64) error {
-	// This does not go through change: a second factor does not change who
-	// is an Administrator, so guardLastAdministrator does not apply.
 	n, err := changed(s.write.ExecContext(ctx, "UPDATE user SET totp_key = ?, totp_step = ? WHERE id = ?", key, step, id))
 	if err != nil {
 		return err
