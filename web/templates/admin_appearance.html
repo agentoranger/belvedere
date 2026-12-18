@@ -31,7 +31,7 @@
   <div class="columns">
     <fieldset class="look-light sample">
       <legend>Light</legend>
-      <div class="fields">
+      <div class="fields short">
         <label>Ink <input type="color" name="light_ink" value="{{.Theme.Light.Ink}}"></label>
         <label>Accent <input type="color" name="light_accent" value="{{.Theme.Light.Accent}}"></label>
         <label>Surface <input type="color" name="light_surface" value="{{.Theme.Light.Surface}}"></label>
@@ -44,7 +44,7 @@
     </fieldset>
     <fieldset class="look-dark sample">
       <legend>Dark</legend>
-      <div class="fields">
+      <div class="fields short">
         <label>Ink <input type="color" name="dark_ink" value="{{.Theme.Dark.Ink}}"></label>
         <label>Accent <input type="color" name="dark_accent" value="{{.Theme.Dark.Accent}}"></label>
         <label>Surface <input type="color" name="dark_surface" value="{{.Theme.Dark.Surface}}"></label>
@@ -59,7 +59,7 @@
 
   <fieldset>
     <legend>Style</legend>
-    <div class="fields">
+    <div class="filters">
       <label>Corners
         <select name="corners">
           <option value="square"{{if eq .Theme.Corners "square"}} selected{{end}}>Square</option>

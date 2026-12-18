@@ -31,7 +31,7 @@ func TestNotificationRecipientSettings(t *testing.T) {
 	site := url.Values{"code": {"NYC"}, "name": {"New York"}, "zone": {"America/New_York"}, "desk": {" FrontDesk@example.com "}}
 	code, body := post("/admin/sites", session, site)
 	if now, _ := f.settings.Get().Site("NYC"); code != http.StatusOK || now.Desk != "FrontDesk@example.com" ||
-		!strings.Contains(body, `name="desk" value="FrontDesk@example.com"`) || !strings.Contains(body, `name="desk" value="" maxlength="254" placeholder="No front desk email"`) {
+		!strings.Contains(body, `name="desk" value="FrontDesk@example.com"`) || !strings.Contains(body, `name="desk" value="" maxlength="254" placeholder="None"`) {
 		t.Errorf("saving a front desk email address for NYC: status %d, site %+v, body %s; want 200, the trimmed address stored and shown, and an empty front desk field with its placeholder", code, now, body)
 	}
 	site.Set("desk", "the front desk")

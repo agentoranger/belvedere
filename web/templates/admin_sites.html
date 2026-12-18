@@ -23,26 +23,26 @@
 <h2>Configured Sites</h2>
 {{if .Rows}}
 <div class="scroll">
-<table>
+<table class="sites">
   <thead>
-    <tr><th>Code</th><th>Name, time zone, front desk email</th><th>Local time</th><th>Kiosks</th><th>Actions</th></tr>
+    <tr><th>Code</th><th>Name</th><th>Time zone</th><th>Front desk email</th><th>Kiosks</th><th>Actions</th></tr>
   </thead>
   <tbody>
     {{range .Rows}}
     <tr>
       <td><strong>{{.Code}}</strong>{{if .First}} <span class="tag">Primary</span>{{end}}</td>
-      <td>
-        <form method="post" action="/admin/sites">
-          <input type="hidden" name="code" value="{{.Code}}">
-          <input name="name" value="{{.Name}}" maxlength="60" autocomplete="off" aria-label="Name of {{.Code}}">
-          <input name="zone" value="{{.ZoneName}}" required maxlength="64" list="zones" spellcheck="false" autocomplete="off" aria-label="Time zone of {{.Code}}">
-          <input type="email" name="desk" value="{{.Desk}}" maxlength="254" placeholder="No front desk email" spellcheck="false" autocomplete="off" aria-label="Front desk email address of {{.Code}}">
-          <button aria-label="Save site {{.Code}}">Save</button>
-        </form>
-      </td>
-      <td>{{.Clock}}</td>
+      <td><input name="name" value="{{.Name}}" maxlength="60" autocomplete="off" form="site-{{.Code}}" aria-label="Name of {{.Code}}"></td>
+      <td><input name="zone" value="{{.ZoneName}}" required maxlength="64" list="zones" spellcheck="false" autocomplete="off" form="site-{{.Code}}" aria-label="Time zone of {{.Code}}"><small>Local time {{.Clock}}</small></td>
+      <td><input type="email" name="desk" value="{{.Desk}}" maxlength="254" placeholder="None" spellcheck="false" autocomplete="off" form="site-{{.Code}}" aria-label="Front desk email address of {{.Code}}"></td>
       <td>{{.Tablets}}</td>
-      <td><form method="post" action="/admin/sites/{{.Code}}/remove"><button class="danger" aria-label="Remove site {{.Code}}" data-confirm="Remove site {{.Code}}? Its expected guests and all Host assignments to it are deleted.">Remove</button></form></td>
+      <td>
+        <form id="site-{{.Code}}" method="post" action="/admin/sites">
+          <input type="hidden" name="code" value="{{.Code}}">
+          <button aria-label="Save site {{.Code}}">Save</button>
+          <button class="danger" form="remove-{{.Code}}" aria-label="Remove site {{.Code}}" data-confirm="Remove site {{.Code}}? Its expected guests and all Host assignments to it are deleted.">Remove</button>
+        </form>
+        <form id="remove-{{.Code}}" method="post" action="/admin/sites/{{.Code}}/remove" hidden></form>
+      </td>
     </tr>
     {{end}}
   </tbody>

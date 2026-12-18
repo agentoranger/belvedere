@@ -18,10 +18,10 @@
 <h2>Maintenance</h2>
 {{with .Damage}}<p class="problem">{{.}}</p>
 {{end}}<dl>
-  <dt>Check integrity</dt><dd>Every page and index (<code>PRAGMA integrity_check</code>).</dd>
-  <dt>Checkpoint</dt><dd>Writes the write-ahead log into the database file.</dd>
-  <dt>Optimize</dt><dd>Updates query planner statistics (<code>PRAGMA optimize</code>).</dd>
-  <dt>Compact</dt><dd>Removes free pages (<code>VACUUM</code>). Writes wait until it ends.</dd>
+  <dt>Check integrity</dt><dd>Verifies every page and index.</dd>
+  <dt>Checkpoint</dt><dd>Writes the log into the database file.</dd>
+  <dt>Optimize</dt><dd>Updates query planner statistics.</dd>
+  <dt>Compact</dt><dd>Removes free pages. Delays writes.</dd>
   <dt>Hash chain</dt><dd>See the <a href="/admin/verify">Visit Log Integrity</a> page.</dd>
 </dl>
 <form method="post" action="/admin/database/run" class="actions">

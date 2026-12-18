@@ -8,9 +8,9 @@
   <h2>Two-Factor Authentication</h2>
   <label class="choice"><input type="checkbox" name="factor"{{if .RequireFactor}} checked{{end}}> Require two-factor authentication <small>Applies to local and Active Directory accounts.</small></label>
   <dl>
-    <dt>Disabled</dt><dd>Optional, configured by each user on the Account page.</dd>
-    <dt>Enabled</dt><dd>An account without it can open only the Account page.</dd>
-    <dt>Microsoft accounts</dt><dd>Enforced by Conditional Access in Entra ID.</dd>
+    <dt>Disabled</dt><dd>Optional, set on the Account page.</dd>
+    <dt>Enabled</dt><dd>Required, except on the Account page.</dd>
+    <dt>Microsoft accounts</dt><dd>Enforced by Conditional Access.</dd>
   </dl>
   </section>
 

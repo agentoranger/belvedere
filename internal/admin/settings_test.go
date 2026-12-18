@@ -37,7 +37,7 @@ func TestSites(t *testing.T) {
 		}
 	}
 	// Each site's row shows its local time, then the number of its kiosks.
-	for site, row := range map[string]string{"NYC": `<td>Thu 12:00 PM EST</td>\s*<td>1</td>`, "STL": `<td>Thu 11:00 AM CST</td>\s*<td>0</td>`} {
+	for site, row := range map[string]string{"NYC": `Local time Thu 12:00 PM EST</small></td>\s*<td><input[^>]*></td>\s*<td>1</td>`, "STL": `Local time Thu 11:00 AM CST</small></td>\s*<td><input[^>]*></td>\s*<td>0</td>`} {
 		if !regexp.MustCompile(row).MatchString(page) {
 			t.Errorf("the Sites page does not show the row %s for %s, with one kiosk that is not revoked at NYC and none at STL: %s", row, site, page)
 		}

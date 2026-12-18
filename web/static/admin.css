@@ -590,6 +590,11 @@ legend {
   & label.grow {
     flex: 1 1 16rem;
   }
+
+  /* A drop-down list in a row is never narrower than its longest option. */
+  & select {
+    min-inline-size: max-content;
+  }
 }
 
 button,
@@ -734,11 +739,12 @@ th {
 td.text {
   min-inline-size: 12rem;
   white-space: normal;
+}
 
-  /* A hash is the longest value in a row. */
-  & code {
-    font-size: .8em;
-  }
+/* A hash or a fingerprint is the longest value in a row, and its Copy button
+   stays beside it. */
+:is(td.text, dd:has(> [data-copy])) code {
+  font-size: .8em;
 }
 
 tbody tr:last-child td {
@@ -749,17 +755,11 @@ tbody tr:hover {
   background: var(--field);
 }
 
+/* A form in a row is one line of buttons. */
 td form {
   display: flex;
-  flex-wrap: wrap;
   gap: .4rem;
   align-items: center;
-
-  & input {
-    flex: 1 1 9rem;
-    inline-size: auto;
-    min-inline-size: 7rem;
-  }
 }
 
 td input,
@@ -787,18 +787,35 @@ td small {
   }
 }
 
+/* The Sites table: each field of a row is in a cell of its own, under its
+   heading, and fills the cell. A cell is never narrower than what its field
+   holds: a name, an IANA time zone name, an email address. The site's local
+   time is under its time zone, so the cells of a row share a baseline, not
+   a middle. */
+.sites td {
+  vertical-align: baseline;
+
+  & > input {
+    min-inline-size: 8rem;
+  }
+
+  & > input[name="zone"] {
+    min-inline-size: 12.5rem;
+  }
+
+  & > input[type="email"] {
+    min-inline-size: 13rem;
+  }
+}
+
 /* The Users table fits a 1366 pixel window without scrolling sideways. All
-   of its rows have the same controls, each row on one line: a form does not
-   wrap, a drop-down list is only as wide as its longest option, the details
-   under a name wrap only between two details, and the last column's
-   buttons are aligned to its end edge. */
+   of its rows have the same controls, each row on one line: a drop-down
+   list is only as wide as its longest option, the details under a name wrap
+   only between two details, and the last column's buttons are aligned to
+   its end edge. */
 .users {
   & .facts span {
     white-space: nowrap;
-  }
-
-  & td form {
-    flex-wrap: nowrap;
   }
 
   & td > select {
