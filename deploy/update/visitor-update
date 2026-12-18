@@ -394,7 +394,11 @@ fi
 running_tag=${running%%-*}
 skipped=
 target=
-for tag in $(git -C "$repo" tag --list 'v*' --merged refs/heads/main |
+# The tags are read on a line of their own, where a git that fails stops the
+# run. In the word list of the loop the shell would ignore the failure, and
+# the run would report that no release is newer.
+tags=$(git -C "$repo" tag --list 'v*' --merged refs/heads/main)
+for tag in $(printf '%s\n' "$tags" |
   grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1.2,1nr -k2,2nr -k3,3nr); do
   higher "$tag" "$running_tag" || break
   if failed_before "$tag"; then
