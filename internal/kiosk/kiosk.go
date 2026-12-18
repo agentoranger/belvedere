@@ -148,10 +148,11 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/expected/{id}", h.api(h.expectedGuest))
 }
 
-// device is an enrolled tablet and the site where it is installed.
+// device is an enrolled tablet and the site where it is installed. Site,
+// from the kiosk's row, is the site's code, and place its settings.
 type device struct {
 	store.Kiosk
-	site settings.Site
+	place settings.Site
 }
 
 // device returns the enrolled kiosk that sent a request. It returns
@@ -179,7 +180,7 @@ func (h *Handler) device(r *http.Request) (device, error) {
 		return device{}, store.ErrNotFound
 	}
 	web.Note(r.Context(), slog.Int64("kiosk", k.ID))
-	return device{Kiosk: k, site: site}, nil
+	return device{Kiosk: k, place: site}, nil
 }
 
 // noSite records on the request's log line that the request came from an
@@ -392,7 +393,7 @@ type openVisits struct {
 
 // open lists today's open visits at the kiosk's site, the newest first.
 func (h *Handler) open(w http.ResponseWriter, r *http.Request, d device) {
-	list, err := h.store.OpenVisits(r.Context(), d.Site, d.site.Midnight(h.now()))
+	list, err := h.store.OpenVisits(r.Context(), d.Site, d.place.Midnight(h.now()))
 	if err != nil {
 		internal(w, r, err)
 		return
@@ -400,7 +401,7 @@ func (h *Handler) open(w http.ResponseWriter, r *http.Request, d device) {
 	body := openVisits{Visits: make([]openVisit, 0, len(list))}
 	for _, v := range list {
 		body.Visits = append(body.Visits, openVisit{
-			ID: v.ID, First: v.First, Initial: v.Initial, At: v.At.In(d.site.Zone).Format("3:04 PM"),
+			ID: v.ID, First: v.First, Initial: v.Initial, At: v.At.In(d.place.Zone).Format("3:04 PM"),
 		})
 	}
 	web.JSON(w, http.StatusOK, body)
@@ -415,7 +416,7 @@ func (h *Handler) checkOut(w http.ResponseWriter, r *http.Request, d device) {
 		return
 	}
 	now := h.now()
-	err := h.store.CheckOut(r.Context(), d.Kiosk, id, d.site.Midnight(now), now)
+	err := h.store.CheckOut(r.Context(), d.Kiosk, id, d.place.Midnight(now), now)
 	switch {
 	case errors.Is(err, store.ErrNotOpen):
 		fail(w, http.StatusConflict, errNotOpen)
@@ -458,7 +459,7 @@ type expectedList struct {
 // expected lists the names of the guests expected at the kiosk's site
 // today.
 func (h *Handler) expected(w http.ResponseWriter, r *http.Request, d device) {
-	list, err := h.store.ExpectedOn(r.Context(), d.Site, d.site.Day(h.now()))
+	list, err := h.store.ExpectedOn(r.Context(), d.Site, d.place.Day(h.now()))
 	if err != nil {
 		internal(w, r, err)
 		return
@@ -493,7 +494,7 @@ func (h *Handler) expectedGuest(w http.ResponseWriter, r *http.Request, d device
 		web.Note(r.Context(), slog.String("expected", id))
 		e, err = h.store.ExpectedGuest(r.Context(), id)
 	}
-	if err == nil && (e.Site != d.Site || e.Day != d.site.Day(h.now())) {
+	if err == nil && (e.Site != d.Site || e.Day != d.place.Day(h.now())) {
 		err = store.ErrNotFound
 	}
 	switch {
