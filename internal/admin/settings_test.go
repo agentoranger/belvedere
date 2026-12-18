@@ -44,7 +44,7 @@ func TestSites(t *testing.T) {
 	}
 
 	// A site code is accepted in any letter case and stored in uppercase.
-	code, body := post("/admin/sites", url.Values{"code": {" lax "}, "name": {"  Los   Angeles "}, "zone": {"America/Los_Angeles"}})
+	code, body := post("/admin/sites", url.Values{"add": {"1"}, "code": {" lax "}, "name": {"  Los   Angeles "}, "zone": {"America/Los_Angeles"}})
 	if code != http.StatusOK || !strings.Contains(body, "Successfully added site LAX.") {
 		t.Errorf("adding the site LAX: status %d, body %s; want 200 and \"Successfully added site LAX.\"", code, body)
 	}
@@ -64,8 +64,8 @@ func TestSites(t *testing.T) {
 		form url.Values
 		want string
 	}{
-		{url.Values{"code": {"P"}, "name": {"Too short"}, "zone": {"America/New_York"}}, "Site code must be 2 to 8 uppercase letters or digits"},
-		{url.Values{"code": {"A B"}, "zone": {"America/New_York"}}, "Site code must be 2 to 8 uppercase letters or digits"},
+		{url.Values{"add": {"1"}, "code": {"P"}, "name": {"Too short"}, "zone": {"America/New_York"}}, "Site code must be 2 to 8 uppercase letters or digits"},
+		{url.Values{"add": {"1"}, "code": {"A B"}, "zone": {"America/New_York"}}, "Site code must be 2 to 8 uppercase letters or digits"},
 		{url.Values{"code": {"NYC"}, "name": {"New York"}, "zone": {"America/Gotham"}}, "Unknown time zone &#34;America/Gotham&#34;."},
 		{url.Values{"code": {"NYC"}, "zone": {"Local"}}, "Unknown time zone"},
 		{url.Values{"code": {"NYC"}, "name": {strings.Repeat("n", 61)}, "zone": {"America/New_York"}}, "Site name must be at most 60 characters."},
@@ -121,6 +121,12 @@ func TestSites(t *testing.T) {
 	}
 	if code, _ := post("/admin/sites/STL/remove", nil); code != http.StatusNotFound {
 		t.Errorf("removing a site that was already removed: status %d, want 404", code)
+	}
+	// A page that was loaded before the removal still has the site's row.
+	// Saving that row does not add the site again.
+	code, body = post("/admin/sites", url.Values{"code": {"STL"}, "name": {"St. Louis"}, "zone": {"America/Chicago"}})
+	if _, ok := f.settings.Get().Site("STL"); code != http.StatusNotFound || !strings.Contains(body, `role="alert">Site not found.`) || ok {
+		t.Errorf("saving the row of a removed site: status %d, the site exists again = %v, body %s; want 404, \"Site not found.\" and no site STL", code, ok, body)
 	}
 }
 

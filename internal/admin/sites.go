@@ -76,13 +76,19 @@ func (h *Handler) sitesPage(w http.ResponseWriter, r *http.Request, user store.U
 
 // saveSite adds a site, or renames an existing site and sets its time zone
 // and its front desk's address. The form of an existing site carries its
-// code, and the add-site form marks itself as an add, so that adding a
-// code that already exists does not change that site.
+// code, and the add-site form marks itself as an add. Adding a code that
+// already exists therefore does not change that site, and saving the row
+// of a site that was removed since the page was loaded does not add the
+// site again, without the Host assignments and expected guests it had.
 func (h *Handler) saveSite(w http.ResponseWriter, r *http.Request, user store.User) {
 	code, name, zone := strings.ToUpper(strings.TrimSpace(r.PostFormValue("code"))), r.PostFormValue("name"), r.PostFormValue("zone")
 	desk := r.PostFormValue("desk")
 	_, known := h.site(code)
 	adding := r.PostFormValue("add") != ""
+	if !adding && !known {
+		h.showSites(w, r, user, http.StatusNotFound, "Site not found.", nil)
+		return
+	}
 	problem, refused := "Site "+code+" already exists. Edit it in the list.", adding && known
 	var err error
 	if !refused {
@@ -92,7 +98,7 @@ func (h *Handler) saveSite(w http.ResponseWriter, r *http.Request, user store.Us
 	if refused {
 		declined(r, problem)
 		h.showSites(w, r, user, http.StatusBadRequest, problem, func(p *sitesPage) {
-			if adding || !known {
+			if adding {
 				p.Code, p.Name, p.Zone, p.Desk = code, name, zone, desk
 			}
 		})

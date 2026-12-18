@@ -38,7 +38,7 @@ func TestNotificationRecipientSettings(t *testing.T) {
 	if code, body := post("/admin/sites", session, site); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Front desk email address must be a single email address`) {
 		t.Errorf("saving an invalid front desk email address: status %d, body %s; want 400 and the alert \"Front desk email address must be a single email address\"", code, body)
 	}
-	added := url.Values{"code": {"LAX"}, "zone": {"America/Gotham"}, "desk": {"lax@example.com"}}
+	added := url.Values{"add": {"1"}, "code": {"LAX"}, "zone": {"America/Gotham"}, "desk": {"lax@example.com"}}
 	if code, body := post("/admin/sites", session, added); code != http.StatusBadRequest || !strings.Contains(body, `name="desk" value="lax@example.com"`) {
 		t.Errorf("adding a site with an unknown time zone: status %d, body %s; want 400 and the form with the entered front desk email address", code, body)
 	}
