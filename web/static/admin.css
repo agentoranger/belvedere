@@ -663,7 +663,14 @@ button.danger {
   position: sticky;
   inset-block-end: 0;
   padding-block: .8rem;
+  border-block-start: 1px solid var(--line);
   background: var(--page);
+}
+
+/* The Save bar covers the end of the window, so a field that the keyboard
+   moves to is scrolled to above the bar, not behind it. */
+:root:has(.save) {
+  scroll-padding-block-end: 4.5rem;
 }
 
 /* Tables and lists of facts. */
