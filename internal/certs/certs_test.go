@@ -622,28 +622,29 @@ func TestUploadLimits(t *testing.T) {
 	}
 	sized := []struct {
 		name string
+		most int
 		read func(size int) error
 		want string
 	}{
-		{"Parse", func(size int) error {
+		{"Parse", MaxFile, func(size int) error {
 			_, _, err := Parse([][]byte{filled(append(certPEM(p.leaf, p.authority), keyPEM...), size)}, "", now)
 			return err
 		}, "A file is too large to be a certificate file."},
-		{"Pair", func(size int) error {
+		{"Pair", MaxFile, func(size int) error {
 			_, _, err := Pair([][]byte{filled(certPEM(p.leaf, p.authority), size)}, p.key, now)
 			return err
 		}, "A file is too large to be a certificate file."},
-		{"Authorities", func(size int) error {
+		{"Authorities", MaxCA, func(size int) error {
 			_, _, err := Authorities(filled(certPEM(p.root, p.authority), size), now)
 			return err
 		}, "The text is too large to be a certificate."},
 	}
 	for _, test := range sized {
-		if err := test.read(MaxFile); err != nil {
-			t.Errorf("%s on a file of %d bytes, the largest allowed: error %v, want none", test.name, MaxFile, err)
+		if err := test.read(test.most); err != nil {
+			t.Errorf("%s on a file of %d bytes, the largest allowed: error %v, want none", test.name, test.most, err)
 		}
-		if err := test.read(MaxFile + 1); problem(err) != test.want {
-			t.Errorf("%s on a file of %d bytes, one more than allowed: error %v, want the Problem %q", test.name, MaxFile+1, err, test.want)
+		if err := test.read(test.most + 1); problem(err) != test.want {
+			t.Errorf("%s on a file of %d bytes, one more than allowed: error %v, want the Problem %q", test.name, test.most+1, err, test.want)
 		}
 	}
 

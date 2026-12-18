@@ -50,9 +50,11 @@ const (
 	timeLayout = dayLayout + ", 3:04:05 PM MST"
 )
 
-// The upload limits. No real certificate file comes close to them.
+// The upload limits. No real certificate file comes close to them. MaxCA is
+// the limit for the CA certificates of one server, pasted or stored.
 const (
 	MaxFile  = 256 << 10
+	MaxCA    = 64 << 10
 	maxCerts = 32
 	// minRSABits is the minimum RSA key size. The only other key accepted
 	// is ECDSA on P-256 or P-384. The web server would also start with an
@@ -332,7 +334,7 @@ func Authorities(text []byte, now time.Time) (clean string, list []*x509.Certifi
 	if len(bytes.TrimSpace(text)) == 0 {
 		return "", nil, nil
 	}
-	if len(text) > MaxFile {
+	if len(text) > MaxCA {
 		return "", nil, Problem("The text is too large to be a certificate.")
 	}
 	var all found

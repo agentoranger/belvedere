@@ -152,6 +152,11 @@ func (s Settings) check() error {
 	return nil
 }
 
+// Unregistered is what every page says where a setting needs the
+// registration and there is none. It follows "The" where it starts a
+// sentence and "the" where it is the reason in a notice.
+const Unregistered = "Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page."
+
 // Errors returned when a call does not get a usable response.
 var (
 	// ErrNotSetUp: the registration is not entered, or has no certificate.

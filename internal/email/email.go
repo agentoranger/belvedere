@@ -262,7 +262,7 @@ func (s *Service) Save(settings Settings, password string) error {
 	}
 	if settings.Way == Graph {
 		if _, _, ready := s.m365.Registration(); !ready {
-			return Problem("The Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page.")
+			return Problem("The " + m365.Unregistered)
 		}
 	}
 	switch {
@@ -316,7 +316,7 @@ func (s Settings) check(hasPassword bool) error {
 	switch {
 	case len(s.From) > visit.MaxEmail || len(s.Host) > 253 || len(s.User) > 255:
 		return Problem("From address, SMTP hostname, or SMTP username is too long.")
-	case len(s.CA) > 64<<10:
+	case len(s.CA) > certs.MaxCA:
 		return Problem("SMTP: CA certificate is too large.")
 	}
 	if alerts, ok := visit.Email(s.Alerts); s.Alerts != "" && (!ok || alerts != s.Alerts) {

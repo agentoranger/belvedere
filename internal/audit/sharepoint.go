@@ -136,7 +136,7 @@ func unfound(err error) error {
 	refused, is := errors.AsType[*m365.Refused](err)
 	switch {
 	case errors.Is(err, m365.ErrNotSetUp):
-		return Problem("SharePoint: The Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page.")
+		return Problem("SharePoint: The " + m365.Unregistered)
 	case !is:
 		return Problem("SharePoint: Microsoft did not respond.")
 	case refused.Code == "not_a_site" || refused.Code == "not_a_list":

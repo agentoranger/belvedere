@@ -303,7 +303,7 @@ func (s *Sources) Save(settings Settings, password string) error {
 		return err
 	}
 	if settings.OIDC.On && !s.Registered() {
-		return Problem("Entra ID: The Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page.")
+		return Problem("Entra ID: The " + m365.Unregistered)
 	}
 	if password != "" {
 		if err := atomicfile.Write(s.root, passwordFile, []byte(password)); err != nil {
@@ -406,7 +406,7 @@ func (s Settings) check(hasPassword bool) error {
 			}
 		}
 	}
-	if len(s.LDAP.CA) > 64<<10 {
+	if len(s.LDAP.CA) > certs.MaxCA {
 		return Problem("Active Directory: CA certificate is too large.")
 	}
 	return nil

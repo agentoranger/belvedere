@@ -338,7 +338,7 @@ func (to Syslog) check() error {
 	switch {
 	case len(to.Host) > 253:
 		return Problem("Syslog: Hostname is too long.")
-	case len(to.CA) > 64<<10:
+	case len(to.CA) > certs.MaxCA:
 		return Problem("Syslog: CA certificate is too large.")
 	case to.Way == Off:
 		return nil

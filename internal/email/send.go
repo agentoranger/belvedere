@@ -55,7 +55,7 @@ func (s *Service) viaGraph(ctx context.Context, settings Settings, message []byt
 	refused, isRefused := errors.AsType[*m365.Refused](err)
 	switch {
 	case errors.Is(err, m365.ErrNotSetUp):
-		return &Failure{Words: "the Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page.", cause: err}
+		return &Failure{Words: "the " + m365.Unregistered, cause: err}
 	case isRefused && refused.Status == http.StatusForbidden:
 		return &Failure{cause: err, Words: "Microsoft Graph denied sending as " + settings.From + ". The app registration requires the Exchange Online application role Application Mail.Send for this mailbox. A new role assignment can take up to two hours to apply."}
 	case isRefused && refused.Status == http.StatusNotFound:
