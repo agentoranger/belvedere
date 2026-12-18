@@ -91,7 +91,7 @@ func (h *Handler) showHome(w http.ResponseWriter, r *http.Request, user store.Us
 		page.Here, page.Today, page.Expected = page.Here+row.Here, page.Today+row.Today, page.Expected+row.Expected
 	}
 	if len(days) > 0 {
-		if err := h.list(ctx, &page, days); err != nil {
+		if err := h.list(ctx, &page, reach(user), days); err != nil {
 			h.fail(w, r, user, err)
 			return
 		}
@@ -114,14 +114,15 @@ func (h *Handler) showHome(w http.ResponseWriter, r *http.Request, user store.Us
 	h.reply(w, r, user, http.StatusOK, page, said)
 }
 
-// list fills the home page's list for the given sites, of which there is
-// at least one: the visits open since the earliest midnight among the
-// sites, the guests expected today by their own site's date, and the rows
-// that fill up a short list.
-func (h *Handler) list(ctx context.Context, page *homePage, days []store.SiteDay) error {
-	sites, today, since := make([]string, len(days)), make(map[string]string, len(days)), days[0].Since
-	for i, day := range days {
-		sites[i], today[day.Site] = day.Site, day.Day
+// list fills the home page's list for the sites the user reaches (none
+// named for every site), whose days are given and of which there is at
+// least one: the visits open since the earliest midnight among the sites,
+// the guests expected today by their own site's date, and the rows that
+// fill up a short list.
+func (h *Handler) list(ctx context.Context, page *homePage, sites []string, days []store.SiteDay) error {
+	today, since := make(map[string]string, len(days)), days[0].Since
+	for _, day := range days {
+		today[day.Site] = day.Day
 		if day.Since.Before(since) {
 			since = day.Since
 		}

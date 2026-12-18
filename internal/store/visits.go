@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -598,8 +600,11 @@ type Filter struct {
 	Limit       int
 }
 
+// visitColumns are what scanVisit reads. The check-in's position in the
+// record comes last, and only for the order of a search: a statement that
+// reads several sites can order its result only by what it returns.
 const visitColumns = `c.visit_id, c.site, c.kiosk_id, c.nda_version_id, c.at, l.type, l.at,
-	d.visit_id IS NULL, d.name, d.company, d.email, d.host, d.purpose, d.us_person`
+	d.visit_id IS NULL, d.name, d.company, d.email, d.host, d.purpose, d.us_person, c.seq`
 
 const visitFrom = ` FROM event c
 	LEFT JOIN visitor_detail d ON d.visit_id = c.visit_id
@@ -609,13 +614,13 @@ const visitFrom = ` FROM event c
 func scanVisit(row scanner) (Visit, error) {
 	var (
 		v                                   Visit
-		kioskID, ndaVersion, us             sql.NullInt64
+		kioskID, ndaVersion, us, seq        sql.NullInt64
 		checkedIn, latestType, latestAt     string
 		name, company, email, host, purpose sql.NullString
 		err                                 error
 	)
 	if err := row.Scan(&v.ID, &v.Site, &kioskID, &ndaVersion, &checkedIn, &latestType, &latestAt,
-		&v.Purged, &name, &company, &email, &host, &purpose, &us); err != nil {
+		&v.Purged, &name, &company, &email, &host, &purpose, &us, &seq); err != nil {
 		return Visit{}, err
 	}
 	v.KioskID = kioskID.Int64
@@ -656,6 +661,9 @@ func (s *Store) Visits(ctx context.Context, f Filter) ([]Visit, error) {
 	oldest := s.oldestDetail
 	s.sweeping.Unlock()
 	query, args := visitsQuery(f, oldest)
+	if query == "" {
+		return nil, nil
+	}
 	rows, err := s.read.QueryContext(ctx, query, args...)
 	return collect(rows, err, scanVisit)
 }
@@ -663,11 +671,28 @@ func (s *Store) Visits(ctx context.Context, f Filter) ([]Visit, error) {
 // visitsQuery builds the SQL for a search separately from running it, so
 // that a test can inspect SQLite's query plan. oldest is the purge's cached
 // check-in time of the oldest visit that still has its details, or empty if
-// the purge has not read it.
+// the purge has not read it. A search that is limited to no site has no
+// statement.
 func visitsQuery(f Filter, oldest string) (string, []any) {
-	query := `SELECT ` + visitColumns + visitFrom
+	// sites are the sites whose visits are read: nil for every site.
+	sites := f.Sites
+	if f.Site != "" {
+		if sites != nil && !slices.Contains(sites, f.Site) {
+			return "", nil
+		}
+		sites = []string{f.Site}
+	}
+	if sites != nil && len(sites) == 0 {
+		return "", nil
+	}
+	// The conditions are the same for every site, so each value is given
+	// once and a condition names it by its number.
 	var args []any
-	var since string
+	value := func(v any) string {
+		args = append(args, v)
+		return "?" + strconv.Itoa(len(args))
+	}
+	var where, since string
 	if !f.From.IsZero() {
 		since = formatTime(f.From)
 	}
@@ -680,55 +705,42 @@ func visitsQuery(f Filter, oldest string) (string, []any) {
 		since = oldest
 	}
 	if since != "" {
-		query += " AND c.at >= ?"
-		args = append(args, since)
+		where += " AND c.at >= " + value(since)
 	}
 	if !f.To.IsZero() {
-		query += " AND c.at < ?"
-		args = append(args, formatTime(f.To))
-	}
-	// Newest first is the order of the two indexes on check-ins by time, so
-	// a page of the newest visits is read backwards from the newest check-in
-	// until the page is full, without a sort. The per-site index is used
-	// when one site is requested, and the all-sites index otherwise. No
-	// index holds the visits of several sites in one order, so SQLite would
-	// sort all their visits to show one page; the unary plus on c.site makes
-	// it use the all-sites index instead.
-	if f.Site != "" {
-		query += " AND c.site = ?"
-		args = append(args, f.Site)
-	}
-	switch {
-	case f.Sites == nil:
-	case len(f.Sites) == 1:
-		query += " AND c.site = ?"
-		args = append(args, f.Sites[0])
-	default:
-		site := "c.site"
-		if f.Limit > 0 && f.Site == "" && f.From.IsZero() && f.To.IsZero() {
-			site = "+c.site"
-		}
-		in, sites := among(f.Sites)
-		query += " AND " + site + " " + in
-		args = append(args, sites...)
+		where += " AND c.at < " + value(formatTime(f.To))
 	}
 	if text != "" {
 		// The search text is matched literally: any % and _ in it are
 		// escaped.
-		like := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(text) + "%"
-		query += ` AND (d.name LIKE ? ESCAPE '\' OR d.company LIKE ? ESCAPE '\' OR d.host LIKE ? ESCAPE '\')`
-		args = append(args, like, like, like)
+		like := value("%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(text) + "%")
+		where += ` AND (d.name LIKE ` + like + ` ESCAPE '\' OR d.company LIKE ` + like + ` ESCAPE '\' OR d.host LIKE ` + like + ` ESCAPE '\')`
 	}
 	if f.Open {
-		query += " AND " + isOpen
+		where += " AND " + isOpen
 	}
 	if f.Ended {
-		query += " AND NOT (" + isOpen + ")"
+		where += " AND NOT (" + isOpen + ")"
+	}
+	// Newest first is the order of the two indexes on check-ins by time, so
+	// a page of the newest visits is read backwards from the newest check-in
+	// until the page is full, without a sort: from the all-sites index for
+	// every site, and otherwise from the per-site index, once for each site.
+	// SQLite merges the sites' visits as it reads them, so a search reads
+	// about as many visits as it returns, however few of the record's
+	// visits its sites have. A site that is named twice is read once.
+	const visits = `SELECT ` + visitColumns + visitFrom
+	query := visits + where
+	if sites != nil {
+		var each []string
+		for _, site := range slices.Compact(slices.Sorted(slices.Values(sites))) {
+			each = append(each, visits+" AND c.site = "+value(site)+where)
+		}
+		query = strings.Join(each, " UNION ALL ")
 	}
 	query += " ORDER BY c.at DESC, c.seq DESC"
 	if f.Limit > 0 {
-		query += " LIMIT ?"
-		args = append(args, f.Limit)
+		query += " LIMIT " + value(f.Limit)
 	}
 	return query, args
 }

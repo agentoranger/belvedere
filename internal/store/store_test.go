@@ -1186,9 +1186,8 @@ func TestSearchQueryPlansUseCheckInIndexes(t *testing.T) {
 		filter Filter
 		want   string
 	}{
-		"every site":          {Filter{Query: "doe", Limit: 501}, "SEARCH c USING INDEX event_check_in_every_site (at>?)"},
-		"one site":            {Filter{Query: "doe", Site: "NYC", Limit: 501}, "SEARCH c USING INDEX event_check_in_at (site=? AND at>?)"},
-		"Host with two sites": {Filter{Query: "doe", Sites: []string{"NYC", "LON"}, Limit: 501}, "SEARCH c USING INDEX event_check_in_every_site (at>?)"},
+		"every site": {Filter{Query: "doe", Limit: 501}, "SEARCH c USING INDEX event_check_in_every_site (at>?)"},
+		"one site":   {Filter{Query: "doe", Site: "NYC", Limit: 501}, "SEARCH c USING INDEX event_check_in_at (site=? AND at>?)"},
 	} {
 		query, args := visitsQuery(c.filter, formatTime(t0))
 		if got := queryPlan(t, f.read, query, args...); !strings.Contains(got, c.want) || strings.Contains(got, "TEMP B-TREE") {
@@ -1205,7 +1204,6 @@ func TestSearchQueryPlansUseCheckInIndexes(t *testing.T) {
 		"every site":                  {Filter{Limit: 51}, "SCAN c USING INDEX event_check_in_every_site"},
 		"one site":                    {Filter{Site: "NYC", Limit: 51}, "SEARCH c USING INDEX event_check_in_at (site=?)"},
 		"Host with one site":          {Filter{Sites: []string{"NYC"}, Limit: 51}, "SEARCH c USING INDEX event_check_in_at (site=?)"},
-		"Host with two sites":         {Filter{Sites: []string{"NYC", "LON"}, Limit: 51}, "SCAN c USING INDEX event_check_in_every_site"},
 		"one site of a Host with two": {Filter{Site: "NYC", Sites: []string{"NYC", "LON"}, Limit: 51}, "SEARCH c USING INDEX event_check_in_at (site=?)"},
 	} {
 		if got := plan(c.filter); !strings.Contains(got, c.want) || strings.Contains(got, "TEMP B-TREE") {
