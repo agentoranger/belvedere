@@ -199,7 +199,7 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		}
 	}
 	detail, err := visit.Form{Name: form.Name, Company: form.Company, Email: form.Email, Host: host, Purpose: form.Purpose}.Ahead()
-	var field *visit.FieldError
+	field, wrong := errors.AsType[*visit.FieldError](err)
 	switch {
 	case !known:
 		problem = "Select one of your sites."
@@ -207,7 +207,7 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		problem = "More than one person at " + site.Code + " has that name. Select the host from the list."
 	case elsewhere != "":
 		problem = "The selected host is listed at " + elsewhere + ", not at " + site.Code + ". Select a host at " + site.Code + ", or enter the name only."
-	case errors.As(err, &field):
+	case wrong:
 		problem = expectedFields[field.Field] + " " + field.Problem + "."
 	case err != nil:
 		// Ahead reports a field. Any other error is not one of the form.

@@ -49,11 +49,17 @@ func (u *upload) file() (*multipart.Part, error) {
 // uploadProblem returns the status code and the page's message for an
 // upload that could not be read to the end.
 func uploadProblem(err error) (code int, problem string) {
-	var tooLarge *http.MaxBytesError
-	if errors.As(err, &tooLarge) {
+	if tooLarge(err) {
 		return http.StatusRequestEntityTooLarge, "The upload exceeds the maximum size."
 	}
 	return http.StatusBadRequest, incomplete
+}
+
+// tooLarge reports whether a read failed because the request's body is
+// larger than its route allows.
+func tooLarge(err error) bool {
+	_, is := errors.AsType[*http.MaxBytesError](err)
+	return is
 }
 
 // incomplete is the message for an upload that ended before its form did.

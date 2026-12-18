@@ -56,9 +56,8 @@ func mediaPlaces(shown media.Shown) []mediaPlace {
 // other than the look: it shows the page again, with the problem or with
 // what was done.
 func (h *Handler) appearanceChanged(w http.ResponseWriter, r *http.Request, user store.User, err error, what, done string) {
-	var tooLarge *http.MaxBytesError
 	switch {
-	case errors.As(err, &tooLarge):
+	case tooLarge(err):
 		h.refuseUpload(w, r, user, http.StatusRequestEntityTooLarge, "The file exceeds the maximum size of "+megabytes(media.MaxVideo)+".")
 	case errors.Is(err, io.ErrUnexpectedEOF):
 		// The file ended before the form did, which is a browser error.

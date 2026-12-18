@@ -99,9 +99,9 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	id, err := h.sources.Redeem(ctx, l, query.Get("code"))
-	var refusal auth.Refusal
+	refusal, refused := errors.AsType[auth.Refusal](err)
 	switch {
-	case errors.As(err, &refusal):
+	case refused:
 		h.refuse(w, r, string(refusal))
 		return
 	case errors.Is(err, auth.ErrOff):

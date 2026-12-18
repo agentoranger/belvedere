@@ -211,12 +211,10 @@ func (h *Handler) reset(w http.ResponseWriter, r *http.Request, user store.User)
 // logs the admin and both chain heads, and writes the event that records
 // the old chain head.
 func (h *Handler) replaced(w http.ResponseWriter, r *http.Request, user store.User, kind string, err error) {
-	var refused store.Refused
-	var tooLarge *http.MaxBytesError
-	switch {
-	case errors.As(err, &refused):
-		h.respond(w, r, user, http.StatusUnprocessableEntity, h.backupData(r), "Failed to "+kind+" the database: "+string(refused))
-	case errors.As(err, &tooLarge):
+	switch problem, refused := wordsOf[store.Refused](err); {
+	case refused:
+		h.respond(w, r, user, http.StatusUnprocessableEntity, h.backupData(r), "Failed to "+kind+" the database: "+problem)
+	case tooLarge(err):
 		h.respond(w, r, user, http.StatusRequestEntityTooLarge, h.backupData(r), "Failed to "+kind+" the database: the file exceeds the maximum size of "+megabytes(MaxUpload)+".")
 	case errors.Is(err, store.ErrPending):
 		h.respond(w, r, user, http.StatusConflict, h.backupData(r), "A restore or reset is already pending.")
