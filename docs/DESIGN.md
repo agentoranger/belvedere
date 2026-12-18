@@ -493,7 +493,7 @@ Sessions and the log:
 
 ### Microsoft 365
 
-- **One app registration.** All calls from this installation to Microsoft 365 use one single-tenant app registration in Entra ID. An Administrator enters it on one page: the cloud, the tenant ID and the application ID. No licensed user is required. `docs/MICROSOFT365.md` describes the setup steps in the tenant.
+- **One app registration.** All calls from this installation to Microsoft 365 use one single-tenant app registration in Entra ID. An Administrator enters it on one page: the cloud, the tenant ID and the application ID. No licensed user is required. A registration that is stored but not intact at startup is not used: every feature that needs it reports the registration as not configured, and the Microsoft 365 page says why it did not load until the page is saved. `docs/MICROSOFT365.md` describes the setup steps in the tenant.
 - **Three clouds.** Commercial and GCC tenants sign in at `login.microsoftonline.com` and use Microsoft Graph at `graph.microsoft.com`. GCC High uses `login.microsoftonline.us` and `graph.microsoft.us`. Teams is at `teams.microsoft.com`, and for GCC High at `gov.teams.microsoft.us`. For any other cloud, an Administrator enters its addresses, each an HTTPS address: the sign-in endpoint, the Microsoft Graph endpoint and, if people are to be notified in Teams, the Teams endpoint.
 - **No client secret (must).** The registration authenticates with a certificate. The service generates the private key (RSA, 3,072 bits) and a self-signed certificate valid for two years, and offers the certificate for download so that it can be uploaded to the registration. The key is a file in `m365/` in the data directory ("Host and process") and never leaves that directory: no page, download, snapshot or log line contains it. Each authentication uses a client assertion signed with the key (PS256, with the certificate identified by its SHA-256 thumbprint). The assertion is addressed to the single token endpoint, is valid for five minutes and can be used only once.
 - **Certificate renewal without a gap.** The next certificate is created beside the active one and stays pending. On every token request the pending certificate is tried first. It becomes the active certificate when Microsoft issues the first token for it; until then the active certificate is used. An Administrator can discard a pending certificate. `m365_certificate_expiring` is raised 30 days before the active certificate expires.
@@ -750,7 +750,7 @@ How to meet them (**must**):
 
 One repository holds the service, the frontend, the deployment scripts and the lab harness, so a single commit describes the whole system. `cmd/visitor` only wires components together; `web/` is the embedded frontend; `migrations/` holds the numbered schema migrations; `deploy/` holds what runs on the container; `scripts/` holds the check script, the release script and the lab harness.
 
-Each package under `internal/` states its job in its package comment, and `cmd/visitor/rules_test.go` lists every package with what it may import. The rules among them:
+Each package under `internal/` states its job in its package comment, and `cmd/visitor/rules_test.go` lists every package with exactly what it imports, so an import added or dropped changes the list too. The rules among them:
 
 - `visit`, the domain (types, validation, canonical serialization, hashing), does no I/O. `brand` and `atomicfile` import nothing.
 - `store` is the only importer of the SQLite driver, `auth` of the OIDC and LDAP modules, and `certs` of the PKCS #12 module.
@@ -758,7 +758,7 @@ Each package under `internal/` states its job in its package comment, and `cmd/v
 - `kiosk` holds the handlers for guests and `admin` the handlers for staff.
 - `notify` decides who is notified of what: it follows the check-ins in the record, the expected guests and the alerts, and passes each letter to `email` and each Teams notification to `m365`.
 - `settings` holds the settings saved by an Administrator: loaded, validated, kept in memory for every request, and changed in one place. `media` holds the uploaded logo and background: validated, stored as files, served as images. `web` holds the middleware, the health route, the alerts, the theme and its stylesheets. `sched` is the scheduler. `audit` is the sender that forwards every log line to a syslog collector and the follower that keeps a SharePoint list in sync with the record.
-- `oidctest`, `ldaptest`, `smtptest`, `syslogtest`, `browsertest` and `storetest` are the test doubles, the browser driver and the migrated test database, which a test can make fail at a statement it chooses. They serve the tests and the lab and are never compiled into the binary. `smtptest` and `syslogtest` import `ldaptest` for the test certificate.
+- `oidctest`, `ldaptest`, `smtptest`, `syslogtest`, `m365test`, `browsertest` and `storetest` are the test doubles, the browser driver and the migrated test database, which a test can make fail at a statement it chooses. They serve the tests and the lab and are never compiled into the binary. `smtptest` and `syslogtest` import `ldaptest` for the test certificate, and `m365test` gives a test a tenant of the Microsoft 365 stand-in with the registration in it.
 
 Code standards (**must**):
 
