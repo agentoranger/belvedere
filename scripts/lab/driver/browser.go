@@ -1,0 +1,435 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"fmt"
+	"html"
+	"io"
+	"mime/multipart"
+	"net"
+	"net/http"
+	"net/http/cookiejar"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// browser is one device: an admin's browser, which follows redirects, or a
+// tablet, which returns the redirect response itself.
+type browser struct {
+	client *http.Client
+	// session names the state file that stores the browser's session
+	// cookie for its kiosk.
+	session string
+}
+
+// trust returns a pool that holds only the lab's CA certificate.
+func trust() *x509.CertPool {
+	pool := x509.NewCertPool()
+	want(pool.AppendCertsFromPEM([]byte(readFile(filepath.Join(lab, "pki", "ca.pem")))), "the lab's CA file pki/ca.pem contains no PEM certificate")
+	return pool
+}
+
+func readFile(path string) string {
+	body, err := os.ReadFile(path)
+	must(err)
+	return string(body)
+}
+
+// dialer resolves the lab's two host names: the kiosk's to the kiosk
+// address, and the identity provider's to 127.0.0.1.
+func dialer(kiosk string) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		switch host {
+		case kioskHost:
+			host = kiosk
+		case idpHost:
+			host = "127.0.0.1"
+		}
+		return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, network, net.JoinHostPort(host, port))
+	}
+}
+
+func newBrowser(kiosk string, follow bool) *browser {
+	jar, err := cookiejar.New(nil)
+	must(err)
+	client := &http.Client{
+		Jar:     jar,
+		Timeout: 5 * time.Minute,
+		Transport: &http.Transport{
+			DialContext:        dialer(kiosk),
+			TLSClientConfig:    &tls.Config{RootCAs: trust()},
+			ForceAttemptHTTP2:  true,
+			DisableCompression: true,
+		},
+	}
+	if !follow {
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
+	return &browser{client: client, session: "session-" + kiosk}
+}
+
+// page is a response with its body already read.
+type page struct {
+	*http.Response
+	body string
+}
+
+// shows fails the run unless the page has the status and contains every
+// text, and returns the page. what names the step in the message.
+func (p page) shows(what string, status int, texts ...string) page {
+	ok, wanted := p.StatusCode == status, strconv.Itoa(status)
+	for _, text := range texts {
+		ok = ok && strings.Contains(p.body, text)
+		wanted += ` with "` + text + `"`
+	}
+	want(ok, "%s: status %d, want %s; body: %s", what, p.StatusCode, wanted, p.body)
+	return p
+}
+
+func (b *browser) do(method, path, contentType string, body io.Reader, header ...string) page {
+	p, err := b.try(method, path, contentType, body, header...)
+	must(err)
+	return p
+}
+
+// try sends one request and reads the whole response. While the kiosk's
+// service or web server restarts, the request fails. try returns that
+// error, and the caller decides whether it is a failure.
+func (b *browser) try(method, path, contentType string, body io.Reader, header ...string) (page, error) {
+	target := path
+	if strings.HasPrefix(path, "/") {
+		target = "https://" + kioskHost + path
+	}
+	req, err := http.NewRequest(method, target, body)
+	must(err)
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	for i := 0; i+1 < len(header); i += 2 {
+		req.Header.Set(header[i], header[i+1])
+	}
+	resp, err := b.client.Do(req)
+	if err != nil {
+		return page{}, err
+	}
+	defer resp.Body.Close()
+	text, err := io.ReadAll(resp.Body)
+	return page{Response: resp, body: string(text)}, err
+}
+
+// enrolled returns a tablet with the cookie of the tablet that the scene
+// first enrolled, which is all an enrolled tablet stores.
+func enrolled(kiosk string) *browser {
+	tablet := newBrowser(kiosk, false)
+	name, value, _ := strings.Cut(state("tablet"), "=")
+	tablet.client.Jar.SetCookies(&url.URL{Scheme: "https", Host: kioskHost, Path: "/"},
+		[]*http.Cookie{{Name: name, Value: value, Path: "/", Secure: true}})
+	return tablet
+}
+
+// stay returns a copy of the browser, with the same cookies, that does not
+// follow redirects.
+func (b *browser) stay() *browser {
+	client := *b.client
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &browser{client: &client}
+}
+
+func (b *browser) get(path string, header ...string) page {
+	return b.do(http.MethodGet, path, "", nil, header...)
+}
+
+func (b *browser) post(path string, form url.Values, header ...string) page {
+	return b.do(http.MethodPost, path, "application/x-www-form-urlencoded", strings.NewReader(form.Encode()), header...)
+}
+
+func (b *browser) json(method, path string, body any) page {
+	encoded, err := json.Marshal(body)
+	must(err)
+	return b.do(method, path, "application/json", bytes.NewReader(encoded))
+}
+
+// upload posts a multipart form with a file. parts lists field names and
+// values in turn, in order. The value of the field "file" is the path of
+// the file to upload.
+func (b *browser) upload(path string, parts ...string) page {
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	for i := 0; i+1 < len(parts); i += 2 {
+		if parts[i] != "file" {
+			must(form.WriteField(parts[i], parts[i+1]))
+			continue
+		}
+		part, err := form.CreateFormFile("file", filepath.Base(parts[i+1]))
+		must(err)
+		_, err = part.Write([]byte(readFile(parts[i+1])))
+		must(err)
+	}
+	must(form.Close())
+	return b.do(http.MethodPost, path, form.FormDataContentType(), &body)
+}
+
+// health is the response body of the kiosk's status route, /healthz.
+type health struct {
+	Status  string   `json:"status"`
+	Version string   `json:"version"`
+	NDA     int64    `json:"nda"`
+	Alerts  []string `json:"alerts"`
+}
+
+// ask reads the status route. A kiosk that is restarting does not respond,
+// and ask then returns false instead of failing the scene.
+func (b *browser) ask() (health, bool) {
+	var h health
+	p, err := b.try(http.MethodGet, "/healthz", "", nil)
+	if err != nil || p.StatusCode != http.StatusOK || json.Unmarshal([]byte(p.body), &h) != nil {
+		return health{}, false
+	}
+	return h, true
+}
+
+// calm fails the run unless the status route answers and reports no
+// alert. after names the step it follows in the message.
+func (b *browser) calm(after string) {
+	h, ok := b.ask()
+	want(ok && len(h.Alerts) == 0, "status route after %s: %+v, want a response with no alerts", after, h)
+}
+
+// eventually polls yes once a second until it returns true. If the timeout
+// (patience) passes first, it fails the run with the message said returns.
+func eventually(patience time.Duration, yes func() bool, said func() string) {
+	for deadline := time.Now().Add(patience); !yes(); time.Sleep(time.Second) {
+		if time.Now().After(deadline) {
+			fail("%s", said())
+		}
+	}
+}
+
+// until polls the status route until its response satisfies wanted.
+func (b *browser) until(patience time.Duration, what string, wanted func(health) bool) health {
+	var h, last health
+	eventually(patience, func() bool {
+		var ok bool
+		if h, ok = b.ask(); ok {
+			last = h
+		}
+		return ok && wanted(h)
+	}, func() string {
+		return fmt.Sprintf("timed out after %s waiting for the status route to report %s; its last response: %+v", patience, what, last)
+	})
+	return h
+}
+
+// The first account that the service creates on a new installation.
+const firstAccount, defaultPassword = "admin", "password"
+
+// signIn signs the browser in as the first account, or reuses the session
+// an earlier scene saved, as a real browser would. The service rate-limits
+// sign-ins to five per name in ten minutes, and the run has more scenes
+// than that. The session is saved per kiosk, because the run plays scenes
+// at several kiosks at the same time.
+func (b *browser) signIn() {
+	at := &url.URL{Scheme: "https", Host: kioskHost, Path: "/"}
+	if kept, err := os.ReadFile(filepath.Join(lab, "state", b.session)); err == nil {
+		b.client.Jar.SetCookies(at, []*http.Cookie{{Name: "__Host-admin", Value: string(kept), Path: "/", Secure: true}})
+		if p := b.stay().get("/admin/visits"); p.StatusCode == http.StatusOK {
+			return
+		}
+	}
+	b.signInAnew()
+	for _, cookie := range b.client.Jar.Cookies(at) {
+		if cookie.Name == "__Host-admin" {
+			keep(b.session, cookie.Value)
+		}
+	}
+}
+
+// signInAnew signs in with the name and password. If the account still has
+// the default password, the browser does what a user must do before any
+// other page opens: it sets a new password, the lab's admin password.
+func (b *browser) signInAnew() {
+	form := func(password string) url.Values {
+		return url.Values{"name": {firstAccount}, "password": {password}}
+	}
+	labs := state("admin-password")
+	p := b.stay().post("/admin/login", form(labs))
+	want(p.StatusCode == http.StatusSeeOther || p.StatusCode == http.StatusUnauthorized, "sign-in as the first account with the lab's admin password: status %d, want 303 or 401; body: %s", p.StatusCode, p.body)
+	if p.StatusCode == http.StatusUnauthorized {
+		b.stay().post("/admin/login", form(defaultPassword)).shows("sign-in as the first account with the default password", http.StatusSeeOther)
+		for _, path := range []string{"/admin/visits", "/admin/backup", "/admin/users"} {
+			p = b.stay().get(path)
+			want(p.StatusCode == http.StatusSeeOther && p.Header.Get("Location") == "/admin/account",
+				"GET %s while the account still has the default password: status %d, Location %q, want 303 to /admin/account", path, p.StatusCode, p.Header.Get("Location"))
+		}
+		b.post("/admin/account", url.Values{"action": {"password"}, "current": {defaultPassword}, "new": {labs}, "again": {labs}}).shows("changing the default password on the account page", http.StatusOK, "Successfully changed the password")
+		say("the first account signed in with the default password and was required to set a new one")
+	}
+	p = b.get("/admin/visits")
+	want(p.StatusCode == http.StatusOK && p.Request.URL.Path == "/admin/visits", "GET /admin/visits after the sign-in ended at %s with status %d, want /admin/visits with 200; body: %s", p.Request.URL, p.StatusCode, p.body)
+}
+
+// signInWithMicrosoft signs a browser in through the identity provider and
+// checks that it lands back on the kiosk.
+func (b *browser) signInWithMicrosoft() {
+	p := b.get("/admin/login/oidc")
+	want(p.StatusCode == http.StatusOK && p.Request.URL.Path == "/admin/" && p.Request.URL.Host == kioskHost,
+		"sign-in through Microsoft ended at %s with status %d, want /admin/ on the kiosk with 200; body: %s", p.Request.URL, p.StatusCode, p.body)
+}
+
+// find returns the submatches of a pattern in a page, HTML-unescaped as a
+// browser would show them (for example an escaped + or quote).
+func find(body, pattern, what string) []string {
+	m := regexp.MustCompile(pattern).FindStringSubmatch(body)
+	want(m != nil, "the response body does not contain %s:\n%s", what, body)
+	for i := range m {
+		m[i] = html.UnescapeString(m[i])
+	}
+	return m
+}
+
+// userRows returns the rows of the Users page's table that show a name.
+func userRows(body, name string) []string {
+	var rows []string
+	for _, row := range strings.Split(body, "<tr>") {
+		if strings.Contains(row, "<strong>"+name+"</strong>") {
+			rows = append(rows, row)
+		}
+	}
+	return rows
+}
+
+// head reads the chain head from the Verify page.
+func head(body string) (seq int64, hash string) {
+	m := find(body, `<dt>Sequence number</dt><dd><code>(\d+)</code></dd>\s*<dt>Hash</dt><dd><code id="head">([0-9a-f]{64})</code>`, "the chain head (sequence number and hash)")
+	seq, err := strconv.ParseInt(m[1], 10, 64)
+	must(err)
+	return seq, m[2]
+}
+
+// verify verifies the record on the Verify page, fails the run unless the
+// page reports success, and returns the page.
+func (b *browser) verify() page {
+	p := b.post("/admin/verify", url.Values{})
+	want(strings.Contains(p.body, "Successfully verified "), "verifying the record: the page does not report a successful verification:\n%s", p.body)
+	return p
+}
+
+// keepHead verifies the record, keeps its chain head for the scene that
+// restores the record elsewhere, and returns the head's sequence number.
+func (b *browser) keepHead() int64 {
+	seq, hash := head(b.verify().body)
+	keep("head", fmt.Sprintf("%d %s", seq, hash))
+	return seq
+}
+
+// signInAsHost signs the browser in as the directory's Host.
+func (b *browser) signInAsHost() {
+	b.post("/admin/login", url.Values{"name": {adHost}, "password": {state("directory-password")}}).shows("sign-in as the directory Host", http.StatusSeeOther)
+}
+
+// today returns today's date as the Expected page offers it for a new
+// entry.
+func (b *browser) today() string {
+	return find(b.get("/admin/expected").body, `name="day" required min="(\d{4}-\d{2}-\d{2})"`, "today's date in the day field of the Expected page")[1]
+}
+
+func visitID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+// backupForm returns the backup page's form with the given schedule, time
+// and destination, and every other field empty or at its default.
+func backupForm(schedule, at, destination string) url.Values {
+	return url.Values{
+		"schedule": {schedule}, "time": {at}, "destination": {destination},
+		"ssh_host": {""}, "ssh_port": {"22"}, "ssh_user": {""}, "ssh_folder": {""},
+		"smb_server": {""}, "smb_share": {""}, "smb_folder": {""}, "smb_user": {""}, "smb_domain": {""},
+	}
+}
+
+// backedUp waits for the scheduler to complete a backup to the destination.
+// It fails as soon as the page shows a failed backup.
+func (b *browser) backedUp(destination string, patience time.Duration) {
+	eventually(patience, func() bool {
+		p := b.get("/admin/backup")
+		want(p.StatusCode == http.StatusOK, "GET /admin/backup: status %d, want 200", p.StatusCode)
+		if strings.Contains(p.body, "<dd>Failed: ") {
+			fail("the backup page shows a failed backup: %s", find(p.body, `<dd>Failed: ([^<]*)`, "the reason for the failed backup")[1])
+		}
+		return strings.Contains(p.body, "<dd>Succeeded</dd>") &&
+			strings.Contains(strings.ToLower(find(p.body, `<dt>Destination</dt><dd>([^<]*)</dd>`, "the backup destination")[1]), destination)
+	}, func() string {
+		return fmt.Sprintf("timed out after %s waiting for the backup page to show a successful scheduled backup to %s", patience, destination)
+	})
+}
+
+// handshake connects to the kiosk with a server name, as a client that
+// supports no TLS version newer than max (zero means the newest), and
+// returns the negotiated connection state.
+func handshake(kiosk, name string, max uint16) (tls.ConnectionState, error) {
+	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 10 * time.Second}, "tcp", net.JoinHostPort(kiosk, "443"),
+		&tls.Config{RootCAs: trust(), ServerName: name, MaxVersion: max})
+	if err != nil {
+		return tls.ConnectionState{}, err
+	}
+	defer conn.Close()
+	return conn.ConnectionState(), nil
+}
+
+// answers reports whether the kiosk responds to a request for the given
+// host name or address. It does not verify the certificate, because the
+// test is about the name only.
+func answers(kiosk, host string) bool {
+	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true, ServerName: host},
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, network, net.JoinHostPort(kiosk, "443"))
+		},
+	}}
+	defer client.CloseIdleConnections()
+	resp, err := client.Get("https://" + host + "/healthz")
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}
+
+// applied waits until the root job on the kiosk has processed the change a
+// page just requested, and checks that the change was applied. The web
+// server restarts in the meantime, so a request that fails is retried.
+func (b *browser) applied(path string) {
+	// The root job watches for requests throughout each minute, so the result
+	// arrives within seconds.
+	eventually(30*time.Second, func() bool {
+		p, err := b.try(http.MethodGet, path, "", nil)
+		if err != nil || p.StatusCode != http.StatusOK || strings.Contains(p.body, `id="answer"`) || strings.Contains(p.body, "Status is not available yet") {
+			return false
+		}
+		// The layout always contains the notice element, even when it is
+		// empty, so remove the empty one before checking for a problem.
+		said := strings.ReplaceAll(p.body, `<p class="problem" role="alert"></p>`, "")
+		want(!strings.Contains(said, `class="problem"`), "the root job reported a problem with the change requested on %s:\n%s", path, p.body)
+		return true
+	}, func() string {
+		return "timed out after 30 seconds waiting for the root job to apply the change requested on " + path
+	})
+}
