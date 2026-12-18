@@ -194,13 +194,13 @@ func (s *Store) Users(ctx context.Context) ([]User, error) {
 // changed at the first sign-in. The sign-in name is stored in lower case.
 func (s *Store) CreateLocalUser(ctx context.Context, subject, name, role, password string, now time.Time) (User, error) {
 	subject = strings.ToLower(subject)
-	result, err := s.write.ExecContext(ctx, `INSERT INTO user (source, subject, name, role, password, must_change, created_at)
+	n, err := changed(s.write.ExecContext(ctx, `INSERT INTO user (source, subject, name, role, password, must_change, created_at)
 		VALUES ('local', ?, ?, ?, ?, 1, ?) ON CONFLICT (source, subject) DO NOTHING`,
-		subject, name, role, password, formatTime(now))
+		subject, name, role, password, formatTime(now)))
 	if err != nil {
 		return User{}, fmt.Errorf("create user: %w", err)
 	}
-	if n, _ := result.RowsAffected(); n == 0 {
+	if n == 0 {
 		return User{}, ErrTaken
 	}
 	return s.UserBySubject(ctx, SourceLocal, subject)
@@ -219,13 +219,12 @@ func (s *Store) HasUsers(ctx context.Context) (bool, error) {
 // EnsureFirstUser creates the first account in a database that has no
 // users, and reports whether it did.
 func (s *Store) EnsureFirstUser(ctx context.Context, subject, password string, now time.Time) (bool, error) {
-	result, err := s.write.ExecContext(ctx, `INSERT INTO user (source, subject, name, role, password, must_change, created_at)
+	n, err := changed(s.write.ExecContext(ctx, `INSERT INTO user (source, subject, name, role, password, must_change, created_at)
 		SELECT 'local', ?, 'Administrator', 'administrator', ?, 1, ? WHERE NOT EXISTS (SELECT 1 FROM user)`,
-		subject, password, formatTime(now))
+		subject, password, formatTime(now)))
 	if err != nil {
 		return false, fmt.Errorf("first user: %w", err)
 	}
-	n, _ := result.RowsAffected()
 	return n == 1, nil
 }
 
@@ -352,11 +351,11 @@ func guardLastAdministrator(ctx context.Context, tx *sql.Tx) error {
 // change runs one UPDATE on a user, followed by guardLastAdministrator.
 func (s *Store) change(ctx context.Context, id int64, statement string, args ...any) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, statement, append(args, id)...)
+		n, err := changed(tx.ExecContext(ctx, statement, append(args, id)...))
 		if err != nil {
 			return err
 		}
-		if n, _ := result.RowsAffected(); n == 0 {
+		if n == 0 {
 			return ErrNotFound
 		}
 		return guardLastAdministrator(ctx, tx)
@@ -372,11 +371,11 @@ func (s *Store) SetUserRole(ctx context.Context, id int64, role string) error {
 // SetUserMail stores the email address of a local account, or clears it.
 // For any other account the address comes from the directory.
 func (s *Store) SetUserMail(ctx context.Context, id int64, mail string) error {
-	result, err := s.write.ExecContext(ctx, "UPDATE user SET mail = ? WHERE source = 'local' AND id = ?", mail, id)
+	n, err := changed(s.write.ExecContext(ctx, "UPDATE user SET mail = ? WHERE source = 'local' AND id = ?", mail, id))
 	if err != nil {
 		return err
 	}
-	if n, _ := result.RowsAffected(); n == 0 {
+	if n == 0 {
 		return ErrNotFound
 	}
 	return nil
@@ -386,11 +385,11 @@ func (s *Store) SetUserMail(ctx context.Context, id int64, mail string) error {
 // end.
 func (s *Store) SetUserDisabled(ctx context.Context, id int64, disabled bool) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, "UPDATE user SET disabled = ? WHERE id = ?", disabled, id)
+		n, err := changed(tx.ExecContext(ctx, "UPDATE user SET disabled = ? WHERE id = ?", disabled, id))
 		if err != nil {
 			return err
 		}
-		if n, _ := result.RowsAffected(); n == 0 {
+		if n == 0 {
 			return ErrNotFound
 		}
 		if disabled {
@@ -407,12 +406,12 @@ func (s *Store) SetUserDisabled(ctx context.Context, id int64, disabled bool) er
 // In either case every other session of the account ends.
 func (s *Store) SetUserPassword(ctx context.Context, id int64, password string, given bool, keepSession string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, "UPDATE user SET password = ?, must_change = ? WHERE source = 'local' AND id = ?",
-			password, given, id)
+		n, err := changed(tx.ExecContext(ctx, "UPDATE user SET password = ?, must_change = ? WHERE source = 'local' AND id = ?",
+			password, given, id))
 		if err != nil {
 			return err
 		}
-		if n, _ := result.RowsAffected(); n == 0 {
+		if n == 0 {
 			return ErrNotFound
 		}
 		_, err = tx.ExecContext(ctx, "DELETE FROM admin_session WHERE user_id = ? AND id_hash <> ?", id, hashSecret(keepSession))
@@ -425,11 +424,11 @@ func (s *Store) SetUserPassword(ctx context.Context, id int64, password string, 
 func (s *Store) SetUserTOTP(ctx context.Context, id int64, key []byte, step int64) error {
 	// This does not go through change: a second factor does not change who
 	// is an Administrator, so guardLastAdministrator does not apply.
-	result, err := s.write.ExecContext(ctx, "UPDATE user SET totp_key = ?, totp_step = ? WHERE id = ?", key, step, id)
+	n, err := changed(s.write.ExecContext(ctx, "UPDATE user SET totp_key = ?, totp_step = ? WHERE id = ?", key, step, id))
 	if err != nil {
 		return err
 	}
-	if n, _ := result.RowsAffected(); n == 0 {
+	if n == 0 {
 		return ErrNotFound
 	}
 	return nil
@@ -439,12 +438,8 @@ func (s *Store) SetUserTOTP(ctx context.Context, id int64, key []byte, step int6
 // step or a later one was accepted in the meantime. It reports whether this
 // code was recorded, which means it is valid.
 func (s *Store) UseTOTPStep(ctx context.Context, id, step int64) (bool, error) {
-	result, err := s.write.ExecContext(ctx, "UPDATE user SET totp_step = ? WHERE id = ? AND totp_step < ?", step, id, step)
-	if err != nil {
-		return false, err
-	}
-	n, _ := result.RowsAffected()
-	return n == 1, nil
+	n, err := changed(s.write.ExecContext(ctx, "UPDATE user SET totp_step = ? WHERE id = ? AND totp_step < ?", step, id, step))
+	return n == 1, err
 }
 
 // SetUserSites assigns a Host's sites.

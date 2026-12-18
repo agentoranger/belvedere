@@ -376,14 +376,10 @@ func (s *Store) keepTablets(ctx context.Context, list []tablet) error {
 			}
 			// A row is the same tablet if its id, site and creation time
 			// match.
-			result, err := tx.ExecContext(ctx, `UPDATE OR IGNORE kiosk
+			same, err := changed(tx.ExecContext(ctx, `UPDATE OR IGNORE kiosk
 				SET label = ?, code_hash = ?, code_expires_at = ?, token_hash = ?, enrolled_at = ?, revoked_at = ?, device_key = ?
 				WHERE id = ? AND site = ? AND created_at = ?`,
-				t.label, t.codeHash, t.codeExpires, t.tokenHash, t.enrolled, t.revoked, t.key, t.id, t.site, t.created)
-			if err != nil {
-				return err
-			}
-			same, err := result.RowsAffected()
+				t.label, t.codeHash, t.codeExpires, t.tokenHash, t.enrolled, t.revoked, t.key, t.id, t.site, t.created))
 			if err != nil {
 				return err
 			}

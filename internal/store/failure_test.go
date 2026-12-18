@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -469,5 +470,99 @@ func TestAutoCloseForAnotherMidnightDoesNotReadEveryVisit(t *testing.T) {
 	}
 	if n := whole(); n != 0 {
 		t.Errorf("the scans for the two later midnights read all of the site's visits %d times, want 0", n)
+	}
+}
+
+// The count of the rows a statement changed can fail by the contract of
+// database/sql. A count that could not be read says nothing about the rows,
+// so no operation takes it for "no row changed": none reports that a name
+// is taken, that a code is wrong or used, or that nothing was found. Each
+// reports the error of the count.
+func TestNoOperationTakesACountThatCannotBeReadForZero(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		statement string
+		run       func(ctx context.Context, f fixture, pat User, code string) error
+	}{
+		"CreateLocalUser": {"ON CONFLICT (source, subject) DO NOTHING", func(ctx context.Context, f fixture, pat User, code string) error {
+			_, err := f.CreateLocalUser(ctx, "lee", "Lee Host", RoleHost, "hash", t0)
+			return err
+		}},
+		"EnsureFirstUser": {"WHERE NOT EXISTS (SELECT 1 FROM user)", func(ctx context.Context, f fixture, pat User, code string) error {
+			made, err := f.EnsureFirstUser(ctx, "root", "hash", t0)
+			if made {
+				return errors.New("reported that it created the account")
+			}
+			return err
+		}},
+		"SetUserRole": {"UPDATE user SET role = ?", func(ctx context.Context, f fixture, pat User, code string) error {
+			return f.SetUserRole(ctx, pat.ID, RoleAdministrator)
+		}},
+		"SetUserMail": {"UPDATE user SET mail = ?", func(ctx context.Context, f fixture, pat User, code string) error {
+			return f.SetUserMail(ctx, pat.ID, "pat@example.com")
+		}},
+		"SetUserDisabled": {"UPDATE user SET disabled = ?", func(ctx context.Context, f fixture, pat User, code string) error {
+			return f.SetUserDisabled(ctx, pat.ID, true)
+		}},
+		"SetUserPassword": {"UPDATE user SET password = ?", func(ctx context.Context, f fixture, pat User, code string) error {
+			return f.SetUserPassword(ctx, pat.ID, "hash", true, "")
+		}},
+		"SetUserTOTP": {"UPDATE user SET totp_key = ?", func(ctx context.Context, f fixture, pat User, code string) error {
+			return f.SetUserTOTP(ctx, pat.ID, []byte("key"), 1)
+		}},
+		"UseTOTPStep": {"UPDATE user SET totp_step = ? WHERE id = ? AND totp_step < ?", func(ctx context.Context, f fixture, pat User, code string) error {
+			valid, err := f.UseTOTPStep(ctx, pat.ID, 7)
+			if valid {
+				return errors.New("reported the code as valid")
+			}
+			return err
+		}},
+		"RemoveSite": {"DELETE FROM site WHERE code = ?", func(ctx context.Context, f fixture, pat User, code string) error {
+			return f.RemoveSite(ctx, "BOS", t0)
+		}},
+		"Enroll": {"SET token_hash = ?, enrolled_at = ?", func(ctx context.Context, f fixture, pat User, code string) error {
+			_, err := f.Enroll(ctx, code, t0)
+			return err
+		}},
+		"RevokeKiosk": {"SET revoked_at = ?, token_hash = NULL", func(ctx context.Context, f fixture, pat User, code string) error {
+			return f.RevokeKiosk(ctx, f.kiosk.ID, t0)
+		}},
+		"Reenroll": {"UPDATE kiosk SET token_hash = ?", func(ctx context.Context, f fixture, pat User, code string) error {
+			_, err := f.Reenroll(ctx, f.kiosk.ID)
+			return err
+		}},
+		"RemoveExpected": {"DELETE FROM expected_guest WHERE id = ?", func(ctx context.Context, f fixture, pat User, code string) error {
+			e, err := f.Expect(ctx, Expected{Site: "NYC", Day: "2026-12-11", Name: "Ada Lovelace", Host: "Sam Host", Purpose: "Meeting", EnteredBy: "Sam Host"}, t0)
+			if err != nil {
+				return err
+			}
+			return f.RemoveExpected(ctx, e.ID)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, faults := breakable(t)
+			f := fit(t, s)
+			ctx := t.Context()
+			var pat User
+			var err error
+			if name != "EnsureFirstUser" {
+				if pat, err = f.CreateLocalUser(ctx, "pat", "Pat Host", RoleHost, "hash", t0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err = f.PutSite(ctx, Site{Code: "BOS", Name: "Boston", Zone: "America/New_York"}); err != nil {
+				t.Fatal(err)
+			}
+			_, code, err := f.CreateKiosk(ctx, "NYC", "Side door", t0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			faults.FailCount(test.statement, errBroken)
+			err = test.run(ctx, f, pat, code)
+			if !errors.Is(err, errBroken) || errors.Is(err, ErrNotFound) || errors.Is(err, ErrTaken) {
+				t.Errorf("%s while the count cannot be read: error %v, want the error of the failed count and neither ErrNotFound nor ErrTaken", name, err)
+			}
+		})
 	}
 }

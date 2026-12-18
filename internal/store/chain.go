@@ -341,6 +341,18 @@ func collect[T any](rows *sql.Rows, err error, scan func(scanner) (T, error)) ([
 	return list, rows.Err()
 }
 
+// changed returns the number of rows that a statement changed. It takes the
+// statement's return values directly, error included, so that a caller has
+// one error to check: the statement's, or that of a count that could not be
+// read. Such a count says nothing about the rows, so no caller takes it for
+// "no row changed".
+func changed(result sql.Result, err error) (int64, error) {
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 // scanText reads a row that has a single text column.
 func scanText(row scanner) (string, error) {
 	var text string

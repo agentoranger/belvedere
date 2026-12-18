@@ -233,15 +233,15 @@ func (s *Store) CreateKiosk(ctx context.Context, site, label string, now time.Ti
 func (s *Store) Enroll(ctx context.Context, code string, now time.Time) (string, error) {
 	code = strings.ToUpper(strings.TrimSpace(code))
 	token := rand.Text() + rand.Text()
-	result, err := s.write.ExecContext(ctx, `UPDATE kiosk
+	n, err := changed(s.write.ExecContext(ctx, `UPDATE kiosk
 		SET token_hash = ?, enrolled_at = ?, code_hash = NULL, code_expires_at = NULL
 		WHERE code_hash = ? AND code_expires_at > ? AND revoked_at IS NULL`,
-		hashSecret(token), formatTime(now), hashSecret(code), formatTime(now))
+		hashSecret(token), formatTime(now), hashSecret(code), formatTime(now)))
 	if err != nil {
 		return "", fmt.Errorf("enroll kiosk: %w", err)
 	}
-	if n, err := result.RowsAffected(); err != nil || n != 1 {
-		return "", errors.Join(ErrNotFound, err)
+	if n != 1 {
+		return "", ErrNotFound
 	}
 	return token, nil
 }
@@ -260,14 +260,14 @@ func (s *Store) KioskByToken(ctx context.Context, token string) (Kiosk, error) {
 // the key that could obtain a new one. The row is kept, because events
 // refer to it.
 func (s *Store) RevokeKiosk(ctx context.Context, id int64, now time.Time) error {
-	result, err := s.write.ExecContext(ctx, `UPDATE kiosk
+	n, err := changed(s.write.ExecContext(ctx, `UPDATE kiosk
 		SET revoked_at = ?, token_hash = NULL, code_hash = NULL, code_expires_at = NULL, device_key = NULL
-		WHERE id = ? AND revoked_at IS NULL`, formatTime(now), id)
+		WHERE id = ? AND revoked_at IS NULL`, formatTime(now), id))
 	if err != nil {
 		return fmt.Errorf("revoke kiosk: %w", err)
 	}
-	if n, err := result.RowsAffected(); err != nil || n != 1 {
-		return errors.Join(ErrNotFound, err)
+	if n != 1 {
+		return ErrNotFound
 	}
 	return nil
 }
@@ -305,13 +305,13 @@ func (s *Store) KioskByKey(ctx context.Context, key []byte) (Kiosk, error) {
 // For a kiosk that is not enrolled it returns ErrNotFound.
 func (s *Store) Reenroll(ctx context.Context, id int64) (string, error) {
 	token := rand.Text() + rand.Text()
-	result, err := s.write.ExecContext(ctx, `UPDATE kiosk SET token_hash = ?
-		WHERE id = ? AND token_hash IS NOT NULL AND revoked_at IS NULL`, hashSecret(token), id)
+	n, err := changed(s.write.ExecContext(ctx, `UPDATE kiosk SET token_hash = ?
+		WHERE id = ? AND token_hash IS NOT NULL AND revoked_at IS NULL`, hashSecret(token), id))
 	if err != nil {
 		return "", fmt.Errorf("reenroll kiosk: %w", err)
 	}
-	if n, err := result.RowsAffected(); err != nil || n != 1 {
-		return "", errors.Join(ErrNotFound, err)
+	if n != 1 {
+		return "", ErrNotFound
 	}
 	return token, nil
 }

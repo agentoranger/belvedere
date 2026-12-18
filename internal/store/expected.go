@@ -141,11 +141,7 @@ func (s *Store) ExpectedGuest(ctx context.Context, id string) (Expected, error) 
 
 // RemoveExpected removes an expected guest that was not used.
 func (s *Store) RemoveExpected(ctx context.Context, id string) error {
-	result, err := s.write.ExecContext(ctx, "DELETE FROM expected_guest WHERE id = ?", id)
-	if err != nil {
-		return err
-	}
-	n, err := result.RowsAffected()
+	n, err := changed(s.write.ExecContext(ctx, "DELETE FROM expected_guest WHERE id = ?", id))
 	if err == nil && n == 0 {
 		err = ErrNotFound
 	}
@@ -156,10 +152,6 @@ func (s *Store) RemoveExpected(ctx context.Context, id string) error {
 // given day and did not arrive, and returns the number deleted. Run twice,
 // or a week late, it deletes what is still there and nothing else.
 func (s *Store) ExpireExpected(ctx context.Context, site, day string) (int, error) {
-	result, err := s.write.ExecContext(ctx, "DELETE FROM expected_guest WHERE site = ? AND day < ?", site, day)
-	if err != nil {
-		return 0, err
-	}
-	n, err := result.RowsAffected()
+	n, err := changed(s.write.ExecContext(ctx, "DELETE FROM expected_guest WHERE site = ? AND day < ?", site, day))
 	return int(n), err
 }

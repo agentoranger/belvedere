@@ -68,11 +68,11 @@ func (s *Store) RemoveSite(ctx context.Context, code string, now time.Time) erro
 		if tablets > 0 {
 			return ErrInUse
 		}
-		result, err := tx.ExecContext(ctx, `DELETE FROM site WHERE code = ?`, code)
+		n, err := changed(tx.ExecContext(ctx, `DELETE FROM site WHERE code = ?`, code))
 		if err != nil {
 			return err
 		}
-		if n, _ := result.RowsAffected(); n == 0 {
+		if n == 0 {
 			return ErrNotFound
 		}
 		for _, table := range []string{"user_site", "expected_guest", "directory_person", "site_person"} {
