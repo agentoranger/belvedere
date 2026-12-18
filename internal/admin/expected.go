@@ -210,7 +210,9 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 	case errors.As(err, &field):
 		problem = expectedFields[field.Field] + " " + field.Problem + "."
 	case err != nil:
-		problem = "The form is invalid. Reload the page and try again."
+		// Ahead reports a field. Any other error is not one of the form.
+		h.fail(w, r, err)
+		return
 	case !slices.Contains([]string{"", "yes", "no"}, form.USPerson):
 		problem = "U.S. person must be Ask at check-in, Yes, or No."
 	default:
