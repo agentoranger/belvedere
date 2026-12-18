@@ -214,7 +214,7 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 	}
 
 	// No request yet: the defaults apply, and nothing is pending.
-	if request := desk.Request(); request.Serial != 0 || request.Web.TLS12 || !request.Updates.Automatic || desk.Waiting() {
+	if request := desk.Request(); request.Serial != 0 || request.Web.TLS12 || !request.Updates.Automatic || desk.Look().Waiting() {
 		t.Errorf("the request before any change: %+v; want serial 0, the defaults and no request waiting", request)
 	}
 	if leaf, _ := desk.Served(); leaf != nil || desk.Status().Serial != 0 {
@@ -236,7 +236,7 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := desk.Request()
-	if request.Serial != 3 || request.UpdateNow != 3 || !request.Web.TLS12 || request.Updates.Hour != 4 || strings.Join(request.Updates.Days, " ") != "sat sun" || !desk.Waiting() {
+	if request.Serial != 3 || request.UpdateNow != 3 || !request.Web.TLS12 || request.Updates.Hour != 4 || strings.Join(request.Updates.Days, " ") != "sat sun" || !desk.Look().Waiting() {
 		t.Errorf("the request after SaveWeb, SaveUpdates and UpdateNow: %+v; want serial 3, UpdateNow 3, TLS 1.2 on, hour 4, the days \"sat sun\" and a request waiting", request)
 	}
 	// A rejected choice changes nothing.
@@ -384,7 +384,7 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if status := desk.Status(); status.Serial != 1 || status.Caddy != "v2.11.9" || status.Problem != "refused" || desk.Waiting() {
+	if status := desk.Status(); status.Serial != 1 || status.Caddy != "v2.11.9" || status.Problem != "refused" || desk.Look().Waiting() {
 		t.Errorf("Status after root wrote its response: %+v; want serial 1, Caddy v2.11.9, the problem \"refused\" and no request waiting", status)
 	}
 	if leaf, chain := desk.Served(); leaf == nil || !leaf.Equal(bundle.Leaf) || len(chain) != 0 {
@@ -427,7 +427,7 @@ func TestProgressReportsUpdateRunState(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
-	if p := desk.Progress(now); p.Busy || p.Output != "" {
+	if p := desk.Progress(desk.Look(), now); p.Busy || p.Output != "" {
 		t.Errorf("Progress before any request: %+v; want not busy and no output", p)
 	}
 
@@ -435,7 +435,7 @@ func TestProgressReportsUpdateRunState(t *testing.T) {
 	if err := desk.CheckNow(); err != nil {
 		t.Fatal(err)
 	}
-	if request, p := desk.Request(), desk.Progress(now); request.Check != 1 || request.UpdateNow != 0 || !p.Busy || !p.Starting {
+	if request, p := desk.Request(), desk.Progress(desk.Look(), now); request.Check != 1 || request.UpdateNow != 0 || !p.Busy || !p.Starting {
 		t.Errorf("after CheckNow: request %+v, progress %+v; want Check 1 and UpdateNow 0, and Progress busy and starting", request, p)
 	}
 	answer := func(started time.Time) {
@@ -447,20 +447,20 @@ func TestProgressReportsUpdateRunState(t *testing.T) {
 	}
 	// A run started a moment ago has not written its first line yet.
 	answer(now.Add(-3 * time.Second))
-	if p := desk.Progress(now); !p.Busy || !p.Starting {
+	if p := desk.Progress(desk.Look(), now); !p.Busy || !p.Starting {
 		t.Error("a run that started 3 seconds ago is not reported as busy and starting")
 	}
 	// A run has ten seconds to write its first line.
 	answer(now.Add(-9 * time.Second))
-	if p := desk.Progress(now); !p.Busy || !p.Starting {
+	if p := desk.Progress(desk.Look(), now); !p.Busy || !p.Starting {
 		t.Errorf("Progress of a run that started 9 seconds ago and wrote no output: %+v; want busy and starting", p)
 	}
 	answer(now.Add(-10 * time.Second))
-	if p := desk.Progress(now); p.Busy || p.Starting {
+	if p := desk.Progress(desk.Look(), now); p.Busy || p.Starting {
 		t.Errorf("Progress of a run that started 10 seconds ago and wrote no output: %+v; want neither busy nor starting", p)
 	}
 	answer(now.Add(-time.Minute))
-	if desk.Progress(now).Busy {
+	if desk.Progress(desk.Look(), now).Busy {
 		t.Error("a run that started a minute ago and wrote no output is reported as busy")
 	}
 
@@ -475,39 +475,39 @@ func TestProgressReportsUpdateRunState(t *testing.T) {
 		}
 	}
 	output("12:00:01 Fetching the repository\n", time.Second)
-	if p := desk.Progress(now); !p.Busy || p.Starting || p.Output != "12:00:01 Fetching the repository" {
+	if p := desk.Progress(desk.Look(), now); !p.Busy || p.Starting || p.Output != "12:00:01 Fetching the repository" {
 		t.Errorf("Progress of a run that wrote one line a second ago: %+v; want busy, not starting, and that line as the output", p)
 	}
 	output("12:00:01 Fetching the repository\n12:00:09 Update completed\n", time.Second)
-	if p := desk.Progress(now); p.Busy || p.Starting || !strings.Contains(p.Output, "Fetching the repository") {
+	if p := desk.Progress(desk.Look(), now); p.Busy || p.Starting || !strings.Contains(p.Output, "Fetching the repository") {
 		t.Errorf("Progress of a run whose output ends with \"Update completed\": %+v; want not busy, not starting, and the run's output", p)
 	}
 	// Output longer than the limit is shown by its end, and the run counts
 	// as ended.
 	long := strings.Repeat("12:00:02 a line of the build\n", MaxFile/20) + "12:00:09 Update failed\n"
 	output(long, time.Second)
-	if p := desk.Progress(now); p.Busy || len(p.Output) > MaxFile || !strings.HasPrefix(p.Output, "12:00:02 a line") || !strings.HasSuffix(p.Output, "Update failed") {
+	if p := desk.Progress(desk.Look(), now); p.Busy || len(p.Output) > MaxFile || !strings.HasPrefix(p.Output, "12:00:02 a line") || !strings.HasSuffix(p.Output, "Update failed") {
 		t.Errorf("Progress of a run with more output than MaxFile: busy %v, output of %d bytes; want not busy, and the end of the output within MaxFile bytes, starting at a line", p.Busy, len(p.Output))
 	}
 	output("12:00:01 Fetching the repository\n", Silence+time.Second)
-	if p := desk.Progress(now); p.Busy || p.Output == "" {
+	if p := desk.Progress(desk.Look(), now); p.Busy || p.Output == "" {
 		t.Errorf("Progress of a run that wrote nothing for longer than Silence and has no final line: %+v; want not busy, with its output", p)
 	}
 	// Output of exactly MaxFile bytes is shown whole, from its first line.
 	const first, last = "12:00:01 Fetching the repository\n", "\n12:00:09 Update completed\n"
 	output(first+strings.Repeat("x", MaxFile-len(first)-len(last))+last, time.Second)
-	if p := desk.Progress(now); p.Busy || len(p.Output) != MaxFile-1 || !strings.HasPrefix(p.Output, first) {
+	if p := desk.Progress(desk.Look(), now); p.Busy || len(p.Output) != MaxFile-1 || !strings.HasPrefix(p.Output, first) {
 		t.Errorf("Progress of a run with exactly MaxFile bytes of output: busy %v, output of %d bytes; want not busy, and all of the output but its last line break, starting at its first line", p.Busy, len(p.Output))
 	}
 	// A run that started before its output was last written counts as
 	// running until that is Silence ago.
 	answer(now.Add(-Silence - time.Minute))
 	output("12:00:01 Fetching the repository\n", Silence-time.Second)
-	if p := desk.Progress(now); !p.Busy || p.Starting || p.Output == "" {
+	if p := desk.Progress(desk.Look(), now); !p.Busy || p.Starting || p.Output == "" {
 		t.Errorf("Progress of a run that last wrote a second less than Silence ago and has no final line: %+v; want busy, not starting, with its output", p)
 	}
 	output("12:00:01 Fetching the repository\n", Silence)
-	if p := desk.Progress(now); p.Busy || p.Output == "" {
+	if p := desk.Progress(desk.Look(), now); p.Busy || p.Output == "" {
 		t.Errorf("Progress of a run that last wrote exactly Silence ago and has no final line: %+v; want not busy, with its output", p)
 	}
 	answer(now.Add(-time.Minute))
@@ -517,7 +517,7 @@ func TestProgressReportsUpdateRunState(t *testing.T) {
 	if err := desk.UpdateNow(); err != nil {
 		t.Fatal(err)
 	}
-	if p := desk.Progress(now); !p.Busy || !p.Starting || p.Output != "" {
+	if p := desk.Progress(desk.Look(), now); !p.Busy || !p.Starting || p.Output != "" {
 		t.Errorf("Progress after UpdateNow, with the output of the previous run still in the file: %+v; want busy, starting and no output", p)
 	}
 }

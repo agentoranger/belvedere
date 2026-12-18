@@ -531,10 +531,21 @@ func (d *Desk) stored() (Request, error) {
 	return request, nil
 }
 
+// State is the request and the root job's status, read once each, so that
+// everything a page shows comes from one reading of the two files.
+type State struct {
+	Request Request
+	Status  Status
+}
+
+// Look reads the request and the status.
+func (d *Desk) Look() State {
+	return State{Request: d.Request(), Status: d.Status()}
+}
+
 // Waiting reports whether root has not yet answered the current request.
-func (d *Desk) Waiting() bool {
-	request := d.Request()
-	return request.Serial > 0 && d.Status().Serial < request.Serial
+func (s State) Waiting() bool {
+	return s.Request.Serial > 0 && s.Status.Serial < s.Request.Serial
 }
 
 // change applies edit to the request and stores it under the next serial.
@@ -685,10 +696,11 @@ type Progress struct {
 	Starting bool
 }
 
-// Progress reads the run's output and reports whether a run is in progress.
-func (d *Desk) Progress(now time.Time) Progress {
+// Progress reads the run's output and reports whether a run is in progress
+// in the state the caller read.
+func (d *Desk) Progress(state State, now time.Time) Progress {
 	var p Progress
-	request, status := d.Request(), d.Status()
+	request, status := state.Request, state.Status
 	// A run was requested, and the root job has not processed the request.
 	p.Busy = request.UpdateNow > status.Serial || request.Check > status.Serial
 	// A run started a moment ago may not have begun its output yet.

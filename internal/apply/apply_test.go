@@ -211,7 +211,7 @@ func TestWebSettingsAppliedOnceAndRolledBackOnFailure(t *testing.T) {
 	if b.config() != clean.Caddyfile() || !strings.Contains(b.read(b.paths.Options), "caddy_opts=\"--config "+filepath.Join(b.paths.Web, configFile)+" --adapter caddyfile\"") {
 		t.Error("the Caddyfile does not match the saved web settings, or the options file for Caddy does not name it")
 	}
-	if status := b.desk.Status(); status.Serial != 1 || status.Problem != "" || b.desk.Waiting() {
+	if status := b.desk.Status(); status.Serial != 1 || status.Problem != "" || b.desk.Look().Waiting() {
 		t.Errorf("status after applying web settings: %+v, want serial 1, no problem and no request waiting", status)
 	}
 	if ran := b.run(noon.Add(2 * time.Minute)); ran != "" {
@@ -721,7 +721,7 @@ func TestWatchRunsAgainOnNewRequest(t *testing.T) {
 	if ran := strings.Join(b.ran, "\n"); ran != "caddy version\nstarted visitor-update --now\ncaddy version" {
 		t.Errorf("Watch ran %q; want two runs, one at the start and one for the Update now request", ran)
 	}
-	if status := b.desk.Status(); status.Serial != b.desk.Request().Serial || b.desk.Waiting() {
+	if status := b.desk.Status(); status.Serial != b.desk.Request().Serial || b.desk.Look().Waiting() {
 		t.Errorf("status after Watch: %+v, want the serial of the request and no request waiting", status)
 	}
 }

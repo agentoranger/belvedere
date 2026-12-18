@@ -52,9 +52,9 @@ type answer struct {
 	Caddy   string
 }
 
-func (h *Handler) answer() answer {
-	status := h.system.Status()
-	a := answer{Never: status.At.IsZero(), Waiting: h.system.Waiting(), Caddy: status.Caddy}
+func (h *Handler) answer(state system.State) answer {
+	status := state.Status
+	a := answer{Never: status.At.IsZero(), Waiting: state.Waiting(), Caddy: status.Caddy}
 	if !a.Waiting {
 		a.Problem = status.Problem
 	}
@@ -100,18 +100,21 @@ type webPage struct {
 	Answer answer
 }
 
-func (h *Handler) webData(r *http.Request, w system.Web) webPage {
+// webData builds the page for the settings w, which are the stored ones or
+// the ones a form sent.
+func (h *Handler) webData(r *http.Request, state system.State, w system.Web) webPage {
 	return webPage{
 		Web: w, Groups: choices(system.Groups, w.Groups), Suites: choices(system.Suites, w.Suites),
 		Compress: choices(system.Encodings, w.Compress), Names: strings.Join(w.Names, "\n"),
-		Here: hostOf(r), Answer: h.answer(),
+		Here: hostOf(r), Answer: h.answer(state),
 	}
 }
 
 func (p webPage) reload() int { return p.Answer.reload() }
 
 func (h *Handler) webPage(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.render(w, r, "web", user, h.webData(r, h.system.Request().Web))
+	state := h.system.Look()
+	h.render(w, r, "web", user, h.webData(r, state, state.Request.Web))
 }
 
 func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -124,7 +127,7 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 		wanted = system.Defaults().Web
 	}
 	refuse := func(problem string) {
-		h.reject(w, r, "web", user, h.webData(r, wanted), problem)
+		h.reject(w, r, "web", user, h.webData(r, h.system.Look(), wanted), problem)
 	}
 	clean, err := wanted.Clean()
 	if problem, ok := wordsOf[certs.Problem](err); ok {
@@ -162,7 +165,7 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 			said += "\nThe certificate does not cover " + strings.Join(bare, ", ") + ". Browsers display a security warning for these hostnames."
 		}
 	}
-	h.reply(w, r, http.StatusOK, "web", user, h.webData(r, clean), said)
+	h.reply(w, r, http.StatusOK, "web", user, h.webData(r, h.system.Look(), clean), said)
 }
 
 // The TLS Certificate page.
@@ -192,8 +195,9 @@ func (p certificatePage) reload() int { return p.Answer.reload() }
 
 func (h *Handler) certificateData(r *http.Request) certificatePage {
 	now := h.settings.Get()
-	page := certificatePage{Here: hostOf(r), Answer: h.answer(), Organization: now.Organization}
-	names := h.system.Request().Web.Names
+	state := h.system.Look()
+	page := certificatePage{Here: hostOf(r), Answer: h.answer(state), Organization: now.Organization}
+	names := state.Request.Web.Names
 	if !slices.Contains(names, page.Here) {
 		names = append(slices.Clone(names), page.Here)
 	}
@@ -420,12 +424,53 @@ func minutesWords(minutes int) string {
 	return fmt.Sprintf("%d minutes", minutes)
 }
 
-func (h *Handler) updatesData(updates system.Updates) updatesPage {
-	status := h.system.Status()
-	// The schedule uses the container's time zone, which the root job
-	// reports.
+// hours are the labels of the schedule's 24 hours.
+var hours = func() (labels [24]string) {
+	for hour := range labels {
+		labels[hour] = time.Date(2000, 1, 1, hour, 0, 0, 0, time.UTC).Format("3:04 PM")
+	}
+	return labels
+}()
+
+// namedZone is a loaded time zone and the name it was loaded by.
+type namedZone struct {
+	name string
+	zone *time.Location
+}
+
+// containerZone returns the container's time zone, which the root job
+// reports by name, and false while it reports none that can be loaded.
+// Loading a zone reads and parses its file, and the Updates page asks every
+// second while a run is in progress, so the loaded zone is kept until the
+// root job reports another name.
+func (h *Handler) containerZone(name string) (*time.Location, bool) {
+	if name == "" || name == "Local" {
+		return nil, false
+	}
+	if kept := h.container.Load(); kept != nil && kept.name == name {
+		return kept.zone, true
+	}
+	zone, err := time.LoadLocation(name)
+	if err != nil {
+		return nil, false
+	}
+	h.container.Store(&namedZone{name: name, zone: zone})
+	return zone, true
+}
+
+// updatesNow builds the Updates page for the stored schedule.
+func (h *Handler) updatesNow() updatesPage {
+	state := h.system.Look()
+	return h.updatesData(state, state.Request.Updates)
+}
+
+// updatesData builds the page for the schedule updates, which is the
+// stored one or the one a form sent.
+func (h *Handler) updatesData(state system.State, updates system.Updates) updatesPage {
+	status := state.Status
+	// The schedule uses the container's time zone.
 	zone := h.settings.Get().Zone()
-	if named, err := time.LoadLocation(status.Zone); err == nil && status.Zone != "" && status.Zone != "Local" {
+	if named, ok := h.containerZone(status.Zone); ok {
 		zone = named
 	}
 	// Notes that cannot be read raise the update alert, and the page shows
@@ -433,10 +478,10 @@ func (h *Handler) updatesData(updates system.Updates) updatesPage {
 	notes, _ := h.system.UpdateNotes()
 	page := updatesPage{
 		Version: h.version, Updates: updates, Days: choices(system.Days, updates.Days), Zone: zone.String(),
-		Notes: notes, Answer: h.answer(),
+		Notes: notes, Answer: h.answer(state),
 	}
-	for value := range 24 {
-		page.Hours = append(page.Hours, numberChoice{Value: value, Label: time.Date(2000, 1, 1, value, 0, 0, 0, time.UTC).Format("3:04 PM"), On: value == updates.Hour})
+	for value, label := range hours {
+		page.Hours = append(page.Hours, numberChoice{Value: value, Label: label, On: value == updates.Hour})
 	}
 	// A release's page on GitHub holds its section of the changelog.
 	if tag, _, _ := strings.Cut(h.version, "-"); status.Repository != "" && strings.HasPrefix(tag, "v") {
@@ -458,7 +503,7 @@ func (h *Handler) updatesData(updates system.Updates) updatesPage {
 	if !status.Started.IsZero() {
 		page.Started = status.Started.In(zone).Format(timeLayout)
 	}
-	progress := h.system.Progress(h.now())
+	progress := h.system.Progress(state, h.now())
 	page.Output, page.Busy, page.Starting = progress.Output, progress.Busy, progress.Starting
 	page.Failed = slices.Contains(page.Notes, web.UpdateFailed)
 	// The alert codes are for the service, not for people.
@@ -482,14 +527,14 @@ func (p updatesPage) reload() int {
 }
 
 func (h *Handler) updatesPage(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.render(w, r, "updates", user, h.updatesData(h.system.Request().Updates))
+	h.render(w, r, "updates", user, h.updatesNow())
 }
 
 func (h *Handler) saveUpdates(w http.ResponseWriter, r *http.Request, user store.User) {
 	wanted := system.Updates{Automatic: r.PostForm.Get("automatic") == "on", Hour: number(r, "hour"), Delay: number(r, "delay"), Days: r.PostForm["day"]}
 	err := h.system.SaveUpdates(wanted)
 	if problem, ok := wordsOf[certs.Problem](err); ok {
-		h.reject(w, r, "updates", user, h.updatesData(wanted), problem)
+		h.reject(w, r, "updates", user, h.updatesData(h.system.Look(), wanted), problem)
 		return
 	}
 	if err != nil {
@@ -501,7 +546,7 @@ func (h *Handler) saveUpdates(w http.ResponseWriter, r *http.Request, user store
 	if !wanted.Automatic {
 		said = "Successfully disabled automatic updates. No updates are installed, including security updates, until Update now is selected."
 	}
-	h.reply(w, r, http.StatusOK, "updates", user, h.updatesData(h.system.Request().Updates), said)
+	h.reply(w, r, http.StatusOK, "updates", user, h.updatesNow(), said)
 }
 
 // updateNow requests an update run, and checkForUpdates requests a check
@@ -519,7 +564,7 @@ func (h *Handler) checkForUpdates(w http.ResponseWriter, r *http.Request, user s
 
 func (h *Handler) startRun(w http.ResponseWriter, r *http.Request, user store.User, ask func() error, what, said string) {
 	code := http.StatusOK
-	if h.system.Progress(h.now()).Busy {
+	if h.system.Progress(h.system.Look(), h.now()).Busy {
 		code, said = http.StatusConflict, "An update or update check is already in progress."
 	} else if err := ask(); errors.Is(err, system.ErrNewer) {
 		code, said = http.StatusConflict, err.Error()
@@ -529,7 +574,7 @@ func (h *Handler) startRun(w http.ResponseWriter, r *http.Request, user store.Us
 	} else {
 		changed(r, what)
 	}
-	h.respond(w, r, code, "updates", user, h.updatesData(h.system.Request().Updates), said)
+	h.respond(w, r, code, "updates", user, h.updatesNow(), said)
 }
 
 // The Database page.

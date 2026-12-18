@@ -158,6 +158,8 @@ type Handler struct {
 	// faulty names the directories whose last sync failed, as the alert
 	// text names them.
 	faulty atomic.Value
+	// container is the container's time zone as last loaded (containerZone).
+	container atomic.Pointer[namedZone]
 	// byName and byAddress rate-limit password sign-ins. byAddress also
 	// counts the Entra ID sign-ins whose code is redeemed.
 	byName, byAddress *web.Limiter
