@@ -464,7 +464,9 @@ story_day() {
   # root accepts an offer.
   # The root job takes an offer only together with a request that it has
   # not answered, so each offer is announced as the service announces one:
-  # the request gets the next serial after the offer is written.
+  # the request gets the next serial after the offer is written. The text
+  # is for the kiosk's shell, so nothing in it is expanded here.
+  # shellcheck disable=SC2016
   announce='awk "/\"serial\":/ { sub(/[0-9]+/, \$2 + 1) } { print }" request.json >request.json.new'
   announce="$announce && mv request.json.new request.json"
   for offer in 'echo not-a-certificate >offer.pem' 'ln -s /etc/shadow offer.pem' 'mkfifo offer.pem'; do
