@@ -400,7 +400,6 @@ story_updates() {
   in_kiosk 'grep -qx update_failed /var/lib/visitor-update/status' || fail 'the status file does not contain the alert update_failed'
   in_kiosk 'grep -q "^v0\.2\.0 go" /var/lib/visitor-update/failed' || fail 'v0.2.0 is not recorded as failed'
   in_kiosk "ls $releases" | grep -q -e '^v0\.2\.0' -e '^v0\.3\.0' && fail 'the failed release v0.2.0 or the release v0.3.0, which is not on main, is installed'
-  play health v0.1.0 update_failed
 
   step 'the next update run skips the failed release, and the alert stays raised'
   in_kiosk "$update --now" || fail 'an update run with nothing to install failed'
@@ -418,16 +417,25 @@ story_updates() {
   in_kiosk "$update --check" || fail 'an update check (--check) with nothing to install failed'
   [ "$(said | sed -e 's/^Checking for package upgrades$/Upgrading system packages/' -e 's/^Update check completed$/Update failed/')" = "$ran" ] ||
     fail 'an update check (--check) and an update run with nothing to install logged different steps'
-  play health v0.1.0 update_failed
-
-  step 'the fixed release is installed from the Updates page, and the alert clears'
+  # The fixed release is published before the wait for the alert, which the
+  # service raises up to a minute after the run that failed. This kiosk
+  # installs nothing by itself, so it stays on v0.1.0 through the wait.
   in_builder fixed v0.2.1
   # From here on the repository does not change, and the release at its head
   # starts: the two kiosks that are built from it now wait for this mark.
   mark fixed
+  play health v0.1.0 update_failed
+
+  step 'the fixed release is installed from the Updates page, and the alert clears'
   root_answers || fail 'the root job wrote no result on the first kiosk in 90 seconds'
   play update v0.2.1
-  play health v0.2.1 none
+  # The run writes its outcome as it ends, a moment after the page shows the
+  # new release, so this also waits for the end of the run, which removes
+  # release folders until then. The service reads the outcome up to a minute
+  # later. The rebuild below fits into that minute, and the status route is
+  # asked after it.
+  kiosk_until 20 '! grep -qx update_failed /var/lib/visitor-update/status' ||
+    fail 'the status file still contains the alert update_failed 20 seconds after the fixed release was installed'
   in_kiosk "ls $releases" | grep -q '^v0\.1\.0' || fail 'the previous release, v0.1.0, was not kept'
 
   step 'a different Go version rebuilds the running release'
@@ -448,6 +456,7 @@ story_updates() {
   *) fail "the release folder's name does not end with the microarchitecture level its binary was built for ($built_for)" ;;
   esac
   measure built_for "$built_for"
+  # The service no longer reports the alert of the release that failed.
   play health v0.2.1 none
 
   step 'inspect the kiosk from inside after a rollback, an update and a rebuild'
@@ -712,25 +721,28 @@ rm -rf "$run"
 mkdir -p "$run"
 [ "$keep" != --keep ] || : >"$run/kept"
 
-step 'prepare the builder: it simulates GitHub, the PKI, Entra ID and the users'
+step 'send the working tree to the builder'
 builder=$(lab_builder)
 template=$(lab_alpine_template "$builder")
-# The builder gets the tree of the previous release beside the working tree,
-# which lab_builder has put in /src.
-(cd "$LAB_ROOT" && git archive "$previous") |
-  lab_ssh "$builder" 'rm -rf /srv/previous && mkdir -p /srv/previous && tar -xf - -C /srv/previous'
-in_builder prepare "$builder" /srv/previous
-lab_ssh "$builder" "printf '%s' $(quote "$smb_password") >/srv/e2e/state/smb-password"
 
 # The containers are requested one after another and created in parallel
-# (lab_make). The first kiosk has twice the memory the guide suggests, to
-# show what a build needs. The others have the guide's size.
+# (lab_make), while the builder is prepared: creating a container needs
+# nothing from the builder. The first kiosk has twice the memory the guide
+# suggests, to show what a build needs. The others have the guide's size.
 step 'request five containers: the backup target and four kiosks'
 make target target 512 2 1
 make kiosk updates 2048 4 2
 make kiosk day 1024 4 2
 make kiosk restore 1024 4 2
 make kiosk bare 1024 4 2
+
+step 'prepare the builder: it simulates GitHub, the PKI, Entra ID and the users'
+# The builder gets the tree of the previous release beside the working tree,
+# which lab_builder has put in /src.
+(cd "$LAB_ROOT" && git archive "$previous") |
+  lab_ssh "$builder" 'rm -rf /srv/previous && mkdir -p /srv/previous && tar -xf - -C /srv/previous'
+in_builder prepare "$builder" /srv/previous
+lab_ssh "$builder" "printf '%s' $(quote "$smb_password") >/srv/e2e/state/smb-password"
 
 step 'run the stories in parallel'
 for name in $stories; do
