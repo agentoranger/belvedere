@@ -15,7 +15,7 @@ set -eu
 
 lab_init
 address=$(lab_builder)
-lab_ssh "$address" "cd /src && find . -type f | sort >/tmp/before && touch /tmp/marker && sleep 1 && go $(quote "$@")"
+lab_ssh "$address" "cd /src && find . -type f | sort >/tmp/before && touch /tmp/marker && go $(quote "$@")"
 
 # Files the command removed are removed here, and files it wrote are copied
 # here.
