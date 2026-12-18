@@ -81,7 +81,15 @@ func (e *encoder) optInteger(n int64) {
 }
 
 func (e *encoder) time(t time.Time) {
-	e.text(t.UTC().Truncate(time.Second).Format(time.RFC3339))
+	e.text(FormatTime(t))
+}
+
+// FormatTime returns a time as the record holds it, in the canonical
+// serialization and in the database alike: RFC 3339 in UTC, to the second.
+// Because the two are one text, the hash of an event covers the time exactly
+// as its row stores it.
+func FormatTime(t time.Time) string {
+	return t.UTC().Truncate(time.Second).Format(time.RFC3339)
 }
 
 func (e *encoder) boolean(b bool) {

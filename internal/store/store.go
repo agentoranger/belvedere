@@ -29,6 +29,7 @@ import (
 
 	_ "modernc.org/sqlite" // the SQLite driver, pure Go
 
+	"github.com/agentoranger/belvedere/internal/visit"
 	"github.com/agentoranger/belvedere/migrations"
 )
 
@@ -258,10 +259,12 @@ func (m migration) apply(ctx context.Context, db *sql.DB) error {
 }
 
 // Times are stored as RFC 3339 text in UTC, truncated to the second. Text in
-// this single format sorts in time order, and the queries rely on that.
+// this single format sorts in time order, and the queries rely on that. It
+// is the format of the canonical serialization, so that an event's hash
+// covers the text of its time.
 
 func formatTime(t time.Time) string {
-	return t.UTC().Truncate(time.Second).Format(time.RFC3339)
+	return visit.FormatTime(t)
 }
 
 func parseTime(s string) (time.Time, error) {

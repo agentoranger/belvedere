@@ -174,6 +174,10 @@ func TestStageRestoreRejectsInvalidUploads(t *testing.T) {
 		{"event with an unparseable time", func(t *testing.T, path string) {
 			past(t, path, "event_no_update", "UPDATE event SET at = 'never' WHERE seq = 1")
 		}, "failed verification (Failed to read the visit log to the end"},
+		// The same instant as t0, so the event's hash still matches.
+		{"event whose time was rewritten with another offset", func(t *testing.T, path string) {
+			past(t, path, "event_no_update", "UPDATE event SET at = '2026-12-10T16:00:00+01:00' WHERE seq = 1")
+		}, "failed verification (Visit log: event 1: the time is not in the form it was written in"},
 		{"event edited", func(t *testing.T, path string) {
 			past(t, path, "event_no_update", "UPDATE event SET site = 'STL' WHERE seq = 1")
 		}, "failed verification (Visit log: hash chain broken: event 1 was modified after it was written"},

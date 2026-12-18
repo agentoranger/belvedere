@@ -496,6 +496,16 @@ func TestVerifyDetectsForcedEdits(t *testing.T) {
 			"Failed to read the visit log to the end",
 		},
 		{
+			"event whose time was rewritten with another offset",
+			[]string{"DROP TRIGGER event_no_update", "UPDATE event SET at = '2026-12-10T16:00:00+01:00' WHERE seq = 2"},
+			"event 2: the time is not in the form it was written in",
+		},
+		{
+			"event whose time was rewritten with a fraction of a second",
+			[]string{"DROP TRIGGER event_no_update", "UPDATE event SET at = '2026-12-10T15:00:00.000Z' WHERE seq = 2"},
+			"event 2: the time is not in the form it was written in",
+		},
+		{
 			"detail row with an invalid salt",
 			[]string{"DROP TRIGGER visitor_detail_no_update", "UPDATE visitor_detail SET salt = 'salt' WHERE visit_id = '" + id(1) + "'"},
 			"Failed to read the visit log to the end",
@@ -531,6 +541,38 @@ func TestVerifyDetectsForcedEdits(t *testing.T) {
 				t.Errorf("Verify after the edit: problems %v, want a problem that contains %q", report.Problems, tt.want)
 			}
 		})
+	}
+}
+
+// Verify compares a row with the form the service writes it in, so that form
+// must be the one every release has written. The rows here are the golden
+// vectors of internal/visit, typed out as text and not written through this
+// package: their hashes were computed outside the code, and they never
+// change. A record of such rows is intact.
+func TestVerifyAcceptsRowsAsEveryReleaseWroteThem(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	const (
+		visitID = "3f2b8c1e-5d4a-4f6b-9a7c-0123456789ab"
+		digest  = "0807904d887469c0c68ea6c00a0fe676907e56dd33a8b7f37f57770cfbda9a6f"
+		first   = "239b62a5f70f3dcd03204c7cf54f4a9457a913d0ae2f348c2471966171198ec5"
+		second  = "0cf0296395b3f266a0990c5742dfd837b878510aefab2f606c670ba185d9667c"
+		columns = "seq, visit_id, type, site, kiosk_id, at, nda_version_id, detail_digest, replaced_head, prev_hash, row_hash"
+	)
+	edit(t, "file:"+s.path,
+		`INSERT INTO visitor_detail (visit_id, salt, name, company, email, host, purpose, us_person)
+			VALUES ('`+visitID+`', '000102030405060708090a0b0c0d0e0f', 'Jane Doe', 'Acme', NULL, 'Sam Host', 'Meeting', 1)`,
+		`INSERT INTO event (`+columns+`) VALUES (1, '`+visitID+`', 'check_in', 'NYC', 2, '2026-12-10T15:04:05Z', 3,
+			'`+digest+`', NULL, '`+visit.GenesisHash+`', '`+first+`')`,
+		`INSERT INTO event (`+columns+`) VALUES (2, NULL, 'reset', NULL, NULL, '2027-01-02T03:04:05Z', NULL,
+			NULL, '`+first+`', '`+first+`', '`+second+`')`)
+	report, err := s.Verify(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (Head{Seq: 2, Hash: second}); !report.OK() || report.Events != 2 || report.Head != want {
+		t.Errorf("Verify of the golden rows: problems %v, %d events, head %+v, want no problems, 2 events and head %+v",
+			report.Problems, report.Events, report.Head, want)
 	}
 }
 

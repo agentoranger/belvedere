@@ -29,15 +29,26 @@ type scanner interface {
 }
 
 func scanEvent(row scanner) (visit.Event, error) {
+	ev, _, err := readEvent(row)
+	return ev, err
+}
+
+// readEvent reads an event and, for Verify, says what its row does not hold
+// in the form appendEvent writes it in, or nothing. The hash of an event is
+// computed from the values, so it is the same for every text of one instant,
+// whatever its offset or its fraction of a second. The queries compare the
+// text: a time rewritten in another form passes the hash and moves the visit
+// to another day in the check-out list, the midnight close, the purge and
+// a search by date.
+func readEvent(row scanner) (ev visit.Event, odd string, err error) {
 	var (
-		ev                          visit.Event
 		visitID, site, digest, head sql.NullString
 		kioskID, ndaVersion         sql.NullInt64
 		kind, at                    string
 	)
 	if err := row.Scan(&ev.Seq, &visitID, &kind, &site, &kioskID, &at, &ndaVersion,
 		&digest, &head, &ev.PrevHash, &ev.RowHash); err != nil {
-		return visit.Event{}, err
+		return visit.Event{}, "", err
 	}
 	ev.VisitID = visitID.String
 	ev.Type = visit.EventType(kind)
@@ -46,12 +57,13 @@ func scanEvent(row scanner) (visit.Event, error) {
 	ev.NDAVersion = ndaVersion.Int64
 	ev.DetailDigest = digest.String
 	ev.ReplacedHead = head.String
-	when, err := parseTime(at)
-	if err != nil {
-		return visit.Event{}, fmt.Errorf("event %d: %w", ev.Seq, err)
+	if ev.At, err = parseTime(at); err != nil {
+		return visit.Event{}, "", fmt.Errorf("event %d: %w", ev.Seq, err)
 	}
-	ev.At = when
-	return ev, nil
+	if at != formatTime(ev.At) {
+		odd = "the time is not in the form it was written in"
+	}
+	return ev, odd, nil
 }
 
 // headIn reads the chain's head, from the read pool or inside a transaction.
@@ -179,12 +191,15 @@ func walk(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 	}
 	defer rows.Close()
 	for rows.Next() {
-		ev, err := scanEvent(rows)
+		ev, odd, err := readEvent(rows)
 		if err != nil {
 			return report, err
 		}
 		if err := visit.CheckLink(report.Head.Seq, report.Head.Hash, ev); err != nil {
 			report.problem("Visit log: %v", err)
+		}
+		if odd != "" {
+			report.problem("Visit log: event %d: %s", ev.Seq, odd)
 		}
 		report.Head = Head{Seq: ev.Seq, Hash: ev.RowHash}
 		report.Events++
