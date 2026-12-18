@@ -152,18 +152,26 @@ type state struct {
 
 // The timings of the root job. span is how long one start watches for
 // requests, tick is the polling interval, and patience is the timeout of one
-// run. A run that fails restores the previous state and restarts the web
-// server with it, under a separate timeout (rollback). limit is when the
-// process kills itself, because a hung run would keep holding the update
-// run's lock. limit is later than the latest moment at which a run that
-// started in the last second of the watch could still be restoring.
+// run.
 const (
 	span     = 57 * time.Second
 	tick     = time.Second
 	patience = 4 * time.Minute
-	rollback = time.Minute
-	limit    = span + patience + rollback + 30*time.Second
 )
+
+// rollback is the timeout under which a run that failed restarts the web
+// server with the restored files. It is separate from the run's, which may
+// be what expired, and a variable only because a test shortens it.
+var rollback = time.Minute
+
+// limit returns when a process that watches for span, with runs of patience,
+// ends itself, because a hung run would keep holding the update run's lock.
+// It is later than the latest moment at which a run that started in the
+// last tick of the watch can still be restoring: ending the process there
+// would leave the web server's files partly restored.
+func limit(span, patience time.Duration) time.Duration {
+	return span + patience + rollback + rollback/2
+}
 
 // Main is the root job: `visitor system`, as cron starts it, and
 // `visitor system watch`, the process that takes the minute. args are the
@@ -187,10 +195,10 @@ func job(args []string, p Paths, tools toolset) error {
 	if len(args) == 2 {
 		return tools.Start(args[0], "system", "watch")
 	}
-	// The process has its own time limit, not only its programs: a run that
-	// hangs would keep the update run's lock.
-	time.AfterFunc(limit, func() {
-		fmt.Fprintln(os.Stderr, "visitor system: gave up after", limit)
+	// The process has its own time limit, not only its programs.
+	end := limit(span, patience)
+	time.AfterFunc(end, func() {
+		fmt.Fprintln(os.Stderr, "visitor system: gave up after", end)
 		os.Exit(1)
 	})
 	return watch(context.Background(), p, tools, span, tick, patience)
