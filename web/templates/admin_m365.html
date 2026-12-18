@@ -15,7 +15,7 @@
   <label>Directory (tenant) ID <input name="tenant" value="{{.Tenant}}" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false"></label>
   <label>Application (client) ID <input name="client" value="{{.ClientID}}" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false"></label>
   <fieldset class="other">
-    <legend>Custom Endpoints</legend>
+    <legend>Custom Endpoints <span class="tag idle">Off</span></legend>
     <label>Sign-in endpoint <input name="login" value="{{.Login}}" maxlength="255" placeholder="https://login.example.com" autocomplete="off" spellcheck="false"></label>
     <label>Microsoft Graph endpoint <input name="graph" value="{{.Graph}}" maxlength="255" placeholder="https://graph.example.com" autocomplete="off" spellcheck="false"></label>
     <label>Teams endpoint (optional) <input name="teams" value="{{.Teams}}" maxlength="255" placeholder="https://teams.example.com" autocomplete="off" spellcheck="false"></label>

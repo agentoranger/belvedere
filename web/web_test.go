@@ -464,3 +464,69 @@ func TestRowsOfButtonsAreBuiltOneWay(t *testing.T) {
 		t.Error("static/admin.css does not lay out .actions and .save in one rule, so a Save bar and a row of buttons can differ")
 	}
 }
+
+// A declaration is one property of a stylesheet with its value, and the
+// selectors of the rules it lies in, outermost first.
+type declaration struct {
+	within, property, value string
+}
+
+// declarations reads a stylesheet as its declarations, so that a rule about
+// a property can also say where the property may appear.
+func declarations(t *testing.T, name string) []declaration {
+	t.Helper()
+	raw, err := Files.ReadFile("static/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheet := regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(string(raw), "")
+	var (
+		found  []declaration
+		within []string
+		start  int
+	)
+	for i, char := range sheet {
+		if char != '{' && char != '}' && char != ';' {
+			continue
+		}
+		text := strings.TrimSpace(sheet[start:i])
+		start = i + 1
+		if char == '{' {
+			within = append(within, text)
+			continue
+		}
+		if property, value, ok := strings.Cut(text, ":"); ok {
+			found = append(found, declaration{strings.Join(within, " | "), strings.TrimSpace(property), strings.TrimSpace(value)})
+		}
+		if char == '}' {
+			within = within[:len(within)-1]
+		}
+	}
+	if len(found) < 100 {
+		t.Fatalf("found %d declarations in static/%s, want at least 100: the test no longer reads the stylesheet", len(found), name)
+	}
+	return found
+}
+
+// Nothing a person reads is dimmed: text drawn at part of its opacity falls
+// under the contrast the theme mixes its colors for. Opacity marks only what
+// cannot be used: a disabled control, and the buttons of a form whose
+// request is under way. A value of 1 dims nothing.
+func TestStylesheetsDimOnlyWhatCannotBeUsed(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"admin.css", "kiosk.css"} {
+		dimmed := 0
+		for _, d := range declarations(t, name) {
+			if d.property != "opacity" || d.value == "1" {
+				continue
+			}
+			dimmed++
+			if !strings.Contains(d.within, ":disabled") && !strings.Contains(d.within, "[aria-busy]") && !strings.Contains(d.within, "[inert]") {
+				t.Errorf("static/%s sets opacity: %s in %s, want it only on a disabled control or a form whose request is under way", name, d.value, d.within)
+			}
+		}
+		if dimmed == 0 {
+			t.Errorf("static/%s dims nothing, want at least its disabled buttons: the test no longer finds the property", name)
+		}
+	}
+}

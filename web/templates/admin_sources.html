@@ -15,7 +15,7 @@
   </section>
 
   <section class="card stack wide switched">
-  <h2>Microsoft Entra ID</h2>
+  <h2>Microsoft Entra ID <span class="tag idle">Off</span></h2>
   <label class="choice"><input type="checkbox" name="oidc_on"{{if .OIDC.On}} checked{{end}}> Enable Sign in with Microsoft</label>
   {{if not .Registered}}<p class="notice">Configure the app registration on the <a href="/admin/m365">Microsoft 365</a> page first.</p>
   {{else if not .Returns}}<p class="notice">Configure the public address on the <a href="/admin/settings">Settings</a> page first.</p>{{end}}
@@ -32,7 +32,7 @@
   </section>
 
   <section class="card stack wide switched">
-  <h2>Active Directory</h2>
+  <h2>Active Directory <span class="tag idle">Off</span></h2>
   <label class="choice"><input type="checkbox" name="ldap_on"{{if .LDAP.On}} checked{{end}}> Enable Active Directory sign-in</label>
   <label>Hostname <input name="ldap_host" value="{{.LDAP.Host}}" maxlength="253" placeholder="dc1.example.com" autocomplete="off" spellcheck="false"></label>
   <p class="note">Must match the server's TLS certificate.</p>
