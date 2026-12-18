@@ -224,8 +224,8 @@ const (
 //
 // span, tick and patience are Span, Tick and Patience, or a test's values.
 // Only one process watches at a time: a start that finds another still
-// running, for example during a slow web server change, waits briefly for
-// it and then leaves the minute to it.
+// running, for example during a slow web server change, waits five ticks
+// for it and then leaves the minute to it.
 func Watch(ctx context.Context, p Paths, tools Tools, span, tick, patience time.Duration) error {
 	only, err := os.OpenFile(p.Watch, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -234,7 +234,7 @@ func Watch(ctx context.Context, p Paths, tools Tools, span, tick, patience time.
 	defer only.Close()
 	start := time.Now()
 	for lockFile(only) != nil {
-		if time.Since(start) > 5*time.Second {
+		if time.Since(start) > 5*tick {
 			return nil
 		}
 		time.Sleep(tick)

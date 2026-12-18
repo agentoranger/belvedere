@@ -726,6 +726,62 @@ func TestWatchRunsAgainOnNewRequest(t *testing.T) {
 	}
 }
 
+// Only one process watches at a time, or two would change the web server
+// in the same minute. A start that finds another watcher waits five ticks
+// for it. It then leaves the minute to the other and runs nothing.
+func TestWatchLeavesMinuteToWatcherThatIsStillRunning(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	other, err := os.OpenFile(b.paths.Watch, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if err := lockFile(other); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if err := Watch(context.Background(), b.paths, b.tools(), time.Minute, 10*time.Millisecond, time.Minute); err != nil {
+		t.Errorf("Watch beside a running watcher returned the error %v, want none", err)
+	}
+	if waited := time.Since(start); waited < 50*time.Millisecond || waited > 3*time.Second {
+		t.Errorf("Watch waited %v for the running watcher, want five ticks of 10 ms", waited)
+	}
+	if b.ran != nil {
+		t.Errorf("Watch beside a running watcher ran %q, want no program", b.ran)
+	}
+}
+
+// A start that finds another watcher takes the minute over when the other
+// ends within the wait, or a slow change that ended a moment after the
+// minute began would leave that minute without a watcher.
+func TestWatchTakesOverFromWatcherThatEndsWithinWait(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	other, err := os.OpenFile(b.paths.Watch, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lockFile(other); err != nil {
+		t.Fatal(err)
+	}
+	// The wait is five ticks, which is one second here, and the span ends
+	// the watch after its first run.
+	tick := 200 * time.Millisecond
+	done := make(chan error, 1)
+	go func() {
+		done <- Watch(context.Background(), b.paths, b.tools(), tick, tick, time.Minute)
+	}()
+	time.Sleep(tick)
+	other.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if ran := strings.Join(b.ran, "\n"); ran != "caddy version" {
+		t.Errorf("Watch after the other watcher ended ran %q, want one run, which asks the web server for its version", ran)
+	}
+}
+
 // The web server's version is asked of its program once and kept for the
 // runs that follow. It is asked again when the program was replaced, as a
 // package upgrade does, and in the run after one in which it did not
