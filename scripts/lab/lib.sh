@@ -143,6 +143,9 @@ json_field() {
 # wait_task UPID: waits for a Proxmox task and fails unless it ended OK.
 wait_task() {
   task=$(printf '%s' "$1" | sed 's/:/%3A/g; s/@/%40/g')
+  # Every loop of the harness that waits counts in this one variable, which
+  # a shell function cannot keep to itself. So none of them calls another
+  # inside its loop.
   tries=0
   while [ "$tries" -lt 300 ]; do
     status=$(api GET "/nodes/$LAB_NODE/tasks/$task/status") || die "cannot read task $1"
@@ -358,6 +361,14 @@ lab_ssh() {
     "root@$ssh_address" "$@"
 }
 
+# quote ARGUMENTS: prints the arguments as one string that a remote shell
+# parses back into the same arguments.
+quote() {
+  for argument in "$@"; do
+    printf "'%s' " "$(printf '%s' "$argument" | sed "s/'/'\\\\''/g")"
+  done
+}
+
 # lab_wait_ssh ADDRESS: waits until the container accepts an SSH sign-in.
 lab_wait_ssh() {
   tries=0
@@ -369,72 +380,4 @@ lab_wait_ssh() {
     sleep 2
   done
   die "cannot sign in over SSH at $1"
-}
-
-# lab_pack PATHSPEC...: writes an archive of the working tree as git sees it:
-# tracked files and untracked ones, never ignored ones, so that .env.lab and
-# the harness's key stay on the workstation.
-lab_pack() {
-  (cd "$LAB_ROOT" && git ls-files -co --exclude-standard -z -- "$@" |
-    tar --null --no-recursion --ignore-failed-read --owner=0 --group=0 -T - -cf - 2>/dev/null)
-}
-
-# lab_vendor: prints a name for the content of vendor/ in the working tree,
-# or nothing when git cannot vouch for that content. The name is the hash of
-# git's list of the folder's files and their content. It names the folder
-# itself only while git reports no changed file and no unknown file in it.
-lab_vendor() {
-  (
-    cd "$LAB_ROOT" || exit 1
-    vendor_changed=$(git status --porcelain --untracked-files=all -- vendor) || exit 1
-    [ -z "$vendor_changed" ] || exit 1
-    vendor_listed=$(git ls-files -s -- vendor) || exit 1
-    [ -n "$vendor_listed" ] || exit 1
-    printf '%s\n' "$vendor_listed" | git hash-object --stdin
-  ) 2>/dev/null || true
-}
-
-# lab_push ADDRESS: replaces /src in the builder with the working tree
-# (lab_pack), and runs builder-setup.sh there in the same session.
-#
-# vendor/ is 97% of the tree and changes only with `go mod vendor`. So the
-# builder keeps one copy of it outside /src, in a folder named after its
-# content (lab_vendor), and a tree whose vendor/ has that name is sent
-# without it: the builder puts its copy in. Everything is sent when the
-# folder has no name, and when the builder has no copy under the name. The
-# copy is independent of /src, so a command that replaces /src in another
-# way leaves it whole, and it is taken from a tree that was sent in full.
-lab_push() {
-  push_kept=/var/cache/lab-vendor
-  push_setup='cd /src && sh scripts/lab/builder-setup.sh'
-  push_name=$(lab_vendor)
-  # The name becomes part of a command, so only a hash is accepted.
-  case $push_name in
-  *[!0-9a-f]*) push_name= ;;
-  esac
-  if [ -n "$push_name" ]; then
-    push_status=0
-    # 200 is the builder's answer that it has no copy under the name. It has
-    # read nothing by then, and no command of the setup ends with 200.
-    lab_pack . ':(exclude)vendor' | lab_ssh "$1" "[ -d $push_kept/$push_name ] || exit 200
-      rm -rf /src && mkdir /src && tar --no-same-owner -xf - -C /src &&
-      cp -a $push_kept/$push_name /src/vendor && $push_setup" >&2 || push_status=$?
-    case $push_status in
-    0) return 0 ;;
-    200) ;;
-    *) return "$push_status" ;;
-    esac
-  fi
-  push_keep=
-  if [ -n "$push_name" ]; then
-    push_keep="rm -rf $push_kept && mkdir -p $push_kept && cp -a /src/vendor $push_kept/$push_name.new &&"
-  fi
-  lab_pack . | lab_ssh "$1" "rm -rf /src && mkdir /src && tar --no-same-owner -xf - -C /src &&
-    $push_keep $push_setup" >&2 || return 1
-  # The copy gets its name only if vendor/ still has it after it was sent: a
-  # file that changed while the tree was packed is in the copy, and not in
-  # the name.
-  if [ -n "$push_name" ] && [ "$(lab_vendor)" = "$push_name" ]; then
-    lab_ssh "$1" "mv $push_kept/$push_name.new $push_kept/$push_name" >&2 || return 1
-  fi
 }
