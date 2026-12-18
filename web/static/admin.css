@@ -263,8 +263,22 @@ main,
   }
 }
 
-.card.risky {
-  border-color: var(--danger-soft);
+/* A card that opens: its title is the control, on one line with the
+   marker. A closed one has no gap under the title. */
+details.card {
+  display: block;
+
+  & > summary {
+    cursor: pointer;
+  }
+
+  & h2 {
+    display: inline;
+  }
+
+  &[open] > summary {
+    margin-block-end: .9rem;
+  }
 }
 
 .columns {
@@ -326,8 +340,9 @@ p.note,
   font-weight: 600;
 }
 
-.alert,
-.notice {
+/* The space under the layout's own notices, above the page. A notice inside
+   the page has the gap of what it lies in. */
+.said > p {
   margin-block-end: .7rem;
 }
 
@@ -408,7 +423,9 @@ input,
 select,
 textarea {
   inline-size: 100%;
-  min-block-size: 2.6rem;
+  /* A fixed height, because a date field's own content is taller than a
+     line of text, and its label would sit higher than its neighbor's. */
+  block-size: 2.6rem;
   padding: .5rem .7rem;
   border: 1px solid var(--edge);
   border-radius: var(--corner-small);
@@ -444,6 +461,8 @@ select {
 }
 
 textarea {
+  block-size: auto;
+  min-block-size: 2.6rem;
   line-height: 1.5;
   resize: vertical;
 }
@@ -453,7 +472,6 @@ input[type="radio"] {
   flex: none;
   inline-size: 1.15rem;
   block-size: 1.15rem;
-  min-block-size: 0;
   margin: .15rem 0 0;
   padding: 0;
   accent-color: var(--accent);
@@ -738,7 +756,8 @@ td form {
 td input,
 td select,
 td button {
-  min-block-size: 2.2rem;
+  block-size: 2.2rem;
+  min-block-size: 0;
   padding-block: .3rem;
 }
 
@@ -1242,7 +1261,7 @@ code.key {
      With a font size under 16 pixels, a phone's browser zooms the page in
      when the field is focused. */
   & input {
-    min-block-size: 3.2rem;
+    block-size: 3.2rem;
     background: var(--surface);
     font-size: max(1rem, 16px);
   }

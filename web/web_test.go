@@ -543,3 +543,31 @@ func TestStaffFieldsHaveAnEdge(t *testing.T) {
 	}
 	t.Error("static/admin.css: the rule for input, select and textarea does not draw their border in var(--edge)")
 }
+
+// A card's title is a heading, also where the card opens and closes: the
+// summary of such a card holds the heading, so the title looks and is
+// announced like every other card's.
+func TestACardThatOpensHasAHeading(t *testing.T) {
+	t.Parallel()
+	pages, err := fs.Glob(Files, "templates/admin_*.html")
+	if err != nil || len(pages) < 20 {
+		t.Fatalf("files that match templates/admin_*.html: %v, error %v, want at least 20", pages, err)
+	}
+	summary := regexp.MustCompile(`<summary>[^\n]*`)
+	found := 0
+	for _, page := range pages {
+		text, err := Files.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range summary.FindAllString(string(text), -1) {
+			found++
+			if !strings.HasPrefix(line, "<summary><h2>") {
+				t.Errorf("%s: the summary %s does not start with an h2, want the card's title as a heading", page, line)
+			}
+		}
+	}
+	if found == 0 {
+		t.Error("found no summary in the staff templates, want at least one: the test no longer recognizes them")
+	}
+}
