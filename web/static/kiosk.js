@@ -381,7 +381,7 @@ setInterval(async () => {
   const { ok, data } = await call('GET', '/healthz');
   if (!ok || !data?.version) return;
   // Another build, or another look: its colors, or the name on Welcome.
-  const build = data.version !== page.version || (data.look ?? page.look) !== page.look;
+  const build = data.version !== page.version || data.look !== page.look;
   const text = String(data.nda) !== page.nda;
   if (current === 'welcome') {
     if (build || text || Date.now() - loaded > STALE) location.reload();

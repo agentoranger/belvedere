@@ -104,10 +104,7 @@ type Status struct {
 }
 
 func (h Health) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	body := Status{Status: "ok", Version: h.Version, Alerts: h.Alerts.List()}
-	if h.Look != nil {
-		body.Look = h.Look()
-	}
+	body := Status{Status: "ok", Version: h.Version, Look: h.Look(), Alerts: h.Alerts.List()}
 	code := http.StatusOK
 	nda, err := h.NDA(r.Context())
 	if err == nil {

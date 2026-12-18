@@ -178,12 +178,13 @@ func TestAlertsReportOneAlert(t *testing.T) {
 func TestHealth(t *testing.T) {
 	t.Parallel()
 	alerts := &Alerts{}
-	var broken error
+	var broken, unread error
 	h := Health{
 		Version:  "v1.2.3 (abc1234)",
 		Alerts:   alerts,
 		Writable: func(context.Context) error { return broken },
-		NDA:      func(context.Context) (int64, error) { return 3, nil },
+		NDA:      func(context.Context) (int64, error) { return 3, unread },
+		Look:     func() string { return "0123456789abcdef" },
 	}
 	get := func() (int, Status) {
 		w := httptest.NewRecorder()
@@ -199,8 +200,8 @@ func TestHealth(t *testing.T) {
 	}
 
 	code, s := get()
-	if code != 200 || s.Status != "ok" || s.Version != h.Version || s.NDA != 3 || s.Alerts == nil || len(s.Alerts) != 0 {
-		t.Errorf("healthy service: status %d, body %+v, want 200 with the status ok, the version, NDA 3 and an empty alerts list", code, s)
+	if code != 200 || s.Status != "ok" || s.Version != h.Version || s.NDA != 3 || s.Look != "0123456789abcdef" || s.Alerts == nil || len(s.Alerts) != 0 {
+		t.Errorf("healthy service: status %d, body %+v, want 200 with the status ok, the version, NDA 3, the look's name and an empty alerts list", code, s)
 	}
 
 	alerts.Set(UpdateFailed, true)
@@ -215,6 +216,12 @@ func TestHealth(t *testing.T) {
 	broken = errors.New("disk full")
 	if code, s = get(); code != 503 || s.Status != "degraded" {
 		t.Errorf("with a database that is not writable: status %d, body %+v, want 503 with the status degraded", code, s)
+	}
+	// A database that cannot be read is as unhealthy as one that cannot be
+	// written, and the write is then not tried.
+	broken, unread = nil, errors.New("database is locked")
+	if code, s = get(); code != 503 || s.Status != "degraded" {
+		t.Errorf("with a database that does not return the NDA: status %d, body %+v, want 503 with the status degraded", code, s)
 	}
 }
 
