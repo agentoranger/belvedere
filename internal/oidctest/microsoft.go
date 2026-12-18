@@ -307,26 +307,19 @@ func (p *Provider) members(w http.ResponseWriter, r *http.Request) {
 	if p.PageSize > 0 {
 		size = min(size, p.PageSize)
 	}
-	from, _ := strconv.Atoi(q.Get("$skiptoken"))
-	from = min(max(from, 0), len(people))
-	to := min(from+size, len(people))
-	list := make([]map[string]any, 0, to-from)
-	for _, person := range people[from:to] {
+	list := make([]map[string]any, 0, len(people))
+	for _, person := range people {
 		one := map[string]any{"id": person.ID, "displayName": person.Name, "userPrincipalName": person.UPN, "mail": nil}
 		if person.Mail != "" {
 			one["mail"] = person.Mail
 		}
 		list = append(list, one)
 	}
-	page := map[string]any{"value": list}
-	switch {
-	case p.NextLink != "" && from == 0:
-		page["@odata.nextLink"] = p.NextLink
-	case to < len(people):
-		q.Set("$skiptoken", strconv.Itoa(to))
-		page["@odata.nextLink"] = p.Graph() + r.URL.Path[len("/graph"):] + "?" + q.Encode()
+	found := page(list, r, size, p.Graph()+r.URL.Path[len("/graph"):])
+	if from, _ := strconv.Atoi(q.Get("$skiptoken")); p.NextLink != "" && (from <= 0 || len(people) == 0) {
+		found["@odata.nextLink"] = p.NextLink
 	}
-	answer(w, http.StatusOK, page)
+	answer(w, http.StatusOK, found)
 }
 
 // membership returns which of the requested groups contain a user.

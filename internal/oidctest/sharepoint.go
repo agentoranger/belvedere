@@ -190,20 +190,11 @@ func (p *Provider) columns(w http.ResponseWriter, r *http.Request, list *SiteLis
 	for _, name := range slices.Sorted(maps.Keys(list.Columns)) {
 		all = append(all, map[string]any{"name": name, "displayName": name, list.Columns[name]: map[string]any{}})
 	}
-	q := r.URL.Query()
 	size := len(all)
 	if p.PageSize > 0 {
 		size = min(size, p.PageSize)
 	}
-	from, _ := strconv.Atoi(q.Get("$skiptoken"))
-	from = min(max(from, 0), len(all))
-	to := min(from+size, len(all))
-	page := map[string]any{"value": all[from:to]}
-	if to < len(all) {
-		q.Set("$skiptoken", strconv.Itoa(to))
-		page["@odata.nextLink"] = p.Graph() + r.URL.EscapedPath()[len("/graph"):] + "?" + q.Encode()
-	}
-	answer(w, http.StatusOK, page)
+	answer(w, http.StatusOK, page(all, r, size, p.Graph()+r.URL.EscapedPath()[len("/graph"):]))
 }
 
 // find lists the items of a list that have a given title. A query on a

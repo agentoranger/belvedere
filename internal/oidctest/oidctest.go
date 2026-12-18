@@ -18,6 +18,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/url"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -182,6 +183,22 @@ func answer(w http.ResponseWriter, code int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(body)
+}
+
+// page returns one page of a list as Graph answers it: the items from the
+// request's skip token on, at most size of them, and the link to the next
+// page while there is one. self is the address of the list.
+func page[T any](all []T, r *http.Request, size int, self string) map[string]any {
+	q := r.URL.Query()
+	from, _ := strconv.Atoi(q.Get("$skiptoken"))
+	from = min(max(from, 0), len(all))
+	to := min(from+size, len(all))
+	one := map[string]any{"value": all[from:to]}
+	if to < len(all) {
+		q.Set("$skiptoken", strconv.Itoa(to))
+		one["@odata.nextLink"] = self + "?" + q.Encode()
+	}
+	return one
 }
 
 func (p *Provider) configuration(w http.ResponseWriter, r *http.Request) {

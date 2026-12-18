@@ -11,6 +11,7 @@ package ldaptest
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -22,8 +23,10 @@ import (
 	"encoding/pem"
 	"errors"
 	"io"
+	"maps"
 	"math/big"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -90,12 +93,8 @@ func User(dn, account, display, password string, memberOf ...string) Entry {
 
 // Disabled returns a copy of the entry marked as a disabled account.
 func (e Entry) Disabled() Entry {
-	attributes := map[string][]string{}
-	for name, values := range e.Attributes {
-		attributes[name] = values
-	}
-	attributes["useraccountcontrol"] = []string{"514"}
-	e.Attributes = attributes
+	e.Attributes = maps.Clone(e.Attributes)
+	e.Attributes["useraccountcontrol"] = []string{"514"}
 	return e
 }
 
@@ -220,7 +219,7 @@ func (s *Server) Set(entries ...Entry) {
 func (s *Server) Binds() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]string(nil), s.binds...)
+	return slices.Clone(s.binds)
 }
 
 // The LDAP result codes the stand-in returns.
@@ -346,7 +345,7 @@ func (s *Server) search(op node) ([]node, int) {
 		}
 		var attributes []node
 		for name, values := range entry.Attributes {
-			if len(wanted) > 0 && !contains(wanted, name) {
+			if len(wanted) > 0 && !slices.Contains(wanted, name) {
 				continue
 			}
 			var set []node
@@ -362,15 +361,6 @@ func (s *Server) search(op node) ([]node, int) {
 		return nil, noSuchObject
 	}
 	return found, success
-}
-
-func contains(list []string, s string) bool {
-	for _, item := range list {
-		if item == s {
-			return true
-		}
-	}
-	return false
 }
 
 // The filter types, by their context tags, and the OIDs of the two Active
@@ -444,12 +434,7 @@ func (s *Server) matches(filter node, entry Entry) bool {
 }
 
 func has(values []string, value string) bool {
-	for _, v := range values {
-		if strings.EqualFold(v, value) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(values, func(v string) bool { return strings.EqualFold(v, value) })
 }
 
 // inChain reports whether a group is among the given groups or, through
@@ -532,7 +517,7 @@ func read(r *bufio.Reader) (node, error) {
 		return node{}, err
 	}
 	if n.constructed {
-		inner := bufio.NewReader(strings.NewReader(string(n.value)))
+		inner := bufio.NewReader(bytes.NewReader(n.value))
 		for {
 			child, err := read(inner)
 			if errors.Is(err, io.EOF) {
