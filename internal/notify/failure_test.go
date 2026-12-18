@@ -32,19 +32,19 @@ func TestTeamsRejectionChangesNothingWhenTheListCannotBeRead(t *testing.T) {
 			teams = w
 		}
 	}
-	service.reached(ctx, teams, "bob@example.com", false)
+	teams.took(ctx, "bob@example.com", false)
 	stored, err := db.Kept(ctx, missedKey)
 	if err != nil || service.Missed(ctx) != 1 {
 		t.Fatalf("after Teams rejected one person: Missed %d, error %v, want 1", service.Missed(ctx), err)
 	}
 
 	faults.Fail("SELECT value FROM setting WHERE key = ?", 0, errors.New("disk I/O error"))
-	service.reached(ctx, teams, "ada@example.com", false)
+	teams.took(ctx, "ada@example.com", false)
 	if after, err := db.Kept(ctx, missedKey); err != nil || after != stored {
 		t.Errorf("the stored list after a rejection during which it could not be read: %s, error %v, want it unchanged: %s", after, err, stored)
 	}
 	// The same rejection, once the database works, is counted.
-	service.reached(ctx, teams, "ada@example.com", false)
+	teams.took(ctx, "ada@example.com", false)
 	if missed := service.Missed(ctx); missed != 2 {
 		t.Errorf("Missed after the rejection was repeated with a database that works: %d, want 2", missed)
 	}

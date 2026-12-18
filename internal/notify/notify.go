@@ -86,6 +86,8 @@ type Service struct {
 	logger   *slog.Logger
 	now      func() time.Time
 	ways     []*way
+	// byMail is the email channel among ways, which also sends the alerts.
+	byMail *way
 
 	// One delivery at a time: the per-minute job and a check-in never
 	// overlap.
@@ -122,6 +124,9 @@ type way struct {
 	// own reports whether an error rejects only this message or its
 	// recipient. Any other error means the channel is failing.
 	own func(error) bool
+	// took is told of each message the channel accepted or rejected for
+	// its recipient.
+	took func(ctx context.Context, to string, ok bool)
 	// sure reports whether one such error is enough to show that the
 	// channel is failing. Otherwise the channel counts as failing only when
 	// the next per-minute run fails too.
@@ -132,10 +137,12 @@ type way struct {
 	// per-minute runs in which the channel failed: a check-in or a save of
 	// the page starts a run too, and two of those can be seconds apart,
 	// within one timeout or one throttling answer. missed is true once the
-	// channel failed in the current run.
+	// channel failed in the current run, and works is what its walk in the
+	// current run reported.
 	minute bool
 	misses int
 	missed bool
+	works  bool
 }
 
 // notice is one notification, in the form for each channel.
@@ -154,7 +161,7 @@ func New(o Options) (*Service, error) {
 		store: o.Store, mail: o.Mail, m365: o.M365, settings: o.Settings, alerts: o.Alerts, words: o.Words, logger: o.Logger, now: o.Now,
 		wake: make(chan struct{}, 1),
 	}
-	s.ways = []*way{{
+	s.byMail = &way{
 		name: store.ByMail, state: s.store.Follower(placeKey), failed: web.MailFailed, fault: "mail_error", desk: true,
 		on: s.mail.On,
 		// The email service reports settings that did not load until a save
@@ -167,7 +174,10 @@ func New(o Options) (*Service, error) {
 			return known && failure.Recipient
 		},
 		sure: func(error) bool { return true },
-	}, {
+		// Email keeps no count of the recipients it rejected.
+		took: func(context.Context, string, bool) {},
+	}
+	s.ways = []*way{s.byMail, {
 		name: store.ByTeams, state: s.store.Follower(teamsKey), keys: []string{missedKey}, failed: web.TeamsFailed, fault: "teams_error",
 		on: s.TeamsOn,
 		// Teams is turned on in the email settings. When those do not load,
@@ -194,6 +204,7 @@ func New(o Options) (*Service, error) {
 			_, rejected := errors.AsType[*m365.Refused](err)
 			return rejected
 		},
+		took: s.reached,
 	}}
 	return s, nil
 }
@@ -309,11 +320,11 @@ func (s *Service) deliver(ctx context.Context, now time.Time, minute bool) error
 	}
 	// The channels run concurrently, so that a channel whose server is
 	// slow to fail does not delay the other channel's notifications.
-	leaves, failed := make([]bool, len(s.ways)), make([]error, len(s.ways))
+	failed := make([]error, len(s.ways))
 	var walks sync.WaitGroup
 	for i, w := range s.ways {
 		w.minute, w.missed = minute, false
-		walks.Go(func() { leaves[i], failed[i] = s.walk(ctx, w, now) })
+		walks.Go(func() { w.works, failed[i] = s.walk(ctx, w, now) })
 	}
 	walks.Wait()
 	if err := errors.Join(failed...); err != nil {
@@ -322,11 +333,11 @@ func (s *Service) deliver(ctx context.Context, now time.Time, minute bool) error
 	// Alerts are sent by email. While email is off, no alert email is owed,
 	// then or later. While email is failing, an alert email would fail too.
 	var err error
-	switch mail := s.ways[0]; {
-	case !mail.on():
+	switch {
+	case !s.byMail.on():
 		err = s.forget(ctx, alertsKey)
-	case leaves[0]:
-		err = s.tell(ctx, mail, minute, s.mail.Settings().Alerts)
+	case s.byMail.works:
+		err = s.tell(ctx, s.byMail, minute, s.mail.Settings().Alerts)
 	}
 	// Each channel's alert state is stored when it changes, so that a
 	// restart neither clears the alert nor reports it a second time.
@@ -472,7 +483,7 @@ func (s *Service) send(ctx context.Context, w *way, to string, n notice, about .
 		w.misses = 0
 		s.alerts.Set(w.failed, false)
 		s.logger.InfoContext(ctx, "a notification was sent", about...)
-		s.reached(ctx, w, to, true)
+		w.took(ctx, to, true)
 		return true
 	case errors.Is(err, email.ErrOff) || !w.on():
 		// The channel was turned off meanwhile: nothing is owed.
@@ -483,7 +494,7 @@ func (s *Service) send(ctx context.Context, w *way, to string, n notice, about .
 		return false
 	case w.own(err):
 		s.logger.WarnContext(ctx, "a notification was rejected, and the next one is tried", append(about, slog.String(w.fault, err.Error()))...)
-		s.reached(ctx, w, to, false)
+		w.took(ctx, to, false)
 		return true
 	}
 	if w.minute && !w.missed {
@@ -516,10 +527,7 @@ func (s *Service) missed(ctx context.Context) (map[string]time.Time, error) {
 // counted. A rejection raises no alert, because a Teams administrator
 // chooses whom the app is installed for, so the count is how an
 // Administrator learns of rejections.
-func (s *Service) reached(ctx context.Context, w *way, person string, took bool) {
-	if w.name != store.ByTeams {
-		return
-	}
+func (s *Service) reached(ctx context.Context, person string, took bool) {
 	person = strings.ToLower(person)
 	people, err := s.missed(ctx)
 	if _, counted := people[person]; err != nil || took && !counted {
