@@ -46,7 +46,7 @@ func (h *Handler) appearanceData(theme web.Theme) appearancePage {
 }
 
 func (h *Handler) appearancePage(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.render(w, r, "appearance", user, h.appearanceData(h.settings.Get().Theme))
+	h.render(w, r, user, h.appearanceData(h.settings.Get().Theme))
 }
 
 // saveAppearance saves one of three things: a mode, a preset look, or the
@@ -62,7 +62,7 @@ func (h *Handler) saveAppearance(w http.ResponseWriter, r *http.Request, user st
 	case name != "":
 		i := slices.IndexFunc(web.Presets, func(p web.Preset) bool { return p.Name == name })
 		if i < 0 {
-			h.reject(w, r, "appearance", user, h.appearanceData(theme), "Unknown theme.")
+			h.reject(w, r, user, h.appearanceData(theme), "Unknown theme.")
 			return
 		}
 		theme = web.Presets[i].Theme
@@ -77,15 +77,15 @@ func (h *Handler) saveAppearance(w http.ResponseWriter, r *http.Request, user st
 	}
 	err := save()
 	if problem, ok := problemOf(err); ok {
-		h.reject(w, r, "appearance", user, h.appearanceData(theme), problem)
+		h.reject(w, r, user, h.appearanceData(theme), problem)
 		return
 	}
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	changed(r, "appearance")
 	// The response page is already rendered in the new look.
-	h.reply(w, r, http.StatusOK, "appearance", user, h.appearanceData(h.settings.Get().Theme),
+	h.reply(w, r, user, http.StatusOK, h.appearanceData(h.settings.Get().Theme),
 		saved+" Kiosks update within one minute.")
 }

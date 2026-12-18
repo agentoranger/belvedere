@@ -13,8 +13,9 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// page is one staff page. Adding a page takes a row here, a template and
-// its routes: page titles and the navigation are built from this table.
+// page is one staff page. Adding a page takes a row here, a template, the
+// line that names it for its data, and its routes: page titles and the
+// navigation are built from this table.
 type page struct {
 	// name selects the page's template, admin_<name>.html.
 	name string
@@ -58,6 +59,35 @@ var pages = []page{
 	{name: "login", title: "Staff Sign-in"},
 	{name: "message"},
 }
+
+// content is the data of one page. Its type names the page in the table
+// above, so no response can pair the data of one page with the template of
+// another.
+type content interface{ template() string }
+
+func (homePage) template() string          { return "home" }
+func (visitsPage) template() string        { return "visits" }
+func (recordPage) template() string        { return "record" }
+func (expectedPage) template() string      { return "expected" }
+func (sitesPage) template() string         { return "sites" }
+func (kiosksPage) template() string        { return "kiosks" }
+func (ndaPage) template() string           { return "nda" }
+func (verifyPage) template() string        { return "verify" }
+func (backupPage) template() string        { return "backup" }
+func (usersPage) template() string         { return "users" }
+func (sourcesPage) template() string       { return "sources" }
+func (registrationPage) template() string  { return "m365" }
+func (notificationsPage) template() string { return "notifications" }
+func (auditingPage) template() string      { return "auditing" }
+func (settingsPage) template() string      { return "settings" }
+func (appearancePage) template() string    { return "appearance" }
+func (webPage) template() string           { return "web" }
+func (certificatePage) template() string   { return "certificate" }
+func (updatesPage) template() string       { return "updates" }
+func (databasePage) template() string      { return "database" }
+func (accountPage) template() string       { return "account" }
+func (loginPage) template() string         { return "login" }
+func (message) template() string           { return "message" }
 
 // navGroup holds the navigation entries under one heading.
 type navGroup struct {

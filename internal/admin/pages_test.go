@@ -209,7 +209,8 @@ func TestVisitsPageListsAtMost500(t *testing.T) {
 }
 
 // unreadable is a store that cannot list the users, and with failing set
-// cannot read a session either, as when the database itself is what failed.
+// cannot read a session for a page's own refresh either, as when the
+// database itself is what failed.
 type unreadable struct {
 	Store
 	failing bool
@@ -253,8 +254,8 @@ func TestInternalErrorKeepsTheStaffLayout(t *testing.T) {
 	if !strings.Contains(f.logs.String(), `"error":"the list of users cannot be read"`) {
 		t.Errorf("the log does not contain the error that the page reports: %s", f.logs)
 	}
-	// The lookup for the error page is not activity: it does not keep an
-	// idle session alive.
+	// A page's own refresh that ends in the error page is not activity: it
+	// does not keep an idle session alive.
 	f.now = f.now.Add(store.SessionIdle - time.Minute)
 	if w := f.request("GET", "/admin/users", session, nil, func(r *http.Request) { r.Header.Set("Sec-Fetch-Dest", "empty") }); w.Code != http.StatusInternalServerError {
 		t.Fatalf("a page's own refresh of /admin/users shortly before the session is idle too long: status %d, want 500", w.Code)
@@ -264,17 +265,20 @@ func TestInternalErrorKeepsTheStaffLayout(t *testing.T) {
 		t.Errorf("GET /admin/users after the session was idle too long: status %d, Location %q; want 303 to /admin/login, as an error page must not renew a session", w.Code, w.Header().Get("Location"))
 	}
 
-	// Without a session, and when the session cannot be read either, the
-	// page has no user.
+	// The error page asks the database for nothing, so it keeps the staff
+	// layout when the session cannot be read a second time, as when the
+	// database itself is what failed.
 	session = f.as("boss")
-	for name, cookies := range map[string]map[string]string{"nobody signed in": nil, "a session that cannot be read": session} {
-		f.admin.store = unreadable{Store: f.store, failing: cookies != nil}
-		r := httptest.NewRequest("GET", origin+"/admin/users", nil)
-		for name, value := range cookies {
-			r.AddCookie(&http.Cookie{Name: name, Value: value})
-		}
-		w := httptest.NewRecorder()
-		f.admin.fail(w, r, errors.New("an internal error"))
+	f.admin.store = unreadable{Store: f.store, failing: true}
+	if page := f.request("GET", "/admin/users", session, nil).Body.String(); !strings.Contains(page, text) || !strings.Contains(page, `<body class="app">`) {
+		t.Errorf("the error page while neither the users nor the session can be read: %s; want %q in the staff layout", page, text)
+	}
+	// A page has no user when the request's own read of the session fails,
+	// and on the routes where nobody is signed in.
+	refresh := f.request("GET", "/admin/users", session, nil, func(r *http.Request) { r.Header.Set("Sec-Fetch-Dest", "empty") })
+	nobody := httptest.NewRecorder()
+	f.admin.fail(nobody, httptest.NewRequest("GET", origin+"/admin/login", nil), store.User{}, errors.New("an internal error"))
+	for name, w := range map[string]*httptest.ResponseRecorder{"a session that cannot be read": refresh, "nobody signed in": nobody} {
 		if page := w.Body.String(); w.Code != http.StatusInternalServerError || !strings.Contains(page, text) || !strings.Contains(page, `<body class="door">`) {
 			t.Errorf("the error page with %s: status %d, body %s; want 500, %q and the layout without a user", name, w.Code, page, text)
 		}

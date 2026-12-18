@@ -55,7 +55,7 @@ func (h *Handler) ndaData(r *http.Request) (ndaPage, error) {
 // action's result.
 func (h *Handler) showNDA(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, fill func(*ndaPage)) {
 	page, err := h.ndaData(r)
-	reloaded(h, w, r, user, code, "nda", said, page, err, fill)
+	reloaded(h, w, r, user, code, page, err, said, fill)
 }
 
 func (h *Handler) nda(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -95,7 +95,7 @@ func (h *Handler) publishNDA(w http.ResponseWriter, r *http.Request, user store.
 	current, err := h.store.CurrentNDA(r.Context())
 	switch {
 	case err != nil && !errors.Is(err, store.ErrNotFound):
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	case text == "":
 		problem = "Text is required."
@@ -112,7 +112,7 @@ func (h *Handler) publishNDA(w http.ResponseWriter, r *http.Request, user store.
 	}
 	published, err := h.store.PublishNDA(r.Context(), text, user.Name, h.now())
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	web.Note(r.Context(), slog.Int64("nda", published.ID))
@@ -130,7 +130,7 @@ func (h *Handler) saveHeading(w http.ResponseWriter, r *http.Request, user store
 		return
 	}
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	changed(r, "agreement heading")

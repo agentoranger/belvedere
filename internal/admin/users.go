@@ -150,10 +150,10 @@ func matches(u store.User, find string) bool {
 func (h *Handler) users(w http.ResponseWriter, r *http.Request, user store.User) {
 	page, err := h.usersData(r, user)
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
-	h.render(w, r, "users", user, page)
+	h.render(w, r, user, page)
 }
 
 // usersAnswer responds to a change with the updated Users page and the
@@ -161,7 +161,7 @@ func (h *Handler) users(w http.ResponseWriter, r *http.Request, user store.User)
 func (h *Handler) usersAnswer(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, edit func(*usersPage)) {
 	h.raiseDefaultPassword(r)
 	page, err := h.usersData(r, user)
-	reloaded(h, w, r, user, code, "users", said, page, err, edit)
+	reloaded(h, w, r, user, code, page, err, said, edit)
 }
 
 // givenPassword checks and hashes a password that an Administrator assigns
@@ -279,7 +279,7 @@ func (h *Handler) createUser(w http.ResponseWriter, r *http.Request, user store.
 	}
 	stored, problem, err := h.givenPassword(r.PostFormValue("password"))
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	if problem != "" {
@@ -294,7 +294,7 @@ func (h *Handler) createUser(w http.ResponseWriter, r *http.Request, user store.
 	case errors.Is(err, store.ErrTaken):
 		h.usersAnswer(w, r, user, http.StatusBadRequest, "Username is already in use.", back)
 	case err != nil:
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 	default:
 		web.Note(r.Context(), slog.Int64("made_user", made.ID), slog.String("role", role))
 		h.usersAnswer(w, r, user, http.StatusOK, "Successfully created the account "+signIn+". The password must be changed at the first sign-in.", nil)
@@ -315,7 +315,7 @@ func (h *Handler) changeUser(w http.ResponseWriter, r *http.Request, user store.
 		return
 	}
 	if found != nil {
-		h.fail(w, r, found)
+		h.fail(w, r, user, found)
 		return
 	}
 	action := r.PostFormValue("action")
@@ -363,7 +363,7 @@ func (h *Handler) changeUser(w http.ResponseWriter, r *http.Request, user store.
 		problem, err = "Failed to change the account of "+target.Name+": at least one enabled local Administrator is required.", nil
 	}
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	if problem != "" {

@@ -140,7 +140,7 @@ func (h *Handler) peopleOf(r *http.Request, sites []Site) (map[string][]store.Pe
 // action's result.
 func (h *Handler) showExpected(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, fill func(*expectedPage)) {
 	page, err := h.expectedData(r, user)
-	reloaded(h, w, r, user, code, "expected", said, page, err, fill)
+	reloaded(h, w, r, user, code, page, err, said, fill)
 }
 
 func (h *Handler) expected(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -177,7 +177,7 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		sites := h.sitesOf(user)
 		people, err := h.peopleOf(r, sites)
 		if err != nil {
-			h.fail(w, r, err)
+			h.fail(w, r, user, err)
 			return
 		}
 		if person, several = pick(people[site.Code], typed); person.Name != "" {
@@ -211,7 +211,7 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		problem = expectedFields[field.Field] + " " + field.Problem + "."
 	case err != nil:
 		// Ahead reports a field. Any other error is not one of the form.
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	case !slices.Contains([]string{"", "yes", "no"}, form.USPerson):
 		problem = "U.S. person must be Ask at check-in, Yes, or No."
@@ -243,7 +243,7 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		Host: detail.Host, Person: person, Purpose: detail.Purpose, USPerson: answer, EnteredBy: user.Name, Told: self || !byMail, ToldTeams: self || !byTeams,
 	}, h.now())
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	web.Note(r.Context(), slog.String("expected", entered.ID), slog.String("site", entered.Site))
@@ -288,7 +288,7 @@ func (h *Handler) removeExpected(w http.ResponseWriter, r *http.Request, user st
 	case errors.Is(err, store.ErrNotFound):
 		code, said = http.StatusNotFound, "Expected guest not found."
 	case err != nil:
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	h.showExpected(w, r, user, code, said, nil)

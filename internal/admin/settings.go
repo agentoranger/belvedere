@@ -32,7 +32,7 @@ func (h *Handler) settingsData(r *http.Request) settingsPage {
 }
 
 func (h *Handler) settingsPage(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.render(w, r, "settings", user, h.settingsData(r))
+	h.render(w, r, user, h.settingsData(r))
 }
 
 func (h *Handler) saveSettings(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -41,13 +41,13 @@ func (h *Handler) saveSettings(w http.ResponseWriter, r *http.Request, user stor
 	if problem, ok := problemOf(err); ok {
 		page := h.settingsData(r)
 		page.Organization, page.Address, page.Retention = organization, address, retention
-		h.reject(w, r, "settings", user, page, problem)
+		h.reject(w, r, user, page, problem)
 		return
 	}
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	changed(r, "settings")
-	h.reply(w, r, http.StatusOK, "settings", user, h.settingsData(r), "Successfully saved the settings.")
+	h.reply(w, r, user, http.StatusOK, h.settingsData(r), "Successfully saved the settings.")
 }

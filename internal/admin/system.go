@@ -114,7 +114,7 @@ func (p webPage) reload() int { return p.Answer.reload() }
 
 func (h *Handler) webPage(w http.ResponseWriter, r *http.Request, user store.User) {
 	state := h.system.Look()
-	h.render(w, r, "web", user, h.webData(r, state, state.Request.Web))
+	h.render(w, r, user, h.webData(r, state, state.Request.Web))
 }
 
 func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -127,7 +127,7 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 		wanted = system.Defaults().Web
 	}
 	refuse := func(problem string) {
-		h.reject(w, r, "web", user, h.webData(r, h.system.Look(), wanted), problem)
+		h.reject(w, r, user, h.webData(r, h.system.Look(), wanted), problem)
 	}
 	clean, err := wanted.Clean()
 	if problem, ok := wordsOf[certs.Problem](err); ok {
@@ -148,7 +148,7 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 		return
 	}
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	changed(r, "web server")
@@ -165,7 +165,7 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 			said += "\nThe certificate does not cover " + strings.Join(bare, ", ") + ". Browsers display a security warning for these hostnames."
 		}
 	}
-	h.reply(w, r, http.StatusOK, "web", user, h.webData(r, h.system.Look(), clean), said)
+	h.reply(w, r, user, http.StatusOK, h.webData(r, h.system.Look(), clean), said)
 }
 
 // The TLS Certificate page.
@@ -217,7 +217,7 @@ func (h *Handler) certificateData(r *http.Request) certificatePage {
 }
 
 func (h *Handler) certificatePage(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.render(w, r, "certificate", user, h.certificateData(r))
+	h.render(w, r, user, h.certificateData(r))
 }
 
 // maxCertificateFiles is the maximum number of files in one upload: a
@@ -230,16 +230,16 @@ const maxCertificateFiles = 8
 func (h *Handler) offer(w http.ResponseWriter, r *http.Request, user store.User, bundle *certs.Bundle, notes []string, what string) bool {
 	err := h.system.Offer(bundle)
 	if problem, ok := wordsOf[certs.Problem](err); ok {
-		h.reject(w, r, "certificate", user, h.certificateData(r), problem)
+		h.reject(w, r, user, h.certificateData(r), problem)
 		return false
 	}
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return false
 	}
 	changed(r, "certificate "+certs.Describe(bundle.Leaf, bundle.Chain).Fingerprint)
 	said := append([]string{what + " The web server restarts within one minute."}, notes...)
-	h.reply(w, r, http.StatusOK, "certificate", user, h.certificateData(r), strings.Join(said, "\n"))
+	h.reply(w, r, user, http.StatusOK, h.certificateData(r), strings.Join(said, "\n"))
 	return true
 }
 
@@ -248,7 +248,7 @@ func (h *Handler) offer(w http.ResponseWriter, r *http.Request, user store.User,
 // certificate issued for a signing request that this installation made.
 func (h *Handler) uploadCertificate(w http.ResponseWriter, r *http.Request, user store.User) {
 	refuse := func(code int, problem string) {
-		h.respond(w, r, code, "certificate", user, h.certificateData(r), problem)
+		h.respond(w, r, user, code, h.certificateData(r), problem)
 	}
 	form, err := newUpload(r)
 	if err != nil {
@@ -298,7 +298,7 @@ func (h *Handler) uploadCertificate(w http.ResponseWriter, r *http.Request, user
 		return
 	}
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	if !h.offer(w, r, user, bundle, notes, what) || !paired {
@@ -318,11 +318,11 @@ func names(r *http.Request) []string {
 func (h *Handler) selfSign(w http.ResponseWriter, r *http.Request, user store.User) {
 	bundle, err := certs.SelfSigned(names(r), h.now())
 	if problem, ok := wordsOf[certs.Problem](err); ok {
-		h.reject(w, r, "certificate", user, h.certificateData(r), problem)
+		h.reject(w, r, user, h.certificateData(r), problem)
 		return
 	}
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	h.offer(w, r, user, bundle, nil, "Successfully generated a self-signed certificate.")
@@ -337,27 +337,27 @@ func (h *Handler) requestCertificate(w http.ResponseWriter, r *http.Request, use
 	}
 	key, request, err := certs.Request(names(r), strings.TrimSpace(r.PostFormValue("organization")), kind)
 	if problem, ok := wordsOf[certs.Problem](err); ok {
-		h.reject(w, r, "certificate", user, h.certificateData(r), problem)
+		h.reject(w, r, user, h.certificateData(r), problem)
 		return
 	}
 	if err == nil {
 		err = h.system.SetPending(key, request)
 	}
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	changed(r, "certificate request")
-	h.reply(w, r, http.StatusOK, "certificate", user, h.certificateData(r), "Successfully generated the CSR. Its private key is stored locally.")
+	h.reply(w, r, user, http.StatusOK, h.certificateData(r), "Successfully generated the CSR. Its private key is stored locally.")
 }
 
 func (h *Handler) dropRequest(w http.ResponseWriter, r *http.Request, user store.User) {
 	if err := h.system.DropPending(); err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	changed(r, "certificate request dropped")
-	h.reply(w, r, http.StatusOK, "certificate", user, h.certificateData(r), "Successfully discarded the CSR and its private key.")
+	h.reply(w, r, user, http.StatusOK, h.certificateData(r), "Successfully discarded the CSR and its private key.")
 }
 
 // downloadRequest serves the signing request as a file, for a CA's form
@@ -365,7 +365,7 @@ func (h *Handler) dropRequest(w http.ResponseWriter, r *http.Request, user store
 func (h *Handler) downloadRequest(w http.ResponseWriter, r *http.Request, user store.User) {
 	request, _, ok := h.system.Pending()
 	if !ok {
-		h.say(w, r, http.StatusNotFound, user, "No CSR", message{Text: "No CSR is pending.", Link: CertificatePath, LinkText: "Back to TLS Certificate"})
+		h.say(w, r, user, http.StatusNotFound, "No CSR", message{Text: "No CSR is pending.", Link: CertificatePath, LinkText: "Back to TLS Certificate"})
 		return
 	}
 	w.Header().Set("Content-Type", "application/pkcs10")
@@ -519,18 +519,18 @@ func (p updatesPage) reload() int {
 }
 
 func (h *Handler) updatesPage(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.render(w, r, "updates", user, h.updatesNow())
+	h.render(w, r, user, h.updatesNow())
 }
 
 func (h *Handler) saveUpdates(w http.ResponseWriter, r *http.Request, user store.User) {
 	wanted := system.Updates{Automatic: r.PostForm.Get("automatic") == "on", Hour: number(r, "hour"), Delay: number(r, "delay"), Days: r.PostForm["day"]}
 	err := h.system.SaveUpdates(wanted)
 	if problem, ok := wordsOf[certs.Problem](err); ok {
-		h.reject(w, r, "updates", user, h.updatesData(h.system.Look(), wanted), problem)
+		h.reject(w, r, user, h.updatesData(h.system.Look(), wanted), problem)
 		return
 	}
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	changed(r, "update schedule")
@@ -538,7 +538,7 @@ func (h *Handler) saveUpdates(w http.ResponseWriter, r *http.Request, user store
 	if !wanted.Automatic {
 		said = "Successfully disabled automatic updates. No updates are installed, including security updates, until Update now is selected."
 	}
-	h.reply(w, r, http.StatusOK, "updates", user, h.updatesNow(), said)
+	h.reply(w, r, user, http.StatusOK, h.updatesNow(), said)
 }
 
 // updateNow requests an update run, and checkForUpdates requests a check
@@ -561,12 +561,12 @@ func (h *Handler) startRun(w http.ResponseWriter, r *http.Request, user store.Us
 	} else if err := ask(); errors.Is(err, system.ErrNewer) {
 		code, said = http.StatusConflict, err.Error()
 	} else if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	} else {
 		changed(r, what)
 	}
-	h.respond(w, r, code, "updates", user, h.updatesNow(), said)
+	h.respond(w, r, user, code, h.updatesNow(), said)
 }
 
 // The Database page.
@@ -592,7 +592,7 @@ func (h *Handler) showDatabase(w http.ResponseWriter, r *http.Request, user stor
 		Facts: facts, Next: next, Differs: open != next,
 		Caches: store.CacheSizes, Checkpoints: store.CheckpointSizes,
 	}
-	reloaded(h, w, r, user, code, "database", said, page, err, fill)
+	reloaded(h, w, r, user, code, page, err, said, fill)
 }
 
 func (h *Handler) databasePage(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -613,7 +613,7 @@ func (h *Handler) saveDatabase(w http.ResponseWriter, r *http.Request, user stor
 		return
 	}
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	changed(r, "database tuning")
@@ -638,7 +638,7 @@ func (h *Handler) maintainDatabase(w http.ResponseWriter, r *http.Request, user 
 	case errors.Is(err, store.ErrNotFound):
 		h.showDatabase(w, r, user, http.StatusBadRequest, "Unknown action.", nil)
 	case err != nil:
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 	default:
 		web.Note(r.Context(), slog.String("database", action))
 		h.showDatabase(w, r, user, http.StatusOK, said, nil)
@@ -649,7 +649,7 @@ func (h *Handler) maintainDatabase(w http.ResponseWriter, r *http.Request, user 
 // again. A new tuning takes effect at that restart.
 func (h *Handler) restartService(w http.ResponseWriter, r *http.Request, user store.User) {
 	changed(r, "restart")
-	h.say(w, r, http.StatusAccepted, user, "Service Restarting", message{
+	h.say(w, r, user, http.StatusAccepted, "Service Restarting", message{
 		Text: "The service is restarting and will be available in a few seconds. Sessions and kiosks are not affected.",
 		Link: "/admin/database", LinkText: "Back to Database",
 	})

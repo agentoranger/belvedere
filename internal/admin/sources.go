@@ -84,7 +84,7 @@ func (h *Handler) sourcesData(settings auth.Settings) sourcesPage {
 }
 
 func (h *Handler) sourcesPage(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.render(w, r, "sources", user, h.sourcesData(h.sources.Settings()))
+	h.render(w, r, user, h.sourcesData(h.sources.Settings()))
 }
 
 // saveSources saves the page's form, then tests the enabled sources so
@@ -95,7 +95,7 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 	// The page's other button sends no form fields and saves nothing.
 	if r.PostFormValue("action") == "sync" {
 		code, said := h.syncDirectory(w, r)
-		h.respond(w, r, code, "sources", user, h.sourcesData(h.sources.Settings()), said)
+		h.respond(w, r, user, code, h.sourcesData(h.sources.Settings()), said)
 		return
 	}
 	bePatient(w, r)
@@ -123,11 +123,11 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 
 	err := h.sources.Save(settings, r.PostFormValue("ldap_password"))
 	if problem, ok := wordsOf[auth.Problem](err); ok {
-		h.reject(w, r, "sources", user, h.sourcesData(settings), problem)
+		h.reject(w, r, user, h.sourcesData(settings), problem)
 		return
 	}
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	changed(r, "authentication")
@@ -148,7 +148,7 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 	if !answered {
 		code = http.StatusBadGateway
 	}
-	h.reply(w, r, code, "sources", user, page, strings.Join(append(said, found...), "\n"))
+	h.reply(w, r, user, code, page, strings.Join(append(said, found...), "\n"))
 }
 
 // directorySaid runs the directory sync now and returns its results as text

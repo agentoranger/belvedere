@@ -37,14 +37,14 @@ type loginPage struct {
 }
 
 func (h *Handler) loginPage(w http.ResponseWriter, r *http.Request) {
-	h.render(w, r, "login", store.User{}, loginPage{Microsoft: h.microsoft()})
+	h.render(w, r, store.User{}, loginPage{Microsoft: h.microsoft()})
 }
 
 // tooMany answers a sign-in that a rate limit refused, by password or
 // through Entra ID.
 func (h *Handler) tooMany(w http.ResponseWriter, r *http.Request, page loginPage) {
 	web.Note(r.Context(), slog.String("refused", "too many sign-in attempts"))
-	h.reply(w, r, http.StatusTooManyRequests, "login", store.User{}, page, tooManyAttempts)
+	h.reply(w, r, store.User{}, http.StatusTooManyRequests, page, tooManyAttempts)
 }
 
 // signIn checks a name, a password and, for an account that has a second
@@ -87,14 +87,14 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 			return
 		case errors.Is(err, auth.ErrUnavailable):
 			web.Note(ctx, slog.String("error", err.Error()))
-			h.reply(w, r, http.StatusServiceUnavailable, "login", store.User{}, page, "Active Directory is unavailable. Try again later or sign in with a local account.")
+			h.reply(w, r, store.User{}, http.StatusServiceUnavailable, page, "Active Directory is unavailable. Try again later or sign in with a local account.")
 			return
 		case err != nil:
-			h.fail(w, r, err)
+			h.fail(w, r, store.User{}, err)
 			return
 		}
 	case err != nil:
-		h.fail(w, r, err)
+		h.fail(w, r, store.User{}, err)
 		return
 	case !h.passwords.Check(user.Password, password):
 		why = "wrong password"
@@ -109,7 +109,7 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 	}
 	if why == "" {
 		if ok, err := h.secondFactor(r, user); err != nil {
-			h.fail(w, r, err)
+			h.fail(w, r, store.User{}, err)
 			return
 		} else if !ok {
 			why = "wrong code"
@@ -117,7 +117,7 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request) {
 	}
 	if why != "" {
 		web.Note(ctx, slog.String("refused", why))
-		h.reply(w, r, http.StatusUnauthorized, "login", store.User{}, page, "Incorrect username, password, or verification code.")
+		h.reply(w, r, store.User{}, http.StatusUnauthorized, page, "Incorrect username, password, or verification code.")
 		return
 	}
 	h.begin(w, r, user)
@@ -178,7 +178,7 @@ func (h *Handler) secondFactor(r *http.Request, user store.User) (bool, error) {
 func (h *Handler) begin(w http.ResponseWriter, r *http.Request, user store.User) {
 	session, err := h.store.CreateSession(r.Context(), user, h.now())
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, store.User{}, err)
 		return
 	}
 	web.Note(r.Context(), slog.String("signed_in", user.Via))

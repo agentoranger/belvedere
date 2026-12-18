@@ -384,12 +384,12 @@ func (h *Handler) signedIn(route route) http.HandlerFunc {
 		case errors.Is(err, store.ErrNotFound):
 			http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
 		case err != nil:
-			h.fail(w, r, err)
+			h.fail(w, r, store.User{}, err)
 		case needs != self && h.owes(user):
 			http.Redirect(w, r, "/admin/account", http.StatusSeeOther)
 		case needs == admin && !user.Administrator():
 			web.Note(r.Context(), slog.String("refused", "not an Administrator"))
-			h.say(w, r, http.StatusForbidden, user, "Access Denied", message{Text: "This page requires the Administrator role.", Link: "/admin/visits", LinkText: "Back to Visits"})
+			h.say(w, r, user, http.StatusForbidden, "Access Denied", message{Text: "This page requires the Administrator role.", Link: "/admin/visits", LinkText: "Back to Visits"})
 		case form && multipartForm(r):
 			// ParseForm does not read a multipart body. The handler's first
 			// read of a field would read it and drop the error, so a body
@@ -397,13 +397,13 @@ func (h *Handler) signedIn(route route) http.HandlerFunc {
 			// every field empty. No page sends a multipart form to a route
 			// that takes no file.
 			web.Note(r.Context(), slog.String("refused", "a multipart form on a route that takes no file"))
-			h.say(w, r, http.StatusUnsupportedMediaType, user, "No Changes Saved", message{Text: "The form was submitted in a format that this page does not accept. Go back and try again.", Link: "/admin/", LinkText: "Back to Dashboard"})
+			h.say(w, r, user, http.StatusUnsupportedMediaType, "No Changes Saved", message{Text: "The form was submitted in a format that this page does not accept. Go back and try again.", Link: "/admin/", LinkText: "Back to Dashboard"})
 		case form && r.ParseForm() != nil:
 			// Without this check, a form that is truncated or over the size
 			// limit would be saved with every field empty and every switch
 			// off.
 			web.Note(r.Context(), slog.String("refused", "the form was incomplete or too large"))
-			h.say(w, r, http.StatusRequestEntityTooLarge, user, "No Changes Saved", message{Text: "The form submission was incomplete or exceeded the maximum size. Go back and try again.", Link: "/admin/", LinkText: "Back to Dashboard"})
+			h.say(w, r, user, http.StatusRequestEntityTooLarge, "No Changes Saved", message{Text: "The form submission was incomplete or exceeded the maximum size. Go back and try again.", Link: "/admin/", LinkText: "Back to Dashboard"})
 		default:
 			run(w, r, user)
 		}
@@ -510,17 +510,21 @@ func (h *Handler) AlertSays(code string) string {
 	return "The last synchronization of " + which + " failed, or a server did not respond. Select Sync directories on the Authentication page to retry."
 }
 
+// The functions that answer with a page take their arguments in one order:
+// the user, the status code, the page, and what the layout says about the
+// action. Each leaves out what it sets itself.
+
 // render writes a requested page, with the title from the pages table.
-func (h *Handler) render(w http.ResponseWriter, r *http.Request, name string, user store.User, page any) {
-	h.reply(w, r, http.StatusOK, name, user, page, "")
+func (h *Handler) render(w http.ResponseWriter, r *http.Request, user store.User, page content) {
+	h.reply(w, r, user, http.StatusOK, page, "")
 }
 
 // reply writes a page as the response to an action, with the action's
 // result: the problem when the status code is an error, otherwise what was
 // done. Every action that has a page responds through reply, and the
 // layout shows the result, so no page reports results in its own way.
-func (h *Handler) reply(w http.ResponseWriter, r *http.Request, code int, name string, user store.User, page any, said string) {
-	h.show(w, r, code, name, h.info[name].title, user, page, said)
+func (h *Handler) reply(w http.ResponseWriter, r *http.Request, user store.User, code int, page content, said string) {
+	h.show(w, r, user, code, h.info[page.template()].title, page, said)
 }
 
 // declined adds the reason why a form was rejected to the request's log
@@ -537,36 +541,36 @@ func declined(r *http.Request, problem string) {
 // refusal is a status code from 400 to 499, and respond logs its reason, so
 // every page's refusals are logged in this one place. A notice that quotes
 // another system goes through reply and stays out of the log.
-func (h *Handler) respond(w http.ResponseWriter, r *http.Request, code int, name string, user store.User, page any, said string) {
+func (h *Handler) respond(w http.ResponseWriter, r *http.Request, user store.User, code int, page content, said string) {
 	if code >= http.StatusBadRequest && code < http.StatusInternalServerError {
 		declined(r, said)
 	}
-	h.reply(w, r, code, name, user, page, said)
+	h.reply(w, r, user, code, page, said)
 }
 
 // reject answers a form that the service's own validation rejected: it
 // logs the reason and shows the page again with the reason as its notice.
-func (h *Handler) reject(w http.ResponseWriter, r *http.Request, name string, user store.User, page any, problem string) {
-	h.respond(w, r, http.StatusBadRequest, name, user, page, problem)
+func (h *Handler) reject(w http.ResponseWriter, r *http.Request, user store.User, page content, problem string) {
+	h.respond(w, r, user, http.StatusBadRequest, page, problem)
 }
 
 // reloaded responds to an action with its page as loaded after the action,
 // and the action's result. err is the error of loading the page, and fill
 // returns to the page what a rejected form submitted.
-func reloaded[P any](h *Handler, w http.ResponseWriter, r *http.Request, user store.User, code int, name, said string, page P, err error, fill func(*P)) {
+func reloaded[P content](h *Handler, w http.ResponseWriter, r *http.Request, user store.User, code int, page P, err error, said string, fill func(*P)) {
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	if fill != nil {
 		fill(&page)
 	}
-	h.respond(w, r, code, name, user, page, said)
+	h.respond(w, r, user, code, page, said)
 }
 
 // show writes a whole page or, when the template fails, none of it.
-func (h *Handler) show(w http.ResponseWriter, r *http.Request, code int, name, title string, user store.User, page any, said string) {
-	now := h.settings.Get()
+func (h *Handler) show(w http.ResponseWriter, r *http.Request, user store.User, code int, title string, page content, said string) {
+	now, name := h.settings.Get(), page.template()
 	section := h.info[name].under
 	if section == "" {
 		section = name
@@ -610,8 +614,8 @@ type message struct {
 	LinkText string
 }
 
-func (h *Handler) say(w http.ResponseWriter, r *http.Request, code int, user store.User, title string, m message) {
-	h.show(w, r, code, "message", title, user, m, "")
+func (h *Handler) say(w http.ResponseWriter, r *http.Request, user store.User, code int, title string, m message) {
+	h.show(w, r, user, code, title, m, "")
 }
 
 // elsewhere refuses a download that another site initiated. The session
@@ -624,26 +628,20 @@ func (h *Handler) elsewhere(w http.ResponseWriter, r *http.Request, user store.U
 		return false
 	}
 	web.Note(r.Context(), slog.String("refused", "a download requested by another site"))
-	h.say(w, r, http.StatusForbidden, user, "Access Denied",
+	h.say(w, r, user, http.StatusForbidden, "Access Denied",
 		message{Text: "Downloads must be started from the staff pages. Links from other sites are not accepted.", Link: "/admin/", LinkText: "Back to Dashboard"})
 	return true
 }
 
 // fail returns status 500 and adds the error to the request's log line.
-// The errors that reach it are internal ones, mostly from the database.
-//
-// The user is read again here, without counting the request as activity,
-// so that the page keeps the staff layout. A page without a user has the
+// The errors that reach it are internal ones, mostly from the database, so
+// the page asks the database for nothing: with the user that the request
+// already holds it keeps the staff layout. A page without a user has the
 // sign-in page's layout, which would look like a sign-out while the session
-// is intact. The page has no user only when nobody is signed in or that
-// read fails too.
-func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
+// is intact, so only a route on which nobody is signed in passes none.
+func (h *Handler) fail(w http.ResponseWriter, r *http.Request, user store.User, err error) {
 	web.Note(r.Context(), slog.String("error", err.Error()))
-	user, err := h.store.Watching(r.Context(), web.Cookie(r, sessionCookie), h.now())
-	if err != nil {
-		user = store.User{}
-	}
-	h.say(w, r, http.StatusInternalServerError, user, "Error",
+	h.say(w, r, user, http.StatusInternalServerError, "Error",
 		message{Text: "The request could not be completed. See the service log for details.", Link: "/admin/", LinkText: "Back to Dashboard"})
 }
 

@@ -150,7 +150,7 @@ func (h *Handler) registrationData(settings m365.Settings) registrationPage {
 }
 
 func (h *Handler) registrationPage(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.render(w, r, "m365", user, h.registrationData(h.m365.Settings()))
+	h.render(w, r, user, h.registrationData(h.m365.Settings()))
 }
 
 // registrationSaid requests a token from Microsoft now and returns the
@@ -191,7 +191,7 @@ func (h *Handler) answerRegistration(w http.ResponseWriter, r *http.Request, use
 			code = http.StatusBadGateway
 		}
 	}
-	h.reply(w, r, code, "m365", user, h.registrationData(h.m365.Settings()), strings.TrimSpace(strings.Join(said, "\n")))
+	h.reply(w, r, user, code, h.registrationData(h.m365.Settings()), strings.TrimSpace(strings.Join(said, "\n")))
 }
 
 // saveRegistration saves the cloud, the tenant and the application, then
@@ -203,11 +203,11 @@ func (h *Handler) saveRegistration(w http.ResponseWriter, r *http.Request, user 
 	web.Note(r.Context(), slog.String("m365", "save"), slog.String("cloud", settings.Cloud))
 	err := h.m365.Save(settings)
 	if problem, ok := wordsOf[m365.Problem](err); ok {
-		h.reject(w, r, "m365", user, h.registrationData(settings), problem)
+		h.reject(w, r, user, h.registrationData(settings), problem)
 		return
 	}
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	changed(r, "microsoft 365")
@@ -222,7 +222,7 @@ func (h *Handler) checkRegistration(w http.ResponseWriter, r *http.Request, user
 	if !taken {
 		code = http.StatusBadGateway
 	}
-	h.reply(w, r, code, "m365", user, h.registrationData(h.m365.Settings()), words)
+	h.reply(w, r, user, code, h.registrationData(h.m365.Settings()), words)
 }
 
 // makeProof generates the registration's certificate, or its replacement.
@@ -231,11 +231,11 @@ func (h *Handler) makeProof(w http.ResponseWriter, r *http.Request, user store.U
 	bePatient(w, r)
 	web.Note(r.Context(), slog.String("m365", "certificate"))
 	if err := h.m365.MakeCertificate(); err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	changed(r, "microsoft 365 certificate")
-	h.reply(w, r, http.StatusOK, "m365", user, h.registrationData(h.m365.Settings()),
+	h.reply(w, r, user, http.StatusOK, h.registrationData(h.m365.Settings()),
 		"Successfully generated the certificate. Download it, upload it to the app registration, then test the connection.")
 }
 
@@ -243,11 +243,11 @@ func (h *Handler) makeProof(w http.ResponseWriter, r *http.Request, user store.U
 func (h *Handler) dropProof(w http.ResponseWriter, r *http.Request, user store.User) {
 	web.Note(r.Context(), slog.String("m365", "discard the next certificate"))
 	if err := h.m365.DropNext(); err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	changed(r, "microsoft 365 certificate discarded")
-	h.reply(w, r, http.StatusOK, "m365", user, h.registrationData(h.m365.Settings()), "Successfully discarded the pending certificate.")
+	h.reply(w, r, user, http.StatusOK, h.registrationData(h.m365.Settings()), "Successfully discarded the pending certificate.")
 }
 
 // downloadProof serves the certificate to upload to the registration: the
@@ -255,7 +255,7 @@ func (h *Handler) dropProof(w http.ResponseWriter, r *http.Request, user store.U
 func (h *Handler) downloadProof(w http.ResponseWriter, r *http.Request, user store.User) {
 	file := h.m365.Upload()
 	if file == nil {
-		h.say(w, r, http.StatusNotFound, user, "No Certificate", message{Text: "No certificate has been generated.", Link: "/admin/m365", LinkText: "Back to Microsoft 365"})
+		h.say(w, r, user, http.StatusNotFound, "No Certificate", message{Text: "No certificate has been generated.", Link: "/admin/m365", LinkText: "Back to Microsoft 365"})
 		return
 	}
 	w.Header().Set("Content-Type", "application/x-pem-file")
@@ -274,11 +274,11 @@ func (h *Handler) downloadTeamsApp(w http.ResponseWriter, r *http.Request, user 
 	}
 	file, err := h.m365.TeamsApp(application(), now.Organization, site)
 	if errors.Is(err, m365.ErrNotSetUp) {
-		h.say(w, r, http.StatusNotFound, user, "No Teams App", message{Text: "The application (client) ID is not configured. It is required to generate the Teams app.", Link: "/admin/m365", LinkText: "Back to Microsoft 365"})
+		h.say(w, r, user, http.StatusNotFound, "No Teams App", message{Text: "The application (client) ID is not configured. It is required to generate the Teams app.", Link: "/admin/m365", LinkText: "Back to Microsoft 365"})
 		return
 	}
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	web.Note(r.Context(), slog.String("m365", "teams app"))

@@ -91,7 +91,7 @@ func (h *Handler) backupData(r *http.Request) backupPage {
 }
 
 func (h *Handler) backupPage(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.render(w, r, "backup", user, h.backupData(r))
+	h.render(w, r, user, h.backupData(r))
 }
 
 // saveBackup saves the schedule and the destination. Every field is
@@ -115,12 +115,12 @@ func (h *Handler) saveBackup(w http.ResponseWriter, r *http.Request, user store.
 	case refused:
 		page := h.backupData(r)
 		page.Settings = settings
-		h.reject(w, r, "backup", user, page, problem)
+		h.reject(w, r, user, page, problem)
 	case err != nil:
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 	default:
 		changed(r, "backup settings")
-		h.reply(w, r, http.StatusOK, "backup", user, h.backupData(r), "Successfully saved the backup settings.")
+		h.reply(w, r, user, http.StatusOK, h.backupData(r), "Successfully saved the backup settings.")
 	}
 }
 
@@ -132,12 +132,12 @@ func (h *Handler) runBackup(w http.ResponseWriter, r *http.Request, user store.U
 	h.alerts.Set(web.BackupFailed, h.backup.Failed())
 	switch {
 	case errors.Is(err, backup.ErrRunning):
-		h.respond(w, r, http.StatusConflict, "backup", user, h.backupData(r), "A backup is already in progress.")
+		h.respond(w, r, user, http.StatusConflict, h.backupData(r), "A backup is already in progress.")
 	case err != nil:
 		web.Note(r.Context(), slog.String("error", err.Error()))
-		h.reply(w, r, http.StatusInternalServerError, "backup", user, h.backupData(r), "Failed to complete the backup. Details are displayed under Last Backup.")
+		h.reply(w, r, user, http.StatusInternalServerError, h.backupData(r), "Failed to complete the backup. Details are displayed under Last Backup.")
 	default:
-		h.reply(w, r, http.StatusOK, "backup", user, h.backupData(r), "Successfully completed the backup.")
+		h.reply(w, r, user, http.StatusOK, h.backupData(r), "Successfully completed the backup.")
 	}
 }
 
@@ -149,13 +149,13 @@ func (h *Handler) downloadBackup(w http.ResponseWriter, r *http.Request, user st
 	bePatient(w, r)
 	file, err := h.backup.Download(r.Context())
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	web.Note(r.Context(), slog.Int64("bytes", info.Size()))
@@ -179,7 +179,7 @@ func (h *Handler) restore(w http.ResponseWriter, r *http.Request, user store.Use
 	bePatient(w, r)
 	form, err := newUpload(r)
 	if err != nil {
-		h.reject(w, r, "backup", user, h.backupData(r), "Failed to read the upload. Try again.")
+		h.reject(w, r, user, h.backupData(r), "Failed to read the upload. Try again.")
 		return
 	}
 	// The form sends the confirmation before the file, so the file is read
@@ -187,12 +187,12 @@ func (h *Handler) restore(w http.ResponseWriter, r *http.Request, user store.Use
 	file, err := form.file()
 	switch {
 	case errors.Is(err, io.EOF):
-		h.reject(w, r, "backup", user, h.backupData(r), "Select a snapshot file to restore.")
+		h.reject(w, r, user, h.backupData(r), "Select a snapshot file to restore.")
 	case err != nil:
 		code, problem := uploadProblem(err)
-		h.respond(w, r, code, "backup", user, h.backupData(r), problem)
+		h.respond(w, r, user, code, h.backupData(r), problem)
 	case !h.confirmed(r, form.fields["confirm"]):
-		h.reject(w, r, "backup", user, h.backupData(r), "Failed to restore the database: the confirmation does not match. Type "+h.hostName(r)+" to confirm.")
+		h.reject(w, r, user, h.backupData(r), "Failed to restore the database: the confirmation does not match. Type "+h.hostName(r)+" to confirm.")
 	default:
 		h.replaced(w, r, user, "restore", h.store.StageRestore(r.Context(), file, user.Name, h.now()))
 	}
@@ -202,7 +202,7 @@ func (h *Handler) restore(w http.ResponseWriter, r *http.Request, user store.Use
 // kiosks. It exists to clear test data before going live.
 func (h *Handler) reset(w http.ResponseWriter, r *http.Request, user store.User) {
 	if !h.confirmed(r, r.PostFormValue("confirm")) {
-		h.reject(w, r, "backup", user, h.backupData(r), "Failed to reset the database: the confirmation does not match. Type "+h.hostName(r)+" to confirm.")
+		h.reject(w, r, user, h.backupData(r), "Failed to reset the database: the confirmation does not match. Type "+h.hostName(r)+" to confirm.")
 		return
 	}
 	h.replaced(w, r, user, "reset", h.store.StageReset(r.Context(), user.Name, h.now()))
@@ -217,20 +217,20 @@ func (h *Handler) replaced(w http.ResponseWriter, r *http.Request, user store.Us
 	var tooLarge *http.MaxBytesError
 	switch {
 	case errors.As(err, &refused):
-		h.respond(w, r, http.StatusUnprocessableEntity, "backup", user, h.backupData(r), "Failed to "+kind+" the database: "+string(refused))
+		h.respond(w, r, user, http.StatusUnprocessableEntity, h.backupData(r), "Failed to "+kind+" the database: "+string(refused))
 	case errors.As(err, &tooLarge):
-		h.respond(w, r, http.StatusRequestEntityTooLarge, "backup", user, h.backupData(r), "Failed to "+kind+" the database: the file exceeds the maximum size of "+megabytes(MaxUpload)+".")
+		h.respond(w, r, user, http.StatusRequestEntityTooLarge, h.backupData(r), "Failed to "+kind+" the database: the file exceeds the maximum size of "+megabytes(MaxUpload)+".")
 	case errors.Is(err, store.ErrPending):
-		h.respond(w, r, http.StatusConflict, "backup", user, h.backupData(r), "A restore or reset is already pending.")
+		h.respond(w, r, user, http.StatusConflict, h.backupData(r), "A restore or reset is already pending.")
 	case err != nil:
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 	default:
 		web.Note(r.Context(), slog.String("staged", kind))
 		again := "All users must sign in again."
 		if kind == "reset" {
 			again = "All accounts were removed. Sign in as admin with the password \"password\", then set a new password."
 		}
-		h.say(w, r, http.StatusAccepted, store.User{}, "Replacing Database", message{
+		h.say(w, r, store.User{}, http.StatusAccepted, "Replacing Database", message{
 			Text: "The service is restarting with the new database. The previous database is retained for seven days. " + again,
 			Link: "/admin/login", LinkText: "Sign in",
 		})

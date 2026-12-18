@@ -121,13 +121,13 @@ func (h *Handler) visits(w http.ResponseWriter, r *http.Request, user store.User
 	s, f, err := h.filter(r, user)
 	page := visitsPage{Search: s, Sites: h.sitesOf(user)}
 	if err != nil {
-		h.reject(w, r, "visits", user, page, "Invalid search: "+err.Error()+".")
+		h.reject(w, r, user, page, "Invalid search: "+err.Error()+".")
 		return
 	}
 	f.Limit = shown + 1
 	list, err := h.store.Visits(r.Context(), f)
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	if len(list) > shown {
@@ -140,7 +140,7 @@ func (h *Handler) visits(w http.ResponseWriter, r *http.Request, user store.User
 	page.Export = "/admin/export.csv?" + url.Values{
 		"from": {s.From}, "to": {s.To}, "site": {s.Site}, "q": {s.Query},
 	}.Encode()
-	h.render(w, r, "visits", user, page)
+	h.render(w, r, user, page)
 }
 
 // eventRow is one event of a visit, with its hash in the hash chain.
@@ -205,11 +205,11 @@ func (h *Handler) showRecord(w http.ResponseWriter, r *http.Request, user store.
 		err = store.ErrNotFound
 	}
 	if errors.Is(err, store.ErrNotFound) {
-		h.say(w, r, http.StatusNotFound, user, "Visit Not Found", message{Text: "No visit with this ID was found.", Link: "/admin/visits", LinkText: "Back to Visits"})
+		h.say(w, r, user, http.StatusNotFound, "Visit Not Found", message{Text: "No visit with this ID was found.", Link: "/admin/visits", LinkText: "Back to Visits"})
 		return
 	}
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	v := rec.Visit
@@ -239,7 +239,7 @@ func (h *Handler) showRecord(w http.ResponseWriter, r *http.Request, user store.
 		}
 		page.Events = append(page.Events, row)
 	}
-	h.respond(w, r, code, "record", user, page, said)
+	h.respond(w, r, user, code, page, said)
 }
 
 // checkOut closes an open visit for a guest who left without checking out
@@ -259,7 +259,7 @@ func (h *Handler) checkOut(w http.ResponseWriter, r *http.Request, user store.Us
 	case errors.Is(err, store.ErrNotOpen):
 		code, said = http.StatusConflict, "The visit is already closed."
 	case err != nil:
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	h.showRecord(w, r, user, code, said)
@@ -303,12 +303,12 @@ func (h *Handler) export(w http.ResponseWriter, r *http.Request, user store.User
 	s, f, err := h.filter(r, user)
 	if err != nil {
 		declined(r, "Invalid search: "+err.Error()+".")
-		h.say(w, r, http.StatusBadRequest, user, "Export Failed", message{Text: "Invalid search: " + err.Error() + ".", Link: "/admin/visits", LinkText: "Back to Visits"})
+		h.say(w, r, user, http.StatusBadRequest, "Export Failed", message{Text: "Invalid search: " + err.Error() + ".", Link: "/admin/visits", LinkText: "Back to Visits"})
 		return
 	}
 	list, err := h.store.Visits(r.Context(), f)
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	web.Note(r.Context(), slog.Int("exported", len(list)))

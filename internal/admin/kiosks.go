@@ -65,7 +65,7 @@ func (h *Handler) kiosksData(r *http.Request) (kiosksPage, error) {
 // action's result.
 func (h *Handler) showKiosks(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, fill func(*kiosksPage)) {
 	page, err := h.kiosksData(r)
-	reloaded(h, w, r, user, code, "kiosks", said, page, err, fill)
+	reloaded(h, w, r, user, code, page, err, said, fill)
 }
 
 func (h *Handler) kiosks(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -90,7 +90,7 @@ func (h *Handler) createKiosk(w http.ResponseWriter, r *http.Request, user store
 	}
 	k, code, err := h.store.CreateKiosk(r.Context(), site.Code, name, h.now())
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	web.Note(r.Context(), slog.Int64("kiosk", k.ID))
@@ -111,7 +111,7 @@ func (h *Handler) revokeKiosk(w http.ResponseWriter, r *http.Request, user store
 	case errors.Is(err, store.ErrNotFound) || errors.Is(err, strconv.ErrSyntax) || errors.Is(err, strconv.ErrRange):
 		status, said = http.StatusNotFound, "Kiosk not found or already revoked."
 	case err != nil:
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	h.showKiosks(w, r, user, status, said, nil)

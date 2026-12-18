@@ -25,10 +25,10 @@ type verifyPage struct {
 func (h *Handler) verifyPage(w http.ResponseWriter, r *http.Request, user store.User) {
 	head, err := h.store.Head(r.Context())
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
-	h.render(w, r, "verify", user, verifyPage{Head: head})
+	h.render(w, r, user, verifyPage{Head: head})
 }
 
 // verify checks the whole record and, when the admin enters one, compares
@@ -45,22 +45,22 @@ func (h *Handler) verify(w http.ResponseWriter, r *http.Request, user store.User
 		if err != nil || seq < 1 || len(page.Hash) != 64 || strings.Trim(page.Hash, "0123456789abcdef") != "" {
 			head, err := h.store.Head(r.Context())
 			if err != nil {
-				h.fail(w, r, err)
+				h.fail(w, r, user, err)
 				return
 			}
 			page.Head = head
-			h.reject(w, r, "verify", user, page, "Enter both a sequence number and its 64-character hash.")
+			h.reject(w, r, user, page, "Enter both a sequence number and its 64-character hash.")
 			return
 		}
 		page.Recorded = &store.Head{Seq: seq, Hash: page.Hash}
 	}
 	report, err := h.store.Verify(r.Context(), page.Recorded)
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	h.alerts.Set(web.ChainBroken, !report.OK())
 	web.Note(r.Context(), slog.Int64("events", report.Events), slog.Int("problems", report.Total))
 	page.Ran, page.Report, page.Head = true, report, report.Head
-	h.render(w, r, "verify", user, page)
+	h.render(w, r, user, page)
 }

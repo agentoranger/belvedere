@@ -27,7 +27,7 @@ const (
 // session. It shows the sign-in page with the reason, in the same way as a
 // rejected password sign-in.
 func (h *Handler) notSignedIn(w http.ResponseWriter, r *http.Request, code int, why string) {
-	h.reply(w, r, code, "login", store.User{}, loginPage{Microsoft: h.microsoft()}, why)
+	h.reply(w, r, store.User{}, code, loginPage{Microsoft: h.microsoft()}, why)
 }
 
 func (h *Handler) providerDown(w http.ResponseWriter, r *http.Request, err error) {
@@ -109,7 +109,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, auth.ErrNoRole):
 		web.Note(ctx, slog.String("admin", id.Name), slog.String("refused", "in neither group"))
-		h.say(w, r, http.StatusForbidden, store.User{}, "Access Denied",
+		h.say(w, r, store.User{}, http.StatusForbidden, "Access Denied",
 			message{Text: "Your account is not assigned a role in " + brand.Name + ".", Link: "/admin/login", LinkText: "Sign in"})
 		return
 	case err != nil:
@@ -118,7 +118,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	user, moved, err := h.store.SeeSourceUser(ctx, store.SourceOIDC, id.Subject, known(id.Person, roleOf(id)), h.now())
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, store.User{}, err)
 		return
 	}
 	user.Via = store.SourceOIDC
@@ -126,7 +126,7 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	noteMoved(ctx, moved)
 	if user.Disabled {
 		web.Note(ctx, slog.String("refused", "the account is disabled"))
-		h.say(w, r, http.StatusForbidden, store.User{}, "Access Denied",
+		h.say(w, r, store.User{}, http.StatusForbidden, "Access Denied",
 			message{Text: "Your account is disabled in " + brand.Name + ".", Link: "/admin/login", LinkText: "Sign in"})
 		return
 	}
@@ -160,12 +160,14 @@ func roleOf(id auth.Identity) string {
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	if id := web.Cookie(r, sessionCookie); id != "" {
 		// Look up the session's user for the log, without counting the
-		// lookup as session activity.
-		if user, err := h.store.Watching(r.Context(), id, h.now()); err == nil {
+		// lookup as session activity. A session that cannot be deleted is
+		// still that user's, so the error page keeps the staff layout.
+		user, err := h.store.Watching(r.Context(), id, h.now())
+		if err == nil {
 			web.Note(r.Context(), slog.String("admin", user.Name), slog.Int64("user", user.ID))
 		}
 		if err := h.store.DeleteSession(r.Context(), id); err != nil {
-			h.fail(w, r, err)
+			h.fail(w, r, user, err)
 			return
 		}
 	}

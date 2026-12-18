@@ -61,7 +61,7 @@ func (h *Handler) auditingData(settings audit.Settings) auditingPage {
 }
 
 func (h *Handler) auditingPage(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.render(w, r, "auditing", user, h.auditingData(h.audit.Settings()))
+	h.render(w, r, user, h.auditingData(h.audit.Settings()))
 }
 
 // saveAuditing saves where the log is forwarded and where visits are
@@ -81,11 +81,11 @@ func (h *Handler) saveAuditing(w http.ResponseWriter, r *http.Request, user stor
 		slog.Bool("plain_syslog", settings.Syslog.Way == audit.TCP || settings.Syslog.Way == audit.UDP), slog.Bool("sharepoint", settings.SharePoint.On))
 	err := h.audit.Save(r.Context(), settings)
 	if problem, ok := wordsOf[audit.Problem](err); ok {
-		h.reject(w, r, "auditing", user, h.auditingData(settings), problem)
+		h.reject(w, r, user, h.auditingData(settings), problem)
 		return
 	}
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	changed(r, "auditing")
@@ -97,7 +97,7 @@ func (h *Handler) saveAuditing(w http.ResponseWriter, r *http.Request, user stor
 	if now.SharePoint.On && now.SharePoint != was.SharePoint {
 		done += "\nSuccessfully verified the list. New visits are written to the list."
 	}
-	h.reply(w, r, http.StatusOK, "auditing", user, h.auditingData(now), done)
+	h.reply(w, r, user, http.StatusOK, h.auditingData(now), done)
 }
 
 // findList looks up the visitor log's list in Microsoft 365 again and
@@ -107,13 +107,13 @@ func (h *Handler) findList(w http.ResponseWriter, r *http.Request, user store.Us
 	web.Note(r.Context(), slog.String("auditing", "find the list"))
 	err := h.audit.Find(r.Context())
 	if problem, ok := wordsOf[audit.Problem](err); ok {
-		h.reject(w, r, "auditing", user, h.auditingData(h.audit.Settings()), problem)
+		h.reject(w, r, user, h.auditingData(h.audit.Settings()), problem)
 		return
 	}
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
-	h.reply(w, r, http.StatusOK, "auditing", user, h.auditingData(h.audit.Settings()),
+	h.reply(w, r, user, http.StatusOK, h.auditingData(h.audit.Settings()),
 		"Successfully verified the list. The write status is updated at the next visit, or within one minute if visits are pending.")
 }

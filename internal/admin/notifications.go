@@ -64,7 +64,7 @@ func (h *Handler) notificationsData(ctx context.Context, settings email.Settings
 }
 
 func (h *Handler) notificationsPage(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.render(w, r, "notifications", user, h.notificationsData(r.Context(), h.mail.Settings()))
+	h.render(w, r, user, h.notificationsData(r.Context(), h.mail.Settings()))
 }
 
 // saveNotifications saves the delivery settings. It sends nothing: the
@@ -79,11 +79,11 @@ func (h *Handler) saveNotifications(w http.ResponseWriter, r *http.Request, user
 		slog.Bool("plain_smtp", settings.Way == email.SMTP && settings.Security == email.Plain))
 	err := h.mail.Save(settings, r.PostFormValue("smtp_password"))
 	if problem, ok := wordsOf[email.Problem](err); ok {
-		h.reject(w, r, "notifications", user, h.notificationsData(r.Context(), settings), problem)
+		h.reject(w, r, user, h.notificationsData(r.Context(), settings), problem)
 		return
 	}
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	changed(r, "notifications")
@@ -93,7 +93,7 @@ func (h *Handler) saveNotifications(w http.ResponseWriter, r *http.Request, user
 	if h.mail.On() {
 		done += " Send a test email to verify delivery."
 	}
-	h.reply(w, r, http.StatusOK, "notifications", user, h.notificationsData(r.Context(), h.mail.Settings()), done)
+	h.reply(w, r, user, http.StatusOK, h.notificationsData(r.Context(), h.mail.Settings()), done)
 }
 
 // testNotifications sends the test email to the entered address, using
@@ -114,15 +114,15 @@ func (h *Handler) testNotifications(w http.ResponseWriter, r *http.Request, user
 		// Delivery has just worked, so the alert is cleared for at least
 		// the next minute.
 		h.alerts.Set(web.MailFailed, false)
-		h.reply(w, r, http.StatusOK, "notifications", user, page, "Successfully sent a test email to "+page.To+". If it does not arrive, check the junk email folder.")
+		h.reply(w, r, user, http.StatusOK, page, "Successfully sent a test email to "+page.To+". If it does not arrive, check the junk email folder.")
 	case errors.Is(err, email.ErrOff):
-		h.reject(w, r, "notifications", user, page, "Email is disabled. Select a delivery method and save.")
+		h.reject(w, r, user, page, "Email is disabled. Select a delivery method and save.")
 	case isFailure && failed.Recipient:
-		h.reply(w, r, http.StatusBadRequest, "notifications", user, page, "Failed to send the test email: "+failed.Words)
+		h.reply(w, r, user, http.StatusBadRequest, page, "Failed to send the test email: "+failed.Words)
 	case isFailure:
-		h.reply(w, r, http.StatusBadGateway, "notifications", user, page, "Failed to send the test email: "+failed.Words)
+		h.reply(w, r, user, http.StatusBadGateway, page, "Failed to send the test email: "+failed.Words)
 	default:
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 	}
 }
 
@@ -159,10 +159,10 @@ func (h *Handler) testTeams(w http.ResponseWriter, r *http.Request, user store.U
 	person := inTeams(user)
 	switch {
 	case !h.teams():
-		h.reject(w, r, "notifications", user, page, "Teams notifications are disabled or not configured. Enable them and save.")
+		h.reject(w, r, user, page, "Teams notifications are disabled or not configured. Enable them and save.")
 		return
 	case person == "":
-		h.reject(w, r, "notifications", user, page,
+		h.reject(w, r, user, page,
 			"This account has no Entra ID or Active Directory identity and cannot receive Teams notifications. Sign in with a directory account to send a test notification.")
 		return
 	}
@@ -178,17 +178,17 @@ func (h *Handler) testTeams(w http.ResponseWriter, r *http.Request, user store.U
 	switch {
 	case err == nil:
 		h.alerts.Set(web.TeamsFailed, false)
-		h.reply(w, r, http.StatusOK, "notifications", user, page, "Successfully sent a test notification. Check Activity in Teams.")
+		h.reply(w, r, user, http.StatusOK, page, "Successfully sent a test notification. Check Activity in Teams.")
 	case isRefused && refused.Status == http.StatusForbidden:
-		h.reply(w, r, http.StatusBadRequest, "notifications", user, page,
+		h.reply(w, r, user, http.StatusBadRequest, page,
 			"Failed to send the test notification: the Teams app is not installed for this account. An app setup policy can take several hours to apply.")
 	case isRefused && refused.Status == http.StatusNotFound:
-		h.reply(w, r, http.StatusBadRequest, "notifications", user, page, "Failed to send the test notification: this account was not found in Teams.")
+		h.reply(w, r, user, http.StatusBadRequest, page, "Failed to send the test notification: this account was not found in Teams.")
 	case isRefused:
-		h.reply(w, r, http.StatusBadGateway, "notifications", user, page, "Failed to send the test notification: Microsoft Graph returned "+refused.Code+".")
+		h.reply(w, r, user, http.StatusBadGateway, page, "Failed to send the test notification: Microsoft Graph returned "+refused.Code+".")
 	case errors.Is(err, m365.ErrUnavailable):
-		h.reply(w, r, http.StatusBadGateway, "notifications", user, page, "Failed to send the test notification: Microsoft did not respond.")
+		h.reply(w, r, user, http.StatusBadGateway, page, "Failed to send the test notification: Microsoft did not respond.")
 	default:
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 	}
 }

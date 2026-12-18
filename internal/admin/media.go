@@ -66,7 +66,7 @@ func (h *Handler) appearanceChanged(w http.ResponseWriter, r *http.Request, user
 		// The file ended before the form did, which is a browser error.
 		problem = incomplete
 	case err != nil:
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	if problem != "" {
@@ -74,13 +74,13 @@ func (h *Handler) appearanceChanged(w http.ResponseWriter, r *http.Request, user
 		return
 	}
 	changed(r, what)
-	h.reply(w, r, http.StatusOK, "appearance", user, h.appearanceData(h.settings.Get().Theme), done)
+	h.reply(w, r, user, http.StatusOK, h.appearanceData(h.settings.Get().Theme), done)
 }
 
 // refuseUpload shows the Appearance page again with the reason a change to
 // it was not made.
 func (h *Handler) refuseUpload(w http.ResponseWriter, r *http.Request, user store.User, code int, problem string) {
-	h.respond(w, r, code, "appearance", user, h.appearanceData(h.settings.Get().Theme), problem)
+	h.respond(w, r, user, code, h.appearanceData(h.settings.Get().Theme), problem)
 }
 
 func (h *Handler) saveWelcome(w http.ResponseWriter, r *http.Request, user store.User) {

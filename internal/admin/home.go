@@ -92,7 +92,7 @@ func (h *Handler) showHome(w http.ResponseWriter, r *http.Request, user store.Us
 	// are counted in one query.
 	counts, err := h.store.Today(ctx, days)
 	if err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	for i, day := range counts {
@@ -102,14 +102,14 @@ func (h *Handler) showHome(w http.ResponseWriter, r *http.Request, user store.Us
 	}
 	if len(codes) > 0 {
 		if err := h.list(ctx, &page, codes, since, today); err != nil {
-			h.fail(w, r, err)
+			h.fail(w, r, user, err)
 			return
 		}
 	}
 	if user.Administrator() && !h.settings.Get().SetupDismissed {
 		steps, err := h.steps(r, user)
 		if err != nil {
-			h.fail(w, r, err)
+			h.fail(w, r, user, err)
 			return
 		}
 		for _, step := range steps {
@@ -121,7 +121,7 @@ func (h *Handler) showHome(w http.ResponseWriter, r *http.Request, user store.Us
 			page.Steps = steps
 		}
 	}
-	h.reply(w, r, http.StatusOK, "home", user, page, said)
+	h.reply(w, r, user, http.StatusOK, page, said)
 }
 
 // list fills the home page's list for the given sites: the visits open
@@ -207,7 +207,7 @@ func additional(count int, kind string) string {
 // for an installation that skips one of its steps on purpose.
 func (h *Handler) dismissSetup(w http.ResponseWriter, r *http.Request, user store.User) {
 	if err := h.settings.DismissSetup(r.Context()); err != nil {
-		h.fail(w, r, err)
+		h.fail(w, r, user, err)
 		return
 	}
 	changed(r, "setup checklist dismissed")
