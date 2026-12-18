@@ -56,7 +56,7 @@ func TestUnenrolledDeviceGetsEnrollmentPage(t *testing.T) {
 	}
 	messages := map[string]string{
 		"/?enroll=failed": "Invalid enrollment code",
-		"/?enroll=wait":   "Too many attempts",
+		"/?enroll=wait":   "Too many attempts. Try again in 10 minutes.",
 		"/?enroll=other":  "",
 	}
 	for path, want := range messages {

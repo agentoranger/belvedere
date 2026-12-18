@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -140,6 +141,7 @@ func TestPutAcceptsOnlyAllowedFileTypesPerSlot(t *testing.T) {
 		{"unknown slot", "favicon", small, "Unknown upload target"},
 		{"SVG logo over the size limit", Logo, append([]byte(plainSVG), make([]byte, MaxLogo)...), "exceeds the maximum size of 1 MB"},
 		{"PNG background over the size limit", Background, append(small, make([]byte, MaxImage)...), "exceeds the maximum size of 8 MB"},
+		{"MP4 background over the size limit", Background, append(slices.Clone(mp4), make([]byte, MaxVideo)...), "exceeds the maximum size of 64 MB"},
 		{"PNG truncated to 20 bytes", Logo, small[:20], "corrupt or does not match its file type"},
 		{"HEIC image, which has the same container format as MP4", Background, append([]byte{0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'h', 'e', 'i', 'c'}, make([]byte, 64)...), "A background must be"},
 		{"M4A audio file", Background, append([]byte{0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'M', '4', 'A', ' '}, make([]byte, 64)...), "A background must be"},

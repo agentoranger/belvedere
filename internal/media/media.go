@@ -114,17 +114,17 @@ var places = map[string]place{
 	Background: {[]string{"png", "jpg", "gif", "mp4", "webm"}, "Invalid file type. A background must be a PNG, JPEG, or GIF image, or an MP4 or WebM video."},
 }
 
-// limit returns the maximum size of a file of a given format in a slot, in
-// bytes and as text for the error message.
-func limit(slot string, k kind) (int64, string) {
+// limit returns the maximum size, in bytes, of a file of a given format in
+// a slot.
+func limit(slot string, k kind) int64 {
 	switch {
 	case slot != Background:
-		return MaxLogo, "1 MB"
+		return MaxLogo
 	case k.video, k.ext == "gif":
 		// An animated picture is as large as a video, not a photograph.
-		return MaxVideo, "64 MB"
+		return MaxVideo
 	default:
-		return MaxImage, "8 MB"
+		return MaxImage
 	}
 }
 
@@ -266,8 +266,8 @@ func (l *Library) Put(slot string, upload io.Reader) (File, error) {
 	if !known || !slices.Contains(p.kinds, k.ext) {
 		return File{}, p.wants
 	}
-	if most, words := limit(slot, k); size > most {
-		return File{}, Problem("The file exceeds the maximum size of " + words + ".")
+	if most := limit(slot, k); size > most {
+		return File{}, Problem(fmt.Sprintf("The file exceeds the maximum size of %d MB.", most>>20))
 	}
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
 		return File{}, fmt.Errorf("media: %w", err)

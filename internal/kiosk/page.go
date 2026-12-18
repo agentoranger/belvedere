@@ -2,8 +2,10 @@ package kiosk
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/agentoranger/belvedere/internal/media"
 	"github.com/agentoranger/belvedere/internal/settings"
@@ -64,7 +66,7 @@ type attentionPage struct {
 // enrollment. Every invalid code gets the same message, whatever the reason.
 var enrollMessages = map[string]string{
 	"failed": "Invalid enrollment code. Request a new code and try again.",
-	"wait":   "Too many attempts. Try again in 10 minutes.",
+	"wait":   fmt.Sprintf("Too many attempts. Try again in %d minutes.", enrollmentWindow/time.Minute),
 }
 
 // render writes a whole page or, when the template fails, none of it.

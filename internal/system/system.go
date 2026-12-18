@@ -18,6 +18,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net"
@@ -219,7 +220,7 @@ func (w Web) Clean() (Web, error) {
 		// The limit is checked inside the loop, so a list of any length
 		// costs no more work than this.
 		if len(names) > MaxNames {
-			return w, Problem("A maximum of 16 hostnames and addresses is allowed.")
+			return w, Problem(fmt.Sprintf("A maximum of %d hostnames and addresses is allowed.", MaxNames))
 		}
 	}
 	w.Names = names
