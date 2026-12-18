@@ -415,13 +415,22 @@ func (s *Store) AutoClose(ctx context.Context, site string, before, now time.Tim
 	return closed, nil
 }
 
-// purgeDue selects the visits that still have stored details and were
-// checked in before a given time. It starts from the details, which hold
-// only the visits within the retention period, and not from the check-in
-// events, whose number grows with the whole record.
+// purgeAtOnce is the most visits that one run of the purge takes. A run is
+// one transaction on the single write connection, and no guest can check in
+// until it ends. The first run after a retention period is set, or after
+// the service was down for long, may find a year of visits due: it takes
+// this many, and the runs of the following minutes take the rest.
+const purgeAtOnce = 500
+
+// purgeDue selects visits that still have stored details and were checked
+// in before a given time, up to a given number. It starts from the details,
+// which hold only the visits within the retention period, and not from the
+// check-in events, whose number grows with the whole record. Its order is
+// that of the walk through the details, by visit id: any other order would
+// make each run read every visit that is due to choose the few it takes.
 const purgeDue = `SELECT c.visit_id, c.site FROM visitor_detail d
 	CROSS JOIN event c ON c.visit_id = d.visit_id AND c.type = 'check_in'
-	WHERE c.at < ? ORDER BY c.seq`
+	WHERE c.at < ? ORDER BY d.visit_id LIMIT ?`
 
 // oldestKept selects the check-in time of the oldest visit that still has
 // stored details. Like purgeDue, it starts from the details.
@@ -457,10 +466,10 @@ func (s *Store) due(ctx context.Context, before string) (bool, error) {
 	return oldest.Valid && oldest.String < before, nil
 }
 
-// Purge deletes the details of every visit checked in before the given time,
-// appends a purge event for each in the same transaction, and returns the
-// number purged. The hash chain stays intact and shows that a record existed
-// and was purged on schedule.
+// Purge deletes the details of the visits checked in before the given time,
+// at most purgeAtOnce of them in one run, appends a purge event for each in
+// the same transaction, and returns the number purged. The hash chain stays
+// intact and shows that a record existed and was purged on schedule.
 //
 // After a purge the write-ahead log is emptied, so that the WAL file beside
 // the database does not keep copies of the deleted rows. The checkpoint that
@@ -479,7 +488,7 @@ func (s *Store) Purge(ctx context.Context, before, now time.Time) (int, error) {
 	if due {
 		err = s.tx(ctx, func(tx *sql.Tx) error {
 			type old struct{ id, site string }
-			rows, err := tx.QueryContext(ctx, purgeDue, formatTime(before))
+			rows, err := tx.QueryContext(ctx, purgeDue, formatTime(before), purgeAtOnce)
 			list, err := collect(rows, err, func(row scanner) (old, error) {
 				var v old
 				err := row.Scan(&v.id, &v.site)

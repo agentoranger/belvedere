@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -364,6 +365,54 @@ func TestPurgeErasesDetailsAndKeepsChainValid(t *testing.T) {
 		t.Error("the purged name is still in the database file or its write-ahead log")
 	} else if !bytes.Contains(left, []byte("New Guest")) {
 		t.Error("the name of the visit that was not due for a purge is no longer in the database files")
+	}
+}
+
+// One run of the purge takes a limited number of visits, so that the write
+// connection is not held for as long as a year of visits takes. The runs
+// that follow take the rest, and the record verifies after each run.
+func TestPurgeTakesALimitedNumberOfVisitsInOneRun(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	const rest = 3
+	many := func(n int) string { return fmt.Sprintf("3f2b8c1e-5d4a-4f6b-9a7c-%012d", n) }
+	checkIn := func(n int, name string, at time.Time) {
+		t.Helper()
+		d := detail(0, name)
+		d.VisitID = many(n)
+		if _, err := f.CheckIn(ctx, f.kiosk, d, f.nda.ID, "", true, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for n := range purgeAtOnce + rest {
+		checkIn(n, "Old Guest", t0.Add(-48*time.Hour))
+	}
+	checkIn(purgeAtOnce+rest, "New Guest", t0)
+
+	left := func() (n int) {
+		t.Helper()
+		if err := f.read.QueryRow("SELECT COUNT(*) FROM visitor_detail WHERE name = 'Old Guest'").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for run, want := range []int{purgeAtOnce, rest, 0} {
+		purged, err := f.Purge(ctx, t0.Add(-24*time.Hour), t0)
+		if err != nil || purged != want {
+			t.Fatalf("run %d of Purge: purged %d visits, error %v, want %d and no error", run+1, purged, err, want)
+		}
+		if report := f.verify(t, nil); !report.OK() {
+			t.Errorf("Verify after run %d of Purge reported problems: %+v", run+1, report.Problems)
+		}
+		if n := left(); run == 0 && n != rest {
+			t.Errorf("after the first run, %d visits that are due still have details, want %d", n, rest)
+		}
+	}
+	var purges, details int
+	err := f.read.QueryRow("SELECT (SELECT COUNT(*) FROM event WHERE type = 'purge'), (SELECT COUNT(*) FROM visitor_detail)").Scan(&purges, &details)
+	if err != nil || purges != purgeAtOnce+rest || details != 1 {
+		t.Errorf("after the runs: %d purge events and %d visits with details, error %v, want %d, 1 and no error", purges, details, err, purgeAtOnce+rest)
 	}
 }
 
@@ -1073,8 +1122,10 @@ func TestPerMinuteQueriesDoNotScanWholeRecord(t *testing.T) {
 	plan := func(query string, args ...any) string { return queryPlan(t, f.read, query, args...) }
 	// The purge starts from the details that still exist, and so does its
 	// query for the oldest of them.
-	if got := plan(purgeDue, formatTime(t0)); !strings.HasPrefix(got, "SCAN d") {
-		t.Errorf("the query plan of purgeDue does not start from the detail rows (want the prefix \"SCAN d\"):\n%s", got)
+	// It takes the first rows of that walk that are due, so it has no sort,
+	// which would read every row that is due.
+	if got := plan(purgeDue, formatTime(t0), purgeAtOnce); !strings.HasPrefix(got, "SCAN d") || strings.Contains(got, "TEMP B-TREE") {
+		t.Errorf("the query plan of purgeDue does not start from the detail rows (want the prefix \"SCAN d\"), or it sorts (want no \"TEMP B-TREE\"):\n%s", got)
 	}
 	// For a single MIN, SQLite reports the walk through the table as a
 	// SEARCH.
@@ -1087,7 +1138,7 @@ func TestPerMinuteQueriesDoNotScanWholeRecord(t *testing.T) {
 	if !strings.Contains(got, "SEARCH n USING INTEGER PRIMARY KEY (rowid>?)") || !strings.Contains(got, "SEARCH c USING INDEX event_check_in (visit_id=?)") {
 		t.Errorf("the query plan of openSince does not start from the events written since the last scan:\n%s", got)
 	}
-	t.Logf("query plan of purgeDue:\n%squery plan of openSince:\n%s", plan(purgeDue, formatTime(t0)), got)
+	t.Logf("query plan of purgeDue:\n%squery plan of openSince:\n%s", plan(purgeDue, formatTime(t0), purgeAtOnce), got)
 }
 
 // A search by date reads only the check-ins in its date range, with or
