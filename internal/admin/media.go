@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strings"
 
 	"github.com/agentoranger/belvedere/internal/media"
 	"github.com/agentoranger/belvedere/internal/settings"
@@ -127,12 +126,6 @@ const BackgroundPath = "/admin/appearance/background"
 // is stored and becomes the background. Otherwise the choice is saved.
 func (h *Handler) saveBackground(w http.ResponseWriter, r *http.Request, user store.User) {
 	bePatient(w)
-	if !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") {
-		// The same form, submitted without its file field.
-		err := h.settings.SaveBackground(r.Context(), r.PostFormValue("background"), r.PostFormValue("color"))
-		h.appearanceChanged(w, r, user, err, "background", "Successfully saved the background. Kiosks update within one minute.")
-		return
-	}
 	form, err := newUpload(r)
 	if err != nil {
 		h.appearanceChanged(w, r, user, settings.Problem("Failed to read the upload. Try again."), "", "")
@@ -140,6 +133,7 @@ func (h *Handler) saveBackground(w http.ResponseWriter, r *http.Request, user st
 	}
 	switch file, err := form.file(); {
 	case errors.Is(err, io.EOF):
+		// The form was submitted without a file.
 		err = h.settings.SaveBackground(r.Context(), form.fields["background"], form.fields["color"])
 		h.appearanceChanged(w, r, user, err, "background", "Successfully saved the background. Kiosks update within one minute.")
 	case err != nil:

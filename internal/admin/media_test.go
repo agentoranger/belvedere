@@ -159,17 +159,24 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 	if now := f.settings.Get(); now.Background != settings.BackgroundMedia {
 		t.Errorf("the background choice after the rejected uploads is %q, want settings.BackgroundMedia", now.Background)
 	}
-	w = f.request("POST", "/admin/appearance/background", session, url.Values{"background": {"color"}, "color": {"#3355aa"}})
+	w = f.sendBackground(session, "color", "#3355aa", nil)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `value="color" checked> Solid color <input type="color" name="color" value="#3355AA"`) ||
 		f.settings.Get().Background != settings.BackgroundColor {
 		t.Errorf("selecting a solid color as the background: status %d, background setting %q, body %s; want 200, the color #3355AA in the form, and the background set to the color", w.Code, f.settings.Get().Background, w.Body)
 	}
-	for _, form := range []url.Values{{"background": {"color"}, "color": {"red;}"}}, {"background": {"plaid"}}, {}} {
-		if w := f.request("POST", "/admin/appearance/background", session, form); w.Code != http.StatusBadRequest || f.settings.Get().Backdrop != "#3355AA" {
-			t.Errorf("posting the invalid background form %v: status %d, backdrop color %q; want 400 and the backdrop color still #3355AA", form, w.Code, f.settings.Get().Backdrop)
+	for _, form := range [][2]string{{"color", "red;}"}, {"plaid", ""}, {"", ""}} {
+		if w := f.sendBackground(session, form[0], form[1], nil); w.Code != http.StatusBadRequest || f.settings.Get().Backdrop != "#3355AA" {
+			t.Errorf("posting the invalid background choice %q with the color %q: status %d, backdrop color %q; want 400 and the backdrop color still #3355AA", form[0], form[1], w.Code, f.settings.Get().Backdrop)
 		}
 	}
-	if w := f.request("POST", "/admin/appearance/background", session, url.Values{"background": {"media"}}); w.Code != http.StatusOK || f.settings.Get().Background != settings.BackgroundMedia {
+	// The page's form is a multipart form, with or without a file. The same
+	// fields as a plain form are refused like any upload that cannot be
+	// read, and nothing is saved.
+	w = f.request("POST", BackgroundPath, session, url.Values{"background": {"color"}, "color": {"#112233"}})
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `role="alert">Failed to read the upload. Try again.`) || f.settings.Get().Backdrop != "#3355AA" {
+		t.Errorf("posting the background as a plain form: status %d, backdrop color %q, body %s; want 400, \"Failed to read the upload. Try again.\" and the backdrop color still #3355AA", w.Code, f.settings.Get().Backdrop, w.Body)
+	}
+	if w := f.sendBackground(session, "media", "", nil); w.Code != http.StatusOK || f.settings.Get().Background != settings.BackgroundMedia {
 		t.Errorf("selecting the stored file as the background again: status %d, background setting %q; want 200 and the background set to the file", w.Code, f.settings.Get().Background)
 	}
 
