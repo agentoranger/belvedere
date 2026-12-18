@@ -55,7 +55,7 @@ step() {
   printf '\n== %s (%d:%02d)\n' "$*" "$((gone / 60))" "$((gone % 60))" >&2
 }
 
-no() {
+fail() {
   die "FAILED: $*"
 }
 
@@ -173,8 +173,8 @@ mark() {
 after() {
   waited=0
   until [ -e "$run/$1.$2" ]; do
-    [ ! -e "$run/$1.failed" ] || no "the $1 story failed, and the $story story depends on it"
-    [ "$waited" -lt 900 ] || no "the $1 story did not reach its mark '$2' in 15 minutes"
+    [ ! -e "$run/$1.failed" ] || fail "the $1 story failed, and the $story story depends on it"
+    [ "$waited" -lt 900 ] || fail "the $1 story did not reach its mark '$2' in 15 minutes"
     waited=$((waited + 1))
     sleep 1
   done
@@ -257,7 +257,7 @@ looked_at() {
     sed 's/udp:546 //; s/udp:68 //')
   # Port 22 is the lab template's SSH server, which the harness uses, and the
   # two UDP ports removed above are the lab's DHCP clients.
-  [ "$listening" = 'tcp:22 tcp:443 tcp:80 ' ] || no "the container listens on unexpected ports: $listening"
+  [ "$listening" = 'tcp:22 tcp:443 tcp:80 ' ] || fail "the container listens on unexpected ports: $listening"
   # Every line this prints is a problem.
   wrong=$(
     in_kiosk 'sh -s' <<'EOF'
@@ -280,20 +280,20 @@ grep -q 'NoNewPrivs:.1' "/proc/$(pgrep -x -f /usr/local/bin/visitor)/status" || 
 [ "$(stat -c '%U %a' /var/lib/visitor-update/repo.git)" = 'root 700' ] || echo 'the copy of the repository is not owned by root with mode 700'
 EOF
   )
-  [ -z "$wrong" ] || no "$wrong"
+  [ -z "$wrong" ] || fail "$wrong"
   # Try the secrets that do not belong to the service one file at a time:
   # cat fails when any one of several files cannot be read. The deploy key
   # exists only where the seed provided one.
   for secret in /etc/visitor/visitor.env /etc/visitor/tls/key.pem /etc/visitor/repository /etc/visitor/deploy_key; do
     in_kiosk "test -f $secret" || {
-      [ "$secret" = /etc/visitor/deploy_key ] || no "the secret $secret does not exist, so the read test cannot run"
+      [ "$secret" = /etc/visitor/deploy_key ] || fail "the secret $secret does not exist, so the read test cannot run"
       continue
     }
     in_kiosk "su -s /bin/sh visitor -c 'cat $secret' >/dev/null 2>&1" &&
-      no "the service user can read $secret, which is not one of its secrets"
+      fail "the service user can read $secret, which is not one of its secrets"
   done
   in_kiosk "su -s /bin/sh visitor-build -c 'ls /var/lib/visitor' 2>/dev/null" &&
-    no 'the build user can read the data directory'
+    fail 'the build user can read the data directory'
   return 0
 }
 
@@ -325,7 +325,7 @@ story_updates() {
       echo /root/previous.git >/root/visitor-seed/repository'
   provision
   in_kiosk 'curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz' | grep -q '"version":"v0\.0\.1-' ||
-    no 'the kiosk that the previous release provisioned does not report the version v0.0.1'
+    fail 'the kiosk that the previous release provisioned does not report the version v0.0.1'
   # An installation that an early release set up has the repository's address
   # readable by everyone. The update run closes the file, which the inspection
   # at the end of this story shows.
@@ -337,23 +337,23 @@ story_updates() {
   # database that the previous release's service created.
   step 'the previous release updates the kiosk to the working tree'
   in_kiosk 'cat /root/repository >/etc/visitor/repository'
-  in_kiosk "$update --now" || no "the previous release's update run did not install the working tree"
-  in_kiosk "ls $releases" | grep -q '^v0\.0\.1' || no 'the previous release, v0.0.1, was not kept beside the working tree'
+  in_kiosk "$update --now" || fail "the previous release's update run did not install the working tree"
+  in_kiosk "ls $releases" | grep -q '^v0\.0\.1' || fail 'the previous release, v0.0.1, was not kept beside the working tree'
   # A new installation reports the alert default_password until its one
   # account has chosen a password to replace the default.
   play health v0.1.0 default_password
   play setup
   # Automatic updates are turned off: a scheduled run that came due in these
   # minutes would build a release before the story requests it.
-  play still
+  play updates-off
   play health v0.1.0 none
   build_peak=$(in_kiosk 'cat /sys/fs/cgroup/memory.peak')
   build_seconds=$(in_kiosk "sed -n 's/.*Built v0\.1\.0 in \([0-9]*\) seconds.*/\1/p' /var/log/visitor-update.log")
   measure build_peak "$build_peak"
   measure build_seconds "$build_seconds"
   in_kiosk 'run-parts --test /etc/periodic/daily' | grep -q visitor-update ||
-    no 'the update script is not among the daily cron jobs'
-  in_kiosk 'crontab -l' | grep -q '/usr/local/bin/visitor system' || no "root's crontab does not start the root job"
+    fail 'the update script is not among the daily cron jobs'
+  in_kiosk 'crontab -l' | grep -q '/usr/local/bin/visitor system' || fail "root's crontab does not start the root job"
 
   # The day story's kiosk is built from the repository as it is now, and that
   # story does not test a release that cannot start.
@@ -366,19 +366,19 @@ story_updates() {
   # would stop before it built anything.
   in_kiosk 'touch /var/lib/visitor-update/repo.git/refs/heads/main.lock'
   if in_kiosk "$update --now"; then
-    no 'the update run reports success for a release that cannot start'
+    fail 'the update run reports success for a release that cannot start'
   fi
   in_kiosk 'cat /var/lib/visitor-update/status' >&2
-  in_kiosk 'grep -qx update_failed /var/lib/visitor-update/status' || no 'the status file does not contain the alert update_failed'
-  in_kiosk 'grep -q "^v0\.2\.0 go" /var/lib/visitor-update/failed' || no 'v0.2.0 is not recorded as failed'
-  in_kiosk "ls $releases" | grep -q -e '^v0\.2\.0' -e '^v0\.3\.0' && no 'the failed release v0.2.0 or the release v0.3.0, which is not on main, is installed'
+  in_kiosk 'grep -qx update_failed /var/lib/visitor-update/status' || fail 'the status file does not contain the alert update_failed'
+  in_kiosk 'grep -q "^v0\.2\.0 go" /var/lib/visitor-update/failed' || fail 'v0.2.0 is not recorded as failed'
+  in_kiosk "ls $releases" | grep -q -e '^v0\.2\.0' -e '^v0\.3\.0' && fail 'the failed release v0.2.0 or the release v0.3.0, which is not on main, is installed'
   play health v0.1.0 update_failed
 
   step 'the next update run skips the failed release, and the alert stays raised'
-  in_kiosk "$update --now" || no 'an update run with nothing to install failed'
-  [ "$(in_kiosk 'grep -c "Built v0\.2\.0" /var/log/visitor-update.log')" = 1 ] || no 'v0.2.0 was built a second time'
+  in_kiosk "$update --now" || fail 'an update run with nothing to install failed'
+  [ "$(in_kiosk 'grep -c "Built v0\.2\.0" /var/log/visitor-update.log')" = 1 ] || fail 'v0.2.0 was built a second time'
   in_kiosk 'grep -q "v0\.2\.0 failed previously and is skipped" /var/log/visitor-update.log' ||
-    no 'the update log does not say that v0.2.0 was skipped'
+    fail 'the update log does not say that v0.2.0 was skipped'
   # A check (--check) follows the same steps as that run: it logs what the run
   # logged, line for line, except for the name of the step that would have
   # upgraded packages, and the last line. The run ends as failed because of
@@ -387,9 +387,9 @@ story_updates() {
     in_kiosk "sed -n -e 1d -e 's/^[0-9-]* [0-9:]* //p' /var/lib/visitor-update/log"
   }
   ran=$(said)
-  in_kiosk "$update --check" || no 'an update check (--check) with nothing to install failed'
+  in_kiosk "$update --check" || fail 'an update check (--check) with nothing to install failed'
   [ "$(said | sed -e 's/^Checking for package upgrades$/Upgrading system packages/' -e 's/^Update check completed$/Update failed/')" = "$ran" ] ||
-    no 'an update check (--check) and an update run with nothing to install logged different steps'
+    fail 'an update check (--check) and an update run with nothing to install logged different steps'
   play health v0.1.0 update_failed
 
   step 'the fixed release is installed from the Updates page, and the alert clears'
@@ -397,27 +397,27 @@ story_updates() {
   # From here on the repository does not change, and the release at its head
   # starts: the two kiosks that are built from it now wait for this mark.
   mark fixed
-  root_answers || no 'the root job wrote no result on the first kiosk in 90 seconds'
+  root_answers || fail 'the root job wrote no result on the first kiosk in 90 seconds'
   play update v0.2.1
   play health v0.2.1 none
-  in_kiosk "ls $releases" | grep -q '^v0\.1\.0' || no 'the previous release, v0.1.0, was not kept'
+  in_kiosk "ls $releases" | grep -q '^v0\.1\.0' || fail 'the previous release, v0.1.0, was not kept'
 
   step 'a different Go version rebuilds the running release'
   # Rename the running release's folder as if another Go version had built it.
   in_kiosk "cd $releases && now=\$(readlink current) && old=\${now%-go*}-go1.0.0 &&
     mv \"\$now\" \"\$old\" && ln -sfn \"\$old\" current.new && mv -Tf current.new current"
-  in_kiosk "$update --now" || no 'the update run that rebuilds the running release failed'
+  in_kiosk "$update --now" || fail 'the update run that rebuilds the running release failed'
   case $(in_kiosk "readlink $releases/current") in
-  v0.2.1-*-go1.0.0) no 'the running release was not rebuilt' ;;
+  v0.2.1-*-go1.0.0) fail 'the running release was not rebuilt' ;;
   v0.2.1-*-go*) ;;
-  *) no 'after the rebuild, the running release is not v0.2.1' ;;
+  *) fail 'after the rebuild, the running release is not v0.2.1' ;;
   esac
   # A release is built for the microarchitecture level of the processor it
   # runs on: its binary records the level, and its folder's name ends with it.
   built_for=$(in_kiosk "go version -m $releases/current/visitor | sed -n 's/.*GOAMD64=//p'")
   case $(in_kiosk "readlink $releases/current") in
   *-go*+"$built_for") ;;
-  *) no "the release folder's name does not end with the microarchitecture level its binary was built for ($built_for)" ;;
+  *) fail "the release folder's name does not end with the microarchitecture level its binary was built for ($built_for)" ;;
   esac
   measure built_for "$built_for"
   play health v0.2.1 none
@@ -436,8 +436,8 @@ story_day() {
   # would follow it, so automatic updates are turned off. That scene is also
   # this kiosk's first sign-in. The updates story's first scene tests what a
   # first sign-in rejects.
-  play still
-  root_answers || no 'the root job wrote no result on the new kiosk in 90 seconds'
+  play updates-off
+  root_answers || fail 'the root job wrote no result on the new kiosk in 90 seconds'
   after target ended
   target=$(cat "$run/target.address")
 
@@ -446,7 +446,7 @@ story_day() {
   play first "$target"
 
   step 'notifications: an expected guest, an arrival and an alert, by SMTP, by Microsoft 365 and in Teams'
-  play told
+  play notifications
 
   step 'the service log is forwarded to a syslog collector over TLS'
   play forwarded
@@ -466,13 +466,13 @@ story_day() {
     in_kiosk 'rm -f /var/lib/visitor-update/system.json'
     in_kiosk "su -s /bin/sh visitor -c 'cd /var/lib/visitor/system && $offer'"
     kiosk_until 20 '! [ -e /var/lib/visitor/system/offer.pem ] && ! [ -L /var/lib/visitor/system/offer.pem ]' ||
-      no "the root job did not remove the offered file from the data directory ($offer)"
+      fail "the root job did not remove the offered file from the data directory ($offer)"
     kiosk_until 20 "grep -q 'Failed to apply the certificate' /var/lib/visitor-update/system.json 2>/dev/null" ||
-      no "the root job's result does not say 'Failed to apply the certificate' ($offer)"
+      fail "the root job's result does not say 'Failed to apply the certificate' ($offer)"
   done
   [ "$(in_kiosk 'sha256sum </etc/visitor/tls/cert.pem; sha256sum </etc/visitor/tls/key.pem')" = "$certificate_before" ] ||
-    no 'the web server certificate or key changed after the rejected offers'
-  in_kiosk 'test -s /etc/shadow' || no '/etc/shadow is empty or gone: a symbolic link in the data directory reached a file outside it'
+    fail 'the web server certificate or key changed after the rejected offers'
+  in_kiosk 'test -s /etc/shadow' || fail '/etc/shadow is empty or gone: a symbolic link in the data directory reached a file outside it'
   play health v0.1.0 none
 
   step 'a scheduled backup is delivered over SSH'
@@ -480,12 +480,12 @@ story_day() {
     lab_ssh "$target" 'cat >/home/backup/.ssh/authorized_keys && chown backup:backup /home/backup/.ssh/authorized_keys'
   play ssh "$target"
   lab_ssh "$target" 'ls -l /home/backup/backups/' >&2
-  lab_ssh "$target" 'ls /home/backup/backups/visitor-*.db >/dev/null' || no 'the backup target received no snapshot over SSH'
+  lab_ssh "$target" 'ls /home/backup/backups/visitor-*.db >/dev/null' || fail 'the backup target received no snapshot over SSH'
 
   step 'a scheduled backup is delivered over SMB'
   play smb "$target"
   lab_ssh "$target" 'ls -l /srv/share/from-kiosk/' >&2
-  lab_ssh "$target" 'ls /srv/share/from-kiosk/visitor-*.db >/dev/null' || no 'the backup target received no snapshot over SMB'
+  lab_ssh "$target" 'ls /srv/share/from-kiosk/visitor-*.db >/dev/null' || fail 'the backup target received no snapshot over SMB'
   play download
 
   # This is the last scene that needs the staff pages. Removing the request
@@ -493,19 +493,19 @@ story_day() {
   # the web server answers under every name again.
   step 'the root job restores the default web server settings'
   in_kiosk 'curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz >/dev/null' &&
-    no 'the kiosk responds at an IP address while it is restricted to a hostname'
+    fail 'the kiosk responds at an IP address while it is restricted to a hostname'
   in_kiosk 'rm /var/lib/visitor/system/request.json'
   kiosk_until 20 'curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz >/dev/null' ||
-    no 'the kiosk did not respond at an IP address within 20 seconds after the restriction was removed'
+    fail 'the kiosk did not respond at an IP address within 20 seconds after the restriction was removed'
   in_kiosk 'curl --fail --silent --insecure --tls-max 1.2 --max-time 5 https://127.0.0.1/healthz >/dev/null' &&
-    no 'the kiosk still accepts TLS 1.2 after the web server settings were removed'
-  in_kiosk 'cmp -s /etc/visitor/web/Caddyfile /etc/caddy/Caddyfile' || no 'the running Caddyfile is not the default one after the web server settings were removed'
+    fail 'the kiosk still accepts TLS 1.2 after the web server settings were removed'
+  in_kiosk 'cmp -s /etc/visitor/web/Caddyfile /etc/caddy/Caddyfile' || fail 'the running Caddyfile is not the default one after the web server settings were removed'
 
   step 'inspect the kiosk from inside after its day'
   service_rss=$(in_kiosk "sed -n 's/^VmRSS:[^0-9]*\([0-9]*\).*/\1/p' /proc/\$(pgrep -x -f /usr/local/bin/visitor)/status")
   disk_used=$(in_kiosk "df -hP / | awk 'NR==2 { print \$3 }'")
   binary_size=$(in_kiosk "wc -c <$releases/current/visitor")
-  [ "$service_rss" -lt 51200 ] || no "the service uses $service_rss kB of resident memory, over the budget of 50 MB"
+  [ "$service_rss" -lt 51200 ] || fail "the service uses $service_rss kB of resident memory, over the budget of 50 MB"
   # A cold start, from the supervisor's start to the first healthy response.
   cold_start=$(
     in_kiosk 'sh -s' <<'EOF'
@@ -522,7 +522,7 @@ done
 echo $(($(now) - began))
 EOF
   )
-  [ "$cold_start" -lt 2000 ] || no "a cold start took $cold_start ms, over the budget of 2000 ms"
+  [ "$cold_start" -lt 2000 ] || fail "a cold start took $cold_start ms, over the budget of 2000 ms"
   measure service_rss "$service_rss"
   measure disk_used "$disk_used"
   measure binary_size "$binary_size"
@@ -538,34 +538,34 @@ EOF
     --header 'Referer: https://127.0.0.1/admin/visits?q=Quillfeather' 'https://127.0.0.1/admin/visits?q=Quillfeather'") || true
   in_kiosk 'rc-service --quiet visitor start'
   kiosk_until 20 'curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz >/dev/null' ||
-    no 'the service did not respond within 20 seconds after it was started again'
-  [ "$answered" = 502 ] || no "a search while the service was stopped got the status $answered, want 502 from the web server after 15 seconds"
-  in_kiosk 'test -s /var/log/caddy/caddy.log' || no 'the web server log is empty or missing, so its content proves nothing'
+    fail 'the service did not respond within 20 seconds after it was started again'
+  [ "$answered" = 502 ] || fail "a search while the service was stopped got the status $answered, want 502 from the web server after 15 seconds"
+  in_kiosk 'test -s /var/log/caddy/caddy.log' || fail 'the web server log is empty or missing, so its content proves nothing'
   in_kiosk 'grep -q Quillfeather /var/log/caddy/caddy.log' &&
-    no 'the web server log contains the word of a search that failed while the service was stopped'
+    fail 'the web server log contains the word of a search that failed while the service was stopped'
 
   # Both guests by name, and the three passwords the run signed in and bound with.
   typed=$(lab_ssh "$builder" "cd /srv/e2e/state && for word in admin-password directory-password reader-password; do printf ' -e %s' \"\$(cat \$word)\"; done")
   case $typed in
   ' -e '?*' -e '?*' -e '?*) ;;
-  *) no "the run's three passwords cannot be read from the builder" ;;
+  *) fail "the run's three passwords cannot be read from the builder" ;;
   esac
   in_kiosk "grep -l -e Lovelace -e ada@example -e Hamilton$typed /var/log/visitor/visitor.log /var/log/caddy/caddy.log /var/log/visitor-update.log" &&
-    no "a log file contains a guest's name or email address, or a password"
+    fail "a log file contains a guest's name or email address, or a password"
   in_kiosk 'su -s /bin/sh visitor -c "echo x >>/var/log/visitor/visitor.log" 2>/dev/null' &&
-    no 'the service user can write to the service log'
+    fail 'the service user can write to the service log'
   in_kiosk "su -s /bin/sh visitor -c 'cat /etc/alpine-release' >/dev/null 2>&1" ||
-    no 'su cannot run a command as the user visitor, so the permission tests prove nothing'
+    fail 'su cannot run a command as the user visitor, so the permission tests prove nothing'
   looked_at
   # The container itself: unprivileged, with no feature such as nesting
   # enabled and no host folder mounted.
   config=$(api GET "/nodes/$LAB_NODE/lxc/$kiosk_id/config")
   case $config in
   *'"unprivileged":1'*) ;;
-  *) no 'the kiosk container is not unprivileged' ;;
+  *) fail 'the kiosk container is not unprivileged' ;;
   esac
   case $config in
-  *'"features"'* | *'"mp0"'*) no 'the kiosk container has a feature enabled or a host directory mounted' ;;
+  *'"features"'* | *'"mp0"'*) fail 'the kiosk container has a feature enabled or a host directory mounted' ;;
   esac
 
   step 'the kiosk is destroyed, and only its snapshot at the backup target remains'
@@ -588,31 +588,31 @@ story_restore() {
   play health v0.2.1 certificate_expiring,default_password
   after day lost
   play restore /srv/e2e/state/restore.db
-  in_kiosk 'test -f /var/lib/visitor/before-restore.db' || no 'the safety copy before-restore.db does not exist'
-  in_kiosk 'grep -q "the database was replaced" /var/log/visitor/visitor.log' || no "the service log does not contain 'the database was replaced'"
+  in_kiosk 'test -f /var/lib/visitor/before-restore.db' || fail 'the safety copy before-restore.db does not exist'
+  in_kiosk 'grep -q "the database was replaced" /var/log/visitor/visitor.log' || fail "the service log does not contain 'the database was replaced'"
 
   step 'a second provisioning changes nothing'
   # The first result of root's per-minute job writes files that this
   # comparison covers, at most a minute after the first provisioning.
-  root_answers || no 'the root job wrote no result on the restored kiosk in 90 seconds'
+  root_answers || fail 'the root job wrote no result on the restored kiosk in 90 seconds'
   before=$(state)
   again=$(provision)
   after=$(state)
   printf '%s\n' "$again" >&2
   case $again in
   *'provision: nothing changed'*) ;;
-  *) no "the second provisioning did not print 'provision: nothing changed'" ;;
+  *) fail "the second provisioning did not print 'provision: nothing changed'" ;;
   esac
   if [ "$before" != "$after" ]; then
     printf '%s\n' "$before" >"$LAB_STATE/before"
     printf '%s\n' "$after" >"$LAB_STATE/after"
     diff "$LAB_STATE/before" "$LAB_STATE/after" >&2 || true
-    no 'the second provisioning changed files or processes in the container (the difference is printed above)'
+    fail 'the second provisioning changed files or processes in the container (the difference is printed above)'
   fi
 
   step 'a reset to a new installation'
   play reset
-  in_kiosk 'test -f /var/lib/visitor/before-reset.db' || no 'the safety copy before-reset.db does not exist'
+  in_kiosk 'test -f /var/lib/visitor/before-reset.db' || fail 'the safety copy before-reset.db does not exist'
 }
 
 # The instructions on the repository's main page, on a container that was
@@ -625,22 +625,22 @@ story_bare() {
   in_kiosk "apk update --quiet && apk add --quiet git && git clone --quiet http://$builder:8080/visitor.git /root/belvedere &&
     sh /root/belvedere/deploy/provision/provision.sh"
   [ "$(in_kiosk 'cat /etc/visitor/repository')" = "http://$builder:8080/visitor.git" ] ||
-    no 'the bare kiosk is not configured to update from the repository it was cloned from'
-  in_kiosk 'test ! -e /etc/visitor/deploy_key' || no 'the bare kiosk has a deploy key, and none was provided'
+    fail 'the bare kiosk is not configured to update from the repository it was cloned from'
+  in_kiosk 'test ! -e /etc/visitor/deploy_key' || fail 'the bare kiosk has a deploy key, and none was provided'
   # Its own update run reads the repository again, and finds nothing newer.
   # Its copy of the repository is damaged first, the way a run cut short
   # could leave it: the run has to make the copy again.
   in_kiosk 'rm /var/lib/visitor-update/repo.git/HEAD'
   in_kiosk '/etc/periodic/daily/visitor-update --now && grep -q "No newer release" /var/lib/visitor-update/status' ||
-    no "the bare kiosk's update run failed with a damaged copy of the repository, or its status is not 'No newer release'"
-  in_kiosk 'test -f /var/lib/visitor-update/repo.git/HEAD' || no 'the update run did not make the damaged copy of the repository again'
+    fail "the bare kiosk's update run failed with a damaged copy of the repository, or its status is not 'No newer release'"
+  in_kiosk 'test -f /var/lib/visitor-update/repo.git/HEAD' || fail 'the update run did not make the damaged copy of the repository again'
   in_kiosk 'curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz' | grep -q '"alerts":\["default_password"\]' ||
-    no "the bare kiosk's health check does not report exactly the alert default_password"
+    fail "the bare kiosk's health check does not report exactly the alert default_password"
   lab_ssh "$builder" "curl --fail --silent --insecure --max-time 5 https://$kiosk/admin/login" | grep -q 'Sign in' ||
-    no 'the bare kiosk does not serve the sign-in page at its IP address'
+    fail 'the bare kiosk does not serve the sign-in page at its IP address'
   in_kiosk 'openssl x509 -in /etc/visitor/tls/cert.pem -noout -ext subjectAltName' | grep -q "IP Address:$kiosk" ||
-    no "the bare kiosk's self-signed certificate does not list its IP address"
-  root_answers || no 'the root job wrote no result on the bare kiosk in 90 seconds'
+    fail "the bare kiosk's self-signed certificate does not list its IP address"
+  root_answers || fail 'the root job wrote no result on the bare kiosk in 90 seconds'
 
   # The address has a password in it, as the address of a private repository
   # can have, and names a repository that does not exist. The word is made
@@ -649,18 +649,18 @@ story_bare() {
   in_kiosk "echo http://reader:Thimblewick@$builder:8080/nothing.git >/etc/visitor/repository"
   ended=0
   in_kiosk '/etc/periodic/daily/visitor-update --now' || ended=$?
-  [ "$ended" = 1 ] || no "the update run whose fetch failed ended with the status $ended, want 1"
+  [ "$ended" = 1 ] || fail "the update run whose fetch failed ended with the status $ended, want 1"
   in_kiosk 'cat /var/lib/visitor-update/status' >&2
   in_kiosk 'grep -qx update_failed /var/lib/visitor-update/status' ||
-    no 'after a failed fetch the status file does not contain the alert update_failed'
+    fail 'after a failed fetch the status file does not contain the alert update_failed'
   in_kiosk 'grep -qx "Failed step: Fetching the repository." /var/lib/visitor-update/status' ||
-    no 'after a failed fetch the status file does not name the fetch as the failed step'
+    fail 'after a failed fetch the status file does not name the fetch as the failed step'
   in_kiosk 'curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz' | grep -q '"version":"v0\.2\.1-' ||
-    no 'the bare kiosk does not serve v0.2.1 after an update run that the fetch stopped'
+    fail 'the bare kiosk does not serve v0.2.1 after an update run that the fetch stopped'
   in_kiosk 'grep -q "nothing\.git" /var/lib/visitor-update/log' ||
-    no "the output of the run does not name the repository, so the password's absence proves nothing"
+    fail "the output of the run does not name the repository, so the password's absence proves nothing"
   in_kiosk 'grep -l Thimblewick /var/log/visitor-update.log /var/lib/visitor-update/log /var/lib/visitor-update/status' &&
-    no 'a file that the update run writes contains the password of the repository address'
+    fail 'a file that the update run writes contains the password of the repository address'
   return 0
 }
 
@@ -729,7 +729,7 @@ done
 for name in $stories; do
   cat "$run/$name.log" >&2
 done
-[ -z "$failed" ] || no "these stories failed:$failed"
+[ -z "$failed" ] || fail "these stories failed:$failed"
 
 step 'measurements'
 say "first build: $(measured build_seconds) seconds, container memory peak $(($(measured build_peak) / 1048576)) MB of 2048"

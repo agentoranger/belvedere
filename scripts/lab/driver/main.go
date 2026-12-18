@@ -862,7 +862,7 @@ func play(scene, kiosk string, args []string) {
 		p = admin.get("/admin/account")
 		want(strings.Contains(p.body, `class="qr"`) && strings.Contains(p.body, `class="key"`), "the account page does not show the QR code and the key for setting up a second factor:\n%s", p.body)
 		admin.until(time.Minute, "no default_password alert", func(h health) bool { return !slices.Contains(h.Alerts, "default_password") })
-	case "still":
+	case "updates-off":
 		// The run's repository gets new commits while this kiosk's scenes
 		// run, and those scenes do not test updates, so automatic updates
 		// are turned off on this kiosk.
@@ -881,7 +881,7 @@ func play(scene, kiosk string, args []string) {
 		sources(admin, kiosk)
 	case "first":
 		first(admin, tablet, kiosk, argument)
-	case "told":
+	case "notifications":
 		notices(admin, kiosk)
 	case "forwarded":
 		forwarded(admin)
