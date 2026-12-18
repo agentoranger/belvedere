@@ -24,19 +24,24 @@ trap 'exit 1' HUP INT TERM
 go tool govulncheck ./... >"$work/govulncheck" 2>&1 &
 govulncheck=$!
 
+# starting_with TEXT FOLDER...: lists the files in the folders that begin
+# with TEXT.
+starting_with() {
+  text=$1
+  shift
+  find "$@" -type f 2>/dev/null | while read -r file; do
+    if [ "$(head -c "${#text}" "$file")" = "$text" ]; then
+      printf '%s\n' "$file"
+    fi
+  done
+}
 shell_scripts() {
-  find scripts deploy -type f 2>/dev/null | while read -r file; do
-    case $(head -c 9 "$file") in
-    '#!/bin/sh') printf '%s\n' "$file" ;;
-    esac
-  done | xargs shellcheck --shell=sh --external-sources || return 1
+  starting_with '#!/bin/sh' scripts deploy |
+    xargs shellcheck --shell=sh --external-sources || return 1
   # An OpenRC service script is sh that OpenRC reads. OpenRC uses the
   # variables it sets, which SC2034 would report as unused.
-  find deploy -type f 2>/dev/null | while read -r file; do
-    case $(head -c 18 "$file") in
-    '#!/sbin/openrc-run') printf '%s\n' "$file" ;;
-    esac
-  done | xargs -r shellcheck --shell=sh --exclude=SC2034
+  starting_with '#!/sbin/openrc-run' deploy |
+    xargs -r shellcheck --shell=sh --exclude=SC2034
 }
 shell_scripts >"$work/shellcheck" 2>&1 &
 shellcheck=$!
