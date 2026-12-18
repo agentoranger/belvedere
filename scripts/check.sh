@@ -16,9 +16,27 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 # The vulnerability check uses one core and needs nothing from the other
-# steps, so it runs beside them. Its result is read where its step is.
+# steps, so it runs beside them. Its result is read where its step is. The
+# same holds for shellcheck.
 go tool govulncheck ./... >"$work/govulncheck" 2>&1 &
 govulncheck=$!
+
+shell_scripts() {
+  find scripts deploy -type f 2>/dev/null | while read -r file; do
+    case $(head -c 9 "$file") in
+    '#!/bin/sh') printf '%s\n' "$file" ;;
+    esac
+  done | xargs shellcheck --shell=sh --external-sources || return 1
+  # An OpenRC service script is sh that OpenRC reads. OpenRC uses the
+  # variables it sets, which SC2034 would report as unused.
+  find deploy -type f 2>/dev/null | while read -r file; do
+    case $(head -c 18 "$file") in
+    '#!/sbin/openrc-run') printf '%s\n' "$file" ;;
+    esac
+  done | xargs -r shellcheck --shell=sh --exclude=SC2034
+}
+shell_scripts >"$work/shellcheck" 2>&1 &
+shellcheck=$!
 
 step gofmt
 unformatted=$(gofmt -l cmd internal migrations scripts web 2>/dev/null || true)
@@ -34,18 +52,10 @@ step staticcheck
 go tool staticcheck -tags browser,budget ./...
 
 step shellcheck
-find scripts deploy -type f 2>/dev/null | while read -r file; do
-  case $(head -c 9 "$file") in
-  '#!/bin/sh') printf '%s\n' "$file" ;;
-  esac
-done | xargs shellcheck --shell=sh --external-sources
-# An OpenRC service script is sh that OpenRC reads. OpenRC uses the variables
-# it sets, which SC2034 would report as unused.
-find deploy -type f 2>/dev/null | while read -r file; do
-  case $(head -c 18 "$file") in
-  '#!/sbin/openrc-run') printf '%s\n' "$file" ;;
-  esac
-done | xargs -r shellcheck --shell=sh --exclude=SC2034
+if ! wait "$shellcheck"; then
+  cat "$work/shellcheck"
+  exit 1
+fi
 
 step 'no em or en dashes'
 # The exit status of xargs means nothing here: it is 123 as soon as one of
