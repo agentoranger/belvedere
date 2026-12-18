@@ -226,22 +226,36 @@ func (s *Store) CreateKiosk(ctx context.Context, site, label string, now time.Ti
 	return k, code, nil
 }
 
-// Enroll exchanges a one-time code for the kiosk's token. The code works
-// once and only until it expires; in every other case Enroll returns
-// ErrNotFound. The token has 260 random bits and is returned once: only its
-// hash is stored.
-func (s *Store) Enroll(ctx context.Context, code string, now time.Time) (string, error) {
+// Enroll exchanges a one-time code for the kiosk's token and records the
+// public key held by the tablet's browser, in one transaction: a tablet is
+// never enrolled without the key it sent. key is nil for a browser that has
+// none. The code works once and only until it expires; in every other case
+// Enroll returns ErrNotFound. The token has 260 random bits and is returned
+// once: only its hash is stored.
+func (s *Store) Enroll(ctx context.Context, code string, key []byte, now time.Time) (string, error) {
 	code = strings.ToUpper(strings.TrimSpace(code))
 	token := rand.Text() + rand.Text()
-	n, err := changed(s.write.ExecContext(ctx, `UPDATE kiosk
-		SET token_hash = ?, enrolled_at = ?, code_hash = NULL, code_expires_at = NULL
-		WHERE code_hash = ? AND code_expires_at > ? AND revoked_at IS NULL`,
-		hashSecret(token), formatTime(now), hashSecret(code), formatTime(now)))
-	if err != nil {
-		return "", fmt.Errorf("enroll kiosk: %w", err)
-	}
-	if n != 1 {
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		// A key belongs to one browser: a row that holds it is an earlier
+		// enrollment of the same browser, and loses it. Without a key the
+		// statement compares with NULL and matches no row.
+		if _, err := tx.ExecContext(ctx, `UPDATE kiosk SET device_key = NULL WHERE device_key = ?`, key); err != nil {
+			return err
+		}
+		n, err := changed(tx.ExecContext(ctx, `UPDATE kiosk
+			SET token_hash = ?, enrolled_at = ?, code_hash = NULL, code_expires_at = NULL, device_key = ?
+			WHERE code_hash = ? AND code_expires_at > ? AND revoked_at IS NULL`,
+			hashSecret(token), formatTime(now), key, hashSecret(code), formatTime(now)))
+		if err == nil && n != 1 {
+			return ErrNotFound
+		}
+		return err
+	})
+	switch {
+	case errors.Is(err, ErrNotFound):
 		return "", ErrNotFound
+	case err != nil:
+		return "", fmt.Errorf("enroll kiosk: %w", err)
 	}
 	return token, nil
 }
@@ -268,24 +282,6 @@ func (s *Store) RevokeKiosk(ctx context.Context, id int64, now time.Time) error 
 	}
 	if n != 1 {
 		return ErrNotFound
-	}
-	return nil
-}
-
-// SetKioskKey records the public key held by an enrolled tablet's browser.
-// A key belongs to one browser: any other row that held it, which is an
-// earlier enrollment of the same browser, loses it.
-func (s *Store) SetKioskKey(ctx context.Context, id int64, key []byte) error {
-	err := s.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE kiosk SET device_key = NULL WHERE device_key = ? AND id <> ?`, key, id); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `UPDATE kiosk SET device_key = ?
-			WHERE id = ? AND token_hash IS NOT NULL AND revoked_at IS NULL`, key, id)
-		return err
-	})
-	if err != nil {
-		return fmt.Errorf("kiosk key: %w", err)
 	}
 	return nil
 }

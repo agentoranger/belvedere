@@ -525,7 +525,7 @@ func TestNoOperationTakesACountThatCannotBeReadForZero(t *testing.T) {
 			return f.RemoveSite(ctx, "BOS", t0)
 		}},
 		"Enroll": {"SET token_hash = ?, enrolled_at = ?", func(ctx context.Context, f fixture, pat User, code string) error {
-			_, err := f.Enroll(ctx, code, t0)
+			_, err := f.Enroll(ctx, code, nil, t0)
 			return err
 		}},
 		"RevokeKiosk": {"SET revoked_at = ?, token_hash = NULL", func(ctx context.Context, f fixture, pat User, code string) error {

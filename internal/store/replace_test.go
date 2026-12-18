@@ -829,45 +829,22 @@ func TestStageRestoreAcceptsAnalyzedSnapshot(t *testing.T) {
 func TestRestoreKeepsCurrentKioskEnrollment(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	f := setup(t)
+	f := fixture{Store: open(t)}
 	key := bytes.Repeat([]byte{7}, 32)
-	if err := f.SetKioskKey(ctx, f.kiosk.ID, key); err != nil {
-		t.Fatal(err)
-	}
+	f.kiosk, f.token = enrolled(t, f.Store, "NYC", "Lobby", key, t0)
 	path := snapshot(t, f.Store)
 	later := t0.Add(time.Minute)
 	if err := f.RevokeKiosk(ctx, f.kiosk.ID, later); err != nil {
 		t.Fatal(err)
 	}
-	_, code, err := f.CreateKiosk(ctx, "STL", "Dock", later)
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := f.Enroll(ctx, code, later)
-	if err != nil {
-		t.Fatal(err)
-	}
 	// The browser of the revoked tablet was enrolled again, as the second
 	// tablet.
-	dock, err := f.KioskByToken(ctx, second)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.SetKioskKey(ctx, dock.ID, key); err != nil {
-		t.Fatal(err)
-	}
+	_, second := enrolled(t, f.Store, "STL", "Dock", key, later)
 	if _, _, err := f.CreateKiosk(ctx, "STL", "Spare", later); err != nil {
 		t.Fatal(err)
 	}
 	// One more tablet was enrolled since the snapshot, after the others.
-	_, code, err = f.CreateKiosk(ctx, "STL", "Gate", later)
-	if err != nil {
-		t.Fatal(err)
-	}
-	third, err := f.Enroll(ctx, code, later)
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, third := enrolled(t, f.Store, "STL", "Gate", nil, later)
 	if err := stage(t, f.Store, path); err != nil {
 		t.Fatal(err)
 	}
@@ -912,7 +889,7 @@ func TestRestoreFromOtherInstallationKeepsBothKiosks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, err := here.Enroll(ctx, code, t0.Add(time.Hour))
+	token, err := here.Enroll(ctx, code, nil, t0.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -946,22 +923,8 @@ func TestRestoreCompletedBySecondStartKeepsKioskKey(t *testing.T) {
 	path := snapshot(t, elsewhere.Store)
 
 	here := open(t)
-	_, code, err := here.CreateKiosk(ctx, "NYC", "Lobby", t0.Add(time.Hour))
-	if err != nil {
-		t.Fatal(err)
-	}
-	token, err := here.Enroll(ctx, code, t0.Add(time.Hour))
-	if err != nil {
-		t.Fatal(err)
-	}
-	enrolled, err := here.KioskByToken(ctx, token)
-	if err != nil {
-		t.Fatal(err)
-	}
 	key := bytes.Repeat([]byte{7}, 32)
-	if err := here.SetKioskKey(ctx, enrolled.ID, key); err != nil {
-		t.Fatal(err)
-	}
+	_, token := enrolled(t, here, "NYC", "Lobby", key, t0.Add(time.Hour))
 	if err := stage(t, here, path); err != nil {
 		t.Fatal(err)
 	}

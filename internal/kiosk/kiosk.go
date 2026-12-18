@@ -34,9 +34,8 @@ import (
 
 // Store is the part of the record the kiosk routes may use.
 type Store interface {
-	Enroll(ctx context.Context, code string, now time.Time) (string, error)
+	Enroll(ctx context.Context, code string, key []byte, now time.Time) (string, error)
 	KioskByToken(ctx context.Context, token string) (store.Kiosk, error)
-	SetKioskKey(ctx context.Context, id int64, key []byte) error
 	KioskByKey(ctx context.Context, key []byte) (store.Kiosk, error)
 	Reenroll(ctx context.Context, id int64) (string, error)
 	CurrentNDA(ctx context.Context) (store.NDA, error)
@@ -256,7 +255,13 @@ func (h *Handler) enroll(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/?enroll=wait", http.StatusSeeOther)
 		return
 	}
-	token, err := h.store.Enroll(r.Context(), r.PostFormValue("code"), now)
+	// The public key, if the page generated one for this browser. A tablet
+	// without a key is still enrolled.
+	key, err := base64.StdEncoding.DecodeString(r.PostFormValue("key"))
+	if err != nil || len(key) != ed25519.PublicKeySize {
+		key = nil
+	}
+	token, err := h.store.Enroll(r.Context(), r.PostFormValue("code"), key, now)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		http.Redirect(w, r, "/?enroll=failed", http.StatusSeeOther)
@@ -265,17 +270,6 @@ func (h *Handler) enroll(w http.ResponseWriter, r *http.Request) {
 		// The request is a form post, so the response is a page.
 		broken(w, r, err)
 		return
-	}
-	// If the page generated a key for this browser, store the public key on
-	// the kiosk's row. A tablet without a key is still enrolled.
-	if key, err := base64.StdEncoding.DecodeString(r.PostFormValue("key")); err == nil && len(key) == ed25519.PublicKeySize {
-		k, err := h.store.KioskByToken(r.Context(), token)
-		if err == nil {
-			err = h.store.SetKioskKey(r.Context(), k.ID, key)
-		}
-		if err != nil {
-			web.Note(r.Context(), slog.String("error", err.Error()))
-		}
 	}
 	web.SetCookie(w, cookieName, token, cookieLife)
 	http.Redirect(w, r, "/", http.StatusSeeOther)

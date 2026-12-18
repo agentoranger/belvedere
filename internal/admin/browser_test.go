@@ -166,7 +166,7 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	// code. Then the full page is shown again, without the code.
 	b.Do(`(() => { const form = document.querySelector('form[action="/admin/kiosks"]'); form.elements.label.value = 'Side door'; form.requestSubmit(); })()`)
 	b.Wait("the one-time code and the self-refreshing kiosk list", loaded+` && !!document.querySelector('code.big') && document.querySelector('#kiosks').dataset.live === '5'`, patience)
-	if _, err := f.store.Enroll(t.Context(), b.Text("code.big"), f.now); err != nil {
+	if _, err := f.store.Enroll(t.Context(), b.Text("code.big"), nil, f.now); err != nil {
 		t.Fatal(err)
 	}
 	b.Wait("the kiosk list to show the tablet as Enrolled, without the one-time code", loaded+` && !document.querySelector('code.big') && !document.querySelector('[data-live]') && document.querySelector('#kiosks').innerText.includes('Enrolled')`, patience)

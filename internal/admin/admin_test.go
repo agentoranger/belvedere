@@ -265,7 +265,7 @@ func installOn(t *testing.T, registered bool, open func(path string) *store.Stor
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, err := s.Enroll(ctx, code, f.now)
+	token, err := s.Enroll(ctx, code, nil, f.now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -932,7 +932,7 @@ func TestSearch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, err := f.store.Enroll(t.Context(), code, f.now)
+	token, err := f.store.Enroll(t.Context(), code, nil, f.now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1239,7 +1239,7 @@ func TestKiosks(t *testing.T) {
 	if strings.Contains(list, code) || strings.Contains(f.logs.String(), code) || !strings.Contains(list, "Pending enrollment (code expires Dec 10, 2026, 11:10:00 AM CST)") {
 		t.Errorf("the kiosk list or the log contains the enrollment code, or the list does not show the pending enrollment with its expiry: %s", list)
 	}
-	token, err := f.store.Enroll(t.Context(), code, f.now)
+	token, err := f.store.Enroll(t.Context(), code, nil, f.now)
 	if err != nil {
 		t.Fatalf("enrolling with the code from the page: %v", err)
 	}

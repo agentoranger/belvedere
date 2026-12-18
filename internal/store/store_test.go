@@ -54,7 +54,7 @@ func fit(t *testing.T, s *Store) fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, err := s.Enroll(ctx, code, t0)
+	token, err := s.Enroll(ctx, code, nil, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -783,17 +783,17 @@ func TestKioskEnrollment(t *testing.T) {
 	if len(code) != codeLength {
 		t.Errorf("the enrollment code %q does not have codeLength characters", code)
 	}
-	if _, err := s.Enroll(ctx, "WRONGCOD", t0); !errors.Is(err, ErrNotFound) {
+	if _, err := s.Enroll(ctx, "WRONGCOD", nil, t0); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Enroll with a wrong code: error %v, want ErrNotFound", err)
 	}
-	if _, err := s.Enroll(ctx, code, t0.Add(CodeLifetime+time.Second)); !errors.Is(err, ErrNotFound) {
+	if _, err := s.Enroll(ctx, code, nil, t0.Add(CodeLifetime+time.Second)); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Enroll with an expired code: error %v, want ErrNotFound", err)
 	}
-	token, err := s.Enroll(ctx, " "+strings.ToLower(code)+" ", t0.Add(time.Minute))
+	token, err := s.Enroll(ctx, " "+strings.ToLower(code)+" ", nil, t0.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Enroll(ctx, code, t0.Add(2*time.Minute)); !errors.Is(err, ErrNotFound) {
+	if _, err := s.Enroll(ctx, code, nil, t0.Add(2*time.Minute)); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Enroll with a code that was already used: error %v, want ErrNotFound", err)
 	}
 	k, err := s.KioskByToken(ctx, token)

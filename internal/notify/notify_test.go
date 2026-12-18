@@ -90,7 +90,7 @@ func setup(t *testing.T) *fixture {
 		if err != nil {
 			t.Fatal(err)
 		}
-		token, err := f.store.Enroll(ctx, enroll, start)
+		token, err := f.store.Enroll(ctx, enroll, nil, start)
 		if err != nil {
 			t.Fatal(err)
 		}

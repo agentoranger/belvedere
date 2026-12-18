@@ -93,7 +93,7 @@ func listedOn(t *testing.T, registered bool, db *store.Store) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, err := f.store.Enroll(ctx, code, t0)
+	token, err := f.store.Enroll(ctx, code, nil, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
