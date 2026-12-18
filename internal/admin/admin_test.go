@@ -23,6 +23,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/backup"
 	"github.com/agentoranger/belvedere/internal/email"
 	"github.com/agentoranger/belvedere/internal/m365"
+	"github.com/agentoranger/belvedere/internal/m365test"
 	"github.com/agentoranger/belvedere/internal/media"
 	"github.com/agentoranger/belvedere/internal/oidctest"
 	"github.com/agentoranger/belvedere/internal/settings"
@@ -42,8 +43,8 @@ const (
 	version = "v1.2.3-abc1234"
 	// The fake provider's tenant, its single app registration, and the two
 	// tenant groups whose members may sign in.
-	tenantID   = "7e57ab1e-0000-4000-8000-000000000001"
-	clientID   = "7e57ab1e-0000-4000-8000-000000000002"
+	tenantID   = m365test.TenantID
+	clientID   = m365test.ClientID
 	adminGroup = "7e57ab1e-0000-4000-8000-00000000000a"
 	hostGroup  = "7e57ab1e-0000-4000-8000-00000000000b"
 )
@@ -122,24 +123,16 @@ func installOn(t *testing.T, registered bool, open func(path string) *store.Stor
 	f.store = s
 	var err error
 
-	// The tenant: the app registration holds the certificate for this
-	// installation's key and the two permissions that group reads require.
-	// The user who signs in is in the Administrators group.
-	f.provider, err = oidctest.New(tenantID, clientID, origin+"/admin/callback")
-	if err != nil {
-		t.Fatal(err)
-	}
-	credential, err := oidctest.Credential()
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.provider.Certificate = func() []byte { return credential }
+	// The tenant. When registered, the Microsoft 365 registration is
+	// configured in a cloud at the stand-in's addresses and holds the
+	// certificate uploaded to it. The registration has the two permissions
+	// that group reads require, and the user who signs in is in the
+	// Administrators group.
+	f.provider, f.idp, f.m365 = m365test.Tenant(t, f.dir, nil, registered)
+	f.provider.RedirectURL = origin + "/admin/callback"
 	f.provider.Permissions = []string{oidctest.GroupMemberReadAll, oidctest.UserReadBasicAll}
 	f.provider.Groups = map[string][]oidctest.Member{adminGroup: nil, hostGroup: nil}
 	f.plays("admin@example.com", "", adminGroup)
-	f.idp = httptest.NewTLSServer(f.provider.Handler())
-	t.Cleanup(f.idp.Close)
-	f.provider.Base = f.idp.URL
 
 	eastern, err := time.LoadLocation("America/New_York")
 	if err != nil {
@@ -154,29 +147,12 @@ func installOn(t *testing.T, registered bool, open func(path string) *store.Stor
 	if err != nil {
 		t.Fatal(err)
 	}
-	// When registered, the Microsoft 365 registration is configured in a
-	// cloud at the fake provider's addresses, and Entra ID is enabled
-	// with the two groups.
-	if registered {
-		if err := os.Mkdir(filepath.Join(f.dir, "m365"), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(f.dir, "m365", "credential.pem"), credential, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	f.m365, err = m365.Open(m365.Options{Root: root, Client: f.idp.Client()})
-	if err != nil || f.m365.Fault() != nil {
-		t.Fatal(err, f.m365.Fault())
-	}
 	f.sources, err = auth.New(auth.Options{Root: root, M365: f.m365, Redirect: func() string { return origin + "/admin/callback" }})
 	if err != nil {
 		t.Fatal(err)
 	}
+	// When registered, Entra ID is enabled with the two groups.
 	if registered {
-		if err := f.m365.Save(m365.Settings{Cloud: m365.Other, Tenant: tenantID, ClientID: clientID, Login: f.provider.Login(), Graph: f.provider.Graph(), Teams: f.provider.Teams()}); err != nil {
-			t.Fatal(err)
-		}
 		if err := f.sources.Save(auth.Settings{OIDC: auth.OIDC{On: true, AdminGroup: adminGroup, HostGroup: hostGroup}}, ""); err != nil {
 			t.Fatal(err)
 		}

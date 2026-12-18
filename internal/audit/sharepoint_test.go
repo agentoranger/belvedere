@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -18,19 +17,15 @@ import (
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/m365"
+	"github.com/agentoranger/belvedere/internal/m365test"
 	"github.com/agentoranger/belvedere/internal/oidctest"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/storetest"
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
-// The IDs of the test tenant and its registration, and the URL of the site
-// that has the list.
-const (
-	tenant = "11111111-2222-3333-4444-555555555555"
-	client = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-	desk   = "https://example.sharepoint.com/sites/desk"
-)
+// desk is the URL of the site that has the list.
+const desk = "https://example.sharepoint.com/sites/desk"
 
 var t0 = time.Date(2026, 12, 10, 15, 0, 0, 0, time.UTC)
 
@@ -101,9 +96,35 @@ func listedOn(t *testing.T, registered bool, db *store.Store) *fixture {
 		t.Fatal(err)
 	}
 
-	if f.provider, err = oidctest.New(tenant, client, ""); err != nil {
-		t.Fatal(err)
-	}
+	// The stand-in does not keep an empty column of a new item, so the
+	// request that creates an item is kept here as it was sent.
+	f.provider, _, f.m365 = m365test.Tenant(t, f.dir, func(stand http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/items") {
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+				r.Body = io.NopCloser(bytes.NewReader(body))
+				f.mu.Lock()
+				f.made = append(f.made, string(body))
+				f.late += f.tick
+				stop := f.stop
+				f.stop = nil
+				f.mu.Unlock()
+				if stop != nil {
+					stop()
+					select {
+					case <-r.Context().Done():
+					case <-time.After(10 * time.Second):
+					}
+					return
+				}
+			}
+			stand.ServeHTTP(w, r)
+		})
+	}, registered)
 	f.provider.Permissions = []string{oidctest.SitesSelected}
 	f.list = &oidctest.SiteList{Name: "Visitor Log", Columns: map[string]string{}}
 	for _, column := range Columns()[1:] {
@@ -111,62 +132,6 @@ func listedOn(t *testing.T, registered bool, db *store.Store) *fixture {
 	}
 	f.site = &oidctest.Site{Host: "example.sharepoint.com", Path: "/sites/desk", Grant: "write", Lists: []*oidctest.SiteList{f.list}}
 	f.provider.Sites = []*oidctest.Site{f.site}
-	// The stand-in does not keep an empty column of a new item, so the
-	// request that creates an item is kept here as it was sent.
-	stand := f.provider.Handler()
-	idp := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/items") {
-			body, err := io.ReadAll(r.Body)
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusBadRequest)
-				return
-			}
-			r.Body = io.NopCloser(bytes.NewReader(body))
-			f.mu.Lock()
-			f.made = append(f.made, string(body))
-			f.late += f.tick
-			stop := f.stop
-			f.stop = nil
-			f.mu.Unlock()
-			if stop != nil {
-				stop()
-				select {
-				case <-r.Context().Done():
-				case <-time.After(10 * time.Second):
-				}
-				return
-			}
-		}
-		stand.ServeHTTP(w, r)
-	}))
-	t.Cleanup(idp.Close)
-	f.provider.Base = idp.URL
-	if registered {
-		credential, err := oidctest.Credential()
-		if err != nil {
-			t.Fatal(err)
-		}
-		f.provider.Certificate = func() []byte { return credential }
-		if err := os.Mkdir(filepath.Join(f.dir, "m365"), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(f.dir, "m365", "credential.pem"), credential, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	root, err := os.OpenRoot(f.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { root.Close() })
-	if f.m365, err = m365.Open(m365.Options{Root: root, Client: idp.Client()}); err != nil || f.m365.Fault() != nil {
-		t.Fatal(err, f.m365.Fault())
-	}
-	if registered {
-		if err := f.m365.Save(m365.Settings{Cloud: m365.Other, Tenant: tenant, ClientID: client, Login: f.provider.Login(), Graph: f.provider.Graph()}); err != nil {
-			t.Fatal(err)
-		}
-	}
 	f.audit = f.open()
 	return f
 }

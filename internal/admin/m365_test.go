@@ -16,6 +16,7 @@ import (
 
 	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/m365"
+	"github.com/agentoranger/belvedere/internal/m365test"
 	"github.com/agentoranger/belvedere/internal/oidctest"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/web"
@@ -127,10 +128,10 @@ func TestM365SetupOnNewInstallation(t *testing.T) {
 		!strings.Contains(body, "SHA-256 Fingerprint") || !strings.Contains(body, `href="/admin/m365/certificate.cer"`) || !strings.Contains(body, "<span>Generate new certificate</span>") {
 		t.Fatalf("generating the certificate: status %d, want 200 with \"Successfully generated the certificate. Download it, upload it to the app registration, then test the connection.\", the fingerprint and the download link; body %s", w.Code, body)
 	}
-	key, err := os.ReadFile(filepath.Join(f.dir, "m365", "credential.pem"))
-	if info, statErr := os.Stat(filepath.Join(f.dir, "m365", "credential.pem")); err != nil || statErr != nil || !bytes.Contains(key, []byte("PRIVATE KEY")) ||
+	key, err := os.ReadFile(filepath.Join(f.dir, m365test.CredentialFile))
+	if info, statErr := os.Stat(filepath.Join(f.dir, m365test.CredentialFile)); err != nil || statErr != nil || !bytes.Contains(key, []byte("PRIVATE KEY")) ||
 		info.Mode().Perm()&0o077 != 0 && os.PathSeparator == '/' {
-		t.Errorf("the key file m365/credential.pem: file info %v, read error %v, stat error %v, want a private key that only its owner can read", info, err, statErr)
+		t.Errorf("the key file %s: file info %v, read error %v, stat error %v, want a private key that only its owner can read", m365test.CredentialFile, info, err, statErr)
 	}
 	w = f.request("POST", "/admin/m365/check", session, url.Values{})
 	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), `role="alert">Failed to connect to Microsoft 365: the certificate is not registered for this application.`) {

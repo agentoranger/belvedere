@@ -71,6 +71,7 @@ func TestImportDirection(t *testing.T) {
 		"smtptest":    {"internal/ldaptest"},
 		"syslogtest":  {"internal/ldaptest"},
 		"browsertest": {},
+		"m365test":    {"internal/m365", "internal/oidctest"},
 		"storetest":   {},
 		"media":       {},
 		"settings":    {"internal/brand", "internal/visit", "internal/store", "internal/web", "internal/media"},

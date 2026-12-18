@@ -23,14 +23,12 @@ import (
 	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/ldaptest"
 	"github.com/agentoranger/belvedere/internal/m365"
+	"github.com/agentoranger/belvedere/internal/m365test"
 	"github.com/agentoranger/belvedere/internal/oidctest"
 )
 
-// The IDs of a test tenant, an app registration in it, and two of its
-// groups.
+// The IDs of two groups in the test tenant.
 const (
-	entraTenant = "7e57ab1e-0000-4000-8000-000000000001"
-	entraClient = "7e57ab1e-0000-4000-8000-000000000002"
 	entraAdmins = "7e57ab1e-0000-4000-8000-00000000000a"
 	entraHosts  = "7e57ab1e-0000-4000-8000-00000000000b"
 )
@@ -47,22 +45,7 @@ func sourcesIn(t *testing.T, dir string, registered bool) *Sources {
 	t.Cleanup(func() { root.Close() })
 	registration := unregistered(t)
 	if registered {
-		credential, err := oidctest.Credential()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.MkdirAll(filepath.Join(dir, "m365"), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "m365", "credential.pem"), credential, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if registration, err = m365.Open(m365.Options{Root: root}); err != nil {
-			t.Fatal(err)
-		}
-		if err := registration.Save(m365.Settings{Cloud: m365.Commercial, Tenant: entraTenant, ClientID: entraClient}); err != nil {
-			t.Fatal(err)
-		}
+		_, _, registration = m365test.Tenant(t, dir, nil, true)
 	}
 	s, err := New(Options{Root: root, M365: registration, Redirect: func() string { return "https://visitor.example.com/admin/callback" }})
 	if err != nil {
@@ -255,7 +238,7 @@ func TestLegacyEntraIDSettingsStayOffAndSecretIsDeleted(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, "auth"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	earlier := `{"oidc":{"on":true,"issuer":"https://login.microsoftonline.com/` + entraTenant + `/v2.0","client_id":"` + entraClient + `","admin_role":"Kiosk.Admin","host_role":"Kiosk.Host"},
+	earlier := `{"oidc":{"on":true,"issuer":"https://login.microsoftonline.com/` + m365test.TenantID + `/v2.0","client_id":"` + m365test.ClientID + `","admin_role":"Kiosk.Admin","host_role":"Kiosk.Host"},
 "ldap":{"on":true,"host":"dc1.example.com","port":389,"plain":true,"ca":"","bind_dn":"CN=svc-visitor,DC=example,DC=com","base_dn":"DC=example,DC=com","admin_group":"CN=Kiosk Admins,DC=example,DC=com","host_group":""},
 "require_factor":true}`
 	for name, body := range map[string]string{"settings.json": earlier, "oidc-secret": "a client secret", "ldap-password": "the reader's password"} {
@@ -663,43 +646,14 @@ const callback = "https://visitor.example.com/admin/callback"
 // stand-in. redirect is the sources' Redirect option.
 func tenant(t *testing.T, wrap func(http.Handler) http.Handler, redirect func() string) (*oidctest.Provider, *httptest.Server, *m365.Service, *Sources) {
 	t.Helper()
-	provider, err := oidctest.New(entraTenant, entraClient, callback)
-	if err != nil {
-		t.Fatal(err)
-	}
-	routes := provider.Handler()
-	if wrap != nil {
-		routes = wrap(routes)
-	}
-	idp := httptest.NewTLSServer(routes)
-	t.Cleanup(idp.Close)
-	provider.Base = idp.URL
-
 	dir := t.TempDir()
+	provider, idp, registration := m365test.Tenant(t, dir, wrap, true)
+	provider.RedirectURL = callback
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { root.Close() })
-	credential, err := oidctest.Credential()
-	if err != nil {
-		t.Fatal(err)
-	}
-	provider.Certificate = func() []byte { return credential }
-	if err := os.MkdirAll(filepath.Join(dir, "m365"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "m365", "credential.pem"), credential, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	registration, err := m365.Open(m365.Options{Root: root, Client: idp.Client()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	entered := m365.Settings{Cloud: m365.Other, Tenant: entraTenant, ClientID: entraClient, Login: provider.Login(), Graph: provider.Graph()}
-	if err := registration.Save(entered); err != nil {
-		t.Fatal(err)
-	}
 	s, err := New(Options{Root: root, M365: registration, Redirect: redirect})
 	if err != nil {
 		t.Fatal(err)
@@ -729,7 +683,7 @@ func TestEntraConfigurationIsKeptForOneTenant(t *testing.T) {
 	login := NewLogin()
 	for range 2 {
 		to, err := s.AuthCodeURL(ctx, login)
-		if err != nil || !strings.HasPrefix(to, idp.URL+"/"+entraTenant+"/oauth2/v2.0/authorize?") {
+		if err != nil || !strings.HasPrefix(to, idp.URL+"/"+m365test.TenantID+"/oauth2/v2.0/authorize?") {
 			t.Fatalf("AuthCodeURL: %q, error %v; want a URL at the tenant's authorization endpoint and no error", to, err)
 		}
 	}

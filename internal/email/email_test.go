@@ -25,17 +25,16 @@ import (
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/m365"
+	"github.com/agentoranger/belvedere/internal/m365test"
 	"github.com/agentoranger/belvedere/internal/oidctest"
 	"github.com/agentoranger/belvedere/internal/smtptest"
 	frontend "github.com/agentoranger/belvedere/web"
 )
 
-// The IDs of the test tenant and its registration, and the mailbox the
-// registration may send as. It may also send as oddbox, whose address has
-// the characters that end a path or start a query in a URL.
+// The mailbox the registration may send as. It may also send as oddbox,
+// whose address has the characters that end a path or start a query in a
+// URL.
 const (
-	tenant  = "11111111-2222-3333-4444-555555555555"
-	client  = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	mailbox = "visitors@example.com"
 	oddbox  = "front/desk?a=1#b%2fc@example.com"
 )
@@ -60,29 +59,9 @@ type fixture struct {
 func setup(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{t: t, dir: t.TempDir(), look: Look{Organization: "Acme Works", Accent: "#cc480f"}}
-	var err error
-	if f.provider, err = oidctest.New(tenant, client, ""); err != nil {
-		t.Fatal(err)
-	}
-	pair, err := oidctest.Credential()
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.provider.Certificate = func() []byte { return pair }
+	f.provider, f.idp, _ = m365test.Tenant(t, f.dir, nil, true)
 	f.provider.Mailboxes = map[string]bool{mailbox: true, oddbox: true, "ceo@example.com": false}
-	f.idp = httptest.NewTLSServer(f.provider.Handler())
-	t.Cleanup(f.idp.Close)
-	f.provider.Base = f.idp.URL
-	if err := os.MkdirAll(filepath.Join(f.dir, "m365"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(f.dir, "m365", "credential.pem"), pair, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	f.mail = f.open()
-	if err := f.m365.Save(m365.Settings{Cloud: m365.Other, Tenant: tenant, ClientID: client, Login: f.provider.Login(), Graph: f.provider.Graph()}); err != nil {
-		t.Fatal(err)
-	}
 	return f
 }
 
