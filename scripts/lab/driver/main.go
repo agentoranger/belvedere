@@ -1379,7 +1379,7 @@ func notices(admin *browser, kiosk string) {
 	entra := newBrowser(kiosk, true)
 	entra.signInWithMicrosoft()
 	p = entra.post("/admin/notifications/teams", url.Values{})
-	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `role="status">Successfully sent a test notification.`), "Teams test notification requested by an Administrator signed in through Microsoft: status %d, want 200 with \"Test notification sent.\"; body: %s", p.StatusCode, p.body)
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `role="status">Successfully sent a test notification.`), "Teams test notification requested by an Administrator signed in through Microsoft: status %d, want 200 with \"Successfully sent a test notification.\"; body: %s", p.StatusCode, p.body)
 	noted(entraAdmin, "testNotification", "")
 
 	// A walk-in names one of the site's people, who is notified both ways.

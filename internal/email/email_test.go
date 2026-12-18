@@ -1089,3 +1089,14 @@ func TestSendThroughMicrosoft365AsMailboxWithPathCharacters(t *testing.T) {
 		t.Errorf("From header of the message: %+v, error %v; want the address %s", from, err, oddbox)
 	}
 }
+
+// TestHeaderLineIsValidUTF8 proves that a header line made from text with
+// both invalid UTF-8 and a control character contains neither.
+func TestHeaderLineIsValidUTF8(t *testing.T) {
+	t.Parallel()
+	got := line("Jane\xff Doe\x01 of Example")
+	control := func(r rune) bool { return r < ' ' || r == 0x7F }
+	if strings.ToValidUTF8(got, "") != got || strings.ContainsFunc(got, control) {
+		t.Errorf("line returned %q, want valid UTF-8 without control characters", got)
+	}
+}

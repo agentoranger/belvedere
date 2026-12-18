@@ -827,7 +827,7 @@ func TestUsersPage(t *testing.T) {
 	// request to add an account, and is rejected for lacking the fields an
 	// account needs.
 	if w := f.request("POST", "/admin/users", session, url.Values{"action": {"save"}, fmt.Sprintf("role-%d", jo.ID): {"administrator"}}); w.Code != http.StatusBadRequest {
-		t.Errorf("POST /admin/users with the form of the removed Save button: status %d, want 400", w.Code)
+		t.Errorf("POST /admin/users with a form that saves every row at once: status %d, want 400", w.Code)
 	}
 	for _, target := range []string{"/admin/users/999", "/admin/users/jo"} {
 		if w := f.request("POST", target, session, url.Values{"action": {"disable"}}); w.Code != http.StatusNotFound {

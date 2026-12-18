@@ -39,7 +39,7 @@ type siteBox struct {
 type userRow struct {
 	ID       int64
 	Name     string
-	SignIn   string // the account's sign-in names, where they differ from its display name
+	SignIn   string // the account's sign-in names
 	Source   string
 	Mail     string
 	MailFact bool // the address is shown under the name because it is not one of the sign-in names

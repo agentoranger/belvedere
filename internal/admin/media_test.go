@@ -157,7 +157,7 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 	// The background has three choices. The rejected uploads left the stored
 	// file selected.
 	if now := f.settings.Get(); now.Background != settings.BackgroundMedia {
-		t.Errorf("the background choice after the upload is %q, want settings.BackgroundMedia", now.Background)
+		t.Errorf("the background choice after the rejected uploads is %q, want settings.BackgroundMedia", now.Background)
 	}
 	w = f.request("POST", "/admin/appearance/background", session, url.Values{"background": {"color"}, "color": {"#3355aa"}})
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `value="color" checked> Solid color <input type="color" name="color" value="#3355AA"`) ||

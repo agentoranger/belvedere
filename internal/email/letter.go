@@ -143,9 +143,10 @@ func drawn(logo []byte, id string) *picture {
 // line makes text a single header line: invalid UTF-8 and control
 // characters become spaces.
 func line(text string) string {
-	clean, ok := visit.Line(strings.ToValidUTF8(text, " "))
+	valid := strings.ToValidUTF8(text, " ")
+	clean, ok := visit.Line(valid)
 	if !ok {
-		clean = strings.Join(strings.FieldsFunc(text, func(r rune) bool { return r < ' ' || r == 0x7F }), " ")
+		clean = strings.Join(strings.FieldsFunc(valid, func(r rune) bool { return r < ' ' || r == 0x7F }), " ")
 	}
 	return clean
 }
