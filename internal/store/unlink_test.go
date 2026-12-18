@@ -59,26 +59,48 @@ func sessionOf(t *testing.T, s *Store, user User, via string) string {
 	return session
 }
 
-// An Administrator unlinks the Entra ID account of a person in both
-// directories. The Active Directory account keeps the row and what belongs
-// to this application, the Entra ID account starts again without it, and
-// no name links the two until an Administrator relinks them.
-func TestUnlinkGivesEntraAccountItsOwnRow(t *testing.T) {
+// apart signs the administrator's Entra ID account in with the security
+// identifier of another Active Directory account, which shows the two
+// accounts in the row to be two people's, and returns the account's own
+// row.
+func apart(t *testing.T, s *Store, row int64) User {
+	t.Helper()
+	synced := adminInEntra
+	synced.SID = sidPat
+	left, moved, err := s.SeeSourceUser(t.Context(), SourceOIDC, "oid-admin", synced, t0)
+	if err != nil || moved != (Moved{Unlinked: row}) || left.ID == row {
+		t.Fatalf("the sign-in with another security identifier: row %d, moved %+v, error %v, want a row of its own and the account unlinked from row %d", left.ID, moved, err, row)
+	}
+	return left
+}
+
+// Two security identifiers that differ show that a name linked the accounts
+// of two people, and the Entra ID account gets a row of its own. The Active
+// Directory account keeps the row and what belongs to this application, and
+// the Entra ID account starts again without it.
+func TestCorrectedLinkGivesEntraAccountItsOwnRow(t *testing.T) {
 	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
-	pat := linkedAdmin(t, s)
-	if !pat.Linked() || pat.Unlinked() {
-		t.Fatalf("the linked person: Linked %t, Unlinked %t, want an Unlink and no Relink", pat.Linked(), pat.Unlinked())
+	// The row is created with the Entra ID account. The directory's account
+	// has no security identifier yet, as in a row of an earlier release, and
+	// the Entra ID account signs in with the identifier of another account.
+	early, synced := adminInDirectory, adminInEntra
+	early.SID, synced.SID = "", sidPat
+	syncList(t, s, SourceOIDC, map[string]Listed{"oid-admin": adminInEntra})
+	syncList(t, s, SourceLDAP, map[string]Listed{"guid-admin": early})
+	pat, _, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-admin", synced, t0)
+	if err != nil || pat.Source != SourceOIDC || !slices.Equal(sources(pat), []string{SourceLDAP, SourceOIDC}) {
+		t.Fatalf("the sign-in while the directory's account has no security identifier: %+v, error %v, want one row with both accounts, created with the Entra ID account", pat, err)
 	}
 	if err := errors.Join(s.SetUserSites(ctx, pat.ID, []string{"NYC"}), s.SetUserTOTP(ctx, pat.ID, []byte("key"), 7)); err != nil {
 		t.Fatal(err)
 	}
 	withPassword, withEntra := sessionOf(t, s, pat, SourceLDAP), sessionOf(t, s, pat, SourceOIDC)
 
-	made, err := s.UnlinkUser(ctx, pat.ID, t0.Add(time.Hour))
-	if err != nil || made == 0 || made == pat.ID {
-		t.Fatalf("UnlinkUser: row %d, error %v, want a new row", made, err)
+	// The directory's next sync provides the identifier of its account.
+	if joined, unlinked := syncAdmin(t, s, SourceLDAP); joined != 0 || unlinked != 1 {
+		t.Fatalf("the sync that provides the identifier: joined %d, unlinked %d, want one account unlinked", joined, unlinked)
 	}
 	stays, err := s.User(ctx, pat.ID)
 	if err != nil {
@@ -86,165 +108,38 @@ func TestUnlinkGivesEntraAccountItsOwnRow(t *testing.T) {
 	}
 	if !stays.Is(SourceLDAP, "guid-admin") || len(stays.Identities) != 1 || stays.Source != SourceLDAP || stays.Subject != "guid-admin" ||
 		!slices.Equal(stays.Sites, []string{"NYC"}) || len(stays.TOTPKey) == 0 || stays.TOTPStep != 7 ||
-		stays.Mail != "Pat_Admin@example.com" || stays.Linked() || stays.Unlinked() || stays.SeenAt.IsZero() {
-		t.Errorf("the row after the unlink: %+v, want only the Active Directory account, created with it, with the site, the second factor, the address as the directory wrote it and its last sign-in", stays)
+		stays.Mail != "Pat_Admin@example.com" || stays.SeenAt.IsZero() {
+		t.Errorf("the row after that sync: %+v, want only the Active Directory account, created with it, with the site, the second factor, the address as the directory wrote it and its last sign-in", stays)
 	}
-	left, err := s.User(ctx, made)
+	left, err := s.UserBySubject(ctx, SourceOIDC, "oid-admin")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !left.Is(SourceOIDC, "oid-admin") || len(left.Identities) != 1 || left.Source != SourceOIDC || left.Subject != "oid-admin" ||
-		len(left.Sites) != 0 || len(left.TOTPKey) != 0 || left.TOTPStep != 0 || left.Mail != "Pat_Admin@example.com" ||
-		left.Name != stays.Name || left.Role != stays.Role || left.Disabled || !left.Unlinked() || left.Linked() || !left.SeenAt.IsZero() {
-		t.Errorf("the new row: %+v, want only the Entra ID account, marked as unlinked, with the name and the role of the old row, the address that is also its own as the row had it, no site, no second factor and no sign-in", left)
-	}
-	if found, err := s.UserBySubject(ctx, SourceOIDC, "oid-admin"); err != nil || found.ID != made {
-		t.Errorf("the row created with the Entra ID account: %d, error %v, want %d", found.ID, err, made)
+	if left.ID == pat.ID || !left.Is(SourceOIDC, "oid-admin") || len(left.Identities) != 1 ||
+		len(left.Sites) != 0 || len(left.TOTPKey) != 0 || left.TOTPStep != 0 || left.Mail != "pat_admin@example.com" ||
+		left.Name != "Pat Admin (cloud)" || left.Role != RoleHost || left.Disabled || !left.SeenAt.IsZero() {
+		t.Errorf("the new row: %+v, want only the Entra ID account, created with it, with the name and the role that the old row had, its own address, no site, no second factor and no sign-in", left)
 	}
 	if user, err := s.Session(ctx, withPassword, t0); err != nil || user.ID != pat.ID {
-		t.Errorf("the session through Active Directory after the unlink: user %d, error %v, want it to continue for row %d", user.ID, err, pat.ID)
+		t.Errorf("the session through Active Directory after that sync: user %d, error %v, want it to continue for row %d", user.ID, err, pat.ID)
 	}
 	if _, err := s.Session(ctx, withEntra, t0); !errors.Is(err, ErrNotFound) {
-		t.Errorf("the session through Entra ID after the unlink: error %v, want ErrNotFound", err)
+		t.Errorf("the session through Entra ID after that sync: error %v, want ErrNotFound", err)
 	}
 
-	// Neither directory's sync links the two again, in either order, and
-	// neither does a sign-in. The mark outlasts a sync that no longer
-	// lists the account, as a disabled flag does.
+	// The address still matches and the identifiers still differ: neither
+	// directory's sync links the two again, in either order, and neither
+	// does a sign-in.
 	for _, order := range [][]string{{SourceOIDC, SourceLDAP}, {SourceLDAP, SourceOIDC}} {
 		if joined, unlinked := syncAdmin(t, s, order...); joined != 0 || unlinked != 0 || len(people(t, s)) != 2 {
-			t.Errorf("a sync of %v after the unlink: joined %d, unlinked %d, users %+v, want two rows and no change", order, joined, unlinked, people(t, s))
+			t.Errorf("a sync of %v after the correction: joined %d, unlinked %d, users %+v, want two rows and no change", order, joined, unlinked, people(t, s))
 		}
 	}
-	if seen, moved, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-admin", adminInEntra, t0); err != nil || moved != (Moved{}) || seen.ID != made {
-		t.Errorf("a sign-in through Entra ID after the unlink: row %d, moved %+v, error %v, want row %d and no other row changed", seen.ID, moved, err, made)
+	if seen, moved, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-admin", synced, t0); err != nil || moved != (Moved{}) || seen.ID != left.ID {
+		t.Errorf("a sign-in through Entra ID after the correction: row %d, moved %+v, error %v, want row %d and no other row changed", seen.ID, moved, err, left.ID)
 	}
 	if _, _, err := s.SeeSourceUser(ctx, SourceLDAP, "guid-admin", adminInDirectory, t0); err != nil || len(people(t, s)) != 2 {
-		t.Errorf("a sign-in through Active Directory after the unlink: error %v, users %+v, want two rows", err, people(t, s))
-	}
-
-	// Relink removes the mark and links the two at once.
-	row, linked, err := s.RelinkUser(ctx, made)
-	if err != nil || !linked || row != pat.ID {
-		t.Fatalf("RelinkUser: row %d, linked %t, error %v, want the accounts linked in row %d", row, linked, err, pat.ID)
-	}
-	again := people(t, s)
-	if len(again) != 1 || !slices.Equal(sources(again[0]), []string{SourceLDAP, SourceOIDC}) || again[0].Unlinked() || !again[0].Linked() ||
-		!slices.Equal(again[0].Sites, []string{"NYC"}) || len(again[0].TOTPKey) == 0 {
-		t.Errorf("users after the relink: %+v, want one row with both accounts, no mark, the site and the second factor", again)
-	}
-	if joined, unlinked := syncAdmin(t, s, SourceOIDC, SourceLDAP); joined != 0 || unlinked != 0 || len(people(t, s)) != 1 {
-		t.Errorf("a sync after the relink: joined %d, unlinked %d, users %+v, want one row and no change", joined, unlinked, people(t, s))
-	}
-}
-
-// The mark of an unlinked account is an Administrator's decision. A sync
-// that no longer lists the account keeps it, and only a security
-// identifier links the account in spite of it.
-func TestUnlinkedAccountKeepsItsMark(t *testing.T) {
-	t.Parallel()
-	s := open(t)
-	ctx := t.Context()
-	pat := linkedAdmin(t, s)
-	made, err := s.UnlinkUser(ctx, pat.ID, t0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, source := range []string{SourceOIDC, SourceLDAP} {
-		if _, _, err := s.KnowSourceUsers(ctx, source, nil, t0); err != nil {
-			t.Fatal(err)
-		}
-	}
-	rows := people(t, s)
-	if len(rows) != 1 || rows[0].ID != made || !rows[0].Unlinked() {
-		t.Fatalf("users after neither directory lists the administrator: %+v, want only the unlinked Entra ID account", rows)
-	}
-	// A sign-in of the account brings a security identifier meanwhile.
-	// The directory's account that has it is found by it when it is listed
-	// again, mark or no mark.
-	synced := adminInEntra
-	synced.SID = sidAdmin
-	if _, moved, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-admin", synced, t0); err != nil || moved != (Moved{}) {
-		t.Fatalf("a sign-in of the unlinked account: moved %+v, error %v, want no other row changed", moved, err)
-	}
-	if syncAdmin(t, s, SourceLDAP); len(people(t, s)) != 1 || people(t, s)[0].Unlinked() || people(t, s)[0].Linked() {
-		t.Errorf("users after the directory lists the account with that identifier: %+v, want one row with both accounts, no mark and no Unlink", people(t, s))
-	}
-	if _, err := s.UnlinkUser(ctx, people(t, s)[0].ID, t0); !errors.Is(err, ErrNotLinked) {
-		t.Errorf("UnlinkUser for accounts with the same security identifier: error %v, want ErrNotLinked", err)
-	}
-}
-
-// A relink that matches nobody removes only the mark, so that a later sync
-// links the account.
-func TestRelinkWithoutMatchRemovesOnlyTheMark(t *testing.T) {
-	t.Parallel()
-	s := open(t)
-	ctx := t.Context()
-	pat := linkedAdmin(t, s)
-	made, err := s.UnlinkUser(ctx, pat.ID, t0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := s.KnowSourceUsers(ctx, SourceLDAP, nil, t0); err != nil {
-		t.Fatal(err)
-	}
-	row, linked, err := s.RelinkUser(ctx, made)
-	if err != nil || linked || row != made {
-		t.Errorf("RelinkUser with no account to match: row %d, linked %t, error %v, want row %d, not linked", row, linked, err, made)
-	}
-	if left, err := s.User(ctx, made); err != nil || left.Unlinked() {
-		t.Errorf("the account after that relink: %+v, error %v, want no mark", left, err)
-	}
-	if _, _, err := s.RelinkUser(ctx, made); !errors.Is(err, ErrNotLinked) {
-		t.Errorf("RelinkUser for an account without the mark: error %v, want ErrNotLinked", err)
-	}
-	syncAdmin(t, s, SourceLDAP, SourceOIDC)
-	if rows := people(t, s); len(rows) != 1 || len(rows[0].Identities) != 2 {
-		t.Errorf("users after the next sync of both directories: %+v, want the two accounts linked in one row", rows)
-	}
-}
-
-// Only a link that a name made can be unlinked. Two accounts with the same
-// security identifier are one Active Directory account, and an unlinked
-// account whose sign-in brings the identifier of the other is linked again:
-// the identifier is exact, and a name is not.
-func TestSecurityIdentifierOutranksUnlink(t *testing.T) {
-	t.Parallel()
-	s := open(t)
-	ctx := t.Context()
-	pat := linkedAdmin(t, s)
-	made, err := s.UnlinkUser(ctx, pat.ID, t0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	synced := adminInEntra
-	synced.SID = sidAdmin
-	seen, moved, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-admin", synced, t0)
-	if err != nil || moved.Joined != made || moved.Unlinked != 0 || seen.ID != pat.ID || seen.Unlinked() || seen.Linked() {
-		t.Fatalf("a sign-in of the unlinked account with the other account's security identifier: user %+v, moved %+v, error %v, want row %d with both accounts, row %d removed, no mark and no Unlink", seen, moved, err, pat.ID, made)
-	}
-	if _, err := s.UnlinkUser(ctx, pat.ID, t0); !errors.Is(err, ErrNotLinked) || len(people(t, s)) != 1 {
-		t.Errorf("UnlinkUser for accounts with the same security identifier: error %v, users %+v, want ErrNotLinked and one row", err, people(t, s))
-	}
-
-	// A person in one directory, and a local account, have nothing to
-	// unlink.
-	lee, _, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-lee", Listed{Name: "Lee Host", Role: RoleHost, UPN: "lee@example.com"}, t0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	local, err := s.CreateLocalUser(ctx, "admin", "Administrator", RoleAdministrator, "hash", t0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, id := range []int64{lee.ID, local.ID, 999} {
-		if _, err := s.UnlinkUser(ctx, id, t0); !errors.Is(err, ErrNotLinked) {
-			t.Errorf("UnlinkUser for row %d, which has no two accounts: error %v, want ErrNotLinked", id, err)
-		}
-	}
-	if lee.Linked() || local.Linked() {
-		t.Errorf("Linked for a person in one directory and for a local account: %t and %t, want neither", lee.Linked(), local.Linked())
+		t.Errorf("a sign-in through Active Directory after the correction: error %v, users %+v, want two rows", err, people(t, s))
 	}
 }
 
@@ -293,8 +188,8 @@ func TestSecurityIdentifierCorrectsLinkByName(t *testing.T) {
 			t.Fatalf("the sign-in with another security identifier: user %+v, moved %+v, error %v, want a row of its own, and the account reported as unlinked from row %d", pat, moved, err, row.ID)
 		}
 		if !slices.Equal(sources(pat), []string{SourceOIDC}) || len(pat.Sites) != 0 || pat.Name != "Pat Host" || pat.Role != RoleHost ||
-			pat.Mail != "pat.host@example.com" || pat.Unlinked() {
-			t.Errorf("the account's own row: %+v, want only the Entra ID account, with the name and the role of the sign-in, its own address, no site and no mark", pat)
+			pat.Mail != "pat.host@example.com" {
+			t.Errorf("the account's own row: %+v, want only the Entra ID account, with the name and the role of the sign-in, its own address and no site", pat)
 		}
 		stays, err := s.User(ctx, row.ID)
 		if err != nil || !slices.Equal(sources(stays), []string{SourceLDAP}) || !slices.Equal(stays.Sites, []string{"NYC"}) || stays.Mail != "pat@example.com" {
@@ -376,8 +271,8 @@ func TestSecurityIdentifierCorrectsLinkByName(t *testing.T) {
 			t.Errorf("the row after that sync: %+v, error %v, want only the Active Directory account, and the row created with it", stays, err)
 		}
 		left, err := s.UserBySubject(ctx, SourceOIDC, "oid-pat")
-		if err != nil || left.ID == pat.ID || !slices.Equal(sources(left), []string{SourceOIDC}) || left.Unlinked() {
-			t.Errorf("the Entra ID account after that sync: %+v, error %v, want a row of its own without a mark", left, err)
+		if err != nil || left.ID == pat.ID || !slices.Equal(sources(left), []string{SourceOIDC}) {
+			t.Errorf("the Entra ID account after that sync: %+v, error %v, want a row of its own", left, err)
 		}
 	})
 
@@ -407,11 +302,6 @@ func TestSecurityIdentifierCorrectsLinkByName(t *testing.T) {
 			if joined, unlinked, err := s.KnowSourceUsers(ctx, source, list, t0); err != nil || joined != 0 || unlinked != 0 || len(people(t, s)) != 1 {
 				t.Errorf("a sync of %s after the directory's account has a new identifier: joined %d, unlinked %d, error %v, users %+v, want one row and no change", source, joined, unlinked, err, people(t, s))
 			}
-		}
-		// Until then no security identifier links the two, so an
-		// Administrator can unlink them.
-		if between := people(t, s); len(between) != 1 || !between[0].Linked() {
-			t.Errorf("the person while the two stored identifiers differ: %+v, want Linked", between)
 		}
 		inEntra.SID = sidLee
 		if again, moved, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-pat", inEntra, t0); err != nil || moved != (Moved{}) || again.ID != pat.ID || len(again.Identities) != 2 {

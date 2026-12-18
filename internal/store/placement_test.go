@@ -88,9 +88,9 @@ func TestRowGivesUpAccountItNoLongerHas(t *testing.T) {
 	}
 }
 
-// Unlink gives each of the two accounts a row with that account's source
-// and subject. A third row of an earlier release that still has either of
-// them gives it up.
+// Two accounts that leave each other's row each get a row with that
+// account's source and subject. A third row of an earlier release that
+// still has either of them gives it up.
 func TestUnlinkWhenAnotherRowHasAnAccountsSourceAndSubject(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct {
@@ -116,16 +116,12 @@ func TestUnlinkWhenAnotherRowHasAnAccountsSourceAndSubject(t *testing.T) {
 			}
 			creationPair(t, s, other.ID, test.source, test.taken)
 
-			made, err := s.UnlinkUser(ctx, pat.ID, t0)
-			if err != nil {
-				t.Fatalf("UnlinkUser while the row of %s has %s: error %v, want none", test.taker, test.taken, err)
-			}
+			left := apart(t, s, pat.ID)
 			stays, _ := s.User(ctx, pat.ID)
-			left, _ := s.User(ctx, made)
 			other, _ = s.User(ctx, other.ID)
 			if stays.Subject != "guid-admin" || left.Subject != "oid-admin" || other.Source != test.source || other.Subject != test.other {
-				t.Errorf("the three rows after the unlink are those of %q, %q and %q, want guid-admin, oid-admin and %s",
-					stays.Subject, left.Subject, other.Subject, test.other)
+				t.Errorf("the three rows after the correction, while the row of %s has %s, are those of %q, %q and %q, want guid-admin, oid-admin and %s",
+					test.taker, test.taken, stays.Subject, left.Subject, other.Subject, test.other)
 			}
 		})
 	}
@@ -133,10 +129,9 @@ func TestUnlinkWhenAnotherRowHasAnAccountsSourceAndSubject(t *testing.T) {
 
 // After a rollback, an older release creates a row for an account that the
 // newer release had linked into a person's row. That row remains without
-// any account, and with the account's source and subject, which an unlink
-// needs for the account's own row. Nobody can sign in to such a row, and the
-// unlink removes it: the unlink that an Administrator asks for, and the one
-// that two differing security identifiers cause at a sign-in.
+// any account, and with the account's source and subject, which the
+// account's own row needs when two differing security identifiers separate
+// the two. Nobody can sign in to such a row, and it is removed.
 func TestUnlinkWhenARowWithoutAccountsHasAnAccountsSourceAndSubject(t *testing.T) {
 	t.Parallel()
 	everyday := Listed{Name: "Pat Host", SignIn: "pat@example.com", Role: RoleHost, UPN: "pat@example.com", Mail: "pat.host@example.com"}
@@ -146,13 +141,10 @@ func TestUnlinkWhenARowWithoutAccountsHasAnAccountsSourceAndSubject(t *testing.T
 	for name, test := range map[string]struct {
 		order          []string
 		source, taken  string
-		atSignIn       bool
 		created, taker string
 	}{
-		"the account that stays, unlinked by an Administrator":  {[]string{SourceOIDC, SourceLDAP}, SourceLDAP, "guid-admin", false, SourceOIDC, "stays"},
-		"the account that leaves, unlinked by an Administrator": {[]string{SourceLDAP, SourceOIDC}, SourceOIDC, "oid-pat", false, SourceLDAP, "leaves"},
-		"the account that stays, unlinked by a sign-in":         {[]string{SourceOIDC, SourceLDAP}, SourceLDAP, "guid-admin", true, SourceOIDC, "stays"},
-		"the account that leaves, unlinked by a sign-in":        {[]string{SourceLDAP, SourceOIDC}, SourceOIDC, "oid-pat", true, SourceLDAP, "leaves"},
+		"the account that stays":  {[]string{SourceOIDC, SourceLDAP}, SourceLDAP, "guid-admin", SourceOIDC, "stays"},
+		"the account that leaves": {[]string{SourceLDAP, SourceOIDC}, SourceOIDC, "oid-pat", SourceLDAP, "leaves"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -176,76 +168,40 @@ func TestUnlinkWhenARowWithoutAccountsHasAnAccountsSourceAndSubject(t *testing.T
 				t.Fatal(err)
 			}
 
-			var made int64
-			if test.atSignIn {
-				signedIn := everyday
-				signedIn.SID = sidPat
-				pat, moved, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-pat", signedIn, t0)
-				if err != nil || moved != (Moved{Unlinked: row}) {
-					t.Fatalf("the sign-in with another security identifier, while a row without accounts has the source and subject of the account that %s: moved %+v, error %v, want the account unlinked from row %d",
-						test.taker, moved, err, row)
-				}
-				made = pat.ID
-			} else if made, err = s.UnlinkUser(ctx, row, t0); err != nil {
-				t.Fatalf("UnlinkUser while a row without accounts has the source and subject of the account that %s: error %v, want none", test.taker, err)
+			signedIn := everyday
+			signedIn.SID = sidPat
+			left, moved, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-pat", signedIn, t0)
+			if err != nil || moved != (Moved{Unlinked: row}) {
+				t.Fatalf("the sign-in with another security identifier, while a row without accounts has the source and subject of the account that %s: moved %+v, error %v, want the account unlinked from row %d",
+					test.taker, moved, err, row)
 			}
 			// The new row may have the number of the row that was removed, so
 			// the rows are counted, and the new row must not have its site.
 			if all := people(t, s); len(all) != 2 {
-				t.Errorf("users after the unlink: %+v, want the two rows of the two accounts and no row without accounts", all)
+				t.Errorf("users after the sign-in: %+v, want the two rows of the two accounts and no row without accounts", all)
 			}
 			stays, _ := s.User(ctx, row)
-			left, _ := s.User(ctx, made)
 			if got := rows(t, s); got != "guid-admin oid-pat" || stays.Source != SourceLDAP || stays.Subject != "guid-admin" ||
 				left.Source != SourceOIDC || left.Subject != "oid-pat" || len(left.Sites) != 0 {
-				t.Errorf("after the unlink: rows %s, the row that stays is that of %s %s, the new row that of %s %s with sites %v, want guid-admin oid-pat, ldap guid-admin, and oidc oid-pat with no site",
+				t.Errorf("after the sign-in: rows %s, the row that stays is that of %s %s, the new row that of %s %s with sites %v, want guid-admin oid-pat, ldap guid-admin, and oidc oid-pat with no site",
 					got, stays.Source, stays.Subject, left.Source, left.Subject, left.Sites)
 			}
 		})
 	}
 }
 
-// An account that an Administrator unlinked still has its names. A name
-// that it shares with a second account of its directory identifies neither
-// of them, and does not link the second account in its place.
-func TestNameOfUnlinkedAccountLinksNobodyElse(t *testing.T) {
-	t.Parallel()
-	s := open(t)
-	ctx := t.Context()
-	pat := linkedAdmin(t, s)
-	if _, err := s.UnlinkUser(ctx, pat.ID, t0); err != nil {
-		t.Fatal(err)
-	}
-	// Entra ID also lists a shared mailbox's account with the same address.
-	entra := map[string]Listed{
-		"oid-admin": adminInEntra,
-		"oid-desk":  {Name: "Front Desk", Role: RoleHost, UPN: "desk@example.com", Mail: "pat_admin@example.com"},
-	}
-	for range 2 {
-		syncList(t, s, SourceOIDC, entra)
-		if joined, _ := syncAdmin(t, s, SourceLDAP); joined != 0 {
-			t.Errorf("a sync of Active Directory after the unlink joined %d rows, want none", joined)
-		}
-		if got := rows(t, s); got != "guid-admin oid-admin oid-desk" {
-			t.Errorf("rows: %s, want guid-admin oid-admin oid-desk", got)
-		}
-	}
-}
-
 // A session through a directory acts for a row only while the row has an
 // account in that directory. A sign-in through Entra ID that was on its
-// way while an Administrator unlinked the account gets no session for the
-// row of the Active Directory account.
+// way while the account left the row gets no session for the row of the
+// Active Directory account.
 func TestSessionNeedsAnAccountInItsDirectory(t *testing.T) {
 	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
 	pat := linkedAdmin(t, s)
-	if _, err := s.UnlinkUser(ctx, pat.ID, t0); err != nil {
-		t.Fatal(err)
-	}
-	// The sign-in read the row before the unlink, and creates its session
-	// after it.
+	apart(t, s, pat.ID)
+	// The sign-in read the row before the account left it, and creates its
+	// session afterwards.
 	late := sessionOf(t, s, pat, SourceOIDC)
 	if user, err := s.Session(ctx, late, t0); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a session through Entra ID for the row that its account left: user %d, error %v, want ErrNotFound", user.ID, err)
@@ -292,9 +248,10 @@ func TestAddressThatADirectoryRemovedNoLongerLinks(t *testing.T) {
 }
 
 // An account of an earlier release has no stored address until the first
-// sync after the update. An unlink before that sync leaves the address with
-// the row, unless the address is known to be the leaving account's.
-func TestUnlinkBeforeAccountsHaveStoredAddresses(t *testing.T) {
+// sync after the update. An account that leaves the row before that sync
+// leaves the address with the row, unless the address is known to be the
+// leaving account's.
+func TestAccountLeavesBeforeAccountsHaveStoredAddresses(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct{ blank, want string }{
 		"neither account has a stored address":         {"", "Pat_Admin@example.com"},
@@ -308,11 +265,9 @@ func TestUnlinkBeforeAccountsHaveStoredAddresses(t *testing.T) {
 			if _, err := s.write.ExecContext(ctx, "UPDATE user_identity SET mail = ''"+test.blank); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.UnlinkUser(ctx, pat.ID, t0); err != nil {
-				t.Fatal(err)
-			}
+			apart(t, s, pat.ID)
 			if stays, err := s.User(ctx, pat.ID); err != nil || stays.Mail != test.want || !slices.Equal(sources(stays), []string{SourceLDAP}) {
-				t.Errorf("the row after the unlink: address %q, accounts %v, error %v, want the address %q and the Active Directory account", stays.Mail, sources(stays), err, test.want)
+				t.Errorf("the row that the account left: address %q, accounts %v, error %v, want the address %q and the Active Directory account", stays.Mail, sources(stays), err, test.want)
 			}
 		})
 	}

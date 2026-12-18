@@ -23,9 +23,6 @@ type Identity struct {
 	// SID is the security identifier of the Active Directory account, if
 	// the directory provided one.
 	SID string
-	// Unlinked marks an account that an Administrator unlinked from the
-	// person it was linked to. A name does not link it again.
-	Unlinked bool
 }
 
 // The separators between and within a person's identities in the text that
@@ -44,10 +41,8 @@ func identities(text string) []Identity {
 	var list []Identity
 	for one := range strings.SplitSeq(text, betweenIdentities) {
 		parts := strings.Split(one, withinAnIdentity)
-		if len(parts) == 6 {
-			list = append(list, Identity{
-				Source: parts[0], Subject: parts[1], SignIn: parts[2], UPN: parts[3], SID: parts[4], Unlinked: parts[5] == "1",
-			})
+		if len(parts) == 5 {
+			list = append(list, Identity{Source: parts[0], Subject: parts[1], SignIn: parts[2], UPN: parts[3], SID: parts[4]})
 		}
 	}
 	return list
@@ -89,9 +84,8 @@ func place(ctx context.Context, tx *sql.Tx, source, subject string, said Listed,
 		}
 	}
 	var kept names
-	var unlinked bool
-	err = tx.QueryRowContext(ctx, "SELECT user_id, upn, mail, sid, unlinked FROM user_identity WHERE source = ? AND subject = ?",
-		source, subject).Scan(&id, &kept.upn, &kept.mail, &kept.sid, &unlinked)
+	err = tx.QueryRowContext(ctx, "SELECT user_id, upn, mail, sid FROM user_identity WHERE source = ? AND subject = ?",
+		source, subject).Scan(&id, &kept.upn, &kept.mail, &kept.sid)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, Moved{}, err
 	}
@@ -106,12 +100,11 @@ func place(ctx context.Context, tx *sql.Tx, source, subject string, said Listed,
 	}
 	stored := by
 	// A name that the directory's own list gives to someone else as well
-	// identifies neither of them, and no name links an account that an
-	// Administrator unlinked.
-	if said.sharedUPN || unlinked {
+	// identifies neither of them.
+	if said.sharedUPN {
 		by.upn = ""
 	}
-	if said.sharedMail || unlinked {
+	if said.sharedMail {
 		by.mail = ""
 	}
 	// A person who has an identity in every other directory has no second
@@ -172,13 +165,6 @@ func place(ctx context.Context, tx *sql.Tx, source, subject string, said Listed,
 			ON CONFLICT (source, subject) DO UPDATE SET name = excluded.name RETURNING id`,
 			source, subject, said.Name, said.Role, formatTime(now)).Scan(&id)
 		if err != nil {
-			return 0, Moved{}, err
-		}
-	}
-	// Only a security identifier finds an account that an Administrator
-	// unlinked, and a link that it makes ends the separation.
-	if other != 0 {
-		if _, err = tx.ExecContext(ctx, "UPDATE user_identity SET unlinked = 0 WHERE user_id = ? AND unlinked <> 0", id); err != nil {
 			return 0, Moved{}, err
 		}
 	}
@@ -355,9 +341,6 @@ type names struct{ upn, mail, sid string }
 // A name is limited in what it links:
 //
 //   - It never decides against two security identifiers that differ.
-//   - It never links an account that an Administrator unlinked. Such an
-//     account still counts as having the name, so a name that it shares
-//     with another account links neither of them.
 //   - A value that more than one row has matches nobody.
 //   - A value that this directory itself gives to a second account matches
 //     nobody: a user principal name that another of its accounts has, or an
@@ -389,20 +372,14 @@ func samePerson(ctx context.Context, tx *sql.Tx, source, subject string, own int
 		column, value string
 		mine          []string
 	}
-	// A match is a row that a lookup found, and whether the account that
-	// has the value is one that an Administrator unlinked.
-	type match struct {
-		row      int64
-		unlinked bool
-	}
 	asUPN, asMail := []string{"upn"}, []string{"upn", "mail"}
-	asked := map[[2]string][]match{}
-	for rung, lookups := range [][]lookup{
+	asked := map[[2]string][]int64{}
+	for _, lookups := range [][]lookup{
 		{{"sid", by.sid, nil}},
 		{{"upn", by.upn, asUPN}},
 		{{"upn", by.mail, asMail}, {"mail", by.upn, asUPN}, {"mail", by.mail, asMail}},
 	} {
-		var found []match
+		var found []int64
 		for _, look := range lookups {
 			if look.value == "" {
 				continue
@@ -426,7 +403,7 @@ func samePerson(ctx context.Context, tx *sql.Tx, source, subject string, own int
 					args = append(args, by.sid)
 				}
 				rows, err := tx.QueryContext(ctx, samePersonQuery(look.column, unlessSID), args...)
-				if matches, err = collect(rows, err, func(row scanner) (m match, err error) { return m, row.Scan(&m.row, &m.unlinked) }); err != nil {
+				if matches, err = collect(rows, err, func(row scanner) (id int64, err error) { return id, row.Scan(&id) }); err != nil {
 					return 0, err
 				}
 				if len(matches) > 0 {
@@ -438,25 +415,23 @@ func samePerson(ctx context.Context, tx *sql.Tx, source, subject string, own int
 				}
 				asked[key] = matches
 			}
-			for _, m := range matches {
-				if !slices.ContainsFunc(found, func(have match) bool { return have.row == m.row }) {
-					found = append(found, m)
+			for _, row := range matches {
+				if !slices.Contains(found, row) {
+					found = append(found, row)
 				}
 			}
 		}
-		// Only the first rung, the security identifier, links an account
-		// that an Administrator unlinked.
-		if len(found) != 1 || rung > 0 && found[0].unlinked {
+		if len(found) != 1 {
 			continue
 		}
 		var shared int
 		err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM user_identity a JOIN user_identity b ON b.source = a.source
-			WHERE a.user_id = ? AND b.user_id = ?`, own, found[0].row).Scan(&shared)
+			WHERE a.user_id = ? AND b.user_id = ?`, own, found[0]).Scan(&shared)
 		if err != nil {
 			return 0, err
 		}
 		if shared == 0 {
-			return found[0].row, nil
+			return found[0], nil
 		}
 	}
 	return 0, nil
@@ -473,10 +448,9 @@ func secondAccountQuery(column string) string {
 
 // samePersonQuery returns the statement that lists the rows, at most two,
 // that have the given value in a column of an identity from another
-// directory, and no identity from this one. Each row comes with whether
-// that identity is one that an Administrator unlinked. With unlessSID, a
-// row is left out if any of its identities has a security identifier other
-// than the given one.
+// directory, and no identity from this one. With unlessSID, a row is left
+// out if any of its identities has a security identifier other than the
+// given one.
 //
 // The directory sync runs the statement a few times for every person a
 // directory lists, inside one write transaction, so it must read only the
@@ -486,7 +460,7 @@ func secondAccountQuery(column string) string {
 // identities are looked up through the row, not through the directory: a
 // directory has as many identities as it lists people.
 func samePersonQuery(column string, unlessSID bool) string {
-	query := `SELECT i.user_id, MAX(i.unlinked) FROM user_identity i
+	query := `SELECT i.user_id FROM user_identity i
 		WHERE i.` + column + ` = ? AND i.` + column + ` <> '' AND i.source <> ? AND i.user_id <> ?
 		  AND NOT EXISTS (SELECT 1 FROM user_identity s WHERE s.user_id = i.user_id AND s.source = ?)`
 	if unlessSID {

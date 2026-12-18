@@ -281,18 +281,19 @@ func TestUserChangeFailsWhenTheAdministratorsCannotBeCounted(t *testing.T) {
 	}
 }
 
-// An unlink and a relink each change several rows in one transaction. If
-// any statement fails, the person is as before: an account that left its
-// row without the mark would be linked again by the next sync, and one
-// that kept its sessions would act for a row that is no longer its own.
-func TestUnlinkAndRelinkChangeNothingWhenAStatementFails(t *testing.T) {
+// A security identifier that separates two accounts changes several rows in
+// one transaction. If any statement fails, the person is as before: an
+// account that kept its sessions would act for a row that is no longer its
+// own.
+func TestCorrectedLinkChangesNothingWhenAStatementFails(t *testing.T) {
 	t.Parallel()
 	s, faults := breakable(t)
 	ctx := t.Context()
 	pat := linkedAdmin(t, s)
 	session := sessionOf(t, s, pat, SourceOIDC)
+	synced := adminInEntra
+	synced.SID = sidPat
 	for _, statement := range []string{
-		"FROM user_identity a JOIN user_identity b ON b.user_id = a.user_id",
 		"SELECT i.source, i.subject, i.mail, u.mail FROM user_identity i",
 		"UPDATE OR IGNORE user SET (source, subject) =",
 		"DELETE FROM user WHERE source = ? AND subject = ?",
@@ -300,41 +301,21 @@ func TestUnlinkAndRelinkChangeNothingWhenAStatementFails(t *testing.T) {
 		"INSERT INTO user (source, subject, name, role, disabled, mail, created_at)",
 		"UPDATE user_identity SET user_id = ? WHERE source = ? AND subject = ?",
 		"DELETE FROM admin_session WHERE user_id = ? AND source = ?",
-		"UPDATE user_identity SET unlinked = 1 WHERE user_id = ?",
 	} {
 		faults.Fail(statement, 0, errBroken)
-		if _, err := s.UnlinkUser(ctx, pat.ID, t0); !errors.Is(err, errBroken) {
-			t.Errorf("UnlinkUser while %q fails: error %v, want the error of the failed statement", statement, err)
+		if _, _, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-admin", synced, t0); !errors.Is(err, errBroken) {
+			t.Errorf("the sign-in with another security identifier while %q fails: error %v, want the error of the failed statement", statement, err)
 		}
 		rows := people(t, s)
-		if len(rows) != 1 || len(rows[0].Identities) != 2 || rows[0].Source != pat.Source || rows[0].Unlinked() {
-			t.Errorf("users after the unlink in which %q failed: %+v, want the one row as it was", statement, rows)
+		if len(rows) != 1 || len(rows[0].Identities) != 2 || rows[0].Source != pat.Source {
+			t.Errorf("users after the sign-in in which %q failed: %+v, want the one row as it was", statement, rows)
 		}
 		if _, err := s.Session(ctx, session, t0); err != nil {
-			t.Errorf("the session through Entra ID after the unlink in which %q failed: error %v, want it kept", statement, err)
+			t.Errorf("the session through Entra ID after the sign-in in which %q failed: error %v, want it kept", statement, err)
 		}
 	}
-	made, err := s.UnlinkUser(ctx, pat.ID, t0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, statement := range []string{
-		"SELECT source, subject, upn, mail, sid FROM user_identity WHERE user_id = ? AND unlinked <> 0",
-		"UPDATE user_identity SET unlinked = 0 WHERE user_id = ?",
-		"SELECT i.user_id, MAX(i.unlinked) FROM user_identity i",
-		"DELETE FROM user WHERE id = ?2",
-	} {
-		faults.Fail(statement, 0, errBroken)
-		if _, linked, err := s.RelinkUser(ctx, made); !errors.Is(err, errBroken) {
-			t.Errorf("RelinkUser while %q fails: linked %t, error %v, want the error of the failed statement", statement, linked, err)
-		}
-		rows := people(t, s)
-		if left, err := s.User(ctx, made); err != nil || len(rows) != 2 || !left.Unlinked() {
-			t.Errorf("users after the relink in which %q failed: %+v, error %v, want the two rows and the mark as they were", statement, rows, err)
-		}
-	}
-	if _, linked, err := s.RelinkUser(ctx, made); err != nil || !linked || len(people(t, s)) != 1 {
-		t.Errorf("the same relink once the database works: linked %t, error %v, users %+v, want the accounts linked in one row", linked, err, people(t, s))
+	if apart(t, s, pat.ID); len(people(t, s)) != 2 {
+		t.Errorf("users after the same sign-in once the database works: %+v, want the two accounts in two rows", people(t, s))
 	}
 }
 

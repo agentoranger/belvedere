@@ -47,8 +47,6 @@ type Store interface {
 	Users(ctx context.Context) ([]store.User, error)
 	CreateLocalUser(ctx context.Context, subject, name, role, password string, now time.Time) (store.User, error)
 	SeeSourceUser(ctx context.Context, source, subject string, said store.Listed, now time.Time) (user store.User, moved store.Moved, err error)
-	UnlinkUser(ctx context.Context, id int64, now time.Time) (made int64, err error)
-	RelinkUser(ctx context.Context, id int64) (row int64, linked bool, err error)
 	SetUserRole(ctx context.Context, id int64, role string) error
 	SetUserDisabled(ctx context.Context, id int64, disabled bool) error
 	SetUserPassword(ctx context.Context, id int64, password string, given bool, keepSession string) error

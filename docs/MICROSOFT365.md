@@ -220,9 +220,9 @@ A name or an address links two accounts only if exactly one account has it in ea
 
 Each directory still assigns the role for its own sign-ins. Add the user's accounts to the corresponding groups in both directories, so that the role is the same regardless of the sign-in method.
 
-To separate two accounts that were linked by a name, select **Unlink** on the Users page. The Entra ID account is then listed as a separate user with no sites assigned, and its sessions end. The Active Directory account keeps the sites and two-factor authentication. Belvedere does not link an unlinked account by a name again. To link it again, select **Relink** on its row. Unlink is not available for accounts that a security identifier links.
+Belvedere separates two accounts itself if a name linked them and the security identifiers show that they are different accounts: for example, if the first sign-in through Entra ID returns an `onprem_sid` claim that is not the security identifier of the linked Active Directory account. The Entra ID account is then listed as a separate user with no sites assigned, and its sessions end. The Active Directory account keeps the sites and two-factor authentication. The log reports it, and so does the result of a sync that is started on a page.
 
-Belvedere unlinks two accounts itself if a name linked them and the security identifiers show that they are different accounts: for example, if the first sign-in through Entra ID returns an `onprem_sid` claim that is not the security identifier of the linked Active Directory account. The log reports it, and so does the result of a sync that is started on a page.
+No page separates two linked accounts. Before the first synchronization, check that no two people share a user principal name or an email address across the two directories.
 
 ## Renewing the certificate
 

@@ -1246,28 +1246,22 @@ func sources(admin *browser, kiosk string) {
 	// has no security identifier and no user principal name in common. The
 	// address of the one is the name of the other, and that links the two.
 	rows := userRows(p.body, adApartIs)
-	want(len(rows) == 1 && strings.Contains(rows[0], "<span>Active Directory, Entra ID</span>") && strings.Contains(rows[0], `value="unlink"`),
-		"the list of users does not show the administrative account of both directories as one account with an Unlink button:\n%s", p.body)
-	// An Administrator unlinks the two, a sync leaves them unlinked, and a
-	// relink makes them one account again.
-	p = admin.post("/admin/users/"+find(rows[0], `action="/admin/users/(\d+)"`, "the form of the administrative account")[1], url.Values{"action": {"unlink"}})
-	want(p.StatusCode == http.StatusOK && len(userRows(p.body, adApartIs)) == 2 && strings.Contains(p.body, "Successfully unlinked the Entra ID account of "+adApartIs+"."),
-		"unlinking the administrative account: status %d, want 200, the notice and two accounts; body: %s", p.StatusCode, p.body)
+	want(len(rows) == 1 && strings.Contains(rows[0], "<span>Active Directory, Entra ID</span>"),
+		"the list of users does not show the administrative account of both directories as one account with the sources \"Active Directory, Entra ID\":\n%s", p.body)
+	// A directory sync from the Users page reads both directories again and
+	// leaves the two one account.
 	p = admin.post("/admin/users", url.Values{"action": {"sync"}})
-	rows = userRows(p.body, adApartIs)
-	unlinked := slices.IndexFunc(rows, func(row string) bool { return strings.Contains(row, `value="relink"`) })
-	want(p.StatusCode == http.StatusOK && len(rows) == 2 && unlinked >= 0,
-		"a directory sync after the unlink: status %d, want 200 and still two accounts, one of them with a Relink button; body: %s", p.StatusCode, p.body)
-	p = admin.post("/admin/users/"+find(rows[unlinked], `action="/admin/users/(\d+)"`, "the form of the unlinked account")[1], url.Values{"action": {"relink"}})
-	want(p.StatusCode == http.StatusOK && len(userRows(p.body, adApartIs)) == 1 && strings.Contains(p.body, "Successfully linked the accounts of "+adApartIs+"."),
-		"relinking the administrative account: status %d, want 200, the notice and one account; body: %s", p.StatusCode, p.body)
+	want(p.StatusCode == http.StatusOK && len(userRows(p.body, adApartIs)) == 1 &&
+		strings.Contains(p.body, "Successfully synchronized 2 administrators and 1 host from Entra ID.") &&
+		strings.Contains(p.body, "Successfully synchronized 2 administrators and 2 hosts from Active Directory."),
+		"a directory sync from the Users page: status %d, want 200, the summary of each directory and still one administrative account; body: %s", p.StatusCode, p.body)
 
 	// An Administrator from the directory, through a nested group.
 	directoryAdmin := newBrowser(kiosk, true)
 	p = directoryAdmin.post("/admin/login", url.Values{"name": {adAdmin}, "password": {state("directory-password")}})
 	want(p.StatusCode == http.StatusOK && p.Request.URL.Path == "/admin/" && strings.Contains(p.body, `href="/admin/users"`),
 		"sign-in as the directory Administrator ended at %s with status %d, want /admin/ with 200 and a link to /admin/users; body: %s", p.Request.URL, p.StatusCode, p.body)
-	say("sign-in through Entra ID and through Active Directory is turned on, an administrative account kept separately in each directory is one account, was unlinked and relinked, and an Administrator signed in through Active Directory over LDAPS")
+	say("sign-in through Entra ID and through Active Directory is turned on, an administrative account kept separately in each directory is one account, and an Administrator signed in through Active Directory over LDAPS")
 }
 
 // notices tests who is notified of what, through both email channels and in

@@ -890,7 +890,7 @@ func TestSyncMakesOnlyTheLookupsItNeeds(t *testing.T) {
 	if rows := people(t, s); len(rows) != 3 {
 		t.Fatalf("users after two directories listed the same three people: %d, want 3", len(rows))
 	}
-	lookups := faults.Count("SELECT i.user_id, MAX(i.unlinked) FROM user_identity i")
+	lookups := faults.Count("SELECT i.user_id FROM user_identity i")
 	seconds := faults.Count("SELECT EXISTS (SELECT 1 FROM user_identity o")
 	sync(SourceLDAP, "both")
 	sync(SourceOIDC, "both")
