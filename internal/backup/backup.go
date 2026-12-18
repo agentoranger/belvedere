@@ -294,8 +294,9 @@ func New(o Options) (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("backup: %w", err)
 	}
+	kept := fileNames()
 	for _, entry := range entries {
-		if !slices.Contains(fileNames(), entry.Name()) {
+		if !slices.Contains(kept, entry.Name()) {
 			if err := s.root.RemoveAll(path.Join(snapshots, entry.Name())); err != nil {
 				return nil, fmt.Errorf("backup: %w", err)
 			}
@@ -330,13 +331,19 @@ func (s *Service) abs(name string) string {
 // is one name per weekday, so seven snapshots are kept, and each replaces the
 // one from a week before without any cleanup code.
 func FileName(at time.Time) string {
-	return "visitor-" + strings.ToLower(at.Weekday().String()) + ".db"
+	return fileName(at.Weekday())
 }
 
+// fileName returns the name of a weekday's snapshot.
+func fileName(day time.Weekday) string {
+	return "visitor-" + strings.ToLower(day.String()) + ".db"
+}
+
+// fileNames returns the names of the seven snapshots.
 func fileNames() []string {
 	var names []string
 	for day := time.Sunday; day <= time.Saturday; day++ {
-		names = append(names, "visitor-"+strings.ToLower(day.String())+".db")
+		names = append(names, fileName(day))
 	}
 	return names
 }
