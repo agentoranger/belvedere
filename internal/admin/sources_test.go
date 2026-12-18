@@ -1458,18 +1458,14 @@ func TestMultipartFormIsRefusedOnARouteThatTakesNoFile(t *testing.T) {
 
 	// The routes that take a file are the ones whose form a page sends as
 	// multipart.
-	templates, err := fs.Sub(frontend.Files, "templates")
-	if err != nil {
-		t.Fatal(err)
-	}
-	pages, err := fs.Glob(templates, "admin_*.html")
+	pages, err := fs.Glob(frontend.Templates, "admin_*.html")
 	if err != nil || len(pages) == 0 {
 		t.Fatalf("the staff templates: %v, error %v", pages, err)
 	}
 	var sent, marked []string
 	multipartForm := regexp.MustCompile(`<form method="post" action="([^"]+)" enctype="multipart/form-data"`)
 	for _, page := range pages {
-		text, err := fs.ReadFile(templates, page)
+		text, err := fs.ReadFile(frontend.Templates, page)
 		if err != nil {
 			t.Fatal(err)
 		}

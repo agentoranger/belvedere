@@ -7,22 +7,37 @@ import (
 	"embed"
 	"fmt"
 	"html/template"
+	"io/fs"
 	"regexp"
 	"strings"
 	"sync"
 )
 
-// Files holds three folders: "static", served unchanged under the build's
+// files holds three folders: "static", served unchanged under the build's
 // version; "templates", the html/template files of the pages; and "icons",
 // the icon library's single sprite. Only the test reads the library's
 // manifest, so it is not embedded.
 //
 //go:embed static templates icons/desk.svg
-var Files embed.FS
+var files embed.FS
+
+// Templates and Static are the two folders the service reads, each as a
+// file system of its own.
+var Templates, Static = folder("templates"), folder("static")
+
+// folder returns one of the embedded folders. fs.Sub fails only for a name
+// that is not a valid path, which none of the names above is.
+func folder(name string) fs.FS {
+	sub, err := fs.Sub(files, name)
+	if err != nil {
+		panic(err)
+	}
+	return sub
+}
 
 // icons reads the sprite once and returns each symbol's drawing by name.
 var icons = sync.OnceValues(func() (map[string]template.HTML, error) {
-	sprite, err := Files.ReadFile("icons/desk.svg")
+	sprite, err := files.ReadFile("icons/desk.svg")
 	if err != nil {
 		return nil, err
 	}

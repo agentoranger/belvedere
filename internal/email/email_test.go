@@ -97,11 +97,7 @@ func (f *fixture) open() *Service {
 	if f.m365, err = m365.Open(m365.Options{Root: root, Client: f.idp.Client()}); err != nil {
 		f.t.Fatal(err)
 	}
-	templates, err := fs.Sub(frontend.Files, "templates")
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	s, err := Open(Options{Root: root, M365: f.m365, Templates: templates, Look: func() Look { return f.look }, Now: func() time.Time { return cmp.Or(f.at, noon) }})
+	s, err := Open(Options{Root: root, M365: f.m365, Templates: frontend.Templates, Look: func() Look { return f.look }, Now: func() time.Time { return cmp.Or(f.at, noon) }})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -709,11 +705,7 @@ func TestOpenRejectsMissingOption(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { root.Close() })
-	templates, err := fs.Sub(frontend.Files, "templates")
-	if err != nil {
-		t.Fatal(err)
-	}
-	complete := Options{Root: root, M365: f.m365, Templates: templates}
+	complete := Options{Root: root, M365: f.m365, Templates: frontend.Templates}
 	if _, err := Open(complete); err != nil {
 		t.Fatalf("Open with the data directory, the registration and the templates: error %v, want none", err)
 	}

@@ -3,7 +3,6 @@ package notify
 import (
 	"bytes"
 	"context"
-	"io/fs"
 	"log/slog"
 	"net/http/httptest"
 	"os"
@@ -135,11 +134,7 @@ func setup(t *testing.T) *fixture {
 	if err := f.m365.Save(m365.Settings{Cloud: m365.Other, Tenant: tenant, ClientID: client, Login: f.tenant.Login(), Graph: f.tenant.Graph(), Teams: f.tenant.Teams()}); err != nil {
 		t.Fatal(err)
 	}
-	templates, err := fs.Sub(frontend.Files, "templates")
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.dir, f.mailing = dir, email.Options{Root: root, M365: f.m365, Templates: templates, Now: func() time.Time { return f.now }}
+	f.dir, f.mailing = dir, email.Options{Root: root, M365: f.m365, Templates: frontend.Templates, Now: func() time.Time { return f.now }}
 	if f.mail, err = email.Open(f.mailing); err != nil {
 		t.Fatal(err)
 	}

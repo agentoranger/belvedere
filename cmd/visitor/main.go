@@ -139,15 +139,6 @@ type wiring struct {
 // run is the whole service. It returns when ctx is done and everything has
 // shut down, or immediately with the reason the service cannot start.
 func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, build string, p wiring) error {
-	templates, err := fs.Sub(frontend.Files, "templates")
-	if err != nil {
-		return err
-	}
-	static, err := fs.Sub(frontend.Files, "static")
-	if err != nil {
-		return err
-	}
-
 	// All file access goes through the data directory.
 	root, err := os.OpenRoot(p.data)
 	if err != nil {
@@ -269,7 +260,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	// the Settings and Appearance pages have them at sending time.
 	// Incomplete settings turn email off without preventing startup, and
 	// the alert for email stays raised until the Notifications page is saved.
-	mail, err := email.Open(email.Options{Root: root, M365: registration, Templates: templates, Look: func() email.Look {
+	mail, err := email.Open(email.Options{Root: root, M365: registration, Templates: frontend.Templates, Look: func() email.Look {
 		now := live.Get()
 		return email.Look{Organization: now.Organization, Accent: now.Theme.Light.Accent, Logo: library.Read(media.Logo, email.MaxLogo)}
 	}})
@@ -351,7 +342,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 		Settings:  live,
 		Now:       time.Now,
 		Version:   build,
-		Templates: templates,
+		Templates: frontend.Templates,
 		Icon:      frontend.Icon,
 	})
 	if err != nil {
@@ -374,7 +365,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 		Alerts:    alerts,
 		Now:       time.Now,
 		Version:   build,
-		Templates: templates,
+		Templates: frontend.Templates,
 		Icon:      frontend.Icon,
 	})
 	if err != nil {
@@ -384,8 +375,8 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	mux := http.NewServeMux()
 	kioskRoutes.Register(mux)
 	adminRoutes.Register(mux)
-	mux.Handle(web.StaticPattern, web.Static(build, static))
-	mux.Handle(web.LookPattern, web.Styles(static, func() web.Sheets { return live.Get().Sheets() }))
+	mux.Handle(web.StaticPattern, web.Static(build, frontend.Static))
+	mux.Handle(web.LookPattern, web.Styles(frontend.Static, func() web.Sheets { return live.Get().Sheets() }))
 	mux.Handle(media.Pattern, library)
 	mux.Handle(web.HealthPattern, web.Health{Version: build, Alerts: alerts, Writable: db.Writable, NDA: db.CurrentNDAID,
 		Look: func() string { return live.Get().Look }})

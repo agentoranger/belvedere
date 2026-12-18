@@ -3,7 +3,6 @@ package kiosk
 import (
 	"encoding/json"
 	"io"
-	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -65,14 +64,6 @@ func build(t *testing.T, s *store.Store, nda bool) *fixture {
 	ctx := t.Context()
 
 	f := &fixture{t: t, store: s, now: start, logs: &strings.Builder{}}
-	templates, err := fs.Sub(frontend.Files, "templates")
-	if err != nil {
-		t.Fatal(err)
-	}
-	static, err := fs.Sub(frontend.Files, "static")
-	if err != nil {
-		t.Fatal(err)
-	}
 	root, err := os.OpenRoot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -99,15 +90,15 @@ func build(t *testing.T, s *store.Store, nda bool) *fixture {
 		Icon:      frontend.Icon,
 		Now:       func() time.Time { return f.now },
 		Version:   version,
-		Templates: templates,
+		Templates: frontend.Templates,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
 	h.Register(mux)
-	mux.Handle(web.StaticPattern, web.Static(version, static))
-	mux.Handle(web.LookPattern, web.Styles(static, func() web.Sheets { return live.Get().Sheets() }))
+	mux.Handle(web.StaticPattern, web.Static(version, frontend.Static))
+	mux.Handle(web.LookPattern, web.Styles(frontend.Static, func() web.Sheets { return live.Get().Sheets() }))
 	mux.Handle(web.HealthPattern, web.Health{Version: version, Alerts: &web.Alerts{}, Writable: s.Writable, NDA: s.CurrentNDAID, Look: func() string { return live.Get().Look }})
 	f.handler = web.Stack(slog.New(slog.NewJSONHandler(f.logs, nil)), nil, mux)
 

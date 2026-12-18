@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/csv"
 	"io"
-	"io/fs"
 	"log/slog"
 	"mime/multipart"
 	"net/http"
@@ -142,14 +141,6 @@ func installOn(t *testing.T, registered bool, open func(path string) *store.Stor
 	t.Cleanup(f.idp.Close)
 	f.provider.Base = f.idp.URL
 
-	templates, err := fs.Sub(frontend.Files, "templates")
-	if err != nil {
-		t.Fatal(err)
-	}
-	static, err := fs.Sub(frontend.Files, "static")
-	if err != nil {
-		t.Fatal(err)
-	}
 	eastern, err := time.LoadLocation("America/New_York")
 	if err != nil {
 		t.Fatal(err)
@@ -208,7 +199,7 @@ func installOn(t *testing.T, registered bool, open func(path string) *store.Stor
 	}
 	// Email, disabled, with the organization's name and colors, wired as
 	// main wires it.
-	f.mail, err = email.Open(email.Options{Root: root, M365: f.m365, Templates: templates, Now: func() time.Time { return f.now }, Look: func() email.Look {
+	f.mail, err = email.Open(email.Options{Root: root, M365: f.m365, Templates: frontend.Templates, Now: func() time.Time { return f.now }, Look: func() email.Look {
 		now := f.settings.Get()
 		return email.Look{Organization: now.Organization, Accent: now.Theme.Light.Accent, Logo: library.Read(media.Logo, email.MaxLogo)}
 	}})
@@ -240,7 +231,7 @@ func installOn(t *testing.T, registered bool, open func(path string) *store.Stor
 		Alerts:    f.alerts,
 		Now:       func() time.Time { return f.now },
 		Version:   version,
-		Templates: templates,
+		Templates: frontend.Templates,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -249,8 +240,8 @@ func installOn(t *testing.T, registered bool, open func(path string) *store.Stor
 	mux := http.NewServeMux()
 	h.Register(mux)
 	mux.Handle(media.Pattern, library)
-	mux.Handle(web.StaticPattern, web.Static(version, static))
-	mux.Handle(web.LookPattern, web.Styles(static, func() web.Sheets { return f.settings.Get().Sheets() }))
+	mux.Handle(web.StaticPattern, web.Static(version, frontend.Static))
+	mux.Handle(web.LookPattern, web.Styles(frontend.Static, func() web.Sheets { return f.settings.Get().Sheets() }))
 	// The body limits are small here (1 MB for a restore, 2 MB for an
 	// upload for the tablet's first page) so that a test can exceed them.
 	f.handler = web.Stack(slog.New(slog.NewJSONHandler(f.logs, nil)), smaller(Bodies(), map[string]int64{restorePath: 1 << 20, mediaPath: 2 << 20, backgroundPath: 2 << 20}), mux)

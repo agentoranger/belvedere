@@ -1,7 +1,6 @@
 package admin
 
 import (
-	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -47,11 +46,7 @@ func TestPagesShowWhyStoredSettingsDidNotLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { root.Close() })
-	templates, err := fs.Sub(frontend.Files, "templates")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if f.mail, err = email.Open(email.Options{Root: root, M365: f.m365, Templates: templates, Now: func() time.Time { return f.now }}); err != nil || f.mail.Fault() == nil {
+	if f.mail, err = email.Open(email.Options{Root: root, M365: f.m365, Templates: frontend.Templates, Now: func() time.Time { return f.now }}); err != nil || f.mail.Fault() == nil {
 		t.Fatalf("opening email over a settings file that is not JSON: error %v, fault %v; want no error and a fault", err, f.mail.Fault())
 	}
 	f.audit, err = audit.Open(audit.Options{Root: root, Forward: audit.NewForwarder("belvedere", nil), Store: f.store, M365: f.m365, Logger: slog.New(slog.DiscardHandler),
