@@ -381,3 +381,76 @@ func TestButtonsSideBySideHaveOneGapInABrowser(t *testing.T) {
 		}
 	}
 }
+
+// The staff pages in a window of 1366 by 768 pixels, the size DESIGN names
+// as the one that counts. No field cuts what it holds: its value or
+// placeholder, or a drop-down list's longest option. An explanation that is
+// one line by the page's rule is one line, and a Copy button stands beside
+// its value. Fields side by side stand on one line with their labels. Sign
+// out is inside the window, and a field that takes the focus is not behind
+// the Save bar.
+// Not parallel: the handler tests run in parallel, after this test, and a
+// page that loads late on a busy machine would fail it for nothing.
+func TestStaffPagesFitTheirWindowInABrowser(t *testing.T) {
+	f := setup(t)
+	f.local("jo.host", store.RoleHost, "NYC")
+	f.checkIn(1, "Ada Guest", "Example Works", f.now.Add(-time.Hour))
+	session := f.signIn()
+	server := httptest.NewTLSServer(f.handler)
+	t.Cleanup(server.Close)
+	b := browsertest.Start(t)
+	b.Cookie("__Host-admin", session["__Host-admin"], server.URL)
+	if err := b.Call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1366, "height": 768, "deviceScaleFactor": 1, "mobile": false}, nil); err != nil {
+		t.Fatal(err)
+	}
+	// defects lists what does not fit, each with the name or the first
+	// words of its element.
+	defects := `(() => {
+		const found = [];
+		const say = (what, el) => found.push(what + ' ' + (el.name || el.textContent.trim().slice(0, 50)));
+		const shown = (el) => el.getClientRects().length > 0;
+		const pen = document.createElement('canvas').getContext('2d');
+		const needs = (el, text) => {
+			const style = getComputedStyle(el);
+			pen.font = style.font;
+			return pen.measureText(text).width + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+		};
+		for (const el of document.querySelectorAll('main :is(input, select)')) {
+			if (!shown(el) || /^(checkbox|radio|file|color|hidden|password|date)$/.test(el.type)) continue;
+			const texts = el.options ? [...el.options].map((option) => option.text) : [el.value || el.placeholder];
+			if (Math.max(...texts.map((text) => needs(el, text))) > el.clientWidth + 0.5) say('the field cuts what it holds:', el);
+		}
+		for (const el of document.querySelectorAll('main dd:not(:has(code)), main p.note')) {
+			const line = parseFloat(getComputedStyle(el).lineHeight);
+			if (shown(el) && el.getBoundingClientRect().height > 1.6 * line) say('the explanation is longer than one line:', el);
+		}
+		for (const el of document.querySelectorAll('main dd > [data-copy]')) {
+			if (el.getBoundingClientRect().top >= el.previousElementSibling.getBoundingClientRect().bottom) say('the Copy button is under its value:', el.previousElementSibling);
+		}
+		for (const row of document.querySelectorAll('main :is(.fields, .filters)')) {
+			const boxes = [...row.children].filter((el) => el.matches('label:not(.choice)') && shown(el));
+			boxes.forEach((el, i) => {
+				const [here, next] = [el.getBoundingClientRect(), boxes[i + 1]?.getBoundingClientRect()];
+				const beside = next && next.top < here.bottom && here.top < next.bottom;
+				if (beside && (Math.abs(here.top - next.top) > 1 || Math.abs(here.bottom - next.bottom) > 1)) say('the field is not on a line with the next one:', el);
+			});
+		}
+		const out = document.querySelector('.me button').getBoundingClientRect();
+		if (out.top < 0 || out.bottom > innerHeight) found.push('Sign out is outside the window, at ' + Math.round(out.bottom) + ' of ' + innerHeight + ' pixels');
+		const bar = document.querySelector('.save');
+		for (const el of bar ? document.querySelectorAll('main :is(input, select, textarea):enabled') : []) {
+			if (!shown(el)) continue;
+			el.focus();
+			if (el.getBoundingClientRect().bottom > bar.getBoundingClientRect().top + 0.5) say('the field is behind the Save bar when it has the focus:', el);
+		}
+		return found.join('; ');
+	})()`
+	for _, page := range strings.Fields("home visits expected sites kiosks nda verify backup users sources m365 notifications auditing settings appearance web certificate updates database account") {
+		path := "/admin/" + strings.TrimSuffix(page, "home")
+		b.Open(server.URL + path)
+		b.Wait("the page "+path, `document.readyState === 'complete' && location.pathname === '`+path+`' && document.documentElement.classList.contains('scripted') && !!document.querySelector('main')`, 5*time.Second)
+		if found := b.Do(defects); found != "" {
+			t.Errorf("%s at 1366 by 768 pixels: %v", path, found)
+		}
+	}
+}

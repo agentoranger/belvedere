@@ -19,8 +19,8 @@
   </fieldset>
   <fieldset>
     <legend>TLS 1.2 Cipher Suites <span class="tag idle">Off</span></legend>
+    <p class="note">All have forward secrecy and authenticated encryption.</p>
     <p class="note">Used only with TLS 1.2. TLS 1.3 suites are fixed.</p>
-    <p class="note">Every suite has forward secrecy and authenticated encryption.</p>
     {{range .Suites}}<label class="choice"><input type="checkbox" name="suite" value="{{.Value}}"{{if .On}} checked{{end}}> {{.Label}} <small><code>{{.Value}}</code></small></label>
     {{end}}
   </fieldset>
