@@ -161,6 +161,10 @@ type Current struct {
 	// Look names the stylesheets for this build and this theme. It changes
 	// whenever any setting here that a page displays changes.
 	Look string
+	// css and samples are the rules the stylesheets start with. They are
+	// made once, when the settings are read, so that a request for a
+	// stylesheet computes nothing.
+	css, samples string
 }
 
 // The names under which the seeded list holds the three values.
@@ -316,6 +320,11 @@ func (l *Live) reload(ctx context.Context) error {
 	default:
 		c.Background = BackgroundNone
 	}
+	c.css = c.Theme.CSS(c.Mode)
+	if c.Background == BackgroundColor {
+		c.css += ":root{--backdrop:" + c.Backdrop + "}\n"
+	}
+	c.samples = c.Theme.Samples()
 	c.Look = web.Look(l.build, c.Theme.Stored(c.Mode), c.Organization, c.Welcome, c.Heading, c.Media.Logo.Name, c.Media.LogoDark.Name, c.Media.Background.Name, c.Background, c.Backdrop)
 	l.current.Store(c)
 	return nil
@@ -565,11 +574,13 @@ func (l *Live) PutMedia(ctx context.Context, slot string, upload io.Reader) erro
 // and the background color of the tablet's screens when the background is
 // a color.
 func (c *Current) CSS() string {
-	css := c.Theme.CSS(c.Mode)
-	if c.Background == BackgroundColor {
-		css += ":root{--backdrop:" + c.Backdrop + "}\n"
-	}
-	return css
+	return c.css
+}
+
+// Samples returns the rules that only the staff pages' stylesheet starts
+// with: the two palettes as classes (web.Theme.Samples).
+func (c *Current) Samples() string {
+	return c.samples
 }
 
 // SaveBackground selects the background of the tablet's screens: none, a

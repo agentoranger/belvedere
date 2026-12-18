@@ -556,3 +556,25 @@ func TestWelcomeMediaAndBackgroundChangeLook(t *testing.T) {
 		t.Errorf("PutMedia with a logo file that is not an image: error %v, logo URL %q; want a Problem and no logo stored", err, live.Get().Media.Logo.URL())
 	}
 }
+
+// The rules the stylesheets start with are made when the settings are read
+// and kept with them, so a request for a stylesheet computes nothing.
+//
+// Not parallel: it counts the allocations of the whole process.
+func TestLookRulesAreKeptWithSettings(t *testing.T) {
+	live, _ := load(t)
+	now := live.Get()
+	if now.CSS() != now.Theme.CSS(now.Mode) || now.Samples() != now.Theme.Samples() {
+		t.Errorf("the kept rules are %q and %q, want the rules of the theme and of its two palette classes", now.CSS(), now.Samples())
+	}
+	if made := testing.AllocsPerRun(100, func() { _, _ = now.CSS(), now.Samples() }); made != 0 {
+		t.Errorf("reading the look's rules allocated %v times, want 0: the rules are kept, not made for each request", made)
+	}
+	// A change of the theme makes the rules anew.
+	if err := live.SaveTheme(t.Context(), web.Presets[1].Theme); err != nil {
+		t.Fatal(err)
+	}
+	if next := live.Get(); next.CSS() == now.CSS() || next.Samples() == now.Samples() || next.CSS() != next.Theme.CSS(next.Mode) {
+		t.Error("after another theme was saved, the settings still hold the rules of the theme before it")
+	}
+}

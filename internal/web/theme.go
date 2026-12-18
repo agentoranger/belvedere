@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"math"
 	"net/http"
@@ -414,15 +415,20 @@ func ValidColor(text string) bool {
 // look: its name, its rules, and the rules that only the staff pages'
 // stylesheet needs. The body is the same under every look name, so a page
 // rendered just before a change still gets a stylesheet.
+//
+// The two stylesheets do not change while the service runs, so they are
+// read here, once, and a request copies nothing.
 func Styles(files fs.FS, look func() (name, rules, staff string)) http.Handler {
+	sheets := map[string]string{}
+	for _, name := range []string{"admin.css", "kiosk.css"} {
+		if body, err := fs.ReadFile(files, name); err == nil {
+			sheets[name] = string(body)
+		}
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("file")
-		if name != "admin.css" && name != "kiosk.css" {
-			http.NotFound(w, r)
-			return
-		}
-		body, err := fs.ReadFile(files, name)
-		if err != nil {
+		body, ok := sheets[name]
+		if !ok {
 			http.NotFound(w, r)
 			return
 		}
@@ -436,10 +442,11 @@ func Styles(files fs.FS, look func() (name, rules, staff string)) http.Handler {
 		} else {
 			w.Header().Set("Cache-Control", "no-store")
 		}
-		if name == "admin.css" {
-			rules += staff
-		}
 		// A write error means the client's connection is gone.
-		_, _ = w.Write(append([]byte(rules), body...))
+		_, _ = io.WriteString(w, rules)
+		if name == "admin.css" {
+			_, _ = io.WriteString(w, staff)
+		}
+		_, _ = io.WriteString(w, body)
 	})
 }

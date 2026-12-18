@@ -1,6 +1,7 @@
 package web
 
 import (
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -278,13 +279,25 @@ func TestLookNameChangesWithVersionAndContent(t *testing.T) {
 	}
 }
 
+// opened is a file system that counts how often a file of it is opened.
+type opened struct {
+	fs.FS
+	times *int
+}
+
+func (o opened) Open(name string) (fs.File, error) {
+	*o.times++
+	return o.FS.Open(name)
+}
+
 func TestStylesPrependsThemeAndSetsCacheHeaders(t *testing.T) {
 	t.Parallel()
-	files := fstest.MapFS{
+	reads := 0
+	files := opened{fstest.MapFS{
 		"admin.css": {Data: []byte("body{color:var(--ink)}")},
 		"kiosk.css": {Data: []byte("main{color:var(--ink)}")},
 		"kiosk.js":  {Data: []byte("export {}")},
-	}
+	}, &reads}
 	theme := DefaultTheme()
 	mux := http.NewServeMux()
 	mux.Handle(LookPattern, Styles(files, func() (string, string, string) { return "0123456789abcdef", theme.CSS(ModeAuto), theme.Samples() }))
@@ -321,6 +334,11 @@ func TestStylesPrependsThemeAndSetsCacheHeaders(t *testing.T) {
 		if w := get(path); w.Code != 404 {
 			t.Errorf("GET %s: status %d, want 404", path, w.Code)
 		}
+	}
+	// The two stylesheets were read when the route was made, and none of
+	// the requests above read a file.
+	if reads != 2 {
+		t.Errorf("the stylesheets were read %d times for one route and its requests, want 2: each file once", reads)
 	}
 }
 

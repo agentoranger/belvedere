@@ -397,7 +397,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	kioskRoutes.Register(mux)
 	adminRoutes.Register(mux)
 	mux.Handle(web.StaticPattern, web.Static(build, static))
-	mux.Handle(web.LookPattern, web.Styles(static, func() (string, string, string) { now := live.Get(); return now.Look, now.CSS(), now.Theme.Samples() }))
+	mux.Handle(web.LookPattern, web.Styles(static, func() (string, string, string) { now := live.Get(); return now.Look, now.CSS(), now.Samples() }))
 	mux.Handle(media.Pattern, library)
 	mux.Handle(web.HealthPattern, web.Health{Version: build, Alerts: alerts, Writable: db.Writable, NDA: db.CurrentNDAID,
 		Look: func() string { return live.Get().Look }})
