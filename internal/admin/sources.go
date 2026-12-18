@@ -34,12 +34,8 @@ type sourcesPage struct {
 	// which Entra ID can be reached. Returns is true while a public address
 	// exists for Entra ID to redirect a sign-in back to.
 	Registered, Returns bool
-	// Authorities are the stored CA certificates against which the
-	// directory's certificate is checked.
-	Authorities []trusted
-	// Untrusted is the reason why the CA certificates cannot be used, as
-	// when one has expired, and empty otherwise.
-	Untrusted string
+	// trust is for the directory's certificate.
+	trust
 	// Sync is true while a directory is enabled in the saved settings and
 	// can be synchronized.
 	Sync bool
@@ -62,8 +58,8 @@ func (h *Handler) sourcesData(settings auth.Settings) sourcesPage {
 	page := sourcesPage{
 		Settings: settings, HasPassword: h.sources.HasPassword(),
 		Registered: h.sources.Registered(), Returns: h.sources.RedirectURL() != "", Sync: len(h.directories()) > 0,
+		trust: h.authorities(settings.LDAP.CA),
 	}
-	page.Authorities, page.Untrusted = h.authorities(settings.LDAP.CA)
 	if err := h.sources.Fault(); err != nil {
 		page.Fault = "The stored settings were rejected at startup, and both directories are disabled."
 		// A setting that fails its check has a message for the page. Any

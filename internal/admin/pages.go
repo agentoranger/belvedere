@@ -242,22 +242,30 @@ func shownPort(port, usual int) string {
 // checked, and the last day of its validity.
 type trusted struct{ Subject, Until string }
 
+// trust is the stored CA certificates against which a server's certificate
+// is checked, or the reason why none of them can be used, as when one has
+// expired. A page that holds such a setting embeds it.
+type trust struct {
+	Authorities []trusted
+	Untrusted   string
+}
+
 // authorities returns the CA certificates of a setting, formatted for a
-// page, or the reason why none of them can be used. A stored certificate
-// passed its check when it was saved, so the reason is that one has expired
-// since. The connection then fails with a certificate error, and the page
-// shows the cause.
-func (h *Handler) authorities(ca string) ([]trusted, string) {
+// page. A stored certificate passed its check when it was saved, so the
+// reason why none can be used is that one has expired since. The
+// connection then fails with a certificate error, and the page shows the
+// cause.
+func (h *Handler) authorities(ca string) trust {
 	_, list, err := certs.Authorities([]byte(ca), h.here())
 	if err != nil {
 		problem, _ := wordsOf[certs.Problem](err)
-		return nil, cmp.Or(problem, "The CA certificate cannot be read.")
+		return trust{Untrusted: cmp.Or(problem, "The CA certificate cannot be read.")}
 	}
 	var all []trusted
 	for _, authority := range list {
 		all = append(all, trusted{Subject: certs.Describe(authority, nil).Subject, Until: h.day(authority.NotAfter)})
 	}
-	return all, ""
+	return trust{Authorities: all}
 }
 
 // number returns a form field as a number, or -1 if it is not a number.

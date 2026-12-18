@@ -17,12 +17,8 @@ type auditingPage struct {
 	// Port is the collector's port as entered, or empty when it is the
 	// default port for the transport.
 	Port string
-	// Authorities are the stored CA certificates against which the
-	// collector's certificate is checked.
-	Authorities []trusted
-	// Untrusted is the reason why the CA certificates cannot be used, as
-	// when one has expired, and empty otherwise.
-	Untrusted string
+	// trust is for the collector's certificate.
+	trust
 	// Forwarding is the status of log forwarding. Away is the time since
 	// which the collector has accepted no line, in the first site's time
 	// zone, or empty while it accepts lines.
@@ -47,12 +43,11 @@ type auditingPage struct {
 type listColumn struct{ Name, Kind, Holds string }
 
 func (h *Handler) auditingData(settings audit.Settings) auditingPage {
-	page := auditingPage{Settings: settings, Forwarding: h.audit.Forwarding(), Most: audit.Waiting, Listing: h.audit.Listing()}
+	page := auditingPage{Settings: settings, Forwarding: h.audit.Forwarding(), Most: audit.Waiting, Listing: h.audit.Listing(), trust: h.authorities(settings.Syslog.CA)}
 	page.Away, page.Held = h.when("", page.Forwarding.Away), h.when("", page.Listing.Since)
 	if fault := h.audit.Fault(); fault != nil {
 		page.Unread = strings.TrimSuffix(fault.Error(), ".")
 	}
-	page.Authorities, page.Untrusted = h.authorities(settings.Syslog.CA)
 	page.Port = shownPort(settings.Syslog.Port, audit.Usual(settings.Syslog.Way))
 	for _, column := range audit.Columns() {
 		page.Columns = append(page.Columns, listColumn{Name: column.Name, Kind: audit.KindWords(column.Kind), Holds: audit.Holds(column.Name)})

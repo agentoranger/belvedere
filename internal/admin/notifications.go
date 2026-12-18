@@ -25,12 +25,8 @@ type notificationsPage struct {
 	// Registered is true while a Microsoft 365 registration exists that
 	// messages can be sent through.
 	Registered bool
-	// Authorities are the stored CA certificates against which the SMTP
-	// server's certificate is checked.
-	Authorities []trusted
-	// Untrusted is the reason why the CA certificates cannot be used, as
-	// when one has expired, and empty otherwise.
-	Untrusted string
+	// trust is for the SMTP server's certificate.
+	trust
 	// To is the address the test email was last sent to. Ready reports
 	// whether one can be sent, that is, whether email is enabled in the
 	// saved settings.
@@ -51,14 +47,13 @@ type notificationsPage struct {
 func (h *Handler) notificationsData(ctx context.Context, settings email.Settings) notificationsPage {
 	_, _, registered := h.m365.Registration()
 	page := notificationsPage{Settings: settings, HasPassword: h.mail.HasPassword(), Registered: registered, Ready: h.mail.On(),
-		HasTeams: h.m365.HasTeams(), InTeams: h.teams()}
+		HasTeams: h.m365.HasTeams(), InTeams: h.teams(), trust: h.authorities(settings.CA)}
 	if page.InTeams {
 		page.Missed = h.missed(ctx)
 	}
 	if fault := h.mail.Fault(); fault != nil {
 		page.Unread = strings.TrimSuffix(fault.Error(), ".")
 	}
-	page.Authorities, page.Untrusted = h.authorities(settings.CA)
 	page.Port = shownPort(settings.Port, email.Usual(settings.Security))
 	return page
 }
