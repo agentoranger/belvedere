@@ -18,8 +18,8 @@
   <p class="note">Microsoft 365: a tenant mailbox. A shared one needs no license.</p>
   <p class="note">Exchange Online role <code>Application Mail.Send</code>, this mailbox only.</p>
   <p class="note">Do not grant the Microsoft Graph permission <code>Mail.Send</code>.</p>
-  <label>Alert email address (optional) <input type="email" name="alerts" value="{{.Alerts}}" maxlength="254" placeholder="it@example.com" autocomplete="off" spellcheck="false"></label>
-  <p class="note">Notified when an alert is raised or cleared.</p>
+  <label>Alert email address (optional) <input type="email" name="alerts" value="{{.Alerts}}" maxlength="254" placeholder="it@example.com" autocomplete="off" spellcheck="false" aria-describedby="alerts-hint"></label>
+  <p class="note" id="alerts-hint">Notified when an alert is raised or cleared.</p>
   <p class="note">A host is notified at the address synchronized from the directory.</p>
   <p class="note">No single match: the site's front desk address (<a href="/admin/sites">Sites</a> page).</p>
   <p class="note">A notification not sent within one hour is discarded.</p>
@@ -39,8 +39,8 @@
 
   <section class="card stack wide">
   <h2>SMTP Server</h2>
-  <label>Hostname <input name="smtp_host" value="{{.Host}}" maxlength="253" placeholder="mail.example.com" autocomplete="off" spellcheck="false"></label>
-  <p class="note">Must match the server's TLS certificate.</p>
+  <label>Hostname <input name="smtp_host" value="{{.Host}}" maxlength="253" placeholder="mail.example.com" autocomplete="off" spellcheck="false" aria-describedby="smtp_host-hint"></label>
+  <p class="note" id="smtp_host-hint">Must match the server's TLS certificate.</p>
   <label>Encryption
     <select name="smtp_security">
       <option value="starttls">STARTTLS (port 587, recommended)</option>
@@ -49,16 +49,16 @@
     </select>
   </label>
   {{if and (eq .Way "smtp") (eq .Security "plain")}}<p class="problem">Not encrypted. Messages, with guest names, are sent in plain text.</p>{{end}}
-  <label>Port (optional) <input name="smtp_port" value="{{.Port}}" inputmode="numeric" maxlength="5" autocomplete="off"></label>
-  <p class="note">Default: 587 for STARTTLS, 465 for implicit TLS, 25 for none.</p>
+  <label>Port (optional) <input name="smtp_port" value="{{.Port}}" inputmode="numeric" maxlength="5" autocomplete="off" aria-describedby="smtp_port-hint"></label>
+  <p class="note" id="smtp_port-hint">Default: 587 for STARTTLS, 465 for implicit TLS, 25 for none.</p>
   <label>CA certificate (PEM, optional)
-    <textarea name="smtp_ca" rows="6" maxlength="40000" spellcheck="false" autocomplete="off">{{.CA}}</textarea></label>
-  <p class="note">Required only for a certificate issued by a private CA.</p>
+    <textarea name="smtp_ca" rows="6" maxlength="40000" spellcheck="false" autocomplete="off" aria-describedby="smtp_ca-hint">{{.CA}}</textarea></label>
+  <p class="note" id="smtp_ca-hint">Required only for a certificate issued by a private CA.</p>
   {{template "trusted" .Authorities}}
   {{with .Untrusted}}<p class="problem">{{.}}</p>{{end}}
   <label>Username (optional) <input name="smtp_user" value="{{.User}}" maxlength="255" autocomplete="off" spellcheck="false"></label>
-  <label>Password <input type="password" name="smtp_password" maxlength="1024" autocomplete="new-password"></label>
-  {{if .HasPassword}}<p class="note">A password is saved. Leave blank to keep it.</p>{{end}}
+  <label>Password <input type="password" name="smtp_password" maxlength="1024" autocomplete="new-password"{{if .HasPassword}} aria-describedby="smtp_password-hint"{{end}}></label>
+  {{if .HasPassword}}<p class="note" id="smtp_password-hint">A password is saved. Leave blank to keep it.</p>{{end}}
   <p class="note">STARTTLS: nothing is sent to a server that does not support it.</p>
   <p class="note">Credentials are sent only over an encrypted connection.</p>
   <p class="note">No username for a relay that authorizes by IP address.</p>

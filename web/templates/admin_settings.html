@@ -5,14 +5,14 @@
   <div class="flow">
   <section class="card stack wide">
   <h2>Organization</h2>
-  <label>Name <input name="organization" value="{{.Organization}}" maxlength="60" placeholder="Example Aerospace" autocomplete="organization"></label>
-  <p class="note">Displayed on the kiosk and the staff pages. Default: {{application}}.</p>
+  <label>Name <input name="organization" value="{{.Organization}}" maxlength="60" placeholder="Example Aerospace" autocomplete="organization" aria-describedby="organization-hint"></label>
+  <p class="note" id="organization-hint">Displayed on the kiosk and the staff pages. Default: {{application}}.</p>
   </section>
 
   <section class="card stack wide">
   <h2>Public Address</h2>
-  <label>Address <input type="url" name="address" value="{{.Address}}" maxlength="255" placeholder="{{.Here}}" spellcheck="false" autocomplete="off"></label>
-  <p class="note">The HTTPS address for staff and kiosks, without a path.</p>
+  <label>Address <input type="url" name="address" value="{{.Address}}" maxlength="255" placeholder="{{.Here}}" spellcheck="false" autocomplete="off" aria-describedby="address-hint"></label>
+  <p class="note" id="address-hint">The HTTPS address for staff and kiosks, without a path.</p>
   <p class="note">Required for Sign in with Microsoft.</p>
   <p class="note">Restore and reset ask for its hostname as confirmation.</p>
   <dl>
@@ -23,8 +23,8 @@
 
   <section class="card stack wide">
   <h2>Data Retention</h2>
-  <label>Retention period (days, optional) <input name="retention" value="{{.Retention}}" inputmode="numeric" maxlength="5" autocomplete="off"></label>
-  <p class="note">Guest details of older visits are permanently deleted.</p>
+  <label>Retention period (days, optional) <input name="retention" value="{{.Retention}}" inputmode="numeric" maxlength="5" autocomplete="off" aria-describedby="retention-hint"></label>
+  <p class="note" id="retention-hint">Guest details of older visits are permanently deleted.</p>
   <p class="note">Guest details: name, company, email, host, purpose, U.S. person.</p>
   <p class="note">The visit's events remain in the visit log.</p>
   <p class="note">A shorter period deletes older details within one minute.</p>

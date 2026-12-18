@@ -85,8 +85,8 @@
 <section class="card">
 <h2>Welcome Message</h2>
 <form method="post" action="/admin/appearance/welcome" class="stack wide" data-guard>
-  <label>Message (optional) <input name="welcome" value="{{.Welcome}}" maxlength="200" autocomplete="off"></label>
-  <p class="note">Displayed below the logo on the kiosk's start page. Maximum 200 characters.</p>
+  <label>Message (optional) <input name="welcome" value="{{.Welcome}}" maxlength="200" autocomplete="off" aria-describedby="welcome-hint"></label>
+  <p class="note" id="welcome-hint">Displayed below the logo on the kiosk's start page. Maximum 200 characters.</p>
   <button class="primary">{{icon "save"}}<span>Save message</span></button>
 </form>
 </section>

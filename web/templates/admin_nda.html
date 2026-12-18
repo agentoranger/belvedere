@@ -21,8 +21,8 @@
 <section class="card">
 <h2>Kiosk Heading</h2>
 <form method="post" action="/admin/nda/heading" class="stack wide" data-guard>
-  <label>Heading (optional) <input name="heading" value="{{.Heading}}" maxlength="80" autocomplete="off"></label>
-  <p class="note">Displayed above the NDA on the kiosk. Default: Our confidentiality agreement.</p>
+  <label>Heading (optional) <input name="heading" value="{{.Heading}}" maxlength="80" autocomplete="off" aria-describedby="heading-hint"></label>
+  <p class="note" id="heading-hint">Displayed above the NDA on the kiosk. Default: Our confidentiality agreement.</p>
   <p class="note">Not part of the NDA version.</p>
   <button class="primary">{{icon "save"}}<span>Save heading</span></button>
 </form>

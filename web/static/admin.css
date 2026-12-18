@@ -313,6 +313,12 @@ p.note,
   max-inline-size: 78rem;
 }
 
+/* A note directly under a field is that field's hint: it stands closer to
+   its field than to the next one. */
+label:not(.choice) + .note {
+  margin-block-start: -.5rem;
+}
+
 /* Alerts and notices, which a page shows before anything else. */
 
 .alert,

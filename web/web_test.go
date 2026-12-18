@@ -641,3 +641,38 @@ func TestAnEmptyListIsANoteAndNotATableRow(t *testing.T) {
 		}
 	}
 }
+
+// TestAHintIsNamedByItsField: a note directly under a field's label is that
+// field's hint. The stylesheet pulls it up to the field, and the field
+// names it, so that a screen reader says the hint with the field.
+func TestAHintIsNamedByItsField(t *testing.T) {
+	t.Parallel()
+	pages, err := fs.Glob(Files, "templates/admin_*.html")
+	if err != nil || len(pages) < 20 {
+		t.Fatalf("files that match templates/admin_*.html: %v, error %v, want at least 20", pages, err)
+	}
+	note := regexp.MustCompile(`^\s*(?:\{\{if [^}]*\}\})?<p class="note"([^>]*)>([^<]*)`)
+	found := 0
+	for _, page := range pages {
+		text, err := Files.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parts := strings.Split(string(text), "</label>")
+		for i, part := range parts[1:] {
+			match := note.FindStringSubmatch(part)
+			label := parts[i][max(strings.LastIndex(parts[i], "<label"), 0):]
+			if match == nil || strings.HasPrefix(label, `<label class="choice"`) {
+				continue
+			}
+			found++
+			id := strings.TrimSuffix(strings.TrimPrefix(match[1], ` id="`), `"`)
+			if !strings.HasSuffix(id, "-hint") || !strings.Contains(label, ` aria-describedby="`+id+`"`) {
+				t.Errorf("%s: the note %q follows the label %q, want the note to have an id that ends in -hint and the field to name it in aria-describedby", page, match[2], label)
+			}
+		}
+	}
+	if found < 15 {
+		t.Errorf("found %d notes directly under a label in the staff templates, want at least 15: the test no longer recognizes them", found)
+	}
+}

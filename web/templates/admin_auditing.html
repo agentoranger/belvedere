@@ -15,13 +15,13 @@
     </select>
   </label>
   {{if or (eq .Syslog.Way "tcp") (eq .Syslog.Way "udp")}}<p class="problem">Not encrypted. The server's identity is not verified.</p>{{end}}
-  <label>Hostname <input name="syslog_host" value="{{.Syslog.Host}}" maxlength="253" placeholder="logs.example.com" autocomplete="off" spellcheck="false"></label>
-  <p class="note">Must match the server's TLS certificate.</p>
-  <label>Port (optional) <input name="syslog_port" value="{{.Port}}" inputmode="numeric" maxlength="5" autocomplete="off"></label>
-  <p class="note">Default: 6514 for TLS, 514 for TCP and UDP.</p>
+  <label>Hostname <input name="syslog_host" value="{{.Syslog.Host}}" maxlength="253" placeholder="logs.example.com" autocomplete="off" spellcheck="false" aria-describedby="syslog_host-hint"></label>
+  <p class="note" id="syslog_host-hint">Must match the server's TLS certificate.</p>
+  <label>Port (optional) <input name="syslog_port" value="{{.Port}}" inputmode="numeric" maxlength="5" autocomplete="off" aria-describedby="syslog_port-hint"></label>
+  <p class="note" id="syslog_port-hint">Default: 6514 for TLS, 514 for TCP and UDP.</p>
   <label>CA certificate (PEM, optional)
-    <textarea name="syslog_ca" rows="6" maxlength="40000" spellcheck="false" autocomplete="off">{{.Syslog.CA}}</textarea></label>
-  <p class="note">Required only for a certificate issued by a private CA.</p>
+    <textarea name="syslog_ca" rows="6" maxlength="40000" spellcheck="false" autocomplete="off" aria-describedby="syslog_ca-hint">{{.Syslog.CA}}</textarea></label>
+  <p class="note" id="syslog_ca-hint">Required only for a certificate issued by a private CA.</p>
   {{template "trusted" .Authorities}}
   {{with .Untrusted}}<p class="problem">{{.}}</p>{{end}}
   {{if .Forwarding.On}}

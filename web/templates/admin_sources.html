@@ -29,10 +29,10 @@
   <section class="card stack wide switched">
   <h2>Active Directory <span class="tag idle">Off</span></h2>
   <label class="choice"><input type="checkbox" name="ldap_on"{{if .LDAP.On}} checked{{end}}> Enable Active Directory sign-in</label>
-  <label>Hostname <input name="ldap_host" value="{{.LDAP.Host}}" maxlength="253" placeholder="dc1.example.com" autocomplete="off" spellcheck="false"></label>
-  <p class="note">Must match the server's TLS certificate.</p>
-  <label>Secondary hostname (optional) <input name="ldap_secondary" value="{{.LDAP.Secondary}}" maxlength="253" placeholder="dc2.example.com" autocomplete="off" spellcheck="false"></label>
-  <p class="note">Either server is used when the other is unavailable.</p>
+  <label>Hostname <input name="ldap_host" value="{{.LDAP.Host}}" maxlength="253" placeholder="dc1.example.com" autocomplete="off" spellcheck="false" aria-describedby="ldap_host-hint"></label>
+  <p class="note" id="ldap_host-hint">Must match the server's TLS certificate.</p>
+  <label>Secondary hostname (optional) <input name="ldap_secondary" value="{{.LDAP.Secondary}}" maxlength="253" placeholder="dc2.example.com" autocomplete="off" spellcheck="false" aria-describedby="ldap_secondary-hint"></label>
+  <p class="note" id="ldap_secondary-hint">Either server is used when the other is unavailable.</p>
   <p class="note">Port, security, and CA certificate apply to both servers.</p>
   <label>Connection security
     <select name="ldap_security">
@@ -41,16 +41,16 @@
     </select>
   </label>
   {{if .LDAP.Plain}}<p class="problem">Not encrypted. Passwords are sent in plain text.</p>{{end}}
-  <label>Port (optional) <input name="ldap_port" value="{{.Port}}" inputmode="numeric" maxlength="5" autocomplete="off"></label>
-  <p class="note">Default: 636 for LDAPS, 389 for LDAP.</p>
+  <label>Port (optional) <input name="ldap_port" value="{{.Port}}" inputmode="numeric" maxlength="5" autocomplete="off" aria-describedby="ldap_port-hint"></label>
+  <p class="note" id="ldap_port-hint">Default: 636 for LDAPS, 389 for LDAP.</p>
   <label>CA certificate (PEM)
-    <textarea name="ldap_ca" rows="6" maxlength="40000" spellcheck="false" autocomplete="off">{{.LDAP.CA}}</textarea></label>
-  <p class="note">Required for LDAPS. One or more PEM-encoded certificates.</p>
+    <textarea name="ldap_ca" rows="6" maxlength="40000" spellcheck="false" autocomplete="off" aria-describedby="ldap_ca-hint">{{.LDAP.CA}}</textarea></label>
+  <p class="note" id="ldap_ca-hint">Required for LDAPS. One or more PEM-encoded certificates.</p>
   {{template "trusted" .Authorities}}
   {{with .Untrusted}}<p class="problem">{{.}}</p>{{end}}
   <label>Bind DN <input name="ldap_bind" value="{{.LDAP.BindDN}}" maxlength="512" placeholder="CN=svc-visitor,OU=Service,DC=example,DC=com" autocomplete="off" spellcheck="false"></label>
-  <label>Bind password <input type="password" name="ldap_password" maxlength="1024" autocomplete="new-password"></label>
-  {{if .HasPassword}}<p class="note">A password is saved. Leave blank to keep it.</p>{{end}}
+  <label>Bind password <input type="password" name="ldap_password" maxlength="1024" autocomplete="new-password"{{if .HasPassword}} aria-describedby="ldap_password-hint"{{end}}></label>
+  {{if .HasPassword}}<p class="note" id="ldap_password-hint">A password is saved. Leave blank to keep it.</p>{{end}}
   <p class="note">The bind account requires read access only.</p>
   <label>Base DN <input name="ldap_base" value="{{.LDAP.BaseDN}}" maxlength="512" placeholder="DC=example,DC=com" autocomplete="off" spellcheck="false"></label>
   <label>Administrators group DN <input name="ldap_admins" value="{{.LDAP.AdminGroup}}" maxlength="512" autocomplete="off" spellcheck="false"></label>
