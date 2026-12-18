@@ -12,8 +12,11 @@ step() {
   printf '\n== %s (%ds)\n' "$*" "$(($(date +%s) - began))"
 }
 
+# The shell runs the EXIT trap when it exits, but not when a signal kills
+# it, so the signals are turned into an exit.
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
 
 # The vulnerability check uses one core and needs nothing from the other
 # steps, so it runs beside them. Its result is read where its step is. The

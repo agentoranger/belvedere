@@ -61,6 +61,13 @@ put() {
   changed "installed $2"
 }
 
+# write TARGET OWNER:GROUP MODE: installs the text on its standard input,
+# as put installs a file.
+write() {
+  cat >"$scratch"
+  put "$scratch" "$@"
+}
+
 # seeded NAME TARGET OWNER:GROUP MODE: installs a file from the seed folder.
 # If the seed folder lacks the file, an earlier run must have installed it.
 seeded() {
@@ -100,16 +107,20 @@ if [ -d "$seed" ]; then
   chmod -R go-rwx "$seed"
 fi
 
-# The container tracks Alpine's latest stable release. The update run's
-# upgrade installs the next release, and no file here names a version.
+# The scratch file holds the text that write installs, and what openssl
+# says when it fails. The shell runs the EXIT trap when it exits, but not
+# when a signal kills it, so the signals are turned into an exit.
 scratch=$(mktemp)
 made=
 trap 'rm -rf "$scratch" "$made"' EXIT
-cat >"$scratch" <<'EOF'
+trap 'exit 1' HUP INT TERM
+
+# The container tracks Alpine's latest stable release. The update run's
+# upgrade installs the next release, and no file here names a version.
+write /etc/apk/repositories root:root 0644 <<'EOF'
 https://dl-cdn.alpinelinux.org/alpine/latest-stable/main
 https://dl-cdn.alpinelinux.org/alpine/latest-stable/community
 EOF
-put "$scratch" /etc/apk/repositories root:root 0644
 apk update --quiet
 
 # Caddy is the web server. Go and git build each release. The SSH and SMB
@@ -173,8 +184,7 @@ if [ -f "$seed/visitor.env" ]; then
   put "$seed/visitor.env" /etc/visitor/visitor.env root:root 0600
 elif [ ! -f /etc/visitor/visitor.env ]; then
   # Create an empty file, so that the steps below that read it find one.
-  : >"$scratch"
-  put "$scratch" /etc/visitor/visitor.env root:root 0600
+  write /etc/visitor/visitor.env root:root 0600 </dev/null
 fi
 settings_changed=$((changes - before))
 before=$changes
@@ -246,8 +256,11 @@ if [ -f "$seed/repository" ]; then
   put "$seed/repository" /etc/visitor/repository root:root 0600
 elif [ ! -f /etc/visitor/repository ]; then
   if [ -n "$origin" ]; then
-    printf '%s\n' "$origin" >"$scratch"
-    put "$scratch" /etc/visitor/repository root:root 0600
+    # From a here-document and not through a pipe, whose last command the
+    # shell runs as a process of its own: the change would not be counted.
+    write /etc/visitor/repository root:root 0600 <<EOF
+$origin
+EOF
   fi
 else
   if [ "$(stat -c '%U:%G %a' /etc/visitor/repository)" != 'root:root 600' ]; then
