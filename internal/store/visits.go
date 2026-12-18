@@ -388,13 +388,12 @@ func (s *Store) AutoClose(ctx context.Context, site string, before, now time.Tim
 	last, again := s.swept[site]
 	s.sweeping.Unlock()
 	query, args := openBefore, []any{site, formatTime(before)}
-	switch {
-	case !again:
-	case !last.before.Equal(before):
+	if again && !last.before.Equal(before) {
 		query, args = openNext, []any{site, formatTime(before), formatTime(last.before), site, formatTime(before), last.seq}
-	case last.seq == head:
-		return 0, nil
-	default:
+	} else if again {
+		if last.seq == head {
+			return 0, nil
+		}
 		query, args = openSince, []any{site, formatTime(before), last.seq}
 	}
 	due, err := queryIDs(ctx, s.read, query, args...)

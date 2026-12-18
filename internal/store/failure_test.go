@@ -295,6 +295,7 @@ func TestUnlinkAndRelinkChangeNothingWhenAStatementFails(t *testing.T) {
 		"FROM user_identity a JOIN user_identity b ON b.user_id = a.user_id",
 		"SELECT i.source, i.subject, i.mail, u.mail FROM user_identity i",
 		"UPDATE OR IGNORE user SET (source, subject) =",
+		"DELETE FROM user WHERE source = ? AND subject = ?",
 		"UPDATE user SET source = ?, subject = ?, mail = ? WHERE id = ?",
 		"INSERT INTO user (source, subject, name, role, disabled, mail, created_at)",
 		"UPDATE user_identity SET user_id = ? WHERE source = ? AND subject = ?",
@@ -453,6 +454,17 @@ func TestAutoCloseForAnotherMidnightDoesNotReadEveryVisit(t *testing.T) {
 		t.Errorf("the visits after the next midnight: %s, want %s", got, want)
 	}
 
+	// A scan for the same midnight reads the visits that have had an event
+	// since the last one, here the two that it closed. With no event since,
+	// the next scan reads nothing.
+	if closed, err := f.AutoClose(ctx, "NYC", next, next); err != nil || closed != 0 {
+		t.Fatalf("second AutoClose for the next midnight: closed %d, error %v, want 0 and no error", closed, err)
+	}
+	since := faults.Count(openSince)
+	if closed, err := f.AutoClose(ctx, "NYC", next, next); err != nil || closed != 0 || since() != 0 {
+		t.Errorf("third AutoClose for the next midnight: closed %d, error %v, %d reads of the visits, want 0, no error and no read", closed, err, since())
+	}
+
 	// The site's midnight is set back by an hour. A guest whose check-in is
 	// recorded with a time before it is closed, and one after it is not.
 	f.checkIn(t, 5, "Before", next.Add(-2*time.Hour))
@@ -473,11 +485,26 @@ func TestAutoCloseForAnotherMidnightDoesNotReadEveryVisit(t *testing.T) {
 	}
 }
 
+// Verify never passes a record whose guest details it could not read, and
+// says that it could not read them.
+func TestVerifyReportsDetailsItCannotRead(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	f := fit(t, s)
+	f.checkIn(t, 1, "Jane Doe", t0)
+	faults.Spoil("SELECT visit_id, salt, name, company, email, host, purpose, us_person")
+	report, err := f.Verify(t.Context(), nil)
+	if err != nil || len(report.Problems) != 1 || !strings.HasPrefix(report.Problems[0], "Failed to read the visit log to the end") {
+		t.Errorf("Verify over details that cannot be read: problems %q, error %v, want the one problem that the visit log could not be read to the end", report.Problems, err)
+	}
+}
+
 // The count of the rows a statement changed can fail by the contract of
 // database/sql. A count that could not be read says nothing about the rows,
 // so no operation takes it for "no row changed": none reports that a name
 // is taken, that a code is wrong or used, or that nothing was found. Each
-// reports the error of the count.
+// reports the error of the count, as it reports the error of a statement
+// that failed.
 func TestNoOperationTakesACountThatCannotBeReadForZero(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct {
@@ -539,30 +566,36 @@ func TestNoOperationTakesACountThatCannotBeReadForZero(t *testing.T) {
 			return f.RemoveExpected(ctx, e.ID)
 		}},
 	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			s, faults := breakable(t)
-			f := fit(t, s)
-			ctx := t.Context()
-			var pat User
-			var err error
-			if name != "EnsureFirstUser" {
-				if pat, err = f.CreateLocalUser(ctx, "pat", "Pat Host", RoleHost, "hash", t0); err != nil {
+		for _, fails := range []string{"the count cannot be read", "the statement fails"} {
+			t.Run(name+" while "+fails, func(t *testing.T) {
+				t.Parallel()
+				s, faults := breakable(t)
+				f := fit(t, s)
+				ctx := t.Context()
+				var pat User
+				var err error
+				if name != "EnsureFirstUser" {
+					if pat, err = f.CreateLocalUser(ctx, "pat", "Pat Host", RoleHost, "hash", t0); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err = f.PutSite(ctx, Site{Code: "BOS", Name: "Boston", Zone: "America/New_York"}); err != nil {
 					t.Fatal(err)
 				}
-			}
-			if err = f.PutSite(ctx, Site{Code: "BOS", Name: "Boston", Zone: "America/New_York"}); err != nil {
-				t.Fatal(err)
-			}
-			_, code, err := f.CreateKiosk(ctx, "NYC", "Side door", t0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			faults.FailCount(test.statement, errBroken)
-			err = test.run(ctx, f, pat, code)
-			if !errors.Is(err, errBroken) || errors.Is(err, ErrNotFound) || errors.Is(err, ErrTaken) {
-				t.Errorf("%s while the count cannot be read: error %v, want the error of the failed count and neither ErrNotFound nor ErrTaken", name, err)
-			}
-		})
+				_, code, err := f.CreateKiosk(ctx, "NYC", "Side door", t0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if fails == "the statement fails" {
+					faults.Fail(test.statement, 0, errBroken)
+				} else {
+					faults.FailCount(test.statement, errBroken)
+				}
+				err = test.run(ctx, f, pat, code)
+				if !errors.Is(err, errBroken) || errors.Is(err, ErrNotFound) || errors.Is(err, ErrTaken) {
+					t.Errorf("%s while %s: error %v, want that error and neither ErrNotFound nor ErrTaken", name, fails, err)
+				}
+			})
+		}
 	}
 }

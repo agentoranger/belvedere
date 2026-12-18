@@ -64,10 +64,9 @@ func readEvent(row scanner) (ev visit.Event, odd string, err error) {
 	}
 	empty := func(text sql.NullString) bool { return text.Valid && text.String == "" }
 	zero := func(number sql.NullInt64) bool { return number.Valid && number.Int64 == 0 }
-	switch {
-	case at != formatTime(ev.At):
+	if at != formatTime(ev.At) {
 		odd = "the time is not in the form it was written in"
-	case empty(visitID) || empty(site) || empty(digest) || empty(head) || zero(kioskID) || zero(ndaVersion):
+	} else if empty(visitID) || empty(site) || empty(digest) || empty(head) || zero(kioskID) || zero(ndaVersion) {
 		odd = "an empty text or a zero is stored where no value was written"
 	}
 	return ev, odd, nil
