@@ -1,0 +1,90 @@
+package system
+
+import "strings"
+
+// The paths of the web server's files, all three named in the
+// configuration. The root job writes the certificate and the key; the service
+// creates the socket.
+const (
+	CertificateFile = "/etc/visitor/tls/cert.pem"
+	KeyFile         = "/etc/visitor/tls/key.pem"
+	Socket          = "/run/visitor/visitor.sock"
+)
+
+// Caddyfile returns the web server's complete configuration for these
+// choices, which must already be clean. deploy/caddy/Caddyfile is this text
+// for the defaults, and a test checks that they match.
+func (w Web) Caddyfile() string {
+	var b strings.Builder
+	b.WriteString(`# Caddy terminates TLS and hands every request to the service on its Unix
+# socket. This text is made by the service's own code from the choices on the
+# Web server page (internal/system): the file in the repository is what the
+# defaults make, and an installation whose choices differ runs the same text
+# with its own lines in the marked places.
+#
+# The security headers are set by the service, where its tests cover them.
+# No request is logged, not even one that failed: a search's URL holds what
+# an admin typed, which can be a visitor's name. The service's own log names
+# the route instead.
+{
+	# No admin endpoint: nothing on the container can reconfigure Caddy. A
+	# change to this file takes a restart, which root's own run does.
+	admin off
+	persist_config off
+	# The certificate is two files. Caddy asks no certificate authority for
+	# anything.
+	auto_https off
+	servers {
+		# A choice: HTTP/3 as well, which opens UDP port 443.
+		protocols h1 h2`)
+	if w.HTTP3 {
+		b.WriteString(" h3")
+	}
+	b.WriteString(`
+	}
+	log {
+		output file /var/log/caddy/caddy.log {
+			roll_size 10MiB
+			roll_keep 5
+		}
+		# Caddy writes a request that ended in an error to this logger, with
+		# its URL and its headers. No access log is configured, so this is
+		# the only logger that would write a request down.
+		exclude http.log.error
+	}
+}
+
+https:// {
+	tls ` + CertificateFile + ` ` + KeyFile + ` {
+		# Choices: TLS 1.2 as well, the key exchange groups, and the cipher
+		# suites of TLS 1.2.
+		protocols `)
+	if w.TLS12 {
+		b.WriteString("tls1.2 ")
+	}
+	b.WriteString("tls1.3\n\t\tcurves " + strings.Join(w.Groups, " ") + "\n")
+	if w.TLS12 {
+		b.WriteString("\t\tciphers " + strings.Join(w.Suites, " ") + "\n")
+	}
+	b.WriteString("\t}\n")
+	if w.Restrict {
+		b.WriteString("\t# A choice: a request for any other name is not answered.\n\t@stranger not host " +
+			strings.Join(w.Names, " ") + "\n\tabort @stranger\n")
+	}
+	if len(w.Compress) > 0 {
+		b.WriteString("\tencode " + strings.Join(w.Compress, " ") + "\n")
+	}
+	b.WriteString(`	reverse_proxy unix/` + Socket + ` {
+		# While the service starts again, for a release or a restore, a request
+		# waits for it here and is answered by the new start: a tablet and a
+		# page that follows an update run ride the restart out.
+		lb_try_duration 15s
+	}
+}
+
+http:// {
+	redir https://{host}{uri} permanent
+}
+`)
+	return b.String()
+}
