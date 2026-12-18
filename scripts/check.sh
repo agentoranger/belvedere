@@ -35,9 +35,12 @@ starting_with() {
     fi
   done
 }
+# The scripts are shared out among several processes, because shellcheck
+# reads the scripts that a script sources again for each script. xargs
+# fails when one of them does, and their output names each file.
 shell_scripts() {
   starting_with '#!/bin/sh' scripts deploy |
-    xargs shellcheck --shell=sh --external-sources || return 1
+    xargs -P "$(nproc)" -n 3 shellcheck --shell=sh --external-sources || return 1
   # An OpenRC service script is sh that OpenRC reads. OpenRC uses the
   # variables it sets, which SC2034 would report as unused.
   starting_with '#!/sbin/openrc-run' deploy |
