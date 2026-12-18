@@ -496,6 +496,12 @@ func (s *Store) due(ctx context.Context, before string) (bool, error) {
 // Purge runs every minute. In a minute with nothing to purge (see due) and
 // no checkpoint owed, it does not use the write connection.
 func (s *Store) Purge(ctx context.Context, before, now time.Time) (int, error) {
+	return s.purge(ctx, before, now, purgeAtOnce)
+}
+
+// purge is Purge with the most visits that one run takes. The limit is a
+// parameter so that the test of a run that reaches it needs a few visits.
+func (s *Store) purge(ctx context.Context, before, now time.Time, most int) (int, error) {
 	purged := 0
 	due, err := s.due(ctx, formatTime(before))
 	if err != nil {
@@ -504,7 +510,7 @@ func (s *Store) Purge(ctx context.Context, before, now time.Time) (int, error) {
 	if due {
 		err = s.tx(ctx, func(tx *sql.Tx) error {
 			type old struct{ id, site string }
-			rows, err := tx.QueryContext(ctx, purgeDue, formatTime(before), purgeAtOnce)
+			rows, err := tx.QueryContext(ctx, purgeDue, formatTime(before), most)
 			list, err := collect(rows, err, func(row scanner) (old, error) {
 				var v old
 				err := row.Scan(&v.id, &v.site)

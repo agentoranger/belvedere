@@ -383,7 +383,7 @@ func TestPurgeTakesALimitedNumberOfVisitsInOneRun(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
-	const rest = 3
+	const most, rest = 4, 2
 	many := func(n int) string { return fmt.Sprintf("3f2b8c1e-5d4a-4f6b-9a7c-%012d", n) }
 	checkIn := func(n int, name string, at time.Time) {
 		t.Helper()
@@ -393,10 +393,10 @@ func TestPurgeTakesALimitedNumberOfVisitsInOneRun(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for n := range purgeAtOnce + rest {
+	for n := range most + rest {
 		checkIn(n, "Old Guest", t0.Add(-48*time.Hour))
 	}
-	checkIn(purgeAtOnce+rest, "New Guest", t0)
+	checkIn(most+rest, "New Guest", t0)
 
 	left := func() (n int) {
 		t.Helper()
@@ -405,10 +405,10 @@ func TestPurgeTakesALimitedNumberOfVisitsInOneRun(t *testing.T) {
 		}
 		return n
 	}
-	for run, want := range []int{purgeAtOnce, rest, 0} {
-		purged, err := f.Purge(ctx, t0.Add(-24*time.Hour), t0)
+	for run, want := range []int{most, rest, 0} {
+		purged, err := f.purge(ctx, t0.Add(-24*time.Hour), t0, most)
 		if err != nil || purged != want {
-			t.Fatalf("run %d of Purge: purged %d visits, error %v, want %d and no error", run+1, purged, err, want)
+			t.Fatalf("run %d of a purge that takes %d visits at once: purged %d, error %v, want %d and no error", run+1, most, purged, err, want)
 		}
 		if report := f.verify(t, nil); !report.OK() {
 			t.Errorf("Verify after run %d of Purge reported problems: %+v", run+1, report.Problems)
@@ -419,8 +419,8 @@ func TestPurgeTakesALimitedNumberOfVisitsInOneRun(t *testing.T) {
 	}
 	var purges, details int
 	err := f.read.QueryRow("SELECT (SELECT COUNT(*) FROM event WHERE type = 'purge'), (SELECT COUNT(*) FROM visitor_detail)").Scan(&purges, &details)
-	if err != nil || purges != purgeAtOnce+rest || details != 1 {
-		t.Errorf("after the runs: %d purge events and %d visits with details, error %v, want %d, 1 and no error", purges, details, err, purgeAtOnce+rest)
+	if err != nil || purges != most+rest || details != 1 {
+		t.Errorf("after the runs: %d purge events and %d visits with details, error %v, want %d, 1 and no error", purges, details, err, most+rest)
 	}
 }
 
