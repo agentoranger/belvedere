@@ -395,11 +395,14 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 // (nobody reads this run's output), and the start is retried the next
 // minute. unread reports a request that could not be read.
 func (st *state) updateRun(p Paths, tools toolset, request system.Request, first, unread bool, now time.Time) (unstarted error) {
-	// The saved serials never exceed the request's. A request file that was
-	// deleted, which is how to recover from choices that lock everyone out,
-	// counts from one again, and its Update now request is acted on.
-	if !unread {
-		st.UpdateNow, st.Check = min(st.UpdateNow, request.UpdateNow), min(st.Check, request.Check)
+	// A saved serial exceeds the request's own only when the request's count
+	// started again: the file was deleted, which is how to recover from
+	// choices that lock everyone out, or the service replaced a request it
+	// could not read. What was saved belongs to the earlier count and is
+	// forgotten, so that an Update now of the new count is acted on, also
+	// when it is that count's first request.
+	if !unread && (st.UpdateNow > request.Serial || st.Check > request.Serial) {
+		st.UpdateNow, st.Check = 0, 0
 	}
 	today := now.Format(time.DateOnly)
 	switch {

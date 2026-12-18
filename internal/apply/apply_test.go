@@ -715,6 +715,52 @@ func TestNextRequestAppliesAfterUnreadableRequest(t *testing.T) {
 	}
 }
 
+// The request's count starts again when the service replaces a request that
+// cannot be read, or writes one after the file was deleted. The first
+// request of the new count then has a lower serial than the last Update now
+// that root acted on, and is acted on all the same, whether or not a run saw
+// the file damaged or missing in between.
+func TestUpdateRunIsStartedByFirstRequestAfterCountStartedAgain(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		// damaged leaves a request that cannot be read, which a run sees.
+		// Without it the file is deleted, and no run sees it missing.
+		damaged bool
+		ask     func(*system.Desk) error
+		want    string
+	}{
+		"Update now over a damaged request":             {true, (*system.Desk).UpdateNow, "started visitor-update --now"},
+		"Update now after the request was deleted":      {false, (*system.Desk).UpdateNow, "started visitor-update --now"},
+		"an update check over a damaged request":        {true, (*system.Desk).CheckNow, "started visitor-update --check"},
+		"an update check after the request was deleted": {false, (*system.Desk).CheckNow, "started visitor-update --check"},
+	} {
+		b := newBox(t)
+		b.run(noon)
+		// The serials that root saves: 1 for the check and 2 for the run.
+		if err := errors.Join(b.desk.CheckNow(), b.desk.UpdateNow()); err != nil {
+			t.Fatal(err)
+		}
+		if ran := b.run(noon.Add(time.Minute)); ran != "started visitor-update --now" {
+			t.Fatalf("%s: the run after the first two requests ran %q, want \"started visitor-update --now\"", name, ran)
+		}
+		path := filepath.Join(b.paths.Data, system.Folder, system.RequestFile)
+		if c.damaged {
+			b.write(path, "not a request\n")
+			if ran := b.run(noon.Add(2 * time.Minute)); ran != "" {
+				t.Errorf("%s: the run that found the damaged request ran %q, want no program", name, ran)
+			}
+		} else if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.ask(b.desk); err != nil {
+			t.Fatal(err)
+		}
+		if ran := b.run(noon.Add(3 * time.Minute)); ran != c.want {
+			t.Errorf("%s: the run after the first request of the new count ran %q, want %q", name, ran, c.want)
+		}
+	}
+}
+
 // Nobody reads the output of the root job, so an update run that cannot be
 // started is reported in the status the pages show, until a run starts.
 func TestUpdateRunStartFailureIsReportedInStatus(t *testing.T) {
