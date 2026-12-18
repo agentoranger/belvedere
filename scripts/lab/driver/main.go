@@ -463,70 +463,6 @@ func written(what string, fits func(oidctest.Written) bool) oidctest.Written {
 	return found
 }
 
-// listed tests the visitor log in SharePoint. It is turned on on the
-// Auditing page, which verifies the list before it saves the setting. A
-// guest who checks in gets a list item within a minute, with the same
-// fields as the visit export, and the check-out updates the item. The
-// scene turns the visitor log off at the end and saves the new chain head,
-// because it wrote to the record.
-func listed(admin *browser, kiosk string) {
-	admin.signIn()
-	tablet := newBrowser(kiosk, false)
-	name, value, _ := strings.Cut(state("tablet"), "=")
-	tablet.client.Jar.SetCookies(&url.URL{Scheme: "https", Host: kioskHost, Path: "/"},
-		[]*http.Cookie{{Name: name, Value: value, Path: "/", Secure: true}})
-	h, ok := admin.ask()
-	want(ok && h.NDA != 0, "the status route reports no published agreement: %+v, want a response with nda not 0", h)
-
-	site := "https://" + listHost + listPath
-	p := admin.post("/admin/auditing", url.Values{"sharepoint": {"on"}, "sharepoint_site": {site}, "sharepoint_list": {"Guest Book"}})
-	want(p.StatusCode == http.StatusBadRequest && strings.Contains(p.body, `role="alert">SharePoint: Site or list not found.`),
-		"turning on the SharePoint visitor log with a list that does not exist: status %d, want 400 with \"SharePoint: Site or list not found.\"; body: %s", p.StatusCode, p.body)
-	p = admin.post("/admin/auditing", url.Values{"sharepoint": {"on"}, "sharepoint_site": {site}, "sharepoint_list": {listName}})
-	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `role="status">Successfully saved the settings.`+"\n"+`Successfully verified the list.`),
-		"turning on the SharePoint visitor log on the Auditing page: status %d, want 200 with \"Successfully verified the list.\"; body: %s", p.StatusCode, p.body)
-	p = admin.get("/admin/m365")
-	want(strings.Count(p.body, "<td>Granted</td>") == 3 && !strings.Contains(p.body, `class="tag off"`),
-		"the Microsoft 365 page with the visitor log on: want exactly 3 permissions shown as \"Granted\" and no element with class \"tag off\":\n%s", p.body)
-
-	id := visitID()
-	p = tablet.json(http.MethodPut, "/api/visits/"+id, map[string]any{
-		"nda": h.NDA, "name": "Mae Jemison", "company": "Flight Research", "email": "mae@example.com",
-		"host": "Alan Turing", "purpose": "A review", "us_person": true,
-	})
-	want(p.StatusCode == http.StatusCreated, "check-in from the tablet: status %d, want 201; body: %s", p.StatusCode, p.body)
-	made := written("the new item for the visit", func(w oidctest.Written) bool { return w.Made && w.Fields["Title"] == id })
-	for column, value := range map[string]any{
-		"VisitSite": "LAB", "VisitorName": "Mae Jemison", "VisitorCompany": "Flight Research", "VisitorEmail": "mae@example.com", "VisitHost": "Alan Turing",
-		"VisitPurpose": "A review", "USPerson": true, "NDAVersion": float64(h.NDA), "VisitState": "open", "DetailsPurged": false,
-	} {
-		want(made.Fields[column] == value, "the new SharePoint list item: column %s is %v, which is not the expected value; the write: %+v", column, made.Fields[column], made)
-	}
-	_, ended := made.Fields["VisitEnded"]
-	want(made.List == listName && !ended && made.Fields["CheckedIn"] != nil && made.Fields["KioskID"] != nil, "the write that created the SharePoint list item is %+v, want the list \"Visitor Log\", CheckedIn and KioskID set, and no VisitEnded", made)
-
-	p = tablet.do(http.MethodPost, "/api/visits/"+id+"/checkout", "", nil)
-	want(p.StatusCode/100 == 2, "check-out from the tablet: status %d, want 2xx; body: %s", p.StatusCode, p.body)
-	closed := written("the update of the visit's item at check-out", func(w oidctest.Written) bool {
-		return !w.Made && w.Item == made.Item && w.Fields["VisitState"] == "checked out"
-	})
-	want(len(closed.Fields) == 3 && closed.Fields["VisitEnded"] != nil && closed.Fields["DetailsPurged"] == false, "the update of the SharePoint list item at check-out is %+v, want exactly 3 fields: VisitState, VisitEnded set and DetailsPurged false", closed)
-	p = admin.get("/admin/auditing")
-	want(strings.Contains(p.body, "Status: No errors."), "the Auditing page does not show \"Status: No errors.\" after the visit was written to SharePoint:\n%s", p.body)
-	p = admin.post("/admin/auditing/list", nil)
-	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `role="status">Successfully verified the list.`), "verifying the SharePoint list from the Auditing page: status %d, want 200 with \"Successfully verified the list.\"; body: %s", p.StatusCode, p.body)
-
-	p = admin.post("/admin/auditing", url.Values{"sharepoint_site": {site}, "sharepoint_list": {listName}})
-	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `role="status">Successfully saved the settings.</p>`), "turning off the SharePoint visitor log on the Auditing page: status %d, want 200 with \"Successfully saved the settings.\"; body: %s", p.StatusCode, p.body)
-	h, ok = admin.ask()
-	want(ok && len(h.Alerts) == 0, "status route after the SharePoint visitor log was turned off: %+v, want a response with no alerts", h)
-	p = admin.post("/admin/verify", url.Values{})
-	want(strings.Contains(p.body, "Successfully verified "), "verifying the record: the page does not report a successful verification:\n%s", p.body)
-	seq, hash := head(p.body)
-	keep("head", fmt.Sprintf("%d %s", seq, hash))
-	say("a check-in created an item in the SharePoint list, and the check-out updated that item")
-}
-
 // browser is one device: an admin's browser, which follows redirects, or a
 // tablet, which returns the redirect response itself.
 type browser struct {
@@ -881,12 +817,10 @@ func play(scene, kiosk string, args []string) {
 		sources(admin, kiosk)
 	case "first":
 		first(admin, tablet, kiosk, argument)
-	case "notifications":
-		notices(admin, kiosk)
+	case "delivered":
+		delivered(admin, kiosk)
 	case "forwarded":
 		forwarded(admin)
-	case "listed":
-		listed(admin, kiosk)
 	case "ssh":
 		// The public key is now installed on the target, so turning the
 		// schedule on produces the first backup within a minute.
@@ -1264,8 +1198,9 @@ func sources(admin *browser, kiosk string) {
 	say("sign-in through Entra ID and through Active Directory is turned on, an administrative account kept separately in each directory is one account, and an Administrator signed in through Active Directory over LDAPS")
 }
 
-// notices tests who is notified of what, through both email channels and in
-// Teams.
+// delivered tests what the kiosk delivers about a visit: who is notified of
+// what, through both email channels and in Teams, and the visit's item in the
+// visitor log in SharePoint.
 //
 // Through the SMTP server: a test message, the person a Host selected when
 // registering an expected guest (at registration and again at check-in),
@@ -1278,9 +1213,18 @@ func sources(admin *browser, kiosk string) {
 // names, and a person the app is not installed for, who is counted and
 // still notified by email.
 //
-// The scene turns email and Teams off at the end and saves the new chain
-// head, because it wrote to the record.
-func notices(admin *browser, kiosk string) {
+// In SharePoint: the visitor log is turned on on the Auditing page, which
+// verifies the list before it saves the setting. A guest who checks in gets
+// a list item with the same fields as the visit export, and the check-out
+// updates the item. The service writes an item, and sends an alert's email,
+// in its one-minute cycle, so this guest checks in before the alert is
+// raised and checks out before it is cleared. The two waits for the item
+// then fall into the two waits for the alert's emails, and the scene takes
+// no longer than the notifications alone.
+//
+// The scene turns the visitor log, email and Teams off again and saves the
+// new chain head, because it wrote to the record.
+func delivered(admin *browser, kiosk string) {
 	admin.signIn()
 	sent := func(what string, form url.Values, said string) {
 		p := admin.post("/admin/notifications"+what, form)
@@ -1303,13 +1247,27 @@ func notices(admin *browser, kiosk string) {
 		want(p.StatusCode == http.StatusCreated, "check-in of %s from the tablet: status %d, want 201; body: %s", guest, p.StatusCode, p.body)
 	}
 
+	// The visitor log is turned on first, while nothing but the two sign-in
+	// sources uses the registration, so the Microsoft 365 page shows exactly
+	// the one permission that it adds.
+	site := "https://" + listHost + listPath
+	p := admin.post("/admin/auditing", url.Values{"sharepoint": {"on"}, "sharepoint_site": {site}, "sharepoint_list": {"Guest Book"}})
+	want(p.StatusCode == http.StatusBadRequest && strings.Contains(p.body, `role="alert">SharePoint: Site or list not found.`),
+		"turning on the SharePoint visitor log with a list that does not exist: status %d, want 400 with \"SharePoint: Site or list not found.\"; body: %s", p.StatusCode, p.body)
+	p = admin.post("/admin/auditing", url.Values{"sharepoint": {"on"}, "sharepoint_site": {site}, "sharepoint_list": {listName}})
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `role="status">Successfully saved the settings.`+"\n"+`Successfully verified the list.`),
+		"turning on the SharePoint visitor log on the Auditing page: status %d, want 200 with \"Successfully verified the list.\"; body: %s", p.StatusCode, p.body)
+	p = admin.get("/admin/m365")
+	want(strings.Count(p.body, "<td>Granted</td>") == 3 && !strings.Contains(p.body, `class="tag off"`),
+		"the Microsoft 365 page with the visitor log on: want exactly 3 permissions shown as \"Granted\" and no element with class \"tag off\":\n%s", p.body)
+
 	// Through the SMTP server, with its CA certificate entered on the page.
 	sent("", url.Values{"way": {"smtp"}, "from": {mailFrom}, "smtp_host": {mailHost}, "smtp_security": {"starttls"},
 		"smtp_ca": {state("mail-ca.pem")}, "alerts": {mailAlerts}}, "Successfully saved the settings. Send a test email to verify delivery.")
 	sent("/test", url.Values{"to": {entraAdmin}}, "Successfully sent a test email to "+entraAdmin+".")
 	m := told(smtpSink, entraAdmin, "Test email from")
 	want(strings.Contains(m.Text, "Email delivery is working"), "the test email received over SMTP does not contain \"Email delivery is working\":\n%s", m.Text)
-	p := admin.post("/admin/sites", url.Values{"code": {"LAB"}, "name": {"The Lab"}, "zone": {zone}, "desk": {mailDesk}})
+	p = admin.post("/admin/sites", url.Values{"code": {"LAB"}, "name": {"The Lab"}, "zone": {zone}, "desk": {mailDesk}})
 	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, "Successfully saved site LAB."), "saving the site LAB with a front desk address: status %d, want 200 with \"Successfully saved site LAB.\"; body: %s", p.StatusCode, p.body)
 
 	// The Host registers an expected guest for one of the site's people, who
@@ -1348,7 +1306,15 @@ func notices(admin *browser, kiosk string) {
 	want(strings.Contains(m.Text, "You received this notification because the guest entered your name"), "the arrival email to the person named by a walk-in guest does not contain \"You received this notification because the guest entered your name\":\n%s", m.Text)
 
 	// A raised alert is emailed to the alerts address within the next
-	// minute, and so is its clearing.
+	// minute, and so is its clearing. The guest of the visitor log checks
+	// in before the alert is raised, and the item is written in the cycle
+	// that sends the email.
+	id := visitID()
+	p = tablet.json(http.MethodPut, "/api/visits/"+id, map[string]any{
+		"nda": h.NDA, "name": "Mae Jemison", "company": "Flight Research", "email": "mae@example.com",
+		"host": "Alan Turing", "purpose": "A review", "us_person": true,
+	})
+	want(p.StatusCode == http.StatusCreated, "check-in of Mae Jemison from the tablet: status %d, want 201; body: %s", p.StatusCode, p.body)
 	wrong := sourcesForm()
 	wrong.Set("ldap_password", "not the reader's password")
 	p = admin.post("/admin/sources", wrong)
@@ -1356,11 +1322,37 @@ func notices(admin *browser, kiosk string) {
 	admin.until(time.Minute, "the directory_failed alert", func(h health) bool { return slices.Contains(h.Alerts, "directory_failed") })
 	m = told(graphSink, mailAlerts, "alert raised")
 	want(strings.Contains(m.Text, "Raised: The last synchronization of"), "the email about a raised alert does not contain \"Raised: The last synchronization of\":\n%s", m.Text)
+	made := written("the new item for the visit", func(w oidctest.Written) bool { return w.Made && w.Fields["Title"] == id })
+	for column, value := range map[string]any{
+		"VisitSite": "LAB", "VisitorName": "Mae Jemison", "VisitorCompany": "Flight Research", "VisitorEmail": "mae@example.com", "VisitHost": "Alan Turing",
+		"VisitPurpose": "A review", "USPerson": true, "NDAVersion": float64(h.NDA), "VisitState": "open", "DetailsPurged": false,
+	} {
+		want(made.Fields[column] == value, "the new SharePoint list item: column %s is %v, which is not the expected value; the write: %+v", column, made.Fields[column], made)
+	}
+	_, ended := made.Fields["VisitEnded"]
+	want(made.List == listName && !ended && made.Fields["CheckedIn"] != nil && made.Fields["KioskID"] != nil, "the write that created the SharePoint list item is %+v, want the list \"Visitor Log\", CheckedIn and KioskID set, and no VisitEnded", made)
+
+	// The guest checks out before the alert is cleared, and the item is
+	// updated in the cycle that sends that email.
+	p = tablet.do(http.MethodPost, "/api/visits/"+id+"/checkout", "", nil)
+	want(p.StatusCode/100 == 2, "check-out from the tablet: status %d, want 2xx; body: %s", p.StatusCode, p.body)
 	p = admin.post("/admin/sources", sourcesForm())
 	want(p.StatusCode == http.StatusOK, "saving the sign-in sources with the correct password again: status %d, want 200; body: %s", p.StatusCode, p.body)
 	admin.until(time.Minute, "no directory_failed alert", func(h health) bool { return !slices.Contains(h.Alerts, "directory_failed") })
 	m = told(graphSink, mailAlerts, "alert cleared")
 	want(strings.Contains(m.Text, "Cleared: The last synchronization of"), "the email about a cleared alert does not contain \"Cleared: The last synchronization of\":\n%s", m.Text)
+	closed := written("the update of the visit's item at check-out", func(w oidctest.Written) bool {
+		return !w.Made && w.Item == made.Item && w.Fields["VisitState"] == "checked out"
+	})
+	want(len(closed.Fields) == 3 && closed.Fields["VisitEnded"] != nil && closed.Fields["DetailsPurged"] == false, "the update of the SharePoint list item at check-out is %+v, want exactly 3 fields: VisitState, VisitEnded set and DetailsPurged false", closed)
+	p = admin.get("/admin/auditing")
+	want(strings.Contains(p.body, "Status: No errors."), "the Auditing page does not show \"Status: No errors.\" after the visit was written to SharePoint:\n%s", p.body)
+	p = admin.post("/admin/auditing/list", nil)
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `role="status">Successfully verified the list.`), "verifying the SharePoint list from the Auditing page: status %d, want 200 with \"Successfully verified the list.\"; body: %s", p.StatusCode, p.body)
+	p = admin.post("/admin/auditing", url.Values{"sharepoint_site": {site}, "sharepoint_list": {listName}})
+	want(p.StatusCode == http.StatusOK && strings.Contains(p.body, `role="status">Successfully saved the settings.</p>`), "turning off the SharePoint visitor log on the Auditing page: status %d, want 200 with \"Successfully saved the settings.\"; body: %s", p.StatusCode, p.body)
+	h, ok = admin.ask()
+	want(ok && len(h.Alerts) == 0, "status route after the SharePoint visitor log was turned off: %+v, want a response with no alerts", h)
 
 	// In Teams, in addition to email. The kiosk provides the Teams app
 	// package for its registration. The test notification goes to the user
@@ -1403,7 +1395,7 @@ func notices(admin *browser, kiosk string) {
 	want(strings.Contains(p.body, "Successfully verified "), "verifying the record: the page does not report a successful verification:\n%s", p.body)
 	seq, hash := head(p.body)
 	keep("head", fmt.Sprintf("%d %s", seq, hash))
-	say("email notifications were delivered over SMTP and through Microsoft 365: a person was notified of a scheduled guest and of the arrival, the front desk was notified of a guest whose host the site does not know, and the alerts address was notified of a raised and a cleared alert; a person was also notified in Teams")
+	say("email notifications were delivered over SMTP and through Microsoft 365: a person was notified of a scheduled guest and of the arrival, the front desk was notified of a guest whose host the site does not know, and the alerts address was notified of a raised and a cleared alert; a person was also notified in Teams; a check-in created an item in the SharePoint list, and the check-out updated that item")
 }
 
 // restore uploads the snapshot from the backup target to a newly built

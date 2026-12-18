@@ -445,14 +445,11 @@ story_day() {
   play sources
   play first "$target"
 
-  step 'notifications: an expected guest, an arrival and an alert, by SMTP, by Microsoft 365 and in Teams'
-  play notifications
+  step 'notifications and the visitor log: an expected guest, an arrival and an alert, by SMTP, by Microsoft 365 and in Teams, and a visit written to SharePoint and updated at check-out'
+  play delivered
 
   step 'the service log is forwarded to a syslog collector over TLS'
   play forwarded
-
-  step 'a visit is written to the visitor log in SharePoint, and the check-out updates its item'
-  play listed
 
   step 'the web server applies the settings and the certificate saved on the staff pages'
   play web
