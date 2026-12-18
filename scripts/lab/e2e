@@ -59,32 +59,58 @@ fail() {
   die "FAILED: $*"
 }
 
+# forget_run: destroys the containers that the records in $run name: this
+# run's at its end, and at its start those of a run that was ended before it
+# could destroy them. Each record is removed with its container. The
+# containers of a run with --keep stay for `reap`, whichever run asks.
+forget_run() {
+  [ ! -e "$run/kept" ] || return 0
+  for name in $stories; do
+    # A container that its story destroyed itself is gone. One on record
+    # without its role is not destroyed: the role is how it is recognized.
+    if [ ! -f "$run/$name.container" ] || [ ! -f "$run/$name.role" ] || [ -e "$run/$name.lost" ]; then
+      continue
+    fi
+    read -r id task <"$run/$name.container" || continue
+    read -r role <"$run/$name.role" || continue
+    {
+      # A container that is still being created has no tag yet, and
+      # cannot be destroyed either: wait for its creation task first.
+      (wait_task "$task") >/dev/null 2>&1 || true
+      owned=0
+      lab_owned "$id" || owned=$?
+      case $owned in
+      0)
+        # The record names only a VMID, which may belong to another of the
+        # harness's containers by now: the builder, or the kept kiosk. The
+        # description that lab_make wrote says what the container is, and
+        # is read here as lab_find reads it.
+        case $(printf '%s' "$owned_config" | json_field description) in
+        *"role=$role"*)
+          if (lab_destroy "$id"); then
+            rm -f "$run/$name.container"
+          fi
+          ;;
+        *) say "container $id of the $name story is not destroyed: it is not the $role that the story requested" ;;
+        esac
+        ;;
+      1) say "container $id of the $name story is not destroyed: it does not have the harness's tag" ;;
+      *) say "container $id of the $name story is not destroyed: its configuration cannot be read" ;;
+      esac
+    } &
+  done
+  wait
+}
+
 cleanup() {
   code=$?
-  trap - EXIT INT TERM
+  # A second interrupt must not end the run while it destroys its
+  # containers: they would stay, and so would the builder's stand-ins.
+  trap - EXIT
+  trap '' INT TERM
   [ "$code" = 0 ] || stop
   if [ "$keep" != --keep ]; then
-    for name in $stories; do
-      # A container that its story destroyed itself is gone, and its VMID
-      # may belong to another container by now.
-      if [ ! -f "$run/$name.container" ] || [ -e "$run/$name.lost" ]; then
-        continue
-      fi
-      read -r id task <"$run/$name.container" || continue
-      {
-        # A container that is still being created has no tag yet, and
-        # cannot be destroyed either: wait for its creation task first.
-        (wait_task "$task") >/dev/null 2>&1 || true
-        owned=0
-        lab_owned "$id" || owned=$?
-        case $owned in
-        0) (lab_destroy "$id") || true ;;
-        1) say "container $id of the $name story is not destroyed: it does not have the harness's tag" ;;
-        *) say "container $id of the $name story is not destroyed: its configuration cannot be read" ;;
-        esac
-      } &
-    done
-    wait
+    forget_run
   else
     for name in $stories; do
       if [ -f "$run/$name.address" ] && [ ! -e "$run/$name.lost" ]; then
@@ -139,8 +165,10 @@ stop() {
 }
 
 # make ROLE STORY MEMORY DISK CORES: requests the container a story runs on,
-# and records it for the story and for the end of the run.
+# and records it for the story and for forget_run. The role is recorded
+# first, so that a container is never on record without it.
 make() {
+  printf '%s\n' "$1" >"$run/$2.role"
   lab_make "$1" "$template" "$3" "$4" "$5" >"$run/$2.container"
 }
 
@@ -677,8 +705,12 @@ previous=$(cd "$LAB_ROOT" && git tag --list 'v*' --merged HEAD |
 [ -n "$previous" ] || die 'this clone has no release tag that the working tree descends from: run git fetch --tags'
 trap cleanup EXIT
 trap 'exit 130' INT TERM
+# A run whose shell was ended ran no cleanup, and the folder is the only
+# record of the containers it left.
+forget_run
 rm -rf "$run"
 mkdir -p "$run"
+[ "$keep" != --keep ] || : >"$run/kept"
 
 step 'prepare the builder: it simulates GitHub, the PKI, Entra ID and the users'
 builder=$(lab_builder)
