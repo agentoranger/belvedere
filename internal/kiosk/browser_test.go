@@ -160,6 +160,14 @@ func TestKioskPageInABrowser(t *testing.T) {
 	if left := b.Do(`[...document.querySelector('#about form').elements].map((e) => e.type === 'radio' ? (e.checked ? 'x' : '') : e.value).join('') + document.querySelector('#who').textContent`); left != "" {
 		t.Errorf("the form still contains the last guest's data: %q", left)
 	}
+	// The return is proven. A later passage that ends on Done and is about
+	// something else leaves it by loading the page again, which does not
+	// wait out the second.
+	home := func() {
+		t.Helper()
+		b.Open(server.URL + "/")
+		b.screen("welcome")
+	}
 
 	// Check out: two taps, then Undo.
 	b.Click(`[data-go=checkout]`)
@@ -178,7 +186,7 @@ func TestKioskPageInABrowser(t *testing.T) {
 	}
 	b.Click("#undo")
 	b.Wait("the Done screen to show the title Check-out undone.", `document.querySelector('#done-title').textContent === 'Check-out undone.'`, 3*time.Second)
-	b.screen("welcome")
+	home()
 	visits, err = f.store.Visits(t.Context(), store.Filter{})
 	if err != nil || len(visits) == 0 {
 		t.Fatalf("stored visits after the undo: %d visits, error %v; want the visit and no error", len(visits), err)
@@ -244,7 +252,7 @@ func TestKioskPageInABrowser(t *testing.T) {
 	if visits, _ = f.store.Visits(t.Context(), store.Filter{}); len(visits) != 2 || visits[0].NDAVersion != 3 && visits[1].NDAVersion != 3 {
 		t.Errorf("visits after the check-in under the third NDA text: %+v, want 2 visits, one of them with NDA version 3", visits)
 	}
-	b.screen("welcome")
+	home()
 
 	// The text is replaced while a guest types: the page's own poll loads it
 	// (every 30 seconds, here 0.6), and the form keeps its contents.
@@ -356,7 +364,7 @@ func TestKioskPageInABrowser(t *testing.T) {
 	// on the name leads straight to the agreement, and the visit stores the
 	// host's answer. Back leads to the form, without the question.
 	f.expect("NYC", 0, "Grace Hopper", true)
-	b.screen("welcome")
+	home()
 	b.Click(`[data-go=about]`)
 	b.screen("about")
 	b.Click(`[data-go=expected]`)
@@ -380,7 +388,8 @@ func TestKioskPageInABrowser(t *testing.T) {
 	if visits, _ = f.store.Visits(t.Context(), store.Filter{Query: "Hopper"}); len(visits) != 1 || !visits[0].Detail.USPerson {
 		t.Errorf("visits of the guest whose host answered the US person question: %+v, want one visit of a US person", visits)
 	}
-	// The next guest is asked again.
+	// The next guest is asked again. Done returns to Welcome by itself here,
+	// because that return is what makes the form ask.
 	b.screen("welcome")
 	b.Click(`[data-go=about]`)
 	b.screen("about")
