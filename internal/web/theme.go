@@ -77,7 +77,9 @@ const (
 )
 
 // refusal is the reason a look cannot be used, worded for the Appearance
-// page, which names each field by its label.
+// page, which names each field by its label. Every reason ValidMode and
+// Valid return is one: a sentence for a page, which starts with a capital
+// letter, where an error of the code does not.
 type refusal string
 
 func (r refusal) Error() string { return string(r) }
@@ -143,14 +145,14 @@ func (t Theme) Valid() error {
 		accent, ok2 := parseColor(p.Accent)
 		surface, ok3 := parseColor(p.Surface)
 		if !ok1 || !ok2 || !ok3 {
-			errs = append(errs, fmt.Errorf("%s colors must be in the format #RRGGBB", p.name))
+			errs = append(errs, refusal(p.name+" colors must be in the format #RRGGBB"))
 			continue
 		}
 		if c := contrast(ink, surface); c < inkContrast {
-			errs = append(errs, fmt.Errorf("%s ink has insufficient contrast with the surface (%.1f, minimum %.1f)", p.name, c, inkContrast))
+			errs = append(errs, refusal(fmt.Sprintf("%s ink has insufficient contrast with the surface (%.1f, minimum %.1f)", p.name, c, inkContrast)))
 		}
 		if c := contrast(accent, surface); c < accentContrast {
-			errs = append(errs, fmt.Errorf("%s accent has insufficient contrast with the surface (%.1f, minimum %.0f)", p.name, c, float64(accentContrast)))
+			errs = append(errs, refusal(fmt.Sprintf("%s accent has insufficient contrast with the surface (%.1f, minimum %.0f)", p.name, c, float64(accentContrast))))
 		}
 	}
 	return errors.Join(errs...)
