@@ -373,8 +373,9 @@ addEventListener('scroll', touched, { passive: true, capture: true }); // a scro
 // The kiosk polls for the build, look and NDA text the server has. While
 // nobody is using it, it reloads when one of them differs from what it shows,
 // or when the page is an hour old, because the names it suggests came with
-// the page. While a guest is partway through, only a new NDA text is loaded,
-// in place.
+// the page. The hour is counted in both directions, so a clock that was set
+// back delays that reload by an hour at most. While a guest is partway
+// through, only a new NDA text is loaded, in place.
 setInterval(async () => {
   // An error response says nothing about what this page should show: the
   // page stays, and polls again.
@@ -384,7 +385,7 @@ setInterval(async () => {
   const build = data.version !== page.version || data.look !== page.look;
   const text = String(data.nda) !== page.nda;
   if (current === 'welcome') {
-    if (build || text || Date.now() - loaded > STALE) location.reload();
+    if (build || text || Math.abs(Date.now() - loaded) > STALE) location.reload();
   } else if (text && data.version === page.version) {
     renewAgreement();
   }

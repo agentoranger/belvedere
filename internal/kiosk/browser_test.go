@@ -415,6 +415,12 @@ func TestKioskPageInABrowser(t *testing.T) {
 	if name, list := b.Do(`document.querySelector('#hosts option').value`), b.Do(`document.querySelector('#about form').elements.host.list.id`); name != "Grace Hopper" || list != "hosts" {
 		t.Errorf("the host field suggests %v from the list %v, want Grace Hopper from the list hosts", name, list)
 	}
+	// A tablet's clock that ran ahead and is corrected moves back. The page
+	// does not wait until that clock has passed the time it was loaded at:
+	// a time before the page loaded makes the page as old as an hour does.
+	b.screen("welcome")
+	b.Do(`(() => { const now = Date.now; Date.now = () => now() - 3_700_000; window.old = true; })()`)
+	b.Wait("the page whose clock was set back to reload itself", `window.old === undefined && document.readyState === 'complete' && !!document.querySelector('#welcome')`, 10*time.Second)
 
 	// An Administrator sets the organization's name and chooses another
 	// look: the idle kiosk reloads itself and shows both (it polls every 30
@@ -519,6 +525,10 @@ func TestEnrollmentInABrowser(t *testing.T) {
 	if cookie() != "" {
 		t.Fatal("the browser still has the kiosk cookie after its cookies were cleared")
 	}
+	// The page's last attempt is recorded an hour ahead, as it is after the
+	// tablet's clock ran ahead and was corrected. The page does not wait
+	// that hour out before it uses the key.
+	b.Do(`sessionStorage.setItem('asked', Date.now() + 3_600_000)`)
 	b.Open(server.URL + "/")
 	second := ""
 	for range 250 {

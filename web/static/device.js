@@ -47,9 +47,10 @@ function again(seen = '') {
 // kiosk page. Returns whether the key pair still belongs to a kiosk. A pair
 // that does not (the tablet was revoked, or the record was reset) is replaced
 // by a new one. Any other failure is retried, at most once per page load and
-// once per minute.
+// once per minute. The minute is counted in both directions, so a clock that
+// was set back since the last attempt does not hold the next one off.
 async function recover(pair) {
-  if (Date.now() - sessionStorage.getItem('asked') < AGAIN) return again();
+  if (Math.abs(Date.now() - sessionStorage.getItem('asked')) < AGAIN) return again();
   sessionStorage.setItem('asked', Date.now());
   const text = new TextEncoder().encode(document.body.dataset.challenge);
   const signature = await crypto.subtle.sign('Ed25519', pair.privateKey, text);
