@@ -333,7 +333,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 
 	kioskRoutes, err := kiosk.New(kiosk.Options{
 		Store:     db,
-		Notifier:  telling,
+		Arrived:   telling.Arrived,
 		Settings:  live,
 		Now:       time.Now,
 		Version:   build,

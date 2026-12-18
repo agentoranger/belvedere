@@ -26,7 +26,6 @@ import (
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/brand"
-	"github.com/agentoranger/belvedere/internal/notify"
 	"github.com/agentoranger/belvedere/internal/settings"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/visit"
@@ -83,8 +82,10 @@ const (
 
 // Options holds the dependencies of the kiosk routes.
 type Options struct {
-	Store    Store
-	Notifier notify.Notifier
+	Store Store
+	// Arrived is called after a check-in is committed. It must not block: a
+	// notification problem never delays the guest.
+	Arrived func()
 	// Settings holds the sites and the look, as saved by an Administrator.
 	Settings *settings.Live
 	// Now is the clock: the server's, never the tablet's.
@@ -101,7 +102,7 @@ type Options struct {
 // Handler holds the kiosk routes.
 type Handler struct {
 	store       Store
-	notifier    notify.Notifier
+	arrived     func()
 	settings    *settings.Live
 	now         func() time.Time
 	version     string
@@ -123,7 +124,7 @@ func New(o Options) (*Handler, error) {
 	}
 	return &Handler{
 		store:       o.Store,
-		notifier:    o.Notifier,
+		arrived:     o.Arrived,
 		settings:    o.Settings,
 		now:         o.Now,
 		version:     o.Version,
@@ -376,7 +377,7 @@ func (h *Handler) checkIn(w http.ResponseWriter, r *http.Request, d device) {
 	if body.Expected != "" {
 		web.Note(r.Context(), slog.String("expected", body.Expected))
 	}
-	h.notifier.CheckedIn(r.Context(), id, d.Site)
+	h.arrived()
 	web.JSON(w, http.StatusCreated, answer)
 }
 

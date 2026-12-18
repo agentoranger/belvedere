@@ -1,7 +1,6 @@
 package kiosk
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"io/fs"
@@ -31,12 +30,6 @@ var start = time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
 
 const version = "v1.2.3-abc1234"
 
-type notified struct{ visits []string }
-
-func (n *notified) CheckedIn(_ context.Context, visitID, _ string) {
-	n.visits = append(n.visits, visitID)
-}
-
 type fixture struct {
 	t        *testing.T
 	store    *store.Store
@@ -44,7 +37,7 @@ type fixture struct {
 	now      time.Time
 	nda      store.NDA
 	token    string // the enrolled kiosk's cookie value
-	notified *notified
+	arrivals int    // how often the routes reported a check-in
 	logs     *strings.Builder
 	settings *settings.Live
 }
@@ -66,7 +59,7 @@ func build(t *testing.T, nda bool) *fixture {
 	ctx := t.Context()
 	s := storetest.Open(t, filepath.Join(t.TempDir(), "visitor.db"), store.Open)
 
-	f := &fixture{t: t, store: s, now: start, notified: &notified{}, logs: &strings.Builder{}}
+	f := &fixture{t: t, store: s, now: start, logs: &strings.Builder{}}
 	templates, err := fs.Sub(frontend.Files, "templates")
 	if err != nil {
 		t.Fatal(err)
@@ -96,7 +89,7 @@ func build(t *testing.T, nda bool) *fixture {
 	f.settings = live
 	h, err := New(Options{
 		Store:     s,
-		Notifier:  f.notified,
+		Arrived:   func() { f.arrivals++ },
 		Settings:  live,
 		Icon:      frontend.Icon,
 		Now:       func() time.Time { return f.now },
@@ -344,8 +337,8 @@ func TestCheckInRetryDoesNotChangeRecord(t *testing.T) {
 	if record.Visit.Detail.Name != "Jane Doe" || len(record.Events) != 1 || record.Visit.Site != "NYC" {
 		t.Errorf("the stored visit is %+v, want the name Jane Doe, the site NYC and one event", record.Visit)
 	}
-	if len(f.notified.visits) != 1 || f.notified.visits[0] != id(1) {
-		t.Errorf("visits passed to the notifier: %v, want only the id of the first check-in", f.notified.visits)
+	if f.arrivals != 1 {
+		t.Errorf("check-ins reported to the notifier: %d, want 1: the first check-in and none of its repeats", f.arrivals)
 	}
 	// The log identifies the visit by its id, never by the guest's name.
 	if logs := f.logs.String(); !strings.Contains(logs, id(1)) || strings.Contains(logs, "Jane") || strings.Contains(logs, "Sam Host") {

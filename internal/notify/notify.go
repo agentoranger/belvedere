@@ -33,12 +33,6 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// Notifier is called for a visit after its check-in is committed. It must
-// not block: a notification problem never delays the guest.
-type Notifier interface {
-	CheckedIn(ctx context.Context, visitID, site string)
-}
-
 // Fresh is the maximum age of an event that is still notified. An arrival
 // or an entry older than this is skipped: a message delayed by an hour by
 // a delivery outage is no longer useful.
@@ -213,9 +207,10 @@ func (s *Service) TeamsOn() bool {
 	return s.mail.Settings().Teams && s.m365.HasTeams()
 }
 
-// CheckedIn wakes the follower and returns at once. The follower reads
-// the record for what is due, so the visit is not passed on.
-func (s *Service) CheckedIn(context.Context, string, string) {
+// Arrived wakes the follower after a check-in and returns at once: a
+// notification problem never delays the guest. The follower reads the
+// record for what is due, so the visit is not passed in.
+func (s *Service) Arrived() {
 	s.stir()
 }
 

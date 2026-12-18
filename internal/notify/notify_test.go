@@ -643,9 +643,9 @@ func TestCheckInWakesFollower(t *testing.T) {
 		f.service.Follow(ctx)
 		close(done)
 	}()
-	id := f.arrive("NYC", "Ada One", "Pat Smith", "")
+	f.arrive("NYC", "Ada One", "Pat Smith", "")
 	for range 3 {
-		f.service.CheckedIn(ctx, id, "NYC")
+		f.service.Arrived()
 	}
 	for wait := 0; len(f.server.Messages()) == 0 && wait < 500; wait++ {
 		time.Sleep(10 * time.Millisecond)
@@ -876,7 +876,7 @@ func TestUnreadEmailSettingsRaiseAlertUntilSaved(t *testing.T) {
 		}
 		// A check-in only wakes the follower: the alert is settled by a
 		// delivery and by the page's save, not by a tablet's request.
-		f.service.CheckedIn(t.Context(), "", "NYC")
+		f.service.Arrived()
 		if len(f.alerts.List()) != 0 {
 			t.Errorf("alerts after a check-in, before the first delivery: %v, want none", f.alerts.List())
 		}
