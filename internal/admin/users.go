@@ -95,22 +95,22 @@ func (h *Handler) usersData(r *http.Request, self store.User) (usersPage, error)
 			Linked: u.Linked(), Unlinked: u.Unlinked(),
 			Action: "/admin/users/" + strconv.FormatInt(u.ID, 10) + page.Query,
 		}
+		var names []string
 		if row.Local {
-			row.SignIn = u.Subject
+			names = []string{u.Subject}
 		} else if len(u.Identities) > 0 {
 			// A person in both directories is one row that names both.
-			var sources, names []string
+			var sources []string
 			for _, id := range u.Identities {
 				sources = append(sources, sourceWords[id.Source])
 				if id.SignIn != "" && !strings.EqualFold(id.SignIn, u.Name) && !slices.Contains(names, id.SignIn) {
 					names = append(names, id.SignIn)
 				}
 			}
-			row.Source, row.SignIn = strings.Join(sources, ", "), strings.Join(names, ", ")
+			row.Source = strings.Join(sources, ", ")
 		}
-		row.MailFact = u.Mail != "" && !slices.ContainsFunc(strings.Split(row.SignIn, ", "), func(name string) bool {
-			return strings.EqualFold(name, u.Mail)
-		})
+		row.SignIn = strings.Join(names, ", ")
+		row.MailFact = u.Mail != "" && !slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(name, u.Mail) })
 		var on []string
 		for _, site := range h.settings.Get().Sites {
 			row.Sites = append(row.Sites, siteBox{Code: site.Code, On: slices.Contains(u.Sites, site.Code)})
@@ -245,8 +245,9 @@ func (h *Handler) editUser(r *http.Request, self, u store.User) (problems, done 
 			sites = append(sites, site.Code)
 		}
 	}
-	had := slices.DeleteFunc(slices.Clone(u.Sites), func(code string) bool { _, ok := h.site(code); return !ok })
-	if slices.Equal(slices.Sorted(slices.Values(sites)), slices.Sorted(slices.Values(had))) {
+	// Removing a site removes it from every account, so an account holds
+	// only configured sites.
+	if slices.Equal(slices.Sorted(slices.Values(sites)), slices.Sorted(slices.Values(u.Sites))) {
 		return problems, done, nil
 	}
 	if err := h.store.SetUserSites(ctx, u.ID, sites); err != nil {

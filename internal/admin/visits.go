@@ -215,7 +215,7 @@ func (h *Handler) showRecord(w http.ResponseWriter, r *http.Request, user store.
 	v := rec.Visit
 	page := recordPage{
 		ID: v.ID, Purged: v.Purged, Detail: v.Detail, Site: v.Site,
-		Kiosk: cmpLabel(rec.Kiosk, v.KioskID), When: h.when(v.Site, v.CheckedIn),
+		Kiosk: kioskLabel(rec.Kiosk, v.KioskID), When: h.when(v.Site, v.CheckedIn),
 		State: stateWords(v), Open: v.State == store.StateOpen, Ended: h.when(v.Site, v.Ended),
 		NDA: rec.NDA, Published: h.when(v.Site, rec.NDA.PublishedAt), Text: visit.Paragraphs(rec.NDA.Body),
 		Printed: h.when(v.Site, h.now()),
@@ -235,7 +235,7 @@ func (h *Handler) showRecord(w http.ResponseWriter, r *http.Request, user store.
 		}
 		row := eventRow{Seq: ev.Seq, What: eventWords[ev.Type], When: h.when(v.Site, ev.At), Hash: ev.RowHash}
 		if ev.KioskID != 0 {
-			row.Kiosk = "Kiosk " + strconv.FormatInt(ev.KioskID, 10)
+			row.Kiosk = kioskLabel("", ev.KioskID)
 		}
 		page.Events = append(page.Events, row)
 	}
@@ -272,8 +272,9 @@ func yesNo(yes bool) string {
 	return "No"
 }
 
-// cmpLabel names a kiosk by its label and number.
-func cmpLabel(label string, id int64) string {
+// kioskLabel names a kiosk by its label and number, or by its number alone
+// where no label is known.
+func kioskLabel(label string, id int64) string {
 	if label == "" {
 		return "Kiosk " + strconv.FormatInt(id, 10)
 	}

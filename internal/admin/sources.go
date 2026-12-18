@@ -193,11 +193,12 @@ func (h *Handler) syncDirectory(w http.ResponseWriter, r *http.Request) (int, st
 	}
 	bePatient(w, r)
 	web.Note(r.Context(), slog.String("sources", "sync"))
+	code := http.StatusOK
 	said, answered := h.directorySaid(r.Context())
 	if !answered {
-		return http.StatusBadGateway, strings.Join(said, "\n")
+		code = http.StatusBadGateway
 	}
-	return http.StatusOK, strings.Join(said, "\n")
+	return code, strings.Join(said, "\n")
 }
 
 // words returns the result of one directory's sync as text for the page.

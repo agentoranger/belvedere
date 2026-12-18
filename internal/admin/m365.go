@@ -66,13 +66,17 @@ type permission struct {
 	Wrong                bool
 }
 
+// graphUse is one permission and the feature that requests it while on
+// reports that the feature is in use.
+type graphUse struct {
+	name, what, feature string
+	on                  func(*Handler) bool
+}
+
 // graphUses lists every Microsoft Graph application permission that a
 // feature of this installation requests: the minimum each feature needs.
 // The page flags any other permission the registration has as excessive.
-var graphUses = []struct {
-	name, what, feature string
-	on                  func(*Handler) bool
-}{
+var graphUses = []graphUse{
 	{"GroupMember.Read.All", "Group memberships", "Entra ID", (*Handler).entraOn},
 	{"User.ReadBasic.All", "Name, UPN, and email address of users", "Entra ID", (*Handler).entraOn},
 	{m365.SitesSelected, "The one SharePoint site it is granted", "SharePoint visitor log", (*Handler).listOn},
@@ -138,12 +142,7 @@ func (h *Handler) registrationData(settings m365.Settings) registrationPage {
 		page.Permissions = append(page.Permissions, p)
 	}
 	for _, name := range grant.Permissions {
-		if !slices.ContainsFunc(graphUses, func(use struct {
-			name, what, feature string
-			on                  func(*Handler) bool
-		}) bool {
-			return use.name == name
-		}) {
+		if !slices.ContainsFunc(graphUses, func(use graphUse) bool { return use.name == name }) {
 			page.Permissions = append(page.Permissions, permission{Name: name, By: "Not used", For: tooMuch[name], State: "Remove", Wrong: true})
 		}
 	}

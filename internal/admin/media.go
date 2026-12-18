@@ -6,7 +6,6 @@ import (
 	"net/http"
 
 	"github.com/agentoranger/belvedere/internal/media"
-	"github.com/agentoranger/belvedere/internal/settings"
 	"github.com/agentoranger/belvedere/internal/store"
 )
 
@@ -70,13 +69,18 @@ func (h *Handler) appearanceChanged(w http.ResponseWriter, r *http.Request, user
 		h.fail(w, r, err)
 		return
 	}
-	page := h.appearanceData(h.settings.Get().Theme)
 	if problem != "" {
-		h.respond(w, r, code, "appearance", user, page, problem)
+		h.refuseUpload(w, r, user, code, problem)
 		return
 	}
 	changed(r, what)
-	h.reply(w, r, http.StatusOK, "appearance", user, page, done)
+	h.reply(w, r, http.StatusOK, "appearance", user, h.appearanceData(h.settings.Get().Theme), done)
+}
+
+// refuseUpload shows the Appearance page again with the reason a change to
+// it was not made.
+func (h *Handler) refuseUpload(w http.ResponseWriter, r *http.Request, user store.User, code int, problem string) {
+	h.respond(w, r, code, "appearance", user, h.appearanceData(h.settings.Get().Theme), problem)
 }
 
 func (h *Handler) saveWelcome(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -95,12 +99,12 @@ func (h *Handler) uploadMedia(w http.ResponseWriter, r *http.Request, user store
 	bePatient(w, r)
 	form, err := newUpload(r)
 	if err != nil {
-		h.appearanceChanged(w, r, user, settings.Problem("Failed to read the upload. Try again."), "", "")
+		h.refuseUpload(w, r, user, http.StatusBadRequest, noForm)
 		return
 	}
 	switch file, err := form.file(); {
 	case errors.Is(err, io.EOF):
-		h.appearanceChanged(w, r, user, settings.Problem("Select a file to upload."), "", "")
+		h.refuseUpload(w, r, user, http.StatusBadRequest, "Select a file to upload.")
 	case err != nil:
 		h.unread(w, r, user, err)
 	default:
@@ -114,8 +118,11 @@ func (h *Handler) uploadMedia(w http.ResponseWriter, r *http.Request, user store
 // file.
 func (h *Handler) unread(w http.ResponseWriter, r *http.Request, user store.User, err error) {
 	code, problem := uploadProblem(err)
-	h.respond(w, r, code, "appearance", user, h.appearanceData(h.settings.Get().Theme), problem)
+	h.refuseUpload(w, r, user, code, problem)
 }
+
+// noForm is the message for an upload route that was sent no upload form.
+const noForm = "Failed to read the upload. Try again."
 
 // BackgroundPath is the route of the single background form. The form can
 // carry an image or a video, so it has the same body limit as an upload.
@@ -128,7 +135,7 @@ func (h *Handler) saveBackground(w http.ResponseWriter, r *http.Request, user st
 	bePatient(w, r)
 	form, err := newUpload(r)
 	if err != nil {
-		h.appearanceChanged(w, r, user, settings.Problem("Failed to read the upload. Try again."), "", "")
+		h.refuseUpload(w, r, user, http.StatusBadRequest, noForm)
 		return
 	}
 	switch file, err := form.file(); {
