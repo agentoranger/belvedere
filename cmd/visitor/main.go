@@ -223,15 +223,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 			slog.Int("problems", report.Total), slog.Any("first", report.Problems))
 	}
 
-	// The settings saved by an Administrator on the staff pages. If an
-	// installation has a settings file, it fills in any setting not set yet.
-	live, err := settings.Load(ctx, db, build)
-	if err != nil {
-		return fmt.Errorf("settings: %w", err)
-	}
-	if err := live.Fault(); err != nil {
-		logger.Error("a site's stored time zone could not be loaded, and the site's day follows UTC until a time zone is entered again", slog.String("error", err.Error()))
-	}
+	// The uploaded logo and background, which the settings name.
 	library, err := media.Open(root)
 	if err != nil {
 		return err
@@ -239,8 +231,14 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	if err := library.Fault(); err != nil {
 		logger.Error("a stored logo or background was not loaded", slog.String("error", err.Error()))
 	}
-	if err := live.UseMedia(ctx, library); err != nil {
-		return err
+	// The settings saved by an Administrator on the staff pages. If an
+	// installation has a settings file, it fills in any setting not set yet.
+	live, err := settings.Load(ctx, db, build, library)
+	if err != nil {
+		return fmt.Errorf("settings: %w", err)
+	}
+	if err := live.Fault(); err != nil {
+		logger.Error("a site's stored time zone could not be loaded, and the site's day follows UTC until a time zone is entered again", slog.String("error", err.Error()))
 	}
 	took, wrong := live.Seed(ctx, getenv)
 	if len(took) > 0 {

@@ -241,10 +241,10 @@ type Live struct {
 }
 
 // Load reads the settings. build is the build's version, which is part of
-// the stylesheets' name. If this build cannot parse the stored theme, the
-// default theme is used.
-func Load(ctx context.Context, db Store, build string) (*Live, error) {
-	l := &Live{store: db, build: build}
+// the stylesheets' name, and library stores the logo and the background.
+// If this build cannot parse the stored theme, the default theme is used.
+func Load(ctx context.Context, db Store, build string, library *media.Library) (*Live, error) {
+	l := &Live{store: db, build: build, media: library}
 	return l, l.reload(ctx)
 }
 
@@ -513,15 +513,6 @@ func (l *Live) SaveMode(ctx context.Context, mode string) error {
 	}
 	return l.change(ctx, func() error {
 		return l.store.PutSettings(ctx, map[string]string{keyTheme: l.Get().Theme.Stored(mode)})
-	})
-}
-
-// UseMedia sets the library that stores the logo and the background.
-// Without a library, there is no logo and no background file.
-func (l *Live) UseMedia(ctx context.Context, library *media.Library) error {
-	return l.change(ctx, func() error {
-		l.media = library
-		return nil
 	})
 }
 

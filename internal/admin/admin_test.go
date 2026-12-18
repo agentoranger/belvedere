@@ -188,15 +188,12 @@ func installOn(t *testing.T, registered bool, open func(path string) *store.Stor
 			t.Fatal(err)
 		}
 	}
-	f.settings, err = settings.Load(ctx, s, version)
-	if err != nil {
-		t.Fatal(err)
-	}
 	library, err := media.Open(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.settings.UseMedia(ctx, library); err != nil {
+	f.settings, err = settings.Load(ctx, s, version, library)
+	if err != nil {
 		t.Fatal(err)
 	}
 	seed := map[string]string{"VISITOR_BASE_URL": origin, "VISITOR_SITES": "NYC=America/New_York,STL=America/Chicago", "VISITOR_RETENTION_DAYS": "365"}

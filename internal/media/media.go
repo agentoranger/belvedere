@@ -205,11 +205,8 @@ func kept(slot string, k kind, sum []byte, size int64, path string) File {
 	return File{Name: slot + "-" + hex.EncodeToString(sum)[:16] + "." + k.ext, Type: k.mime, Size: size, Video: k.video, path: path}
 }
 
-// Shown returns the current files. A nil Library has no files.
+// Shown returns the current files.
 func (l *Library) Shown() Shown {
-	if l == nil {
-		return Shown{}
-	}
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	return Shown{Logo: l.files[Logo], LogoDark: l.files[LogoDark], Background: l.files[Background]}
@@ -219,9 +216,6 @@ func (l *Library) Shown() Shown {
 // is used somewhere other than a page. It returns nil for an empty slot and
 // for a file larger than most bytes.
 func (l *Library) Read(slot string, most int64) []byte {
-	if l == nil {
-		return nil
-	}
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	kept, ok := l.files[slot]
@@ -245,7 +239,7 @@ func (l *Library) Read(slot string, most int64) []byte {
 // there, so a rejected file changes nothing.
 func (l *Library) Put(slot string, upload io.Reader) (File, error) {
 	p, ok := places[slot]
-	if l == nil || !ok {
+	if !ok {
 		return File{}, Problem("Unknown upload target.")
 	}
 	name := home + "/" + uploadPrefix + rand.Text()
@@ -307,9 +301,6 @@ func (l *Library) Put(slot string, upload io.Reader) (File, error) {
 // Remove deletes the file in a slot. Removing from an empty slot does
 // nothing.
 func (l *Library) Remove(slot string) error {
-	if l == nil {
-		return nil
-	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	old, ok := l.files[slot]
@@ -406,9 +397,6 @@ func checkSVG(r io.Reader) error {
 // one lock. A replacement file is renamed onto the old file's path, and it
 // must not be served under the old name, which browsers cache permanently.
 func (l *Library) open(name string) (File, *os.File) {
-	if l == nil {
-		return File{}, nil
-	}
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	for _, f := range l.files {

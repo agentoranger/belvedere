@@ -16,6 +16,7 @@ import (
 
 	"github.com/agentoranger/belvedere/internal/email"
 	"github.com/agentoranger/belvedere/internal/m365"
+	"github.com/agentoranger/belvedere/internal/media"
 	"github.com/agentoranger/belvedere/internal/oidctest"
 	"github.com/agentoranger/belvedere/internal/settings"
 	"github.com/agentoranger/belvedere/internal/smtptest"
@@ -69,7 +70,16 @@ func setup(t *testing.T) *fixture {
 	f := &fixture{t: t, alerts: &web.Alerts{}, logs: &bytes.Buffer{}, kiosks: map[string]store.Kiosk{}, now: start}
 	var err error
 	f.store = storetest.Open(t, filepath.Join(t.TempDir(), "visitor.db"), store.Open)
-	if f.live, err = settings.Load(ctx, f.store, "v0-test"); err != nil {
+	pictures, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pictures.Close() })
+	library, err := media.Open(pictures)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.live, err = settings.Load(ctx, f.store, "v0-test", library); err != nil {
 		t.Fatal(err)
 	}
 	for code, site := range map[string][2]string{"NYC": {"Head Office", desk}, "PIT": {"The Works", ""}} {

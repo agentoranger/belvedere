@@ -18,10 +18,25 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
+// library opens a media library in a temporary data directory.
+func library(t *testing.T) *media.Library {
+	t.Helper()
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { root.Close() })
+	library, err := media.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return library
+}
+
 func load(t *testing.T) (*Live, *store.Store) {
 	t.Helper()
 	db := storetest.Open(t, filepath.Join(t.TempDir(), "visitor.db"), store.Open)
-	live, err := Load(t.Context(), db, "v1.2.3")
+	live, err := Load(t.Context(), db, "v1.2.3", library(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,14 +135,14 @@ func TestSavedSettingsAreReadBack(t *testing.T) {
 	}
 
 	// A restart reads the same settings.
-	again, err := Load(ctx, db, "v1.2.3")
+	again, err := Load(ctx, db, "v1.2.3", library(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if a, b := again.Get(), live.Get(); a.Look != b.Look || a.Organization != b.Organization || len(a.Sites) != 2 || a.Address.String() != b.Address.String() || a.Retention != b.Retention {
 		t.Errorf("settings loaded again from the database: %+v, want the same values as the live settings and 2 sites", a)
 	}
-	if other, err := Load(ctx, db, "v1.2.4"); err != nil || other.Get().Look == live.Get().Look {
+	if other, err := Load(ctx, db, "v1.2.4", library(t)); err != nil || other.Get().Look == live.Get().Look {
 		t.Errorf("Load with the version v1.2.4: error %v, want no error and a stylesheet name (Look) that differs from the one of v1.2.3", err)
 	}
 }
@@ -241,7 +256,7 @@ func TestLoadReplacesInvalidStoredValuesWithDefaults(t *testing.T) {
 	if err := db.PutSettings(ctx, map[string]string{"theme": `{"mode":"sepia"}`, "address": "ftp://x", "retention_days": "soon"}); err != nil {
 		t.Fatal(err)
 	}
-	again, err := Load(ctx, db, "v1.2.3")
+	again, err := Load(ctx, db, "v1.2.3", library(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +285,7 @@ func TestLoadReplacesInvalidStoredValuesWithDefaults(t *testing.T) {
 		if err := db.PutSettings(ctx, map[string]string{"retention_days": stored}); err != nil {
 			t.Fatal(err)
 		}
-		again, err := Load(ctx, db, "v1.2.3")
+		again, err := Load(ctx, db, "v1.2.3", library(t))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -373,7 +388,7 @@ func TestValueSetAndClearedBetweenStartsIsNotSeeded(t *testing.T) {
 	}
 	// The next start reads the same database, and a settings file that has
 	// all three values.
-	next, err := Load(ctx, db, "v1.2.3")
+	next, err := Load(ctx, db, "v1.2.3", library(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -396,7 +411,7 @@ func TestValueSetAndClearedBetweenStartsIsNotSeeded(t *testing.T) {
 	if err := live.RemoveSite(ctx, "NYC", time.Now()); err == nil {
 		t.Fatal("RemoveSite removed a site that does not exist")
 	}
-	if next, err = Load(ctx, db, "v1.2.3"); err != nil {
+	if next, err = Load(ctx, db, "v1.2.3", library(t)); err != nil {
 		t.Fatal(err)
 	}
 	took, wrong = next.Seed(ctx, file)
@@ -414,7 +429,7 @@ func TestValueSetAndClearedBetweenStartsIsNotSeeded(t *testing.T) {
 	if err := db.PutSettings(ctx, map[string]string{keySeeded: ""}); err != nil {
 		t.Fatal(err)
 	}
-	if next, err = Load(ctx, db, "v1.2.3"); err != nil {
+	if next, err = Load(ctx, db, "v1.2.3", library(t)); err != nil {
 		t.Fatal(err)
 	}
 	if took, wrong := next.Seed(ctx, func(string) string { return "" }); len(took) != 0 || len(wrong) != 0 {
@@ -423,7 +438,7 @@ func TestValueSetAndClearedBetweenStartsIsNotSeeded(t *testing.T) {
 	if err := next.SaveGeneral(ctx, "", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if next, err = Load(ctx, db, "v1.2.3"); err != nil {
+	if next, err = Load(ctx, db, "v1.2.3", library(t)); err != nil {
 		t.Fatal(err)
 	}
 	took, wrong = next.Seed(ctx, func(key string) string {
@@ -470,24 +485,7 @@ func TestWelcomeMediaAndBackgroundChangeLook(t *testing.T) {
 	ctx := t.Context()
 	live, _ := load(t)
 	const logo = `<svg xmlns="http://www.w3.org/2000/svg"/>`
-	// Without a library, there is nowhere to store a file, and PutMedia
-	// returns a Problem.
 	var problem Problem
-	if err := live.PutMedia(ctx, media.Logo, strings.NewReader(logo)); !errors.As(err, &problem) {
-		t.Errorf("PutMedia without a media library: error %v, want a Problem", err)
-	}
-	root, err := os.OpenRoot(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { root.Close() })
-	library, err := media.Open(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := live.UseMedia(ctx, library); err != nil {
-		t.Fatal(err)
-	}
 	looks := map[string]bool{live.Get().Look: true}
 	for i, change := range []func() error{
 		func() error { return live.SaveWelcome(ctx, "  Good to\tsee you. ") },

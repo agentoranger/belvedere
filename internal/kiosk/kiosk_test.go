@@ -9,11 +9,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/media"
 	"github.com/agentoranger/belvedere/internal/settings"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/storetest"
@@ -73,7 +75,16 @@ func build(t *testing.T, nda bool) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	live, err := settings.Load(ctx, s, version)
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { root.Close() })
+	library, err := media.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, err := settings.Load(ctx, s, version, library)
 	if err != nil {
 		t.Fatal(err)
 	}

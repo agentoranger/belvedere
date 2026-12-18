@@ -678,7 +678,11 @@ func newScheduled(t *testing.T) *scheduled {
 	}
 	t.Cleanup(func() { root.Close() })
 	s.db = storetest.Open(t, filepath.Join(dir, "visitor.db"), store.Open)
-	if s.live, err = settings.Load(ctx, s.db, "test"); err != nil {
+	library, err := media.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.live, err = settings.Load(ctx, s.db, "test", library); err != nil {
 		t.Fatal(err)
 	}
 	s.backups, err = backup.New(backup.Options{Root: root, Snapshot: func(ctx context.Context, path string) error {

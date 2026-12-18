@@ -6,7 +6,6 @@ import (
 	"image"
 	"image/png"
 	"net/http"
-	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -241,18 +240,6 @@ func TestWelcomeScreenShowsUploadedBranding(t *testing.T) {
 		}
 	}
 
-	root, err := os.OpenRoot(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { root.Close() })
-	library, err := media.Open(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.settings.UseMedia(ctx, library); err != nil {
-		t.Fatal(err)
-	}
 	const logo = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>`
 	var photo bytes.Buffer
 	if err := png.Encode(&photo, image.NewGray(image.Rect(0, 0, 4, 4))); err != nil {

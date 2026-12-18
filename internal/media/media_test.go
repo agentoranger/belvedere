@@ -251,18 +251,6 @@ func TestLibraryServesStoredFilesByName(t *testing.T) {
 	if err := l.Remove(Background); err != nil || l.Shown().Background.URL() != "" {
 		t.Errorf("Remove of a slot whose file was deleted from the folder: error %v, background URL %q; want no error and an empty slot", err, l.Shown().Background.URL())
 	}
-
-	// A nil Library has no files and accepts no uploads.
-	var none *Library
-	if none.Shown() != (Shown{}) || none.Remove(Logo) != nil {
-		t.Error("a nil Library shows files, or its Remove returned an error")
-	}
-	if _, err := none.Put(Logo, strings.NewReader(plainSVG)); err == nil {
-		t.Error("Put on a nil Library returned no error")
-	}
-	if get(none, logo.URL()).Code != http.StatusNotFound {
-		t.Error("a nil Library did not return 404 for a file's URL")
-	}
 }
 
 // A picture used somewhere other than a page is read whole, and only if it
@@ -274,8 +262,8 @@ func TestReadReturnsFileUpToSizeLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if l.Read(Logo, MaxLogo) != nil || (*Library)(nil).Read(Logo, MaxLogo) != nil {
-		t.Error("Read of an empty slot, or on a nil Library, returned data")
+	if l.Read(Logo, MaxLogo) != nil {
+		t.Error("Read of an empty slot returned data")
 	}
 	small := picture(t, "png", 4, 4)
 	if _, err := l.Put(Logo, bytes.NewReader(small)); err != nil {
