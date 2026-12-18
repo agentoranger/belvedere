@@ -31,12 +31,37 @@ import (
 // screens and its form.
 type browser struct {
 	*browsertest.Browser
-	t *testing.T
+	t      *testing.T
+	origin string // where the kiosk page is served, for a browser that tablet started
 }
 
 func startBrowser(t *testing.T) browser {
 	t.Helper()
-	return browser{browsertest.Start(t), t}
+	return browser{Browser: browsertest.Start(t), t: t}
+}
+
+// tablet returns a browser that is enrolled as the fixture's kiosk and shows
+// the Welcome screen. The page's requests reach the fixture's routes through
+// handler, which is where a scene counts or holds them.
+func tablet(t *testing.T, f *fixture, handler http.Handler) browser {
+	t.Helper()
+	f.now = time.Now() // the page's requests are spread over real seconds
+	server := httptest.NewTLSServer(handler)
+	t.Cleanup(server.Close)
+	b := startBrowser(t)
+	b.origin = server.URL
+	b.Cookie("__Host-kiosk", f.token, server.URL)
+	b.home()
+	return b
+}
+
+// home loads the page again. A passage that ends on the Done screen and is
+// about something else leaves it this way, which does not wait out the
+// second after which Done returns to Welcome.
+func (b browser) home() {
+	b.t.Helper()
+	b.Open(b.origin + "/")
+	b.screen("welcome")
 }
 
 // screen waits until the named screen is the only one shown.
@@ -59,47 +84,48 @@ func (b browser) fill(name, company, host, purpose string) {
 	b.Do(`document.querySelector('#about form').requestSubmit()`)
 }
 
+// intact fails the test unless the record is an intact chain.
+func (f *fixture) intact() {
+	f.t.Helper()
+	report, err := f.store.Verify(f.t.Context(), nil)
+	if err != nil || !report.OK() {
+		f.t.Errorf("Verify: report %+v, error %v, want an intact chain", report, err)
+	}
+}
+
+// Each scene has a tablet and a record of its own, so a scene that fails
+// names itself and hides no other.
+//
 // Not parallel: the page's timers are shortened, and a busy machine would
-// leave the test too little time to act within them.
+// leave the test too little time to act within them. The scenes run beside
+// each other, and beside no other test of the package.
 func TestKioskPageInABrowser(t *testing.T) {
+	for name, scene := range map[string]func(*testing.T){
+		"a visit":                 visitScene,
+		"a new agreement":         agreementScene,
+		"expected guests":         expectedScene,
+		"the page reloads itself": reloadScene,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			scene(t)
+		})
+	}
+}
+
+// A guest checks in and checks out again, and a screen that is left alone
+// resets.
+func visitScene(t *testing.T) {
 	f := setup(t)
-	f.now = time.Now() // the page's requests are spread over real seconds
 	// asked counts the page's requests to the server after it has loaded:
 	// every request except static files and polls of the health route.
 	var asked atomic.Int64
-	// held, when set, keeps the next check-in at the server until the test
-	// lets it go, so that the test can act while the page waits for the
-	// response.
-	type gate struct{ arrived, release chan struct{} }
-	var held atomic.Pointer[gate]
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	b := tablet(t, f, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/healthz" && !strings.HasPrefix(r.URL.Path, "/static/") {
 			asked.Add(1)
 		}
-		if r.Method == http.MethodPut {
-			if g := held.Swap(nil); g != nil {
-				close(g.arrived)
-				<-g.release
-			}
-		}
 		f.handler.ServeHTTP(w, r)
 	}))
-	t.Cleanup(server.Close)
-
-	b := startBrowser(t)
-	b.Cookie("__Host-kiosk", f.token, server.URL)
-	b.Open(server.URL + "/")
-	b.screen("welcome")
-	// The icons use the look. The fill inside an icon has the opacity the
-	// theme sets (the library's own style attribute would set it, but the
-	// content security policy blocks style attributes), and the page uses
-	// the theme's colors.
-	if tint := b.Do(`getComputedStyle(document.querySelector('#welcome .icon [opacity]')).opacity`); tint != "0.15" {
-		t.Errorf("the fill inside an icon has the opacity %v, want the theme's 0.15", tint)
-	}
-	if accent := b.Do(`getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()`); accent != "#265DFA" {
-		t.Errorf("the page's --accent color is %v, want #265DFA", accent)
-	}
 	loaded := asked.Load()
 
 	// Check in: Welcome, About you, the agreement, Done.
@@ -160,14 +186,6 @@ func TestKioskPageInABrowser(t *testing.T) {
 	if left := b.Do(`[...document.querySelector('#about form').elements].map((e) => e.type === 'radio' ? (e.checked ? 'x' : '') : e.value).join('') + document.querySelector('#who').textContent`); left != "" {
 		t.Errorf("the form still contains the last guest's data: %q", left)
 	}
-	// The return is proven. A later passage that ends on Done and is about
-	// something else leaves it by loading the page again, which does not
-	// wait out the second.
-	home := func() {
-		t.Helper()
-		b.Open(server.URL + "/")
-		b.screen("welcome")
-	}
 
 	// Check out: two taps, then Undo.
 	b.Click(`[data-go=checkout]`)
@@ -186,9 +204,9 @@ func TestKioskPageInABrowser(t *testing.T) {
 	}
 	b.Click("#undo")
 	b.Wait("the Done screen to show the title Check-out undone.", `document.querySelector('#done-title').textContent === 'Check-out undone.'`, 3*time.Second)
-	home()
+	b.home()
 	visits, err = f.store.Visits(t.Context(), store.Filter{})
-	if err != nil || len(visits) == 0 {
+	if err != nil || len(visits) != 1 {
 		t.Fatalf("stored visits after the undo: %d visits, error %v; want the visit and no error", len(visits), err)
 	}
 	if visits[0].State != store.StateOpen {
@@ -207,6 +225,27 @@ func TestKioskPageInABrowser(t *testing.T) {
 	if left := b.Do(`document.querySelector('#about form').elements.name.value`); left != "" {
 		t.Errorf("the idle reset left %q in the name field", left)
 	}
+	f.intact()
+}
+
+// The agreement is replaced while the kiosk is idle, while a guest reads it,
+// while a guest types, and while a check-in is on its way to the server.
+func agreementScene(t *testing.T) {
+	f := setup(t)
+	// held, when set, keeps the next check-in at the server until the scene
+	// lets it go, so that the scene can act while the page waits for the
+	// response.
+	type gate struct{ arrived, release chan struct{} }
+	var held atomic.Pointer[gate]
+	b := tablet(t, f, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut {
+			if g := held.Swap(nil); g != nil {
+				close(g.arrived)
+				<-g.release
+			}
+		}
+		f.handler.ServeHTTP(w, r)
+	}))
 
 	// A new NDA text: the idle kiosk reloads itself (it polls every 30
 	// seconds, here 0.6). The text is long, so I agree stays disabled until
@@ -224,9 +263,11 @@ func TestKioskPageInABrowser(t *testing.T) {
 	if who := b.Text("#who"); who != "Raj van der Berg" {
 		t.Errorf("the agreement screen names the guest as %q, want \"Raj van der Berg\"", who)
 	}
-	time.Sleep(300 * time.Millisecond)
-	if b.Do(`document.querySelector('#agree').disabled`) != true {
-		t.Fatal("the I agree button is enabled before the guest scrolled to the end of the NDA text")
+	// The page's observer of the end of the text is what enables I agree.
+	// Once an observer made here has reported, the page's own, which is
+	// older, has reported too.
+	if seen := b.Do(`new Promise((seen) => new IntersectionObserver((entries) => seen(entries[0].isIntersecting), { root: document.querySelector('#nda') }).observe(document.querySelector('#nda-end')))`); seen != false || b.Do(`document.querySelector('#agree').disabled`) != true {
+		t.Fatalf("before the guest scrolled to the end of the NDA text, the end is on screen (%v) or the I agree button is enabled", seen)
 	}
 	b.Do(`document.querySelector('#nda').scrollTo(0, 1e6)`)
 	b.Wait("the I agree button to be enabled after scrolling to the end of the NDA text", `!document.querySelector('#agree').disabled`, 3*time.Second)
@@ -239,8 +280,9 @@ func TestKioskPageInABrowser(t *testing.T) {
 	}
 	b.Click("#agree")
 	b.Wait("the page to load the third NDA text", `document.body.dataset.nda === '3' && document.querySelector('#nda').textContent.includes('A third text.')`, 5*time.Second)
-	if visits, _ = f.store.Visits(t.Context(), store.Filter{}); len(visits) != 1 {
-		t.Errorf("%d visits after the rejected check-in, want 1", len(visits))
+	visits, err := f.store.Visits(t.Context(), store.Filter{})
+	if err != nil || len(visits) != 0 {
+		t.Errorf("%d visits after the rejected check-in, error %v, want 0 and no error", len(visits), err)
 	}
 	b.screen("agreement")
 	if who, notice := b.Text("#who"), b.Text("#notice"); who != "Raj van der Berg" || notice != "The agreement has been updated. Please read it again." {
@@ -249,10 +291,10 @@ func TestKioskPageInABrowser(t *testing.T) {
 	b.Wait("the I agree button to be enabled for the new NDA text", `!document.querySelector('#agree').disabled`, 3*time.Second)
 	b.Click("#agree")
 	b.screen("done")
-	if visits, _ = f.store.Visits(t.Context(), store.Filter{}); len(visits) != 2 || visits[0].NDAVersion != 3 && visits[1].NDAVersion != 3 {
-		t.Errorf("visits after the check-in under the third NDA text: %+v, want 2 visits, one of them with NDA version 3", visits)
+	if visits, _ = f.store.Visits(t.Context(), store.Filter{}); len(visits) != 1 || visits[0].NDAVersion != 3 {
+		t.Errorf("visits after the check-in under the third NDA text: %+v, want 1 visit with NDA version 3", visits)
 	}
-	home()
+	b.home()
 
 	// The text is replaced while a guest types: the page's own poll loads it
 	// (every 30 seconds, here 0.6), and the form keeps its contents.
@@ -280,7 +322,7 @@ func TestKioskPageInABrowser(t *testing.T) {
 	b.Wait("the I agree button to be enabled for the fourth NDA text", `!document.querySelector('#agree').disabled`, 3*time.Second)
 	pending := &gate{make(chan struct{}), make(chan struct{})}
 	release := sync.OnceFunc(func() { close(pending.release) })
-	t.Cleanup(release) // a test that fails here must not leave the server waiting
+	t.Cleanup(release) // a scene that fails here must not leave the server waiting
 	held.Store(pending)
 	b.Click("#agree")
 	select {
@@ -297,6 +339,8 @@ func TestKioskPageInABrowser(t *testing.T) {
 	b.Wait("the page to load the fifth NDA text while the check-in is pending", `document.body.dataset.nda === '5' && document.querySelector('#agreement .actions').inert`, 5*time.Second)
 	release()
 	b.Wait("the response to the check-in that was held", `!document.querySelector('#agreement .actions').inert`, 5*time.Second)
+	// The rejection makes the page ask for the text once more, and nothing
+	// on the page shows when that request has ended.
 	time.Sleep(300 * time.Millisecond)
 	if b.Do(`document.querySelector('#agree').disabled`) != true {
 		t.Fatal("the I agree button is enabled for an NDA text that arrived during the check-in, before the guest scrolled to its end")
@@ -314,18 +358,25 @@ func TestKioskPageInABrowser(t *testing.T) {
 	if visits, _ = f.store.Visits(t.Context(), store.Filter{Query: "Mid Flight"}); len(visits) != 1 || visits[0].NDAVersion != 5 {
 		t.Errorf("visits of the guest after the check-in under the fifth NDA text: %+v, want 1 visit with NDA version 5", visits)
 	}
-	// The guests that follow agree without scrolling, so the text is short
-	// again. The idle kiosk reloads itself with it.
+	// The page goes on polling after a check-in: a sixth text reaches it
+	// without a tap.
 	if _, err := f.store.PublishNDA(t.Context(), "A sixth text.", "admin@example.com", f.now); err != nil {
 		t.Fatal(err)
 	}
-	b.Wait("the idle page to load the sixth NDA text", `document.body.dataset.nda === '6'`, 10*time.Second)
+	b.Wait("the page to load the sixth NDA text", `document.body.dataset.nda === '6'`, 10*time.Second)
+	f.intact()
+}
+
+// Guests whom a host entered before the visit find their names under I am
+// expected.
+func expectedScene(t *testing.T) {
+	f := setup(t)
+	b := tablet(t, f, f.handler)
 
 	// A guest whom a host entered before the visit taps I am expected, then
 	// the name, and the form is filled in. The guest answers the remaining
 	// question and agrees, and the expected guest entry is consumed.
 	f.expect("NYC", 0, "Ada Lovelace")
-	b.screen("welcome")
 	b.Click(`[data-go=about]`)
 	b.screen("about")
 	b.Click(`[data-go=expected]`)
@@ -354,7 +405,7 @@ func TestKioskPageInABrowser(t *testing.T) {
 	if title, text := b.Text("#done-title"), b.Text("#done-text"); title != "Thank you, Ada." || text != "You are checked in to see Sam Host." {
 		t.Errorf("the Done screen shows the title %q and the text %q, want \"Thank you, Ada.\" and \"You are checked in to see Sam Host.\"", title, text)
 	}
-	if visits, _ = f.store.Visits(t.Context(), store.Filter{Query: "Lovelace"}); len(visits) != 1 || visits[0].Detail.Purpose != "A demonstration" || visits[0].Detail.USPerson {
+	if visits, _ := f.store.Visits(t.Context(), store.Filter{Query: "Lovelace"}); len(visits) != 1 || visits[0].Detail.Purpose != "A demonstration" || visits[0].Detail.USPerson {
 		t.Errorf("visits of the expected guest: %+v, want one visit with the purpose A demonstration, not a US person", visits)
 	}
 	if left, err := f.store.ExpectedGuests(t.Context(), nil); err != nil || len(left) != 0 {
@@ -364,7 +415,7 @@ func TestKioskPageInABrowser(t *testing.T) {
 	// on the name leads straight to the agreement, and the visit stores the
 	// host's answer. Back leads to the form, without the question.
 	f.expect("NYC", 0, "Grace Hopper", true)
-	home()
+	b.home()
 	b.Click(`[data-go=about]`)
 	b.screen("about")
 	b.Click(`[data-go=expected]`)
@@ -385,7 +436,7 @@ func TestKioskPageInABrowser(t *testing.T) {
 	b.Wait("the I agree button to be enabled for the guest whose host answered the US person question", `!document.querySelector('#agree').disabled`, 3*time.Second)
 	b.Click("#agree")
 	b.screen("done")
-	if visits, _ = f.store.Visits(t.Context(), store.Filter{Query: "Hopper"}); len(visits) != 1 || !visits[0].Detail.USPerson {
+	if visits, _ := f.store.Visits(t.Context(), store.Filter{Query: "Hopper"}); len(visits) != 1 || !visits[0].Detail.USPerson {
 		t.Errorf("visits of the guest whose host answered the US person question: %+v, want one visit of a US person", visits)
 	}
 	// The next guest is asked again. Done returns to Welcome by itself here,
@@ -408,6 +459,25 @@ func TestKioskPageInABrowser(t *testing.T) {
 	b.Click(`#expected [data-go=about]`)
 	b.screen("about")
 	b.Click(`#about [data-reset]`)
+	b.screen("welcome")
+	f.intact()
+}
+
+// The idle page loads itself again when it is an hour old, when its look
+// changes, and when its kiosk is revoked.
+func reloadScene(t *testing.T) {
+	f := setup(t)
+	b := tablet(t, f, f.handler)
+	// The icons use the look. The fill inside an icon has the opacity the
+	// theme sets (the library's own style attribute would set it, but the
+	// content security policy blocks style attributes), and the page uses
+	// the theme's colors.
+	if tint := b.Do(`getComputedStyle(document.querySelector('#welcome .icon [opacity]')).opacity`); tint != "0.15" {
+		t.Errorf("the fill inside an icon has the opacity %v, want the theme's 0.15", tint)
+	}
+	if accent := b.Do(`getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()`); accent != "#265DFA" {
+		t.Errorf("the page's --accent color is %v, want #265DFA", accent)
+	}
 
 	// The suggested names are part of the page. A page that is an hour old
 	// reloads itself while it is idle on Welcome, and then has the names
@@ -418,7 +488,6 @@ func TestKioskPageInABrowser(t *testing.T) {
 	if err := f.store.SetSitePeople(t.Context(), "NYC", people([]string{"Grace Hopper"})); err != nil {
 		t.Fatal(err)
 	}
-	b.screen("welcome")
 	b.Do(`(() => { const now = Date.now; Date.now = () => now() + 3_700_000; window.old = true; })()`)
 	b.Wait("the hour-old page to reload itself with one suggested name", `window.old === undefined && document.readyState === 'complete' && document.querySelectorAll('#hosts option').length === 1`, 10*time.Second)
 	if name, list := b.Do(`document.querySelector('#hosts option').value`), b.Do(`document.querySelector('#about form').elements.host.list.id`); name != "Grace Hopper" || list != "hosts" {
@@ -458,11 +527,7 @@ func TestKioskPageInABrowser(t *testing.T) {
 	b.screen("welcome")
 	b.Click(`[data-go=checkout]`)
 	b.Wait("the enrollment page", `document.querySelector('h1').textContent === 'Enroll this tablet'`, 5*time.Second)
-
-	report, err := f.store.Verify(t.Context(), nil)
-	if err != nil || !report.OK() {
-		t.Errorf("Verify: report %+v, error %v, want an intact chain", report, err)
-	}
+	f.intact()
 }
 
 // A tablet enrolls through the enrollment page, and stays enrolled however
