@@ -130,14 +130,18 @@ type way struct {
 	own func(error) bool
 	// sure reports whether one such error is enough to show that the
 	// channel is failing. Otherwise the channel counts as failing only when
-	// the next run fails too.
+	// the next per-minute run fails too.
 	sure func(error) bool
 
-	// The fields below change, and only a delivery uses them. misses counts
-	// the consecutive runs in which the channel failed, and missed is true
-	// once it failed in the current run. stored reports whether the alert
+	// The fields below change, and only a delivery uses them. minute is
+	// true in a run of the per-minute job. misses counts the consecutive
+	// per-minute runs in which the channel failed: a check-in or a save of
+	// the page starts a run too, and two of those can be seconds apart,
+	// within one timeout or one throttling answer. missed is true once the
+	// channel failed in the current run. stored reports whether the alert
 	// is stored as raised, and resumed is true once a delivery has read
 	// that.
+	minute          bool
 	misses          int
 	missed          bool
 	stored, resumed bool
@@ -311,7 +315,7 @@ func (s *Service) deliver(ctx context.Context, now time.Time, minute bool) error
 	leaves, failed := make([]bool, len(s.ways)), make([]error, len(s.ways))
 	var walks sync.WaitGroup
 	for i, w := range s.ways {
-		w.missed = false
+		w.minute, w.missed = minute, false
 		walks.Go(func() { leaves[i], failed[i] = s.walk(ctx, w, now) })
 	}
 	walks.Wait()
@@ -497,9 +501,10 @@ func (s *Service) send(ctx context.Context, w *way, to string, n notice, about .
 		s.reached(ctx, w, to, false)
 		return true
 	}
-	if !w.missed {
-		w.misses, w.missed = w.misses+1, true
+	if w.minute && !w.missed {
+		w.misses++
 	}
+	w.missed = true
 	if (w.sure(err) || w.misses > 1) && !s.alerts.Raised(w.failed) {
 		s.alerts.Set(w.failed, true)
 		s.logger.ErrorContext(ctx, "a notification could not be sent, and none is sent until the problem is fixed", append(about, slog.String(w.fault, err.Error()))...)

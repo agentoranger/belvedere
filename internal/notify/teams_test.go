@@ -366,6 +366,55 @@ func TestTeamsFailureDoesNotBlockEmail(t *testing.T) {
 	}
 }
 
+// Only the per-minute job's runs count toward the Teams alert. Each check-in
+// starts a run of its own, and two check-ins during one throttling answer
+// are seconds apart: they are not two failed runs. Such a run between two
+// per-minute runs neither counts nor ends the run of failures.
+func TestTeamsFailuresOfCheckInRunsRaiseNoAlert(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	ada := oidctest.Person("ada@example.com", "Ada Lovelace")
+	f.tenant.Groups = map[string][]oidctest.Member{"0f0f0f0f-0000-4000-8000-000000000001": {ada}}
+	f.tenant.Installed = map[string]bool{ada.UPN: true}
+	if err := f.store.SetSitePeople(ctx, "NYC", []store.Person{{Key: ada.UPN, Name: ada.Name, UPN: ada.UPN, Entra: ada.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	f.inTeams(true)
+	f.deliver()
+	// woken is the run that the follower makes when a check-in wakes it.
+	woken := func() {
+		t.Helper()
+		if err := f.service.deliver(ctx, f.now, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	feeds := 0
+	f.tenant.Busy = true
+	for _, guest := range []string{"First Guest", "Second Guest", "Third Guest"} {
+		f.arrive("NYC", guest, ada.Name, "")
+		woken()
+	}
+	if len(f.alerts.List()) != 0 || f.failures() != 0 {
+		t.Errorf("after three check-ins while Teams was busy: alerts %v, failures logged %d; want no alert and no log line", f.alerts.List(), f.failures())
+	}
+	f.deliver()
+	woken()
+	if len(f.alerts.List()) != 0 || f.failures() != 0 {
+		t.Errorf("after one per-minute run and one more check-in run while Teams was busy: alerts %v, failures logged %d; want no alert and no log line", f.alerts.List(), f.failures())
+	}
+	f.deliver()
+	if list := f.alerts.List(); len(list) != 1 || list[0] != web.TeamsFailed || f.failures() != 1 {
+		t.Errorf("after the second per-minute run in a row in which Teams was busy: alerts %v, failures logged %d; want only TeamsFailed and one log line", list, f.failures())
+	}
+	// A check-in run that Teams answers clears the alert like any other.
+	f.tenant.Busy = false
+	woken()
+	if told := f.notified(&feeds); len(told) != 3 || len(f.alerts.List()) != 0 {
+		t.Errorf("after a check-in run in which Teams answered: Teams notifications %+v, alerts %v; want the three waiting notifications and no alert", told, f.alerts.List())
+	}
+}
+
 // A rejection by Microsoft that is not about one user raises the Teams
 // alert in the first run: it does not pass by itself.
 func TestTeamsRejectionRaisesAlertAtOnce(t *testing.T) {
