@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/audit"
-	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/syslogtest"
 )
 
@@ -47,7 +46,8 @@ func TestRunForwardsLogToCollector(t *testing.T) {
 		forward.Run(sending)
 		close(left)
 	}()
-	p := paths{socket: filepath.Join(dir, "visitor.sock"), data: dir, answers: filepath.Join(dir, "update"), passwords: auth.Passwords{Rounds: 1000}, forward: forward}
+	p := wired(dir)
+	p.answers, p.forward = filepath.Join(dir, "update"), forward
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- run(ctx, logger, env(seed), "v1.2.3-abc1234", p) }()

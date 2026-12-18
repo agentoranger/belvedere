@@ -88,7 +88,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	// After the first signal, a second one ends the process immediately.
 	context.AfterFunc(ctx, stop)
-	err := run(ctx, logger, os.Getenv, build, paths{
+	err := run(ctx, logger, os.Getenv, build, wiring{
 		socket:  system.Socket,
 		data:    apply.Production.Data,
 		answers: apply.Production.Answers,
@@ -105,23 +105,24 @@ func main() {
 	}
 }
 
-// paths holds the service's file locations and related settings. They are
-// fixed in production; the tests use a temporary folder.
-type paths struct {
+// wiring is what differs between the service in production and a test of
+// it. Production has fixed file locations, the full work factor and the
+// forwarder that main feeds from the first log line; a test has a temporary
+// folder, less work and a forwarder of its own.
+type wiring struct {
 	socket  string // the Unix socket Caddy connects to
 	data    string // the data directory, which contains the database
 	answers string // the folder of root's responses and the update run's result
 	// passwords hashes the local accounts' passwords. The zero value uses
-	// the full work factor; the tests use less.
+	// the full work factor.
 	passwords auth.Passwords
-	// forward also receives the log and forwards it to a collector. A run
-	// without one forwards nothing.
+	// forward also receives the log and forwards it to a collector.
 	forward *audit.Forwarder
 }
 
 // run is the whole service. It returns when ctx is done and everything has
 // shut down, or immediately with the reason the service cannot start.
-func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, build string, p paths) error {
+func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, build string, p wiring) error {
 	templates, err := fs.Sub(frontend.Files, "templates")
 	if err != nil {
 		return err
@@ -266,9 +267,6 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	// The log forwarding destination, which receives this installation's
 	// host name with each line, and the destination for visits. Incomplete
 	// settings forward and write nothing, and do not prevent startup.
-	if p.forward == nil {
-		p.forward = audit.NewForwarder(strings.ToLower(brand.Name), time.Now)
-	}
 	p.forward.Named(func() string {
 		if address := live.Get().Address; address != nil {
 			return address.Hostname()

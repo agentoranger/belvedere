@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/admin"
+	"github.com/agentoranger/belvedere/internal/audit"
 	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/backup"
 	"github.com/agentoranger/belvedere/internal/m365"
@@ -41,6 +42,13 @@ var seed = map[string]string{
 	"VISITOR_BASE_URL":       "https://visitor.example.com",
 	"VISITOR_SITES":          "NYC=America/New_York,STL=America/Chicago",
 	"VISITOR_RETENTION_DAYS": "365",
+}
+
+// wired returns the wiring of a service that a test starts with all of its
+// files in dir: a password hash that is quick to compute, and a forwarder
+// that nothing runs, so the log is forwarded nowhere.
+func wired(dir string) wiring {
+	return wiring{socket: filepath.Join(dir, "visitor.sock"), data: dir, answers: dir, passwords: auth.Passwords{Rounds: 1000}, forward: audit.NewForwarder("test", nil)}
 }
 
 // safeBuilder is a log buffer that the service can write while the test
@@ -67,7 +75,8 @@ func (s *safeBuilder) String() string {
 func TestRun(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	p := paths{socket: filepath.Join(dir, "visitor.sock"), data: dir, answers: filepath.Join(dir, "update"), passwords: auth.Passwords{Rounds: 1000}}
+	p := wired(dir)
+	p.answers = filepath.Join(dir, "update")
 	// A socket left by a run that did not shut down cleanly is no obstacle.
 	if err := os.WriteFile(p.socket, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -206,7 +215,7 @@ func TestRun(t *testing.T) {
 func TestRunSeedsSettingsFromFileWithoutOverwriting(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	p := paths{socket: filepath.Join(dir, "visitor.sock"), data: dir, answers: dir, passwords: auth.Passwords{Rounds: 1000}}
+	p := wired(dir)
 	start := func(values map[string]string) string {
 		t.Helper()
 		logs := &safeBuilder{}
@@ -303,7 +312,7 @@ func TestRunSeedsSettingsFromFileWithoutOverwriting(t *testing.T) {
 func TestRunAppliesStagedResetAtStartup(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	p := paths{socket: filepath.Join(dir, "visitor.sock"), data: dir, answers: dir, passwords: auth.Passwords{Rounds: 1000}}
+	p := wired(dir)
 	ctx := t.Context()
 	db, err := store.Open(ctx, filepath.Join(dir, "visitor.db"))
 	if err != nil {
@@ -372,9 +381,9 @@ func TestRunAppliesStagedResetAtStartup(t *testing.T) {
 	}
 }
 
-// served starts the whole service on the given paths, waits until it serves,
-// shuts it down, and returns what it logged.
-func served(t *testing.T, p paths, values map[string]string) string {
+// served starts the whole service with the given wiring, waits until it
+// serves, shuts it down, and returns what it logged.
+func served(t *testing.T, p wiring, values map[string]string) string {
 	t.Helper()
 	logs := &safeBuilder{}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -405,7 +414,7 @@ func served(t *testing.T, p paths, values map[string]string) string {
 func TestRunReportsReplacementOfInterruptedStart(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	p := paths{socket: filepath.Join(dir, "visitor.sock"), data: dir, answers: dir, passwords: auth.Passwords{Rounds: 1000}}
+	p := wired(dir)
 	ctx := t.Context()
 	path := filepath.Join(dir, "visitor.db")
 	db, err := store.Open(ctx, path)
@@ -461,7 +470,7 @@ func TestRunReportsReplacementOfInterruptedStart(t *testing.T) {
 func TestRunLogsFallbacksForStoredValuesItCannotUse(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	p := paths{socket: filepath.Join(dir, "visitor.sock"), data: dir, answers: dir, passwords: auth.Passwords{Rounds: 1000}}
+	p := wired(dir)
 	ctx := t.Context()
 	db, err := store.Open(ctx, filepath.Join(dir, "visitor.db"))
 	if err != nil {
@@ -501,7 +510,7 @@ func TestRunLogsFallbacksForStoredValuesItCannotUse(t *testing.T) {
 func TestRunStartsWithUnreadableRecord(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	p := paths{socket: filepath.Join(dir, "visitor.sock"), data: dir, answers: dir, passwords: auth.Passwords{Rounds: 1000}}
+	p := wired(dir)
 	ctx := t.Context()
 	db, err := store.Open(ctx, filepath.Join(dir, "visitor.db"))
 	if err != nil {
