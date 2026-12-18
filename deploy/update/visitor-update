@@ -263,6 +263,15 @@ restart() {
   fi
 }
 
+# refuse OUTPUT WHAT: ends the run over a release that is never switched
+# in. OUTPUT is what the tool that rejected it said, and WHAT the note.
+refuse() {
+  printf '%s\n' "$1"
+  rm -rf "${releases:?}/$name"
+  note "$2"
+  exit 1
+}
+
 # The host name for the health check. If an Administrator restricted the
 # web server to host names, it is the name that root's per-minute job
 # writes to a file. Otherwise it is localhost, which a web server that
@@ -385,8 +394,8 @@ fi
 # be reached stays raised.
 unfetched=
 if [ "$fetched" != 0 ]; then
-  [ -z "$mode" ]
-  git -C "$repo" rev-parse --quiet --verify refs/heads/main >/dev/null
+  [ -z "$mode" ] || exit 1
+  git -C "$repo" rev-parse --quiet --verify refs/heads/main >/dev/null || exit 1
   note 'The repository could not be fetched.'
   unfetched=1
 fi
@@ -492,23 +501,15 @@ else
   install -m 0755 "$work/src/deploy/update/visitor-update" "$releases/$name/visitor-update"
   rm -rf "$work"
   # A release whose configuration Caddy rejects is never switched in.
-  if ! refusal=$(su -s /bin/sh caddy -c \
-    "caddy validate --config $releases/$name/Caddyfile --adapter caddyfile" 2>&1); then
-    printf '%s\n' "$refusal"
-    rm -rf "${releases:?}/$name"
-    note "Web server configuration of $target is invalid."
-    exit 1
-  fi
+  refusal=$(su -s /bin/sh caddy -c \
+    "caddy validate --config $releases/$name/Caddyfile --adapter caddyfile" 2>&1) ||
+    refuse "$refusal" "Web server configuration of $target is invalid."
   # Neither is a release with a script the shell cannot parse. The start
   # below tests the service script but never the update script, which
   # would first run the next night.
   for script in visitor-update visitor.initd; do
-    if ! refusal=$(sh -n "$releases/$name/$script" 2>&1); then
-      printf '%s\n' "$refusal"
-      rm -rf "${releases:?}/$name"
-      note "Script $script of $target has a syntax error."
-      exit 1
-    fi
+    refusal=$(sh -n "$releases/$name/$script" 2>&1) ||
+      refuse "$refusal" "Script $script of $target has a syntax error."
   done
 
   begin "Starting $target"
