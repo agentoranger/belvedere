@@ -281,7 +281,10 @@ func (l *Library) Put(slot string, upload io.Reader) (File, error) {
 	if err != nil {
 		return File{}, err
 	}
-	if err := tmp.Close(); err != nil {
+	// The file is flushed before it gets its name, as atomicfile does. A
+	// power cut shortly after the rename could otherwise leave the name with
+	// no content, which the next start would serve.
+	if err := errors.Join(tmp.Sync(), tmp.Close()); err != nil {
 		return File{}, fmt.Errorf("media: %w", err)
 	}
 
