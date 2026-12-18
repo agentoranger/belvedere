@@ -717,6 +717,19 @@ func TestSessionKeepsRoleOfItsSignIn(t *testing.T) {
 	if row, err := s.User(ctx, pat.ID); err != nil || row.Role != RoleHost {
 		t.Errorf("the row after the last sign-in, as Host: %+v, error %v, want the Host role", row, err)
 	}
+	// A sync states the role as well, also of a person who has signed in.
+	// The row shows what the directory read last lists, and each open
+	// session still has the role of its own sign-in.
+	for _, list := range []struct{ source, subject, role string }{
+		{SourceOIDC, "oid-pat", RoleAdministrator},
+		{SourceLDAP, "guid-pat", RoleHost},
+	} {
+		syncList(t, s, list.source, map[string]Listed{list.subject: {Name: "Pat Host", Role: list.role, UPN: "pat@example.com"}})
+		if row, err := s.User(ctx, pat.ID); err != nil || row.Role != list.role || role(asHost) != RoleHost || role(asAdministrator) != RoleAdministrator {
+			t.Errorf("after a sync of %s that lists the person as %s: row %+v, error %v, sessions with the roles %q and %q, want the row with the listed role and each session with its own",
+				list.source, list.role, row, err, role(asHost), role(asAdministrator))
+		}
+	}
 
 	// Two local Administrators, so that one of them can be demoted.
 	for _, name := range []string{"admin", "other"} {

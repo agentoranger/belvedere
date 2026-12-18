@@ -988,17 +988,11 @@ func TestDirectorySyncRemovesUsersWhoNeverSignedIn(t *testing.T) {
 	if read, err := f.admin.ReadDirectory(ctx); err != nil || readOf(read, store.SourceLDAP).Hosts != 3 || readOf(read, store.SourceLDAP).Administrators != 0 {
 		t.Fatalf("the directory sync: %+v, error %v, want 3 Hosts and 0 Administrators from Active Directory", read, err)
 	}
-	// Users who never signed in follow the directory's list. Users who did
-	// keep their row, and keep their role until the directory is queried at
-	// their next sign-in.
-	if got := names(); !slices.Equal(got, []string{"Ann Admin administrator", "Bo Both host", "Hal Host host", "Hana Host host"}) {
-		t.Errorf("directory users after the second sync: %v, want Ann still an administrator, Bo a host, Hal kept, Holly removed and Hana added", got)
-	}
-	if w := f.post("ann", dirPass, ""); w.Code != http.StatusSeeOther {
-		t.Fatalf("the next sign-in of the directory user ann: status %d, body %s; want 303", w.Code, w.Body)
-	}
+	// Everyone listed has the role of the directory's list, whether or not
+	// they have signed in. Users who signed in and are no longer listed
+	// keep their row.
 	if got := names(); !slices.Equal(got, []string{"Ann Admin host", "Bo Both host", "Hal Host host", "Hana Host host"}) {
-		t.Errorf("directory users after Ann's next sign-in: %v, want Ann as a host and the others unchanged", got)
+		t.Errorf("directory users after the second sync: %v, want Ann and Bo as hosts, Hal kept, Holly removed and Hana added", got)
 	}
 	// A failed sync changes nothing and raises the alert.
 	server.Close()

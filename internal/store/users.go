@@ -58,10 +58,9 @@ type User struct {
 	// returned by a session lookup.
 	Via string
 	// Role is the role of the account. For a local account it is what an
-	// Administrator selected. For a directory's person it is what the
-	// directory gave them at their last sign-in, or lists them with before
-	// the first one. A user returned by a session lookup has the role of
-	// that session's sign-in.
+	// Administrator selected. For a directory's person it is what a
+	// directory said last, at a sign-in or in the list of a sync. A user
+	// returned by a session lookup has the role of that session's sign-in.
 	Role string
 	// Mail is the address that messages for the person are sent to: the
 	// directory's address for a directory user, and the address an
@@ -547,9 +546,10 @@ func markShared(people map[string]Listed) {
 // assign a Host's sites in advance. people maps each person's subject to
 // what the source reports about them, and place finds or creates each row.
 //
-// A person who has never signed in takes names and role from the list. A
-// person who has signed in keeps everything except the names: the source
-// sets the role at sign-in.
+// Everyone listed takes names and role from the list, also a person who has
+// signed in: the role on the row is what a directory said last, in a list
+// or at a sign-in. An open session is not changed by it, because a session
+// has the role of its own sign-in.
 //
 // A person who is no longer listed, has never signed in and is not disabled
 // loses that identity, and is deleted if it was their last one.
@@ -611,8 +611,7 @@ func (s *Store) KnowSourceUsers(ctx context.Context, source string, people map[s
 			if moved.Unlinked != 0 {
 				unlinked++
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE user SET name = ?, role = CASE WHEN seen_at IS NULL THEN ? ELSE role END
-				WHERE id = ?`, listed.Name, listed.Role, id); err != nil {
+			if _, err := tx.ExecContext(ctx, "UPDATE user SET name = ?, role = ? WHERE id = ?", listed.Name, listed.Role, id); err != nil {
 				return err
 			}
 		}

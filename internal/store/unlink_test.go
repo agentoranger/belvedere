@@ -108,8 +108,8 @@ func TestCorrectedLinkGivesEntraAccountItsOwnRow(t *testing.T) {
 	}
 	if !stays.Is(SourceLDAP, "guid-admin") || len(stays.Identities) != 1 || stays.Source != SourceLDAP || stays.Subject != "guid-admin" ||
 		!slices.Equal(stays.Sites, []string{"NYC"}) || len(stays.TOTPKey) == 0 || stays.TOTPStep != 7 ||
-		stays.Mail != "Pat_Admin@example.com" || stays.SeenAt.IsZero() {
-		t.Errorf("the row after that sync: %+v, want only the Active Directory account, created with it, with the site, the second factor, the address as the directory wrote it and its last sign-in", stays)
+		stays.Mail != "Pat_Admin@example.com" || stays.Role != RoleAdministrator || stays.SeenAt.IsZero() {
+		t.Errorf("the row after that sync: %+v, want only the Active Directory account, created with it, with the site, the second factor, the address as the directory wrote it, the role that the directory lists and its last sign-in", stays)
 	}
 	left, err := s.UserBySubject(ctx, SourceOIDC, "oid-admin")
 	if err != nil {
