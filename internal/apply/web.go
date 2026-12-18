@@ -22,38 +22,37 @@ import (
 	"github.com/agentoranger/belvedere/internal/system"
 )
 
-// web applies the choices to the web server and, if offered reports a
-// certificate handed over with this request, installs it. On failure it
-// restores the previous state and returns the reason, worded for the page.
-func web(ctx context.Context, p Paths, data *os.Root, tools toolset, choices system.Web, offered bool, now time.Time) string {
+// taken validates an offered certificate and deletes its file from the
+// service's folder, whether or not it is accepted, so a key does not stay
+// there after the run that answers its request. offer is the file's text,
+// or unfit the reason it could not be read. It returns the certificate to
+// install, or why there is none, worded for the page.
+func taken(data *os.Root, offer []byte, unfit error, now time.Time) (*certs.Bundle, string) {
+	_ = data.Remove(filepath.Join(system.Folder, system.Offered))
+	if unfit == nil {
+		var bundle *certs.Bundle
+		if bundle, _, unfit = certs.Handed(offer, now); unfit == nil {
+			return bundle, ""
+		}
+	}
+	return nil, "Failed to apply the certificate: " + unfit.Error()
+}
+
+// web applies the choices to the web server and installs the certificate, if
+// there is one. On failure it restores the previous state and returns the
+// reason, worded for the page.
+func web(ctx context.Context, p Paths, tools toolset, choices system.Web, bundle *certs.Bundle) string {
 	config := filepath.Join(p.Web, configFile)
 	wanted := choices.Caddyfile()
-
-	// An offered certificate is read once and then deleted from the
-	// service's folder, whether or not it is accepted, so a key does not
-	// stay there after the run that answers its request.
-	var bundle *certs.Bundle
-	refused := ""
-	if offered {
-		offer, err := handed(data, system.Offered)
-		if err == nil {
-			bundle, _, err = certs.Handed(offer, now)
-		}
-		if err != nil {
-			refused = "Failed to apply the certificate: " + err.Error()
-		}
-		_ = data.Remove(filepath.Join(system.Folder, system.Offered))
-	}
-
 	live, _ := os.ReadFile(config)
 	have, _ := os.ReadFile(p.Options)
 	if string(live) == wanted && string(have) == options(p) && bundle == nil {
-		return refused
+		return ""
 	}
 	// An installation with the default choices already runs this text, as
 	// the file shipped with its release, so there is no reason to restart.
 	if live == nil && bundle == nil && wanted == system.Defaults().Web.Caddyfile() {
-		return refused
+		return ""
 	}
 
 	before := []saved{save(config, ""), save(p.Options, ""), save(filepath.Join(p.Web, hostFile), "")}
@@ -62,7 +61,7 @@ func web(ctx context.Context, p Paths, data *os.Root, tools toolset, choices sys
 	}
 	problem, down := change(ctx, p, tools, choices, bundle)
 	if problem == "" && down == nil {
-		return refused
+		return ""
 	}
 	for _, file := range before {
 		file.restore()

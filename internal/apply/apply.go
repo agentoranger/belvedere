@@ -30,6 +30,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/system"
 )
 
@@ -349,7 +350,11 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 	// result of an offer taken now would be written for that earlier
 	// request, and the run for the announcing request would find nothing
 	// wrong and report that.
-	offered := exists(data, system.Offered) && st.Serial != request.Serial && announced(data) != request.Serial+1
+	//
+	// The offer is read once, so what decides whether this run takes it is
+	// what is then parsed. Without the file, nothing is offered.
+	offer, unfit := handed(data, system.Offered)
+	offered := !errors.Is(unfit, fs.ErrNotExist) && st.Serial != request.Serial && system.Announced(offer) != request.Serial+1
 	if _, err := os.Stat(filepath.Join(p.Web, configFile)); !asked && !offered && err != nil {
 		// Nothing is requested and nothing was generated here, so no
 		// problem remains.
@@ -362,7 +367,14 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 	// A failed request is not retried every minute, which would restart the
 	// web server every minute. It waits for the next change.
 	if problem == "" && (offered || st.Problem == "" || st.Serial != request.Serial) {
-		problem = web(ctx, p, data, tools, request.Web, offered, now)
+		var bundle *certs.Bundle
+		refused := ""
+		if offered {
+			bundle, refused = taken(data, offer, unfit, now)
+		}
+		if problem = web(ctx, p, tools, request.Web, bundle); problem == "" {
+			problem = refused
+		}
 	}
 	if problem != "" || st.Serial != request.Serial || offered {
 		st.Problem = problem
@@ -467,18 +479,6 @@ func readRequest(data *os.Root) (request system.Request, asked bool, problem str
 // holds it.
 func lockFile(file *os.File) error {
 	return syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-}
-
-func exists(data *os.Root, name string) bool {
-	_, err := data.Lstat(filepath.Join(system.Folder, name))
-	return err == nil
-}
-
-// announced returns the serial of the request that announces the offered
-// certificate, or 0 for an offer that names none or cannot be read.
-func announced(data *os.Root) int64 {
-	offer, _ := handed(data, system.Offered)
-	return system.Announced(offer)
 }
 
 // handed reads a file from the hand-over folder inside the data directory.
