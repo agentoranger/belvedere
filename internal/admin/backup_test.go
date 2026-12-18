@@ -53,8 +53,8 @@ func with(form url.Values, changes ...string) url.Values {
 
 func (f *fixture) save(session map[string]string, form url.Values) {
 	f.t.Helper()
-	if w := f.request("POST", "/admin/backup", session, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Backup settings saved.`) {
-		f.t.Fatalf("saving the backup settings: status %d, want 200 with \"Backup settings saved.\"; body %s", w.Code, w.Body)
+	if w := f.request("POST", "/admin/backup", session, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Successfully saved the backup settings.`) {
+		f.t.Fatalf("saving the backup settings: status %d, want 200 with \"Successfully saved the backup settings.\"; body %s", w.Code, w.Body)
 	}
 }
 
@@ -308,8 +308,8 @@ func TestBackUpNow(t *testing.T) {
 	f.save(session, sshForm)
 
 	w := f.request("POST", "/admin/backup/run", session, url.Values{})
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Backup complete.`) {
-		t.Fatalf("POST /admin/backup/run: status %d, want 200 with \"Backup complete.\"; body %s", w.Code, w.Body)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Successfully completed the backup.`) {
+		t.Fatalf("POST /admin/backup/run: status %d, want 200 with \"Successfully completed the backup.\"; body %s", w.Code, w.Body)
 	}
 	page := f.backupPage(session)
 	for _, want := range []string{"<dd>Succeeded</dd>", "<code>kiosk@backup.example.com:backups/visitor/visitor-thursday.db</code>", "<dd>SSH</dd>", "Dec 10, 2026, 12:00:00 PM EST"} {
@@ -331,9 +331,9 @@ func TestBackUpNow(t *testing.T) {
 
 	f.copyFails = errors.New("exit status 255")
 	w = f.request("POST", "/admin/backup/run", session, url.Values{})
-	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "Backup failed.") ||
+	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "Failed to complete the backup.") ||
 		!strings.Contains(w.Body.String(), "Failed: scp: exit status 255: Connection refused") {
-		t.Errorf("backup with a failing copy: status %d, want 500 with \"Backup failed.\" and the scp error; body %s", w.Code, w.Body)
+		t.Errorf("backup with a failing copy: status %d, want 500 with \"Failed to complete the backup.\" and the scp error; body %s", w.Code, w.Body)
 	}
 	if list := f.alerts.List(); len(list) != 1 || list[0] != web.BackupFailed {
 		t.Errorf("alerts after a failed backup: %v, want only web.BackupFailed", list)
@@ -500,12 +500,12 @@ func TestRestoreFromFile(t *testing.T) {
 		code    int
 		want    string
 	}{
-		{"an empty confirmation", "", snapshot, 400, "Database not restored. Type visitor.example.com to confirm."},
-		{"another host name as the confirmation", "visitor.example.org", snapshot, 400, "Database not restored. Type visitor.example.com to confirm."},
-		{"a file that is not a database", host, bytes.Repeat([]byte("no database "), 500), 422, "Database not restored. The file is not an intact SQLite database"},
-		{"an empty file", host, nil, 422, "Database not restored. The file is not a Belvedere database"},
-		{"a snapshot whose append-only trigger was removed", host, noTrigger, 422, "Database not restored. The file&#39;s schema does not match: the trigger event_no_delete is missing."},
-		{"a file over the size limit", host, make([]byte, 2<<20), 413, "Database not restored. The file exceeds the maximum size of 64 MB."},
+		{"an empty confirmation", "", snapshot, 400, "Failed to restore the database: the confirmation does not match. Type visitor.example.com to confirm."},
+		{"another host name as the confirmation", "visitor.example.org", snapshot, 400, "Failed to restore the database: the confirmation does not match. Type visitor.example.com to confirm."},
+		{"a file that is not a database", host, bytes.Repeat([]byte("no database "), 500), 422, "Failed to restore the database: the file is not an intact SQLite database"},
+		{"an empty file", host, nil, 422, "Failed to restore the database: the file is not a Belvedere database"},
+		{"a snapshot whose append-only trigger was removed", host, noTrigger, 422, "Failed to restore the database: the schema of the file does not match (the trigger event_no_delete is missing)."},
+		{"a file over the size limit", host, make([]byte, 2<<20), 413, "Failed to restore the database: the file exceeds the maximum size of 64 MB."},
 	}
 	for _, tt := range refusals {
 		w := f.upload(session, tt.confirm, tt.file)
@@ -614,8 +614,8 @@ func TestReset(t *testing.T) {
 
 	for _, confirm := range []string{"", "yes", "visitor.example.org"} {
 		w := f.request("POST", "/admin/backup/reset", session, url.Values{"confirm": {confirm}})
-		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Database not reset. Type visitor.example.com to confirm.") {
-			t.Errorf("reset confirmed with %q: status %d, want 400 with \"Database not reset. Type visitor.example.com to confirm.\"; body %s", confirm, w.Code, w.Body)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Failed to reset the database: the confirmation does not match. Type visitor.example.com to confirm.") {
+			t.Errorf("reset confirmed with %q: status %d, want 400 with \"Failed to reset the database: the confirmation does not match. Type visitor.example.com to confirm.\"; body %s", confirm, w.Code, w.Body)
 		}
 	}
 	if left := f.staged(); len(left) != 0 || f.restarts != 0 {

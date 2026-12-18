@@ -25,7 +25,7 @@ func TestPagesShowWhyStoredSettingsDidNotLoad(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
-	const line = "The stored settings could not be loaded"
+	const line = "Failed to load the stored settings"
 	pages := []string{"/admin/notifications", "/admin/auditing"}
 	for _, path := range pages {
 		if page := f.request("GET", path, session, nil).Body.String(); strings.Contains(page, line) {
@@ -70,8 +70,8 @@ func TestPagesShowWhyStoredSettingsDidNotLoad(t *testing.T) {
 	}
 
 	wants := map[string]string{
-		"/admin/notifications": `<p class="problem">The stored settings could not be loaded: email: mail/settings.json: unexpected end of JSON input. No notifications are sent until this page is saved.</p>`,
-		"/admin/auditing":      `<p class="problem">The stored settings could not be loaded: audit: audit/settings.json: unexpected end of JSON input. Nothing is forwarded or written until this page is saved.</p>`,
+		"/admin/notifications": `<p class="problem">Failed to load the stored settings: email: mail/settings.json: unexpected end of JSON input. No notifications are sent until this page is saved.</p>`,
+		"/admin/auditing":      `<p class="problem">Failed to load the stored settings: audit: audit/settings.json: unexpected end of JSON input. Nothing is forwarded or written until this page is saved.</p>`,
 	}
 	for _, path := range pages {
 		if page := f.request("GET", path, session, nil).Body.String(); !strings.Contains(page, wants[path]) {
@@ -84,8 +84,8 @@ func TestPagesShowWhyStoredSettingsDidNotLoad(t *testing.T) {
 		t.Errorf("a rejected save of the Auditing page: status %d, body %s; want 400 and the line about the stored settings", w.Code, w.Body)
 	}
 	for _, path := range pages {
-		if w := f.request("POST", path, session, url.Values{}); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Settings saved.") || strings.Contains(w.Body.String(), line) {
-			t.Errorf("saving %s with everything disabled: status %d, body %s; want 200, \"Settings saved.\" and no line about the stored settings", path, w.Code, w.Body)
+		if w := f.request("POST", path, session, url.Values{}); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully saved the settings.") || strings.Contains(w.Body.String(), line) {
+			t.Errorf("saving %s with everything disabled: status %d, body %s; want 200, \"Successfully saved the settings.\" and no line about the stored settings", path, w.Code, w.Body)
 		}
 		if page := f.request("GET", path, session, nil).Body.String(); strings.Contains(page, line) {
 			t.Errorf("%s still says that stored settings could not be loaded after it was saved: %s", path, page)

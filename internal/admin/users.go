@@ -214,14 +214,14 @@ func (h *Handler) editUser(r *http.Request, self, u store.User) (problems, done 
 		default:
 			err := h.store.SetUserRole(ctx, u.ID, role)
 			if errors.Is(err, store.ErrLastAdministrator) {
-				problems = append(problems, u.Name+" was not changed. At least one enabled local Administrator is required.")
+				problems = append(problems, "Failed to change the role of "+u.Name+": at least one enabled local Administrator is required.")
 				break
 			}
 			if err != nil {
 				return nil, nil, err
 			}
 			web.Note(ctx, slog.String("role", role))
-			done = append(done, u.Name+" is now "+article(roleWords[role])+".")
+			done = append(done, "Successfully changed the role of "+u.Name+" to "+roleWords[role]+".")
 		}
 	}
 	// An Administrator enters the email address of a local account. The
@@ -235,7 +235,7 @@ func (h *Handler) editUser(r *http.Request, self, u store.User) (problems, done 
 				return nil, nil, err
 			}
 			web.Note(ctx, slog.Bool("mail", mail != ""))
-			done = append(done, "Email saved for "+u.Name+".")
+			done = append(done, "Successfully saved the email address of "+u.Name+".")
 		}
 	}
 	// A Host's row sends "host" with its sites. Without it, a row with no
@@ -258,7 +258,7 @@ func (h *Handler) editUser(r *http.Request, self, u store.User) (problems, done 
 		return nil, nil, err
 	}
 	web.Note(ctx, slog.String("sites", strings.Join(sites, " ")))
-	return problems, append(done, "Sites saved for "+u.Name+"."), nil
+	return problems, append(done, "Successfully saved the sites of "+u.Name+"."), nil
 }
 
 // createUser creates a local account.
@@ -304,7 +304,7 @@ func (h *Handler) createUser(w http.ResponseWriter, r *http.Request, user store.
 		h.fail(w, r, err)
 	default:
 		web.Note(r.Context(), slog.Int64("made_user", made.ID), slog.String("role", role))
-		h.usersAnswer(w, r, user, http.StatusOK, "Account "+signIn+" created. The password must be changed at first sign-in.", nil)
+		h.usersAnswer(w, r, user, http.StatusOK, "Successfully created the account "+signIn+". The password must be changed at the first sign-in.", nil)
 	}
 }
 
@@ -337,9 +337,9 @@ func (h *Handler) changeUser(w http.ResponseWriter, r *http.Request, user store.
 		// A single notice lists what was rejected, then what was changed.
 		switch {
 		case len(problems) > 0:
-			problem = strings.Join(append(problems, changes...), " ")
+			problem = strings.Join(append(problems, changes...), "\n")
 		case len(changes) > 0:
-			done = strings.Join(changes, " ")
+			done = strings.Join(changes, "\n")
 		default:
 			done = "No changes to save."
 		}
@@ -351,34 +351,35 @@ func (h *Handler) changeUser(w http.ResponseWriter, r *http.Request, user store.
 			// The Administrator's own session is kept; every other session
 			// of the account is ended.
 			err = h.store.SetUserPassword(ctx, id, stored, true, web.Cookie(r, sessionCookie))
-			done = "Password set for " + target.Name + ". The password must be changed at the next sign-in."
+			done = "Successfully set the password of " + target.Name + ". The password must be changed at the next sign-in."
 		}
 	case "factor-off":
 		err = h.store.SetUserTOTP(ctx, id, nil, 0)
-		done = "Two-factor authentication reset for " + target.Name + "."
+		done = "Successfully reset two-factor authentication for " + target.Name + "."
 	case "disable", "enable":
 		if action == "disable" && id == user.ID {
 			problem = "You cannot disable your own account."
 		} else {
 			err = h.store.SetUserDisabled(ctx, id, action == "disable")
-			done = target.Name + " " + action + "d."
+			done = "Successfully " + action + "d the account of " + target.Name + "."
 		}
 	case "unlink":
 		_, err = h.store.UnlinkUser(ctx, id, h.now())
-		done = "Entra ID account of " + target.Name + " unlinked. It is listed as a separate user with no sites assigned."
+		done = "Successfully unlinked the Entra ID account of " + target.Name + ". It is listed as a separate user with no sites assigned."
 	case "relink":
 		var linked bool
 		_, linked, err = h.store.RelinkUser(ctx, id)
 		web.Note(ctx, slog.Bool("linked", linked))
-		if done = "Accounts of " + target.Name + " linked."; !linked {
-			done = "No account in the other directory matches " + target.Name + ". A directory sync links the account when one matches."
+		done = "Successfully linked the accounts of " + target.Name + "."
+		if !linked {
+			problem = "Failed to link the accounts of " + target.Name + ": no account in the other directory matches. The next directory synchronization links the accounts if one matches."
 		}
 	default:
 		problem = "Unknown action."
 	}
 	switch {
 	case errors.Is(err, store.ErrLastAdministrator):
-		problem, err = "Not changed. At least one enabled local Administrator is required.", nil
+		problem, err = "Failed to change the account of "+target.Name+": at least one enabled local Administrator is required.", nil
 	case errors.Is(err, store.ErrNotLinked):
 		problem, err = target.Name+" has no account to "+action+".", nil
 	}
@@ -391,12 +392,4 @@ func (h *Handler) changeUser(w http.ResponseWriter, r *http.Request, user store.
 		return
 	}
 	h.usersAnswer(w, r, user, http.StatusOK, done, nil)
-}
-
-// article prefixes a role with "a" or "an".
-func article(role string) string {
-	if strings.HasPrefix(role, "A") {
-		return "an " + role
-	}
-	return "a " + role
 }

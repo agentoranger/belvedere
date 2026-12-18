@@ -500,7 +500,7 @@ func TestFailingEmailBlocksLaterNotificationsUntilFixed(t *testing.T) {
 	}
 	// The log has the server's reply code and never its text, which can
 	// contain the recipient.
-	if logs := f.logs.String(); !has(logs, `"msg":"a notification could not be sent, and none is sent until the problem is fixed"`, `"mail_error":"The SMTP server did not accept the message (451)"`) ||
+	if logs := f.logs.String(); !has(logs, `"msg":"a notification could not be sent, and none is sent until the problem is fixed"`, `"mail_error":"the SMTP server did not accept the message (451)"`) ||
 		strings.Contains(logs, "Try again later") {
 		t.Errorf("the log of a failing delivery lacks the failure entry or contains the server's reply text: %s", logs)
 	}

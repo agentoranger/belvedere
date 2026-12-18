@@ -337,7 +337,9 @@ p.note,
    over the corner of the window, not inside the page, so it is visible
    wherever the page is scrolled to and moves nothing when it appears. It
    hides itself after 15 seconds, and the timer pauses while the pointer
-   rests on it. A message that must stay is shown inside the page. */
+   rests on it. A message that must stay is shown inside the page. A notice
+   that reports several things has a line for each, and is wide enough
+   that a line breaks only in a window too narrow for it. */
 .problem:empty,
 .ok:empty {
   display: none;
@@ -349,8 +351,9 @@ body > .ok {
   inset-block-start: .8rem;
   inset-inline-end: clamp(1rem, 3vw, 2.4rem);
   z-index: 1;
-  max-inline-size: min(40rem, calc(100vw - 2rem));
+  max-inline-size: min(48rem, calc(100vw - 2rem));
   box-shadow: var(--shadow);
+  white-space: pre-line;
   animation: said 0s 15s forwards;
 
   &:hover {

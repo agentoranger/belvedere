@@ -275,7 +275,7 @@ func New(o Options) (*Service, error) {
 	}
 	if err != nil {
 		s.settings, s.unread = unset, true
-		s.last = Result{At: time.Now(), Error: "The stored backup settings could not be read, so no backup is scheduled: " + err.Error()}
+		s.last = Result{At: time.Now(), Error: "The stored backup settings could not be loaded, so no backup is scheduled: " + err.Error()}
 	} else if s.read(lastFile, &s.last) != nil {
 		// The last result is informational only. If it cannot be read, the
 		// service treats it as if no backup had been attempted.

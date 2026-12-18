@@ -558,7 +558,7 @@ func TestRunStartsWithUnreadableRecord(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatalf("run returned an error at shutdown: %v", err)
 	}
-	for _, want := range []string{`"msg":"the visit log failed verification at startup"`, "Unable to read the visit log to the end", `"msg":"serving"`} {
+	for _, want := range []string{`"msg":"the visit log failed verification at startup"`, "Failed to read the visit log to the end", `"msg":"serving"`} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("the log does not contain %s:\n%s", want, logs)
 		}

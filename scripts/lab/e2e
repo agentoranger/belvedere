@@ -452,8 +452,8 @@ story_day() {
     in_kiosk "su -s /bin/sh visitor -c 'cd /var/lib/visitor/system && $offer'"
     in_kiosk "for try in \$(seq 20); do [ -e /var/lib/visitor/system/offer.pem ] || [ -L /var/lib/visitor/system/offer.pem ] || exit 0; sleep 1; done; exit 1" ||
       no "the root job did not remove the offered file from the data directory ($offer)"
-    in_kiosk "for try in \$(seq 20); do grep -q 'Certificate rejected' /var/lib/visitor-update/system.json 2>/dev/null && exit 0; sleep 1; done; exit 1" ||
-      no "the root job's result does not say 'Certificate rejected' ($offer)"
+    in_kiosk "for try in \$(seq 20); do grep -q 'Failed to apply the certificate' /var/lib/visitor-update/system.json 2>/dev/null && exit 0; sleep 1; done; exit 1" ||
+      no "the root job's result does not say 'Failed to apply the certificate' ($offer)"
   done
   [ "$(in_kiosk 'sha256sum </etc/visitor/tls/cert.pem; sha256sum </etc/visitor/tls/key.pem')" = "$certificate_before" ] ||
     no 'the web server certificate or key changed after the rejected offers'

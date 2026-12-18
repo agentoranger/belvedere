@@ -103,9 +103,9 @@ func (h *Handler) saveSite(w http.ResponseWriter, r *http.Request, user store.Us
 		return
 	}
 	changed(r, "site "+code)
-	said := "Site " + code + " added."
+	said := "Successfully added site " + code + "."
 	if known {
-		said = "Site " + code + " saved."
+		said = "Successfully saved site " + code + "."
 	}
 	h.showSites(w, r, user, http.StatusOK, said, nil)
 }
@@ -123,6 +123,6 @@ func (h *Handler) removeSite(w http.ResponseWriter, r *http.Request, user store.
 		h.fail(w, r, err)
 	default:
 		changed(r, "site "+code+" removed")
-		h.showSites(w, r, user, http.StatusOK, "Site "+code+" removed. Its visits remain in the visit log.", nil)
+		h.showSites(w, r, user, http.StatusOK, "Successfully removed site "+code+". Its visits remain in the visit log.", nil)
 	}
 }

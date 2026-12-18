@@ -499,7 +499,7 @@ func (l *Live) DismissSetup(ctx context.Context) error {
 func (l *Live) SaveTheme(ctx context.Context, theme web.Theme) error {
 	theme.Light, theme.Dark = upper(theme.Light), upper(theme.Dark)
 	if err := theme.Valid(); err != nil {
-		return Problem("Theme not saved: " + strings.ReplaceAll(err.Error(), "\n", "; ") + ".")
+		return Problem("Failed to save the theme: " + strings.ReplaceAll(err.Error(), "\n", "; ") + ".")
 	}
 	return l.change(ctx, func() error {
 		return l.store.PutSettings(ctx, map[string]string{keyTheme: theme.Stored(l.Get().Mode)})
@@ -510,7 +510,7 @@ func (l *Live) SaveTheme(ctx context.Context, theme web.Theme) error {
 // unchanged.
 func (l *Live) SaveMode(ctx context.Context, mode string) error {
 	if err := web.ValidMode(mode); err != nil {
-		return Problem("Theme not saved: " + err.Error() + ".")
+		return Problem(err.Error() + ".")
 	}
 	return l.change(ctx, func() error {
 		return l.store.PutSettings(ctx, map[string]string{keyTheme: l.Get().Theme.Stored(mode)})

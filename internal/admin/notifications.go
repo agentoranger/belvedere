@@ -89,7 +89,7 @@ func (h *Handler) saveNotifications(w http.ResponseWriter, r *http.Request, user
 	changed(r, "notifications")
 	// Wake the notifier, which starts from the record's current position.
 	h.told()
-	done := "Settings saved."
+	done := "Successfully saved the settings."
 	if h.mail.On() {
 		done += " Send a test email to verify delivery."
 	}
@@ -114,13 +114,13 @@ func (h *Handler) testNotifications(w http.ResponseWriter, r *http.Request, user
 		// Delivery has just worked, so the alert is cleared for at least
 		// the next minute.
 		h.alerts.Set(web.MailFailed, false)
-		h.reply(w, r, http.StatusOK, "notifications", user, page, "Test email sent to "+page.To+". If it does not arrive, check the junk email folder.")
+		h.reply(w, r, http.StatusOK, "notifications", user, page, "Successfully sent a test email to "+page.To+". If it does not arrive, check the junk email folder.")
 	case errors.Is(err, email.ErrOff):
 		h.reject(w, r, "notifications", user, page, "Email is disabled. Select a delivery method and save.")
 	case isFailure && failed.Recipient:
-		h.reply(w, r, http.StatusBadRequest, "notifications", user, page, failed.Words)
+		h.reply(w, r, http.StatusBadRequest, "notifications", user, page, "Failed to send the test email: "+failed.Words)
 	case isFailure:
-		h.reply(w, r, http.StatusBadGateway, "notifications", user, page, failed.Words)
+		h.reply(w, r, http.StatusBadGateway, "notifications", user, page, "Failed to send the test email: "+failed.Words)
 	default:
 		h.fail(w, r, err)
 	}
@@ -178,16 +178,16 @@ func (h *Handler) testTeams(w http.ResponseWriter, r *http.Request, user store.U
 	switch {
 	case err == nil:
 		h.alerts.Set(web.TeamsFailed, false)
-		h.reply(w, r, http.StatusOK, "notifications", user, page, "Test notification sent. Check Activity in Teams.")
+		h.reply(w, r, http.StatusOK, "notifications", user, page, "Successfully sent a test notification. Check Activity in Teams.")
 	case isRefused && refused.Status == http.StatusForbidden:
 		h.reply(w, r, http.StatusBadRequest, "notifications", user, page,
-			"Teams rejected the notification. The Teams app is not installed for this account. An app setup policy can take several hours to apply.")
+			"Failed to send the test notification: the Teams app is not installed for this account. An app setup policy can take several hours to apply.")
 	case isRefused && refused.Status == http.StatusNotFound:
-		h.reply(w, r, http.StatusBadRequest, "notifications", user, page, "Teams rejected the notification. This account was not found in Teams.")
+		h.reply(w, r, http.StatusBadRequest, "notifications", user, page, "Failed to send the test notification: this account was not found in Teams.")
 	case isRefused:
-		h.reply(w, r, http.StatusBadGateway, "notifications", user, page, "Microsoft Graph rejected the notification ("+refused.Code+").")
+		h.reply(w, r, http.StatusBadGateway, "notifications", user, page, "Failed to send the test notification: Microsoft Graph returned "+refused.Code+".")
 	case errors.Is(err, m365.ErrUnavailable):
-		h.reply(w, r, http.StatusBadGateway, "notifications", user, page, "Microsoft did not respond. The test notification was not sent.")
+		h.reply(w, r, http.StatusBadGateway, "notifications", user, page, "Failed to send the test notification: Microsoft did not respond.")
 	default:
 		h.fail(w, r, err)
 	}

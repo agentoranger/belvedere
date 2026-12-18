@@ -269,7 +269,7 @@ func (s *Service) Save(settings Settings, password string) error {
 	// Microsoft 365 delivery requires a configured registration.
 	if settings.Way == Graph {
 		if _, _, ready := s.m365.Registration(); !ready {
-			return Problem("The Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page before selecting Microsoft 365 delivery.")
+			return Problem("The Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page.")
 		}
 	}
 	switch {
@@ -382,12 +382,12 @@ func (s *Service) Send(ctx context.Context, to string, letter Letter) error {
 	}
 	address, ok := visit.Email(to)
 	if !ok {
-		return &Failure{Recipient: true, Words: "Invalid email address."}
+		return &Failure{Recipient: true, Words: "the email address is invalid."}
 	}
 	if !ascii(address) {
 		// Such an address fails this message only, as an address that a
 		// server rejects does, and no server is asked.
-		return &Failure{Recipient: true, Words: "Recipient address" + international}
+		return &Failure{Recipient: true, Words: "the recipient address" + international}
 	}
 	message, err := s.compose(settings.From, address, letter)
 	if err != nil {

@@ -66,7 +66,7 @@ func (h *Handler) sourcesData(settings auth.Settings) sourcesPage {
 	}
 	page.Authorities, page.Untrusted = h.authorities(settings.LDAP.CA)
 	if err := h.sources.Fault(); err != nil {
-		page.Fault = "The saved settings were rejected at startup, and both directories are disabled."
+		page.Fault = "The stored settings were rejected at startup, and both directories are disabled."
 		// A setting that fails its check has a message for the page. Any
 		// other reason, such as a file that does not parse, is in the log.
 		if problem, ok := wordsOf[auth.Problem](err); ok {
@@ -137,25 +137,26 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 	// A source that did not respond makes the response an error, although
 	// the settings are saved.
 	page := h.sourcesData(h.sources.Settings())
-	code, said := http.StatusOK, []string{"Settings saved."}
+	code, said := http.StatusOK, []string{"Successfully saved the settings."}
 	if page.OIDC.On {
 		// The directory sync below calls Microsoft Graph. Reach tests what
 		// a sign-in uses.
 		if err := h.sources.Reach(ctx); err != nil {
 			web.Note(ctx, slog.String("entra_id_error", err.Error()))
-			code, said = http.StatusBadGateway, append(said, "Entra ID did not respond. Microsoft sign-in is unavailable.")
+			code, said = http.StatusBadGateway, append(said, "Failed to connect to Entra ID: Microsoft did not respond. Microsoft sign-in is unavailable.")
 		}
 	}
 	found, answered := h.directorySaid(ctx)
 	if !answered {
 		code = http.StatusBadGateway
 	}
-	h.reply(w, r, code, "sources", user, page, strings.Join(append(said, found...), " "))
+	h.reply(w, r, code, "sources", user, page, strings.Join(append(said, found...), "\n"))
 }
 
 // directorySaid runs the directory sync now, as the daily directory sync
-// does, and returns its results as text for a page. The second result
-// reports whether every directory responded.
+// does, and returns its results as text for a page, each of which the
+// notice shows on a line of its own. The second result reports whether
+// every directory responded.
 func (h *Handler) directorySaid(ctx context.Context) ([]string, bool) {
 	read, err := h.ReadDirectory(ctx)
 	var said []string
@@ -167,21 +168,21 @@ func (h *Handler) directorySaid(ctx context.Context) ([]string, bool) {
 	}
 	if read.Joined > 0 {
 		web.Note(ctx, slog.Int("joined_users", read.Joined))
-		said = append(said, fmt.Sprintf("Accounts linked across directories: %d.", read.Joined))
+		said = append(said, "Successfully linked "+counted(read.Joined, "account")+" across directories.")
 	}
 	if read.Unlinked > 0 {
 		web.Note(ctx, slog.Int("unlinked_users", read.Unlinked))
-		said = append(said, fmt.Sprintf("Accounts unlinked by security identifier: %d.", read.Unlinked))
+		said = append(said, "Successfully unlinked "+counted(read.Unlinked, "account")+" with different security identifiers.")
 	}
 	if len(read.Suggested) > 0 {
 		groups := make([]string, len(read.Suggested))
 		for i, site := range read.Suggested {
 			groups[i] = fmt.Sprintf("%s %d", site.Site, site.People)
 		}
-		said = append(said, "Suggestion group members: "+strings.Join(groups, ", ")+".")
+		said = append(said, "Successfully synchronized suggestion group members: "+strings.Join(groups, ", ")+".")
 	}
 	for _, server := range slices.Sorted(maps.Keys(read.Silent)) {
-		said = append(said, "Server "+server+" failed: "+whyNot(read.Silent[server]))
+		said = append(said, "Failed to connect to server "+server+": "+whyNot(read.Silent[server]))
 	}
 	return said, err == nil
 }
@@ -197,42 +198,38 @@ func (h *Handler) syncDirectory(w http.ResponseWriter, r *http.Request) (int, st
 	web.Note(r.Context(), slog.String("sources", "sync"))
 	said, answered := h.directorySaid(r.Context())
 	if !answered {
-		return http.StatusBadGateway, strings.Join(said, " ")
+		return http.StatusBadGateway, strings.Join(said, "\n")
 	}
-	return http.StatusOK, strings.Join(said, " ")
+	return http.StatusOK, strings.Join(said, "\n")
 }
 
 // words returns the result of one directory's sync as text for the page.
 // A group that was not read is named as the Authentication page labels its
 // field. The directory's own error message is in the log.
 func (s SourceRead) words() string {
-	found := "under the Base DN"
-	if s.Source == store.SourceOIDC {
-		found = "in the groups"
-	}
 	group := "group"
 	if fault, ok := errors.AsType[*groupFault](s.Err); ok {
 		group = fault.group
 	}
 	switch {
 	case errors.Is(s.Err, errTogether):
-		return fmt.Sprintf("Connected to %s. The %s have more than %d members combined and were not synchronized; the previous list is kept.", s.Label, group, store.MaxSuggested)
+		return fmt.Sprintf("Failed to synchronize the %s from %s: the groups have more than %s members combined. The previous list is kept.", group, s.Label, thousands(store.MaxSuggested))
 	case errors.Is(s.Err, auth.ErrTooMany):
-		return fmt.Sprintf("Connected to %s. The %s has more than %d members and was not synchronized; the previous list is kept.", s.Label, group, auth.MaxPeople)
+		return fmt.Sprintf("Failed to synchronize the %s from %s: the group has more than %s members. The previous list is kept.", group, s.Label, thousands(auth.MaxPeople))
 	case errors.Is(s.Err, auth.ErrNoGroup):
-		return fmt.Sprintf("Connected to %s. The %s does not exist and was not synchronized; the previous list is kept.", s.Label, group)
+		return fmt.Sprintf("Failed to synchronize the %s from %s: the group does not exist. The previous list is kept.", group, s.Label)
 	case s.Err != nil && s.Source == store.SourceOIDC:
-		return "Entra ID synchronization failed: " + whyNotMicrosoft(s.Err)
+		return "Failed to synchronize from Entra ID: " + whyNotMicrosoft(s.Err)
 	case errors.Is(s.Err, auth.ErrSearch):
 		// The server accepted the connection and the bind account, so
 		// sign-in is not known to be affected.
-		return "Active Directory synchronization failed: the server did not complete the search for the " + group + "."
+		return "Failed to synchronize from Active Directory: the server did not complete the search for the " + group + "."
 	case s.Err != nil:
-		return "Active Directory sign-in is unavailable: " + whyNot(s.Err)
+		return "Failed to connect to Active Directory: " + whyNot(s.Err)
 	case s.HostGroup:
-		return fmt.Sprintf("Connected to %s. Found %s: Administrators %d, Hosts %d.", s.Label, found, s.Administrators, s.Hosts)
+		return fmt.Sprintf("Successfully synchronized %s and %s from %s.", counted(s.Administrators, "administrator"), counted(s.Hosts, "host"), s.Label)
 	}
-	return fmt.Sprintf("Connected to %s. Found %s: Administrators %d.", s.Label, found, s.Administrators)
+	return fmt.Sprintf("Successfully synchronized %s from %s.", counted(s.Administrators, "administrator"), s.Label)
 }
 
 // whyNot explains why the directory, or one of its servers, did not
@@ -252,7 +249,7 @@ func whyNotMicrosoft(err error) string {
 	refused, isRefused := errors.AsType[*m365.Refused](err)
 	switch {
 	case errors.Is(err, auth.ErrOff):
-		return "the app registration is not configured on the Microsoft 365 page."
+		return "the Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page."
 	case isRefused && refused.Status == http.StatusForbidden:
 		return "the app registration is missing a permission. See the Microsoft 365 page."
 	case isRefused:

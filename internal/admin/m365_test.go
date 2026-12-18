@@ -63,15 +63,15 @@ func TestM365SetupOnNewInstallation(t *testing.T) {
 	if w := f.request("GET", "/admin/m365/certificate.cer", session, nil); w.Code != http.StatusNotFound {
 		t.Errorf("GET /admin/m365/certificate.cer before a certificate was generated: status %d, want 404", w.Code)
 	}
-	if w := f.request("POST", "/admin/m365/check", session, url.Values{}); w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "The app registration is not configured. A directory (tenant) ID") {
-		t.Errorf("connection test without a registration: status %d, want 502 with \"The app registration is not configured. A directory (tenant) ID\"; body %s", w.Code, w.Body)
+	if w := f.request("POST", "/admin/m365/check", session, url.Values{}); w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "Failed to connect to Microsoft 365: the app registration is incomplete. A directory (tenant) ID") {
+		t.Errorf("connection test without a registration: status %d, want 502 with \"Failed to connect to Microsoft 365: the app registration is incomplete. A directory (tenant) ID\"; body %s", w.Code, w.Body)
 	}
 	// Without a registration Entra ID cannot be reached: it cannot be turned
 	// on, and the sign-in page does not offer it.
 	entra := url.Values{"oidc_on": {"on"}, "oidc_admins": {adminGroup}, "oidc_hosts": {hostGroup}}
 	w := f.request("POST", "/admin/sources", session, entra)
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "The app registration is not configured. Configure it on the Microsoft 365 page") || !strings.Contains(w.Body.String(), `Configure the app registration on the <a href="/admin/m365">Microsoft 365</a> page first.`) {
-		t.Errorf("enabling Entra ID without a registration: status %d, want 400 with \"The app registration is not configured. Configure it on the Microsoft 365 page\"; body %s", w.Code, w.Body)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "The Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page") || !strings.Contains(w.Body.String(), `Configure the app registration on the <a href="/admin/m365">Microsoft 365</a> page first.`) {
+		t.Errorf("enabling Entra ID without a registration: status %d, want 400 with \"The Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page\"; body %s", w.Code, w.Body)
 	}
 	if page := f.request("GET", "/admin/login", nil, nil).Body.String(); strings.Contains(page, "Microsoft") {
 		t.Error("the sign-in page offers Microsoft sign-in although no registration is configured")
@@ -108,8 +108,8 @@ func TestM365SetupOnNewInstallation(t *testing.T) {
 	// is sent to Microsoft, because the service has no credential to
 	// authenticate with.
 	w = f.request("POST", "/admin/m365", session, good())
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Settings saved.</p>`) || f.asked() != 0 {
-		t.Fatalf("saving the registration: status %d, %d token requests to Microsoft, want 200 with \"Settings saved.\" and 0 requests; body %s", w.Code, f.asked(), w.Body)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Successfully saved the settings.</p>`) || f.asked() != 0 {
+		t.Fatalf("saving the registration: status %d, %d token requests to Microsoft, want 200 with \"Successfully saved the settings.\" and 0 requests; body %s", w.Code, f.asked(), w.Body)
 	}
 	want := m365.Settings{Cloud: m365.Other, Tenant: tenantID, ClientID: clientID, Login: f.provider.Login(), Graph: f.provider.Graph()}
 	if stored := f.m365.Settings(); stored != want {
@@ -123,9 +123,9 @@ func TestM365SetupOnNewInstallation(t *testing.T) {
 	// app registration, Microsoft rejects it, and the connection test
 	// reports that.
 	w = f.request("POST", "/admin/m365/certificate", session, url.Values{})
-	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, "Certificate generated. Download it, upload it to the app registration, then test the connection.") ||
+	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, "Successfully generated the certificate. Download it, upload it to the app registration, then test the connection.") ||
 		!strings.Contains(body, "SHA-256 Fingerprint") || !strings.Contains(body, `href="/admin/m365/certificate.cer"`) || !strings.Contains(body, "<span>Generate new certificate</span>") {
-		t.Fatalf("generating the certificate: status %d, want 200 with \"Certificate generated. Download it, upload it to the app registration, then test the connection.\", the fingerprint and the download link; body %s", w.Code, body)
+		t.Fatalf("generating the certificate: status %d, want 200 with \"Successfully generated the certificate. Download it, upload it to the app registration, then test the connection.\", the fingerprint and the download link; body %s", w.Code, body)
 	}
 	key, err := os.ReadFile(filepath.Join(f.dir, "m365", "credential.pem"))
 	if info, statErr := os.Stat(filepath.Join(f.dir, "m365", "credential.pem")); err != nil || statErr != nil || !bytes.Contains(key, []byte("PRIVATE KEY")) ||
@@ -133,8 +133,8 @@ func TestM365SetupOnNewInstallation(t *testing.T) {
 		t.Errorf("the key file m365/credential.pem: file info %v, read error %v, stat error %v, want a private key that only its owner can read", info, err, statErr)
 	}
 	w = f.request("POST", "/admin/m365/check", session, url.Values{})
-	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), `role="alert">Connection failed: the certificate is not registered for this application.`) {
-		t.Errorf("connection test before the certificate was uploaded to the app registration: status %d, want 502 with \"Connection failed: the certificate is not registered for this application.\"; body %s", w.Code, w.Body)
+	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), `role="alert">Failed to connect to Microsoft 365: the certificate is not registered for this application.`) {
+		t.Errorf("connection test before the certificate was uploaded to the app registration: status %d, want 502 with \"Failed to connect to Microsoft 365: the certificate is not registered for this application.\"; body %s", w.Code, w.Body)
 	}
 	// The download contains the certificate and never the private key.
 	w = f.request("GET", "/admin/m365/certificate.cer", session, nil)
@@ -148,15 +148,15 @@ func TestM365SetupOnNewInstallation(t *testing.T) {
 	}
 	f.registers(certificate)
 	w = f.request("POST", "/admin/m365/check", session, url.Values{})
-	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, `role="status">Connection succeeded. The certificate was accepted.`) ||
+	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, `role="status">Successfully connected to Microsoft 365. The certificate was accepted.`) ||
 		strings.Count(body, "<td>Granted, not in use</td>") != 2 || !strings.Contains(body, "Last verified:") {
-		t.Fatalf("connection test after the certificate was uploaded to the app registration: status %d, want 200 with \"Connection succeeded. The certificate was accepted.\" and 2 permissions as \"Granted, not in use\"; body %s", w.Code, body)
+		t.Fatalf("connection test after the certificate was uploaded to the app registration: status %d, want 200 with \"Successfully connected to Microsoft 365. The certificate was accepted.\" and 2 permissions as \"Granted, not in use\"; body %s", w.Code, body)
 	}
 
 	// Entra ID can now be turned on, and its users can sign in.
 	w = f.request("POST", "/admin/sources", session, entra)
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Settings saved. Connected to Entra ID. Found in the groups: Administrators 1, Hosts 0.") {
-		t.Fatalf("enabling Entra ID: status %d, want 200 with \"Settings saved. Connected to Entra ID. Found in the groups: Administrators 1, Hosts 0.\"; body %s", w.Code, w.Body)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully saved the settings.\nSuccessfully synchronized 1 administrator and 0 hosts from Entra ID.") {
+		t.Fatalf("enabling Entra ID: status %d, want 200 with \"Successfully saved the settings.\nSuccessfully synchronized 1 administrator and 0 hosts from Entra ID.\"; body %s", w.Code, w.Body)
 	}
 	if page := f.request("GET", "/admin/login", nil, nil).Body.String(); !strings.Contains(page, "Microsoft") {
 		t.Error("the sign-in page does not offer Microsoft sign-in after Entra ID was enabled")
@@ -259,16 +259,16 @@ func TestM365PageComparesGrantedPermissions(t *testing.T) {
 	}
 	const another = "7e57ab1e-0000-4000-8000-0000000000ff"
 	w := f.request("POST", "/admin/m365", session, form(another, clientID))
-	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), `role="alert">Settings saved. Connection failed (invalid_request). Verify the cloud, the directory (tenant) ID, and the application (client) ID.`) ||
+	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), `role="alert">Successfully saved the settings.`+"\n"+`Failed to connect to Microsoft 365: Microsoft returned invalid_request. Verify the cloud, the directory (tenant) ID, and the application (client) ID.`) ||
 		f.m365.Settings().Tenant != another {
-		t.Errorf("saving another tenant's ID: status %d, want 502 with \"Settings saved. Connection failed (invalid_request).\" and the tenant ID saved; body %s", w.Code, w.Body)
+		t.Errorf("saving another tenant's ID: status %d, want 502 with \"Failed to connect to Microsoft 365: Microsoft returned invalid_request.\" and the tenant ID saved; body %s", w.Code, w.Body)
 	}
 	if w := f.request("GET", "/admin/login/oidc", nil, nil); w.Code != http.StatusServiceUnavailable {
 		t.Errorf("GET /admin/login/oidc with a tenant ID that Microsoft rejects: status %d, want 503", w.Code)
 	}
 	w = f.request("POST", "/admin/m365", session, form(tenantID, another))
-	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "Settings saved. Connection failed: the certificate is not registered for this application.") {
-		t.Errorf("saving another application's ID: status %d, want 502 with \"Settings saved. Connection failed: the certificate is not registered for this application.\"; body %s", w.Code, w.Body)
+	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "Successfully saved the settings.\nFailed to connect to Microsoft 365: the certificate is not registered for this application.") {
+		t.Errorf("saving another application's ID: status %d, want 502 with \"Failed to connect to Microsoft 365: the certificate is not registered for this application.\"; body %s", w.Code, w.Body)
 	}
 	// The permissions from the last token belong to the old registration,
 	// so the page no longer shows them.
@@ -276,16 +276,16 @@ func TestM365PageComparesGrantedPermissions(t *testing.T) {
 		t.Errorf("the page still shows the permissions granted to the previous registration, or lacks \"Not verified since the service started.\": %s", w.Body)
 	}
 	w = f.request("POST", "/admin/m365", session, form(tenantID, clientID))
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Settings saved. Connection succeeded. The certificate was accepted.`) || strings.Count(w.Body.String(), "<td>Granted</td>") != 2 {
-		t.Errorf("saving the correct registration again: status %d, want 200 with \"Settings saved. Connection succeeded. The certificate was accepted.\" and 2 permissions Granted; body %s", w.Code, w.Body)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Successfully saved the settings.`+"\n"+`Successfully connected to Microsoft 365. The certificate was accepted.`) || strings.Count(w.Body.String(), "<td>Granted</td>") != 2 {
+		t.Errorf("saving the correct registration again: status %d, want 200 with \"Successfully connected to Microsoft 365. The certificate was accepted.\" and 2 permissions Granted; body %s", w.Code, w.Body)
 	}
 	f.signIn()
 
 	// The page reports a tenant that does not respond, and no setting is
 	// lost.
 	f.idp.Close()
-	if code, body := check(); code != http.StatusBadGateway || !strings.Contains(body, "Connection failed: Microsoft did not respond.") {
-		t.Errorf("connection test while Microsoft does not respond: status %d, want 502 with \"Connection failed: Microsoft did not respond.\"; body %s", code, body)
+	if code, body := check(); code != http.StatusBadGateway || !strings.Contains(body, "Failed to connect to Microsoft 365: Microsoft did not respond.") {
+		t.Errorf("connection test while Microsoft does not respond: status %d, want 502 with \"Failed to connect to Microsoft 365: Microsoft did not respond.\"; body %s", code, body)
 	}
 	if stored := f.m365.Settings(); stored.Tenant != tenantID || !f.sources.Registered() {
 		t.Errorf("the registration after a connection test without a response: %+v, want the tenant ID kept and the registration still configured", stored)
@@ -317,8 +317,8 @@ func TestCertificateRenewalSwitchesAfterFirstToken(t *testing.T) {
 	inUse, _ := f.m365.Certificates()
 
 	code, body := post("/admin/m365/certificate")
-	if code != http.StatusOK || !strings.Contains(body, "Certificate generated.") || !strings.Contains(body, waits) || !strings.Contains(body, "<span>Discard pending certificate</span>") {
-		t.Fatalf("generating the pending certificate: status %d, want 200 with \"Certificate generated.\", the pending certificate and the discard action; body %s", code, body)
+	if code != http.StatusOK || !strings.Contains(body, "Successfully generated the certificate.") || !strings.Contains(body, waits) || !strings.Contains(body, "<span>Discard pending certificate</span>") {
+		t.Fatalf("generating the pending certificate: status %d, want 200 with \"Successfully generated the certificate.\", the pending certificate and the discard action; body %s", code, body)
 	}
 	// The download is now the pending certificate, to be uploaded. Until
 	// then, the current certificate is used for connection tests and
@@ -327,8 +327,8 @@ func TestCertificateRenewalSwitchesAfterFirstToken(t *testing.T) {
 	if bytes.Equal(next, first) {
 		t.Fatal("the download is still the certificate in use, want the pending certificate")
 	}
-	if code, body := post("/admin/m365/check"); code != http.StatusOK || !strings.Contains(body, "Connection succeeded. The certificate was accepted.") || !strings.Contains(body, waits) {
-		t.Errorf("connection test before the pending certificate is uploaded to the app registration: status %d, want 200 with \"Connection succeeded. The certificate was accepted.\" and the certificate still pending; body %s", code, body)
+	if code, body := post("/admin/m365/check"); code != http.StatusOK || !strings.Contains(body, "Successfully connected to Microsoft 365. The certificate was accepted.") || !strings.Contains(body, waits) {
+		t.Errorf("connection test before the pending certificate is uploaded to the app registration: status %d, want 200 with \"Successfully connected to Microsoft 365. The certificate was accepted.\" and the certificate still pending; body %s", code, body)
 	}
 	f.signIn()
 	if now, waiting := f.m365.Certificates(); !now.Equal(inUse) || waiting == nil {
@@ -337,8 +337,8 @@ func TestCertificateRenewalSwitchesAfterFirstToken(t *testing.T) {
 
 	// Discarding the pending certificate deletes it and its key, and the
 	// download is the current certificate again.
-	if code, body := post("/admin/m365/certificate/remove"); code != http.StatusOK || !strings.Contains(body, "Pending certificate discarded.") || strings.Contains(body, waits) {
-		t.Errorf("discarding the pending certificate: status %d, want 200 with \"Pending certificate discarded.\" and no pending certificate on the page; body %s", code, body)
+	if code, body := post("/admin/m365/certificate/remove"); code != http.StatusOK || !strings.Contains(body, "Successfully discarded the pending certificate.") || strings.Contains(body, waits) {
+		t.Errorf("discarding the pending certificate: status %d, want 200 with \"Successfully discarded the pending certificate.\" and no pending certificate on the page; body %s", code, body)
 	}
 	if _, err := os.Stat(filepath.Join(f.dir, "m365", "next.pem")); !os.IsNotExist(err) || !bytes.Equal(download(), first) {
 		t.Errorf("after the discard, m365/next.pem still exists (Stat error %v), or the download is not the certificate in use", err)
@@ -356,8 +356,8 @@ func TestCertificateRenewalSwitchesAfterFirstToken(t *testing.T) {
 	}
 	next = download()
 	f.registers(first, next)
-	if code, body := post("/admin/m365/check"); code != http.StatusOK || !strings.Contains(body, "Connection succeeded. The certificate was accepted.") || strings.Contains(body, waits) {
-		t.Errorf("connection test after the pending certificate was uploaded to the app registration: status %d, want 200 with \"Connection succeeded. The certificate was accepted.\" and no pending certificate; body %s", code, body)
+	if code, body := post("/admin/m365/check"); code != http.StatusOK || !strings.Contains(body, "Successfully connected to Microsoft 365. The certificate was accepted.") || strings.Contains(body, waits) {
+		t.Errorf("connection test after the pending certificate was uploaded to the app registration: status %d, want 200 with \"Successfully connected to Microsoft 365. The certificate was accepted.\" and no pending certificate; body %s", code, body)
 	}
 	now, waiting := f.m365.Certificates()
 	if now.Equal(inUse) || waiting != nil || !bytes.Equal(download(), next) {
@@ -486,8 +486,8 @@ func TestM365PageWhenTokenDoesNotListPermissions(t *testing.T) {
 	}
 	w = f.request("POST", "/admin/m365/check", session, url.Values{})
 	body := w.Body.String()
-	if w.Code != http.StatusOK || !strings.Contains(body, "Connection succeeded.") || !strings.Contains(body, "Last verified:") || !strings.Contains(body, unlisted) {
-		t.Errorf("connection test with a token that does not list the permissions: status %d, body %s; want 200, \"Connection succeeded.\", \"Last verified:\" and the notice %q", w.Code, body, unlisted)
+	if w.Code != http.StatusOK || !strings.Contains(body, "Successfully connected to Microsoft 365.") || !strings.Contains(body, "Last verified:") || !strings.Contains(body, unlisted) {
+		t.Errorf("connection test with a token that does not list the permissions: status %d, body %s; want 200, \"Successfully connected to Microsoft 365.\", \"Last verified:\" and the notice %q", w.Code, body, unlisted)
 	}
 	if strings.Count(body, "<td>Required</td>") != 2 || strings.Contains(body, `class="tag off">Missing</span>`) || strings.Contains(body, "<td>Granted") {
 		t.Errorf("the permissions after a token that does not list them: want 2 as Required, none as Missing and none as Granted; body %s", body)

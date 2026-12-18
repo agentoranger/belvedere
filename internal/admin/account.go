@@ -168,7 +168,7 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 			if stored, err = h.passwords.Hash(password); err == nil {
 				err = h.store.SetUserPassword(ctx, user.ID, stored, false, web.Cookie(r, sessionCookie))
 			}
-			done = "Password changed. All other sessions were signed out."
+			done = "Successfully changed the password. All other sessions were signed out."
 		}
 	// An account that must still change its password is not offered a
 	// second factor, so it cannot enable one either. Enabling one requires
@@ -178,16 +178,16 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 		var step int64
 		var ok bool
 		if key, err = auth.ParseKey(r.PostFormValue("key")); err != nil {
-			key, err, problem = nil, nil, "The form has expired. Use the key shown on this page."
+			key, err, problem = nil, nil, "The form has expired. Use the key displayed on this page."
 		} else if !allowed() {
 			problem = tooMany
 		} else if problem, err = h.confirm(r, user); problem != "" || err != nil {
 			// Report the problem as returned, and keep the key on the page.
 		} else if step, ok = auth.Verify(key, r.PostFormValue("code"), h.now(), 0); !ok {
-			problem = "Incorrect verification code. Enter the code currently shown in the app."
+			problem = "Incorrect verification code. Enter the code currently displayed in the app."
 		} else {
 			err = h.store.SetUserTOTP(ctx, user.ID, key, step)
-			done = "Two-factor authentication enabled. A verification code is required at each sign-in."
+			done = "Successfully enabled two-factor authentication. A verification code is required at each sign-in."
 		}
 	case action == "factor-off" && len(user.TOTPKey) != 0 && !allowed():
 		problem = tooMany
@@ -200,10 +200,10 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 			problem = "Incorrect verification code."
 		default:
 			err = h.store.SetUserTOTP(ctx, user.ID, nil, 0)
-			done = "Two-factor authentication disabled."
+			done = "Successfully disabled two-factor authentication."
 		}
 	default:
-		problem = "That action is not available for this account."
+		problem = "This action is not available for this account."
 	}
 	if err != nil {
 		h.fail(w, r, err)

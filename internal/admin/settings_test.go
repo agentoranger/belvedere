@@ -45,8 +45,8 @@ func TestSites(t *testing.T) {
 
 	// A site code is accepted in any letter case and stored in uppercase.
 	code, body := post("/admin/sites", url.Values{"code": {" lax "}, "name": {"  Los   Angeles "}, "zone": {"America/Los_Angeles"}})
-	if code != http.StatusOK || !strings.Contains(body, "Site LAX added.") {
-		t.Errorf("adding the site LAX: status %d, body %s; want 200 and \"Site LAX added.\"", code, body)
+	if code != http.StatusOK || !strings.Contains(body, "Successfully added site LAX.") {
+		t.Errorf("adding the site LAX: status %d, body %s; want 200 and \"Successfully added site LAX.\"", code, body)
 	}
 	if site, ok := f.settings.Get().Site("LAX"); !ok || site.Name != "Los Angeles" || site.Zone.String() != "America/Los_Angeles" || site.Label() != "Los Angeles (LAX)" {
 		t.Errorf("the added site LAX: %+v; want the name \"Los Angeles\", the zone America/Los_Angeles and the label \"Los Angeles (LAX)\"", site)
@@ -92,8 +92,8 @@ func TestSites(t *testing.T) {
 	// Editing an existing site saves its new name and time zone, and the
 	// site keeps its position in the list.
 	code, body = post("/admin/sites", url.Values{"code": {"NYC"}, "name": {"New York"}, "zone": {"America/Detroit"}})
-	if code != http.StatusOK || !strings.Contains(body, "Site NYC saved.") {
-		t.Errorf("editing the site NYC: status %d, body %s; want 200 and \"Site NYC saved.\"", code, body)
+	if code != http.StatusOK || !strings.Contains(body, "Successfully saved site NYC.") {
+		t.Errorf("editing the site NYC: status %d, body %s; want 200 and \"Successfully saved site NYC.\"", code, body)
 	}
 	if first := f.settings.Get().Sites[0]; first.Code != "NYC" || first.Name != "New York" || first.Zone.String() != "America/Detroit" {
 		t.Errorf("the first site after the edit: %+v; want NYC with the name \"New York\" and the zone America/Detroit", first)
@@ -107,8 +107,8 @@ func TestSites(t *testing.T) {
 		t.Errorf("removing a site that has a registered kiosk: status %d, body %s; want 409 and \"Site NYC has a registered kiosk and cannot be removed.\"", code, body)
 	}
 	code, body = post("/admin/sites/STL/remove", nil)
-	if code != http.StatusOK || !strings.Contains(body, "Site STL removed.") || strings.Contains(body, "<strong>STL</strong>") {
-		t.Errorf("removing the site STL: status %d, body %s; want 200, \"Site STL removed.\" and no <strong>STL</strong> in the list", code, body)
+	if code != http.StatusOK || !strings.Contains(body, "Successfully removed site STL.") || strings.Contains(body, "<strong>STL</strong>") {
+		t.Errorf("removing the site STL: status %d, body %s; want 200, \"Successfully removed site STL.\" and no <strong>STL</strong> in the list", code, body)
 	}
 	if _, ok := f.settings.Get().Site("STL"); ok {
 		t.Error("the removed site STL is still in the settings")
@@ -139,9 +139,9 @@ func TestSettings(t *testing.T) {
 
 	w := f.request("POST", "/admin/settings", session, url.Values{"organization": {" Example   Aerospace "}, "address": {"https://desk.example.com/"}, "retention": {"90"}})
 	body := w.Body.String()
-	if w.Code != http.StatusOK || !strings.Contains(body, "Settings saved.") || !strings.Contains(body, "<title>Settings - Example Aerospace</title>") ||
+	if w.Code != http.StatusOK || !strings.Contains(body, "Successfully saved the settings.") || !strings.Contains(body, "<title>Settings - Example Aerospace</title>") ||
 		!strings.Contains(body, "<small>Example Aerospace</small>") {
-		t.Errorf("saving the settings: status %d; want 200, \"Settings saved.\" and the organization name in the page title and the header", w.Code)
+		t.Errorf("saving the settings: status %d; want 200, \"Successfully saved the settings.\" and the organization name in the page title and the header", w.Code)
 	}
 	now := f.settings.Get()
 	if now.Organization != "Example Aerospace" || now.Address.String() != "https://desk.example.com" || now.RetentionDays() != 90 || now.Callback() != "https://desk.example.com/admin/callback" {
@@ -220,8 +220,8 @@ func TestAppearance(t *testing.T) {
 	// uses it.
 	w := f.request("POST", "/admin/appearance", session, url.Values{"preset": {"Violet"}})
 	body := w.Body.String()
-	if w.Code != http.StatusOK || !strings.Contains(body, "Theme saved.") || !strings.Contains(body, `value="Violet" class="on"`) {
-		t.Errorf("selecting the preset theme Violet: status %d; want 200, \"Theme saved.\" and the Violet button pressed", w.Code)
+	if w.Code != http.StatusOK || !strings.Contains(body, "Successfully saved the theme.") || !strings.Contains(body, `value="Violet" class="on"`) {
+		t.Errorf("selecting the preset theme Violet: status %d; want 200, \"Successfully saved the theme.\" and the Violet button pressed", w.Code)
 	}
 	now := f.settings.Get()
 	if now.Theme != web.Presets[3].Theme || now.Look == look || !strings.Contains(body, `href="/look/`+now.Look+`/admin.css"`) {
@@ -416,8 +416,8 @@ func TestSetupChecklistDismissal(t *testing.T) {
 	if page := f.request("GET", "/admin/", session, nil).Body.String(); !strings.Contains(page, "Setup Checklist") {
 		t.Fatal("the home page lacks the Setup Checklist before an Administrator dismissed it")
 	}
-	if w := f.request("POST", "/admin/setup/dismiss", session, nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Setup checklist dismissed.`) {
-		t.Fatalf("dismissing the checklist as an Administrator: status %d; want 200 and the status \"Setup checklist dismissed.\"", w.Code)
+	if w := f.request("POST", "/admin/setup/dismiss", session, nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Successfully dismissed the setup checklist.`) {
+		t.Fatalf("dismissing the checklist as an Administrator: status %d; want 200 and the status \"Successfully dismissed the setup checklist.\"", w.Code)
 	}
 	page := f.request("GET", "/admin/", session, nil).Body.String()
 	if strings.Contains(page, "Setup Checklist") {

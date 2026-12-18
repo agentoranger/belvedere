@@ -136,7 +136,7 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 	// accepted only from a browser that opened this page under one of its
 	// names.
 	if clean.Restrict && !slices.Contains(clean.Names, hostOf(r)) {
-		refuse("Settings not saved. This page was opened as " + hostOf(r) + ", which is not a listed hostname. Add " +
+		refuse("Failed to save the settings: this page was opened as " + hostOf(r) + ", which is not a listed hostname. Add " +
 			hostOf(r) + " to the list, or open this page under a listed hostname.")
 		return
 	}
@@ -150,7 +150,7 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 		return
 	}
 	changed(r, "web server")
-	said := "Settings saved. The web server restarts within one minute. " +
+	said := "Successfully saved the settings. The web server restarts within one minute. " +
 		"If it fails to start, the previous settings are restored."
 	if leaf, _ := h.system.Served(); leaf != nil && clean.Restrict {
 		var bare []string
@@ -160,7 +160,7 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 			}
 		}
 		if len(bare) > 0 {
-			said += " The certificate does not cover " + strings.Join(bare, ", ") + ". Browsers display a security warning for these hostnames."
+			said += "\nThe certificate does not cover " + strings.Join(bare, ", ") + ". Browsers display a security warning for these hostnames."
 		}
 	}
 	h.reply(w, r, http.StatusOK, "web", user, h.webData(r, clean), said)
@@ -236,8 +236,8 @@ func (h *Handler) offer(w http.ResponseWriter, r *http.Request, user store.User,
 		return false
 	}
 	changed(r, "certificate "+certs.Describe(bundle.Leaf, bundle.Chain).Fingerprint)
-	said := append([]string{what, "The web server restarts within one minute."}, notes...)
-	h.reply(w, r, http.StatusOK, "certificate", user, h.certificateData(r), strings.Join(said, " "))
+	said := append([]string{what + " The web server restarts within one minute."}, notes...)
+	h.reply(w, r, http.StatusOK, "certificate", user, h.certificateData(r), strings.Join(said, "\n"))
 	return true
 }
 
@@ -251,7 +251,7 @@ func (h *Handler) uploadCertificate(w http.ResponseWriter, r *http.Request, user
 	}
 	form, err := newUpload(r)
 	if err != nil {
-		refuse(http.StatusBadRequest, "Unable to read the upload. Try again.")
+		refuse(http.StatusBadRequest, "Failed to read the upload. Try again.")
 		return
 	}
 	var files [][]byte
@@ -272,7 +272,7 @@ func (h *Handler) uploadCertificate(w http.ResponseWriter, r *http.Request, user
 			continue
 		}
 		if len(files) == maxCertificateFiles {
-			refuse(http.StatusRequestEntityTooLarge, fmt.Sprintf("Import at most %d files at a time.", maxCertificateFiles))
+			refuse(http.StatusRequestEntityTooLarge, fmt.Sprintf("A maximum of %d files can be imported at a time.", maxCertificateFiles))
 			return
 		}
 		files = append(files, body)
@@ -283,13 +283,13 @@ func (h *Handler) uploadCertificate(w http.ResponseWriter, r *http.Request, user
 	}
 	// The password is used exactly as typed, including spaces.
 	bundle, notes, err := certs.Parse(files, form.fields["password"], h.here())
-	what := "Certificate imported."
+	what := "Successfully imported the certificate."
 	// A certificate without a key is the response to the pending request.
 	paired := false
 	if errors.Is(err, certs.ErrNoKey) {
 		if _, key, ok := h.system.Pending(); ok {
 			bundle, notes, err = certs.Pair(files, key, h.here())
-			what, paired = "Certificate imported and paired with the CSR's private key.", true
+			what, paired = "Successfully imported the certificate and paired it with the private key of the CSR.", true
 		}
 	}
 	if problem, ok := wordsOf[certs.Problem](err); ok {
@@ -325,7 +325,7 @@ func (h *Handler) selfSign(w http.ResponseWriter, r *http.Request, user store.Us
 		h.fail(w, r, err)
 		return
 	}
-	h.offer(w, r, user, bundle, nil, "Self-signed certificate generated.")
+	h.offer(w, r, user, bundle, nil, "Successfully generated a self-signed certificate.")
 }
 
 // requestCertificate generates a private key, which stays on this server,
@@ -348,7 +348,7 @@ func (h *Handler) requestCertificate(w http.ResponseWriter, r *http.Request, use
 		return
 	}
 	changed(r, "certificate request")
-	h.reply(w, r, http.StatusOK, "certificate", user, h.certificateData(r), "CSR generated. Its private key is stored locally.")
+	h.reply(w, r, http.StatusOK, "certificate", user, h.certificateData(r), "Successfully generated the CSR. Its private key is stored locally.")
 }
 
 func (h *Handler) dropRequest(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -357,7 +357,7 @@ func (h *Handler) dropRequest(w http.ResponseWriter, r *http.Request, user store
 		return
 	}
 	changed(r, "certificate request dropped")
-	h.reply(w, r, http.StatusOK, "certificate", user, h.certificateData(r), "CSR and private key discarded.")
+	h.reply(w, r, http.StatusOK, "certificate", user, h.certificateData(r), "Successfully discarded the CSR and its private key.")
 }
 
 // downloadRequest serves the signing request as a file, for a CA's form
@@ -504,9 +504,9 @@ func (h *Handler) saveUpdates(w http.ResponseWriter, r *http.Request, user store
 		return
 	}
 	changed(r, "update schedule")
-	said := "Schedule saved."
+	said := "Successfully saved the schedule."
 	if !wanted.Automatic {
-		said = "Automatic updates disabled. No updates are installed, including security updates, until Update now is selected."
+		said = "Successfully disabled automatic updates. No updates are installed, including security updates, until Update now is selected."
 	}
 	h.reply(w, r, http.StatusOK, "updates", user, h.updatesData(h.system.Request().Updates), said)
 }
@@ -517,11 +517,11 @@ func (h *Handler) saveUpdates(w http.ResponseWriter, r *http.Request, user store
 // progress, a second is not requested, because it would only start after
 // the first one finished.
 func (h *Handler) updateNow(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.startRun(w, r, user, h.system.UpdateNow, "update now", "Update started. Progress is displayed on this page.")
+	h.startRun(w, r, user, h.system.UpdateNow, "update now", "Successfully started the update. Progress is displayed on this page.")
 }
 
 func (h *Handler) checkForUpdates(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.startRun(w, r, user, h.system.CheckNow, "check for updates", "Update check started. Progress is displayed on this page.")
+	h.startRun(w, r, user, h.system.CheckNow, "check for updates", "Successfully started the update check. Progress is displayed on this page.")
 }
 
 func (h *Handler) startRun(w http.ResponseWriter, r *http.Request, user store.User, ask func() error, what, said string) {
@@ -595,7 +595,7 @@ func (h *Handler) saveDatabase(w http.ResponseWriter, r *http.Request, user stor
 		return
 	}
 	changed(r, "database tuning")
-	h.showDatabase(w, r, user, http.StatusOK, "Settings saved. Changes take effect when the service restarts.", nil)
+	h.showDatabase(w, r, user, http.StatusOK, "Successfully saved the settings. Changes take effect when the service restarts.", nil)
 }
 
 func (h *Handler) maintainDatabase(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -608,7 +608,13 @@ func (h *Handler) maintainDatabase(w http.ResponseWriter, r *http.Request, user 
 		// the same way that a failed backup is a failure of its
 		// destination.
 		web.Note(r.Context(), slog.String("database", action), slog.String("found", found))
-		h.showDatabase(w, r, user, http.StatusInternalServerError, "Integrity check failed.", func(p *databasePage) { p.Damage = found })
+		h.showDatabase(w, r, user, http.StatusInternalServerError, "The integrity check failed. Details are displayed on this page.", func(p *databasePage) { p.Damage = found })
+	case errors.Is(err, store.ErrHeldUp):
+		// The task ran and a reader kept it from finishing. Nothing is
+		// wrong with the database, and the same task finishes it later.
+		const heldUp = "Failed to complete the checkpoint: the write-ahead log was in use. Try again."
+		declined(r, heldUp)
+		h.showDatabase(w, r, user, http.StatusConflict, heldUp, nil)
 	case errors.Is(err, store.ErrNotFound):
 		declined(r, "Unknown action.")
 		h.showDatabase(w, r, user, http.StatusBadRequest, "Unknown action.", nil)

@@ -19,7 +19,7 @@ const IDLE = {
   about: 60_000, expected: 60_000, agreement: 300_000, checkout: 60_000, done: 10_000,
 };
 const POLL = 30_000; // interval between polls of /healthz
-const TRY_AGAIN = 'That did not go through. Please try again.';
+const TRY_AGAIN = 'The request could not be completed. Please try again.';
 const UNDO = 5_000; // how long the Done screen offers Undo
 const PATIENCE = 10_000; // request timeout
 const STALE = 3_600_000; // page age after which the page reloads itself
@@ -30,9 +30,9 @@ const FIELDS = {
   name: 'Your name',
   company: 'The company',
   email: 'The email address',
-  host: 'The name of who you are visiting',
+  host: 'The name of the person you are visiting',
   purpose: 'The purpose',
-  us_person: 'The US person question:',
+  us_person: 'An answer to the US person question',
 };
 
 const loaded = Date.now();
@@ -154,7 +154,7 @@ async function renewAgreement() {
   if (visit) visit.fields.nda = Number(page.nda);
   if (current === 'agreement') {
     watchEndOfText();
-    say('This agreement was just updated. Please read it again.');
+    say('The agreement has been updated. Please read it again.');
   }
   return true;
 }
@@ -327,7 +327,7 @@ async function fillIn(guest) {
     if (result.data.answered) proceed();
     else show('about');
   } else if (result.data?.error === 'not_expected') {
-    show('about', 'That name is no longer on the list. Please fill in the form.');
+    show('about', 'This name is no longer on the list. Please complete the form.');
   } else {
     problem(result);
   }
@@ -353,8 +353,9 @@ undo.addEventListener('click', async () => {
   undo.hidden = true;
   const result = await call('POST', `/api/visits/${checkedOut}/checkout/undo`);
   if (current !== 'done') return;
-  $('#done-title').textContent = result.ok ? 'Undone.' : 'It was too late to undo.';
-  $('#done-text').textContent = result.ok ? 'Nobody was checked out.' : 'The check-out stands.';
+  $('#done-title').textContent = result.ok ? 'Check-out undone.' : 'Unable to undo the check-out.';
+  $('#done-text').textContent = result.ok
+    ? 'No guest was checked out.' : 'The guest remains checked out.';
   arm();
 });
 

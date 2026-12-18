@@ -58,17 +58,17 @@ func (s *Service) viaGraph(ctx context.Context, settings Settings, message []byt
 	refused, isRefused := errors.AsType[*m365.Refused](err)
 	switch {
 	case errors.Is(err, m365.ErrNotSetUp):
-		return &Failure{Words: "The Microsoft 365 app registration is not configured.", cause: err}
+		return &Failure{Words: "the Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page.", cause: err}
 	case isRefused && refused.Status == http.StatusForbidden:
 		return &Failure{cause: err, Words: "Microsoft Graph denied sending as " + settings.From + ". The app registration requires the Exchange Online application role Application Mail.Send for this mailbox. A new role assignment can take up to two hours to apply."}
 	case isRefused && refused.Status == http.StatusNotFound:
-		return &Failure{cause: err, Words: "Mailbox " + settings.From + " was not found in the tenant."}
+		return &Failure{cause: err, Words: "mailbox " + settings.From + " was not found in the tenant."}
 	case isRefused && (refused.Status == http.StatusBadRequest || refused.Status == http.StatusRequestEntityTooLarge || refused.Status == http.StatusUnprocessableEntity):
 		// The message or its recipient was rejected: the next message may
 		// be accepted.
 		return &Failure{Recipient: true, code: refused.Status, cause: err, Words: "Microsoft Graph rejected the message (" + refused.Code + ")."}
 	case isRefused:
-		return &Failure{cause: err, Words: "Microsoft Graph failed to send the message (" + refused.Code + ")."}
+		return &Failure{cause: err, Words: "Microsoft Graph returned " + refused.Code + "."}
 	}
 	return &Failure{Words: "Microsoft did not respond.", cause: err}
 }
@@ -116,16 +116,16 @@ func (s *Service) viaSMTP(ctx context.Context, settings Settings, to string, mes
 			// usual fault is that it has expired since, and the reason
 			// says so in words for a page.
 			if problem, ok := errors.AsType[Problem](err); ok {
-				return &Failure{Words: "The saved CA certificate is invalid. " + string(problem)}
+				return &Failure{Words: "the stored CA certificate is invalid. " + string(problem)}
 			}
-			return &Failure{Words: "The saved CA certificate is invalid. Save the Notifications page again.", cause: err}
+			return &Failure{Words: "the stored CA certificate is invalid. Save the Notifications page again.", cause: err}
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, patience)
 	defer cancel()
 	dialed, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(settings.Host, strconv.Itoa(settings.Port)))
 	if err != nil {
-		return &Failure{Words: "The SMTP server did not respond.", cause: err}
+		return &Failure{Words: "the SMTP server did not respond.", cause: err}
 	}
 	defer dialed.Close()
 	// A service shutdown ends the session immediately by closing the dialed
@@ -141,7 +141,7 @@ func (s *Service) viaSMTP(ctx context.Context, settings Settings, to string, mes
 		if conn.over {
 			// Whichever step was reading when the limit was reached, this
 			// is why it failed.
-			return &Failure{Words: "The SMTP server sent more than 64 KB in one session."}
+			return &Failure{Words: "the SMTP server sent more than 64 KB in one session."}
 		}
 		return err
 	}
@@ -155,9 +155,9 @@ func (s *Service) session(ctx context.Context, conn net.Conn, secure *tls.Config
 	// untrusted builds the Failure for a failed TLS handshake.
 	untrusted := func(err error) *Failure {
 		if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
-			return &Failure{cause: err, Words: "The SMTP server's certificate was rejected. It must match the hostname and be issued by the configured CA certificate or, if none is configured, by a CA the system trusts."}
+			return &Failure{cause: err, Words: "the certificate of the SMTP server was rejected. It must match the hostname and be issued by the configured CA certificate or, if none is configured, by a CA the system trusts."}
 		}
-		return &Failure{cause: err, Words: "The SMTP server returned an unexpected response for this encryption setting."}
+		return &Failure{cause: err, Words: "the SMTP server returned an unexpected response for this encryption setting."}
 	}
 	if settings.Security == TLS {
 		wrapped := tls.Client(conn, secure)
@@ -168,18 +168,18 @@ func (s *Service) session(ctx context.Context, conn net.Conn, secure *tls.Config
 	}
 	client, err := smtp.NewClient(conn, settings.Host)
 	if err != nil {
-		return &Failure{cause: err, Words: "The SMTP server returned an unexpected response for this encryption setting."}
+		return &Failure{cause: err, Words: "the SMTP server returned an unexpected response for this encryption setting."}
 	}
 	defer client.Close()
 	// The EHLO name is the domain of the From address.
 	if err := client.Hello(settings.From[strings.LastIndexByte(settings.From, '@')+1:]); err != nil {
-		return answered("The SMTP server rejected the greeting.", err)
+		return answered("the SMTP server rejected the greeting.", err)
 	}
 	if settings.Security == StartTLS {
 		// If the server does not offer STARTTLS, nothing more is sent: a
 		// message configured for encryption is never sent without it.
 		if offered, _ := client.Extension("STARTTLS"); !offered {
-			return &Failure{Words: "The SMTP server does not support STARTTLS."}
+			return &Failure{Words: "the SMTP server does not support STARTTLS."}
 		}
 		if err := client.StartTLS(secure); err != nil {
 			return untrusted(err)
@@ -187,24 +187,24 @@ func (s *Service) session(ctx context.Context, conn net.Conn, secure *tls.Config
 	}
 	if settings.User != "" {
 		if err := client.Auth(smtp.PlainAuth("", settings.User, s.secret(), settings.Host)); err != nil {
-			return answered("The SMTP server rejected the credentials.", err)
+			return answered("the SMTP server rejected the credentials.", err)
 		}
 	}
 	if err := client.Mail(settings.From); err != nil {
-		return answered("The SMTP server rejected the sender.", err)
+		return answered("the SMTP server rejected the sender.", err)
 	}
 	if err := client.Rcpt(to); err != nil {
-		return refusal("The SMTP server rejected the recipient.", "The SMTP server did not accept the recipient.", err)
+		return refusal("the SMTP server rejected the recipient.", "the SMTP server did not accept the recipient.", err)
 	}
 	body, err := client.Data()
 	if err != nil {
-		return refusal("The SMTP server rejected the message.", "The SMTP server did not accept the message.", err)
+		return refusal("the SMTP server rejected the message.", "the SMTP server did not accept the message.", err)
 	}
 	if _, err := body.Write(message); err != nil {
-		return &Failure{cause: err, Words: "The connection to the SMTP server closed before the message was sent."}
+		return &Failure{cause: err, Words: "the connection to the SMTP server closed before the message was sent."}
 	}
 	if err := body.Close(); err != nil {
-		return refusal("The SMTP server rejected the message.", "The SMTP server did not accept the message.", err)
+		return refusal("the SMTP server rejected the message.", "the SMTP server did not accept the message.", err)
 	}
 	// The server has accepted the message, so the result of QUIT does not
 	// matter.

@@ -235,6 +235,10 @@ func (s *Store) checkpoint(ctx context.Context) (heldUp bool, err error) {
 	return false, nil
 }
 
+// ErrHeldUp reports that a checkpoint did not empty the write-ahead log,
+// because a reader was still using it.
+var ErrHeldUp = errors.New("the write-ahead log was in use")
+
 // Maintain runs one maintenance task and returns a message that describes
 // the result.
 func (s *Store) Maintain(ctx context.Context, action string) (string, error) {
@@ -245,14 +249,14 @@ func (s *Store) Maintain(ctx context.Context, action string) (string, error) {
 			return "", err
 		}
 		if heldUp {
-			return "Checkpoint incomplete: the write-ahead log was in use. Try again.", nil
+			return "", ErrHeldUp
 		}
-		return "Checkpoint complete.", nil
+		return "Successfully completed the checkpoint.", nil
 	case Optimize:
 		if _, err := s.write.ExecContext(ctx, "PRAGMA optimize"); err != nil {
 			return "", err
 		}
-		return "Optimization complete.", nil
+		return "Successfully optimized the database.", nil
 	case Check:
 		// Run on the read pool, so that a check-in does not wait for the
 		// check.
@@ -262,7 +266,7 @@ func (s *Store) Maintain(ctx context.Context, action string) (string, error) {
 			return "", err
 		}
 		if len(found) == 1 && found[0] == "ok" {
-			return "Integrity check passed.", nil
+			return "Successfully completed the integrity check. No problems were found.", nil
 		}
 		return "", Refused("Integrity check failed: " + strings.Join(found, "; ") + ". Restore the most recent backup that passes verification.")
 	case Compact:
@@ -279,13 +283,13 @@ func (s *Store) Maintain(ctx context.Context, action string) (string, error) {
 		}
 		if heldUp {
 			// The rebuilt pages are still in the log, so the file has not shrunk yet.
-			return "Database compacted. The write-ahead log was in use: run Checkpoint to finish.", nil
+			return "Successfully compacted the database. The write-ahead log was in use. Run Checkpoint to finish.", nil
 		}
 		after, err := s.Database(ctx)
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("Database compacted: %d KB before, %d KB after.", before.Size/1024, after.Size/1024), nil
+		return fmt.Sprintf("Successfully compacted the database from %d KB to %d KB.", before.Size/1024, after.Size/1024), nil
 	}
 	return "", errors.Join(ErrNotFound, errors.New("unknown maintenance task"))
 }

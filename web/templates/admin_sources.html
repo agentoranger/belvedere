@@ -45,7 +45,7 @@
       <option value="plain"{{if .LDAP.Plain}} selected{{end}}>LDAP (port 389, unencrypted)</option>
     </select>
   </label>
-  {{if .LDAP.Plain}}<p class="problem">Not encrypted. Passwords are transmitted in plain text.</p>{{end}}
+  {{if .LDAP.Plain}}<p class="problem">Not encrypted. Passwords are sent in plain text.</p>{{end}}
   <label>Port (optional) <input name="ldap_port" value="{{.Port}}" inputmode="numeric" maxlength="5" autocomplete="off"></label>
   <p class="note">Default: 636 for LDAPS, 389 for LDAP.</p>
   <label>CA certificate (PEM)

@@ -119,7 +119,7 @@ func (h *Handler) saveBackup(w http.ResponseWriter, r *http.Request, user store.
 		h.fail(w, r, err)
 	default:
 		changed(r, "backup settings")
-		h.reply(w, r, http.StatusOK, "backup", user, h.backupData(r), "Backup settings saved.")
+		h.reply(w, r, http.StatusOK, "backup", user, h.backupData(r), "Successfully saved the backup settings.")
 	}
 }
 
@@ -131,12 +131,12 @@ func (h *Handler) runBackup(w http.ResponseWriter, r *http.Request, user store.U
 	h.alerts.Set(web.BackupFailed, h.backup.Failed())
 	switch {
 	case errors.Is(err, backup.ErrRunning):
-		h.reply(w, r, http.StatusConflict, "backup", user, h.backupData(r), "A backup is already running.")
+		h.reply(w, r, http.StatusConflict, "backup", user, h.backupData(r), "A backup is already in progress.")
 	case err != nil:
 		web.Note(r.Context(), slog.String("error", err.Error()))
-		h.reply(w, r, http.StatusInternalServerError, "backup", user, h.backupData(r), "Backup failed. Details are shown under Last Backup.")
+		h.reply(w, r, http.StatusInternalServerError, "backup", user, h.backupData(r), "Failed to complete the backup. Details are displayed under Last Backup.")
 	default:
-		h.reply(w, r, http.StatusOK, "backup", user, h.backupData(r), "Backup complete.")
+		h.reply(w, r, http.StatusOK, "backup", user, h.backupData(r), "Successfully completed the backup.")
 	}
 }
 
@@ -178,7 +178,7 @@ func (h *Handler) restore(w http.ResponseWriter, r *http.Request, user store.Use
 	bePatient(w)
 	form, err := newUpload(r)
 	if err != nil {
-		h.reject(w, r, "backup", user, h.backupData(r), "Unable to read the upload. Try again.")
+		h.reject(w, r, "backup", user, h.backupData(r), "Failed to read the upload. Try again.")
 		return
 	}
 	// The form sends the confirmation before the file, so the file is read
@@ -192,7 +192,7 @@ func (h *Handler) restore(w http.ResponseWriter, r *http.Request, user store.Use
 		declined(r, problem)
 		h.reply(w, r, code, "backup", user, h.backupData(r), problem)
 	case !h.confirmed(r, form.fields["confirm"]):
-		h.reject(w, r, "backup", user, h.backupData(r), "Database not restored. Type "+h.hostName(r)+" to confirm.")
+		h.reject(w, r, "backup", user, h.backupData(r), "Failed to restore the database: the confirmation does not match. Type "+h.hostName(r)+" to confirm.")
 	default:
 		h.replaced(w, r, user, "restore", h.store.StageRestore(r.Context(), file, user.Name, h.now()))
 	}
@@ -202,7 +202,7 @@ func (h *Handler) restore(w http.ResponseWriter, r *http.Request, user store.Use
 // kiosks. It exists to clear test data before going live.
 func (h *Handler) reset(w http.ResponseWriter, r *http.Request, user store.User) {
 	if !h.confirmed(r, r.PostFormValue("confirm")) {
-		h.reject(w, r, "backup", user, h.backupData(r), "Database not reset. Type "+h.hostName(r)+" to confirm.")
+		h.reject(w, r, "backup", user, h.backupData(r), "Failed to reset the database: the confirmation does not match. Type "+h.hostName(r)+" to confirm.")
 		return
 	}
 	h.replaced(w, r, user, "reset", h.store.StageReset(r.Context(), user.Name, h.now()))
@@ -217,11 +217,11 @@ func (h *Handler) replaced(w http.ResponseWriter, r *http.Request, user store.Us
 	var tooLarge *http.MaxBytesError
 	switch {
 	case errors.As(err, &refused):
-		problem := "Database not restored. " + string(refused)
+		problem := "Failed to restore the database: " + string(refused)
 		declined(r, problem)
 		h.reply(w, r, http.StatusUnprocessableEntity, "backup", user, h.backupData(r), problem)
 	case errors.As(err, &tooLarge):
-		problem := "Database not restored. The file exceeds the maximum size of 64 MB."
+		problem := "Failed to restore the database: the file exceeds the maximum size of 64 MB."
 		declined(r, problem)
 		h.reply(w, r, http.StatusRequestEntityTooLarge, "backup", user, h.backupData(r), problem)
 	case errors.Is(err, store.ErrPending):

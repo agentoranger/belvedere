@@ -70,7 +70,7 @@ func (f Form) Normalize() (Detail, error) {
 		return Detail{}, err
 	}
 	if f.USPerson == nil {
-		return Detail{}, &FieldError{"us_person", "an answer is needed"}
+		return Detail{}, &FieldError{"us_person", "is required"}
 	}
 	d.USPerson = *f.USPerson
 	return d, nil

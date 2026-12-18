@@ -173,15 +173,15 @@ func (h *Handler) registrationSaid(r *http.Request) (string, bool) {
 	}
 	switch {
 	case err == nil:
-		return "Connection succeeded. The certificate was accepted.", true
+		return "Successfully connected to Microsoft 365. The certificate was accepted.", true
 	case errors.Is(err, m365.ErrNotSetUp):
-		return "The app registration is not configured. A directory (tenant) ID, an application (client) ID, and a certificate are required.", false
+		return "Failed to connect to Microsoft 365: the app registration is incomplete. A directory (tenant) ID, an application (client) ID, and a certificate are required.", false
 	case isRefused && refused.Code == "invalid_client":
-		return "Connection failed: the certificate is not registered for this application. Upload it under Certificates & secrets, and verify the application (client) ID.", false
+		return "Failed to connect to Microsoft 365: the certificate is not registered for this application. Upload it under Certificates & secrets, and verify the application (client) ID.", false
 	case isRefused:
-		return "Connection failed (" + refused.Code + "). Verify the cloud, the directory (tenant) ID, and the application (client) ID.", false
+		return "Failed to connect to Microsoft 365: Microsoft returned " + refused.Code + ". Verify the cloud, the directory (tenant) ID, and the application (client) ID.", false
 	}
-	return "Connection failed: Microsoft did not respond. The settings are saved, and the connection is retried at the next use.", false
+	return "Failed to connect to Microsoft 365: Microsoft did not respond. The settings are saved, and the connection is retried at the next use.", false
 }
 
 // answerRegistration responds to an action on the page with the page and,
@@ -195,7 +195,7 @@ func (h *Handler) answerRegistration(w http.ResponseWriter, r *http.Request, use
 			code = http.StatusBadGateway
 		}
 	}
-	h.reply(w, r, code, "m365", user, h.registrationData(h.m365.Settings()), strings.TrimSpace(strings.Join(said, " ")))
+	h.reply(w, r, code, "m365", user, h.registrationData(h.m365.Settings()), strings.TrimSpace(strings.Join(said, "\n")))
 }
 
 // saveRegistration saves the cloud, the tenant and the application, then
@@ -215,7 +215,7 @@ func (h *Handler) saveRegistration(w http.ResponseWriter, r *http.Request, user 
 		return
 	}
 	changed(r, "microsoft 365")
-	h.answerRegistration(w, r, user, "Settings saved.")
+	h.answerRegistration(w, r, user, "Successfully saved the settings.")
 }
 
 // checkRegistration handles the page's Check button.
@@ -240,7 +240,7 @@ func (h *Handler) makeProof(w http.ResponseWriter, r *http.Request, user store.U
 	}
 	changed(r, "microsoft 365 certificate")
 	h.reply(w, r, http.StatusOK, "m365", user, h.registrationData(h.m365.Settings()),
-		"Certificate generated. Download it, upload it to the app registration, then test the connection.")
+		"Successfully generated the certificate. Download it, upload it to the app registration, then test the connection.")
 }
 
 // dropProof discards the pending replacement certificate.
@@ -251,7 +251,7 @@ func (h *Handler) dropProof(w http.ResponseWriter, r *http.Request, user store.U
 		return
 	}
 	changed(r, "microsoft 365 certificate discarded")
-	h.reply(w, r, http.StatusOK, "m365", user, h.registrationData(h.m365.Settings()), "Pending certificate discarded.")
+	h.reply(w, r, http.StatusOK, "m365", user, h.registrationData(h.m365.Settings()), "Successfully discarded the pending certificate.")
 }
 
 // downloadProof serves the certificate to upload to the registration: the

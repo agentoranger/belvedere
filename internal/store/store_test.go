@@ -403,6 +403,11 @@ func TestPurgeCheckpointRunsOnlyWhenDue(t *testing.T) {
 	if purged != 1 || err == nil || !strings.Contains(err.Error(), "a reader blocked it") || !owed() {
 		t.Fatalf("Purge while a reader holds a transaction open: purged %d, checkpoint due %v, error %v, want 1, true and an error that contains \"a reader blocked it\"", purged, owed(), err)
 	}
+	// The Checkpoint task of the Database page reports the same reader as
+	// a failure, with no message of a result.
+	if said, err := f.Maintain(ctx, Checkpoint); said != "" || !errors.Is(err, ErrHeldUp) {
+		t.Errorf("Maintain(Checkpoint) while a reader holds a transaction open: message %q, error %v, want no message and ErrHeldUp", said, err)
+	}
 	if err := reader.Rollback(); err != nil {
 		t.Fatal(err)
 	}
@@ -488,12 +493,12 @@ func TestVerifyDetectsForcedEdits(t *testing.T) {
 		{
 			"event with an unparseable time",
 			[]string{"DROP TRIGGER event_no_update", "UPDATE event SET at = 'never' WHERE seq = 2"},
-			"Unable to read the visit log to the end",
+			"Failed to read the visit log to the end",
 		},
 		{
 			"detail row with an invalid salt",
 			[]string{"DROP TRIGGER visitor_detail_no_update", "UPDATE visitor_detail SET salt = 'salt' WHERE visit_id = '" + id(1) + "'"},
-			"Unable to read the visit log to the end",
+			"Failed to read the visit log to the end",
 		},
 		{
 			"NDA text edited",

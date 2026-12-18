@@ -53,7 +53,7 @@ func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 	// so, and the log records Microsoft's status code but not its error
 	// text.
 	code, body = post(test, session, nil)
-	if code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Teams rejected the notification. The Teams app is not installed for this account.`) {
+	if code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Failed to send the test notification: the Teams app is not installed for this account.`) {
 		t.Errorf("sending a test notification without the Teams app installed: status %d, body %s; want 400 and the alert that the Teams app is not installed for this account", code, body)
 	}
 	if logs := f.logs.String(); !strings.Contains(logs, `"notifications":"test notification"`) || !strings.Contains(logs, `"teams_error":"Microsoft returned 403 Forbidden"`) ||
@@ -68,8 +68,8 @@ func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 	f.alerts.Set(web.TeamsFailed, true)
 	code, body = post(test, session, nil)
 	told := f.provider.Activities()
-	if code != http.StatusOK || !strings.Contains(body, `role="status">Test notification sent. Check Activity in Teams.`) || len(told) != 1 {
-		t.Fatalf("sending a test notification with the Teams app installed: status %d, activities %+v, body %s; want 200, the status \"Test notification sent. Check Activity in Teams.\" and one activity", code, told, body)
+	if code != http.StatusOK || !strings.Contains(body, `role="status">Successfully sent a test notification. Check Activity in Teams.`) || len(told) != 1 {
+		t.Fatalf("sending a test notification with the Teams app installed: status %d, activities %+v, body %s; want 200, the status \"Successfully sent a test notification. Check Activity in Teams.\" and one activity", code, told, body)
 	}
 	if slices.Contains(f.alerts.List(), web.TeamsFailed) {
 		t.Errorf("alerts after Teams accepted a test notification: %v, want web.TeamsFailed cleared", f.alerts.List())
@@ -81,13 +81,13 @@ func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 	}
 	// Teams is busy, and then does not find the account.
 	f.provider.Busy = true
-	if code, body := post(test, session, nil); code != http.StatusBadGateway || !strings.Contains(body, `role="alert">Microsoft did not respond. The test notification was not sent.`) {
-		t.Errorf("sending a test notification while Teams is busy: status %d, body %s; want 502 and the alert \"Microsoft did not respond. The test notification was not sent.\"", code, body)
+	if code, body := post(test, session, nil); code != http.StatusBadGateway || !strings.Contains(body, `role="alert">Failed to send the test notification: Microsoft did not respond.`) {
+		t.Errorf("sending a test notification while Teams is busy: status %d, body %s; want 502 and the alert \"Failed to send the test notification: Microsoft did not respond.\"", code, body)
 	}
 	f.provider.Busy = false
 	f.provider.Groups[adminGroup] = nil
-	if code, body := post(test, session, nil); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Teams rejected the notification. This account was not found in Teams.`) {
-		t.Errorf("sending a test notification to an account that Teams does not find: status %d, body %s; want 400 and the alert \"Teams rejected the notification. This account was not found in Teams.\"", code, body)
+	if code, body := post(test, session, nil); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Failed to send the test notification: this account was not found in Teams.`) {
+		t.Errorf("sending a test notification to an account that Teams does not find: status %d, body %s; want 400 and the alert \"Failed to send the test notification: this account was not found in Teams.\"", code, body)
 	}
 	if len(f.provider.Activities()) != 1 {
 		t.Errorf("a rejected test notification reached Teams: activities %+v, want 1 activity", f.provider.Activities())
@@ -198,11 +198,11 @@ func TestExpectedGuestConfirmationNamesNotificationChannels(t *testing.T) {
 	save(url.Values{"teams": {"on"}})
 	woken := f.told
 	for _, c := range []struct{ guest, visiting, said string }{
-		{"Ann One", "Alan Turing", "Guest registered. Alan Turing is notified in Teams now, and again when the guest checks in."},
-		{"Bob Two", "Grace Hopper", "Guest registered. Grace Hopper is notified in Teams now, and again when the guest checks in."},
-		{"Cat Three", "Mail Only", "Guest registered."},
-		{"Dan Four", "Admin Self", "Guest registered. You are notified in Teams when the guest checks in."},
-		{"Eve Five", "Somebody Else", "Guest registered."},
+		{"Ann One", "Alan Turing", "Successfully registered the guest. Alan Turing is notified in Teams now, and again when the guest checks in."},
+		{"Bob Two", "Grace Hopper", "Successfully registered the guest. Grace Hopper is notified in Teams now, and again when the guest checks in."},
+		{"Cat Three", "Mail Only", "Successfully registered the guest."},
+		{"Dan Four", "Admin Self", "Successfully registered the guest. You are notified in Teams when the guest checks in."},
+		{"Eve Five", "Somebody Else", "Successfully registered the guest."},
 	} {
 		if said := enter(c.guest, c.visiting); said != c.said {
 			t.Errorf("registering %s with the host %s, with only Teams enabled: the status message is %q", c.guest, c.visiting, said)
@@ -215,9 +215,9 @@ func TestExpectedGuestConfirmationNamesNotificationChannels(t *testing.T) {
 	// Both channels: each channel notifies the people it can reach.
 	save(url.Values{"way": {"graph"}, "from": {"visitors@example.com"}, "teams": {"on"}})
 	for _, c := range []struct{ guest, visiting, said string }{
-		{"Fay Six", "Alan Turing", "Guest registered. Alan Turing is notified by email and in Teams now, and again when the guest checks in."},
-		{"Gus Seven", "Grace Hopper", "Guest registered. Grace Hopper is notified in Teams now, and again when the guest checks in."},
-		{"Hal Eight", "Mail Only", "Guest registered. Mail Only is notified by email now, and again when the guest checks in."},
+		{"Fay Six", "Alan Turing", "Successfully registered the guest. Alan Turing is notified by email and in Teams now, and again when the guest checks in."},
+		{"Gus Seven", "Grace Hopper", "Successfully registered the guest. Grace Hopper is notified in Teams now, and again when the guest checks in."},
+		{"Hal Eight", "Mail Only", "Successfully registered the guest. Mail Only is notified by email now, and again when the guest checks in."},
 	} {
 		if said := enter(c.guest, c.visiting); said != c.said {
 			t.Errorf("registering %s with the host %s, with email and Teams enabled: the status message is %q", c.guest, c.visiting, said)

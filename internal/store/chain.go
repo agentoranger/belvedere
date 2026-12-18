@@ -149,7 +149,7 @@ func (s *Store) Verify(ctx context.Context, recorded *Head) (Report, error) {
 func verify(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 	report, err := walk(ctx, db, recorded)
 	if err != nil && ctx.Err() == nil {
-		report.problem("Unable to read the visit log to the end: %v", err)
+		report.problem("Failed to read the visit log to the end: %v", err)
 		err = nil
 	}
 	return report, err

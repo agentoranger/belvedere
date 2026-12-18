@@ -55,8 +55,8 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `name="welcome" value="Good to see you."`) || f.settings.Get().Welcome != "Good to see you." {
 		t.Errorf("saving a welcome message: status %d, stored message %q; want 200 and \"Good to see you.\" stored and shown in the form", w.Code, f.settings.Get().Welcome)
 	}
-	if !strings.Contains(w.Body.String(), `role="status">Welcome message saved.`) {
-		t.Errorf("saving a welcome message: the page does not report \"Welcome message saved.\": %s", w.Body)
+	if !strings.Contains(w.Body.String(), `role="status">Successfully saved the welcome message.`) {
+		t.Errorf("saving a welcome message: the page does not report \"Successfully saved the welcome message.\": %s", w.Body)
 	}
 	if f.settings.Get().Look == look {
 		t.Error("the look name did not change with the welcome message, so a tablet would not reload its page")
@@ -66,8 +66,8 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 		t.Errorf("saving a welcome message of 201 characters: status %d; want 400 and \"at most 200 characters\"", w.Code)
 	}
 	w = f.request("POST", "/admin/appearance/welcome", session, url.Values{"welcome": {" "}})
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Welcome message removed.") || f.settings.Get().Welcome != "" {
-		t.Errorf("saving a blank welcome message: status %d, stored message %q; want 200, \"Welcome message removed.\" and no stored message", w.Code, f.settings.Get().Welcome)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully removed the welcome message.") || f.settings.Get().Welcome != "" {
+		t.Errorf("saving a blank welcome message: status %d, stored message %q; want 200, \"Successfully removed the welcome message.\" and no stored message", w.Code, f.settings.Get().Welcome)
 	}
 
 	// A logo is stored regardless of the file name the browser sent, shown
@@ -76,8 +76,8 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 	w = f.sendMedia(session, media.Logo, []byte(testLogo))
 	body := w.Body.String()
 	address := regexp.MustCompile(`<img src="(/media/logo-[0-9a-f]{16}\.svg)"`).FindStringSubmatch(body)
-	if w.Code != http.StatusOK || address == nil || !strings.Contains(body, "File uploaded.") || !strings.Contains(body, "xml, 1 KB") {
-		t.Fatalf("uploading a logo: status %d, body %s; want 200, \"File uploaded.\", an image at /media/logo-<16 hex digits>.svg, and the description \"xml, 1 KB\"", w.Code, body)
+	if w.Code != http.StatusOK || address == nil || !strings.Contains(body, "Successfully uploaded the file.") || !strings.Contains(body, "xml, 1 KB") {
+		t.Fatalf("uploading a logo: status %d, body %s; want 200, \"Successfully uploaded the file.\", an image at /media/logo-<16 hex digits>.svg, and the description \"xml, 1 KB\"", w.Code, body)
 	}
 	if f.settings.Get().Look == look || f.settings.Get().Media.Logo.URL() != address[1] {
 		t.Error("the look name did not change with the uploaded logo, or the settings hold a different logo URL than the page shows")
@@ -109,8 +109,8 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 	}
 	// A form that is not an upload form gets an error message, not an empty
 	// response.
-	if w := f.request("POST", MediaPath, session, url.Values{"slot": {media.Logo}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `role="alert">Unable to read the upload. Try again.`) {
-		t.Errorf("posting a form without multipart encoding to %s: status %d, body %s; want 400 and the alert \"Unable to read the upload. Try again.\"", MediaPath, w.Code, w.Body)
+	if w := f.request("POST", MediaPath, session, url.Values{"slot": {media.Logo}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `role="alert">Failed to read the upload. Try again.`) {
+		t.Errorf("posting a form without multipart encoding to %s: status %d, body %s; want 400 and the alert \"Failed to read the upload. Try again.\"", MediaPath, w.Code, w.Body)
 	}
 	if now := f.settings.Get().Media; now.Logo.URL() != address[1] || now.LogoDark.URL() != "" || now.Background.URL() != "" {
 		t.Errorf("a rejected upload changed the stored media: %+v", now)
@@ -121,9 +121,9 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 	// and the page then plays the video.
 	video := append([]byte("\x1a\x45\xdf\xa3\x9fB\x82\x84webm"), make([]byte, 100)...)
 	w = f.sendBackground(session, "none", "#000000", video)
-	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, `<video src="/media/background-`) || !strings.Contains(body, "Background uploaded.") ||
+	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, `<video src="/media/background-`) || !strings.Contains(body, "Successfully uploaded the background.") ||
 		strings.Count(body, "<button") != strings.Count(page, "<button")+1 || f.settings.Get().Background != settings.BackgroundMedia {
-		t.Errorf("uploading a video as the background: status %d, %d buttons on the page (%d before the upload), background setting %q, body %s; want 200, a video element, \"Background uploaded.\", one more button on the page, and the background set to the file",
+		t.Errorf("uploading a video as the background: status %d, %d buttons on the page (%d before the upload), background setting %q, body %s; want 200, a video element, \"Successfully uploaded the background.\", one more button on the page, and the background set to the file",
 			w.Code, strings.Count(body, "<button"), strings.Count(page, "<button"), f.settings.Get().Background, body)
 	}
 	// Without a file the same form saves the choice, and the stored file is
@@ -133,8 +133,8 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 		t.Errorf("saving the choice of no background without a file: status %d, background setting %q, stored file is a video: %v; want 200, the background set to none, and the stored video kept",
 			w.Code, f.settings.Get().Background, f.settings.Get().Media.Background.Video)
 	}
-	if !strings.Contains(w.Body.String(), `role="status">Background saved.`) {
-		t.Errorf("saving the choice of no background without a file: the page does not report \"Background saved.\": %s", w.Body)
+	if !strings.Contains(w.Body.String(), `role="status">Successfully saved the background.`) {
+		t.Errorf("saving the choice of no background without a file: the page does not report \"Successfully saved the background.\": %s", w.Body)
 	}
 	if w := f.sendBackground(session, "media", "", nil); w.Code != http.StatusOK || f.settings.Get().Background != settings.BackgroundMedia {
 		t.Errorf("saving the choice of the stored file without a new file: status %d, background setting %q; want 200 and the background set to the file", w.Code, f.settings.Get().Background)
@@ -147,8 +147,8 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 			r.Body, r.ContentLength = io.NopCloser(strings.NewReader(cut)), int64(len(cut))
 			r.Header.Set("Content-Type", "multipart/form-data; boundary=x")
 		})
-		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "The upload was incomplete.") {
-			t.Errorf("posting a truncated multipart body to %s: status %d, body %s; want 400 and \"The upload was incomplete.\"", path, w.Code, w.Body)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Failed to read the upload: the transfer was incomplete.") {
+			t.Errorf("posting a truncated multipart body to %s: status %d, body %s; want 400 and \"Failed to read the upload: the transfer was incomplete.\"", path, w.Code, w.Body)
 		}
 	}
 	// An upload over the route's size limit gets a plain error message.
@@ -176,8 +176,8 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 
 	// A removed logo disappears from the page, and its URL returns 404.
 	w = f.request("POST", "/admin/appearance/media/remove", session, url.Values{"slot": {media.Logo}})
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "File removed.") || strings.Contains(w.Body.String(), address[1]) {
-		t.Errorf("removing the logo: status %d, body %s; want 200, \"File removed.\" and no logo URL (%s) on the page", w.Code, w.Body, address[1])
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully removed the file.") || strings.Contains(w.Body.String(), address[1]) {
+		t.Errorf("removing the logo: status %d, body %s; want 200, \"Successfully removed the file.\" and no logo URL (%s) on the page", w.Code, w.Body, address[1])
 	}
 	if f.request("GET", address[1], nil, nil).Code != http.StatusNotFound || !f.settings.Get().Media.Background.Video {
 		t.Error("the URL of the removed logo does not return 404, or the background video was removed with the logo")

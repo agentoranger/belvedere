@@ -248,7 +248,7 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		return
 	}
 	web.Note(r.Context(), slog.String("expected", entered.ID), slog.String("site", entered.Site))
-	said, how := "Guest registered.", ""
+	said, how := "Successfully registered the guest.", ""
 	switch {
 	case byMail && byTeams:
 		how = "by email and in Teams"
@@ -284,7 +284,7 @@ func (h *Handler) removeExpected(w http.ResponseWriter, r *http.Request, user st
 	if err == nil {
 		err = h.store.RemoveExpected(r.Context(), id)
 	}
-	code, said := http.StatusOK, "Expected guest removed."
+	code, said := http.StatusOK, "Successfully removed the expected guest."
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		code, said = http.StatusNotFound, "Expected guest not found."

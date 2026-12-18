@@ -63,8 +63,8 @@ type attentionPage struct {
 // enrollMessages holds the enrollment page's messages for a failed
 // enrollment. Every invalid code gets the same message, whatever the reason.
 var enrollMessages = map[string]string{
-	"failed": "That code did not work. Ask for a new one and try again.",
-	"wait":   "Too many attempts. Wait ten minutes, then try again.",
+	"failed": "Invalid enrollment code. Request a new code and try again.",
+	"wait":   "Too many attempts. Try again in 10 minutes.",
 }
 
 // render writes a whole page or, when the template fails, none of it.

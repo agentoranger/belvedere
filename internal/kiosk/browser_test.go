@@ -177,7 +177,7 @@ func TestKioskPageInABrowser(t *testing.T) {
 		t.Errorf("the Done screen shows the title %q, want \"Goodbye, Jane.\"", title)
 	}
 	b.Click("#undo")
-	b.Wait("the Done screen to show the title Undone.", `document.querySelector('#done-title').textContent === 'Undone.'`, 3*time.Second)
+	b.Wait("the Done screen to show the title Check-out undone.", `document.querySelector('#done-title').textContent === 'Check-out undone.'`, 3*time.Second)
 	b.screen("welcome")
 	visits, err = f.store.Visits(t.Context(), store.Filter{})
 	if err != nil || len(visits) == 0 {
@@ -235,8 +235,8 @@ func TestKioskPageInABrowser(t *testing.T) {
 		t.Errorf("%d visits after the rejected check-in, want 1", len(visits))
 	}
 	b.screen("agreement")
-	if who, notice := b.Text("#who"), b.Text("#notice"); who != "Raj van der Berg" || notice != "This agreement was just updated. Please read it again." {
-		t.Errorf("after the new NDA text the agreement screen names the guest as %q and shows the notice %q, want \"Raj van der Berg\" and \"This agreement was just updated. Please read it again.\"", who, notice)
+	if who, notice := b.Text("#who"), b.Text("#notice"); who != "Raj van der Berg" || notice != "The agreement has been updated. Please read it again." {
+		t.Errorf("after the new NDA text the agreement screen names the guest as %q and shows the notice %q, want \"Raj van der Berg\" and \"The agreement has been updated. Please read it again.\"", who, notice)
 	}
 	b.Wait("the I agree button to be enabled for the new NDA text", `!document.querySelector('#agree').disabled`, 3*time.Second)
 	b.Click("#agree")
@@ -293,8 +293,8 @@ func TestKioskPageInABrowser(t *testing.T) {
 	if b.Do(`document.querySelector('#agree').disabled`) != true {
 		t.Fatal("the I agree button is enabled for an NDA text that arrived during the check-in, before the guest scrolled to its end")
 	}
-	if notice := b.Text("#notice"); notice != "This agreement was just updated. Please read it again." {
-		t.Errorf("after the rejected check-in the agreement screen shows the notice %q, want \"This agreement was just updated. Please read it again.\"", notice)
+	if notice := b.Text("#notice"); notice != "The agreement has been updated. Please read it again." {
+		t.Errorf("after the rejected check-in the agreement screen shows the notice %q, want \"The agreement has been updated. Please read it again.\"", notice)
 	}
 	if visits, _ = f.store.Visits(t.Context(), store.Filter{Query: "Mid Flight"}); len(visits) != 0 {
 		t.Errorf("%d visits of the guest whose check-in was rejected, want 0", len(visits))

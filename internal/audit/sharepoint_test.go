@@ -698,8 +698,8 @@ func TestSaveValidatesSharePointList(t *testing.T) {
 	}
 	f.provider.Down = true
 	err = f.audit.Save(ctx, Settings{SharePoint: SharePoint{On: true, Site: desk, List: "Visitor Log"}})
-	if problem, is := errors.AsType[Problem](err); !is || !strings.HasPrefix(string(problem), "SharePoint: Microsoft 365 did not respond.") {
-		t.Errorf("saving while SharePoint is unavailable: error %v, want a Problem that starts with \"SharePoint: Microsoft 365 did not respond.\"", err)
+	if problem, is := errors.AsType[Problem](err); !is || !strings.HasPrefix(string(problem), "SharePoint: Microsoft did not respond.") {
+		t.Errorf("saving while SharePoint is unavailable: error %v, want a Problem that starts with \"SharePoint: Microsoft did not respond.\"", err)
 	}
 	f.provider.Down = false
 	if f.audit.Settings() != (Settings{}) {

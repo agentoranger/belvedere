@@ -141,9 +141,9 @@ func (s Settings) check() error {
 	}
 	switch {
 	case !Identifier(s.Tenant):
-		return Problem("Directory (tenant) ID is required. Enter the GUID shown on the app registration's Overview page.")
+		return Problem("Directory (tenant) ID is required. Enter the GUID displayed on the app registration's Overview page.")
 	case !Identifier(s.ClientID):
-		return Problem("Application (client) ID is required. Enter the GUID shown on the app registration's Overview page.")
+		return Problem("Application (client) ID is required. Enter the GUID displayed on the app registration's Overview page.")
 	case s.Cloud == Other && (!address(s.Login) || !address(s.Graph)):
 		return Problem("Sign-in endpoint and Microsoft Graph endpoint are required for the Other cloud. Each must be an https:// URL.")
 	case s.Teams != "" && !address(s.Teams):

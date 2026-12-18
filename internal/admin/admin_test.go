@@ -1136,9 +1136,9 @@ func TestNDAHeadingIsSavedAndValidated(t *testing.T) {
 		t.Error("the NDA page does not show the default heading \"Our confidentiality agreement\"")
 	}
 	w := f.request("POST", "/admin/nda/heading", session, url.Values{"heading": {"  Site  access agreement "}})
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Heading saved.`) ||
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Successfully saved the heading.`) ||
 		!strings.Contains(w.Body.String(), `name="heading" value="Site access agreement"`) || f.settings.Get().Heading != "Site access agreement" {
-		t.Errorf("saving a heading: status %d, stored heading %q, want 200, \"Heading saved.\" and \"Site access agreement\"", w.Code, f.settings.Get().Heading)
+		t.Errorf("saving a heading: status %d, stored heading %q, want 200, \"Successfully saved the heading.\" and \"Site access agreement\"", w.Code, f.settings.Get().Heading)
 	}
 	if !strings.Contains(f.logs.String(), `"changed":"agreement heading"`) {
 		t.Errorf("the log of saving a heading lacks \"changed\":\"agreement heading\": %s", f.logs)
@@ -1180,8 +1180,8 @@ func TestPublishNDAText(t *testing.T) {
 
 	f.now = start.Add(10 * time.Minute)
 	w := f.request("POST", "/admin/nda", session, url.Values{"text": {"  A newer text.\r\n\r\n<i>Second</i> paragraph.  "}})
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">NDA version 2 published.`) {
-		t.Fatalf("publishing a new text: status %d, body %s, want 200 and \"NDA version 2 published.\"", w.Code, w.Body)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Successfully published NDA version 2.`) {
+		t.Fatalf("publishing a new text: status %d, body %s, want 200 and \"Successfully published NDA version 2.\"", w.Code, w.Body)
 	}
 	current, err := f.store.CurrentNDA(t.Context())
 	if err != nil || current.ID != 2 || current.Body != "A newer text.\n\n<i>Second</i> paragraph." || current.PublishedBy != "admin@example.com" {
@@ -1241,8 +1241,8 @@ func TestKiosks(t *testing.T) {
 	}
 
 	w = f.request("POST", "/admin/kiosks/2/revoke", session, url.Values{})
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Kiosk revoked.`) {
-		t.Fatalf("revoking kiosk 2: status %d, body %s, want 200 and \"Kiosk revoked.\"", w.Code, w.Body)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Successfully revoked the kiosk.`) {
+		t.Fatalf("revoking kiosk 2: status %d, body %s, want 200 and \"Successfully revoked the kiosk.\"", w.Code, w.Body)
 	}
 	if _, err := f.store.KioskByToken(t.Context(), token); err == nil {
 		t.Error("the token of the revoked kiosk is still accepted")
@@ -1284,8 +1284,8 @@ func TestVerifyAndAlertBanner(t *testing.T) {
 		w := f.request("POST", "/admin/verify", session, form)
 		return w.Code, w.Body.String()
 	}
-	if code, body := verify(url.Values{}); code != http.StatusOK || !strings.Contains(body, "Verification succeeded. 4 events checked") {
-		t.Errorf("Verify: status %d, body %s, want 200 and \"Verification succeeded. 4 events checked\"", code, body)
+	if code, body := verify(url.Values{}); code != http.StatusOK || !strings.Contains(body, "Successfully verified 4 events.") {
+		t.Errorf("Verify: status %d, body %s, want 200 and \"Successfully verified 4 events.\"", code, body)
 	}
 	if code, body := verify(url.Values{"seq": {"3"}, "hash": {" " + strings.ToUpper(head.Hash) + " "}}); code != http.StatusOK || !strings.Contains(body, "The recorded chain head is present") {
 		t.Errorf("Verify against a recorded chain head: status %d, body %s, want 200 and \"The recorded chain head is present\"", code, body)
@@ -1305,8 +1305,8 @@ func TestVerifyAndAlertBanner(t *testing.T) {
 	// record was rewritten or truncated since the head was recorded.
 	wrong := strings.Repeat("ab", 32)
 	code, body := verify(url.Values{"seq": {"2"}, "hash": {wrong}})
-	if code != http.StatusOK || !strings.Contains(body, "Verification failed. 1 problem found in 4 events") || !strings.Contains(body, "Recorded chain head not found (event 2, hash "+wrong) {
-		t.Errorf("Verify against a recorded chain head that the chain does not contain: status %d, body %s, want 200, \"Verification failed. 1 problem found in 4 events\" and \"Recorded chain head not found\"", code, body)
+	if code != http.StatusOK || !strings.Contains(body, "Failed to verify the visit log: 1 problem found in 4 events") || !strings.Contains(body, "Recorded chain head not found (event 2, hash "+wrong) {
+		t.Errorf("Verify against a recorded chain head that the chain does not contain: status %d, body %s, want 200, \"Failed to verify the visit log: 1 problem found in 4 events\" and \"Recorded chain head not found\"", code, body)
 	}
 	if list := f.alerts.List(); len(list) != 1 || list[0] != web.ChainBroken {
 		t.Errorf("alerts after the failed Verify: %v, want only web.ChainBroken", list)
@@ -1331,8 +1331,8 @@ func TestVerifyAndAlertBanner(t *testing.T) {
 
 	// A Verify that passes clears the alert.
 	session = f.signIn()
-	if _, body := verify(url.Values{}); !strings.Contains(body, "Verification succeeded") {
-		t.Errorf("Verify without a recorded chain head: body %s, want \"Verification succeeded\"", body)
+	if _, body := verify(url.Values{}); !strings.Contains(body, "Successfully verified") {
+		t.Errorf("Verify without a recorded chain head: body %s, want \"Successfully verified\"", body)
 	}
 	if slices.Contains(f.alerts.List(), web.ChainBroken) {
 		t.Error("the web.ChainBroken alert is still raised after a Verify that passed")

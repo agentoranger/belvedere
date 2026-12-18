@@ -422,8 +422,8 @@ func TestAccountPageRateLimitsPasswordChecks(t *testing.T) {
 		t.Fatalf("sixth password check, with the right current password: status %d, want 400 with \"Too many attempts. Try again in 10 minutes.\"; body %s", code, body)
 	}
 	f.now = f.now.Add(10 * time.Minute)
-	if code, body := change("password", chosen); code != http.StatusOK || !strings.Contains(body, "Password changed") {
-		t.Errorf("password change ten minutes later: status %d, want 200 with \"Password changed\"; body %s", code, body)
+	if code, body := change("password", chosen); code != http.StatusOK || !strings.Contains(body, "Successfully changed the password") {
+		t.Errorf("password change ten minutes later: status %d, want 200 with \"Successfully changed the password\"; body %s", code, body)
 	}
 }
 
@@ -462,13 +462,13 @@ func TestTemporaryPasswordAllowsOnlyAccountPage(t *testing.T) {
 		"The password must be at least 12 characters":   {"password", "short", "short"},
 		"The password must be at most 128 characters":   {"password", strings.Repeat("x", 129), strings.Repeat("x", 129)},
 		"The password contains invalid characters":      {"password", "twelve chars \xff\xfe", "twelve chars \xff\xfe"},
-		"That action is not available for this account": {"", "", ""},
+		"This action is not available for this account": {"", "", ""},
 	}
 	for want, try := range refusals {
 		var code int
 		var body string
 		switch {
-		case strings.HasPrefix(want, "That action"):
+		case strings.HasPrefix(want, "This action"):
 			w := f.request("POST", "/admin/account", session, url.Values{"action": {"factor-off"}, "code": {"123456"}})
 			code, body = w.Code, w.Body.String()
 		default:
@@ -481,8 +481,8 @@ func TestTemporaryPasswordAllowsOnlyAccountPage(t *testing.T) {
 	// An account that must still change its password is not offered a
 	// second factor and cannot enable one.
 	early := auth.NewKey()
-	if w := f.request("POST", "/admin/account", session, url.Values{"action": {"factor-on"}, "key": {auth.KeyText(early)}, "code": {auth.Code(early, f.now)}, "current": {"password"}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "That action is not available for this account") {
-		t.Errorf("enabling two-factor authentication on an account that must change its password: status %d, want 400 with \"That action is not available for this account\"", w.Code)
+	if w := f.request("POST", "/admin/account", session, url.Values{"action": {"factor-on"}, "key": {auth.KeyText(early)}, "code": {auth.Code(early, f.now)}, "current": {"password"}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "This action is not available for this account") {
+		t.Errorf("enabling two-factor authentication on an account that must change its password: status %d, want 400 with \"This action is not available for this account\"", w.Code)
 	}
 	if still, _ := f.store.UserBySubject(ctx, store.SourceLocal, "admin"); !still.MustChange || !passwords.Check(still.Password, "password") || still.TOTPKey != nil {
 		t.Fatalf("a rejected request changed the account: %+v", still)
@@ -491,8 +491,8 @@ func TestTemporaryPasswordAllowsOnlyAccountPage(t *testing.T) {
 	// A second session of the account, which the password change ends.
 	other := f.post("admin", "password", "")
 	code, body := change("password", chosen, chosen)
-	if code != http.StatusOK || !strings.Contains(body, "Password changed") || !strings.Contains(body, "<nav") || !strings.Contains(body, `class="qr"`) {
-		t.Fatalf("changing the password: status %d, want 200 with \"Password changed\", the navigation and a QR code; body %s", code, body)
+	if code != http.StatusOK || !strings.Contains(body, "Successfully changed the password") || !strings.Contains(body, "<nav") || !strings.Contains(body, `class="qr"`) {
+		t.Fatalf("changing the password: status %d, want 200 with \"Successfully changed the password\", the navigation and a QR code; body %s", code, body)
 	}
 	if len(f.alerts.List()) != 0 {
 		t.Errorf("alerts after the password change: %v, want none", f.alerts.List())
@@ -510,8 +510,8 @@ func TestTemporaryPasswordAllowsOnlyAccountPage(t *testing.T) {
 		t.Errorf("changing the password to the current password: status %d, want 400 with \"The new password must differ from the current one\"", code)
 	}
 	for want, form := range map[string]url.Values{
-		"The form has expired. Use the key shown on this page":                   {"action": {"factor-on"}, "key": {"not a key"}, "code": {"123456"}, "current": {chosen}},
-		"Incorrect verification code. Enter the code currently shown in the app": {"action": {"factor-on"}, "key": {auth.KeyText(auth.NewKey())}, "code": {"abc"}, "current": {chosen}},
+		"The form has expired. Use the key displayed on this page":                   {"action": {"factor-on"}, "key": {"not a key"}, "code": {"123456"}, "current": {chosen}},
+		"Incorrect verification code. Enter the code currently displayed in the app": {"action": {"factor-on"}, "key": {auth.KeyText(auth.NewKey())}, "code": {"abc"}, "current": {chosen}},
 	} {
 		if w := f.request("POST", "/admin/account", session, form); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) {
 			t.Errorf("expected the error %q: status %d, want 400", want, w.Code)
@@ -579,8 +579,8 @@ func TestTwoFactorAuthentication(t *testing.T) {
 	if code, body := factor("factor-on", shown[1], wrong); code != http.StatusBadRequest || !strings.Contains(body, shown[1]) {
 		t.Fatalf("enabling two-factor authentication with the wrong code %s: status %d, want 400 with the key still on the page; body %s", wrong, code, body)
 	}
-	if code, body := factor("factor-on", shown[1], auth.Code(key, f.now)); code != http.StatusOK || !strings.Contains(body, "Two-factor authentication enabled") || keyOnPage.MatchString(body) {
-		t.Fatalf("enabling two-factor authentication: status %d, want 200 with \"Two-factor authentication enabled\" and no key on the page; body %s", code, body)
+	if code, body := factor("factor-on", shown[1], auth.Code(key, f.now)); code != http.StatusOK || !strings.Contains(body, "Successfully enabled two-factor authentication") || keyOnPage.MatchString(body) {
+		t.Fatalf("enabling two-factor authentication: status %d, want 200 with \"Successfully enabled two-factor authentication\" and no key on the page; body %s", code, body)
 	}
 	if stored, _ := f.store.User(ctx, user.ID); string(stored.TOTPKey) != string(key) {
 		t.Fatalf("the stored key is %x, want the key that the page showed", stored.TOTPKey)
@@ -649,8 +649,8 @@ func TestTwoFactorAuthentication(t *testing.T) {
 	if code, body := factor("factor-off", "", "000000"); code != http.StatusBadRequest || !strings.Contains(body, "Incorrect verification code") {
 		t.Errorf("disabling two-factor authentication with a wrong code: status %d, want 400 with \"Incorrect verification code\"", code)
 	}
-	if code, body := factor("factor-off", "", auth.Code(key, f.now)); code != http.StatusOK || !strings.Contains(body, "Two-factor authentication disabled") || !keyOnPage.MatchString(body) {
-		t.Errorf("disabling two-factor authentication: status %d, want 200 with \"Two-factor authentication disabled\" and a new key on the page; body %s", code, body)
+	if code, body := factor("factor-off", "", auth.Code(key, f.now)); code != http.StatusOK || !strings.Contains(body, "Successfully disabled two-factor authentication") || !keyOnPage.MatchString(body) {
+		t.Errorf("disabling two-factor authentication: status %d, want 200 with \"Successfully disabled two-factor authentication\" and a new key on the page; body %s", code, body)
 	}
 	if got := signIn(""); got != http.StatusSeeOther {
 		t.Errorf("sign-in without a code after two-factor authentication was disabled: status %d, want 303", got)
@@ -695,8 +695,8 @@ func TestUsersPage(t *testing.T) {
 	}
 
 	code, body := create(good())
-	if code != http.StatusOK || !strings.Contains(body, "Account jo.host created") || !strings.Contains(body, "Jo &lt;b&gt;Host&lt;/b&gt;") || strings.Contains(body, "<b>Host") {
-		t.Fatalf("creating an account: status %d, want 200 with \"Account jo.host created\" and the display name escaped; body %s", code, body)
+	if code != http.StatusOK || !strings.Contains(body, "Successfully created the account jo.host") || !strings.Contains(body, "Jo &lt;b&gt;Host&lt;/b&gt;") || strings.Contains(body, "<b>Host") {
+		t.Fatalf("creating an account: status %d, want 200 with \"Successfully created the account jo.host\" and the display name escaped; body %s", code, body)
 	}
 	for _, want := range []string{"Temporary password", "Entra ID", "pat@example.com", "Local account", "<span>jo.host</span>", "Never signed in", `<span class="tag">You</span>`} {
 		if !strings.Contains(body, want) {
@@ -725,8 +725,8 @@ func TestUsersPage(t *testing.T) {
 		form.Set("action", "edit")
 		return change(id, form)
 	}
-	if code, body := edit(jo.ID, url.Values{"host": {"1"}, "site": {"STL", "XYZ"}}); code != http.StatusOK || !strings.Contains(body, "Sites saved for Jo") {
-		t.Errorf("saving the sites of a Host: status %d, want 200 with \"Sites saved for Jo\"; body %s", code, body)
+	if code, body := edit(jo.ID, url.Values{"host": {"1"}, "site": {"STL", "XYZ"}}); code != http.StatusOK || !strings.Contains(body, "Successfully saved the sites of Jo") {
+		t.Errorf("saving the sites of a Host: status %d, want 200 with \"Successfully saved the sites of Jo\"; body %s", code, body)
 	}
 	if jo, _ = f.store.User(ctx, jo.ID); !slices.Equal(jo.Sites, []string{"STL"}) {
 		t.Errorf("the Host's saved sites: %v, want only STL", jo.Sites)
@@ -743,8 +743,8 @@ func TestUsersPage(t *testing.T) {
 
 	// The phone is lost: an Administrator resets the factor and sets a
 	// temporary password, which signs Jo out everywhere.
-	if code, body := change(jo.ID, url.Values{"action": {"factor-off"}}); code != http.StatusOK || !strings.Contains(body, "Two-factor authentication reset for Jo") {
-		t.Errorf("an Administrator resetting Jo's two-factor authentication: status %d, want 200 with \"Two-factor authentication reset for Jo\"", code)
+	if code, body := change(jo.ID, url.Values{"action": {"factor-off"}}); code != http.StatusOK || !strings.Contains(body, "Successfully reset two-factor authentication for Jo") {
+		t.Errorf("an Administrator resetting Jo's two-factor authentication: status %d, want 200 with \"Successfully reset two-factor authentication for Jo\"", code)
 	}
 	if code, body := change(jo.ID, url.Values{"action": {"password"}, "password": {"short"}}); code != http.StatusBadRequest || !strings.Contains(body, "at least 12") {
 		t.Errorf("setting a temporary password that is too short: status %d, want 400 with \"at least 12\"", code)
@@ -769,8 +769,8 @@ func TestUsersPage(t *testing.T) {
 	if code, body := edit(jo.ID, url.Values{"role": {"host"}, "host": {"1"}, "site": {"STL"}}); code != http.StatusOK || !strings.Contains(body, "No changes to save") {
 		t.Errorf("saving an unchanged row: status %d, want 200 with \"No changes to save\"; body %s", code, body)
 	}
-	if code, body := edit(jo.ID, url.Values{"role": {"administrator"}}); code != http.StatusOK || !strings.Contains(body, " is now an Administrator.") {
-		t.Errorf("promoting a Host to Administrator: status %d, want 200 with \" is now an Administrator.\"; body %s", code, body)
+	if code, body := edit(jo.ID, url.Values{"role": {"administrator"}}); code != http.StatusOK || !strings.Contains(body, " to Administrator.") {
+		t.Errorf("promoting a Host to Administrator: status %d, want 200 with \" to Administrator.\"; body %s", code, body)
 	}
 	if list := f.alerts.List(); !slices.Equal(list, []string{web.DefaultPassword}) {
 		t.Errorf("alerts after promoting an account that has a temporary password: %v, want only web.DefaultPassword", list)
@@ -818,8 +818,8 @@ func TestUsersPage(t *testing.T) {
 	// enabled local Administrator's.
 	other := f.signIn()
 	if w := f.request("POST", fmt.Sprintf("/admin/users/%d", boss.ID), other, url.Values{"action": {"edit"}, "role": {"host"}}); w.Code != http.StatusBadRequest ||
-		!strings.Contains(w.Body.String(), "At least one enabled local Administrator is required") {
-		t.Errorf("another Administrator demoting the last enabled local Administrator: status %d, want 400 with \"At least one enabled local Administrator is required\"; body %s", w.Code, w.Body)
+		!strings.Contains(w.Body.String(), "at least one enabled local Administrator is required") {
+		t.Errorf("another Administrator demoting the last enabled local Administrator: status %d, want 400 with \"at least one enabled local Administrator is required\"; body %s", w.Code, w.Body)
 	}
 	if code, body := edit(jo.ID, url.Values{"role": {"owner"}}); code != http.StatusBadRequest || !strings.Contains(body, "Select a role for") {
 		t.Errorf("saving an unknown role: status %d, want 400 with \"Select a role for\"; body %s", code, body)
@@ -980,7 +980,7 @@ func TestLocalAccountEmailAddress(t *testing.T) {
 		w := f.request("POST", "/admin/users/"+id, session, url.Values{"action": {"edit"}, "mail": {typed}})
 		return w.Code, w.Body.String()
 	}
-	if code, body := save("hedy.host@example.com"); code != http.StatusOK || mail(hedy.ID) != "hedy.host@example.com" || !strings.Contains(body, "Email saved for Hedy Host.") {
+	if code, body := save("hedy.host@example.com"); code != http.StatusOK || mail(hedy.ID) != "hedy.host@example.com" || !strings.Contains(body, "Successfully saved the email address of Hedy Host.") {
 		t.Errorf("saving a new email address: status %d, stored address %q, want 200 and hedy.host@example.com", code, mail(hedy.ID))
 	}
 	// The log records that the account has an address now, and not the
@@ -1145,7 +1145,7 @@ func TestUsersPageUnlinkAndRelink(t *testing.T) {
 	}
 	linked := row(store.SourceOIDC, "oid-admin")
 	code, page := act(linked, "unlink")
-	if code != http.StatusOK || !strings.Contains(page, "Entra ID account of Pat Admin unlinked. It is listed as a separate user with no sites assigned.") ||
+	if code != http.StatusOK || !strings.Contains(page, "Successfully unlinked the Entra ID account of Pat Admin. It is listed as a separate user with no sites assigned.") ||
 		strings.Contains(page, unlink) || strings.Count(page, relink) != 1 || strings.Count(page, tag) != 1 {
 		t.Errorf("unlink: status %d, want 200, the notice, one Relink, one Unlinked tag and no Unlink:\n%s", code, page)
 	}
@@ -1170,7 +1170,7 @@ func TestUsersPageUnlinkAndRelink(t *testing.T) {
 
 	unlinked := row(store.SourceOIDC, "oid-admin")
 	code, page = act(unlinked, "relink")
-	if code != http.StatusOK || !strings.Contains(page, "Accounts of Pat Admin linked.") || strings.Count(page, unlink) != 1 ||
+	if code != http.StatusOK || !strings.Contains(page, "Successfully linked the accounts of Pat Admin.") || strings.Count(page, unlink) != 1 ||
 		strings.Contains(page, relink) || strings.Contains(page, tag) || !strings.Contains(f.logs.String(), `"linked":true`) {
 		t.Errorf("relink: status %d, want 200, the notice, the Unlink again, no Relink, no tag, and \"linked\":true in the log:\n%s", code, page)
 	}
@@ -1182,8 +1182,8 @@ func TestUsersPageUnlinkAndRelink(t *testing.T) {
 	}
 	sync(store.SourceLDAP, nil)
 	code, page = act(row(store.SourceOIDC, "oid-admin"), "relink")
-	if code != http.StatusOK || !strings.Contains(page, "No account in the other directory matches Pat Admin. A directory sync links the account when one matches.") ||
+	if code != http.StatusBadRequest || !strings.Contains(page, "Failed to link the accounts of Pat Admin: no account in the other directory matches. The next directory synchronization links the accounts if one matches.") ||
 		strings.Contains(page, relink) || strings.Contains(page, tag) || !strings.Contains(f.logs.String(), `"linked":false`) {
-		t.Errorf("relink with no account to match: status %d, want 200, the notice, no Relink, no tag, and \"linked\":false in the log:\n%s", code, page)
+		t.Errorf("relink with no account to match: status %d, want 400, the notice, no Relink, no tag, and \"linked\":false in the log:\n%s", code, page)
 	}
 }

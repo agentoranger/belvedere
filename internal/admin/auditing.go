@@ -96,12 +96,12 @@ func (h *Handler) saveAuditing(w http.ResponseWriter, r *http.Request, user stor
 	}
 	changed(r, "auditing")
 	now := h.audit.Settings()
-	done := "Settings saved."
+	done := "Successfully saved the settings."
 	if now.Syslog.Way != audit.Off {
 		done += " Forwarding starts with the next log line. Reload this page to check the connection."
 	}
 	if now.SharePoint.On && now.SharePoint != was.SharePoint {
-		done += " List verified. New visits are written to the list."
+		done += "\nSuccessfully verified the list. New visits are written to the list."
 	}
 	h.reply(w, r, http.StatusOK, "auditing", user, h.auditingData(now), done)
 }
@@ -121,5 +121,5 @@ func (h *Handler) findList(w http.ResponseWriter, r *http.Request, user store.Us
 		return
 	}
 	h.reply(w, r, http.StatusOK, "auditing", user, h.auditingData(h.audit.Settings()),
-		"List verified. The write status is updated at the next visit, or within one minute if visits are pending.")
+		"Successfully verified the list. The write status is updated at the next visit, or within one minute if visits are pending.")
 }

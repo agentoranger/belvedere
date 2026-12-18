@@ -156,7 +156,7 @@ func TestStageRestoreRejectsInvalidUploads(t *testing.T) {
 		}, "not a Belvedere database"},
 		{"schema version newer than the installed version", func(t *testing.T, path string) {
 			edit(t, path, "PRAGMA user_version = 99")
-		}, "version 99 is newer than the installed version"},
+		}, "version 99 of the file is newer than the installed version"},
 		{"trigger missing", func(t *testing.T, path string) {
 			edit(t, path, "DROP TRIGGER event_no_delete")
 		}, "the trigger event_no_delete is missing"},
@@ -174,13 +174,13 @@ func TestStageRestoreRejectsInvalidUploads(t *testing.T) {
 		}, "the trigger sqlite_extra is unexpected"},
 		{"event with an unparseable time", func(t *testing.T, path string) {
 			past(t, path, "event_no_update", "UPDATE event SET at = 'never' WHERE seq = 1")
-		}, "failed verification: Unable to read the visit log to the end"},
+		}, "failed verification (Failed to read the visit log to the end"},
 		{"event edited", func(t *testing.T, path string) {
 			past(t, path, "event_no_update", "UPDATE event SET site = 'STL' WHERE seq = 1")
-		}, "failed verification: Visit log: hash chain broken: event 1 was modified after it was written"},
+		}, "failed verification (Visit log: hash chain broken: event 1 was modified after it was written"},
 		{"guest details edited", func(t *testing.T, path string) {
 			past(t, path, "visitor_detail_no_update", "UPDATE visitor_detail SET name = 'Somebody Else'")
-		}, "failed verification: Visit " + id(1) + ": guest details modified after check-in"},
+		}, "failed verification (Visit " + id(1) + ": guest details modified after check-in"},
 		{"first event deleted", func(t *testing.T, path string) {
 			past(t, path, "event_no_delete", "DELETE FROM event WHERE seq = 1")
 		}, "failed verification"},

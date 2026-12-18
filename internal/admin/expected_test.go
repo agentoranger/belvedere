@@ -134,8 +134,8 @@ func TestHostRegistersExpectedGuestsAtOwnSitesOnly(t *testing.T) {
 
 	w := f.request("POST", "/admin/expected", here, guest("NYC", f.day(0), "  Ada   Lovelace "))
 	list := expected()
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Guest registered.`) || len(list) != 1 {
-		t.Fatalf("registering a guest: status %d, body %s, expected guests %+v; want 200, the status \"Guest registered.\" and one guest", w.Code, w.Body, list)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Successfully registered the guest.`) || len(list) != 1 {
+		t.Fatalf("registering a guest: status %d, body %s, expected guests %+v; want 200, the status \"Successfully registered the guest.\" and one guest", w.Code, w.Body, list)
 	}
 	ada := list[0]
 	if ada.Name != "Ada Lovelace" || ada.Site != "NYC" || ada.Day != f.day(0) || ada.Company != "Analytical Engines" ||
@@ -198,8 +198,8 @@ func TestHostRegistersExpectedGuestsAtOwnSitesOnly(t *testing.T) {
 	if page := f.request("GET", "/admin/expected", boss, nil); !strings.Contains(page.Body.String(), "Ada Lovelace") || !strings.Contains(page.Body.String(), `<option value="STL"`) {
 		t.Errorf("an Administrator's Expected Guests page lacks the guest or the STL site option: %s", page.Body)
 	}
-	if w := f.request("POST", "/admin/expected/"+ada.ID+"/remove", boss, url.Values{}); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Expected guest removed.`) {
-		t.Errorf("removing the guest as an Administrator: status %d, body %s; want 200 and the status \"Expected guest removed.\"", w.Code, w.Body)
+	if w := f.request("POST", "/admin/expected/"+ada.ID+"/remove", boss, url.Values{}); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Successfully removed the expected guest.`) {
+		t.Errorf("removing the guest as an Administrator: status %d, body %s; want 200 and the status \"Successfully removed the expected guest.\"", w.Code, w.Body)
 	}
 	// Removing a guest who is already gone shows the error on the Expected
 	// Guests page.
@@ -243,8 +243,8 @@ func TestStaffCheckOutClosesVisit(t *testing.T) {
 
 	f.now = f.now.Add(10 * time.Minute)
 	w := f.request("POST", close, here, url.Values{})
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Guest checked out.`) || !strings.Contains(w.Body.String(), "<h1>Visit Record</h1>") {
-		t.Fatalf("checking the guest out as a Host of the site: status %d, body %s; want 200, the status \"Guest checked out.\" and the Visit Record page", w.Code, w.Body)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Successfully checked out the guest.`) || !strings.Contains(w.Body.String(), "<h1>Visit Record</h1>") {
+		t.Fatalf("checking the guest out as a Host of the site: status %d, body %s; want 200, the status \"Successfully checked out the guest.\" and the Visit Record page", w.Code, w.Body)
 	}
 	rec, err := f.store.Record(ctx, id(1))
 	if err != nil || rec.Visit.State != store.StateClosedByStaff || !rec.Visit.Ended.Equal(f.now) ||
@@ -277,8 +277,8 @@ func TestStaffCheckOutClosesVisit(t *testing.T) {
 			t.Errorf("GET %s after the staff check-out must show \"Closed by staff\" and not \"Checked out\": %s", path, body)
 		}
 	}
-	if w := f.request("POST", close, here, url.Values{}); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "Visit is already closed") {
-		t.Errorf("checking out a visit that staff already closed: status %d, body %s; want 409 and \"Visit is already closed\"", w.Code, w.Body)
+	if w := f.request("POST", close, here, url.Values{}); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "The visit is already closed") {
+		t.Errorf("checking out a visit that staff already closed: status %d, body %s; want 409 and \"The visit is already closed\"", w.Code, w.Body)
 	}
 	if err := f.store.UndoCheckOut(ctx, f.kiosk, id(1), f.now); !errors.Is(err, store.ErrUndo) {
 		t.Errorf("undoing a staff check-out from the kiosk: error %v, want store.ErrUndo", err)
@@ -399,8 +399,8 @@ func TestExpectedGuestHostMatchesSitePeople(t *testing.T) {
 	}
 	form.Set("name", "Ida Lupino")
 	form.Set("host", "Grace Hopper (grace@example.com)")
-	if w := f.request("POST", "/admin/expected", both, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Guest registered.`) {
-		t.Errorf("entering a person who is listed at both sites, as the datalist offers them: status %d, body %s; want 200 and the status \"Guest registered.\"", w.Code, w.Body)
+	if w := f.request("POST", "/admin/expected", both, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Successfully registered the guest.`) {
+		t.Errorf("entering a person who is listed at both sites, as the datalist offers them: status %d, body %s; want 200 and the status \"Successfully registered the guest.\"", w.Code, w.Body)
 	}
 	list, err := f.store.ExpectedGuests(ctx, nil)
 	if err != nil {

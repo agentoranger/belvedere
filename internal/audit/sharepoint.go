@@ -138,11 +138,11 @@ func unfound(err error) error {
 	case errors.Is(err, m365.ErrNotSetUp):
 		return Problem("SharePoint: The Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page.")
 	case !is:
-		return Problem("SharePoint: Microsoft 365 did not respond.")
+		return Problem("SharePoint: Microsoft did not respond.")
 	case refused.Code == "not_a_site" || refused.Code == "not_a_list":
 		return Problem("SharePoint: " + refused.Detail + ".")
 	case refused.Status == http.StatusNotFound:
-		return Problem("SharePoint: Site or list not found. Enter the site URL as shown in the browser and the list name as shown on the site.")
+		return Problem("SharePoint: Site or list not found. Enter the site URL as displayed in the browser and the list name as displayed on the site.")
 	case refused.Status == http.StatusUnauthorized || refused.Status == http.StatusForbidden:
 		return Problem("SharePoint: Access denied (" + strconv.Itoa(refused.Status) + " " + refused.Code + "). The app registration requires the " + m365.SitesSelected + " permission with admin consent, and a write grant on this site.")
 	}

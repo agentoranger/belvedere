@@ -900,7 +900,7 @@ func TestUnusableStoredSettingsRaiseAlert(t *testing.T) {
 		f.open()
 		unset := Settings{Schedule: Off, Time: "01:00", Destination: Local, SSHPort: 22}
 		if got, last := f.Settings(), f.Last(); got != unset || !f.Failed() || f.Due(start) ||
-			!strings.HasPrefix(last.Error, "The stored backup settings could not be read, so no backup is scheduled: ") {
+			!strings.HasPrefix(last.Error, "The stored backup settings could not be loaded, so no backup is scheduled: ") {
 			t.Errorf("startup with stored settings that %s: settings %+v, last result %+v; want the settings of a new install and a failed result that says the settings could not be read", what, got, last)
 		}
 		f.save(overSSH, "")

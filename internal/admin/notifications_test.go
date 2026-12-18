@@ -82,7 +82,7 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 	smtp := url.Values{"way": {"smtp"}, "from": {" visitors@example.com "}, "smtp_host": {server.Host()}, "smtp_port": {strconv.Itoa(server.Port())},
 		"smtp_security": {"starttls"}, "smtp_ca": {string(server.CA())}, "smtp_user": {"relay"}, "smtp_password": {"the relay's password"}}
 	code, body = post("/admin/notifications", smtp)
-	for _, want := range []string{`role="status">Settings saved. Send a test email to verify delivery.`, `name="from" value="visitors@example.com"`, `name="smtp_port" value="` + strconv.Itoa(server.Port()) + `"`,
+	for _, want := range []string{`role="status">Successfully saved the settings. Send a test email to verify delivery.`, `name="from" value="visitors@example.com"`, `name="smtp_port" value="` + strconv.Itoa(server.Port()) + `"`,
 		"A password is saved. Leave blank to keep it.", "Trusted CA certificates: a mail server (expires", `action="/admin/notifications/test"`, `name="smtp_user" value="relay"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page after the SMTP settings were saved does not contain %q", want)
@@ -97,8 +97,8 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 	// A test email that is delivered clears the alert that delivery failed.
 	f.alerts.Set(web.MailFailed, true)
 	code, body = post("/admin/notifications/test", url.Values{"to": {"sam@example.com"}})
-	if code != http.StatusOK || !strings.Contains(body, `role="status">Test email sent to sam@example.com.`) || !strings.Contains(body, `name="to" value="sam@example.com"`) {
-		t.Fatalf("sending a test email through SMTP: status %d, body %s; want 200, the status \"Test email sent to sam@example.com.\" and the recipient in the form", code, body)
+	if code != http.StatusOK || !strings.Contains(body, `role="status">Successfully sent a test email to sam@example.com.`) || !strings.Contains(body, `name="to" value="sam@example.com"`) {
+		t.Fatalf("sending a test email through SMTP: status %d, body %s; want 200, the status \"Successfully sent a test email to sam@example.com.\" and the recipient in the form", code, body)
 	}
 	if slices.Contains(f.alerts.List(), web.MailFailed) {
 		t.Errorf("alerts after a test email was delivered: %v, want web.MailFailed cleared", f.alerts.List())
@@ -119,11 +119,11 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 	// log contains no email address.
 	server.Refuse("sam@example.com", "550 5.1.1 User unknown")
 	code, body = post("/admin/notifications/test", url.Values{"to": {"sam@example.com"}})
-	if code != http.StatusBadRequest || !strings.Contains(body, `role="alert">The SMTP server rejected the recipient. Server response: 550 5.1.1 User unknown`) {
+	if code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Failed to send the test email: the SMTP server rejected the recipient. Server response: 550 5.1.1 User unknown`) {
 		t.Errorf("sending a test email to a recipient that the SMTP server rejects: status %d, body %s; want 400 and the alert with the server response", code, body)
 	}
-	if code, body := post("/admin/notifications/test", url.Values{"to": {"sam at example"}}); code != http.StatusBadRequest || !strings.Contains(body, "Invalid email address.") {
-		t.Errorf("sending a test email to an invalid address: status %d, body %s; want 400 and \"Invalid email address.\"", code, body)
+	if code, body := post("/admin/notifications/test", url.Values{"to": {"sam at example"}}); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Failed to send the test email: the email address is invalid.`) {
+		t.Errorf("sending a test email to an invalid address: status %d, body %s; want 400 and \"Failed to send the test email: the email address is invalid.\"", code, body)
 	}
 	if logs := f.logs.String(); strings.Contains(logs, "sam@example.com") || strings.Contains(logs, "the relay's password") || !strings.Contains(logs, "the message was refused (550)") ||
 		!strings.Contains(logs, `"notifications":"test message"`) {
@@ -137,8 +137,8 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 	}
 	// An unreachable server fails every message.
 	server.Close()
-	if code, body := post("/admin/notifications/test", url.Values{"to": {"sam@example.com"}}); code != http.StatusBadGateway || !strings.Contains(body, `role="alert">The SMTP server did not respond.`) {
-		t.Errorf("sending a test email to an SMTP server that is down: status %d, body %s; want 502 and the alert \"The SMTP server did not respond.\"", code, body)
+	if code, body := post("/admin/notifications/test", url.Values{"to": {"sam@example.com"}}); code != http.StatusBadGateway || !strings.Contains(body, `role="alert">Failed to send the test email: the SMTP server did not respond.`) {
+		t.Errorf("sending a test email to an SMTP server that is down: status %d, body %s; want 502 and the alert \"Failed to send the test email: the SMTP server did not respond.\"", code, body)
 	}
 
 	// Without encryption the page shows a warning for as long as the
@@ -166,8 +166,8 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 	if code, body := post("/admin/notifications", url.Values{"way": {"graph"}, "from": {"visitors@example.com"}}); code != http.StatusOK || !strings.Contains(body, `<option value="graph" selected>`) {
 		t.Fatalf("selecting Microsoft 365 delivery: status %d, body %s; want 200 and the graph option selected", code, body)
 	}
-	if code, body := post("/admin/notifications/test", url.Values{"to": {"sam@example.com"}}); code != http.StatusOK || !strings.Contains(body, "Test email sent to sam@example.com.") {
-		t.Fatalf("sending a test email through Microsoft 365: status %d, body %s; want 200 and \"Test email sent to sam@example.com.\"", code, body)
+	if code, body := post("/admin/notifications/test", url.Values{"to": {"sam@example.com"}}); code != http.StatusOK || !strings.Contains(body, "Successfully sent a test email to sam@example.com.") {
+		t.Fatalf("sending a test email through Microsoft 365: status %d, body %s; want 200 and \"Successfully sent a test email to sam@example.com.\"", code, body)
 	}
 	if sent := f.provider.Mail(); len(sent) != 1 || sent[0].Mailbox != "visitors@example.com" || sent[0].To != "sam@example.com" || !bytes.Contains(sent[0].Message, []byte("Subject: Test email from Belvedere\r\n")) {
 		t.Errorf("Exchange Online received %+v; want one test email from the mailbox visitors@example.com to sam@example.com", sent)
@@ -185,7 +185,7 @@ func TestGraphEmailRequiresAppRegistration(t *testing.T) {
 	f := install(t, false)
 	f.local("boss", store.RoleAdministrator)
 	w := f.request("POST", "/admin/notifications", f.as("boss"), url.Values{"way": {"graph"}, "from": {"visitors@example.com"}})
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "The Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page before selecting Microsoft 365 delivery.") || f.mail.On() {
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "The Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page.") || f.mail.On() {
 		t.Errorf("selecting Microsoft 365 delivery without an app registration: status %d, body %s; want 400, the message that the app registration is not configured, and email still off", w.Code, w.Body)
 	}
 }

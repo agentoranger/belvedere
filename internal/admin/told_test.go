@@ -103,8 +103,8 @@ func TestNotificationRecipientSettings(t *testing.T) {
 	if f.told != 1 {
 		t.Errorf("the saves of the Notifications page woke the notifier %d times, want 1", f.told)
 	}
-	if said := enter("Ada Lovelace", "Alan Turing"); said != "Guest registered." || f.told != 1 {
-		t.Errorf("registering a guest while email is disabled: status message %q, notifier woken %d times; want \"Guest registered.\" and 1", said, f.told)
+	if said := enter("Ada Lovelace", "Alan Turing"); said != "Successfully registered the guest." || f.told != 1 {
+		t.Errorf("registering a guest while email is disabled: status message %q, notifier woken %d times; want \"Successfully registered the guest.\" and 1", said, f.told)
 	}
 
 	server, err := smtptest.Start("127.0.0.1:0", smtptest.StartTLS)
@@ -117,15 +117,15 @@ func TestNotificationRecipientSettings(t *testing.T) {
 	if code, body := post("/admin/notifications", session, smtp); code != http.StatusOK || !f.mail.On() || f.told != 2 {
 		t.Fatalf("enabling email through SMTP: status %d, notifier woken %d times, body %s; want 200, email on, and 2", code, f.told, body)
 	}
-	if said := enter("Bea Arthur", "Alan Turing"); said != "Guest registered. Alan Turing is notified by email now, and again when the guest checks in." || f.told != 3 {
+	if said := enter("Bea Arthur", "Alan Turing"); said != "Successfully registered the guest. Alan Turing is notified by email now, and again when the guest checks in." || f.told != 3 {
 		t.Errorf("registering a guest for a person with an email address: status message %q, notifier woken %d times; want the message that Alan Turing is notified by email, and 3", said, f.told)
 	}
-	if said := enter("Cy Young", "The here"); said != "Guest registered. You are notified by email when the guest checks in." || f.told != 3 {
-		t.Errorf("registering a guest for the Host who enters the guest: status message %q, notifier woken %d times; want \"Guest registered. You are notified by email when the guest checks in.\" and 3", said, f.told)
+	if said := enter("Cy Young", "The here"); said != "Successfully registered the guest. You are notified by email when the guest checks in." || f.told != 3 {
+		t.Errorf("registering a guest for the Host who enters the guest: status message %q, notifier woken %d times; want \"Successfully registered the guest. You are notified by email when the guest checks in.\" and 3", said, f.told)
 	}
 	for guest, visiting := range map[string]string{"Di Lane": "No Address", "Ed Wynn": "Somebody Else"} {
-		if said := enter(guest, visiting); said != "Guest registered." || f.told != 3 {
-			t.Errorf("registering %s with the host %s, for whom no email address is known: status message %q, notifier woken %d times; want \"Guest registered.\" and 3", guest, visiting, said, f.told)
+		if said := enter(guest, visiting); said != "Successfully registered the guest." || f.told != 3 {
+			t.Errorf("registering %s with the host %s, for whom no email address is known: status message %q, notifier woken %d times; want \"Successfully registered the guest.\" and 3", guest, visiting, said, f.told)
 		}
 	}
 	// Only one entry has a pending "guest scheduled" email: the one entered

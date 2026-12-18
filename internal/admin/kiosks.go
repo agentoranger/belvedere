@@ -103,7 +103,7 @@ func (h *Handler) createKiosk(w http.ResponseWriter, r *http.Request, user store
 		return
 	}
 	web.Note(r.Context(), slog.Int64("kiosk", k.ID))
-	h.showKiosks(w, r, user, http.StatusOK, "Kiosk registered. The enrollment code is displayed below.", func(p *kiosksPage) {
+	h.showKiosks(w, r, user, http.StatusOK, "Successfully registered the kiosk. The enrollment code is displayed below.", func(p *kiosksPage) {
 		p.Code, p.CodeSite, p.CodeLabel = code, site.Code, name
 	})
 }
@@ -115,7 +115,7 @@ func (h *Handler) revokeKiosk(w http.ResponseWriter, r *http.Request, user store
 		web.Note(r.Context(), slog.Int64("kiosk", id))
 		err = h.store.RevokeKiosk(r.Context(), id, h.now())
 	}
-	status, said := http.StatusOK, "Kiosk revoked. The device can no longer connect."
+	status, said := http.StatusOK, "Successfully revoked the kiosk. The device can no longer connect."
 	switch {
 	case errors.Is(err, store.ErrNotFound) || errors.Is(err, strconv.ErrSyntax) || errors.Is(err, strconv.ErrRange):
 		status, said = http.StatusNotFound, "Kiosk not found or already revoked."

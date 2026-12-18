@@ -49,5 +49,5 @@ func (h *Handler) saveSettings(w http.ResponseWriter, r *http.Request, user stor
 		return
 	}
 	changed(r, "settings")
-	h.reply(w, r, http.StatusOK, "settings", user, h.settingsData(r), "Settings saved.")
+	h.reply(w, r, http.StatusOK, "settings", user, h.settingsData(r), "Successfully saved the settings.")
 }

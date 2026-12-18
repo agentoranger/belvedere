@@ -187,7 +187,7 @@ func TestStaffPagesInABrowser(t *testing.T) {
 		t.Error("leaving a changed form does not ask for confirmation")
 	}
 	b.Do(`document.querySelector('form[data-guard]').requestSubmit()`)
-	b.Wait("the notice Settings saved.", loaded+` && document.body.innerText.includes('Settings saved.')`, patience)
+	b.Wait("the notice Successfully saved the settings.", loaded+` && document.body.innerText.includes('Successfully saved the settings.')`, patience)
 	// The layout shows the result as a notice fixed over the corner of the
 	// window, for 15 seconds.
 	if said := b.Do(`(() => { const s = getComputedStyle(document.querySelector('body > .ok')); return s.position + ' ' + s.animationName + ' ' + s.animationDelay; })()`); said != "fixed said 15s" {
@@ -232,7 +232,7 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	}
 	b.Click(`[popovertarget="sites-` + id + `"]`)
 	b.Click(`#sites-` + id + ` input[value=STL]`)
-	b.Wait("the notice that the Host's sites were saved, with the site list still open", said("Sites saved for The jo.")+` && document.querySelector('#sites-`+id+`').matches(':popover-open') &&
+	b.Wait("the notice that the Host's sites were saved, with the site list still open", said("Successfully saved the sites of The jo.")+` && document.querySelector('#sites-`+id+`').matches(':popover-open') &&
 		document.querySelector('#sites-`+id+` input[value=STL]').checked && document.querySelector('[popovertarget="sites-`+id+`"]').textContent.trim() === 'STL'`, patience)
 	if sites := stored().Sites; !slices.Equal(sites, []string{"STL"}) {
 		t.Errorf("the stored sites of the Host are %v, want [STL]", sites)
@@ -248,13 +248,13 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	b.Click(`[popovertarget="account-` + id + `"]`)
 	b.Do(typed("#account-"+id+" input[name=mail]", "jo@example.com"))
 	b.Click(`#account-` + id + ` button[value=edit]`)
-	b.Wait("the notice that the email address was saved, with the Edit panel still open", said("Email saved for The jo.")+` && document.querySelector('#account-`+id+`').matches(':popover-open') &&
+	b.Wait("the notice that the email address was saved, with the Edit panel still open", said("Successfully saved the email address of The jo.")+` && document.querySelector('#account-`+id+`').matches(':popover-open') &&
 		document.querySelector('#account-`+id+` input[name=mail]').value === 'jo@example.com'`, patience)
 	if mail := stored().Mail; mail != "jo@example.com" {
 		t.Errorf("the stored email address is %q, want \"jo@example.com\"", mail)
 	}
 	b.Do(`(() => { const field = document.querySelector('select[form="edit-` + id + `"]'); field.value = 'administrator'; field.dispatchEvent(new Event('change', { bubbles: true })); })()`)
-	b.Wait("the notice that the Host is now an Administrator", said("The jo is now an Administrator.")+` && !document.querySelector('#sites-`+id+`') &&
+	b.Wait("the notice that the Host is now an Administrator", said("Successfully changed the role of The jo to Administrator.")+` && !document.querySelector('#sites-`+id+`') &&
 		document.querySelector('select[form="edit-`+id+`"]').value === 'administrator'`, patience)
 	if role := stored().Role; role != store.RoleAdministrator {
 		t.Errorf("the stored role is %q, want the Administrator role", role)
@@ -274,7 +274,7 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	b.Do(typed("input[name=color]", "#123456"))
 	b.Do(`(() => { window.kept = true; scrollTo(0, 300); window.place = scrollY; ` + dark + `.focus(); })()`)
 	b.Click(`button[name=mode][value=dark]`)
-	b.Wait("the dark mode applied in place, with the notice Mode saved.", dark+`.classList.contains('on') && document.querySelector('body > .ok').textContent.startsWith('Mode saved.') &&
+	b.Wait("the dark mode applied in place, with the notice Successfully saved the mode.", dark+`.classList.contains('on') && document.querySelector('body > .ok').textContent.startsWith('Successfully saved the mode.') &&
 		getComputedStyle(document.documentElement).colorScheme === 'dark' && document.querySelectorAll('link[rel=stylesheet]').length === 1`, patience)
 	for what, holds := range map[string]string{
 		"the page was reloaded":                     `window.kept === true`,
@@ -312,7 +312,7 @@ func TestStaffPagesInABrowser(t *testing.T) {
 		t.Error("the script sent another form's POST although a guarded form has unsaved changes")
 	}
 	b.Do(`document.querySelector('input[name=welcome]').form.requestSubmit()`)
-	b.Wait("the notice Welcome message saved.", `document.querySelector('body > .ok').textContent.startsWith('Welcome message saved.') && window.kept === true`, patience)
+	b.Wait("the notice Successfully saved the welcome message.", `document.querySelector('body > .ok').textContent.startsWith('Successfully saved the welcome message.') && window.kept === true`, patience)
 	if asks := b.Do(leaving); asks != false || f.settings.Get().Welcome != "Good morning" {
 		t.Errorf("the saved welcome message is %q, want \"Good morning\"; leaving the page asks for confirmation: %v, want false", f.settings.Get().Welcome, asks)
 	}

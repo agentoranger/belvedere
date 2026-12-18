@@ -125,7 +125,7 @@ func (h *Handler) publishNDA(w http.ResponseWriter, r *http.Request, user store.
 		return
 	}
 	web.Note(r.Context(), slog.Int64("nda", published.ID))
-	h.showNDA(w, r, user, http.StatusOK, "NDA version "+strconv.FormatInt(published.ID, 10)+" published. Kiosks update within one minute.", nil)
+	h.showNDA(w, r, user, http.StatusOK, "Successfully published NDA version "+strconv.FormatInt(published.ID, 10)+". Kiosks update within one minute.", nil)
 }
 
 // saveHeading saves the heading shown above the agreement on the kiosk. An
@@ -144,5 +144,5 @@ func (h *Handler) saveHeading(w http.ResponseWriter, r *http.Request, user store
 		return
 	}
 	changed(r, "agreement heading")
-	h.showNDA(w, r, user, http.StatusOK, "Heading saved. Kiosks update within one minute.", nil)
+	h.showNDA(w, r, user, http.StatusOK, "Successfully saved the heading. Kiosks update within one minute.", nil)
 }

@@ -28,6 +28,13 @@ func count(n any, words ...string) (string, error) {
 	return thousands(value) + " " + words[len(words)-1], nil
 }
 
+// counted writes a number with the word for what is counted, which takes
+// an s for every number but one: 1 account, 2 accounts.
+func counted(n int, one string) string {
+	text, _ := count(n, one, one+"s")
+	return text
+}
+
 // size writes a size in bytes as megabytes with one decimal from one
 // megabyte on, and below that as whole kilobytes, rounded up, so that only
 // an empty file reads 0 KB.

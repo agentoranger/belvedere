@@ -82,7 +82,7 @@ func TestAuditingPageSyslogForwarding(t *testing.T) {
 	address := url.Values{"syslog_host": {server.Host()}, "syslog_port": {strconv.Itoa(server.Port())}}
 	form := url.Values{"syslog_way": {"tls"}, "syslog_host": address["syslog_host"], "syslog_port": address["syslog_port"], "syslog_ca": {string(server.CA())}}
 	code, body = post(form)
-	if code != http.StatusOK || !strings.Contains(body, `role="status">Settings saved. Forwarding starts with the next log line.`) ||
+	if code != http.StatusOK || !strings.Contains(body, `role="status">Successfully saved the settings. Forwarding starts with the next log line.`) ||
 		!strings.Contains(body, `<option value="tls" selected>`) || !strings.Contains(body, "Trusted CA certificates: a syslog collector (expires") ||
 		!strings.Contains(body, `name="syslog_port" value="`+strconv.Itoa(server.Port())+`"`) {
 		t.Fatalf("enabling forwarding over TLS with a private CA: status %d, body %s; want 200, the status that forwarding starts with the next log line, TLS selected, the trusted CA certificate, and the port in the form", code, body)
@@ -136,9 +136,9 @@ func TestAuditingPageSyslogForwarding(t *testing.T) {
 	// With forwarding off again, the page shows no collector status, and
 	// keeps the collector's host name.
 	code, body = post(url.Values{"syslog_host": {"logs.example.com"}})
-	if code != http.StatusOK || !strings.Contains(body, `role="status">Settings saved.</p>`) || strings.Contains(body, "Not connected since") || strings.Contains(body, "Status:") || strings.Contains(body, "Encryption is disabled") ||
+	if code != http.StatusOK || !strings.Contains(body, `role="status">Successfully saved the settings.</p>`) || strings.Contains(body, "Not connected since") || strings.Contains(body, "Status:") || strings.Contains(body, "Encryption is disabled") ||
 		!strings.Contains(body, `name="syslog_host" value="logs.example.com"`) || f.audit.Forwarding().On {
-		t.Errorf("disabling forwarding: status %d, body %s; want 200, \"Settings saved.\", no collector status, the host name in the form, and forwarding off", code, body)
+		t.Errorf("disabling forwarding: status %d, body %s; want 200, \"Successfully saved the settings.\", no collector status, the host name in the form, and forwarding off", code, body)
 	}
 }
 
@@ -191,7 +191,7 @@ func TestAuditingPageSharePointVisitorLog(t *testing.T) {
 	}
 	on := url.Values{"sharepoint": {"on"}, "sharepoint_site": {" " + address + " "}, "sharepoint_list": {"Visitor Log"}}
 	code, body = post("/admin/auditing", on)
-	if code != http.StatusOK || !strings.Contains(body, `role="status">Settings saved. List verified. New visits are written to the list.</p>`) ||
+	if code != http.StatusOK || !strings.Contains(body, `role="status">Successfully saved the settings.`+"\n"+`Successfully verified the list. New visits are written to the list.</p>`) ||
 		!strings.Contains(body, `name="sharepoint_site" value="`+address+`"`) || !strings.Contains(body, "Status: No errors.") || !strings.Contains(body, "<h2>Verify List</h2>") {
 		t.Fatalf("enabling the visitor log: status %d, body %s; want 200, the status that the list was verified, the trimmed site address in the form, \"Status: No errors.\" and the Verify List section", code, body)
 	}
@@ -206,8 +206,8 @@ func TestAuditingPageSharePointVisitorLog(t *testing.T) {
 	// A second save with the same values does not verify the list again,
 	// and the response does not mention it.
 	asked := f.provider.Asked("sharepoint")
-	if code, body := post("/admin/auditing", on); code != http.StatusOK || !strings.Contains(body, `role="status">Settings saved.</p>`) || f.provider.Asked("sharepoint") != asked {
-		t.Errorf("saving the same values a second time: status %d, body %s; want 200, \"Settings saved.\" and no new request to SharePoint", code, body)
+	if code, body := post("/admin/auditing", on); code != http.StatusOK || !strings.Contains(body, `role="status">Successfully saved the settings.</p>`) || f.provider.Asked("sharepoint") != asked {
+		t.Errorf("saving the same values a second time: status %d, body %s; want 200, \"Successfully saved the settings.\" and no new request to SharePoint", code, body)
 	}
 	if registration := f.request("GET", "/admin/m365", session, nil).Body.String(); !strings.Contains(registration, "<td><code>Sites.Selected</code></td>") ||
 		strings.Contains(registration, "the SharePoint visitor log is disabled") {
@@ -249,8 +249,8 @@ func TestAuditingPageSharePointVisitorLog(t *testing.T) {
 		t.Errorf("verifying a list without the VisitHost column: status %d, body %s; want 400 and the alert that names the missing column", code, body)
 	}
 	list.Columns["VisitHost"] = oidctest.TextColumn
-	if code, body := post("/admin/auditing/list", nil); code != http.StatusOK || !strings.Contains(body, `role="status">List verified.`) {
-		t.Errorf("verifying the list with the column restored: status %d, body %s; want 200 and \"List verified.\"", code, body)
+	if code, body := post("/admin/auditing/list", nil); code != http.StatusOK || !strings.Contains(body, `role="status">Successfully verified the list.`) {
+		t.Errorf("verifying the list with the column restored: status %d, body %s; want 200 and \"Successfully verified the list.\"", code, body)
 	}
 	site.Grant = "write"
 	if err := f.audit.Follow(ctx, f.now); err != nil {
@@ -263,8 +263,8 @@ func TestAuditingPageSharePointVisitorLog(t *testing.T) {
 	// With the visitor log off again, the page keeps the list name and
 	// shows no list status.
 	code, body = post("/admin/auditing", url.Values{"sharepoint_site": {address}, "sharepoint_list": {"Visitor Log"}})
-	if code != http.StatusOK || !strings.Contains(body, `role="status">Settings saved.</p>`) || strings.Contains(body, "Verify List") || strings.Contains(body, "Status:") || strings.Contains(body, "No visits written since") ||
+	if code != http.StatusOK || !strings.Contains(body, `role="status">Successfully saved the settings.</p>`) || strings.Contains(body, "Verify List") || strings.Contains(body, "Status:") || strings.Contains(body, "No visits written since") ||
 		!strings.Contains(body, `name="sharepoint_list" value="Visitor Log"`) || f.audit.Listing().On {
-		t.Errorf("disabling the visitor log: status %d, body %s; want 200, \"Settings saved.\", no list status, the list name in the form, and the visitor log off", code, body)
+		t.Errorf("disabling the visitor log: status %d, body %s; want 200, \"Successfully saved the settings.\", no list status, the list name in the form, and the visitor log off", code, body)
 	}
 }

@@ -440,7 +440,7 @@ func (st *state) updateRun(p Paths, tools Tools, request system.Request, first, 
 func (st *state) answer(p Paths, request system.Request, unstarted error, now time.Time) error {
 	status := system.Status{Serial: request.Serial, At: now, Problem: st.Problem, Zone: zoneName(), Started: st.Started, Repository: repository(p.Repository), Caddy: st.Caddy}
 	if unstarted != nil && status.Problem == "" {
-		status.Problem = "The update run could not be started: " + unstarted.Error() + "."
+		status.Problem = "Failed to start the update: " + unstarted.Error() + "."
 	}
 	text, err := json.MarshalIndent(status, "", "\t")
 	if err != nil {
@@ -477,7 +477,7 @@ func readRequest(data *os.Root) (request system.Request, asked bool, problem str
 		return system.Request{}, true, err.Error()
 	}
 	if err != nil {
-		return system.Defaults(), true, "The request could not be read: " + err.Error()
+		return system.Defaults(), true, "Failed to read the request: " + err.Error()
 	}
 	return request, true, ""
 }
@@ -603,7 +603,7 @@ func web(ctx context.Context, p Paths, data *os.Root, tools Tools, choices syste
 			bundle, _, err = certs.Handed(offer, now)
 		}
 		if err != nil {
-			refused = "Certificate rejected: " + err.Error()
+			refused = "Failed to apply the certificate: " + err.Error()
 		}
 		_ = data.Remove(filepath.Join(system.Folder, system.Offered))
 	}
@@ -642,14 +642,14 @@ func web(ctx context.Context, p Paths, data *os.Root, tools Tools, choices syste
 	}
 	if err != nil {
 		back()
-		return "The web server's files could not be written: " + err.Error()
+		return "Failed to write the files of the web server: " + err.Error()
 	}
 
 	// Caddy validates the configuration as the user it runs as, which also
 	// proves that it can read the key.
 	if out, err := tools.Run(ctx, "su", "-s", "/bin/sh", "caddy", "-c", "caddy validate --config "+config+" --adapter caddyfile"); err != nil {
 		back()
-		return "The web server rejected the change and was left as it was. It says: " + lastLine(out)
+		return "Failed to apply the change: the web server rejected it and was left unchanged. Web server output: " + lastLine(out)
 	}
 	// The host name for the health check, used here and by the update run,
 	// which reads it from the file.
@@ -659,7 +659,7 @@ func web(ctx context.Context, p Paths, data *os.Root, tools Tools, choices syste
 	}
 	if err := put(filepath.Join(p.Web, hostFile), []byte(named+"\n"), 0o644, ""); err != nil {
 		back()
-		return "The web server's files could not be written: " + err.Error()
+		return "Failed to write the files of the web server: " + err.Error()
 	}
 	_, err = tools.Run(ctx, "rc-service", "caddy", "restart")
 	if err == nil {
@@ -672,9 +672,9 @@ func web(ctx context.Context, p Paths, data *os.Root, tools Tools, choices syste
 		again, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollback)
 		defer cancel()
 		if _, failed := tools.Run(again, "rc-service", "caddy", "restart"); failed != nil {
-			return "The web server did not respond after the change. The previous settings were restored, but it still did not start: check it from the container's console. (" + err.Error() + ")"
+			return "Failed to apply the change: the web server did not respond. The previous settings were restored, but the web server still did not start. Check it from the container's console. (" + err.Error() + ")"
 		}
-		return "The web server did not respond after the change, so the previous settings were restored. (" + err.Error() + ")"
+		return "Failed to apply the change: the web server did not respond. The previous settings were restored. (" + err.Error() + ")"
 	}
 	return refused
 }

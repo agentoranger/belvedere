@@ -82,7 +82,7 @@ If Active Directory is also an authentication source, use groups that are synchr
 
 On the Microsoft 365 page in Belvedere, select **Test connection**.
 
-- "Connection succeeded. The certificate was accepted.": the app registration, the tenant and the certificate match.
+- "Successfully connected to Microsoft 365. The certificate was accepted.": the app registration, the tenant and the certificate match.
 - Every permission of an enabled feature shows **Granted**. A permission that shows **Missing** was not added or not granted admin consent. A new grant can take several minutes to appear.
 - A permission that shows **Required** is needed by an enabled feature and has not been verified: Microsoft has issued no access token since the service started or the app registration changed, or the token did not list the granted permissions. This is the status, for example, when the first connection test fails.
 - A permission that shows **Remove** is granted and not used by Belvedere: remove it from the app registration. **Granted, not in use** is a permission of a feature that is disabled, and **Not in use** is a permission that is neither granted nor required.
@@ -135,10 +135,10 @@ The right to send notifications is not a Microsoft Graph permission either. It b
 
 Test results:
 
-- "Test notification sent. Check Activity in Teams.": check Activity in Teams, on a computer and on a phone.
-- "Teams rejected the notification. The Teams app is not installed for this account. An app setup policy can take several hours to apply.": the app is not yet installed for your account. Confirm that the policy from step 3 is assigned to you, and wait.
-- "Teams rejected the notification. This account was not found in Teams.": the account you signed in with is not a Teams user in this tenant.
-- "Microsoft Graph rejected the notification", followed by an error code: the app was not uploaded for this app registration, or the tenant does not allow apps to receive permissions from the users they are installed for. This is controlled by the Teams setting for resource-specific consent of apps, which must be enabled for personal apps.
+- "Successfully sent a test notification. Check Activity in Teams.": check Activity in Teams, on a computer and on a phone.
+- "Failed to send the test notification: the Teams app is not installed for this account. An app setup policy can take several hours to apply.": the app is not yet installed for your account. Confirm that the policy from step 3 is assigned to you, and wait.
+- "Failed to send the test notification: this account was not found in Teams.": the account you signed in with is not a Teams user in this tenant.
+- "Failed to send the test notification: Microsoft Graph returned", followed by an error code: the app was not uploaded for this app registration, or the tenant does not allow apps to receive permissions from the users they are installed for. This is controlled by the Teams setting for resource-specific consent of apps, which must be enabled for personal apps.
 
 The Notifications page shows the number of users for whom Teams rejected a notification in the last 7 days. These are users from step 3 whom the policy has not yet reached, or who are not assigned the policy. They are still notified by email if email is enabled.
 

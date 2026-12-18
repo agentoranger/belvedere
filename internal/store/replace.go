@@ -216,14 +216,14 @@ func check(ctx context.Context, path string) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return Refused("The file is not an intact SQLite database.")
+		return Refused("the file is not an intact SQLite database.")
 	}
 	var application, version int
 	if err := db.QueryRowContext(ctx, "PRAGMA application_id").Scan(&application); err != nil {
 		return err
 	}
 	if application != ApplicationID {
-		return Refused("The file is not a " + brand.Name + " database.")
+		return Refused("the file is not a " + brand.Name + " database.")
 	}
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
@@ -234,9 +234,9 @@ func check(ctx context.Context, path string) error {
 	}
 	switch {
 	case version < 1:
-		return Refused("The file has no " + brand.Name + " schema.")
+		return Refused("the file has no " + brand.Name + " schema.")
 	case version > len(list):
-		return Refused(fmt.Sprintf("The file's schema version %d is newer than the installed version %d. Update %s, then restore.", version, len(list), brand.Name))
+		return Refused(fmt.Sprintf("the schema version %d of the file is newer than the installed version %d. Update %s, then restore.", version, len(list), brand.Name))
 	}
 
 	// The tables, indexes and triggers must be exactly those the migrations
@@ -248,19 +248,19 @@ func check(ctx context.Context, path string) error {
 	}
 	have, err := readSchema(ctx, db)
 	if err != nil {
-		return Refused("The file's schema could not be read.")
+		return Refused("the schema of the file could not be read.")
 	}
 	for _, name := range slices.Sorted(maps.Keys(want)) {
 		switch text, ok := have[name]; {
 		case !ok:
-			return Refused("The file's schema does not match: the " + name + " is missing.")
+			return Refused("the schema of the file does not match (the " + name + " is missing).")
 		case text != want[name]:
-			return Refused("The file's schema does not match: the " + name + " was changed.")
+			return Refused("the schema of the file does not match (the " + name + " was changed).")
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(have)) {
 		if _, ok := want[name]; !ok {
-			return Refused("The file's schema does not match: the " + name + " is unexpected.")
+			return Refused("the schema of the file does not match (the " + name + " is unexpected).")
 		}
 	}
 
@@ -270,7 +270,7 @@ func check(ctx context.Context, path string) error {
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case !report.OK():
-		return Refused("The file's visit log failed verification: " + report.Problems[0] + ".")
+		return Refused("the visit log in the file failed verification (" + report.Problems[0] + ").")
 	}
 	return nil
 }

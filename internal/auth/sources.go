@@ -304,7 +304,7 @@ func (s *Sources) Save(settings Settings, password string) error {
 	}
 	// Entra ID can be turned on only when an app registration exists.
 	if settings.OIDC.On && !s.Registered() {
-		return Problem("Entra ID: The app registration is not configured. Configure it on the Microsoft 365 page.")
+		return Problem("Entra ID: The Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page.")
 	}
 	if password != "" {
 		if err := atomicfile.Write(s.root, passwordFile, []byte(password)); err != nil {

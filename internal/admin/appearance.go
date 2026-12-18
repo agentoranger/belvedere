@@ -53,11 +53,11 @@ func (h *Handler) appearancePage(w http.ResponseWriter, r *http.Request, user st
 // form's custom values. The mode is a separate setting: saving it does not
 // change the look, and saving a look does not change the mode.
 func (h *Handler) saveAppearance(w http.ResponseWriter, r *http.Request, user store.User) {
-	theme, saved := h.settings.Get().Theme, "Theme saved."
+	theme, saved := h.settings.Get().Theme, "Successfully saved the theme."
 	save := func() error { return h.settings.SaveTheme(r.Context(), theme) }
 	switch mode, name := r.PostFormValue("mode"), r.PostFormValue("preset"); {
 	case mode != "":
-		saved = "Mode saved."
+		saved = "Successfully saved the mode."
 		save = func() error { return h.settings.SaveMode(r.Context(), mode) }
 	case name != "":
 		i := slices.IndexFunc(web.Presets, func(p web.Preset) bool { return p.Name == name })

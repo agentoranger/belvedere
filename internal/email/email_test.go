@@ -668,7 +668,7 @@ func TestSaveValidatesSettings(t *testing.T) {
 		t.Errorf("saving Microsoft 365 delivery: %v", err)
 	}
 	bare := &fixture{t: t, dir: t.TempDir(), idp: f.idp}
-	if err := bare.open().Save(Settings{Way: Graph, From: mailbox}, ""); !strings.Contains(errorText(err), "The Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page before selecting Microsoft 365 delivery.") {
+	if err := bare.open().Save(Settings{Way: Graph, From: mailbox}, ""); !strings.Contains(errorText(err), "The Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page.") {
 		t.Errorf("saving Microsoft 365 delivery without an app registration: error %v, want the \"app registration is not configured\" problem", err)
 	}
 
@@ -751,7 +751,7 @@ func TestSendReportsSavedCAThatHasExpired(t *testing.T) {
 	// The test server's certificate is valid for one year.
 	f.at = time.Now().AddDate(2, 0, 0)
 	failed := failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived))
-	if failed.Recipient || !strings.HasPrefix(failed.Words, "The saved CA certificate is invalid. The CA certificate a mail server expired on ") || failed.Error() != failed.Words {
+	if failed.Recipient || !strings.HasPrefix(failed.Words, "the stored CA certificate is invalid. The CA certificate a mail server expired on ") || failed.Error() != failed.Words {
 		t.Errorf("a send with a saved CA certificate that has expired: failure %+v, error %v; want Recipient false and the expiry as the reason, on the page and in the log", failed, failed)
 	}
 	if got := len(server.Messages()); got != 0 {
@@ -791,7 +791,7 @@ func TestSMTPRejectionsAreClassified(t *testing.T) {
 	// the reply code.
 	server.Refuse("sam@example.com", "550 5.1.1 <sam@example.com>: Recipient address rejected: User unknown")
 	failed := send()
-	if !failed.Recipient || failed.Words != "The SMTP server rejected the recipient. Server response: 550 5.1.1 <sam@example.com>: Recipient address rejected: User unknown" ||
+	if !failed.Recipient || failed.Words != "the SMTP server rejected the recipient. Server response: 550 5.1.1 <sam@example.com>: Recipient address rejected: User unknown" ||
 		failed.Error() != "the message was refused (550)" {
 		t.Errorf("a rejected recipient: failure %+v, error %v; want Recipient true, the server response in Words and only the reply code in the error", failed, failed)
 	}
@@ -799,19 +799,19 @@ func TestSMTPRejectionsAreClassified(t *testing.T) {
 	// message, and a temporary rejection is retried.
 	for _, line := range []string{"554 5.7.1 <sam@example.com>: Relay access denied", "451 4.3.0 Try again later"} {
 		server.Refuse("sam@example.com", line)
-		if failed := send(); failed.Recipient || !strings.HasPrefix(failed.Words, "The SMTP server did not accept the recipient. Server response: "+line[:3]) {
+		if failed := send(); failed.Recipient || !strings.HasPrefix(failed.Words, "the SMTP server did not accept the recipient. Server response: "+line[:3]) {
 			t.Errorf("server response %s: failure %+v, want Recipient false and the reply code in Words", line, failed)
 		}
 	}
 	// The permanent rejections start at reply code 500.
 	server.Refuse("sam@example.com", "500 5.5.2 Syntax error")
-	if failed := send(); !failed.Recipient || failed.Words != "The SMTP server rejected the recipient. Server response: 500 5.5.2 Syntax error" {
+	if failed := send(); !failed.Recipient || failed.Words != "the SMTP server rejected the recipient. Server response: 500 5.5.2 Syntax error" {
 		t.Errorf("server response 500 5.5.2 Syntax error: failure %+v, want Recipient true and the server response in Words", failed)
 	}
 	server.Refuse("sam@example.com", "")
 	// A rejected message.
 	server.RefuseAll("552 5.3.4 Message size exceeds fixed limit")
-	if failed := send(); !failed.Recipient || !strings.HasPrefix(failed.Words, "The SMTP server rejected the message. Server response: 552") {
+	if failed := send(); !failed.Recipient || !strings.HasPrefix(failed.Words, "the SMTP server rejected the message. Server response: 552") {
 		t.Errorf("a rejected message: failure %+v, want Recipient true and reply code 552 in Words", failed)
 	}
 	server.RefuseAll("")
@@ -821,14 +821,14 @@ func TestSMTPRejectionsAreClassified(t *testing.T) {
 
 	// Rejected credentials.
 	save(settings, "another password")
-	if failed := send(); failed.Recipient || !strings.HasPrefix(failed.Words, "The SMTP server rejected the credentials. Server response: 535") {
+	if failed := send(); failed.Recipient || !strings.HasPrefix(failed.Words, "the SMTP server rejected the credentials. Server response: 535") {
 		t.Errorf("a wrong password: failure %+v, want Recipient false and reply code 535 in Words", failed)
 	}
 	// No credentials where the server requires them: it rejects the sender.
 	open := settings
 	open.User = ""
 	save(open, "")
-	if failed := send(); failed.Recipient || !strings.HasPrefix(failed.Words, "The SMTP server rejected the sender. Server response: 530") {
+	if failed := send(); failed.Recipient || !strings.HasPrefix(failed.Words, "the SMTP server rejected the sender. Server response: 530") {
 		t.Errorf("no credentials for a server that requires them: failure %+v, want Recipient false and reply code 530 in Words", failed)
 	}
 	// A certificate signed by a different CA.
@@ -836,7 +836,7 @@ func TestSMTPRejectionsAreClassified(t *testing.T) {
 	wrong := settings
 	wrong.CA = string(other.CA())
 	save(wrong, "the relay's password")
-	if failed := send(); failed.Recipient || !strings.HasPrefix(failed.Words, "The SMTP server's certificate was rejected.") {
+	if failed := send(); failed.Recipient || !strings.HasPrefix(failed.Words, "the certificate of the SMTP server was rejected.") {
 		t.Errorf("a server certificate signed by a different CA: failure %+v, want Recipient false and the rejected certificate in Words", failed)
 	}
 	// Nothing is sent to a server that does not offer STARTTLS, least of
@@ -844,20 +844,20 @@ func TestSMTPRejectionsAreClassified(t *testing.T) {
 	bare, plain := f.server(Plain)
 	plain.Security = StartTLS
 	save(plain, "")
-	if failed := send(); failed.Recipient || failed.Words != "The SMTP server does not support STARTTLS." || len(bare.Messages()) != 0 {
+	if failed := send(); failed.Recipient || failed.Words != "the SMTP server does not support STARTTLS." || len(bare.Messages()) != 0 {
 		t.Errorf("a server without STARTTLS: failure %+v; want Recipient false, the missing STARTTLS support in Words and no message sent", failed)
 	}
 	// Implicit TLS to a server that starts unencrypted.
 	plain.Security = TLS
 	save(plain, "")
-	if failed := send(); failed.Recipient || failed.Words != "The SMTP server returned an unexpected response for this encryption setting." {
+	if failed := send(); failed.Recipient || failed.Words != "the SMTP server returned an unexpected response for this encryption setting." {
 		t.Errorf("implicit TLS to a server that starts unencrypted: failure %+v, want Recipient false and the unexpected response in Words", failed)
 	}
 	// No server listening.
 	server.Close()
 	save(settings, "the relay's password")
-	if failed := send(); failed.Recipient || failed.Words != "The SMTP server did not respond." {
-		t.Errorf("no server listening: failure %+v, want Recipient false and \"The SMTP server did not respond.\" in Words", failed)
+	if failed := send(); failed.Recipient || failed.Words != "the SMTP server did not respond." {
+		t.Errorf("no server listening: failure %+v, want Recipient false and \"the SMTP server did not respond.\" in Words", failed)
 	}
 }
 
@@ -918,7 +918,7 @@ func TestSMTPSessionReadsAtMostItsLimit(t *testing.T) {
 		}
 		begun := time.Now()
 		failed := failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived))
-		if failed.Recipient || failed.Words != "The SMTP server sent more than 64 KB in one session." || failed.Error() != failed.Words {
+		if failed.Recipient || failed.Words != "the SMTP server sent more than 64 KB in one session." || failed.Error() != failed.Words {
 			t.Errorf("%s: failure %+v, error %v; want Recipient false and the session's limit as the reason, on the page and in the log", tt.what, failed, failed)
 		}
 		if took := time.Since(begun); took > patience/2 {
@@ -935,7 +935,7 @@ func TestLongSMTPReplyIsCutOnThePage(t *testing.T) {
 	if err := f.mail.Save(settings, ""); err != nil {
 		t.Fatal(err)
 	}
-	const start = "The SMTP server rejected the recipient. Server response: 550 "
+	const start = "the SMTP server rejected the recipient. Server response: 550 "
 	for _, tt := range []struct{ what, reply, shown string }{
 		{"a reply of 300 bytes", "5.1.1 " + strings.Repeat("x", 294), "5.1.1 " + strings.Repeat("x", 294)},
 		{"a reply of 301 bytes", "5.1.1 " + strings.Repeat("x", 295), "5.1.1 " + strings.Repeat("x", 294)},
@@ -996,8 +996,8 @@ func TestSendThroughMicrosoft365(t *testing.T) {
 		t.Errorf("sending as a mailbox without the role: failure %+v, want Recipient false and the required role in Words", failed)
 	}
 	save("nobody@example.com")
-	if failed := failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived)); failed.Recipient || failed.Words != "Mailbox nobody@example.com was not found in the tenant." {
-		t.Errorf("sending as a mailbox that is not in the tenant: failure %+v, want Recipient false and \"Mailbox nobody@example.com was not found in the tenant.\" in Words", failed)
+	if failed := failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived)); failed.Recipient || failed.Words != "mailbox nobody@example.com was not found in the tenant." {
+		t.Errorf("sending as a mailbox that is not in the tenant: failure %+v, want Recipient false and \"mailbox nobody@example.com was not found in the tenant.\" in Words", failed)
 	}
 	// Microsoft unavailable.
 	save(mailbox)
@@ -1044,7 +1044,7 @@ func TestAddressesAreASCIIOnly(t *testing.T) {
 		t.Fatalf("saving a From address and an alerts address with a domain in its xn-- form: %v", err)
 	}
 	failed := failure(t, f.mail.Send(t.Context(), "zo\u00eb@example.com", arrived))
-	if !failed.Recipient || failed.Words != "Recipient address"+hint || failed.Error() != "the recipient address cannot be mailed" {
+	if !failed.Recipient || failed.Words != "the recipient address"+hint || failed.Error() != "the recipient address cannot be mailed" {
 		t.Errorf("sending to an address that is not ASCII: failure %+v, error %v; want Recipient true, the reason in Words and no address in the error", failed, failed)
 	}
 	if got := len(server.Messages()); got != 0 {

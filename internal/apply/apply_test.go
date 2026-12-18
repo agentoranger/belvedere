@@ -236,8 +236,8 @@ func TestWebSettingsAppliedOnceAndRolledBackOnFailure(t *testing.T) {
 	if ran := b.run(noon.Add(5 * time.Minute)); strings.Count(ran, "rc-service caddy restart") != 2 || b.config() != good || b.asked != "visitor.example.com" {
 		t.Errorf("a failed health check: ran %q and checked the health of host %q; want two restarts, the earlier Caddyfile restored and host visitor.example.com", ran, b.asked)
 	}
-	if status := b.desk.Status(); !strings.Contains(status.Problem, "the previous settings were restored") || b.read(filepath.Join(b.paths.Web, hostFile)) != "\n" {
-		t.Errorf("status after a failed health check: %+v, want a problem that contains \"the previous settings were restored\" and a host file without a name", status)
+	if status := b.desk.Status(); !strings.Contains(status.Problem, "The previous settings were restored") || b.read(filepath.Join(b.paths.Web, hostFile)) != "\n" {
+		t.Errorf("status after a failed health check: %+v, want a problem that contains \"The previous settings were restored\" and a host file without a name", status)
 	}
 
 	// It works: the host file gives the update run the health check's host
@@ -304,7 +304,7 @@ func TestOfferedCertificateIsValidatedInstalledAndRemoved(t *testing.T) {
 		"Expected one certificate":         {"caddy_opts=--config /etc/shadow\n", string(key)},
 		"certificate with its private key": {string(certificate), ""},
 		"too large":                        {strings.Repeat("A", system.MaxFile+1), string(key)},
-		"Certificate rejected":             {string(certificate) + "\nabort\n}\n{\n", string(otherKey)},
+		"Failed to apply the certificate":  {string(certificate) + "\nabort\n}\n{\n", string(otherKey)},
 	} {
 		b.write(offered(system.Offered), pair[0]+pair[1])
 		ran := b.run(noon.Add(time.Minute))
@@ -327,8 +327,8 @@ func TestOfferedCertificateIsValidatedInstalledAndRemoved(t *testing.T) {
 	}
 	b.down = true
 	b.run(noon.Add(2 * time.Minute))
-	if b.read(b.paths.Certificate) != string(certificate) || b.read(b.paths.Key) != string(key) || !strings.Contains(b.desk.Status().Problem, "the previous settings were restored") {
-		t.Errorf("status after a certificate with which the web server did not start: %+v; want the earlier certificate and key restored and a problem that contains \"the previous settings were restored\"", b.desk.Status())
+	if b.read(b.paths.Certificate) != string(certificate) || b.read(b.paths.Key) != string(key) || !strings.Contains(b.desk.Status().Problem, "The previous settings were restored") {
+		t.Errorf("status after a certificate with which the web server did not start: %+v; want the earlier certificate and key restored and a problem that contains \"The previous settings were restored\"", b.desk.Status())
 	}
 }
 
@@ -344,8 +344,8 @@ func TestRunDoesNotFollowLinksInServiceFolder(t *testing.T) {
 		t.Skip("symbolic links cannot be created here")
 	}
 	b.run(noon)
-	if b.read(secret) != "root's own\n" || b.read(b.paths.Certificate) != "the first certificate\n" || !strings.Contains(b.desk.Status().Problem, "Certificate rejected") {
-		t.Errorf("status after a symbolic link in place of the offered file: %+v; want the target of the link and the certificate unchanged, and a problem that contains \"Certificate rejected\"", b.desk.Status())
+	if b.read(secret) != "root's own\n" || b.read(b.paths.Certificate) != "the first certificate\n" || !strings.Contains(b.desk.Status().Problem, "Failed to apply the certificate") {
+		t.Errorf("status after a symbolic link in place of the offered file: %+v; want the target of the link and the certificate unchanged, and a problem that contains \"Failed to apply the certificate\"", b.desk.Status())
 	}
 	if _, err := os.Lstat(filepath.Join(folder, system.Offered)); err == nil {
 		t.Error("the symbolic link was not removed from the service's folder")
@@ -357,8 +357,8 @@ func TestRunDoesNotFollowLinksInServiceFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.run(noon.Add(time.Minute))
-	if _, err := os.Lstat(filepath.Join(folder, system.Offered)); err == nil || !strings.Contains(b.desk.Status().Problem, "Certificate rejected") {
-		t.Errorf("status after a named pipe in place of the offered file: %+v; want the pipe removed and a problem that contains \"Certificate rejected\"", b.desk.Status())
+	if _, err := os.Lstat(filepath.Join(folder, system.Offered)); err == nil || !strings.Contains(b.desk.Status().Problem, "Failed to apply the certificate") {
+		t.Errorf("status after a named pipe in place of the offered file: %+v; want the pipe removed and a problem that contains \"Failed to apply the certificate\"", b.desk.Status())
 	}
 	// The pipe is rejected for what it is, and nothing is read from it.
 	if problem := b.desk.Status().Problem; !strings.Contains(problem, "not a file") {
@@ -579,8 +579,8 @@ func TestNextRequestAppliesAfterUnreadableRequest(t *testing.T) {
 	chosen := b.config()
 	path := filepath.Join(b.paths.Data, system.Folder, system.RequestFile)
 	b.write(path, "not a request\n")
-	if ran := b.run(noon.Add(2 * time.Minute)); ran != "" || b.config() != chosen || !strings.HasPrefix(b.desk.Status().Problem, "The request could not be read: ") {
-		t.Errorf("an unreadable request: ran %q, status %+v; want no program, the Caddyfile unchanged and a problem that starts with \"The request could not be read: \"", ran, b.desk.Status())
+	if ran := b.run(noon.Add(2 * time.Minute)); ran != "" || b.config() != chosen || !strings.HasPrefix(b.desk.Status().Problem, "Failed to read the request: ") {
+		t.Errorf("an unreadable request: ran %q, status %+v; want no program, the Caddyfile unchanged and a problem that starts with \"Failed to read the request: \"", ran, b.desk.Status())
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
@@ -605,8 +605,8 @@ func TestUpdateRunStartFailureIsReportedInStatus(t *testing.T) {
 	if err := Run(context.Background(), b.paths, tools, noon.Add(time.Minute)); err == nil {
 		t.Error("Run returned no error although the update run could not be started")
 	}
-	if status := b.desk.Status(); status.Problem != "The update run could not be started: exec format error." {
-		t.Errorf("status after the update run could not be started: %+v, want the problem \"The update run could not be started: exec format error.\"", status)
+	if status := b.desk.Status(); status.Problem != "Failed to start the update: exec format error." {
+		t.Errorf("status after the update run could not be started: %+v, want the problem \"Failed to start the update: exec format error.\"", status)
 	}
 	if ran := b.run(noon.Add(2 * time.Minute)); ran != "started visitor-update --now" || b.desk.Status().Problem != "" {
 		t.Errorf("the next run ran %q, status %+v; want \"started visitor-update --now\" and no problem", ran, b.desk.Status())

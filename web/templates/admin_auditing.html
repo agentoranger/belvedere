@@ -5,7 +5,7 @@
   <div class="flow">
   <section class="card stack wide">
   <h2>Syslog Forwarding</h2>
-  {{if .Unread}}<p class="problem">The stored settings could not be loaded: {{.Unread}}. Nothing is forwarded or written until this page is saved.</p>{{end}}
+  {{if .Unread}}<p class="problem">Failed to load the stored settings: {{.Unread}}. Nothing is forwarded or written until this page is saved.</p>{{end}}
   <label>Protocol
     <select name="syslog_way">
       <option value="">Disabled</option>

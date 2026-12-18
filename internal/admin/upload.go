@@ -57,4 +57,4 @@ func uploadProblem(err error) (code int, problem string) {
 }
 
 // incomplete is the message for an upload that ended before its form did.
-const incomplete = "The upload was incomplete. Try again."
+const incomplete = "Failed to read the upload: the transfer was incomplete. Try again."

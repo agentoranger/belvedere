@@ -206,7 +206,7 @@ func (h *Handler) dismissSetup(w http.ResponseWriter, r *http.Request, user stor
 		return
 	}
 	changed(r, "setup checklist dismissed")
-	h.showHome(w, r, user, "Setup checklist dismissed.")
+	h.showHome(w, r, user, "Successfully dismissed the setup checklist.")
 }
 
 // steps returns the setup checklist: what a new installation needs before

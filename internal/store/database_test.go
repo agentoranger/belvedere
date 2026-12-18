@@ -106,8 +106,8 @@ func TestMaintainCheckReportsDamage(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
-	if message, err := f.Maintain(ctx, Check); err != nil || message != "Integrity check passed." {
-		t.Fatalf("Maintain with the check, on an intact database: message %q, error %v, want \"Integrity check passed.\" and no error", message, err)
+	if message, err := f.Maintain(ctx, Check); err != nil || message != "Successfully completed the integrity check. No problems were found." {
+		t.Fatalf("Maintain with the check, on an intact database: message %q, error %v, want \"Successfully completed the integrity check. No problems were found.\" and no error", message, err)
 	}
 	// Closing the store writes the whole database into its file.
 	if err := f.Close(); err != nil {
