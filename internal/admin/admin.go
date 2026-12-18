@@ -107,11 +107,11 @@ type Options struct {
 	Mail *email.Service
 	// Audit receives this installation's audit log.
 	Audit *audit.Service
-	// Told wakes the notifier. A nil Told does nothing.
+	// Told wakes the notifier.
 	Told func()
 	// Teams reports whether notifications are sent in Teams. Missed returns
 	// the number of people for whom Teams rejected a notification in the
-	// last week. Nil means no Teams.
+	// last week.
 	Teams  func() bool
 	Missed func(context.Context) int
 	// Passwords hashes and checks the passwords of local accounts.
@@ -195,15 +195,6 @@ func New(o Options) (*Handler, error) {
 	}
 	if o.Audit == nil {
 		return nil, errors.New("admin: the auditing service is missing")
-	}
-	if o.Told == nil {
-		o.Told = func() {}
-	}
-	if o.Teams == nil {
-		o.Teams = func() bool { return false }
-	}
-	if o.Missed == nil {
-		o.Missed = func(context.Context) int { return 0 }
 	}
 	h := &Handler{
 		store:     o.Store,
