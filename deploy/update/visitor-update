@@ -124,7 +124,7 @@ say() {
 if [ "$mode" = --scheduled ]; then
   delay=${2:-30}
   case $delay in
-  '' | *[!0-9]*) delay=30 ;;
+  *[!0-9]*) delay=30 ;;
   esac
   [ "$delay" -eq 0 ] || sleep $(($(od -An -N2 -tu2 /dev/urandom) % (delay * 60)))
 fi
