@@ -340,6 +340,7 @@ The scope of version 1 is in the design's "Scope and principles", and signed rel
 - **Search as you type.** It would send one request per keystroke for what pressing Enter already does.
 - **WebP and AVIF, the organization's logo on the staff pages, cropping or dimming a background, the media files in a backup.**
 - **A check of the iteration count (rounds) in a PKCS #12 file that an Administrator uploads.** Only an Administrator can upload such a file, and root never reads one.
+- **The SSH host keys of the repository's host in a release.** Owner decision (2026-12-18). A kiosk that follows a private repository over SSH is given the host's keys once, at setup, in `/etc/visitor/known_hosts`. A release that carried them could deliver a key that the host replaced, but then whatever a release contains would decide which host the next fetch trusts. When the host replaces a key, the fetch fails, the update run reports it, and the new key is written to the file by hand.
 
 ## What the lab cannot show
 
