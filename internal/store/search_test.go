@@ -72,7 +72,7 @@ func TestSearchOfSeveralSitesMergesThePerSiteIndex(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		token, err := f.Enroll(ctx, code, t0)
+		token, err := f.Enroll(ctx, code, nil, t0)
 		if err != nil {
 			t.Fatal(err)
 		}

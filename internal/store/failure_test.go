@@ -576,19 +576,19 @@ func TestNoOperationTakesACountThatCannotBeReadForZero(t *testing.T) {
 	}
 }
 
-// recorded is a test whose failures and cleanups are kept and not acted on,
+// silent is a test whose failures and cleanups are kept and not acted on,
 // for a test of what storetest reports when a test ends.
-type recorded struct {
+type silent struct {
 	testing.TB
 	cleanups []func()
 	errors   []string
 }
 
-func (r *recorded) Errorf(format string, args ...any) {
+func (r *silent) Errorf(format string, args ...any) {
 	r.errors = append(r.errors, fmt.Sprintf(format, args...))
 }
 
-func (r *recorded) Cleanup(f func()) {
+func (r *silent) Cleanup(f func()) {
 	r.cleanups = append(r.cleanups, f)
 }
 
@@ -598,7 +598,7 @@ func (r *recorded) Cleanup(f func()) {
 // planted and fails its test, like a fault that no statement reached.
 func TestFaultStaysPlantedForAStatementOfTheWrongKind(t *testing.T) {
 	t.Parallel()
-	r := &recorded{TB: t}
+	r := &silent{TB: t}
 	s, faults := storetest.OpenFaulty(r, filepath.Join(t.TempDir(), "visitor.db"), OpenWith)
 	ctx := t.Context()
 	const executed, queried = "DELETE FROM expected_guest WHERE site = ? AND day < ?", "SELECT seq, visit_id FROM event"
