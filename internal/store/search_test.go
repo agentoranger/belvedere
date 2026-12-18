@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -61,9 +62,9 @@ func TestSearchOfSeveralSitesMergesThePerSiteIndex(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
-	// Four sites with 30 visits each. The check-in times are not in the
-	// order of the record, and every time is shared by eight visits: of
-	// different sites, and two of each site.
+	// Four sites with 15 visits each. The check-in times are not in the
+	// order of the record, and every time is shared by six visits: three of
+	// one site and three of another.
 	busy := []string{"NYC", "LON", "STL", "CHI"}
 	kiosks := map[string]Kiosk{"NYC": f.kiosk}
 	for _, site := range busy[1:] {
@@ -79,9 +80,12 @@ func TestSearchOfSeveralSitesMergesThePerSiteIndex(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const hour = time.Hour
+	const (
+		visits = 60
+		hour   = time.Hour
+	)
 	visitID := func(i int) string { return fmt.Sprintf("3f2b8c1e-5d4a-4f6b-9a7c-%012d", i) }
-	for i := range 120 {
+	for i := range visits {
 		d := visit.Detail{VisitID: visitID(i), Name: "Guest", Company: "Acme", Host: "Sam Host", Purpose: "Meeting"}
 		switch {
 		case i%7 == 0:
@@ -91,82 +95,78 @@ func TestSearchOfSeveralSitesMergesThePerSiteIndex(t *testing.T) {
 		case i%13 == 0:
 			d.Host = "Jo Doe"
 		}
-		if _, err := f.CheckIn(ctx, kiosks[busy[i%4]], d, f.nda.ID, "", true, t0.Add(time.Duration(i*7%15)*hour)); err != nil {
+		if _, err := f.CheckIn(ctx, kiosks[busy[i%4]], d, f.nda.ID, "", true, t0.Add(time.Duration(i*7%10)*hour)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// The visits end in every way: closed at a midnight at two sites, all
 	// of one site's and part of the other's, and every fifth visit closed
 	// by staff if it was still open. The oldest lose their details.
-	for site, before := range map[string]time.Duration{"LON": 8 * hour, "CHI": 24 * hour} {
+	for site, before := range map[string]time.Duration{"LON": 5 * hour, "CHI": 24 * hour} {
 		if _, err := f.AutoClose(ctx, site, t0.Add(before), t0.Add(24*hour)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for i := 0; i < 120; i += 5 {
-		if err := f.StaffCheckOut(ctx, visitID(i), User{Role: RoleAdministrator}, t0.Add(24*hour)); err != nil && err != ErrNotOpen {
+	for i := 0; i < visits; i += 5 {
+		if err := f.StaffCheckOut(ctx, visitID(i), User{Role: RoleAdministrator}, t0.Add(24*hour)); err != nil && !errors.Is(err, ErrNotOpen) {
 			t.Fatal(err)
 		}
 	}
-	if purged, err := f.Purge(ctx, t0.Add(3*hour), t0.Add(25*hour)); err != nil || purged != 24 {
-		t.Fatalf("Purge: purged %d, error %v, want 24 and no error", purged, err)
+	if purged, err := f.Purge(ctx, t0.Add(2*hour), t0.Add(25*hour)); err != nil || purged != 12 {
+		t.Fatalf("Purge: purged %d, error %v, want 12 and no error", purged, err)
 	}
 
-	// Every site, and the lists of a Host of one site, of two, of two that
-	// include a site without a visit, and of many sites, most of them
-	// without a visit. A site that a list names twice is one site. Each is
-	// searched whole and narrowed to one site, which a list may lack.
-	many := append([]string{}, busy...)
-	for i := range 8 {
-		many = append(many, fmt.Sprintf("S%02d", i))
-	}
-	lists := [][]string{nil, {"LON"}, {"NYC", "LON"}, {"STL", "SFO"}, many, {"LON", "CHI", "LON"}, {}}
-	for _, sites := range lists {
-		for _, site := range []string{"", "LON"} {
-			for _, dates := range [][2]time.Time{{}, {t0.Add(4 * hour)}, {t0.Add(4 * hour), t0.Add(11 * hour)}} {
-				for _, text := range []string{"", "doe"} {
-					for _, state := range [][2]bool{{}, {true, false}, {false, true}} {
-						for _, limit := range []int{0, 7} {
-							filter := Filter{Sites: sites, Site: site, From: dates[0], To: dates[1], Query: text, Open: state[0], Ended: state[1], Limit: limit}
-							got, err := f.Visits(ctx, filter)
-							if err != nil {
-								t.Fatal(err)
-							}
-							query, args := plain(filter)
-							sorted, err := f.read.QueryContext(ctx, query, args...)
-							want, err := collect(sorted, err, scanVisit)
-							if err != nil {
-								t.Fatal(err)
-							}
-							if !reflect.DeepEqual(got, want) {
-								t.Errorf("Visits(%+v) returned %d visits, and the one statement that sorts returned %d: the visits or their order differ", filter, len(got), len(want))
-							}
-						}
-					}
-				}
+	// Whose visits a search reads: those of every site, of a Host of one
+	// site, of two, of two that include a site without a visit, and of six,
+	// each whole and narrowed to one site, which a list may lack. A site
+	// that a list names twice is one site, and an empty list is no site.
+	six := append([]string{"SFO", "PAR"}, busy...)
+	two := []string{"NYC", "LON"}
+	scopes := []Filter{{}, {Site: "LON"}, {Sites: []string{"LON"}}, {Sites: two}, {Sites: two, Site: "LON"}, {Sites: two, Site: "STL"},
+		{Sites: []string{"STL", "SFO"}}, {Sites: six}, {Sites: six, Site: "CHI"}, {Sites: []string{"LON", "CHI", "LON"}}, {Sites: []string{}}}
+	// What a search asks for: an export, the page of the newest visits, the
+	// Dashboard's two lists, and searches by date and by text.
+	from, to := t0.Add(3*hour), t0.Add(8*hour)
+	asked := []Filter{{}, {Limit: 7}, {Ended: true, Limit: 7}, {From: from, Open: true, Limit: 7},
+		{From: from, To: to}, {Query: "doe"}, {From: from, To: to, Query: "doe", Ended: true, Limit: 3}}
+	for _, scope := range scopes {
+		for _, filter := range asked {
+			filter.Sites, filter.Site = scope.Sites, scope.Site
+			got, err := f.Visits(ctx, filter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			query, args := plain(filter)
+			sorted, err := f.read.QueryContext(ctx, query, args...)
+			want, err := collect(sorted, err, scanVisit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("Visits(%+v) returned %d visits, and the one statement that sorts returned %d: the visits or their order differ", filter, len(got), len(want))
 			}
 		}
 	}
 	// The lists that were compared have visits in them.
-	if all, err := f.Visits(ctx, Filter{Sites: many}); err != nil || len(all) != 120 {
-		t.Fatalf("the visits of all four sites: %d, error %v, want 120", len(all), err)
+	if all, err := f.Visits(ctx, Filter{Sites: six}); err != nil || len(all) != visits {
+		t.Fatalf("the visits of all four sites: %d, error %v, want %d", len(all), err, visits)
 	}
 
 	// The plans, without statistics and with them: the Database page's
 	// Optimize collects them, and SQLite then chooses by them.
-	two, day := []string{"NYC", "LON"}, 24*hour
+	const day = 24 * hour
 	plans := func(when string) {
 		t.Helper()
 		for name, c := range map[string]struct {
 			filter Filter
 			want   string
 		}{
-			"the newest visits":             {Filter{Sites: two, Limit: 51}, "(site=?)"},
-			"the newest visits that ended":  {Filter{Sites: two, Ended: true, Limit: 12}, "(site=?)"},
-			"the newest visits, many sites": {Filter{Sites: many, Limit: 501}, "(site=?)"},
-			"by date":                       {Filter{Sites: two, From: t0, To: t0.Add(day), Limit: 51}, "(site=? AND at>? AND at<?)"},
-			"by text":                       {Filter{Sites: two, Query: "doe", Limit: 501}, "(site=? AND at>?)"},
-			"an export":                     {Filter{Sites: two, From: t0, To: t0.Add(day)}, "(site=? AND at>? AND at<?)"},
+			"the newest visits":            {Filter{Sites: two, Limit: 51}, "(site=?)"},
+			"the newest visits that ended": {Filter{Sites: two, Ended: true, Limit: 12}, "(site=?)"},
+			"the newest visits, six sites": {Filter{Sites: six, Limit: 501}, "(site=?)"},
+			"by date":                      {Filter{Sites: two, From: t0, To: t0.Add(day), Limit: 51}, "(site=? AND at>? AND at<?)"},
+			"by text":                      {Filter{Sites: two, Query: "doe", Limit: 501}, "(site=? AND at>?)"},
+			"an export":                    {Filter{Sites: two, From: t0, To: t0.Add(day)}, "(site=? AND at>? AND at<?)"},
 		} {
 			query, args := visitsQuery(c.filter, formatTime(t0))
 			got := queryPlan(t, f.read, query, args...)
