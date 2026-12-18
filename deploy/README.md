@@ -104,6 +104,8 @@ rc-service visitor restart && rc-service caddy restart
 
 The next run updates to the newer release again unless that release is recorded in `failed`. To hold it back, add the line `<tag> <go version>` to `failed`, with the values from the release folder's name. A release held back this way counts as a failed release: every update run raises `update_failed` for as long as it is the newest release, until a higher release is installed or the line is removed.
 
+Where every update run stops at `Fetching the repository` with an error about the copy itself, such as `bad object refs/heads/main`, a fetch was cut short by a power failure. Remove `/var/lib/visitor-update/repo.git` and run `/etc/periodic/daily/visitor-update --now`: the run makes the copy again.
+
 ## Move the container to another host
 
 On x86-64, a release is built for the processor of the host it was built on, and its folder name ends with the microarchitecture level (`+v3`). On a host whose processor supports only a lower level, neither the service nor the root job starts. The daily job detects this and rebuilds the release within one day. It does only that: it upgrades no package and installs no newer release. To rebuild immediately, start the daily job by hand:
