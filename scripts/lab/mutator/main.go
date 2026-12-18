@@ -163,12 +163,16 @@ var swaps = map[token.Token]string{
 
 // Removing one of these calls changes nothing a test can observe (a log
 // line), or only makes the tests hang or leak (a lock, a wait group, a
-// close).
-var kept = map[string]bool{
-	"Lock": true, "Unlock": true, "RLock": true, "RUnlock": true,
-	"Done": true, "Add": true, "Wait": true, "Close": true, "Stop": true,
-	"Debug": true, "Info": true, "Warn": true, "Error": true, "Log": true,
-	"Print": true, "Printf": true, "Println": true, "Note": true, "panic": true, "cancel": true,
+// timer, a close). Each is a name and the package its function or method
+// belongs to, because the name alone says too little: http.Error answers a
+// request, and the Add of a query's values is not a wait group's. A path
+// that starts with a slash is a package of the service. Whatever is named
+// Close closes something.
+var kept = map[string]string{
+	"Lock": "sync", "Unlock": "sync", "RLock": "sync", "RUnlock": "sync",
+	"Done": "sync", "Add": "sync", "Wait": "sync", "Stop": "time",
+	"Debug": "log/slog", "Info": "log/slog", "Warn": "log/slog", "Error": "log/slog", "Log": "log/slog",
+	"Print": "log", "Printf": "log", "Println": "log", "Note": "/internal/web", "Close": "",
 }
 
 // The variable that carries a fault's number to the test programs, and the
@@ -260,9 +264,15 @@ func main() {
 		fail("no package to mutate")
 	}
 
+	newChecker := checkers("./...")
+	first := newChecker()
 	var files []*file
 	var faults []*fault
 	for _, p := range targets {
+		uses := map[*ast.Ident]types.Object{}
+		if err := first.check(p, "", nil, uses); err != nil {
+			fail("the type checker does not accept %s without a fault: %v", p.ImportPath, err)
+		}
 		for _, name := range p.GoFiles {
 			path := filepath.Join(p.Dir, name)
 			src, err := os.ReadFile(path)
@@ -270,7 +280,7 @@ func main() {
 				fail("%v", err)
 			}
 			rel, _ := filepath.Rel(root, path)
-			found, places := find(p, path, filepath.ToSlash(rel), src)
+			found, places := first.find(p, path, filepath.ToSlash(rel), src, uses)
 			// A fault that is not asked for is not in the file's copy either.
 			chosen := map[*fault]bool{}
 			for _, f := range found {
@@ -308,7 +318,7 @@ func main() {
 	began := time.Now()
 
 	note("checking which of %d faults the compiler accepts", len(faults))
-	r.refuse(targets, faults)
+	r.refuse(newChecker, faults)
 
 	// The tests that can run a fault are those of the packages that are
 	// built from the fault's package.
@@ -459,14 +469,97 @@ func goOutput(args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// find lists the faults that can be planted in one file, and the sites that
-// hold them in the file's copy. A fault without a site is built by itself.
-func find(p *pkg, path, rel string, src []byte) ([]*fault, []*site) {
-	fset := token.NewFileSet()
-	tree, err := parser.ParseFile(fset, path, src, parser.ParseComments)
-	if err != nil {
-		fail("%v", err)
+// A checker is the compiler's own type checker for one worker. It needs no
+// build: the packages a file imports are read from the export data that go
+// list names.
+type checker struct {
+	fset   *token.FileSet
+	config types.Config
+	parsed map[string]*ast.File // the files as they are, by path
+	module string               // the path of the service's module
+}
+
+// checkers returns a function that makes a checker for the named packages.
+func checkers(patterns ...string) func() *checker {
+	exports := map[string]string{}
+	list := append([]string{"list", "-export", "-deps", "-f", "{{if .Export}}{{.ImportPath}}={{.Export}}{{end}}"}, patterns...)
+	for _, line := range strings.Split(goOutput(list...), "\n") {
+		if path, file, ok := strings.Cut(line, "="); ok {
+			exports[path] = file
+		}
 	}
+	version := "go" + goOutput("list", "-m", "-f", "{{.GoVersion}}")
+	module := goOutput("list", "-m")
+	return func() *checker {
+		fset := token.NewFileSet()
+		return &checker{fset: fset, parsed: map[string]*ast.File{}, module: module, config: types.Config{
+			GoVersion: version,
+			Importer: importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
+				file, ok := exports[path]
+				if !ok {
+					return nil, fmt.Errorf("go list names no export data for %s", path)
+				}
+				return os.Open(file)
+			}),
+		}}
+	}
+}
+
+// check returns the first error in a package, with one of its files replaced
+// if with is not nil. It records in uses, if that is not nil, what each name
+// in the package refers to.
+func (c *checker) check(p *pkg, replaced string, with []byte, uses map[*ast.Ident]types.Object) error {
+	var files []*ast.File
+	for _, name := range p.GoFiles {
+		path := filepath.Join(p.Dir, name)
+		if path == replaced {
+			tree, err := parser.ParseFile(c.fset, path, with, parser.SkipObjectResolution)
+			if err != nil {
+				return err
+			}
+			files = append(files, tree)
+			continue
+		}
+		if c.parsed[path] == nil {
+			tree, err := parser.ParseFile(c.fset, path, nil, parser.SkipObjectResolution|parser.ParseComments)
+			if err != nil {
+				return err
+			}
+			c.parsed[path] = tree
+		}
+		files = append(files, c.parsed[path])
+	}
+	_, err := c.config.Check(p.ImportPath, c.fset, files, &types.Info{Uses: uses})
+	return err
+}
+
+// stays reports whether a call statement is never removed: a call that kept
+// lists, a panic, or a context's cancel function that is named cancel. One
+// with a name of its own, such as restart, is called for what it does, and
+// a test can observe that.
+func (c *checker) stays(called *ast.CallExpr, uses map[*ast.Ident]types.Object) bool {
+	name, _ := called.Fun.(*ast.Ident)
+	if selector, ok := called.Fun.(*ast.SelectorExpr); ok {
+		name = selector.Sel
+	}
+	switch object := uses[name].(type) {
+	case *types.Builtin:
+		return object.Name() == "panic"
+	case *types.Var:
+		return object.Name() == "cancel" && types.TypeString(object.Type(), nil) == "context.CancelFunc"
+	case *types.Func:
+		home, ok := kept[object.Name()]
+		// Only the method Error of the built-in type error has no package.
+		return ok && object.Pkg() != nil && (home == "" || home == strings.TrimPrefix(object.Pkg().Path(), c.module))
+	}
+	return false
+}
+
+// find lists the faults that can be planted in one file of a package that c
+// has checked, and the sites that hold them in the file's copy. A fault
+// without a site is built by itself.
+func (c *checker) find(p *pkg, path, rel string, src []byte, uses map[*ast.Ident]types.Object) ([]*fault, []*site) {
+	fset, tree := c.fset, c.parsed[path]
 	if ast.IsGenerated(tree) {
 		return nil, nil
 	}
@@ -558,14 +651,7 @@ func find(p *pkg, path, rel string, src []byte) ([]*fault, []*site) {
 			if !ok {
 				break
 			}
-			name := ""
-			switch fun := called.Fun.(type) {
-			case *ast.Ident:
-				name = fun.Name
-			case *ast.SelectorExpr:
-				name = fun.Sel.Name
-			}
-			if !kept[name] {
+			if !c.stays(called, uses) {
 				add(statement(call, x), x.Pos(), x.End(), "{}", "the call removed")
 			}
 		}
@@ -786,69 +872,14 @@ func each[T any](r *runner, items []T, do func(worker int, item T)) {
 }
 
 // refuse marks the faults that the compiler does not accept, such as one
-// that leaves a variable unused. It asks the type checker, which is the
-// compiler's own and needs no build: the packages a file imports are read
-// from the export data that go list names.
-func (r *runner) refuse(targets []*pkg, faults []*fault) {
-	exports := map[string]string{}
-	for _, line := range strings.Split(goOutput("list", "-export", "-deps", "-f", "{{if .Export}}{{.ImportPath}}={{.Export}}{{end}}", "./..."), "\n") {
-		if path, file, ok := strings.Cut(line, "="); ok {
-			exports[path] = file
-		}
-	}
-	version := "go" + goOutput("list", "-m", "-f", "{{.GoVersion}}")
-	type checker struct {
-		fset   *token.FileSet
-		config types.Config
-		parsed map[string]*ast.File
-	}
-	checkers := make([]*checker, r.jobs)
-	for i := range checkers {
-		fset := token.NewFileSet()
-		checkers[i] = &checker{fset: fset, parsed: map[string]*ast.File{}, config: types.Config{
-			GoVersion: version,
-			Importer: importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
-				file, ok := exports[path]
-				if !ok {
-					return nil, fmt.Errorf("go list names no export data for %s", path)
-				}
-				return os.Open(file)
-			}),
-		}}
-	}
-	// check returns the first error in a package, with one of its files
-	// replaced if with is not nil.
-	check := func(c *checker, p *pkg, replaced string, with []byte) error {
-		var files []*ast.File
-		for _, name := range p.GoFiles {
-			path := filepath.Join(p.Dir, name)
-			if path == replaced {
-				tree, err := parser.ParseFile(c.fset, path, with, parser.SkipObjectResolution)
-				if err != nil {
-					return err
-				}
-				files = append(files, tree)
-				continue
-			}
-			if c.parsed[path] == nil {
-				tree, err := parser.ParseFile(c.fset, path, nil, parser.SkipObjectResolution)
-				if err != nil {
-					return err
-				}
-				c.parsed[path] = tree
-			}
-			files = append(files, c.parsed[path])
-		}
-		_, err := c.config.Check(p.ImportPath, c.fset, files, nil)
-		return err
-	}
-	for _, p := range targets {
-		if err := check(checkers[0], p, "", nil); err != nil {
-			fail("the type checker does not accept %s without a fault: %v", p.ImportPath, err)
-		}
+// that leaves a variable unused, by asking the type checker.
+func (r *runner) refuse(newChecker func() *checker, faults []*fault) {
+	workers := make([]*checker, r.jobs)
+	for i := range workers {
+		workers[i] = newChecker()
 	}
 	each(r, faults, func(worker int, f *fault) {
-		f.refused = check(checkers[worker], f.pkg, f.file, f.mutated(r.files[f.file].src)) != nil
+		f.refused = workers[worker].check(f.pkg, f.file, f.mutated(r.files[f.file].src), nil) != nil
 	})
 	for _, held := range r.files {
 		for _, s := range held.sites {

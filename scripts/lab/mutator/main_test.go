@@ -1,8 +1,12 @@
 package main
 
 import (
+	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -24,6 +28,14 @@ func limit(n int, ok bool, err error) (int, error) {
 	})
 	return n, err
 }
+
+func record(int) {}
+
+func step() {}
+
+func check(func() error) {}
+
+func note(int) {}
 `
 
 const sampleCopy = `package p
@@ -40,13 +52,91 @@ func limit(n int, ok bool, err error) (int, error) {
 	}) }
 	if faultOn(13) { return n, nil }; return n, err
 }
+
+func record(int) {}
+
+func step() {}
+
+func check(func() error) {}
+
+func note(int) {}
 `
 
-func sampleFile(t *testing.T) (*file, []*fault) {
+// Call statements whose names are in the list of calls that are never
+// removed, each beside one of the same name that calls something else. The
+// service's module is written as example.com/service.
+const calls = `package p
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"sync"
+	"time"
+
+	"example.com/service/internal/web"
+)
+
+type door struct{}
+
+func (door) Lock() {}
+
+func named(ctx context.Context, w http.ResponseWriter, q url.Values, work *sync.WaitGroup, file *os.File, timer *time.Timer, front door) {
+	ctx, cancel := context.WithCancel(ctx)
+	ctx, restart := context.WithCancel(ctx)
+	work.Add(1)
+	q.Add("a", "b")
+	slog.Error("lost")
+	http.Error(w, "lost", 500)
+	work.Wait()
+	front.Lock()
+	web.Note(ctx)
+	timer.Stop()
+	file.Close()
+	cancel()
+	restart()
+	func() {}()
+	panic("lost")
+}
+`
+
+// sampleFile returns a file with the given text, which the type checker
+// accepts as a package of its own, and the file's faults.
+func sampleFile(t *testing.T, text string) (*file, []*fault) {
 	t.Helper()
-	src := []byte(sample)
-	faults, sites := find(&pkg{ImportPath: "example/p", Name: "p"}, "/p/p.go", "p/p.go", src)
+	c := checkers("context", "log/slog", "net/http", "net/url", "os", "sync", "time", "../../../internal/web")()
+	src := []byte(strings.ReplaceAll(text, "example.com/service", c.module))
+	tree, err := parser.ParseFile(c.fset, "/p/p.go", src, parser.SkipObjectResolution|parser.ParseComments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.parsed["/p/p.go"] = tree
+	p := &pkg{ImportPath: "example/p", Name: "p", Dir: "/p", GoFiles: []string{"p.go"}}
+	uses := map[*ast.Ident]types.Object{}
+	if err := c.check(p, "", nil, uses); err != nil {
+		t.Fatal(err)
+	}
+	faults, sites := c.find(p, "/p/p.go", "p/p.go", src, uses)
 	return &file{path: "/p/p.go", src: src, sites: sites}, faults
+}
+
+// A call statement is kept or removed by what it calls, not by its name: the
+// Add of a query, http.Error, a Lock of the package's own and a cancel function
+// with a name of its own are removed like
+// any other call.
+func TestCallIsKeptByWhatItCalls(t *testing.T) {
+	t.Parallel()
+	_, faults := sampleFile(t, calls)
+	var removed []string
+	for _, planted := range faults {
+		removed = append(removed, planted.text)
+	}
+	want := []string{`q.Add("a", "b")`, `http.Error(w, "lost", 500)`, `front.Lock()`, `restart()`, `func() {}()`}
+	if !slices.Equal(removed, want) {
+		t.Errorf("the calls that can be removed are\n%s\nwant\n%s", strings.Join(removed, "\n"), strings.Join(want, "\n"))
+	}
 }
 
 // The copy of a file holds each fault of a site behind a switch with its
@@ -54,7 +144,7 @@ func sampleFile(t *testing.T) (*file, []*fault) {
 // fault, and is a file the parser accepts.
 func TestCopyHoldsEveryFaultBehindItsSwitch(t *testing.T) {
 	t.Parallel()
-	f, faults := sampleFile(t)
+	f, faults := sampleFile(t, sample)
 	next := f.write(1)
 	if got := string(f.copy); got != sampleCopy {
 		t.Errorf("the copy is\n%s\nwant\n%s", got, sampleCopy)
@@ -79,7 +169,7 @@ func TestCopyHoldsEveryFaultBehindItsSwitch(t *testing.T) {
 // it are numbered again.
 func TestDroppedSiteIsWrittenAsItWas(t *testing.T) {
 	t.Parallel()
-	f, faults := sampleFile(t)
+	f, faults := sampleFile(t, sample)
 	f.write(1)
 	// Line 4 of the copy is the condition of the if statement.
 	if !f.drop(4, 10) {
