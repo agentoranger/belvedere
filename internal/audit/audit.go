@@ -110,18 +110,22 @@ type Service struct {
 	saving    sync.Mutex
 	following sync.Mutex
 	// listed is the follower's stored state. raised is true while the
-	// follower has the alert raised, and resumed once it has read whether
-	// the alert was raised when the service last stopped. The follower's
-	// lock guards both.
+	// follower has the alert raised, stored while the record holds it as
+	// raised, and resumed once the follower has read whether the alert was
+	// raised when the service last stopped. The follower's lock guards the
+	// three.
 	listed  store.Follower
 	raised  bool
+	stored  bool
 	resumed bool
 
 	// sent is the stored state of log forwarding. late is true while the
-	// collector counts as unreachable, and watched once Watch has read
-	// whether it did when the service last stopped. Only Watch uses them.
+	// collector counts as unreachable, kept while the record holds it as
+	// unreachable, and watched once Watch has read whether it was when the
+	// service last stopped. Only Watch uses them.
 	sent    store.Follower
 	late    bool
+	kept    bool
 	watched bool
 
 	mu       sync.Mutex
@@ -228,29 +232,45 @@ func (s *Service) Watch(ctx context.Context, _ time.Time) error {
 		}
 		if !began.IsZero() {
 			s.forward.Resume(began)
-			s.late = true
+			s.late, s.kept = true, true
 		}
 		s.watched = true
 	}
 	status, failing := s.forward.Status(), s.forward.Failing()
 	unsent, _ := s.unread()
 	s.away(failing || unsent)
-	var err error
 	switch {
 	case failing && !s.late:
 		s.logger.ErrorContext(ctx, "the syslog collector is not accepting lines, and lines are queued",
 			slog.String("syslog_error", status.Fault), slog.Int("waiting", status.Waiting), slog.Int64("lost", status.Lost))
-		err = s.sent.Fail(ctx, status.Away)
 	case s.late && !failing:
 		// Forwarding that was turned off, or given another collector that
 		// has accepted nothing yet, has not recovered.
 		if status.On && status.Connected {
 			s.logger.InfoContext(ctx, "the syslog collector is accepting lines again", slog.Int64("lost", status.Lost))
 		}
-		err = s.sent.Fail(ctx, time.Time{})
 	}
 	s.late = failing
-	return err
+	return remember(ctx, s.sent, &s.kept, failing, status.Away)
+}
+
+// remember stores a destination's alert state where the record holds the
+// other one: since when the destination has failed while its alert is
+// raised, and nothing while it is not. kept is what the record holds, and
+// changes only when the write worked, so the next run repeats a write that
+// failed: a restart reads the alert from the record.
+func remember(ctx context.Context, state store.Follower, kept *bool, raised bool, since time.Time) error {
+	if raised == *kept {
+		return nil
+	}
+	if !raised {
+		since = time.Time{}
+	}
+	if err := state.Fail(ctx, since); err != nil {
+		return err
+	}
+	*kept = raised
+	return nil
 }
 
 // put stores settings that the caller has validated and makes them current.

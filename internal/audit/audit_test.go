@@ -233,8 +233,13 @@ type watcher struct {
 // it is the stored settings file.
 func watching(t *testing.T, body string) *watcher {
 	t.Helper()
-	w := &watcher{t: t, dir: t.TempDir(), logs: &strings.Builder{}}
-	w.record = storetest.Open(t, filepath.Join(t.TempDir(), "visitor.db"), store.Open)
+	return watchingOn(t, body, storetest.Open(t, filepath.Join(t.TempDir(), "visitor.db"), store.Open))
+}
+
+// watchingOn is watching over an empty database that the caller opened.
+func watchingOn(t *testing.T, body string, db *store.Store) *watcher {
+	t.Helper()
+	w := &watcher{t: t, dir: t.TempDir(), logs: &strings.Builder{}, record: db}
 	if body != "" {
 		if err := os.Mkdir(filepath.Join(w.dir, "audit"), 0o700); err != nil {
 			t.Fatal(err)

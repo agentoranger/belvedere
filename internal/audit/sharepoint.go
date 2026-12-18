@@ -214,7 +214,10 @@ func (s *Service) started(ctx context.Context, was, to SharePoint) error {
 	s.mu.Unlock()
 	s.raised, s.resumed = false, true
 	s.alert(false)
-	if err := s.listed.Fail(ctx, time.Time{}); err != nil {
+	// The record may hold a failure that no run has read yet, so it is
+	// cleared whatever the follower knows of it.
+	s.stored = true
+	if err := remember(ctx, s.listed, &s.stored, false, time.Time{}); err != nil {
 		return err
 	}
 	// When the visitor log is turned on, the list starts at the end of the
@@ -258,7 +261,7 @@ func (s *Service) Skip(ctx context.Context) error {
 	defer s.following.Unlock()
 	// The visit that the list did not accept is skipped with the rest, so
 	// the follower's next run has no recovery to report.
-	s.raised = false
+	s.raised, s.stored = false, false
 	return errors.Join(s.listed.Forget(ctx), s.sent.Forget(ctx))
 }
 
@@ -276,7 +279,7 @@ func (s *Service) Follow(ctx context.Context, now time.Time) error {
 	// stands only for stored settings that had it on and did not load.
 	if !to.On {
 		_, unlisted := s.unread()
-		s.raised, s.resumed = false, true
+		s.raised, s.stored, s.resumed = false, false, true
 		s.alert(unlisted)
 		return s.listed.Forget(ctx)
 	}
@@ -292,7 +295,7 @@ func (s *Service) Follow(ctx context.Context, now time.Time) error {
 			s.mu.Lock()
 			s.since = since
 			s.mu.Unlock()
-			s.raised = true
+			s.raised, s.stored = true, true
 			s.alert(true)
 		}
 		s.resumed = true
@@ -414,17 +417,16 @@ func (s *Service) failed(ctx context.Context, now time.Time, v store.Visit, err 
 	since := s.since
 	s.why = fault
 	s.mu.Unlock()
-	if s.raised || !rejected && !again {
-		return nil
+	if !s.raised && (rejected || again) {
+		s.raised = true
+		s.alert(true)
+		what := "a visit could not be written to the SharePoint visitor log, and every later visit waits behind it"
+		if rejected {
+			what = "SharePoint rejected a visit for the visitor log, and every later visit waits behind it"
+		}
+		s.logger.ErrorContext(ctx, what, slog.String("visit", v.ID), slog.String("site", v.Site), slog.String("sharepoint_error", fault))
 	}
-	s.raised = true
-	s.alert(true)
-	what := "a visit could not be written to the SharePoint visitor log, and every later visit waits behind it"
-	if rejected {
-		what = "SharePoint rejected a visit for the visitor log, and every later visit waits behind it"
-	}
-	s.logger.ErrorContext(ctx, what, slog.String("visit", v.ID), slog.String("site", v.Site), slog.String("sharepoint_error", fault))
-	return s.listed.Fail(ctx, since)
+	return remember(ctx, s.listed, &s.stored, s.raised, since)
 }
 
 // works records that the list is up to date with the record, or catching
@@ -434,12 +436,11 @@ func (s *Service) works(ctx context.Context) error {
 	s.since, s.why = time.Time{}, ""
 	s.mu.Unlock()
 	s.alert(false)
-	if !s.raised {
-		return nil
+	if s.raised {
+		s.raised = false
+		s.logger.InfoContext(ctx, "SharePoint is accepting visits for the visitor log again")
 	}
-	s.raised = false
-	s.logger.InfoContext(ctx, "SharePoint is accepting visits for the visitor log again")
-	return s.listed.Fail(ctx, time.Time{})
+	return remember(ctx, s.listed, &s.stored, false, time.Time{})
 }
 
 // oneLine truncates text to fit a single-line text column. SharePoint
