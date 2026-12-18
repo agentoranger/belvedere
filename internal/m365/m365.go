@@ -155,6 +155,8 @@ func (s Settings) check() error {
 // Errors returned when a call does not get a usable response.
 var (
 	// ErrNotSetUp: the registration is not entered, or has no certificate.
+	// For a Teams notification it is also the answer when the cloud's Teams
+	// endpoint is not known.
 	ErrNotSetUp = errors.New("the Microsoft 365 registration is not set up")
 	// ErrUnavailable: Microsoft 365 did not respond, or returned an
 	// unexpected response.

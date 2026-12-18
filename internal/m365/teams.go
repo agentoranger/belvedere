@@ -6,7 +6,6 @@ import (
 	"context"
 	_ "embed" // the two icons of the Teams app
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -67,10 +66,6 @@ var (
 	teamsOutline []byte
 )
 
-// ErrNoTeams: the cloud was entered by its endpoints, and no Teams endpoint
-// was entered.
-var ErrNoTeams = errors.New("the cloud has no Teams endpoint")
-
 var placeholder = regexp.MustCompile(`\{(\w+)\}`)
 
 // Activity is one Teams notification to a user.
@@ -94,9 +89,13 @@ func (s *Service) Notify(ctx context.Context, person string, a Activity) error {
 	s.mu.Lock()
 	settings := s.settings
 	s.mu.Unlock()
+	// The notification links into Teams, so without the cloud's Teams
+	// endpoint there is nothing to send. HasTeams is false then, and a
+	// caller that asks it first gets here only if the registration was
+	// saved in between.
 	teams := settings.teams()
-	if settings.entered() && teams == "" {
-		return ErrNoTeams
+	if teams == "" {
+		return ErrNotSetUp
 	}
 	type pair struct {
 		Name  string `json:"name"`

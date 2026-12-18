@@ -92,8 +92,8 @@ func TestNotifySendsTeamsActivityToInstalledUser(t *testing.T) {
 	if err := f.service.Save(settings); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.service.Notify(ctx, ada.UPN, arrived); !errors.Is(err, ErrNoTeams) {
-		t.Errorf("Notify without a Teams endpoint: error %v, want ErrNoTeams", err)
+	if err := f.service.Notify(ctx, ada.UPN, arrived); !errors.Is(err, ErrNotSetUp) || f.service.HasTeams() || f.provider.Asked("teams") != asked {
+		t.Errorf("Notify without a Teams endpoint: error %v, HasTeams %v, requests sent to Teams %d; want ErrNotSetUp, false and 0", err, f.service.HasTeams(), f.provider.Asked("teams")-asked)
 	}
 	settings.Teams = "teams.example.com"
 	if problem, ok := errors.AsType[Problem](f.service.Save(settings)); !ok || !strings.Contains(string(problem), "Teams endpoint must be an https:// URL") {
