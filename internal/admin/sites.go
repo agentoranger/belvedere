@@ -111,8 +111,8 @@ func (h *Handler) saveSite(w http.ResponseWriter, r *http.Request, user store.Us
 func (h *Handler) removeSite(w http.ResponseWriter, r *http.Request, user store.User) {
 	code := r.PathValue("code")
 	err := h.settings.RemoveSite(r.Context(), code, h.now())
-	switch problem, ok := problemOf(err); {
-	case ok:
+	switch problem, refused := problemOf(err); {
+	case refused:
 		h.showSites(w, r, user, http.StatusConflict, problem, nil)
 	case errors.Is(err, store.ErrNotFound):
 		h.showSites(w, r, user, http.StatusNotFound, "Site not found.", nil)

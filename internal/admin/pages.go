@@ -10,6 +10,7 @@ import (
 
 	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/settings"
+	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
@@ -172,14 +173,30 @@ func changed(r *http.Request, what string) {
 	web.Note(r.Context(), slog.String("changed", what))
 }
 
-// wordsOf returns the message of a validation error of type P, and whether
-// err is one. Any other error is not shown on the page.
-func wordsOf[P interface {
+// reason is a validation error whose text is worded for a page.
+type reason interface {
 	~string
 	error
-}](err error) (string, bool) {
+}
+
+// wordsOf returns the message of a validation error of type P, and whether
+// err is one. Any other error is not shown on the page.
+func wordsOf[P reason](err error) (string, bool) {
 	problem, ok := errors.AsType[P](err)
 	return string(problem), ok
+}
+
+// unsaved answers a save that did not happen, and reports whether it did
+// so. A reason of type P shows the page again as submitted, which is built
+// only then, and any other error is a failure.
+func unsaved[P reason](h *Handler, w http.ResponseWriter, r *http.Request, user store.User, err error, submitted func() content) bool {
+	switch problem, ok := wordsOf[P](err); {
+	case ok:
+		h.reject(w, r, user, submitted(), problem)
+	case err != nil:
+		h.fail(w, r, user, err)
+	}
+	return err != nil
 }
 
 // problemOf returns the message of a settings change that the settings

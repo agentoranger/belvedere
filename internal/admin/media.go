@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/agentoranger/belvedere/internal/media"
+	"github.com/agentoranger/belvedere/internal/settings"
 	"github.com/agentoranger/belvedere/internal/store"
 )
 
@@ -56,25 +57,16 @@ func mediaPlaces(shown media.Shown) []mediaPlace {
 // what was done.
 func (h *Handler) appearanceChanged(w http.ResponseWriter, r *http.Request, user store.User, err error, what, done string) {
 	var tooLarge *http.MaxBytesError
-	code, problem := http.StatusBadRequest, ""
-	switch words, refused := problemOf(err); {
-	case refused:
-		problem = words
+	switch {
 	case errors.As(err, &tooLarge):
-		code, problem = http.StatusRequestEntityTooLarge, "The file exceeds the maximum size of "+megabytes(media.MaxVideo)+"."
+		h.refuseUpload(w, r, user, http.StatusRequestEntityTooLarge, "The file exceeds the maximum size of "+megabytes(media.MaxVideo)+".")
 	case errors.Is(err, io.ErrUnexpectedEOF):
 		// The file ended before the form did, which is a browser error.
-		problem = incomplete
-	case err != nil:
-		h.fail(w, r, user, err)
-		return
+		h.refuseUpload(w, r, user, http.StatusBadRequest, incomplete)
+	case !unsaved[settings.Problem](h, w, r, user, err, func() content { return h.appearanceData(h.settings.Get().Theme) }):
+		changed(r, what)
+		h.reply(w, r, user, http.StatusOK, h.appearanceData(h.settings.Get().Theme), done)
 	}
-	if problem != "" {
-		h.refuseUpload(w, r, user, code, problem)
-		return
-	}
-	changed(r, what)
-	h.reply(w, r, user, http.StatusOK, h.appearanceData(h.settings.Get().Theme), done)
 }
 
 // refuseUpload shows the Appearance page again with the reason a change to

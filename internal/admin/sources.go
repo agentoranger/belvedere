@@ -122,12 +122,7 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 		slog.Bool("require_factor", settings.RequireFactor))
 
 	err := h.sources.Save(settings, r.PostFormValue("ldap_password"))
-	if problem, ok := wordsOf[auth.Problem](err); ok {
-		h.reject(w, r, user, h.sourcesData(settings), problem)
-		return
-	}
-	if err != nil {
-		h.fail(w, r, user, err)
+	if unsaved[auth.Problem](h, w, r, user, err, func() content { return h.sourcesData(settings) }) {
 		return
 	}
 	changed(r, "authentication")

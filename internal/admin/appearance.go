@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/agentoranger/belvedere/internal/settings"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/web"
 )
@@ -76,12 +77,7 @@ func (h *Handler) saveAppearance(w http.ResponseWriter, r *http.Request, user st
 		}
 	}
 	err := save()
-	if problem, ok := problemOf(err); ok {
-		h.reject(w, r, user, h.appearanceData(theme), problem)
-		return
-	}
-	if err != nil {
-		h.fail(w, r, user, err)
+	if unsaved[settings.Problem](h, w, r, user, err, func() content { return h.appearanceData(theme) }) {
 		return
 	}
 	changed(r, "appearance")

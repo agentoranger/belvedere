@@ -126,29 +126,20 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 	if r.PostForm.Get("defaults") != "" {
 		wanted = system.Defaults().Web
 	}
-	refuse := func(problem string) {
-		h.reject(w, r, user, h.webData(r, h.system.Look(), wanted), problem)
-	}
+	submitted := func() content { return h.webData(r, h.system.Look(), wanted) }
 	clean, err := wanted.Clean()
-	if problem, ok := wordsOf[certs.Problem](err); ok {
-		refuse(problem)
+	if unsaved[certs.Problem](h, w, r, user, err, submitted) {
 		return
 	}
 	// The list is accepted only from a browser that opened this page under
 	// one of its names, so that an Administrator cannot lock themselves
 	// out.
 	if clean.Restrict && !slices.Contains(clean.Names, hostOf(r)) {
-		refuse("Failed to save the settings: this page was opened as " + hostOf(r) + ", which is not a listed hostname. Add " +
-			hostOf(r) + " to the list, or open this page under a listed hostname.")
+		h.reject(w, r, user, submitted(), "Failed to save the settings: this page was opened as "+hostOf(r)+", which is not a listed hostname. Add "+
+			hostOf(r)+" to the list, or open this page under a listed hostname.")
 		return
 	}
-	err = h.system.SaveWeb(clean)
-	if problem, ok := wordsOf[certs.Problem](err); ok {
-		refuse(problem)
-		return
-	}
-	if err != nil {
-		h.fail(w, r, user, err)
+	if unsaved[certs.Problem](h, w, r, user, h.system.SaveWeb(clean), submitted) {
 		return
 	}
 	changed(r, "web server")
@@ -228,13 +219,7 @@ const maxCertificateFiles = 8
 // reports whether it succeeded. The checks' notes are included in the
 // response.
 func (h *Handler) offer(w http.ResponseWriter, r *http.Request, user store.User, bundle *certs.Bundle, notes []string, what string) bool {
-	err := h.system.Offer(bundle)
-	if problem, ok := wordsOf[certs.Problem](err); ok {
-		h.reject(w, r, user, h.certificateData(r), problem)
-		return false
-	}
-	if err != nil {
-		h.fail(w, r, user, err)
+	if unsaved[certs.Problem](h, w, r, user, h.system.Offer(bundle), func() content { return h.certificateData(r) }) {
 		return false
 	}
 	changed(r, "certificate "+certs.Describe(bundle.Leaf, bundle.Chain).Fingerprint)
@@ -317,12 +302,7 @@ func names(r *http.Request) []string {
 
 func (h *Handler) selfSign(w http.ResponseWriter, r *http.Request, user store.User) {
 	bundle, err := certs.SelfSigned(names(r), h.now())
-	if problem, ok := wordsOf[certs.Problem](err); ok {
-		h.reject(w, r, user, h.certificateData(r), problem)
-		return
-	}
-	if err != nil {
-		h.fail(w, r, user, err)
+	if unsaved[certs.Problem](h, w, r, user, err, func() content { return h.certificateData(r) }) {
 		return
 	}
 	h.offer(w, r, user, bundle, nil, "Successfully generated a self-signed certificate.")
@@ -336,15 +316,10 @@ func (h *Handler) requestCertificate(w http.ResponseWriter, r *http.Request, use
 		kind = certs.KeyRSA
 	}
 	key, request, err := certs.Request(names(r), strings.TrimSpace(r.PostFormValue("organization")), kind)
-	if problem, ok := wordsOf[certs.Problem](err); ok {
-		h.reject(w, r, user, h.certificateData(r), problem)
-		return
-	}
 	if err == nil {
 		err = h.system.SetPending(key, request)
 	}
-	if err != nil {
-		h.fail(w, r, user, err)
+	if unsaved[certs.Problem](h, w, r, user, err, func() content { return h.certificateData(r) }) {
 		return
 	}
 	changed(r, "certificate request")
@@ -525,12 +500,7 @@ func (h *Handler) updatesPage(w http.ResponseWriter, r *http.Request, user store
 func (h *Handler) saveUpdates(w http.ResponseWriter, r *http.Request, user store.User) {
 	wanted := system.Updates{Automatic: r.PostForm.Get("automatic") == "on", Hour: number(r, "hour"), Delay: number(r, "delay"), Days: r.PostForm["day"]}
 	err := h.system.SaveUpdates(wanted)
-	if problem, ok := wordsOf[certs.Problem](err); ok {
-		h.reject(w, r, user, h.updatesData(h.system.Look(), wanted), problem)
-		return
-	}
-	if err != nil {
-		h.fail(w, r, user, err)
+	if unsaved[certs.Problem](h, w, r, user, err, func() content { return h.updatesData(h.system.Look(), wanted) }) {
 		return
 	}
 	changed(r, "update schedule")
@@ -608,8 +578,8 @@ func (h *Handler) saveDatabase(w http.ResponseWriter, r *http.Request, user stor
 		tuning = store.DefaultTuning()
 	}
 	err := h.store.SaveTuning(tuning)
-	if refused, ok := wordsOf[store.Refused](err); ok {
-		h.showDatabase(w, r, user, http.StatusBadRequest, refused, func(p *databasePage) { p.Next = tuning })
+	if problem, refused := wordsOf[store.Refused](err); refused {
+		h.showDatabase(w, r, user, http.StatusBadRequest, problem, func(p *databasePage) { p.Next = tuning })
 		return
 	}
 	if err != nil {

@@ -78,12 +78,7 @@ func (h *Handler) saveNotifications(w http.ResponseWriter, r *http.Request, user
 	web.Note(r.Context(), slog.String("notifications", "save"), slog.String("email", settings.Way), slog.Bool("teams", settings.Teams),
 		slog.Bool("plain_smtp", settings.Way == email.SMTP && settings.Security == email.Plain))
 	err := h.mail.Save(settings, r.PostFormValue("smtp_password"))
-	if problem, ok := wordsOf[email.Problem](err); ok {
-		h.reject(w, r, user, h.notificationsData(r.Context(), settings), problem)
-		return
-	}
-	if err != nil {
-		h.fail(w, r, user, err)
+	if unsaved[email.Problem](h, w, r, user, err, func() content { return h.notificationsData(r.Context(), settings) }) {
 		return
 	}
 	changed(r, "notifications")

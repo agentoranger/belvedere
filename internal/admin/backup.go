@@ -111,17 +111,15 @@ func (h *Handler) saveBackup(w http.ResponseWriter, r *http.Request, user store.
 	web.Note(r.Context(), slog.String("schedule", settings.Schedule), slog.String("destination", settings.Destination))
 
 	err := h.backup.Save(r.Context(), settings, r.PostFormValue("smb_password"), r.PostFormValue("forget") != "")
-	switch problem, refused := wordsOf[backup.Problem](err); {
-	case refused:
+	if unsaved[backup.Problem](h, w, r, user, err, func() content {
 		page := h.backupData(r)
 		page.Settings = settings
-		h.reject(w, r, user, page, problem)
-	case err != nil:
-		h.fail(w, r, user, err)
-	default:
-		changed(r, "backup settings")
-		h.reply(w, r, user, http.StatusOK, h.backupData(r), "Successfully saved the backup settings.")
+		return page
+	}) {
+		return
 	}
+	changed(r, "backup settings")
+	h.reply(w, r, user, http.StatusOK, h.backupData(r), "Successfully saved the backup settings.")
 }
 
 // runBackup handles Back up now. It runs the same job as the schedule,
