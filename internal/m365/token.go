@@ -121,16 +121,24 @@ func permissions(token string) ([]string, bool) {
 // first and is promoted as soon as Microsoft issues a token for it. Until it
 // is uploaded Microsoft rejects it, and the current certificate is used.
 func (s *Service) Token(ctx context.Context) (string, error) {
+	// Read first, so that a request that fails from here on is one that
+	// this caller waited for.
+	failed := s.failed.Load()
 	if token, fresh := s.cached(); fresh {
 		return token, nil
 	}
 	// The two channels of a delivery, the visitor log and a sign-in can
 	// all find the token expired at the same moment. One of them asks, and
-	// the others wait and use the token it stored.
+	// the others wait and use the token it stored. If it got none, they
+	// take its error: Microsoft would answer each of them the same, and a
+	// Microsoft that does not respond only after the same wait.
 	s.asking.Lock()
 	defer s.asking.Unlock()
 	if token, fresh := s.cached(); fresh {
 		return token, nil
+	}
+	if s.failed.Load() != failed {
+		return "", s.failure
 	}
 	return s.request(ctx)
 }
@@ -145,7 +153,15 @@ func (s *Service) cached() (string, bool) {
 
 // request asks Microsoft for a token and caches it. The caller holds
 // asking.
-func (s *Service) request(ctx context.Context) (string, error) {
+func (s *Service) request(ctx context.Context) (_ string, err error) {
+	defer func() {
+		// A request that ended with its caller says nothing about
+		// Microsoft, so no other caller takes its error.
+		if err != nil && ctx.Err() == nil {
+			s.failure = err
+			s.failed.Add(1)
+		}
+	}()
 	s.mu.Lock()
 	settings, current, next := s.settings, s.current, s.next
 	s.mu.Unlock()

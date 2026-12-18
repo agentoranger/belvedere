@@ -42,28 +42,22 @@ func (s *Sources) Registered() bool {
 // cached: the next sign-in retries. Without a usable registration, Entra ID
 // is off.
 func (s *Sources) discover(ctx context.Context) (*oidc.Provider, *oauth2.Config, OIDC, error) {
+	// Read first, so that a fetch that fails from here on is one that this
+	// request waited for.
+	missed := s.missed.Load()
 	issuer, client, registered := s.m365.Registration()
 	s.mu.Lock()
-	o, provider, redirect := s.settings.OIDC, s.provider, s.redirect()
-	// A cached configuration for a different tenant is discarded.
-	if s.issuer != issuer {
-		provider = nil
-	}
+	o, redirect := s.settings.OIDC, s.redirect()
 	s.mu.Unlock()
 	if !o.On || !registered {
 		return nil, nil, o, ErrOff
 	}
+	provider := s.found(issuer)
 	if provider == nil {
-		// The fetch runs without holding the lock, which every staff page
-		// takes to read the settings, so no page waits for a provider that
-		// does not respond.
 		var err error
-		if provider, err = oidc.NewProvider(oidc.ClientContext(ctx, s.client), issuer); err != nil {
-			return nil, nil, o, unavailable(reason(err))
+		if provider, err = s.find(ctx, issuer, missed); err != nil {
+			return nil, nil, o, err
 		}
-		s.mu.Lock()
-		s.provider, s.issuer = provider, issuer
-		s.mu.Unlock()
 	}
 	// The registration has no client secret. A request sends the client ID
 	// in its parameters, and Redeem adds a client assertion that proves the
@@ -78,6 +72,51 @@ func (s *Sources) discover(ctx context.Context) (*oidc.Provider, *oauth2.Config,
 		// data.
 		Scopes: []string{oidc.ScopeOpenID, "profile"},
 	}, o, nil
+}
+
+// found returns the fetched configuration of the tenant that issuer names,
+// or nil. A configuration of another tenant is not used.
+func (s *Sources) found(issuer string) *oidc.Provider {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.issuer != issuer {
+		return nil
+	}
+	return s.provider
+}
+
+// find fetches the configuration of the tenant that issuer names. One fetch
+// runs at a time. A request that arrives during it waits and takes its
+// result, so that a Microsoft that does not respond is asked once and not
+// by every request. missed is the count of failed fetches when the request
+// arrived.
+func (s *Sources) find(ctx context.Context, issuer string, missed uint32) (*oidc.Provider, error) {
+	// The fetch runs without holding mu, which every staff page takes to
+	// read the settings, so no page waits for a provider that does not
+	// respond.
+	s.finding.Lock()
+	defer s.finding.Unlock()
+	if provider := s.found(issuer); provider != nil {
+		return provider, nil
+	}
+	if s.missed.Load() != missed {
+		return nil, s.miss
+	}
+	provider, err := oidc.NewProvider(oidc.ClientContext(ctx, s.client), issuer)
+	if err != nil {
+		err = unavailable(reason(err))
+		// A fetch that ended with its request says nothing about Microsoft,
+		// so no other request takes its error.
+		if ctx.Err() == nil {
+			s.miss = err
+			s.missed.Add(1)
+		}
+		return nil, err
+	}
+	s.mu.Lock()
+	s.provider, s.issuer = provider, issuer
+	s.mu.Unlock()
+	return provider, nil
 }
 
 // reason returns the error of a call that a library made to Microsoft as a

@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -459,6 +460,83 @@ func TestConcurrentCallersShareOneTokenRequest(t *testing.T) {
 	}
 	if asked := f.provider.Asked("token"); asked != 1 {
 		t.Errorf("token requests for %d callers at the same moment: %d, want 1", callers, asked)
+	}
+}
+
+// Callers that wait while another caller's token request fails take its
+// error: Microsoft is asked once for all of them, not once more by each in
+// turn. A caller that arrives after the failure asks again.
+func TestCallersThatWaitedShareOneFailedTokenRequest(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := setup(t, true)
+	const callers = 16
+	var (
+		down, stalled atomic.Bool
+		asked, looked atomic.Int32
+	)
+	began, waiting := make(chan struct{}), make(chan struct{})
+	root, err := os.OpenRoot(f.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { root.Close() })
+	s, err := Open(Options{
+		Root: root,
+		// A caller reads the clock when it looks for a cached token, just
+		// before it waits for the request that is under way.
+		Now: func() time.Time {
+			if stalled.Load() && looked.Add(1) == callers-1 {
+				close(waiting)
+			}
+			return f.now
+		},
+		// While down is set, the first token request is answered once every
+		// other caller waits for it, and each one with 503.
+		Client: &http.Client{Transport: answers(func(r *http.Request) (*http.Response, error) {
+			if !down.Load() {
+				return f.idp.Client().Transport.RoundTrip(r)
+			}
+			if asked.Add(1) == 1 {
+				stalled.Store(true)
+				close(began)
+				select {
+				case <-waiting:
+				case <-time.After(10 * time.Second):
+					t.Error("the other callers did not look for a token while the first request was under way")
+				}
+			}
+			return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: http.NoBody}, nil
+		})},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// With a token that has expired, a caller reads the clock to find that
+	// it has.
+	if _, err := s.Token(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(time.Hour)
+	down.Store(true)
+	failed := make([]error, callers)
+	var all sync.WaitGroup
+	all.Go(func() { _, failed[0] = s.Token(ctx) })
+	<-began
+	for i := 1; i < callers; i++ {
+		all.Go(func() { _, failed[i] = s.Token(ctx) })
+	}
+	all.Wait()
+	for i, err := range failed {
+		if !errors.Is(err, ErrUnavailable) {
+			t.Errorf("caller %d: error %v, want ErrUnavailable", i, err)
+		}
+	}
+	if asked.Load() != 1 {
+		t.Errorf("token requests for %d callers while Microsoft answers 503: %d, want 1", callers, asked.Load())
+	}
+	if _, err := s.Token(ctx); !errors.Is(err, ErrUnavailable) || asked.Load() != 2 {
+		t.Errorf("a caller after the failed request: error %v, token requests so far %d; want ErrUnavailable from a second request", err, asked.Load())
 	}
 }
 

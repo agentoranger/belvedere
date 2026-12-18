@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -698,6 +699,62 @@ func TestEntraConfigurationIsKeptForOneTenant(t *testing.T) {
 	}
 	if to, err := s.AuthCodeURL(ctx, login); !errors.Is(err, ErrUnavailable) || to != "" {
 		t.Errorf("AuthCodeURL after the registration was moved to a tenant that the provider does not have: %q, error %v; want no URL and ErrUnavailable", to, err)
+	}
+}
+
+// Requests that need the tenant's configuration at the same moment fetch it
+// once between them: the others wait for that fetch and take its result,
+// also when it failed. A request that arrives after a failed fetch fetches
+// again.
+func TestConcurrentSignInsShareOneFetchOfTheConfiguration(t *testing.T) {
+	t.Parallel()
+	const callers = 16
+	for _, answered := range []bool{true, false} {
+		var fetched, looked atomic.Int32
+		waiting := make(chan struct{})
+		_, _, _, s := tenant(t, func(routes http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				// The first fetch is answered once every other request
+				// waits for it.
+				if strings.HasSuffix(r.URL.Path, "/.well-known/openid-configuration") && fetched.Add(1) == 1 {
+					select {
+					case <-waiting:
+					case <-time.After(10 * time.Second):
+						t.Error("the other requests did not look for the configuration while the first fetch was under way")
+					}
+					if !answered {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
+					}
+				}
+				routes.ServeHTTP(w, r)
+			})
+		}, func() string {
+			// A request reads the redirect URI when it looks for the
+			// configuration, just before it waits for the fetch that is
+			// under way.
+			if looked.Add(1) == callers {
+				close(waiting)
+			}
+			return callback
+		})
+		failed := make([]error, callers)
+		var all sync.WaitGroup
+		for i := range callers {
+			all.Go(func() { _, failed[i] = s.AuthCodeURL(t.Context(), NewLogin()) })
+		}
+		all.Wait()
+		for i, err := range failed {
+			if answered != (err == nil) || !answered && !errors.Is(err, ErrUnavailable) {
+				t.Errorf("first fetch answered %v, request %d: error %v; want none if it was answered and ErrUnavailable if not", answered, i, err)
+			}
+		}
+		if fetched.Load() != 1 {
+			t.Errorf("first fetch answered %v: fetches of the configuration for %d requests at the same moment: %d, want 1", answered, callers, fetched.Load())
+		}
+		if _, err := s.AuthCodeURL(t.Context(), NewLogin()); err != nil || answered != (fetched.Load() == 1) {
+			t.Errorf("first fetch answered %v, a request after the others: error %v, fetches so far %d; want no error, and a second fetch only after a failed one", answered, err, fetched.Load())
+		}
 	}
 }
 

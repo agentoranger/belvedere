@@ -23,6 +23,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/atomicfile"
@@ -211,6 +212,10 @@ type Service struct {
 	// a token is requested from Microsoft.
 	saving sync.Mutex
 	asking sync.Mutex
+	// failed counts the token requests that failed, and failure is the
+	// error of the last one. asking guards failure.
+	failed  atomic.Uint32
+	failure error
 
 	mu       sync.Mutex
 	settings Settings

@@ -190,6 +190,13 @@ type Sources struct {
 	// responded last, and is therefore tried first.
 	second atomic.Bool
 
+	// finding is held while the tenant's configuration is fetched. missed
+	// counts the fetches that failed, and miss is the error of the last one.
+	// finding guards miss.
+	finding sync.Mutex
+	missed  atomic.Uint32
+	miss    error
+
 	mu       sync.Mutex
 	settings Settings
 	// fault is the error that Fault returns. A save clears it.
