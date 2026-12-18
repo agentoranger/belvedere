@@ -9,7 +9,7 @@
 // every minute) reads the choices, validates each one again, generates the
 // configuration from them, and writes a status file that the service reads.
 // No text an Administrator typed reaches the web server's configuration,
-// except a host name that passed ValidName.
+// except a host name that passed Web.Clean.
 package system
 
 import (
@@ -17,7 +17,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"slices"
 	"strconv"
 	"strings"
@@ -178,9 +177,9 @@ func pick(options []Option, chosen []string) ([]string, bool) {
 	return list, true
 }
 
-// MaxNames is the maximum number of names the web server can be restricted
+// maxNames is the maximum number of names the web server can be restricted
 // to.
-const MaxNames = 16
+const maxNames = 16
 
 // Clean returns the choices in canonical form, or the problem with them.
 func (w Web) Clean() (Web, error) {
@@ -206,14 +205,14 @@ func (w Web) Clean() (Web, error) {
 		if name == "" || slices.Contains(names, name) {
 			continue
 		}
-		if !ValidName(name) {
+		if !validName(name) {
 			return w, Problem("Invalid hostname or IPv4 address: \"" + name + "\". Omit https:// and any path, for example visitor.example.com.")
 		}
 		names = append(names, name)
 		// The limit is checked inside the loop, so a list of any length
 		// costs no more work than this.
-		if len(names) > MaxNames {
-			return w, Problem(fmt.Sprintf("A maximum of %d hostnames and addresses is allowed.", MaxNames))
+		if len(names) > maxNames {
+			return w, Problem(fmt.Sprintf("A maximum of %d hostnames and addresses is allowed.", maxNames))
 		}
 	}
 	w.Names = names
@@ -223,12 +222,12 @@ func (w Web) Clean() (Web, error) {
 	return w, nil
 }
 
-// ValidName reports whether name is a host name or an IPv4 address that may
-// appear in the web server's configuration.
-func ValidName(name string) bool {
-	if ip := net.ParseIP(name); ip != nil {
-		return ip.To4() != nil && !strings.Contains(name, ":")
-	}
+// validName reports whether name is a host name or an IPv4 address that may
+// appear in the web server's configuration. An IPv4 address consists of
+// digits and dots, as a host name may. No host name contains a colon, which
+// rules out an IPv6 address, and a certificate's wildcard is not a name the
+// web server can match.
+func validName(name string) bool {
 	return certs.ValidName(name) && !strings.Contains(name, "*")
 }
 
@@ -267,12 +266,17 @@ func (r Request) Clean() (Request, error) {
 	return r, nil
 }
 
+// dayOf returns the value in Days of a time's day of the week. Days begins
+// with Monday, and a time's weekday counts from Sunday.
+func dayOf(at time.Time) string {
+	return Days[(int(at.Weekday())+6)%7].Value
+}
+
 // Due reports whether the schedule starts a run now: it is on, today is one
 // of its days, its hour has been reached, and no run has been started today.
 // started is the date of the last scheduled start, as 2006-01-02.
 func (u Updates) Due(now time.Time, started string) bool {
-	day := Days[(int(now.Weekday())+6)%7].Value
-	return u.Automatic && slices.Contains(u.Days, day) && now.Hour() >= u.Hour && started != now.Format(time.DateOnly)
+	return u.Automatic && slices.Contains(u.Days, dayOf(now)) && now.Hour() >= u.Hour && started != now.Format(time.DateOnly)
 }
 
 // Next returns the time of the next scheduled run, or false if the schedule
@@ -284,7 +288,7 @@ func (u Updates) Next(now time.Time) (time.Time, bool) {
 	for ahead := range 8 {
 		day := now.AddDate(0, 0, ahead)
 		at := time.Date(day.Year(), day.Month(), day.Day(), u.Hour, 0, 0, 0, now.Location())
-		if at.After(now) && slices.Contains(u.Days, Days[(int(at.Weekday())+6)%7].Value) {
+		if at.After(now) && slices.Contains(u.Days, dayOf(at)) {
 			return at, true
 		}
 	}
@@ -299,10 +303,10 @@ const (
 	// root to install. Root deletes it after reading it, whether or not it
 	// was accepted.
 	Offered = "offer.pem"
-	// PendingKey and PendingCSR are a signing request that is waiting for
+	// pendingKey and pendingCSR are a signing request that is waiting for
 	// the CA's certificate. They never leave the folder.
-	PendingKey = "pending.key"
-	PendingCSR = "pending.csr"
+	pendingKey = "pending.key"
+	pendingCSR = "pending.csr"
 	// MaxFile is the maximum size of any of these files.
 	MaxFile = 1 << 20
 )

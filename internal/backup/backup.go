@@ -169,23 +169,23 @@ type Result struct {
 // output.
 type Runner func(ctx context.Context, dir, program string, args ...string) ([]byte, error)
 
-// Exec is the service's Runner. It runs the program by its absolute path,
+// execute is the service's Runner. It runs the program by its absolute path,
 // with no PATH lookup, exactly the given arguments, an empty environment and
 // no shell.
-func Exec(ctx context.Context, dir, program string, args ...string) ([]byte, error) {
+func execute(ctx context.Context, dir, program string, args ...string) ([]byte, error) {
 	if !filepath.IsAbs(program) {
 		return nil, fmt.Errorf("%s is not the absolute path of a program", program)
 	}
 	cmd := exec.CommandContext(ctx, program, args...)
 	cmd.Dir = dir
 	cmd.Env = []string{}
-	// If the program leaves a child process holding its output open, Exec
+	// If the program leaves a child process holding its output open, execute
 	// stops waiting after this delay.
 	cmd.WaitDelay = 5 * time.Second
 	return cmd.CombinedOutput()
 }
 
-// The external programs, by absolute path, as Exec requires.
+// The external programs, by absolute path, as execute requires.
 const (
 	scp       = "/usr/bin/scp"
 	sshKeygen = "/usr/bin/ssh-keygen"
@@ -222,7 +222,8 @@ type Options struct {
 	// weekday in a snapshot's file name. It is called on every use, so it
 	// follows changes to the first site.
 	Zone func() *time.Location
-	// Run starts the programs. It defaults to Exec; tests replace it.
+	// Run starts the programs. Without it they are started by their absolute
+	// paths; tests replace it.
 	Run Runner
 }
 
@@ -256,7 +257,7 @@ func New(o Options) (*Service, error) {
 		s.zone = func() *time.Location { return time.UTC }
 	}
 	if s.run == nil {
-		s.run = Exec
+		s.run = execute
 	}
 	unset := Settings{Schedule: Off, Time: "01:00", Destination: Local, SSHPort: 22}
 	s.settings = unset
@@ -327,14 +328,9 @@ func (s *Service) abs(name string) string {
 	return filepath.Join(s.root.Name(), filepath.FromSlash(name))
 }
 
-// FileName returns the name of the snapshot taken at the given time. There
-// is one name per weekday, so seven snapshots are kept, and each replaces the
-// one from a week before without any cleanup code.
-func FileName(at time.Time) string {
-	return fileName(at.Weekday())
-}
-
-// fileName returns the name of a weekday's snapshot.
+// fileName returns the name of a weekday's snapshot. There is one name per
+// weekday, so seven snapshots are kept, and each replaces the one from a week
+// before without any cleanup code.
 func fileName(day time.Weekday) string {
 	return "visitor-" + strings.ToLower(day.String()) + ".db"
 }
@@ -574,7 +570,7 @@ func (s *Service) Run(ctx context.Context, now time.Time) error {
 	defer s.running.Unlock()
 
 	settings := s.Settings()
-	name := FileName(now.In(s.zone()))
+	name := fileName(now.In(s.zone()).Weekday())
 	err := s.backUp(ctx, settings, name)
 	// A run canceled by a service shutdown or by a browser that disconnected
 	// did not fail. No result is saved, and the backup is still due.
@@ -641,7 +637,7 @@ func (s *Service) backUp(ctx context.Context, settings Settings, name string) er
 	defer cancel()
 	switch settings.Destination {
 	case SSH:
-		err := s.program(ctx, "scp", scp, scpArgs(settings, name, s.abs(keyFile), s.abs(hostsFile))...)
+		err := s.program(ctx, scp, scpArgs(settings, name, s.abs(keyFile), s.abs(hostsFile))...)
 		// ssh records the host key at the first connection, also when the
 		// copy then fails.
 		if owned := s.own(hostsFile); owned != nil {
@@ -649,17 +645,17 @@ func (s *Service) backUp(ctx context.Context, settings Settings, name string) er
 		}
 		return err
 	case SMB:
-		return s.program(ctx, "smbclient", smbclient, smbArgs(settings, name, s.abs(credsFile))...)
+		return s.program(ctx, smbclient, smbArgs(settings, name, s.abs(credsFile))...)
 	}
 	return nil
 }
 
 // program runs a copy program in the snapshots folder, so the file to send
 // can be named without a path.
-func (s *Service) program(ctx context.Context, label, program string, args ...string) error {
+func (s *Service) program(ctx context.Context, program string, args ...string) error {
 	out, err := s.run(ctx, s.abs(snapshots), program, args...)
 	if err != nil {
-		return fmt.Errorf("%s: %w: %s", label, err, tail(out))
+		return fmt.Errorf("%s: %w: %s", path.Base(program), err, tail(out))
 	}
 	return nil
 }

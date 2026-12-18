@@ -152,11 +152,11 @@ func (d *Desk) Offer(bundle *certs.Bundle) error {
 // Pending returns the signing request that is waiting for the CA's
 // certificate, and its key.
 func (d *Desk) Pending() (request []byte, key crypto.Signer, ok bool) {
-	request, err := d.read(PendingCSR)
+	request, err := d.read(pendingCSR)
 	if err != nil {
 		return nil, nil, false
 	}
-	text, err := d.read(PendingKey)
+	text, err := d.read(pendingKey)
 	if err != nil {
 		return nil, nil, false
 	}
@@ -171,13 +171,13 @@ func (d *Desk) SetPending(key crypto.Signer, request []byte) error {
 	if err != nil {
 		return err
 	}
-	return errors.Join(d.write(PendingKey, text), d.write(PendingCSR, request))
+	return errors.Join(d.write(pendingKey, text), d.write(pendingCSR, request))
 }
 
 // DropPending deletes the signing request and its key.
 func (d *Desk) DropPending() error {
 	var errs []error
-	for _, name := range []string{PendingKey, PendingCSR} {
+	for _, name := range []string{pendingKey, pendingCSR} {
 		if err := d.root.Remove(filepath.Join(Folder, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 		}
@@ -229,8 +229,8 @@ func (d *Desk) Served() (leaf *x509.Certificate, chain []*x509.Certificate) {
 var runEnded = []string{" Update completed", " Update failed", " Update check completed", " Update check failed",
 	" the run ended, well", " the run ended, failed"}
 
-// Ended reports whether a line of an update run's output is its last line.
-func Ended(line string) bool {
+// ended reports whether a line of an update run's output is its last line.
+func ended(line string) bool {
 	return slices.ContainsFunc(runEnded, func(end string) bool { return strings.HasSuffix(line, end) })
 }
 
@@ -293,7 +293,7 @@ func (d *Desk) Progress(state State, now time.Time) Progress {
 	// is this run's, the run is in progress until it writes its final line
 	// or goes silent.
 	before := info.ModTime().Before(status.Started)
-	writing := !before && !Ended(last) && now.Sub(info.ModTime()) < Silence
+	writing := !before && !ended(last) && now.Sub(info.ModTime()) < Silence
 	p.Busy = p.Busy || writing || before && starting
 	p.Starting = p.Busy && (!writing || p.Output == "")
 	if p.Starting {

@@ -674,7 +674,7 @@ func TestSnapshotsAreNamedByWeekday(t *testing.T) {
 
 	// The weekday is taken in the site's time zone: late Thursday evening in
 	// New York is already Friday in UTC.
-	if got := FileName(time.Date(2026, 12, 11, 3, 0, 0, 0, time.UTC).In(f.zone())); got != "visitor-thursday.db" {
+	if got := fileName(time.Date(2026, 12, 11, 3, 0, 0, 0, time.UTC).In(f.zone()).Weekday()); got != "visitor-thursday.db" {
 		t.Errorf("file name for late Thursday evening in New York: %s, want visitor-thursday.db", got)
 	}
 
@@ -913,7 +913,7 @@ func TestHostKeys(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	// The real ssh-keygen generates a key pair and prints its fingerprint.
-	f.Service.run = Exec
+	f.Service.run = execute
 	f.save(overSSH, "")
 	public := f.PublicKey()
 	fields := strings.Fields(public)
@@ -923,7 +923,7 @@ func TestHostKeys(t *testing.T) {
 	if info, err := os.Stat(filepath.Join(f.dir, "backup", "id_ed25519")); err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("private key file: info %v, error %v; want mode 0600", info, err)
 	}
-	out, err := Exec(t.Context(), f.dir, sshKeygen, "-l", "-f", filepath.Join(f.dir, "backup", "id_ed25519.pub"))
+	out, err := execute(t.Context(), f.dir, sshKeygen, "-l", "-f", filepath.Join(f.dir, "backup", "id_ed25519.pub"))
 	if err != nil {
 		t.Fatalf("ssh-keygen -l: %v: %s", err, out)
 	}
@@ -957,7 +957,7 @@ func TestHostKeys(t *testing.T) {
 	}
 }
 
-// Exec runs a program with exactly the given arguments, an empty
+// execute runs a program with exactly the given arguments, an empty
 // environment, the given folder, no shell, and a timeout.
 //
 // Not parallel: it sets an environment variable of the test process.
@@ -965,16 +965,16 @@ func TestExec(t *testing.T) {
 	t.Setenv("VISITOR_OIDC_CLIENT_SECRET", "not for a child")
 	dir := t.TempDir()
 
-	out, err := Exec(t.Context(), dir, "/usr/bin/env")
+	out, err := execute(t.Context(), dir, "/usr/bin/env")
 	if err != nil || len(out) != 0 {
 		t.Errorf("output of /usr/bin/env: %q, error %v; want an empty environment", out, err)
 	}
-	out, err = Exec(t.Context(), dir, "/bin/pwd")
+	out, err = execute(t.Context(), dir, "/bin/pwd")
 	if resolved, _ := filepath.EvalSymlinks(dir); err != nil || strings.TrimSpace(string(out)) != resolved {
 		t.Errorf("output of /bin/pwd: %q, error %v; want the given folder", out, err)
 	}
 	// Shell syntax is passed through as plain arguments.
-	out, err = Exec(t.Context(), dir, "/bin/echo", "a; id", "$(id)", "`id`", "> file")
+	out, err = execute(t.Context(), dir, "/bin/echo", "a; id", "$(id)", "`id`", "> file")
 	if err != nil || string(out) != "a; id $(id) `id` > file\n" {
 		t.Errorf("output of /bin/echo with shell syntax in its arguments: %q, error %v; want the arguments unchanged", out, err)
 	}
@@ -983,14 +983,14 @@ func TestExec(t *testing.T) {
 	}
 	// A program must be given by its absolute path; there is no PATH
 	// lookup.
-	if _, err := Exec(t.Context(), dir, "echo", "found"); err == nil {
+	if _, err := execute(t.Context(), dir, "echo", "found"); err == nil {
 		t.Error("a program named without a path was run; want an error")
 	}
 
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	began := time.Now()
-	if _, err := Exec(ctx, dir, "/bin/sleep", "30"); err == nil || time.Since(began) > 10*time.Second {
+	if _, err := execute(ctx, dir, "/bin/sleep", "30"); err == nil || time.Since(began) > 10*time.Second {
 		t.Errorf("a program that runs past the timeout: error %v after %s; want an error within 10 seconds", err, time.Since(began))
 	}
 }

@@ -112,7 +112,7 @@ func TestWebCleanAndCaddyfile(t *testing.T) {
 		"Unknown compression method":                   func(w *Web) { w.Compress = []string{"br"} },
 		"At least one hostname or address is required": func(w *Web) { w.Restrict = true },
 		"A maximum of 16 hostnames and addresses": func(w *Web) {
-			for i := range MaxNames + 1 {
+			for i := range maxNames + 1 {
 				w.Names = append(w.Names, string(rune('a'+i))+".example")
 			}
 		},
@@ -123,13 +123,13 @@ func TestWebCleanAndCaddyfile(t *testing.T) {
 			t.Errorf("Web.Clean: want a problem containing \"%s\", got %v", want, err)
 		}
 	}
-	// Exactly MaxNames names are still accepted.
+	// Exactly maxNames names are still accepted.
 	most := base
-	for i := range MaxNames {
+	for i := range maxNames {
 		most.Names = append(most.Names, string(rune('a'+i))+".example")
 	}
-	if cleaned, err := most.Clean(); err != nil || len(cleaned.Names) != MaxNames {
-		t.Errorf("Web.Clean with %d names: %d names and the error %v; want all %d names and no error", MaxNames, len(cleaned.Names), err, MaxNames)
+	if cleaned, err := most.Clean(); err != nil || len(cleaned.Names) != maxNames {
+		t.Errorf("Web.Clean with %d names: %d names and the error %v; want all %d names and no error", maxNames, len(cleaned.Names), err, maxNames)
 	}
 	// Only valid names can appear in the configuration. An IPv4 address
 	// written in the IPv6 form contains colons, so it is not one.
@@ -379,7 +379,7 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 	}
 	// A signing request that cannot be deleted is reported. Here the name of
 	// its key belongs to a folder that is not empty.
-	blocked := filepath.Join(folder, "data", Folder, PendingKey)
+	blocked := filepath.Join(folder, "data", Folder, pendingKey)
 	if err := os.MkdirAll(filepath.Join(blocked, "kept"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -407,14 +407,14 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 	if leaf, chain := desk.Served(); leaf == nil || !leaf.Equal(bundle.Leaf) || len(chain) != 0 {
 		t.Error("Served did not return the certificate in root's file with an empty chain")
 	}
-	ended := time.Date(2026, 12, 10, 10, 11, 40, 0, time.UTC)
-	if outcome, err := desk.Outcome(); err != nil || !outcome.Ended.Equal(ended) || !slices.Equal(outcome.Notes, []string{"Built v0.4.0 in 35 seconds.", "v0.4.0 is running."}) || outcome.Failed || outcome.Expiring {
-		t.Errorf("Outcome: %+v, error %v; want the run ended at %v, its two notes and no alert", outcome, err, ended)
+	at := time.Date(2026, 12, 10, 10, 11, 40, 0, time.UTC)
+	if outcome, err := desk.Outcome(); err != nil || !outcome.Ended.Equal(at) || !slices.Equal(outcome.Notes, []string{"Built v0.4.0 in 35 seconds.", "v0.4.0 is running."}) || outcome.Failed || outcome.Expiring {
+		t.Errorf("Outcome: %+v, error %v; want the run ended at %v, its two notes and no alert", outcome, err, at)
 	}
 	// What a run that failed leaves, and what a file without a time holds: a
 	// first line that is no time is a note like the others.
 	for text, want := range map[string]Outcome{
-		"2026-12-10 02:11:40 -0800\nFailed step: Building.\nupdate_failed\ncertificate_expiring\n": {Ended: ended, Notes: []string{"Failed step: Building."}, Failed: true, Expiring: true},
+		"2026-12-10 02:11:40 -0800\nFailed step: Building.\nupdate_failed\ncertificate_expiring\n": {Ended: at, Notes: []string{"Failed step: Building."}, Failed: true, Expiring: true},
 		"v0.4.0 is running.\ncertificate_expiring\n":                                               {Notes: []string{"v0.4.0 is running."}, Expiring: true},
 		"update_failed\n": {Failed: true},
 		"The update_failed alert is raised by a line of its own.\n": {Notes: []string{"The update_failed alert is raised by a line of its own."}},
@@ -582,8 +582,8 @@ func TestUpdateScriptUsesServiceFileNamesAndEndLines(t *testing.T) {
 		"12:00:09 the run ended, well": true, "12:00:09 the run ended, failed": true, "12:00:09 Update started (manual)": false,
 		"12:00:09 Built v1.2.3 in 40 seconds.": false, "12:00:09 ERROR: Failed step: Starting v1.2.3": false, "vendor/Update completed.go": false, "": false,
 	} {
-		if Ended(line) != want {
-			t.Errorf("Ended(%q) returned %v", line, !want)
+		if ended(line) != want {
+			t.Errorf("ended(%q) returned %v", line, !want)
 		}
 	}
 }
