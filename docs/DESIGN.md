@@ -808,7 +808,7 @@ The harness has API access to a lab Proxmox host and uses it to create, test and
 | `scripts/lab/run` | Runs one shell command in the builder against the working tree |
 | `scripts/lab/mutate` | Plants one small fault at a time in the service's code, runs the tests that execute the changed statement, and lists the faults that no test noticed. It measures the tests and is not part of the check. A run over every package takes about five minutes; `-since COMMIT` tries only the faults in the lines changed since that commit, in under a minute |
 | `scripts/lab/bench` | Builds the benchmarks of one package (the store's by default) of a base revision and of the working tree, runs them alternately and compares them with `scripts/lab/benchcmp`. It keeps the raw results in `.lab/bench/` and stores no baseline. Not part of the check |
-| `scripts/lab/e2e` | Tests the whole deployment in fresh Alpine containers, then destroys them. Takes about eight minutes |
+| `scripts/lab/e2e` | Tests the whole deployment in fresh Alpine containers, then destroys them. Takes about six and a half minutes |
 | `scripts/lab/show` | Keeps one kiosk running with the working tree's build. The kiosk is provisioned once, then updated to each new build by its own update run, keeping its record, users and settings. `--new` replaces it with a fresh kiosk |
 | `scripts/lab/reap` | Destroys any harness container older than 24 hours, and with `--all` every harness container |
 

@@ -67,7 +67,7 @@ The workstation requires only git, a POSIX shell, SSH and curl. All builds and t
 | Command | Description |
 | --- | --- |
 | `sh scripts/lab/check` | The quality gate: formatting, the linters, every test with the race detector, in parallel and in a random order, the scripts of both pages in a headless browser, the coverage floor, the time budgets of the handlers and of the store, govulncheck, and a release build. Takes about a minute. |
-| `sh scripts/lab/e2e` | Runs the complete deployment in fresh containers, from setup to a rebuild from a snapshot, as described in "Lab test harness" in the design. Takes about eight minutes. |
+| `sh scripts/lab/e2e` | Runs the complete deployment in fresh containers, from setup to a rebuild from a snapshot, as described in "Lab test harness" in the design. Takes about six and a half minutes. |
 | `sh scripts/lab/show` | Leaves one kiosk running with a build of the working tree and prints its address. |
 | `sh scripts/lab/mutate [PACKAGE...]` | Measures the tests: plants one small fault at a time in the code and lists the faults that no test noticed. Not part of the quality gate. Takes about five minutes for every package, and under a minute with `-since COMMIT`, which tries only the faults in the lines changed since that commit. |
 | `sh scripts/lab/bench [-base REV]` | Compares the store's benchmarks of the working tree with those of a base revision (HEAD by default), three alternating runs of each (`-pkg` for another package than the store), and names each change larger than the noise. Not part of the quality gate. Minutes with `-bench REGEX`, about eight for every store benchmark. |
