@@ -721,15 +721,47 @@ func scanVisit(row scanner) (Visit, error) {
 
 // Visits searches the visits, the newest first.
 func (s *Store) Visits(ctx context.Context, f Filter) ([]Visit, error) {
+	var list []Visit
+	err := s.EachVisit(ctx, f, func(v Visit) error {
+		list = append(list, v)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+// EachVisit searches the visits as Visits does and passes each one to fn
+// as it is read, so that a caller that keeps less than the whole visit,
+// such as the export, never holds every visit at once. All of them come
+// from one statement, and so from one state of the record, whatever is
+// written meanwhile. It stops at the first error fn returns and returns
+// it. The read stays open while fn runs, and an open read holds up the
+// purge's checkpoint, so fn must not wait for anything, such as a client.
+func (s *Store) EachVisit(ctx context.Context, f Filter, fn func(Visit) error) error {
 	s.sweeping.Lock()
 	oldest := s.oldestDetail
 	s.sweeping.Unlock()
 	query, args := visitsQuery(f, oldest)
 	if query == "" {
-		return nil, nil
+		return nil
 	}
 	rows, err := s.read.QueryContext(ctx, query, args...)
-	return collect(rows, err, scanVisit)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		v, err := scanVisit(rows)
+		if err != nil {
+			return err
+		}
+		if err := fn(v); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
 }
 
 // visitsQuery builds the SQL for a search separately from running it, so

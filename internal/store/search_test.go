@@ -150,6 +150,19 @@ func TestSearchOfSeveralSitesMergesThePerSiteIndex(t *testing.T) {
 	if all, err := f.Visits(ctx, Filter{Sites: six}); err != nil || len(all) != visits {
 		t.Fatalf("the visits of all four sites: %d, error %v, want %d", len(all), err, visits)
 	}
+	// EachVisit, on which Visits is built, stops at the first error its
+	// function returns and returns that error, so that the export stops
+	// reading when it cannot go on.
+	enough, calls := errors.New("enough"), 0
+	err := f.EachVisit(ctx, Filter{}, func(Visit) error {
+		if calls++; calls == 3 {
+			return enough
+		}
+		return nil
+	})
+	if !errors.Is(err, enough) || calls != 3 {
+		t.Errorf("EachVisit with a function that fails on the third visit: called %d times, error %v, want 3 calls and that error", calls, err)
+	}
 
 	// The plans, without statistics and with them: the Database page's
 	// Optimize collects them, and SQLite then chooses by them.
