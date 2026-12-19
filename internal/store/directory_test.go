@@ -343,6 +343,9 @@ func TestSetSitePeopleWritesOnlyWhatChanged(t *testing.T) {
 	}
 	// A person without a name, one without a key, and a second entry for a
 	// key, which the first entry outranks.
+	// An entry without a name ahead of the one with it for the same key does
+	// not count as the first.
+	list = slices.Insert(list, 6, Person{Key: "p6@example.com"})
 	list = append(list, Person{Key: "nameless@example.com"}, Person{Name: "No Key"}, Person{Key: "p3@example.com", Name: "Second p3"})
 	set("the first list", "NYC", list, 20)
 	set("another site's first list", "STL", list[:5], 5)
