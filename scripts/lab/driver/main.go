@@ -248,6 +248,14 @@ func play(scene, kiosk string, args []string) {
 		say("the backup download is a SQLite database of %d bytes", len(p.body))
 	case "restore":
 		restore(admin, kiosk, argument)
+	case "replaced":
+		// The safety copy of the reset was put in place by hand: the record
+		// and the visit from before the reset are back.
+		admin.until(time.Minute, "the agreement from before the reset (nda not 0)", func(h health) bool { return h.NDA != 0 })
+		admin.signIn()
+		p := admin.get("/admin/visits/" + state("visit"))
+		want(p.StatusCode == http.StatusOK && strings.Contains(p.body, guest), "the page of the first kiosk's visit after the reset was undone by hand: want status 200 and the guest's name in the body")
+		say("the safety copy of the reset, put in place with the operator's guide's commands, brought back the record and the first kiosk's visit")
 	case "reset":
 		admin.signIn()
 		p := admin.post("/admin/backup/reset", url.Values{"confirm": {"not-the-name"}})
@@ -961,7 +969,8 @@ const acmeName = "kiosk.example.net"
 // names it; the second, with the agreement accepted, orders from the CA and
 // installs nothing; turned on, the root job orders, checks and installs the
 // certificate, which the kiosk then serves under the hostname, chained to
-// the CA's root.
+// the CA's root. Every run uses root's external account binding, which the
+// lab's CA demands. A test by HTTP-01 follows, through Caddy at port 80.
 func letsEncrypt(admin *browser, kiosk string) {
 	admin.signIn()
 	var p page
@@ -969,17 +978,20 @@ func letsEncrypt(admin *browser, kiosk string) {
 		eventually(patience, func() bool { p = admin.get("/admin/certificate"); return wanted() },
 			func() string { return failure + ":\n" + p.body })
 	}
-	card(90*time.Second, "the TLS Certificate page does not show the validation zone of root's configuration within 90 seconds", func() bool {
-		return strings.Contains(p.body, ".acme.example.net</code>")
+	card(30*time.Second, "the TLS Certificate page does not show Let's Encrypt as not set up within 30 seconds", func() bool {
+		return strings.Contains(p.body, "<dd>Not set up</dd>")
 	})
-	form := url.Values{"do": {"test"}, "name": {acmeName}, "contact": {"it@example.com"}}
+	form := url.Values{"do": {"test"}, "name": {acmeName}, "contact": {"it@example.com"}, "method": {""}, "provider": {"dnsupdate"}}
 	admin.post("/admin/certificate/acme", form).shows("saving and testing the Let's Encrypt settings", http.StatusOK)
 	card(2*time.Minute, "the first test did not report the CA's subscriber agreement within 2 minutes", func() bool {
 		return strings.Contains(p.body, `name="terms" value="`)
 	})
-	for _, step := range []string{"Hostname", "Delegation", "Challenge name", "CAA", "Name server"} {
+	for _, step := range []string{"Hostname", "Credentials", "Challenge name", "Name server", "CAA"} {
 		want(strings.Contains(p.body, "<li>"+step+": passed</li>"), "the first test does not report the step %s as passed:\n%s", step, p.body)
 	}
+	// The client lists every provider it has, and root's binding is noted.
+	want(strings.Contains(p.body, "<option selected>dnsupdate</option>") && strings.Contains(p.body, "<option>cloudflare</option>") &&
+		strings.Contains(p.body, "<dt>Account Binding</dt><dd>Configured</dd>"), "the card does not list lego's providers and the binding:\n%s", p.body)
 	want(strings.Contains(p.body, `Certificate authority: <span class="problem">`), "the first test does not stop at the CA:\n%s", p.body)
 	terms := html.UnescapeString(between(p.body, `name="terms" value="`, `"`))
 	form.Set("terms", terms)
@@ -1007,9 +1019,19 @@ func letsEncrypt(admin *browser, kiosk string) {
 	conn.Close()
 	want(slices.Equal(leaf.DNSNames, []string{acmeName}), "the served certificate names %v, want only %s", leaf.DNSNames, acmeName)
 
+	// HTTP-01: the CA fetches the challenge file from Caddy at port 80.
+	form.Set("do", "test")
+	form.Set("method", "http")
+	admin.post("/admin/certificate/acme", form).shows("testing HTTP-01 validation", http.StatusOK)
+	card(3*time.Minute, "the HTTP-01 test did not finish within 3 minutes", func() bool {
+		return strings.Contains(p.body, "<li>Address: ") && strings.Contains(p.body, "<li>Test order: ")
+	})
+	want(strings.Contains(p.body, "<li>Address: passed</li>") && strings.Contains(p.body, "<li>Test order: passed</li>") &&
+		!strings.Contains(p.body, "<li>Challenge name: "), "the HTTP-01 test did not pass by its own steps:\n%s", p.body)
+
 	admin.post("/admin/certificate/acme", url.Values{"do": {"renew"}}).shows("asking for a renewal when due", http.StatusOK)
 	admin.post("/admin/certificate/acme", url.Values{"do": {"pause"}}).shows("pausing automatic renewal", http.StatusOK)
-	say("a test against the lab's ACME CA stopped at its agreement, passed once it was accepted and installed nothing; turned on, the root job ordered, checked and installed %s, served under that name and chained to the CA's root", acmeName)
+	say("a DNS-01 test against the lab's ACME CA, which demands an account binding, stopped at its agreement, passed once it was accepted and installed nothing; turned on, the root job ordered, checked and installed %s, served under that name and chained to the CA's root; an HTTP-01 test then passed through Caddy at port 80", acmeName)
 }
 
 // between returns the text of body between the first start and the end

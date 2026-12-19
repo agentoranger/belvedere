@@ -38,18 +38,27 @@ rc-service --quiet samba restart
 # The ACME CA and the DNS the kiosk's certificates from Let's Encrypt are
 # tested against: Pebble, Let's Encrypt's own test CA, and BIND, which serves
 # the hostname's zone and the validation zone. The validation zone accepts
-# updates signed with one TSIG key, for TXT records only, and nothing else
-# does. The CAA record names the lab's CA, which the kiosk checks before it
-# orders. Nothing here reaches the internet, and the kiosk opens no port.
+# updates signed with one TSIG key, for TXT records only; the hostname's zone
+# only from this container, where the run adds the kiosk's address for
+# HTTP-01. The CAA record names the lab's CA, which the kiosk checks before
+# it orders. Nothing here reaches the internet.
 apk add --quiet bind bind-tools pebble openssl curl
 address=$(ip -4 -o addr show eth0 | awk '{ split($4, a, "/"); print a[1]; exit }')
 mkdir -p /etc/pebble /var/bind/dyn
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 -subj /CN=pebble \
   -addext "subjectAltName=IP:$address" -keyout /etc/pebble/key.pem -out /etc/pebble/cert.pem 2>/dev/null
-cat >/etc/pebble/config.json <<'EOF2'
+# Every account needs an external account binding, as some CAs other than
+# Let's Encrypt demand: its key identifier and MAC key are what the kiosk's
+# root is given in eab.key. HTTP-01 is validated at port 80, where Caddy
+# serves the challenge files.
+hmac=$(openssl rand 32 | base64 | tr '+/' '-_' | tr -d '=\n')
+printf 'KID=kiosk-lab\nHMAC=%s\n' "$hmac" >/etc/pebble/eab.key
+chmod 600 /etc/pebble/eab.key
+cat >/etc/pebble/config.json <<EOF2
 {"pebble": {"listenAddress": "0.0.0.0:14000", "managementListenAddress": "127.0.0.1:15000",
   "certificate": "/etc/pebble/cert.pem", "privateKey": "/etc/pebble/key.pem",
-  "httpPort": 5002, "tlsPort": 5001, "ocspResponderURL": "", "externalAccountBindingRequired": false}}
+  "httpPort": 80, "tlsPort": 5001, "ocspResponderURL": "", "externalAccountBindingRequired": true,
+  "externalAccountMACKeys": {"kiosk-lab": "$hmac"}}}
 EOF2
 tsig-keygen -a hmac-sha256 acme >/etc/bind/acme.key
 chown root:named /etc/bind/acme.key
@@ -63,14 +72,14 @@ options {
   recursion no;
   allow-query { any; };
 };
-zone "example.net" { type primary; file "/var/bind/example.net"; };
+zone "example.net" { type primary; file "/var/bind/dyn/example.net"; allow-update { 127.0.0.1; }; };
 zone "acme.example.net" {
   type primary;
   file "/var/bind/dyn/acme.example.net";
   update-policy { grant acme zonesub TXT; };
 };
 EOF2
-cat >/var/bind/example.net <<EOF2
+cat >/var/bind/dyn/example.net <<EOF2
 \$TTL 60
 @ SOA ns.example.net. hostmaster.example.net. 1 60 60 3600 60
 @ NS ns.example.net.

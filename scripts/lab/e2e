@@ -294,8 +294,10 @@ find / -xdev \( -user visitor -o -group visitor \) ! -path /var/lib/visitor ! -p
 find / -xdev -user visitor-build ! -path /var/lib/visitor-build | sed 's/^/the build user left a file behind: /'
 find / -xdev -type f -perm -0002 | sed 's/^/world-writable file: /'
 find / -xdev -type d -perm -0002 ! -perm -1000 | sed 's/^/world-writable directory without the sticky bit: /'
-# The ACME client's user exists only on a kiosk that uses it.
-find / -xdev -user visitor-acme ! -path /var/lib/visitor-acme ! -path '/var/lib/visitor-acme/*' 2>/dev/null |
+# The ACME client's user exists only on a kiosk that uses it, and owns only its
+# home and the folder of HTTP-01 challenge files.
+find / -xdev -user visitor-acme ! -path /var/lib/visitor-acme ! -path '/var/lib/visitor-acme/*' \
+  ! -path /var/lib/visitor-acme-http ! -path '/var/lib/visitor-acme-http/*' 2>/dev/null |
   sed 's/^/the ACME user owns a file outside its home: /'
 for user in visitor visitor-build caddy $(getent passwd visitor-acme | cut -d: -f1); do
   [ "$(getent passwd "$user" | cut -d: -f7)" = /sbin/nologin ] || echo "the user $user has a login shell"
@@ -583,27 +585,42 @@ story_day() {
     fail 'the kiosk still accepts TLS 1.2 after the web server settings were removed'
   in_kiosk 'cmp -s /etc/visitor/web/Caddyfile /etc/caddy/Caddyfile' || fail 'the running Caddyfile is not the default one after the web server settings were removed'
 
-  # Root provisions the DNS-01 challenge as the operator's guide says: the
-  # name server and the validation zone, the TSIG key readable by root only,
-  # and, for a CA that is not Let's Encrypt, its directory and the
-  # authorities it is trusted by. The key passes from the target to the
-  # kiosk and is written nowhere else.
-  step "certificates from Let's Encrypt: a test, the order and its installation, against the lab's Pebble and BIND"
+  # Root provisions certificates as the operator's guide says: the
+  # credentials of lego's RFC 2136 provider with its TSIG key, the CA's
+  # external account binding, each readable by root only, and, for a CA that
+  # is not Let's Encrypt, acme.conf with its directory and the authorities it
+  # is trusted by. The secrets pass from the target to the kiosk and are
+  # written nowhere else. The kiosk's address goes into the hostname's zone,
+  # where the CA finds it for HTTP-01.
+  step "certificates from Let's Encrypt: DNS-01 and HTTP-01 tests, the order and its installation, against the lab's Pebble and BIND"
   in_kiosk 'mkdir -p /etc/visitor/acme'
   lab_ssh "$target" 'cat /etc/pebble/cert.pem' | in_kiosk 'cat >/etc/visitor/acme/pebble-tls.pem'
   lab_ssh "$target" 'cat /etc/pebble/root.pem' | in_kiosk 'cat >/etc/visitor/acme/pebble-root.pem'
   lab_ssh "$target" 'cat /etc/pebble/root.pem' | lab_ssh "$builder" 'cat >/srv/e2e/state/pebble-root.pem'
   lab_ssh "$target" 'cat /etc/bind/acme.key' | in_kiosk 'umask 077 && cat >/etc/visitor/acme/tsig.key'
-  in_kiosk "printf '%s\n' NAMESERVER=$target:53 ZONE=acme.example.net RESOLVERS=$target:53 \
-    DIRECTORY=https://$target:14000/dir CAA=lab.example TRUST=pebble-tls.pem ROOTS=pebble-root.pem >/etc/visitor/acme/dns.conf"
+  lab_ssh "$target" 'cat /etc/pebble/eab.key' | in_kiosk 'umask 077 && cat >/etc/visitor/acme/eab.key'
+  in_kiosk "umask 077 && printf '%s\n' DNSUPDATE_NAMESERVER=$target:53 DNSUPDATE_TSIG_FILE=/etc/visitor/acme/tsig.key \
+    >/etc/visitor/acme/dnsupdate.env"
+  in_kiosk "printf '%s\n' RESOLVERS=$target:53 DIRECTORY=https://$target:14000/dir CAA=lab.example \
+    TRUST=pebble-tls.pem ROOTS=pebble-root.pem >/etc/visitor/acme/acme.conf"
+  lab_ssh "$target" "printf '%s\n' 'server 127.0.0.1' 'update add kiosk.example.net 60 A $kiosk' send | nsupdate" ||
+    fail "the kiosk's address could not be added to the lab's DNS"
   play acme
-  in_kiosk 'su -s /bin/sh visitor -c "cat /etc/visitor/acme/tsig.key" >/dev/null 2>&1' &&
-    fail 'the service user can read the TSIG key'
-  in_kiosk 'grep -q "secret \"..*\"" /etc/visitor/acme/tsig.key' || fail 'the TSIG key file holds no secret, so the search for it proves nothing'
+  for secret in tsig.key eab.key dnsupdate.env; do
+    in_kiosk "su -s /bin/sh visitor -c 'cat /etc/visitor/acme/$secret' >/dev/null 2>&1" &&
+      fail "the service user can read /etc/visitor/acme/$secret"
+    [ "$(in_kiosk "stat -c '%U:%G %a' /etc/visitor/acme/$secret")" = 'root:visitor-acme 640' ] ||
+      fail "/etc/visitor/acme/$secret is not readable by root and the ACME user's group alone"
+  done
+  in_kiosk 'grep -q "secret \"..*\"" /etc/visitor/acme/tsig.key && grep -q "^HMAC=..*" /etc/visitor/acme/eab.key' ||
+    fail 'the TSIG key or the account binding holds no secret, so the search for them proves nothing'
   # shellcheck disable=SC2016
-  in_kiosk 'secret=$(sed -n "s/.*secret \"\(.*\)\".*/\1/p" /etc/visitor/acme/tsig.key)
-    grep -rlF -- "$secret" /var/log /var/lib/visitor /var/lib/visitor-update /var/lib/visitor-acme /etc/visitor/web' &&
-    fail 'the TSIG key is in a log, the service data, the root job report, the ACME user home or the job file'
+  in_kiosk 'for secret in "$(sed -n "s/.*secret \"\(.*\)\".*/\1/p" /etc/visitor/acme/tsig.key)" \
+      "$(sed -n "s/^HMAC=//p" /etc/visitor/acme/eab.key)"; do
+      grep -rlF -- "$secret" /var/log /var/lib/visitor /var/lib/visitor-update /var/lib/visitor-acme /var/lib/visitor-acme-http \
+        /etc/visitor/web 2>/dev/null
+    done | grep .' &&
+    fail 'the TSIG key or the account binding is in a log, the service data, the root job report, the ACME user home or the job file'
 
   step 'inspect the kiosk from inside after its day'
   service_rss=$(in_kiosk "sed -n 's/^VmRSS:[^0-9]*\([0-9]*\).*/\1/p' /proc/\$(pgrep -x -f /usr/local/bin/visitor)/status")
@@ -718,6 +735,23 @@ story_restore() {
   step 'a reset to a new installation'
   play reset
   in_kiosk 'test -f /var/lib/visitor/before-reset.db' || fail 'the safety copy before-reset.db does not exist'
+
+  # The operator's guide's own commands, read from it, undo the reset: the
+  # text is what is tested.
+  step "the reset is undone by hand, with the commands of the operator's guide"
+  procedure=$(awk '/^### Put a database file in place by hand/ { found = 1 }
+    found && /^```sh/ { inside = 1; next }
+    inside && /^```/ { exit }
+    inside' "$LAB_ROOT/deploy/README.md")
+  case $procedure in
+  *'<the snapshot or the safety copy>'*) ;;
+  *) fail "the operator's guide has no commands for putting a database file in place by hand" ;;
+  esac
+  printf 'set -eu\n%s\n' "$procedure" | sed 's#<the snapshot or the safety copy>#/var/lib/visitor/before-reset.db#' |
+    in_kiosk 'sh -s' || fail "the commands of the operator's guide failed"
+  in_kiosk 'test -f /root/replaced/visitor.db' || fail 'the procedure did not move the replaced database aside'
+  play replaced
+  in_kiosk 'rm -r /root/replaced'
 }
 
 # The instructions on the repository's main page, on a container that was
