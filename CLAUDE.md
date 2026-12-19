@@ -15,8 +15,9 @@ The workstation has git, a POSIX shell, SSH and curl, but no Go. Builds and test
 | Command | What it does | Takes | When |
 |---|---|---|---|
 | `sh scripts/lab/go test ./internal/visit` | Runs one Go command in the builder. `go fmt` and `go mod vendor` copy the files they change back. | Seconds | While working |
-| `sh scripts/lab/check` | The whole quality gate (`scripts/check.sh`) | About 40 seconds | Before any commit that changes code |
+| `sh scripts/lab/check` | The whole quality gate (`scripts/check.sh`) | About a minute | Before any commit that changes code |
 | `sh scripts/lab/mutate -since COMMIT` | Plants faults in the lines changed since a commit and lists those no test notices | Under a minute | After a change that adds logic |
+| `sh scripts/lab/bench -bench REGEX` | Compares the store's benchmarks with HEAD (or `-base REV`), ten alternating runs each | Minutes; about 25 for every benchmark | After a change made for speed: keep it only where the comparison shows a gain |
 | `sh scripts/lab/e2e` | The end-to-end run on new kiosks | About 8 minutes | Before any commit that changes `deploy/`, the lab driver or the run itself, and after a change to page text or markup that `scripts/lab/driver` or `scripts/lab/e2e` reads |
 | `sh scripts/lab/show` | Leaves one kiosk running the build at a stable address and prints the address | About 1 minute | After every commit |
 

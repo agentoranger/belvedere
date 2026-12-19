@@ -95,7 +95,7 @@ A tablet in kiosk mode loads a web app from one unprivileged Alpine LXC containe
 - Security headers are set in one Go middleware, not in Caddy, so they are tested with the handlers.
 - The server sets `ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout`, `IdleTimeout` and `MaxHeaderBytes`, and wraps every request body in `http.MaxBytesReader`.
 - On SIGTERM the server stops accepting connections, drains in-flight requests, checkpoints the WAL and closes the database.
-- Startup is the only code that opens the database. It applies a pending restore or reset, then the migrations, then verifies the hash chain, and only then starts serving.
+- Startup is the only code that opens the database. It applies a pending restore or reset, then the migrations, removes any sampled index keys from the planner's statistics (`sqlite_stat4`), then verifies the hash chain, and only then starts serving.
 - Settings that an Administrator saves in the database are read through one package, `internal/settings`, and take effect on the next request without a restart. No setting is required for startup: an installation with no settings serves its staff pages and shows on them which settings are not yet configured.
 - `/healthz` is the only status route. It returns 200 while the process is up and the database is writable, and 503 otherwise. Its JSON body contains `status` (`ok`, or `degraded` in every 503 response and in a 200 response while an alert is raised), `version` (the build's tag and commit), `nda` (the id of the current NDA text), `look` (a name for the current stylesheets, which changes with each build and with any page content an Administrator can change), and `alerts`, a list of fixed codes: `chain_broken`, `update_failed`, `certificate_expiring`, `backup_failed`, `default_password`, `directory_failed`, `m365_certificate_expiring`, `mail_failed`, `teams_failed`, `syslog_failed`, `sharepoint_failed`. It returns no visitor data.
 
@@ -676,8 +676,8 @@ Manual tasks: run the release command, merge Dependabot's pull requests and rele
 
 ### Releasing (**must**)
 
-- `scripts/check.sh` is the single quality gate: formatting, `go vet`, `staticcheck`, `shellcheck`, the search for em and en dashes, the tests with the race detector, both pages run in a headless browser, the coverage floor, `govulncheck`, the handler time budget, and a release build. It runs where Go is installed, which is a lab container and never the workstation.
-- The tests of a package run in parallel and in a random order. Every test starts with `t.Parallel()`, or says in its comment why it cannot (`Not parallel:`), and a test holds every test to that. A failed run prints the seed of its order.
+- `scripts/check.sh` is the single quality gate: formatting, `go vet`, `staticcheck`, `shellcheck`, the search for em and en dashes, the tests with the race detector, both pages run in a headless browser, the coverage floor, `govulncheck`, the time budgets, and a release build. It runs where Go is installed, which is a lab container and never the workstation.
+- The tests of a package run in parallel and in a random order. Every test starts with `t.Parallel()`, or says in its comment why it cannot (`Not parallel:`), and a test holds every test to that. A failed run prints the seed of its order. The time budgets of the kiosk handlers, the staff handlers and the store's own methods run after the other tests, one package at a time, so that nothing else runs on the builder while they are timed.
 - The check fails when the tests run less than 85% of the statements of the service's own packages. The test doubles and the lab's driver are not counted.
 - `scripts/release.sh vMAJOR.MINOR.PATCH` is the only way to create a release. It refuses to run if the working tree is not clean or not level with `origin/main`, if `CHANGELOG.md` does not begin with the version's section, or if the tagger's address is not a GitHub noreply address. It then runs the check and the end-to-end test, and only when both pass does it create the annotated tag and push it. A run that the lab recorded as passed on that commit in the last day is not repeated: the lab records a pass only for a working tree that is exactly a commit. A tag therefore means "this commit passed". There is no Git hook.
 - Finally, the script creates the release page on GitHub, named for the tag, with the release's section of `CHANGELOG.md` as it is in the tagged commit. `scripts/release.sh page vMAJOR.MINOR.PATCH` creates or updates only that page, for a tag that is already on GitHub.
@@ -746,7 +746,14 @@ How to meet them (**must**):
 - Static assets are embedded in the binary and served under `/static/{version}/` with `Cache-Control: public, max-age=31536000, immutable`. A new release busts the cache without a hashing step or build tooling. The stylesheet is the one asset an Administrator can change, and it is served the same way under `/look/{look}/`.
 - HTML is served `no-store`.
 - Caddy handles compression and HTTP/2; the Go service does neither. HTTP/3 is off by default: Chrome does not use it with a certificate from a private root, and enabling it would open UDP 443 for no benefit.
-- The check script enforces the handler time and the binary size as absolute budgets, with no stored baselines.
+- The check enforces the handler time, the time of the store's own methods (`TestStoreTimeBudget`) and the binary size as absolute budgets, with no stored baselines.
+- The check holds the query plan of every hot path (`TestHotPathPlans`): a plan that scans a table it should search, or sorts what an index already orders, fails it. The plans are the same on a fresh database and on one the Optimize task has analyzed.
+
+How they are measured (not part of the check: the builder is shared, and the numbers need a person to read them):
+
+- The store's benchmarks cover each workload: the kiosk's requests, the Dashboard and the visit lists, accounts and directories, the scheduler's minute, and the long reads (the export, Verify, a snapshot, a restore), on a fixture of a chosen number of visits.
+- The contention suite (build tag `contention`, `TestContention`) runs nine scenarios of tablets and staff against one store, from a single client to a stress load and the tablets beside each long staff task, and reports each kind of request's percentiles, the failures and timeouts, the waits of both connection pools, the peak heap and the size of the file and its log.
+- `scripts/lab/bench` compares a base revision with the working tree: both run alternately, ten times each, and `scripts/lab/benchcmp` reports the medians, their spread and a Mann-Whitney test. A change counts only when it is significant and larger than 5%, about three times the largest difference measured between two runs of the same code.
 
 ## Repository and testing
 
@@ -795,10 +802,11 @@ The harness has API access to a lab Proxmox host and uses it to create, test and
 
 | Command | What it does |
 | --- | --- |
-| `scripts/lab/check` | Runs `scripts/check.sh` in a Debian builder container (16 cores, 8 GB of memory) with the Go release that `go.mod` specifies. Takes about 40 seconds |
+| `scripts/lab/check` | Runs `scripts/check.sh` in a Debian builder container (16 cores, 8 GB of memory) with the Go release that `go.mod` specifies. Takes about a minute |
 | `scripts/lab/go` | Runs one Go command in the builder against the working tree and copies the changed files back |
 | `scripts/lab/run` | Runs one shell command in the builder against the working tree |
 | `scripts/lab/mutate` | Plants one small fault at a time in the service's code, runs the tests that execute the changed statement, and lists the faults that no test noticed. It measures the tests and is not part of the check. A run over every package takes about five minutes; `-since COMMIT` tries only the faults in the lines changed since that commit, in under a minute |
+| `scripts/lab/bench` | Builds the store's benchmarks of a base revision and of the working tree, runs them alternately and compares them with `scripts/lab/benchcmp`. It keeps the raw results in `.lab/bench/` and stores no baseline. Not part of the check |
 | `scripts/lab/e2e` | Tests the whole deployment in fresh Alpine containers, then destroys them. Takes about eight minutes |
 | `scripts/lab/show` | Keeps one kiosk running with the working tree's build. The kiosk is provisioned once, then updated to each new build by its own update run, keeping its record, users and settings. `--new` replaces it with a fresh kiosk |
 | `scripts/lab/reap` | Destroys any harness container older than 24 hours, and with `--all` every harness container |
