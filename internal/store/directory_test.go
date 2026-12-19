@@ -182,19 +182,20 @@ func TestPeopleMergesDirectoryAndHosts(t *testing.T) {
 		t.Errorf("people of STL with a Host who is also in the site's group: %+v, want Hedy Host and one Patricia Host with the account's details", got)
 	}
 
-	// Several sites are read at once, each with its own people: a person is
-	// merged with the Host of the same site only. A site without people has
-	// no entry.
+	// Each site has its own people: a person whom nothing links to the
+	// Host's account is not merged with the Host of another site.
 	elsewhere := Person{Key: "pat@example.com", Name: "Pat Elsewhere"}
 	if err := f.SetSitePeople(ctx, "NYC", []Person{grace, elsewhere}); err != nil {
 		t.Fatal(err)
 	}
-	all, err := f.PeopleOf(ctx, []string{"STL", "NYC", "LAX"})
-	if err != nil || len(all) != 2 || !slices.Equal(all["STL"], want) || !slices.Equal(all["NYC"], []Person{grace, elsewhere}) {
-		t.Errorf("people of STL, NYC and LAX read at once: %+v, error %v; want STL as before, and at NYC Grace Hopper and Pat Elsewhere without the details of the Host at STL", all, err)
+	if got := people("NYC"); !slices.Equal(got, []Person{grace, elsewhere}) {
+		t.Errorf("people of NYC: %+v, want Grace Hopper and Pat Elsewhere without the details of the Host at STL", got)
 	}
-	if none, err := f.PeopleOf(ctx, nil); err != nil || len(none) != 0 {
-		t.Errorf("people of no site: %+v, error %v; want none and no error", none, err)
+	if got := people("STL"); !slices.Equal(got, want) {
+		t.Errorf("people of STL after the sync of NYC: %+v, want %+v", got, want)
+	}
+	if got := people("LAX"); len(got) != 0 {
+		t.Errorf("people of a site without people: %+v, want none", got)
 	}
 
 	// A disabled Host is not one of the site's people. An address entered
@@ -264,16 +265,255 @@ func TestSiteKeepsLegacyNamesUntilFirstSync(t *testing.T) {
 	}
 }
 
-// The Hosts of a site are read from the index of each site's users. Read
-// by user, every user is looked at for each site, however few are Hosts
-// there: 39 ms for the Expected Guests page's 50 sites at 2,000 Hosts,
-// where the index takes 12 ms.
+// The Hosts of a site are read from the index of each site's users, and
+// whether a Host is one of the site's people from the directories from the
+// index of their accounts. Read by user, every user is looked at for each
+// site, however few are Hosts there.
 func TestHostsOfASiteAreReadByTheSite(t *testing.T) {
 	t.Parallel()
 	s := open(t)
-	plan := queryPlan(t, s.read, hostsOf+"IN (?, ?)", RoleHost, "NYC", "STL")
-	if !strings.Contains(plan, "USING COVERING INDEX user_site_site (site=?)") || strings.Contains(plan, "SCAN") {
-		t.Errorf("the Hosts of two sites are not read from the index of each site's users:\n%s", plan)
+	plan := queryPlan(t, s.read, sitePeople, "NYC", RoleHost)
+	if !strings.Contains(plan, "USING COVERING INDEX user_site_site (site=?)") || !strings.Contains(plan, "site_person_user (user_id=? AND site=?)") ||
+		strings.Contains(plan, "SCAN") {
+		t.Errorf("the Hosts of a site are not read from the index of each site's users and checked through the index of the people's accounts:\n%s", plan)
+	}
+}
+
+// A sync finds the accounts of a site's people through the indexes of the
+// identities, and reads no identity it does not ask for.
+func TestSyncFindsAccountsByIndex(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	plan := queryPlan(t, s.read, accountsOf, `[["entra","upn","ldap"]]`)
+	if !strings.Contains(plan, "user_identity USING PRIMARY KEY (source=? AND subject=?)") || !strings.Contains(plan, "user_identity_upn (upn=?)") ||
+		strings.Contains(plan, "SCAN user_identity") {
+		t.Errorf("the accounts of a site's people are not found through the indexes of the identities:\n%s", plan)
+	}
+}
+
+// A search lists the people of one site whose name, user principal name or
+// address, or whose text as the form lists it, contains the search text in
+// any letter case, sorted by name, and at most as many as asked for.
+func TestFindPeopleSearchesOneSite(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	emile := Person{Key: "emile@example.com", Name: "Émile Borel", UPN: "emile@example.com"}
+	grace := Person{Key: "ldap:guid-grace", Name: "Grace Hopper", Mail: "grace@example.net"}
+	alan := Person{Key: "alan@example.com", Name: "Alan Turing", UPN: "alan@example.com", Mail: "turing@example.net"}
+	if err := f.SetSitePeople(ctx, "NYC", []Person{emile, grace, alan}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.SetSitePeople(ctx, "STL", byName("Grace Elsewhere")); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		find string
+		most int
+		want []Person
+	}{
+		{"", 0, []Person{alan, grace, emile}},
+		{"", 2, []Person{alan, grace}},
+		{"ÉMILE", 0, []Person{emile}},
+		{"grace", 0, []Person{grace}},
+		{"EXAMPLE.NET", 0, []Person{alan, grace}},
+		{"turing@example.net", 0, []Person{alan}},
+		{"grace hopper (GRACE@example.net)", 0, []Person{grace}},
+		{"Alan Turing (alan@example.com)", 0, []Person{alan}},
+		{"nobody", 0, nil},
+	} {
+		if got, err := f.FindPeople(ctx, "NYC", c.find, c.most); err != nil || !slices.Equal(got, c.want) {
+			t.Errorf("FindPeople(NYC, %q, %d): %+v, error %v, want %+v", c.find, c.most, got, err, c.want)
+		}
+	}
+	for _, p := range []Person{emile, grace, alan, {Name: "No Hint"}} {
+		var listed string
+		if err := f.read.QueryRowContext(ctx, "SELECT "+listedText+" FROM (SELECT ? AS name, ? AS mail, ? AS upn)", p.Name, p.Mail, p.UPN).Scan(&listed); err != nil || listed != p.Listed() {
+			t.Errorf("the listed text in SQL of %+v: %q, error %v, want %q as Listed gives it", p, listed, err, p.Listed())
+		}
+	}
+}
+
+// A person whose two directory accounts are one user, linked by their email
+// address and with different user principal names, is one of a site's
+// people, also when both directories list them and they are a Host of the
+// site. The entry that comes first keeps its key and name, and the other
+// fills in what it lacks.
+func TestLinkedAccountsAreOnePerson(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	know := func(source, subject string, l Listed) {
+		t.Helper()
+		if _, _, err := f.KnowSourceUsers(ctx, source, map[string]Listed{subject: l}, t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	know(SourceLDAP, "guid-pat", Listed{Name: "Pat Admin", SignIn: "pat_admin", Role: RoleHost, UPN: "pat_admin@corp.example.com", Mail: "pat.admin@example.com"})
+	know(SourceOIDC, "oid-pat", Listed{Name: "Pat Admin", SignIn: "pat.admin@example.com", Role: RoleHost, UPN: "pat.admin@example.com"})
+	users, err := f.Users(ctx, "pat", 0)
+	if err != nil || len(users) != 1 || len(users[0].Identities) != 2 {
+		t.Fatalf("the accounts of Pat Admin: %+v, error %v, want one user with both identities", users, err)
+	}
+	entra := Person{Key: "pat.admin@example.com", Name: "Pat Admin", UPN: "pat.admin@example.com", Entra: "oid-pat"}
+	ad := Person{Key: "pat_admin@corp.example.com", Name: "Pat A. Admin", UPN: "pat_admin@corp.example.com", Mail: "pat.admin@example.com"}
+	if err := f.SetSitePeople(ctx, "NYC", []Person{entra, ad, {Key: "ldap:guid-other", Name: "Other Person"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.SetUserSites(ctx, users[0].ID, []string{"NYC"}); err != nil {
+		t.Fatal(err)
+	}
+	pat := entra
+	pat.Mail = ad.Mail
+	if got, err := f.People(ctx, "NYC"); err != nil || !slices.Equal(got, []Person{{Key: "ldap:guid-other", Name: "Other Person"}, pat}) {
+		t.Errorf("people of NYC: %+v, error %v, want Other Person and Pat Admin once, with the address of the second entry", got, err)
+	}
+	if got, err := f.Suggestions(ctx, "NYC"); err != nil || !slices.Equal(got, []string{"Other Person", "Pat Admin"}) {
+		t.Errorf("suggestions for NYC: %v, error %v, want [Other Person Pat Admin]", got, err)
+	}
+	if got, err := f.FindPeople(ctx, "NYC", "corp.example.com", 0); err != nil || len(got) != 0 {
+		t.Errorf("a search for the user principal name of the entry that was merged: %+v, error %v, want nobody", got, err)
+	}
+}
+
+// A site's person keeps their account when two rows of one person are
+// joined, and moves with an Entra ID account that is unlinked from an
+// Active Directory account of another person.
+func TestSitePersonFollowsTheAccount(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	// Sam Host's two accounts are linked by their user principal name,
+	// while Entra ID provides no security identifier. Kim Host's are two
+	// rows, which nothing links yet. A list of a sync is the whole list of
+	// its directory.
+	listed := map[string]map[string]Listed{
+		SourceLDAP: {
+			"guid-sam": {Name: "Sam Host", SignIn: "sam", Role: RoleHost, UPN: "sam@example.com", SID: "S-1-5-21-1-2-3-1001"},
+			"guid-kim": {Name: "Kim Host", SignIn: "kim", Role: RoleHost, UPN: "kim@corp.example.com", SID: "S-1-5-21-1-2-3-3003"},
+		},
+		SourceOIDC: {
+			"oid-sam": {Name: "Sam Host", SignIn: "sam@example.com", Role: RoleHost, UPN: "sam@example.com"},
+			"oid-kim": {Name: "Kim Host", SignIn: "kim@example.net", Role: RoleHost, UPN: "kim@example.net"},
+		},
+	}
+	for _, source := range []string{SourceLDAP, SourceOIDC} {
+		if _, _, err := f.KnowSourceUsers(ctx, source, listed[source], t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	accounts := func(find string) []User {
+		t.Helper()
+		users, err := f.Users(ctx, find, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return users
+	}
+	if sams, kims := accounts("sam"), accounts("kim"); len(sams) != 1 || len(kims) != 2 {
+		t.Fatalf("accounts of Sam Host and Kim Host: %d and %d, want 1 and 2", len(sams), len(kims))
+	}
+	for _, u := range slices.Concat(accounts("sam"), accounts("kim")) {
+		if err := f.SetUserSites(ctx, u.ID, []string{"NYC"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := f.SetSitePeople(ctx, "NYC", []Person{
+		{Key: "sam@example.com", Name: "Sam Host", UPN: "sam@example.com", Entra: "oid-sam"},
+		{Key: "kim@example.net", Name: "Kim Host", UPN: "kim@example.net", Entra: "oid-kim"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	people := func(step string, want ...string) {
+		t.Helper()
+		list, err := f.People(ctx, "NYC")
+		var keys []string
+		for _, p := range list {
+			keys = append(keys, p.Key)
+		}
+		if slices.Sort(keys); err != nil || !slices.Equal(keys, want) {
+			t.Errorf("people of NYC %s: %q, error %v, want %q", step, keys, err, want)
+		}
+	}
+	people("with both entries linked", "kim@corp.example.com", "kim@example.net", "sam@example.com")
+
+	// The Entra ID sign-in shows another security identifier: the two
+	// accounts are two people. The entry with the Entra ID object ID is the
+	// person of the Entra ID account, and the Active Directory account,
+	// which keeps the sites, is a Host beside it.
+	if _, _, err := f.SeeSourceUser(ctx, SourceOIDC, "oid-sam", Listed{Name: "Sam Host", SignIn: "sam@example.com", Role: RoleHost, UPN: "sam@example.com", SID: "S-1-5-21-1-2-3-2002"}, t0); err != nil {
+		t.Fatal(err)
+	}
+	if sams := accounts("sam"); len(sams) != 2 {
+		t.Fatalf("accounts of Sam Host after the sign-in: %d, want 2", len(sams))
+	}
+	people("after Sam Host's accounts were unlinked", "kim@corp.example.com", "kim@example.net", "sam@example.com", "sam@example.com")
+
+	// A sign-in joins Kim Host's two rows. The entry of the Entra ID account
+	// stays linked to the row that is kept, so the Host is not listed beside
+	// it.
+	if _, _, err := f.SeeSourceUser(ctx, SourceOIDC, "oid-kim", Listed{Name: "Kim Host", SignIn: "kim@example.net", Role: RoleHost, UPN: "kim@example.net", SID: "S-1-5-21-1-2-3-3003"}, t0); err != nil {
+		t.Fatal(err)
+	}
+	if kims := accounts("kim"); len(kims) != 1 {
+		t.Fatalf("accounts of Kim Host after the sign-in: %d, want 1", len(kims))
+	}
+	people("after Kim Host's rows were joined", "kim@example.net", "sam@example.com", "sam@example.com")
+}
+
+// A database from before migration 21 links the people its syncs stored to
+// their accounts when it is migrated, so that a Host who is one of them is
+// still one person before the next sync.
+func TestMigrationLinksStoredPeople(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	list, err := loadMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "visitor.db")
+	earlier, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range list {
+		if m.version >= 21 {
+			break
+		}
+		if err := m.apply(ctx, earlier); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, statement := range []string{
+		`INSERT INTO user (id, source, subject, name, role, created_at) VALUES
+			(1, 'ldap', 'guid-hal', 'Hal Host', '` + RoleHost + `', '2026-01-01T00:00:00Z'),
+			(2, 'oidc', 'oid-ada', 'Ada Host', '` + RoleHost + `', '2026-01-01T00:00:00Z'),
+			(3, 'ldap', 'guid-kay', 'Kay Host', '` + RoleHost + `', '2026-01-01T00:00:00Z')`,
+		`INSERT INTO user_identity (source, subject, user_id, upn) VALUES
+			('ldap', 'guid-hal', 1, 'hal@example.com'), ('oidc', 'oid-ada', 2, 'ada@example.com'), ('ldap', 'guid-kay', 3, '')`,
+		`INSERT INTO user_site (user_id, site) VALUES (1, 'NYC'), (2, 'NYC'), (3, 'NYC')`,
+		`INSERT INTO site_person (site, person, name, upn, entra) VALUES
+			('NYC', 'hal@example.com', 'Hal Host', 'Hal@example.com', ''),
+			('NYC', 'ada.other@example.com', 'Ada Host', 'ada.other@example.com', 'oid-ada'),
+			('NYC', 'ldap:guid-kay', 'Kay Host', '', ''),
+			('NYC', 'name:Nobody Linked', 'Nobody Linked', '', '')`,
+	} {
+		if _, err := earlier.ExecContext(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := earlier.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s := reopen(t, path)
+	rows, err := s.read.QueryContext(ctx, "SELECT person || '=' || COALESCE(user_id, 0) FROM site_person ORDER BY person")
+	got, err := collect(rows, err, scanText)
+	if want := []string{"ada.other@example.com=2", "hal@example.com=1", "ldap:guid-kay=3", "name:Nobody Linked=0"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("the accounts of the stored people after the migration: %q, error %v, want %q", got, err, want)
+	}
+	if people, err := s.People(ctx, "NYC"); err != nil || len(people) != 4 {
+		t.Errorf("people of NYC after the migration: %+v, error %v, want the four stored people and no Host beside them", people, err)
 	}
 }
 

@@ -257,8 +257,9 @@ func hotPaths() []hotPath {
 			}
 			return err
 		}},
-		{name: "the people of 50 sites", run: func(ctx context.Context, f scaledStore) error {
-			_, err := f.PeopleOf(ctx, everySite)
+		// A search sorts what it finds of one site's people and Hosts.
+		{name: "a search of a site's people", sorts: true, run: func(ctx context.Context, f scaledStore) error {
+			_, err := f.FindPeople(ctx, "NYC", "number1", 21)
 			return err
 		}},
 		// The account is found before the capture starts: the search is the

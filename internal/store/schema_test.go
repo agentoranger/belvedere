@@ -40,6 +40,7 @@ var made = map[int]string{
 	18: "5503c276ca2c12fe790a1387eec0d488e08464283a4104156b394448223bad8b",
 	19: "70514a4951ffd75dbdb6f3ee2d11e478d790f47e48b408bbf49380deea5fc33a",
 	20: "9c5b58edd5486a6c44771a262e13d00b38a5abcbdd8034dac7dad9b477c76b4d",
+	21: "513038e16a419100e84b37a3aa3ba85688629677cf3c1d430007eabed8d19023",
 }
 
 // A released migration never changes: not a column, and not a letter of a

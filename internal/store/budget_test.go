@@ -45,7 +45,8 @@ var budgetCases = []string{
 	"the check-out list",
 	"the Users page",
 	"a search on the Users page",
-	"the people of 50 sites",
+	"the people of a site",
+	"a search of a site's people",
 	"the suggestions",
 	"the idle midnight close of 50 sites",
 	"the idle purge",
@@ -140,9 +141,9 @@ func TestStoreTimeBudget(t *testing.T) {
 
 	// The accounts. The Users page reads and sorts all 2,000 accounts: 1.9 to
 	// 2.4 ms, and its search 6.0 to 6.1; the suggestions of a tablet 1.3 to
-	// 1.4. The people of 50 sites, 12.1 to 13.7, is the slowest read of the
-	// store and has three times that: more would come near the 50 ms of a
-	// whole request.
+	// 1.4. The people of the site with the most, and a search of them, read
+	// that site's 1,000 people from its groups and its Hosts: 2.5 to 2.8 ms,
+	// and the search 1.6 to 1.8.
 	for _, c := range []struct {
 		name, find string
 		want       int
@@ -159,10 +160,17 @@ func TestStoreTimeBudget(t *testing.T) {
 			return err
 		})
 	}
-	measure("the people of 50 sites", 40*time.Millisecond, func(int) error {
-		people, err := f.PeopleOf(ctx, everySite)
-		if want := MaxSuggested + 2*f.people/len(everySite); err == nil && (len(people) != len(everySite) || len(people["NYC"]) != want) {
-			err = fmt.Errorf("%d sites and %d at NYC, want %d and %d", len(people), len(people["NYC"]), len(everySite), want)
+	measure("the people of a site", 10*time.Millisecond, func(int) error {
+		people, err := f.People(ctx, "NYC")
+		if want := MaxSuggested + 2*f.people/len(everySite); err == nil && len(people) != want {
+			err = fmt.Errorf("%d people at NYC, want %d", len(people), want)
+		}
+		return err
+	})
+	measure("a search of a site's people", 6*time.Millisecond, func(int) error {
+		people, err := f.FindPeople(ctx, "NYC", "number1", 21)
+		if err == nil && len(people) != 21 {
+			err = fmt.Errorf("%d people found at NYC, want 21", len(people))
 		}
 		return err
 	})

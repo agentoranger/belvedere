@@ -25,11 +25,14 @@
     </select>
   </label>
   <button class="primary">{{icon "invite"}}<span>Register guest</span></button>
+  <button name="find" value="1" formnovalidate>{{icon "search"}}<span>Find host</span></button>
 </form>
 <datalist id="people">{{range .People}}<option value="{{.}}">{{end}}</datalist>
-<dl>
+{{if .More}}<p class="note">Showing the first 20 matching people. Enter more of the name and find again.</p>
+{{end}}<dl>
   <dt>Visit date</dt><dd>Today to 90 days ahead.</dd>
   <dt>Host</dt><dd>A name from the site's directory, or any other name, which is saved as entered.</dd>
+  <dt>Find host</dt><dd>Lists the people of the selected site whose name, username, or email contains the Host text.</dd>
 </dl>
 {{else if .Unassigned}}
 <p class="note">No sites are assigned to your account. An Administrator assigns sites to Hosts on the Users page.</p>

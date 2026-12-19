@@ -289,6 +289,13 @@ func unlink(ctx context.Context, tx *sql.Tx, row int64, now time.Time) (made int
 		made, leaves.source, leaves.subject); err != nil {
 		return 0, err
 	}
+	// A site's person with the leaving account's object ID is that account's
+	// person. The other person's Host row is then listed beside them again,
+	// until the next directory sync links each entry anew.
+	if _, err = tx.ExecContext(ctx, "UPDATE site_person SET user_id = ? WHERE user_id = ? AND entra = ? AND entra <> ''",
+		made, row, leaves.subject); err != nil {
+		return 0, err
+	}
 	_, err = tx.ExecContext(ctx, "DELETE FROM admin_session WHERE user_id = ? AND source = ?", row, leaves.source)
 	return made, err
 }
@@ -500,6 +507,9 @@ func join(ctx context.Context, tx *sql.Tx, a, b int64) (keep, drop int64, err er
 	}
 	for _, statement := range []string{
 		`UPDATE user_identity SET user_id = ?1 WHERE user_id = ?2`,
+		// A site's people linked to the other row are this person, and keep
+		// that link until the next directory sync finds the account again.
+		`UPDATE site_person SET user_id = ?1 WHERE user_id = ?2`,
 		`INSERT OR IGNORE INTO user_site (user_id, site) SELECT ?1, site FROM user_site WHERE user_id = ?2`,
 		`UPDATE user SET disabled = MAX(disabled, (SELECT disabled FROM user WHERE id = ?2)),
 			totp_key = COALESCE(totp_key, (SELECT totp_key FROM user WHERE id = ?2)),

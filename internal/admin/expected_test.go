@@ -1,8 +1,8 @@
 package admin
 
 import (
-	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -308,14 +308,38 @@ func TestExpectedGuestHostMatchesSitePeople(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The form offers the people of the Host's sites, including the Host.
-	// Each entry shows the name and, where needed, what tells two people of
-	// the same name apart.
+	// The form offers the people of its site that its host field finds: for
+	// a new form, the Host, who is one of them.
 	page := f.request("GET", "/admin/expected", here, nil).Body.String()
-	offered := `<datalist id="people"><option value="Alan Turing (alan2@example.com)"><option value="Alan Turing (alan@example.com)">` +
-		`<option value="Grace Hopper (grace@example.com)"><option value="The here"></datalist>`
-	if !strings.Contains(page, offered) {
-		t.Fatalf("the \"people\" datalist of the form does not offer exactly the people of the Host's sites and the Host: %s", page)
+	if !strings.Contains(page, `<datalist id="people"><option value="The here"></datalist>`) {
+		t.Fatalf("the \"people\" datalist of a new form does not offer exactly the Host: %s", page)
+	}
+	// Find host offers the people that the host field finds, and shows the
+	// form as it was sent, without a notice. Each entry shows the name and,
+	// where needed, what tells two people of the same name apart. An empty
+	// field finds everyone.
+	find := func(host string) string {
+		t.Helper()
+		w := f.request("POST", "/admin/expected", here, url.Values{"site": {"NYC"}, "name": {"Zoe Partial"}, "host": {host}, "find": {"1"}})
+		if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, `value="Zoe Partial"`) ||
+			!strings.Contains(body, `class="problem" role="alert"></p>`) || !strings.Contains(body, `class="ok" role="status"></p>`) {
+			t.Fatalf("Find host for %q: status %d, body %s; want 200, the form as it was sent, and no notice", host, w.Code, body)
+		}
+		_, list, _ := strings.Cut(w.Body.String(), `<datalist id="people">`)
+		list, _, _ = strings.Cut(list, `</datalist>`)
+		return list
+	}
+	all := `<option value="Alan Turing (alan2@example.com)"><option value="Alan Turing (alan@example.com)">` +
+		`<option value="Grace Hopper (grace@example.com)"><option value="The here">`
+	for host, want := range map[string]string{
+		"":                  all,
+		"ALAN":              `<option value="Alan Turing (alan2@example.com)"><option value="Alan Turing (alan@example.com)">`,
+		"grace@example.com": `<option value="Grace Hopper (grace@example.com)">`,
+		"Other Site":        "",
+	} {
+		if got := find(host); got != want {
+			t.Errorf("the people that Find host offers for %q: %s, want %s", host, got, want)
+		}
 	}
 
 	enter := func(guest, host string) (*store.Expected, int, string) {
@@ -376,20 +400,28 @@ func TestExpectedGuestHostMatchesSitePeople(t *testing.T) {
 		t.Errorf("entering a host of 120 characters that matches no one: status %d, expected guest %+v; want 400 and no guest stored", code, e)
 	}
 
-	// The form offers the people of all of a Host's sites. A person of
-	// another site, entered as the list shows them, is rejected: stored as
-	// a plain name, that text would show an email address on the tablet.
-	// The name alone is accepted as a plain name.
+	// A person of another site, entered as the list shows them after a Find
+	// at that site, is rejected, as is any other text written that way:
+	// stored as a plain name, that text would show an email address on the
+	// tablet. The name alone is accepted as a plain name.
 	if err := f.store.SetSitePeople(ctx, "STL", []store.Person{{Key: "eve@example.com", Name: "Eve Elsewhere", Mail: "eve@example.com"}}); err != nil {
 		t.Fatal(err)
 	}
 	f.local("both", store.RoleHost, "NYC", "STL")
 	both := f.as("both")
 	form := url.Values{"site": {"NYC"}, "day": {f.day(0)}, "name": {"Hal Roach"}, "host": {"eve elsewhere (EVE@example.com)"}, "purpose": {"A demonstration"}}
-	if w := f.request("POST", "/admin/expected", both, form); w.Code != http.StatusBadRequest ||
-		!strings.Contains(w.Body.String(), `role="alert">The selected host is listed at STL, not at NYC. Select a host at NYC, or enter the name only.`) {
-		t.Errorf("entering a person of another site as the datalist offers them: status %d, body %s; want 400 and the alert that names both sites", w.Code, w.Body.String())
+	for _, host := range []string{"eve elsewhere (EVE@example.com)", "Nobody Listed (nobody@example.net)"} {
+		form.Set("host", host)
+		if w := f.request("POST", "/admin/expected", both, form); w.Code != http.StatusBadRequest ||
+			!strings.Contains(w.Body.String(), `role="alert">The selected host is not listed at NYC. Select a host at NYC, or enter the name only.`) {
+			t.Errorf("entering %q, written as the list shows a person, at a site that has nobody of that name: status %d, body %s; want 400 and the alert", host, w.Code, w.Body.String())
+		}
 	}
+	form.Set("host", "Jane Doe (Contractor)")
+	if w := f.request("POST", "/admin/expected", both, form); w.Code != http.StatusOK {
+		t.Errorf("entering a plain name with a note in parentheses: status %d, want 200", w.Code)
+	}
+	form.Set("name", "Hal Roach Again")
 	form.Set("host", "Eve Elsewhere")
 	if w := f.request("POST", "/admin/expected", both, form); w.Code != http.StatusOK {
 		t.Errorf("entering a person of another site by name only: status %d, want 200", w.Code)
@@ -415,32 +447,49 @@ func TestExpectedGuestHostMatchesSitePeople(t *testing.T) {
 	}
 }
 
-// asked is a store that counts how often the people of sites are read.
-type asked struct {
-	Store
-	people *int
-}
-
-func (a asked) PeopleOf(ctx context.Context, sites []string) (map[string][]store.Person, error) {
-	*a.people++
-	return a.Store.PeopleOf(ctx, sites)
-}
-
-// Registering a guest reads the people of the Host's sites once: the page
-// that answers lists the people that the check of the form has read. With
-// many sites that read is the larger part of the request.
-func TestRegisteringAGuestReadsThePeopleOnce(t *testing.T) {
+// The form lists at most 20 of the people that its host field finds, and
+// says when it finds more. It lists nobody of a site that is not the
+// user's. A rejected form lists the people that its host field finds, so
+// that a name two people share offers both.
+func TestExpectedGuestFormListsAtMost20People(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
+	ctx := t.Context()
 	f.local("here", store.RoleHost, "NYC")
 	here := f.as("here")
-	var reads int
-	f.admin.store = asked{Store: f.admin.store, people: &reads}
-	for name, day := range map[string]string{"a guest": f.day(0), "a guest with a date that is rejected": "never"} {
-		reads = 0
-		w := f.request("POST", "/admin/expected", here, guest("NYC", day, "Ada Lovelace"))
-		if reads != 1 || !strings.Contains(w.Body.String(), `<option value="The here">`) {
-			t.Errorf("registering %s: %d reads of the people, want 1 and the page that lists them: %s", name, reads, w.Body)
+	var many []store.Person
+	for i := range 25 {
+		key := fmt.Sprintf("person%02d@example.com", i)
+		many = append(many, store.Person{Key: key, Name: fmt.Sprintf("Person %02d", i), UPN: key})
+	}
+	if err := f.store.SetSitePeople(ctx, "NYC", many); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.SetSitePeople(ctx, "STL", many); err != nil {
+		t.Fatal(err)
+	}
+	const more = "Showing the first 20 matching people."
+	for _, c := range []struct {
+		site, host string
+		listed     int
+		more       bool
+	}{
+		{"NYC", "person", 20, true},
+		{"NYC", "Person 2", 5, false},
+		{"STL", "person", 0, false},
+	} {
+		w := f.request("POST", "/admin/expected", here, url.Values{"site": {c.site}, "host": {c.host}, "find": {"1"}})
+		body := w.Body.String()
+		if n := strings.Count(body, `<option value="Person `); w.Code != http.StatusOK || n != c.listed || strings.Contains(body, more) != c.more {
+			t.Errorf("Find host for %q at %s: status %d, %d people listed, the note %v; want 200, %d, and the note %v", c.host, c.site, w.Code, n, strings.Contains(body, more), c.listed, c.more)
 		}
+	}
+	if err := f.store.SetSitePeople(ctx, "NYC", append(many, store.Person{Key: "twin@example.com", Name: "Person 03", UPN: "twin@example.com"})); err != nil {
+		t.Fatal(err)
+	}
+	w := f.request("POST", "/admin/expected", here, url.Values{"site": {"NYC"}, "day": {f.day(0)}, "name": {"Ada Lovelace"}, "host": {"person 03"}, "purpose": {"A visit"}})
+	if body := w.Body.String(); w.Code != http.StatusBadRequest ||
+		!strings.Contains(body, `<datalist id="people"><option value="Person 03 (person03@example.com)"><option value="Person 03 (twin@example.com)"></datalist>`) {
+		t.Errorf("registering a guest for a name that two people share: status %d, body %s; want 400 and a list of the two", w.Code, body)
 	}
 }

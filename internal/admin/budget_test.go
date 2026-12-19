@@ -165,6 +165,14 @@ func TestHandlerTimeBudget(t *testing.T) {
 		}
 	}
 	measure("GET /admin/expected with 2,000 Hosts", page(administrator, "/admin/expected"))
+	// With every Host assigned to every site, each site has 2,000 people,
+	// and the sites together 100,000.
+	for _, u := range accounts {
+		if err := f.store.SetUserSites(ctx, u.ID, codes); err != nil {
+			t.Fatal(err)
+		}
+	}
+	measure("GET /admin/expected, 50 sites per Host", page(administrator, "/admin/expected"))
 
 	// The visits were closed above, so each call is the check that runs
 	// every minute.

@@ -50,20 +50,17 @@ type expectedPage struct {
 	// Unassigned explains an empty site list: for a Host, no site is
 	// assigned. For an Administrator, no site exists yet.
 	Unassigned bool
-	// People are the people of the user's sites, as the form lists them
-	// for the person visited.
+	// People are the people of the selected site that the host field finds,
+	// as the form lists them for the person visited, and More reports that
+	// it finds more than the form lists.
 	People []string
+	More   bool
 }
 
-// offered returns the text that the form lists for one of a site's people,
-// which a Host submits back: the name, followed by the hint that
-// distinguishes people with the same name.
-func offered(p store.Person) string {
-	if hint := p.Hint(); hint != "" {
-		return p.Name + " (" + hint + ")"
-	}
-	return p.Name
-}
+// listedPeople is the number of people that the form lists for the person
+// visited. A site can have thousands of people, every Host among them, and
+// a list longer than a few lines is not read.
+const listedPeople = 20
 
 // pick finds the person among a site's people that a typed host refers to:
 // the one whose listed text matches, otherwise the only one with that name.
@@ -73,7 +70,7 @@ func offered(p store.Person) string {
 func pick(people []store.Person, typed string) (person store.Person, several bool) {
 	var listed, alike []store.Person
 	for _, p := range people {
-		if strings.EqualFold(typed, offered(p)) {
+		if strings.EqualFold(typed, p.Listed()) {
 			listed = append(listed, p)
 		}
 		if strings.EqualFold(typed, p.Name) {
@@ -95,30 +92,37 @@ func days(site Site, now time.Time) (first, last string) {
 	return site.Day(now), now.In(site.Zone).AddDate(0, 0, aheadDays).Format(time.DateOnly)
 }
 
-// expectedData loads the page: the expected guests of the user's sites,
-// and a form with the user as the host, which is the common case. people
-// are the people of the user's sites when the request has read them, and
-// nil otherwise.
-func (h *Handler) expectedData(r *http.Request, user store.User, people map[string][]store.Person) (expectedPage, error) {
+// expectedData loads the page: the expected guests of the user's sites, and
+// the form as it was sent, or else a form for the user's first site with
+// the user as the host, which is the common case. The form lists the people
+// of its selected site that its host field finds, the first listedPeople
+// of them.
+func (h *Handler) expectedData(r *http.Request, user store.User, sent *expectedForm) (expectedPage, error) {
 	page := expectedPage{Sites: h.sitesOf(user), Form: expectedForm{Host: user.Name}, Unassigned: !user.Administrator()}
 	if len(page.Sites) == 0 {
 		return page, nil
 	}
 	page.First, page.Last = days(page.Sites[0], h.now())
-	page.Form.Day = page.First
-	if people == nil {
-		var err error
-		if people, err = h.peopleOf(r, page.Sites); err != nil {
+	page.Form.Site, page.Form.Day = page.Sites[0].Code, page.First
+	if sent != nil {
+		page.Form = *sent
+	}
+	// A site that is not one of the user's lists nobody. The field's text is
+	// searched as the check of the form reads it, without extra spaces.
+	if slices.ContainsFunc(page.Sites, func(s Site) bool { return s.Code == page.Form.Site }) {
+		find := page.Form.Host
+		if line, ok := visit.Line(find); ok {
+			find = line
+		}
+		found, err := h.store.FindPeople(r.Context(), page.Form.Site, find, listedPeople+1)
+		if err != nil {
 			return page, err
 		}
-	}
-	for _, listed := range people {
-		for _, p := range listed {
-			page.People = append(page.People, offered(p))
+		page.More = len(found) > listedPeople
+		for _, p := range found[:min(len(found), listedPeople)] {
+			page.People = append(page.People, p.Listed())
 		}
 	}
-	// A person listed at two sites appears once.
-	page.People = slices.Compact(slices.Sorted(slices.Values(page.People)))
 	list, err := h.store.ExpectedGuests(r.Context(), codesOf(page.Sites))
 	for _, e := range list {
 		row := expectedRow{Expected: e, Date: date(e.Day)}
@@ -128,12 +132,6 @@ func (h *Handler) expectedData(r *http.Request, user store.User, people map[stri
 		page.Rows = append(page.Rows, row)
 	}
 	return page, err
-}
-
-// peopleOf reads the people of all the given sites at once, by site. The
-// page lists them all, so one read per site would be up to 50 on each view.
-func (h *Handler) peopleOf(r *http.Request, sites []Site) (map[string][]store.Person, error) {
-	return h.store.PeopleOf(r.Context(), codesOf(sites))
 }
 
 // codesOf returns the codes of the given sites, in their order.
@@ -146,15 +144,27 @@ func codesOf(sites []Site) []string {
 }
 
 // showExpected responds with the current page and, after an action, the
-// action's result. people are the people of the user's sites when the
-// action has read them, and nil otherwise.
-func (h *Handler) showExpected(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, people map[string][]store.Person, fill func(*expectedPage)) {
-	page, err := h.expectedData(r, user, people)
-	reloaded(h, w, r, user, code, page, err, said, fill)
+// action's result. sent is the form as it was sent, which the page shows
+// again, or nil for a new form.
+func (h *Handler) showExpected(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, sent *expectedForm) {
+	page, err := h.expectedData(r, user, sent)
+	reloaded(h, w, r, user, code, page, err, said, nil)
 }
 
 func (h *Handler) expected(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.showExpected(w, r, user, http.StatusOK, "", nil, nil)
+	h.showExpected(w, r, user, http.StatusOK, "", nil)
+}
+
+// hinted reports whether a host is written as the form lists a person, with
+// an address in parentheses after the name. Saved as a plain name, it would
+// show that address on the tablet.
+func hinted(host string) bool {
+	at := strings.LastIndex(host, " (")
+	if at < 0 || !strings.HasSuffix(host, ")") {
+		return false
+	}
+	_, ok := visit.Email(host[at+2 : len(host)-1])
+	return ok
 }
 
 // expectedFields maps each form field to the label that starts its
@@ -176,38 +186,31 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		Host: r.PostFormValue("host"), Purpose: r.PostFormValue("purpose"),
 		USPerson: r.PostFormValue("us_person"),
 	}
+	// Find host shows the form again as it was sent, with the people that
+	// its host field finds at its site.
+	if r.PostFormValue("find") != "" {
+		h.showExpected(w, r, user, http.StatusOK, "", &form)
+		return
+	}
 	problem := ""
 	site, known := h.site(form.Site)
 	known = known && user.Allows(form.Site)
 	// Text that matches one of the site's people names the person visited,
 	// and the record stores their name. Any other text is kept as a plain
-	// name, as a guest at the tablet may type one.
-	host, person, several, elsewhere := form.Host, store.Person{}, false, ""
-	var people map[string][]store.Person
+	// name, as a guest at the tablet may type one, unless it is written as
+	// the form lists a person: that person is not one of this site's, and
+	// the address after the name would show on the tablet.
+	host, person, several, unlisted := form.Host, store.Person{}, false, false
 	if typed, ok := visit.Line(form.Host); ok && typed != "" && known {
-		sites := h.sitesOf(user)
-		var err error
-		if people, err = h.peopleOf(r, sites); err != nil {
+		people, err := h.store.FindPeople(r.Context(), site.Code, typed, 0)
+		if err != nil {
 			h.fail(w, r, user, err)
 			return
 		}
-		if person, several = pick(people[site.Code], typed); person.Name != "" {
+		if person, several = pick(people, typed); person.Name != "" {
 			host = person.Name
 		}
-		// The form lists the people of all of the user's sites. The text
-		// for a person at another site includes their hint, which is an
-		// address. If it were kept as a plain name, the tablet would show
-		// that address. The first such site in the configured order is the
-		// one the notice names.
-		for _, other := range sites {
-			if person.Name != "" || several {
-				break
-			}
-			if p, _ := pick(people[other.Code], typed); other.Code != site.Code && p.Name != "" && !strings.EqualFold(typed, p.Name) {
-				elsewhere = other.Code
-				break
-			}
-		}
+		unlisted = person.Name == "" && !several && hinted(typed)
 	}
 	detail, err := visit.Form{Name: form.Name, Company: form.Company, Email: form.Email, Host: host, Purpose: form.Purpose}.Ahead()
 	field, wrong := errors.AsType[*visit.FieldError](err)
@@ -216,8 +219,8 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		problem = "Select one of your sites."
 	case several:
 		problem = "More than one person at " + site.Code + " has that name. Select the host from the list."
-	case elsewhere != "":
-		problem = "The selected host is listed at " + elsewhere + ", not at " + site.Code + ". Select a host at " + site.Code + ", or enter the name only."
+	case unlisted:
+		problem = "The selected host is not listed at " + site.Code + ". Select a host at " + site.Code + ", or enter the name only."
 	case wrong:
 		problem = expectedFields[field.Field] + " " + field.Problem + "."
 	case err != nil:
@@ -234,7 +237,7 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		}
 	}
 	if problem != "" {
-		h.showExpected(w, r, user, http.StatusBadRequest, problem, people, func(p *expectedPage) { p.Form = form })
+		h.showExpected(w, r, user, http.StatusBadRequest, problem, &form)
 		return
 	}
 	var answer *bool
@@ -275,7 +278,7 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		said += " " + person.Name + " is notified " + how + " now, and again when the guest checks in."
 		h.told()
 	}
-	h.showExpected(w, r, user, http.StatusOK, said, people, nil)
+	h.showExpected(w, r, user, http.StatusOK, said, nil)
 }
 
 // removeExpected removes an expected guest that was not used. For a Host,
@@ -295,5 +298,5 @@ func (h *Handler) removeExpected(w http.ResponseWriter, r *http.Request, user st
 		h.fail(w, r, user, err)
 		return
 	}
-	h.showExpected(w, r, user, code, said, nil, nil)
+	h.showExpected(w, r, user, code, said, nil)
 }

@@ -451,13 +451,20 @@ func BenchmarkAccounts(b *testing.B) {
 			b.ReportMetric(float64(want), "rows/op")
 		})
 	}
-	b.Run("the people of 50 sites", func(b *testing.B) {
+	b.Run("the people of a site", func(b *testing.B) {
 		for b.Loop() {
-			people, err := f.PeopleOf(b.Context(), everySite)
+			people, err := f.People(b.Context(), "NYC")
 			// Each Host of the two directories is assigned to one site, and
 			// NYC has its group's 1,000 people as well.
-			if want := MaxSuggested + 2*f.people/len(everySite); err != nil || len(people) != len(everySite) || len(people["NYC"]) != want {
-				b.Fatalf("PeopleOf: %d sites and %d at NYC, error %v, want %d and %d", len(people), len(people["NYC"]), err, len(everySite), want)
+			if want := MaxSuggested + 2*f.people/len(everySite); err != nil || len(people) != want {
+				b.Fatalf("People: %d at NYC, error %v, want %d", len(people), err, want)
+			}
+		}
+	})
+	b.Run("a search of a site's people", func(b *testing.B) {
+		for b.Loop() {
+			if people, err := f.FindPeople(b.Context(), "NYC", "number1", 21); err != nil || len(people) != 21 {
+				b.Fatalf("FindPeople: %d at NYC, error %v, want 21", len(people), err)
 			}
 		}
 	})

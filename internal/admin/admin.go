@@ -57,7 +57,7 @@ type Store interface {
 	GivenPasswords(ctx context.Context) (bool, error)
 	KnowSourceUsers(ctx context.Context, source string, people map[string]store.Listed, now time.Time) (joined, unlinked int, err error)
 	SetSitePeople(ctx context.Context, site string, people []store.Person) error
-	PeopleOf(ctx context.Context, sites []string) (map[string][]store.Person, error)
+	FindPeople(ctx context.Context, site, find string, most int) ([]store.Person, error)
 
 	Visits(ctx context.Context, f store.Filter) ([]store.Visit, error)
 	EachVisit(ctx context.Context, f store.Filter, fn func(store.Visit) error) error
