@@ -905,8 +905,11 @@ func webServer(admin *browser, kiosk string) {
 func lapsed(admin *browser, kiosk string) {
 	admin.signIn()
 	limit := system.ConfirmWithin + 2*time.Minute
+	// The web server restarts while the root job restores the settings, so
+	// a request may meet a closed port.
 	eventually(limit, func() bool {
-		return strings.Contains(admin.get("/admin/web").body, "Failed to keep the change: no browser confirmed it")
+		p, err := admin.try(http.MethodGet, "/admin/web", "", nil)
+		return err == nil && strings.Contains(p.body, "Failed to keep the change: no browser confirmed it")
 	}, func() string {
 		return "the Web server page does not report the unconfirmed change as undone within " + limit.String()
 	})
@@ -974,8 +977,17 @@ const acmeName = "kiosk.example.net"
 func letsEncrypt(admin *browser, kiosk string) {
 	admin.signIn()
 	var p page
+	// The web server reloads when a certificate is installed, so a request
+	// may meet a closed port; p keeps the last page that arrived.
 	card := func(patience time.Duration, failure string, wanted func() bool) {
-		eventually(patience, func() bool { p = admin.get("/admin/certificate"); return wanted() },
+		eventually(patience, func() bool {
+			next, err := admin.try(http.MethodGet, "/admin/certificate", "", nil)
+			if err != nil {
+				return false
+			}
+			p = next
+			return wanted()
+		},
 			func() string { return failure + ":\n" + p.body })
 	}
 	card(30*time.Second, "the TLS Certificate page does not show Let's Encrypt as not set up within 30 seconds", func() bool {
