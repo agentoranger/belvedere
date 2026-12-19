@@ -8,9 +8,9 @@ Self-hosted guest management.<br>
 
 Belvedere is a visitor check-in kiosk for a lobby tablet. A guest checks in, reads and accepts the NDA, and checks out with two taps. Staff search, export and manage visits in a browser. Optionally, Belvedere notifies the person a guest visits by email and in Teams, signs staff in through Entra ID and Active Directory, forwards its log to a syslog collector, and writes every visit to a SharePoint list.
 
-Belvedere is a single static Go binary that runs behind Caddy in an unprivileged Alpine LXC container, with SQLite and a tamper-evident, append-only visit log. The container updates itself: it builds each new release from this repository and rolls back to the previous release if the new one fails its health check.
+Belvedere is a single static Go binary behind Caddy in an unprivileged Alpine LXC container, with SQLite and a tamper-evident, append-only visit log. The container updates itself: it builds each new release from this repository and rolls back to the previous release if the new one fails its health check.
 
-**Status.** Releases are numbered 0.x. What an organization settles before it relies on a kiosk is listed under [Before production](docs/DECISIONS.md#before-production). Sign-in through Entra ID and Active Directory, email, Teams notifications, log forwarding and the SharePoint visitor log are tested in the lab against stand-ins and not yet against the real services: see [What the lab cannot show](docs/DECISIONS.md#what-the-lab-cannot-show).
+**Status.** Releases are numbered 0.x. What an organization settles before relying on a kiosk is listed under [Before production](docs/DECISIONS.md#before-production). Sign-in through Entra ID and Active Directory, email, Teams notifications, log forwarding and the SharePoint visitor log are tested in the lab against stand-ins, not yet against the real services: see [What the lab cannot show](docs/DECISIONS.md#what-the-lab-cannot-show).
 
 ## Requirements and limits
 
@@ -18,7 +18,7 @@ The lobby tablet runs Android 10 or later with Chrome 137 or later, locked to th
 
 ## Set up a kiosk
 
-Requirements: a Proxmox host, and a network from which the container can reach the Alpine package mirrors and `github.com` over HTTPS. No key, certificate or settings file is required.
+Requirements: a Proxmox host, and a network from which the container reaches the Alpine package mirrors and `github.com` over HTTPS. No key, certificate or settings file is required.
 
 **1. Create the container** on the Proxmox host from the latest Alpine template available:
 
@@ -38,40 +38,40 @@ git clone https://github.com/agentoranger/belvedere.git /root/belvedere
 sh /root/belvedere/deploy/provision/provision.sh && rm -rf /root/belvedere
 ```
 
-The script installs the required packages, builds the latest release and starts it. It takes a few minutes, most of which is the build, and finishes by printing the result of the first update run. The script is idempotent: running it again changes nothing. If it fails, the clone stays in place: resolve the cause and run the last line again.
+The script installs the packages, builds the latest release and starts it. It takes a few minutes, mostly the build, and ends by printing the result of the first update run. Running it again changes nothing. If it fails, the clone stays in place: resolve the cause and run the last line again.
 
-**3. Sign in** at `https://<the container's name or address>/admin/` with the username `admin` and the password `password`. The browser shows a certificate warning once, because the container uses a self-generated certificate. Then complete these steps in order:
+**3. Sign in** at `https://<the container's name or address>/admin/` with the username `admin` and the password `password`. The browser shows a certificate warning once, because the container uses a self-generated certificate. Then, in order:
 
-1. Change the password. No other page is available until the password is changed.
+1. Change the password. No other page is available until it is changed.
 2. On the **Account** page, enable two-factor authentication.
 3. **Sites**: add each site with its time zone. **Settings**: enter the organization name, the public address and the retention period.
 4. **TLS Certificate**: import a certificate, or generate a CSR on the page for your certificate authority.
 5. **Agreements**: publish the NDA that guests accept.
 6. **Kiosks**: register each tablet, and enter its enrollment code in that tablet's browser at `https://<the kiosk's address>/`. A code is for one tablet, is valid once, and expires after 10 minutes.
-7. **Backups**: scheduled backups are disabled until a schedule is set, and backups are stored only on the server until an SSH or SMB destination is configured. A notice on every Administrator page states which of the two is missing.
+7. **Backups**: scheduled backups are disabled until a schedule is set, and backups stay on the server until an SSH or SMB destination is configured. A notice on every Administrator page names whichever is missing.
 
-The Setup Checklist on the Dashboard lists the remaining steps. [deploy/README.md](deploy/README.md) is the operator reference. It covers the files that can be provided for an installation that is fully configured before the first sign-in, the location of every file, and recovery procedures for a failed release, a lost Administrator sign-in and a kiosk rebuild.
+The Setup Checklist on the Dashboard lists the remaining steps. [deploy/README.md](deploy/README.md) is the operator reference: the files that configure an installation before the first sign-in, the location of every file, and recovery from a failed release, a lost Administrator sign-in and a kiosk rebuild.
 
 ## Updates
 
-A release is a version tag on `main`. Each kiosk checks for a new release daily after 02:00, or when an Administrator selects **Update now** on the Updates page. The time is in the container's time zone: UTC for a kiosk set up as above, or the time zone of the first site if a settings file named one. The update days and the start time are also configured on that page, which shows the time zone beside the start time. An update run upgrades the container's packages, builds the highest new tag from the vendored source, switches to it, and runs a health check. A release that fails the health check is rolled back and is not attempted again. Updates require no manual intervention.
+A release is a version tag on `main`. Each kiosk checks for a new release daily after 02:00, or when an Administrator selects **Update now** on the Updates page. That page also sets the update days and the start time, in the container's time zone: UTC for a kiosk set up as above, or the first site's time zone if a settings file named one. An update run upgrades the container's packages, builds the highest new tag from the vendored source, switches to it, and runs a health check. A release that fails the health check is rolled back and is not attempted again. Updates need no manual intervention.
 
-Releases are not signed. A kiosk builds and runs, unattended, whatever the repository it follows tags as a release on `main`, so anyone who can push to that repository ships code to every kiosk that follows it. The two controls are to follow your own fork, or to disable automatic updates on the Updates page and start each update with **Update now**.
+Releases are not signed. A kiosk builds and runs, unattended, whatever its repository tags as a release on `main`, so anyone who can push to that repository ships code to every kiosk that follows it. The two controls: follow your own fork, or disable automatic updates on the Updates page and start each update with **Update now**.
 
-A kiosk follows the repository it was cloned from. To run your own fork, clone the fork in step 2. For a private repository, see "A private repository" in [deploy/README.md](deploy/README.md).
+A kiosk follows the repository it was cloned from: to run your own fork, clone the fork in step 2. For a private repository, see "A private repository" in [deploy/README.md](deploy/README.md).
 
 ## Development
 
-The workstation requires only git, a POSIX shell, SSH and curl. All builds and tests run in a lab, on a Proxmox host specified in a `.env.lab` file that is never committed.
+The workstation needs only git, a POSIX shell, SSH and curl. All builds and tests run in a lab, on a Proxmox host named in a `.env.lab` file that is never committed.
 
 | Command | Description |
 | --- | --- |
-| `sh scripts/lab/check` | The quality gate: formatting, the linters, every test with the race detector, in parallel and in a random order, the scripts of both pages in a headless browser, the coverage floor, the time budgets of the handlers and of the store, govulncheck, and a release build. Takes about a minute. |
-| `sh scripts/lab/e2e` | Runs the complete deployment in fresh containers, from setup to a rebuild from a snapshot, as described in "Lab test harness" in the design. Takes about six and a half minutes. |
+| `sh scripts/lab/check` | The quality gate: formatting, the linters, every test with the race detector (in parallel, in random order), the scripts of both pages in a headless browser, the coverage floor, the time budgets of the handlers and of the store, govulncheck, and a release build. About a minute. |
+| `sh scripts/lab/e2e` | Runs the complete deployment in fresh containers, from setup to a rebuild from a snapshot ("Lab test harness" in the design). About six and a half minutes. |
 | `sh scripts/lab/show` | Leaves one kiosk running with a build of the working tree and prints its address. |
-| `sh scripts/lab/mutate [PACKAGE...]` | Measures the tests: plants one small fault at a time in the code and lists the faults that no test noticed. Not part of the quality gate. Takes about five minutes for every package, and under a minute with `-since COMMIT`, which tries only the faults in the lines changed since that commit. |
-| `sh scripts/lab/bench [-base REV]` | Compares the store's benchmarks of the working tree with those of a base revision (HEAD by default), three alternating runs of each (`-pkg` for another package than the store), and names each change larger than the noise. Not part of the quality gate. Minutes with `-bench REGEX`, about eight for every store benchmark. |
-| `sh scripts/release.sh vX.Y.Z` | Fails unless [CHANGELOG.md](CHANGELOG.md) begins with the release's section. Runs the first two commands, unless the lab recorded within the last day that they passed on this commit, tags the commit, pushes the tag, and creates the GitHub release page with that section. Every kiosk builds the release on its next update run. This is the only way to create a release. |
+| `sh scripts/lab/mutate [PACKAGE...]` | Measures the tests: plants one small fault at a time and lists the faults no test noticed. Not part of the quality gate. About five minutes for every package; under a minute with `-since COMMIT`, which tries only the lines changed since that commit. |
+| `sh scripts/lab/bench [-base REV]` | Compares the store's benchmarks of the working tree with those of a base revision (HEAD by default), three alternating runs of each, and names each change larger than the noise. `-pkg` selects another package. Not part of the quality gate. Minutes with `-bench REGEX`, about eight for every store benchmark. |
+| `sh scripts/release.sh vX.Y.Z` | Fails unless [CHANGELOG.md](CHANGELOG.md) begins with the release's section. Runs the first two commands, unless the lab recorded within the last day that they passed on this commit, then tags the commit, pushes the tag, and creates the GitHub release page from that section. Every kiosk builds the release on its next update run. The only way to create a release. |
 
 | To | Read |
 | --- | --- |
@@ -82,4 +82,4 @@ The workstation requires only git, a POSIX shell, SSH and curl. All builds and t
 
 ## License
 
-Apache License 2.0 with the Commons Clause, in [LICENSE](LICENSE). The license permits use, modification and sharing of the software, including in a business. The license does not grant the right to sell it, including the sale of hosting or support whose value derives mainly from the software.
+Apache License 2.0 with the Commons Clause, in [LICENSE](LICENSE). It permits use, modification and sharing of the software, including in a business. It does not grant the right to sell it, including hosting or support whose value derives mainly from the software.
