@@ -449,6 +449,16 @@ const purgeDue = `SELECT c.visit_id, c.site FROM visitor_detail d
 	CROSS JOIN event c ON c.visit_id = d.visit_id AND c.type = 'check_in'
 	WHERE c.at < ? ORDER BY d.visit_id LIMIT ?`
 
+// purgeFrom is purgeDue for a run that knows a time no later than the
+// check-in of the oldest visit that still has its details: the time that due
+// caches. It walks the check-ins by time from that time to the given one, so
+// it reads the visits that are due and those purged since that time, and not
+// every visit within the retention period, which purgeDue reads whenever
+// fewer visits are due than a run takes. It takes the oldest visits first.
+const purgeFrom = `SELECT c.visit_id, c.site FROM event c
+	CROSS JOIN visitor_detail d ON d.visit_id = c.visit_id
+	WHERE c.type = 'check_in' AND c.at >= ? AND c.at < ? ORDER BY c.at LIMIT ?`
+
 // oldestKept selects the check-in time of the oldest visit that still has
 // stored details. Like purgeDue, it starts from the details.
 const oldestKept = `SELECT MIN(c.at) FROM visitor_detail d
@@ -536,8 +546,20 @@ func (s *Store) purge(ctx context.Context, before, now time.Time, most int) (int
 	}
 	if due {
 		err = s.tx(ctx, func(tx *sql.Tx) error {
+			// The cached time is read once the transaction holds the write
+			// lock. A check-in that committed earlier with a time before it
+			// lowers it only after its commit, so this run may miss that
+			// visit; due then sees the lowered time, and the next run takes
+			// it. A store that has cached no time reads every detail.
+			s.sweeping.Lock()
+			from := s.oldestDetail
+			s.sweeping.Unlock()
+			query, args := purgeDue, []any{formatTime(before), most}
+			if from != "" {
+				query, args = purgeFrom, []any{from, formatTime(before), most}
+			}
 			type old struct{ id, site string }
-			rows, err := tx.QueryContext(ctx, purgeDue, formatTime(before), most)
+			rows, err := tx.QueryContext(ctx, query, args...)
 			list, err := collect(rows, err, func(row scanner) (old, error) {
 				var v old
 				err := row.Scan(&v.id, &v.site)
