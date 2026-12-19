@@ -42,9 +42,9 @@ func TestUsersPageMatchesTheSortingStatement(t *testing.T) {
 			case n < 100 && source == SourceLDAP:
 				name = fmt.Sprintf("Centum %03d", 99-n)
 			case n%50 == 0:
-				name = "Émile Same"
+				name = "\u00c9mile Same"
 			case n%50 == 1:
-				name = "émile same"
+				name = "\u00e9mile same"
 			case n%50 == 2:
 				name = fmt.Sprintf("host %03d in lower case", n)
 			}
@@ -81,7 +81,7 @@ func TestUsersPageMatchesTheSortingStatement(t *testing.T) {
 		find string
 		most int
 	}{
-		{"", 101}, {"", 0}, {"", 1}, {"nobody", 101}, {"émile", 101}, {"ÉMILE", 3},
+		{"", 101}, {"", 0}, {"", 1}, {"nobody", 101}, {"\u00e9mile", 101}, {"\u00c9MILE", 3},
 		{"centum", 101}, {"centum", 100}, {"centum", 99}, {"host", 101}, {"host", 0}, {"local", 101}, {"p01", 101},
 	} {
 		got, err := s.Users(ctx, c.find, c.most)
