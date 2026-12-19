@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -86,9 +87,10 @@ type Provider struct {
 	Down  bool
 	// RetryAfter, if set, is the Retry-After header of the answers of Busy
 	// and Down. Stalled makes Teams and SharePoint accept each call and
-	// never answer it, until the caller gives up.
+	// never answer it, until the caller gives up; a handler still waiting
+	// reads it while a test sets it, so it is atomic.
 	RetryAfter string
-	Stalled    bool
+	Stalled    atomic.Bool
 
 	// Faults for the next ID token, one for each check the client makes.
 	Audience  string // replaces the client ID in aud

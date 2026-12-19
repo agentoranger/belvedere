@@ -551,7 +551,7 @@ func TestStalledTeamsIsGivenUpAtTheDeadline(t *testing.T) {
 	teams := f.service.ways[slices.IndexFunc(f.service.ways, func(w *way) bool { return w.name == store.ByTeams })]
 	teams.gate = pace.New(f.options.Now, deadline)
 	mails, feeds := 0, 0
-	f.tenant.Stalled = true
+	f.tenant.Stalled.Store(true)
 	f.arrive("NYC", "First Guest", ada.Name, "")
 	begun := time.Now()
 	f.deliver()
@@ -561,7 +561,7 @@ func TestStalledTeamsIsGivenUpAtTheDeadline(t *testing.T) {
 	if got := f.took(&mails); len(got) != 1 || got[0].to != ada.Mail || len(f.notified(&feeds)) != 0 || len(f.alerts.List()) != 0 || f.failures() != 0 {
 		t.Errorf("after a run while Teams never answers: emails %+v, alerts %v, failures logged %d; want the arrival email, no Teams notification, no alert and no log line", got, f.alerts.List(), f.failures())
 	}
-	f.tenant.Stalled = false
+	f.tenant.Stalled.Store(false)
 	teams.gate = pace.New(f.options.Now, pace.Deadline)
 	f.deliver()
 	if told := f.notified(&feeds); len(told) != 1 || len(f.alerts.List()) != 0 {

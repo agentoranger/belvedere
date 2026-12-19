@@ -262,7 +262,7 @@ func refuseGraph(w http.ResponseWriter, code int, word, why string) {
 // RetryAfter if it is set.
 func (p *Provider) unwell(w http.ResponseWriter, r *http.Request, out bool, code int, word string) bool {
 	switch {
-	case p.Stalled:
+	case p.Stalled.Load():
 		// The server notices a caller that gave up only once the request's
 		// body has been read, so the body is read before the wait.
 		_, _ = io.Copy(io.Discard, r.Body)

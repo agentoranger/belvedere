@@ -671,7 +671,7 @@ func TestStalledSharePointIsGivenUpAtTheDeadline(t *testing.T) {
 	f.checkIn(1, "Grace Hopper")
 	const deadline = 300 * time.Millisecond
 	f.audit.gate = pace.New(f.clock, deadline)
-	f.provider.Stalled = true
+	f.provider.Stalled.Store(true)
 	begun := time.Now()
 	f.follow()
 	if took := time.Since(begun); took > 5*time.Second {
@@ -680,7 +680,7 @@ func TestStalledSharePointIsGivenUpAtTheDeadline(t *testing.T) {
 	if standing := f.audit.Listing(); f.failing || standing.Since.IsZero() || f.item(1) != nil || f.lines() != 0 {
 		t.Errorf("after a run while SharePoint never answers: failing %v, status %+v, log %s; want no alert, the failure on the page, no item and an empty log", f.failing, standing, f.logs)
 	}
-	f.provider.Stalled = false
+	f.provider.Stalled.Store(false)
 	f.audit.gate = pace.New(f.clock, pace.Deadline)
 	f.follow()
 	if standing := f.audit.Listing(); f.failing || !standing.Since.IsZero() || f.item(1) == nil {
