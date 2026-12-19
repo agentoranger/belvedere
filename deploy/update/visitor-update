@@ -150,7 +150,14 @@ until flock -n 9; do
 done
 
 # From here on the run writes to the file the Updates page shows. The file
-# holds the output of this run only.
+# holds the output of this run only. Every run appends it to the log after
+# its last line. A run that a kill or a power cut ended has no last line,
+# and its output goes to the log now, or it would be lost.
+last=$(tail -n 1 "$state/log" 2>/dev/null) || last=
+case ${last#* * } in
+'' | 'Update completed' | 'Update failed' | 'Update check completed' | 'Update check failed') ;;
+*) cat "$state/log" >>/var/log/visitor-update.log || true ;;
+esac
 : >"$state/log"
 exec >>"$state/log" 2>&1
 
