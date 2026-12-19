@@ -1,0 +1,115 @@
+#!/bin/sh
+# Compares the store's benchmarks of the working tree (the candidate) with
+# those of a base revision, in the lab's builder, and prints benchcmp's
+# table (see scripts/lab/benchcmp). Both are built once in folders of their
+# own and then run alternately, base and candidate, so that a change in the
+# builder's load falls on both. Not part of the check: the builder is
+# shared, and its numbers need a person to read them. No baseline is
+# stored; the raw output of each side is kept in .lab/bench/<UTC time>/.
+#
+#   scripts/lab/bench                          HEAD against the working tree
+#   scripts/lab/bench -base v0.21.0            another base
+#   scripts/lab/bench -count 20                runs per side (10)
+#   scripts/lab/bench -bench 'Kiosk|Dashboard' the benchmarks to run (all)
+#   scripts/lab/bench -visits 100000           the size of the scaled fixture
+#   scripts/lab/bench -contention              the contention suite as well
+#   scripts/lab/bench -procs 4                 GOMAXPROCS of the runs
+#
+# The exit status is benchcmp's: 0 no regression, 1 a regression, 2 input
+# that cannot be compared.
+set -eu
+# shellcheck source=scripts/lab/lib.sh
+. "$(dirname "$0")/lib.sh"
+# shellcheck source=scripts/lab/builder.sh
+. "$(dirname "$0")/builder.sh"
+
+usage='usage: scripts/lab/bench [-base REV] [-count N] [-bench REGEX] [-visits N] [-contention] [-procs N]'
+base=HEAD
+count=10
+bench=.
+visits=
+contention=
+procs=
+while [ "$#" -gt 0 ]; do
+  case $1 in
+  -base | -count | -bench | -visits | -procs)
+    [ "$#" -ge 2 ] || die "$usage"
+    case $1 in
+    -base) base=$2 ;;
+    -count) count=$2 ;;
+    -bench) bench=$2 ;;
+    -visits) visits=$2 ;;
+    -procs) procs=$2 ;;
+    esac
+    shift 2
+    ;;
+  -contention)
+    contention=1
+    shift
+    ;;
+  *) die "$usage" ;;
+  esac
+done
+number() {
+  case $1 in
+  '' | *[!0-9]* | 0*) die "$2 must be a positive number" ;;
+  esac
+}
+number "$count" -count
+[ -z "$visits" ] || number "$visits" -visits
+[ -z "$procs" ] || number "$procs" -procs
+revision=$(cd "$LAB_ROOT" && git rev-parse --verify --quiet "$base^{commit}") || die "$base is not a revision"
+
+out=$LAB_STATE/bench/$(date -u +%Y%m%dT%H%M%SZ)
+mkdir -p "$out"
+
+lab_init
+address=$(lab_builder)
+# The candidate is the tree that lab_builder put in /src; the base is the
+# revision's own files, vendor/ included.
+work=/var/tmp/bench
+(cd "$LAB_ROOT" && git archive "$revision") |
+  lab_ssh "$address" "rm -rf $work && mkdir -p $work/base && tar --no-same-owner -xf - -C $work/base && cp -a /src $work/candidate"
+
+# Each side's tests are built once, so that the runs measure no compiler.
+tags=
+[ -z "$contention" ] || tags='-tags contention'
+say "building the base ($revision) and the candidate"
+lab_ssh "$address" "set -e; for side in base candidate; do
+    cd $work/\$side && go test -c $tags -o $work/\$side.test ./internal/store
+  done"
+
+# The arguments of a run, quoted for the builder's shell. -test.run skips
+# the ordinary tests, unless the contention suite is asked for, which is a
+# test.
+run_test="-test.bench $(quote "$bench") -test.benchmem -test.count 1"
+if [ -n "$contention" ]; then
+  run_test="$run_test -test.run TestContention -test.v"
+else
+  run_test="$run_test -test.run '^\$'"
+fi
+[ -z "$procs" ] || run_test="$run_test -test.cpu $procs"
+environment="TMPDIR=/var/tmp"
+[ -z "$visits" ] || environment="$environment BELVEDERE_BENCH_VISITS=$visits"
+
+i=1
+while [ "$i" -le "$count" ]; do
+  for side in base candidate; do
+    say "run $i of $count: $side"
+    rev=$revision
+    [ "$side" = base ] || rev=working-tree
+    # A failed run is kept in the output, where benchcmp finds it.
+    lab_ssh "$address" "cd $work/$side/internal/store && $environment BELVEDERE_BENCH_REV=$rev $work/$side.test $run_test" \
+      >>"$out/$side.txt" 2>&1 || say "the $side's run $i failed"
+  done
+  i=$((i + 1))
+done
+
+say "the raw output is in $out"
+# benchcmp runs in the builder, where Go is.
+for side in base candidate; do
+  lab_ssh "$address" "cat >$work/$side.txt" <"$out/$side.txt"
+done
+status=0
+lab_ssh "$address" "cd $work/candidate && go run ./scripts/lab/benchcmp $work/base.txt $work/candidate.txt" || status=$?
+exit "$status"
