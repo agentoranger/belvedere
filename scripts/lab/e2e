@@ -336,8 +336,8 @@ story_target() {
 }
 
 # The updates: a kiosk of the previous release updated to the working tree, a
-# broken release rolled back, the release that fixes it, and a rebuild for
-# another Go version. This story changes the repository, which every kiosk
+# broken release rolled back after a kill, the release that fixes it, and a
+# rebuild for another Go version. This story changes the repository, which every kiosk
 # in the run follows.
 story_updates() {
   step "provision an empty container as a kiosk of the previous release, $previous"
@@ -386,16 +386,31 @@ story_updates() {
   # The day story's kiosk is built from the repository as it is now, and that
   # story does not test a release that cannot start.
   after day provisioned
-  step 'a release that cannot start is rolled back, and a tag that is not on main is ignored'
+  step 'a release that cannot start is rolled back after a kill, and a tag that is not on main is ignored'
   in_builder broken v0.2.0
   in_builder side v0.3.0
   # A fetch that a power cut ended leaves the lock file of the branch behind.
   # The run removes it: with it the fetch could not move main, and the run
   # would stop before it built anything.
   in_kiosk 'touch /var/lib/visitor-update/repo.git/refs/heads/main.lock'
-  if in_kiosk "$update --now"; then
-    fail 'the update run reports success for a release that cannot start'
+  # The run is killed in the health check of the release it switched in, as
+  # a power cut would end it. That release does not start, so neither does
+  # root's per-minute job, the same program, and only the daily start comes:
+  # it finishes the killed run's health check and rolls the release back.
+  # The check of a release that cannot start lasts its full minute, so ten
+  # seconds after the link moved the run is in it.
+  in_kiosk "$update --now </dev/null >/dev/null 2>&1 & echo \$! >/root/update.pid"
+  kiosk_until 900 "readlink $releases/current | grep -q '^v0\.2\.0' ||
+    ! kill -0 \"\$(cat /root/update.pid)\" 2>/dev/null" ||
+    fail 'the update run did not switch v0.2.0 in within 15 minutes'
+  in_kiosk "sleep 10 && kill -9 \"\$(cat /root/update.pid)\"" ||
+    fail 'the update run ended before it had checked v0.2.0 for ten seconds'
+  if in_kiosk "$update"; then
+    fail 'the daily start after the killed run reports success for a release that cannot start'
   fi
+  in_kiosk 'test ! -e /var/lib/visitor-update/pending' || fail 'the daily start left the file that names the release to verify'
+  in_kiosk 'grep -qx "Rolled back to v0\.1\.0\." /var/lib/visitor-update/status' ||
+    fail 'the daily start after the killed run did not roll back to v0.1.0'
   in_kiosk 'cat /var/lib/visitor-update/status' >&2
   in_kiosk 'grep -qx update_failed /var/lib/visitor-update/status' || fail 'the status file does not contain the alert update_failed'
   in_kiosk 'grep -q "^v0\.2\.0 go" /var/lib/visitor-update/failed' || fail 'v0.2.0 is not recorded as failed'
@@ -403,7 +418,10 @@ story_updates() {
 
   step 'the next update run skips the failed release, and the alert stays raised'
   in_kiosk "$update --now" || fail 'an update run with nothing to install failed'
-  [ "$(in_kiosk 'grep -c "Built v0\.2\.0" /var/log/visitor-update.log')" = 1 ] || fail 'v0.2.0 was built a second time'
+  # The one build is the killed run's, whose output the daily start appended
+  # to the log.
+  [ "$(in_kiosk 'grep -c "Built v0\.2\.0" /var/log/visitor-update.log')" = 1 ] ||
+    fail 'v0.2.0 was built a second time, or the output of the killed run that built it is not in the log'
   in_kiosk 'grep -q "v0\.2\.0 failed previously and is skipped" /var/log/visitor-update.log' ||
     fail 'the update log does not say that v0.2.0 was skipped'
   # A check (--check) follows the same steps as that run: it logs what the run
