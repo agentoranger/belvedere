@@ -2,6 +2,48 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## v0.22.0 (2026-12-18)
+
+**This release is dedicated to the quality, speed and efficiency of the code and the staff pages.** The staff pages look different: every field has a border, nothing is dimmed, a section that is switched off is marked Off, and several headings and explanations are shorter (see Changed). The Users page lists at most 100 accounts, and a search finds the others. The update adds one index to the database.
+
+### Security
+
+- **Sign-in:** A failed Entra ID sign-in no longer writes Microsoft's response text into the log. The log keeps the status and the error code.
+- **Directory sync:** A connection to Active Directory reads at most 16 MiB from the server. A sync that needs more fails and raises `directory_failed`.
+- **Releases:** A release no longer carries the SSH host keys of the repository's host. A kiosk that follows a private repository gets the host's keys once, at setup; the deployment guide says what to do when the host replaces a key.
+
+### Fixed
+
+- **TLS Certificate:** A certificate that was uploaded while an earlier request to the root job was still unanswered is reported on the page when it is refused. It was taken with the earlier request, and the page showed no error for a certificate that was not installed.
+- **Updates:** Update now or Check for updates, pressed first after the request file was damaged or deleted, starts its run.
+- **Tablet:** An enrollment that cannot store the browser's key fails as a whole and leaves the code valid. The tablet was enrolled without its key.
+- **Users:** A new local account with an email address is created whole or not at all. A failure after the account was written left it without its address, and a second try found the name taken.
+- **Sites:** The limit of 50 sites holds for two saves that arrive together.
+- **Settings:** A stored organization name that the Settings page refuses no longer keeps the stored address and retention period from loading.
+- **Appearance:** An uploaded logo or background is written to disk before it replaces the old one, so a power failure cannot leave an empty file.
+- **Provisioning:** An interrupted provisioning run leaves no temporary file.
+- **Microsoft 365:** The page says why a stored registration did not load at startup, as the Authentication, Notifications and Auditing pages do for their settings.
+- **Update run:** A release that a power failure or a killed run left switched in but not yet checked is checked by the next update run, at the latest by the daily start, and rolled back if it does not start. It stayed in place unchecked until the next release. The output of a killed run is kept in the log.
+- **Staff pages:** The error page keeps the staff layout and no longer asks the database for the user again after the database failed.
+
+### Changed
+
+- **Users:** The page lists at most 100 accounts, with a note when there are more, and a search finds the others; it searches in the database. With 2,002 Hosts at 50 sites, the page took 324 ms and now takes 18, as does the response to each change of a row. A search takes 22 ms where it took 49.
+- **Users:** A directory sync states the role of everyone it lists, also of a person who has signed in before. An open session keeps the role of its own sign-in. Unlink and Relink are removed: nobody needs to separate two linked accounts by hand. Two accounts that a name linked are still separated by the service when their security identifiers differ.
+- **Staff pages:** Every field has a border in the edge color. A placeholder is drawn in the muted color, and nothing is dimmed. A section that is switched off keeps its text and carries the tag Off. The color of a button under the pointer is computed for contrast: a custom orange reached 3.1 to 1 with its text and now reaches 6.7. The text follows the browser's font size. A link at the top skips the navigation for a keyboard. The account and Sign out stay in view. A hint is announced with its field.
+- **Sites:** The list is titled Configured Sites. Name, time zone and front desk email are each a column, and the local time is shown under the time zone. An empty front desk email reads None.
+- **Expected Guests:** The list is titled Registered Guests.
+- **Database:** The first card is titled Properties. The explanations of the four tasks are shorter and come before the buttons, and Compact has its own icon.
+- **Authentication:** The explanations of two-factor authentication are shorter, and the notes about groups are in a card of their own, Directory Groups.
+- **Web Server:** The three cards about TLS are one card.
+- **Settings and Backups:** Two explanations are shorter.
+- **Auditing:** A rejected certificate of the syslog server, and a syslog server that does not respond, are worded on the page.
+- **Root job:** A refusal on the Web Server and TLS Certificate pages reads as one sentence. `visitor system` and `visitor version` followed by a further word print the usage text and do nothing.
+- **Speed:** The Dashboard and the Visits page of a Host whose sites have few visits no longer read the whole record: at 5,000 visits, 16 ms becomes under 1 ms. A Host of all 50 sites pays 5 ms for the Dashboard and 9.5 ms for the Visits page. With 2,000 Hosts assigned to 50 sites, the Expected Guests page takes 17 ms where it took 44, and a tablet's list of names takes 2.6 ms where it took 9.4 when every Host is assigned to every site. Registering an expected guest is faster with many sites. Sixteen sign-ins that wait together make one request to Microsoft for a token and one for its configuration.
+- **Dashboard:** An Administrator's short Dashboard can list an ended visit of a site that was removed, as the Visits page already does.
+- **Shutdown:** Stopping the service waits at most three seconds for the syslog server. It could wait 13.
+- **Development:** The lab's builder has 16 cores, and the check takes about 40 seconds. The end-to-end run judges a notice by where the page shows it and whether it reports a success or a failure; its words are held by the handler tests and the browser tests. The end-to-end run kills an update run after its switch and checks that the daily start finishes it. An end-to-end run that was killed no longer leaves containers behind; the next run destroys them. The fault planter plants faults in `http.Error` and the database pragmas, and the test database's faults wait for a statement of their own kind. A test holds every released migration to the schema it was released with. A browser test holds every staff page to its window. The kiosk page's browser test is four scenes side by side, 2.9 seconds where it took 9.7.
+
 ## v0.21.0 (2026-12-17)
 
 **Every notice on the staff pages and the tablet has new wording, and two points may need attention.** A log collector rule that matches the text of a notice, in the field `refused`, needs the new text (see Changed). And Verify is stricter: a record that someone rewrote in another form, which passed before, now raises `chain_broken`. A record that the service wrote passes as before. The update changes no table.
