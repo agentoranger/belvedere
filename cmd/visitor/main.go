@@ -561,6 +561,11 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 			}
 			directory = now.Add(24 * time.Hour)
 			found, err := readDirectory(ctx)
+			// A sync that is due while an Administrator's sync runs counts as
+			// that sync, which reads the same groups.
+			if errors.Is(err, admin.ErrSyncInProgress) {
+				return nil
+			}
 			// Accounts that a sync links or unlinks lose sessions, and
 			// nobody is at a page to be told of it.
 			if found.Joined > 0 || found.Unlinked > 0 {

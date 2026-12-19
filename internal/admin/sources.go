@@ -135,22 +135,26 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 			code, said = http.StatusBadGateway, append(said, "Failed to connect to Entra ID: Microsoft did not respond. Microsoft sign-in is unavailable.")
 		}
 	}
-	found, answered := h.directorySaid(ctx)
-	if !answered {
-		code = http.StatusBadGateway
+	found, status := h.directorySaid(ctx)
+	if code == http.StatusOK {
+		code = status
 	}
 	h.reply(w, r, user, code, page, strings.Join(append(said, found...), "\n"))
 }
 
 // directorySaid runs the directory sync now and returns its results as text
-// for a page, one line of the notice each. The second result reports
-// whether the sync finished without an error.
-func (h *Handler) directorySaid(ctx context.Context) ([]string, bool) {
+// for a page, one line of the notice each, and the status code: 200 for a
+// sync that finished without an error, 409 while another sync is in
+// progress, and 502 otherwise.
+func (h *Handler) directorySaid(ctx context.Context) ([]string, int) {
 	read, err := h.ReadDirectory(ctx)
-	var said []string
 	if err != nil {
 		web.Note(ctx, slog.String("directory_error", err.Error()))
 	}
+	if errors.Is(err, ErrSyncInProgress) {
+		return []string{"Failed to synchronize the directories: a synchronization is already in progress."}, http.StatusConflict
+	}
+	var said []string
 	for _, source := range read.Sources {
 		said = append(said, source.words())
 	}
@@ -172,7 +176,10 @@ func (h *Handler) directorySaid(ctx context.Context) ([]string, bool) {
 	for _, server := range slices.Sorted(maps.Keys(read.Silent)) {
 		said = append(said, "Failed to connect to server "+server+": "+whyNot(read.Silent[server]))
 	}
-	return said, err == nil
+	if err != nil {
+		return said, http.StatusBadGateway
+	}
+	return said, http.StatusOK
 }
 
 // syncDirectory handles the Sync directories button of the Users page and
@@ -184,11 +191,7 @@ func (h *Handler) syncDirectory(w http.ResponseWriter, r *http.Request) (int, st
 	}
 	bePatient(w, r)
 	web.Note(r.Context(), slog.String("sources", "sync"))
-	code := http.StatusOK
-	said, answered := h.directorySaid(r.Context())
-	if !answered {
-		code = http.StatusBadGateway
-	}
+	said, code := h.directorySaid(r.Context())
 	return code, strings.Join(said, "\n")
 }
 
@@ -246,6 +249,10 @@ func whyNotMicrosoft(err error) string {
 	}
 	return "Microsoft did not respond."
 }
+
+// ErrSyncInProgress is returned by ReadDirectory when another directory sync
+// is in progress, which does the same work.
+var ErrSyncInProgress = errors.New("a directory sync is already in progress")
 
 // errTogether reports that a site's groups in the two directories have
 // more members combined than a tablet suggests.
@@ -426,7 +433,7 @@ func (h *Handler) people(ctx context.Context, d directory) (read SourceRead, joi
 }
 
 // ReadDirectory runs the directory sync. The scheduler runs it once a day,
-// and the Authentication page after every save.
+// the Authentication page after every save, and Sync directories on demand.
 //
 // The members of each directory's two sign-in groups become users before
 // they first sign in, so that the Users page lists everyone who can sign in
@@ -438,7 +445,16 @@ func (h *Handler) people(ctx context.Context, d directory) (read SourceRead, joi
 // A directory that fails, or a group that does not exist or has too many
 // members, keeps the data from its last successful sync and raises the
 // alert, which names the directory. Everything else is still read.
+//
+// One sync runs at a time. While one is in progress, ReadDirectory reads
+// nothing, changes nothing, and returns ErrSyncInProgress.
 func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
+	// A second sync would read the same groups and write the same rows
+	// again, and each caller would report counts of its own for one change.
+	if !h.syncing.CompareAndSwap(false, true) {
+		return Directory{}, ErrSyncInProgress
+	}
+	defer h.syncing.Store(false)
 	var found Directory
 	var errs []error
 	all := h.directories()

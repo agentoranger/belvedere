@@ -156,6 +156,8 @@ type Handler struct {
 	// faulty names the directories whose last sync failed, as the alert
 	// text names them.
 	faulty atomic.Value
+	// syncing is true while a directory sync runs (ReadDirectory).
+	syncing atomic.Bool
 	// container is the container's time zone as last loaded (containerZone).
 	container atomic.Pointer[namedZone]
 	// byName and byAddress rate-limit password sign-ins. byAddress also

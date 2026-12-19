@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -947,6 +948,97 @@ func TestSyncButtonRunsDirectorySync(t *testing.T) {
 		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "No directory is enabled.") {
 			t.Errorf("a sync from %s while no directory is enabled: status %d, body %s, want 409 and \"No directory is enabled.\"", path, w.Code, w.Body)
 		}
+	}
+}
+
+// One directory sync runs at a time. Sync directories and the sync of a save
+// that arrive while a sync is in progress are refused with a notice: they
+// read nothing, leave the alert as it was and do not disturb the sync in
+// progress. Once that sync has ended, the next one runs.
+func TestSyncWhileASyncIsInProgressIsRefused(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	server, session := f.directory()
+	// A server that accepts connections and never answers holds a sync at
+	// Active Directory until the sync is canceled.
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { silent.Close() })
+	reached := make(chan struct{}, 1)
+	go func() {
+		var held []net.Conn
+		defer func() {
+			for _, conn := range held {
+				conn.Close()
+			}
+		}()
+		for {
+			conn, err := silent.Accept()
+			if err != nil {
+				return
+			}
+			held = append(held, conn)
+			select {
+			case reached <- struct{}{}:
+			default:
+			}
+		}
+	}()
+	settings := f.sources.Settings()
+	authority := settings.LDAP.CA
+	settings.LDAP.Port = silent.Addr().(*net.TCPAddr).Port
+	if err := f.sources.Save(settings, ""); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	first := make(chan error, 1)
+	go func() {
+		_, err := f.admin.ReadDirectory(ctx)
+		first <- err
+	}()
+	select {
+	case <-reached:
+	case err := <-first:
+		t.Fatalf("the sync that the silent server should hold ended with the error %v", err)
+	}
+
+	alerts := f.alerts.List()
+	const busy = "Failed to synchronize the directories: a synchronization is already in progress."
+	for _, path := range []string{"/admin/users", "/admin/sources"} {
+		w := f.request("POST", path, session, url.Values{"action": {"sync"}})
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), busy) || strings.Contains(w.Body.String(), "Successfully synchronized") {
+			t.Errorf("Sync directories on %s while a sync is in progress: status %d, body %s; want 409, %q and no result", path, w.Code, w.Body, busy)
+		}
+	}
+	// The save itself is stored; only its sync is refused.
+	w := f.request("POST", "/admin/sources", session, f.directoryForm(server.Port(), authority))
+	if body := w.Body.String(); w.Code != http.StatusConflict || !strings.Contains(body, "Successfully saved the settings.") || !strings.Contains(body, busy) ||
+		f.sources.Settings().LDAP.Port != server.Port() {
+		t.Errorf("a save of the Authentication page while a sync is in progress: status %d, port %d, body %s; want 409, the settings saved with the port %d, and %q",
+			w.Code, f.sources.Settings().LDAP.Port, body, server.Port(), busy)
+	}
+	if now := f.alerts.List(); !slices.Equal(now, alerts) {
+		t.Errorf("the refused syncs changed the alerts from %v to %v", alerts, now)
+	}
+	if !strings.Contains(f.logs.String(), ErrSyncInProgress.Error()) {
+		t.Errorf("the log does not record why the sync was refused: %s", f.logs)
+	}
+
+	select {
+	case err := <-first:
+		t.Fatalf("the sync in progress ended with the error %v before it was canceled", err)
+	default:
+	}
+	cancel()
+	if err := <-first; !errors.Is(err, context.Canceled) {
+		t.Errorf("the canceled sync returned %v, want context.Canceled", err)
+	}
+	w = f.request("POST", "/admin/users", session, url.Values{"action": {"sync"}})
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully synchronized 2 administrators and 2 hosts from Active Directory.") {
+		t.Errorf("Sync directories after the sync in progress ended: status %d, body %s; want 200 and 2 administrators and 2 hosts", w.Code, w.Body)
 	}
 }
 

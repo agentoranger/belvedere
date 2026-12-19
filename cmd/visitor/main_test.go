@@ -981,3 +981,28 @@ func TestJobsLogChainHeadAndReadDirectoriesOnceADay(t *testing.T) {
 		}
 	}
 }
+
+// A daily sync that is due while an Administrator's sync is in progress
+// counts as that sync: the job reports no error and reads the directories
+// again a day later, not an hour later as after a failure.
+func TestJobsCountASyncInProgressAsTheDailySync(t *testing.T) {
+	t.Parallel()
+	s := newScheduled(t)
+	now := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
+	const reading = "sync the directories"
+	for _, step := range []struct {
+		after time.Duration
+		finds error
+		reads int
+	}{
+		{0, admin.ErrSyncInProgress, 1},
+		{time.Hour, nil, 1},
+		{24*time.Hour - time.Second, nil, 1},
+		{24 * time.Hour, nil, 2},
+	} {
+		s.directory = step.finds
+		if err := s.run(reading, now.Add(step.after)); err != nil || s.reads != step.reads {
+			t.Errorf("the job %q run %v after a sync that found another in progress: error %v, %d reads of the directories so far; want no error and %d reads", reading, step.after, err, s.reads, step.reads)
+		}
+	}
+}
