@@ -288,7 +288,7 @@ The Dashboard, Account, Visits and Expected pages are for Staff. Every other pag
 | Kiosks | Enroll and revoke tablets |
 | Visit Log Integrity | The chain head, and Verify. Labeled Integrity in the navigation |
 | Backups | "Backups, restore and reset" |
-| Users | A table of every account that fits a 1,366-pixel-wide window without horizontal scrolling. Under each name are the account's sign-in names (which distinguish two people with the same name), its sources, its email address and its last sign-in. A search box filters the table by name, username or email address. A local account's role and a Host's sites are saved as soon as they change. Reset clears the second factor, and Disable and Enable each take one click. Edit opens a panel next to the row with a local account's email address and a new password. The page also creates local accounts, and shows Sync directories while a directory is a source. An Administrator's own row behaves like any other row, except that its role is locked and it has no working Disable button |
+| Users | A table of the accounts, at most 100 of them, that fits a 1,366-pixel-wide window without horizontal scrolling. Under each name are the account's sign-in names (which distinguish two people with the same name), its sources, its email address and its last sign-in. A search box filters the table by name, username or email address, and finds the accounts beyond the first 100. A local account's role and a Host's sites are saved as soon as they change. Reset clears the second factor, and Disable and Enable each take one click. Edit opens a panel next to the row with a local account's email address and a new password. The page also creates local accounts, and shows Sync directories while a directory is a source. An Administrator's own row behaves like any other row, except that its role is locked and it has no working Disable button |
 | Authentication | Entra ID and Active Directory, each with its two groups, and for each site the group that its tablet takes name suggestions from; Sync directories while a directory is a source |
 | Microsoft 365 | The single registration ("Microsoft 365"): the cloud, the tenant and the application; the certificate, which is generated here, downloaded for upload, and renewed; the permissions; Test connection; the Teams app, for download. Next to the registration form are the setup steps in the Microsoft Entra admin center, and with the Teams app the steps in the Teams admin center: one step per line, in the admin center's own navigation and labels, with a link to the admin center of the selected cloud |
 | Notifications | The delivery method, the From address, the alerts address, and a test message to an entered address, with its result ("Email"). Whether people are notified in Teams, the number of people for whom Teams rejected a notification in the last week, and a test notification to the user's own Teams ("Notifications") |
@@ -369,6 +369,7 @@ Paths are not settings: the socket is `/run/visitor/visitor.sock` and the data d
 | A second factor's code | 6 digits, 30 seconds, one step early or late accepted, each code usable once |
 | A kiosk's label | 1 to 50 characters |
 | Visits | 500 rows on the page; the export has no limit |
+| Users | 100 rows on the page; a search finds the others |
 | Dashboard | 50 rows per kind; the remainder is shown as a count |
 | Names a tablet suggests | 1,000 per site. A group in either directory with more members is not read, and neither are a site's two groups if together they have more; `directory_failed` reports this |
 | A directory connection | 16 MiB read from the server; a sync that needs more fails, and `directory_failed` reports it |
@@ -794,7 +795,7 @@ The harness has API access to a lab Proxmox host and uses it to create, test and
 
 | Command | What it does |
 | --- | --- |
-| `scripts/lab/check` | Runs `scripts/check.sh` in a Debian builder container (16 cores, 8 GB of memory) with the Go release that `go.mod` specifies. Takes under half a minute |
+| `scripts/lab/check` | Runs `scripts/check.sh` in a Debian builder container (16 cores, 8 GB of memory) with the Go release that `go.mod` specifies. Takes about 40 seconds |
 | `scripts/lab/go` | Runs one Go command in the builder against the working tree and copies the changed files back |
 | `scripts/lab/run` | Runs one shell command in the builder against the working tree |
 | `scripts/lab/mutate` | Plants one small fault at a time in the service's code, runs the tests that execute the changed statement, and lists the faults that no test noticed. It measures the tests and is not part of the check. A run over every package takes about five minutes; `-since COMMIT` tries only the faults in the lines changed since that commit, in under a minute |
