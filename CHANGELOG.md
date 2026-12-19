@@ -2,6 +2,23 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## Unreleased
+
+**The Web Server page gains post-quantum and FIPS 140-3 modes, and every change to the web server is proven before it is kept.** The update adds no migration. A request saved by this release records a newer format, so a rollback to v0.23.0 leaves the web server's settings and the update schedule as they are until this release is back.
+
+### Added
+
+- **Web Server:** Post-quantum key exchange: Off, Prefer (a client with a hybrid group uses it, others a classical one) or Require (TLS 1.3 with a hybrid group only). FIPS 140-3 mode, offered only where the installed Caddy was built with a validated Go Cryptographic Module; the stock Alpine package is not, and the page says what is missing. Port 80 can be turned off. The header and idle timeouts can be set. Preview shows the policy the choices put in force without saving them.
+- **Web Server:** The page shows the policy in force: TLS versions, groups, suites, protocols and ports, the served certificate's key, the Caddy version, and when the root job last proved it. Groups and suites the installed Caddy does not accept are shown and disabled.
+- **Web Server:** A change that refuses connections the previous settings accepted, or a certificate that is self-signed or from another authority, must be confirmed on the page within three minutes. Without the confirmation the root job restores the previous settings by itself.
+- **Alerts:** `tls_failed`, raised when the web server does not serve the certificate and settings in force.
+
+### Changed
+
+- **Web server:** A change is validated by Caddy in a staging folder before anything in force changes, the files in force are kept until the change is proven, and a change interrupted halfway is undone by the next run. The root job checks with its own client that the served certificate, chain, groups, TLS versions and suites, port 80 and HTTP/3 are exactly as asked, after each change and every hour.
+- **Alerts:** `certificate_expiring` is raised by the root job, within a minute, once the certificate is within a fifth of its lifetime of its expiry and never more than 30 days before it. It no longer waits for an update run.
+- **Web Server:** Choices that failed or were not confirmed are not tried again when another page is saved. Saving the same choices again retries them.
+
 ## v0.23.0 (2026-12-19)
 
 **This release is dedicated to speed and to steady use of memory, measured on a container with two cores and 1 GB.** Nothing a guest or a member of staff sees changes, except that the Users page and the export are faster. The update adds no migration.
