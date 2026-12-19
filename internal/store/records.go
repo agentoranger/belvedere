@@ -112,8 +112,9 @@ func (s *Store) RecordNDAs(ctx context.Context, now time.Time) (int, error) {
 		if err != nil {
 			return err
 		}
+		end := chainEnd{tx: tx}
 		for _, id := range slices.Sorted(maps.Keys(digests)) {
-			if _, err := appendEvent(ctx, tx, visit.Event{Type: visit.Publish, At: now, NDAVersion: id, DetailDigest: digests[id]}); err != nil {
+			if _, err := end.append(ctx, visit.Event{Type: visit.Publish, At: now, NDAVersion: id, DetailDigest: digests[id]}); err != nil {
 				return err
 			}
 		}

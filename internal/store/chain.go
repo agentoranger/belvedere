@@ -101,14 +101,36 @@ func (s *Store) Head(ctx context.Context) (Head, error) {
 // transaction, and the single write connection keeps two appends from
 // interleaving.
 func appendEvent(ctx context.Context, tx *sql.Tx, ev visit.Event) (visit.Event, error) {
-	head, err := headIn(ctx, tx)
-	if err != nil {
-		return visit.Event{}, err
+	return (&chainEnd{tx: tx}).append(ctx, ev)
+}
+
+// chainEnd appends several events in one write transaction, such as the
+// closes of a midnight or the events of a purge. The first append reads the
+// head inside the transaction, and each append then links to the event the
+// one before it wrote, instead of reading the head again. The transaction
+// holds the write lock from its start, so no other append can come between
+// two of its own. An append through appendEvent in between would give the
+// next one a sequence number that is taken, which the primary key refuses:
+// a misuse fails the transaction and cannot fork the chain.
+type chainEnd struct {
+	tx   *sql.Tx
+	head Head
+	read bool
+}
+
+// append adds an event as appendEvent does.
+func (c *chainEnd) append(ctx context.Context, ev visit.Event) (visit.Event, error) {
+	if !c.read {
+		head, err := headIn(ctx, c.tx)
+		if err != nil {
+			return visit.Event{}, err
+		}
+		c.head, c.read = head, true
 	}
-	ev.Seq = head.Seq + 1
-	ev.PrevHash = head.Hash
+	ev.Seq = c.head.Seq + 1
+	ev.PrevHash = c.head.Hash
 	ev.RowHash = visit.RowHash(ev)
-	_, err = tx.ExecContext(ctx, `INSERT INTO event (`+eventColumns+`)
+	_, err := c.tx.ExecContext(ctx, `INSERT INTO event (`+eventColumns+`)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		ev.Seq, textOrNull(ev.VisitID), string(ev.Type), textOrNull(ev.Site), intOrNull(ev.KioskID),
 		formatTime(ev.At), intOrNull(ev.NDAVersion), textOrNull(ev.DetailDigest),
@@ -116,6 +138,7 @@ func appendEvent(ctx context.Context, tx *sql.Tx, ev visit.Event) (visit.Event, 
 	if err != nil {
 		return visit.Event{}, fmt.Errorf("append %s event: %w", ev.Type, err)
 	}
+	c.head = Head{Seq: ev.Seq, Hash: ev.RowHash}
 	return ev, nil
 }
 

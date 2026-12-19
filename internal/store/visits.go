@@ -412,8 +412,9 @@ func (s *Store) AutoClose(ctx context.Context, site string, before, now time.Tim
 			if err != nil {
 				return err
 			}
+			end := chainEnd{tx: tx}
 			for _, id := range ids {
-				if _, err := appendEvent(ctx, tx, visit.Event{
+				if _, err := end.append(ctx, visit.Event{
 					VisitID: id, Type: visit.AutoClose, Site: site, At: now,
 				}); err != nil {
 					return err
@@ -568,11 +569,12 @@ func (s *Store) purge(ctx context.Context, before, now time.Time, most int) (int
 			if err != nil {
 				return err
 			}
+			end := chainEnd{tx: tx}
 			for _, v := range list {
 				if _, err := tx.ExecContext(ctx, "DELETE FROM visitor_detail WHERE visit_id = ?", v.id); err != nil {
 					return err
 				}
-				if _, err := appendEvent(ctx, tx, visit.Event{
+				if _, err := end.append(ctx, visit.Event{
 					VisitID: v.id, Type: visit.Purge, Site: v.site, At: now,
 				}); err != nil {
 					return err
