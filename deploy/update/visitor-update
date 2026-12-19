@@ -94,13 +94,18 @@ processor_level() {
 
 # Root's daily periodic jobs include a symlink to this script and start it
 # with no argument. Root's per-minute job handles the schedule, so this
-# start normally has nothing to do. The one exception is a release built
-# for a higher level than this processor's, which happens when a container
-# moves to another host. Such a release does not start, and neither does
-# root's per-minute job, so this start rebuilds the release. It does only
+# start normally has nothing to do. The two exceptions are releases that
+# may not start, and then neither does root's per-minute job, which is the
+# same program. One is a release that a run switched in and could not
+# judge, because a kill or a power cut ended it first (see start): this
+# start finishes that run's health check. The other is a release built for
+# a higher level than this processor's, which happens when a container
+# moves to another host: this start rebuilds the release. It does only
 # that: it upgrades no package and installs no newer release. An
 # installation with automatic updates off gets those on Update now alone.
-if [ $# = 0 ]; then
+if [ $# = 0 ] && [ -f "$state/pending" ]; then
+  headline="$kind started (release not verified)"
+elif [ $# = 0 ]; then
   built=$(readlink "$releases/current" || true)
   built=${built##*+v}
   here=$(processor_level)
@@ -279,6 +284,62 @@ refuse() {
   exit 1
 }
 
+# start: switches in the release $name, restarts on it, and keeps it if it
+# passes its health check. Otherwise it rolls back to $running, the release
+# it replaces (none for the first release), and ends the run. Until the
+# verdict, a file names both releases: everything else the next run derives
+# from the disk, but without the file a run that a kill or a power cut ends
+# here would leave a release current that nothing verified. If that release
+# does not start, neither does root's per-minute job, the same program, so
+# no later run would be started. The next run that finds the file calls
+# this again. switch syncs, so the file is on disk before the link moves.
+start() {
+  begin "Starting $target"
+  echo "$name $running" >"$state/pending"
+  switch "$name"
+  restart "${running:-$name}" "$name"
+  if healthy "${name%-*}"; then
+    rm -f "$state/pending"
+    note "$target is running."
+    # Keep the previous release and delete every older one.
+    for old in "$releases"/v*; do
+      case $(basename "$old") in
+      "$name" | "$running") ;;
+      *) rm -rf "$old" ;;
+      esac
+    done
+    return 0
+  fi
+  note "$target failed its health check."
+  if [ -z "$running" ]; then
+    note 'No earlier release to restore.'
+  else
+    begin "Rolling back to $running_tag"
+    switch "$running"
+    restart "$name" "$running"
+    if healthy "${running%-*}"; then
+      # After this, only a higher tag, or a rebuild with another Go
+      # version, is tried.
+      echo "$target $go" >>"$state/failed"
+      note "Rolled back to $running_tag."
+      note "$target ($go) is marked as failed."
+      # The rollback succeeded, so the step reported as failed is the
+      # start of the new release.
+      step="Starting $target"
+    else
+      # The previous release fails the same check, so the cause is a
+      # system package. There is no automatic rollback for that.
+      note "$running_tag also failed its health check."
+      note 'A system package is the likely cause.'
+    fi
+    # Removed only now: a run cut short before the verdict above starts
+    # the release again in the next run, which records the verdict.
+    rm -rf "${releases:?}/$name"
+  fi
+  rm -f "$state/pending"
+  exit 1
+}
+
 # The host name for the health check. If an Administrator restricted the
 # web server to host names, it is the name that root's per-minute job
 # writes to a file. Otherwise it is localhost, which a web server that
@@ -313,6 +374,26 @@ if ! openssl x509 -in "$certificate" -noout -checkend $((30 * 86400)) >/dev/null
   else
     note 'TLS certificate cannot be read.'
   fi
+fi
+
+# A run that a kill or a power cut ended between its switch and its verdict
+# left a release current that nothing verified (see start). This run
+# finishes that verdict first, and goes on only if the release passes. A
+# check changes nothing, so it leaves the verdict to the next run. A file
+# that a power cut cut short, or one that names a release a rollback has
+# already removed, leaves nothing to verify.
+if [ -z "$check" ] && [ -f "$state/pending" ]; then
+  name=
+  running=
+  read -r name running <"$state/pending" || true
+  if [ -n "$name" ] && [ -d "$releases/$name" ]; then
+    target=${name%%-*}
+    running_tag=${running%%-*}
+    go=${name##*-}
+    note "The last run ended before $target was verified."
+    start
+  fi
+  rm -f "$state/pending"
 fi
 
 # A check simulates the upgrade and installs nothing. Whether an upgrade
@@ -519,45 +600,7 @@ else
       refuse "$refusal" "Script $script of $target has a syntax error."
   done
 
-  begin "Starting $target"
-  switch "$name"
-  restart "${running:-$name}" "$name"
-  if healthy "$target-$commit"; then
-    note "$target is running."
-    # Keep the previous release and delete every older one.
-    for old in "$releases"/v*; do
-      case $(basename "$old") in
-      "$name" | "$running") ;;
-      *) rm -rf "$old" ;;
-      esac
-    done
-  elif [ -z "$running" ]; then
-    note "$target failed its health check."
-    note 'No earlier release to restore.'
-    exit 1
-  else
-    note "$target failed its health check."
-    begin "Rolling back to $running_tag"
-    switch "$running"
-    restart "$name" "$running"
-    rm -rf "${releases:?}/$name"
-    if healthy "${running%-*}"; then
-      # After this, only a higher tag, or a rebuild with another Go
-      # version, is tried.
-      echo "$target $go" >>"$state/failed"
-      note "Rolled back to $running_tag."
-      note "$target ($go) is marked as failed."
-      # The rollback succeeded, so the step reported as failed is the
-      # start of the new release.
-      step="Starting $target"
-    else
-      # The previous release fails the same check, so the cause is a
-      # system package. There is no automatic rollback for that.
-      note "$running_tag also failed its health check."
-      note 'A system package is the likely cause.'
-    fi
-    exit 1
-  fi
+  start
 fi
 
 # A failed release remains an alert until a higher release runs: the newest
