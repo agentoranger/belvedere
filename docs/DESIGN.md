@@ -793,7 +793,7 @@ The harness has API access to a lab Proxmox host and uses it to create, test and
 
 | Command | What it does |
 | --- | --- |
-| `scripts/lab/check` | Runs `scripts/check.sh` in a Debian builder container (8 cores, 8 GB of memory) with the Go release that `go.mod` specifies. Takes about half a minute |
+| `scripts/lab/check` | Runs `scripts/check.sh` in a Debian builder container (16 cores, 8 GB of memory) with the Go release that `go.mod` specifies. Takes under half a minute |
 | `scripts/lab/go` | Runs one Go command in the builder against the working tree and copies the changed files back |
 | `scripts/lab/run` | Runs one shell command in the builder against the working tree |
 | `scripts/lab/mutate` | Plants one small fault at a time in the service's code, runs the tests that execute the changed statement, and lists the faults that no test noticed. It measures the tests and is not part of the check. A run over every package takes about five minutes; `-since COMMIT` tries only the faults in the lines changed since that commit, in under a minute |

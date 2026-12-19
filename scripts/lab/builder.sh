@@ -7,7 +7,7 @@
 # The builder's size. The tests run in parallel and are limited by processor
 # time, so the test step gets shorter with every core up to about this
 # number.
-LAB_BUILDER_CORES=8
+LAB_BUILDER_CORES=16
 LAB_BUILDER_MEMORY=8192
 
 # lab_builder: prints the address of the builder, creating it if it does not
