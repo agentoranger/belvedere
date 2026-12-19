@@ -229,7 +229,7 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	if fits := b.Do(`(() => { const box = document.querySelector('.scroll'); return box.scrollWidth <= box.clientWidth; })()`); fits != true {
 		t.Error("the Users table is wider than the window")
 	}
-	if shown := b.Do(`getComputedStyle(document.querySelector('#edit-` + id + ` > button:not([type=button])')).display`); shown != "none" {
+	if shown := b.Do(`getComputedStyle(document.querySelector('button[form="edit-` + id + `"]')).display`); shown != "none" {
 		t.Errorf("the Save button of the row has the display value %v although JavaScript runs, want none", shown)
 	}
 	b.Click(`[popovertarget="sites-` + id + `"]`)

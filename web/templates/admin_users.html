@@ -56,7 +56,7 @@
             {{range .Sites}}<label class="choice"><input type="checkbox" name="site" value="{{.Code}}"{{if .On}} checked{{end}}> {{.Code}}</label>{{end}}
           </div>
           {{else}}<button type="button" class="pick" disabled><span>{{.SitesLabel}}</span></button>
-          {{end}}<button aria-label="Save role and sites of {{.Name}}">Save</button>
+          {{end}}
         </form>
       </td>
       <td>
@@ -81,7 +81,7 @@
             <button name="action" value="password" aria-label="Set password for {{.Name}}">Set</button>
           </form>
         </div>
-        {{end}}
+        {{end}}<button form="edit-{{.ID}}" aria-label="Save role and sites of {{.Name}}">Save</button>
       </td>
     </tr>
     {{end}}

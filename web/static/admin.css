@@ -454,8 +454,9 @@ body > .ok {
 
 /* A form that is submitted when its fields change needs its submit button
    only where the script does not run. A button of type button opens a list
-   of the form's fields, and stays. */
-.scripted [data-now] > button:not([type="button"]) {
+   of the form's fields, and stays. In a table row, the submit button can
+   stand in another cell and name its form. */
+.scripted :is([data-now] > button:not([type="button"]), tr:has(form[data-now]) button[form]) {
   display: none;
 }
 
