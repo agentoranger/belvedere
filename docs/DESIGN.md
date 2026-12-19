@@ -753,7 +753,7 @@ How they are measured (not part of the check: the builder is shared, and the num
 
 - The store's benchmarks cover each workload: the kiosk's requests, the Dashboard and the visit lists, accounts and directories, the scheduler's minute, and the long reads (the export, Verify, a snapshot, a restore), on a fixture of a chosen number of visits.
 - The contention suite (build tag `contention`, `TestContention`) runs nine scenarios of tablets and staff against one store, from a single client to a stress load and the tablets beside each long staff task, and reports each kind of request's percentiles, the failures and timeouts, the waits of both connection pools, the peak heap and the size of the file and its log.
-- `scripts/lab/bench` compares a base revision with the working tree: both run alternately, ten times each, and `scripts/lab/benchcmp` reports the medians, their spread and a Mann-Whitney test. A change counts only when it is significant and larger than 5%, about three times the largest difference measured between two runs of the same code.
+- `scripts/lab/bench` compares a base revision with the working tree: both run alternately, three times each, and `scripts/lab/benchcmp` reports the medians, their spread and a Mann-Whitney test. A change counts only when it is significant, which three runs can show only by every run of one side lying beyond every run of the other, and larger than 5%, about three times the largest difference measured between two runs of the same code.
 
 ## Repository and testing
 
@@ -806,7 +806,7 @@ The harness has API access to a lab Proxmox host and uses it to create, test and
 | `scripts/lab/go` | Runs one Go command in the builder against the working tree and copies the changed files back |
 | `scripts/lab/run` | Runs one shell command in the builder against the working tree |
 | `scripts/lab/mutate` | Plants one small fault at a time in the service's code, runs the tests that execute the changed statement, and lists the faults that no test noticed. It measures the tests and is not part of the check. A run over every package takes about five minutes; `-since COMMIT` tries only the faults in the lines changed since that commit, in under a minute |
-| `scripts/lab/bench` | Builds the store's benchmarks of a base revision and of the working tree, runs them alternately and compares them with `scripts/lab/benchcmp`. It keeps the raw results in `.lab/bench/` and stores no baseline. Not part of the check |
+| `scripts/lab/bench` | Builds the benchmarks of one package (the store's by default) of a base revision and of the working tree, runs them alternately and compares them with `scripts/lab/benchcmp`. It keeps the raw results in `.lab/bench/` and stores no baseline. Not part of the check |
 | `scripts/lab/e2e` | Tests the whole deployment in fresh Alpine containers, then destroys them. Takes about eight minutes |
 | `scripts/lab/show` | Keeps one kiosk running with the working tree's build. The kiosk is provisioned once, then updated to each new build by its own update run, keeping its record, users and settings. `--new` replaces it with a fresh kiosk |
 | `scripts/lab/reap` | Destroys any harness container older than 24 hours, and with `--all` every harness container |

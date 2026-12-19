@@ -108,9 +108,33 @@ func TestThresholdAndEvidence(t *testing.T) {
 	if status, out := compareTexts(t, output(10, 1, ""), output(10, 1.04, ""), "-threshold", "2"); status != exitRegression {
 		t.Errorf("a change of 4%% over the threshold of 2%%: status %d\n%s", status, out)
 	}
-	status, out := compareTexts(t, output(4, 1, ""), output(4, 2, ""))
+	status, out := compareTexts(t, output(2, 1, ""), output(2, 2, ""))
 	if status != exitSame || !strings.Contains(out, verdictInsufficient) {
-		t.Errorf("four samples: status %d\n%s", status, out)
+		t.Errorf("two samples: status %d\n%s", status, out)
+	}
+}
+
+// Three runs on a side cannot reach p < 0.05: a change counts when every
+// run of one side lies beyond every run of the other, and not when the
+// runs overlap, however far apart the medians are.
+func TestThreeRuns(t *testing.T) {
+	t.Parallel()
+	if status, out := compareTexts(t, output(3, 1, ""), output(3, 1.2, "")); status != exitRegression {
+		t.Errorf("three runs, 20%% slower and apart: status %d\n%s", status, out)
+	}
+	if status, out := compareTexts(t, output(3, 1, ""), output(3, 0.8, "")); status != exitSame || !strings.Contains(out, verdictImprovement) {
+		t.Errorf("three runs, 20%% faster and apart: status %d\n%s", status, out)
+	}
+	runs := func(times ...int) string {
+		var b strings.Builder
+		b.WriteString(header)
+		for _, ns := range times {
+			fmt.Fprintf(&b, "BenchmarkKiosk/a_check-in-16   \t     100\t%10d ns/op\n", ns)
+		}
+		return b.String() + "PASS\n"
+	}
+	if status, out := compareTexts(t, runs(100, 200, 300), runs(150, 250, 350)); status != exitSame || strings.Contains(out, verdictRegression+"\n") {
+		t.Errorf("three runs that overlap, 25%% slower in the median: status %d\n%s", status, out)
 	}
 }
 

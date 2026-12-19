@@ -17,7 +17,9 @@
 // side, their medians and median absolute deviations, the change of the
 // median, and the p-value of a two-sided Mann-Whitney U test. A change is a
 // regression or an improvement only when the test finds it significant
-// (p below -alpha) AND it is larger than -threshold. The threshold should be
+// (p below -alpha, or for samples too small to reach it, every sample of
+// one side beyond every sample of the other) AND it is larger than
+// -threshold. The threshold should be
 // above the noise of the machine: compare two runs of the same revision
 // (both sides the base) and look at the largest change it reports.
 //
@@ -62,7 +64,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags.SetOutput(stderr)
 	threshold := flags.Float64("threshold", 5, "the smallest change of a median, in percent, that counts")
 	alpha := flags.Float64("alpha", 0.05, "the p-value under which a change is significant")
-	least := flags.Int("min", 10, "the fewest samples on each side for a verdict")
+	least := flags.Int("min", 3, "the fewest samples on each side for a verdict")
 	asJSON := flags.Bool("json", false, "print the comparison as JSON")
 	if err := flags.Parse(args); err != nil {
 		return exitUnusable
@@ -389,9 +391,9 @@ func compare(base, candidate *runs, threshold, alpha float64, least int) []compa
 				cmp.Verdict = verdictInformation
 			case len(b) < least || len(c) < least:
 				cmp.Verdict = verdictInsufficient
-			case cmp.P < alpha && cmp.Change > threshold:
+			case significant(b, c, cmp.P, alpha) && cmp.Change > threshold:
 				cmp.Verdict = verdictRegression
-			case cmp.P < alpha && cmp.Change < -threshold:
+			case significant(b, c, cmp.P, alpha) && cmp.Change < -threshold:
 				cmp.Verdict = verdictImprovement
 			default:
 				cmp.Verdict = verdictSame
@@ -400,6 +402,26 @@ func compare(base, candidate *runs, threshold, alpha float64, least int) []compa
 		list = append(list, cmp)
 	}
 	return list
+}
+
+// significant reports whether two samples differ: their p-value is below
+// alpha, or they are so small that even the strongest result cannot reach
+// alpha and every sample of one lies beyond every sample of the other. With
+// three runs on each side the smallest two-sided p-value is 0.1, so
+// complete separation is the most three runs can show; the threshold, set
+// above the machine's noise, then decides whether the change matters.
+func significant(a, b []float64, p, alpha float64) bool {
+	if p < alpha {
+		return true
+	}
+	ways := 1.0 // the number of ways to choose len(a) of all the samples
+	for i := 1; i <= len(a); i++ {
+		ways = ways * float64(len(b)+i) / float64(i)
+	}
+	if 2/ways < alpha {
+		return false
+	}
+	return slices.Max(a) < slices.Min(b) || slices.Max(b) < slices.Min(a)
 }
 
 // change is the change from a to b in percent. From zero, any rise is
