@@ -12,6 +12,8 @@ What each release changed, for whoever runs a kiosk. The newest release is first
 - **Web Server:** The page shows the policy in force: TLS versions, groups, suites, protocols and ports, the served certificate's key, the Caddy version, and when the root job last proved it. Groups and suites the installed Caddy does not accept are shown and disabled.
 - **Web Server:** A change that refuses connections the previous settings accepted, or a certificate that is self-signed or from another authority, must be confirmed on the page within three minutes. Without the confirmation the root job restores the previous settings by itself.
 - **Alerts:** `tls_failed`, raised when the web server does not serve the certificate and settings in force.
+- **TLS Certificate:** Certificates from Let's Encrypt, for a kiosk whose hostname is in a public DNS domain. They are validated through DNS (DNS-01) in a delegated zone with a TSIG key that root provisions, so the kiosk opens no port and no secret passes through a page. Save and test checks the DNS and the CA, then orders a test certificate from the CA's staging environment, which is never installed. Turn on orders the real certificate, which is installed through the same checks and confirmation as an imported one, and renewed by the kiosk. The page shows the source, the next attempt, the last success and failure, and has Renew when due, Pause and Turn off. Nothing changes until an Administrator turns it on, and the private CA, the CSR and the import are unchanged. The operator's guide has the DNS setup under "Certificates from Let's Encrypt".
+- **Alerts:** `acme_failed`, raised when orders from Let's Encrypt have failed for a day or a certificate from it could not be installed.
 
 ### Changed
 

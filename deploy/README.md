@@ -59,10 +59,11 @@ The schedule is read in the container's time zone, which the Updates page shows 
 | `/usr/local/lib/visitor/<tag>-<commit>-<go version>/` | A release: the binary, and the four files of this folder that the system uses |
 | `/usr/local/lib/visitor/current` | A link to the running release. Only the update run changes it. |
 | `/usr/local/bin/visitor`, `/etc/init.d/visitor`, `/etc/caddy/Caddyfile`, `/etc/logrotate.d/visitor`, `/etc/periodic/daily/visitor-update` | Links into `current`, created once during provisioning |
-| `/etc/visitor/` | The certificate and its private key (`tls/`), the repository address, the settings file, the SSH host keys of the repository's host (`known_hosts`), the deploy key if one was provided, and in `web/` the web server configuration after it has been changed on a page |
+| `/etc/visitor/` | The certificate and its private key (`tls/`), the repository address, the settings file, the SSH host keys of the repository's host (`known_hosts`), the deploy key if one was provided, and in `web/` the web server configuration after it has been changed on a page. In `acme/`, the DNS settings and the TSIG key for certificates from Let's Encrypt, which root writes |
 | `/etc/conf.d/caddy` | Written by the root job once the web server configuration has been changed on a page: it starts Caddy with the configuration in `/etc/visitor/web/` |
 | `/var/lib/visitor/` | The database (`visitor.db`), the snapshots (`snapshots/`), the safety copies (`before-*.db`) and the database tuning (`database.json`). One folder of settings, with their secrets, for each of the backups (`backup/`), the sign-in sources (`auth/`), the Microsoft 365 registration and its private key (`m365/`), email and the SMTP password (`mail/`), and auditing (`audit/`). In `system/` the requests from the pages to the root job, and in `media/` the uploaded logo and background. This is the only folder that needs to be preserved. |
 | `/var/lib/visitor-update/` | The fetched repository, the status file, the output of the last run, the list of failed releases, while a release is being verified the file `pending`, and the root job's responses to the pages |
+| `/var/lib/visitor-acme/` | The home of the user `visitor-acme`, only where certificates from Let's Encrypt were turned on: the ACME account, the certificates of tests (`staging/`) and orders (`production/`), and the last run's result |
 | `/var/log/` | `visitor/visitor.log`, the service log in JSON lines, written by the supervisor and not writable by the service; `visitor-update.log`, the output of every update run; `caddy/caddy.log`, Caddy's own log, which holds no request, not even one that failed |
 
 ## The kiosk does not answer
@@ -133,6 +134,78 @@ Import the certificate on the TLS Certificate page, using the files that the cer
 
 To renew manually, as root: replace the two files in `/etc/visitor/tls/` (owner `root:caddy`, mode 0640) and run `rc-service caddy restart`. Caddy's admin endpoint is disabled, so a reload is not possible; the restart takes less than a second. `certificate_expiring` clears within a minute.
 
+## Certificates from Let's Encrypt
+
+A kiosk whose hostname is in a public DNS domain can have its certificate from Let's Encrypt, issued and renewed by the kiosk itself. The CA validates the name through DNS (DNS-01): the kiosk makes outbound connections only, and nothing on the internet needs to reach it. The private CA, the CSR and the import stay as they are, and the certificate in force stays until one from Let's Encrypt replaces it.
+
+**In the organization's DNS**, once:
+
+1. Create a small zone that exists only for validation, such as `acme.example.net`, on a name server that accepts RFC 2136 updates signed with a TSIG key (BIND, Knot, PowerDNS, or a provider that offers RFC 2136). Windows DNS signs updates only with GSS-TSIG, which the kiosk does not use: delegate the zone to one of the others.
+2. Create a TSIG key for the kiosk (`tsig-keygen -a hmac-sha256 kiosk-acme > tsig.key` with BIND's tools) and allow it to write TXT records in that zone and nothing else. In BIND:
+
+   ```
+   zone "acme.example.net" {
+       type primary;
+       file "/var/bind/dyn/acme.example.net.zone";
+       update-policy { grant kiosk-acme zonesub TXT; };
+   };
+   ```
+
+   Never give the kiosk a key that can write the organization's own zone.
+3. In the kiosk hostname's own zone, create the CNAME record that the TLS Certificate page shows, for example `_acme-challenge.kiosk.example.net. CNAME kiosk.example.net.acme.example.net.`
+4. If the domain has CAA records, add `0 issue "letsencrypt.org"` for the hostname or the domain.
+
+**In the container**, as root:
+
+```sh
+mkdir -p /etc/visitor/acme
+cat > /etc/visitor/acme/dns.conf <<'EOF'
+NAMESERVER=ns1.example.net:53
+ZONE=acme.example.net
+EOF
+install -m 600 tsig.key /etc/visitor/acme/tsig.key
+```
+
+| Setting in `dns.conf` | Meaning |
+| --- | --- |
+| `NAMESERVER` | The validation zone's primary name server, which takes the updates, as `host:port`. Required. |
+| `ZONE` | The validation zone. Required. |
+| `RESOLVERS` | Resolvers for the preflight's and lego's queries, separated by spaces, as `host:port`. Default: the container's own. |
+| `DIRECTORY`, `STAGING`, `CAA`, `TRUST`, `ROOTS` | Another ACME CA than Let's Encrypt: its directory and the one for tests (`https://` only), its domain for CAA records, and the names of two PEM files beside `dns.conf`, the CAs that its directory's certificate chains to and the roots an issued certificate must chain to. Leave them out for Let's Encrypt. |
+
+Within a minute the root job reads the file, makes the key readable by the group `visitor-acme` only (mode 0640), and refuses a key that anyone else can read. It shows a file it cannot use on the TLS Certificate page.
+
+**On the TLS Certificate page**, under Let's Encrypt: enter the hostname, optionally a contact address for the CA's account, and the key type, and select Save and test. The first test checks the hostname, the CNAME, the challenge name, CAA, the name server, and the CA, and stops at the CA's subscriber agreement: read it, accept it, and select Save and test again. That test orders a certificate from the CA's staging environment, which no browser trusts and which is never installed. Once it has passed, Turn on orders the real certificate, which is installed within a minute or two, through the same checks and confirmation as an imported one. From then on the kiosk renews it by itself. Every certificate Let's Encrypt issues is published in the public Certificate Transparency logs, with its hostname.
+
+| On the page | Meaning |
+| --- | --- |
+| Renew when due | Asks at once whether a renewal is due, and renews if it is. At most once in ten minutes. |
+| Pause | Stops the daily renewal and keeps everything else. The certificate stays in force until it expires. |
+| Turn off | Clears the choices and removes the `lego` package. The certificate in force stays until another replaces it. The client's account and certificates stay in `/var/lib/visitor-acme/`. |
+
+### When it does not work
+
+The page names the step of the last test or order that failed, and what the CA or the name server said.
+
+| Finding | Next step |
+| --- | --- |
+| Not configured, or a line of `dns.conf` refused | Write the file as above. Only the six settings are allowed, and a file name, never a path, for `TRUST` and `ROOTS`. |
+| Delegation failed | The CNAME record of step 3 is missing, or points elsewhere. `dig +short CNAME _acme-challenge.<hostname>` from the container must show it. |
+| Challenge name failed | A TXT record that the kiosk did not write is at the challenge name. Remove it: another client may be validating the same name. |
+| CAA failed | A CAA record of the domain allows other CAs and not `letsencrypt.org`. |
+| Name server failed | The name server does not answer for the zone with authority. Check `NAMESERVER` and the firewall for TCP and UDP 53. |
+| Certificate authority failed | The container cannot reach the CA over HTTPS, the agreement changed (accept it again), or the container's clock is more than five minutes off. |
+| The order fails after the preflight passed | Usually the name server refused the update (`REFUSED` or `NOTAUTH`): the key's name or secret differs from the name server's, or its `update-policy` does not allow TXT in the zone. |
+| `acme_failed` | Orders have failed for a day, or a certificate from the CA failed the root job's checks and is retried every hour. The certificate in force is unchanged. |
+
+To see a run in full, as root: `cat /var/lib/visitor-acme/result.json`. lego's own folders are `/var/lib/visitor-acme/staging/` and `production/`. Neither holds the TSIG key, and the page and the logs never show it.
+
+### Restore onto another host
+
+A snapshot does not contain the Let's Encrypt settings, and neither does a copy of `/var/lib/visitor/` contain the DNS settings or the client's account. On the new container, write `dns.conf` and `tsig.key` again as above. With the data directory copied from the old disk, the page keeps its choices; open the TLS Certificate page and select Save and test, because the new container has not tested them, and orders wait until it has. From a snapshot, enter them again. The new container registers its own account with the CA; the old container's certificate can still be used meanwhile by importing it. Before the old container is discarded, turn it off there, or remove its TSIG key from the name server, so that two kiosks never renew the same name.
+
+To stop using Let's Encrypt for good, select Turn off, remove the CNAME record and the key from the name server, and remove `/etc/visitor/acme/` and `/var/lib/visitor-acme/` from the container. Revoking a certificate is never done by the kiosk: if its key was exposed, revoke it with the CA's own tools.
+
 ## Recover from a web server lockout
 
 The Web Server page accepts a hostname restriction only from a browser that opened the page under one of the listed hostnames, and the root job reverts a change after which the service does not respond. A change that refuses connections the previous settings accepted, or that serves a self-signed certificate or one from another authority, must be confirmed on the page within three minutes from a browser that reached the new settings, or the root job restores the previous settings by itself. If the settings still block access on the network, run as root in the container: `rm /var/lib/visitor/system/request.json`. Within one minute the defaults are restored without waiting for a confirmation: every hostname is accepted, only TLS 1.3 is enabled, port 80 redirects to HTTPS, FIPS mode is off, and the default update schedule applies.
@@ -173,7 +246,7 @@ A snapshot holds the database and nothing else. Configure the following again. N
 
 | Page | Configure again |
 | --- | --- |
-| TLS Certificate | The certificate: import it again. |
+| TLS Certificate | The certificate: import it again. For Let's Encrypt, the DNS settings as root, then Save and test ("Restore onto another host" above). |
 | Appearance | The logo and the background: upload them again. |
 | Backups | The schedule and the destination. For SSH, install the new container's public key on the target. For SMB, enter the password. |
 | Microsoft 365 | Only if Entra ID, email through Microsoft 365, Teams notifications or the SharePoint visitor log was in use: the cloud and the two IDs, and a new certificate, uploaded to the app registration ("After a rebuild" in [docs/MICROSOFT365.md](../docs/MICROSOFT365.md)). |
