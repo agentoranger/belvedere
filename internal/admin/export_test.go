@@ -560,3 +560,68 @@ func TestExportStalledClientHoldsUpNoCheckpoint(t *testing.T) {
 		t.Errorf("the purge after the stalled export ended: %v", err)
 	}
 }
+
+// A sheet keeps every block but the last full, starts a short export in a
+// block of 4 KB that grows by doubling, and gives every later block the
+// full size at once: the layout that bounds the export's memory to about
+// its size with few copies. The bytes come back as written.
+func TestSheetBlocks(t *testing.T) {
+	t.Parallel()
+	short := &sheet{}
+	short.Write(bytes.Repeat([]byte("a"), 100))
+	short.Write(bytes.Repeat([]byte("b"), 100))
+	if len(short.blocks) != 1 || cap(short.blocks[0]) != 4<<10 {
+		t.Errorf("a sheet of 200 bytes: %d blocks, the first of capacity %d, want one of 4096", len(short.blocks), cap(short.blocks[0]))
+	}
+
+	second := &sheet{}
+	second.Write(make([]byte, sheetBlock+1))
+	if len(second.blocks) != 2 || cap(second.blocks[1]) != sheetBlock {
+		t.Errorf("a sheet one byte over a block: %d blocks, the second of capacity %d, want two, the second of %d", len(second.blocks), cap(second.blocks[1]), sheetBlock)
+	}
+
+	var want []byte
+	long := &sheet{}
+	for i := range 3000 {
+		line := []byte(fmt.Sprintf("row %d of a long export,with a few columns\n", i))
+		want = append(want, line...)
+		long.Write(line)
+		long.endRow()
+	}
+	if got := bytes.Join(long.blocks, nil); !bytes.Equal(got, want) || long.size != len(want) {
+		t.Fatalf("the sheet holds %d bytes (size %d), want the %d written, in order", len(got), long.size, len(want))
+	}
+	if blocks := (len(want) + sheetBlock - 1) / sheetBlock; len(long.blocks) != blocks {
+		t.Errorf("a sheet of %d bytes has %d blocks, want %d", len(want), len(long.blocks), blocks)
+	}
+	for i, block := range long.blocks {
+		if i < len(long.blocks)-1 && len(block) != sheetBlock {
+			t.Errorf("block %d of %d holds %d bytes, want a full block of %d", i, len(long.blocks), len(block), sheetBlock)
+		}
+		if i > 0 && cap(block) != sheetBlock {
+			t.Errorf("block %d has capacity %d, want %d from the start", i, cap(block), sheetBlock)
+		}
+	}
+}
+
+// unflushable is a ResponseWriter that cannot flush, as a writer some
+// middleware wraps may be: the export is then sent whole all the same.
+type unflushable struct{ w *httptest.ResponseRecorder }
+
+func (u unflushable) Header() http.Header         { return u.w.Header() }
+func (u unflushable) Write(p []byte) (int, error) { return u.w.Write(p) }
+func (u unflushable) WriteHeader(status int)      { u.w.WriteHeader(status) }
+
+func TestSheetSentThroughAWriterThatCannotFlush(t *testing.T) {
+	t.Parallel()
+	s := &sheet{}
+	for i := range 3000 {
+		fmt.Fprintf(s, "row %d,of an export larger than one block\n", i)
+		s.endRow()
+	}
+	w := httptest.NewRecorder()
+	sent, err := s.send(t.Context(), unflushable{w})
+	if err != nil || sent != 3000 || !bytes.Equal(w.Body.Bytes(), bytes.Join(s.blocks, nil)) {
+		t.Errorf("sent through a writer that cannot flush: %d rows, error %v, %d of %d bytes; want every row and no error", sent, err, w.Body.Len(), s.size)
+	}
+}
