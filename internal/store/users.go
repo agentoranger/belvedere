@@ -181,15 +181,28 @@ func init() {
 // name: a directory account's subject is the directory's own identifier,
 // which no page shows, so a search finds nobody by it.
 func (s *Store) Users(ctx context.Context, find string, most int) ([]User, error) {
-	rows, err := s.read.QueryContext(ctx, "SELECT "+userColumns+` FROM user u
-		WHERE ?1 = '' OR `+contains+`(u.name, ?1) OR `+contains+`(u.mail, ?1)
-			OR (u.source = 'local' AND `+contains+`(u.subject, ?1))
-			OR EXISTS (SELECT 1 FROM user_identity i WHERE i.user_id = u.id
-				AND (`+contains+`(i.sign_in, ?1) OR `+contains+`(i.upn, ?1)))
-		ORDER BY u.source <> 'local', u.name COLLATE NOCASE, u.id LIMIT ?2`,
-		strings.ToLower(find), cmp.Or(most, -1))
+	rows, err := s.read.QueryContext(ctx, usersQuery, strings.ToLower(find), cmp.Or(most, -1))
 	return collect(rows, err, scanUser)
 }
+
+// usersOrder is the order of the Users page.
+const usersOrder = `ORDER BY u.source <> 'local', u.name COLLATE NOCASE, u.id`
+
+// usersQuery is the statement of Users. Its inner statement chooses the
+// page's accounts from their rows alone, and only those accounts read their
+// sites and identities. SQLite computes a row's columns before it sorts, and
+// with a limit it skips only a row that sorts after a full page: a statement
+// that sorted the columns as well read the sites and identities of each
+// account that entered the page on the way, several times the page where
+// the accounts were created in another order than their names, as a sync
+// creates them. The outer sort orders the page alone.
+const usersQuery = "SELECT " + userColumns + ` FROM (SELECT u.id FROM user u
+		WHERE ?1 = '' OR ` + contains + `(u.name, ?1) OR ` + contains + `(u.mail, ?1)
+			OR (u.source = 'local' AND ` + contains + `(u.subject, ?1))
+			OR EXISTS (SELECT 1 FROM user_identity i WHERE i.user_id = u.id
+				AND (` + contains + `(i.sign_in, ?1) OR ` + contains + `(i.upn, ?1)))
+		` + usersOrder + ` LIMIT ?2) p
+	JOIN user u ON u.id = p.id ` + usersOrder
 
 // CreateLocalUser creates a local account with a password that must be
 // changed at the first sign-in, and returns the account's ID. The sign-in
