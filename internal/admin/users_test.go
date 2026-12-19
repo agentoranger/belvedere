@@ -1075,6 +1075,12 @@ func TestUsersPageListsAtMostItsLimit(t *testing.T) {
 	if rows(page) != shownUsers || !strings.Contains(page, note) || strings.Contains(page, "Zed Number099") {
 		t.Errorf("the page of %d accounts lists %d, or lacks %q, or lists the last account by name", shownUsers+1, rows(page), note)
 	}
+	// A search that finds exactly as many accounts as the page lists lists
+	// them all.
+	page = f.request("GET", "/admin/users?q=Zed+Number", session, nil).Body.String()
+	if rows(page) != shownUsers || strings.Contains(page, note) {
+		t.Errorf("a search for the %d directory accounts lists %d, or says that more match", shownUsers, rows(page))
+	}
 	page = f.request("GET", "/admin/users?q=Number099", session, nil).Body.String()
 	if rows(page) != 1 || strings.Contains(page, note) || !strings.Contains(page, "Zed Number099") {
 		t.Errorf("a search for the last account lists %d accounts, or says that more match", rows(page))
