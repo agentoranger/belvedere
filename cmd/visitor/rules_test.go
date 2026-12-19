@@ -66,6 +66,7 @@ func TestImportDirection(t *testing.T) {
 		"notify":      {"internal/brand", "internal/email", "internal/m365", "internal/settings", "internal/store", "internal/web"},
 		"audit":       {"internal/atomicfile", "internal/certs", "internal/m365", "internal/store", "internal/web"},
 		"sched":       {},
+		"dnsq":        {},
 		"oidctest":    {},
 		"ldaptest":    {},
 		"smtptest":    {"internal/ldaptest"},
