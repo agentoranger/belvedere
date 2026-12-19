@@ -499,8 +499,26 @@ story_day() {
   play sources
   play first "$target"
 
+  # The scheduled backup waits for the service's next cycle, and so does each
+  # of the two alerts of the notifications, so the backup runs beside that
+  # scene and is made in the cycle of its first alert. Its output follows the
+  # scene's.
+  step 'a scheduled backup is delivered over SSH, beside the next scene'
+  lab_ssh "$builder" 'cat /srv/e2e/state/backup.pub' |
+    lab_ssh "$target" 'cat >/home/backup/.ssh/authorized_keys && chown backup:backup /home/backup/.ssh/authorized_keys'
+  play ssh "$target" >"$run/day.ssh" 2>&1 &
+  backing_up=$!
+
   step 'notifications and the visitor log: an expected guest, an arrival and an alert, by SMTP, by Microsoft 365 and in Teams, and a visit written to SharePoint and updated at check-out'
-  play delivered
+  notified=0
+  play delivered || notified=$?
+  backed_up=0
+  wait "$backing_up" || backed_up=$?
+  cat "$run/day.ssh"
+  [ "$backed_up" = 0 ] || fail 'the scheduled backup over SSH failed (its output is above)'
+  [ "$notified" = 0 ] || fail 'the notifications scene failed (its output is above the backup)'
+  lab_ssh "$target" 'ls -l /home/backup/backups/' >&2
+  lab_ssh "$target" 'ls /home/backup/backups/visitor-*.db >/dev/null' || fail 'the backup target received no snapshot over SSH'
 
   step 'the service log is forwarded to a syslog collector over TLS'
   play forwarded
@@ -535,13 +553,6 @@ story_day() {
     fail 'the web server certificate or key changed after the rejected offers'
   in_kiosk 'test -s /etc/shadow' || fail '/etc/shadow is empty or gone: a symbolic link in the data directory reached a file outside it'
   play health v0.1.0 none
-
-  step 'a scheduled backup is delivered over SSH'
-  lab_ssh "$builder" 'cat /srv/e2e/state/backup.pub' |
-    lab_ssh "$target" 'cat >/home/backup/.ssh/authorized_keys && chown backup:backup /home/backup/.ssh/authorized_keys'
-  play ssh "$target"
-  lab_ssh "$target" 'ls -l /home/backup/backups/' >&2
-  lab_ssh "$target" 'ls /home/backup/backups/visitor-*.db >/dev/null' || fail 'the backup target received no snapshot over SSH'
 
   step 'a scheduled backup is delivered over SMB'
   play smb "$target"

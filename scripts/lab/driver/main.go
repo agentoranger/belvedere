@@ -186,7 +186,10 @@ func play(scene, kiosk string, args []string) {
 		forwarded(admin)
 	case "ssh":
 		// The public key is now installed on the target, so turning the
-		// schedule on produces the first backup within a minute.
+		// schedule on produces the first backup within a minute. The run
+		// plays this scene beside the notifications, whose visitor log also
+		// clears the notice that visit data is stored only here, so the smb
+		// scene checks that notice instead.
 		admin.signIn()
 		form := backupForm("daily", "00:00", "ssh")
 		form.Set("ssh_host", argument)
@@ -194,18 +197,28 @@ func play(scene, kiosk string, args []string) {
 		form.Set("ssh_folder", "backups")
 		admin.post("/admin/backup", form).shows("saving a daily backup schedule with the SSH destination", http.StatusOK)
 		admin.backedUp("ssh", 100*time.Second)
+		keep("ssh-backup", time.Now().Format(time.RFC3339Nano))
 		p := admin.get("/admin/backup")
 		want(strings.Contains(p.body, "<code>"+argument+" ") && strings.Contains(p.body, " SHA256:"), "the backup page does not show the SSH host key of the backup target:\n%s", p.body)
-		want(!standing.MatchString(p.body), "the backup page still shows the notice that visit data is stored only on this server, although a destination is set:\n%s", p.body)
 		say("a scheduled backup was written to %s over SSH", argument)
 	case "smb":
-		// The scheduled time is the next minute in the site's time zone, so
-		// the scheduler itself starts this backup.
+		// The SSH destination of the scene before is still set, and neither
+		// the visitor log nor log forwarding is on any more, so only the
+		// destination can have cleared the notice.
 		admin.signIn()
+		p := admin.get("/admin/backup")
+		want(!standing.MatchString(p.body), "the backup page still shows the notice that visit data is stored only on this server, although a destination is set:\n%s", p.body)
+		// The scheduled time is the minute in progress in the site's time
+		// zone, which has begun after the SSH backup, so the scheduler itself
+		// starts this backup at its next cycle. In the minute of the SSH
+		// backup it is the next minute instead, because a daily time is due
+		// only when the last backup came before it.
 		site, err := time.LoadLocation(zone)
 		must(err)
-		at := time.Now().In(site).Add(time.Minute)
-		if at.Second() > 45 {
+		before, err := time.Parse(time.RFC3339Nano, state("ssh-backup"))
+		must(err)
+		at := time.Now().In(site).Truncate(time.Minute)
+		if !at.After(before) {
 			at = at.Add(time.Minute)
 		}
 		form := backupForm("daily", at.Format("15:04"), "smb")
@@ -214,7 +227,7 @@ func play(scene, kiosk string, args []string) {
 		form.Set("smb_folder", "from-kiosk")
 		form.Set("smb_user", "backup")
 		form.Set("smb_password", state("smb-password"))
-		p := admin.post("/admin/backup", form).shows("saving a daily backup schedule with the SMB destination", http.StatusOK)
+		p = admin.post("/admin/backup", form).shows("saving a daily backup schedule with the SMB destination", http.StatusOK)
 		want(!strings.Contains(p.body, state("smb-password")), "the response to saving the backup settings contains the SMB password")
 		admin.backedUp("smb", 4*time.Minute)
 		h := admin.until(90*time.Second, "no alerts", func(h health) bool { return len(h.Alerts) == 0 })
