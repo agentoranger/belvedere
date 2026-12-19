@@ -48,7 +48,8 @@ var seed = map[string]string{
 // files in dir: a password hash that is quick to compute, and a forwarder
 // that nothing runs, so the log is forwarded nowhere.
 func wired(dir string) wiring {
-	return wiring{socket: filepath.Join(dir, "visitor.sock"), data: dir, answers: dir, passwords: auth.Passwords{Rounds: 1000}, forward: audit.NewForwarder("test", nil)}
+	return wiring{socket: filepath.Join(dir, "visitor.sock"), data: dir, answers: dir, passwords: auth.Passwords{Rounds: 1000}, open: store.Open,
+		forward: audit.NewForwarder("test", nil)}
 }
 
 // safeBuilder is a log buffer that the service can write while the test
@@ -73,16 +74,111 @@ func (s *safeBuilder) String() string {
 // A command line with a word too many is refused: "visitor system" followed
 // by anything but the root job's own "watch" must not run the root job, and
 // "visitor version" followed by a word is not a question about the build.
-func TestCommandLineWithAWordTooManyIsRefused(t *testing.T) {
+// An unknown word is refused, and so are the service and the certificate
+// order started as root; the build and the root job answer anyone.
+func TestCommandLine(t *testing.T) {
 	t.Parallel()
-	for line, want := range map[string]bool{
-		"": false, "version": false, "system": false, "system watch": false, "serve": false, "acme": false,
-		"system now": true, "acme now": true, "version extra": true, "watch system": true, "system watch again": true,
+	refused := "refused"
+	for _, test := range []struct {
+		line string
+		root bool
+		want string
+	}{
+		{"", false, ""}, {"", true, refused},
+		{"version", false, "version"}, {"version", true, "version"},
+		{"system", false, "system"}, {"system", true, "system"}, {"system watch", true, "system"},
+		{"acme", false, "acme"}, {"acme", true, refused},
+		{"serve", false, refused}, {"system now", true, refused}, {"acme now", false, refused}, {"version extra", false, refused},
+		{"watch system", true, refused}, {"system watch again", true, refused},
 	} {
-		if got := surplus(strings.Fields(line)); got != want {
-			t.Errorf("the words %q after the program's name: one too many is %v, want %v", line, got, want)
+		got, ok := command(strings.Fields(test.line), test.root)
+		if !ok {
+			got = refused
+		}
+		if got != test.want {
+			t.Errorf("the words %q after the program's name, as root: %v: the command %q, want %q", test.line, test.root, got, test.want)
 		}
 	}
+}
+
+// serving is the whole service, started as run in a test, on its socket.
+type serving struct {
+	t      *testing.T
+	logs   *safeBuilder
+	client *http.Client
+	cancel context.CancelFunc
+	done   chan error
+}
+
+// serve starts the whole service with the given wiring and settings file,
+// and returns once it serves. The test fails if run returns before that.
+func serve(t *testing.T, p wiring, values map[string]string) *serving {
+	t.Helper()
+	s := &serving{t: t, logs: &safeBuilder{}, done: make(chan error, 1)}
+	var ctx context.Context
+	ctx, s.cancel = context.WithCancel(t.Context())
+	go func() { s.done <- run(ctx, slog.New(slog.NewJSONHandler(s.logs, nil)), env(values), "test", p) }()
+	s.client = &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", p.socket)
+		},
+	}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for range 500 {
+		if strings.Contains(s.logs.String(), `"msg":"serving"`) {
+			return s
+		}
+		select {
+		case err := <-s.done:
+			t.Fatalf("run returned before the service logged \"serving\": error %v, log:\n%s", err, s.logs)
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	t.Fatalf("the service did not log \"serving\" within 10 seconds:\n%s", s.logs)
+	return nil
+}
+
+// stop shuts the service down and returns what it logged. The test fails
+// if run returns an error.
+func (s *serving) stop() string {
+	s.t.Helper()
+	s.cancel()
+	if err := <-s.done; err != nil {
+		s.t.Fatalf("run returned an error at shutdown: %v, log:\n%s", err, s.logs)
+	}
+	return s.logs.String()
+}
+
+// status returns what the health route reports.
+func (s *serving) status() web.Status {
+	s.t.Helper()
+	response, err := s.client.Get("http://visitor/healthz")
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer response.Body.Close()
+	var status web.Status
+	if err := json.NewDecoder(response.Body).Decode(&status); err != nil {
+		s.t.Fatal(err)
+	}
+	return status
+}
+
+// raised waits until the health route lists every one of the alerts, which
+// the scheduler's first run of the jobs may still have to raise, and
+// returns the alerts it lists then. The test fails if that takes longer
+// than 10 seconds: the next run of the jobs is a minute later.
+func (s *serving) raised(codes ...string) []string {
+	s.t.Helper()
+	var alerts []string
+	for range 500 {
+		alerts = s.status().Alerts
+		if !slices.ContainsFunc(codes, func(code string) bool { return !slices.Contains(alerts, code) }) {
+			return alerts
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	s.t.Fatalf("the health route lists the alerts %v after 10 seconds, want %v among them", alerts, codes)
+	return nil
 }
 
 // The whole service, started as main starts it, on a socket in a temporary
@@ -478,26 +574,7 @@ func TestRunAppliesStagedResetAtStartup(t *testing.T) {
 // serves, shuts it down, and returns what it logged.
 func served(t *testing.T, p wiring, values map[string]string) string {
 	t.Helper()
-	logs := &safeBuilder{}
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- run(ctx, slog.New(slog.NewJSONHandler(logs, nil)), env(values), "test", p) }()
-	for range 500 {
-		if strings.Contains(logs.String(), `"msg":"serving"`) {
-			break
-		}
-		select {
-		case err := <-done:
-			t.Fatalf("run returned before the service logged \"serving\": error %v, log:\n%s", err, logs)
-		case <-time.After(20 * time.Millisecond):
-		}
-	}
-	cancel()
-	if err := <-done; err != nil {
-		t.Fatalf("run returned an error at shutdown: %v", err)
-	}
-	return logs.String()
+	return serve(t, p, values).stop()
 }
 
 // A start that stopped after it moved a staged database into place, and
@@ -623,46 +700,283 @@ func TestRunStartsWithUnreadableRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	logs := &safeBuilder{}
-	ctx, cancel := context.WithCancel(ctx)
-	done := make(chan error, 1)
-	go func() {
-		done <- run(ctx, slog.New(slog.NewJSONHandler(logs, nil)), env(seed), "v1.2.3-abc1234", p)
-	}()
-	for range 500 {
-		if strings.Contains(logs.String(), `"msg":"serving"`) {
-			break
-		}
-		select {
-		case err := <-done:
-			t.Fatalf("run returned before the service logged \"serving\": error %v, log:\n%s", err, logs)
-		case <-time.After(20 * time.Millisecond):
+	running := serve(t, p, seed)
+	// The alert is raised before the first request is served.
+	if status := running.status(); status.Status != "degraded" || !slices.Contains(status.Alerts, web.ChainBroken) {
+		t.Errorf("GET /healthz with a record that failed verification: body %+v; want the status \"degraded\" and the alert %s among the alerts", status, web.ChainBroken)
+	}
+	logs := running.stop()
+	for _, want := range []string{`"msg":"the visit log failed verification at startup"`, "Failed to read the visit log to the end", `"msg":"serving"`} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("the log does not contain %s:\n%s", want, logs)
 		}
 	}
-	// The alert is raised before the first request is served.
-	client := &http.Client{Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", p.socket)
-		},
-	}}
-	response, err := client.Get("http://visitor/healthz")
+}
+
+// stored writes files into the data directory, each under its path there,
+// with the folders they are in.
+func stored(t *testing.T, dir string, files map[string]string) {
+	t.Helper()
+	for name, body := range files {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A part that cannot start stops the start with its error before anything
+// is served, so that the supervisor starts the service again and the log
+// says why.
+func TestRunStopsWhenAPartCannotStart(t *testing.T) {
+	t.Parallel()
+	broken := errors.New("the disk is gone")
+	// taken puts a file where a part keeps its folder. full puts a folder
+	// that is not empty where the start removes a file.
+	taken := func(name string) func(*testing.T, *wiring) {
+		return func(t *testing.T, p *wiring) { stored(t, p.data, map[string]string{name: ""}) }
+	}
+	full := func(name string) func(*testing.T, *wiring) {
+		return func(t *testing.T, p *wiring) { stored(t, p.data, map[string]string{name + "/inside": ""}) }
+	}
+	for _, test := range []struct {
+		name    string
+		prepare func(*testing.T, *wiring)
+		want    string
+	}{
+		{"no data directory", func(_ *testing.T, p *wiring) { p.data = filepath.Join(p.data, "missing") }, "data directory: "},
+		{"no database", func(_ *testing.T, p *wiring) {
+			p.open = func(context.Context, string) (*store.Store, error) { return nil, broken }
+		}, broken.Error()},
+		{"media", taken("media"), "media: "},
+		{"m365", taken("m365"), "microsoft 365: "},
+		{"auth", taken("auth"), "sign-in sources: "},
+		{"mail", taken("mail"), "email: "},
+		{"audit", taken("audit"), "audit: "},
+		{"backup", taken("backup"), "backup: "},
+		{"system", taken(system.Folder), system.Folder + ": "},
+		{"reset", full(resetFile), "reset the first account: "},
+		{"no socket folder", func(_ *testing.T, p *wiring) { p.socket = filepath.Join(p.data, "missing", "visitor.sock") }, "socket: "},
+		{"socket", full("visitor.sock"), "socket: "},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			p := wired(t.TempDir())
+			test.prepare(t, &p)
+			logs := &safeBuilder{}
+			err := run(t.Context(), slog.New(slog.NewJSONHandler(logs, nil)), env(nil), "test", p)
+			if err == nil || !strings.Contains(err.Error(), test.want) || strings.Contains(logs.String(), `"msg":"serving"`) {
+				t.Errorf("run: error %v; want an error that contains %q, and no \"serving\" in the log:\n%s", err, test.want, logs)
+			}
+		})
+	}
+}
+
+// Stored settings that cannot be read leave their part off without
+// preventing the start. Each is logged, and each raises the alert of what
+// it turned off: email, log forwarding and the SharePoint visitor log, which
+// the scheduler's first run of the jobs raises, and the backup, which the
+// start raises before anything is served, so that a scheduler that a slow
+// job holds up does not hide it.
+func TestRunReportsSettingsItCannotRead(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	p := wired(dir)
+	open, faults := storetest.Faulty(t, store.OpenWith)
+	p.open = open
+	stored(t, dir, map[string]string{"m365/settings.json": "{", "auth/settings.json": "{", "mail/settings.json": "{", "audit/settings.json": "{", "backup/settings.json": "{"})
+	// The first job that reads the database waits until the first request
+	// is answered.
+	held := make(chan struct{})
+	release := sync.OnceFunc(func() { close(held) })
+	t.Cleanup(release)
+	faults.After("AND must_change = 1", func() { <-held })
+
+	running := serve(t, p, nil)
+	if alerts := running.status().Alerts; !slices.Contains(alerts, web.BackupFailed) {
+		t.Errorf("GET /healthz before the scheduler ran its jobs: the alerts %v, want %s among them", alerts, web.BackupFailed)
+	}
+	release()
+	running.raised(web.BackupFailed, web.MailFailed, web.SyslogFailed, web.SharePointFailed)
+	logs := running.stop()
+	for _, want := range []string{
+		`"level":"ERROR","msg":"the stored Microsoft 365 registration could not be loaded","error":"microsoft 365: m365/settings.json: `,
+		`"level":"ERROR","msg":"the stored sign-in source settings could not be loaded, and both sources are off","error":"sign-in sources: auth/settings.json: `,
+		`"level":"ERROR","msg":"the stored email settings could not be loaded, and email is off","error":"email: mail/settings.json: `,
+		`"level":"ERROR","msg":"the stored auditing settings could not be loaded: the log is not forwarded and no visit is written to SharePoint","error":"audit: audit/settings.json: `,
+	} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("the log does not contain %s:\n%s", want, logs)
+		}
+	}
+}
+
+// The keys under which the notifications and log forwarding store their
+// state in the database: email's position in the record, and since when
+// the collector has been unreachable.
+const mailState, syslogState = "notify_mail", "audit_syslog"
+
+// A destination that was failing when the service stopped is reported again
+// by the next start, until it works: email and log forwarding here. A
+// restore or a reset clears what the replaced database had stored, so that
+// a failure the database brought with it is not taken for a current one.
+func TestRunResumesOutagesUnlessReplaced(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	p := wired(dir)
+	ctx := t.Context()
+	path := filepath.Join(dir, "visitor.db")
+	stored(t, dir, map[string]string{
+		"mail/settings.json":  `{"way":"smtp","from":"visitors@example.com","host":"mail.example.com","port":25,"security":"starttls"}`,
+		"audit/settings.json": `{"syslog":{"way":"tcp","host":"192.0.2.1","port":514,"ca":""}}`,
+	})
+	db, err := store.Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var status web.Status
-	err = json.NewDecoder(response.Body).Decode(&status)
-	response.Body.Close()
-	if err != nil || status.Status != "degraded" || !slices.Contains(status.Alerts, web.ChainBroken) {
-		t.Errorf("GET /healthz with a record that failed verification: body %+v, error %v; want the status \"degraded\" and the alert %s among the alerts", status, err, web.ChainBroken)
+	hourAgo := time.Now().Add(-time.Hour)
+	err = errors.Join(db.Follower(mailState).Fail(ctx, true, hourAgo), db.Follower(syslogState).Fail(ctx, true, hourAgo), db.Close())
+	if err != nil {
+		t.Fatal(err)
 	}
-	cancel()
-	if err := <-done; err != nil {
-		t.Fatalf("run returned an error at shutdown: %v", err)
+
+	running := serve(t, p, nil)
+	running.raised(web.MailFailed, web.SyslogFailed)
+	running.stop()
+
+	// The reset carries the settings, and the stored outages with them.
+	if db, err = store.Open(ctx, path); err != nil {
+		t.Fatal(err)
 	}
-	for _, want := range []string{`"msg":"the visit log failed verification at startup"`, "Failed to read the visit log to the end", `"msg":"serving"`} {
-		if !strings.Contains(logs.String(), want) {
-			t.Errorf("the log does not contain %s:\n%s", want, logs)
+	if err := errors.Join(db.StageReset(ctx, "admin@example.com", time.Now()), db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if logs := served(t, p, nil); !strings.Contains(logs, `"msg":"the database was replaced"`) {
+		t.Fatalf("the start after a staged reset did not log the replacement:\n%s", logs)
+	}
+	if db, err = store.Open(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, key := range []string{mailState, syslogState} {
+		if since, err := db.Follower(key).Resume(ctx); err != nil || !since.IsZero() {
+			t.Errorf("the stored state %s after the start that applied a reset: failing since %v, error %v; want no failure", key, since, err)
 		}
+	}
+}
+
+// A record from before the chain covered the NDA texts gets a publish event
+// for each text at the start, which the log reports once, and the record
+// then passes verification.
+func TestRunChainsNDATextsOfAnOlderRecord(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	p := wired(dir)
+	path := filepath.Join(dir, "visitor.db")
+	db, err := store.Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = raw.ExecContext(t.Context(), "INSERT INTO nda_version (body, body_sha256, published_at, published_by) VALUES ('Keep it confidential.', '', '2026-12-01T00:00:00Z', 'admin@example.com')")
+	if err = errors.Join(err, raw.Close()); err != nil {
+		t.Fatal(err)
+	}
+
+	running := serve(t, p, nil)
+	status := running.status()
+	logs := running.stop()
+	if !strings.Contains(logs, `"msg":"the published NDA texts were added to the chain","texts":1`) || status.NDA != 1 || slices.Contains(status.Alerts, web.ChainBroken) {
+		t.Errorf("the start with an NDA text that the chain does not cover: NDA %d, the alerts %v; want NDA 1, no alert %s, and the log line that one text was added:\n%s", status.NDA, status.Alerts, web.ChainBroken, logs)
+	}
+	if logs := served(t, p, nil); strings.Contains(logs, "the published NDA texts were added to the chain") {
+		t.Errorf("the second start added the NDA texts to the chain again:\n%s", logs)
+	}
+}
+
+// A staged replacement that cannot be applied is discarded, and the lobby
+// continues with its database. A reset staged over a database that cannot
+// be read is applied, and the start says that the new record does not name
+// the head of the one it replaced.
+func TestRunReportsFailedReplacements(t *testing.T) {
+	t.Parallel()
+	t.Run("unused", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		stored(t, dir, map[string]string{"pending.json": `{"kind":"merge","by":"admin@example.com"}`, "pending.db": ""})
+		logs := served(t, wired(dir), nil)
+		want := `"level":"ERROR","msg":"a staged restore or reset was not applied","error":"pending.json: \"merge\" is neither a restore nor a reset"`
+		if !strings.Contains(logs, want) || strings.Contains(logs, "the database was replaced") {
+			t.Errorf("the log of a start with a staged note of an unknown kind lacks %s, or reports a replacement:\n%s", want, logs)
+		}
+		for _, name := range []string{"pending.json", "pending.db"} {
+			if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+				t.Errorf("%s after the start: os.Stat returned %v, want it removed", name, err)
+			}
+		}
+	})
+	t.Run("unread", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		path := filepath.Join(dir, "visitor.db")
+		db, err := store.Open(t.Context(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(db.StageReset(t.Context(), "admin@example.com", time.Now()), db.Close()); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(strings.Repeat("not a database ", 300)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		logs := served(t, wired(dir), nil)
+		for _, want := range []string{
+			`"level":"WARN","msg":"the database was replaced","by":"reset","admin":"admin@example.com","replaced_event":0,"replaced_head":""`,
+			`"level":"ERROR","msg":"the replaced database could not be read: the new record does not name its chain head, or the kiosks must enroll again","error":`,
+		} {
+			if !strings.Contains(logs, want) {
+				t.Errorf("the log of a start that reset a database that cannot be read does not contain %s:\n%s", want, logs)
+			}
+		}
+	})
+}
+
+// The delivery loop of the notifications starts again after a panic, which
+// it logs, and ends when its context is done.
+func TestFollowStartsAgainAfterAPanic(t *testing.T) {
+	t.Parallel()
+	logs := &safeBuilder{}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	calls := 0
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		follow(ctx, slog.New(slog.NewJSONHandler(logs, nil)), func(ctx context.Context) {
+			calls++
+			if calls == 1 {
+				panic("a delivery went wrong")
+			}
+			cancel()
+			<-ctx.Done()
+		})
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("follow did not return within 10 seconds of its context's end")
+	}
+	if calls != 2 || strings.Count(logs.String(), `"msg":"sending notifications failed","error":"panic: a delivery went wrong`) != 1 {
+		t.Errorf("follow with a delivery that panics once: %d deliveries, log %s; want 2 deliveries and the panic logged once", calls, logs)
 	}
 }
 
@@ -764,6 +1078,9 @@ type scheduled struct {
 	snapshot, directory error
 	reads               int
 	found               admin.Directory
+	// held, if set, is called by each backup before it writes its
+	// snapshot.
+	held func()
 }
 
 func newScheduled(t *testing.T) *scheduled {
@@ -788,6 +1105,9 @@ func newScheduled(t *testing.T) *scheduled {
 		t.Fatal(err)
 	}
 	s.backups, err = backup.New(backup.Options{Root: root, Snapshot: func(ctx context.Context, path string) error {
+		if s.held != nil {
+			s.held()
+		}
 		if s.snapshot != nil {
 			return s.snapshot
 		}
@@ -956,25 +1276,29 @@ func TestJobsRaiseAndClearAlerts(t *testing.T) {
 		t.Errorf("the job %q with notes that cannot be read: error %v, the alerts %v; want an error and the alert %s", outcome, err, s.alerts.List(), web.UpdateFailed)
 	}
 
-	// The root job reports a certificate near its expiry and a failed proof
-	// of what the web server serves.
+	// The root job reports a certificate near its expiry, a failed proof of
+	// what the web server serves, and certificate orders from Let's Encrypt
+	// that have failed for a day or whose certificate was not installed.
 	const report = "read the system service's report on the web server"
 	status := filepath.Join(s.answers, system.StatusFile)
 	for _, test := range []struct {
-		text              string
-		expiring, failing bool
+		text                    string
+		expiring, failing, acme bool
 	}{
-		{`{"web": {"expiring": true}}`, true, false},
-		{`{"web": {"verified": {"checks": 3, "problem": "Port 80 accepts connections, but it is off."}}}`, false, true},
-		{`{"web": {"verified": {"checks": 12}}}`, false, false},
-		{"", false, false},
+		{`{"web": {"expiring": true}}`, true, false, false},
+		{`{"web": {"verified": {"checks": 3, "problem": "Port 80 accepts connections, but it is off."}}}`, false, true, false},
+		{`{"web": {"verified": {"checks": 12}}}`, false, false, false},
+		{`{"acme": {"failing": "2026-12-09T17:00:00Z"}}`, false, false, true},
+		{`{"acme": {"failing": "2026-12-09T17:00:01Z"}}`, false, false, false},
+		{`{"acme": {"uninstalled": "The certificate does not match the key."}}`, false, false, true},
+		{"", false, false, false},
 	} {
 		if err := os.WriteFile(status, []byte(test.text), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.run(report, now); err != nil || s.raised(web.CertificateExpiring) != test.expiring || s.raised(web.TLSFailed) != test.failing {
-			t.Errorf("the job %q with the status %s: error %v, the alerts %v; want %s raised: %v, and %s raised: %v",
-				report, test.text, err, s.alerts.List(), web.CertificateExpiring, test.expiring, web.TLSFailed, test.failing)
+		if err := s.run(report, now); err != nil || s.raised(web.CertificateExpiring) != test.expiring || s.raised(web.TLSFailed) != test.failing || s.raised(web.ACMEFailed) != test.acme {
+			t.Errorf("the job %q with the status %s: error %v, the alerts %v; want %s raised: %v, %s raised: %v, and %s raised: %v",
+				report, test.text, err, s.alerts.List(), web.CertificateExpiring, test.expiring, web.TLSFailed, test.failing, web.ACMEFailed, test.acme)
 		}
 	}
 
@@ -995,6 +1319,25 @@ func TestJobsRaiseAndClearAlerts(t *testing.T) {
 	if err := s.run(backing, now.Add(time.Hour)); err != nil || s.raised(web.BackupFailed) || !s.backups.Last().OK {
 		t.Errorf("the job %q an hour later, with a backup that works: error %v, the alerts %v, the last backup %+v; want no error, no alert %s and a backup that succeeded", backing, err, s.alerts.List(), s.backups.Last(), web.BackupFailed)
 	}
+	// A backup that is due while another one runs counts as that one: the
+	// job reports no error, and the alert follows the last backup that
+	// ended.
+	started, release := make(chan struct{}), make(chan struct{})
+	s.held = func() {
+		close(started)
+		<-release
+	}
+	manual := make(chan error, 1)
+	go func() { manual <- s.backups.Run(t.Context(), now.Add(2*time.Hour)) }()
+	<-started
+	if err := s.run(backing, now.Add(26*time.Hour)); err != nil || s.raised(web.BackupFailed) {
+		t.Errorf("the job %q while a backup runs: error %v, the alerts %v; want no error and no alert %s", backing, err, s.alerts.List(), web.BackupFailed)
+	}
+	close(release)
+	if err := <-manual; err != nil {
+		t.Errorf("the backup that ran while the job ran: %v", err)
+	}
+	s.held = nil
 
 	// A job that cannot read the database returns the error.
 	const password = "check whether an Administrator still has a temporary password"
@@ -1056,6 +1399,17 @@ func TestJobsLogChainHeadAndReadDirectoriesOnceADay(t *testing.T) {
 		want := fmt.Sprintf(`"msg":"directory sync","joined_users":%d,"unlinked_users":%d`, found.Joined, found.Unlinked)
 		if err := s.run(reading, now.Add(time.Duration(73+24*at)*time.Hour)); err != nil || !strings.Contains(s.logs.String(), want) {
 			t.Errorf("the sync that reports %+v: error %v, want the log to contain %s: %s", found, err, want, s.logs)
+		}
+	}
+
+	// A chain head that cannot be read is an error, not a log line, and is
+	// read again at the next run.
+	if err := s.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := s.run(head, now.Add(72*time.Hour)); err == nil || strings.Count(s.logs.String(), `"msg":"chain head"`) != 3 {
+			t.Errorf("the job %q with a database that is closed: error %v, %d chain head lines in the log; want an error and still 3 lines", head, err, strings.Count(s.logs.String(), `"msg":"chain head"`))
 		}
 	}
 }

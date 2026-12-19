@@ -57,62 +57,53 @@ var (
 
 func main() {
 	build := version + "-" + commit
-	if surplus(os.Args[1:]) {
+	name, ok := command(os.Args[1:], os.Geteuid() == 0)
+	switch {
+	case !ok:
 		usage()
-	}
-	if len(os.Args) > 1 && os.Args[1] == "version" {
+	case name == "version":
 		fmt.Println(build)
-		return
-	}
-	// The root job (internal/apply), which cron starts every minute. It is
-	// the only part of this binary that runs as root.
-	if len(os.Args) > 1 && os.Args[1] == "system" {
+	case name == "system":
 		os.Exit(apply.Main(os.Args))
-	}
-	// The run that orders a certificate from Let's Encrypt (internal/acme),
-	// which the root job starts as the ACME user and never as root.
-	if len(os.Args) > 1 && os.Args[1] == "acme" && os.Geteuid() != 0 {
+	case name == "acme":
 		if err := acme.Run(context.Background()); err != nil {
 			fmt.Fprintln(os.Stderr, "visitor acme:", err)
 			os.Exit(1)
 		}
-		return
+	default:
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		// After the first signal, a second one ends the process immediately,
+		// and so does any signal once the run has returned.
+		context.AfterFunc(ctx, stop)
+		err := service(ctx, stop, os.Stdout, os.Getenv, build, wiring{
+			socket:  system.Socket,
+			data:    apply.Production.Data,
+			answers: apply.Production.Answers,
+			open:    store.Open,
+		})
+		if err != nil {
+			os.Exit(1)
+		}
 	}
-	// Any other argument is an error, and so is running as root: either
-	// would take over the running service's socket and open its database a
-	// second time.
-	if len(os.Args) > 1 || os.Geteuid() == 0 {
-		usage()
+}
+
+// command returns the command that the words after the program's name
+// start, the service being "", and false for a line that is refused. The
+// root job ("system", internal/apply, which cron starts every minute) is
+// the only part of this binary that runs as root. The certificate order
+// ("acme", internal/acme) refuses root, because the root job starts it as
+// the ACME user, and so does the service, which as root would take over
+// the running service's socket and open its database a second time.
+func command(words []string, root bool) (string, bool) {
+	switch {
+	case surplus(words):
+		return "", false
+	case len(words) == 0:
+		return "", !root
+	case words[0] == "version", words[0] == "system", words[0] == "acme" && !root:
+		return words[0], true
 	}
-	// Every log line goes to the log file and to the forwarder that sends
-	// it to a collector, from the first line at startup to the last line at
-	// shutdown.
-	forward := audit.NewForwarder(strings.ToLower(brand.Name), time.Now)
-	logger := slog.New(slog.NewJSONHandler(io.MultiWriter(os.Stdout, forward), nil))
-	sending, sent := context.WithCancel(context.Background())
-	left := make(chan struct{})
-	go func() {
-		forward.Run(sending)
-		close(left)
-	}()
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
-	// After the first signal, a second one ends the process immediately.
-	context.AfterFunc(ctx, stop)
-	err := run(ctx, logger, os.Getenv, build, wiring{
-		socket:  system.Socket,
-		data:    apply.Production.Data,
-		answers: apply.Production.Answers,
-		forward: forward,
-	})
-	stop()
-	if err != nil {
-		logger.Error("the service stopped", slog.String("error", err.Error()))
-	}
-	sent()
-	<-left
-	if err != nil {
-		os.Exit(1)
-	}
+	return "", false
 }
 
 // surplus reports whether the words after the program's name are one too
@@ -121,6 +112,30 @@ func main() {
 // of the root job, which the first starts as "system watch".
 func surplus(words []string) bool {
 	return len(words) > 1 && !(len(words) == 2 && words[0] == "system" && words[1] == "watch")
+}
+
+// service runs the service as main starts it, until ctx is done. Every log
+// line goes to out and to the forwarder that sends it to a collector, from
+// the first line at startup to the last line at shutdown, which names the
+// reason when the run failed. stopped is called as soon as the run returns,
+// before the last lines are sent.
+func service(ctx context.Context, stopped func(), out io.Writer, getenv func(string) string, build string, p wiring) error {
+	p.forward = audit.NewForwarder(strings.ToLower(brand.Name), time.Now)
+	logger := slog.New(slog.NewJSONHandler(io.MultiWriter(out, p.forward), nil))
+	sending, sent := context.WithCancel(context.Background())
+	left := make(chan struct{})
+	go func() {
+		p.forward.Run(sending)
+		close(left)
+	}()
+	err := run(ctx, logger, getenv, build, p)
+	stopped()
+	if err != nil {
+		logger.Error("the service stopped", slog.String("error", err.Error()))
+	}
+	sent()
+	<-left
+	return err
 }
 
 // usage prints the forms of the command line and ends the process.
@@ -133,9 +148,10 @@ func usage() {
 }
 
 // wiring is what differs between the service in production and a test of
-// it. Production has fixed file locations, the full work factor and the
-// forwarder that main feeds from the first log line; a test has a temporary
-// folder, less work and a forwarder of its own.
+// it. Production has fixed file locations, the full work factor, the
+// SQLite driver and the forwarder that service feeds from the first log
+// line; a test has a temporary folder, less work, a driver that fails the
+// statements it chooses, and a forwarder of its own.
 type wiring struct {
 	socket  string // the Unix socket Caddy connects to
 	data    string // the data directory, which contains the database
@@ -143,6 +159,8 @@ type wiring struct {
 	// passwords hashes the local accounts' passwords. The zero value uses
 	// the full work factor.
 	passwords auth.Passwords
+	// open opens the database: store.Open.
+	open func(ctx context.Context, path string) (*store.Store, error)
 	// forward also receives the log and forwards it to a collector.
 	forward *audit.Forwarder
 }
@@ -196,7 +214,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	// then is anything served. A record that fails verification raises the
 	// alert but never stops the service: the lobby keeps working and new
 	// events are still appended.
-	db, err := store.Open(ctx, path)
+	db, err := p.open(ctx, path)
 	if err != nil {
 		return err
 	}
@@ -430,15 +448,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	work.Go(func() {
 		sched.Run(ctx, logger, time.Minute, jobs(logger, live, db, backups, alerts, desk, registration, adminRoutes.ReadDirectory, telling, auditing)...)
 	})
-	work.Go(func() {
-		// A panic ends one delivery loop, and the next wake-up starts
-		// another.
-		for ctx.Err() == nil {
-			if err := sched.Guard(func() error { telling.Follow(ctx); return nil }); err != nil {
-				logger.ErrorContext(ctx, "sending notifications failed", slog.String("error", err.Error()))
-			}
-		}
-	})
+	work.Go(func() { follow(ctx, logger, telling.Follow) })
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
 	logger.Info("serving", slog.String("version", build), slog.String("socket", p.socket),
@@ -504,6 +514,16 @@ func exclusive(ctx context.Context, logger *slog.Logger, root *os.Root, poll tim
 			file.Close()
 			return nil, nil
 		case <-time.After(poll):
+		}
+	}
+}
+
+// follow runs the notifications' delivery loop until ctx is done. A panic
+// ends one delivery loop, and the next wake-up starts another.
+func follow(ctx context.Context, logger *slog.Logger, deliver func(context.Context)) {
+	for ctx.Err() == nil {
+		if err := sched.Guard(func() error { deliver(ctx); return nil }); err != nil {
+			logger.ErrorContext(ctx, "sending notifications failed", slog.String("error", err.Error()))
 		}
 	}
 }
