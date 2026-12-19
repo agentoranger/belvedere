@@ -149,6 +149,18 @@ func TestHandlerTimeBudget(t *testing.T) {
 		}
 		return nil
 	})
+	// Each Host assigned to a site makes them one of its people, whom a
+	// tablet suggests and the Expected Guests page offers.
+	accounts, err := f.store.Users(ctx, "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, u := range accounts {
+		if err := f.store.SetUserSites(ctx, u.ID, []string{codes[i%len(codes)]}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	measure("GET /admin/expected with 2,000 Hosts", page(administrator, "/admin/expected"))
 
 	// The visits were closed above, so each call is the check that runs
 	// every minute.

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -260,5 +261,18 @@ func TestSiteKeepsLegacyNamesUntilFirstSync(t *testing.T) {
 	}
 	if got, err := s.People(ctx, "NYC"); err != nil || !slices.Equal(got, []Person{grace}) {
 		t.Errorf("people of NYC after the first directory sync: %+v, error %v, want only Grace Hopper with her details", got, err)
+	}
+}
+
+// The Hosts of a site are read from the index of each site's users. Read
+// by user, every user is looked at for each site, however few are Hosts
+// there: 39 ms for the Expected Guests page's 50 sites at 2,000 Hosts,
+// where the index takes 12 ms.
+func TestHostsOfASiteAreReadByTheSite(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	plan := queryPlan(t, s.read, hostsOf+"IN (?, ?)", RoleHost, "NYC", "STL")
+	if !strings.Contains(plan, "USING COVERING INDEX user_site_site (site=?)") || strings.Contains(plan, "SCAN") {
+		t.Errorf("the Hosts of two sites are not read from the index of each site's users:\n%s", plan)
 	}
 }

@@ -70,9 +70,10 @@ func BenchmarkVisitsPage(b *testing.B) {
 	}
 }
 
-// The Users page reads the accounts that two directories' syncs bring at
-// most: the 1,000 Hosts of each, none of them linked.
-func BenchmarkUsers(b *testing.B) {
+// hosted returns a store with the accounts that two directories' syncs
+// bring at most: the 1,000 Hosts of each, none of them linked.
+func hosted(b *testing.B) fixture {
+	b.Helper()
 	f := setup(b)
 	for _, source := range []string{SourceOIDC, SourceLDAP} {
 		listed := make(map[string]Listed, 1000)
@@ -84,6 +85,12 @@ func BenchmarkUsers(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+	return f
+}
+
+// The Users page reads a page of accounts, or those a search finds.
+func BenchmarkUsers(b *testing.B) {
+	f := hosted(b)
 	for _, c := range []struct {
 		name, find string
 		most       int
@@ -101,6 +108,45 @@ func BenchmarkUsers(b *testing.B) {
 			}
 		})
 	}
+}
+
+// A site's people are the people of its directory groups and its Hosts. The
+// 2,000 Hosts are assigned one site each, and NYC has 1,000 people of its
+// own: its tablet suggests names from both, and the Expected Guests page of
+// an Administrator lists the people of every site.
+func BenchmarkPeople(b *testing.B) {
+	f := hosted(b)
+	ctx := b.Context()
+	all, err := f.Users(ctx, "", 0)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for i, u := range all {
+		if err := f.SetUserSites(ctx, u.ID, []string{everySite[i%len(everySite)]}); err != nil {
+			b.Fatal(err)
+		}
+	}
+	people := make([]Person, MaxSuggested)
+	for i := range people {
+		people[i] = Person{Key: fmt.Sprintf("person%d@example.com", i), Name: fmt.Sprintf("Person Number%d", i)}
+	}
+	if err := f.SetSitePeople(ctx, "NYC", people); err != nil {
+		b.Fatal(err)
+	}
+	b.Run("suggestions", func(b *testing.B) {
+		for b.Loop() {
+			if _, err := f.Suggestions(ctx, "NYC"); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("every site", func(b *testing.B) {
+		for b.Loop() {
+			if _, err := f.PeopleOf(ctx, everySite); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }
 
 // The Dashboard counts the day of every site in one statement.
