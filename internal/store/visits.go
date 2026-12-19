@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -612,9 +613,12 @@ type Filter struct {
 const visitColumns = `c.visit_id, c.site, c.kiosk_id, c.nda_version_id, c.at, l.type, l.at,
 	d.visit_id IS NULL, d.name, d.company, d.email, d.host, d.purpose, d.us_person, c.seq`
 
-const visitFrom = ` FROM event c
+// visitJoins joins a check-in c to its details d and its latest event l.
+const visitJoins = `
 	LEFT JOIN visitor_detail d ON d.visit_id = c.visit_id
-	JOIN event l ON l.seq = ` + latestEvent + `
+	JOIN event l ON l.seq = ` + latestEvent
+
+const visitFrom = ` FROM event c` + visitJoins + `
 	WHERE c.type = 'check_in'`
 
 func scanVisit(row scanner) (Visit, error) {
@@ -738,21 +742,31 @@ func visitsQuery(f Filter, oldest string) (string, []any) {
 	// every site, and otherwise from the per-site index, once for each site.
 	// SQLite merges the sites' visits as it reads them, so a search reads
 	// about as many visits as it returns, however few of the record's
-	// visits its sites have. A site that is named twice is read once.
-	const visits = `SELECT ` + visitColumns + visitFrom
-	query := visits + where
-	if sites != nil {
-		var each []string
-		for _, site := range slices.Compact(slices.Sorted(slices.Values(sites))) {
-			each = append(each, visits+" AND c.site = "+value(site)+where)
-		}
-		query = strings.Join(each, " UNION ALL ")
+	// visits its sites have. A site that is named twice is read once. A
+	// limit of -1 is none: an ordered subquery without a limit loses its
+	// order, and the merge with it.
+	limit := " LIMIT " + value(cmp.Or(f.Limit, -1))
+	if sites == nil {
+		return `SELECT ` + visitColumns + visitFrom + where + ` ORDER BY c.at DESC, c.seq DESC` + limit, args
 	}
-	query += " ORDER BY c.at DESC, c.seq DESC"
-	if f.Limit > 0 {
-		query += " LIMIT " + value(f.Limit)
+	// Each site's part of the statement returns the check-ins' positions,
+	// joining the details and the latest event only for a condition on
+	// them, and the visits are read once the page is chosen. SQLite
+	// prepares each part for each site, and a part that read whole visits
+	// cost a Host of 50 sites 4 ms more per statement.
+	part := `SELECT c.seq AS seq, c.at AS at FROM event c`
+	if text != "" {
+		part += ` LEFT JOIN visitor_detail d ON d.visit_id = c.visit_id`
 	}
-	return query, args
+	if f.Open || f.Ended {
+		part += ` JOIN event l ON l.seq = ` + latestEvent
+	}
+	var each []string
+	for _, site := range slices.Compact(slices.Sorted(slices.Values(sites))) {
+		each = append(each, part+` WHERE c.type = 'check_in' AND c.site = `+value(site)+where)
+	}
+	return `SELECT ` + visitColumns + ` FROM (` + strings.Join(each, " UNION ALL ") + ` ORDER BY at DESC, seq DESC` + limit + `) p
+		JOIN event c ON c.seq = p.seq` + visitJoins + ` ORDER BY p.at DESC, p.seq DESC`, args
 }
 
 // Record is everything the record view shows of one visit.

@@ -1167,7 +1167,7 @@ func TestSearchQueryPlansUseCheckInIndexes(t *testing.T) {
 		filter Filter
 		want   string
 	}{
-		"one site":   {Filter{Site: "NYC", From: t0, To: t0.Add(day), Limit: 51}, "SEARCH c USING INDEX event_check_in_at (site=? AND at>? AND at<?)"},
+		"one site":   {Filter{Site: "NYC", From: t0, To: t0.Add(day), Limit: 51}, "SEARCH c USING COVERING INDEX event_check_in_at (site=? AND at>? AND at<?)"},
 		"every site": {Filter{From: t0, To: t0.Add(day), Limit: 51}, "SEARCH c USING INDEX event_check_in_every_site (at>? AND at<?)"},
 		"an export":  {Filter{From: t0, To: t0.Add(day)}, "SEARCH c USING INDEX event_check_in_every_site (at>? AND at<?)"},
 	} {
@@ -1197,9 +1197,9 @@ func TestSearchQueryPlansUseCheckInIndexes(t *testing.T) {
 		want   string
 	}{
 		"every site":                  {Filter{Limit: 51}, "SCAN c USING INDEX event_check_in_every_site"},
-		"one site":                    {Filter{Site: "NYC", Limit: 51}, "SEARCH c USING INDEX event_check_in_at (site=?)"},
-		"Host with one site":          {Filter{Sites: []string{"NYC"}, Limit: 51}, "SEARCH c USING INDEX event_check_in_at (site=?)"},
-		"one site of a Host with two": {Filter{Site: "NYC", Sites: []string{"NYC", "LON"}, Limit: 51}, "SEARCH c USING INDEX event_check_in_at (site=?)"},
+		"one site":                    {Filter{Site: "NYC", Limit: 51}, "SEARCH c USING COVERING INDEX event_check_in_at (site=?)"},
+		"Host with one site":          {Filter{Sites: []string{"NYC"}, Limit: 51}, "SEARCH c USING COVERING INDEX event_check_in_at (site=?)"},
+		"one site of a Host with two": {Filter{Site: "NYC", Sites: []string{"NYC", "LON"}, Limit: 51}, "SEARCH c USING COVERING INDEX event_check_in_at (site=?)"},
 	} {
 		if got := plan(c.filter); !strings.Contains(got, c.want) || strings.Contains(got, "TEMP B-TREE") {
 			t.Errorf("%s: the query plan for the page of the newest visits does not read in index order, or it sorts:\n%s", name, got)

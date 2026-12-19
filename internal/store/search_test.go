@@ -169,8 +169,8 @@ func TestSearchOfSeveralSitesMergesThePerSiteIndex(t *testing.T) {
 		} {
 			query, args := visitsQuery(c.filter, formatTime(t0))
 			got := queryPlan(t, f.read, query, args...)
-			if strings.Count(got, "SEARCH c USING INDEX event_check_in_at "+c.want+"\n") != len(c.filter.Sites) || !strings.Contains(got, "MERGE (UNION ALL)") ||
-				strings.Contains(got, "SCAN") || strings.Contains(got, "TEMP B-TREE") {
+			if strings.Count(got, "INDEX event_check_in_at "+c.want+"\n") != len(c.filter.Sites) || !strings.Contains(got, "MERGE (UNION ALL)") ||
+				strings.Contains(got, "SCAN c") || strings.Contains(got, "TEMP B-TREE") {
 				t.Errorf("%s, %s: the query plan does not merge one read of the per-site index for each of the %d sites, or it reads every check-in, or it sorts:\n%s",
 					when, name, len(c.filter.Sites), got)
 			}
