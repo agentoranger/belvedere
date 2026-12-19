@@ -765,18 +765,28 @@ func BenchmarkScheduler(b *testing.B) {
 	// details ages out: each iteration moves the retention cutoff past the
 	// next one, and the purge takes it and empties the log.
 	b.Run("the purge of the visits that aged out", func(b *testing.B) {
-		f := openScaled(b, size)
-		steady(b, f)
+		var f scaledStore
 		var kept []planned
+		next := 0
+		// A fast purge reaches the last visits with details within one
+		// run: a new copy of the fixture, outside the timer, gives the
+		// next iterations visits to age out again.
+		fresh := func() {
+			f = openScaled(b, size)
+			steady(b, f)
+			next = 0
+		}
+		fresh()
 		for _, v := range f.plan {
 			if !v.purged {
 				kept = append(kept, v)
 			}
 		}
-		next := 0
 		for b.Loop() {
 			if next > len(kept)-100 {
-				b.Fatalf("the purge reached the last visits with details: use a smaller -benchtime")
+				b.StopTimer()
+				fresh()
+				b.StartTimer()
 			}
 			cutoff, due := kept[next].at.Add(time.Second), 0
 			for ; next < len(kept) && kept[next].at.Before(cutoff); next++ {
