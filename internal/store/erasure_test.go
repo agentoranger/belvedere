@@ -2,16 +2,21 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/agentoranger/belvedere/internal/storetest"
 )
 
 // These tests follow a purged guest's details into everything the database
@@ -411,4 +416,36 @@ func TestStartForgetsSampledKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	forgot("after a restore of an analyzed snapshot", reopen(t, f.path), want)
+}
+
+// A start that cannot remove the sampled keys fails, whether the look for
+// the table or the delete fails, so that the service never serves a file
+// whose samples it meant to remove.
+func TestStartFailsWhenTheSamplesCannotBeRemoved(t *testing.T) {
+	t.Parallel()
+	for _, fragment := range []string{"name = 'sqlite_stat4'", "DELETE FROM sqlite_stat4"} {
+		t.Run(fragment, func(t *testing.T) {
+			t.Parallel()
+			f := setup(t)
+			if _, err := f.write.ExecContext(t.Context(), "ANALYZE"); err != nil {
+				t.Fatal(err)
+			}
+			f.Close()
+			// OpenFaulty registers the faulty driver with a scratch database
+			// of its own; the analyzed file is then opened through it.
+			var driver string
+			_, faults := storetest.OpenFaulty(t, filepath.Join(t.TempDir(), "scratch.db"), func(ctx context.Context, path, name string) (*Store, error) {
+				driver = name
+				return OpenWith(ctx, path, name)
+			})
+			faults.Fail(fragment, 0, errBroken)
+			s, err := OpenWith(t.Context(), f.path, driver)
+			if err == nil {
+				s.Close()
+			}
+			if !errors.Is(err, errBroken) {
+				t.Errorf("a start whose statement %q fails: error %v, want %v", fragment, err, errBroken)
+			}
+		})
+	}
 }
