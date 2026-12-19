@@ -328,9 +328,10 @@ func TestPurgeThatFailsMidwayPurgesNothing(t *testing.T) {
 		ways: []midway{
 			broken("DELETE FROM visitor_detail WHERE visit_id = ?", 2),
 			broken("INSERT INTO event (", 2),
-			broken(headRead, 2),
-			// Two visits are purged, and the third visit's details are deleted.
-			canceledAfter(headRead, 3),
+			// The run reads the chain head once, at its first append.
+			broken(headRead, 0),
+			// The first visit's details are deleted, and its event is next.
+			canceledAfter(headRead, 1),
 		},
 	}})
 }
@@ -429,7 +430,7 @@ func TestSitePeopleThatFailMidwayAreNotReplaced(t *testing.T) {
 // Verify for the others.
 func TestRecordNDAsThatFailsMidwayAppendsNothing(t *testing.T) {
 	t.Parallel()
-	for _, way := range []midway{broken("INSERT INTO event (", 1), broken(headRead, 1), canceledAfter(headRead, 1)} {
+	for _, way := range []midway{broken("INSERT INTO event (", 1), broken(headRead, 0), canceledAfter(headRead, 1)} {
 		t.Run(way.name, func(t *testing.T) {
 			t.Parallel()
 			s, faults := breakable(t)

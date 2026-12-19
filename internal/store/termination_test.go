@@ -355,8 +355,9 @@ func killedWriter(t *testing.T, write, path string) {
 		faults.After(headRead, stay)
 		f.CheckIn(ctx, f.kiosk, large, f.nda.ID, "", true, t0)
 	case "purge":
-		// Four visits' details are deleted, and three purge events written.
-		cancelAt(faults, headRead, 4, stay)
+		// The first visit's details are deleted, and its purge event is
+		// next: the run reads the chain head once, at its first append.
+		faults.After(headRead, stay)
 		f.Purge(ctx, t0.Add(-24*time.Hour), t0)
 	}
 	t.Fatalf("the %s in flight returned", write)
