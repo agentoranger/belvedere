@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -282,6 +283,49 @@ func TestInternalErrorKeepsTheStaffLayout(t *testing.T) {
 		if page := w.Body.String(); w.Code != http.StatusInternalServerError || !strings.Contains(page, text) || !strings.Contains(page, `<body class="door">`) {
 			t.Errorf("the error page with %s: status %d, body %s; want 500, %q and the layout without a user", name, w.Code, page, text)
 		}
+	}
+}
+
+// The layout writes both notice slots on every page, the alert slot first,
+// and puts the result of an action in the one its status calls for: the
+// status slot below 400, the alert slot from 400. The notice that visit
+// data is stored only on the server is the one notice without a link in
+// the notice area, after any alerts, and the Verify page reports inside the
+// page. scripts/lab/driver judges every staff action, that notice and the
+// report by this markup, with these patterns, and not by their words, so a
+// change to the markup fails this test rather than the end-to-end run.
+func TestLayoutMarksResultsAsTheLabDriverReadsThem(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	f.local("boss", store.RoleAdministrator)
+	slots := regexp.MustCompile(`<p class="problem" role="alert">([^<]*)</p>\s*<p class="ok" role="status">([^<]*)</p>`)
+	standing := regexp.MustCompile(`<div class="said">\s*(?:<p class="alert" role="alert">[^<]*</p>\s*)*<p class="notice">[^<]+</p>`)
+	for _, test := range []struct {
+		what          string
+		w             *httptest.ResponseRecorder
+		alert, status bool
+	}{
+		{"a page that was only opened", f.request("GET", "/admin/nda", session, nil), false, false},
+		{"a saved heading", f.request("POST", "/admin/nda/heading", session, url.Values{"heading": {"Site access agreement"}}), false, true},
+		{"a heading of 81 characters", f.request("POST", "/admin/nda/heading", session, url.Values{"heading": {strings.Repeat("a", 81)}}), true, false},
+		{"a sign-in with a wrong password", f.request("POST", "/admin/login", nil, url.Values{"name": {"boss"}, "password": {"not the password"}}), true, false},
+	} {
+		m := slots.FindStringSubmatch(test.w.Body.String())
+		if m == nil || (m[1] != "") != test.alert || (m[2] != "") != test.status {
+			t.Errorf("%s: status %d and the slots %q, want a notice in the alert slot %t and in the status slot %t; body %s", test.what, test.w.Code, m, test.alert, test.status, test.w.Body)
+		}
+	}
+	if page := f.request("GET", "/admin/visits", session, nil).Body.String(); !standing.MatchString(page) {
+		t.Errorf("/admin/visits while scheduled backups are disabled: the notice area holds no notice without a link: %s", page)
+	}
+	f.save(session, sshForm)
+	if page := f.request("GET", "/admin/visits", session, nil).Body.String(); standing.MatchString(page) {
+		t.Errorf("/admin/visits with a backup destination: the notice area still holds a notice without a link: %s", page)
+	}
+	_, report, _ := strings.Cut(f.request("POST", "/admin/verify", session, url.Values{}).Body.String(), `<main id="main">`)
+	if !strings.Contains(report, `role="status">`) || strings.Contains(report, `role="alert"`) {
+		t.Errorf("the Verify page of a record that verifies: want the report in a status element inside the page and no alert there: %s", report)
 	}
 }
 

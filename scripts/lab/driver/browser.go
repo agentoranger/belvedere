@@ -88,15 +88,46 @@ type page struct {
 	body string
 }
 
-// shows fails the run unless the page has the status and contains every
-// text, and returns the page. what names the step in the message.
+// returned fails the run unless the response has the status, and returns
+// it. It is the whole check of a response that holds no notice: a redirect,
+// an answer to the tablet, a page of a single statement. what names the
+// step in the message.
+func (p page) returned(what string, status int) page {
+	want(p.StatusCode == status, "%s: status %d, want %d; body: %s", what, p.StatusCode, status, p.body)
+	return p
+}
+
+// slots matches the layout's two notice slots, which a staff page and the
+// sign-in page always have, empty or not: the alert slot, then the status
+// slot.
+var slots = regexp.MustCompile(`<p class="problem" role="alert">([^<]*)</p>\s*<p class="ok" role="status">([^<]*)</p>`)
+
+// standing matches the notice that an Administrator page keeps while visit
+// data is stored only on the server: in the layout's notice area, after any
+// alerts, the one notice without a link.
+var standing = regexp.MustCompile(`<div class="said">\s*(?:<p class="alert" role="alert">[^<]*</p>\s*)*<p class="notice">[^<]+</p>`)
+
+// shows fails the run unless the page has the status and a notice in the
+// slot that the status calls for, and nothing in the other: below 400 the
+// status slot, from 400 the alert slot. The handler tests pin the words of
+// each notice, so a step gives texts only where they are what the step
+// proves, such as a count or the reason for a refusal, and the notice must
+// contain each of them. It returns the page.
 func (p page) shows(what string, status int, texts ...string) page {
-	ok, wanted := p.StatusCode == status, strconv.Itoa(status)
+	p.returned(what, status)
+	m := slots.FindStringSubmatch(p.body)
+	want(m != nil, "%s: the page has no notice slots; body: %s", what, p.body)
+	slot, notice, other := "status", m[2], m[1]
+	if status >= http.StatusBadRequest {
+		slot, notice, other = "alert", m[1], m[2]
+	}
+	notice = html.UnescapeString(notice)
+	ok, wanted := notice != "" && other == "", "a notice in the "+slot+" slot alone"
 	for _, text := range texts {
-		ok = ok && strings.Contains(p.body, text)
+		ok = ok && strings.Contains(notice, text)
 		wanted += ` with "` + text + `"`
 	}
-	want(ok, "%s: status %d, want %s; body: %s", what, p.StatusCode, wanted, p.body)
+	want(ok, "%s: want %s; alert slot %q, status slot %q; body: %s", what, wanted, m[1], m[2], p.body)
 	return p
 }
 
@@ -269,13 +300,13 @@ func (b *browser) signInAnew() {
 	p := b.stay().post("/admin/login", form(labs))
 	want(p.StatusCode == http.StatusSeeOther || p.StatusCode == http.StatusUnauthorized, "sign-in as the first account with the lab's admin password: status %d, want 303 or 401; body: %s", p.StatusCode, p.body)
 	if p.StatusCode == http.StatusUnauthorized {
-		b.stay().post("/admin/login", form(defaultPassword)).shows("sign-in as the first account with the default password", http.StatusSeeOther)
+		b.stay().post("/admin/login", form(defaultPassword)).returned("sign-in as the first account with the default password", http.StatusSeeOther)
 		for _, path := range []string{"/admin/visits", "/admin/backup", "/admin/users"} {
 			p = b.stay().get(path)
 			want(p.StatusCode == http.StatusSeeOther && p.Header.Get("Location") == "/admin/account",
 				"GET %s while the account still has the default password: status %d, Location %q, want 303 to /admin/account", path, p.StatusCode, p.Header.Get("Location"))
 		}
-		b.post("/admin/account", url.Values{"action": {"password"}, "current": {defaultPassword}, "new": {labs}, "again": {labs}}).shows("changing the default password on the account page", http.StatusOK, "Successfully changed the password")
+		b.post("/admin/account", url.Values{"action": {"password"}, "current": {defaultPassword}, "new": {labs}, "again": {labs}}).shows("changing the default password on the account page", http.StatusOK)
 		say("the first account signed in with the default password and was required to set a new one")
 	}
 	p = b.get("/admin/visits")
@@ -320,12 +351,21 @@ func head(body string) (seq int64, hash string) {
 	return seq, m[2]
 }
 
-// verify verifies the record on the Verify page, fails the run unless the
-// page reports success, and returns the page.
-func (b *browser) verify() page {
-	p := b.post("/admin/verify", url.Values{})
-	want(strings.Contains(p.body, "Successfully verified "), "verifying the record: the page does not report a successful verification:\n%s", p.body)
+// verified fails the run unless the page is the Verify page's report of a
+// record that verifies, and returns the page. The report is part of the
+// page, not of the notice slots before it: a success in a status element,
+// a failure in an alert element.
+func (p page) verified(what string) page {
+	p.returned(what, http.StatusOK)
+	_, report, _ := strings.Cut(p.body, `<main id="main">`)
+	want(strings.Contains(report, `role="status">`) && !strings.Contains(report, `role="alert"`), "%s: the page does not report a successful verification:\n%s", what, p.body)
 	return p
+}
+
+// verify verifies the record on the Verify page, fails the run unless the
+// record verifies, and returns the page.
+func (b *browser) verify() page {
+	return b.post("/admin/verify", url.Values{}).verified("verifying the record")
 }
 
 // keepHead verifies the record, keeps its chain head for the scene that
@@ -338,7 +378,7 @@ func (b *browser) keepHead() int64 {
 
 // signInAsHost signs the browser in as the directory's Host.
 func (b *browser) signInAsHost() {
-	b.post("/admin/login", url.Values{"name": {adHost}, "password": {state("directory-password")}}).shows("sign-in as the directory Host", http.StatusSeeOther)
+	b.post("/admin/login", url.Values{"name": {adHost}, "password": {state("directory-password")}}).returned("sign-in as the directory Host", http.StatusSeeOther)
 }
 
 // today returns today's date as the Expected page offers it for a new
@@ -419,9 +459,11 @@ func answers(kiosk, host string) bool {
 func (b *browser) applied(path string) {
 	// The root job watches for requests throughout each minute, so the result
 	// arrives within seconds.
+	// The page marks a change the root job has not answered yet, which
+	// includes every change before the root job's first answer.
 	eventually(30*time.Second, func() bool {
 		p, err := b.try(http.MethodGet, path, "", nil)
-		if err != nil || p.StatusCode != http.StatusOK || strings.Contains(p.body, `id="answer"`) || strings.Contains(p.body, "Status is not available yet") {
+		if err != nil || p.StatusCode != http.StatusOK || strings.Contains(p.body, `id="answer"`) {
 			return false
 		}
 		// The layout always contains the notice element, even when it is

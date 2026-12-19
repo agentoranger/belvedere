@@ -695,7 +695,7 @@ story_bare() {
   in_kiosk 'test -f /var/lib/visitor-update/repo.git/HEAD' || fail 'the update run did not make the damaged copy of the repository again'
   in_kiosk 'curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz' | grep -q '"alerts":\["default_password"\]' ||
     fail "the bare kiosk's health check does not report exactly the alert default_password"
-  lab_ssh "$builder" "curl --fail --silent --insecure --max-time 5 https://$kiosk/admin/login" | grep -q 'Sign in' ||
+  lab_ssh "$builder" "curl --fail --silent --insecure --max-time 5 https://$kiosk/admin/login" | grep -q 'action="/admin/login"' ||
     fail 'the bare kiosk does not serve the sign-in page at its IP address'
   in_kiosk 'openssl x509 -in /etc/visitor/tls/cert.pem -noout -ext subjectAltName' | grep -q "IP Address:$kiosk" ||
     fail "the bare kiosk's self-signed certificate does not list its IP address"
