@@ -27,10 +27,12 @@ import (
 // The record types the package reads. A record of any other type in a reply
 // is skipped.
 const (
+	TypeA     uint16 = 1
 	TypeNS    uint16 = 2
 	TypeCNAME uint16 = 5
 	TypeSOA   uint16 = 6
 	TypeTXT   uint16 = 16
+	TypeAAAA  uint16 = 28
 	TypeCAA   uint16 = 257
 )
 
@@ -64,7 +66,7 @@ const (
 // resolvConf is the system's resolver configuration.
 const resolvConf = "/etc/resolv.conf"
 
-var typeNames = map[uint16]string{TypeNS: "NS", TypeCNAME: "CNAME", TypeSOA: "SOA", TypeTXT: "TXT", TypeCAA: "CAA"}
+var typeNames = map[uint16]string{TypeA: "A", TypeNS: "NS", TypeCNAME: "CNAME", TypeSOA: "SOA", TypeTXT: "TXT", TypeAAAA: "AAAA", TypeCAA: "CAA"}
 
 var rcodeNames = []string{"NOERROR", "FORMERR", "SERVFAIL", "NXDOMAIN", "NOTIMP", "REFUSED"}
 
@@ -96,6 +98,8 @@ type Record struct {
 	Type uint16
 	// Target is a CNAME record's target or an NS record's host.
 	Target string
+	// Address is an A or AAAA record's address.
+	Address netip.Addr
 	// TXT holds one TXT record's character-strings in order. The value of an
 	// ACME challenge record is their concatenation.
 	TXT []string
@@ -424,6 +428,15 @@ func (r *reader) record() (record Record, known bool) {
 	switch record.Type {
 	case TypeCNAME, TypeNS:
 		record.Target = data.name()
+	case TypeA, TypeAAAA:
+		// An A record holds 4 bytes and an AAAA record 16; any other length,
+		// or the other type's, is malformed.
+		size := map[uint16]int{TypeA: 4, TypeAAAA: 16}[record.Type]
+		if address, ok := netip.AddrFromSlice(data.bytes(r.off - data.off)); data.err == nil && (!ok || address.BitLen() != size*8) {
+			data.fail(errors.New("the address has the wrong length"))
+		} else {
+			record.Address = address
+		}
 	case TypeSOA:
 		record.SOA.MName = data.name()
 		record.SOA.RName = data.name()
@@ -620,6 +633,26 @@ func TXT(ctx context.Context, servers []string, name string) ([][]string, error)
 		values = append(values, record.TXT)
 	}
 	return values, err
+}
+
+// Addresses returns the IPv4 and IPv6 addresses of name, following CNAME
+// records. A name with neither is no error: the list is empty.
+func Addresses(ctx context.Context, servers []string, name string) ([]netip.Addr, error) {
+	name, err := canonical(name)
+	if err != nil {
+		return nil, err
+	}
+	var addresses []netip.Addr
+	for _, qtype := range []uint16{TypeA, TypeAAAA} {
+		records, err := lookup(ctx, servers, name, qtype)
+		if err != nil {
+			return nil, err
+		}
+		for _, record := range records {
+			addresses = append(addresses, record.Address)
+		}
+	}
+	return addresses, nil
 }
 
 // SOA finds the zone that holds name: it asks for the SOA record at name

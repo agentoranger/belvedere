@@ -9,11 +9,16 @@ import (
 )
 
 // ACME holds an Administrator's choices for certificates from Let's Encrypt,
-// issued over the ACME protocol with the DNS-01 challenge. The DNS server,
-// the validation zone and the key that may write to it are not among them:
-// root provisions those in /etc/visitor/acme, so that no credential passes
-// through the service.
+// issued over the ACME protocol. The credentials of a DNS provider and an
+// account binding are not among them: root provisions those in
+// /etc/visitor/acme, so that no credential passes through the service.
 type ACME struct {
+	// Method is how the CA validates the hostname: empty for DNS-01 through
+	// Provider, MethodHTTP or MethodPersist.
+	Method string `json:"method,omitempty"`
+	// Provider is the DNS-01 provider's code as lego names it, or empty for
+	// DefaultProvider; only DNS-01 has one.
+	Provider string `json:"provider,omitempty"`
 	// On asks for production certificates for Name, issued and renewed by
 	// the root job. It takes effect only once a test for the same name and
 	// key passed.
@@ -41,6 +46,50 @@ type ACME struct {
 // KeyRSA is ACME.Key for an RSA key of 3,072 bits.
 const KeyRSA = "rsa"
 
+// The validation methods besides DNS-01, which is the empty Method. TLS-ALPN-01
+// is not offered: the CA would have to reach port 443, which Caddy holds.
+const (
+	MethodHTTP    = "http"
+	MethodPersist = "persist"
+)
+
+// DefaultProvider is the DNS-01 provider of an empty ACME.Provider: an
+// RFC 2136 update signed with a TSIG key, which any standard name server
+// accepts.
+const DefaultProvider = "dnsupdate"
+
+// manualProvider is lego's provider that asks a person at a terminal to
+// create the record, which an unattended run cannot answer.
+const manualProvider = "manual"
+
+// DNSProvider returns the DNS-01 provider's code, or nothing for the other
+// methods.
+func (a ACME) DNSProvider() string {
+	switch {
+	case a.Method != "":
+		return ""
+	case a.Provider == "":
+		return DefaultProvider
+	}
+	return a.Provider
+}
+
+// Challenge returns the method's challenge type as ACME and CAA records
+// name it.
+func (a ACME) Challenge() string {
+	return map[string]string{"": "dns-01", MethodHTTP: "http-01", MethodPersist: "dns-persist-01"}[a.Method]
+}
+
+// ProviderCode reports whether code can be a DNS provider's code: lower-case
+// letters, digits, dots, hyphens and underscores, as lego's codes are, and
+// not the provider that needs a person at a terminal.
+func ProviderCode(code string) bool {
+	return code != "" && len(code) <= 64 && code != manualProvider && code[0] != '.' && code[0] != '-' &&
+		!strings.ContainsFunc(code, func(c rune) bool {
+			return !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || strings.ContainsRune("._-", c))
+		})
+}
+
 // Issuer is the domain by which a CAA record names Let's Encrypt.
 const Issuer = "letsencrypt.org"
 
@@ -57,6 +106,15 @@ func (a ACME) Clean() (ACME, error) {
 	a.Contact = strings.TrimSpace(a.Contact)
 	if a.Key != "" && a.Key != KeyRSA {
 		return a, web.Problem("Unknown key type.")
+	}
+	if a.Method != "" && a.Method != MethodHTTP && a.Method != MethodPersist {
+		return a, web.Problem("Unknown validation method.")
+	}
+	if a.Method != "" || a.Provider == DefaultProvider {
+		a.Provider = ""
+	}
+	if a.Provider != "" && !ProviderCode(a.Provider) {
+		return a, web.Problem("Unknown DNS provider.")
 	}
 	if a.Name == "" {
 		if a.On || a.Test != 0 || a.Renew != 0 {
@@ -114,16 +172,21 @@ func PublicName(name string) string {
 
 // ACMEState is the root job's report on certificates from Let's Encrypt.
 type ACMEState struct {
-	// Ready is why the root job cannot order certificates, or empty: no
-	// configuration in /etc/visitor/acme, a file it cannot use, or an ACME
-	// client it cannot install.
+	// Ready is why the root job cannot order certificates with the method
+	// chosen, or empty: a provider's credentials that root has not written,
+	// a file in /etc/visitor/acme it cannot use, port 80 closed for HTTP-01,
+	// or an ACME client it cannot install.
 	Ready string `json:"ready,omitempty"`
-	// Zone is the delegated validation zone, and Nameserver the server that
-	// accepts its updates; neither is a secret.
-	Zone       string `json:"zone,omitempty"`
-	Nameserver string `json:"nameserver,omitempty"`
-	// Client is the ACME client's version.
-	Client string `json:"client,omitempty"`
+	// Client is the ACME client's version, and Providers the codes of the
+	// DNS providers it supports, in its order.
+	Client    string   `json:"client,omitempty"`
+	Providers []string `json:"providers,omitempty"`
+	// Variables are the names of the credentials the chosen DNS provider
+	// reads, as the client lists them, for the page to say what root writes.
+	Variables []string `json:"variables,omitempty"`
+	// Binding marks an external account binding that root provisioned, which
+	// some CAs require.
+	Binding bool `json:"binding,omitempty"`
 	// Terms is the address of the subscriber agreement that the CA names,
 	// once a run has asked it.
 	Terms string `json:"terms,omitempty"`
@@ -150,11 +213,16 @@ type ACMEState struct {
 // ACMERun is what one test or production run found.
 type ACMERun struct {
 	At time.Time `json:"at"`
-	// Serial is the request's serial the run was started for, Name and Key
-	// what it ordered for.
-	Serial int64  `json:"serial"`
-	Name   string `json:"name"`
-	Key    string `json:"key,omitempty"`
+	// Serial is the request's serial the run was started for; Name, Key,
+	// Method and Provider are what it ordered for, and how.
+	Serial   int64  `json:"serial"`
+	Name     string `json:"name"`
+	Key      string `json:"key,omitempty"`
+	Method   string `json:"method,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	// Record is the DNS record DNS-PERSIST-01 asked to be published, as the
+	// client gave it, when the run stopped for it.
+	Record string `json:"record,omitempty"`
 	// Steps are the checks in order, each with its problem if it failed. A
 	// run stops at the first that fails.
 	Steps []Step `json:"steps,omitempty"`
@@ -170,7 +238,12 @@ type Step struct {
 
 // Passed reports whether a run for the choices a ended without a problem.
 func (r *ACMERun) Passed(a ACME) bool {
-	return r != nil && r.Problem == "" && r.Name == a.Name && r.Key == a.Key
+	return r != nil && r.Problem == "" && r.Name == a.Name && r.Key == a.Key && r.Method == a.Method && r.Provider == a.Provider
+}
+
+// For returns an empty run of the choices a: what a run is started for.
+func (a ACME) For(at time.Time, serial int64) ACMERun {
+	return ACMERun{At: at, Serial: serial, Name: a.Name, Key: a.Key, Method: a.Method, Provider: a.Provider}
 }
 
 // Failed reports whether an Administrator should be told: production runs

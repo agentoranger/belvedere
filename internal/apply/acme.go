@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -33,9 +34,13 @@ const (
 	legoMajor  = "5."
 	production = "https://acme-v02.api.letsencrypt.org/directory"
 	staging    = "https://acme-staging-v02.api.letsencrypt.org/directory"
-	// dnsConf and tsigKey are the files root provisions in Paths.ACME.
-	dnsConf = "dns.conf"
-	tsigKey = "tsig.key"
+	// acmeConf is root's optional file of settings in Paths.ACME, for a CA
+	// other than Let's Encrypt and for the resolvers; bindingFile holds an
+	// external account binding. A DNS provider's credentials are in a file
+	// named after its code, with providerFile's ending.
+	acmeConf     = "acme.conf"
+	bindingFile  = "eab.key"
+	providerFile = ".env"
 	// renewDelay is how long a renewal an Administrator asks for waits after
 	// the last run started, so that a button pressed in a loop cannot order
 	// in a loop.
@@ -57,9 +62,11 @@ type acmeKept struct {
 	Test  int64 `json:"test_serial,omitempty"`
 	Renew int64 `json:"renew_serial,omitempty"`
 	// Package marks a client this job installed, and Program the size and
-	// time of the program whose version Client holds.
+	// time of the program whose version Client holds. Listed is the provider
+	// whose variables Variables holds, for that program.
 	Package bool   `json:"package,omitempty"`
 	Program string `json:"program,omitempty"`
+	Listed  string `json:"listed,omitempty"`
 	// Waiting is the mode of a run that was started and has not reported,
 	// and Started when; Collected is the time of the last result taken.
 	Waiting   string    `json:"waiting,omitempty"`
@@ -73,12 +80,12 @@ type acmeKept struct {
 	Refused time.Time `json:"refused,omitzero"`
 }
 
-// acmeConfig is root's configuration of the DNS-01 challenge, from dns.conf.
-// Only NAMESERVER and ZONE are required; the others name a CA other than
-// Let's Encrypt, such as a private one or the lab's.
+// acmeConfig is root's configuration, from acme.conf when there is one:
+// every setting is optional. RESOLVERS names the DNS servers the checks and
+// lego ask; the others name a CA other than Let's Encrypt, such as a private
+// one or the lab's.
 type acmeConfig struct {
-	Nameserver, Zone string
-	Resolvers        []string
+	Resolvers []string
 	// Directory and Staging are the ACME directories of the two modes.
 	Directory, Staging string
 	// Trust is a PEM file of the authorities that the directory's TLS
@@ -86,23 +93,29 @@ type acmeConfig struct {
 	// must chain to; without them, the system's are used.
 	Trust, Roots string
 	// Issuer is the CA's domain in CAA records, or empty for another CA
-	// unless dns.conf names one.
+	// unless acme.conf names one.
 	Issuer string
+	// Binding is the file of the external account binding, if root wrote
+	// one.
+	Binding string
 }
 
-var settingsACME = []string{"NAMESERVER", "ZONE", "RESOLVERS", "DIRECTORY", "STAGING", "TRUST", "ROOTS", "CAA"}
+var settingsACME = []string{"RESOLVERS", "DIRECTORY", "STAGING", "TRUST", "ROOTS", "CAA"}
 
-// readACMEConfig reads dns.conf and checks the TSIG key file beside it. It
-// returns why they cannot be used, worded for the TLS Certificate page.
+// readACMEConfig reads acme.conf, if root wrote one, and notes the account
+// binding beside it. It returns why the file cannot be used, worded for the
+// TLS Certificate page.
 func readACMEConfig(p Paths) (acmeConfig, string) {
 	c := acmeConfig{Directory: production, Staging: staging, Issuer: system.Issuer}
-	file, err := os.Open(filepath.Join(p.ACME, dnsConf))
+	if info, err := os.Lstat(filepath.Join(p.ACME, bindingFile)); err == nil && info.Mode().IsRegular() {
+		c.Binding = filepath.Join(p.ACME, bindingFile)
+	}
+	file, err := os.Open(filepath.Join(p.ACME, acmeConf))
 	if errors.Is(err, os.ErrNotExist) {
-		return c, "Not configured. As root, write " + filepath.Join(p.ACME, dnsConf) + " and " + tsigKey +
-			" beside it, as the operator's guide describes under \"Certificates from Let's Encrypt\"."
+		return c, ""
 	}
 	if err != nil {
-		return c, "Failed to read " + dnsConf + ": " + reason(err)
+		return c, "Failed to read " + acmeConf + ": " + reason(err)
 	}
 	defer file.Close()
 	values := map[string]string{}
@@ -114,15 +127,11 @@ func readACMEConfig(p Paths) (acmeConfig, string) {
 		}
 		key, value, _ := strings.Cut(line, "=")
 		if !slices.Contains(settingsACME, key) {
-			return c, "The file " + dnsConf + " has a line that is none of its settings: " + key + "."
+			return c, "The file " + acmeConf + " has a line that is none of its settings: " + key + "."
 		}
 		values[key] = strings.Trim(strings.TrimSpace(value), `"`)
 	}
-	c.Nameserver, c.Zone = values["NAMESERVER"], strings.TrimSuffix(strings.ToLower(values["ZONE"]), ".")
 	c.Resolvers = strings.Fields(values["RESOLVERS"])
-	if c.Nameserver == "" || c.Zone == "" {
-		return c, "The file " + dnsConf + " must set NAMESERVER and ZONE."
-	}
 	if v := values["DIRECTORY"]; v != "" {
 		c.Directory, c.Staging, c.Issuer = v, v, values["CAA"]
 	}
@@ -131,26 +140,144 @@ func readACMEConfig(p Paths) (acmeConfig, string) {
 	}
 	for _, u := range []string{c.Directory, c.Staging} {
 		if !strings.HasPrefix(u, "https://") || strings.ContainsAny(u, " \"'") {
-			return c, "An ACME directory in " + dnsConf + " is not an https:// address."
+			return c, "An ACME directory in " + acmeConf + " is not an https:// address."
 		}
 	}
 	for key, path := range map[string]*string{"TRUST": &c.Trust, "ROOTS": &c.Roots} {
 		if v := values[key]; v != "" {
-			// Only a file beside dns.conf, which only root can write.
+			// Only a file beside acme.conf, which only root can write.
 			if v != filepath.Base(v) || v == "." || v == ".." {
-				return c, "The file " + dnsConf + " must name " + key + " as a file beside it."
+				return c, "The file " + acmeConf + " must name " + key + " as a file beside it."
 			}
 			*path = filepath.Join(p.ACME, v)
 		}
 	}
-	info, err := os.Lstat(filepath.Join(p.ACME, tsigKey))
-	if err != nil || !info.Mode().IsRegular() {
-		return c, "The TSIG key file " + tsigKey + " is missing."
-	}
-	if info.Mode().Perm()&0o007 != 0 {
-		return c, "Every user can read the TSIG key file " + tsigKey + ". Make it readable by root only (chmod 600)."
-	}
 	return c, ""
+}
+
+// secret reports whether a file in Paths.ACME holds a credential: a DNS
+// provider's variables, a key such as a TSIG key, or the account binding.
+func secret(name string) bool {
+	return strings.HasSuffix(name, providerFile) || strings.HasSuffix(name, ".key")
+}
+
+// secure makes every credential file in Paths.ACME the ACME user's to read
+// and nobody else's, once that user exists. The operator leaves each one
+// readable by root only; one that every user can read is refused, as its
+// secret may already be known. A minute in which all is in place changes
+// nothing.
+func secure(ctx context.Context, p Paths, tools toolset) string {
+	entries, err := os.ReadDir(p.ACME)
+	if err != nil {
+		return ""
+	}
+	group, _ := user.LookupGroup(p.ACMEUser)
+	for _, entry := range entries {
+		path := filepath.Join(p.ACME, entry.Name())
+		info, err := os.Lstat(path)
+		if !secret(entry.Name()) || err != nil {
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			return "The credential file " + entry.Name() + " must be a file, not a link or a folder."
+		}
+		if info.Mode().Perm()&0o007 != 0 {
+			return "Every user can read the credential file " + entry.Name() + ". Make it readable by root only (chmod 600)."
+		}
+		// Without the group's number at hand, a file at 0640 is taken as the
+		// one this step gave to it.
+		if info.Mode().Perm() == 0o640 && (group == nil || fmt.Sprint(info.Sys().(*syscall.Stat_t).Gid) == group.Gid) {
+			continue
+		}
+		if _, err := tools.Run(ctx, "chown", "root:"+p.ACMEUser, path); err != nil {
+			return "Failed to give the credential file " + entry.Name() + " to the group " + p.ACMEUser + ": " + reason(err)
+		}
+		if err := os.Chmod(path, 0o640); err != nil {
+			return "Failed to make the credential file " + entry.Name() + " readable by " + p.ACMEUser + ": " + reason(err)
+		}
+	}
+	return ""
+}
+
+// ready returns why the method chosen cannot be used yet, or nothing: a DNS
+// provider the client does not know, or whose credentials root has not
+// written, or HTTP-01 with port 80 closed. DNS-PERSIST-01 needs nothing of
+// root's.
+func (k *acmeKept) ready(ctx context.Context, p Paths, tools toolset, request system.Request) string {
+	a := request.ACME
+	if a.Method == system.MethodHTTP && request.Web.HTTP == system.HTTPOff {
+		return "Port 80 is closed on the Web Server page. HTTP-01 validation needs it open."
+	}
+	code := a.DNSProvider()
+	if code == "" {
+		return ""
+	}
+	if len(k.Providers) > 0 && !slices.Contains(k.Providers, code) {
+		return k.Client + " has no DNS provider named " + code + "."
+	}
+	if k.Listed != code {
+		out, err := tools.Run(ctx, p.Lego, "dnshelp", "--code", code)
+		k.Variables, k.Listed = nil, code
+		if err == nil {
+			k.Variables = credentials(out)
+		}
+	}
+	file := filepath.Join(p.ACME, code+providerFile)
+	if info, err := os.Lstat(file); err == nil && info.Mode().IsRegular() {
+		return ""
+	}
+	needs := ""
+	if len(k.Variables) > 0 {
+		needs = ": " + strings.Join(k.Variables, ", ")
+	}
+	return "Not configured. As root, write " + file + " with the credentials of lego's " + code + " provider" + needs +
+		", as the operator's guide describes under \"Certificates from Let's Encrypt\"."
+}
+
+// providers returns the DNS provider codes that `lego dnshelp` lists, on
+// one line separated by commas, without the one that needs a terminal. A
+// list that does not look like one is nothing, and the page then takes the
+// code as typed.
+func providers(out string) []string {
+	var codes []string
+	for line := range strings.Lines(out) {
+		var found []string
+		for field := range strings.SplitSeq(line, ",") {
+			if code := strings.TrimSpace(field); system.ProviderCode(code) {
+				found = append(found, code)
+			}
+		}
+		if len(found) > len(codes) {
+			codes = found
+		}
+	}
+	if len(codes) < 10 {
+		return nil
+	}
+	return codes
+}
+
+// credentialLine matches a line of the Credentials section of `lego dnshelp
+// --code`: - "NAME":<tab>description.
+var credentialLine = regexp.MustCompile(`^\s*-\s*"([A-Z][A-Z0-9_]*)":`)
+
+// credentials returns the names of the variables a provider's help lists
+// under Credentials, in its order.
+func credentials(out string) []string {
+	var names []string
+	in := false
+	for line := range strings.Lines(out) {
+		switch m := credentialLine.FindStringSubmatch(line); {
+		case strings.TrimSpace(line) == "Credentials:":
+			in = true
+		case in && m != nil:
+			names = append(names, m[1])
+		case in && len(names) == 0 && strings.TrimSpace(line) == "":
+		case in:
+			return names
+		}
+	}
+	return names
 }
 
 // acme is the step of certificates from Let's Encrypt. It collects what a
@@ -168,14 +295,14 @@ func (st *state) acme(ctx context.Context, p Paths, tools toolset, request syste
 		k.Test, k.Renew = 0, 0
 	}
 	c, why := readACMEConfig(p)
-	k.Ready, k.Zone, k.Nameserver = why, c.Zone, c.Nameserver
+	k.Ready, k.Binding = why, c.Binding != ""
 	if a.Name == "" {
 		// Turned off: the client goes, and the certificate in force stays
 		// until another replaces it.
 		k.Running = running(p)
 		if k.Package && !k.Running {
 			if _, err := tools.Run(ctx, "apk", "del", "--quiet", acmePackage); err == nil {
-				k.Package, k.Client, k.Program = false, "", ""
+				k.Package, k.Client, k.Program, k.Providers, k.Variables, k.Listed = false, "", "", nil, nil, ""
 			}
 		}
 		k.Handled, k.Next, k.Waiting = "", time.Time{}, ""
@@ -184,9 +311,14 @@ func (st *state) acme(ctx context.Context, p Paths, tools toolset, request syste
 	if why != "" {
 		return
 	}
-	if problem := k.client(ctx, p, tools); problem != "" {
-		k.Ready = problem
-		return
+	for _, problem := range []func() string{
+		func() string { return k.client(ctx, p, tools) },
+		func() string { return secure(ctx, p, tools) },
+		func() string { return k.ready(ctx, p, tools, request) },
+	} {
+		if k.Ready = problem(); k.Ready != "" {
+			return
+		}
 	}
 	home, err := os.OpenRoot(p.ACMEHome)
 	if err != nil {
@@ -210,8 +342,9 @@ func (st *state) acme(ctx context.Context, p Paths, tools toolset, request syste
 		if now.Sub(k.Started) < lost {
 			return
 		}
-		k.ended(k.Waiting, system.ACMERun{At: now, Serial: request.Serial, Name: a.Name, Key: a.Key,
-			Problem: "The ACME client ended without reporting a result."}, time.Time{})
+		run := a.For(now, request.Serial)
+		run.Problem = "The ACME client ended without reporting a result."
+		k.ended(k.Waiting, run, time.Time{})
 		k.Waiting = ""
 	}
 	mode := ""
@@ -241,11 +374,11 @@ func running(p Paths) bool {
 	return acme.Running(home)
 }
 
-// client makes sure that the ACME user and its home exist, that the TSIG
-// key is readable by that user and nobody else, and that the client is
-// installed in a version this release knows. Each is done only when it is
-// missing, and the client's version is asked again only when its program
-// changed, so a minute in which all is in place runs no program.
+// client makes sure that the ACME user, its home and the folder of HTTP-01
+// challenge files exist, and that the client is installed in a version this
+// release knows. Each is done only when it is missing, and the client's
+// version and providers are asked again only when its program changed, so a
+// minute in which all is in place runs no program.
 func (k *acmeKept) client(ctx context.Context, p Paths, tools toolset) string {
 	if _, err := os.Stat(p.ACMEHome); err != nil {
 		if _, err := tools.Run(ctx, "id", "-u", p.ACMEUser); err != nil {
@@ -263,16 +396,14 @@ func (k *acmeKept) client(ctx context.Context, p Paths, tools toolset) string {
 			return "Failed to give " + p.ACMEHome + " to " + p.ACMEUser + ": " + reason(err)
 		}
 	}
-	// The operator leaves the key readable by root only, and it becomes the
-	// ACME user's to read once that user exists.
-	group, _ := user.LookupGroup(p.ACMEUser)
-	if info, err := os.Stat(filepath.Join(p.ACME, tsigKey)); err == nil &&
-		(info.Mode().Perm() != 0o640 || group == nil || fmt.Sprint(info.Sys().(*syscall.Stat_t).Gid) != group.Gid) {
-		if _, err := tools.Run(ctx, "chown", "root:"+p.ACMEUser, filepath.Join(p.ACME, tsigKey)); err != nil {
-			return "Failed to give the TSIG key file to the group " + p.ACMEUser + ": " + reason(err)
+	// The ACME user writes challenge files there and Caddy serves them,
+	// outside the home, which nobody else may enter.
+	if _, err := os.Stat(p.Webroot); err != nil {
+		if err := os.MkdirAll(p.Webroot, 0o755); err != nil {
+			return "Failed to create " + p.Webroot + ": " + reason(err)
 		}
-		if err := os.Chmod(filepath.Join(p.ACME, tsigKey), 0o640); err != nil {
-			return "Failed to make the TSIG key file readable by " + p.ACMEUser + ": " + reason(err)
+		if _, err := tools.Run(ctx, "chown", p.ACMEUser+":"+p.ACMEUser, p.Webroot); err != nil {
+			return "Failed to give " + p.Webroot + " to " + p.ACMEUser + ": " + reason(err)
 		}
 	}
 	stamp := stampOf(p.Lego)
@@ -295,6 +426,13 @@ func (k *acmeKept) client(ctx context.Context, p Paths, tools toolset) string {
 	if k.Client == "" {
 		return "The installed ACME client is not lego " + legoMajor + "x, whose command line this release uses."
 	}
+	// The providers of this program, and the variables of the one chosen,
+	// are asked again.
+	out, err = tools.Run(ctx, p.Lego, "dnshelp")
+	k.Providers, k.Listed = nil, ""
+	if err == nil {
+		k.Providers = providers(out)
+	}
 	return ""
 }
 
@@ -312,10 +450,15 @@ func stampOf(path string) string {
 func (k *acmeKept) start(p Paths, tools toolset, mode string, request system.Request, c acmeConfig, now time.Time) {
 	a := request.ACME
 	job := acme.Job{Mode: mode, Serial: request.Serial, Name: a.Name, Contact: a.Contact, Terms: a.Terms, Key: a.Key,
-		Directory: c.Directory, Trust: c.Trust, Nameserver: c.Nameserver, Zone: c.Zone, TSIG: filepath.Join(p.ACME, tsigKey),
+		Method: a.Method, Provider: a.Provider, Directory: c.Directory, Trust: c.Trust, Binding: c.Binding,
 		Resolvers: c.Resolvers, Issuer: c.Issuer}
 	if mode == acme.ModeTest {
 		job.Directory = c.Staging
+	}
+	if code := a.DNSProvider(); code != "" {
+		job.Credentials = filepath.Join(p.ACME, code+providerFile)
+	} else if a.Method == system.MethodHTTP {
+		job.Webroot = p.Webroot
 	}
 	text, err := json.MarshalIndent(job, "", "\t")
 	if err == nil {
@@ -325,8 +468,9 @@ func (k *acmeKept) start(p Paths, tools toolset, mode string, request system.Req
 		err = tools.Start("su", "-s", "/bin/sh", p.ACMEUser, "-c", "exec "+p.Binary+" acme")
 	}
 	if err != nil {
-		k.ended(mode, system.ACMERun{At: now, Serial: request.Serial, Name: a.Name, Key: a.Key,
-			Problem: "Failed to start the ACME client: " + reason(err)}, time.Time{})
+		run := a.For(now, request.Serial)
+		run.Problem = "Failed to start the ACME client: " + reason(err)
+		k.ended(mode, run, time.Time{})
 		return
 	}
 	k.Waiting, k.Started, k.Running = mode, now, true

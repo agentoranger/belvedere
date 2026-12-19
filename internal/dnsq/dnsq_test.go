@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -269,8 +270,11 @@ func TestQueryParsesEachRecordType(t *testing.T) {
 		key("example.com", TypeNS):  {answer: []rr{ns("example.com", "ns1.example.net"), ns("example.com", "NS2.Example.Net")}},
 		key("example.com", TypeSOA): {answer: []rr{soa("example.com", "ns1.example.net", "hostmaster.example.com", 2026121901, 300)}},
 		key("example.com", TypeCAA): {answer: []rr{caa("example.com", 0, "ISSUE", "letsencrypt.org"), caa("example.com", 128, "iodef", "mailto:security@example.com")}},
+		key("example.com", TypeA):   {answer: []rr{address("example.com")}},
+		key("example.com", TypeAAAA): {answer: []rr{{name: "example.com", typ: TypeAAAA,
+			data: []byte{0x20, 0x01, 0x0d, 0xb8, 15: 1}}}},
 		key("example.com", TypeTXT): {answer: []rr{
-			address("example.com"),
+			{name: "example.com", typ: 99, data: []byte{2, 'n', 'o'}},
 			{name: "example.com", typ: TypeTXT, class: 3, data: []byte{2, 'c', 'h'}},
 			txt("example.com", "v=spf1", " -all"),
 			txt("example.com"),
@@ -294,7 +298,10 @@ func TestQueryParsesEachRecordType(t *testing.T) {
 			{Name: "example.com", Type: TypeCAA, CAA: CAARecord{Tag: "issue", Value: "letsencrypt.org"}},
 			{Name: "example.com", Type: TypeCAA, CAA: CAARecord{Flags: 128, Tag: "iodef", Value: "mailto:security@example.com"}},
 		}},
-		// The address record and the record of another class are skipped.
+		{"example.com", TypeA, []Record{{Name: "example.com", Type: TypeA, Address: netip.MustParseAddr("192.0.2.1")}}},
+		{"example.com", TypeAAAA, []Record{{Name: "example.com", Type: TypeAAAA, Address: netip.MustParseAddr("2001:db8::1")}}},
+		// The record of a type the package does not read and the record of
+		// another class are skipped.
 		{"example.com", TypeTXT, []Record{
 			{Name: "example.com", Type: TypeTXT, TXT: []string{"v=spf1", " -all"}},
 			{Name: "example.com", Type: TypeTXT},
@@ -515,6 +522,9 @@ func TestMalformedRecordsAreErrors(t *testing.T) {
 		{"an SOA record cut short", rr{typ: TypeSOA, data: slices.Concat(wire("a"), wire("b"), []byte{0, 0, 0, 1})}, errShort.Error()},
 		{"a TXT string that runs past its data", rr{typ: TypeTXT, data: []byte{5, 'a'}}, errShort.Error()},
 		{"a CNAME record with bytes left over", rr{typ: TypeCNAME, data: append(wire("a.example"), 0)}, "longer than its fields"},
+		{"an A record of 16 bytes", rr{typ: TypeA, data: make([]byte, 16)}, "wrong length"},
+		{"an AAAA record of 4 bytes", rr{typ: TypeAAAA, data: []byte{192, 0, 2, 1}}, "wrong length"},
+		{"an A record of 3 bytes", rr{typ: TypeA, data: []byte{192, 0, 2}}, "wrong length"},
 		{"a label of an unknown type", rr{typ: TypeCNAME, data: []byte{0x40, 0}}, "unknown label type"},
 		{"a pointer that points forward", rr{typ: TypeNS, data: []byte{0xC0, 0xFF}}, "does not point back"},
 		{"a pointer cut short", rr{typ: TypeNS, data: []byte{0xC0}}, errShort.Error()},
@@ -614,6 +624,29 @@ func TestCNAMEReturnsTheTargetOrNothing(t *testing.T) {
 	}
 	if got, err := CNAME(t.Context(), servers, "none.example.com"); got != "" || err != nil {
 		t.Errorf("no alias: got %q and %v", got, err)
+	}
+}
+
+// Addresses follows an alias and gathers both families; a name with none
+// is an empty list, not an error.
+func TestAddressesFollowAliasesAndBothFamilies(t *testing.T) {
+	t.Parallel()
+	v6 := rr{name: "web.example.net", typ: TypeAAAA, data: []byte{0x20, 0x01, 0x0d, 0xb8, 15: 2}}
+	f := &fake{zone: map[string]reply{
+		key("www.example.com", TypeA):    {answer: []rr{cname("www.example.com", "web.example.net"), address("web.example.net")}},
+		key("www.example.com", TypeAAAA): {answer: []rr{cname("www.example.com", "web.example.net"), v6}},
+	}}
+	servers := []string{f.start(t)}
+	got, err := Addresses(t.Context(), servers, "www.example.com")
+	want := []netip.Addr{netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("2001:db8::2")}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("an alias with both families: got %v and %v, want %v", got, err, want)
+	}
+	if got, err := Addresses(t.Context(), servers, "none.example.com"); len(got) != 0 || err != nil {
+		t.Errorf("a name without addresses: got %v and %v", got, err)
+	}
+	if _, err := Addresses(t.Context(), servers, "bad name"); err == nil {
+		t.Error("a name that is not one was asked about")
 	}
 }
 

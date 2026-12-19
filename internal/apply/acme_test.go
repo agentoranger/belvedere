@@ -91,8 +91,29 @@ func (ca *testCA) issue(t *testing.T, key crypto.Signer, names ...string) (certi
 	return certificate, keyPEM
 }
 
-// acmeBox is a box whose root provisioned the DNS-01 challenge, with a CA
-// whose root only ROOTS trusts.
+// The ACME user's files in Paths.ACME: the credentials of lego's RFC 2136
+// provider and its TSIG key.
+const (
+	updateEnv = "dnsupdate" + providerFile
+	tsigKey   = "tsig.key"
+)
+
+// legoHelp answers `lego dnshelp` as lego 5 does: every provider's code on
+// one line, or a provider's variables.
+func legoHelp(args []string) string {
+	if len(args) == 0 {
+		return "Credentials for DNS providers must be passed through environment variables.\n\n" +
+			"Supported DNS providers:\n  acme-dns, alidns, cloudflare, digitalocean, dnsupdate, exec, gandi, godaddy, " +
+			"httpreq, manual, ovh, route53\n\nMore information: https://go-acme.github.io/lego/dns\n"
+	}
+	variables := map[string]string{"dnsupdate": `  - "DNSUPDATE_NAMESERVER":	Network address in the form "host" or "host:port"`,
+		"cloudflare": "  - \"CF_API_EMAIL\":\tAccount email\n  - \"CF_API_KEY\":\tAPI key"}[args[len(args)-1]]
+	return "Configuration for " + args[len(args)-1] + ".\n\nCredentials:\n" + variables +
+		"\n\nAdditional Configuration:\n  - \"DNSUPDATE_TSIG_FILE\":\tPath to a key file\n"
+}
+
+// acmeBox is a box whose root provisioned the DNS-01 challenge through lego's
+// RFC 2136 provider, with a CA whose root only ROOTS trusts.
 func acmeBox(t *testing.T) (*box, *testCA) {
 	t.Helper()
 	b := newBox(t)
@@ -109,15 +130,24 @@ func acmeBox(t *testing.T) (*box, *testCA) {
 	}
 	b.paths.ACME, b.paths.ACMEHome, b.paths.ACMEUser = filepath.Join(folder, "etc", "acme"), filepath.Join(folder, "acme"), group.Name
 	b.paths.Lego, b.paths.Binary = filepath.Join(folder, "bin", "lego"), "/usr/local/bin/visitor"
+	b.paths.Webroot = filepath.Join(folder, "acme-http")
 	ca := newCA(t, "Test Intermediate")
-	b.write(filepath.Join(b.paths.ACME, dnsConf), "# The lab's CA\nNAMESERVER=192.0.2.53:53\nZONE=acme.example.net.\n"+
+	b.write(filepath.Join(b.paths.ACME, acmeConf), "# The lab's CA\n"+
 		"DIRECTORY=https://ca.example.net/dir\nSTAGING=https://ca.example.net/staging\nROOTS=roots.pem\nRESOLVERS=192.0.2.53:53\n")
 	b.write(filepath.Join(b.paths.ACME, "roots.pem"), string(ca.rootPEM))
-	b.write(filepath.Join(b.paths.ACME, tsigKey), "key \"acme\" { algorithm hmac-sha256; secret \"c2VjcmV0\"; };\n")
-	if err := os.Chmod(filepath.Join(b.paths.ACME, tsigKey), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	b.secret(updateEnv, "DNSUPDATE_NAMESERVER=192.0.2.53\nDNSUPDATE_TSIG_FILE="+filepath.Join(b.paths.ACME, tsigKey)+"\n")
+	b.secret(tsigKey, "key \"acme\" { algorithm hmac-sha256; secret \"c2VjcmV0\"; };\n")
 	return b, ca
+}
+
+// secret writes a credential file as the operator does: readable by root
+// only.
+func (b *box) secret(name, text string) {
+	b.t.Helper()
+	b.write(filepath.Join(b.paths.ACME, name), text)
+	if err := os.Chmod(filepath.Join(b.paths.ACME, name), 0o600); err != nil {
+		b.t.Fatal(err)
+	}
 }
 
 // finish writes what a run writes: its result and, for a production run that
@@ -168,22 +198,29 @@ func TestACMETestsThenOrdersAndInstallsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	ran := b.run(noon.Add(time.Minute))
-	for _, want := range []string{"apk add --quiet lego", "chown root:" + b.paths.ACMEUser + " " + filepath.Join(b.paths.ACME, tsigKey),
+	for _, want := range []string{"apk add --quiet lego", b.paths.Lego + " dnshelp\n", b.paths.Lego + " dnshelp --code dnsupdate",
+		"chown " + b.paths.ACMEUser + ":" + b.paths.ACMEUser + " " + b.paths.Webroot,
+		"chown root:" + b.paths.ACMEUser + " " + filepath.Join(b.paths.ACME, tsigKey),
+		"chown root:" + b.paths.ACMEUser + " " + filepath.Join(b.paths.ACME, updateEnv),
 		startedRun + b.paths.ACMEUser + " -c exec /usr/local/bin/visitor acme"} {
 		if !strings.Contains(ran, want) {
 			t.Errorf("the first test ran %q, want %q", ran, want)
 		}
 	}
-	if info, err := os.Stat(filepath.Join(b.paths.ACME, tsigKey)); err != nil || info.Mode().Perm() != 0o640 {
-		t.Error("the TSIG key is not readable by the ACME user's group")
+	for _, name := range []string{tsigKey, updateEnv} {
+		if info, err := os.Stat(filepath.Join(b.paths.ACME, name)); err != nil || info.Mode().Perm() != 0o640 {
+			t.Errorf("%s is not readable by the ACME user's group", name)
+		}
 	}
 	j := b.job()
-	if j.Mode != acme.ModeTest || j.Directory != "https://ca.example.net/staging" || j.Name != acmeName || j.Zone != "acme.example.net" ||
-		j.TSIG != filepath.Join(b.paths.ACME, tsigKey) || strings.Contains(b.read(filepath.Join(b.paths.Web, filepath.Base(acme.JobFile))), "c2VjcmV0") {
+	if j.Mode != acme.ModeTest || j.Directory != "https://ca.example.net/staging" || j.Name != acmeName || j.Method != "" ||
+		j.Provider != "" || j.Credentials != filepath.Join(b.paths.ACME, updateEnv) || j.Webroot != "" || j.Binding != "" ||
+		strings.Contains(b.read(filepath.Join(b.paths.Web, filepath.Base(acme.JobFile))), "c2VjcmV0") {
 		t.Errorf("the test's job %+v", j)
 	}
 	status := b.desk.Status().ACME
-	if !status.Running || status.Client != "lego 5.5.2" || status.Zone != "acme.example.net" {
+	if !status.Running || status.Client != "lego 5.5.2" || len(status.Providers) != 11 ||
+		strings.Join(status.Variables, " ") != "DNSUPDATE_NAMESERVER" || status.Binding {
 		t.Errorf("status while the test runs: %+v", status)
 	}
 
@@ -373,47 +410,137 @@ func TestACMETurnedOffRemovesTheClient(t *testing.T) {
 func TestACMEConfiguration(t *testing.T) {
 	t.Parallel()
 	b, _ := acmeBox(t)
-	conf := filepath.Join(b.paths.ACME, dnsConf)
+	conf := filepath.Join(b.paths.ACME, acmeConf)
 	for text, want := range map[string]string{
-		"NAMESERVER=192.0.2.53\nZONE=acme.example.net\n":                 "",
-		"NAMESERVER=192.0.2.53\n":                                        "must set NAMESERVER and ZONE",
-		"NAMESERVER=192.0.2.53\nZONE=z.example.net\nPLUGIN=x\n":          "none of its settings: PLUGIN",
-		"NAMESERVER=a\nZONE=z.example.net\nDIRECTORY=http://ca/dir\n":    "not an https:// address",
-		"NAMESERVER=a\nZONE=z.example.net\nTRUST=/etc/ssl/cert.pem\n":    "must name TRUST as a file beside it",
-		"NAMESERVER=a\nZONE=z.example.net\nROOTS=..\n":                   "must name ROOTS as a file beside it",
-		"NAMESERVER=a\nZONE=z.example.net\nDIRECTORY=\"https://ca/d\"\n": "",
+		"":                                  "",
+		"# nothing\n":                       "",
+		"PLUGIN=x\n":                        "none of its settings: PLUGIN",
+		"DIRECTORY=http://ca/dir\n":         "not an https:// address",
+		"STAGING=https://ca/a b\n":          "not an https:// address",
+		"TRUST=/etc/ssl/cert.pem\n":         "must name TRUST as a file beside it",
+		"ROOTS=..\n":                        "must name ROOTS as a file beside it",
+		"DIRECTORY=\"https://ca/d\"\n":      "",
+		"RESOLVERS=192.0.2.53 192.0.2.54\n": "",
 	} {
 		b.write(conf, text)
 		if _, why := readACMEConfig(b.paths); !strings.Contains(why, want) || (want == "") != (why == "") {
 			t.Errorf("%q: %q, want %q", text, why, want)
 		}
 	}
-	b.write(conf, "NAMESERVER=a\nZONE=z.example.net\nDIRECTORY=\"https://ca/d\"\n")
+	b.write(conf, "DIRECTORY=\"https://ca/d\"\nRESOLVERS=192.0.2.53 192.0.2.54\n")
 	c, _ := readACMEConfig(b.paths)
-	if c.Directory != "https://ca/d" || c.Staging != c.Directory || c.Issuer != "" {
+	if c.Directory != "https://ca/d" || c.Staging != c.Directory || c.Issuer != "" || len(c.Resolvers) != 2 || c.Binding != "" {
 		t.Errorf("a CA of its own: %+v", c)
 	}
-	b.write(conf, "NAMESERVER=a\nZONE=z.example.net\n")
-	if c, _ := readACMEConfig(b.paths); c.Directory != production || c.Staging != staging || c.Issuer != system.Issuer {
-		t.Errorf("Let's Encrypt: %+v", c)
-	}
-	_ = os.Chmod(filepath.Join(b.paths.ACME, tsigKey), 0o644)
-	if _, why := readACMEConfig(b.paths); !strings.Contains(why, "Every user can read the TSIG key file") {
-		t.Errorf("a readable key: %q", why)
-	}
-	_ = os.Remove(filepath.Join(b.paths.ACME, tsigKey))
-	if _, why := readACMEConfig(b.paths); !strings.Contains(why, "is missing") {
-		t.Errorf("no key: %q", why)
-	}
+	// Without the file, Let's Encrypt with the system's resolvers; an
+	// account binding is noted beside it.
 	_ = os.Remove(conf)
-	if _, why := readACMEConfig(b.paths); !strings.HasPrefix(why, "Not configured.") {
-		t.Errorf("no file: %q", why)
+	b.secret(bindingFile, "KID=kid\nHMAC=aG1hYw\n")
+	if c, why := readACMEConfig(b.paths); why != "" || c.Directory != production || c.Staging != staging || c.Issuer != system.Issuer ||
+		c.Binding != filepath.Join(b.paths.ACME, bindingFile) {
+		t.Errorf("Let's Encrypt: %+v, %q", c, why)
 	}
-	// A kiosk without the configuration starts nothing, whatever is asked.
+	// A kiosk whose configuration cannot be used starts nothing, whatever
+	// is asked.
+	b.write(conf, "PLUGIN=x\n")
 	b.acme(system.ACME{On: true, Name: acmeName, Terms: "https://ca.example.net/terms"})
 	_ = b.desk.TestACME()
-	if ran := b.run(noon); ran != "" {
-		t.Errorf("without the configuration, the run ran %q", ran)
+	if ran := b.run(noon); ran != "" || !strings.Contains(b.desk.Status().ACME.Ready, "PLUGIN") {
+		t.Errorf("with a configuration that cannot be used, the run ran %q", ran)
+	}
+}
+
+// Each validation method needs what root provides for it, and the page is
+// told what is missing: a DNS provider's credentials, readable by root
+// alone until the job makes them the ACME user's; a provider lego has; port
+// 80 for HTTP-01. Each job names only what its method uses.
+func TestACMEMethodsNeedTheirOwnSetup(t *testing.T) {
+	t.Parallel()
+	b, _ := acmeBox(t)
+	at := noon
+	// step saves the choices, asks for a test, and runs the job; a run
+	// started before is lost by then.
+	step := func(a system.ACME) (string, string) {
+		t.Helper()
+		a.Name = acmeName
+		b.acme(a)
+		_ = b.desk.TestACME()
+		at = at.Add(3 * time.Minute)
+		return b.run(at), b.desk.Status().ACME.Ready
+	}
+	if ran, ready := step(system.ACME{}); ready != "" || !strings.Contains(ran, startedRun) {
+		t.Fatalf("the RFC 2136 provider: %q, %q", ran, ready)
+	}
+
+	_ = os.Chmod(filepath.Join(b.paths.ACME, updateEnv), 0o644)
+	if ran, ready := step(system.ACME{}); strings.Contains(ran, startedRun) ||
+		ready != "Every user can read the credential file "+updateEnv+". Make it readable by root only (chmod 600)." {
+		t.Errorf("a credential file every user can read: %q, %q", ran, ready)
+	}
+	_ = os.Remove(filepath.Join(b.paths.ACME, updateEnv))
+	if err := os.Symlink(filepath.Join(b.paths.ACME, tsigKey), filepath.Join(b.paths.ACME, updateEnv)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ready := step(system.ACME{}); !strings.Contains(ready, "must be a file, not a link") {
+		t.Errorf("a link for a credential file: %q", ready)
+	}
+	_ = os.Remove(filepath.Join(b.paths.ACME, updateEnv))
+	if _, ready := step(system.ACME{}); ready != "Not configured. As root, write "+filepath.Join(b.paths.ACME, updateEnv)+
+		" with the credentials of lego's dnsupdate provider: DNSUPDATE_NAMESERVER, as the operator's guide describes"+
+		" under \"Certificates from Let's Encrypt\"." {
+		t.Errorf("no credentials: %q", ready)
+	}
+
+	if _, ready := step(system.ACME{Provider: "nosuch"}); ready != "lego 5.5.2 has no DNS provider named nosuch." {
+		t.Errorf("an unknown provider: %q", ready)
+	}
+	if _, ready := step(system.ACME{Provider: "cloudflare"}); !strings.Contains(ready, "cloudflare provider: CF_API_EMAIL, CF_API_KEY,") {
+		t.Errorf("a provider without its file: %q", ready)
+	}
+	b.secret("cloudflare"+providerFile, "CF_DNS_API_TOKEN=token\n")
+	if ran, ready := step(system.ACME{Provider: "cloudflare"}); ready != "" || !strings.Contains(ran, startedRun) ||
+		b.job().Provider != "cloudflare" || b.job().Credentials != filepath.Join(b.paths.ACME, "cloudflare"+providerFile) {
+		t.Errorf("a provider of an API: %q, %q, %+v", ran, ready, b.job())
+	}
+
+	b.secret(bindingFile, "KID=kid\nHMAC=aG1hYw\n")
+	if ran, ready := step(system.ACME{Method: system.MethodHTTP}); ready != "" || !strings.Contains(ran, startedRun) ||
+		b.job().Webroot != b.paths.Webroot || b.job().Credentials != "" || b.job().Binding != filepath.Join(b.paths.ACME, bindingFile) ||
+		!b.desk.Status().ACME.Binding {
+		t.Errorf("HTTP-01: %q, %q, %+v", ran, ready, b.job())
+	}
+	if ran, ready := step(system.ACME{Method: system.MethodPersist}); ready != "" || !strings.Contains(ran, startedRun) ||
+		b.job().Method != system.MethodPersist || b.job().Credentials != "" || b.job().Webroot != "" {
+		t.Errorf("DNS-PERSIST-01: %q, %q, %+v", ran, ready, b.job())
+	}
+	web := b.desk.Request().Web
+	web.HTTP = system.HTTPOff
+	if err := b.desk.SaveWeb(web); err != nil {
+		t.Fatal(err)
+	}
+	if ran, ready := step(system.ACME{Method: system.MethodHTTP}); strings.Contains(ran, startedRun) ||
+		ready != "Port 80 is closed on the Web Server page. HTTP-01 validation needs it open." {
+		t.Errorf("HTTP-01 with port 80 closed: %q, %q", ran, ready)
+	}
+}
+
+// What lego's help says is read for the providers' codes and a provider's
+// variables; anything else reads as nothing.
+func TestLegoHelpIsRead(t *testing.T) {
+	t.Parallel()
+	if codes := providers(legoHelp(nil)); len(codes) != 11 || codes[0] != "acme-dns" || strings.Contains(strings.Join(codes, " "), "manual") {
+		t.Errorf("the providers: %q", codes)
+	}
+	for _, text := range []string{"", "a, b, c\n", "error: unknown command\n"} {
+		if codes := providers(text); codes != nil {
+			t.Errorf("%q gave providers %q", text, codes)
+		}
+	}
+	if names := credentials(legoHelp([]string{"--code", "cloudflare"})); strings.Join(names, " ") != "CF_API_EMAIL CF_API_KEY" {
+		t.Errorf("the credentials: %q", names)
+	}
+	if names := credentials("Credentials:\n\nAdditional Configuration:\n  - \"X\":\tx\n"); names != nil {
+		t.Errorf("a provider without credentials: %q", names)
 	}
 }
 

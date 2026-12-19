@@ -25,24 +25,33 @@
 <section class="card">
 <h2>Let's Encrypt</h2>
 {{with .ACME}}
-<p class="note">Issues and renews a publicly trusted certificate for one hostname, validated through DNS.</p>
-<p class="note">The kiosk opens no port for this: it only makes outbound connections.</p>
+<p class="note">Issues and renews a publicly trusted certificate for one hostname.</p>
 {{if .State.Ready}}<p class="{{if .Name}}problem{{else}}note{{end}}">{{.State.Ready}}</p>{{end}}
 <dl>
   <dt>Status</dt><dd>{{if .On}}On{{if .Paused}}, automatic renewal paused{{end}}{{else if .Name}}Off{{else}}Not set up{{end}}{{if .State.Running}}. A run is in progress.{{end}}</dd>
   {{if .Source}}<dt>Source</dt><dd>The active certificate is from Let's Encrypt, installed {{.Installed}}.</dd>{{end}}
-  {{with .State.Zone}}<dt>DNS Record</dt><dd><code id="delegation">_acme-challenge.{{or $.ACME.Name "HOSTNAME"}} CNAME {{or $.ACME.Name "HOSTNAME"}}.{{.}}</code> {{template "copy" "delegation"}}</dd>{{end}}
+  {{with .Record}}<dt>DNS Record</dt><dd><code id="record">{{.}}</code> {{template "copy" "record"}}</dd>{{end}}
   {{if and .On .Next}}<dt>Next Attempt</dt><dd>{{.Next}}{{if .Paused}} (paused){{end}}</dd>{{end}}
   {{with .Succeeded}}<dt>Last Success</dt><dd>{{.}}</dd>{{end}}
   {{with .Ordered}}{{if .Problem}}<dt>Last Failure</dt><dd>{{.When}}: {{.Problem}}</dd>{{end}}{{end}}
   {{with .State.Uninstalled}}<dt>Not Installed</dt><dd class="problem">{{.}}</dd>{{end}}
   {{with .Tested}}<dt>Last Test</dt><dd>{{.When}}: {{if .Problem}}failed{{else}}passed{{end}}</dd>{{end}}
   {{with .State.Client}}<dt>ACME Client</dt><dd>{{.}}</dd>{{end}}
+  {{if .State.Binding}}<dt>Account Binding</dt><dd>Configured</dd>{{end}}
 </dl>
 {{with .Tested}}<ol class="steps">{{range .Steps}}<li>{{.Name}}: {{if .Problem}}<span class="problem">{{.Problem}}</span>{{else}}passed{{end}}</li>{{end}}</ol>{{end}}
 <form method="post" action="/admin/certificate/acme" class="stack wide">
   <label>Hostname <input name="name" value="{{.Name}}" maxlength="253" autocomplete="off" spellcheck="false" placeholder="kiosk.example.com"></label>
   <label>Contact email (optional) <input type="email" name="contact" value="{{.Contact}}" maxlength="254" autocomplete="off"></label>
+  <fieldset>
+    <legend>Validation</legend>
+    <label class="choice"><input type="radio" name="method" value="" {{if not .Method}}checked{{end}}> DNS (DNS-01) <small>Through a DNS provider. No inbound port.</small></label>
+    <label class="choice"><input type="radio" name="method" value="http" {{if eq .Method "http"}}checked{{end}}> HTTP (HTTP-01) <small>Port 80 reachable from the internet.</small></label>
+    <label class="choice"><input type="radio" name="method" value="persist" {{if eq .Method "persist"}}checked{{end}}> Persistent DNS record (DNS-PERSIST-01) <small>Preview.</small></label>
+  </fieldset>
+  <label>DNS provider (DNS-01) <select name="provider"{{if not .State.Providers}} aria-describedby="provider-hint"{{end}}>{{range .Providers}}<option{{if eq . $.ACME.Code}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+  {{if not .State.Providers}}<p class="note" id="provider-hint">Every provider of the ACME client is listed once a hostname is saved.</p>{{end}}
+  {{if eq .Method "persist"}}<p class="note">DNS-PERSIST-01 is a draft that Let's Encrypt does not yet offer in production.</p>{{end}}
   <fieldset>
     <legend>Private Key</legend>
     <label class="choice"><input type="radio" name="key" value="" {{if not .Key}}checked{{end}}> ECDSA P-256 <small>Recommended.</small></label>

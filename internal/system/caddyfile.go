@@ -12,6 +12,9 @@ const (
 	CertificateFile = "/etc/visitor/tls/cert.pem"
 	KeyFile         = "/etc/visitor/tls/key.pem"
 	Socket          = "/run/visitor/visitor.sock"
+	// Webroot is the folder of the ACME client's HTTP-01 challenge files,
+	// which port 80 serves under /.well-known/acme-challenge/.
+	Webroot = "/var/lib/visitor-acme-http"
 )
 
 // Caddyfile returns the web server's complete configuration for these
@@ -110,7 +113,22 @@ https:// {
 		// does not listen on port 80 at all.
 		b.WriteString("\n# A choice: nothing listens on port 80.\n")
 	} else {
-		b.WriteString("\nhttp:// {\n\tredir https://{host}{uri} permanent\n}\n")
+		// The challenge files are served whatever the method, so that a
+		// change of method never restarts the web server; without HTTP-01 the
+		// folder is empty and the path answers 404.
+		b.WriteString(`
+http:// {
+	# HTTP-01 validation of certificates from Let's Encrypt. Every other
+	# request is redirected to HTTPS.
+	handle /.well-known/acme-challenge/* {
+		root * ` + Webroot + `
+		file_server
+	}
+	handle {
+		redir https://{host}{uri} permanent
+	}
+}
+`)
 	}
 	return b.String()
 }

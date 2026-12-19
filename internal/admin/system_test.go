@@ -978,21 +978,33 @@ func TestLetsEncryptCard(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 	page := func() string { return f.request("GET", "/admin/certificate", session, nil).Body.String() }
-	f.rootStatus(system.Status{ACME: system.ACMEState{Ready: "Not configured. As root, write /etc/visitor/acme/dns.conf"}})
-	if body := page(); !strings.Contains(body, "Not configured. As root, write /etc/visitor/acme/dns.conf") || !strings.Contains(body, "<dd>Not set up</dd>") ||
-		strings.Contains(body, `value="renew"`) || strings.Count(body, `class="problem"`) != 1 {
+	f.rootStatus(system.Status{ACME: system.ACMEState{Ready: "Not configured. As root, write /etc/visitor/acme/dnsupdate.env"}})
+	if body := page(); !strings.Contains(body, "Not configured. As root, write /etc/visitor/acme/dnsupdate.env") || !strings.Contains(body, "<dd>Not set up</dd>") ||
+		strings.Contains(body, `value="renew"`) || strings.Count(body, `class="problem"`) != 1 ||
+		!strings.Contains(body, "<option selected>dnsupdate</option>") || !strings.Contains(body, "Every provider of the ACME client is listed") {
 		// The one is the layout's empty notice: a feature nobody turned on is
 		// no problem.
 		t.Error("an unconfigured kiosk's card")
 	}
+	for value, want := range map[[2]string]string{{"smtp", ""}: "Unknown validation method.", {"", "Not A Code"}: "Unknown DNS provider."} {
+		form := url.Values{"do": {"test"}, "name": {"kiosk.example.com"}, "method": {value[0]}, "provider": {value[1]}}
+		if w := f.request("POST", "/admin/certificate/acme", session, form); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) {
+			t.Errorf("the method %q and provider %q: %d, want 400 with %q", value[0], value[1], w.Code, want)
+		}
+	}
 	terms := "https://ca.example.net/terms.pdf"
-	form := url.Values{"do": {"test"}, "name": {"Kiosk.Example.com"}, "contact": {"it@example.com"}, "key": {"rsa"}}
+	form := url.Values{"do": {"test"}, "name": {"Kiosk.Example.com"}, "contact": {"it@example.com"}, "key": {"rsa"},
+		"method": {system.MethodPersist}, "provider": {"cloudflare"}}
 	if w := f.request("POST", "/admin/certificate/acme", session, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully saved the settings. The test starts") {
 		t.Fatalf("save and test: %d %s", w.Code, w.Body)
 	}
 	a := f.system.Request().ACME
-	if a.Name != "kiosk.example.com" || a.Contact != "it@example.com" || a.Key != system.KeyRSA || a.Test != f.system.Request().Serial || a.On || a.Terms != "" {
+	if a.Name != "kiosk.example.com" || a.Contact != "it@example.com" || a.Key != system.KeyRSA || a.Test != f.system.Request().Serial || a.On || a.Terms != "" ||
+		a.Method != system.MethodPersist || a.Provider != "" {
 		t.Errorf("saved %+v", a)
+	}
+	if body := page(); !strings.Contains(body, "DNS-PERSIST-01 is a draft") || !strings.Contains(body, `value="persist" checked`) {
+		t.Error("the card does not show DNS-PERSIST-01 chosen, as a preview")
 	}
 	if !strings.Contains(f.logs.String(), `"changed":"lets encrypt test"`) || strings.Contains(f.logs.String(), "it@example.com") {
 		t.Error("the log does not record the test, or names the contact")
@@ -1000,15 +1012,22 @@ func TestLetsEncryptCard(t *testing.T) {
 
 	// The test reached the CA, which named its agreement.
 	at := f.now.Add(-time.Hour)
-	f.rootStatus(system.Status{ACME: system.ACMEState{Zone: "acme.example.net", Client: "lego 5.5.2", Terms: terms,
-		Tested: &system.ACMERun{At: at, Name: a.Name, Key: a.Key, Steps: []system.Step{{Name: "Delegation"}, {Name: "Certificate authority",
-			Problem: "Read it, and accept it on the TLS Certificate page."}}, Problem: "Read it, and accept it on the TLS Certificate page."}}})
+	f.rootStatus(system.Status{ACME: system.ACMEState{Client: "lego 5.5.2", Terms: terms, Providers: []string{"cloudflare", "dnsupdate", "route53"},
+		Binding: true, Tested: &system.ACMERun{At: at, Name: a.Name, Key: a.Key, Method: a.Method,
+			Record:  `_validation-persist.kiosk.example.com TXT "letsencrypt.org; accounturi=https://ca.example.net/acct/1"`,
+			Steps:   []system.Step{{Name: "Hostname"}, {Name: "Certificate authority", Problem: "Read it, and accept it on the TLS Certificate page."}},
+			Problem: "Read it, and accept it on the TLS Certificate page."}}})
 	body := page()
-	for _, want := range []string{`_acme-challenge.kiosk.example.com CNAME kiosk.example.com.acme.example.net`, `name="terms" value="` + terms + `" >`,
-		"<li>Delegation: passed</li>", "Certificate authority: <span class=\"problem\">Read it", "<dd>lego 5.5.2</dd>", `value="rsa" checked`} {
+	for _, want := range []string{`<code id="record">_validation-persist.kiosk.example.com TXT &#34;letsencrypt.org; accounturi=`,
+		`name="terms" value="` + terms + `" >`, "<li>Hostname: passed</li>", "Certificate authority: <span class=\"problem\">Read it",
+		"<dd>lego 5.5.2</dd>", `value="rsa" checked`, "<option>cloudflare</option><option selected>dnsupdate</option><option>route53</option>",
+		"<dt>Account Binding</dt><dd>Configured</dd>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the card lacks %q", want)
 		}
+	}
+	if strings.Contains(body, "Every provider of the ACME client is listed") {
+		t.Error("the card says the providers are not known yet")
 	}
 	for terms, want := range map[string]string{"https://ca.example.net/old.pdf": "the subscriber agreement changed", "": "Accept the subscriber agreement first."} {
 		form := url.Values{"do": {"on"}, "name": {"kiosk.example.com"}, "terms": {terms}}
@@ -1028,7 +1047,7 @@ func TestLetsEncryptCard(t *testing.T) {
 	}
 	f.rootAnswers("", served)
 	request := f.system.Request()
-	f.rootStatus(system.Status{ACME: system.ACMEState{Zone: "acme.example.net", Terms: terms, Installed: at, Succeeded: at, Next: f.now.Add(23 * time.Hour),
+	f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms, Installed: at, Succeeded: at, Next: f.now.Add(23 * time.Hour),
 		Certificate: certs.Describe(served.Leaf, nil).Fingerprint, Uninstalled: "The issued certificate is not for kiosk.example.com alone."}})
 	body = page()
 	for _, want := range []string{"The active certificate is from Let's Encrypt, installed", "<dt>Next Attempt</dt>",

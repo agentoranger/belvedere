@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"cmp"
 	"net/http"
 	"strings"
 
@@ -28,6 +29,13 @@ type acmeCard struct {
 	Accepted bool
 	// Link is the agreement's address when a browser can open it.
 	Link string
+	// Code is the DNS provider chosen, or the default one, and Providers
+	// those the form offers: the client's, or that one until they are known.
+	Code      string
+	Providers []string
+	// Record is the DNS-PERSIST-01 record the last run asked to be
+	// published, while that run's problem stands.
+	Record string
 }
 
 // acmeRun is a run's report with its time.
@@ -45,10 +53,26 @@ func (h *Handler) acmeCard(state system.State, served *certs.Info) acmeCard {
 	if strings.HasPrefix(s.Terms, "https://") {
 		card.Link = s.Terms
 	}
+	card.Code, card.Providers = cmp.Or(card.Provider, system.DefaultProvider), s.Providers
+	if len(card.Providers) == 0 {
+		card.Providers = []string{card.Code}
+	}
 	for run, into := range map[*system.ACMERun]**acmeRun{s.Tested: &card.Tested, s.Ordered: &card.Ordered} {
 		if run != nil {
 			*into = &acmeRun{ACMERun: *run, When: h.when("", run.At)}
 		}
+	}
+	// The newer run decides: a record the test asked for is no longer asked
+	// for once an order found it, and an order's record is the production
+	// account's, which differs from the test's.
+	var newest *system.ACMERun
+	for _, run := range []*system.ACMERun{s.Tested, s.Ordered} {
+		if run != nil && (newest == nil || run.At.After(newest.At)) {
+			newest = run
+		}
+	}
+	if newest != nil {
+		card.Record = newest.Record
 	}
 	return card
 }
@@ -69,6 +93,7 @@ func (h *Handler) saveACME(w http.ResponseWriter, r *http.Request, user store.Us
 	switch do {
 	case "test", "on":
 		a.Name, a.Contact, a.Key = formValue(r, "name"), formValue(r, "contact"), ""
+		a.Method, a.Provider = r.PostFormValue("method"), r.PostFormValue("provider")
 		if r.PostFormValue("key") == system.KeyRSA {
 			a.Key = system.KeyRSA
 		}

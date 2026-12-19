@@ -50,5 +50,13 @@ https:// {
 }
 
 http:// {
-	redir https://{host}{uri} permanent
+	# HTTP-01 validation of certificates from Let's Encrypt. Every other
+	# request is redirected to HTTPS.
+	handle /.well-known/acme-challenge/* {
+		root * /var/lib/visitor-acme-http
+		file_server
+	}
+	handle {
+		redir https://{host}{uri} permanent
+	}
 }

@@ -71,9 +71,10 @@ type Paths struct {
 	Group string
 	// ACME is the folder of root's configuration for certificates from
 	// Let's Encrypt, ACMEHome the home of ACMEUser, the user the ACME client
-	// runs as, and Lego the client's program. Binary is this program, which
-	// starts the client's run as that user.
-	ACME, ACMEHome, ACMEUser, Lego, Binary string
+	// runs as, Webroot the folder of its HTTP-01 challenge files, and Lego
+	// the client's program. Binary is this program, which starts the
+	// client's run as that user.
+	ACME, ACMEHome, ACMEUser, Webroot, Lego, Binary string
 }
 
 // Production holds the paths on a provisioned container.
@@ -93,6 +94,7 @@ var Production = Paths{
 	ACME:        "/etc/visitor/acme",
 	ACMEHome:    acme.Home,
 	ACMEUser:    "visitor-acme",
+	Webroot:     system.Webroot,
 	Lego:        "/usr/bin/lego",
 	Binary:      "/usr/local/bin/visitor",
 }
