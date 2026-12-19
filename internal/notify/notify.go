@@ -382,6 +382,10 @@ func (s *Service) walk(ctx context.Context, w *way, now time.Time) (bool, error)
 	if err != nil {
 		return false, err
 	}
+	// What the channel has sent is recorded even if the service began to
+	// stop meanwhile: a position or a mark that the stop kept from being
+	// stored would send the message a second time after the restart.
+	kept := context.WithoutCancel(ctx)
 
 	// The check-ins, in record order. A check-in on which the channel
 	// fails blocks itself and every later one.
@@ -403,7 +407,7 @@ func (s *Service) walk(ctx context.Context, w *way, now time.Time) (bool, error)
 					return false, place.Keep(ctx, place.Seq)
 				}
 			}
-			if err := place.Keep(ctx, a.Seq); err != nil {
+			if err := place.Keep(kept, a.Seq); err != nil {
 				return false, err
 			}
 		}
@@ -422,7 +426,7 @@ func (s *Service) walk(ctx context.Context, w *way, now time.Time) (bool, error)
 		if !s.send(ctx, w, w.reach(e.Person), s.scheduled(e), slog.String("expected", e.ID), slog.String("site", e.Site)) {
 			return false, nil
 		}
-		if err := s.store.Told(ctx, w.name, e.ID, now); err != nil {
+		if err := s.store.Told(kept, w.name, e.ID, now); err != nil {
 			return false, err
 		}
 	}
@@ -461,7 +465,9 @@ func (s *Service) tell(ctx context.Context, mail *way, minute bool, to string) e
 			return nil
 		}
 	}
-	return s.store.Keep(ctx, alertsKey, now)
+	// As in walk, a list that was sent is stored even if the service began
+	// to stop meanwhile.
+	return s.store.Keep(context.WithoutCancel(ctx), alertsKey, now)
 }
 
 // raised returns the alerts to email: all except the alert that email is

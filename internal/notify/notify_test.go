@@ -691,7 +691,7 @@ func TestRecordErrorsReachTheCaller(t *testing.T) {
 
 	// The context is cancelled once the first email is sent, so the record
 	// fails for one channel in the middle of the delivery: the position
-	// behind that email cannot be stored.
+	// behind that email is still stored, and the next read fails.
 	f.arrive("NYC", "Ada One", "Pat Smith", "")
 	stopped := func() (*Service, *stopper, context.Context) {
 		t.Helper()
@@ -714,6 +714,9 @@ func TestRecordErrorsReachTheCaller(t *testing.T) {
 		t.Fatalf("the log of that delivery: %s, want the line for the email that was sent", logs)
 	}
 
+	// The delivery above stored its position behind that email, so the
+	// follower gets an arrival of its own to send.
+	f.arrive("NYC", "Bea Two", "Pat Smith", "")
 	service, logs, ctx = stopped()
 	done := make(chan struct{})
 	go func() {
@@ -908,5 +911,56 @@ func TestInterruptedSendIsNoFailure(t *testing.T) {
 	}
 	if len(f.alerts.List()) != 0 || f.logs.Len() != 0 {
 		t.Errorf("after interrupted sends: alerts %v, log %s; want no alert and an empty log", f.alerts.List(), f.logs)
+	}
+}
+
+// A message that the server accepted just before the service began to stop
+// is recorded as sent, so the restarted service does not send it again: a
+// scheduled guest, an arrival and an alert list alike.
+func TestMessageAcceptedAsServiceStopsIsNotSentAgain(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	seen := 0
+	// stopping runs a delivery in which the stop arrives the moment the
+	// server has accepted a message, then starts the service again and runs
+	// the per-minute job.
+	stopping := func(raised ...string) {
+		t.Helper()
+		run, stop := context.WithCancel(t.Context())
+		defer stop()
+		accept := f.service.byMail.send
+		f.service.byMail.send = func(ctx context.Context, to string, n notice) error {
+			err := accept(ctx, to, n)
+			stop()
+			return err
+		}
+		// The interrupted delivery reports the stop, which the scheduler
+		// does not log.
+		_ = f.service.Deliver(run, f.now)
+		f.restart()
+		for _, code := range raised {
+			f.alerts.Set(code, true)
+		}
+		f.deliver()
+	}
+
+	f.deliver()
+	entry := f.expect("Jane Doe", store.Person{Name: "Pat Smith", Mail: pat})
+	stopping()
+	if got := f.took(&seen); len(got) != 1 || !strings.HasPrefix(got[0].subject, "Jane Doe is scheduled") {
+		t.Errorf("emails for a scheduled guest across a stop: %+v, want one", got)
+	}
+
+	f.now = f.now.Add(10 * time.Minute)
+	f.arrive("NYC", "Jane Doe", "Pat Smith", entry.ID)
+	stopping()
+	if got := f.took(&seen); len(got) != 1 || got[0].subject != "Jane Doe has arrived" {
+		t.Errorf("emails for an arrival across a stop: %+v, want one", got)
+	}
+
+	f.alerts.Set(web.BackupFailed, true)
+	stopping(web.BackupFailed)
+	if got := f.took(&seen); len(got) != 1 || got[0].subject != "Belvedere: alert raised" {
+		t.Errorf("emails for a raised alert across a stop: %+v, want one", got)
 	}
 }
