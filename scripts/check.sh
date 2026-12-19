@@ -125,18 +125,21 @@ if ! wait "$govulncheck"; then
 fi
 cat "$work/govulncheck"
 
-# The handler time budget is absolute, with no stored baseline. It is
-# measured without the race detector, which is several times slower, and
-# with the database on disk, because /tmp may be in memory.
-step 'the handler time budget'
-if ! measured=$(TMPDIR=/var/tmp go test -count=1 -tags budget -run TestHandlerTimeBudget -v ./internal/kiosk ./internal/admin); then
+# The time budgets are absolute, with no stored baseline: the store's own
+# methods (TestStoreTimeBudget) and the server's handlers
+# (TestHandlerTimeBudget). They are measured without the race detector,
+# which is several times slower, with the database on disk, because /tmp may
+# be in memory, and one package at a time (-p 1), so that no package's
+# measurement runs beside another's.
+step 'the time budgets'
+if ! measured=$(TMPDIR=/var/tmp go test -count=1 -p 1 -tags budget -run 'TimeBudget$' -v ./internal/store ./internal/kiosk ./internal/admin); then
   printf '%s\n' "$measured"
   exit 1
 fi
-# A package whose budget test is gone passes too, and the other package's
+# A package whose budget test is gone passes too, and the other packages'
 # lines would satisfy the search below. Go says that it ran nothing there.
 if unmeasured=$(printf '%s\n' "$measured" | grep -e '\[no tests to run\]' -e '\[no test files\]'); then
-  printf '%s\nthe package above has no handler time budget test\n' "$unmeasured"
+  printf '%s\nthe package above has no time budget test\n' "$unmeasured"
   exit 1
 fi
 printf '%s\n' "$measured" | grep percentile
