@@ -48,13 +48,16 @@
         </select>
       </td>
       <td>
-        {{if and .Host .Sites}}
-        <input type="hidden" name="host" value="1" form="edit-{{.ID}}">
-        <button type="button" class="pick" popovertarget="sites-{{.ID}}" aria-label="Sites of {{.Name}}: {{.SitesLabel}}"><span>{{.SitesLabel}}</span></button>
-        <div class="menu" id="sites-{{.ID}}" popover>
-          {{$id := .ID}}{{range .Sites}}<label class="choice"><input type="checkbox" name="site" value="{{.Code}}" form="edit-{{$id}}"{{if .On}} checked{{end}}> {{.Code}}</label>{{end}}
-        </div>
-        {{else}}<button type="button" class="pick" disabled><span>{{.SitesLabel}}</span></button>{{end}}
+        <form id="edit-{{.ID}}" method="post" action="{{.Action}}" data-now>
+          <input type="hidden" name="action" value="edit">
+          {{if and .Host .Sites}}<input type="hidden" name="host" value="1">
+          <button type="button" class="pick" popovertarget="sites-{{.ID}}" aria-label="Sites of {{.Name}}: {{.SitesLabel}}"><span>{{.SitesLabel}}</span></button>
+          <div class="menu" id="sites-{{.ID}}" popover>
+            {{range .Sites}}<label class="choice"><input type="checkbox" name="site" value="{{.Code}}"{{if .On}} checked{{end}}> {{.Code}}</label>{{end}}
+          </div>
+          {{else}}<button type="button" class="pick" disabled><span>{{.SitesLabel}}</span></button>
+          {{end}}<button aria-label="Save role and sites of {{.Name}}">Save</button>
+        </form>
       </td>
       <td>
         {{if .Factor}}<form method="post" action="{{.Action}}">
@@ -78,10 +81,7 @@
             <button name="action" value="password" aria-label="Set password for {{.Name}}">Set</button>
           </form>
         </div>
-        {{end}}<form id="edit-{{.ID}}" method="post" action="{{.Action}}" data-now>
-          <input type="hidden" name="action" value="edit">
-          <button aria-label="Save role and sites of {{.Name}}">Save</button>
-        </form>
+        {{end}}
       </td>
     </tr>
     {{end}}

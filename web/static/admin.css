@@ -452,20 +452,21 @@ body > .ok {
   display: contents;
 }
 
-/* A form that is submitted when its fields change needs its button only
-   where the script does not run. */
-.scripted [data-now] > button {
+/* A form that is submitted when its fields change needs its submit button
+   only where the script does not run. A button of type button opens a list
+   of the form's fields, and stays. */
+.scripted [data-now] > button:not([type="button"]) {
   display: none;
 }
 
 /* A form waiting for the response to its submission. A second submission is
    not sent meanwhile, so the form's buttons take no click, and neither do
-   the fields of its table row, which belong to it without being inside
-   it. */
+   the fields of its table row, some of which belong to it without being
+   inside it. A list's button looks like a field, and is not dimmed either. */
 form[aria-busy] {
   cursor: progress;
 
-  & button {
+  & button:not(.pick) {
     opacity: .45;
     pointer-events: none;
   }
@@ -930,7 +931,7 @@ td small {
    closes on a click anywhere else. The button's text is rendered by the
    server from the saved state, so the stylesheet marks a list that was
    changed and not yet saved. */
-td:has(> .pick, .opens) {
+td:has(.pick, .opens) {
   anchor-scope: --pick;
 }
 

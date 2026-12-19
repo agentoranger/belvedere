@@ -1106,6 +1106,12 @@ func TestUsersPageShowsRoleSitesAndTwoFactor(t *testing.T) {
 		administrator = `<option value="administrator" selected>Administrator</option>`
 		reset         = `value="factor-off"`
 	)
+	// A row's site boxes are inside its form, and only the Role box in
+	// another cell names the form. A form attribute on each box made the
+	// page of 100 Hosts at 50 sites 13% larger and its template 40% slower.
+	if rows, named := strings.Count(page, `data-now>`), strings.Count(page, ` form="edit-`); rows != 4 || named != rows {
+		t.Errorf("the Users page has %d rows and %d fields that name their row's form, want 4 of each", rows, named)
+	}
 	for _, account := range []struct {
 		name         string
 		want, absent []string

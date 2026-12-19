@@ -229,7 +229,7 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	if fits := b.Do(`(() => { const box = document.querySelector('.scroll'); return box.scrollWidth <= box.clientWidth; })()`); fits != true {
 		t.Error("the Users table is wider than the window")
 	}
-	if shown := b.Do(`getComputedStyle(document.querySelector('#edit-` + id + ` > button')).display`); shown != "none" {
+	if shown := b.Do(`getComputedStyle(document.querySelector('#edit-` + id + ` > button:not([type=button])')).display`); shown != "none" {
 		t.Errorf("the Save button of the row has the display value %v although JavaScript runs, want none", shown)
 	}
 	b.Click(`[popovertarget="sites-` + id + `"]`)
@@ -457,4 +457,110 @@ func TestStaffPagesFitTheirWindowInABrowser(t *testing.T) {
 			t.Errorf("%s at 1366 by 768 pixels: %v", path, found)
 		}
 	}
+}
+
+// On a full Users page, each row's form sends that row's own fields and no
+// other row's: in the full list, in a search, after a save that did not
+// reach the service, and once the page is loaded again. A box ticked in one
+// row changes only that row's sites, and it keeps the focus while the page
+// is updated in place. The page has five seconds for each step, which is
+// enough beside the package's other tests, so it runs beside them.
+func TestUsersRowsSendTheirOwnFieldsInABrowser(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	_, hosts := crowd(f)
+	// down makes the next POST get the answer that the web server gives
+	// while the service is not running.
+	var down atomic.Bool
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && down.CompareAndSwap(true, false) {
+			http.Error(w, "Bad Gateway", http.StatusBadGateway)
+			return
+		}
+		f.handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	b := browsertest.Start(t)
+	b.Cookie("__Host-admin", session["__Host-admin"], server.URL)
+	const patience = 5 * time.Second
+	loaded := `document.readyState === 'complete' && document.documentElement.classList.contains('scripted')`
+	// sent lists what each row's form would send, one row per line, its
+	// fields sorted.
+	sent := `[...document.querySelectorAll('form[data-now]')].map((form) =>
+		[...new FormData(form)].map(([name, value]) => name + '=' + value).sort().join('&')).join('\n')`
+	// stored is what sent must be for the Hosts whose rows the page shows:
+	// a directory account's role is the directory's, so its Role box sends
+	// nothing.
+	stored := func(shown []store.User) string {
+		t.Helper()
+		var rows []string
+		for _, host := range shown {
+			u, err := f.store.User(t.Context(), host.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fields := []string{"action=edit", "host=1"}
+			for _, site := range u.Sites {
+				fields = append(fields, "site="+site)
+			}
+			slices.Sort(fields)
+			rows = append(rows, strings.Join(fields, "&"))
+		}
+		return strings.Join(rows, "\n")
+	}
+	check := func(when string, shown []store.User) {
+		t.Helper()
+		if got, want := b.Do(sent), stored(shown); got != want {
+			t.Errorf("%s, the rows' forms send fields that differ from the stored accounts:\n%v\nwant:\n%s", when, got, want)
+		}
+	}
+	b.Open(server.URL + "/admin/users?q=host")
+	b.Wait("the Users page with a full page of Hosts", loaded+` && document.querySelectorAll('form[data-now]').length === 100`, patience)
+	b.Do(`window.kept = true`)
+	check("on the loaded page", hosts)
+	if shown := b.Do(`getComputedStyle(document.querySelector('.pick')).display`); shown == "none" {
+		t.Error("the button that opens a row's sites is hidden although JavaScript runs")
+	}
+
+	// tick ticks the first box of a row that is not ticked, or unticks the
+	// first that is, with the focus on it, and waits for the notice.
+	tick := func(host store.User, checked bool) {
+		t.Helper()
+		id := strconv.FormatInt(host.ID, 10)
+		state := ":not(:checked)"
+		if checked {
+			state = ":checked"
+		}
+		b.Click(`[popovertarget="sites-` + id + `"]`)
+		b.Do(`(() => { window.box = document.querySelector('#sites-` + id + ` input` + state + `'); window.box.focus(); window.box.click(); })()`)
+		b.Wait("the notice that the sites of "+host.Name+" were saved", `document.querySelector('body > .ok')?.textContent === 'Successfully saved the sites of `+host.Name+`.' && !document.querySelector('form[aria-busy]')`, patience)
+		if still := b.Do(`document.activeElement === window.box && window.box.isConnected && document.querySelector('#sites-` + id + `').matches(':popover-open') && window.kept === true`); still != true {
+			t.Errorf("after the sites of %s were saved, the ticked box lost the focus, the list closed, or the page was reloaded", host.Name)
+		}
+	}
+	tick(hosts[50], false)
+	check("after a box of one row was ticked", hosts)
+
+	// A search lists one row, whose form posts to the search's URL.
+	b.Open(server.URL + "/admin/users?q=Number007")
+	b.Wait("the search for one Host", loaded+` && document.querySelectorAll('form[data-now]').length === 1`, patience)
+	b.Do(`window.kept = true`)
+	tick(hosts[7], true)
+	if where := b.Do(`location.search`); where != "?q=Number007" {
+		t.Errorf("after a save in a search, the page is at %v, want ?q=Number007", where)
+	}
+	check("after a box was unticked in a search", hosts[7:8])
+
+	// A save that does not reach the service reloads the page, which shows
+	// the stored sites.
+	b.Open(server.URL + "/admin/users?q=host")
+	b.Wait("the Users page again", loaded+` && document.querySelectorAll('form[data-now]').length === 100`, patience)
+	b.Do(`window.kept = true`)
+	down.Store(true)
+	id := strconv.FormatInt(hosts[20].ID, 10)
+	b.Click(`[popovertarget="sites-` + id + `"]`)
+	b.Click(`#sites-` + id + ` input:not(:checked)`)
+	b.Wait("the page loaded again after a save that did not reach the service", loaded+` && window.kept !== true && document.querySelectorAll('form[data-now]').length === 100`, patience)
+	check("after a save that did not reach the service", hosts)
 }
