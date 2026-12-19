@@ -28,7 +28,11 @@ import (
 // Not parallel: it measures time, and nothing else may run beside it.
 func TestHandlerTimeBudget(t *testing.T) {
 	const (
-		rounds = 200
+		// The 99th percentile of 100 rounds is the second slowest round, as
+		// in the store's budget test. What the budget catches is a cost that
+		// grows with the record, which slows every round, so more rounds
+		// would only sample the builder's noise for longer.
+		rounds = 100
 		budget = 50 * time.Millisecond
 		record = 5000 // visits, over the last 250 days
 	)
