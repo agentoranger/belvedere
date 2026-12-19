@@ -970,3 +970,92 @@ func TestWebServerPolicyChoices(t *testing.T) {
 		t.Error("the page does not show the choices in force that the root job reported without its capabilities")
 	}
 }
+
+// The Let's Encrypt card: what the root job reports, and each button, with
+// the agreement accepted only as the page showed it.
+func TestLetsEncryptCard(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	page := func() string { return f.request("GET", "/admin/certificate", session, nil).Body.String() }
+	f.rootStatus(system.Status{ACME: system.ACMEState{Ready: "Not configured. As root, write /etc/visitor/acme/dns.conf"}})
+	if body := page(); !strings.Contains(body, "Not configured. As root, write /etc/visitor/acme/dns.conf") || !strings.Contains(body, "<dd>Not set up</dd>") ||
+		strings.Contains(body, `value="renew"`) || strings.Count(body, `class="problem"`) != 1 {
+		// The one is the layout's empty notice: a feature nobody turned on is
+		// no problem.
+		t.Error("an unconfigured kiosk's card")
+	}
+	terms := "https://ca.example.net/terms.pdf"
+	form := url.Values{"do": {"test"}, "name": {"Kiosk.Example.com"}, "contact": {"it@example.com"}, "key": {"rsa"}}
+	if w := f.request("POST", "/admin/certificate/acme", session, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully saved the settings. The test starts") {
+		t.Fatalf("save and test: %d %s", w.Code, w.Body)
+	}
+	a := f.system.Request().ACME
+	if a.Name != "kiosk.example.com" || a.Contact != "it@example.com" || a.Key != system.KeyRSA || a.Test != f.system.Request().Serial || a.On || a.Terms != "" {
+		t.Errorf("saved %+v", a)
+	}
+	if !strings.Contains(f.logs.String(), `"changed":"lets encrypt test"`) || strings.Contains(f.logs.String(), "it@example.com") {
+		t.Error("the log does not record the test, or names the contact")
+	}
+
+	// The test reached the CA, which named its agreement.
+	at := f.now.Add(-time.Hour)
+	f.rootStatus(system.Status{ACME: system.ACMEState{Zone: "acme.example.net", Client: "lego 5.5.2", Terms: terms,
+		Tested: &system.ACMERun{At: at, Name: a.Name, Key: a.Key, Steps: []system.Step{{Name: "Delegation"}, {Name: "Certificate authority",
+			Problem: "Read it, and accept it on the TLS Certificate page."}}, Problem: "Read it, and accept it on the TLS Certificate page."}}})
+	body := page()
+	for _, want := range []string{`_acme-challenge.kiosk.example.com CNAME kiosk.example.com.acme.example.net`, `name="terms" value="` + terms + `" >`,
+		"<li>Delegation: passed</li>", "Certificate authority: <span class=\"problem\">Read it", "<dd>lego 5.5.2</dd>", `value="rsa" checked`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the card lacks %q", want)
+		}
+	}
+	for terms, want := range map[string]string{"https://ca.example.net/old.pdf": "the subscriber agreement changed", "": "Accept the subscriber agreement first."} {
+		form := url.Values{"do": {"on"}, "name": {"kiosk.example.com"}, "terms": {terms}}
+		if w := f.request("POST", "/admin/certificate/acme", session, form); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) || f.system.Request().ACME.On {
+			t.Errorf("turning on with the agreement %q: %d, want 400 with %q", terms, w.Code, want)
+		}
+	}
+	form = url.Values{"do": {"on"}, "name": {"kiosk.example.com"}, "terms": {terms}, "key": {"rsa"}}
+	if w := f.request("POST", "/admin/certificate/acme", session, form); w.Code != http.StatusOK || !f.system.Request().ACME.On || f.system.Request().ACME.Terms != terms {
+		t.Errorf("turning on: %d %+v", w.Code, f.system.Request().ACME)
+	}
+
+	// Installed and served: the card says where the active certificate is from.
+	served, err := certs.SelfSigned([]string{"kiosk.example.com"}, f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.rootAnswers("", served)
+	request := f.system.Request()
+	f.rootStatus(system.Status{ACME: system.ACMEState{Zone: "acme.example.net", Terms: terms, Installed: at, Succeeded: at, Next: f.now.Add(23 * time.Hour),
+		Certificate: certs.Describe(served.Leaf, nil).Fingerprint, Uninstalled: "The issued certificate is not for kiosk.example.com alone."}})
+	body = page()
+	for _, want := range []string{"The active certificate is from Let's Encrypt, installed", "<dt>Next Attempt</dt>",
+		"is not for kiosk.example.com alone", `value="renew"`, `name="terms" value="` + terms + `" checked>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the card of an installed certificate lacks %q", want)
+		}
+	}
+	for do, check := range map[string]func(system.ACME) bool{
+		"renew":  func(a system.ACME) bool { return a.Renew == f.system.Request().Serial && a.On },
+		"pause":  func(a system.ACME) bool { return a.Paused && a.On },
+		"resume": func(a system.ACME) bool { return !a.Paused && a.On },
+	} {
+		if w := f.request("POST", "/admin/certificate/acme", session, url.Values{"do": {do}}); w.Code != http.StatusOK || !check(f.system.Request().ACME) {
+			t.Errorf("%s: %d %+v", do, w.Code, f.system.Request().ACME)
+		}
+	}
+	if f.system.Request().Serial <= request.Serial {
+		t.Error("the buttons saved nothing")
+	}
+	if w := f.request("POST", "/admin/certificate/acme", session, url.Values{"do": {"order"}}); w.Code != http.StatusBadRequest {
+		t.Errorf("an unknown action: %d", w.Code)
+	}
+	if w := f.request("POST", "/admin/certificate/acme", session, url.Values{"do": {"off"}}); w.Code != http.StatusOK || f.system.Request().ACME != (system.ACME{}) {
+		t.Errorf("turning off: %d %+v", w.Code, f.system.Request().ACME)
+	}
+	if w := f.request("POST", "/admin/certificate/acme", session, url.Values{"do": {"renew"}}); w.Code != http.StatusBadRequest {
+		t.Errorf("renewing while off: %d", w.Code)
+	}
+}

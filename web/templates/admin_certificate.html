@@ -1,5 +1,5 @@
 {{define "content"}}
-<p class="lead">Configure the web server's TLS certificate: import one, or generate a signing request (CSR) or a self-signed certificate.</p>
+<p class="lead">Configure the web server's TLS certificate: from Let's Encrypt, imported, from a signing request (CSR), or self-signed.</p>
 {{template "answer" .Answer}}
 
 <section class="card">
@@ -19,6 +19,50 @@
 {{if not $.Covered}}<p class="problem">This certificate does not cover <code>{{$.Here}}</code>. Browsers display a security warning.</p>{{end}}
 {{else}}
 <p class="note">No certificate has been read yet. The active certificate is displayed here within one minute.</p>
+{{end}}
+</section>
+
+<section class="card">
+<h2>Let's Encrypt</h2>
+{{with .ACME}}
+<p class="note">Issues and renews a publicly trusted certificate for one hostname, validated through DNS.</p>
+<p class="note">The kiosk opens no port for this: it only makes outbound connections.</p>
+{{if .State.Ready}}<p class="{{if .Name}}problem{{else}}note{{end}}">{{.State.Ready}}</p>{{end}}
+<dl>
+  <dt>Status</dt><dd>{{if .On}}On{{if .Paused}}, automatic renewal paused{{end}}{{else if .Name}}Off{{else}}Not set up{{end}}{{if .State.Running}}. A run is in progress.{{end}}</dd>
+  {{if .Source}}<dt>Source</dt><dd>The active certificate is from Let's Encrypt, installed {{.Installed}}.</dd>{{end}}
+  {{with .State.Zone}}<dt>DNS Record</dt><dd><code id="delegation">_acme-challenge.{{or $.ACME.Name "HOSTNAME"}} CNAME {{or $.ACME.Name "HOSTNAME"}}.{{.}}</code> {{template "copy" "delegation"}}</dd>{{end}}
+  {{if and .On .Next}}<dt>Next Attempt</dt><dd>{{.Next}}{{if .Paused}} (paused){{end}}</dd>{{end}}
+  {{with .Succeeded}}<dt>Last Success</dt><dd>{{.}}</dd>{{end}}
+  {{with .Ordered}}{{if .Problem}}<dt>Last Failure</dt><dd>{{.When}}: {{.Problem}}</dd>{{end}}{{end}}
+  {{with .State.Uninstalled}}<dt>Not Installed</dt><dd class="problem">{{.}}</dd>{{end}}
+  {{with .Tested}}<dt>Last Test</dt><dd>{{.When}}: {{if .Problem}}failed{{else}}passed{{end}}</dd>{{end}}
+  {{with .State.Client}}<dt>ACME Client</dt><dd>{{.}}</dd>{{end}}
+</dl>
+{{with .Tested}}<ol class="steps">{{range .Steps}}<li>{{.Name}}: {{if .Problem}}<span class="problem">{{.Problem}}</span>{{else}}passed{{end}}</li>{{end}}</ol>{{end}}
+<form method="post" action="/admin/certificate/acme" class="stack wide">
+  <label>Hostname <input name="name" value="{{.Name}}" maxlength="253" autocomplete="off" spellcheck="false" placeholder="kiosk.example.com"></label>
+  <label>Contact email (optional) <input type="email" name="contact" value="{{.Contact}}" maxlength="254" autocomplete="off"></label>
+  <fieldset>
+    <legend>Private Key</legend>
+    <label class="choice"><input type="radio" name="key" value="" {{if not .Key}}checked{{end}}> ECDSA P-256 <small>Recommended.</small></label>
+    <label class="choice"><input type="radio" name="key" value="rsa" {{if .Key}}checked{{end}}> RSA 3072</label>
+  </fieldset>
+  {{with .State.Terms}}<label class="choice"><input type="checkbox" name="terms" value="{{.}}" {{if $.ACME.Accepted}}checked{{end}}> I accept the {{if $.ACME.Link}}<a href="{{$.ACME.Link}}" rel="noreferrer" target="_blank">subscriber agreement</a>{{else}}subscriber agreement <code>{{.}}</code>{{end}}</label>
+  {{else}}<p class="note">The CA's subscriber agreement is shown here after the first test.</p>{{end}}
+  <p class="note">Every certificate, with its hostname, is published in public Certificate Transparency logs.</p>
+  <div class="actions">
+    <button class="primary" name="do" value="test">{{icon "verified"}}<span>Save and test</span></button>
+    {{if not .On}}<button name="do" value="on">{{icon "lock"}}<span>Turn on</span></button>{{end}}
+  </div>
+</form>
+{{if .Name}}
+<div class="actions">
+  {{if .On}}<form method="post" action="/admin/certificate/acme"><button name="do" value="renew">{{icon "sync"}}<span>Renew when due</span></button></form>
+  <form method="post" action="/admin/certificate/acme"><button name="do" value="{{if .Paused}}resume{{else}}pause{{end}}">{{icon "wait"}}<span>{{if .Paused}}Resume automatic renewal{{else}}Pause automatic renewal{{end}}</span></button></form>{{end}}
+  <form method="post" action="/admin/certificate/acme"><button name="do" value="off" data-confirm="Turn off certificates from Let's Encrypt? The certificate in force stays until it expires or is replaced, and the ACME client is removed.">{{icon "deny"}}<span>Turn off</span></button></form>
+</div>
+{{end}}
 {{end}}
 </section>
 

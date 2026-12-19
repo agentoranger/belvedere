@@ -336,6 +336,7 @@ func (h *Handler) routes() []route {
 		{pattern: "POST /admin/certificate/request", needs: admin, run: h.requestCertificate},
 		{pattern: "GET /admin/certificate/request.csr", needs: admin, run: h.downloadRequest},
 		{pattern: "POST /admin/certificate/request/remove", needs: admin, run: h.dropRequest},
+		{pattern: "POST /admin/certificate/acme", needs: admin, run: h.saveACME},
 		{pattern: "GET /admin/updates", needs: admin, run: h.updatesPage},
 		{pattern: "POST /admin/updates", needs: admin, run: h.saveUpdates},
 		{pattern: "POST /admin/updates/run", needs: admin, run: h.updateNow},
@@ -511,6 +512,7 @@ var alertWords = map[string]string{
 	web.SyslogFailed:            "The syslog server has not accepted messages for five minutes. See the Auditing page.",
 	web.SharePointFailed:        "A visit could not be written to the SharePoint list. No visits are written to the list until the error is resolved. See the Auditing page.",
 	web.TLSFailed:               "The web server does not serve its certificate and settings as configured. See the Web Server page.",
+	web.ACMEFailed:              "The certificate from Let's Encrypt could not be renewed or installed. See the TLS Certificate page.",
 }
 
 // AlertSays returns the banner text for an alert. The alert email uses the

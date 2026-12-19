@@ -312,6 +312,8 @@ type certificatePage struct {
 	Names        string
 	Organization string
 	Answer       answer
+	// ACME is the Let's Encrypt card.
+	ACME acmeCard
 }
 
 func (p certificatePage) reload() int { return p.Answer.reload() }
@@ -336,6 +338,7 @@ func (h *Handler) certificateData(r *http.Request) certificatePage {
 	if request, _, ok := h.system.Pending(); ok {
 		page.Pending = string(request)
 	}
+	page.ACME = h.acmeCard(state, page.Served)
 	return page
 }
 

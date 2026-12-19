@@ -710,6 +710,7 @@ var adminRoutes = []struct {
 	{"POST", "/admin/certificate/request", "/admin/certificate/request", admin},
 	{"GET", "/admin/certificate/request.csr", "/admin/certificate/request.csr", admin},
 	{"POST", "/admin/certificate/request/remove", "/admin/certificate/request/remove", admin},
+	{"POST", "/admin/certificate/acme", "/admin/certificate/acme", admin},
 	{"GET", "/admin/updates", "/admin/updates", admin},
 	{"POST", "/admin/updates", "/admin/updates", admin},
 	{"POST", "/admin/updates/run", "/admin/updates/run", admin},
