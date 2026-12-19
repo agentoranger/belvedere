@@ -1,0 +1,442 @@
+package apply
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"time"
+
+	"github.com/agentoranger/belvedere/internal/certs"
+	"github.com/agentoranger/belvedere/internal/system"
+)
+
+// Every change to the web server takes one path, whatever asked for it: the
+// choices on the Web server page, a certificate an Administrator installed,
+// or one the ACME client renewed. The new files are staged and validated by
+// Caddy before anything in force is touched; the files in force are copied
+// to the journal; the new ones are put in place, Caddy is restarted, and a
+// connection proves that it serves them. Then the change is kept, or the
+// journal's files are restored.
+//
+// The journal is one folder, readable by root only, that holds the files as
+// they were before the change. A run that finds it without a deadline was
+// interrupted between those steps, and restores them. A change that can
+// shut a browser out keeps its journal with a deadline: it is kept once a
+// browser confirms it over a new connection, and undone at the first run
+// after the deadline, without the browser. Locally, deleting the request
+// file is the way back to the defaults (docs/DESIGN.md).
+const (
+	stageDir    = "stage"
+	journalDir  = "journal"
+	journalFile = "journal.json"
+)
+
+// journal records a change that is not kept yet.
+type journal struct {
+	// Serial is the request that made the change. Deadline is zero until the
+	// change is proven, and then set only if it waits for a confirmation.
+	Serial   int64     `json:"serial"`
+	Deadline time.Time `json:"deadline,omitzero"`
+	// Active is the choices in force before the change, and Tried the
+	// change's own (tried), which a run that undoes it remembers.
+	Active *system.Web `json:"active,omitempty"`
+	Tried  string      `json:"tried"`
+	// Files lists the files the change replaced. The copy of the nth file is
+	// the journal folder's file named n.
+	Files []kept `json:"files"`
+}
+
+type kept struct {
+	Path  string      `json:"path"`
+	Group string      `json:"group,omitempty"`
+	Mode  fs.FileMode `json:"mode"`
+	Was   bool        `json:"was"`
+}
+
+// tried returns a short fingerprint of a configuration, by which a run knows
+// a configuration it tried already.
+func tried(config string) string {
+	sum := sha256.Sum256([]byte(config))
+	return hex.EncodeToString(sum[:12])
+}
+
+func readJournal(p Paths) *journal {
+	text, err := os.ReadFile(filepath.Join(p.Web, journalDir, journalFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		// A folder without its record was left by a run that stopped while
+		// it copied the files, before it changed any.
+		_ = os.RemoveAll(filepath.Join(p.Web, journalDir))
+		return nil
+	}
+	j := &journal{}
+	if err != nil || json.Unmarshal(text, j) != nil {
+		// A record that cannot be read gives nothing to restore. The files in
+		// force stay, and the verification reports what they serve.
+		_ = os.RemoveAll(filepath.Join(p.Web, journalDir))
+		return nil
+	}
+	return j
+}
+
+func (j *journal) write(p Paths) error {
+	text, err := json.Marshal(j)
+	if err != nil {
+		return err
+	}
+	return put(filepath.Join(p.Web, journalDir, journalFile), text, 0o600, "")
+}
+
+// begin records the files a change replaces. While an earlier change waits
+// for its confirmation, its journal stays: the files to go back to are the
+// last confirmed ones, and only a file the earlier change left alone is
+// copied now.
+func begin(p Paths, st *state, serial int64, config string, files []kept) (*journal, bool, error) {
+	dir := filepath.Join(p.Web, journalDir)
+	j := readJournal(p)
+	waiting := j != nil
+	if j == nil {
+		j = &journal{Active: st.Active}
+		if err := os.RemoveAll(dir); err != nil {
+			return nil, false, err
+		}
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			return nil, false, err
+		}
+	}
+	j.Serial, j.Deadline, j.Tried = serial, time.Time{}, tried(config)
+	for _, file := range files {
+		if j.holds(file.Path) {
+			continue
+		}
+		if info, err := os.Stat(file.Path); err == nil {
+			body, err := os.ReadFile(file.Path)
+			if err != nil {
+				return nil, false, err
+			}
+			file.Mode, file.Was = info.Mode().Perm(), true
+			if err := put(filepath.Join(dir, strconv.Itoa(len(j.Files))), body, 0o600, ""); err != nil {
+				return nil, false, err
+			}
+		}
+		j.Files = append(j.Files, file)
+	}
+	// The record is written last: a folder without it holds nothing yet.
+	return j, waiting, j.write(p)
+}
+
+func (j *journal) holds(path string) bool {
+	for _, file := range j.Files {
+		if file.Path == path {
+			return true
+		}
+	}
+	return false
+}
+
+// undo restores the journal's files and restarts the web server with them,
+// and returns how that went, worded to follow a sentence on the page. The
+// journal is removed last, so a run that is stopped halfway restores again.
+func (st *state) undo(ctx context.Context, p Paths, tools toolset, j *journal) string {
+	dir := filepath.Join(p.Web, journalDir)
+	for i, file := range j.Files {
+		if !file.Was {
+			_ = os.Remove(file.Path)
+			continue
+		}
+		if body, err := os.ReadFile(filepath.Join(dir, strconv.Itoa(i))); err == nil {
+			_ = put(file.Path, body, file.Mode, file.Group)
+		}
+	}
+	st.Active, st.Pending, st.Checked = j.Active, nil, ""
+	// The restart gets its own timeout, because the failure may have been
+	// this run's timeout expiring.
+	again, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollback)
+	defer cancel()
+	_, err := tools.Run(again, "rc-service", "caddy", "restart")
+	if err == nil {
+		restored := system.Defaults().Web
+		if j.Active != nil {
+			restored = *j.Active
+		}
+		err = tools.Healthy(again, expected(restored, system.Effective{}, nil).Host)
+	}
+	_ = os.RemoveAll(dir)
+	if err != nil {
+		return " The previous settings were restored, but the web server still did not start. Check it from the container's console."
+	}
+	return " The previous settings were restored."
+}
+
+// settle finishes a change that a run before this one left: one that waits
+// for its confirmation is kept once the browser confirmed it, and undone
+// once its deadline has passed; one that was interrupted is undone.
+func (st *state) settle(ctx context.Context, p Paths, tools toolset, request system.Request, now time.Time) {
+	st.Pending = nil
+	j := readJournal(p)
+	switch {
+	case j == nil:
+	case !j.Deadline.IsZero() && request.Confirm >= j.Serial:
+		_ = os.RemoveAll(filepath.Join(p.Web, journalDir))
+	case !j.Deadline.IsZero() && now.Before(j.Deadline):
+		st.Pending = &system.Pending{Serial: j.Serial, Deadline: j.Deadline}
+	case j.Deadline.IsZero():
+		st.Problem, st.Tried = "Failed to apply the change: it was interrupted."+st.undo(ctx, p, tools, j), j.Tried
+	default:
+		st.Problem, st.Tried = "Failed to keep the change: no browser confirmed it within "+
+			strconv.Itoa(int(system.ConfirmWithin/time.Minute))+" minutes."+st.undo(ctx, p, tools, j), j.Tried
+	}
+}
+
+// apply makes one change through the path described above, and returns the
+// reason it was not made, worded for the page. bundle is a certificate to
+// install, or nil. unattended reports a change that no browser asked for and
+// none waits to confirm: the defaults for a request file that was removed,
+// and a certificate the ACME client renewed, which waits until no change is
+// pending.
+func (st *state) apply(ctx context.Context, p Paths, tools toolset, choices system.Web, bundle *certs.Bundle, unattended bool, serial int64, now time.Time) string {
+	config := filepath.Join(p.Web, configFile)
+	wanted := choices.Caddyfile()
+	live, _ := os.ReadFile(config)
+	have, _ := os.ReadFile(p.Options)
+	if string(live) == wanted && string(have) == options(p) && bundle == nil {
+		return ""
+	}
+	// An installation with the default choices already runs this text, as
+	// the file shipped with its release, so there is no reason to restart.
+	if live == nil && bundle == nil && wanted == system.Defaults().Web.Caddyfile() {
+		return ""
+	}
+
+	installed := chainOf(p)
+	chain := installed
+	if bundle != nil {
+		chain = append([]*x509.Certificate{bundle.Leaf}, bundle.Chain...)
+	}
+	next, err := choices.Resolve(st.Capabilities, first(chain))
+	if err != nil {
+		return "Failed to apply the change: " + reason(err)
+	}
+	if problem := st.stage(ctx, p, tools, choices, bundle); problem != "" {
+		return problem
+	}
+
+	files := []kept{{Path: config}, {Path: p.Options}, {Path: filepath.Join(p.Web, hostFile)}}
+	if bundle != nil {
+		files = append(files, kept{Path: p.Certificate, Group: p.Group}, kept{Path: p.Key, Group: p.Group})
+	}
+	// A journal that could not be written completely is left as it is: a
+	// record that was not replaced still names the files to go back to,
+	// and a folder without one is removed by the next run.
+	j, waiting, err := begin(p, st, serial, wanted, files)
+	if err != nil {
+		return "Failed to write the files of the web server: " + reason(err)
+	}
+	// A change that may shut out the browser that asked for it is kept only
+	// once that browser confirms it. So is every change made while an
+	// earlier one waits, unless no browser asked for it.
+	confirm := !unattended && (waiting || st.narrows(next, installed, chain))
+	e := expected(choices, next, chain)
+	problem, down := place(ctx, p, tools, choices, bundle, e.Host)
+	if problem == "" && down == nil {
+		v := st.prove(ctx, tools, e, now)
+		problem = "Failed to apply the change: the web server did not serve what was expected. " + v.Problem
+		if v.Problem == "" {
+			if !confirm {
+				_ = os.RemoveAll(filepath.Join(p.Web, journalDir))
+				st.Active, st.Verified, st.Checked, st.Pending = &choices, &v, mark(p), nil
+				return ""
+			}
+			j.Deadline = now.Add(system.ConfirmWithin)
+			if err = j.write(p); err == nil {
+				st.Active, st.Verified, st.Checked = &choices, &v, mark(p)
+				st.Pending = &system.Pending{Serial: serial, Deadline: j.Deadline}
+				return ""
+			}
+			problem = "Failed to write the files of the web server: " + reason(err)
+		}
+	}
+	restored := st.undo(ctx, p, tools, j)
+	if down != nil {
+		return "Failed to apply the change: the web server did not respond." + restored + " (" + reason(down) + ")"
+	}
+	return problem + restored
+}
+
+// stage writes the new files to the staging folder and has Caddy validate
+// them, as the user it runs as, which also proves that it can read the key.
+// Nothing in force changes here.
+func (st *state) stage(ctx context.Context, p Paths, tools toolset, choices system.Web, bundle *certs.Bundle) string {
+	dir := filepath.Join(p.Web, stageDir)
+	defer os.RemoveAll(dir)
+	certificate, key := p.Certificate, p.Key
+	err := os.RemoveAll(dir)
+	if bundle != nil && err == nil {
+		var cert, private []byte
+		if cert, private, err = bundle.PEM(); err == nil {
+			certificate, key = filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
+			err = errors.Join(put(certificate, cert, 0o640, p.Group), put(key, private, 0o640, p.Group))
+		}
+	}
+	config := filepath.Join(dir, configFile)
+	if err == nil {
+		err = put(config, []byte(choices.CaddyfileWith(certificate, key)), 0o644, "")
+	}
+	if err != nil {
+		return "Failed to write the files of the web server: " + reason(err)
+	}
+	if out, err := tools.Run(ctx, "su", "-s", "/bin/sh", "caddy", "-c", "caddy validate --config "+config+" --adapter caddyfile"); err != nil {
+		return "Failed to apply the change: the web server rejected it and was left unchanged. Web server output: " + lastLine(out)
+	}
+	return ""
+}
+
+// place puts the validated files in force and restarts the web server. It
+// returns a problem for a file it could not write, and the cause as down if
+// the web server did not start or answer with them.
+func place(ctx context.Context, p Paths, tools toolset, choices system.Web, bundle *certs.Bundle, host string) (problem string, down error) {
+	err := errors.Join(put(filepath.Join(p.Web, configFile), []byte(choices.Caddyfile()), 0o644, ""), put(p.Options, []byte(options(p)), 0o644, ""))
+	if bundle != nil && err == nil {
+		var certificate, key []byte
+		if certificate, key, err = bundle.PEM(); err == nil {
+			err = errors.Join(put(p.Certificate, certificate, 0o640, p.Group), put(p.Key, key, 0o640, p.Group))
+		}
+	}
+	// The host name for the health check, used here and by the update run,
+	// which reads it from the file.
+	named := ""
+	if host != "localhost" {
+		named = host
+	}
+	if err = errors.Join(err, put(filepath.Join(p.Web, hostFile), []byte(named+"\n"), 0o644, "")); err != nil {
+		return "Failed to write the files of the web server: " + reason(err), nil
+	}
+	if _, err := tools.Run(ctx, "rc-service", "caddy", "restart"); err != nil {
+		return "", err
+	}
+	return "", tools.Healthy(ctx, host)
+}
+
+// narrows reports whether a change may shut out a browser that reached the
+// web server before it: the policy refuses a handshake it accepted, or the
+// certificate is self-signed or from another authority, which a browser may
+// not trust.
+func (st *state) narrows(next system.Effective, installed, chain []*x509.Certificate) bool {
+	old := system.Defaults().Web
+	if st.Active != nil {
+		old = *st.Active
+	}
+	was, err := old.Resolve(st.Capabilities, first(installed))
+	if err != nil || was.Narrows(next) {
+		return true
+	}
+	before, after := first(installed), first(chain)
+	if before == after {
+		return false
+	}
+	return before == nil || after == nil || bytes.Equal(after.RawIssuer, after.RawSubject) ||
+		!bytes.Equal(after.RawIssuer, before.RawIssuer) || !bytes.Equal(after.AuthorityKeyId, before.AuthorityKeyId)
+}
+
+// check proves again that the web server serves what is in force, whenever
+// the configuration, the certificate, the program or its process changed,
+// and at least every hour; after a failure, every minute until it passes.
+// A failure is reported and changes nothing: the web server is never moved
+// to a weaker policy to make it pass.
+func (st *state) check(ctx context.Context, p Paths, tools toolset, now time.Time) {
+	now = now.Round(0)
+	stamp := mark(p)
+	if st.Verified != nil && st.Verified.Problem == "" && stamp == st.Checked && now.Sub(st.Verified.At) < time.Hour && !now.Before(st.Verified.At) {
+		return
+	}
+	choices := system.Defaults().Web
+	if st.Active != nil {
+		choices = *st.Active
+	}
+	chain := chainOf(p)
+	next, err := choices.Resolve(st.Capabilities, first(chain))
+	v := system.Verification{At: now}
+	e := expected(choices, next, chain)
+	if err != nil {
+		v.Problem = "The choices in force no longer fit the web server: " + reason(err)
+	} else if err = tools.Healthy(ctx, e.Host); err != nil {
+		// An update run or a person may be restarting the web server, so it
+		// is given the time a restart takes before what it serves is judged.
+		v.Problem = "The health check through the web server failed: " + reason(err)
+	} else {
+		v = st.prove(ctx, tools, e, now)
+	}
+	st.Verified, st.Checked = &v, stamp
+}
+
+// prove connects to the web server and checks what it serves. In FIPS mode
+// it also offers a TLS 1.3 handshake with ChaCha20-Poly1305 alone, which Go
+// refuses only while its cryptographic module runs in its approved mode: the
+// one check that the mode is in force, not only configured.
+func (st *state) prove(ctx context.Context, tools toolset, e expect, now time.Time) system.Verification {
+	v := tools.Verify(ctx, e)
+	v.At = now.Round(0)
+	if v.Problem == "" && e.Effective.FIPS {
+		v.Checks++
+		if _, err := tools.Run(ctx, "openssl", "s_client", "-connect", e.Address, "-servername", e.Host,
+			"-tls1_3", "-ciphersuites", "TLS_CHACHA20_POLY1305_SHA256", "-brief"); err == nil {
+			v.Problem = "A TLS 1.3 client that offers only ChaCha20-Poly1305 connected, so the cryptographic module is not in its approved mode."
+		}
+	}
+	return v
+}
+
+// expected is what the web server must show for choices whose policy is
+// next, serving chain.
+func expected(choices system.Web, next system.Effective, chain []*x509.Certificate) expect {
+	e := expect{Host: "localhost", Address: "127.0.0.1:443", Plain: "127.0.0.1:80", Effective: next, HTTP3: choices.HTTP3, HTTPOff: choices.HTTP == system.HTTPOff}
+	if choices.Restrict {
+		e.Host = choices.Names[0]
+	}
+	if len(chain) > 0 {
+		e.Leaf = chain[0].Raw
+		for _, cert := range chain[1:] {
+			e.Chain = append(e.Chain, cert.Raw)
+		}
+	}
+	return e
+}
+
+// chainOf reads the installed certificate and its chain, or nothing if the
+// file cannot be read.
+func chainOf(p Paths) []*x509.Certificate {
+	text, err := os.ReadFile(p.Certificate)
+	if err != nil {
+		return nil
+	}
+	chain, _ := certs.ReadChain(text)
+	return chain
+}
+
+func first(chain []*x509.Certificate) *x509.Certificate {
+	if len(chain) == 0 {
+		return nil
+	}
+	return chain[0]
+}
+
+// mark sums up what the verification depends on: the configuration, the
+// certificate, the program and the process that runs it.
+func mark(p Paths) string {
+	stamp := ""
+	for _, path := range []string{filepath.Join(p.Web, configFile), p.Certificate, p.Caddy, p.Process} {
+		if info, err := os.Stat(path); err == nil {
+			stamp += fmt.Sprintf("%d %d", info.Size(), info.ModTime().UnixNano())
+		}
+		stamp += ";"
+	}
+	return stamp
+}

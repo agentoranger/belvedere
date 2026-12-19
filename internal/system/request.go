@@ -34,11 +34,16 @@ type Option struct {
 	Note  string
 }
 
-// Groups are the key exchange groups that Caddy 2.11 supports, in the web
-// server's order of preference: the post-quantum hybrid, then the classical
-// groups from fastest to slowest.
+// Groups are the key exchange groups that Go's TLS stack implements: the
+// post-quantum hybrids, then the classical groups from fastest to slowest.
+// The order is only the page's: Go ignores the order it is given, and its
+// server picks a hybrid whenever the client supports one. The installed
+// Caddy may accept fewer names (Capabilities), and the page offers only
+// those.
 var Groups = []Option{
 	{"x25519mlkem768", "X25519 with ML-KEM-768", "Recommended. Post-quantum hybrid. Supported by current browsers."},
+	{"secp256r1mlkem768", "P-256 with ML-KEM-768", "Post-quantum hybrid on a NIST curve."},
+	{"secp384r1mlkem1024", "P-384 with ML-KEM-1024", "Post-quantum hybrid on a NIST curve, at a higher security level."},
 	{"x25519", "X25519", "Classical. Fast. Supported by all current browsers."},
 	{"secp256r1", "P-256", "For clients that do not support X25519."},
 	{"secp384r1", "P-384", "Slower. Required by some compliance profiles."},
@@ -89,6 +94,15 @@ type Web struct {
 	// the web server responds to every name and address that reaches it.
 	Restrict bool     `json:"restrict"`
 	Names    []string `json:"names"`
+	// PQC is the post-quantum mode (Modes), FIPS is FIPSRequired or empty,
+	// and HTTP is HTTPOff or empty. HeaderTimeout and IdleTimeout are
+	// seconds from their lists. A request saved before these existed has
+	// none of them, and each empty value is that release's behaviour.
+	PQC           string `json:"pqc,omitempty"`
+	FIPS          string `json:"fips,omitempty"`
+	HTTP          string `json:"http,omitempty"`
+	HeaderTimeout int    `json:"header_timeout,omitempty"`
+	IdleTimeout   int    `json:"idle_timeout,omitempty"`
 }
 
 // Updates is the schedule for automatic update runs.
@@ -104,12 +118,17 @@ type Updates struct {
 	Days  []string `json:"days"`
 }
 
-// Format is the request format version that this release reads and writes.
-// A release that adds something to the request that an older release would
-// need to understand increments it. The first format is 0 and is omitted
-// from the file, so releases from before the version field existed can read
-// what this release writes.
-const Format = 0
+// Format is the newest request format version that this release reads and
+// writes. A release that adds something to the request that an older
+// release would need to understand increments it. A request records the
+// lowest format that holds it (Request.needs), so a request that uses
+// nothing new stays readable by the releases before. The first format is 0
+// and is omitted from the file, so releases from before the version field
+// existed can read it.
+//
+// Format 1 adds the post-quantum and FIPS modes, the HTTP listener, the two
+// timeouts, the browser's confirmation and the request to retry.
+const Format = 1
 
 // ErrNewer is returned for a request in a format newer than Format, which
 // means the installation was rolled back to an older release. The request
@@ -131,6 +150,13 @@ type Request struct {
 	// Check is the serial at which a check for a newer release, which
 	// changes nothing, was last requested.
 	Check int64 `json:"check"`
+	// Confirm is the serial of the change that a browser confirmed over a
+	// connection made under it. A change that can shut a browser out waits
+	// for it (Effective.Narrows).
+	Confirm int64 `json:"confirm,omitempty"`
+	// Retry is the serial at which the same web choices were saved again,
+	// which asks the root job to try choices it tried already.
+	Retry int64 `json:"retry,omitempty"`
 }
 
 func values(options []Option) []string {
@@ -181,6 +207,9 @@ const maxNames = 16
 // Clean returns the choices in canonical form, or the problem with them.
 func (w Web) Clean() (Web, error) {
 	var ok bool
+	if err := w.checkModes(); err != nil {
+		return w, err
+	}
 	if w.Groups, ok = pick(Groups, w.Groups); !ok {
 		return w, web.Problem("Unknown key exchange group.")
 	}
@@ -257,10 +286,19 @@ func (r Request) Clean() (Request, error) {
 	}
 	// No page sends such a request. The root job reports it, after "Failed to
 	// read the request: ", as it reports a file that is no request.
-	if r.Version < 0 || r.Version > Format || r.Serial < 0 || r.UpdateNow < 0 || r.UpdateNow > r.Serial || r.Check < 0 || r.Check > r.Serial {
+	if r.Version < r.needs() || r.Version > Format || r.Serial < 0 || r.Confirm < 0 || r.Confirm > r.Serial || r.Retry < 0 || r.Retry > r.Serial || r.UpdateNow < 0 || r.UpdateNow > r.Serial || r.Check < 0 || r.Check > r.Serial {
 		return r, web.Problem("the serial numbers in the request file are out of order.")
 	}
 	return r, nil
+}
+
+// needs returns the lowest request format that holds the request.
+func (r Request) needs() int {
+	w := r.Web
+	if w.PQC != "" || w.FIPS != "" || w.HTTP != "" || w.HeaderTimeout != 0 || w.IdleTimeout != 0 || r.Confirm != 0 || r.Retry != 0 {
+		return 1
+	}
+	return 0
 }
 
 // dayOf returns the value in Days of a time's day of the week. Days begins
@@ -344,6 +382,49 @@ type Status struct {
 	// Repository is the web address of the repository the update run
 	// follows, if it is on GitHub, where a release's changelog can be found.
 	Repository string `json:"repository,omitempty"`
+	// Web is what the root job knows of the web server beyond its version.
+	Web WebState `json:"web,omitzero"`
+}
+
+// WebState is the root job's report on the web server: what the installed
+// program can do, what is in force, and what a connection to it showed.
+type WebState struct {
+	Capabilities Capabilities `json:"capabilities,omitzero"`
+	// Active holds the choices in force. A change that was refused, rolled
+	// back or not confirmed leaves the previous choices here, while the
+	// request still holds the new ones.
+	Active *Web `json:"active,omitempty"`
+	// Pending is a change in force that waits for a browser's confirmation
+	// until Deadline, after which the root job restores Active.
+	Pending *Pending `json:"pending,omitempty"`
+	// Verified is the last connection that checked the served certificate
+	// and policy.
+	Verified *Verification `json:"verified,omitempty"`
+	// Expiring reports a served certificate within its warning period
+	// (certs.Expiring, or a fifth of a shorter lifetime).
+	Expiring bool `json:"expiring,omitempty"`
+}
+
+// Pending is a change that waits for a browser's confirmation.
+type Pending struct {
+	Serial   int64     `json:"serial"`
+	Deadline time.Time `json:"deadline"`
+}
+
+// Verification is what the root job's connections to the web server
+// showed. Problem names the first check that failed; without one, every
+// check passed.
+type Verification struct {
+	At time.Time `json:"at"`
+	// Version, Group and Suite are what a client that offered the full
+	// policy negotiated, and Fingerprint the SHA-256 of the leaf served.
+	Version     string `json:"version,omitempty"`
+	Group       string `json:"group,omitempty"`
+	Suite       string `json:"suite,omitempty"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+	// Checks counts the handshakes made, refusals included.
+	Checks  int    `json:"checks"`
+	Problem string `json:"problem,omitempty"`
 }
 
 // ReadRequest parses a request strictly: an unknown field, any data after

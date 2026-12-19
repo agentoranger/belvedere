@@ -42,7 +42,6 @@ export PATH
 releases=/usr/local/lib/visitor
 state=/var/lib/visitor-update
 work=/var/lib/visitor-build/work
-certificate=/etc/visitor/tls/cert.pem
 mode=${1:-}
 # A check is a run that changes nothing it finds.
 check=
@@ -169,7 +168,6 @@ exec >>"$state/log" 2>&1
 # The outcome. The run is treated as failed until it reaches its last line,
 # so a step that stops the run needs no error handling of its own.
 failed=1
-expiring=
 step='Starting'
 notes=''
 
@@ -197,8 +195,7 @@ finish() {
       date '+%Y-%m-%d %H:%M:%S %z' &&
         printf '%s' "$notes" &&
         { [ -z "$step" ] || echo "Failed step: $step."; } &&
-        { [ -z "$failed" ] || echo update_failed; } &&
-        { [ -z "$expiring" ] || echo certificate_expiring; }
+        { [ -z "$failed" ] || echo update_failed; }
     } >"$state/status.new"; then
       chmod 0644 "$state/status.new"
       mv -f "$state/status.new" "$state/status"
@@ -241,7 +238,8 @@ failed_before() {
 # healthy VERSION: polls the service through Caddy for up to a minute,
 # until it returns 200 and reports that version. The request never leaves
 # the container, whatever host name or address it uses, so the
-# certificate is not verified here: a separate step checks it.
+# certificate is not verified here: the root job proves what is served
+# (internal/apply).
 healthy() {
   end=$(($(date +%s) + 60))
   while [ "$(date +%s)" -lt "$end" ]; do
@@ -360,20 +358,6 @@ if [ -z "$check" ] && ! crontab -l 2>/dev/null | grep -q '/usr/local/bin/visitor
     echo '*	*	*	*	*	/usr/local/bin/visitor system'
   } | crontab -
   note 'System task added to the root crontab.'
-fi
-
-# Check the certificate first, so that its alert is raised even if a later
-# step stops the run.
-begin 'Checking the TLS certificate'
-if ! openssl x509 -in "$certificate" -noout -checkend $((30 * 86400)) >/dev/null; then
-  expiring=1
-  # For a file that cannot be read, the command above has already printed
-  # the reason. It does not stop the run: the alert is the only report.
-  if ends=$(openssl x509 -in "$certificate" -noout -enddate 2>/dev/null); then
-    note "TLS certificate expires ${ends#notAfter=}."
-  else
-    note 'TLS certificate cannot be read.'
-  fi
 fi
 
 # A run that a kill or a power cut ended between its switch and its verdict

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -27,8 +28,10 @@ type box struct {
 	// refuse makes Caddy reject the configuration, and down makes the health
 	// check fail.
 	refuse, down bool
-	// asked is the host name used for the last health check.
+	// asked is the host name used for the last health check, and hosts
+	// every name asked.
 	asked string
+	hosts []string
 	// version is what Caddy answers when it is asked for its version, and
 	// mute makes it fail in place of an answer. restless replaces the
 	// program after every answer, as a package upgrade does, so that every
@@ -36,6 +39,16 @@ type box struct {
 	version        string
 	mute, restless bool
 	queries        int
+	// wrong is what the verification finds wrong, and proved lists what
+	// each verification expected.
+	wrong  string
+	proved []expect
+	// info is what Caddy answers for its build, reject the names its
+	// validation refuses, and weak makes a ChaCha20-only TLS 1.3 handshake
+	// succeed, as it does outside FIPS mode.
+	info   string
+	reject []string
+	weak   bool
 }
 
 func newBox(t *testing.T) *box {
@@ -51,8 +64,9 @@ func newBox(t *testing.T) *box {
 		Caddy:       filepath.Join(folder, "sbin", "caddy"),
 		Lock:        filepath.Join(folder, "lock"),
 		Watch:       filepath.Join(folder, "watch"),
+		Process:     filepath.Join(folder, "caddy.pid"),
 		Update:      "visitor-update",
-	}}
+	}, info: "go\tgo1.27.4\n"}
 	for _, dir := range []string{b.paths.Data, b.paths.Answers, filepath.Dir(b.paths.Certificate), filepath.Dir(b.paths.Caddy)} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
@@ -85,7 +99,9 @@ func (b *box) tools() toolset {
 			b.ran = append(b.ran, strings.Join(append([]string{name}, args...), " "))
 			switch {
 			case name == "caddy":
-				b.queries++
+				if args[0] == "version" {
+					b.queries++
+				}
 				if b.restless {
 					// A file of another size is another program.
 					_ = os.WriteFile(b.paths.Caddy, []byte(strings.Repeat("x", 100+b.queries)), 0o644)
@@ -93,7 +109,19 @@ func (b *box) tools() toolset {
 				if b.mute {
 					return "", errors.New("exit status 1")
 				}
+				if args[0] == "build-info" {
+					return b.info, nil
+				}
 				return b.version, nil
+			case name == "su" && strings.Contains(args[len(args)-1], probeFile):
+				probe := b.read(filepath.Join(b.paths.Web, probeFile))
+				for _, rejected := range b.reject {
+					if strings.Contains(probe, rejected) {
+						return "Error: Wrong curve name or curve not supported", errors.New("exit status 1")
+					}
+				}
+			case name == "openssl" && !b.weak:
+				return "handshake failure", errors.New("exit status 1")
 			case name == "su" && b.refuse:
 				return "2026/12/10 info\nError: adapting config: unrecognized directive\n", errors.New("exit status 1")
 			}
@@ -104,11 +132,15 @@ func (b *box) tools() toolset {
 			return nil
 		},
 		Healthy: func(_ context.Context, host string) error {
-			b.asked = host
+			b.asked, b.hosts = host, append(b.hosts, host)
 			if b.down {
 				return errors.New("connection refused")
 			}
 			return nil
+		},
+		Verify: func(_ context.Context, e expect) system.Verification {
+			b.proved = append(b.proved, e)
+			return system.Verification{Version: "TLS 1.3", Group: "x25519mlkem768", Checks: 9, Problem: b.wrong}
 		},
 	}
 }
@@ -124,7 +156,7 @@ func (b *box) run(now time.Time) string {
 	}
 	var ran []string
 	for _, line := range b.ran {
-		if line != "caddy version" {
+		if !inventoried(line) {
 			ran = append(ran, line)
 		}
 	}
@@ -144,6 +176,9 @@ func (b *box) announce() {
 
 func (b *box) write(path, body string) {
 	b.t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		b.t.Fatal(err)
+	}
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		b.t.Fatal(err)
 	}
@@ -244,8 +279,10 @@ func TestWebSettingsAppliedOnceAndRolledBackOnFailure(t *testing.T) {
 	if err := b.desk.SaveWeb(web); err != nil {
 		t.Fatal(err)
 	}
-	if ran := b.run(noon.Add(5 * time.Minute)); strings.Count(ran, "rc-service caddy restart") != 2 || b.config() != good || b.asked != "visitor.example.com" {
-		t.Errorf("a failed health check: ran %q and checked the health of host %q; want two restarts, the earlier Caddyfile restored and host visitor.example.com", ran, b.asked)
+	if ran := b.run(noon.Add(5 * time.Minute)); strings.Count(ran, "rc-service caddy restart") != 2 || b.config() != good ||
+		!slices.Contains(b.hosts, "visitor.example.com") || b.asked != "localhost" {
+		t.Errorf("a failed health check: ran %q and checked the health of %q; want two restarts, the earlier Caddyfile restored, "+
+			"and the health of visitor.example.com checked, then of localhost after the restore", ran, b.hosts)
 	}
 	if status := b.desk.Status(); !strings.Contains(status.Problem, "The previous settings were restored") || b.read(filepath.Join(b.paths.Web, hostFile)) != "\n" {
 		t.Errorf("status after a failed health check: %+v, want a problem that contains \"The previous settings were restored\" and a host file without a name", status)
@@ -300,6 +337,18 @@ func TestOfferedCertificateIsValidatedInstalledAndRemoved(t *testing.T) {
 	}
 	if b.read(filepath.Join(b.paths.Answers, system.ServedFile)) != string(certificate) || b.desk.Status().Problem != "" {
 		t.Error("the certificate copy for the service is not the new certificate, or the status has a problem")
+	}
+	// A self-signed certificate may not be trusted by the browser that
+	// installed it, so it is kept once that browser confirms it.
+	pending := b.desk.Status().Web.Pending
+	if pending == nil || pending.Serial != 1 {
+		t.Fatalf("the change that installed a self-signed certificate waits for %+v, want serial 1", pending)
+	}
+	if err := b.desk.Confirm(pending.Serial); err != nil {
+		t.Fatal(err)
+	}
+	if ran := b.run(noon.Add(30 * time.Second)); ran != "" || b.desk.Status().Web.Pending != nil || b.read(b.paths.Certificate) != string(certificate) {
+		t.Errorf("the run after the confirmation ran %q and left %+v pending; want no program, nothing pending and the certificate kept", ran, b.desk.Status().Web.Pending)
 	}
 
 	// The content of the service's folder is validated here again,
@@ -819,7 +868,7 @@ func TestWatchRunsAgainOnNewRequest(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if ran := strings.Join(b.ran, "\n"); ran != "caddy version\nstarted visitor-update --now\ncaddy version" {
+	if ran := strings.Join(shown(b.ran), "\n"); ran != "caddy version\ncaddy version\nstarted visitor-update --now" {
 		t.Errorf("Watch ran %q; want two runs, one at the start and one for the Update now request", ran)
 	}
 	if status := b.desk.Status(); status.Serial != b.desk.Request().Serial || b.desk.Look().Waiting() {
@@ -878,7 +927,7 @@ func TestWatchTakesOverFromWatcherThatEndsWithinWait(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if ran := strings.Join(b.ran, "\n"); ran != "caddy version" {
+	if ran := strings.Join(shown(b.ran), "\n"); ran != "caddy version" {
 		t.Errorf("Watch after the other watcher ended ran %q, want one run, which asks the web server for its version", ran)
 	}
 }
@@ -1072,7 +1121,6 @@ func TestScriptsNameRootJobPaths(t *testing.T) {
 		"../../deploy/update/visitor-update": {
 			"exec 9>" + p.Lock + "\n",
 			"state=" + p.Answers + "\n",
-			"certificate=" + p.Certificate + "\n",
 			"[ -f " + p.Repository + " ]",
 			"[ -f " + filepath.Join(p.Web, hostFile) + " ]",
 			"stat -c '%i %s %Y' " + p.Caddy + ")",
@@ -1097,4 +1145,21 @@ func TestScriptsNameRootJobPaths(t *testing.T) {
 			}
 		}
 	}
+}
+
+// inventoried reports a program that only the inventory runs.
+func inventoried(line string) bool {
+	return line == "caddy version" || line == "caddy build-info" || strings.Contains(line, probeFile)
+}
+
+// shown leaves out of a list of programs what the inventory runs besides
+// asking for the version, by which some tests count the runs.
+func shown(ran []string) []string {
+	var list []string
+	for _, line := range ran {
+		if line == "caddy version" || !inventoried(line) {
+			list = append(list, line)
+		}
+	}
+	return list
 }

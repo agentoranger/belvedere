@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/agentoranger/belvedere/internal/atomicfile"
 	"github.com/agentoranger/belvedere/internal/certs"
+	"github.com/agentoranger/belvedere/internal/web"
 )
 
 // Desk is the service's side of the hand-over.
@@ -100,7 +102,7 @@ func (d *Desk) change(edit func(*Request) error) error {
 		return err
 	}
 	request.Serial++
-	request.Version = Format
+	request.Version = request.needs()
 	if request, err = request.Clean(); err != nil {
 		return err
 	}
@@ -112,8 +114,34 @@ func (d *Desk) change(edit func(*Request) error) error {
 }
 
 // SaveWeb requests the given web server settings.
+//
+// The root job tries choices that failed, or that no browser confirmed, only
+// once: a later request of another kind does not try them again. Saving the
+// same choices again is how an Administrator asks for another try, and
+// Retry records it. Saving other choices clears both marks, so a request
+// that uses nothing new stays readable by earlier releases.
 func (d *Desk) SaveWeb(web Web) error {
-	return d.change(func(r *Request) error { r.Web = web; return nil })
+	return d.change(func(r *Request) error {
+		r.Confirm, r.Retry = 0, 0
+		if fresh, err := web.Clean(); err == nil && reflect.DeepEqual(fresh, r.Web) {
+			r.Retry = r.Serial + 1
+		}
+		r.Web = web
+		return nil
+	})
+}
+
+// Confirm records that a browser reached the web server after the change
+// with the given serial took effect. The root job keeps a change that
+// waits for this only once it is recorded.
+func (d *Desk) Confirm(serial int64) error {
+	return d.change(func(r *Request) error {
+		if serial <= 0 || serial > r.Serial {
+			return web.Problem("No change is waiting for confirmation.")
+		}
+		r.Confirm = serial
+		return nil
+	})
 }
 
 // SaveUpdates requests the given update schedule.
@@ -306,8 +334,11 @@ func (d *Desk) Progress(state State, now time.Time) Progress {
 // layout outcomeTime, then its notes, then the words that raise an alert,
 // each on a line of its own. A test holds the script to all three.
 const (
-	outcomeTime     = "2006-01-02 15:04:05 -0700"
-	outcomeFailed   = "update_failed"
+	outcomeTime   = "2006-01-02 15:04:05 -0700"
+	outcomeFailed = "update_failed"
+	// outcomeExpiring is the word a release before 0.24 wrote for a
+	// certificate near its expiry, which the root job reports now. An
+	// outcome written then is read without it.
 	outcomeExpiring = "certificate_expiring"
 )
 
@@ -317,9 +348,8 @@ type Outcome struct {
 	Ended time.Time
 	// Notes are the run's notes for a person, one per line.
 	Notes []string
-	// Failed reports a run that failed, and Expiring a certificate of the
-	// web server that expires within 30 days. Each raises an alert.
-	Failed, Expiring bool
+	// Failed reports a run that failed, which raises an alert.
+	Failed bool
 }
 
 // Outcome returns the outcome of the last update run. No file means that no
@@ -340,7 +370,6 @@ func (d *Desk) Outcome() (Outcome, error) {
 		case outcomeFailed:
 			outcome.Failed = true
 		case outcomeExpiring:
-			outcome.Expiring = true
 		default:
 			outcome.Notes = append(outcome.Notes, line)
 		}

@@ -1,6 +1,9 @@
 package system
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 // The paths of the web server's files, all three named in the
 // configuration. The root job writes the certificate and the key; the service
@@ -15,6 +18,13 @@ const (
 // choices, which must already be clean. deploy/caddy/Caddyfile is this text
 // for the defaults, and a test checks that they match.
 func (w Web) Caddyfile() string {
+	return w.CaddyfileWith(CertificateFile, KeyFile)
+}
+
+// CaddyfileWith returns the configuration with another certificate and key,
+// which is how the root job validates staged files before it puts them in
+// place.
+func (w Web) CaddyfileWith(certificate, key string) string {
 	var b strings.Builder
 	b.WriteString(`# Caddy terminates TLS and hands every request to the service on its Unix
 # socket. This text is made by the service's own code from the choices on the
@@ -40,6 +50,18 @@ func (w Web) Caddyfile() string {
 	if w.HTTP3 {
 		b.WriteString(" h3")
 	}
+	if w.HeaderTimeout != 0 || w.IdleTimeout != 0 {
+		// Neither limits a body or a response, which uploads, the export
+		// and a backup's download need to be long.
+		b.WriteString("\n\t\t# A choice: how long to wait for a request's headers, and how long\n\t\t# an idle connection stays open.\n\t\ttimeouts {\n")
+		if w.HeaderTimeout != 0 {
+			b.WriteString("\t\t\tread_header " + strconv.Itoa(w.HeaderTimeout) + "s\n")
+		}
+		if w.IdleTimeout != 0 {
+			b.WriteString("\t\t\tidle " + strconv.Itoa(w.IdleTimeout) + "s\n")
+		}
+		b.WriteString("\t\t}")
+	}
 	b.WriteString(`
 	}
 	log {
@@ -55,9 +77,10 @@ func (w Web) Caddyfile() string {
 }
 
 https:// {
-	tls ` + CertificateFile + ` ` + KeyFile + ` {
+	tls ` + certificate + ` ` + key + ` {
 		# Choices: TLS 1.2 as well, the key exchange groups, and the cipher
-		# suites of TLS 1.2.
+		# suites of TLS 1.2. Go ignores the order of the groups and picks a
+		# post-quantum hybrid whenever the client supports one.
 		protocols `)
 	if w.TLS12 {
 		b.WriteString("tls1.2 ")
@@ -81,10 +104,13 @@ https:// {
 		lb_try_duration 15s
 	}
 }
-
-http:// {
-	redir https://{host}{uri} permanent
-}
 `)
+	if w.HTTP == HTTPOff {
+		// Without a site for http:// and with automatic HTTPS off, Caddy
+		// does not listen on port 80 at all.
+		b.WriteString("\n# A choice: nothing listens on port 80.\n")
+	} else {
+		b.WriteString("\nhttp:// {\n\tredir https://{host}{uri} permanent\n}\n")
+	}
 	return b.String()
 }

@@ -100,8 +100,19 @@ func TestWebCleanAndCaddyfile(t *testing.T) {
 	if strings.Contains(text, "encode") {
 		t.Error("the generated Caddyfile contains \"encode\" although no compression method is selected")
 	}
-	if text := Defaults().Web.Caddyfile(); strings.Contains(text, "ciphers") || strings.Contains(text, "@stranger") || strings.Contains(text, "tls1.2") {
-		t.Errorf("the Caddyfile generated from the defaults contains \"ciphers\", \"@stranger\" or \"tls1.2\":\n%s", text)
+	if text := Defaults().Web.Caddyfile(); strings.Contains(text, "ciphers") || strings.Contains(text, "@stranger") || strings.Contains(text, "tls1.2") ||
+		strings.Contains(text, "timeouts") || !strings.Contains(text, "http:// {\n\tredir https://{host}{uri} permanent\n}") {
+		t.Errorf("the Caddyfile generated from the defaults contains \"ciphers\", \"@stranger\", \"tls1.2\" or \"timeouts\", or no redirect on port 80:\n%s", text)
+	}
+	// Each timeout is written by itself, and port 80 off leaves no site for it.
+	for want, w := range map[string]Web{
+		"timeouts {\n\t\t\tread_header 10s\n\t\t}": {HeaderTimeout: 10},
+		"timeouts {\n\t\t\tidle 30s\n\t\t}":        {IdleTimeout: 30},
+		"# A choice: nothing listens on port 80.":  {HTTP: HTTPOff},
+	} {
+		if text := w.Caddyfile(); !strings.Contains(text, want) || w.HTTP == HTTPOff && strings.Contains(text, "http://") {
+			t.Errorf("the Caddyfile generated from %+v does not contain %q, or has a site on port 80 that is off:\n%s", w, want, text)
+		}
 	}
 
 	base := Defaults().Web
@@ -409,14 +420,14 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 		t.Error("Served did not return the certificate in root's file with an empty chain")
 	}
 	at := time.Date(2026, 12, 10, 10, 11, 40, 0, time.UTC)
-	if outcome, err := desk.Outcome(); err != nil || !outcome.Ended.Equal(at) || !slices.Equal(outcome.Notes, []string{"Built v0.4.0 in 35 seconds.", "v0.4.0 is running."}) || outcome.Failed || outcome.Expiring {
+	if outcome, err := desk.Outcome(); err != nil || !outcome.Ended.Equal(at) || !slices.Equal(outcome.Notes, []string{"Built v0.4.0 in 35 seconds.", "v0.4.0 is running."}) || outcome.Failed {
 		t.Errorf("Outcome: %+v, error %v; want the run ended at %v, its two notes and no alert", outcome, err, at)
 	}
 	// What a run that failed leaves, and what a file without a time holds: a
 	// first line that is no time is a note like the others.
 	for text, want := range map[string]Outcome{
-		"2026-12-10 02:11:40 -0800\nFailed step: Building.\nupdate_failed\ncertificate_expiring\n": {Ended: at, Notes: []string{"Failed step: Building."}, Failed: true, Expiring: true},
-		"v0.4.0 is running.\ncertificate_expiring\n":                                               {Notes: []string{"v0.4.0 is running."}, Expiring: true},
+		"2026-12-10 02:11:40 -0800\nFailed step: Building.\nupdate_failed\ncertificate_expiring\n": {Ended: at, Notes: []string{"Failed step: Building."}, Failed: true},
+		"v0.4.0 is running.\ncertificate_expiring\n":                                               {Notes: []string{"v0.4.0 is running."}},
 		"update_failed\n": {Failed: true},
 		"The update_failed alert is raised by a line of its own.\n": {Notes: []string{"The update_failed alert is raised by a line of its own."}},
 	} {
@@ -424,7 +435,7 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 			t.Fatal(err)
 		}
 		got, err := desk.Outcome()
-		if same := got.Ended.Equal(want.Ended); err != nil || !same || !slices.Equal(got.Notes, want.Notes) || got.Failed != want.Failed || got.Expiring != want.Expiring {
+		if same := got.Ended.Equal(want.Ended); err != nil || !same || !slices.Equal(got.Notes, want.Notes) || got.Failed != want.Failed {
 			t.Errorf("Outcome for the file %q: %+v, error %v; want %+v", text, got, err, want)
 		}
 	}
@@ -570,7 +581,7 @@ func TestUpdateScriptUsesServiceFileNamesAndEndLines(t *testing.T) {
 		// The outcome's lines, as Outcome reads them: date's format is the
 		// layout outcomeTime in the words of strftime.
 		`date '+` + strings.NewReplacer("2006", "%Y", "01", "%m", "02", "%d", "15", "%H", "04", "%M", "05", "%S", "-0700", "%z").Replace(outcomeTime) + `'`,
-		`echo ` + outcomeFailed + `;`, `echo ` + outcomeExpiring + `;`} {
+		`echo ` + outcomeFailed + `;`} {
 		if !strings.Contains(string(script), want) {
 			t.Errorf("deploy/update/visitor-update does not contain %s", want)
 		}

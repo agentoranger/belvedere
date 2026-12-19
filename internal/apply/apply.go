@@ -52,9 +52,10 @@ type Paths struct {
 	// Options is the file that tells Caddy's service which configuration to
 	// run.
 	Options string
-	// Caddy is the web server's program, as the package installs it. It is
-	// asked for its version.
-	Caddy string
+	// Caddy is the web server's program, as the package installs it, and
+	// Process the file in which its supervisor keeps the process id, which
+	// changes whenever the program starts again.
+	Caddy, Process string
 	// Lock is the update run's lock, so the two never change the web server
 	// at the same time.
 	Lock string
@@ -95,6 +96,9 @@ type toolset struct {
 	// Healthy queries the service's health check through the web server,
 	// using the given host name.
 	Healthy func(ctx context.Context, host string) error
+	// Verify connects to the web server as clients of each kind would and
+	// reports what it served.
+	Verify func(ctx context.Context, e expect) system.Verification
 }
 
 // real holds the programs and the health check of a container.
@@ -118,6 +122,7 @@ var real = toolset{
 		return command.Process.Release()
 	},
 	Healthy: healthy,
+	Verify:  verify,
 }
 
 // The files in root's own folder.
@@ -148,6 +153,22 @@ type state struct {
 	// asked again only when those have changed.
 	Caddy     string `json:"caddy,omitempty"`
 	CaddyFile string `json:"caddy_file,omitempty"`
+	// Capabilities is what the program can do (inventory).
+	Capabilities system.Capabilities `json:"capabilities,omitzero"`
+	// Active holds the choices in force, or nil for the defaults. Tried is
+	// the configuration that last failed or was not confirmed, which is
+	// not tried again until the choices change or the request asks for it
+	// with a Retry above Retried.
+	Active  *system.Web `json:"active,omitempty"`
+	Tried   string      `json:"tried,omitempty"`
+	Retried int64       `json:"retried,omitempty"`
+	// Verified is the last proof of what the web server serves, and Checked
+	// what it was made against (mark).
+	Verified *system.Verification `json:"verified,omitempty"`
+	Checked  string               `json:"checked,omitempty"`
+	// Pending is the change that waits for a browser, as the journal holds
+	// it; each run reads it again.
+	Pending *system.Pending `json:"-"`
 }
 
 // The timings of the root job. span is how long one start watches for
@@ -265,10 +286,11 @@ func fingerprint(data *os.Root) string {
 
 // run performs one run: at most one web server change, at most one update
 // run started, and the status written. The steps must stay in this order:
-// load the previous run's state and the current request, change the web
-// server, copy the certificate for the service, start the update run (after
-// releasing the lock), ask a web server that was replaced for its version,
-// and finally write the state for the next run and the status for the pages.
+// load the previous run's state and the current request, read what a web
+// server that was replaced can do, settle a change that an earlier run
+// left, change the web server, prove what it serves, copy the certificate
+// for the service, start the update run (after releasing the lock), and
+// finally write the state for the next run and the status for the pages.
 func run(ctx context.Context, p Paths, tools toolset, now time.Time) error {
 	if err := os.MkdirAll(p.Web, 0o755); err != nil {
 		return err
@@ -291,40 +313,18 @@ func run(ctx context.Context, p Paths, tools toolset, now time.Time) error {
 
 	st, first := remembered(p)
 	request, asked, problem := readRequest(data)
+	st.inventory(ctx, p, tools)
+	st.settle(ctx, p, tools, request, now)
 	st.webServer(ctx, p, data, tools, request, asked, problem, now)
+	st.check(ctx, p, tools, now)
 	served(p)
 	// The update run acquires the lock itself.
 	lock.Close()
 	unstarted := st.updateRun(p, tools, request, first, problem != "", now)
-	st.version(ctx, p, tools)
 	if err := st.remember(p); err != nil {
 		return err
 	}
 	return errors.Join(st.answer(p, request, unstarted, now), unstarted)
-}
-
-// version keeps the web server's version in the state. Only a package
-// upgrade changes it, and that replaces the program, so the program is
-// started when its file is not the one that was asked last, not in every
-// run.
-func (st *state) version(ctx context.Context, p Paths, tools toolset) {
-	file := ""
-	if info, err := os.Stat(p.Caddy); err == nil {
-		file = fmt.Sprintf("%d %d", info.Size(), info.ModTime().UnixNano())
-	}
-	if file == st.CaddyFile {
-		return
-	}
-	// An answer that did not come is asked for again in the next run, and
-	// until then no version is shown in place of one that may be wrong.
-	st.Caddy, st.CaddyFile = "", ""
-	if file == "" {
-		return
-	}
-	if out, err := tools.Run(ctx, p.Caddy, "version"); err == nil {
-		st.Caddy, _, _ = strings.Cut(strings.TrimSpace(out), " ")
-		st.CaddyFile = file
-	}
 }
 
 // remembered loads the state the last run saved. first is true if there is
@@ -369,22 +369,40 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 		st.Problem = ""
 		return
 	}
+	// A count that started again forgets the retry of the earlier count.
+	if st.Retried > request.Serial {
+		st.Retried = 0
+	}
+	// A release before the choices in force were kept left them unnamed. A
+	// configuration generated here for the request that was answered without
+	// a problem is that request's.
+	if _, err := os.Stat(filepath.Join(p.Web, configFile)); err == nil && st.Active == nil && st.Problem == "" && problem == "" && st.Serial == request.Serial {
+		st.Active = &request.Web
+	}
 	// Once the web server runs a configuration generated here, it always
 	// does: without a request, that configuration is the defaults again.
+	// That is the way back from choices that shut everyone out, so a change
+	// made for a missing request waits for no browser.
 	//
-	// A failed request is not retried every minute, which would restart the
-	// web server every minute. It waits for the next change.
-	if problem == "" && (offered || st.Problem == "" || st.Serial != request.Serial) {
+	// Choices that failed, or that no browser confirmed, are not tried
+	// again every minute, which would restart the web server every minute,
+	// nor by a request of another kind. They wait for other choices, a new
+	// certificate, or the Administrator's retry.
+	if wanted := tried(request.Web.Caddyfile()); problem == "" &&
+		(offered || st.Problem == "" || wanted != st.Tried || request.Retry > st.Retried) {
 		var bundle *certs.Bundle
 		refused := ""
 		if offered {
 			bundle, refused = taken(data, offer, unfit, now)
 		}
-		if problem = web(ctx, p, tools, request.Web, bundle); problem == "" {
+		if problem = st.apply(ctx, p, tools, request.Web, bundle, !asked, request.Serial, now); problem == "" {
 			problem = refused
 		}
-	}
-	if problem != "" || st.Serial != request.Serial || offered {
+		st.Problem, st.Tried, st.Retried = problem, "", request.Retry
+		if problem != "" {
+			st.Tried = wanted
+		}
+	} else if problem != "" {
 		st.Problem = problem
 	}
 	st.Serial = request.Serial
@@ -442,7 +460,11 @@ func (st *state) updateRun(p Paths, tools toolset, request system.Request, first
 
 // answer writes this run's status for the pages.
 func (st *state) answer(p Paths, request system.Request, unstarted error, now time.Time) error {
-	status := system.Status{Serial: request.Serial, At: now, Problem: st.Problem, Zone: zoneName(), Started: st.Started, Repository: repository(p.Repository), Caddy: st.Caddy}
+	status := system.Status{Serial: request.Serial, At: now, Problem: st.Problem, Zone: zoneName(), Started: st.Started, Repository: repository(p.Repository), Caddy: st.Caddy,
+		Web: system.WebState{Capabilities: st.Capabilities, Active: st.Active, Pending: st.Pending, Verified: st.Verified}}
+	if leaf := first(chainOf(p)); leaf != nil {
+		status.Web.Expiring = certs.Due(leaf, now)
+	}
 	if unstarted != nil && status.Problem == "" {
 		status.Problem = "Failed to start the update: " + reason(unstarted)
 	}

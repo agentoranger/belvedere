@@ -1,5 +1,5 @@
 {{define "content"}}
-<p class="lead">Configure the web server's TLS versions, key exchange, cipher suites, HTTP/3, compression, and hostnames.</p>
+<p class="lead">Configure the web server's TLS versions, key exchange, FIPS mode, cipher suites, HTTP listeners, timeouts, compression, and hostnames.</p>
 {{template "answer" .Answer}}
 
 <form method="post" action="/admin/web" class="cards" data-guard>
@@ -12,25 +12,50 @@
     <label class="choice"><input type="radio" name="tls" value="1.2"{{if .Web.TLS12}} checked{{end}}> TLS 1.3 and TLS 1.2 <small>For legacy clients. TLS 1.1 and 1.0 are not supported.</small></label>
   </fieldset>
   <fieldset>
-    <legend>Key Exchange</legend>
-    <p class="note">Offered to clients in this order. At least one is required.</p>
-    {{range .Groups}}<label class="choice"><input type="checkbox" name="group" value="{{.Value}}"{{if .On}} checked{{end}}> {{.Label}} <small>{{.Note}}</small></label>
+    <legend>Post-Quantum Key Exchange</legend>
+    {{range .Modes}}<label class="choice"><input type="radio" name="pqc" value="{{.Value}}"{{if .On}} checked{{end}}> {{.Label}} <small>{{.Note}}</small></label>
     {{end}}
+    <p class="note">Protects recorded traffic from later decryption.</p>
+    <p class="note">The certificate still signs with RSA or ECDSA.</p>
+  </fieldset>
+  <fieldset>
+    <legend>Key Exchange Groups</legend>
+    <p class="note">At least one is required.</p>
+    <p class="note">A client that supports a hybrid group uses it.</p>
+    {{range .Groups}}<label class="choice"><input type="checkbox" name="group" value="{{.Value}}"{{if .On}} checked{{end}}{{if .Off}} disabled{{end}}> {{.Label}} <small>{{if .Off}}Not supported by the installed web server.{{else}}{{.Note}}{{end}}</small></label>
+    {{end}}
+  </fieldset>
+  <fieldset>
+    <legend>FIPS 140-3 Mode</legend>
+    <label class="choice"><input type="radio" name="fips" value=""{{if not .Web.FIPS}} checked{{end}}> Off</label>
+    <label class="choice"><input type="radio" name="fips" value="required"{{if .Web.FIPS}} checked{{end}}{{if and .Unavailable (not .Web.FIPS)}} disabled{{end}}> Required <small>Approved algorithms only, such as AES-GCM and the NIST curves.</small></label>
+    <p class="note">{{if .Unavailable}}Unavailable on the installed web server.{{else}}Available on the installed web server.{{end}} See In Force.</p>
   </fieldset>
   <fieldset>
     <legend>TLS 1.2 Cipher Suites <span class="tag idle">Off</span></legend>
     <p class="note">All have forward secrecy and authenticated encryption.</p>
-    <p class="note">Used only with TLS 1.2. TLS 1.3 suites are fixed.</p>
-    {{range .Suites}}<label class="choice"><input type="checkbox" name="suite" value="{{.Value}}"{{if .On}} checked{{end}}> {{.Label}} <small><code>{{.Value}}</code></small></label>
+    <p class="note">At least one must match the certificate's key.</p>
+    {{range .Suites}}<label class="choice"><input type="checkbox" name="suite" value="{{.Value}}"{{if .On}} checked{{end}}{{if .Off}} disabled{{end}}> {{.Label}} <small><code>{{.Value}}</code>{{if .Off}} Not supported by the installed web server.{{end}}</small></label>
     {{end}}
+    <p class="note">Used only with TLS 1.2. TLS 1.3 suites are fixed.</p>
   </fieldset>
   </section>
 
   <section class="card stack wide">
   <h2>HTTP</h2>
-  <p class="note">HTTP/1.1 and HTTP/2 are always enabled.</p>
-  <p class="note">Requests to port 80 are redirected to HTTPS.</p>
+  <p class="note">HTTP/1.1 and HTTP/2 are always enabled on TCP port 443.</p>
   <label class="choice"><input type="checkbox" name="http3"{{if .Web.HTTP3}} checked{{end}}> Enable HTTP/3 <small>Opens UDP port 443. Chrome uses it only with a public certificate.</small></label>
+  <fieldset>
+    <legend>Port 80</legend>
+    <label class="choice"><input type="radio" name="http" value=""{{if not .Web.HTTP}} checked{{end}}> Redirect to HTTPS <small>Default. A browser that is sent to http:// reaches the HTTPS site.</small></label>
+    <label class="choice"><input type="radio" name="http" value="off"{{if .Web.HTTP}} checked{{end}}> Off <small>Nothing listens on port 80. Addresses typed without https:// fail to connect.</small></label>
+  </fieldset>
+  <fieldset>
+    <legend>Timeouts</legend>
+    <label>Request headers <select name="header_timeout">{{range .Headers}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+    <label>Idle connections <select name="idle_timeout" aria-describedby="timeouts-hint">{{range .Idles}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+    <p class="note" id="timeouts-hint">Uploads and downloads keep their own limits.</p>
+  </fieldset>
   <fieldset>
     <legend>Compression</legend>
     {{range .Compress}}<label class="choice"><input type="checkbox" name="compress" value="{{.Value}}"{{if .On}} checked{{end}}> {{.Label}} <small>{{.Note}}</small></label>
@@ -53,11 +78,30 @@
   </section>
   </div>
 
+  {{with .Preview}}<section class="card" id="preview">
+  <h2>Preview</h2>
+  {{template "effective" .}}
+  <p class="note">Not saved. Save to apply these settings.</p>
+  </section>{{end}}
+
   <p class="save">
     <button class="primary">{{icon "save"}}<span>Save</span></button>
+    <button name="preview" value="1">{{icon "search"}}<span>Preview</span></button>
     <button name="defaults" value="1">{{icon "sync"}}<span>Restore defaults</span></button>
   </p>
 </form>
+
+<section class="card">
+<h2>In Force</h2>
+{{with .InForce}}{{template "effective" .}}{{else}}{{with $.Problem}}<p class="problem">{{.}}</p>{{else}}<p class="note">Reported within one minute.</p>{{end}}{{end}}
+<dl>
+  {{with .Verified}}<dt>Last verified</dt><dd>{{.When}}: {{if .Problem}}failed. {{.Problem}}{{else}}{{count .Checks "connection" "connections"}} matched the settings. A full client negotiated {{.Version}} with <code>{{.Group}}</code>{{with .Suite}} and <code>{{.}}</code>{{end}}.{{end}}</dd>
+  <dt>Served certificate</dt><dd><code>{{.Fingerprint}}</code></dd>{{end}}
+  <dt>FIPS 140-3</dt><dd>{{with .Unavailable}}Unavailable: {{.}}{{else}}Go Cryptographic Module {{.Caps.Module}}, CMVP certificate {{.Validated}}. The approved mode is checked after each restart. That this platform is covered by the module's security policy is the operator's own attestation.{{end}}</dd>
+  {{with .Key}}<dt>Certificate key</dt><dd>{{.}}</dd>{{end}}
+  {{with .Answer.Caddy}}<dt>Web server</dt><dd>Caddy {{.}}{{with $.Caps.Go}}, built with {{.}}{{end}}</dd>{{end}}
+</dl>
+</section>
 
 <section class="card">
 <h2>Fixed Configuration</h2>
@@ -66,7 +110,15 @@
   <dt>Access log</dt><dd>Disabled: a URL can contain a guest name. The service log records route and user.</dd>
   <dt>Admin API</dt><dd>Disabled. The web server is configured only by the system service.</dd>
   <dt>Certificate</dt><dd><a href="/admin/certificate">TLS Certificate</a></dd>
-  {{with .Answer.Caddy}}<dt>Web server</dt><dd>Caddy {{.}}</dd>{{end}}
 </dl>
 </section>
 {{end}}
+{{define "effective"}}<dl>
+  <dt>TLS versions</dt><dd>{{if .TLS12}}TLS 1.3 and TLS 1.2{{else}}TLS 1.3 only{{end}}</dd>
+  <dt>Post-quantum</dt><dd>{{if eq .Mode "require"}}Required{{else if eq .Mode "prefer"}}Preferred{{else}}Off{{end}}{{if .FIPS}}, in FIPS 140-3 mode{{end}}</dd>
+  <dt>Key exchange groups</dt><dd>{{range $i, $g := .Groups}}{{if $i}}, {{end}}<code>{{$g}}</code>{{end}}</dd>
+  {{if .TLS12}}<dt>TLS 1.2 suites</dt><dd>{{range $i, $s := .Suites}}{{if $i}}, {{end}}<code>{{$s}}</code>{{end}}</dd>{{end}}
+  <dt>TLS 1.3 suites</dt><dd>{{range $i, $s := .TLS13}}{{if $i}}, {{end}}<code>{{$s}}</code>{{end}}</dd>
+  <dt>HTTP</dt><dd>{{range $i, $p := .Protocols}}{{if $i}}, {{end}}{{$p}}{{end}}</dd>
+  <dt>Ports</dt><dd>{{range $i, $p := .Ports}}{{if $i}}, {{end}}{{$p}}{{end}}</dd>
+</dl>{{end}}

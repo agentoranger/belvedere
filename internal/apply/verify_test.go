@@ -1,0 +1,150 @@
+package apply
+
+import (
+	"context"
+	"crypto/tls"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/agentoranger/belvedere/internal/certs"
+	"github.com/agentoranger/belvedere/internal/system"
+)
+
+// server is a web server that the prober can be pointed at: an HTTPS
+// listener with the given TLS settings and a plain one that redirects as
+// Caddy's does, or none.
+type server struct {
+	tls          *tls.Config
+	h3, noPlain  bool
+	https, plain string
+}
+
+func (s *server) start(t *testing.T, bundle *certs.Bundle) {
+	t.Helper()
+	certificate, key, err := bundle.PEM()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair, err := tls.X509KeyPair(certificate, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.tls.Certificates = []tls.Certificate{pair}
+	listen := func(wrap func(net.Listener) net.Listener, handler http.HandlerFunc) string {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ErrorLog: log.New(io.Discard, "", 0)}
+		go func() { _ = srv.Serve(wrap(ln)) }()
+		t.Cleanup(func() { srv.Close() })
+		return ln.Addr().String()
+	}
+	s.https = listen(func(ln net.Listener) net.Listener { return tls.NewListener(ln, s.tls) }, func(w http.ResponseWriter, r *http.Request) {
+		if s.h3 {
+			w.Header().Set("Alt-Svc", `h3=":443"; ma=2592000`)
+		}
+		if r.URL.Path != "/healthz" {
+			http.NotFound(w, r)
+		}
+	})
+	if s.noPlain {
+		// A port that was open a moment ago and is closed now.
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.plain = ln.Addr().String()
+		ln.Close()
+		return
+	}
+	s.plain = listen(func(ln net.Listener) net.Listener { return ln }, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://"+r.Host+r.URL.RequestURI(), http.StatusMovedPermanently) // as Caddy redirects
+	})
+}
+
+func TestVerifyComparesWhatIsServedWithThePolicy(t *testing.T) {
+	t.Parallel()
+	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _ := certs.SelfSigned([]string{"visitor.example.com"}, time.Now())
+	defaults := []tls.CurveID{tls.X25519MLKEM768, tls.X25519, tls.CurveP256, tls.CurveP384}
+	ecdsa := []uint16{tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384}
+	tls12 := system.Defaults().Web
+	tls12.TLS12, tls12.Suites = true, []string{"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"}
+	off := system.Defaults().Web
+	off.HTTP = system.HTTPOff
+	h3 := system.Defaults().Web
+	h3.HTTP3 = true
+	for _, c := range []struct {
+		what    string
+		choices system.Web
+		server  server
+		served  *certs.Bundle
+		problem string
+	}{
+		{"the defaults", system.Defaults().Web,
+			server{tls: &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: defaults}}, nil, ""},
+		{"TLS 1.2 accepted while it is off", system.Defaults().Web,
+			server{tls: &tls.Config{MinVersion: tls.VersionTLS12, CurvePreferences: defaults}}, nil, "A TLS 1.2 client connected"},
+		{"a group the policy leaves out", system.Defaults().Web,
+			server{tls: &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: append(defaults, tls.CurveP521)}}, nil,
+			"A client that offers only secp521r1 connected"},
+		{"a group the policy holds and the server lacks", system.Defaults().Web,
+			server{tls: &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: defaults[1:]}}, nil,
+			"A client that supports a hybrid group negotiated"},
+		{"another certificate", system.Defaults().Web,
+			server{tls: &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: defaults}}, other,
+			"serves a certificate other than the installed one"},
+		{"TLS 1.2 with the chosen suite", tls12,
+			server{tls: &tls.Config{MinVersion: tls.VersionTLS12, CurvePreferences: defaults, CipherSuites: ecdsa[:1]}}, nil, ""},
+		{"TLS 1.2 with a suite left out", tls12,
+			server{tls: &tls.Config{MinVersion: tls.VersionTLS12, CurvePreferences: defaults, CipherSuites: ecdsa}}, nil,
+			"offers only TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 connected"},
+		{"port 80 off and closed", off,
+			server{tls: &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: defaults}, noPlain: true}, nil, ""},
+		{"port 80 off but open", off,
+			server{tls: &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: defaults}}, nil, "Port 80 accepts connections"},
+		{"port 80 on but closed", system.Defaults().Web,
+			server{tls: &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: defaults}, noPlain: true}, nil, "Port 80 does not accept"},
+		{"HTTP/3 on and advertised", h3,
+			server{tls: &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: defaults}, h3: true}, nil, ""},
+		{"HTTP/3 on but not advertised", h3,
+			server{tls: &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: defaults}}, nil, "HTTP/3 is on, but not advertised."},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			t.Parallel()
+			served := bundle
+			if c.served != nil {
+				served = c.served
+			}
+			c.server.start(t, served)
+			choices, err := c.choices.Clean()
+			if err != nil {
+				t.Fatal(err)
+			}
+			next, err := choices.Resolve(system.Capabilities{}, bundle.Leaf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := expected(choices, next, append(chainOf(Paths{}), bundle.Leaf))
+			e.Host, e.Address, e.Plain = "visitor.example.com", c.server.https, c.server.plain
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			v := verify(ctx, e)
+			if c.problem == "" && v.Problem != "" || !strings.Contains(v.Problem, c.problem) {
+				t.Errorf("the problem is %q, want one that contains %q", v.Problem, c.problem)
+			}
+			if c.problem == "" && (v.Version != "TLS 1.3" || v.Group != "x25519mlkem768" || len(v.Fingerprint) != 64 || v.Checks < 10) {
+				t.Errorf("the proof showed %+v, want TLS 1.3 with x25519mlkem768, the leaf's fingerprint and at least ten checks", v)
+			}
+		})
+	}
+}

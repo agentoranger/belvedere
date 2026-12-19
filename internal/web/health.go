@@ -32,6 +32,9 @@ const (
 	// A visit could not be written to the SharePoint visitor log, and none
 	// is written until the problem is fixed.
 	SharePointFailed = "sharepoint_failed"
+	// The web server did not serve its certificate and settings when the
+	// system service last checked them.
+	TLSFailed = "tls_failed"
 )
 
 // Alerts is the set of currently raised alerts. The zero value is ready to

@@ -35,7 +35,8 @@
 https:// {
 	tls /etc/visitor/tls/cert.pem /etc/visitor/tls/key.pem {
 		# Choices: TLS 1.2 as well, the key exchange groups, and the cipher
-		# suites of TLS 1.2.
+		# suites of TLS 1.2. Go ignores the order of the groups and picks a
+		# post-quantum hybrid whenever the client supports one.
 		protocols tls1.3
 		curves x25519mlkem768 x25519 secp256r1 secp384r1
 	}

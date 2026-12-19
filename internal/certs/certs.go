@@ -58,8 +58,8 @@ const (
 	// including the page that replaces the certificate.
 	minRSABits = 2048
 	// Expiring is how close to its expiry a certificate must be before the
-	// pages warn about it. The update run uses the same threshold for its
-	// alert.
+	// pages and the alert warn about it, unless its lifetime is short
+	// (Warning).
 	Expiring = 30 * 24 * time.Hour
 )
 
@@ -264,8 +264,8 @@ func (b *Bundle) check(now time.Time) ([]string, error) {
 	if now.Before(leaf.NotBefore) {
 		notes = append(notes, "The certificate is not valid before "+leaf.NotBefore.In(now.Location()).Format(timeLayout)+".")
 	}
-	if leaf.NotAfter.Sub(now) < Expiring {
-		notes = append(notes, "The certificate expires on "+leaf.NotAfter.In(now.Location()).Format(dayLayout)+", within 30 days.")
+	if Due(leaf, now) {
+		notes = append(notes, "The certificate expires on "+leaf.NotAfter.In(now.Location()).Format(dayLayout)+", within "+Days(Warning(leaf))+".")
 	}
 	if !selfSigned(leaf) && len(b.Chain) == 0 {
 		notes = append(notes, "The issuer certificate, "+issuer(leaf)+", was not included. Some browsers display a security warning, and OCSP stapling is unavailable. Import the full certificate chain.")
@@ -276,6 +276,27 @@ func (b *Bundle) check(now time.Time) ([]string, error) {
 		}
 	}
 	return notes, nil
+}
+
+// Warning returns how long before its expiry a certificate is reported as
+// expiring: Expiring, or a fifth of a lifetime shorter than five times that.
+// A certificate that is renewed automatically with a third of its lifetime
+// left, as ACME clients do, is then reported only once its renewal is late.
+func Warning(leaf *x509.Certificate) time.Duration {
+	return min(Expiring, leaf.NotAfter.Sub(leaf.NotBefore)/5)
+}
+
+// Due reports whether a certificate is within its warning period.
+func Due(leaf *x509.Certificate, now time.Time) bool {
+	return leaf.NotAfter.Sub(now) < Warning(leaf)
+}
+
+// Days words a duration in whole days, at least one, for a page.
+func Days(d time.Duration) string {
+	if n := int(d / (24 * time.Hour)); n > 1 {
+		return fmt.Sprintf("%d days", n)
+	}
+	return "a day"
 }
 
 // PEM returns the two files the web server reads: the certificate followed

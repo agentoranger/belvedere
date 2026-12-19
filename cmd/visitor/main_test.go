@@ -851,20 +851,22 @@ func TestJobsRaiseAndClearAlerts(t *testing.T) {
 	const outcome = "read the outcome of the last update run"
 	notes := filepath.Join(s.answers, system.UpdateFile)
 	for _, test := range []struct {
-		text             string
-		failed, expiring bool
+		text   string
+		failed bool
 	}{
-		{web.UpdateFailed + "\n", true, false},
-		{web.CertificateExpiring + "\n", false, true},
-		{web.UpdateFailed + "\n" + web.CertificateExpiring + "\n", true, true},
-		{"", false, false},
+		{web.UpdateFailed + "\n", true},
+		// A release before 0.24 wrote this word for the alert the root job
+		// raises now.
+		{web.CertificateExpiring + "\n", false},
+		{web.UpdateFailed + "\n" + web.CertificateExpiring + "\n", true},
+		{"", false},
 	} {
 		if err := os.WriteFile(notes, []byte(test.text), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.run(outcome, now); err != nil || s.raised(web.UpdateFailed) != test.failed || s.raised(web.CertificateExpiring) != test.expiring {
-			t.Errorf("the job %q with the update run's notes %q: error %v, the alerts %v; want no error, %s raised: %v, and %s raised: %v",
-				outcome, test.text, err, s.alerts.List(), web.UpdateFailed, test.failed, web.CertificateExpiring, test.expiring)
+		if err := s.run(outcome, now); err != nil || s.raised(web.UpdateFailed) != test.failed || s.raised(web.CertificateExpiring) {
+			t.Errorf("the job %q with the update run's notes %q: error %v, the alerts %v; want no error, %s raised: %v, and no %s",
+				outcome, test.text, err, s.alerts.List(), web.UpdateFailed, test.failed, web.CertificateExpiring)
 		}
 	}
 	// Notes that cannot be read mean that the update was not healthy. Here
@@ -874,6 +876,28 @@ func TestJobsRaiseAndClearAlerts(t *testing.T) {
 	}
 	if err := s.run(outcome, now); err == nil || !s.raised(web.UpdateFailed) {
 		t.Errorf("the job %q with notes that cannot be read: error %v, the alerts %v; want an error and the alert %s", outcome, err, s.alerts.List(), web.UpdateFailed)
+	}
+
+	// The root job reports a certificate near its expiry and a failed proof
+	// of what the web server serves.
+	const report = "read the system service's report on the web server"
+	status := filepath.Join(s.answers, system.StatusFile)
+	for _, test := range []struct {
+		text              string
+		expiring, failing bool
+	}{
+		{`{"web": {"expiring": true}}`, true, false},
+		{`{"web": {"verified": {"checks": 3, "problem": "Port 80 accepts connections, but it is off."}}}`, false, true},
+		{`{"web": {"verified": {"checks": 12}}}`, false, false},
+		{"", false, false},
+	} {
+		if err := os.WriteFile(status, []byte(test.text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.run(report, now); err != nil || s.raised(web.CertificateExpiring) != test.expiring || s.raised(web.TLSFailed) != test.failing {
+			t.Errorf("the job %q with the status %s: error %v, the alerts %v; want %s raised: %v, and %s raised: %v",
+				report, test.text, err, s.alerts.List(), web.CertificateExpiring, test.expiring, web.TLSFailed, test.failing)
+		}
 	}
 
 	// The backup alert follows the last backup. A failed backup is tried

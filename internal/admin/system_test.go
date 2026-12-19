@@ -788,7 +788,7 @@ func TestCertificateNoticeAndPageNameTheSameDay(t *testing.T) {
 		return out.Bytes()
 	}
 
-	soon := issued(f.now.Add(-time.Hour), time.Date(2026, 12, 20, 3, 0, 0, 0, time.UTC))
+	soon := issued(f.now.AddDate(-1, 0, 0), time.Date(2026, 12, 20, 3, 0, 0, 0, time.UTC))
 	day := soon.NotAfter.In(zone).Format(dateLayout)
 	if day != "Dec 19, 2026" {
 		t.Fatalf("the day on which the certificate expires in the first site's time zone, %s: %s, want Dec 19, 2026", zone, day)
@@ -884,5 +884,89 @@ func TestDatabasePageWordsWhatATaskDid(t *testing.T) {
 		if found := strings.Contains(logs, `"found":"Integrity check failed: `); found != (test.code == 500) {
 			t.Errorf("the task %s that did %+v: damage in the log: %t; log %s", test.action, test.did, found, logs)
 		}
+	}
+}
+
+// The Web Server page holds its choices to the checks the root job makes
+// again, previews the policy they put in force without saving, and asks for
+// a confirmation of a change that may shut the browser out.
+func TestWebServerPolicyChoices(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	stock := system.Capabilities{Caddy: "v2.11.9", Go: "go1.27.4",
+		Groups: []string{"x25519mlkem768", "x25519", "secp256r1", "secp384r1", "secp521r1"}, Suites: []string{"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"}}
+	f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Capabilities: stock}})
+
+	body := f.request("GET", "/admin/web", session, nil).Body.String()
+	for _, want := range []string{
+		`name="pqc" value="prefer" checked`, `name="group" value="secp256r1mlkem768" disabled> P-256 with ML-KEM-768 <small>Not supported by the installed web server.`,
+		`name="fips" value="required" disabled>`, "Unavailable: the installed Caddy v2.11.9 was built with go1.27.4 and Go&#39;s development cryptographic module",
+		"<dt>Ports</dt><dd>443/tcp, 80/tcp</dd>", `<option value="0" selected>Caddy default (1 minute)</option>`,
+		`value="TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256" checked>`, `value="TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256" checked disabled>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+
+	base := url.Values{"tls": {"1.3"}, "group": {"x25519mlkem768", "x25519"}, "pqc": {"prefer"}}
+	with := func(changes url.Values) url.Values {
+		form := url.Values{}
+		for k, v := range base {
+			form[k] = v
+		}
+		for k, v := range changes {
+			form[k] = v
+		}
+		return form
+	}
+	for want, form := range map[string]url.Values{
+		"Require post-quantum allows hybrid groups only":                          with(url.Values{"pqc": {"require"}}),
+		"Post-quantum key exchange is off, but a hybrid group is selected":        with(url.Values{"pqc": {"off"}}),
+		"does not support the key exchange group P-256 with ML-KEM-768":           with(url.Values{"group": {"secp256r1mlkem768", "x25519"}}),
+		"FIPS mode is unavailable: the installed Caddy v2.11.9":                   with(url.Values{"fips": {"required"}}),
+		"does not support the cipher suite TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256": with(url.Values{"tls": {"1.2"}, "suite": {"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"}}),
+		"Unknown post-quantum mode":                                               with(url.Values{"pqc": {"maybe"}}),
+		"Unknown HTTP listener setting":                                           with(url.Values{"http": {"redirect"}}),
+		"Unknown timeout":                                                         with(url.Values{"idle_timeout": {"7"}}),
+	} {
+		if w := f.request("POST", "/admin/web", session, form); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) || f.system.Request().Serial != 0 {
+			t.Errorf("choices that must be refused with %q: status %d, want 400 and nothing saved", want, w.Code)
+		}
+	}
+
+	w := f.request("POST", "/admin/web", session, with(url.Values{"preview": {"1"}, "http": {"off"}, "http3": {"on"}}))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "<dt>Ports</dt><dd>443/tcp, 443/udp</dd>") || f.system.Request().Serial != 0 {
+		t.Errorf("a preview: status %d, want 200, the ports of the previewed choices and nothing saved: %s", w.Code, w.Body)
+	}
+
+	w = f.request("POST", "/admin/web", session, with(url.Values{"group": {"x25519mlkem768"}, "pqc": {"require"}, "header_timeout": {"10"}}))
+	request := f.system.Request().Web
+	if w.Code != http.StatusOK || request.PQC != system.PQCRequire || request.HeaderTimeout != 10 || !strings.Contains(w.Body.String(), "select Confirm on this page within 3 minutes") {
+		t.Errorf("requiring post-quantum key exchange: status %d, request %+v; want it saved with the notice to confirm: %s", w.Code, request, w.Body)
+	}
+
+	// The root job applied it and waits for this browser.
+	active := request
+	f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Capabilities: stock, Active: &active,
+		Pending: &system.Pending{Serial: 1, Deadline: f.now.Add(3 * time.Minute)}}})
+	if body := f.request("GET", "/admin/certificate", session, nil).Body.String(); !strings.Contains(body, `action="/admin/web/confirm"`) || !strings.Contains(body, `name="serial" value="1"`) {
+		t.Error("a page with the root job's status lacks the form that confirms the change")
+	}
+	if w := f.request("POST", "/admin/web/confirm", session, url.Values{"serial": {"2"}}); w.Code != http.StatusBadRequest || f.system.Request().Confirm != 0 {
+		t.Errorf("confirming a change that does not wait: status %d, want 400 and nothing recorded", w.Code)
+	}
+	if w := f.request("POST", "/admin/web/confirm", session, url.Values{"serial": {"1"}}); w.Code != http.StatusOK || f.system.Request().Confirm != 1 ||
+		!strings.Contains(w.Body.String(), "Successfully confirmed the change.") {
+		t.Errorf("confirming the change: status %d, confirmation %d; want 200 and 1", w.Code, f.system.Request().Confirm)
+	}
+	if !strings.Contains(f.logs.String(), `"changed":"web server confirmed"`) {
+		t.Error("the log does not record the confirmation")
+	}
+	// The choices in force are shown before the capabilities are known.
+	f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Active: &active}})
+	if body := f.request("GET", "/admin/web", session, nil).Body.String(); !strings.Contains(body, "<dt>Ports</dt><dd>443/tcp, 80/tcp</dd>") {
+		t.Error("the page does not show the choices in force that the root job reported without its capabilities")
 	}
 }

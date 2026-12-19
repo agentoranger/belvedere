@@ -329,6 +329,7 @@ func (h *Handler) routes() []route {
 		{pattern: "POST /admin/appearance/media/remove", needs: admin, run: h.removeMedia},
 		{pattern: "GET /admin/web", needs: admin, run: h.webPage},
 		{pattern: "POST /admin/web", needs: admin, run: h.saveWeb},
+		{pattern: "POST /admin/web/confirm", needs: admin, run: h.confirmWeb},
 		{pattern: "GET " + certificatePath, needs: admin, run: h.certificatePage},
 		{pattern: "POST " + certificatePath, needs: admin, body: maxCertificate, run: h.uploadCertificate},
 		{pattern: "POST /admin/certificate/self", needs: admin, run: h.selfSign},
@@ -501,7 +502,7 @@ type view struct {
 var alertWords = map[string]string{
 	web.ChainBroken:             "The visit log failed verification. See the Visit Log Integrity page.",
 	web.UpdateFailed:            "The last update failed. See the Updates page.",
-	web.CertificateExpiring:     "The TLS certificate expires within 30 days. Replace it on the TLS Certificate page.",
+	web.CertificateExpiring:     "The TLS certificate expires soon. Replace it on the TLS Certificate page.",
 	web.BackupFailed:            "The last backup failed. See the Backups page.",
 	web.DefaultPassword:         "An Administrator account still has its initial password. It must be changed at the next sign-in.",
 	web.M365CertificateExpiring: "The Microsoft 365 certificate expires within 30 days. Generate a new certificate on the Microsoft 365 page.",
@@ -509,6 +510,7 @@ var alertWords = map[string]string{
 	web.TeamsFailed:             "Teams notification delivery failed. No Teams notifications are sent until delivery succeeds. Send a test notification on the Notifications page for details.",
 	web.SyslogFailed:            "The syslog server has not accepted messages for five minutes. See the Auditing page.",
 	web.SharePointFailed:        "A visit could not be written to the SharePoint list. No visits are written to the list until the error is resolved. See the Auditing page.",
+	web.TLSFailed:               "The web server does not serve its certificate and settings as configured. See the Web Server page.",
 }
 
 // AlertSays returns the banner text for an alert. The alert email uses the

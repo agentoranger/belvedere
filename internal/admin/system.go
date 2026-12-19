@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -49,6 +50,10 @@ type answer struct {
 	Problem string
 	When    string
 	Caddy   string
+	// Pending is a change in force that waits for this browser's
+	// confirmation until Until.
+	Pending *system.Pending
+	Until   string
 }
 
 func (h *Handler) answer(state system.State) answer {
@@ -58,6 +63,9 @@ func (h *Handler) answer(state system.State) answer {
 		a.Problem = status.Problem
 	}
 	a.When = h.when("", status.At)
+	if p := status.Web.Pending; p != nil && !a.Waiting {
+		a.Pending, a.Until = p, h.when("", p.Deadline)
+	}
 	return a
 }
 
@@ -71,10 +79,11 @@ func (a answer) reload() int {
 	return 0
 }
 
-// choice is one value of a fixed list, and whether it is selected.
+// choice is one value of a fixed list, whether it is selected, and whether
+// it is unavailable.
 type choice struct {
 	system.Option
-	On bool
+	On, Off bool
 }
 
 func choices(options []system.Option, on []string) []choice {
@@ -89,24 +98,100 @@ func choices(options []system.Option, on []string) []choice {
 
 type webPage struct {
 	Web      system.Web
+	Modes    []choice
 	Groups   []choice
 	Suites   []choice
 	Compress []choice
+	// Headers and Idles are the timeout choices.
+	Headers, Idles []seconds
 	// Names holds the host names, one per line.
 	Names string
 	// Here is the host name this request was sent to.
 	Here   string
 	Answer answer
+	// Caps is what the root job found the installed web server can do.
+	// Unavailable is why FIPS mode cannot be required, or empty; Validated
+	// names the module's CMVP certificate when it can.
+	Caps        system.Capabilities
+	Unavailable string
+	Validated   string
+	// InForce is the policy the root job reports in force, and Preview the
+	// policy of the choices a Preview sent.
+	InForce, Preview *system.Effective
+	// Problem is why the choices in force no longer resolve, if they do not.
+	Problem  string
+	Verified *verified
+	// Key describes the served certificate's key, which the TLS 1.2 suites
+	// and FIPS mode depend on.
+	Key string
+}
+
+// seconds is one choice of a timeout.
+type seconds struct {
+	Value int
+	Label string
+	On    bool
+}
+
+func timeouts(list []int, on int, standard string) []seconds {
+	out := make([]seconds, len(list))
+	for i, n := range list {
+		out[i] = seconds{Value: n, On: n == on, Label: standard}
+		if n != 0 {
+			out[i].Label = (time.Duration(n) * time.Second).String()
+		}
+	}
+	return out
+}
+
+// verified is the root job's last proof of what the web server serves.
+type verified struct {
+	system.Verification
+	When string
 }
 
 // webData builds the page for the settings w, which are the stored ones or
 // the ones a form sent.
 func (h *Handler) webData(r *http.Request, state system.State, w system.Web) webPage {
-	return webPage{
-		Web: w, Groups: choices(system.Groups, w.Groups), Suites: choices(system.Suites, w.Suites),
-		Compress: choices(system.Encodings, w.Compress), Names: strings.Join(w.Names, "\n"),
-		Here: hostOf(r), Answer: h.answer(state),
+	reported := state.Status.Web
+	caps := reported.Capabilities.Assumed()
+	page := webPage{
+		Web: w, Modes: choices(system.Modes, []string{w.Mode()}), Groups: choices(system.Groups, w.Groups),
+		Suites: choices(system.Suites, w.Suites), Compress: choices(system.Encodings, w.Compress),
+		Headers: timeouts(system.HeaderTimeouts, w.HeaderTimeout, "Caddy default (1 minute)"),
+		Idles:   timeouts(system.IdleTimeouts, w.IdleTimeout, "Caddy default (5 minutes)"),
+		Names:   strings.Join(w.Names, "\n"), Here: hostOf(r), Answer: h.answer(state),
+		Caps: reported.Capabilities, Unavailable: reported.Capabilities.FIPSReady(), Validated: reported.Capabilities.Certificate(),
 	}
+	// A group or suite the installed web server rejects is shown, so the
+	// page says what is missing, and cannot be selected.
+	for i := range page.Groups {
+		page.Groups[i].Off = !slices.Contains(caps.Groups, page.Groups[i].Value)
+	}
+	for i := range page.Suites {
+		page.Suites[i].Off = !slices.Contains(caps.Suites, page.Suites[i].Value)
+	}
+	leaf, _ := h.system.Served()
+	if leaf != nil {
+		page.Key = certs.Describe(leaf, nil).Key
+	}
+	// Until the root job reports what is in force, nothing is shown as in
+	// force: an installation upgraded a minute ago may run other choices.
+	if reported.Active != nil || reported.Capabilities.Known() {
+		active := system.Defaults().Web
+		if reported.Active != nil {
+			active = *reported.Active
+		}
+		if e, err := active.Resolve(reported.Capabilities, leaf); err != nil {
+			page.Problem, _ = problemOf(err)
+		} else {
+			page.InForce = &e
+		}
+	}
+	if v := reported.Verified; v != nil {
+		page.Verified = &verified{Verification: *v, When: h.when("", v.At)}
+	}
+	return page
 }
 
 func (p webPage) reload() int { return p.Answer.reload() }
@@ -116,18 +201,34 @@ func (h *Handler) webPage(w http.ResponseWriter, r *http.Request, user store.Use
 	h.render(w, r, user, h.webData(r, state, state.Request.Web))
 }
 
+// saveWeb saves the Web Server page, restores its defaults, or previews the
+// policy its choices put in force. All three go through the checks the root
+// job makes again before it writes anything (system.Web.Resolve).
 func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.User) {
 	wanted := system.Web{
 		TLS12: r.PostFormValue("tls") == "1.2", HTTP3: ticked(r, "http3"), Restrict: ticked(r, "restrict"),
 		Groups: r.PostForm["group"], Suites: r.PostForm["suite"], Compress: r.PostForm["compress"],
-		Names: names(r),
+		Names: names(r), PQC: r.PostFormValue("pqc"), FIPS: r.PostFormValue("fips"), HTTP: r.PostFormValue("http"),
+		HeaderTimeout: timeout(r, "header_timeout"), IdleTimeout: timeout(r, "idle_timeout"),
 	}
 	if r.PostFormValue("defaults") != "" {
 		wanted = system.Defaults().Web
 	}
+	state := h.system.Look()
 	submitted := func() content { return h.webData(r, h.system.Look(), wanted) }
 	clean, err := wanted.Clean()
+	leaf, _ := h.system.Served()
+	next := system.Effective{}
+	if err == nil {
+		next, err = clean.Resolve(state.Status.Web.Capabilities, leaf)
+	}
 	if h.unsaved(w, r, user, err, submitted) {
+		return
+	}
+	if r.PostFormValue("preview") != "" {
+		page := h.webData(r, state, clean)
+		page.Preview = &next
+		h.render(w, r, user, page)
 		return
 	}
 	// The list is accepted only from a browser that opened this page under
@@ -143,8 +244,12 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 	}
 	changed(r, "web server")
 	said := "Successfully saved the settings. The web server restarts within one minute. " +
-		"If it fails to start, the previous settings are restored."
-	if leaf, _ := h.system.Served(); leaf != nil && clean.Restrict {
+		"If it fails to start, or does not serve the settings, the previous settings are restored."
+	if page := h.webData(r, state, clean); page.InForce != nil && page.InForce.Narrows(next) {
+		said += "\nThese settings refuse connections that the current settings accept. After the restart, select Confirm on this page within " +
+			counted(int(system.ConfirmWithin/time.Minute), "minute") + ", or the previous settings are restored."
+	}
+	if leaf != nil && clean.Restrict {
 		var bare []string
 		for _, name := range clean.Names {
 			if !certs.Covers(leaf, name) {
@@ -156,6 +261,34 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 		}
 	}
 	h.reply(w, r, user, http.StatusOK, h.webData(r, h.system.Look(), clean), said)
+}
+
+// timeout reads a timeout's seconds from a form: a missing field is the
+// default, and anything else that is not a number is -1, which no list holds.
+func timeout(r *http.Request, name string) int {
+	if r.PostFormValue(name) == "" {
+		return 0
+	}
+	return number(r, name)
+}
+
+// confirmWeb records that this browser reached the web server after a
+// change that waits for confirmation. The root job restarted the web server
+// for the change, which closed every connection made before it, so this
+// request arrived over a connection made under the new settings.
+func (h *Handler) confirmWeb(w http.ResponseWriter, r *http.Request, user store.User) {
+	state := h.system.Look()
+	page := func() content { return h.webData(r, h.system.Look(), state.Request.Web) }
+	pending := state.Status.Web.Pending
+	if pending == nil || strconv.FormatInt(pending.Serial, 10) != r.PostFormValue("serial") {
+		h.reject(w, r, user, page(), "Failed to confirm the change: no change is waiting for confirmation.")
+		return
+	}
+	if h.unsaved(w, r, user, h.system.Confirm(pending.Serial), page) {
+		return
+	}
+	changed(r, "web server confirmed")
+	h.reply(w, r, user, http.StatusOK, page(), "Successfully confirmed the change. It stays in force.")
 }
 
 // The TLS Certificate page.

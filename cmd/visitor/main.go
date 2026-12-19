@@ -508,8 +508,13 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 			// healthy.
 			outcome, err := desk.Outcome()
 			alerts.Set(web.UpdateFailed, err != nil || outcome.Failed)
-			alerts.Set(web.CertificateExpiring, outcome.Expiring)
 			return err
+		}},
+		{Name: "read the system service's report on the web server", Run: func(context.Context, time.Time) error {
+			report := desk.Status().Web
+			alerts.Set(web.CertificateExpiring, report.Expiring)
+			alerts.Set(web.TLSFailed, report.Verified != nil && report.Verified.Problem != "")
+			return nil
 		}},
 		{Name: "remove safety copies older than seven days", Run: func(_ context.Context, now time.Time) error {
 			return db.ExpireSafetyCopies(now)

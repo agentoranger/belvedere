@@ -348,7 +348,7 @@ func TestParseNotesDescribeAndCovers(t *testing.T) {
 		t.Errorf("notes for a chain with an unrelated certificate: %s, want \"1 of the certificates are not part\"", got)
 	}
 	soon := issue(t, func(c *x509.Certificate) {
-		c.Subject, c.DNSNames, c.NotAfter = pkix.Name{CommonName: "soon"}, []string{"soon.example.com"}, now.Add(10*24*time.Hour)
+		c.Subject, c.DNSNames, c.NotBefore, c.NotAfter = pkix.Name{CommonName: "soon"}, []string{"soon.example.com"}, now.AddDate(-1, 0, 0), now.Add(10*24*time.Hour)
 	}, p.authority, p.authorityKey, p.key)
 	if got := notes(certPEM(soon, p.authority), keyPEM); !strings.Contains(got, "within 30 days") {
 		t.Errorf("notes for a certificate that expires in 10 days: %s, want \"within 30 days\"", got)
@@ -357,7 +357,7 @@ func TestParseNotesDescribeAndCovers(t *testing.T) {
 	// is 30 days exactly.
 	expires := func(in time.Duration) *x509.Certificate {
 		return issue(t, func(c *x509.Certificate) {
-			c.Subject, c.DNSNames, c.NotAfter = pkix.Name{CommonName: "edge"}, []string{"edge.example.com"}, now.Add(in)
+			c.Subject, c.DNSNames, c.NotBefore, c.NotAfter = pkix.Name{CommonName: "edge"}, []string{"edge.example.com"}, now.AddDate(-1, 0, 0), now.Add(in)
 		}, p.authority, p.authorityKey, p.key)
 	}
 	if got := notes(certPEM(expires(Expiring), p.authority), keyPEM); got != "" {
@@ -895,7 +895,7 @@ func TestDatesAreWrittenInTheCallersTimeZone(t *testing.T) {
 		files      []byte
 		here, away string
 	}{
-		{"a certificate that expires soon", leaf(now.Add(-time.Hour), early(time.December, 20)),
+		{"a certificate that expires soon", leaf(now.AddDate(-1, 0, 0), early(time.December, 20)),
 			"The certificate expires on Dec 20, 2026, within 30 days.", "The certificate expires on Dec 19, 2026, within 30 days."},
 		{"a certificate that has expired", leaf(now.AddDate(-1, 0, 0), early(time.December, 10)),
 			"The certificate expired on Dec 10, 2026.", "The certificate expired on Dec 9, 2026."},
@@ -919,5 +919,33 @@ func TestDatesAreWrittenInTheCallersTimeZone(t *testing.T) {
 	}
 	if _, _, err := Authorities(old, now.In(west)); problem(err) != "The CA certificate Old Root expired on Dec 9, 2026." {
 		t.Errorf("Authorities on an expired CA certificate, at the same time six hours to the west: %v, want the Problem \"The CA certificate Old Root expired on Dec 9, 2026.\"", err)
+	}
+}
+
+// A certificate with a short lifetime, as an ACME client renews, is reported
+// as expiring only in the last fifth of it: from 9 days before the end of 45.
+func TestWarningIsAFifthOfAShortLifetime(t *testing.T) {
+	t.Parallel()
+	lasting := func(life time.Duration) *x509.Certificate {
+		return &x509.Certificate{NotBefore: now, NotAfter: now.Add(life)}
+	}
+	day := 24 * time.Hour
+	for _, c := range []struct {
+		life, left time.Duration
+		due        bool
+		words      string
+	}{
+		{398 * day, 30 * day, false, "30 days"},
+		{398 * day, 30*day - time.Second, true, "30 days"},
+		{90 * day, 18 * day, false, "18 days"},
+		{45 * day, 10 * day, false, "9 days"},
+		{45 * day, 9*day - time.Second, true, "9 days"},
+		{6 * day, 2 * day, false, "a day"},
+		{6 * day, day, true, "a day"},
+	} {
+		leaf := lasting(c.life)
+		if got := Due(leaf, leaf.NotAfter.Add(-c.left)); got != c.due || Days(Warning(leaf)) != c.words {
+			t.Errorf("a certificate of %v with %v left: Due %v, warning %s; want %v, %s", c.life, c.left, got, Days(Warning(leaf)), c.due, c.words)
+		}
 	}
 }
