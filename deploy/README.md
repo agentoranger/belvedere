@@ -62,7 +62,7 @@ The schedule is read in the container's time zone, which the Updates page shows 
 | `/etc/visitor/` | The certificate and its private key (`tls/`), the repository address, the settings file, the SSH host keys of the repository's host (`known_hosts`), the deploy key if one was provided, and in `web/` the web server configuration after it has been changed on a page |
 | `/etc/conf.d/caddy` | Written by the root job once the web server configuration has been changed on a page: it starts Caddy with the configuration in `/etc/visitor/web/` |
 | `/var/lib/visitor/` | The database (`visitor.db`), the snapshots (`snapshots/`), the safety copies (`before-*.db`) and the database tuning (`database.json`). One folder of settings, with their secrets, for each of the backups (`backup/`), the sign-in sources (`auth/`), the Microsoft 365 registration and its private key (`m365/`), email and the SMTP password (`mail/`), and auditing (`audit/`). In `system/` the requests from the pages to the root job, and in `media/` the uploaded logo and background. This is the only folder that needs to be preserved. |
-| `/var/lib/visitor-update/` | The fetched repository, the status file, the output of the last run, the list of failed releases, and the root job's responses to the pages |
+| `/var/lib/visitor-update/` | The fetched repository, the status file, the output of the last run, the list of failed releases, while a release is being verified the file `pending`, and the root job's responses to the pages |
 | `/var/log/` | `visitor/visitor.log`, the service log in JSON lines, written by the supervisor and not writable by the service; `visitor-update.log`, the output of every update run; `caddy/caddy.log`, Caddy's own log, which holds no request, not even one that failed |
 
 ## The kiosk does not answer
@@ -108,7 +108,7 @@ Where every update run stops at `Fetching the repository` with an error about th
 
 ## Move the container to another host
 
-On x86-64, a release is built for the processor of the host it was built on, and its folder name ends with the microarchitecture level (`+v3`). On a host whose processor supports only a lower level, neither the service nor the root job starts. The daily job detects this and rebuilds the release within one day. It does only that: it upgrades no package and installs no newer release. To rebuild immediately, start the daily job by hand:
+On x86-64, a release is built for the processor of the host it was built on, and its folder name ends with the microarchitecture level (`+v3`). On a host whose processor supports only a lower level, neither the service nor the root job starts. The daily job detects this and rebuilds the release within one day. Likewise, if an update run is cut short after switching to a new release, by a power failure or a kill, the next run, at the latest the daily job, finishes its health check and rolls back if needed. It does only that: it upgrades no package and installs no newer release. To rebuild immediately, start the daily job by hand:
 
 ```sh
 /etc/periodic/daily/visitor-update
