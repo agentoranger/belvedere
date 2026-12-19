@@ -90,10 +90,14 @@ type scaled struct {
 	snapshot []byte
 	plan     []planned
 	kiosks   map[string]Kiosk
-	nda      NDA
-	top      Head
-	// expected counts the expected guests of today, by site.
-	expected map[string]int
+	// people is the number of people each of the two directories lists.
+	people int
+	// tokens are the kiosks' tokens, by site.
+	tokens map[string]string
+	nda    NDA
+	top    Head
+	// expectedToday counts the expected guests of today, by site.
+	expectedToday map[string]int
 	// listed is what each directory's sync gave the fixture.
 	listed map[string]map[string]Listed
 	// built is how long building and checking the fixture took.
@@ -143,6 +147,11 @@ func openScaled(tb testing.TB, size int) scaledStore {
 		tb.Fatal(err)
 	}
 	tb.Cleanup(func() { s.Close() })
+	// A run of benchmarks reports its environment once, whichever of them
+	// runs first on the fixture of the run's size.
+	if b, ok := tb.(*testing.B); ok && size == scaleSize(b) {
+		logEnv(b, s)
+	}
 	return scaledStore{Store: s, scaled: sc, file: file}
 }
 
@@ -217,7 +226,13 @@ func buildScaled(ctx context.Context, size int) (*scaled, error) {
 		return nil, err
 	}
 	defer s.Close()
-	sc := &scaled{size: size, kiosks: map[string]Kiosk{}, expected: map[string]int{}, listed: map[string]map[string]Listed{}}
+	// A fixture smaller than the reference, which the ordinary tests use, has
+	// fewer people, so that it builds quickly under the race detector.
+	people := 1000
+	if size < scaleDefault {
+		people = 100
+	}
+	sc := &scaled{size: size, people: people, kiosks: map[string]Kiosk{}, tokens: map[string]string{}, expectedToday: map[string]int{}, listed: map[string]map[string]Listed{}}
 	if err := sc.write(ctx, s); err != nil {
 		return nil, err
 	}
@@ -253,6 +268,7 @@ func (sc *scaled) write(ctx context.Context, s *Store) error {
 		if err != nil {
 			return err
 		}
+		sc.tokens[site] = token
 		if sc.kiosks[site], err = s.KioskByToken(ctx, token); err != nil {
 			return err
 		}
@@ -294,7 +310,7 @@ func (sc *scaled) write(ctx context.Context, s *Store) error {
 		if i%4 == 3 {
 			e.Day = t0.AddDate(0, 0, 1+i%9).Format(time.DateOnly)
 		} else {
-			sc.expected[e.Site]++
+			sc.expectedToday[e.Site]++
 		}
 		if _, err := s.Expect(ctx, e, t0); err != nil {
 			return err
@@ -304,11 +320,11 @@ func (sc *scaled) write(ctx context.Context, s *Store) error {
 	return err
 }
 
-// scaledListed is what a directory's sync lists: 1,000 Hosts. A changed
-// list renames one in ten of them.
-func scaledListed(source string, changed bool) map[string]Listed {
-	listed := make(map[string]Listed, 1000)
-	for i := range 1000 {
+// scaledListed is what a directory's sync lists: a number of Hosts. A
+// changed list renames one in ten of them.
+func scaledListed(source string, count int, changed bool) map[string]Listed {
+	listed := make(map[string]Listed, count)
+	for i := range count {
 		upn := fmt.Sprintf("host%d@%s.example.com", i, source)
 		name := fmt.Sprintf("Host Number%d", i)
 		if changed && i%10 == 0 {
@@ -328,7 +344,7 @@ func scaledListed(source string, changed bool) map[string]Listed {
 // site, and the people of two sites' groups.
 func (sc *scaled) writeDirectory(ctx context.Context, s *Store) error {
 	for _, source := range []string{SourceOIDC, SourceLDAP} {
-		sc.listed[source] = scaledListed(source, false)
+		sc.listed[source] = scaledListed(source, sc.people, false)
 		if _, _, err := s.KnowSourceUsers(ctx, source, sc.listed[source], t0); err != nil {
 			return err
 		}
@@ -515,15 +531,25 @@ func visitIDs(list []Visit) []string {
 	return ids
 }
 
-// want is the reference for a search of the fixture: the ids of the visits
-// the filter selects, the newest check-in first and, of check-ins at the
-// same time, the later in the record first. The plan's order is the order of
-// the check-ins in the record.
+// records lists visits in the order of their check-ins in the record: the
+// plan of a fixture, or what a test read from a database's tables. Its
+// methods are the references that results are compared with.
+type records []planned
+
+// want is the reference for a search of the fixture.
 func (sc *scaled) want(f Filter) []string {
+	return records(sc.plan).search(f)
+}
+
+// search is the reference for a search: the ids of the visits the filter
+// selects, the newest check-in first and, of check-ins at the same time, the
+// later in the record first.
+func (list records) search(f Filter) []string {
 	text := strings.ToLower(strings.TrimSpace(f.Query))
+	at := map[string]time.Time{}
 	var ids []string
-	for i := len(sc.plan) - 1; i >= 0; i-- {
-		v := sc.plan[i]
+	for i := len(list) - 1; i >= 0; i-- {
+		v := list[i]
 		switch {
 		case f.Sites != nil && !slices.Contains(f.Sites, v.site),
 			f.Site != "" && v.site != f.Site,
@@ -534,22 +560,26 @@ func (sc *scaled) want(f Filter) []string {
 			text != "" && (v.purged || !strings.Contains(strings.ToLower(v.name+"\x00"+v.company+"\x00"+v.host), text)):
 			continue
 		}
-		ids = append(ids, v.id)
+		ids, at[v.id] = append(ids, v.id), v.at
 	}
-	slices.SortStableFunc(ids, func(a, b string) int {
-		return sc.plan[scaledIndex(b)].at.Compare(sc.plan[scaledIndex(a)].at)
-	})
+	slices.SortStableFunc(ids, func(a, b string) int { return at[b].Compare(at[a]) })
 	if f.Limit > 0 && len(ids) > f.Limit {
 		ids = ids[:f.Limit]
 	}
 	return ids
 }
 
-// today is the reference for Today of every site.
+// today is the reference for Today of every site of the fixture.
 func (sc *scaled) today() []Day {
+	return records(sc.plan).today(sc.expectedToday)
+}
+
+// today is the reference for Today of every site, given the number of
+// guests expected today at each.
+func (list records) today(expected map[string]int) []Day {
 	days := make([]Day, len(everySite))
 	for i, site := range everySite {
-		for _, v := range sc.plan {
+		for _, v := range list {
 			if v.site == site && !v.at.Before(midnight) {
 				days[i].Visits++
 				if v.state == StateOpen {
@@ -557,7 +587,7 @@ func (sc *scaled) today() []Day {
 				}
 			}
 		}
-		days[i].Expected = sc.expected[site]
+		days[i].Expected = expected[site]
 	}
 	return days
 }
@@ -571,11 +601,17 @@ func siteDays() []SiteDay {
 	return days
 }
 
-// openToday is the reference for OpenVisits at a site.
+// openToday is the reference for OpenVisits at a site of the fixture.
 func (sc *scaled) openToday(site string) []string {
+	return records(sc.plan).openToday(site)
+}
+
+// openToday is the reference for OpenVisits at a site: today's open
+// visits, the latest check-in first.
+func (list records) openToday(site string) []string {
 	var ids []string
-	for i := len(sc.plan) - 1; i >= 0; i-- {
-		if v := sc.plan[i]; v.site == site && v.state == StateOpen && !v.at.Before(midnight) {
+	for i := len(list) - 1; i >= 0; i-- {
+		if v := list[i]; v.site == site && v.state == StateOpen && !v.at.Before(midnight) {
 			ids = append(ids, v.id)
 		}
 	}

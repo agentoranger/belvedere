@@ -37,16 +37,16 @@ const maxWrites = 50_000
 // its start: the midnight close has scanned every site and the purge has
 // cached the oldest check-in with details, so that neither reads the whole
 // record again.
-func steady(b *testing.B, f scaledStore) {
-	b.Helper()
-	ctx := b.Context()
+func steady(tb testing.TB, f scaledStore) {
+	tb.Helper()
+	ctx := tb.Context()
 	for _, site := range everySite {
 		if closed, err := f.AutoClose(ctx, site, midnight, t0); err != nil || closed != 0 {
-			b.Fatalf("the first midnight close of %s: closed %d, error %v, want none", site, closed, err)
+			tb.Fatalf("the first midnight close of %s: closed %d, error %v, want none", site, closed, err)
 		}
 	}
 	if purged, err := f.Purge(ctx, t0.Add(-scaleRetention), t0); err != nil || purged != 0 {
-		b.Fatalf("the first purge: purged %d, error %v, want none", purged, err)
+		tb.Fatalf("the first purge: purged %d, error %v, want none", purged, err)
 	}
 }
 
@@ -171,6 +171,36 @@ func BenchmarkKiosk(b *testing.B) {
 			sameIDs(b, "OpenVisits", ids, want)
 		}
 		b.ReportMetric(float64(len(want)), "rows/op")
+	})
+	// Every kiosk request looks up its tablet by its token first.
+	b.Run("a request's tablet", func(b *testing.B) {
+		f := openScaled(b, size)
+		for b.Loop() {
+			if k, err := f.KioskByToken(b.Context(), f.tokens["NYC"]); err != nil || k.ID != f.kiosks["NYC"].ID {
+				b.Fatalf("KioskByToken: %+v, error %v, want the kiosk of NYC", k, err)
+			}
+		}
+	})
+	// Each tablet polls the health check every 30 seconds: the NDA version
+	// and a write transaction that is rolled back.
+	b.Run("a health check", func(b *testing.B) {
+		f := openScaled(b, size)
+		for b.Loop() {
+			if id, err := f.CurrentNDAID(b.Context()); err != nil || id != f.nda.ID {
+				b.Fatalf("CurrentNDAID: %d, error %v, want %d", id, err, f.nda.ID)
+			}
+			if err := f.Writable(b.Context()); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("the expected list", func(b *testing.B) {
+		f := openScaled(b, size)
+		for b.Loop() {
+			if list, err := f.ExpectedOn(b.Context(), "NYC", t0.Format(time.DateOnly)); err != nil || len(list) != f.expectedToday["NYC"] {
+				b.Fatalf("ExpectedOn: %d, error %v, want %d", len(list), err, f.expectedToday["NYC"])
+			}
+		}
 	})
 	b.Run("a check-in", func(b *testing.B) {
 		f := openScaled(b, size)
@@ -424,10 +454,10 @@ func BenchmarkAccounts(b *testing.B) {
 	b.Run("the people of 50 sites", func(b *testing.B) {
 		for b.Loop() {
 			people, err := f.PeopleOf(b.Context(), everySite)
-			// Each of the 2,000 Hosts is assigned to one site, so every site
-			// has 40, and NYC has its group's 1,000 people as well.
-			if err != nil || len(people) != len(everySite) || len(people["NYC"]) != MaxSuggested+40 {
-				b.Fatalf("PeopleOf: %d sites and %d at NYC, error %v, want %d and %d", len(people), len(people["NYC"]), err, len(everySite), MaxSuggested+40)
+			// Each Host of the two directories is assigned to one site, and
+			// NYC has its group's 1,000 people as well.
+			if want := MaxSuggested + 2*f.people/len(everySite); err != nil || len(people) != len(everySite) || len(people["NYC"]) != want {
+				b.Fatalf("PeopleOf: %d sites and %d at NYC, error %v, want %d and %d", len(people), len(people["NYC"]), err, len(everySite), want)
 			}
 		}
 	})
@@ -449,6 +479,24 @@ func BenchmarkAccounts(b *testing.B) {
 		for b.Loop() {
 			if list, err := f.ExpectedGuests(b.Context(), everySite); err != nil || len(list) != 60 {
 				b.Fatalf("ExpectedGuests: %d, error %v, want 60", len(list), err)
+			}
+		}
+	})
+	// Every staff request reads its session and its user. A session used
+	// within the minute is not written.
+	b.Run("a staff request's session", func(b *testing.B) {
+		f := openScaled(b, scaleSize(b))
+		users, err := f.Users(b.Context(), "host7", 1)
+		if err != nil || len(users) != 1 {
+			b.Fatalf("Users: %v, error %v", users, err)
+		}
+		id, err := f.CreateSession(b.Context(), through(users[0]), t0)
+		if err != nil {
+			b.Fatal(err)
+		}
+		for b.Loop() {
+			if u, err := f.Session(b.Context(), id, t0); err != nil || u.ID != users[0].ID {
+				b.Fatalf("Session: %+v, error %v, want the user %d", u, err, users[0].ID)
 			}
 		}
 	})
@@ -499,8 +547,9 @@ func BenchmarkDirectorySync(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+	people := scaledFixture(b, size).people
 	for _, source := range []string{SourceOIDC, SourceLDAP} {
-		listed, changed := scaledListed(source, false), scaledListed(source, true)
+		listed, changed := scaledListed(source, people, false), scaledListed(source, people, true)
 		b.Run(source+", the first sync", func(b *testing.B) {
 			f := openScaled(b, size)
 			for b.Loop() {
@@ -544,7 +593,7 @@ func BenchmarkDirectorySync(b *testing.B) {
 	// principal names: each joins the account that Entra ID's sync made.
 	b.Run("ldap, the first sync of people known through oidc", func(b *testing.B) {
 		f := openScaled(b, size)
-		same := maps.Clone(scaledListed(SourceLDAP, false))
+		same := maps.Clone(scaledListed(SourceLDAP, f.people, false))
 		for subject, p := range same {
 			p.UPN = strings.Replace(p.UPN, "@ldap.", "@oidc.", 1)
 			p.Mail = p.UPN
@@ -559,8 +608,8 @@ func BenchmarkDirectorySync(b *testing.B) {
 			}
 		}
 		var users int
-		if err := f.read.QueryRowContext(b.Context(), "SELECT COUNT(*) FROM user").Scan(&users); err != nil || users != 1000 {
-			b.Fatalf("%d accounts, error %v, want 1,000: every Active Directory person joins an Entra ID account", users, err)
+		if err := f.read.QueryRowContext(b.Context(), "SELECT COUNT(*) FROM user").Scan(&users); err != nil || users != f.people {
+			b.Fatalf("%d accounts, error %v, want %d: every Active Directory person joins an Entra ID account", users, err, f.people)
 		}
 	})
 	// The check-in waits for the sync's transaction on the single write
@@ -568,7 +617,7 @@ func BenchmarkDirectorySync(b *testing.B) {
 	b.Run("oidc, a tenth renamed, with a check-in during the sync", func(b *testing.B) {
 		f := openScaled(b, size)
 		w := newWriter(b, f, "NYC")
-		lists, i := []map[string]Listed{scaledListed(SourceOIDC, true), scaledListed(SourceOIDC, false)}, 0
+		lists, i := []map[string]Listed{scaledListed(SourceOIDC, f.people, true), scaledListed(SourceOIDC, f.people, false)}, 0
 		var waited, longest time.Duration
 		for b.Loop() {
 			d := visit.Detail{VisitID: w.nextID(), Name: "Sync Guest", Company: "Acme Corp", Host: "Host Number1", Purpose: "Meeting"}
@@ -705,6 +754,100 @@ func BenchmarkScheduler(b *testing.B) {
 			b.StopTimer()
 			if err != nil || purged != purgeAtOnce {
 				b.Fatalf("Purge: purged %d, error %v, want %d", purged, err, purgeAtOnce)
+			}
+			if err := s.Close(); err != nil {
+				b.Fatal(err)
+			}
+			b.StartTimer()
+		}
+	})
+	// In a minute of the day, the oldest visit or group of visits with
+	// details ages out: each iteration moves the retention cutoff past the
+	// next one, and the purge takes it and empties the log.
+	b.Run("the purge of the visits that aged out", func(b *testing.B) {
+		f := openScaled(b, size)
+		steady(b, f)
+		var kept []planned
+		for _, v := range f.plan {
+			if !v.purged {
+				kept = append(kept, v)
+			}
+		}
+		next := 0
+		for b.Loop() {
+			if next > len(kept)-100 {
+				b.Fatalf("the purge reached the last visits with details: use a smaller -benchtime")
+			}
+			cutoff, due := kept[next].at.Add(time.Second), 0
+			for ; next < len(kept) && kept[next].at.Before(cutoff); next++ {
+				due++
+			}
+			if purged, err := f.Purge(b.Context(), cutoff, t0); err != nil || purged != due {
+				b.Fatalf("Purge: purged %d, error %v, want %d", purged, err, due)
+			}
+		}
+	})
+	// The rest of the scheduler's minute: the expired expected guests of
+	// every site, the expired sessions, the arrivals' stored recipients and
+	// the alert for an assigned password. They delete nothing here.
+	b.Run("the other per-minute statements", func(b *testing.B) {
+		f := openScaled(b, size)
+		day := t0.Format(time.DateOnly)
+		for b.Loop() {
+			for _, site := range everySite {
+				if n, err := f.ExpireExpected(b.Context(), site, day); err != nil || n != 0 {
+					b.Fatalf("ExpireExpected of %s: %d, error %v, want none", site, n, err)
+				}
+			}
+			if err := errors.Join(f.ExpireSessions(b.Context(), t0), f.ForgetArrivals(b.Context(), t0.Add(-24*time.Hour))); err != nil {
+				b.Fatal(err)
+			}
+			if given, err := f.GivenPasswords(b.Context()); err != nil || given {
+				b.Fatalf("GivenPasswords: %v, error %v, want false", given, err)
+			}
+		}
+	})
+	// The notifier reads the arrivals after its position at every check-in.
+	b.Run("the arrivals after a check-in", func(b *testing.B) {
+		f := openScaled(b, size)
+		w := newWriter(b, f, "NYC")
+		for b.Loop() {
+			b.StopTimer()
+			head, err := f.Head(b.Context())
+			if err != nil {
+				b.Fatal(err)
+			}
+			id := w.checkIn()
+			b.StartTimer()
+			if list, err := f.Arrivals(b.Context(), head.Seq, 50); err != nil || len(list) != 1 || list[0].VisitID != id {
+				b.Fatalf("Arrivals: %+v, error %v, want the visit %s", list, err, id)
+			}
+		}
+	})
+	// Removing a site closes its open visits, after a read of its whole
+	// history, in one write transaction. Each iteration starts from a
+	// fresh copy.
+	b.Run("the removal of the busiest site", func(b *testing.B) {
+		sc := scaledFixture(b, size)
+		open := len(sc.openToday("NYC"))
+		dir := b.TempDir()
+		for i := 0; b.Loop(); i++ {
+			b.StopTimer()
+			s, err := sc.open(filepath.Join(dir, fmt.Sprintf("visitor%d.db", i)))
+			if err == nil {
+				err = s.RevokeKiosk(b.Context(), sc.kiosks["NYC"].ID, t0)
+			}
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.StartTimer()
+			if err := s.RemoveSite(b.Context(), "NYC", t0); err != nil {
+				b.Fatal(err)
+			}
+			b.StopTimer()
+			var closed int
+			if err := s.read.QueryRowContext(b.Context(), "SELECT COUNT(*) FROM event WHERE seq > ? AND type = 'auto_close'", sc.top.Seq).Scan(&closed); err != nil || closed != open {
+				b.Fatalf("the removal closed %d visits, error %v, want %d", closed, err, open)
 			}
 			if err := s.Close(); err != nil {
 				b.Fatal(err)
