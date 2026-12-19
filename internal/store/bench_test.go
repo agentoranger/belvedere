@@ -50,6 +50,7 @@ func recorded(b *testing.B) fixture {
 // fills a short list with the visits that ended last.
 func BenchmarkVisitsPage(b *testing.B) {
 	f := recorded(b)
+	logEnv(b, f.Store)
 	for _, c := range []struct {
 		name   string
 		filter Filter
@@ -91,6 +92,7 @@ func hosted(b *testing.B) fixture {
 // The Users page reads a page of accounts, or those a search finds.
 func BenchmarkUsers(b *testing.B) {
 	f := hosted(b)
+	logEnv(b, f.Store)
 	for _, c := range []struct {
 		name, find string
 		most       int
@@ -116,6 +118,7 @@ func BenchmarkUsers(b *testing.B) {
 // an Administrator lists the people of every site.
 func BenchmarkPeople(b *testing.B) {
 	f := hosted(b)
+	logEnv(b, f.Store)
 	ctx := b.Context()
 	all, err := f.Users(ctx, "", 0)
 	if err != nil {
@@ -152,6 +155,7 @@ func BenchmarkPeople(b *testing.B) {
 // The Dashboard counts the day of every site in one statement.
 func BenchmarkToday(b *testing.B) {
 	f := recorded(b)
+	logEnv(b, f.Store)
 	days := make([]SiteDay, len(everySite))
 	for i, site := range everySite {
 		days[i] = SiteDay{Site: site, Since: midnight, Day: "2026-12-10"}
