@@ -3,7 +3,6 @@ package store
 import (
 	"errors"
 	"fmt"
-	"sync"
 	"testing"
 	"time"
 
@@ -16,23 +15,6 @@ import (
 // staff can. Each change is decided inside the write transaction, on the
 // single write connection, so exactly one request makes the change and the
 // others get the answer that a request after it gets.
-
-// together runs every call at once, from goroutines that wait for one start,
-// and returns their errors in the order of the calls.
-func together(calls ...func() error) []error {
-	start := make(chan struct{})
-	errs := make([]error, len(calls))
-	var wg sync.WaitGroup
-	for i, call := range calls {
-		wg.Go(func() {
-			<-start
-			errs[i] = call()
-		})
-	}
-	close(start)
-	wg.Wait()
-	return errs
-}
 
 // The same check-in, sent eight times at once with different details, is
 // stored once: one request stores its details, and the other seven are told
@@ -51,7 +33,7 @@ func TestSameCheckInAtOnceIsStoredOnce(t *testing.T) {
 		}
 	}
 	stored := -1
-	for i, err := range together(calls...) {
+	for i, err := range together(len(calls), func(i int) error { return calls[i]() }) {
 		if err != nil {
 			t.Errorf("check-in %d: %v, want no error", i, err)
 		}
@@ -90,7 +72,7 @@ func TestSameCheckOutAtOnceClosesOnce(t *testing.T) {
 			func() error { return f.StaffCheckOut(t.Context(), id, User{Role: RoleAdministrator}, out) })
 	}
 	closed := -1
-	for i, err := range together(calls...) {
+	for i, err := range together(len(calls), func(i int) error { return calls[i]() }) {
 		switch {
 		case err == nil && closed >= 0:
 			t.Errorf("requests %d and %d both closed the visit", closed, i)
@@ -125,7 +107,7 @@ func TestSameUndoAtOnceReopensOnce(t *testing.T) {
 		calls[i] = func() error { return f.UndoCheckOut(t.Context(), f.kiosk, id, out.Add(time.Second)) }
 	}
 	done := 0
-	for i, err := range together(calls...) {
+	for i, err := range together(len(calls), func(i int) error { return calls[i]() }) {
 		switch {
 		case err == nil:
 			done++
@@ -160,7 +142,7 @@ func TestUndoRacingCheckOutLeavesASequence(t *testing.T) {
 			func() error { return f.CheckOut(t.Context(), f.kiosk, id, midnight, out.Add(time.Second)) })
 	}
 	undone, closed := 0, 0
-	for i, err := range together(calls...) {
+	for i, err := range together(len(calls), func(i int) error { return calls[i]() }) {
 		undo := i%2 == 0
 		switch {
 		case err == nil && undo:
