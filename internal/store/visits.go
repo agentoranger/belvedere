@@ -454,6 +454,15 @@ const purgeDue = `SELECT c.visit_id, c.site FROM visitor_detail d
 const oldestKept = `SELECT MIN(c.at) FROM visitor_detail d
 	CROSS JOIN event c ON c.visit_id = d.visit_id AND c.type = 'check_in'`
 
+// oldestFrom selects the same time as oldestKept, given a time that is no
+// later than it. It walks the check-ins by time from that time and stops at
+// the first visit that still has its details, so it reads only the visits
+// purged since the given time, and not every visit within the retention
+// period.
+const oldestFrom = `SELECT c.at FROM event c
+	CROSS JOIN visitor_detail d ON d.visit_id = c.visit_id
+	WHERE c.type = 'check_in' AND c.at >= ? ORDER BY c.at LIMIT 1`
+
 // due reports whether details are stored for any visit checked in before
 // the given time. It queries the details once and caches the oldest
 // check-in time among them, so that the per-minute job reads nothing until
@@ -461,6 +470,12 @@ const oldestKept = `SELECT MIN(c.at) FROM visitor_detail d
 // lowers the cached time (see CheckIn). The cached time is never later than
 // the true oldest, so the worst case is one extra query. A search by text
 // relies on that as well (see visitsQuery).
+//
+// Once a time is cached, the query starts from it. A run that purged leaves
+// the cached time where it was, so the next query reads the visits purged
+// since that time and stops at the first that kept its details. Only the
+// first query after a start, and a query while no details are stored, reads
+// every detail.
 func (s *Store) due(ctx context.Context, before string) (bool, error) {
 	s.sweeping.Lock()
 	cached, arrived := s.oldestDetail, s.arrived
@@ -469,7 +484,18 @@ func (s *Store) due(ctx context.Context, before string) (bool, error) {
 		return false, nil
 	}
 	var oldest sql.NullString
-	if err := s.read.QueryRowContext(ctx, oldestKept).Scan(&oldest); err != nil {
+	var err error
+	if cached == "" {
+		err = s.read.QueryRowContext(ctx, oldestKept).Scan(&oldest)
+	} else {
+		// No row means that no visit has its details: the cached time is no
+		// later than the oldest of them, so none is older.
+		err = s.read.QueryRowContext(ctx, oldestFrom, cached).Scan(&oldest)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = nil
+		}
+	}
+	if err != nil {
 		return false, err
 	}
 	s.sweeping.Lock()

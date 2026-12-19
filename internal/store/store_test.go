@@ -1118,6 +1118,105 @@ func TestPurgeTracksOldestKeptCheckIn(t *testing.T) {
 	}
 }
 
+// Once the purge has found the oldest kept check-in, it looks for it again
+// from the time it cached: it reads the visits purged since, and not every
+// detail. The time it caches is the true oldest also where check-ins share
+// a time, where the visit ids are in another order than the times, and
+// where a check-in was recorded with a time before the cached one. Only a
+// store without details reads every detail again.
+func TestPurgeReadsOldestKeptFromTheCachedTime(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	f := fit(t, s)
+	ctx := t.Context()
+	const day = 24 * time.Hour
+	whole := faults.Count("SELECT MIN(c.at) FROM visitor_detail")
+	from := faults.Count(oldestFrom)
+	// oldest is the reference: the check-in time of the oldest visit that
+	// has details, by the plainest query, or empty.
+	oldest := func() string {
+		t.Helper()
+		var at sql.NullString
+		if err := f.read.QueryRow(`SELECT MIN(at) FROM event WHERE type = 'check_in'
+			AND visit_id IN (SELECT visit_id FROM visitor_detail)`).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at.String
+	}
+	run := func(step string, before time.Time, want int) {
+		t.Helper()
+		if purged, err := f.Purge(ctx, before, t0); err != nil || purged != want {
+			t.Fatalf("%s: purged %d, error %v, want %d and no error", step, purged, err, want)
+		}
+		if kept := oldest(); kept != "" && f.oldestDetail > kept {
+			t.Errorf("%s: the cached oldest kept check-in is %q, later than the true oldest %q", step, f.oldestDetail, kept)
+		}
+	}
+	// The later the visit, the lower its id; two share a time.
+	f.checkIn(t, 1, "Today", t0)
+	f.checkIn(t, 2, "One Day", t0.Add(-day))
+	f.checkIn(t, 3, "Two Days", t0.Add(-2*day))
+	f.checkIn(t, 4, "Two Days Too", t0.Add(-2*day))
+	f.checkIn(t, 5, "Three Days", t0.Add(-3*day))
+
+	run("the first run", t0.Add(-4*day), 0)
+	if whole() != 1 || from() != 0 || f.oldestDetail != oldest() {
+		t.Fatalf("the first run read every detail %d times and from the cached time %d times, and cached %q: want 1, 0 and %q", whole(), from(), f.oldestDetail, oldest())
+	}
+	run("a run that purges", t0.Add(-2*day), 1)
+	run("the run after it", t0.Add(-2*day), 0)
+	if f.oldestDetail != oldest() {
+		t.Errorf("after the run that followed a purge, the cached oldest kept check-in is %q, want %q", f.oldestDetail, oldest())
+	}
+	// A guest checked in with a time before the cached one, as after the
+	// clock was set back, lowers the cached time and is purged.
+	f.checkIn(t, 6, "Set Back", t0.Add(-5*day))
+	run("a run after a check-in before the cached time", t0.Add(-day), 3)
+	run("the run after it", t0.Add(-day), 0)
+	if f.oldestDetail != oldest() || f.oldestDetail != formatTime(t0.Add(-day)) {
+		t.Errorf("after the purge of the visits before one day ago, the cached oldest kept check-in is %q, want %q", f.oldestDetail, formatTime(t0.Add(-day)))
+	}
+	if whole() != 1 || from() != 4 {
+		t.Errorf("the runs read every detail %d times and from the cached time %d times, want 1 and 4", whole(), from())
+	}
+	// With no details left, nothing is cached, and the next run reads the
+	// details, of which there are none.
+	run("a run that purges every visit", t0.Add(time.Hour), 2)
+	run("the run after it", t0.Add(time.Hour), 0)
+	run("the next run", t0.Add(time.Hour), 0)
+	if f.oldestDetail != "" || whole() != 2 || from() != 6 {
+		t.Errorf("with no details stored: cached %q, read every detail %d times and from the cached time %d times, want nothing, 2 and 6", f.oldestDetail, whole(), from())
+	}
+	if report := f.verify(t, nil); !report.OK() {
+		t.Errorf("Verify after the purges reported problems: %+v", report.Problems)
+	}
+}
+
+// The query for the oldest kept check-in from the cached time reads the
+// check-ins by time through their index and looks up each one's details:
+// it neither scans a table nor sorts, in a new database and after ANALYZE.
+func TestOldestKeptFromTheCachedTimeReadsTheCheckInsByTime(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	check := func(when string) {
+		t.Helper()
+		got := queryPlan(t, f.read, oldestFrom, formatTime(t0))
+		if !strings.Contains(got, "SEARCH c USING INDEX event_check_in_every_site (at>?)") || !strings.Contains(got, "SEARCH d USING PRIMARY KEY (visit_id=?)") ||
+			strings.Contains(got, "SCAN") || strings.Contains(got, "TEMP B-TREE") {
+			t.Errorf("the query plan of oldestFrom %s does not read the check-ins from the given time by their index, or scans, or sorts:\n%s", when, got)
+		}
+	}
+	check("in a new database")
+	for n := range 50 {
+		f.checkIn(t, n+1, "Guest", t0.Add(-time.Duration(n)*time.Hour))
+	}
+	if _, err := f.write.ExecContext(ctx, "ANALYZE"); err != nil {
+		t.Fatal(err)
+	}
+	check("after ANALYZE")
+}
+
 // The two queries the scheduler runs every minute use query plans whose cost
 // does not grow with the length of the record.
 func TestPerMinuteQueriesDoNotScanWholeRecord(t *testing.T) {
