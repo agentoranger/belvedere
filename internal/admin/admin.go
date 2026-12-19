@@ -60,6 +60,7 @@ type Store interface {
 	PeopleOf(ctx context.Context, sites []string) (map[string][]store.Person, error)
 
 	Visits(ctx context.Context, f store.Filter) ([]store.Visit, error)
+	EachVisit(ctx context.Context, f store.Filter, fn func(store.Visit) error) error
 	Record(ctx context.Context, id string) (store.Record, error)
 	StaffCheckOut(ctx context.Context, id string, by store.User, now time.Time) error
 
@@ -666,10 +667,16 @@ func (h *Handler) site(code string) (Site, bool) {
 // is no longer configured can still have records; they are shown in the
 // first site's time zone.
 func (h *Handler) zone(code string) *time.Location {
-	if s, ok := h.site(code); ok {
+	return siteZone(h.settings.Get(), code)
+}
+
+// siteZone is zone with the settings given, for a request that uses one
+// copy of them throughout.
+func siteZone(now *settings.Current, code string) *time.Location {
+	if s, ok := now.Site(code); ok {
 		return s.Zone
 	}
-	return h.settings.Get().Zone()
+	return now.Zone()
 }
 
 // here returns the current time in the first site's time zone, in which the

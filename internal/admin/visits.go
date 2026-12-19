@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"encoding/csv"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/settings"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/visit"
 	"github.com/agentoranger/belvedere/internal/web"
@@ -32,7 +34,7 @@ type search struct {
 // filter converts the search form into a store filter. Its dates are on
 // the selected site's calendar, or the first site's when no site is
 // selected, and the range includes both dates.
-func (h *Handler) filter(r *http.Request, user store.User) (search, store.Filter, error) {
+func (h *Handler) filter(r *http.Request, user store.User, now *settings.Current) (search, store.Filter, error) {
 	q := r.URL.Query()
 	s := search{
 		From:  strings.TrimSpace(q.Get("from")),
@@ -43,9 +45,9 @@ func (h *Handler) filter(r *http.Request, user store.User) (search, store.Filter
 	// A Host's search is limited to the Host's sites, whatever the form
 	// contains.
 	f := store.Filter{Query: s.Query, Sites: reach(user)}
-	zone := h.settings.Get().Zone()
+	zone := now.Zone()
 	if s.Site != "" {
-		site, ok := h.site(s.Site)
+		site, ok := now.Site(s.Site)
 		if !ok || !user.Allows(s.Site) {
 			return s, f, errors.New("unknown site")
 		}
@@ -118,7 +120,7 @@ func stateWords(v store.Visit) string {
 }
 
 func (h *Handler) visits(w http.ResponseWriter, r *http.Request, user store.User) {
-	s, f, err := h.filter(r, user)
+	s, f, err := h.filter(r, user, h.settings.Get())
 	page := visitsPage{Search: s, Sites: h.sitesOf(user)}
 	if err != nil {
 		h.reject(w, r, user, page, "Invalid search: "+err.Error()+".")
@@ -294,24 +296,38 @@ func cell(value string) string {
 // export sends the visits of a search as CSV, for assessors. Times are in
 // the time zone of each visit's site, with the UTC offset, so each line is
 // unambiguous on its own.
+//
+// The whole file is written to memory before the first byte is sent. The
+// rows come from one read of the record, and a read that waited for a slow
+// client would hold up the purge's checkpoint, and every check-in behind
+// it, for as long as the client takes. Until the file is complete nothing
+// is sent, so a failed read is still an error page; the file then declares
+// its length, so that a client can tell a file that was cut off from a
+// whole one.
 func (h *Handler) export(w http.ResponseWriter, r *http.Request, user store.User) {
 	if h.elsewhere(w, r, user) {
 		return
 	}
 	// Sending years of visits takes longer than a page's deadline allows.
 	bePatient(w, r)
-	s, f, err := h.filter(r, user)
+	// One copy of the settings serves the whole request, so that every row
+	// takes its time zone from the same list of sites.
+	now := h.settings.Get()
+	s, f, err := h.filter(r, user, now)
 	if err != nil {
 		declined(r, "Invalid search: "+err.Error()+".")
 		h.say(w, r, user, http.StatusBadRequest, "Export Failed", message{Text: "Invalid search: " + err.Error() + ".", Link: "/admin/visits", LinkText: "Back to Visits"})
 		return
 	}
-	list, err := h.store.Visits(r.Context(), f)
+	file, err := writeExport(r.Context(), h.store, f, now)
 	if err != nil {
 		h.fail(w, r, user, err)
 		return
 	}
-	web.Note(r.Context(), slog.Int("exported", len(list)))
+	// exported is the number of visits the search selected; written, below,
+	// the number whose rows the connection accepted in full. Neither says
+	// that the client received them.
+	web.Note(r.Context(), slog.Int("exported", file.rows))
 
 	name := "visits"
 	for _, part := range []string{s.Site, s.From, s.To} {
@@ -321,18 +337,41 @@ func (h *Handler) export(w http.ResponseWriter, r *http.Request, user store.User
 	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`.csv"`)
-	out := csv.NewWriter(w)
-	stamp := func(site string, t time.Time) string {
-		if t.IsZero() {
-			return ""
+	w.Header().Set("Content-Length", strconv.Itoa(file.size))
+	written, err := file.send(r.Context(), w)
+	web.Note(r.Context(), slog.Int("written", written))
+	if err != nil {
+		reason := "the connection failed"
+		if r.Context().Err() != nil {
+			reason = "the request was canceled"
 		}
-		return t.In(h.zone(site)).Format(time.RFC3339)
+		web.Note(r.Context(), slog.String("stopped", reason))
 	}
-	// A failed write means the client's connection is closed. The csv
-	// writer keeps the first error, and Flush is then a no-op.
-	_ = out.Write([]string{"visit id", "site", "checked in", "name", "company", "email", "host", "purpose",
-		"US person", "NDA version", "state", "ended", "kiosk", "details purged"})
-	for _, v := range list {
+}
+
+// exportHeader names the export's columns.
+var exportHeader = []string{"visit id", "site", "checked in", "name", "company", "email", "host", "purpose",
+	"US person", "NDA version", "state", "ended", "kiosk", "details purged"}
+
+// writeExport writes the visits that a filter selects as CSV, with each
+// time in its site's zone as the given settings name it.
+func writeExport(ctx context.Context, st Store, f store.Filter, now *settings.Current) (*sheet, error) {
+	file := &sheet{}
+	out := csv.NewWriter(file)
+	if err := out.Write(exportHeader); err != nil {
+		return nil, err
+	}
+	// Most exports hold a few sites, so each site's zone is looked up once.
+	// The zone, not its offset, is kept: the offset of each time depends on
+	// its own date.
+	zones := map[string]*time.Location{}
+	var record [14]string
+	err := st.EachVisit(ctx, f, func(v store.Visit) error {
+		zone, ok := zones[v.Site]
+		if !ok {
+			zone = siteZone(now, v.Site)
+			zones[v.Site] = zone
+		}
 		us, purged := "no", "no"
 		if v.Detail.USPerson {
 			us = "yes"
@@ -340,14 +379,105 @@ func (h *Handler) export(w http.ResponseWriter, r *http.Request, user store.User
 		if v.Purged {
 			us, purged = "", "yes"
 		}
-		_ = out.Write([]string{
-			v.ID, v.Site, stamp(v.Site, v.CheckedIn),
+		record = [14]string{
+			v.ID, v.Site, stamp(v.CheckedIn, zone),
 			cell(v.Detail.Name), cell(v.Detail.Company), cell(v.Detail.Email), cell(v.Detail.Host), cell(v.Detail.Purpose),
-			us, strconv.FormatInt(v.NDAVersion, 10), stateWords(v), stamp(v.Site, v.Ended),
+			us, strconv.FormatInt(v.NDAVersion, 10), stateWords(v), stamp(v.Ended, zone),
 			strconv.FormatInt(v.KioskID, 10), purged,
-		})
+		}
+		if err := out.Write(record[:]); err != nil {
+			return err
+		}
+		// Each row reaches the sheet as it ends, so that the sheet knows
+		// which rows a block completes.
+		out.Flush()
+		file.endRow()
+		return out.Error()
+	})
+	if err != nil {
+		return nil, err
 	}
 	out.Flush()
+	return file, out.Error()
+}
+
+// stamp formats a time of the export in a zone, or nothing for no time.
+func stamp(t time.Time, zone *time.Location) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.In(zone).Format(time.RFC3339)
+}
+
+// sheetBlock is the size of a block of a sheet, and of each write of it to
+// the connection.
+const sheetBlock = 64 << 10
+
+// sheet holds an export in memory in blocks, so that it grows without
+// copying what it already holds, and counts its rows.
+type sheet struct {
+	blocks [][]byte
+	// ended holds, for each block, the number of rows that end in it or in
+	// a block before it.
+	ended []int
+	size  int
+	rows  int
+}
+
+func (s *sheet) Write(p []byte) (int, error) {
+	n := len(p)
+	for len(p) > 0 {
+		last := len(s.blocks) - 1
+		if last < 0 || len(s.blocks[last]) == sheetBlock {
+			// The first block starts small and doubles until it is whole, so
+			// that a short export does not take a whole block.
+			size := sheetBlock
+			if last < 0 {
+				size = 4 << 10
+			}
+			s.blocks = append(s.blocks, make([]byte, 0, size))
+			s.ended = append(s.ended, s.rows)
+			last++
+		}
+		block := s.blocks[last]
+		if len(block) == cap(block) {
+			grown := make([]byte, len(block), min(2*cap(block), sheetBlock))
+			copy(grown, block)
+			block = grown
+		}
+		k := min(len(p), cap(block)-len(block))
+		s.blocks[last] = append(block, p[:k]...)
+		p = p[k:]
+	}
+	s.size += n
+	return n, nil
+}
+
+// endRow counts a row whose last byte has been written.
+func (s *sheet) endRow() {
+	s.rows++
+	s.ended[len(s.ended)-1] = s.rows
+}
+
+// send writes the sheet to the client a block at a time and returns the
+// number of rows the connection accepted in full. It stops at the first
+// write or flush that fails, and when the request is canceled.
+func (s *sheet) send(ctx context.Context, w http.ResponseWriter) (int, error) {
+	c := http.NewResponseController(w)
+	sent := 0
+	for i, block := range s.blocks {
+		if err := ctx.Err(); err != nil {
+			return sent, err
+		}
+		if _, err := w.Write(block); err != nil {
+			return sent, err
+		}
+		if err := c.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return sent, err
+		}
+		sent = s.ended[i]
+	}
+	return sent, nil
 }
 
 // reach returns the sites a list is limited to: nil for an Administrator,
