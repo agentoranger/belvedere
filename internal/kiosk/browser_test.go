@@ -11,11 +11,16 @@ package kiosk
 //	go test -tags browser -run InABrowser ./internal/kiosk
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -633,3 +638,112 @@ func TestEnrollmentInABrowser(t *testing.T) {
 		t.Error("a revoked tablet was given a new cookie")
 	}
 }
+
+// A browser with an empty cache loads the kiosk page in four requests: the
+// document, one stylesheet, one module and the icon of the device's color
+// scheme. With the most suggested names, what it fetches is under 100 KB
+// once compressed. Each scheme has a browser of its own. The test browser
+// fetches no icon at all, so the icon a browser of that scheme fetches is
+// counted in the transfer, and the test only checks that no other icon,
+// and no /favicon.ico, is requested. The size is gzip's at the level the
+// web server uses by default. The web server prefers zstd, which the
+// standard library cannot write: at its default level it makes this load
+// about a tenth smaller, the document smaller and the other files larger.
+func TestKioskFirstLoadInABrowser(t *testing.T) {
+	t.Parallel()
+	for _, scheme := range []string{"light", "dark"} {
+		t.Run(scheme, func(t *testing.T) {
+			t.Parallel()
+			f := setup(t)
+			var names []string
+			for i := range store.MaxSuggested {
+				names = append(names, fmt.Sprintf("Maximiliana Featherstonehaugh %04d", i))
+			}
+			if err := f.store.SetSitePeople(t.Context(), "NYC", people(names)); err != nil {
+				t.Fatal(err)
+			}
+			f.now = time.Now()
+			var mu sync.Mutex
+			var paths []string
+			bodies := map[string][]byte{}
+			// The poll of /healthz starts after the page has loaded, and is
+			// not part of the load.
+			counting := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				answer := httptest.NewRecorder()
+				f.handler.ServeHTTP(answer, r)
+				maps.Copy(w.Header(), answer.Header())
+				w.WriteHeader(answer.Code)
+				_, _ = w.Write(answer.Body.Bytes())
+				if r.URL.Path != "/healthz" {
+					mu.Lock()
+					paths = append(paths, r.URL.Path)
+					bodies[r.URL.Path] = answer.Body.Bytes()
+					mu.Unlock()
+				}
+			})
+			server := httptest.NewTLSServer(counting)
+			t.Cleanup(server.Close)
+			b := startBrowser(t)
+			b.origin = server.URL
+			if err := b.Call("Emulation.setEmulatedMedia", map[string]any{
+				"features": []map[string]string{{"name": "prefers-color-scheme", "value": scheme}},
+			}, nil); err != nil {
+				t.Fatal(err)
+			}
+			b.Cookie("__Host-kiosk", f.token, server.URL)
+			b.home()
+			if dark := b.Do(`matchMedia('(prefers-color-scheme: dark)').matches`); dark != (scheme == "dark") {
+				t.Fatalf("the page matches the dark scheme: %v, want %v", dark, scheme == "dark")
+			}
+			// A browser asks for its icon after the page has loaded.
+			time.Sleep(500 * time.Millisecond)
+
+			icon := "/static/" + version + "/belvedere-mark-" + scheme + ".svg"
+			mu.Lock()
+			defer mu.Unlock()
+			files := 0
+			for i, path := range paths {
+				switch {
+				case slices.Contains(paths[:i], path):
+					t.Errorf("%s was requested twice", path)
+				case path == icon:
+				case path == "/favicon.ico" || strings.Contains(path, "belvedere-mark-"):
+					t.Errorf("a browser in the %s scheme requested %s, which is not its icon", scheme, path)
+				case path != "/":
+					files++
+				}
+			}
+			if files > 2 || !slices.Contains(paths, "/") {
+				t.Errorf("the load requested %v: want the document, and at most two files besides the icon", paths)
+			}
+			if _, ok := bodies[icon]; !ok {
+				_, body, _ := f.get(icon, "")
+				bodies[icon] = []byte(body)
+			}
+			var sent, packed int
+			for path, body := range bodies {
+				var out bytes.Buffer
+				z, err := gzip.NewWriterLevel(&out, caddyGzipLevel)
+				if err == nil {
+					_, err = z.Write(body)
+				}
+				if err == nil {
+					err = z.Close()
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Logf("%s: %d bytes, %d compressed", path, len(body), out.Len())
+				sent, packed = sent+len(body), packed+out.Len()
+			}
+			t.Logf("the first load fetches %d files of %d bytes, %d compressed", len(bodies), sent, packed)
+			if packed > 100<<10 {
+				t.Errorf("the first load transfers %d bytes compressed, over the budget of 102400 (100 KB)", packed)
+			}
+		})
+	}
+}
+
+// caddyGzipLevel is the level at which the web server compresses with gzip
+// when its configuration names no level.
+const caddyGzipLevel = 5
