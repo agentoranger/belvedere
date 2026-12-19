@@ -526,7 +526,10 @@ story_day() {
   # The first scene that needs root's per-minute job. Its first result came
   # during the scenes above, a minute at most after provisioning.
   root_answers || fail 'the root job wrote no result on the new kiosk in 90 seconds'
-  step 'the web server applies the settings and the certificate saved on the staff pages'
+  # The scene ends with a change that nobody confirms. The root job undoes it
+  # three minutes later, while the scenes below run, and the scene "lapsed"
+  # then finds the settings before it.
+  step 'the web server applies the settings and the certificate saved on the staff pages, confirmed or undone'
   play web
 
   step 'the root job rejects invalid files that a compromised service could give it'
@@ -559,6 +562,9 @@ story_day() {
   lab_ssh "$target" 'ls -l /srv/share/from-kiosk/' >&2
   lab_ssh "$target" 'ls /srv/share/from-kiosk/visitor-*.db >/dev/null' || fail 'the backup target received no snapshot over SMB'
   play download
+
+  step 'the root job undoes the change that nobody confirmed'
+  play lapsed
 
   # This is the last scene that needs the staff pages. Removing the request
   # returns the web server's settings to those of a new installation, and
@@ -656,7 +662,8 @@ story_restore() {
   provision
   small_seconds=$(in_kiosk "sed -n 's/.*Built v0\.2\.1 in \([0-9]*\) seconds.*/\1/p' /var/log/visitor-update.log")
   measure small_seconds "$small_seconds"
-  # This kiosk's certificate expires in ten days, which the update run flags.
+  # This kiosk's certificate expires in ten days, within a fifth of its
+  # lifetime, which the root job flags.
   play health v0.2.1 certificate_expiring,default_password
   after day lost
   play restore /srv/e2e/state/restore.db

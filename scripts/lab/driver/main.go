@@ -17,6 +17,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -29,6 +30,7 @@ import (
 	_ "time/tzdata" // the builder may have no time zone database
 
 	"github.com/agentoranger/belvedere/internal/oidctest"
+	"github.com/agentoranger/belvedere/internal/system"
 )
 
 // The lab's fixed names. scripts/lab/e2e-builder.sh creates the paths and
@@ -148,7 +150,7 @@ func play(scene, kiosk string, args []string) {
 		if args[1] != "none" {
 			alerts = strings.Split(args[1], ",")
 		}
-		h := admin.until(2*time.Minute, "a version of release "+argument+" with exactly these alerts: "+args[1], func(h health) bool {
+		h := admin.until(3*time.Minute, "a version of release "+argument+" with exactly these alerts: "+args[1], func(h health) bool {
 			return strings.HasPrefix(h.Version, argument+"-") && slices.Equal(h.Alerts, alerts)
 		})
 		say("the status route reports version %s, alerts %v", h.Version, h.Alerts)
@@ -173,6 +175,8 @@ func play(scene, kiosk string, args []string) {
 		say("automatic updates are turned off on this kiosk")
 	case "web":
 		webServer(admin, kiosk)
+	case "lapsed":
+		lapsed(admin, kiosk)
 	case "update":
 		// update KIOSK VERSION: an update started from the Updates page.
 		updates(admin, argument)
@@ -792,20 +796,55 @@ func webServer(admin *browser, kiosk string) {
 	want(strings.Contains(p.body, `name="tls" value="1.3" checked`) && strings.Contains(p.body, "<dt>Current</dt><dd><code>"+kioskHost+"</code></dd>"),
 		"the Web server page does not show the defaults (TLS 1.3 selected, the kiosk's host name as the current name):\n%s", p.body)
 
+	// The stock package has no validated cryptographic module, and its Caddy
+	// does not know the P-256 and P-384 hybrids: the page offers neither, and
+	// a form that asks for them anyway is refused before anything is saved.
+	want(strings.Contains(p.body, `name="fips" value="required" disabled`) && strings.Contains(p.body, "no FIPS 140-3 certificate covers"),
+		"the Web server page does not show FIPS mode unavailable, with the reason, on the stock Caddy package:\n%s", p.body)
+	want(strings.Contains(p.body, `value="secp256r1mlkem768" disabled`), "the Web server page offers the P-256 hybrid, which the stock Caddy does not accept:\n%s", p.body)
+	forged := url.Values{"tls": {"1.3"}, "group": {"x25519mlkem768", "x25519"}, "compress": {"zstd"}}
+	refused := func(what, field, value, text string) {
+		form := url.Values{}
+		for k, v := range forged {
+			form[k] = v
+		}
+		form.Set(field, value)
+		admin.post("/admin/web", form).shows(what, http.StatusBadRequest, text)
+	}
+	refused("saving FIPS mode on a Caddy without a validated module", "fips", "required", "FIPS mode is unavailable")
+	refused("saving the P-256 hybrid group", "group", "secp256r1mlkem768", "does not support the key exchange group")
+	refused("saving post-quantum key exchange off with a hybrid group", "pqc", "off", "Clear the hybrid group")
+
 	// The page rejects a name list that would lock out the current browser.
-	// Then TLS 1.2 is turned on and the names are restricted to this one.
+	// Then TLS 1.2 and HTTP/3 are turned on, port 80 off, and the names are
+	// restricted to this one. A group is taken away, so the change waits for
+	// this browser to confirm it over a connection to the new settings.
 	form := url.Values{"tls": {"1.2"}, "group": {"x25519mlkem768", "x25519", "secp256r1"}, "compress": {"zstd", "gzip"},
 		"suite": {"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"},
-		"names": {"elsewhere.lab.test"}, "restrict": {"on"}}
+		"names": {"elsewhere.lab.test"}, "restrict": {"on"}, "http3": {"on"}, "http": {"off"}, "header_timeout": {"10"}}
 	admin.post("/admin/web", form).shows("saving a list of host names that excludes the name this browser uses", http.StatusBadRequest, "this page was opened as "+kioskHost)
 	form.Set("names", kioskHost)
-	admin.post("/admin/web", form).shows("saving the Web server page with TLS 1.2 on and the host names restricted", http.StatusOK)
+	admin.post("/admin/web", form).shows("saving the Web server page with TLS 1.2 on and the host names restricted", http.StatusOK, "select Confirm on this page")
 	admin.applied("/admin/web")
+	admin.confirm()
 	agreed, err = handshake(kiosk, kioskHost, tls.VersionTLS12)
 	want(err == nil && agreed.Version == tls.VersionTLS12, "TLS 1.2 handshake after TLS 1.2 was turned on: error %v, TLS version %x, want no error and TLS 1.2 (303)", err, agreed.Version)
+	agreed, err = handshake(kiosk, kioskHost, 0, tls.X25519)
+	want(err == nil && agreed.CurveID == tls.X25519, "a client with only X25519 under Prefer post-quantum: error %v, group %v, want X25519", err, agreed.CurveID)
+	_, err = handshake(kiosk, kioskHost, 0, tls.CurveP384)
+	want(err != nil, "a client with only P-384 completed a handshake after P-384 was taken away")
 	want(answers(kiosk, kioskHost), "the kiosk no longer responds to a request for its host name after the host names were restricted")
 	want(!answers(kiosk, kiosk), "the kiosk still responds to a request that uses its address as the host name, although the host names are restricted")
-	say("the web server applied TLS 1.2 and the single host name saved on the Web server page, and does not serve a request for any other name")
+	want(strings.Contains(altSvc(kiosk), "h3="), "the kiosk does not advertise HTTP/3 after it was turned on: Alt-Svc %q", altSvc(kiosk))
+	if conn, err := net.DialTimeout("tcp", net.JoinHostPort(kiosk, "80"), 5*time.Second); err == nil {
+		conn.Close()
+		fail("port 80 accepts connections after the listener on port 80 was turned off")
+	}
+	p = admin.get("/admin/web")
+	want(strings.Contains(p.body, "matched the settings. A full client negotiated TLS 1.3 with <code>x25519mlkem768</code>"),
+		"the Web server page does not show the settings in force as verified, with the hybrid group negotiated:\n%s", p.body)
+	say("the web server applied TLS 1.2, HTTP/3, port 80 off and the single host name once this browser confirmed them, " +
+		"serves a classical client under Prefer post-quantum, and does not serve a request for any other name")
 
 	// A certificate as a password-protected PFX file, as OpenSSL writes it.
 	upload := func(file, password string) page {
@@ -831,6 +870,42 @@ func webServer(admin *browser, kiosk string) {
 	admin.applied("/admin/certificate")
 	want(served().Equal(long), "the web server does not serve the certificate from the uploaded PEM file")
 	say("the web server serves a certificate uploaded as a password-protected PFX file, and then one uploaded as PEM with bag attributes")
+
+	// Require post-quantum, which nobody confirms. It is in force at once:
+	// a classical client is refused and a hybrid one served. The scene
+	// "lapsed" finds the settings before it restored.
+	form = url.Values{"tls": {"1.3"}, "pqc": {"require"}, "group": {"x25519mlkem768"}, "compress": {"zstd", "gzip"},
+		"names": {kioskHost}, "restrict": {"on"}, "http3": {"on"}, "http": {"off"}, "header_timeout": {"10"}}
+	admin.post("/admin/web", form).shows("saving Require post-quantum", http.StatusOK, "select Confirm on this page")
+	admin.applied("/admin/web")
+	want(strings.Contains(admin.get("/admin/web").body, `action="/admin/web/confirm"`), "the Web server page does not ask to confirm Require post-quantum")
+	_, err = handshake(kiosk, kioskHost, 0, tls.X25519, tls.CurveP256)
+	want(err != nil, "a classical client completed a handshake under Require post-quantum")
+	agreed, err = handshake(kiosk, kioskHost, 0)
+	want(err == nil && agreed.CurveID == tls.X25519MLKEM768, "a hybrid client under Require post-quantum: error %v, group %v, want X25519MLKEM768", err, agreed.CurveID)
+	_, err = handshake(kiosk, kioskHost, tls.VersionTLS12)
+	want(err != nil, "a TLS 1.2 handshake succeeded under Require post-quantum")
+	say("Require post-quantum is in force unconfirmed: a classical client and TLS 1.2 are refused, a hybrid client is served")
+}
+
+// lapsed finds that the root job restored the settings before an
+// unconfirmed change, once the time to confirm it had passed, and that the
+// Web server page says so.
+func lapsed(admin *browser, kiosk string) {
+	admin.signIn()
+	limit := system.ConfirmWithin + 2*time.Minute
+	eventually(limit, func() bool {
+		return strings.Contains(admin.get("/admin/web").body, "Failed to keep the change: no browser confirmed it")
+	}, func() string {
+		return "the Web server page does not report the unconfirmed change as undone within " + limit.String()
+	})
+	agreed, err := handshake(kiosk, kioskHost, 0, tls.X25519)
+	want(err == nil && agreed.CurveID == tls.X25519, "a classical client after the unconfirmed change was undone: error %v, group %v, want X25519", err, agreed.CurveID)
+	agreed, err = handshake(kiosk, kioskHost, tls.VersionTLS12)
+	want(err == nil && agreed.Version == tls.VersionTLS12, "TLS 1.2 after the unconfirmed change was undone: error %v, version %x", err, agreed.Version)
+	p := admin.get("/admin/web")
+	want(!strings.Contains(p.body, `action="/admin/web/confirm"`), "the Web server page still asks to confirm a change that was undone")
+	say("the root job restored the confirmed settings after nobody confirmed Require post-quantum, and the page says so")
 }
 
 // updates plays an Administrator on the Updates page, on a kiosk whose

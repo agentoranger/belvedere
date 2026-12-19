@@ -422,11 +422,12 @@ func (b *browser) backedUp(destination string, patience time.Duration) {
 }
 
 // handshake connects to the kiosk with a server name, as a client that
-// supports no TLS version newer than max (zero means the newest), and
-// returns the negotiated connection state.
-func handshake(kiosk, name string, max uint16) (tls.ConnectionState, error) {
+// supports no TLS version newer than max (zero means the newest) and, if
+// groups are named, only those key exchange groups, and returns the
+// negotiated connection state.
+func handshake(kiosk, name string, max uint16, groups ...tls.CurveID) (tls.ConnectionState, error) {
 	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 10 * time.Second}, "tcp", net.JoinHostPort(kiosk, "443"),
-		&tls.Config{RootCAs: trust(), ServerName: name, MaxVersion: max})
+		&tls.Config{RootCAs: trust(), ServerName: name, MaxVersion: max, CurvePreferences: groups})
 	if err != nil {
 		return tls.ConnectionState{}, err
 	}
@@ -435,9 +436,23 @@ func handshake(kiosk, name string, max uint16) (tls.ConnectionState, error) {
 }
 
 // answers reports whether the kiosk responds to a request for the given
-// host name or address. It does not verify the certificate, because the
-// test is about the name only.
+// host name or address.
 func answers(kiosk, host string) bool {
+	_, ok := reach(kiosk, host)
+	return ok
+}
+
+// altSvc returns the Alt-Svc header of the kiosk's health response, which
+// advertises HTTP/3 while it is on.
+func altSvc(kiosk string) string {
+	header, _ := reach(kiosk, kioskHost)
+	return header.Get("Alt-Svc")
+}
+
+// reach requests the health route under a host name or address, and returns
+// the response's header and whether it was a success. It does not verify
+// the certificate, because the tests are about the name and the header.
+func reach(kiosk, host string) (http.Header, bool) {
 	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true, ServerName: host},
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
@@ -447,10 +462,22 @@ func answers(kiosk, host string) bool {
 	defer client.CloseIdleConnections()
 	resp, err := client.Get("https://" + host + "/healthz")
 	if err != nil {
-		return false
+		return http.Header{}, false
 	}
 	resp.Body.Close()
-	return resp.StatusCode == http.StatusOK
+	return resp.Header, resp.StatusCode == http.StatusOK
+}
+
+// confirm confirms the change the Web server page waits for, as the
+// Administrator's browser does over a connection to the new settings.
+func (b *browser) confirm() {
+	p := b.get("/admin/web")
+	m := regexp.MustCompile(`action="/admin/web/confirm"[^>]*>\s*<input type="hidden" name="serial" value="(\d+)">`).FindStringSubmatch(p.body)
+	want(m != nil, "the Web server page does not ask to confirm the change that narrows the settings:\n%s", p.body)
+	b.post("/admin/web/confirm", url.Values{"serial": {m[1]}}).shows("confirming the change", http.StatusOK, "Successfully confirmed the change")
+	b.applied("/admin/web")
+	p = b.get("/admin/web")
+	want(!strings.Contains(p.body, `action="/admin/web/confirm"`), "the Web server page still asks to confirm the change after it was confirmed:\n%s", p.body)
 }
 
 // applied waits until the root job on the kiosk has processed the change a

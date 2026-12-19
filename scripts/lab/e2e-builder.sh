@@ -23,14 +23,21 @@ as_git() {
   su git -s /bin/sh -c "cd $lab/work && $1"
 }
 
-# certificate NAME DAYS: creates a key and a certificate for NAME.lab.test,
-# signed by the lab's certificate authority.
+# certificate NAME DAYS [AGE]: creates a key and a certificate for
+# NAME.lab.test, signed by the lab's certificate authority, that expires in
+# DAYS days and was issued AGE days ago (none by default).
 certificate() {
   openssl req -quiet -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
     -subj "/CN=$1.lab.test" -addext "subjectAltName=DNS:$1.lab.test" \
     -keyout "$lab/pki/$1.key" -out "$lab/pki/$1.csr" 2>/dev/null
   openssl x509 -req -in "$lab/pki/$1.csr" -CA "$lab/pki/ca.pem" -CAkey "$lab/pki/ca.key" \
-    -CAcreateserial -copy_extensions copy -days "$2" -out "$lab/pki/$1.pem" 2>/dev/null
+    -CAcreateserial -copy_extensions copy -not_before "$(stamp "-${3:-0}")" -not_after "$(stamp "$2")" \
+    -out "$lab/pki/$1.pem" 2>/dev/null
+}
+
+# stamp DAYS: the time DAYS days from now, as OpenSSL takes it.
+stamp() {
+  date -u -d "@$(($(date +%s) + $1 * 86400))" +%Y%m%d%H%M%SZ
 }
 
 stop() {
@@ -58,10 +65,10 @@ prepare)
   certificate ad 3
   certificate visitor 90
   # The kiosk has two certificates: visitor-long, and visitor-short, which is
-  # close enough to expiry to be flagged.
+  # close enough to expiry to be flagged: within a fifth of its lifetime.
   cp "$lab/pki/visitor.pem" "$lab/pki/visitor-long.pem"
   cp "$lab/pki/visitor.key" "$lab/pki/visitor-long.key"
-  certificate visitor 10
+  certificate visitor 10 60
   mv "$lab/pki/visitor.pem" "$lab/pki/visitor-short.pem"
   mv "$lab/pki/visitor.key" "$lab/pki/visitor-short.key"
 
