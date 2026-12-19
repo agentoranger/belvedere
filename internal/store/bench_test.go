@@ -166,3 +166,47 @@ func BenchmarkToday(b *testing.B) {
 		}
 	}
 }
+
+// A directory sync stores each site's people from the site's group, as many
+// as a tablet may suggest, and on most days nobody changed. The renamed case
+// alternates between two lists that differ in a tenth of the people, so that
+// every iteration changes as many.
+func BenchmarkSitePeople(b *testing.B) {
+	list := func(renamed int) []Person {
+		people := make([]Person, MaxSuggested)
+		for i := range people {
+			name := fmt.Sprintf("Person Number%d", i)
+			if i < renamed {
+				name = fmt.Sprintf("Person Renamed%d", i)
+			}
+			key := fmt.Sprintf("person%d@example.com", i)
+			people[i] = Person{Key: key, Name: name, Mail: key, UPN: key}
+		}
+		return people
+	}
+	for _, c := range []struct {
+		name    string
+		renamed int
+	}{
+		{"unchanged", 0},
+		{"a tenth renamed", MaxSuggested / 10},
+	} {
+		b.Run(c.name, func(b *testing.B) {
+			f := setup(b)
+			ctx := b.Context()
+			lists := [2][]Person{list(0), list(c.renamed)}
+			if err := f.SetSitePeople(ctx, "NYC", lists[0]); err != nil {
+				b.Fatal(err)
+			}
+			for i := 0; b.Loop(); i++ {
+				if err := f.SetSitePeople(ctx, "NYC", lists[(i+1)%2]); err != nil {
+					b.Fatal(err)
+				}
+			}
+			names, err := f.Suggestions(ctx, "NYC")
+			if err != nil || len(names) != MaxSuggested {
+				b.Fatalf("the site's people after the syncs: %d, error %v, want %d", len(names), err, MaxSuggested)
+			}
+		})
+	}
+}
