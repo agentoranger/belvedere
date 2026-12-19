@@ -52,6 +52,9 @@ type client struct {
 	// every is the interval at which it submits a request; zero submits the
 	// next one as soon as the last one is answered.
 	every time.Duration
+	// offset delays a scheduled client's first request, so that clients
+	// with the same interval can be spread over it.
+	offset time.Duration
 	// run makes request i.
 	run func(ctx context.Context, i int) error
 }
@@ -261,6 +264,54 @@ func staffClients(f scaledStore, n, rounds int, every time.Duration) []client {
 	return clients
 }
 
+// healthClients returns n tablets' polls of the health route, which reads
+// the NDA id and then begins and rolls back a transaction on the write
+// connection, as the route does. Spread, the polls are spaced evenly over
+// the interval, as tablets that loaded their pages at different moments
+// poll; otherwise every tablet polls at the same moment, as tablets that
+// all loaded their pages together do.
+func healthClients(f scaledStore, n, rounds int, every time.Duration, spread bool) []client {
+	var clients []client
+	for i := range n {
+		c := client{name: "a health check", rounds: rounds, every: every, run: func(ctx context.Context, _ int) error {
+			id, err := f.CurrentNDAID(ctx)
+			if err == nil && id != f.nda.ID {
+				err = fmt.Errorf("the health check read NDA %d, want %d", id, f.nda.ID)
+			}
+			if err == nil {
+				err = f.Writable(ctx)
+			}
+			return err
+		}}
+		if spread {
+			c.offset = every * time.Duration(i) / time.Duration(n)
+		}
+		clients = append(clients, c)
+	}
+	return clients
+}
+
+// syncClient alternates two directory syncs, one that changes every person
+// and one that changes them back, each a single write transaction.
+func syncClient(f scaledStore, rounds int) client {
+	lists := []map[string]Listed{scaledListed(SourceOIDC, f.people, true), f.listed[SourceOIDC]}
+	return client{name: "a directory sync", rounds: rounds, run: func(ctx context.Context, i int) error {
+		_, _, err := f.KnowSourceUsers(ctx, SourceOIDC, lists[i%2], t0)
+		return err
+	}}
+}
+
+// snapshotClient writes snapshots, which hold the write connection for as
+// long as each takes.
+func snapshotClient(f scaledStore, rounds int) client {
+	dir := filepath.Dir(f.file)
+	return client{name: "a snapshot", rounds: rounds, run: func(ctx context.Context, i int) error {
+		file := filepath.Join(dir, fmt.Sprintf("snapshot%d.db", i))
+		defer os.Remove(file)
+		return f.Snapshot(ctx, file)
+	}}
+}
+
 // runScenario starts every client at once, waits for all of them, checks
 // what they wrote and reports.
 func runScenario(t *testing.T, name string, f scaledStore, readers, cacheMB int, tablets []*simTablet, clients []client) report {
@@ -307,7 +358,7 @@ func runScenario(t *testing.T, name string, f scaledStore, readers, cacheMB int,
 				// time its next requests waited to be made.
 				submitted := time.Now()
 				if c.every > 0 {
-					submitted = start.Add(time.Duration(i) * c.every)
+					submitted = start.Add(c.offset + time.Duration(i)*c.every)
 					if wait := time.Until(submitted); wait > 0 {
 						time.Sleep(wait)
 					}
@@ -483,11 +534,7 @@ func TestContention(t *testing.T) {
 			}}
 		}},
 		{"a directory sync", func(f scaledStore) client {
-			lists := []map[string]Listed{scaledListed(SourceOIDC, f.people, true), f.listed[SourceOIDC]}
-			return client{name: "a directory sync", rounds: 4, run: func(ctx context.Context, i int) error {
-				_, _, err := f.KnowSourceUsers(ctx, SourceOIDC, lists[i%2], t0)
-				return err
-			}}
+			return syncClient(f, 4)
 		}},
 		{"a purge with work", func(f scaledStore) client {
 			// A retention period cut by 50 days makes a third of the stored
@@ -499,17 +546,29 @@ func TestContention(t *testing.T) {
 			}}
 		}},
 		{"a snapshot", func(f scaledStore) client {
-			dir := filepath.Dir(f.file)
-			return client{name: "a snapshot", rounds: 3, run: func(ctx context.Context, i int) error {
-				file := filepath.Join(dir, fmt.Sprintf("snapshot%d.db", i))
-				defer os.Remove(file)
-				return f.Snapshot(ctx, file)
-			}}
+			return snapshotClient(f, 3)
 		}},
 	} {
 		scenario("the tablets and "+c.name, func(f scaledStore) ([]*simTablet, []client) {
 			tablets, clients := tabletClients(f, 4, 60, 50*time.Millisecond)
 			return tablets, append(clients, c.job(f))
+		})
+	}
+
+	// The health route's write probe beside guests and the two jobs that
+	// hold the write connection longest. A hundred tablets poll every
+	// second, thirty times as often as the page does, spread over the second
+	// or all at once; the scenario without polls is the guests' baseline.
+	// Compare the tablets' percentiles across the three, and read a health
+	// check's wait against the five seconds the update run allows it.
+	for _, polls := range []string{"none", "spread", "burst"} {
+		scenario("health polls, "+polls, func(f scaledStore) ([]*simTablet, []client) {
+			tablets, clients := tabletClients(f, 4, 100, 50*time.Millisecond)
+			clients = append(clients, syncClient(f, 4), snapshotClient(f, 3))
+			if polls != "none" {
+				clients = append(clients, healthClients(f, 100, 5, time.Second, polls == "spread")...)
+			}
+			return tablets, clients
 		})
 	}
 }
