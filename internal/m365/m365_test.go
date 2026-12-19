@@ -21,11 +21,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/brand"
 	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/oidctest"
+	"github.com/agentoranger/belvedere/internal/pace"
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
@@ -837,6 +839,9 @@ type scripted struct {
 	tokens int
 	// calls holds the calls to Microsoft Graph, in order.
 	calls []*http.Request
+	// retry, if set, is the Retry-After header of every answer from
+	// Microsoft Graph.
+	retry string
 }
 
 // script returns a registration with a certificate. The test answers each
@@ -869,7 +874,11 @@ func script(t *testing.T, graph func(*http.Request) (int, string)) *scripted {
 			return reply(http.StatusOK, fmt.Sprintf(`{"access_token":"token-%d","expires_in":3600}`, f.tokens))
 		}
 		f.calls = append(f.calls, r)
-		return reply(graph(r))
+		answer, err := reply(graph(r))
+		if f.retry != "" {
+			answer.Header.Set("Retry-After", f.retry)
+		}
+		return answer, err
 	})}
 	if f.service, err = Open(Options{Root: root, Client: caller}); err != nil {
 		t.Fatal(err)
@@ -945,6 +954,105 @@ func TestGraphStatusDecidesSuccessRejectionOrOutage(t *testing.T) {
 			t.Errorf("a call that Microsoft Graph answers with the status %d: error %v, which is %s; want %s", test.status, err, got, test.want)
 		}
 	}
+}
+
+// An outage answer that carries Retry-After asks the caller to wait that
+// long, and a 429 without it asks for the usual wait. A rejection, and a
+// 5xx without the header, ask for nothing.
+func TestGraphRetryAfterAsksToWait(t *testing.T) {
+	t.Parallel()
+	status := http.StatusOK
+	f := script(t, func(*http.Request) (int, string) {
+		return status, `{"error":{"code":"Some_Code","message":"Some words."}}`
+	})
+	for _, tt := range []struct {
+		status int
+		retry  string
+		wait   time.Duration
+		waits  bool
+	}{
+		{http.StatusTooManyRequests, "120", 2 * time.Minute, true},
+		{http.StatusTooManyRequests, "", pace.Unstated, true},
+		{http.StatusTooManyRequests, "whenever", pace.Unstated, true},
+		{http.StatusServiceUnavailable, "30", 30 * time.Second, true},
+		{http.StatusInternalServerError, "0", 0, true},
+		{http.StatusServiceUnavailable, "", 0, false},
+		{http.StatusBadRequest, "60", 0, false},
+		{http.StatusForbidden, "", 0, false},
+	} {
+		status, f.retry = tt.status, tt.retry
+		err := f.service.SendMail(t.Context(), "visitors@example.com", []byte("Subject: A test\r\n\r\n"))
+		wait, waits := errors.AsType[*pace.Wait](err)
+		_, rejected := errors.AsType[*Refused](err)
+		if waits != tt.waits || waits && (wait.For != tt.wait || !errors.Is(err, ErrUnavailable) || rejected) {
+			t.Errorf("status %d with Retry-After %q: error %v, a request to wait %v (%+v); want one for %v: %v, as an outage", tt.status, tt.retry, err, waits, wait, tt.wait, tt.waits)
+		}
+	}
+}
+
+// stalled is a registration whose every request to Microsoft is accepted
+// and never answered, until its caller gives up. It runs in the test's
+// bubble, so that its waits take no time.
+func stalled(t *testing.T, pair []byte) *Service {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, home), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, credentialFile), pair, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { root.Close() })
+	silent := &http.Client{Transport: answers(func(r *http.Request) (*http.Response, error) {
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	})}
+	s, err := Open(Options{Root: root, Client: silent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save(Settings{Cloud: Commercial, Tenant: tenant, ClientID: client}); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// A token request that Microsoft never answers ends after its own 15
+// seconds, though its caller would wait longer. A caller that waits for
+// that request gives up at its own deadline, and does not take an error
+// from a request it did not wait for to the end.
+func TestTokenRequestEndsAtItsDeadline(t *testing.T) {
+	t.Parallel()
+	pair, err := oidctest.Credential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		s := stalled(t, pair)
+		var first error
+		var took time.Duration
+		var asking sync.WaitGroup
+		begun := time.Now()
+		asking.Go(func() {
+			_, first = s.Token(t.Context())
+			took = time.Since(begun)
+		})
+		synctest.Wait()
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		_, second := s.Token(ctx)
+		if waited := time.Since(begun); !errors.Is(second, context.DeadlineExceeded) || !errors.Is(second, ErrUnavailable) || waited != 2*time.Second {
+			t.Errorf("a caller with two seconds that waited for another's token request: error %v after %v; want ErrUnavailable for its own deadline after two seconds", second, waited)
+		}
+		asking.Wait()
+		if !errors.Is(first, ErrUnavailable) || took != tokenPatience {
+			t.Errorf("a token request that Microsoft never answers: error %v after %v; want ErrUnavailable after %v", first, took, tokenPatience)
+		}
+	})
 }
 
 // A token that Microsoft Graph rejects is discarded, so that the next call

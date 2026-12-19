@@ -18,6 +18,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/m365test"
 	"github.com/agentoranger/belvedere/internal/oidctest"
+	"github.com/agentoranger/belvedere/internal/pace"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/storetest"
 	"github.com/agentoranger/belvedere/internal/visit"
@@ -608,6 +609,82 @@ func TestFollowStopsStartingVisitsAfterTwentySeconds(t *testing.T) {
 	f.follow()
 	if items := f.provider.Items(f.site, "Visitor Log"); len(items) != 5 {
 		t.Errorf("after the next run: %d items in the list, want all 5", len(items))
+	}
+}
+
+// When SharePoint asks to be called again later, the list is not written
+// before then. A run that waits writes nothing and changes nothing: the
+// failure stays on the page without an alert, and the first run that
+// writes again decides. If that run fails too, the alert is raised.
+func TestSharePointWaitsAsLongAsMicrosoftAsks(t *testing.T) {
+	t.Parallel()
+	f := listed(t, true)
+	f.on()
+	f.checkIn(1, "Grace Hopper")
+	f.provider.Down, f.provider.RetryAfter = true, "180"
+	f.follow()
+	since, asked := f.now, f.provider.Asked("sharepoint")
+	f.provider.Down = false
+	for range 2 {
+		f.follow()
+		if standing := f.audit.Listing(); f.provider.Asked("sharepoint") != asked || f.failing || !standing.Since.Equal(since) || f.item(1) != nil {
+			t.Errorf("within the three minutes SharePoint asked for: calls to SharePoint %d, failing %v, status %+v; want none, no alert and the failure since %v on the page", f.provider.Asked("sharepoint")-asked, f.failing, standing, since)
+		}
+	}
+	f.follow()
+	if standing := f.audit.Listing(); f.failing || !standing.Since.IsZero() || f.item(1) == nil || f.lines() != 0 {
+		t.Errorf("once the three minutes have passed: failing %v, status %+v, log %s; want no alert, no failure, the visit's item and an empty log", f.failing, standing, f.logs)
+	}
+
+	f.checkIn(2, "Ada Lovelace")
+	f.provider.Down, f.provider.RetryAfter = true, "120"
+	f.follow()
+	f.follow()
+	if f.failing {
+		t.Error("the alert is raised after a run that failed and a run that waited, want it raised only when a run that writes fails again")
+	}
+	f.follow()
+	if !f.failing || f.lines() != 1 {
+		t.Errorf("after the run that wrote again and failed again: failing %v, log %s; want the alert and one log line", f.failing, f.logs)
+	}
+	// A save that changes the visitor log ends the wait: here it is turned
+	// off and on again, and the next run writes at once.
+	f.provider.Down = false
+	if err := f.audit.Save(t.Context(), Settings{SharePoint: SharePoint{Site: desk, List: "Visitor Log"}}); err != nil {
+		t.Fatal(err)
+	}
+	f.on()
+	f.checkIn(3, "Katherine Johnson")
+	f.follow()
+	if f.failing || f.item(3) == nil {
+		t.Errorf("a minute after SharePoint asked for two, and a save in between: failing %v, items %+v; want no alert and the new visit's item", f.failing, f.provider.Items(f.site, "Visitor Log"))
+	}
+}
+
+// A SharePoint that accepts each call and never answers holds the list for
+// one visit's deadline, not longer. One such run is like one timeout: the
+// page shows it, and no alert is raised.
+func TestStalledSharePointIsGivenUpAtTheDeadline(t *testing.T) {
+	t.Parallel()
+	f := listed(t, true)
+	f.on()
+	f.checkIn(1, "Grace Hopper")
+	const deadline = 300 * time.Millisecond
+	f.audit.gate = pace.New(f.clock, deadline)
+	f.provider.Stalled = true
+	begun := time.Now()
+	f.follow()
+	if took := time.Since(begun); took > 5*time.Second {
+		t.Errorf("a run while SharePoint never answers took %v, want it to end at the deadline of %v", took, deadline)
+	}
+	if standing := f.audit.Listing(); f.failing || standing.Since.IsZero() || f.item(1) != nil || f.lines() != 0 {
+		t.Errorf("after a run while SharePoint never answers: failing %v, status %+v, log %s; want no alert, the failure on the page, no item and an empty log", f.failing, standing, f.logs)
+	}
+	f.provider.Stalled = false
+	f.audit.gate = pace.New(f.clock, pace.Deadline)
+	f.follow()
+	if standing := f.audit.Listing(); f.failing || !standing.Since.IsZero() || f.item(1) == nil {
+		t.Errorf("after SharePoint answers again: failing %v, status %+v; want no alert, no failure and the visit's item", f.failing, standing)
 	}
 }
 

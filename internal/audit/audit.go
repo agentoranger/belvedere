@@ -19,6 +19,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/atomicfile"
 	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/m365"
+	"github.com/agentoranger/belvedere/internal/pace"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/web"
 )
@@ -108,6 +109,9 @@ type Service struct {
 	// follower has the alert raised. The follower's lock guards both.
 	listed *store.Follower
 	raised bool
+	// gate gives each visit written to the list its deadline, and holds
+	// the list back while SharePoint has asked it to wait.
+	gate *pace.Gate
 
 	// sent is the stored state of log forwarding, and late is true while
 	// the collector counts as unreachable. Watch uses them, and Skip, which
@@ -142,6 +146,7 @@ func Open(o Options) (*Service, error) {
 	if s.now == nil {
 		s.now = time.Now
 	}
+	s.gate = pace.New(s.now, pace.Deadline)
 	if err := s.root.MkdirAll(home, 0o700); err != nil {
 		return nil, fmt.Errorf("audit: %w", err)
 	}

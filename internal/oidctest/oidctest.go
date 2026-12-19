@@ -84,6 +84,11 @@ type Provider struct {
 	// 503 Service Unavailable while it is true.
 	Sites []*Site
 	Down  bool
+	// RetryAfter, if set, is the Retry-After header of the answers of Busy
+	// and Down. Stalled makes Teams and SharePoint accept each call and
+	// never answer it, until the caller gives up.
+	RetryAfter string
+	Stalled    bool
 
 	// Faults for the next ID token, one for each check the client makes.
 	Audience  string // replaces the client ID in aud

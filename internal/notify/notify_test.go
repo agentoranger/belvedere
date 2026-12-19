@@ -17,6 +17,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/m365test"
 	"github.com/agentoranger/belvedere/internal/media"
 	"github.com/agentoranger/belvedere/internal/oidctest"
+	"github.com/agentoranger/belvedere/internal/pace"
 	"github.com/agentoranger/belvedere/internal/settings"
 	"github.com/agentoranger/belvedere/internal/smtptest"
 	"github.com/agentoranger/belvedere/internal/store"
@@ -487,8 +488,16 @@ func TestFailingEmailBlocksLaterNotificationsUntilFixed(t *testing.T) {
 		t.Errorf("the log of a failing delivery lacks the failure entry or contains the server's reply text: %s", logs)
 	}
 
+	// The server asked to be tried again later without saying when, so
+	// nothing is sent before the usual wait has passed, although the
+	// server would now accept.
 	f.server.RefuseAll("")
-	f.now = f.now.Add(2 * time.Minute)
+	f.now = f.now.Add(time.Minute)
+	f.deliver()
+	if got := f.took(&seen); len(got) != 0 {
+		t.Errorf("a minute after the SMTP server asked to wait: emails sent %+v, want none", got)
+	}
+	f.now = f.now.Add(pace.Unstated - time.Minute)
 	f.deliver()
 	got := f.took(&seen)
 	var subjects []string
@@ -776,9 +785,10 @@ func TestChannelAlertSurvivesRestart(t *testing.T) {
 		t.Errorf("after a restart while the mail server still refuses: alerts %v, stored settings %v, failures logged %d; want the MailFailed alert raised again, still stored, no second log line and no email", f.alerts.List(), kept, f.failures())
 	}
 
-	// The mail server accepts the alert email of the next run.
+	// The mail server accepts the alert email of the first run after the
+	// wait it asked for.
 	f.server.RefuseAll("")
-	f.now = f.now.Add(time.Minute)
+	f.now = f.now.Add(pace.Unstated)
 	f.deliver()
 	if got, kept := f.took(&seen), f.kept(); len(got) != 1 || got[0].subject != "Belvedere: alert raised" || f.alerts.Raised(web.MailFailed) || kept[placeKey+"_failed"] != "" {
 		t.Errorf("after the mail server accepted a message: emails %+v, alerts %v, stored settings %v; want the alert email, no MailFailed alert and no failure stored", got, f.alerts.List(), kept)

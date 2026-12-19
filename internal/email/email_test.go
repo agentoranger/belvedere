@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/base64"
 	"errors"
 	"image"
@@ -27,6 +28,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/m365test"
 	"github.com/agentoranger/belvedere/internal/oidctest"
+	"github.com/agentoranger/belvedere/internal/pace"
 	"github.com/agentoranger/belvedere/internal/smtptest"
 	"github.com/agentoranger/belvedere/internal/web"
 	frontend "github.com/agentoranger/belvedere/web"
@@ -971,9 +973,133 @@ func TestSMTPSessionReadsAtMostItsLimit(t *testing.T) {
 		if failed.Recipient || failed.Words != "the SMTP server sent more than 64 KB in one session." || failed.Error() != failed.Words {
 			t.Errorf("%s: failure %+v, error %v; want Recipient false and the session's limit as the reason, on the page and in the log", tt.what, failed, failed)
 		}
-		if took := time.Since(begun); took > patience/2 {
-			t.Errorf("%s: the send took %v, want it to end when the limit is reached, long before the session's %v are up", tt.what, took, patience)
+		if took := time.Since(begun); took > pace.Deadline/2 {
+			t.Errorf("%s: the send took %v, want it to end when the limit is reached, long before the session's %v are up", tt.what, took, pace.Deadline)
 		}
+	}
+}
+
+// mute starts a mail server that sends the first of its replies as the
+// greeting, answers each line the client sends with the next one, and then
+// reads on without ever answering again. Without replies, it accepts a
+// connection and never answers at all. It returns the settings that
+// connect to it with the given encryption.
+func (f *fixture) mute(security string, replies ...string) Settings {
+	f.t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.t.Cleanup(func() { listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				_ = conn.SetDeadline(time.Now().Add(time.Minute))
+				lines := bufio.NewReader(conn)
+				for i, reply := range replies {
+					if i > 0 {
+						if _, err := lines.ReadString('\n'); err != nil {
+							return
+						}
+					}
+					if _, err := io.WriteString(conn, reply+"\r\n"); err != nil {
+						return
+					}
+				}
+				// The client gives up and closes the connection, which
+				// ends the read.
+				_, _ = io.Copy(io.Discard, lines)
+			}()
+		}
+	}()
+	address := listener.Addr().(*net.TCPAddr)
+	return Settings{Way: SMTP, From: mailbox, Host: address.IP.String(), Port: address.Port, Security: security}
+}
+
+// A session ends at its caller's deadline wherever the server stops
+// answering: before the greeting, in the TLS handshake, or at a command. A
+// follower's delivery is such a caller.
+func TestSMTPSessionEndsAtTheCallersDeadline(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	for _, tt := range []struct {
+		what     string
+		settings Settings
+	}{
+		{"a server that accepts and never answers", f.mute(Plain)},
+		{"a server that never completes the TLS handshake", f.mute(TLS)},
+		{"a server that never answers MAIL FROM", f.mute(Plain, "220 mail.example.test ESMTP", "250 mail.example.test")},
+	} {
+		if err := f.mail.Save(tt.settings, ""); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+		begun := time.Now()
+		failed := failure(t, f.mail.Send(ctx, "sam@example.com", arrived))
+		took := time.Since(begun)
+		cancel()
+		if _, asked := errors.AsType[*pace.Wait](failed); failed.Recipient || failed.Words != "the SMTP server did not answer in time." || asked {
+			t.Errorf("%s: failure %+v; want Recipient false, \"the SMTP server did not answer in time.\" and no request to wait", tt.what, failed)
+		}
+		if took > 5*time.Second {
+			t.Errorf("%s: the send took %v, want it to end at the caller's deadline of 300 ms", tt.what, took)
+		}
+	}
+}
+
+// A temporary (4xx) reply asks the sender to try again later, without
+// saying when, and a permanent (5xx) reply does not. A greeting other than
+// 220 is the server's reply like any other.
+func TestSMTPTemporaryReplyAsksToWait(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	server, settings := f.server(Plain)
+	asked := func(what string, failed *Failure, want bool) {
+		t.Helper()
+		wait, waits := errors.AsType[*pace.Wait](failed)
+		if waits != want || waits && wait.For != pace.Unstated {
+			t.Errorf("%s: failure %+v, a request to wait %v (%+v); want one for %v: %v", what, failed, waits, wait, pace.Unstated, want)
+		}
+	}
+	if err := f.mail.Save(settings, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		line string
+		wait bool
+	}{
+		{"451 4.3.0 Try again later", true},
+		{"450 4.2.0 Greylisted", true},
+		{"400 4.0.0 Not now", true},
+		{"500 5.5.1 Unrecognized command", false},
+		{"550 5.1.1 User unknown", false},
+		{"554 5.7.1 Relay access denied", false},
+	} {
+		server.Refuse("sam@example.com", tt.line)
+		asked("server response "+tt.line, failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived)), tt.wait)
+	}
+	server.Refuse("sam@example.com", "")
+
+	for _, tt := range []struct {
+		greeting string
+		wait     bool
+	}{
+		{"421 4.7.0 Too many connections", true},
+		{"554 5.7.1 No service for you", false},
+	} {
+		if err := f.mail.Save(f.mute(Plain, tt.greeting), ""); err != nil {
+			t.Fatal(err)
+		}
+		failed := failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived))
+		if words := "the SMTP server refused the connection. Server response: " + tt.greeting; failed.Recipient || failed.Words != words || failed.Error() != "the SMTP server refused the connection ("+tt.greeting[:3]+")" {
+			t.Errorf("greeting %s: failure %+v, error %v; want Recipient false, %q in Words and only the reply code in the error", tt.greeting, failed, failed, words)
+		}
+		asked("greeting "+tt.greeting, failed, tt.wait)
 	}
 }
 

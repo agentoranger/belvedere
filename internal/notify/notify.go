@@ -28,6 +28,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/brand"
 	"github.com/agentoranger/belvedere/internal/email"
 	"github.com/agentoranger/belvedere/internal/m365"
+	"github.com/agentoranger/belvedere/internal/pace"
 	"github.com/agentoranger/belvedere/internal/settings"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/web"
@@ -129,19 +130,24 @@ type way struct {
 	took func(ctx context.Context, to string, ok bool)
 	// sure reports whether one such error is enough to show that the
 	// channel is failing. Otherwise the channel counts as failing only when
-	// the next per-minute run fails too.
+	// the next per-minute run that tries fails too.
 	sure func(error) bool
+	// gate gives each message its deadline and holds the channel back
+	// while its server has asked it to wait.
+	gate *pace.Gate
 
 	// The fields below change, and only a delivery uses them. minute is
 	// true in a run of the per-minute job. misses counts the consecutive
 	// per-minute runs in which the channel failed: a check-in or a save of
 	// the page starts a run too, and two of those can be seconds apart,
 	// within one timeout or one throttling answer. missed is true once the
-	// channel failed in the current run, and works is what its walk in the
+	// channel failed in the current run, held is true if the run did not
+	// try because the gate was closed, and works is what its walk in the
 	// current run reported.
 	minute bool
 	misses int
 	missed bool
+	held   bool
 	works  bool
 }
 
@@ -206,6 +212,9 @@ func New(o Options) (*Service, error) {
 		},
 		took: s.reached,
 	}}
+	for _, w := range s.ways {
+		w.gate = pace.New(s.now, pace.Deadline)
+	}
 	return s, nil
 }
 
@@ -224,9 +233,10 @@ func (s *Service) Arrived() {
 
 // Wake wakes the follower after a save of the Notifications page. The
 // alert of a channel that is off is settled here, before the page is shown
-// again.
+// again, and a channel that a server asked to wait tries again at once.
 func (s *Service) Wake() {
 	for _, w := range s.ways {
+		w.gate.Reset()
 		s.off(w)
 	}
 	s.stir()
@@ -323,7 +333,7 @@ func (s *Service) deliver(ctx context.Context, now time.Time, minute bool) error
 	failed := make([]error, len(s.ways))
 	var walks sync.WaitGroup
 	for i, w := range s.ways {
-		w.minute, w.missed = minute, false
+		w.minute, w.missed, w.held = minute, false, false
 		walks.Go(func() { w.works, failed[i] = s.walk(ctx, w, now) })
 	}
 	walks.Wait()
@@ -343,8 +353,9 @@ func (s *Service) deliver(ctx context.Context, now time.Time, minute bool) error
 	// restart neither clears the alert nor reports it a second time.
 	errs := []error{err}
 	for _, w := range s.ways {
-		// A run without a failure ends the channel's run of failures.
-		if !w.missed {
+		// A run without a failure ends the channel's run of failures. A run
+		// that did not try neither ends it nor adds to it.
+		if !w.missed && !w.held {
 			w.misses = 0
 		}
 		if w.on() {
@@ -373,6 +384,13 @@ func (s *Service) walk(ctx context.Context, w *way, now time.Time) (bool, error)
 	}
 	if !since.IsZero() {
 		s.alerts.Set(w.failed, true)
+	}
+	// While the channel's server has asked it to wait, nothing is sent
+	// through it, also when a check-in wakes the follower. The channel does
+	// not work meanwhile, so no alert email is sent either.
+	if !w.gate.Open() {
+		w.held = true
+		return false, nil
 	}
 	head, err := s.store.Head(ctx)
 	if err != nil {
@@ -483,7 +501,7 @@ func (s *Service) raised() []string {
 // once, when its alert is raised. The alert shows that the failure lasts.
 func (s *Service) send(ctx context.Context, w *way, to string, n notice, about ...any) bool {
 	about = append([]any{slog.String("message", n.kind), slog.String("by", w.name)}, about...)
-	err := w.send(ctx, to, n)
+	err := w.gate.Deliver(ctx, func(ctx context.Context) error { return w.send(ctx, to, n) })
 	switch {
 	case err == nil:
 		w.misses = 0

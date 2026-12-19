@@ -79,7 +79,7 @@ func (s *Service) graph(ctx context.Context, method, target string, body, into a
 		} `json:"error"`
 	}
 	raw := json.RawMessage{}
-	status, err := s.send(request, &raw)
+	status, headers, err := s.send(request, &raw)
 	if err != nil {
 		return err
 	}
@@ -89,7 +89,7 @@ func (s *Service) graph(ctx context.Context, method, target string, body, into a
 		if status == http.StatusUnauthorized {
 			s.forget()
 		}
-		return refusal(status, answer.Error.Code, answer.Error.Message)
+		return s.refusal(status, headers, answer.Error.Code, answer.Error.Message)
 	}
 	if into == nil || len(raw) == 0 {
 		return nil

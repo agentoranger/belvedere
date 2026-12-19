@@ -17,6 +17,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/agentoranger/belvedere/internal/pace"
 )
 
 // AssertionType is the client_assertion_type value of a token request that
@@ -132,8 +134,10 @@ func (s *Service) Token(ctx context.Context) (string, error) {
 	// the others wait and use the token it stored. If it got none, they
 	// take its error: Microsoft would answer each of them the same, and a
 	// Microsoft that does not respond only after the same wait.
-	s.asking.Lock()
-	defer s.asking.Unlock()
+	if err := s.queue(ctx); err != nil {
+		return "", err
+	}
+	defer s.leave()
 	if token, fresh := s.cached(); fresh {
 		return token, nil
 	}
@@ -151,12 +155,32 @@ func (s *Service) cached() (string, bool) {
 	return s.token, s.token != "" && s.now().Before(s.until)
 }
 
+// queue waits until no other caller is requesting a token, or until ctx
+// ends. A caller that it lets through calls leave when done.
+func (s *Service) queue(ctx context.Context) error {
+	select {
+	case s.asking <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return unavailable(ctx.Err())
+	}
+}
+
+func (s *Service) leave() {
+	<-s.asking
+}
+
+// tokenPatience is how long one token request may take, whichever
+// certificates it tries. The caller's own deadline may end it sooner.
+const tokenPatience = 15 * time.Second
+
 // request asks Microsoft for a token and caches it. The caller holds
 // asking.
 func (s *Service) request(ctx context.Context) (_ string, err error) {
 	defer func() {
 		// A request that ended with its caller says nothing about
-		// Microsoft, so no other caller takes its error.
+		// Microsoft, so no other caller takes its error. One that ran out
+		// of its own time does: Microsoft did not answer.
 		if err != nil && ctx.Err() == nil {
 			s.failure = err
 			s.failed.Add(1)
@@ -168,8 +192,10 @@ func (s *Service) request(ctx context.Context) (_ string, err error) {
 	if !settings.entered() || current == nil {
 		return "", ErrNotSetUp
 	}
+	limited, cancel := context.WithTimeout(ctx, tokenPatience)
+	defer cancel()
 	if next != nil {
-		token, life, err := s.ask(ctx, settings, next)
+		token, life, err := s.ask(limited, settings, next)
 		if err == nil {
 			if err := s.promote(next); err != nil {
 				return "", err
@@ -180,7 +206,7 @@ func (s *Service) request(ctx context.Context) (_ string, err error) {
 			return "", err
 		}
 	}
-	token, life, err := s.ask(ctx, settings, current)
+	token, life, err := s.ask(limited, settings, current)
 	if err != nil {
 		return "", err
 	}
@@ -194,8 +220,10 @@ func (s *Service) Check(ctx context.Context) error {
 	// A request that another caller began before this one says nothing
 	// about the registration as it is now, so Check waits for it and then
 	// makes its own.
-	s.asking.Lock()
-	defer s.asking.Unlock()
+	if err := s.queue(ctx); err != nil {
+		return err
+	}
+	defer s.leave()
 	s.forget()
 	_, err := s.request(ctx)
 	return err
@@ -251,12 +279,12 @@ func (s *Service) ask(ctx context.Context, settings Settings, c *credential) (st
 		Error       string `json:"error"`
 		Description string `json:"error_description"`
 	}
-	status, err := s.send(request, &answer)
+	status, header, err := s.send(request, &answer)
 	switch {
 	case err != nil:
 		return "", 0, err
 	case status != http.StatusOK:
-		return "", 0, refusal(status, answer.Error, answer.Description)
+		return "", 0, s.refusal(status, header, answer.Error, answer.Description)
 	case answer.Token == "" || answer.Seconds <= 0:
 		return "", 0, unavailable(errors.New("the token endpoint returned no token"))
 	}
@@ -275,19 +303,33 @@ func Brief(text string) string {
 // refusal classifies an error response. A 4xx other than 429 is a rejection
 // (*Refused) with its reason. Anything else, 429 Too Many Requests
 // included, means Microsoft is temporarily unavailable (ErrUnavailable).
-func refusal(status int, code, detail string) error {
+// Such an answer that asks the caller to wait (Retry-After), and every 429,
+// is a *pace.Wait as well.
+func (s *Service) refusal(status int, header http.Header, code, detail string) error {
 	refused := &Refused{Status: status, Code: code, Detail: Brief(detail)}
-	if status < 400 || status >= 500 || status == http.StatusTooManyRequests {
-		// Wrap only the text, so that errors.As does not find a *Refused
-		// inside an outage error.
-		return unavailable(errors.New(refused.Error()))
+	if status >= 400 && status < 500 && status != http.StatusTooManyRequests {
+		return refused
 	}
-	return refused
+	// Wrap only the text, so that errors.As does not find a *Refused inside
+	// an outage error.
+	err := unavailable(errors.New(refused.Error()))
+	if status < 400 {
+		return err
+	}
+	wait, stated := pace.RetryAfter(header.Get("Retry-After"), s.now())
+	switch {
+	case stated:
+		return &pace.Wait{For: wait, Err: err}
+	case status == http.StatusTooManyRequests:
+		// Microsoft throttles, and did not say for how long.
+		return &pace.Wait{For: pace.Unstated, Err: err}
+	}
+	return err
 }
 
 // send makes one request and decodes the response body, which is JSON or
-// empty.
-func (s *Service) send(request *http.Request, into any) (int, error) {
+// empty. It returns the response's status and headers.
+func (s *Service) send(request *http.Request, into any) (int, http.Header, error) {
 	response, err := s.client.Do(request)
 	if err != nil {
 		// The error includes the request URL, which can contain a person's
@@ -295,25 +337,25 @@ func (s *Service) send(request *http.Request, into any) (int, error) {
 		if asked, is := errors.AsType[*url.Error](err); is {
 			err = fmt.Errorf("%s: %w", asked.Op, asked.Err)
 		}
-		return 0, unavailable(err)
+		return 0, nil, unavailable(err)
 	}
 	defer response.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxAnswer+1))
 	if err != nil {
-		return 0, unavailable(err)
+		return 0, nil, unavailable(err)
 	}
 	if len(body) > maxAnswer {
-		return 0, unavailable(fmt.Errorf("a response larger than %d bytes", maxAnswer))
+		return 0, nil, unavailable(fmt.Errorf("a response larger than %d bytes", maxAnswer))
 	}
 	if body = bytes.TrimSpace(body); len(body) > 0 {
 		if err := json.Unmarshal(body, into); err != nil {
 			// For an error response with an unreadable body, the status
 			// code alone gives the reason.
 			if response.StatusCode >= 400 {
-				return response.StatusCode, nil
+				return response.StatusCode, response.Header, nil
 			}
-			return 0, unavailable(fmt.Errorf("a response that is not JSON: %w", err))
+			return 0, nil, unavailable(fmt.Errorf("a response that is not JSON: %w", err))
 		}
 	}
-	return response.StatusCode, nil
+	return response.StatusCode, response.Header, nil
 }

@@ -3,6 +3,7 @@ package notify
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/email"
 	"github.com/agentoranger/belvedere/internal/m365"
 	"github.com/agentoranger/belvedere/internal/oidctest"
+	"github.com/agentoranger/belvedere/internal/pace"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/web"
 )
@@ -251,7 +253,8 @@ func TestTeamsFailureDoesNotBlockEmail(t *testing.T) {
 	mails, feeds := 0, 0
 	f.deliver()
 
-	// Teams is busy in one run and answers in the next.
+	// Teams is busy in one run. It did not say for how long, so the run
+	// after the usual wait tries again, and Teams answers.
 	f.tenant.Busy = true
 	f.arrive("NYC", "Early Guest", ada.Name, "")
 	f.deliver()
@@ -259,6 +262,7 @@ func TestTeamsFailureDoesNotBlockEmail(t *testing.T) {
 		t.Errorf("after one run in which Teams was busy: emails %+v, alerts %v, failures logged %d, stored settings %v; want the arrival email to the host, no alert, no log line, nothing stored and no Teams notification", got, f.alerts.List(), f.failures(), kept)
 	}
 	f.tenant.Busy = false
+	f.now = f.now.Add(pace.Unstated)
 	f.deliver()
 	if told := f.notified(&feeds); len(told) != 1 || told[0].Values["guest"] != "Early Guest" || len(f.alerts.List()) != 0 || f.failures() != 0 || len(f.took(&mails)) != 0 {
 		t.Errorf("after the next run, in which Teams answered: Teams notifications %+v, alerts %v, failures logged %d; want the waiting notification, no alert, no log line and no email", told, f.alerts.List(), f.failures())
@@ -272,6 +276,7 @@ func TestTeamsFailureDoesNotBlockEmail(t *testing.T) {
 		t.Errorf("after a first failing run that follows a working one: emails %+v, alerts %v; want the arrival email to the host and no alert", got, f.alerts.List())
 	}
 	for range 2 {
+		f.now = f.now.Add(pace.Unstated)
 		f.deliver()
 	}
 	if got := f.took(&mails); len(got) != 1 || got[0].to != it || got[0].subject != "Belvedere: alert raised" || !has(got[0].text, "Raised: Words of teams_failed.") {
@@ -303,6 +308,7 @@ func TestTeamsFailureDoesNotBlockEmail(t *testing.T) {
 	// and the alert is cleared.
 	f.arrive("NYC", "Second Guest", ada.Name, "")
 	f.tenant.Busy = false
+	f.now = f.now.Add(pace.Unstated)
 	f.deliver()
 	told := f.notified(&feeds)
 	if len(told) != 2 || told[0].Values["guest"] != "First Guest" || told[1].Values["guest"] != "Second Guest" {
@@ -320,6 +326,7 @@ func TestTeamsFailureDoesNotBlockEmail(t *testing.T) {
 	f.tenant.Busy = true
 	f.arrive("NYC", "Third Guest", ada.Name, "")
 	for range 2 {
+		f.now = f.now.Add(pace.Unstated)
 		f.deliver()
 	}
 	if kept := f.kept(); !f.alerts.Raised(web.TeamsFailed) || kept[teamsKey+"_failed"] == "" {
@@ -337,6 +344,9 @@ func TestTeamsFailureDoesNotBlockEmail(t *testing.T) {
 	if err := f.mail.Save(email.Settings{Teams: true}, ""); err != nil {
 		t.Fatal(err)
 	}
+	// As after every save of the page, the follower is woken, and Teams no
+	// longer waits for the time its last answer asked for.
+	f.service.Wake()
 	f.took(&mails)
 	f.notified(&feeds)
 	f.deliver()
@@ -390,7 +400,8 @@ func TestTeamsFailuresOfCheckInRunsRaiseNoAlert(t *testing.T) {
 		}
 	}
 	feeds := 0
-	f.tenant.Busy = true
+	// Teams asks for no wait at all, so that every run tries.
+	f.tenant.Busy, f.tenant.RetryAfter = true, "0"
 	for _, guest := range []string{"First Guest", "Second Guest", "Third Guest"} {
 		f.arrive("NYC", guest, ada.Name, "")
 		woken()
@@ -444,5 +455,116 @@ func TestTeamsRejectionRaisesAlertAtOnce(t *testing.T) {
 	f.deliver()
 	if f.failures() != 1 {
 		t.Errorf("failures logged after a second run that Microsoft rejected: %d, want still 1", f.failures())
+	}
+}
+
+// ada is a person at the NYC site whom Teams reaches, by email too.
+func (f *fixture) ada() oidctest.Member {
+	f.t.Helper()
+	ada := oidctest.Person("ada@example.com", "Ada Lovelace")
+	f.tenant.Groups = map[string][]oidctest.Member{"0f0f0f0f-0000-4000-8000-000000000001": {ada}}
+	f.tenant.Installed = map[string]bool{ada.UPN: true}
+	if err := f.store.SetSitePeople(f.t.Context(), "NYC", []store.Person{{Key: ada.UPN, Name: ada.Name, Mail: ada.Mail, UPN: ada.UPN, Entra: ada.ID}}); err != nil {
+		f.t.Fatal(err)
+	}
+	return ada
+}
+
+// When Teams asks to be called again later, Teams is not called before
+// then, also when a check-in wakes the follower, and email goes on
+// meanwhile. A wait of more than fifteen minutes is cut to fifteen, and a
+// save of the page ends the wait. Runs that did not call Teams do not count
+// toward its alert.
+func TestTeamsWaitsAsLongAsMicrosoftAsks(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	ada := f.ada()
+	f.inTeams(true)
+	f.deliver()
+	mails, feeds := 0, 0
+	woken := func() {
+		t.Helper()
+		if err := f.service.deliver(ctx, f.now, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	f.tenant.Busy, f.tenant.RetryAfter = true, "150"
+	f.arrive("NYC", "First Guest", ada.Name, "")
+	f.deliver()
+	asked := f.tenant.Asked("teams")
+	f.tenant.Busy = false
+	for _, step := range []time.Duration{0, time.Minute, time.Minute} {
+		f.now = f.now.Add(step)
+		f.arrive("NYC", "Waiting Guest", ada.Name, "")
+		woken()
+		f.deliver()
+	}
+	if got := f.took(&mails); f.tenant.Asked("teams") != asked || len(f.notified(&feeds)) != 0 || len(got) != 4 || len(f.alerts.List()) != 0 {
+		t.Errorf("in the 150 seconds Teams asked for: calls to Teams %d after the one that was refused, emails %d, alerts %v; want none, an email for each arrival and no alert", f.tenant.Asked("teams")-asked, len(got), f.alerts.List())
+	}
+	f.now = f.now.Add(30 * time.Second)
+	f.deliver()
+	if told := f.notified(&feeds); len(told) != 4 || told[0].Values["guest"] != "First Guest" || len(f.alerts.List()) != 0 || f.failures() != 0 {
+		t.Errorf("once the 150 seconds have passed: Teams notifications %+v, alerts %v, failures logged %d; want the four waiting notifications in order, no alert and no log line", told, f.alerts.List(), f.failures())
+	}
+
+	// A day is cut to fifteen minutes. The refused call and the next one
+	// that fails, after the wait, are two runs in a row that failed.
+	f.tenant.Busy, f.tenant.RetryAfter = true, "86400"
+	f.arrive("NYC", "Second Guest", ada.Name, "")
+	f.deliver()
+	asked = f.tenant.Asked("teams")
+	f.now = f.now.Add(pace.Longest - time.Second)
+	f.deliver()
+	if f.tenant.Asked("teams") != asked || len(f.alerts.List()) != 0 {
+		t.Errorf("a second short of fifteen minutes after Teams asked for a day: calls to Teams %d, alerts %v; want none and no alert", f.tenant.Asked("teams")-asked, f.alerts.List())
+	}
+	f.now = f.now.Add(time.Second)
+	f.deliver()
+	if f.tenant.Asked("teams") != asked+1 || !f.alerts.Raised(web.TeamsFailed) || f.failures() != 1 {
+		t.Errorf("fifteen minutes after Teams asked for a day: calls to Teams %d, alerts %v, failures logged %d; want 1, the TeamsFailed alert and one log line", f.tenant.Asked("teams")-asked, f.alerts.List(), f.failures())
+	}
+
+	// A save of the page ends the wait.
+	f.tenant.Busy = false
+	f.service.Wake()
+	f.deliver()
+	if told := f.notified(&feeds); len(told) != 1 || told[0].Values["guest"] != "Second Guest" || len(f.alerts.List()) != 0 {
+		t.Errorf("after a save of the page: Teams notifications %+v, alerts %v; want the waiting notification and no alert", told, f.alerts.List())
+	}
+}
+
+// A Teams that accepts each call and never answers holds the follower for
+// one message's deadline, not longer, and email is not held with it. One
+// such run is like one timeout: it raises no alert.
+func TestStalledTeamsIsGivenUpAtTheDeadline(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ada := f.ada()
+	f.inTeams(true)
+	f.deliver()
+	// Teams is given a deadline the test can wait for, and email keeps its
+	// own.
+	const deadline = 300 * time.Millisecond
+	teams := f.service.ways[slices.IndexFunc(f.service.ways, func(w *way) bool { return w.name == store.ByTeams })]
+	teams.gate = pace.New(f.options.Now, deadline)
+	mails, feeds := 0, 0
+	f.tenant.Stalled = true
+	f.arrive("NYC", "First Guest", ada.Name, "")
+	begun := time.Now()
+	f.deliver()
+	if took := time.Since(begun); took > 5*time.Second {
+		t.Errorf("a run while Teams never answers took %v, want it to end at the deadline of %v", took, deadline)
+	}
+	if got := f.took(&mails); len(got) != 1 || got[0].to != ada.Mail || len(f.notified(&feeds)) != 0 || len(f.alerts.List()) != 0 || f.failures() != 0 {
+		t.Errorf("after a run while Teams never answers: emails %+v, alerts %v, failures logged %d; want the arrival email, no Teams notification, no alert and no log line", got, f.alerts.List(), f.failures())
+	}
+	f.tenant.Stalled = false
+	teams.gate = pace.New(f.options.Now, pace.Deadline)
+	f.deliver()
+	if told := f.notified(&feeds); len(told) != 1 || len(f.alerts.List()) != 0 {
+		t.Errorf("after Teams answers again: Teams notifications %+v, alerts %v; want the waiting notification and no alert", told, f.alerts.List())
 	}
 }

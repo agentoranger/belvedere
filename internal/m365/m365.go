@@ -207,10 +207,12 @@ type Service struct {
 	client *http.Client
 	now    func() time.Time
 
-	// saving is held while a registration file is written, and asking while
-	// a token is requested from Microsoft.
+	// saving is held while a registration file is written. asking holds a
+	// value while a token is requested from Microsoft: a channel and not a
+	// mutex, so that a caller waits for another's request no longer than
+	// its own context allows.
 	saving sync.Mutex
-	asking sync.Mutex
+	asking chan struct{}
 	// failed counts the token requests that failed, and failure is the
 	// error of the last one. asking guards failure.
 	failed  atomic.Uint32
@@ -258,7 +260,7 @@ func (c capped) RoundTrip(request *http.Request) (*http.Response, error) {
 
 // Open loads the stored registration, or starts with none.
 func Open(o Options) (*Service, error) {
-	s := &Service{root: o.Root, client: o.Client, now: o.Now}
+	s := &Service{root: o.Root, client: o.Client, now: o.Now, asking: make(chan struct{}, 1)}
 	if s.client == nil {
 		s.client = newClient()
 	}

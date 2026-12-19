@@ -209,10 +209,12 @@ func (s *Service) started(ctx context.Context, was, to SharePoint) error {
 	if was == to {
 		return nil
 	}
-	// An earlier failure of the old list does not apply to the new one.
+	// An earlier failure of the old list does not apply to the new one, nor
+	// does a request to wait.
 	s.mu.Lock()
 	s.since, s.why = time.Time{}, ""
 	s.mu.Unlock()
+	s.gate.Reset()
 	s.raised = false
 	s.alert(false)
 	// The record may hold a failure of the old list that no run has read
@@ -300,6 +302,12 @@ func (s *Service) Follow(ctx context.Context, now time.Time) error {
 		s.raised = true
 		s.alert(true)
 	}
+	// While SharePoint has asked the list to wait, the run writes nothing
+	// and changes nothing: the next run that writes decides whether the
+	// failure lasts.
+	if !s.gate.Open() {
+		return nil
+	}
 	head, err := s.store.Head(ctx)
 	if err != nil {
 		return err
@@ -328,7 +336,8 @@ rounds:
 					return errors.Join(err, place.Keep(ctx, seq))
 				}
 				if err == nil {
-					if err := s.list(ctx, to.Found, v); err != nil {
+					write := func(ctx context.Context) error { return s.list(ctx, to.Found, v) }
+					if err := s.gate.Deliver(ctx, write); err != nil {
 						// A cancelled run says nothing about SharePoint.
 						var kept error
 						if ctx.Err() == nil {

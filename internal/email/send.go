@@ -14,12 +14,9 @@ import (
 
 	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/m365"
+	"github.com/agentoranger/belvedere/internal/pace"
 	"github.com/agentoranger/belvedere/internal/web"
 )
-
-// patience is the timeout for sending one message by SMTP, from opening
-// the connection to the server's final reply.
-const patience = 30 * time.Second
 
 // maxReplies is the most that one session reads from the SMTP server, the
 // TLS handshake included. A session's replies are a few hundred bytes and
@@ -55,12 +52,17 @@ func (s *Service) viaGraph(ctx context.Context, settings Settings, message []byt
 
 // answered builds the Failure for a failed step of the SMTP session. If
 // the server sent a reply, the page text ends with the start of its first
-// line, and the log gets only the reply code.
+// line, and the log gets only the reply code. A temporary (4xx) reply asks
+// the sender to try again later without saying when, so the Failure holds
+// a *pace.Wait.
 func answered(words string, err error) *Failure {
 	failure := &Failure{cause: err, Words: words}
 	if line, ok := errors.AsType[*textproto.Error](err); ok {
 		failure.code, failure.plain = line.Code, words
 		failure.Words += " Server response: " + strconv.Itoa(line.Code) + " " + m365.Brief(line.Msg)
+		if line.Code >= 400 && line.Code < 500 {
+			failure.cause = &pace.Wait{For: pace.Unstated, Err: err}
+		}
 	}
 	return failure
 }
@@ -95,7 +97,9 @@ func (s *Service) viaSMTP(ctx context.Context, settings Settings, to string, mes
 			return &Failure{Words: "the stored CA certificate is invalid. Save the Notifications page again.", cause: err}
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, patience)
+	// A message has as long as a follower's delivery, also when it is the
+	// test message of the page, which no follower sends.
+	ctx, cancel := context.WithTimeout(ctx, pace.Deadline)
 	defer cancel()
 	dialed, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(settings.Host, strconv.Itoa(settings.Port)))
 	if err != nil {
@@ -105,17 +109,22 @@ func (s *Service) viaSMTP(ctx context.Context, settings Settings, to string, mes
 	// A service shutdown ends the session immediately by closing the dialed
 	// connection, whatever TLS layer is later added over it.
 	defer context.AfterFunc(ctx, func() { dialed.Close() })()
-	// The context always has a deadline: at the latest the one set above.
+	// The context always has a deadline: at the latest the one set above,
+	// or the caller's if that is sooner. The connection's deadline holds the
+	// TLS handshakes and every command to it, as no reply is read otherwise.
 	deadline, _ := ctx.Deadline()
 	_ = dialed.SetDeadline(deadline)
 	// The limit is set on the dialed connection for the same reason: it
 	// then counts what a TLS layer reads as well.
 	conn := &certs.Metered{Conn: dialed, Left: maxReplies}
 	if err := s.session(ctx, conn, secure, settings, to, message); err != nil {
-		if conn.Over {
-			// Whichever step was reading when the limit was reached, this
-			// is why it failed.
+		// Whichever step was reading when the limit or the deadline was
+		// reached, this is why it failed.
+		switch {
+		case conn.Over:
 			return &Failure{Words: "the SMTP server sent more than 64 KB in one session."}
+		case !time.Now().Before(deadline):
+			return &Failure{Words: "the SMTP server did not answer in time.", cause: err}
 		}
 		return err
 	}
@@ -141,6 +150,11 @@ func (s *Service) session(ctx context.Context, conn net.Conn, secure *tls.Config
 		conn = wrapped
 	}
 	client, err := smtp.NewClient(conn, settings.Host)
+	if _, replied := errors.AsType[*textproto.Error](err); replied {
+		// A greeting other than 220, such as 421 from a server with too
+		// many connections.
+		return answered("the SMTP server refused the connection.", err)
+	}
 	if err != nil {
 		return &Failure{cause: err, Words: "the SMTP server returned an unexpected response for this encryption setting."}
 	}

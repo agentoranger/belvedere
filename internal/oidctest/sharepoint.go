@@ -106,8 +106,7 @@ func (p *Provider) sharepoint(w http.ResponseWriter, r *http.Request) {
 	if !p.allowed(w, r, SitesSelected) {
 		return
 	}
-	if p.Down {
-		refuseGraph(w, http.StatusServiceUnavailable, "serviceNotAvailable", "The service is temporarily unavailable.")
+	if p.unwell(w, r, p.Down, http.StatusServiceUnavailable, "serviceNotAvailable") {
 		return
 	}
 	first, rest, _ := strings.Cut(r.PathValue("rest"), "/")

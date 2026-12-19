@@ -256,6 +256,28 @@ func refuseGraph(w http.ResponseWriter, code int, word, why string) {
 	answer(w, code, map[string]any{"error": map[string]string{"code": word, "message": why}})
 }
 
+// unwell answers a call to Teams or SharePoint as a service in trouble
+// does, and reports whether it did: while Stalled it never answers, and
+// while out it refuses the call with the status and code given, with
+// RetryAfter if it is set.
+func (p *Provider) unwell(w http.ResponseWriter, r *http.Request, out bool, code int, word string) bool {
+	switch {
+	case p.Stalled:
+		// The server notices a caller that gave up only once the request's
+		// body has been read, so the body is read before the wait.
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	case out:
+		if p.RetryAfter != "" {
+			w.Header().Set("Retry-After", p.RetryAfter)
+		}
+		refuseGraph(w, code, word, "The service is temporarily unavailable.")
+	default:
+		return false
+	}
+	return true
+}
+
 // allowed reports whether a Graph call carries a token that the stand-in
 // issued, with the permissions the call requires. Otherwise it writes the
 // error response and returns false.
@@ -452,8 +474,7 @@ func (p *Provider) notify(w http.ResponseWriter, r *http.Request) {
 	if !p.allowed(w, r) {
 		return
 	}
-	if p.Busy {
-		refuseGraph(w, http.StatusTooManyRequests, "TooManyRequests", "Too many requests.")
+	if p.unwell(w, r, p.Busy, http.StatusTooManyRequests, "TooManyRequests") {
 		return
 	}
 	named := r.PathValue("person")
