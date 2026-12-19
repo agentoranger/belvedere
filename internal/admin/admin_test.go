@@ -53,7 +53,7 @@ const (
 var start = time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
 
 type fixture struct {
-	t        *testing.T
+	t        testing.TB
 	store    *store.Store
 	path     string
 	admin    *Handler
@@ -99,7 +99,7 @@ type fixture struct {
 
 // setup returns an installation whose Microsoft 365 app registration is
 // configured and whose Entra ID sign-in is enabled.
-func setup(t *testing.T) *fixture {
+func setup(t testing.TB) *fixture {
 	t.Helper()
 	return install(t, true)
 }
@@ -107,13 +107,13 @@ func setup(t *testing.T) *fixture {
 // install returns an installation as setup does, or, when registered is
 // false, one with no Microsoft 365 configuration yet: no registration, no
 // certificate, and Entra ID disabled.
-func install(t *testing.T, registered bool) *fixture {
+func install(t testing.TB, registered bool) *fixture {
 	t.Helper()
 	return installOn(t, registered, func(path string) *store.Store { return storetest.Open(t, path, store.Open) })
 }
 
 // installOn is install over the database that open returns for a path.
-func installOn(t *testing.T, registered bool, open func(path string) *store.Store) *fixture {
+func installOn(t testing.TB, registered bool, open func(path string) *store.Store) *fixture {
 	t.Helper()
 	ctx := t.Context()
 	f := &fixture{t: t, now: start, alerts: &web.Alerts{}, logs: &strings.Builder{}}
