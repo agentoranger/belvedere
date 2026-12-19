@@ -107,6 +107,9 @@ func openWith(ctx context.Context, driver, path string, keepCopy bool) (*Store, 
 	if err == nil {
 		err = s.migrate(ctx, list, keepCopy)
 	}
+	if err == nil {
+		err = forgetSamples(ctx, write)
+	}
 	if err != nil {
 		write.Close()
 		dir.Close()
@@ -127,6 +130,24 @@ func openWith(ctx context.Context, driver, path string, keepCopy bool) (*Store, 
 		return nil, fmt.Errorf("open database for reading: %w", err)
 	}
 	return s, nil
+}
+
+// forgetSamples removes the sampled index keys that a full ANALYZE keeps in
+// sqlite_stat4: staff sign-in names, addresses and token hashes, which stay
+// there after the directory removes an account, until the index is analyzed
+// again. The service never gathers samples itself (its Optimize task
+// analyzes with a limit), so only an ANALYZE run by hand on the file, or on
+// a snapshot that was then restored, leaves any. A restore passes through
+// the next start, and secure_delete overwrites the removed rows. The row
+// counts in sqlite_stat1 hold no value of a row and stay.
+func forgetSamples(ctx context.Context, write *sql.DB) error {
+	var tables int
+	err := write.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = 'sqlite_stat4'").Scan(&tables)
+	if err != nil || tables == 0 {
+		return err
+	}
+	_, err = write.ExecContext(ctx, "DELETE FROM sqlite_stat4")
+	return err
 }
 
 // dsn builds the connection string. At this volume durability matters more

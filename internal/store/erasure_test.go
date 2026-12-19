@@ -224,14 +224,14 @@ func record(b []byte) []any {
 // index in full. The Optimize task on the Database page analyzes with a
 // limit and gathers no samples, so a database that only this service has
 // analyzed holds none. A full ANALYZE of the file, or of a snapshot that is
-// then restored (a restore accepts the statistics tables as they come),
-// samples every index. No index holds a guest's details, so no guest's name,
-// company, address, host or purpose is sampled in either case, and the
-// purged names are gone from the file once a checkpoint has run after the
-// purge. The accounts of the directories are indexed: the test logs what
-// their samples keep after an account is removed. A sample stays until its
-// index is analyzed again, which the Optimize task does only after a large
-// change.
+// then restored, samples every index, until the next start removes the
+// samples (TestStartForgetsSampledKeys). No index holds a guest's details,
+// so no guest's name, company, address, host or purpose is sampled in either
+// case, and the purged names are gone from the file once a checkpoint has
+// run after the purge. The accounts of the directories are indexed: the test
+// logs what their samples keep after an account is removed, while the
+// service runs on. A sample stays until its index is analyzed again, which
+// the Optimize task does only after a large change.
 func TestPlannerStatisticsHoldNoGuestDetails(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -362,4 +362,53 @@ func TestPlannerStatisticsHoldNoGuestDetails(t *testing.T) {
 	report("after the removal of every account and the Optimize task")
 	t.Logf("removed accounts in sqlite_stat4: %d samples hold an address; an address on disk after a checkpoint: %v",
 		sampled("@example.com"), onFile("staff01@example.com"))
+}
+
+// A start removes the sampled index keys that a full ANALYZE leaves in
+// sqlite_stat4, whether the file itself was analyzed or a snapshot that was
+// then restored, and keeps the row counts of sqlite_stat1.
+func TestStartForgetsSampledKeys(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := t.Context()
+	people := map[string]Listed{}
+	for n := range 10 {
+		people[fmt.Sprintf("oid-staff-%02d", n)] = Listed{Name: fmt.Sprintf("Staff Person %02d", n),
+			Role: RoleHost, UPN: fmt.Sprintf("staff%02d@example.com", n)}
+	}
+	if _, _, err := f.KnowSourceUsers(ctx, SourceOIDC, people, t0); err != nil {
+		t.Fatal(err)
+	}
+	analyzed := func(s *Store) int {
+		t.Helper()
+		if _, err := s.write.ExecContext(ctx, "ANALYZE"); err != nil {
+			t.Fatal(err)
+		}
+		stat1, stat4 := statistics(t, s)
+		if len(stat4) == 0 {
+			t.Fatal("ANALYZE sampled no index key, so a start has nothing to remove")
+		}
+		return len(stat1)
+	}
+	forgot := func(when string, s *Store, want int) {
+		t.Helper()
+		if stat1, stat4 := statistics(t, s); len(stat4) != 0 || len(stat1) != want {
+			t.Errorf("%s: %d rows in sqlite_stat1 and %d in sqlite_stat4, want %d and none", when, len(stat1), len(stat4), want)
+		}
+	}
+
+	want := analyzed(f.Store)
+	f.Close()
+	s := reopen(t, f.path)
+	forgot("after a start", s, want)
+
+	want = analyzed(s)
+	if err := stage(t, s, snapshot(t, s)); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if _, err := ApplyPending(ctx, f.path, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	forgot("after a restore of an analyzed snapshot", reopen(t, f.path), want)
 }
