@@ -605,6 +605,10 @@ story_day() {
     TRUST=pebble-tls.pem ROOTS=pebble-root.pem >/etc/visitor/acme/acme.conf"
   lab_ssh "$target" "printf '%s\n' 'server 127.0.0.1' 'update add kiosk.example.net 60 A $kiosk' send | nsupdate" ||
     fail "the kiosk's address could not be added to the lab's DNS"
+  # lego waits for the challenge's record at the zone's name servers, which
+  # it reaches by their names through the container's own resolver. A public
+  # name server's name resolves anywhere; the lab's exists only in its BIND.
+  in_kiosk "grep -q ' ns.example.net\$' /etc/hosts || printf '%s ns.example.net\n' $target >>/etc/hosts"
   play acme
   for secret in tsig.key eab.key dnsupdate.env; do
     in_kiosk "su -s /bin/sh visitor -c 'cat /etc/visitor/acme/$secret' >/dev/null 2>&1" &&

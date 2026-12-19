@@ -82,6 +82,39 @@ func newBrowser(kiosk string, follow bool) *browser {
 	return &browser{client: client, session: "session-" + kiosk}
 }
 
+// acceptAlso lets the browser go on under the lab's name once the kiosk
+// serves a certificate from another CA for another name, as it does when
+// certificates from Let's Encrypt are turned on: the chain must lead to the
+// lab's CA or to root, and the certificate must name the lab's name or name.
+// The session's cookie stays the lab name's.
+func (b *browser) acceptAlso(root []byte, name string) {
+	roots := trust()
+	want(roots.AppendCertsFromPEM(root), "the other CA's root certificate cannot be read")
+	transport := b.client.Transport.(*http.Transport)
+	transport.CloseIdleConnections()
+	transport = transport.Clone()
+	transport.TLSClientConfig = &tls.Config{
+		// The connection is checked below, against both names, in place of
+		// the one name the request carries.
+		InsecureSkipVerify: true,
+		VerifyConnection: func(state tls.ConnectionState) error {
+			intermediates := x509.NewCertPool()
+			for _, cert := range state.PeerCertificates[1:] {
+				intermediates.AddCert(cert)
+			}
+			var err error
+			for _, host := range []string{kioskHost, name} {
+				options := x509.VerifyOptions{DNSName: host, Roots: roots, Intermediates: intermediates}
+				if _, err = state.PeerCertificates[0].Verify(options); err == nil {
+					return nil
+				}
+			}
+			return err
+		},
+	}
+	b.client.Transport = transport
+}
+
 // page is a response with its body already read.
 type page struct {
 	*http.Response

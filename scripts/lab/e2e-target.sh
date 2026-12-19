@@ -69,7 +69,12 @@ options {
   directory "/var/bind";
   listen-on { any; };
   listen-on-v6 { none; };
-  recursion no;
+  # Pebble, here, follows the challenge name's CNAME into the validation
+  # zone only through a server that resolves for it, as Let's Encrypt's own
+  # resolvers do; every other client gets authoritative answers only.
+  recursion yes;
+  allow-recursion { 127.0.0.1; };
+  allow-query-cache { 127.0.0.1; };
   allow-query { any; };
 };
 zone "example.net" { type primary; file "/var/bind/dyn/example.net"; allow-update { 127.0.0.1; }; };

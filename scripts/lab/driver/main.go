@@ -1002,6 +1002,7 @@ func letsEncrypt(admin *browser, kiosk string) {
 	want(!strings.Contains(p.body, "The active certificate is from Let&#39;s Encrypt") && !strings.Contains(p.body, "The active certificate is from Let's Encrypt"),
 		"a test installed its certificate:\n%s", p.body)
 	form.Set("do", "on")
+	admin.acceptAlso([]byte(state("pebble-root.pem")), acmeName)
 	admin.post("/admin/certificate/acme", form).shows("turning on certificates from Let's Encrypt", http.StatusOK)
 	card(3*time.Minute, "the ordered certificate was not installed within 3 minutes", func() bool {
 		return strings.Contains(p.body, "The active certificate is from Let's Encrypt")
