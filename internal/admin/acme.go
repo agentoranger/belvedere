@@ -10,27 +10,25 @@ import (
 	"github.com/agentoranger/belvedere/internal/system"
 )
 
-// The Let's Encrypt card of the TLS Certificate page. The choices go to the
-// root job, which checks them again; what it can reach and what it found
-// come back in its report. Nothing here talks to the CA or the DNS.
-
-// acmeCard is the card's content.
+// acmeCard is the Let's Encrypt card of the TLS Certificate page. The
+// choices go to the root job, which checks them again and reports back;
+// nothing here talks to the CA or the DNS.
 type acmeCard struct {
 	system.ACME
 	State system.ACMEState
-	// Source reports whether the served certificate is the one the root job
-	// last installed from Let's Encrypt.
+	// Source reports whether the served certificate is the one last
+	// installed from Let's Encrypt.
 	Source bool
 	// The report's times, in the installation's time zone.
 	Next, Succeeded, Failing, Installed string
 	Tested, Ordered                     *acmeRun
-	// Accepted reports whether the agreement accepted is the one the CA
+	// Accepted reports whether the accepted agreement is the one the CA
 	// names now.
 	Accepted bool
-	// Link is the agreement's address when a browser can open it.
+	// Link is set when a browser can open the agreement.
 	Link string
-	// Code is the DNS provider chosen, or the default one, and Providers
-	// those the form offers: the client's, or that one until they are known.
+	// Code is the chosen DNS provider or the default; Providers are the
+	// client's, or that one until they are known.
 	Code      string
 	Providers []string
 	// Record is the DNS-PERSIST-01 record the last run asked to be
@@ -38,7 +36,6 @@ type acmeCard struct {
 	Record string
 }
 
-// acmeRun is a run's report with its time.
 type acmeRun struct {
 	system.ACMERun
 	When string
@@ -62,9 +59,9 @@ func (h *Handler) acmeCard(state system.State, served *certs.Info) acmeCard {
 			*into = &acmeRun{ACMERun: *run, When: h.when("", run.At)}
 		}
 	}
-	// The newer run decides: a record the test asked for is no longer asked
-	// for once an order found it, and an order's record is the production
-	// account's, which differs from the test's.
+	// The newer run decides: an order that found the test's record ends the
+	// request, and an order's record is the production account's, not the
+	// test's.
 	var newest *system.ACMERun
 	for _, run := range []*system.ACMERun{s.Tested, s.Ordered} {
 		if run != nil && (newest == nil || run.At.After(newest.At)) {
@@ -77,14 +74,11 @@ func (h *Handler) acmeCard(state system.State, served *certs.Info) acmeCard {
 	return card
 }
 
-// saveACME takes the card's buttons. Save and Test saves the choices and
-// asks for a test, which orders from the CA's staging environment and
-// installs nothing. Turn on asks for production certificates, which the
-// root job orders once a test of the same choices passed. Renew when due
-// asks the CA whether a renewal is due, and the root job allows that once
-// every ten minutes. Pause and Resume turn automatic renewal off and on.
-// Turn off forgets the choices and removes the ACME client, and leaves the
-// certificate in force.
+// saveACME takes the card's buttons. A test orders from the CA's staging
+// environment and installs nothing; the root job orders production
+// certificates only once a test of the same choices passed, and asks
+// whether a renewal is due at most every ten minutes. Turning off forgets
+// the choices and removes the ACME client but leaves the certificate.
 func (h *Handler) saveACME(w http.ResponseWriter, r *http.Request, user store.User) {
 	state := h.system.Look()
 	a := state.Request.ACME
@@ -97,8 +91,8 @@ func (h *Handler) saveACME(w http.ResponseWriter, r *http.Request, user store.Us
 		if r.PostFormValue("key") == system.KeyRSA {
 			a.Key = system.KeyRSA
 		}
-		// The agreement is accepted as the page showed it, which the root
-		// job compares with the one the CA names before every order.
+		// The root job compares the agreement as the page showed it with the
+		// one the CA names before every order.
 		if accepted := r.PostFormValue("terms"); accepted != "" {
 			if accepted != state.Status.ACME.Terms {
 				h.reject(w, r, user, page(), "Failed to save the settings: the subscriber agreement changed. Read it again before accepting it.")

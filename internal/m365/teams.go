@@ -12,21 +12,17 @@ import (
 	"strings"
 )
 
-// A Teams notification is an activity feed notification from an app that is
-// installed for the user: an entry in the Activity feed, with a banner. The
-// installation provides that app as a package for the tenant's Teams. The
-// package names the registration and requests one resource-specific
-// permission: to notify the users it is installed for. Installing the app
-// grants that permission. Entra ID grants nothing for it, and no token
-// lists it.
+// A Teams notification is an activity feed entry from a Teams app installed
+// for the user. The installation builds that app's package; it names the
+// registration and requests one resource-specific permission, granted by
+// installing the app, never by Entra ID, so no token lists it.
 
-// TeamsActivitySend is the Microsoft Graph permission to notify every user
-// in a tenant's Teams. A registration set up as the guide describes does not
-// have it: the app's own permission covers the users it is installed for.
+// TeamsActivitySend is the Graph permission to notify every user in a
+// tenant. A registration set up as the guide describes lacks it: the app's
+// own permission covers the users it is installed for.
 const TeamsActivitySend = "TeamsActivity.Send"
 
-// teamsRight is the single resource-specific permission the app requests
-// for each user it is installed for.
+// teamsRight is the app's one resource-specific permission, per user.
 const teamsRight = "TeamsActivity.Send.User"
 
 // The activity types the app declares.
@@ -36,9 +32,8 @@ const (
 	TeamsTest      = "testNotification"
 )
 
-// activities lists each activity type with its description (shown in the
-// user's Teams settings) and its template text. A template refers to a
-// value by its name in braces.
+// activities lists each activity type, its description (shown in the user's
+// Teams settings) and its template, which names values in braces.
 var activities = []struct {
 	Kind        string `json:"type"`
 	Description string `json:"description"`
@@ -49,9 +44,8 @@ var activities = []struct {
 	{TeamsTest, "Test notification", "Test notification from {organization}"},
 }
 
-// teamsVersion is the package version. Teams accepts a package as an update
-// only if its version is higher, so increase it whenever the package
-// content changes.
+// teamsVersion is the package version. Teams accepts an update only with a
+// higher version, so raise it whenever the package changes.
 const teamsVersion = "1.0.0"
 
 // teamsAccent is the background color behind the color icon.
@@ -89,10 +83,8 @@ func (s *Service) Notify(ctx context.Context, person string, a Activity) error {
 	s.mu.Lock()
 	settings := s.settings
 	s.mu.Unlock()
-	// The notification links into Teams, so without the cloud's Teams
-	// endpoint there is nothing to send. HasTeams is false then, and a
-	// caller that asks it first gets here only if the registration was
-	// saved in between.
+	// The notification links into Teams, so it needs the cloud's Teams
+	// endpoint. HasTeams is false then; this catches a save in between.
 	teams := settings.teams()
 	if teams == "" {
 		return ErrNotSetUp
@@ -130,11 +122,10 @@ func (s *Service) Notify(ctx context.Context, person string, a Activity) error {
 	return s.graph(ctx, http.MethodPost, "/users/"+url.PathEscape(person)+"/teamwork/sendActivityNotification", body, nil)
 }
 
-// TeamsApp returns the package to upload to the tenant's Teams: the
-// manifest and the two icons in a zip file. The app takes the given name
-// (the product name) and is published under the organization's name. site
-// is an https URL used for the three links a manifest must contain. For a
-// given registration, the package is the same each time it is built.
+// TeamsApp returns the zip package (manifest and two icons) to upload to the
+// tenant's Teams, named name and published under organization. site is the
+// https URL for the three links a manifest must contain. The package is the
+// same on every build for a given registration.
 func (s *Service) TeamsApp(name, organization, site string) ([]byte, error) {
 	s.mu.Lock()
 	client := s.settings.ClientID

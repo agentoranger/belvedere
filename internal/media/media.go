@@ -1,11 +1,8 @@
-// Package media stores the files an Administrator uploads for the tablet's
-// first screen: a logo, a logo for dark mode, and a background that is a
-// picture or a video. They are files in one folder of the data directory.
-// Each file's format is detected and validated before it is stored, and the
-// file is served with the content type that was detected.
-//
-// A logo is shown as an image and never inlined into a page, so no style of
-// the look applies inside an SVG, and no script in an SVG runs.
+// Package media stores the uploaded logo, dark-mode logo and background
+// (picture or video) in one folder of the data directory. Each file's format
+// is detected and validated before storing and served with that type. A logo
+// is shown as an image, never inlined, so no style or script in an SVG
+// applies.
 package media
 
 import (
@@ -51,7 +48,7 @@ const (
 	// MaxUpload is the request body size an upload route must allow: the
 	// largest file plus the surrounding form.
 	MaxUpload = MaxVideo + 64<<10
-	// maxSide is the maximum number of pixels along one side of a picture.
+	// maxSide is the most pixels along one side of a picture.
 	maxSide = 8192
 )
 
@@ -97,8 +94,7 @@ var kinds = map[string]kind{
 	"webm": {"webm", "video/webm", true},
 }
 
-// place lists the formats a slot accepts, and the error message for any
-// other format.
+// place lists the formats a slot accepts and the error for any other.
 type place struct {
 	kinds []string
 	wants web.Problem
@@ -110,8 +106,7 @@ var places = map[string]place{
 	Background: {[]string{"png", "jpg", "gif", "mp4", "webm"}, "Invalid file type. A background must be a PNG, JPEG, or GIF image, or an MP4 or WebM video."},
 }
 
-// limit returns the maximum size, in bytes, of a file of a given format in
-// a slot.
+// limit returns the maximum size in bytes of a file of format k in slot.
 func limit(slot string, k kind) int64 {
 	switch {
 	case slot != Background:
@@ -127,8 +122,8 @@ func limit(slot string, k kind) int64 {
 // home is the library's folder in the data directory.
 const home = "media"
 
-// Library is the media folder and its files. Every file is accessed through
-// the data directory's root.
+// Library is the media folder and its files, accessed through the data
+// directory's root.
 type Library struct {
 	root *os.Root
 	// fault is what Open found wrong with the stored files.
@@ -138,8 +133,8 @@ type Library struct {
 	files map[string]File
 }
 
-// Open reads the folder, creating it if it does not exist. It removes the
-// temporary files of uploads that never finished.
+// Open reads the folder, creating it if needed, and removes the temporary
+// files of unfinished uploads.
 func Open(root *os.Root) (*Library, error) {
 	if err := root.MkdirAll(home, 0o750); err != nil {
 		return nil, fmt.Errorf("media: %w", err)
@@ -161,14 +156,13 @@ func Open(root *os.Root) (*Library, error) {
 			continue
 		}
 		if first, twice := l.files[slot]; twice {
-			// A replacement was interrupted between its two steps. Keep
-			// one file per slot and remove the other.
+			// An interrupted replacement: keep one file per slot.
 			_ = root.Remove(path)
 			faults = append(faults, fmt.Errorf("%s: removed, because %s is already the %s", path, first.path, slot))
 			continue
 		}
-		// A file that cannot be read leaves its slot empty. A picture is not
-		// a reason for the service to fail to start.
+		// An unreadable file leaves its slot empty rather than fail the
+		// start.
 		file, err := root.Open(path)
 		if err != nil {
 			faults = append(faults, err)
@@ -187,10 +181,9 @@ func Open(root *os.Root) (*Library, error) {
 	return l, nil
 }
 
-// Fault returns what Open found wrong with the stored files, or nil: a file
-// that could not be read, which leaves its slot empty, or a second file in a
-// slot, which Open removed. Nothing else shows why a logo or a background is
-// gone, so the start logs it.
+// Fault returns what Open found wrong, or nil: an unreadable file (its slot
+// left empty) or a second file in a slot (removed). The start logs it, as
+// nothing else shows why a logo or background is gone.
 func (l *Library) Fault() error {
 	return l.fault
 }
@@ -201,16 +194,15 @@ func kept(slot string, k kind, sum []byte, size int64, path string) File {
 	return File{Name: slot + "-" + hex.EncodeToString(sum)[:16] + "." + k.ext, Type: k.mime, Size: size, Video: k.video, path: path}
 }
 
-// Shown returns the current files.
+// Shown returns the current file of each slot.
 func (l *Library) Shown() Shown {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	return Shown{Logo: l.files[Logo], LogoDark: l.files[LogoDark], Background: l.files[Background]}
 }
 
-// Read returns the content of the file stored in a slot, for a picture that
-// is used somewhere other than a page. It returns nil for an empty slot and
-// for a file larger than most bytes.
+// Read returns the content of a slot's file, for use outside a page, or nil
+// for an empty slot or a file larger than most bytes.
 func (l *Library) Read(slot string, most int64) []byte {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
@@ -230,9 +222,8 @@ func (l *Library) Read(slot string, most int64) []byte {
 	return body
 }
 
-// Put stores an upload in a slot, replacing the previous file. The upload
-// is first written to a temporary file in the same folder and validated
-// there, so a rejected file changes nothing.
+// Put stores an upload in a slot, replacing the previous file. The upload is
+// validated in a temporary file first, so a rejected file changes nothing.
 func (l *Library) Put(slot string, upload io.Reader) (File, error) {
 	p, ok := places[slot]
 	if !ok {
@@ -243,8 +234,7 @@ func (l *Library) Put(slot string, upload io.Reader) (File, error) {
 	if err != nil {
 		return File{}, fmt.Errorf("media: %w", err)
 	}
-	// After a successful rename, no file has this name, and the removal
-	// does nothing.
+	// After a successful rename this removal does nothing.
 	defer l.root.Remove(name)
 	defer tmp.Close()
 
@@ -277,9 +267,8 @@ func (l *Library) Put(slot string, upload io.Reader) (File, error) {
 	if err != nil {
 		return File{}, err
 	}
-	// The file is flushed before it gets its name, as atomicfile does. A
-	// power cut shortly after the rename could otherwise leave the name with
-	// no content, which the next start would serve.
+	// Sync before the rename, as atomicfile does, or a power cut could leave
+	// the name empty.
 	if err := errors.Join(tmp.Sync(), tmp.Close()); err != nil {
 		return File{}, fmt.Errorf("media: %w", err)
 	}
@@ -297,8 +286,7 @@ func (l *Library) Put(slot string, upload io.Reader) (File, error) {
 	return l.files[slot], nil
 }
 
-// Remove deletes the file in a slot. Removing from an empty slot does
-// nothing.
+// Remove deletes the file in a slot, if any.
 func (l *Library) Remove(slot string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -313,18 +301,15 @@ func (l *Library) Remove(slot string) error {
 	return nil
 }
 
-// notVideo lists the brands of files that use the MP4 container format but
-// are not videos a browser plays: phone photographs (HEIC), AVIF pictures,
-// and audio-only files. Stored as a video, such a file would show nothing,
-// with no explanation.
+// notVideo lists the MP4-container brands that are not videos a browser
+// plays (HEIC photos, AVIF pictures, audio-only), which would show nothing.
 var notVideo = map[string]bool{
 	"heic": true, "heix": true, "heim": true, "heis": true, "hevc": true, "hevx": true,
 	"mif1": true, "msf1": true, "avif": true, "avis": true, "M4A ": true, "M4B ": true, "crx ": true,
 }
 
-// sniff detects a file's format from its first bytes, and returns "" for a
-// format the library does not accept. The file name the browser sent is
-// never used.
+// sniff detects a file's format from its first bytes, or "" for a format
+// not accepted. The browser's file name is never used.
 func sniff(head []byte) string {
 	switch {
 	case bytes.HasPrefix(head, []byte("\x89PNG\r\n\x1a\n")):
@@ -335,8 +320,8 @@ func sniff(head []byte) string {
 		return "jpg"
 	case len(head) >= 12 && string(head[4:8]) == "ftyp" && !notVideo[string(head[8:12])]:
 		return "mp4"
-	// The magic number is shared by every Matroska file; a WebM file
-	// declares its doc type "webm" after it.
+	// Every Matroska file has this magic number; WebM declares doc type
+	// "webm" after it.
 	case bytes.HasPrefix(head, []byte{0x1A, 0x45, 0xDF, 0xA3}) && bytes.Contains(head[:min(len(head), 64)], []byte("webm")):
 		return "webm"
 	case bytes.HasPrefix(bytes.TrimSpace(bytes.TrimPrefix(head, []byte("\xEF\xBB\xBF"))), []byte("<")):
@@ -345,8 +330,8 @@ func sniff(head []byte) string {
 	return ""
 }
 
-// checkPicture reads a picture's header. The file must be a valid picture,
-// with dimensions a tablet can handle.
+// checkPicture checks that a picture's header is valid and its dimensions
+// are within maxSide.
 func checkPicture(r io.Reader) error {
 	config, _, err := image.DecodeConfig(bufio.NewReader(r))
 	if err != nil {
@@ -360,9 +345,8 @@ func checkPicture(r io.Reader) error {
 
 const svgSpace = "http://www.w3.org/2000/svg"
 
-// checkSVG reads the whole file. It must be well-formed XML whose root
-// element is an SVG element, and it must declare no entities, because
-// entity declarations can make a small file expand into a huge one.
+// checkSVG requires well-formed XML with an SVG root element and no entity
+// declarations, which can expand a small file into a huge one.
 func checkSVG(r io.Reader) error {
 	decoder := xml.NewDecoder(bufio.NewReader(r))
 	root := false
@@ -392,9 +376,9 @@ func checkSVG(r io.Reader) error {
 	return nil
 }
 
-// open looks up the stored file with the given name and opens it, both under
-// one lock. A replacement file is renamed onto the old file's path, and it
-// must not be served under the old name, which browsers cache permanently.
+// open looks up and opens the named file under one lock: a replacement is
+// renamed onto the old path and must not be served under the old name,
+// which browsers cache permanently.
 func (l *Library) open(name string) (File, *os.File) {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
@@ -408,10 +392,8 @@ func (l *Library) open(name string) (File, *os.File) {
 	return File{}, nil
 }
 
-// ServeHTTP serves a stored file under its current name, with permanent
-// caching: a replacement file gets a different name. An SVG opened directly
-// is as inert as one shown in a page, because the content security policy
-// lets it load and run nothing.
+// ServeHTTP serves a stored file under its current name with permanent
+// caching. The content security policy keeps an SVG opened directly inert.
 func (l *Library) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("file")
 	found, file := l.open(name)
@@ -430,9 +412,8 @@ func (l *Library) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Cache-Control", "public, max-age=31536000, immutable")
 	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
 	if found.Size > MaxImage {
-		// On a slow connection, a tablet needs longer to download a video,
-		// or a picture of similar size, than the server's normal write
-		// timeout allows.
+		// A large file on a slow connection outlasts the server's write
+		// timeout.
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(10 * time.Minute))
 	}
 	http.ServeContent(w, r, "", info.ModTime(), file)

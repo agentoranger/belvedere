@@ -17,24 +17,19 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// The tablet's key. A tablet's enrollment is stored in a cookie, and a
-// browser can lose a cookie while keeping everything else: its clock jumps
-// past the cookie's expiry, its cookie file is damaged, or something clears
-// only cookies. So the browser also holds an Ed25519 key pair whose private
-// key no script can export (web/static/device.js). The public key is sent
-// with the enrollment code and stored on the kiosk's row. Signing a
-// challenge with the private key gets the tablet a new cookie. Revoking the
-// kiosk invalidates the key together with the token.
+// A browser can lose its enrollment cookie and keep everything else (a clock
+// jump past expiry, a damaged cookie file, a cookies-only clear). So it also
+// holds an Ed25519 key pair whose private key no script can export
+// (web/static/device.js); the public key is stored on the kiosk's row at
+// enrollment, and signing a challenge gets a new cookie. Revoking the kiosk
+// invalidates the key with the token.
 
-// challengeLife is how long a challenge stays valid. The page signs the
-// challenge it was served with immediately.
+// challengeLife is how long a challenge stays valid; the page signs at once.
 const challengeLife = time.Minute
 
-// challenge returns the challenge a tablet's key signs to get its cookie
-// back: its expiry time, and an HMAC of that time that only this process
-// can compute. A signature is therefore useless a minute later, and a
-// script that gained use of the key once cannot obtain signatures for later
-// use.
+// challenge returns what a tablet's key signs: an expiry time and an HMAC of
+// it only this process can compute, so a signature is useless a minute later
+// and a script that once used the key cannot stockpile signatures.
 func (h *Handler) challenge(now time.Time) string {
 	until := strconv.FormatInt(now.Add(challengeLife).Unix(), 10)
 	return until + "." + h.mark(until)
@@ -54,17 +49,13 @@ func (h *Handler) fresh(challenge string, now time.Time) bool {
 	return err == nil && now.Unix() < at && hmac.Equal([]byte(mark), []byte(h.mark(until)))
 }
 
-// reenroll exchanges a signature made with a tablet's key for a new cookie:
-// the recovery path for a browser that lost the cookie but kept the key. The
-// body is the public key, the signature, and the challenge the page was
-// served with. The HMAC and the signature cannot be guessed and are checked
-// before any database query, so the route has no rate limit.
+// reenroll exchanges a signature made with a tablet's key for a new cookie.
+// The body is the public key, the signature and the challenge. Both are
+// checked before any database query, so the route has no rate limit.
 //
-// A key that belongs to no enrolled kiosk gets 404, and the browser then
-// generates a new key for its next enrollment. The key of an enrolled kiosk
-// whose site is not configured gets 409 and no cookie, since the cookie
-// would open no route. The page keeps that key and asks again every minute,
-// so the tablet gets its cookie once the site is configured again.
+// An unknown key gets 404, and the browser makes a new key for its next
+// enrollment. A kiosk whose site is not configured gets 409 and no cookie
+// (it would open no route); the page keeps the key and asks every minute.
 func (h *Handler) reenroll(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil || len(body) <= ed25519.PublicKeySize+ed25519.SignatureSize {

@@ -13,28 +13,25 @@ const MaxSuggested = 1000
 
 // Person is one of a site's people: someone a guest may visit there.
 type Person struct {
-	// Key identifies a person within a site: the user principal name in
-	// lower case, which is the same for a person in both directories, or,
-	// for someone without one, a name that nobody else has.
+	// Key identifies a person within a site: the lowercase user principal
+	// name, the same in both directories, or else a name unique to them.
 	Key string
-	// Name is the display name. It is the only information about a person
-	// that a tablet receives.
+	// Name is the display name, the only thing about a person a tablet
+	// receives.
 	Name string
-	// Mail is the address that messages for the person are sent to, UPN is
-	// the user principal name, and Entra is the object ID in Entra ID. Each
-	// is empty if no source provided it.
+	// Mail is where messages for the person go; Entra is the Entra ID
+	// object ID. Each is empty if no source provided it.
 	Mail, UPN, Entra string
 }
 
-// Hint returns what distinguishes two people with the same name, if anything
-// does: the user principal name, or else the email address.
+// Hint returns what tells two people of one name apart: the UPN, or else
+// the email address.
 func (p Person) Hint() string {
 	return cmp.Or(p.UPN, p.Mail)
 }
 
-// Listed returns the text that lists the person for a Host to choose, and
-// that a Host submits back: the name, followed by the hint in parentheses.
-// listedText is the same text in SQL.
+// Listed returns the text a Host chooses a person by and submits back: the
+// name, then the hint in parentheses.
 func (p Person) Listed() string {
 	if hint := p.Hint(); hint != "" {
 		return p.Name + " (" + hint + ")"
@@ -42,20 +39,14 @@ func (p Person) Listed() string {
 	return p.Name
 }
 
-// listedText is Listed in SQL, for a statement that selects a person's
-// columns under their own names.
+// listedText is Listed in SQL, over a person's columns by their own names.
 const listedText = `name || CASE WHEN upn <> '' THEN ' (' || upn || ')' WHEN mail <> '' THEN ' (' || mail || ')' ELSE '' END`
 
-// accountsOf selects, for each entry of a JSON array of people that has
-// one, its index and the user whose identity the person's directory entry
-// is. An
-// entry is [object ID in Entra ID, user principal name in lower case,
-// Active Directory identifier], and the account is the one of the Entra ID
-// identity with that object ID, otherwise of the identity with that user
-// principal name, otherwise of the Active Directory identity. Migration 21
-// finds the accounts of the people that a sync stored before it in the same
-// way. One statement for the whole list adds 2.7 ms to the sync of a site
-// of 1,000 people who did not change, where a statement for each person
+// accountsOf selects, for each entry of a JSON array of [Entra object ID,
+// lowercase UPN, Active Directory identifier], its index and the account
+// whose identity matches: by Entra ID, else by UPN, else by Active
+// Directory. Migration 21 matches the same way. One statement for the list
+// adds 2.7 ms to syncing an unchanged site of 1,000 people; one per person
 // added 30 ms.
 const accountsOf = `SELECT at, account FROM (SELECT j.key AS at, COALESCE(
 	(SELECT user_id FROM user_identity WHERE source = 'oidc' AND subject = j.entra AND j.entra <> ''),
@@ -64,14 +55,13 @@ const accountsOf = `SELECT at, account FROM (SELECT j.key AS at, COALESCE(
 FROM (SELECT key, value ->> 0 AS entra, value ->> 1 AS upn, value ->> 2 AS ldap FROM json_each(?)) j)
 WHERE account IS NOT NULL`
 
-// sited is one of a site's people as a sync stores them: with the account
-// the person's directory entry is an identity of, or 0 for none.
+// sited is a site's person as a sync stores them, with their linked account
+// or 0.
 type sited struct {
 	Person
 	account int64
 }
 
-// orNull stores an account of 0 as no account.
 func orNull(account int64) any {
 	if account == 0 {
 		return nil
@@ -79,23 +69,17 @@ func orNull(account int64) any {
 	return account
 }
 
-// SetSitePeople replaces the people read from the directories for one site.
-// An empty list leaves the site with no such people. A person without a
-// name or a key is skipped, and of two people with the same key the first
-// is kept.
+// SetSitePeople replaces a site's people from the directories. A person
+// without a name or key is skipped; of two with one key the first is kept.
 //
-// Each person is linked to the account their directory entry is an
-// identity of (accountsOf). The entries of one account are one person: the
-// first entry provides the key and the name, and each later one fills in
-// the values that are still empty, as OnePerKey does for one key. The two
-// accounts of a person that an email address linked have different user
-// principal names, so only the account makes their two entries one.
+// Each person is linked to the account their entry is an identity of
+// (accountsOf), and the entries of one account merge as OnePerKey merges a
+// key: two identities linked by email have different UPNs, so only the
+// account makes them one person.
 //
-// Only the rows that differ are written: a person who left is deleted, one
-// who came is inserted, and one whose values changed is updated. Every
-// site is synced every day and its people rarely change, so deleting and
-// inserting them all made each sync's transactions, and the write-ahead log,
-// as large as the groups.
+// Only differing rows are written, since every site syncs daily and rarely
+// changes; rewriting all made each transaction and the WAL as large as the
+// groups.
 func (s *Store) SetSitePeople(ctx context.Context, site string, people []Person) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		var kept []Person
@@ -106,8 +90,7 @@ func (s *Store) SetSitePeople(ctx context.Context, site string, people []Person)
 				continue
 			}
 			seen[p.Key] = true
-			// The key of a person without a user principal name is the
-			// directory and its identifier for them.
+			// Without a UPN, the key is the directory and its identifier.
 			ldap := ""
 			if subject, ok := strings.CutPrefix(p.Key, SourceLDAP+":"); ok {
 				ldap = subject
@@ -171,8 +154,7 @@ func (s *Store) SetSitePeople(ctx context.Context, site string, people []Person)
 				}
 			}
 		}
-		// A site whose people have all left, as at the first sync of a site
-		// that had only the names of an earlier release, is emptied at once.
+		// A site whose people have all left is emptied in one statement.
 		if len(left) > 0 && len(left) == len(stored) {
 			left = nil
 			if _, err := tx.ExecContext(ctx, "DELETE FROM site_person WHERE site = ?", site); err != nil {
@@ -198,11 +180,9 @@ func (s *Store) SetSitePeople(ctx context.Context, site string, people []Person)
 	})
 }
 
-// OnePerKey merges the people who have the same key into one entry each,
-// in the order in which each key is first listed. The first entry of a key
-// provides the name, and each later one fills in the values that are still
-// empty. The directory sync merges a person whom both directories list
-// under one user principal name this way.
+// OnePerKey merges people of one key, in first-seen order: the first entry
+// gives the name and later ones fill empty values. The sync merges a person
+// both directories list under one UPN this way.
 func OnePerKey(people []Person) []Person {
 	at := map[string]int{}
 	once := make([]Person, 0, len(people))
@@ -219,19 +199,16 @@ func OnePerKey(people []Person) []Person {
 	return once
 }
 
-// hosts is the condition on the users u, assigned to the site ?1 as a, who
-// are the site's Hosts: the enabled users of the role ?2, other than an
-// account that one of the site's people from the directories is linked to,
-// who is that person already.
+// hosts selects the Hosts u (assigned to site ?1 as a): enabled users of
+// role ?2, except an account a directory person of the site is linked to,
+// who is listed as that person.
 const hosts = `a.site = ?1 AND u.role = ?2 AND u.disabled = 0
 	AND NOT EXISTS (SELECT 1 FROM site_person p WHERE p.user_id = u.id AND p.site = ?1)`
 
-// sitePeople selects the people of the site ?1, given the role ?2 of a Host,
-// each person once, under the column names of site_person. A member of the
-// site's directory groups takes any value that the sync left empty from the
-// account they are linked to: the address, the first user principal name
-// and the Entra ID object ID. A Host has the same values, and is keyed by
-// the user principal name if a directory provided one.
+// sitePeople selects site ?1's people once each (Host role ?2), with
+// site_person's column names. A directory person takes values the sync left
+// empty (mail, first UPN, Entra ID) from their linked account; a Host takes
+// the same, keyed by UPN when a directory gave one.
 const sitePeople = `SELECT sp.person AS person, sp.name AS name,
 		CASE WHEN sp.mail = '' AND sp.user_id IS NOT NULL THEN (SELECT mail FROM user WHERE id = sp.user_id) ELSE sp.mail END AS mail,
 		CASE WHEN sp.upn = '' AND sp.user_id IS NOT NULL
@@ -245,22 +222,17 @@ const sitePeople = `SELECT sp.person AS person, sp.name AS name,
 		COALESCE((SELECT subject FROM user_identity WHERE user_id = u.id AND source = 'oidc' LIMIT 1), '')
 	FROM user u JOIN user_site a ON a.user_id = u.id WHERE ` + hosts
 
-// People lists a site's people: those read from its directory groups and
-// the enabled Hosts assigned to it, each person once, sorted by name.
+// People lists a site's directory people and enabled Hosts, each once,
+// sorted by name.
 func (s *Store) People(ctx context.Context, site string) ([]Person, error) {
 	return s.FindPeople(ctx, site, "", 0)
 }
 
-// FindPeople lists the people of a site, as People does, that a search
-// finds, and at most most of them; a most of 0 has no limit. A search finds
-// a person whose name, user principal name or email address, or whose text
-// as Listed gives it, contains its text, ignoring case. An empty search
-// finds everyone.
-//
-// A site has at most MaxSuggested people from its directory groups, and
-// every Host can be assigned to it, so the search reads one site's people
-// and returns the first few: the Expected Guests page offers a Host at most
-// a page of them, at any size of an installation.
+// FindPeople lists, as People does, at most most (0: no limit) of a site's
+// people whose name, UPN, email or Listed text contains find, ignoring
+// case; an empty find matches everyone. It reads one site (at most
+// MaxSuggested directory people plus its Hosts), so the Expected Guests
+// page stays bounded at any installation size.
 func (s *Store) FindPeople(ctx context.Context, site, find string, most int) ([]Person, error) {
 	rows, err := s.read.QueryContext(ctx, `SELECT person, name, mail, upn, entra FROM (`+sitePeople+`)
 		WHERE ?3 = '' OR `+contains+`(`+listedText+` || char(10) || mail, ?3)
@@ -270,9 +242,8 @@ func (s *Store) FindPeople(ctx context.Context, site, find string, most int) ([]
 	})
 }
 
-// Suggestions lists the names a site's tablet suggests for the person a
-// guest is visiting: the names of the site's people, each once, at most
-// MaxSuggested.
+// Suggestions lists the distinct names a site's tablet suggests as the
+// person visited, at most MaxSuggested.
 func (s *Store) Suggestions(ctx context.Context, site string) ([]string, error) {
 	rows, err := s.read.QueryContext(ctx, `SELECT name FROM site_person WHERE site = ?1
 		UNION

@@ -1,11 +1,10 @@
-// Package dnsq makes the read-only DNS queries of the ACME DNS-01
-// preflight: it asks resolvers for the CNAME, TXT, CAA, SOA and NS records
-// of a name and reads their replies. It never sends an update.
+// Package dnsq makes the read-only DNS queries of the ACME preflight. It
+// never sends an update.
 //
-// Every reply is treated as hostile. Each read is bounds-checked, a
-// compression pointer must point to an earlier part of the message, and a
-// reply whose id, question or QR bit does not match the query is ignored as
-// another sender's. A malformed reply is an error, never a panic.
+// Every reply is treated as hostile: each read is bounds-checked, a
+// compression pointer must point back, and a reply whose id, question or
+// QR bit does not match is ignored as another sender's. A malformed reply
+// is an error, never a panic.
 package dnsq
 
 import (
@@ -24,8 +23,7 @@ import (
 	"time"
 )
 
-// The record types the package reads. A record of any other type in a reply
-// is skipped.
+// The record types the package reads; any other type is skipped.
 const (
 	TypeA     uint16 = 1
 	TypeNS    uint16 = 2
@@ -36,8 +34,8 @@ const (
 	TypeCAA   uint16 = 257
 )
 
-// The response codes that count as an answer. With any other code the
-// server could not answer, and the helpers ask the next server.
+// The response codes that count as an answer; on any other the helpers ask
+// the next server.
 const (
 	RCodeSuccess  = 0
 	RCodeNXDomain = 3
@@ -53,17 +51,15 @@ const (
 	// maxMessage bounds every reply: the UDP read buffer has this size, and
 	// a TCP reply's two-byte length cannot say more.
 	maxMessage = 65535
-	// maxHops bounds a CNAME chain, as resolvers do, so that a loop of
-	// aliases ends.
+	// maxHops bounds a CNAME chain, so that a loop of aliases ends.
 	maxHops = 8
 	// attempts is one UDP query and two retries.
 	attempts = 3
-	// attemptTimeout bounds one UDP attempt, and the TCP exchange, when the
-	// context leaves more time or sets no deadline.
+	// attemptTimeout bounds one UDP attempt, and the TCP exchange, unless
+	// the context leaves less.
 	attemptTimeout = 2 * time.Second
 )
 
-// resolvConf is the system's resolver configuration.
 const resolvConf = "/etc/resolv.conf"
 
 var typeNames = map[uint16]string{TypeA: "A", TypeNS: "NS", TypeCNAME: "CNAME", TypeSOA: "SOA", TypeTXT: "TXT", TypeAAAA: "AAAA", TypeCAA: "CAA"}
@@ -76,8 +72,7 @@ var errMismatch = errors.New("the reply does not answer the query")
 
 var errShort = errors.New("the message ends early")
 
-// CAARecord is one CAA record (RFC 8659): its flags, its tag in lower case,
-// and its value.
+// CAARecord is one CAA record (RFC 8659), its tag in lower case.
 type CAARecord struct {
 	Flags uint8
 	Tag   string
@@ -107,8 +102,8 @@ type Record struct {
 	SOA SOARecord
 }
 
-// Answer is a parsed reply: its response code, its AA flag, and the records
-// of its answer and authority sections that the package reads.
+// Answer is a parsed reply, with the records of its answer and authority
+// sections that the package reads.
 type Answer struct {
 	RCode         int
 	Authoritative bool
@@ -116,7 +111,6 @@ type Answer struct {
 	Authority     []Record
 }
 
-// question is what a reply must repeat to answer a query.
 type question struct {
 	id    uint16
 	name  string
@@ -124,8 +118,8 @@ type question struct {
 }
 
 // Query asks server (host:port) for the records of qtype at name, with
-// recursion desired. It sends one UDP query and up to two retries within
-// ctx, and asks again over TCP when the UDP reply is truncated.
+// recursion desired, over UDP with retries, then over TCP when the reply
+// is truncated.
 func Query(ctx context.Context, server, name string, qtype uint16) (Answer, error) {
 	name, err := canonical(name)
 	if err != nil {
@@ -149,8 +143,8 @@ func Query(ctx context.Context, server, name string, qtype uint16) (Answer, erro
 	return answer, nil
 }
 
-// buildQuery returns a query with one question and an OPT record that
-// advertises the UDP payload size (EDNS0, RFC 6891).
+// buildQuery adds an OPT record that advertises the UDP payload size
+// (EDNS0, RFC 6891).
 func buildQuery(q question, recurse bool) []byte {
 	msg := make([]byte, headerLen, headerLen+len(q.name)+2+4+11)
 	binary.BigEndian.PutUint16(msg[0:], q.id)
@@ -174,9 +168,9 @@ func buildQuery(q question, recurse bool) []byte {
 	return append(msg, 0, 0, 0, 0, 0, 0)
 }
 
-// overUDP sends the query and waits for its reply, sending it again when an
-// attempt's share of the time passes. The id stays the same, so a late reply
-// to an earlier attempt still answers.
+// overUDP sends the query again when an attempt's share of the time
+// passes. The id stays the same, so a late reply to an earlier attempt
+// still answers.
 func overUDP(ctx context.Context, server string, q question, query []byte) (Answer, bool, error) {
 	var dialer net.Dialer
 	conn, err := dialer.DialContext(ctx, "udp", server)
@@ -193,8 +187,8 @@ func overUDP(ctx context.Context, server string, q question, query []byte) (Answ
 			wait = min(wait, time.Until(deadline)/time.Duration(attempts-attempt))
 		}
 		_ = conn.SetDeadline(time.Now().Add(wait))
-		// Checked after the deadline is set, so that a cancellation that came
-		// first is not undone by the new deadline.
+		// Checked after the deadline is set, so the new deadline cannot undo
+		// an earlier cancellation.
 		if ctx.Err() != nil {
 			break
 		}
@@ -257,9 +251,9 @@ func overTCP(ctx context.Context, server string, q question, query []byte) (Answ
 	return parseReply(reply, q)
 }
 
-// late returns nil while ctx is live, and otherwise its error with what went
-// wrong last before it ended, which says more than the timeout alone. A
-// deadline that has passed counts before its timer fires.
+// late returns nil while ctx is live, otherwise its error with the last
+// failure before it, which says more than the timeout alone. A passed
+// deadline counts before its timer fires.
 func late(ctx context.Context, last error) error {
 	err := ctx.Err()
 	if deadline, ok := ctx.Deadline(); err == nil && ok && !time.Now().Before(deadline) {
@@ -271,9 +265,9 @@ func late(ctx context.Context, last error) error {
 	return fmt.Errorf("%w (before that: %v)", err, last)
 }
 
-// parseReply reads a reply to the query q. It reports whether the reply is
-// truncated, in which case its records are not read. An error that wraps
-// errMismatch means that the reply answers another query.
+// parseReply reports whether the reply is truncated, in which case its
+// records are not read. An error wrapping errMismatch means the reply
+// answers another query.
 func parseReply(msg []byte, q question) (Answer, bool, error) {
 	r := &reader{msg: msg}
 	head := r.bytes(headerLen)
@@ -311,9 +305,8 @@ func parseReply(msg []byte, q question) (Answer, bool, error) {
 	return answer, false, nil
 }
 
-// reader reads a message from an offset and checks every read against the
-// end of the message. The first failure is kept in err, and every read after
-// it returns a zero value.
+// reader bounds-checks every read. The first failure is kept in err, and
+// every read after it returns a zero value.
 type reader struct {
 	msg []byte
 	off int
@@ -343,10 +336,9 @@ func (r *reader) u16() uint16 { return binary.BigEndian.Uint16(r.bytes(2)) }
 
 func (r *reader) u32() uint32 { return binary.BigEndian.Uint32(r.bytes(4)) }
 
-// name reads a possibly compressed name and returns it in lower case
-// without the final dot. A pointer must point before the start of the run
-// of labels it ends, so every jump goes further back and a loop cannot
-// happen.
+// name returns a possibly compressed name in lower case without the final
+// dot. A pointer must point before the run of labels it ends, so every
+// jump goes further back and a loop cannot happen.
 func (r *reader) name() string {
 	var text strings.Builder
 	off, run, resume, length := r.off, r.off, -1, 0
@@ -394,10 +386,9 @@ func (r *reader) name() string {
 	return ""
 }
 
-// writeLabel writes a label in lower case, with each byte that is not a
-// letter, digit, hyphen or underscore escaped as \DDD (RFC 1035 section
-// 5.1). An escaped dot then cannot split a label, and a name with an escape
-// fails the name check if it is ever asked about.
+// writeLabel writes a label in lower case, escaping other bytes than
+// nameByte allows as \DDD (RFC 1035 section 5.1), so an escaped dot cannot
+// split a label and a name with an escape fails canonical.
 func writeLabel(text *strings.Builder, label []byte) {
 	for _, c := range label {
 		if 'A' <= c && c <= 'Z' {
@@ -411,8 +402,8 @@ func writeLabel(text *strings.Builder, label []byte) {
 	}
 }
 
-// record reads one resource record. known is false for a record of a type
-// or class that the package does not read.
+// record reads one resource record; known is false for a type or class the
+// package does not read.
 func (r *reader) record() (record Record, known bool) {
 	record.Name = r.name()
 	fixed := r.bytes(10)
@@ -422,15 +413,14 @@ func (r *reader) record() (record Record, known bool) {
 	if r.err != nil || binary.BigEndian.Uint16(fixed[2:]) != classIN {
 		return Record{}, false
 	}
-	// The data has its own reader that ends where the data ends, so that a
-	// name in it cannot run on into the next record.
+	// The data's own reader ends with the data, so a name in it cannot run
+	// on into the next record.
 	data := &reader{msg: r.msg[:r.off], off: start}
 	switch record.Type {
 	case TypeCNAME, TypeNS:
 		record.Target = data.name()
 	case TypeA, TypeAAAA:
-		// An A record holds 4 bytes and an AAAA record 16; any other length,
-		// or the other type's, is malformed.
+		// An A record's address in 16 bytes, or the reverse, is malformed.
 		size := map[uint16]int{TypeA: 4, TypeAAAA: 16}[record.Type]
 		if address, ok := netip.AddrFromSlice(data.bytes(r.off - data.off)); data.err == nil && (!ok || address.BitLen() != size*8) {
 			data.fail(errors.New("the address has the wrong length"))
@@ -474,15 +464,12 @@ func notAlphanumeric(c rune) bool {
 	return !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9')
 }
 
-// nameByte reports whether c may appear in a name the package asks about:
-// lower-case letters, digits, hyphens, and underscores for labels such as
-// _acme-challenge.
+// nameByte reports whether c may appear in a name the package asks about;
+// the underscore is for labels such as _acme-challenge.
 func nameByte(c byte) bool {
 	return 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '-' || c == '_'
 }
 
-// canonical returns name in lower case without a final dot, or an error
-// when it is not a name the preflight can ask about.
 func canonical(name string) (string, error) {
 	clean := strings.ToLower(strings.TrimSuffix(name, "."))
 	if clean == "" || len(clean) > 253 {
@@ -512,9 +499,8 @@ func typeName(qtype uint16) string {
 	return fmt.Sprintf("TYPE%d", qtype)
 }
 
-// Resolvers returns the system's name servers from /etc/resolv.conf as
-// host:53, in the file's order, or nil when the file cannot be read or
-// names none.
+// Resolvers returns the name servers in /etc/resolv.conf as host:53, in
+// order, or nil when there are none.
 func Resolvers() []string {
 	return resolversIn(resolvConf)
 }
@@ -537,8 +523,7 @@ func resolversIn(path string) []string {
 	return servers
 }
 
-// ask sends the query to each server in turn and returns the first reply
-// that answers it with NOERROR or NXDOMAIN.
+// ask returns the first server's reply with NOERROR or NXDOMAIN.
 func ask(ctx context.Context, servers []string, name string, qtype uint16) (Answer, error) {
 	if len(servers) == 0 {
 		return Answer{}, errors.New("no DNS servers to ask")
@@ -586,9 +571,8 @@ func follow(records []Record, name string, qtype uint16) ([]Record, string, erro
 	return nil, "", fmt.Errorf("a CNAME chain is longer than %d aliases", maxHops)
 }
 
-// lookup returns the records of qtype at name, following CNAME records as a
-// resolver does. When a reply names an alias without the alias's records,
-// as a server that does not recurse may, the alias is asked about itself.
+// lookup follows CNAME records. When a reply names an alias without its
+// records, as a server that does not recurse may, the alias is asked about.
 func lookup(ctx context.Context, servers []string, name string, qtype uint16) ([]Record, error) {
 	for range maxHops {
 		answer, err := ask(ctx, servers, name, qtype)
@@ -655,9 +639,9 @@ func Addresses(ctx context.Context, servers []string, name string) ([]netip.Addr
 	return addresses, nil
 }
 
-// SOA finds the zone that holds name: it asks for the SOA record at name
-// and then at each parent, until a reply has an SOA record in its answer or
-// its authority section. It returns the record and the zone's apex.
+// SOA returns the SOA record and apex of the zone that holds name, asking
+// at name and then each parent until a reply has one in its answer or
+// authority section.
 func SOA(ctx context.Context, servers []string, name string) (SOARecord, string, error) {
 	name, err := canonical(name)
 	if err != nil {
@@ -673,8 +657,8 @@ func SOA(ctx context.Context, servers []string, name string) (SOARecord, string,
 				return record.SOA, at, nil
 			}
 		}
-		// An authority SOA names the zone that holds the name. One for a zone
-		// that cannot hold it is not believed.
+		// An authority SOA for a zone that cannot hold the name is not
+		// believed.
 		for _, record := range answer.Authority {
 			if record.Type == TypeSOA && (record.Name == at || strings.HasSuffix(at, "."+record.Name)) {
 				return record.SOA, record.Name, nil
@@ -684,10 +668,9 @@ func SOA(ctx context.Context, servers []string, name string) (SOARecord, string,
 	return SOARecord{}, "", fmt.Errorf("no SOA record was found for %s or a parent", name)
 }
 
-// CAA finds the CAA records that apply to name (RFC 8659 section 3): it
-// asks at name and then at each parent, up to and excluding the root, and
-// the first name with records wins. at is that name, or "" when no name has
-// any, which permits every CA.
+// CAA returns the CAA records that apply to name (RFC 8659 section 3): the
+// first of name and its parents, below the root, that has any. at is that
+// name, or "" when none has any, which permits every CA.
 func CAA(ctx context.Context, servers []string, name string) (records []CAARecord, at string, err error) {
 	if name, err = canonical(name); err != nil {
 		return nil, "", err
@@ -711,10 +694,10 @@ func CAA(ctx context.Context, servers []string, name string) (records []CAARecor
 // with any other tag forbids issuance (RFC 8659 section 4.1).
 var knownTags = []string{"issue", "issuewild", "iodef", "contactemail", "contactphone"}
 
-// Permits reports whether CAA records let issuer (a CA's domain, such as
-// letsencrypt.org) issue a certificate for a name that is not a wildcard to
-// the ACME account accountURI, validated by method, such as "dns-01" (RFC
-// 8659 and RFC 8657). When they do not, the text says why in plain words.
+// Permits reports whether CAA records let issuer (such as letsencrypt.org)
+// issue a non-wildcard certificate to the ACME account accountURI,
+// validated by method such as "dns-01" (RFC 8659, RFC 8657), and if not,
+// why in plain words.
 func Permits(records []CAARecord, issuer string, accountURI string, method string) (bool, string) {
 	for _, record := range records {
 		if record.Flags&0x80 != 0 && !slices.Contains(knownTags, record.Tag) {
@@ -763,8 +746,8 @@ func Permits(records []CAARecord, issuer string, accountURI string, method strin
 	return false, "CAA allows no CA to issue"
 }
 
-// restrict checks the parameters of an issue record that names the issuer,
-// and returns why they rule the request out, or "".
+// restrict returns why the parameters of the issuer's issue record rule
+// the request out, or "".
 func restrict(params map[string]string, issuer, accountURI, method string) string {
 	if want, ok := params["accounturi"]; ok {
 		if accountURI == "" {
@@ -780,10 +763,8 @@ func restrict(params map[string]string, issuer, accountURI, method string) strin
 	return ""
 }
 
-// parseIssue reads an issue value (RFC 8659 section 4.2): an optional
-// issuer domain, then parameters as tag=value separated by semicolons. ok
-// is false for a value that does not follow the grammar, which authorizes
-// no CA.
+// parseIssue reads an issue value (RFC 8659 section 4.2). ok is false for
+// a value outside the grammar, which authorizes no CA.
 func parseIssue(value string) (domain string, params map[string]string, ok bool) {
 	domain, rest, _ := strings.Cut(value, ";")
 	if domain = strings.Trim(domain, " \t"); domain != "" && !isDomain(domain) {
@@ -804,8 +785,6 @@ func parseIssue(value string) (domain string, params map[string]string, ok bool)
 	return strings.ToLower(domain), params, true
 }
 
-// isDomain reports whether s is labels of letters, digits and hyphens
-// joined by dots.
 func isDomain(s string) bool {
 	for label := range strings.SplitSeq(s, ".") {
 		if !isWord(label) {
@@ -815,8 +794,6 @@ func isDomain(s string) bool {
 	return true
 }
 
-// isWord reports whether s is letters, digits and hyphens and begins and
-// ends with a letter or digit, as a label and a parameter tag do.
 func isWord(s string) bool {
 	if s == "" || s[0] == '-' || s[len(s)-1] == '-' {
 		return false
@@ -824,7 +801,6 @@ func isWord(s string) bool {
 	return !strings.ContainsFunc(s, func(c rune) bool { return c != '-' && notAlphanumeric(c) })
 }
 
-// quoteList writes names as "a", "b" and "c".
 func quoteList(names []string) string {
 	quoted := make([]string, len(names))
 	for i, name := range names {

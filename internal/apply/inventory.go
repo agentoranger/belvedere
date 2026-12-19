@@ -15,11 +15,10 @@ import (
 const probeFile = "probe.Caddyfile"
 
 // inventory keeps the web server's version and capabilities in the state.
-// Only a package upgrade changes them, and that replaces the program, so the
-// program is asked when its file is not the one that was asked last, not in
-// every run. An answer that did not come is asked for again in the next
-// run, and until then no capability is assumed beyond Caddy 2.11's, which
-// is what every release before the inventory offered.
+// Only a package upgrade, which replaces the program, changes them, so the
+// program is asked only when its file changed. An answer that did not come
+// is asked for again in the next run; until then nothing beyond Caddy
+// 2.11's capabilities is assumed.
 func (st *state) inventory(ctx context.Context, p Paths, tools toolset) {
 	file := ""
 	if info, err := os.Stat(p.Caddy); err == nil {

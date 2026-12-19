@@ -9,30 +9,25 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// auditingPage is the Auditing page, which configures where this
-// installation sends its audit log.
+// auditingPage is the Auditing page, for where the audit log goes.
 type auditingPage struct {
 	audit.Settings
-	// Port is the collector's port as entered, or empty when it is the
-	// default port for the transport.
+	// Port is empty when it is the default for the transport.
 	Port string
 	// trust is for the collector's certificate.
 	trust
-	// Forwarding is the status of log forwarding. Away is the time since
-	// which the collector has accepted no line, in the first site's time
-	// zone, or empty while it accepts lines.
+	// Away is when the collector last stopped accepting lines, empty while
+	// it accepts them.
 	Forwarding audit.Status
 	Away       string
-	// Most is the maximum number of lines queued while the collector is
-	// unreachable.
+	// Most is the most lines queued while the collector is unreachable.
 	Most int
-	// Listing is the status of the visitor log in SharePoint. Held is the
-	// time since which SharePoint has accepted no visit, in the same time
-	// zone, or empty while it accepts visits.
+	// Held is when SharePoint last stopped accepting visits, empty while it
+	// accepts them.
 	Listing audit.Listing
 	Held    string
-	// Columns are the columns the list must have: each column's internal
-	// name in SharePoint, its type as SharePoint names it, and its content.
+	// Columns are the list's required columns: internal name, SharePoint
+	// type, and content.
 	Columns []listColumn
 	// Unread is why the stored settings did not load at startup, until
 	// this page is saved. Nothing is forwarded or written meanwhile.
@@ -56,12 +51,10 @@ func (h *Handler) auditingPage(w http.ResponseWriter, r *http.Request, user stor
 	h.render(w, r, user, h.auditingData(h.audit.Settings()))
 }
 
-// saveAuditing saves where the log is forwarded and where visits are
-// written. Forwarding starts with the next log line, which is the line for
-// this save. Visits are written starting with the next visit.
+// saveAuditing saves where the log is forwarded, starting with this save's
+// own log line, and where visits are written, starting with the next.
 func (h *Handler) saveAuditing(w http.ResponseWriter, r *http.Request, user store.User) {
-	// A list that is new to this installation is looked up in Microsoft 365
-	// before anything is saved.
+	// A new list is looked up in Microsoft 365 before anything is saved.
 	bePatient(w, r)
 	was := h.audit.Settings()
 	settings := audit.Settings{
@@ -87,8 +80,7 @@ func (h *Handler) saveAuditing(w http.ResponseWriter, r *http.Request, user stor
 	h.reply(w, r, user, http.StatusOK, h.auditingData(now), done)
 }
 
-// findList looks up the visitor log's list in Microsoft 365 again and
-// reports the result.
+// findList looks up the visitor log's list in Microsoft 365 again.
 func (h *Handler) findList(w http.ResponseWriter, r *http.Request, user store.User) {
 	bePatient(w, r)
 	web.Note(r.Context(), slog.String("auditing", "find the list"))

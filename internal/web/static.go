@@ -9,8 +9,7 @@ import (
 // StaticPattern is the pattern of the embedded files.
 const StaticPattern = "GET /static/{version}/{file}"
 
-// StaticPath returns the path under which a page links the embedded files
-// of a build.
+// StaticPath returns the path a page links a build's embedded files under.
 func StaticPath(version string) string {
 	return "/static/" + version
 }
@@ -21,9 +20,7 @@ func StaticPath(version string) string {
 func Static(version string, files fs.FS) http.Handler {
 	server := http.FileServerFS(files)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// A name that contains a slash (which an encoded slash produces) is
-		// not a file in this folder, and the file server would respond to
-		// it with a directory listing.
+		// A slash (from an encoded one) would get a directory listing.
 		if r.PathValue("version") != version || strings.Contains(r.PathValue("file"), "/") {
 			http.NotFound(w, r)
 			return

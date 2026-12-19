@@ -1,8 +1,6 @@
-/* The kiosk page and its attention page. Written for current Chrome on the
-   managed tablet. */
+/* The kiosk and attention pages, for current Chrome on the managed tablet. */
 
-/* The colors and the corner radii come from the theme: its rules are
-   prepended to this file when it is served. */
+/* Colors and corners come from the theme's rules, prepended when served. */
 :root {
   --radius: calc(var(--corner) * 1.2);
   --tap: 2.75rem;
@@ -38,9 +36,8 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
-/* A tablet in landscape, with the page in a browser tab, has a viewport
-   about 620 pixels high. Every screen except the agreement and a long list
-   of names fits in that height, with nothing to scroll. */
+/* A landscape tablet's browser tab is about 620 pixels high. Every screen but
+   the agreement and a long list of names fits without scrolling. */
 main {
   display: grid;
   min-block-size: 0;
@@ -81,8 +78,8 @@ small,
   color: var(--muted);
 }
 
-/* An icon is drawn in the color of the text beside it, and its second
-   color is the accent. On an accent background the accent would not show. */
+/* An icon takes its text's color, with the accent second, which would not
+   show on an accent background. */
 .icon {
   flex: none;
   inline-size: 1.5em;
@@ -138,8 +135,7 @@ button {
   gap: 1rem;
 }
 
-/* The logo is the file the Administrator uploaded, shown as it is: no
-   styling of the look is applied to it. */
+/* The uploaded logo is shown as it is, untouched by the look. */
 .logo {
   display: block;
   inline-size: auto;
@@ -149,9 +145,8 @@ button {
   object-fit: contain;
 }
 
-/* A background image sits behind every screen, and each screen is then a
-   card on it, so that the text is read on the surface its colors were chosen
-   for. */
+/* Over a background image each screen is a card, so text sits on the
+   surface its colors were chosen for. */
 .backdrop {
   position: fixed;
   inset: 0;
@@ -161,16 +156,14 @@ button {
   object-fit: cover;
 }
 
-/* The backdrop is transparent unless the look's data sets a color. That rule
-   is prepended to this file, and this zero-specificity default yields to
-   it. */
+/* Transparent unless the look's prepended rule sets a color, to which this
+   zero-specificity default yields. */
 :where(:root) {
   --backdrop: transparent;
 }
 
 .backed {
-  /* A solid background color is part of the look's data, like its
-     palettes. */
+  /* A solid background color comes from the look's data. */
   background: var(--backdrop);
 
   /* A card has its own edge, so it needs less margin from the window. */
@@ -238,9 +231,8 @@ form {
   padding: 0.25rem;
 }
 
-/* The guest's form has two columns where the screen is wide enough, and one
-   where it is not. Anything that is not a single field spans the full
-   width. */
+/* Two columns where wide enough, else one; anything but a single field spans
+   the full width. */
 #about form {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
@@ -279,10 +271,9 @@ input:not([type="radio"]) {
   }
 }
 
-/* A screen's title, with the alternative to the screen's form beside it:
-   I am expected, after a one-line explanation of it. The title is aligned
-   with the edge of the fields, which are inset because the form keeps room
-   for the focus ring of the field that has the keyboard. */
+/* A screen's title with the alternative to its form (I am expected) beside
+   it. The title aligns with the fields, inset to leave room for the focus
+   ring. */
 header {
   display: flex;
   flex-wrap: wrap;
@@ -308,10 +299,8 @@ header {
   }
 }
 
-/* The question and its two answers are on one line. A legend is laid out
-   together with the content after it only when it floats. Otherwise it is
-   drawn into the fieldset's top border, and the answers would sit below
-   it. */
+/* The question and its answers share a line: only a floated legend is laid
+   out with what follows; otherwise it sits in the fieldset's top border. */
 fieldset {
   display: flex;
   flex-wrap: wrap;
@@ -373,8 +362,7 @@ legend {
     margin-block-end: 0.75em;
   }
 
-  /* The marker at the end of the text: I agree is enabled once it has been
-     on screen. */
+  /* I agree is enabled once this marker has been on screen. */
   & #nda-end {
     display: block;
     block-size: 1px;
@@ -424,13 +412,11 @@ legend {
   border-radius: var(--radius);
   background: var(--surface);
   text-align: center;
-  /* The notice covers the bottom of the screen, where the buttons are, so a
-     tap passes through it to whatever is underneath. */
+  /* The notice covers the buttons, so a tap passes through it. */
   pointer-events: none;
 }
 
-/* The site's code sits in the corner of the window, outside the screens,
-   and takes no height from them. */
+/* The site's code sits in the window's corner, taking no height. */
 footer {
   position: fixed;
   inset-block-end: 0;
@@ -441,10 +427,8 @@ footer {
   pointer-events: none;
 }
 
-/* The page that enrolls a tablet uses the application's own branding: its
-   logo, shown as it was drawn; its colors, which the theme sets for a page
-   that contains .door; and one field for the code, in characters that are
-   easy to tell apart. */
+/* The enrollment page has the application's branding (the theme colors a
+   page with .door) and one code field in easily told-apart characters. */
 .door section {
   inline-size: min(100%, 26rem);
   text-align: center;
@@ -466,8 +450,7 @@ input[name="code"] {
   text-transform: uppercase;
 }
 
-/* Screens change with a short fade. The script starts no transition when
-   the device prefers reduced motion. */
+/* Screens fade; the script skips it when reduced motion is preferred. */
 ::view-transition-old(root),
 ::view-transition-new(root) {
   animation-duration: 160ms;

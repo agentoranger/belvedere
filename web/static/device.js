@@ -1,21 +1,15 @@
-// The tablet's key. A tablet's enrollment is stored in a cookie, and a browser
-// can lose that cookie by itself. So the browser also holds a key pair whose
-// private key no script can export, including this one, and the kiosk's row
-// stores the public key. A valid signature gets the tablet a new cookie.
-//
-// This module is the script of the page that a device gets before it is
-// enrolled. A browser that holds a key pair uses it to request the cookie.
-// A browser that holds none generates a pair, and the enrollment form sends
-// the public key along with the enrollment code.
+// The enrollment page's script. A browser can lose its enrollment cookie, so
+// it also holds a key pair whose private key no script can export; the kiosk's
+// row stores the public key, and a valid signature gets a new cookie. A browser
+// without a pair makes one, and the form sends the public key with the code.
 
 const PATIENCE = 10_000; // request timeout
 const AGAIN = 60_000; // interval between attempts to recover the cookie
 
 const form = document.querySelector('form');
 
-// Runs one request against the IndexedDB store that holds the key pair.
-// IndexedDB stores a key object as it is. Storage that holds only text could
-// store only a key that can be exported.
+// Runs one request on the IndexedDB store of the key pair. Only IndexedDB
+// keeps a non-exportable key object; text storage would need an exportable one.
 function kept(mode, ask) {
   return new Promise((resolve, reject) => {
     const open = indexedDB.open('device', 1);
@@ -43,12 +37,10 @@ function again(seen = '') {
   return true;
 }
 
-// Signs the page's challenge and requests the cookie, which brings up the
-// kiosk page. Returns whether the key pair still belongs to a kiosk. A pair
-// that does not (the tablet was revoked, or the record was reset) is replaced
-// by a new one. Any other failure is retried, at most once per page load and
-// once per minute. The minute is counted in both directions, so a clock that
-// was set back since the last attempt does not hold the next one off.
+// Signs the challenge and requests the cookie. Returns whether the pair still
+// belongs to a kiosk (404 after a revoke or reset: the caller replaces it).
+// Other failures retry at most once per load and per minute, counted both
+// ways so a clock set back does not hold the next attempt off.
 async function recover(pair) {
   if (Math.abs(Date.now() - sessionStorage.getItem('asked')) < AGAIN) return again();
   sessionStorage.setItem('asked', Date.now());
@@ -73,6 +65,5 @@ try {
   }
   form.elements.key.value = btoa(String.fromCharCode(...(await publicKey(pair))));
 } catch {
-  // A browser that lacks support for the key pair is not an error: it relies
-  // on the cookie alone.
+  // A browser that cannot keep a key pair relies on the cookie alone.
 }

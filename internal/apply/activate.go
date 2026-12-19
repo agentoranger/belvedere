@@ -19,21 +19,19 @@ import (
 	"github.com/agentoranger/belvedere/internal/system"
 )
 
-// Every change to the web server takes one path, whatever asked for it: the
-// choices on the Web server page, a certificate an Administrator installed,
-// or one the ACME client renewed. The new files are staged and validated by
-// Caddy before anything in force is touched; the files in force are copied
-// to the journal; the new ones are put in place, Caddy is restarted, and a
-// connection proves that it serves them. Then the change is kept, or the
-// journal's files are restored.
+// Every change to the web server takes one path: the Web server page's
+// choices, a certificate an Administrator installed, or one the ACME client
+// renewed. The new files are staged and validated by Caddy before anything in
+// force is touched; the files in force are copied to the journal; the new
+// ones are put in place, Caddy is restarted, and a connection proves that it
+// serves them. Then the change is kept, or the journal's files are restored.
 //
-// The journal is one folder, readable by root only, that holds the files as
+// The journal is one folder, readable by root only, holding the files as
 // they were before the change. A run that finds it without a deadline was
-// interrupted between those steps, and restores them. A change that can
-// shut a browser out keeps its journal with a deadline: it is kept once a
-// browser confirms it over a new connection, and undone at the first run
-// after the deadline, without the browser. Locally, deleting the request
-// file is the way back to the defaults (docs/DESIGN.md).
+// interrupted and restores them. A change that can shut a browser out keeps
+// its journal with a deadline: kept once a browser confirms it over a new
+// connection, undone at the first run after the deadline. Locally, deleting
+// the request file is the way back to the defaults (docs/DESIGN.md).
 const (
 	stageDir    = "stage"
 	journalDir  = "journal"
@@ -196,12 +194,11 @@ func (st *state) settle(ctx context.Context, p Paths, tools toolset, request sys
 	}
 }
 
-// apply makes one change through the path described above, and returns the
-// reason it was not made, worded for the page. bundle is a certificate to
-// install, or nil. unattended reports a change that no browser asked for and
-// none waits to confirm: the defaults for a request file that was removed,
-// and a certificate the ACME client renewed, which waits until no change is
-// pending.
+// apply makes one change along that path and returns why it was not made,
+// worded for the page. bundle is a certificate to install, or nil.
+// unattended reports a change no browser asked for or waits to confirm: the
+// defaults for a removed request file, and a certificate the ACME client
+// renewed, which waits until no change is pending.
 func (st *state) apply(ctx context.Context, p Paths, tools toolset, choices system.Web, bundle *certs.Bundle, unattended bool, serial int64, now time.Time) string {
 	config := filepath.Join(p.Web, configFile)
 	wanted := choices.Caddyfile()
@@ -210,8 +207,8 @@ func (st *state) apply(ctx context.Context, p Paths, tools toolset, choices syst
 	if string(live) == wanted && string(have) == options(p) && bundle == nil {
 		return ""
 	}
-	// An installation with the default choices already runs this text, as
-	// the file shipped with its release, so there is no reason to restart.
+	// An installation on the defaults already runs this text, shipped with
+	// its release: no restart.
 	if live == nil && bundle == nil && wanted == system.Defaults().Web.Caddyfile() {
 		return ""
 	}

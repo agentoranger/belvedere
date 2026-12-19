@@ -21,27 +21,23 @@ import (
 // factor.
 const issuer = brand.Name
 
-// accountPage is the user's own Account page: the password of a local
-// account, and the second factor of any account that signs in with a
-// password.
+// accountPage is the user's own Account page: a local account's password,
+// and the second factor of any account that signs in with a password.
 type accountPage struct {
-	// Subject is the account's sign-in name, under which a password
-	// manager saves a new password.
+	// Subject is the sign-in name, under which a password manager saves a
+	// new password.
 	Subject string
-	// Local accounts set their password here. Held marks an account that
-	// must set it before any other page opens.
+	// Held marks a local account that must set its password before any
+	// other page opens.
 	Local bool
 	Held  bool
-	// Password is true when the account signs in with a password, and so
-	// can set up a second factor here.
+	// Password means the account can set up a second factor here.
 	Password bool
-	// Required is true when an Administrator requires a second factor and
-	// this account has not set one up yet. No other page opens until it
-	// does.
+	// Required means a second factor is required and not yet set up; no
+	// other page opens until it is.
 	Required bool
-	// Factor reports whether the second factor is enabled. While it is
-	// disabled, the page offers a new key, as text and as a QR code of
-	// QRSize modules per side whose dark modules are the SVG path QR.
+	// While Factor is off, the page offers a new key as text and as a QR
+	// code of QRSize modules per side, drawn by the SVG path QR.
 	Factor bool
 	Key    string
 	QRSize int
@@ -50,8 +46,8 @@ type accountPage struct {
 	MinPass int
 }
 
-// qrPath encodes text as a QR code: an SVG path with one square per dark
-// module, surrounded by a quiet zone of four modules.
+// qrPath encodes text as an SVG path with one square per dark module,
+// inside a quiet zone of four modules.
 func qrPath(text string) (size int, path string, err error) {
 	code, err := qr.Encode(text, qr.M)
 	if err != nil {
@@ -69,9 +65,8 @@ func qrPath(text string) (size int, path string, err error) {
 	return code.Size + 2*quiet, b.String(), nil
 }
 
-// accountData builds the Account page for a user. When the second factor
-// is disabled, the page includes a key to enable it with: key if the form
-// sent one back, otherwise a new key.
+// accountData builds the Account page. While the second factor is off it
+// offers key, which the form sent back, or a new one.
 func (h *Handler) accountData(user store.User, key []byte) (accountPage, error) {
 	page := accountPage{
 		Subject: user.Subject, Local: user.Source == store.SourceLocal, Held: user.MustChange,
@@ -100,10 +95,9 @@ func (h *Handler) account(w http.ResponseWriter, r *http.Request, user store.Use
 }
 
 // confirm checks that the person submitting a form is the account's owner,
-// and not someone at a desk where a session was left open. A local account
-// submits its password. A directory account submits its sign-in name and
-// password, which must belong to the same account. confirm returns the
-// problem, if any, as text for the page.
+// not someone at a session left open: a local account's password, or a
+// directory account's name and password, which must be this account's. It
+// returns the problem, if any, for the page.
 func (h *Handler) confirm(r *http.Request, user store.User) (string, error) {
 	password := r.PostFormValue("current")
 	if user.Source == store.SourceLocal {
@@ -129,8 +123,8 @@ func (h *Handler) confirm(r *http.Request, user store.User) (string, error) {
 	return "", nil
 }
 
-// changeAccount handles the Account page's three forms: change the
-// password, enable the second factor, disable the second factor.
+// changeAccount handles the Account page's three forms: the password, and
+// enabling or disabling the second factor.
 func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user store.User) {
 	ctx := r.Context()
 	action := r.PostFormValue("action")
@@ -140,16 +134,14 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 		problem, done string
 		err           error
 	)
-	// Each check of the current password or of a verification code counts
-	// against the account's rate limit, which is the same as for sign-in,
-	// so someone using a session that was left open does not get unlimited
-	// guesses. A request rejected before any check does not count.
+	// Each password or code check counts against the account's rate limit,
+	// the same as for sign-in, so a session left open does not give
+	// unlimited guesses. A request rejected before any check does not count.
 	allowed := func() bool { return h.byAccount.Allow(strconv.FormatInt(user.ID, 10), h.now()) }
 	switch {
 	case action == "password" && user.Source == store.SourceLocal:
 		password := r.PostFormValue("new")
-		// The new password is validated first, so that a mistake in it does
-		// not use up an attempt.
+		// Validate first, so that a mistake does not use up an attempt.
 		switch weak := auth.Acceptable(password); {
 		case password != r.PostFormValue("again"):
 			problem = "The new passwords do not match."
@@ -169,10 +161,9 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 			}
 			done = "Successfully changed the password. All other sessions were signed out."
 		}
-	// An account that must still change its password is not offered a
-	// second factor, so it cannot enable one either. Enabling one requires
-	// the account's password. Otherwise anyone at a session that was left
-	// open could enroll their own phone and lock the owner out.
+	// An account that owes a password change cannot enable a second
+	// factor. Enabling one requires the password, or anyone at a session
+	// left open could enroll their own phone and lock the owner out.
 	case action == "factor-on" && !user.MustChange && user.SignsInWithAPassword() && len(user.TOTPKey) == 0:
 		var step int64
 		var ok bool
@@ -211,8 +202,7 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 	if problem == "" {
 		h.raiseDefaultPassword(r)
 	}
-	// The page shows the account as it is after the change, with the same
-	// sign-in method as before.
+	// Show the account as changed, with the same sign-in method.
 	account, err := h.store.User(ctx, user.ID)
 	if err != nil {
 		h.fail(w, r, user, err)
@@ -231,9 +221,8 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 	h.respond(w, r, account, code, page, said)
 }
 
-// raiseDefaultPassword updates the default_password alert to match the
-// current users. The scheduler does the same every minute; this call makes
-// the banner correct on the very next page.
+// raiseDefaultPassword updates the default_password alert now, so the
+// banner is right on the next page rather than at the scheduler's minute.
 func (h *Handler) raiseDefaultPassword(r *http.Request) {
 	given, err := h.store.GivenPasswords(r.Context())
 	if err != nil {

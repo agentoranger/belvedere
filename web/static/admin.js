@@ -1,8 +1,6 @@
-// The single script of the staff pages. Every page works fully without it,
-// and the server renders only full pages: it responds to a POST with a full
-// page. The script updates the current page in place to match the response,
-// so that nothing moves that did not change. Other behavior is enabled per
-// element by attribute:
+// The staff pages' script. Every page works without it; the server answers a
+// POST with a full page, which the script applies in place so nothing that did
+// not change moves. Other behavior is per element, by attribute:
 //
 //   data-live="5"    the element is polled every five seconds
 //   data-tail        its text only grows: new text is appended at the end
@@ -17,14 +15,13 @@ document.documentElement.classList.add('scripted');
 const live = () => document.querySelectorAll('[data-live][id]');
 const dialog = () => document.querySelector('dialog');
 const read = async (answer) => new DOMParser().parseFromString(await answer.text(), 'text/html');
-// A page of this release names this script. Any other answer is for the browser
-// to load: the web server's own error, or a page of the release that follows.
+// A page of this release names this script. Any other answer (the web server's
+// error, a page of the next release) is for the browser to load.
 const ours = (page) => page.querySelector(`script[src="${new URL(import.meta.url).pathname}"]`);
 
-// The forms with typed input that was not submitted. A form marked data-guard
-// is not left without confirmation: not by a link, not by closing the window,
-// and not by submitting another form. In the last case the script leaves the
-// submission to the browser, which asks for the confirmation.
+// The forms with unsubmitted input. A data-guard form is not left without
+// confirmation, by a link, closing the window, or submitting another form (the
+// script leaves that submission to the browser, which asks).
 const touched = new WeakSet();
 const unsent = (but) =>
   [...document.forms].some((form) => form !== but && touched.has(form) && 'guard' in form.dataset);
@@ -33,12 +30,10 @@ document.addEventListener('input', (event) => event.target.form && touched.add(e
 document.addEventListener('change', ({ target }) =>
   target.form?.hasAttribute('data-now') && target.form.requestSubmit());
 
-// renew updates an element to match the server's version and leaves alone
-// everything that already matches: a box keeps its scroll position, a button
-// keeps the focus, and a form keeps what was typed into it. Matching children
-// at the start and the end stay. Between them, if both sides have the same
-// number of children, each is renewed one for one; otherwise they are
-// replaced. A form that was typed into and differs is replaced whole.
+// renew updates an element to the server's version, leaving what matches, so
+// scroll, focus and typed input survive. Matching children at both ends stay;
+// between them, equal counts are renewed one for one, else replaced. A typed-in
+// form that differs is replaced whole.
 function renew(old, now) {
   if (!now) return old.remove();
   if (old.isEqualNode(now)) return;
@@ -62,8 +57,8 @@ function renew(old, now) {
   for (const node of gone) node.remove();
 }
 
-// Text that only grows sits in a box laid out from its end, which keeps the
-// newest line in view by itself. A reader who scrolled back keeps their place.
+// Growing text sits in a box laid out from its end, keeping the newest line in
+// view; a reader who scrolled back keeps their place.
 function grow(old, has) {
   const box = old.parentElement;
   const place = box.scrollTop && box.scrollHeight + box.scrollTop;
@@ -72,11 +67,9 @@ function grow(old, has) {
   if (place) box.scrollTop = place - box.scrollHeight;
 }
 
-// show replaces the page with another. A new stylesheet is inserted after the
-// one it replaces, and the old one is removed once the new one has loaded, so
-// the page is never unstyled. The notice about the last action stays the
-// element it is, which a screen reader watches, and its time on the page
-// starts again, so that it is shown for its full duration.
+// show replaces the page. The old stylesheet goes once the new one loads, so
+// the page is never unstyled. The action notice stays the same element, which
+// a screen reader watches, and its animation restarts for its full duration.
 function show(fresh) {
   const had = [...document.querySelectorAll('link[rel=stylesheet]')].at(-1);
   const has = fresh.querySelector('link[rel=stylesheet]');
@@ -87,11 +80,9 @@ function show(fresh) {
   follow();
 }
 
-// The live elements are polled by requesting the whole page at its URL: the
-// server has no other way to return part of a page. Each element is renewed
-// from a copy, because renew moves the nodes it uses. An element that is no
-// longer in the response is removed from this page. Once no live element is
-// left, the whole page is renewed from the response.
+// Live elements are polled by fetching the whole page (no route returns part
+// of one), each renewed from a copy since renew moves nodes. One missing from
+// the response is removed; with none left, the whole page is renewed.
 let due;
 
 function follow() {
@@ -107,8 +98,7 @@ async function look(mine = due) {
   const response = await fetch(location.href, fresh10s).catch(() => null);
   const fresh = response && (await read(response).catch(() => null));
   if (mine !== due) return; // a POST completed meanwhile, and its page wins
-  // No response, or a 5xx from a restarting server: poll again. Any other
-  // error status: stop polling.
+  // No response or a 5xx (a restart): poll again. Another error: stop.
   if (!fresh || !response.ok) return (!fresh || response.status >= 500) && follow();
   // Signed out, or not a page of this release: the browser loads it.
   if (response.redirected || !ours(fresh)) return location.replace(response.url);
@@ -118,9 +108,8 @@ async function look(mine = due) {
 
 follow();
 
-// A POST form is submitted from here as the browser would submit it, and the
-// response is shown in place. A field's name can shadow a property of the
-// form, so the form's attributes are read instead.
+// A POST form is submitted as the browser would, and the response shown in
+// place. A field's name can shadow a form property, so attributes are read.
 document.addEventListener('submit', async (event) => {
   const form = event.target;
   if (form.getAttribute('method') !== 'post' || unsent(form)) return;
@@ -139,15 +128,14 @@ document.addEventListener('submit', async (event) => {
     touched.delete(form);
     show(fresh);
   } catch {
-    // No response, or none to show in place: reload the page to show the current state.
+    // Nothing to show in place: reload to show the current state.
     form.removeAttribute('aria-busy');
     location.reload();
   }
 });
 
-// A button whose action cannot be undone asks for confirmation first, in the
-// layout's single dialog. Cancel is the first button there, because Enter and
-// Escape select it.
+// A data-confirm button asks first, in the layout's dialog, whose first button
+// is Cancel because Enter and Escape select it.
 document.addEventListener('click', async (event) => {
   const button = event.target.closest?.('[data-confirm], [data-copy]');
   if (button?.dataset.confirm && button.form.checkValidity()) {

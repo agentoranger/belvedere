@@ -14,13 +14,11 @@ const (
 	everRetention = "retention"
 )
 
-// ever reports whether the named value was ever set: whether the seeded
-// list, whose names are separated by spaces, holds the name.
+// ever reports whether the named value was ever set.
 func (c *Current) ever(name string) bool {
 	return slices.Contains(strings.Fields(c.seeded), name)
 }
 
-// everSet returns the seeded list with the given names added to it.
 func (c *Current) everSet(names ...string) string {
 	seeded := c.seeded
 	for _, name := range names {
@@ -31,12 +29,10 @@ func (c *Current) everSet(names ...string) string {
 	return seeded
 }
 
-// Seed reads VISITOR_BASE_URL, VISITOR_SITES and VISITOR_RETENTION_DAYS from
-// the optional provisioning settings file. Each value is applied only if its
-// setting has never been set: an installation with such a file starts
-// configured, and a value cleared later is not restored at the next start.
-// Seed returns the values it applied and an error for each value it could
-// not apply. Those errors do not stop the start.
+// Seed applies VISITOR_BASE_URL, VISITOR_SITES and VISITOR_RETENTION_DAYS
+// from the optional provisioning settings file, each only if its setting
+// was never set, so a value cleared later is not restored at the next
+// start. It returns what it applied, and errors that do not stop the start.
 func (l *Live) Seed(ctx context.Context, getenv func(string) string) (took []string, errs []error) {
 	c := l.Get()
 	if raw := strings.TrimSpace(getenv("VISITOR_SITES")); raw != "" && len(c.Sites) == 0 && !c.ever(everSites) {
@@ -49,10 +45,9 @@ func (l *Live) Seed(ctx context.Context, getenv func(string) string) (took []str
 			took = append(took, "site "+code)
 		}
 	}
-	// One write stores what the file gives and the seeded list, so a value
-	// joins the list in the write that sets it. Whatever is set at a start
-	// joins it too: the sites, and an address or a retention period from a
-	// database whose release listed them only at a start.
+	// One write stores the file's values and the seeded list, so a value
+	// joins the list in the write that sets it. Whatever is already set
+	// joins it too.
 	c = l.Get()
 	sites := len(took)
 	change := map[string]string{}

@@ -18,21 +18,17 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// The pages for the service's environment: the web server, its
-// certificate, the update run and the database file. The first three send
-// a change request to the job that runs as root (the root job) and show
-// its response (internal/system). Nothing here changes the container
-// itself.
+// The pages for the web server, its certificate, the update run and the
+// database file. The first three send a change request to the job that runs
+// as root (the root job, internal/system) and show its response.
 
-// certificatePath is the route to which a certificate is uploaded.
-// maxCertificate is its body limit: a few files of a few kilobytes each.
+// maxCertificate is the upload limit: a few files of a few kilobytes each.
 const (
 	certificatePath = "/admin/certificate"
 	maxCertificate  = 1 << 20
 )
 
-// hostOf returns the host name or address a request was sent to, without
-// the port.
+// hostOf returns the host a request was sent to, without the port.
 func hostOf(r *http.Request) string {
 	if host, _, err := net.SplitHostPort(r.Host); err == nil {
 		return strings.ToLower(host)
@@ -40,8 +36,8 @@ func hostOf(r *http.Request) string {
 	return strings.ToLower(r.Host)
 }
 
-// answer is the root job's response, as shown on the three pages that send
-// it requests.
+// answer is the root job's response, as the pages that send it requests
+// show it.
 type answer struct {
 	// Never marks an installation where the root job has not run yet.
 	Never bool
@@ -69,9 +65,8 @@ func (h *Handler) answer(state system.State) answer {
 	return a
 }
 
-// reload has the page reload every two seconds while a change waits for
-// the root job. The page does not mention the wait, because the notice of
-// the action that requested the change already did.
+// reload refreshes the page every two seconds while a change waits for the
+// root job. The action's notice already mentioned the wait.
 func (a answer) reload() int {
 	if a.Waiting {
 		return 2
@@ -79,8 +74,7 @@ func (a answer) reload() int {
 	return 0
 }
 
-// choice is one value of a fixed list, whether it is selected, and whether
-// it is unavailable.
+// choice is one value of a fixed list; Off marks it unavailable.
 type choice struct {
 	system.Option
 	On, Off bool
@@ -104,9 +98,8 @@ type webPage struct {
 	Compress []choice
 	// Headers and Idles are the timeout choices.
 	Headers, Idles []seconds
-	// Names holds the host names, one per line.
-	Names string
-	// Here is the host name this request was sent to.
+	// Names holds the host names, one per line; Here is this request's.
+	Names  string
 	Here   string
 	Answer answer
 	// Caps is what the root job found the installed web server can do.
@@ -126,7 +119,6 @@ type webPage struct {
 	Key string
 }
 
-// seconds is one choice of a timeout.
 type seconds struct {
 	Value int
 	Label string
@@ -150,8 +142,7 @@ type verified struct {
 	When string
 }
 
-// webData builds the page for the settings w, which are the stored ones or
-// the ones a form sent.
+// webData builds the page for the stored settings or the ones a form sent.
 func (h *Handler) webData(r *http.Request, state system.State, w system.Web) webPage {
 	reported := state.Status.Web
 	caps := reported.Capabilities.Assumed()
@@ -163,8 +154,8 @@ func (h *Handler) webData(r *http.Request, state system.State, w system.Web) web
 		Names:   strings.Join(w.Names, "\n"), Here: hostOf(r), Answer: h.answer(state),
 		Caps: reported.Capabilities, Unavailable: reported.Capabilities.FIPSReady(), Validated: reported.Capabilities.Certificate(),
 	}
-	// A group or suite the installed web server rejects is shown, so the
-	// page says what is missing, and cannot be selected.
+	// A group or suite the web server rejects is shown, so the page says
+	// what is missing, but cannot be selected.
 	for i := range page.Groups {
 		page.Groups[i].Off = !slices.Contains(caps.Groups, page.Groups[i].Value)
 	}
@@ -202,8 +193,8 @@ func (h *Handler) webPage(w http.ResponseWriter, r *http.Request, user store.Use
 }
 
 // saveWeb saves the Web Server page, restores its defaults, or previews the
-// policy its choices put in force. All three go through the checks the root
-// job makes again before it writes anything (system.Web.Resolve).
+// resulting policy, all through the checks the root job repeats before it
+// writes anything (system.Web.Resolve).
 func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.User) {
 	wanted := system.Web{
 		TLS12: r.PostFormValue("tls") == "1.2", HTTP3: ticked(r, "http3"), Restrict: ticked(r, "restrict"),
@@ -232,8 +223,7 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 		return
 	}
 	// The list is accepted only from a browser that opened this page under
-	// one of its names, so that an Administrator cannot lock themselves
-	// out.
+	// a listed name, so that an Administrator cannot lock themselves out.
 	if clean.Restrict && !slices.Contains(clean.Names, hostOf(r)) {
 		h.reject(w, r, user, submitted(), "Failed to save the settings: this page was opened as "+hostOf(r)+", which is not a listed hostname. Add "+
 			hostOf(r)+" to the list, or open this page under a listed hostname.")
@@ -263,8 +253,8 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 	h.reply(w, r, user, http.StatusOK, h.webData(r, h.system.Look(), clean), said)
 }
 
-// timeout reads a timeout's seconds from a form: a missing field is the
-// default, and anything else that is not a number is -1, which no list holds.
+// timeout reads seconds from a form: a missing field is the default (0),
+// and anything else that is not a number is -1, which no list holds.
 func timeout(r *http.Request, name string) int {
 	if r.PostFormValue(name) == "" {
 		return 0
@@ -273,9 +263,8 @@ func timeout(r *http.Request, name string) int {
 }
 
 // confirmWeb records that this browser reached the web server after a
-// change that waits for confirmation. The root job restarted the web server
-// for the change, which closed every connection made before it, so this
-// request arrived over a connection made under the new settings.
+// change that waits for confirmation. The restart closed every older
+// connection, so this request came over one made under the new settings.
 func (h *Handler) confirmWeb(w http.ResponseWriter, r *http.Request, user store.User) {
 	state := h.system.Look()
 	page := func() content { return h.webData(r, h.system.Look(), state.Request.Web) }
@@ -294,21 +283,17 @@ func (h *Handler) confirmWeb(w http.ResponseWriter, r *http.Request, user store.
 // The TLS Certificate page.
 
 type certificatePage struct {
-	// Served is the web server's certificate, once the root job has
-	// reported it.
+	// Served is nil until the root job reports the certificate.
 	Served *certs.Info
-	// Until is its expiry date and Days the number of days left. From is
-	// its start date, for a certificate that is not yet valid.
+	// From is set only for a certificate that is not yet valid.
 	From, Until string
 	Days        int
-	// Covered reports whether it covers the host name this request was
-	// sent to.
+	// Covered reports whether it covers Here, the host of this request.
 	Covered bool
 	Here    string
 	// Pending is a signing request (CSR) that waits for the CA's response.
 	Pending string
-	// Names is the initial value of the two forms that create a
-	// certificate.
+	// Names prefills the two forms that create a certificate.
 	Names        string
 	Organization string
 	Answer       answer
@@ -346,13 +331,12 @@ func (h *Handler) certificatePage(w http.ResponseWriter, r *http.Request, user s
 	h.render(w, r, user, h.certificateData(r))
 }
 
-// maxCertificateFiles is the maximum number of files in one upload: a
-// certificate, its key, and a chain in a few pieces.
+// maxCertificateFiles allows a certificate, its key, and a chain in a few
+// pieces.
 const maxCertificateFiles = 8
 
-// offer passes a certificate that passed its checks to the root job, and
-// reports whether it succeeded. The checks' notes are included in the
-// response.
+// offer passes a checked certificate to the root job, with the checks'
+// notes in the response, and reports whether it succeeded.
 func (h *Handler) offer(w http.ResponseWriter, r *http.Request, user store.User, bundle *certs.Bundle, notes []string, what string) bool {
 	if h.unsaved(w, r, user, h.system.Offer(bundle), func() content { return h.certificateData(r) }) {
 		return false
@@ -363,9 +347,8 @@ func (h *Handler) offer(w http.ResponseWriter, r *http.Request, user store.User,
 	return true
 }
 
-// uploadCertificate accepts a certificate in any of the supported file
-// formats: PEM, DER or PKCS #12. The key is included, except for a
-// certificate issued for a signing request that this installation made.
+// uploadCertificate accepts PEM, DER or PKCS #12. The key is included,
+// except for a certificate issued for this installation's own CSR.
 func (h *Handler) uploadCertificate(w http.ResponseWriter, r *http.Request, user store.User) {
 	refuse := func(code int, problem string) {
 		h.respond(w, r, user, code, h.certificateData(r), problem)
@@ -430,7 +413,6 @@ func (h *Handler) uploadCertificate(w http.ResponseWriter, r *http.Request, user
 	}
 }
 
-// names returns the host names in a form's textarea.
 func names(r *http.Request) []string {
 	return strings.FieldsFunc(r.PostFormValue("names"), func(c rune) bool { return c == ',' || c == ';' || c == ' ' || c == '\n' || c == '\r' || c == '\t' })
 }
@@ -443,8 +425,8 @@ func (h *Handler) selfSign(w http.ResponseWriter, r *http.Request, user store.Us
 	h.offer(w, r, user, bundle, nil, "Successfully generated a self-signed certificate.")
 }
 
-// requestCertificate generates a private key, which stays on this server,
-// and a signing request (CSR) for a CA to sign.
+// requestCertificate generates a CSR for a CA to sign; its private key stays
+// on this server.
 func (h *Handler) requestCertificate(w http.ResponseWriter, r *http.Request, user store.User) {
 	kind := certs.KeyECDSA
 	if r.PostFormValue("key") == certs.KeyRSA {
@@ -470,8 +452,7 @@ func (h *Handler) dropRequest(w http.ResponseWriter, r *http.Request, user store
 	h.reply(w, r, user, http.StatusOK, h.certificateData(r), "Successfully discarded the CSR and its private key.")
 }
 
-// downloadRequest serves the signing request as a file, for a CA's form
-// that accepts a file.
+// downloadRequest serves the CSR as a file, for a CA's upload form.
 func (h *Handler) downloadRequest(w http.ResponseWriter, r *http.Request, user store.User) {
 	request, _, ok := h.system.Pending()
 	if !ok {
@@ -491,32 +472,26 @@ type updatesPage struct {
 	Days    []choice
 	Hours   []numberChoice
 	Delays  []numberChoice
-	// Next is the time the schedule next starts a run, Later the maximum
-	// random delay added to it, and Zone the time zone of both.
+	// Next is the next scheduled run, Later the maximum random delay added
+	// to it, and Zone the time zone of both.
 	Next, Later, Zone string
-	// Started is the time a run was last started, by the schedule or from
-	// this page.
-	Started string
-	// Tag is the running release, and Changelog the URL of its changes,
-	// when the update run follows a repository on GitHub.
+	Started           string
+	// Tag and Changelog are set when the update run follows a GitHub
+	// repository.
 	Tag, Changelog string
-	// Notes are the notes the last run left, Ended is the time it ended,
-	// and Failed reports whether it failed.
+	// Notes, Ended and Failed describe the last run.
 	Notes  []string
 	Ended  string
 	Failed bool
-	// Output is the output of the current run, or of the last one. Busy
-	// marks a run that is in progress or about to start: the page then
-	// shows its progress and offers no second run. Starting marks a run
-	// that has not written any output yet.
+	// Output is the current or last run's output. Busy marks a run in
+	// progress or about to start, for which the page offers no second run;
+	// Starting marks one that has written no output yet.
 	Output   string
 	Busy     bool
 	Starting bool
 	Answer   answer
 }
 
-// numberChoice is one number in a list, with its label, and whether it is
-// selected.
 type numberChoice struct {
 	Value int
 	Label string
@@ -541,17 +516,14 @@ var hours = func() (labels [24]string) {
 	return labels
 }()
 
-// namedZone is a loaded time zone and the name it was loaded by.
 type namedZone struct {
 	name string
 	zone *time.Location
 }
 
-// containerZone returns the container's time zone, which the root job
-// reports by name, and false while it reports none that can be loaded.
-// Loading a zone reads and parses its file, and the Updates page asks every
-// second while a run is in progress, so the loaded zone is kept until the
-// root job reports another name.
+// containerZone loads the zone the root job reports by name, or returns
+// false. Loading parses a file and the Updates page asks every second during
+// a run, so the zone is kept until the root job reports another name.
 func (h *Handler) containerZone(name string) (*time.Location, bool) {
 	if name == "" || name == "Local" {
 		return nil, false
@@ -567,14 +539,12 @@ func (h *Handler) containerZone(name string) (*time.Location, bool) {
 	return zone, true
 }
 
-// updatesNow builds the Updates page for the stored schedule.
 func (h *Handler) updatesNow() updatesPage {
 	state := h.system.Look()
 	return h.updatesData(state, state.Request.Updates)
 }
 
-// updatesData builds the page for the schedule updates, which is the
-// stored one or the one a form sent.
+// updatesData builds the page for the stored schedule or one a form sent.
 func (h *Handler) updatesData(state system.State, updates system.Updates) updatesPage {
 	status := state.Status
 	// The schedule uses the container's time zone.
@@ -582,8 +552,7 @@ func (h *Handler) updatesData(state system.State, updates system.Updates) update
 	if named, ok := h.containerZone(status.Zone); ok {
 		zone = named
 	}
-	// An outcome that cannot be read raises the update alert, and the page
-	// shows none.
+	// An unreadable outcome raises the update alert; the page shows none.
 	outcome, _ := h.system.Outcome()
 	page := updatesPage{
 		Version: h.version, Updates: updates, Days: choices(system.Days, updates.Days), Zone: zone.String(),
@@ -620,7 +589,6 @@ func (h *Handler) updatesData(state system.State, updates system.Updates) update
 	return page
 }
 
-// reload has the page reload every two seconds while a run is in progress.
 func (p updatesPage) reload() int {
 	if p.Busy {
 		return 2
@@ -646,11 +614,9 @@ func (h *Handler) saveUpdates(w http.ResponseWriter, r *http.Request, user store
 	h.reply(w, r, user, http.StatusOK, h.updatesNow(), said)
 }
 
-// updateNow requests an update run, and checkForUpdates requests a check
-// for available updates. The root job starts either one within a second or
-// two, and the Updates page then shows its progress. While one is in
-// progress, a second is not requested, because it would only start after
-// the first one finished.
+// updateNow requests an update run, which the root job starts within a
+// second or two. While a run or check is in progress no second one is
+// requested, because it would only start after the first finished.
 func (h *Handler) updateNow(w http.ResponseWriter, r *http.Request, user store.User) {
 	h.startRun(w, r, user, h.system.UpdateNow, "update now", "Successfully started the update. Progress is displayed on this page.")
 }
@@ -688,8 +654,6 @@ type databasePage struct {
 	Damage string
 }
 
-// showDatabase responds with the current page and, after an action, the
-// action's result.
 func (h *Handler) showDatabase(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, fill func(*databasePage)) {
 	facts, err := h.store.Database(r.Context())
 	open, next := h.store.Tuning()
@@ -739,9 +703,8 @@ func (h *Handler) maintainDatabase(w http.ResponseWriter, r *http.Request, user 
 	case err != nil:
 		h.fail(w, r, user, err)
 	case len(did.Damage) > 0:
-		// Damage found by a check is a database failure (status 500), in
-		// the same way that a failed backup is a failure of its
-		// destination.
+		// Damage is a database failure (500), as a failed backup is a
+		// failure of its destination.
 		found := "Integrity check failed: " + strings.Join(did.Damage, "; ") + ". Restore the most recent backup that passes verification."
 		web.Note(r.Context(), slog.String("database", action), slog.String("found", found))
 		h.showDatabase(w, r, user, http.StatusInternalServerError, "The integrity check failed. Details are displayed on this page.", func(p *databasePage) { p.Damage = found })
@@ -750,8 +713,8 @@ func (h *Handler) maintainDatabase(w http.ResponseWriter, r *http.Request, user 
 	case action == store.Optimize:
 		done("Successfully optimized the database.")
 	case action == store.Checkpoint && did.HeldUp:
-		// The task ran and a reader kept it from finishing. Nothing is
-		// wrong with the database, and the same task finishes it later.
+		// A reader kept it from finishing; nothing is wrong, and a later
+		// run finishes it.
 		h.showDatabase(w, r, user, http.StatusConflict, "Failed to complete the checkpoint: the write-ahead log was in use. Try again.", nil)
 	case action == store.Checkpoint:
 		done("Successfully completed the checkpoint.")
@@ -762,8 +725,8 @@ func (h *Handler) maintainDatabase(w http.ResponseWriter, r *http.Request, user 
 	}
 }
 
-// restartService stops the service so that the supervisor starts it
-// again. A new tuning takes effect at that restart.
+// restartService stops the service so that the supervisor starts it again
+// with any new tuning.
 func (h *Handler) restartService(w http.ResponseWriter, r *http.Request, user store.User) {
 	changed(r, "restart")
 	h.say(w, r, user, http.StatusAccepted, "Service Restarting", message{

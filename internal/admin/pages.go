@@ -14,23 +14,20 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// page is one staff page. Adding a page takes a row here, a template, the
-// line that names it for its data, and its routes: page titles and the
-// navigation are built from this table.
+// page is one staff page. Adding a page takes a row here, a template, its
+// template() line and its routes; titles and navigation come from here.
 type page struct {
-	// name selects the page's template, admin_<name>.html.
+	// name selects the template admin_<name>.html.
 	name string
-	// title is the page's heading. The message page has no fixed title.
+	// title is the heading; the message page has none fixed.
 	title string
-	// path and icon define the page's navigation entry, if it has one.
-	// label is the entry's text when it differs from the title.
+	// path and icon define the navigation entry, if any; label is its text
+	// when it differs from the title.
 	path, icon, label string
-	// group is the navigation heading the entry belongs to. Entries
-	// without a group are for all staff; the others are for
-	// Administrators.
+	// group is the navigation heading. Entries without one are for all
+	// staff, the others for Administrators.
 	group string
-	// under is the page whose navigation entry is highlighted while this
-	// page is shown, when that is not this page's own entry.
+	// under is the entry highlighted for this page, when not its own.
 	under string
 }
 
@@ -61,9 +58,8 @@ var pages = []page{
 	{name: "message"},
 }
 
-// content is the data of one page. Its type names the page in the table
-// above, so no response can pair the data of one page with the template of
-// another.
+// content is the data of one page. Its type names the page, so no response
+// can pair one page's data with another's template.
 type content interface{ template() string }
 
 func (homePage) template() string          { return "home" }
@@ -90,7 +86,6 @@ func (accountPage) template() string       { return "account" }
 func (loginPage) template() string         { return "login" }
 func (message) template() string           { return "message" }
 
-// navGroup holds the navigation entries under one heading.
 type navGroup struct {
 	Heading string
 	Links   []navLink
@@ -101,8 +96,6 @@ type navLink struct {
 	Section, Path, Icon, Label string
 }
 
-// navigation returns the pages' navigation entries, grouped in table
-// order.
 func navigation() []navGroup {
 	var groups []navGroup
 	for _, p := range pages {
@@ -122,8 +115,8 @@ func navigation() []navGroup {
 	return groups
 }
 
-// notice is the result of the action a page responds to: the problem, or
-// what was done. The layout shows it the same way on every page.
+// notice is the result of the action a page responds to, which the layout
+// shows the same way on every page.
 type notice struct {
 	Problem string
 	Done    string
@@ -137,9 +130,8 @@ type todo struct {
 	Done     bool
 }
 
-// undecided returns the reminders shown on every Administrator page until
-// the settings are made: the two settings without which the installation
-// does less than it appears to.
+// undecided returns the reminders shown on every Administrator page for the
+// two settings without which the installation does less than it appears to.
 func undecided(now *settings.Current) []todo {
 	var list []todo
 	if len(now.Sites) == 0 {
@@ -151,9 +143,8 @@ func undecided(now *settings.Current) []todo {
 	return list
 }
 
-// hostName returns the name that a restore or a reset asks the
-// Administrator to type: the host name of the public address or, until
-// that is set, the host this request was sent to.
+// hostName returns the name a restore or reset asks the Administrator to
+// type: the public address's host, or until that is set the request's host.
 func (h *Handler) hostName(r *http.Request) string {
 	if address := h.settings.Get().Address; address != nil {
 		return address.Hostname()
@@ -161,9 +152,8 @@ func (h *Handler) hostName(r *http.Request) string {
 	return hostOf(r)
 }
 
-// microsoft reports whether the sign-in page offers Entra ID: the source
-// is enabled, a registration exists to reach it through, and a public
-// address exists for Entra ID to redirect the browser back to.
+// microsoft reports whether the sign-in page offers Entra ID: it needs the
+// source, a registration, and a public address to redirect back to.
 func (h *Handler) microsoft() bool {
 	return h.sources.Settings().OIDC.On && h.sources.Registered() && h.sources.RedirectURL() != ""
 }
@@ -173,16 +163,16 @@ func changed(r *http.Request, what string) {
 	web.Note(r.Context(), slog.String("changed", what))
 }
 
-// problemOf returns the message of a form that was rejected, and whether
-// err is one. Any other error is not shown on the page.
+// problemOf returns a rejected form's message, if err is one; no other
+// error is shown on a page.
 func problemOf(err error) (string, bool) {
 	problem, ok := errors.AsType[web.Problem](err)
 	return string(problem), ok
 }
 
-// unsaved answers a save that did not happen, and reports whether it did
-// so. A rejected form shows the page again as submitted, which is built
-// only then, and any other error is a failure.
+// unsaved answers a save that failed and reports whether it did. A rejected
+// form shows the page again as submitted, built only then; any other error
+// is a failure.
 func (h *Handler) unsaved(w http.ResponseWriter, r *http.Request, user store.User, err error, submitted func() content) bool {
 	switch problem, ok := problemOf(err); {
 	case ok:
@@ -193,20 +183,17 @@ func (h *Handler) unsaved(w http.ResponseWriter, r *http.Request, user store.Use
 	return err != nil
 }
 
-// formValue returns a form field with surrounding white space removed.
 func formValue(r *http.Request, name string) string {
 	return strings.TrimSpace(r.PostFormValue(name))
 }
 
-// ticked reports whether a form's checkbox is ticked. A browser sends a
-// box only when it is ticked, whatever its value.
+// ticked relies on a browser sending a checkbox only when it is ticked.
 func ticked(r *http.Request, name string) bool {
 	return r.PostFormValue(name) != ""
 }
 
-// port returns a form's port field. An empty field is zero, which means
-// the default port for the connection. A value that is not a number, or
-// a typed zero, is -1, which validation rejects as out of range.
+// port returns a form's port field: empty is zero, the connection's default;
+// a non-number or a typed zero is -1, which validation rejects.
 func port(r *http.Request, name string) int {
 	text := formValue(r, name)
 	if text == "" {
@@ -218,8 +205,7 @@ func port(r *http.Request, name string) int {
 	return -1
 }
 
-// shownPort returns a port for its form field: empty for the usual port
-// of the connection and for a port that is not set, so that the field
+// shownPort leaves the field empty for an unset or usual port, so that it
 // holds a port only where an Administrator chose one.
 func shownPort(port, usual int) string {
 	if port == 0 || port == usual {
@@ -228,10 +214,8 @@ func shownPort(port, usual int) string {
 	return strconv.Itoa(port)
 }
 
-// unloaded returns why stored settings did not load at startup, for the
-// line that their page shows until it is saved, or "" if they loaded. The
-// line ends the reason with a period, and a reason for each of several
-// files is one line there too.
+// unloaded returns why stored settings did not load at startup, as one
+// line without the final period, which the page adds; "" if they loaded.
 func unloaded(fault error) string {
 	if fault == nil {
 		return ""
@@ -239,23 +223,19 @@ func unloaded(fault error) string {
 	return strings.ReplaceAll(strings.TrimSuffix(fault.Error(), "."), "\n", "; ")
 }
 
-// trusted is one CA certificate against which a server's certificate is
-// checked, and the last day of its validity.
+// trusted is one CA certificate and the last day of its validity.
 type trusted struct{ Subject, Until string }
 
-// trust is the stored CA certificates against which a server's certificate
-// is checked, or the reason why none of them can be used, as when one has
-// expired. A page that holds such a setting embeds it.
+// trust is a setting's stored CA certificates, or why none can be used. A
+// page that holds such a setting embeds it.
 type trust struct {
 	Authorities []trusted
 	Untrusted   string
 }
 
-// authorities returns the CA certificates of a setting, formatted for a
-// page. A stored certificate passed its check when it was saved, so the
-// reason why none can be used is that one has expired since. The
-// connection then fails with a certificate error, and the page shows the
-// cause.
+// authorities formats a setting's CA certificates for a page. A stored one
+// passed its check when saved, so the only reason none can be used is an
+// expiry since, which makes the connection fail; the page shows the cause.
 func (h *Handler) authorities(ca string) trust {
 	_, list, err := certs.Authorities([]byte(ca), h.here())
 	if err != nil {
@@ -269,8 +249,7 @@ func (h *Handler) authorities(ca string) trust {
 	return trust{Authorities: all}
 }
 
-// number returns a form field as a number, or -1 if it is not a number.
-// No field here accepts -1.
+// number returns a form field as a number, or -1, which no field accepts.
 func number(r *http.Request, name string) int {
 	n, err := strconv.Atoi(formValue(r, name))
 	if err != nil {

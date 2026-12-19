@@ -12,10 +12,10 @@ import (
 
 // The canonical serialization, version 1.
 //
-// Every hash in the record is computed over one exact byte format, so that
-// any later implementation can verify old records. The format is the ASCII
-// prefix "v1", then each field in a fixed order, each encoded as its length
-// in bytes in decimal, a colon, and the bytes:
+// Every hash in the record covers one exact byte format, so that any later
+// implementation can verify old records: the ASCII prefix "v1", then each
+// field in a fixed order as its length in bytes in decimal, a colon, and the
+// bytes:
 //
 //	text      its UTF-8 bytes
 //	integer   decimal text
@@ -24,18 +24,16 @@ import (
 //	bytes     lowercase hex
 //	null      the length -1 and no bytes
 //
-// The length prefix makes the encoding unambiguous: no two different lists
-// of fields serialize to the same bytes.
+// The length prefix makes the encoding unambiguous.
 //
-// The fields of a detail row, in order: visit id, salt, name, company,
-// email (null when the guest gave none), host, purpose, US person.
+// A detail row: visit id, salt, name, company, email (null when none), host,
+// purpose, US person.
 //
-// The fields of an event, in order: previous hash, sequence, visit id, type,
-// site, kiosk id, time, NDA version id, detail digest, replaced head. The
-// previous hash comes first; it is what links each row to the one before.
+// An event: previous hash (the link to the row before), sequence, visit id,
+// type, site, kiosk id, time, NDA version id, detail digest, replaced head.
 //
-// This format never changes. A new format would be added beside it as "v2".
-// The golden vectors in canonical_test.go pin the format.
+// This format never changes; a new one would be added beside it as "v2". The
+// golden vectors in canonical_test.go pin it.
 
 // GenesisHash is the previous hash of the first event of a chain.
 var GenesisHash = strings.Repeat("0", sha256.Size*2)
@@ -84,10 +82,9 @@ func (e *encoder) time(t time.Time) {
 	e.text(FormatTime(t))
 }
 
-// FormatTime returns a time as the record holds it, in the canonical
-// serialization and in the database alike: RFC 3339 in UTC, to the second.
-// Because the two are one text, the hash of an event covers the time exactly
-// as its row stores it.
+// FormatTime returns a time as the record holds it: RFC 3339 in UTC, to the
+// second. The serialization and the database share this text, so an event's
+// hash covers the time exactly as its row stores it.
 func FormatTime(t time.Time) string {
 	return t.UTC().Truncate(time.Second).Format(time.RFC3339)
 }
@@ -109,7 +106,6 @@ func (e *encoder) sum() string {
 	return hex.EncodeToString(sum[:])
 }
 
-// canonicalDetail returns the canonical bytes of a detail row.
 func canonicalDetail(d Detail) []byte {
 	e := newEncoder()
 	e.text(d.VisitID)
@@ -123,8 +119,7 @@ func canonicalDetail(d Detail) []byte {
 	return e.buf
 }
 
-// canonicalEvent returns the canonical bytes of an event, starting with the
-// previous hash. The row hash itself is not included.
+// canonicalEvent excludes the row hash itself.
 func canonicalEvent(ev Event) []byte {
 	e := newEncoder()
 	e.text(ev.PrevHash)
@@ -141,15 +136,13 @@ func canonicalEvent(ev Event) []byte {
 }
 
 // DetailDigest is the SHA-256, in lowercase hex, of the canonical detail
-// row. A check-in event stores it, so the chain commits to the details the
-// guest entered and agreed to.
+// row. A check-in event stores it, so the chain commits to the details.
 func DetailDigest(d Detail) string {
 	e := encoder{buf: canonicalDetail(d)}
 	return e.sum()
 }
 
-// RowHash is the SHA-256, in lowercase hex, of the canonical event, which
-// starts with the event's previous hash.
+// RowHash is the SHA-256, in lowercase hex, of the canonical event.
 func RowHash(ev Event) string {
 	e := encoder{buf: canonicalEvent(ev)}
 	return e.sum()
@@ -158,10 +151,8 @@ func RowHash(ev Event) string {
 // ErrChain is wrapped by every broken-link error, for use with errors.Is.
 var ErrChain = errors.New("hash chain broken")
 
-// CheckLink verifies one event against the event before it: the sequence
-// number is the next one, the previous hash equals the earlier row's hash,
-// and the event's own hash is correct. For the first event of a chain, pass
-// a prevSeq of zero and GenesisHash.
+// CheckLink verifies an event's sequence, link and own hash against the
+// event before it. For a chain's first event, pass 0 and GenesisHash.
 func CheckLink(prevSeq int64, prevHash string, ev Event) error {
 	switch {
 	case ev.Seq != prevSeq+1:

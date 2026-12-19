@@ -25,8 +25,8 @@ type sitesPage struct {
 	Code, Name, Zone, Desk string
 }
 
-// zones are the time zones the page lists. Any other zone in the time zone
-// database can be typed.
+// zones are the time zones the page lists; any other in the database can
+// be typed.
 var zones = []string{
 	"America/New_York", "America/Chicago", "America/Denver", "America/Phoenix", "America/Los_Angeles", "America/Anchorage",
 	"Pacific/Honolulu", "America/Toronto", "America/Vancouver", "America/Mexico_City", "America/Sao_Paulo", "America/Bogota",
@@ -56,8 +56,6 @@ func (h *Handler) sitesData(r *http.Request) (sitesPage, error) {
 	return page, nil
 }
 
-// showSites responds with the current page and, after an action, the
-// action's result.
 func (h *Handler) showSites(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, fill func(*sitesPage)) {
 	page, err := h.sitesData(r)
 	reloaded(h, w, r, user, code, page, err, said, fill)
@@ -67,12 +65,10 @@ func (h *Handler) sitesPage(w http.ResponseWriter, r *http.Request, user store.U
 	h.showSites(w, r, user, http.StatusOK, "", nil)
 }
 
-// saveSite adds a site, or renames an existing site and sets its time zone
-// and its front desk's address. The form of an existing site carries its
-// code, and the add-site form marks itself as an add. Adding a code that
-// already exists therefore does not change that site, and saving the row
-// of a site that was removed since the page was loaded does not add the
-// site again, without the Host assignments and expected guests it had.
+// saveSite adds a site or edits an existing one. The add-site form marks
+// itself as an add, so adding an existing code does not change that site,
+// and saving the row of a site removed since the page loaded does not
+// bring it back without its Host assignments and expected guests.
 func (h *Handler) saveSite(w http.ResponseWriter, r *http.Request, user store.User) {
 	code, name, zone := strings.ToUpper(formValue(r, "code")), r.PostFormValue("name"), r.PostFormValue("zone")
 	desk := r.PostFormValue("desk")

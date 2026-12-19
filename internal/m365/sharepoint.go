@@ -8,27 +8,24 @@ import (
 	"strings"
 )
 
-// SitesSelected is the Microsoft Graph permission that grants no access by
-// itself: it gives a registration access only to the sites it has been
-// granted individually. The visitor log uses it, with a write grant on one
+// SitesSelected is the Graph permission that grants access only to sites
+// granted individually. The visitor log uses it with a write grant on one
 // site.
 const SitesSelected = "Sites.Selected"
 
-// unindexed is the Prefer header value Microsoft Graph requires before it
-// filters a list on a column that has no index. The guide adds an index to
-// the column. A list created without one works until it grows large.
+// unindexed is the Prefer header Graph requires to filter on a column with no
+// index. The guide indexes the column; a list without one works until it
+// grows large.
 const unindexed = "HonorNonIndexedQueriesWarningMayFailRandomly"
 
-// List identifies a SharePoint list by its Microsoft Graph site ID and list
-// ID.
+// List identifies a SharePoint list by its Graph site ID and list ID.
 type List struct {
 	Site string `json:"site"`
 	ID   string `json:"id"`
 }
 
-// Column is a list column: its internal name (not the display name) and the
-// type of value it holds. Kind is empty for any type other than the four
-// below.
+// Column is a list column's internal (not display) name and its type, which
+// is empty for any type other than the four below.
 type Column struct {
 	Name, Kind string
 }
@@ -150,8 +147,7 @@ func (s *Service) ListItem(ctx context.Context, list List, title string) (string
 	return page.Value[0].ID, nil
 }
 
-// AddListItem adds an item with the given column values, keyed by column
-// name.
+// AddListItem adds an item with the given values, keyed by column name.
 func (s *Service) AddListItem(ctx context.Context, list List, fields map[string]any) error {
 	address, err := list.address()
 	if err != nil {

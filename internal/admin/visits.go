@@ -18,12 +18,11 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// shown is the maximum number of visits the search page lists. The export
-// has no limit.
+// shown is the most visits the search page lists; the export has no limit.
 const shown = 500
 
-// search holds the search form as submitted: the page shows it again, and
-// the export link passes it on.
+// search is the search form as submitted, which the page shows again and
+// the export link passes on.
 type search struct {
 	From  string
 	To    string
@@ -31,9 +30,8 @@ type search struct {
 	Query string
 }
 
-// filter converts the search form into a store filter. Its dates are on
-// the selected site's calendar, or the first site's when no site is
-// selected, and the range includes both dates.
+// filter converts the search form into a store filter. Its dates are on the
+// selected site's calendar (else the first site's), both included.
 func (h *Handler) filter(r *http.Request, user store.User, now *settings.Current) (search, store.Filter, error) {
 	q := r.URL.Query()
 	s := search{
@@ -42,8 +40,7 @@ func (h *Handler) filter(r *http.Request, user store.User, now *settings.Current
 		Site:  q.Get("site"),
 		Query: strings.TrimSpace(q.Get("q")),
 	}
-	// A Host's search is limited to the Host's sites, whatever the form
-	// contains.
+	// A Host's search is limited to the Host's sites, whatever the form says.
 	f := store.Filter{Query: s.Query, Sites: reach(user)}
 	zone := now.Zone()
 	if s.Site != "" {
@@ -70,7 +67,6 @@ func (h *Handler) filter(r *http.Request, user store.User, now *settings.Current
 	return s, f, nil
 }
 
-// visitRow is one row of the search page.
 type visitRow struct {
 	ID       string
 	When     string
@@ -99,13 +95,12 @@ type visitsPage struct {
 	Sites  []Site
 	Rows   []visitRow
 	More   bool   // more visits match than the page lists
-	Export string // the export URL for the same search, when the search is valid
+	Export string // set only when the search is valid
 }
 
-// stateWords returns a visit's state as the pages and the export show it.
-// A visit that the service closed (at midnight or when its site was
-// removed), or that staff closed manually, is never shown as the guest's
-// own check-out.
+// stateWords returns a visit's state for the pages and the export. A visit
+// that the service or staff closed is never shown as the guest's own
+// check-out.
 func stateWords(v store.Visit) string {
 	switch v.State {
 	case store.StateCheckedOut:
@@ -145,7 +140,6 @@ func (h *Handler) visits(w http.ResponseWriter, r *http.Request, user store.User
 	h.render(w, r, user, page)
 }
 
-// eventRow is one event of a visit, with its hash in the hash chain.
 type eventRow struct {
 	Seq   int64
 	What  string
@@ -165,8 +159,7 @@ type recordPage struct {
 	Kiosk     string
 	When      string
 	State     string
-	// Open offers a manual check-out, for a guest who left without
-	// checking out at the tablet.
+	// Open offers a manual check-out, for a guest who left without one.
 	Open      bool
 	Ended     string
 	NDA       store.NDA
@@ -177,7 +170,6 @@ type recordPage struct {
 	Printed   string
 }
 
-// eventWords holds the display text for each event type.
 var eventWords = map[visit.EventType]string{
 	visit.CheckIn:        "Checked in; agreed to the NDA",
 	visit.CheckOut:       "Checked out",
@@ -187,14 +179,12 @@ var eventWords = map[visit.EventType]string{
 	visit.Purge:          "Guest details purged (retention period ended)",
 }
 
-// record serves the visit record view, styled for print. Printing it to
-// PDF from the browser produces the file copy.
+// record serves the visit record view, styled for print: printing it to PDF
+// produces the file copy.
 func (h *Handler) record(w http.ResponseWriter, r *http.Request, user store.User) {
 	h.showRecord(w, r, user, http.StatusOK, "")
 }
 
-// showRecord responds with the current record and, after an action, the
-// action's result.
 func (h *Handler) showRecord(w http.ResponseWriter, r *http.Request, user store.User, code int, said string) {
 	id := r.PathValue("id")
 	rec, err := store.Record{}, store.ErrNotFound
@@ -244,10 +234,8 @@ func (h *Handler) showRecord(w http.ResponseWriter, r *http.Request, user store.
 	h.respond(w, r, user, code, page, said)
 }
 
-// checkOut closes an open visit for a guest who left without checking out
-// at the tablet. The event records that staff closed it, and this
-// request's log line records who. For a Host, a visit at a site that is not
-// assigned to them is not found.
+// checkOut closes an open visit for a guest who left without checking out.
+// The event records that staff closed it, and the request log records who.
 func (h *Handler) checkOut(w http.ResponseWriter, r *http.Request, user store.User) {
 	id := r.PathValue("id")
 	err := store.ErrNotFound
@@ -274,8 +262,6 @@ func yesNo(yes bool) string {
 	return "No"
 }
 
-// kioskLabel names a kiosk by its label and number, or by its number alone
-// where no label is known.
 func kioskLabel(label string, id int64) string {
 	if label == "" {
 		return "Kiosk " + strconv.FormatInt(id, 10)
@@ -283,9 +269,9 @@ func kioskLabel(label string, id int64) string {
 	return fmt.Sprintf("%s (Kiosk %d)", label, id)
 }
 
-// cell makes a value safe to open in a spreadsheet. A cell that starts
-// with =, +, -, @, a tab or a carriage return gets a leading apostrophe, so
-// that nothing typed in the lobby runs as a formula on a staff computer.
+// cell prefixes an apostrophe to a value that starts with =, +, -, @, a tab
+// or a carriage return, so that nothing typed in the lobby runs as a
+// spreadsheet formula on a staff computer.
 func cell(value string) string {
 	if value != "" && strings.ContainsRune("=+-@\t\r", rune(value[0])) {
 		return "'" + value
@@ -293,25 +279,18 @@ func cell(value string) string {
 	return value
 }
 
-// export sends the visits of a search as CSV, for assessors. Times are in
-// the time zone of each visit's site, with the UTC offset, so each line is
-// unambiguous on its own.
-//
-// The whole file is written to memory before the first byte is sent. The
-// rows come from one read of the record, and a read that waited for a slow
-// client would hold up the purge's checkpoint, and every check-in behind
-// it, for as long as the client takes. Until the file is complete nothing
-// is sent, so a failed read is still an error page; the file then declares
-// its length, so that a client can tell a file that was cut off from a
-// whole one.
+// export sends the visits of a search as CSV, for assessors, each time in
+// its site's zone with the UTC offset. The whole file is built in memory
+// first: a read that waited for a slow client would hold up the purge's
+// checkpoint and every check-in behind it. A failed read is then still an
+// error page, and Content-Length lets a client tell a cut-off file.
 func (h *Handler) export(w http.ResponseWriter, r *http.Request, user store.User) {
 	if h.elsewhere(w, r, user) {
 		return
 	}
 	// Sending years of visits takes longer than a page's deadline allows.
 	bePatient(w, r)
-	// One copy of the settings serves the whole request, so that every row
-	// takes its time zone from the same list of sites.
+	// One copy of the settings gives every row the same list of sites.
 	now := h.settings.Get()
 	s, f, err := h.filter(r, user, now)
 	if err != nil {
@@ -324,9 +303,8 @@ func (h *Handler) export(w http.ResponseWriter, r *http.Request, user store.User
 		h.fail(w, r, user, err)
 		return
 	}
-	// exported is the number of visits the search selected; written, below,
-	// the number whose rows the connection accepted in full. Neither says
-	// that the client received them.
+	// exported counts the visits selected, written below those the
+	// connection accepted in full; neither proves the client received them.
 	web.Note(r.Context(), slog.Int("exported", file.rows))
 
 	name := "visits"
@@ -349,21 +327,19 @@ func (h *Handler) export(w http.ResponseWriter, r *http.Request, user store.User
 	}
 }
 
-// exportHeader names the export's columns.
 var exportHeader = []string{"visit id", "site", "checked in", "name", "company", "email", "host", "purpose",
 	"US person", "NDA version", "state", "ended", "kiosk", "details purged"}
 
-// writeExport writes the visits that a filter selects as CSV, with each
-// time in its site's zone as the given settings name it.
+// writeExport writes the visits a filter selects as CSV, each time in its
+// site's zone as the given settings name it.
 func writeExport(ctx context.Context, st Store, f store.Filter, now *settings.Current) (*sheet, error) {
 	file := &sheet{}
 	out := csv.NewWriter(file)
 	if err := out.Write(exportHeader); err != nil {
 		return nil, err
 	}
-	// Most exports hold a few sites, so each site's zone is looked up once.
-	// The zone, not its offset, is kept: the offset of each time depends on
-	// its own date.
+	// The zone, not its offset, is cached: each time's offset depends on its
+	// own date.
 	zones := map[string]*time.Location{}
 	var record [14]string
 	err := st.EachVisit(ctx, f, func(v store.Visit) error {
@@ -388,8 +364,7 @@ func writeExport(ctx context.Context, st Store, f store.Filter, now *settings.Cu
 		if err := out.Write(record[:]); err != nil {
 			return err
 		}
-		// Each row reaches the sheet as it ends, so that the sheet knows
-		// which rows a block completes.
+		// Flush each row, so the sheet knows which rows a block completes.
 		out.Flush()
 		file.endRow()
 		return out.Error()
@@ -401,7 +376,6 @@ func writeExport(ctx context.Context, st Store, f store.Filter, now *settings.Cu
 	return file, out.Error()
 }
 
-// stamp formats a time of the export in a zone, or nothing for no time.
 func stamp(t time.Time, zone *time.Location) string {
 	if t.IsZero() {
 		return ""
@@ -409,16 +383,14 @@ func stamp(t time.Time, zone *time.Location) string {
 	return t.In(zone).Format(time.RFC3339)
 }
 
-// sheetBlock is the size of a block of a sheet, and of each write of it to
-// the connection.
+// sheetBlock is the size of a sheet's block and of each write of one.
 const sheetBlock = 64 << 10
 
-// sheet holds an export in memory in blocks, so that it grows without
-// copying what it already holds, and counts its rows.
+// sheet holds an export in blocks, so that it grows without copying what it
+// holds, and counts its rows.
 type sheet struct {
 	blocks [][]byte
-	// ended holds, for each block, the number of rows that end in it or in
-	// a block before it.
+	// ended counts, for each block, the rows that end in it or before it.
 	ended []int
 	size  int
 	rows  int
@@ -429,8 +401,8 @@ func (s *sheet) Write(p []byte) (int, error) {
 	for len(p) > 0 {
 		last := len(s.blocks) - 1
 		if last < 0 || len(s.blocks[last]) == sheetBlock {
-			// The first block starts small and doubles until it is whole, so
-			// that a short export does not take a whole block.
+			// The first block starts small and doubles, so that a short
+			// export does not take a whole block.
 			size := sheetBlock
 			if last < 0 {
 				size = 4 << 10
@@ -453,15 +425,13 @@ func (s *sheet) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// endRow counts a row whose last byte has been written.
 func (s *sheet) endRow() {
 	s.rows++
 	s.ended[len(s.ended)-1] = s.rows
 }
 
-// send writes the sheet to the client a block at a time and returns the
-// number of rows the connection accepted in full. It stops at the first
-// write or flush that fails, and when the request is canceled.
+// send writes the sheet a block at a time and returns the number of rows
+// the connection accepted in full.
 func (s *sheet) send(ctx context.Context, w http.ResponseWriter) (int, error) {
 	c := http.NewResponseController(w)
 	sent := 0
@@ -480,9 +450,8 @@ func (s *sheet) send(ctx context.Context, w http.ResponseWriter) (int, error) {
 	return sent, nil
 }
 
-// reach returns the sites a list is limited to: nil for an Administrator,
-// who can access every site, and otherwise the Host's own sites. A Host
-// with no sites gets an empty list, not nil.
+// reach returns the sites a list is limited to: nil (every site) for an
+// Administrator, else the Host's sites, empty but never nil.
 func reach(user store.User) []string {
 	if user.Administrator() {
 		return nil

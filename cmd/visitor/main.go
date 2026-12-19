@@ -1,8 +1,6 @@
 // Command visitor is the visitor check-in kiosk: one binary that serves the
-// kiosk page, the admin pages and the API, and owns the SQLite database.
-//
-// This package only wires the parts together. The design is described in
-// docs/DESIGN.md.
+// kiosk page, the admin pages and the API, and owns the SQLite database. This
+// package only wires the parts together; the design is docs/DESIGN.md.
 package main
 
 import (
@@ -21,9 +19,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
-	// Alpine installs no time zone database, and a static binary that cannot
-	// load a site's time zone cannot compute its midnight, so the binary
-	// embeds its own database.
+	// Alpine installs no time zone database; without one a site's midnight
+	// cannot be computed.
 	_ "time/tzdata"
 
 	"github.com/agentoranger/belvedere/internal/acme"
@@ -46,10 +43,9 @@ import (
 	frontend "github.com/agentoranger/belvedere/web"
 )
 
-// version and commit are the release tag and the commit it was built from,
-// set by the build with -ldflags. Together they form the build version: the
-// health route reports it, the static files are served under it, and a kiosk
-// page rendered by a different build reloads itself.
+// version and commit are set by the build with -ldflags. Together they form
+// the build version: the health route reports it, the static files are served
+// under it, and a kiosk page rendered by a different build reloads itself.
 var (
 	version = "dev"
 	commit  = "none"
@@ -72,8 +68,7 @@ func main() {
 		}
 	default:
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
-		// After the first signal, a second one ends the process immediately,
-		// and so does any signal once the run has returned.
+		// After the first signal, a second one ends the process immediately.
 		context.AfterFunc(ctx, stop)
 		err := service(ctx, stop, os.Stdout, os.Getenv, build, wiring{
 			socket:  system.Socket,
@@ -87,13 +82,11 @@ func main() {
 	}
 }
 
-// command returns the command that the words after the program's name
-// start, the service being "", and false for a line that is refused. The
-// root job ("system", internal/apply, which cron starts every minute) is
-// the only part of this binary that runs as root. The certificate order
-// ("acme", internal/acme) refuses root, because the root job starts it as
-// the ACME user, and so does the service, which as root would take over
-// the running service's socket and open its database a second time.
+// command returns the command the arguments name ("" for the service), and
+// false for a refused line. Only the root job ("system", which cron starts
+// every minute) runs as root. "acme" and the service refuse root: the root
+// job starts acme as the ACME user, and a root service would take over the
+// running service's socket and open its database a second time.
 func command(words []string, root bool) (string, bool) {
 	switch {
 	case surplus(words):
@@ -106,19 +99,17 @@ func command(words []string, root bool) (string, bool) {
 	return "", false
 }
 
-// surplus reports whether the words after the program's name are one too
-// many. A command takes no further word, so that a mistyped line is not run
-// as the command it starts with. The one exception is the second process
-// of the root job, which the first starts as "system watch".
+// surplus reports whether there are too many arguments, so that a mistyped
+// line is not run as the command it starts with. The one two-word line is
+// "system watch", the root job's second process.
 func surplus(words []string) bool {
 	return len(words) > 1 && !(len(words) == 2 && words[0] == "system" && words[1] == "watch")
 }
 
-// service runs the service as main starts it, until ctx is done. Every log
-// line goes to out and to the forwarder that sends it to a collector, from
-// the first line at startup to the last line at shutdown, which names the
-// reason when the run failed. stopped is called as soon as the run returns,
-// before the last lines are sent.
+// service runs the service until ctx is done. Every log line, from startup
+// to the last line naming why a run failed, goes to out and to the
+// forwarder. stopped is called as soon as the run returns, before the last
+// lines are sent.
 func service(ctx context.Context, stopped func(), out io.Writer, getenv func(string) string, build string, p wiring) error {
 	p.forward = audit.NewForwarder(strings.ToLower(brand.Name), time.Now)
 	logger := slog.New(slog.NewJSONHandler(io.MultiWriter(out, p.forward), nil))
@@ -138,7 +129,6 @@ func service(ctx context.Context, stopped func(), out io.Writer, getenv func(str
 	return err
 }
 
-// usage prints the forms of the command line and ends the process.
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: visitor            the service, as its own user and never as root")
 	fmt.Fprintln(os.Stderr, "       visitor version    the build")
@@ -148,50 +138,39 @@ func usage() {
 }
 
 // wiring is what differs between the service in production and a test of
-// it. Production has fixed file locations, the full work factor, the
-// SQLite driver and the forwarder that service feeds from the first log
-// line; a test has a temporary folder, less work, a driver that fails the
-// statements it chooses, and a forwarder of its own.
+// it: file locations, the password work factor, the database driver (a test
+// one fails chosen statements) and the log forwarder.
 type wiring struct {
 	socket  string // the Unix socket Caddy connects to
 	data    string // the data directory, which contains the database
 	answers string // the folder of root's responses and the update run's result
-	// passwords hashes the local accounts' passwords. The zero value uses
-	// the full work factor.
+	// passwords' zero value uses the full work factor.
 	passwords auth.Passwords
-	// open opens the database: store.Open.
-	open func(ctx context.Context, path string) (*store.Store, error)
-	// forward also receives the log and forwards it to a collector.
-	forward *audit.Forwarder
+	open      func(ctx context.Context, path string) (*store.Store, error)
+	forward   *audit.Forwarder
 }
 
 // run is the whole service. It returns when ctx is done and everything has
 // shut down, or immediately with the reason the service cannot start.
 func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, build string, p wiring) error {
-	// All file access goes through the data directory.
 	root, err := os.OpenRoot(p.data)
 	if err != nil {
 		return fmt.Errorf("data directory: %w", err)
 	}
 	defer root.Close()
 
-	// Only one service runs on a data directory. A second one would open the
-	// database beside the first and take the socket from it, and both would
-	// run the scheduler's jobs. So nothing below happens before this run
-	// holds the lock, which it keeps until it ends.
+	// Only one service runs on a data directory: a second would open the
+	// database beside the first, take its socket and run the jobs twice.
 	held, err := exclusive(ctx, logger, root, time.Second)
 	if err != nil || held == nil {
 		return err
 	}
 	defer held.Close()
 
-	// Startup is the only code that opens the database, and the only code
-	// that replaces it: a restore or a reset that an Administrator staged is
-	// put in place first. The log line names the Administrator and both
-	// chain heads, and the Administrator who did it cannot remove either that
-	// line or the event in the new chain. A staged database that cannot be
-	// applied is discarded, and the lobby continues with its current
-	// database.
+	// Startup is the only code that replaces the database: a staged restore
+	// or reset is put in place first, and its log line names the
+	// Administrator and both chain heads. A staged database that cannot be
+	// applied is discarded and the current one stays.
 	path := filepath.Join(p.data, "visitor.db")
 	replaced, err := store.ApplyPending(ctx, path, time.Now())
 	switch {
@@ -210,10 +189,9 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 		}
 	}
 
-	// The migrations run inside Open, then the record is verified, and only
-	// then is anything served. A record that fails verification raises the
-	// alert but never stops the service: the lobby keeps working and new
-	// events are still appended.
+	// Open runs the migrations; the record is verified before anything is
+	// served. A record that fails verification raises the alert but never
+	// stops the service.
 	db, err := p.open(ctx, path)
 	if err != nil {
 		return err
@@ -226,8 +204,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	if err := db.TuningFault(); err != nil {
 		logger.Error("the stored database tuning could not be loaded, and the defaults are in use", slog.String("error", err.Error()))
 	}
-	// A record created before the chain included the NDA texts gets events
-	// for them now.
+	// A record whose chain lacks the NDA texts gets events for them now.
 	if texts, err := db.RecordNDAs(ctx, time.Now()); err != nil {
 		logger.Error("the published NDA texts were not added to the chain", slog.String("error", err.Error()))
 	} else if texts > 0 {
@@ -244,7 +221,6 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 			slog.Int("problems", report.Total), slog.Any("first", report.Problems))
 	}
 
-	// The uploaded logo and background, which the settings name.
 	library, err := media.Open(root)
 	if err != nil {
 		return err
@@ -252,8 +228,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	if err := library.Fault(); err != nil {
 		logger.Error("a stored logo or background was not loaded", slog.String("error", err.Error()))
 	}
-	// The settings saved by an Administrator on the staff pages. If an
-	// installation has a settings file, it fills in any setting not set yet.
+	// A settings file, if present, fills in any setting not set yet.
 	live, err := settings.Load(ctx, db, build, library)
 	if err != nil {
 		return fmt.Errorf("settings: %w", err)
@@ -273,9 +248,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 		return err
 	}
 
-	// The single Microsoft 365 app registration, used to reach Entra ID. A
-	// registration that cannot be read counts as none, and does not prevent
-	// startup.
+	// Faulty stored settings below count as none and never prevent startup.
 	registration, err := m365.Open(m365.Options{Root: root})
 	if err != nil {
 		return err
@@ -284,9 +257,8 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 		logger.Error("the stored Microsoft 365 registration could not be loaded", slog.String("error", err.Error()))
 	}
 
-	// The sign-in sources an Administrator configured. Incomplete settings
-	// turn both off without preventing startup; local accounts can still
-	// sign in.
+	// Incomplete sign-in settings turn both sources off; local accounts can
+	// still sign in.
 	sources, err := auth.New(auth.Options{Root: root, M365: registration, Redirect: func() string { return live.Get().Callback() }})
 	if err != nil {
 		return err
@@ -295,10 +267,9 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 		logger.Error("the stored sign-in source settings could not be loaded, and both sources are off", slog.String("error", err.Error()))
 	}
 
-	// Email delivery, with the organization's name, accent color and logo as
-	// the Settings and Appearance pages have them at sending time.
-	// Incomplete settings turn email off without preventing startup, and
-	// the alert for email stays raised until the Notifications page is saved.
+	// Email takes the organization's name, accent and logo at sending time.
+	// Incomplete settings turn email off, and its alert stays raised until
+	// the Notifications page is saved.
 	mail, err := email.Open(email.Options{Root: root, M365: registration, Templates: frontend.Templates, Look: func() email.Look {
 		now := live.Get()
 		return email.Look{Organization: now.Organization, Accent: now.Theme.Light.Accent, Logo: library.Read(media.Logo, email.MaxLogo)}
@@ -310,9 +281,8 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 		logger.Error("the stored email settings could not be loaded, and email is off", slog.String("error", err.Error()))
 	}
 
-	// The log forwarding destination, which receives this installation's
-	// host name with each line, and the destination for visits. Incomplete
-	// settings forward and write nothing, and do not prevent startup.
+	// Each forwarded line carries this installation's host name. Incomplete
+	// auditing settings forward and write nothing.
 	p.forward.Named(func() string {
 		if address := live.Get().Address; address != nil {
 			return address.Hostname()
@@ -326,49 +296,45 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	if err != nil {
 		return err
 	}
-	// The alert of each destination that the settings had turned on stays
-	// raised until the Auditing page is saved.
+	// The alert of each destination that was on stays raised until the
+	// Auditing page is saved.
 	if err := auditing.Fault(); err != nil {
 		logger.Error("the stored auditing settings could not be loaded: the log is not forwarded and no visit is written to SharePoint", slog.String("error", err.Error()))
 	}
-	// Visits that came with a restore or a reset are not written to
-	// SharePoint.
+	// Visits that came with a restore or reset are not written to SharePoint.
 	if replaced != nil {
 		if err := auditing.Skip(ctx); err != nil {
 			return err
 		}
 	}
 
-	// The backup time of day is read in the time zone of the first site, as
-	// the settings define it at that moment.
+	// The backup time of day is in the first site's current time zone.
 	backups, err := backup.New(backup.Options{Root: root, Snapshot: db.Snapshot, Zone: func() *time.Location { return live.Get().Zone() }})
 	if err != nil {
 		return err
 	}
 	alerts.Set(web.BackupFailed, backups.Failed())
 
-	// An Administrator's requests to the container go through a folder in
-	// the data directory, and root's responses come back in the same folder
-	// as the update run's results.
+	// Requests to root go through a folder in the data directory; root's
+	// responses come back in p.answers.
 	desk, err := system.Open(root, p.answers)
 	if err != nil {
 		return err
 	}
 
-	// A restore or a reset ends this run: the supervisor restarts the
-	// service, and the new startup puts the new database in place.
+	// A restore or reset ends this run; the supervisor restarts the service,
+	// whose startup puts the new database in place.
 	ctx, restart := context.WithCancel(ctx)
 	defer restart()
 
-	// Notifications about guests and alerts. An alert's text comes from the
-	// staff pages, which are created after this.
+	// An alert's text comes from the staff pages, which are created later.
 	var adminRoutes *admin.Handler
 	telling, err := notify.New(notify.Options{Store: db, Mail: mail, M365: registration, Settings: live, Alerts: alerts, Logger: logger, Now: time.Now,
 		Words: func(code string) string { return adminRoutes.AlertSays(code) }})
 	if err != nil {
 		return err
 	}
-	// Nobody is notified about what came with a restore or a reset.
+	// Nobody is notified about what came with a restore or reset.
 	if replaced != nil {
 		if err := telling.Skip(ctx); err != nil {
 			return err
@@ -437,8 +403,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	if err != nil {
 		return fmt.Errorf("socket: %w", err)
 	}
-	// Only the service and Caddy can access the socket's folder; both can
-	// read and write the socket itself.
+	// Only the service and Caddy can reach the socket's folder.
 	if err := os.Chmod(p.socket, 0o660); err != nil {
 		listener.Close()
 		return fmt.Errorf("socket: %w", err)
@@ -454,8 +419,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	logger.Info("serving", slog.String("version", build), slog.String("socket", p.socket),
 		slog.Int64("events", report.Events), slog.String("head", report.Head.Hash))
 
-	// A listener failure shuts down the run in the same orderly way as a
-	// signal.
+	// A listener failure shuts down the run as a signal does.
 	var failed error
 	select {
 	case err := <-served:
@@ -469,8 +433,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	patience, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if err := server.Shutdown(patience); err != nil {
-		// Requests still in flight after the timeout are cut off, so that
-		// nothing reads a closed database.
+		// Cut off the rest, so that nothing reads a closed database.
 		logger.Warn("requests were still in progress at shutdown", slog.String("error", err.Error()))
 		server.Close()
 	}
@@ -478,15 +441,13 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	return failed
 }
 
-// lockFile is the file in the data directory that a running service holds
-// a lock on for its whole life.
+// lockFile is locked by the running service for its whole life.
 const lockFile = "visitor.lock"
 
-// exclusive takes the service's lock. While another process holds it, this
-// one waits and tries again every poll, so that it starts the moment the
-// other one ends, and it touches nothing else meanwhile. It returns the
-// file that holds the lock, which closing releases, or nil when ctx ends
-// first. The kernel releases the lock of a process that ends in any way.
+// exclusive takes the service's lock, retrying every poll while another
+// process holds it and touching nothing else meanwhile. It returns the
+// locked file (closing releases it), or nil when ctx ends first. The kernel
+// releases the lock however the process ends.
 func exclusive(ctx context.Context, logger *slog.Logger, root *os.Root, poll time.Duration) (*os.File, error) {
 	file, err := root.OpenFile(lockFile, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -518,8 +479,8 @@ func exclusive(ctx context.Context, logger *slog.Logger, root *os.Root, poll tim
 	}
 }
 
-// follow runs the notifications' delivery loop until ctx is done. A panic
-// ends one delivery loop, and the next wake-up starts another.
+// follow runs the notifications' delivery loop until ctx is done, starting
+// a new loop after a panic.
 func follow(ctx context.Context, logger *slog.Logger, deliver func(context.Context)) {
 	for ctx.Err() == nil {
 		if err := sched.Guard(func() error { deliver(ctx); return nil }); err != nil {
@@ -528,8 +489,8 @@ func follow(ctx context.Context, logger *slog.Logger, deliver func(context.Conte
 	}
 }
 
-// jobs returns every job the scheduler runs. Each job brings its state up to
-// date and is idempotent, so all of them run at startup and at every tick.
+// jobs returns the scheduler's jobs. Each is idempotent, so all run at
+// startup and at every tick.
 func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *backup.Service, alerts *web.Alerts, desk *system.Desk,
 	registration *m365.Service, readDirectory func(context.Context) (admin.Directory, error), telling *notify.Service, auditing *audit.Service) []sched.Job {
 	var logged time.Time    // when the chain head was last logged
@@ -558,8 +519,6 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 			return errors.Join(errs...)
 		}},
 		{Name: "purge the details past the retention period", Run: func(ctx context.Context, now time.Time) error {
-			// Nothing is purged until an Administrator sets a retention
-			// period.
 			retention := live.Get().Retention
 			if retention == 0 {
 				return nil
@@ -585,8 +544,7 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 			return nil
 		}},
 		{Name: "read the outcome of the last update run", Run: func(context.Context, time.Time) error {
-			// An outcome that cannot be read means the update was not
-			// healthy.
+			// An unreadable outcome counts as a failed update.
 			outcome, err := desk.Outcome()
 			alerts.Set(web.UpdateFailed, err != nil || outcome.Failed)
 			return err
@@ -602,9 +560,9 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 		{Name: "remove safety copies older than seven days", Run: func(_ context.Context, now time.Time) error {
 			return db.ExpireSafetyCopies(now)
 		}},
-		// The chain head is logged at startup and once a day. A head recorded
-		// where the service cannot rewrite it later reveals a chain that was
-		// rewritten or truncated.
+		// The chain head is logged at startup and daily: a head recorded
+		// where the service cannot rewrite it reveals a rewritten or
+		// truncated chain.
 		{Name: "log the chain head", Run: func(ctx context.Context, now time.Time) error {
 			if now.Sub(logged) < 24*time.Hour {
 				return nil
@@ -618,10 +576,9 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 			return nil
 		}},
 		{Name: "check whether the syslog collector is unreachable", Run: auditing.Watch},
-		// The jobs from here on call another server and can take as long as
-		// it does not respond, so they run after the local jobs. SharePoint
-		// comes first among them, so that the changes of the close and purge
-		// jobs reach it within the same minute.
+		// The jobs from here on call other servers and can stall, so they
+		// run after the local jobs. SharePoint comes first, so that the close
+		// and purge jobs' changes reach it within the same minute.
 		{Name: "write the visits to the SharePoint visitor log", Run: auditing.Follow},
 		// Once a day, or an hour after a failed read, so a directory that is
 		// down is not queried every minute.
@@ -631,13 +588,11 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 			}
 			directory = now.Add(24 * time.Hour)
 			found, err := readDirectory(ctx)
-			// A sync that is due while an Administrator's sync runs counts as
-			// that sync, which reads the same groups.
+			// An Administrator's sync in progress counts as this one.
 			if errors.Is(err, admin.ErrSyncInProgress) {
 				return nil
 			}
-			// Accounts that a sync links or unlinks lose sessions, and
-			// nobody is at a page to be told of it.
+			// Linked or unlinked accounts lose sessions; only the log tells.
 			if found.Joined > 0 || found.Unlinked > 0 {
 				logger.InfoContext(ctx, "directory sync", slog.Int("joined_users", found.Joined), slog.Int("unlinked_users", found.Unlinked))
 			}
@@ -646,9 +601,8 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 			}
 			return err
 		}},
-		// The alert follows the last backup, scheduled or manual: a failure
-		// raises it and the next success clears it. A backup that is due
-		// while another is running counts as that running backup.
+		// The alert follows the last backup, scheduled or manual. A backup
+		// due while another runs counts as that one.
 		{Name: "back up the database when it is due", Run: func(ctx context.Context, now time.Time) error {
 			var err error
 			if backups.Due(now) {
@@ -664,14 +618,13 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 	}
 }
 
-// resetFile is the file that an operator with root access to the container
-// creates in the data directory to regain access: the next startup resets
-// the first account to its state on a fresh install.
+// resetFile, created in the data directory by an operator with root, makes
+// the next startup reset the first account to its fresh-install state.
 const resetFile = "reset-admin"
 
-// firstUser makes sure that someone can sign in. A database with no user
-// gets the first account, with the default password that the first sign-in
-// must change. It also handles the operator's reset file.
+// firstUser makes sure that someone can sign in: a database with no user
+// gets the first account with the default password, which the first sign-in
+// must change. It also handles resetFile.
 func firstUser(ctx context.Context, logger *slog.Logger, root *os.Root, db *store.Store, passwords auth.Passwords) error {
 	_, err := root.Lstat(resetFile)
 	reset := err == nil
@@ -679,8 +632,7 @@ func firstUser(ctx context.Context, logger *slog.Logger, root *os.Root, db *stor
 	if err != nil || !reset && some {
 		return err
 	}
-	// The password is hashed only at this point, because hashing is slow by
-	// design: a startup that finds existing users skips the cost.
+	// Hashing is slow by design, so only this path pays for it.
 	password, err := passwords.Hash(auth.DefaultPassword)
 	if err != nil {
 		return err

@@ -36,10 +36,9 @@ func encode(b []byte) string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-// Assertion signs a client assertion, which replaces a client secret. It
-// states that the sender holds the key of a certificate uploaded to the
-// registration, and is valid for five minutes and only for the named token
-// endpoint (audience). A sign-in uses one to redeem its authorization code.
+// Assertion signs a client assertion, used in place of a client secret,
+// valid for five minutes and only at the token endpoint audience. A sign-in
+// uses one to redeem its authorization code.
 func (s *Service) Assertion(audience string) (string, error) {
 	s.mu.Lock()
 	settings, current := s.settings, s.current
@@ -94,11 +93,8 @@ func (s *Service) Grant() Grant {
 	return s.grant
 }
 
-// permissions reads the application permissions (roles claim) from a Graph
-// token. Graph validates the token, and nothing here trusts its contents.
-// It is read only to show an Administrator what the registration was
-// granted, because no call the registration is permitted to make returns
-// that.
+// permissions reads the roles claim of a Graph token, unverified, only to
+// show an Administrator what was granted: no permitted call returns that.
 func permissions(token string) ([]string, bool) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
@@ -118,22 +114,18 @@ func permissions(token string) ([]string, bool) {
 	return claims.Roles, true
 }
 
-// Token returns an app-only access token for Microsoft Graph, requesting a
-// new one if the cached token has expired. A pending certificate is tried
-// first and is promoted as soon as Microsoft issues a token for it. Until it
-// is uploaded Microsoft rejects it, and the current certificate is used.
+// Token returns an app-only Graph access token, requesting a new one when
+// the cached one has expired. A pending certificate is tried first and
+// promoted once Microsoft accepts it; until then the current one is used.
 func (s *Service) Token(ctx context.Context) (string, error) {
-	// Read first, so that a request that fails from here on is one that
-	// this caller waited for.
+	// Read first, so a failure counted from here on is one this caller
+	// waited for.
 	failed := s.failed.Load()
 	if token, fresh := s.cached(); fresh {
 		return token, nil
 	}
-	// The two channels of a delivery, the visitor log and a sign-in can
-	// all find the token expired at the same moment. One of them asks, and
-	// the others wait and use the token it stored. If it got none, they
-	// take its error: Microsoft would answer each of them the same, and a
-	// Microsoft that does not respond only after the same wait.
+	// Concurrent callers share one request: the others wait and take its
+	// token, or its error, since Microsoft would answer each the same.
 	if err := s.queue(ctx); err != nil {
 		return "", err
 	}
@@ -178,9 +170,8 @@ const tokenPatience = 15 * time.Second
 // asking.
 func (s *Service) request(ctx context.Context) (_ string, err error) {
 	defer func() {
-		// A request that ended with its caller says nothing about
-		// Microsoft, so no other caller takes its error. One that ran out
-		// of its own time does: Microsoft did not answer.
+		// A request cut off by its caller says nothing about Microsoft, so
+		// no other caller takes its error; one that timed out does.
 		if err != nil && ctx.Err() == nil {
 			s.failure = err
 			s.failed.Add(1)
@@ -213,13 +204,11 @@ func (s *Service) request(ctx context.Context) (_ string, err error) {
 	return s.keep(settings, token, life), nil
 }
 
-// Check requests a new token immediately, regardless of the cached token's
-// age, so that an Administrator who changed the registration sees the
-// result.
+// Check requests a new token now, ignoring the cache, so an Administrator
+// who changed the registration sees the result.
 func (s *Service) Check(ctx context.Context) error {
-	// A request that another caller began before this one says nothing
-	// about the registration as it is now, so Check waits for it and then
-	// makes its own.
+	// A request begun earlier says nothing about the registration as it is
+	// now, so wait for it and then make a new one.
 	if err := s.queue(ctx); err != nil {
 		return err
 	}
@@ -300,11 +289,9 @@ func Brief(text string) string {
 	return strings.ToValidUTF8(text[:min(len(text), 300)], "")
 }
 
-// refusal classifies an error response. A 4xx other than 429 is a rejection
-// (*Refused) with its reason. Anything else, 429 Too Many Requests
-// included, means Microsoft is temporarily unavailable (ErrUnavailable).
-// Such an answer that asks the caller to wait (Retry-After), and every 429,
-// is a *pace.Wait as well.
+// refusal classifies an error response. A 4xx other than 429 is a *Refused.
+// Anything else, 429 included, is ErrUnavailable; every 429, and any such
+// answer with Retry-After, is also a *pace.Wait.
 func (s *Service) refusal(status int, header http.Header, code, detail string) error {
 	refused := &Refused{Status: status, Code: code, Detail: Brief(detail)}
 	if status >= 400 && status < 500 && status != http.StatusTooManyRequests {

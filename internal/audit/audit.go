@@ -1,9 +1,7 @@
-// Package audit sends this installation's audit trail to systems where the
-// installation cannot alter it afterwards. Every line of the service log is
-// forwarded to a syslog collector as it is written: the whole log, which
-// never contains a visitor's name. Every visit is also written to a
-// SharePoint list, which retains it under the tenant's own policies. An
-// Administrator configures both destinations on one page.
+// Package audit sends the audit trail where this installation cannot alter
+// it: every line of the service log (which never holds a visitor's name) to
+// a syslog collector as it is written, and every visit to a SharePoint list
+// kept under the tenant's own policies.
 package audit
 
 import (
@@ -24,8 +22,8 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// The settings files in the data directory. Database snapshots do not
-// include them, and a restore or a reset does not change them.
+// The settings files in the data directory. Database snapshots omit them,
+// and a restore or reset leaves them unchanged.
 const (
 	home         = "audit"
 	settingsFile = home + "/settings.json"
@@ -38,13 +36,12 @@ const (
 	// TLS is syslog over TLS (RFC 5425), with the collector's certificate
 	// verified.
 	TLS = "tls"
-	// TCP and UDP are for a collector that supports nothing else: anyone on
-	// the network path can read every line.
+	// TCP and UDP are for a collector that supports nothing else; anyone on
+	// the path can read every line.
 	TCP = "tcp"
 	UDP = "udp"
 )
 
-// usual is the default port of each protocol, used when none is entered.
 var usual = map[string]int{TLS: 6514, TCP: 514, UDP: 514}
 
 // Usual returns the default port of a protocol.
@@ -58,8 +55,8 @@ type Syslog struct {
 	// Host is the collector's host name, as it appears in its certificate.
 	Host string `json:"host"`
 	Port int    `json:"port"`
-	// CA is the PEM certificate of the authority that signed the
-	// collector's certificate, if the system does not trust that authority.
+	// CA is the PEM authority of the collector's certificate, if the system
+	// does not trust it.
 	CA string `json:"ca"`
 }
 
@@ -73,17 +70,15 @@ type Settings struct {
 type Options struct {
 	// Root is the data directory.
 	Root *os.Root
-	// Forward sends the log lines. The service sets its destination.
+	// Forward sends the log lines; the service sets its destination.
 	Forward *Forwarder
-	// Store holds the record that the visitor log follows. M365 is the
-	// registration used to write to SharePoint.
+	// Store holds the record the visitor log follows; M365 writes to
+	// SharePoint.
 	Store *store.Store
 	M365  *m365.Service
-	// Alert is called with true while SharePoint does not accept the
-	// visitor log, and with false otherwise.
+	// Alert reports whether SharePoint is refusing the visitor log.
 	Alert func(failing bool)
-	// Away is called with true while the collector is unreachable, and with
-	// false otherwise. If nil, nothing is called.
+	// Away reports whether the collector is unreachable. It may be nil.
 	Away   func(failing bool)
 	Logger *slog.Logger
 	// Now is the clock. If nil, time.Now is used.
@@ -101,33 +96,33 @@ type Service struct {
 	logger  *slog.Logger
 	now     func() time.Time
 
-	// saving serializes saves. following serializes runs of the follower,
+	// saving serializes saves; following serializes runs of the follower,
 	// which brings the visitor log up to date with the record.
 	saving    sync.Mutex
 	following sync.Mutex
-	// listed is the follower's stored state, and raised is true while the
-	// follower has the alert raised. The follower's lock guards both.
+	// listed is the follower's stored state, raised whether it has the
+	// alert raised. following guards both.
 	listed *store.Follower
 	raised bool
-	// gate gives each visit written to the list its deadline, and holds
-	// the list back while SharePoint has asked it to wait.
+	// gate gives each visit its deadline and holds the list back while
+	// SharePoint asks it to wait.
 	gate *pace.Gate
 
-	// sent is the stored state of log forwarding, and late is true while
-	// the collector counts as unreachable. Watch uses them, and Skip, which
-	// runs before the first Watch.
+	// sent is log forwarding's stored state, late whether the collector
+	// counts as unreachable. Only Watch and Skip (which runs before the
+	// first Watch) use them.
 	sent *store.Follower
 	late bool
 
 	mu       sync.Mutex
 	settings Settings
-	// fault is what Fault returns. unsent and unlisted report whether the
-	// settings that did not load, as far as they could be read, had log
-	// forwarding and the visitor log turned on.
+	// fault is what Fault returns. unsent and unlisted say whether the
+	// settings that did not load, as far as readable, had forwarding and the
+	// visitor log on.
 	fault            error
 	unsent, unlisted bool
-	// since is when SharePoint stopped accepting visits, and why is the
-	// reason. since is zero while SharePoint accepts them.
+	// since is when SharePoint stopped accepting visits (zero while it
+	// accepts them), and why is the reason.
 	since time.Time
 	why   string
 }
@@ -150,7 +145,6 @@ func Open(o Options) (*Service, error) {
 	if err := s.root.MkdirAll(home, 0o700); err != nil {
 		return nil, fmt.Errorf("audit: %w", err)
 	}
-	// Without a file, the settings are the zero value: everything off.
 	var stored Settings
 	_, err := atomicfile.ReadJSON(s.root, settingsFile, &stored)
 	parsed := err == nil
@@ -158,11 +152,9 @@ func Open(o Options) (*Service, error) {
 		err = stored.check()
 	}
 	if err != nil {
-		// Settings that do not load do not prevent startup: both
-		// destinations stay off until an Administrator saves the page again.
-		// Until then the alert of each destination that the file turned on
-		// is raised, so that an audit trail that stopped is not silent. A
-		// file that cannot be parsed may have turned on both.
+		// Bad settings do not stop startup: both destinations stay off until
+		// an Administrator saves, and each one the file turned on (both, if
+		// unparsable) keeps its alert raised so a stopped trail is not silent.
 		s.fault = fmt.Errorf("audit: %s: %w", settingsFile, err)
 		s.unsent, s.unlisted = !parsed || stored.Syslog.Way != Off, !parsed || stored.SharePoint.On
 		stored = Settings{}
@@ -172,16 +164,16 @@ func Open(o Options) (*Service, error) {
 	return s, nil
 }
 
-// Fault returns the error that prevented loading the stored settings at
-// startup, until a save replaces them, and otherwise nil.
+// Fault returns why the stored settings did not load at startup, until a save
+// replaces them, or nil.
 func (s *Service) Fault() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.fault
 }
 
-// unread reports, for log forwarding and for the visitor log, whether it is
-// off because the stored settings that turned it on did not load.
+// unread reports whether forwarding and the visitor log are off because the
+// settings that turned them on did not load.
 func (s *Service) unread() (syslog, list bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -200,19 +192,17 @@ func (s *Service) Forwarding() Status {
 	return s.forward.Status()
 }
 
-// sentKey is the settings key of the stored state of log forwarding: since
-// when the collector has been unreachable, while its alert is raised.
+// sentKey is the settings key of log forwarding's state: since when the
+// collector has been unreachable, while its alert is raised.
 const sentKey = "audit_syslog"
 
-// Watch brings the alert for log forwarding up to date: it is raised while
-// the collector has been unreachable for Patience, and while the stored
-// settings that turned forwarding on did not load. The scheduler runs it,
-// one run at a time. The log records the failure once and the recovery
-// once: the file has every line, and the collector is told how many it
-// missed.
+// Watch updates the forwarding alert: raised while the collector has been
+// unreachable for Patience, or while settings that turned forwarding on did
+// not load. The scheduler runs it one at a time. The log records the failure
+// and the recovery once each; the collector is told how many lines it missed.
 func (s *Service) Watch(ctx context.Context, _ time.Time) error {
-	// The first run after a start resumes an outage that had raised the
-	// alert when the service stopped: see Forwarder.Resume.
+	// The first run resumes an outage stored at the last stop; see
+	// Forwarder.Resume.
 	began, err := s.sent.Resume(ctx)
 	if err != nil {
 		return err
@@ -229,15 +219,14 @@ func (s *Service) Watch(ctx context.Context, _ time.Time) error {
 		s.logger.ErrorContext(ctx, "the syslog collector is not accepting lines, and lines are queued",
 			slog.String("syslog_error", status.Cause), slog.Int("waiting", status.Waiting), slog.Int64("lost", status.Lost))
 	case s.late && !failing:
-		// Forwarding that was turned off, or given another collector that
-		// has accepted nothing yet, has not recovered.
+		// Forwarding turned off, or moved to a collector that has accepted
+		// nothing yet, has not recovered.
 		if status.On && status.Connected {
 			s.logger.InfoContext(ctx, "the syslog collector is accepting lines again", slog.Int64("lost", status.Lost))
 		}
 	}
 	s.late = failing
-	// The record holds the outage while its alert is raised, because a
-	// restart reads the alert from there.
+	// A restart reads the alert from the record.
 	return s.sent.Fail(ctx, failing, status.Away)
 }
 
@@ -252,17 +241,16 @@ func (s *Service) put(settings Settings) error {
 	return nil
 }
 
-// Save validates and stores the settings. The log goes to the new
-// destination from the next line on. When the visitor log is turned on or
-// given a different list, Save first looks up the list in Microsoft 365. If
-// the list does not exist or lacks a column, nothing is stored. Visits from
-// then on are written, and no earlier ones.
+// Save validates and stores the settings; the next log line goes to the new
+// destination. A newly enabled or changed list is first looked up in
+// Microsoft 365, and nothing is stored if it is missing or lacks a column.
+// Only visits from then on are written.
 func (s *Service) Save(ctx context.Context, settings Settings) error {
 	s.saving.Lock()
 	defer s.saving.Unlock()
 	to, list := settings.Syslog.tidy(), settings.SharePoint
-	// The CA certificate is accepted in whatever form a tool exports it,
-	// and stored as plain PEM. Only syslog over TLS reads it.
+	// The CA is accepted as any tool exports it and stored as plain PEM.
+	// Only syslog over TLS reads it.
 	clean, err := certs.CleanCA(to.CA, to.Way == TLS, s.now())
 	if err != nil {
 		return web.Problem("Syslog: Invalid CA certificate. " + err.Error())
@@ -275,8 +263,7 @@ func (s *Service) Save(ctx context.Context, settings Settings) error {
 		return problem
 	}
 	was := s.Settings()
-	// The stored list is the one that was looked up. A save that leaves
-	// the list unchanged makes no request.
+	// An unchanged list is not looked up again.
 	if now := was.SharePoint; list.On && now.On && now.Site == list.Site && now.List == list.List {
 		list.Found = now.Found
 	} else if list.On {
@@ -292,23 +279,20 @@ func (s *Service) Save(ctx context.Context, settings Settings) error {
 	if err := s.put(Settings{Syslog: to, SharePoint: list}); err != nil {
 		return err
 	}
-	// If the save replaced settings that did not load, their alerts are
-	// cleared now, before the page is shown again.
+	// Clear the alerts of settings that did not load before the page shows.
 	if unsent {
 		s.away(false)
 	}
 	if unlisted {
 		s.alert(false)
 	}
-	// A save that does not change the syslog settings leaves the
-	// connection as it is.
+	// Unchanged syslog settings keep the connection.
 	if was.Syslog != to {
 		s.forward.Set(to)
 	}
 	return s.started(ctx, was.SharePoint, list)
 }
 
-// tidy trims the input and fills in the protocol's default port.
 func (to Syslog) tidy() Syslog {
 	for _, field := range []*string{&to.Way, &to.Host, &to.CA} {
 		*field = strings.TrimSpace(*field)
@@ -319,8 +303,8 @@ func (to Syslog) tidy() Syslog {
 	return to
 }
 
-// check validates stored settings. An enabled visitor log must have a
-// list that a save looked up.
+// check validates stored settings; an enabled visitor log needs a list that a
+// save looked up.
 func (s Settings) check() error {
 	if err := s.Syslog.check(); err != nil {
 		return err
@@ -334,8 +318,7 @@ func (s Settings) check() error {
 	return nil
 }
 
-// check validates the syslog destination. While forwarding is off, the
-// fields may be incomplete.
+// check validates the syslog destination; while off it may be incomplete.
 func (to Syslog) check() error {
 	switch {
 	case len(to.Host) > 253:

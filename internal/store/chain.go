@@ -12,9 +12,8 @@ import (
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
-// Head is the end of the chain: the last event's sequence number and hash.
-// A head recorded somewhere the service cannot rewrite (the log, a printed
-// record) later reveals a chain that was rewritten or truncated.
+// Head is the last event's sequence number and hash. A head recorded where
+// the service cannot rewrite it later reveals a rewritten or truncated chain.
 type Head struct {
 	Seq  int64
 	Hash string
@@ -33,15 +32,11 @@ func scanEvent(row scanner) (visit.Event, error) {
 	return ev, err
 }
 
-// readEvent reads an event and, for Verify, says what its row does not hold
-// in the form appendEvent writes it in, or nothing. The hash of an event is
-// computed from the values, so it is the same for every text of one instant,
-// whatever its offset or its fraction of a second, and the same for no
-// value, an empty text and a zero. The queries compare what is stored: a
-// time rewritten in another form passes the hash and moves the visit to
-// another day in the check-out list, the midnight close, the purge and a
-// search by date, and an event with an empty visit id counts as a change to
-// a visit.
+// readEvent reads an event and, for Verify, says how its row differs from
+// the form appendEvent writes. The hash covers values, not their text, so a
+// time rewritten with another offset, or an empty text or zero for no value,
+// passes the hash; but the queries compare stored text, so such a row would
+// move a visit to another day or count as a change to a visit.
 func readEvent(row scanner) (ev visit.Event, odd string, err error) {
 	var (
 		visitID, site, digest, head sql.NullString
@@ -72,8 +67,8 @@ func readEvent(row scanner) (ev visit.Event, odd string, err error) {
 	return ev, odd, nil
 }
 
-// headIn reads the chain's head, from the read pool or inside a transaction.
-// The head of an empty log has sequence number zero and the genesis hash.
+// headIn reads the chain's head; an empty log's head is zero and the genesis
+// hash.
 func headIn(ctx context.Context, q queryer) (Head, error) {
 	h := Head{Hash: visit.GenesisHash}
 	err := q.QueryRowContext(ctx, "SELECT seq, row_hash FROM event ORDER BY seq DESC LIMIT 1").Scan(&h.Seq, &h.Hash)
@@ -83,8 +78,6 @@ func headIn(ctx context.Context, q queryer) (Head, error) {
 	return h, nil
 }
 
-// queryer is the set of query methods that *sql.DB and *sql.Tx have in
-// common.
 type queryer interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
@@ -95,30 +88,23 @@ func (s *Store) Head(ctx context.Context) (Head, error) {
 	return headIn(ctx, s.read)
 }
 
-// appendEvent adds an event to the end of the chain: it gives the event the
-// next sequence number, the head's hash as its previous hash, and its own
-// hash. Every event is written through this function, inside the caller's
-// transaction, and the single write connection keeps two appends from
-// interleaving.
+// appendEvent links an event to the end of the chain inside the caller's
+// transaction. Every event is written through it; the single write
+// connection keeps two appends from interleaving.
 func appendEvent(ctx context.Context, tx *sql.Tx, ev visit.Event) (visit.Event, error) {
 	return (&chainEnd{tx: tx}).append(ctx, ev)
 }
 
-// chainEnd appends several events in one write transaction, such as the
-// closes of a midnight or the events of a purge. The first append reads the
-// head inside the transaction, and each append then links to the event the
-// one before it wrote, instead of reading the head again. The transaction
-// holds the write lock from its start, so no other append can come between
-// two of its own. An append through appendEvent in between would give the
-// next one a sequence number that is taken, which the primary key refuses:
-// a misuse fails the transaction and cannot fork the chain.
+// chainEnd appends several events in one write transaction, reading the head
+// once and then linking each event to the one before. An appendEvent in
+// between would reuse a sequence number, which the primary key refuses, so a
+// misuse fails the transaction rather than forking the chain.
 type chainEnd struct {
 	tx   *sql.Tx
 	head Head
 	read bool
 }
 
-// append adds an event as appendEvent does.
 func (c *chainEnd) append(ctx context.Context, ev visit.Event) (visit.Event, error) {
 	if !c.read {
 		head, err := headIn(ctx, c.tx)
@@ -146,12 +132,11 @@ func (c *chainEnd) append(ctx context.Context, ev visit.Event) (visit.Event, err
 type Report struct {
 	Events int64
 	Head   Head
-	// Problems is empty when the record is intact. It holds the first few
-	// problems as text an admin can read; Total counts all of them.
+	// Problems holds the first maxProblems problems; Total counts all.
 	Problems []string
 	Total    int
-	// Recorded is set when Verify was given a recorded head. It reports
-	// whether the chain still contains that head.
+	// Recorded, set when Verify was given a head, reports whether the chain
+	// still contains it.
 	Recorded *bool
 }
 
@@ -160,7 +145,6 @@ func (r Report) OK() bool {
 	return r.Total == 0
 }
 
-// maxProblems is the number of problems a report describes in full.
 const maxProblems = 20
 
 func (r *Report) problem(format string, args ...any) {
@@ -170,23 +154,16 @@ func (r *Report) problem(format string, args ...any) {
 	}
 }
 
-// Verify checks the whole record: every link of the chain, the digest of
-// every detail row that still exists against its check-in event, that every
-// visit without a detail row has a purge event, and the text of every NDA
-// version against its publish event. Given a recorded head, it also reports
-// whether the chain still contains it; this detects a chain that was
-// rewritten or truncated after the head was recorded.
-//
-// A record that cannot be read to the end is reported as a problem like any
-// other: a row that does not decode means the record was changed, and a
-// record that cannot be read cannot be relied on. A returned error means
-// only that the context was canceled or timed out.
+// Verify checks every chain link, every detail row's digest against its
+// check-in, that every visit without details has a purge event, every NDA
+// text against its publish event, and, given a recorded head, that the chain
+// still contains it. A record that cannot be read to the end is reported as
+// a problem; an error means only that the context ended.
 func (s *Store) Verify(ctx context.Context, recorded *Head) (Report, error) {
 	return verify(ctx, s.read, recorded)
 }
 
-// verify is Verify for any open database: the service's own, or a file that
-// was uploaded for a restore.
+// verify is Verify for any open database, including an uploaded restore.
 func verify(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 	report, err := walk(ctx, db, recorded)
 	if err != nil && ctx.Err() == nil {
@@ -196,13 +173,12 @@ func verify(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 	return report, err
 }
 
-// walk reads the record once and returns what it found up to the error, if
-// any, that stopped it. The report's head is the last event it read.
+// walk returns what it found up to the error, if any, that stopped it.
 func walk(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 	report := Report{Head: Head{Hash: visit.GenesisHash}}
 
-	// Use one read transaction, so that a check-in during the walk cannot
-	// make the events and the details disagree.
+	// One read transaction, so a concurrent check-in cannot make the events
+	// and the details disagree.
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return report, err
@@ -235,11 +211,9 @@ func walk(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 		if recorded != nil && ev.Seq == recorded.Seq && ev.RowHash == recorded.Hash {
 			found = true
 		}
-		// The first check-in event of a visit and the first publish event of
-		// an NDA version are authoritative. The service writes only one of
-		// each. A second one, linked into the chain by an attacker with write
-		// access to the database file, would bind the record to different
-		// details or a different text.
+		// The service writes one check-in per visit and one publish per NDA
+		// version. A second, linked in by someone with write access to the
+		// file, would bind the record to other details or another text.
 		switch ev.Type {
 		case visit.CheckIn:
 			if _, twice := digests[ev.VisitID]; twice {
@@ -301,8 +275,8 @@ func walk(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 		}
 	}
 
-	// A record with no publish event dates from before the chain covered the
-	// NDA texts: RecordNDAs adds the events at the next start.
+	// A record with no publish event predates them; RecordNDAs adds them at
+	// the next start.
 	texts, err := ndaDigests(ctx, tx)
 	if err != nil {
 		return report, err
@@ -323,10 +297,9 @@ func walk(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 	return report, nil
 }
 
-// scanDetail reads a detail row for Verify. exact reports whether the row
-// holds the detail in the form CheckIn writes it in: the salt in lowercase
-// hex, and no value where the guest gave no email address. The digest is the
-// same for the salt in capital letters and for an empty address.
+// scanDetail reads a detail row for Verify. exact reports the form CheckIn
+// writes (lowercase hex salt, NULL for no email), which the digest does not
+// distinguish.
 func scanDetail(row scanner) (d visit.Detail, exact bool, err error) {
 	var (
 		salt  string
@@ -345,8 +318,7 @@ func scanDetail(row scanner) (d visit.Detail, exact bool, err error) {
 }
 
 // collect reads every row of a query through scan. It takes the query's
-// return values directly, error included, so that a caller can fetch a list
-// in two lines.
+// results, error included, so a caller fetches a list in one call.
 func collect[T any](rows *sql.Rows, err error, scan func(scanner) (T, error)) ([]T, error) {
 	if err != nil {
 		return nil, err
@@ -363,11 +335,9 @@ func collect[T any](rows *sql.Rows, err error, scan func(scanner) (T, error)) ([
 	return list, rows.Err()
 }
 
-// changed returns the number of rows that a statement changed. It takes the
-// statement's return values directly, error included, so that a caller has
-// one error to check: the statement's, or that of a count that could not be
-// read. Such a count says nothing about the rows, so no caller takes it for
-// "no row changed".
+// changed returns the rows a statement changed, taking its results directly
+// so a caller has one error to check. A count that cannot be read is an
+// error, never "no row changed".
 func changed(result sql.Result, err error) (int64, error) {
 	if err != nil {
 		return 0, err
@@ -375,7 +345,6 @@ func changed(result sql.Result, err error) (int64, error) {
 	return result.RowsAffected()
 }
 
-// scanText reads a row that has a single text column.
 func scanText(row scanner) (string, error) {
 	var text string
 	err := row.Scan(&text)

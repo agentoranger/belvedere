@@ -1,11 +1,7 @@
-// Package sched is the service's only in-process scheduler. It runs every
-// job once at startup and then runs all of them again on every tick.
-//
-// The scheduler needs nothing more because of how the jobs are written: each
-// job brings its state up to date with the current time and is idempotent.
-// A job with nothing to do detects that with one query, so there is no
-// timetable. A job missed while the service was down is caught up by the run
-// at startup, with no extra code.
+// Package sched is the service's only in-process scheduler: it runs every job
+// at startup and again on every tick. There is no timetable, because each job
+// is idempotent and brings its state up to date with the current time; the
+// startup run catches up whatever was missed while the service was down.
 package sched
 
 import (
@@ -23,9 +19,8 @@ type Job struct {
 	Run func(ctx context.Context, now time.Time) error
 }
 
-// Guard runs a piece of work and returns a panic in it as an error, with the
-// stack trace. Work that runs alongside request handling then fails on its
-// own, and the service keeps running.
+// Guard runs work and returns a panic in it as an error with the stack
+// trace, so that background work fails alone and the service keeps running.
 func Guard(work func() error) (err error) {
 	defer func() {
 		if fault := recover(); fault != nil {
@@ -35,9 +30,8 @@ func Guard(work func() error) (err error) {
 	return work()
 }
 
-// Run runs the jobs now and at every tick until ctx is done. A job that
-// fails, including by a panic, is logged and run again at the next tick. A
-// failure never stops the other jobs.
+// Run runs the jobs now and at every tick until ctx is done. A failure,
+// panics included, is logged and never stops the other jobs.
 func Run(ctx context.Context, logger *slog.Logger, every time.Duration, jobs ...Job) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()

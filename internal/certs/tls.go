@@ -9,15 +9,11 @@ import (
 	"time"
 )
 
-// ClientTLS returns the TLS configuration for a connection to a server
-// that an Administrator named: TLS 1.2 or later, and a certificate that is
-// valid for host. ca holds the CA certificates that the Administrator
-// pasted for that server. If it is not empty, those are the only CAs
-// trusted; otherwise the system's CAs are trusted. A caller that must never
-// trust the system's CAs refuses an empty ca itself.
-//
-// Pasted text that Authorities rejects is an error in its words, so the
-// connection fails with its reason before anything is sent.
+// ClientTLS returns the configuration for a connection to a server an
+// Administrator named: TLS 1.2 or later, verified for host. A non-empty ca
+// (pasted CA certificates) is the only trust, otherwise the system's CAs;
+// a caller that must never trust the system's CAs refuses an empty ca
+// itself. A ca that Authorities rejects fails before anything is sent.
 func ClientTLS(host, ca string, now time.Time) (*tls.Config, error) {
 	_, authorities, err := Authorities([]byte(ca), now)
 	if err != nil {
@@ -33,10 +29,9 @@ func ClientTLS(host, ca string, now time.Time) (*tls.Config, error) {
 	return secure, nil
 }
 
-// Metered is a connection to a server that an Administrator named. It
-// refuses to read more than Left bytes, and records in Over that it did:
-// the libraries that read a reply keep all of it in memory, whatever its
-// length.
+// Metered is a connection that refuses to read more than Left bytes and
+// sets Over when it does, because the libraries that read a reply keep all
+// of it in memory.
 type Metered struct {
 	net.Conn
 	Left int
@@ -60,15 +55,11 @@ func Untrusted(err error) bool {
 	return rejected
 }
 
-// CleanCA returns the CA certificates that an Administrator pasted, in
-// whatever form a tool exported them, as the plain PEM that a settings
-// file stores. Empty text stays empty. Its errors are those of Authorities.
-//
-// used reports whether the settings being saved connect with these
-// certificates. Text that no connection reads is stored as it was entered
-// if Authorities rejects it: a page posts every field with every save, so
-// a certificate that expired while its transport is off would otherwise
-// refuse the save of each other setting on its page.
+// CleanCA returns pasted CA certificates as the plain PEM a settings file
+// stores, with the errors of Authorities. When used is false (no connection
+// reads them), rejected text is stored trimmed instead: a page posts every
+// field, so an expired CA of a transport that is off would refuse every
+// save on its page.
 func CleanCA(pasted string, used bool, now time.Time) (string, error) {
 	clean, _, err := Authorities([]byte(pasted), now)
 	if err != nil && !used {

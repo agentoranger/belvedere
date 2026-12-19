@@ -161,11 +161,10 @@ func secret(name string) bool {
 	return strings.HasSuffix(name, providerFile) || strings.HasSuffix(name, ".key")
 }
 
-// secure makes every credential file in Paths.ACME the ACME user's to read
-// and nobody else's, once that user exists. The operator leaves each one
-// readable by root only; one that every user can read is refused, as its
-// secret may already be known. A minute in which all is in place changes
-// nothing.
+// secure makes every credential file in Paths.ACME readable by the ACME user
+// and nobody else (root:ACMEUser, 0640). The operator leaves each readable
+// by root only; one that every user can read is refused, as its secret may
+// already be known. A minute in which all is in place changes nothing.
 func secure(ctx context.Context, p Paths, tools toolset) string {
 	entries, err := os.ReadDir(p.ACME)
 	if err != nil {
@@ -374,11 +373,10 @@ func running(p Paths) bool {
 	return acme.Running(home)
 }
 
-// client makes sure that the ACME user, its home and the folder of HTTP-01
-// challenge files exist, and that the client is installed in a version this
-// release knows. Each is done only when it is missing, and the client's
-// version and providers are asked again only when its program changed, so a
-// minute in which all is in place runs no program.
+// client makes sure the ACME user, its home and the HTTP-01 challenge folder
+// exist, and that the client is installed in a version this release knows.
+// Each is done only when missing, and the client is asked again only when
+// its program changed, so a minute in which all is in place runs no program.
 func (k *acmeKept) client(ctx context.Context, p Paths, tools toolset) string {
 	if _, err := os.Stat(p.ACMEHome); err != nil {
 		if _, err := tools.Run(ctx, "id", "-u", p.ACMEUser); err != nil {
@@ -426,8 +424,6 @@ func (k *acmeKept) client(ctx context.Context, p Paths, tools toolset) string {
 	if k.Client == "" {
 		return "The installed ACME client is not lego " + legoMajor + "x, whose command line this release uses."
 	}
-	// The providers of this program, and the variables of the one chosen,
-	// are asked again.
 	out, err = tools.Run(ctx, p.Lego, "dnshelp")
 	k.Providers, k.Listed = nil, ""
 	if err == nil {
@@ -489,9 +485,8 @@ func day() time.Duration {
 }
 
 // collect takes the result of a run that finished since the last look. The
-// ACME user wrote it, so it is read as the service's files are: through a
-// root, never blocking, limited in size, and trusted no further than a
-// report.
+// ACME user wrote it, so it is read like the service's files and trusted no
+// further than a report.
 func (k *acmeKept) collect(home *os.Root, now time.Time) {
 	text, err := readSmall(home, acme.ResultFile)
 	var r acme.Result
@@ -531,10 +526,10 @@ func (k *acmeKept) ended(mode string, run system.ACMERun, retry time.Time) {
 	}
 }
 
-// install puts in force the certificate that the last order left, once,
-// if it passes every check; one that does not is tried again an hour later,
-// before anything is ordered again. It waits while a change waits for a
-// browser, and goes through the same path as any other change.
+// install puts in force, once, the certificate the last order left if it
+// passes every check; one that does not is tried again an hour later. It
+// waits while a change waits for a browser, and takes the same path as any
+// other change.
 func (st *state) install(ctx context.Context, p Paths, tools toolset, home *os.Root, request system.Request, c acmeConfig, now time.Time) {
 	a, k := request.ACME, &st.ACME
 	folder := filepath.Join(filepath.Base(acme.Folder("", acme.ModeOrder)), "certificates")

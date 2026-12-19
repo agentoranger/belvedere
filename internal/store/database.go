@@ -13,25 +13,19 @@ import (
 	"github.com/agentoranger/belvedere/internal/atomicfile"
 )
 
-// Tuning holds the few database settings an Administrator may change. They
-// trade speed against memory, and in one case against durability; none of
-// them changes what the record holds. They take effect when the database is
-// next opened, which is at the service's next start.
-//
-// Settings that are not here are not configurable: the write-ahead log,
-// foreign keys, and secure_delete, which the purge depends on to leave no
-// visitor data in a free page.
+// Tuning holds the database settings an Administrator may change, applied at
+// the next start. None changes what the record holds. The write-ahead log,
+// foreign keys and secure_delete (which the purge needs to leave no visitor
+// data in a free page) are not configurable.
 type Tuning struct {
-	// Synchronous sets how durable a write is before it is acknowledged:
-	// FULL (the default) and EXTRA sync every transaction, NORMAL syncs
+	// Synchronous: FULL (default) and EXTRA sync every transaction, NORMAL
 	// only at a checkpoint.
 	Synchronous string `json:"synchronous"`
 	// CacheMB is the page cache size for each connection.
 	CacheMB int `json:"cache_mb"`
 	// BusySeconds is how long a statement waits for a lock.
 	BusySeconds int `json:"busy_seconds"`
-	// CheckpointPages is the size of the write-ahead log, in pages, at
-	// which it is written back into the database file.
+	// CheckpointPages is the WAL size, in pages, that triggers a checkpoint.
 	CheckpointPages int `json:"checkpoint_pages"`
 }
 
@@ -42,13 +36,12 @@ var (
 	CheckpointSizes  = []int{100, 1000, 4000}
 )
 
-// DefaultTuning favors durability over speed and uses SQLite's default
-// sizes.
+// DefaultTuning favors durability and uses SQLite's default sizes.
 func DefaultTuning() Tuning {
 	return Tuning{Synchronous: "FULL", CacheMB: 2, BusySeconds: 5, CheckpointPages: 1000}
 }
 
-// Valid returns an error that describes what is wrong with a tuning, or nil.
+// Valid returns what is wrong with a tuning, or nil.
 func (t Tuning) Valid() error {
 	switch {
 	case !slices.Contains(SynchronousModes, t.Synchronous):
@@ -63,21 +56,19 @@ func (t Tuning) Valid() error {
 	return nil
 }
 
-// tuningFile is stored beside the database, not in it: it describes how
-// this machine opens a database, and a restore brings in another machine's
-// record but not its settings.
+// tuningFile lives beside the database, not in it, so a restore brings in
+// another machine's record but not its settings.
 const tuningFile = "database.json"
 
-// readTuning returns the stored tuning. If there is none, or it is not
-// valid, it returns the defaults: a file that SaveTuning could not have
-// written does not prevent the database from opening.
+// readTuning returns the stored tuning, or the defaults if it is missing or
+// invalid: a bad file never keeps the database from opening.
 func readTuning(dir fs.FS) Tuning {
 	tuning, _ := storedTuning(dir)
 	return tuning
 }
 
-// storedTuning returns the stored tuning. For a file that cannot be used it
-// returns the defaults and the reason. No file is not a fault.
+// storedTuning returns the defaults and the reason for an unusable file; a
+// missing file is not a fault.
 func storedTuning(dir fs.FS) (Tuning, error) {
 	text, err := fs.ReadFile(dir, tuningFile)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -96,15 +87,13 @@ func storedTuning(dir fs.FS) (Tuning, error) {
 	return tuning, nil
 }
 
-// Tuning returns the tuning the database was opened with, and the tuning
-// stored for the next start.
+// Tuning returns the tuning in effect and the one stored for the next start.
 func (s *Store) Tuning() (open, next Tuning) {
 	return s.tuning, readTuning(s.dir.FS())
 }
 
-// TuningFault returns the reason the stored tuning cannot be used, or nil.
-// The database then opens with the defaults. Nothing else shows that an
-// Administrator's tuning is not in effect, so the start logs the reason.
+// TuningFault returns why the stored tuning cannot be used (the defaults are
+// then in effect), or nil. The start logs it, as nothing else would show it.
 func (s *Store) TuningFault() error {
 	_, err := storedTuning(s.dir.FS())
 	return err
@@ -124,11 +113,9 @@ func (s *Store) SaveTuning(tuning Tuning) error {
 
 // Facts describes the database as it is currently open.
 type Facts struct {
-	// SQLite is the library's version.
 	SQLite string
 	File   string
-	// Size and Log are the sizes, in bytes, of the database file and its
-	// write-ahead log.
+	// Size and Log are the bytes of the database file and its WAL.
 	Size, Log int64
 	// PageSize is in bytes; Pages and FreePages count pages of the file.
 	PageSize, Pages, FreePages int64
@@ -139,17 +126,17 @@ type Facts struct {
 	AutoVacuum                 string
 	// BusyTimeout is in milliseconds. CacheKB is in KiB.
 	BusyTimeout, CacheKB, CheckpointPages int64
-	// Schema is the number of the newest migration applied to the file.
+	// Schema is the newest migration applied.
 	Schema int64
-	// Options are the compile options of the library.
+	// Options are the library's compile options.
 	Options []string
 }
 
-// Free returns the size of the file's free pages, in bytes.
+// Free returns the bytes in the file's free pages.
 func (f Facts) Free() int64 { return f.FreePages * f.PageSize }
 
-// Database reads the facts from the write connection, because several of
-// them are settings of that connection.
+// Database reads the facts from the write connection, whose settings
+// several of them are.
 func (s *Store) Database(ctx context.Context) (Facts, error) {
 	f := Facts{File: s.path}
 	var synchronous, vacuum, secure, foreign, cache int64
@@ -176,8 +163,7 @@ func (s *Store) Database(ctx context.Context) (Facts, error) {
 	f.Synchronous = word([]string{"OFF", "NORMAL", "FULL", "EXTRA"}, synchronous)
 	f.AutoVacuum = word([]string{"NONE", "FULL", "INCREMENTAL"}, vacuum)
 	f.SecureDelete, f.ForeignKeys = secure == 1, foreign == 1
-	// SQLite returns a size in KiB as a negative number, and a size in pages
-	// as a positive one.
+	// SQLite gives a size in KiB as negative, in pages as positive.
 	if f.CacheKB = -cache; cache > 0 {
 		f.CacheKB = cache * f.PageSize / 1024
 	}
@@ -202,25 +188,22 @@ func word(words []string, n int64) string {
 	return words[n]
 }
 
-// The maintenance tasks an Administrator may run manually. None of them
-// changes what the record holds.
+// The maintenance tasks an Administrator may run. None changes the record.
 const (
-	// Checkpoint writes the write-ahead log back into the database file.
+	// Checkpoint writes the WAL back into the database file.
 	Checkpoint = "checkpoint"
-	// Optimize lets SQLite refresh its query planner statistics.
+	// Optimize refreshes the query planner's statistics.
 	Optimize = "optimize"
-	// Check has SQLite read every page and index to detect corruption. It
-	// checks the file; Verify checks the record.
+	// Check runs SQLite's integrity check of the file; Verify checks the
+	// record.
 	Check = "check"
 	// Compact rebuilds the file without its free pages.
 	Compact = "compact"
 )
 
-// checkpoint writes the write-ahead log back into the database file and
-// empties the log. It waits for readers for as long as the busy timeout
-// allows. heldUp reports that a reader outlasted the wait, in which case the
-// log was not emptied. SQLite reports this in its result row, not as an
-// error.
+// checkpoint writes the WAL back and empties it, waiting for readers up to
+// the busy timeout. heldUp reports a reader that outlasted the wait (SQLite
+// says so in its result row, not as an error); the log was then not emptied.
 func (s *Store) checkpoint(ctx context.Context) (heldUp bool, err error) {
 	var busy, frames, moved int64
 	if err := s.write.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &frames, &moved); err != nil {
@@ -235,25 +218,20 @@ func (s *Store) checkpoint(ctx context.Context) (heldUp bool, err error) {
 	return false, nil
 }
 
-// Maintained is what a maintenance task did. The page that ran the task
-// puts it into words.
+// Maintained is what a maintenance task did.
 type Maintained struct {
 	// HeldUp reports that a reader kept the checkpoint from emptying the
-	// write-ahead log. Nothing is wrong with the database: the Checkpoint
-	// task did not finish, or the file that Compact rebuilt has not shrunk
-	// yet, because its pages are still in the log. A later checkpoint
-	// finishes either.
+	// WAL, so Checkpoint did not finish or Compact's file has not shrunk
+	// yet. Nothing is wrong; a later checkpoint finishes either.
 	HeldUp bool
-	// Damage is what the integrity check found, and is empty for an intact
-	// file.
+	// Damage is what the integrity check found; empty for an intact file.
 	Damage []string
-	// Before and After are the sizes in bytes of the database file around
-	// a compaction that was not held up.
+	// Before and After are the file's bytes around a compaction that was
+	// not held up.
 	Before, After int64
 }
 
-// Maintain runs one maintenance task and returns what it did. An unknown
-// task is ErrNotFound.
+// Maintain runs one maintenance task. An unknown task is ErrNotFound.
 func (s *Store) Maintain(ctx context.Context, action string) (Maintained, error) {
 	switch action {
 	case Checkpoint:
@@ -263,8 +241,7 @@ func (s *Store) Maintain(ctx context.Context, action string) (Maintained, error)
 		_, err := s.write.ExecContext(ctx, "PRAGMA optimize")
 		return Maintained{}, err
 	case Check:
-		// Run on the read pool, so that a check-in does not wait for the
-		// check.
+		// On the read pool, so a check-in does not wait for it.
 		rows, err := s.read.QueryContext(ctx, "PRAGMA integrity_check(20)")
 		found, err := collect(rows, err, scanText)
 		if err != nil || slices.Equal(found, []string{"ok"}) {

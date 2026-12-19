@@ -13,10 +13,9 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// This file decrypts a password-protected PKCS #8 key (ENCRYPTED PRIVATE
-// KEY). The standard library parses the key but not its encryption. This
-// code supports the one scheme that current tools use, PBES2 with PBKDF2
-// and AES in CBC mode, which OpenSSL has produced since version 1.1.
+// This file decrypts an ENCRYPTED PRIVATE KEY, which the standard library
+// cannot. It supports the one scheme current tools write: PBES2 with PBKDF2
+// and AES-CBC, OpenSSL's since version 1.1.
 
 var (
 	oidPBES2  = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 5, 13}
@@ -58,16 +57,15 @@ type pbkdf2Params struct {
 	PRF        algorithm `asn1:"optional"`
 }
 
-// maxIterations is the maximum PBKDF2 iteration count a key's encryption may
-// specify: far above what any tool writes, and low enough that an upload
-// cannot keep the service busy.
+// maxIterations is far above what any tool writes, and low enough that an
+// upload cannot keep the service busy.
 const maxIterations = 10_000_000
 
 var errWrapping = web.Problem("The private key's password protection is not supported. Export it as a PFX, or without a password.")
 
-// decryptPKCS8 decrypts the key and returns it as unencrypted PKCS #8. A
-// wrong password shows up either as invalid padding or as a key that does
-// not parse, and both produce the same error message.
+// decryptPKCS8 returns the key as unencrypted PKCS #8. A wrong password
+// shows as bad padding or as a key that does not parse; both give the same
+// message.
 func decryptPKCS8(der []byte, password string) ([]byte, error) {
 	wrong := web.Problem("Incorrect password for the private key.")
 	var outer encryptedKey

@@ -12,8 +12,7 @@ import (
 
 type verifyPage struct {
 	Head store.Head
-	// Ran is true in the response to a Verify. Report then holds its
-	// results.
+	// Ran marks the response to a Verify, whose results are in Report.
 	Ran    bool
 	Report store.Report
 	// Recorded is the head the admin entered to compare with, if any.
@@ -31,10 +30,9 @@ func (h *Handler) verifyPage(w http.ResponseWriter, r *http.Request, user store.
 	h.render(w, r, user, verifyPage{Head: head})
 }
 
-// verify checks the whole record and, when the admin enters one, compares
-// it with a chain head recorded earlier: a chain that was rewritten or
-// truncated after that head was recorded no longer contains it. The result
-// raises or clears the alert.
+// verify checks the whole record and raises or clears the alert. Given a
+// chain head recorded earlier, it also checks that the chain still holds
+// it, which a rewritten or truncated chain does not.
 func (h *Handler) verify(w http.ResponseWriter, r *http.Request, user store.User) {
 	page := verifyPage{
 		Seq:  formValue(r, "seq"),

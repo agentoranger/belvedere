@@ -1,12 +1,8 @@
-// Package certs parses the certificate files an Administrator uploads (PEM,
-// DER or PKCS #12, as common tools export them) and converts them to the
-// single format the web server reads. It also generates the three items an
-// installation can create for itself: a self-signed certificate, a key with
-// a certificate signing request (CSR) for the organization's own CA, and the
-// key and certificate the installation uses to authenticate to a service it
-// signs in to.
-//
-// It is the only package that imports the PKCS #12 module.
+// Package certs parses uploaded certificate files (PEM, DER or PKCS #12)
+// into the PEM the web server reads, and generates a self-signed
+// certificate, a key with a CSR for the organization's CA, and the client
+// credential the installation signs in to a service with. It is the only
+// package that imports the PKCS #12 module.
 package certs
 
 import (
@@ -35,11 +31,9 @@ import (
 	"software.sslmate.com/src/go-pkcs12"
 )
 
-// dayLayout and timeLayout are the formats in which the staff pages show a
-// date and a time. They match dateLayout and timeLayout in internal/admin,
-// and a test there compares the two. A note or a Problem writes a date in
-// the time zone of now, which is the zone the caller's page shows times in,
-// so a notice and the page under it name the same day.
+// dayLayout and timeLayout match dateLayout and timeLayout in
+// internal/admin, and a test there compares them. Messages write dates in
+// now's zone, the zone the caller's page shows, so both name the same day.
 const (
 	dayLayout  = "Jan 2, 2006"
 	timeLayout = dayLayout + ", 3:04:05 PM MST"
@@ -51,10 +45,9 @@ const (
 	MaxFile  = 256 << 10
 	MaxCA    = 64 << 10
 	maxCerts = 32
-	// minRSABits is the minimum RSA key size. The only other key accepted
-	// is ECDSA on P-256 or P-384. The web server would also start with an
-	// Ed25519 key or a key on P-521, but no Chromium browser accepts either
-	// in a handshake. The tablets and the staff pages would be cut off,
+	// minRSABits is the minimum RSA key size; the only other key accepted
+	// is ECDSA on P-256 or P-384. Chromium rejects Ed25519 and P-521 in a
+	// handshake, which would cut off the tablets and the staff pages,
 	// including the page that replaces the certificate.
 	minRSABits = 2048
 	// Expiring is how close to its expiry a certificate must be before the
@@ -77,12 +70,9 @@ type found struct {
 	keys  []crypto.Signer
 }
 
-// Parse reads the uploaded files. There may be one file (a PKCS #12 file, or
-// a single PEM file with everything) or several (the certificate, its key,
-// the chain), in any order. The password decrypts a PKCS #12 file or an
-// encrypted key; it is empty for unencrypted files. Parse returns the
-// certificate with its key and chain, plus notes for the Administrator about
-// a certificate that was accepted.
+// Parse reads the uploaded files, one or several in any order, into a
+// bundle and notes for the Administrator. The password decrypts a PKCS #12
+// file or an encrypted key, and is empty for unencrypted files.
 func Parse(files [][]byte, password string, now time.Time) (*Bundle, []string, error) {
 	all, err := gather(files, password)
 	if err != nil {
@@ -120,12 +110,10 @@ func gather(files [][]byte, password string) (found, error) {
 	return all, nil
 }
 
-// Handed reads a certificate with its chain and its key as PEM wrote them:
-// PEM only, with nothing encrypted. Root's per-minute run (internal/apply)
-// uses it to read the certificate that the service offers. Parse would
-// accept the same input, but it would also accept a PKCS #12 file, whose
-// own iteration count determines how long decrypting it takes. Only an
-// Administrator's upload may set that cost, never a file that root reads.
+// Handed reads an unencrypted PEM certificate, chain and key, for root's
+// per-minute run (internal/apply). It refuses PKCS #12, whose iteration
+// count sets the decryption cost: only an Administrator's upload may set
+// that, never a file that root reads.
 func Handed(file []byte, now time.Time) (*Bundle, []string, error) {
 	var all found
 	if err := all.readPEM(file, ""); err != nil {
@@ -206,10 +194,9 @@ func assemble(all found, now time.Time) (*Bundle, []string, error) {
 		}
 		at = rest[next]
 		rest = append(rest[:next], rest[next+1:]...)
-		// A client either already has the root certificate or does not
-		// trust it anyway, so the root is omitted. It is included only when
-		// it issued the certificate directly, because a stapled OCSP
-		// response is verified against the issuer.
+		// A client has the root or does not trust it, so it is omitted,
+		// unless it is the direct issuer: a stapled OCSP response is
+		// verified against the issuer.
 		if selfSigned(at) && len(b.Chain) > 0 {
 			notes = append(notes, "The root certificate "+name(at)+" was omitted from the certificate chain. Root certificates are not served.")
 			break
@@ -471,9 +458,7 @@ func (f *found) readPEM(text []byte, password string) error {
 			}
 			f.keys = append(f.keys, key)
 		default:
-			// Other blocks, such as parameters, a signing request or a
-			// CRL, are not needed and are skipped without rejecting the
-			// file.
+			// Other blocks (parameters, a CSR, a CRL) are skipped.
 		}
 	}
 	if blocks == 0 {
@@ -551,9 +536,8 @@ type Info struct {
 	// Chain names the CA certificates served with the certificate, issuer
 	// first.
 	Chain []string
-	// Stapling reports that the certificate names an OCSP responder and was
-	// supplied with its issuer's certificate, so the web server can staple
-	// its status.
+	// Stapling reports an OCSP responder and an issuer to verify against,
+	// so the web server can staple the status.
 	Stapling bool
 }
 
@@ -643,18 +627,16 @@ func HostName(host string) bool {
 	return !strings.HasPrefix(host, "*.") && ValidName(strings.ToLower(host))
 }
 
-// Readable reports whether text contains readable certificates. A settings
-// file normally holds the output of Authorities, so this check protects
-// against a file that was edited by hand.
+// Readable reports whether text contains readable certificates, which
+// guards against a hand-edited settings file.
 func Readable(text string) bool {
 	_, err := ReadChain([]byte(text))
 	return err == nil
 }
 
-// ValidName reports whether host is a DNS host name: labels of lower-case
-// letters, digits and hyphens, separated by dots, with an optional leading
-// "*." as a certificate may contain. The caller must lowercase the name
-// first.
+// ValidName reports whether host is a lower-case DNS host name, with an
+// optional leading "*." as a certificate may contain. The caller must
+// lowercase the name first.
 func ValidName(host string) bool {
 	host = strings.TrimPrefix(host, "*.")
 	if len(host) == 0 || len(host) > 253 {
@@ -673,9 +655,8 @@ func ValidName(host string) bool {
 	return true
 }
 
-// SelfSigned generates a self-signed certificate valid for two years. An
-// installation serves it until it is given a certificate issued by a CA.
-// Every browser shows a warning for it, correctly.
+// SelfSigned generates the self-signed certificate an installation serves
+// until it is given one issued by a CA.
 func SelfSigned(hosts []string, now time.Time) (*Bundle, error) {
 	names, addresses, err := splitHosts(hosts)
 	if err != nil {
@@ -691,20 +672,17 @@ func SelfSigned(hosts []string, now time.Time) (*Bundle, error) {
 	}, now)
 }
 
-// Credential generates an RSA key and a self-signed certificate valid for
-// two years. The installation uses them to authenticate to a service that
-// has been given the certificate. The certificate is never served by the web
-// server, and the key never leaves the installation.
+// Credential generates an RSA key and a self-signed client certificate the
+// installation authenticates to a service with. It is never served, and
+// the key never leaves the installation.
 func Credential(now time.Time) (*Bundle, error) {
 	return vouch(KeyRSA, &x509.Certificate{
 		Subject: pkix.Name{CommonName: brand.Name}, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 	}, now)
 }
 
-// vouch generates a key of the given type and uses it to self-sign the
-// certificate for that key. The certificate is valid for two years. Its
-// validity starts one hour ago, to allow for a client clock that runs
-// behind.
+// vouch self-signs template with a new key, valid for two years from an
+// hour ago, to allow for a client clock that runs behind.
 func vouch(kind string, template *x509.Certificate, now time.Time) (*Bundle, error) {
 	key, err := newKey(kind)
 	if err != nil {
@@ -727,9 +705,8 @@ func vouch(kind string, template *x509.Certificate, now time.Time) (*Bundle, err
 	return &Bundle{Leaf: leaf, Key: key}, nil
 }
 
-// Request generates a key and a certificate signing request for a CA to
-// sign. The key never leaves the installation, and Pair combines it with the
-// certificate the CA returns. Request returns the CSR as PEM.
+// Request generates a key and a PEM CSR for a CA to sign. Pair later
+// combines the key with the certificate the CA returns.
 func Request(hosts []string, organization, kind string) (crypto.Signer, []byte, error) {
 	names, addresses, err := splitHosts(hosts)
 	if err != nil {

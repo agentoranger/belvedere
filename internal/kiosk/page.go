@@ -14,56 +14,48 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// kioskPage is the template data of the kiosk page. The page later compares
-// Version, NDA and Look with the health route's response to decide when to
-// reload itself.
+// kioskPage is the template data of the kiosk page. The page compares
+// Version, NDA and Look with the health route's to decide when to reload.
 type kioskPage struct {
 	Static string
 	// Styles is the URL of the stylesheet, named after the look.
 	Styles string
 	Look   string
-	// Headline is the heading of the first screen: a welcome that names the
-	// organization whose lobby this is. A logo, if there is one, replaces
-	// this text.
+	// Headline is the first screen's welcome; a logo replaces it.
 	Headline string
 	// Welcome is the line under the headline; empty for none.
 	Welcome string
 	// Heading is the heading above the agreement.
 	Heading string
-	// Logo is the URL of the logo, and LogoDark the URL of the logo that a
-	// device in dark mode shows instead. Background is the URL of the
-	// picture, or of the video when Video is true, behind every screen.
-	// Each is empty when there is none. Backed is true when the screens
-	// are drawn as cards, over that file or over a color.
+	// LogoDark is the logo a device in dark mode shows instead. Background
+	// is a picture, or a video when Video is true; each URL is empty for
+	// none. Backed draws the screens as cards, over that file or a color.
 	Logo, LogoDark, Background string
 	Video, Backed              bool
 	Version                    string
 	NDA                        int64
 	Text                       []string // the NDA text's paragraphs
 	Site                       string
-	// Hosts are the names the page suggests for the person the guest is
-	// visiting.
+	// Hosts are the names the page suggests for the host.
 	Hosts []string
 }
 
-// attentionPage is the template data of the two pages shown instead of the
-// kiosk page: the attention page of an enrolled kiosk that has no NDA text
-// to show, and the enrollment page.
+// attentionPage is the template data of the attention page (an enrolled
+// kiosk with no NDA text yet) and of the enrollment page.
 type attentionPage struct {
 	Static string
 	Styles string
-	// Mode is the color mode the look is fixed to. It selects which version
-	// of the application's logo the enrollment page shows.
+	// Mode is the color mode the look is fixed to; it picks the
+	// application's logo on the enrollment page.
 	Mode string
-	// Challenge is what the browser of a device that is not enrolled signs,
-	// if it holds a tablet's key, to get the cookie back. Message is the
-	// text the page shows for a code that did not work.
+	// Challenge is what an unenrolled browser holding a tablet's key signs to
+	// get its cookie back. Message is shown for a code that did not work.
 	Challenge string
 	Message   string
 }
 
-// enrollMessages holds the enrollment page's messages for a failed
-// enrollment. Every invalid code gets the same message, whatever the reason.
+// enrollMessages are the failed-enrollment messages. Every invalid code gets
+// the same one, whatever the reason.
 var enrollMessages = map[string]string{
 	"failed": "Invalid enrollment code. Request a new code and try again.",
 	"wait":   fmt.Sprintf("Too many attempts. Try again in %d minutes.", enrollmentWindow/time.Minute),
@@ -79,9 +71,8 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, name string, da
 	}
 }
 
-// page serves GET /. An enrolled tablet gets the kiosk page once an NDA text
-// is published, and until then a neutral page that only says the kiosk
-// needs attention. A device that is not enrolled gets the enrollment page,
+// page serves GET /: the kiosk page once an NDA text is published, the
+// attention page before, and to a device not enrolled the enrollment page,
 // which carries the application's branding, not the organization's.
 func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 	now := h.settings.Get()
@@ -97,8 +88,7 @@ func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 		broken(w, r, err)
 		return
 	}
-	// Each load restarts the cookie's 400-day lifetime, whichever page the
-	// tablet then gets.
+	// Each load restarts the cookie's 400-day lifetime.
 	web.SetCookie(w, cookieName, web.Cookie(r, cookieName), cookieLife)
 	nda, err := h.store.CurrentNDA(r.Context())
 	switch {
@@ -122,9 +112,8 @@ func (h *Handler) page(w http.ResponseWriter, r *http.Request) {
 	if now.Organization != "" {
 		headline += " to " + now.Organization
 	}
-	// If there is only one logo, every page uses it. If there are two, a
-	// look fixed to one mode picks the logo for that mode, and a look that
-	// follows the device's mode leaves the choice to the device.
+	// With two logos, a look fixed to one mode picks that mode's logo, and a
+	// look that follows the device leaves the choice to the device.
 	logo, dark := now.Media.Logo.URL(), now.Media.LogoDark.URL()
 	switch {
 	case logo == "", dark != "" && now.Mode == web.ModeDark:

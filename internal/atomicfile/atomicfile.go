@@ -1,9 +1,6 @@
-// Package atomicfile reads and replaces the files in the data directory
-// that hold settings or a secret. A file is replaced so that a reader sees
-// either the old content or the new content, never part of a file.
-//
-// Every package that stores settings or a secret as a file in the data
-// directory writes it through this package.
+// Package atomicfile reads and replaces the data directory's settings and
+// secret files, so that a reader sees the old or the new content, never part.
+// Every package that stores such a file writes it through this package.
 package atomicfile
 
 import (
@@ -16,14 +13,9 @@ import (
 	"unicode/utf8"
 )
 
-// Write replaces the file name inside root with body. The file is readable
-// and writable by the service account only (mode 0600).
-//
-// The content is written to "<name>.new", flushed to disk, and then renamed
-// over name. A crash or a power cut before the rename leaves the old file
-// as it was. The flush matters: without it, a power cut shortly after the
-// rename could leave a file with the new name and no content, which would
-// be read at the next start.
+// Write replaces the file name inside root with body, mode 0600. The body
+// goes to "<name>.new", is synced, then renamed over name: without the sync,
+// a power cut just after the rename could leave name empty.
 func Write(root *os.Root, name string, body []byte) error {
 	fresh := name + ".new"
 	file, err := root.OpenFile(fresh, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
@@ -37,8 +29,8 @@ func Write(root *os.Root, name string, body []byte) error {
 	return root.Rename(fresh, name)
 }
 
-// WriteJSON replaces the file with a value as indented JSON, which an
-// operator can read.
+// WriteJSON replaces the file with value as indented JSON, for operators to
+// read.
 func WriteJSON(root *os.Root, name string, value any) error {
 	body, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
@@ -47,9 +39,9 @@ func WriteJSON(root *os.Root, name string, value any) error {
 	return Write(root, name, body)
 }
 
-// ReadJSON decodes the file into a value. found is false, with no error,
-// for a file that does not exist, which is how settings that were never
-// saved look. After an error the value may hold a part of the file.
+// ReadJSON decodes the file into a value. A missing file (settings never
+// saved) gives found false and no error. After an error, into may hold part
+// of the file.
 func ReadJSON(root *os.Root, name string, into any) (found bool, err error) {
 	body, err := root.ReadFile(name)
 	if errors.Is(err, fs.ErrNotExist) {

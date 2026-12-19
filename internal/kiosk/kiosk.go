@@ -1,13 +1,11 @@
 // Package kiosk serves the lobby tablet: the kiosk page, enrollment, and the
 // check-in and check-out API.
 //
-// The tablet is an untrusted device in a public lobby. Its routes can add a
-// visit and close one of today's open visits at its own site. They return
-// only this data: for a visit, the four fields of the check-out list; for a
-// guest expected today, the four fields the guest's host typed and whether
-// the host answered the US person question (never the answer); for staff,
-// the display names the page suggests. The Store interface below is all of
-// the record that the routes can reach.
+// The tablet is untrusted. Its routes can add a visit and close one of
+// today's open visits at its own site, and return only the four fields of the
+// check-out list, an expected guest's four host-typed fields and whether the
+// US person question was answered (never the answer), and staff display
+// names. Store is all of the record they can reach.
 package kiosk
 
 import (
@@ -48,10 +46,9 @@ type Store interface {
 	Suggestions(ctx context.Context, site string) ([]string, error)
 }
 
-// The kiosk's cookie. Chrome caps a cookie's lifetime at 400 days, so the
-// kiosk page sets the cookie again on every load, and a tablet in use never
-// loses its enrollment. A browser that loses the cookie anyway can get a new
-// one by signing a challenge with its key (key.go).
+// Chrome caps a cookie's lifetime at 400 days, so the kiosk page sets the
+// cookie again on every load. A browser that loses it gets a new one by
+// signing a challenge with its key (key.go).
 const (
 	cookieName = "kiosk"
 	cookieLife = 400 * 24 * time.Hour
@@ -64,8 +61,7 @@ const (
 	enrollmentWindow     = 10 * time.Minute
 )
 
-// Error codes the API returns when it rejects a request. The kiosk page acts
-// on them, so they are part of the interface.
+// API error codes. The kiosk page acts on them: they are interface.
 const (
 	errUnenrolled  = "unenrolled"
 	errInvalid     = "invalid"
@@ -85,7 +81,7 @@ type Options struct {
 	// Arrived is called after a check-in is committed. It must not block: a
 	// notification problem never delays the guest.
 	Arrived func()
-	// Settings holds the sites and the look, as saved by an Administrator.
+	// Settings holds the sites and the look.
 	Settings *settings.Live
 	// Now is the clock: the server's, never the tablet's.
 	Now func() time.Time
@@ -94,7 +90,7 @@ type Options struct {
 	Version string
 	// Templates holds kiosk.html, attention.html and enroll.html.
 	Templates fs.FS
-	// Icon renders an icon from the icon library into a page.
+	// Icon renders an icon from the icon library.
 	Icon func(name string) (template.HTML, error)
 }
 
@@ -158,13 +154,9 @@ type device struct {
 // device returns the enrolled kiosk that sent a request. It returns
 // store.ErrNotFound for a request without the cookie, with an unknown token,
 // from a revoked kiosk, or from a kiosk whose site is no longer configured.
-//
-// The request log tells these cases apart, which shows how a tablet lost its
-// enrollment. An unknown cookie means the server ended the enrollment (a
-// revoke, a reset or a restore). A missing cookie means the browser lost it,
-// or the request was sent without it. A kiosk whose site is not configured
-// is logged with its id and the missing site: a restore of a snapshot from
-// before the site was added leaves the site's tablets in that state.
+// The request log tells these apart: an unknown cookie means the server ended
+// the enrollment (revoke, reset, restore), a missing one that the browser
+// lost it, a missing site usually a restore from before the site was added.
 func (h *Handler) device(r *http.Request) (device, error) {
 	token := web.Cookie(r, cookieName)
 	k, err := h.store.KioskByToken(r.Context(), token)
@@ -202,19 +194,16 @@ func fail(w http.ResponseWriter, code int, reason string) {
 	web.JSON(w, code, failure{Error: reason})
 }
 
-// internal responds with 500 and adds the error to the request's log line.
-// The errors that reach it come from the database and contain no visitor
-// data.
+// internal responds with 500 and logs the error, which comes from the
+// database and holds no visitor data.
 func internal(w http.ResponseWriter, r *http.Request, err error) {
 	web.Note(r.Context(), slog.String("error", err.Error()))
 	fail(w, http.StatusInternalServerError, errInternal)
 }
 
-// broken is the page version of internal: the same log line, and a message
-// for the person at the tablet. The Refresh header makes the tablet retry
-// every minute, because the plain-text page runs no script that could do
-// it. The retry loads the kiosk page at /, because the URL of a failed form
-// post does not accept a GET request.
+// broken is the page version of internal. Refresh retries every minute, as
+// the plain-text page runs no script, and loads / because a failed form
+// post's URL does not accept GET.
 func broken(w http.ResponseWriter, r *http.Request, err error) {
 	web.Note(r.Context(), slog.String("error", err.Error()))
 	w.Header().Set("Refresh", "60; url=/")
@@ -256,8 +245,7 @@ func (h *Handler) enroll(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/?enroll=wait", http.StatusSeeOther)
 		return
 	}
-	// The public key, if the page generated one for this browser. A tablet
-	// without a key is still enrolled.
+	// A tablet without a key is still enrolled.
 	key, err := base64.StdEncoding.DecodeString(r.PostFormValue("key"))
 	if err != nil || len(key) != ed25519.PublicKeySize {
 		key = nil
@@ -276,9 +264,8 @@ func (h *Handler) enroll(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
-// checkInRequest is the body of a check-in: the About you screen's fields,
-// the NDA version the Agreement screen showed, and, if the form was filled
-// in from an expected guest, that expected guest's id.
+// checkInRequest is the body of a check-in. NDA is the version the Agreement
+// screen showed; Expected the expected guest's id, if the form came from one.
 type checkInRequest struct {
 	NDA      int64  `json:"nda"`
 	Name     string `json:"name"`
@@ -323,10 +310,9 @@ func (h *Handler) checkIn(w http.ResponseWriter, r *http.Request, d device) {
 		Name: body.Name, Company: body.Company, Email: body.Email,
 		Host: body.Host, Purpose: body.Purpose, USPerson: body.USPerson,
 	}
-	// An expected guest whose host answered the US person question is not
-	// asked it, so the request carries no answer. The store reads the answer
-	// from the expected guest's entry during the check-in. A placeholder
-	// answer here lets Normalize validate the other fields.
+	// An expected guest whose host answered the US person question sends no
+	// answer; the store reads it from the entry. The placeholder lets
+	// Normalize validate the other fields.
 	answered := body.USPerson != nil
 	if !answered && body.Expected != "" {
 		form.USPerson = new(bool)
@@ -350,8 +336,7 @@ func (h *Handler) checkIn(w http.ResponseWriter, r *http.Request, d device) {
 	repeat, err := h.store.CheckIn(r.Context(), d.Kiosk, detail, body.NDA, body.Expected, answered, now)
 	switch {
 	case errors.Is(err, store.ErrUnanswered):
-		// The entry has no answer, or no longer exists: the kiosk asks the
-		// guest.
+		// The entry has no answer or is gone: the kiosk asks the guest.
 		web.JSON(w, http.StatusUnprocessableEntity, failure{Error: errInvalid, Field: "us_person", Message: "an answer is needed"})
 		return
 	case errors.Is(err, store.ErrStaleNDA):
@@ -467,10 +452,8 @@ func (h *Handler) expected(w http.ResponseWriter, r *http.Request, d device) {
 	web.JSON(w, http.StatusOK, body)
 }
 
-// expectedDetail is the data that fills in the About you screen: the four
-// fields the guest's host typed. Answered reports whether the host also
-// answered the US person question, so that the guest is not asked. The
-// tablet never receives the answer itself.
+// expectedDetail fills in the About you screen. Answered says whether the
+// host answered the US person question; the tablet never gets the answer.
 type expectedDetail struct {
 	Name     string `json:"name"`
 	Company  string `json:"company"`

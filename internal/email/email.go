@@ -1,10 +1,7 @@
-// Package email sends this installation's email. A message is built once,
-// as MIME with a plain-text part and an HTML part, and is delivered in one
-// of two ways: submitted to Exchange Online through the Microsoft 365
-// registration, or to an SMTP server. An Administrator chooses the
-// delivery method and the From address on one page. This package does not
-// decide who is notified of what: the caller supplies a letter and an
-// address.
+// Package email sends the installation's email: one MIME message with a
+// plain-text and an HTML part, submitted to Exchange Online through the
+// Microsoft 365 registration or to an SMTP server. The caller decides who is
+// told what, and supplies a letter and an address.
 package email
 
 import (
@@ -40,8 +37,8 @@ const (
 const (
 	// Off sends nothing.
 	Off = ""
-	// Graph submits the message to Exchange Online through the Microsoft
-	// 365 registration, to be sent as the mailbox in the From address.
+	// Graph submits the message to Exchange Online, sent as the From
+	// mailbox.
 	Graph = "graph"
 	// SMTP submits the message to a mail server.
 	SMTP = "smtp"
@@ -49,8 +46,7 @@ const (
 
 // The encryption options for the SMTP connection.
 const (
-	// StartTLS starts unencrypted and upgrades to TLS before any message
-	// data is sent. If the upgrade is not possible, nothing is sent.
+	// StartTLS upgrades to TLS before any message data, or sends nothing.
 	StartTLS = "starttls"
 	// TLS is implicit TLS from the first byte.
 	TLS = "tls"
@@ -58,8 +54,7 @@ const (
 	Plain = "plain"
 )
 
-// usual is the default port of each encryption option, used when none is
-// entered.
+// usual is the default port of each encryption option.
 var usual = map[string]int{StartTLS: 587, TLS: 465, Plain: 25}
 
 // Usual returns the default port of an encryption option.
@@ -87,9 +82,8 @@ type Settings struct {
 	// Alerts is the address notified when the installation's alerts
 	// change, or empty if nobody is notified.
 	Alerts string `json:"alerts"`
-	// Teams is true if people are also notified in Teams, through the
-	// Microsoft 365 registration. It is stored here with the other
-	// notification settings. No message of this package depends on it.
+	// Teams is true if people are also notified in Teams. It is stored here
+	// with the other notification settings; this package does not use it.
 	Teams bool `json:"teams,omitempty"`
 }
 
@@ -98,13 +92,11 @@ var ErrOff = errors.New("email is off")
 
 // Failure describes a message that was not sent.
 type Failure struct {
-	// Recipient is true if the server rejected only this message or its
-	// recipient and will accept the next one: the delivery path works. If
-	// false, no message can be sent until the problem is fixed.
+	// Recipient is true if only this message or its recipient was refused
+	// and the delivery path works; if false, nothing can be sent until fixed.
 	Recipient bool
-	// Words describes the failure for an Administrator. It may include the
-	// server's response, which may contain the recipient address, so it is
-	// shown only on a page.
+	// Words describes the failure for an Administrator. It may quote the
+	// server, and so the recipient, so it is shown only on a page.
 	Words string
 	// code is the server's reply code, if it gave one, and plain is Words
 	// without the server's response text.
@@ -138,11 +130,10 @@ type Options struct {
 	Root *os.Root
 	// M365 is the registration used to submit messages to Exchange Online.
 	M365 *m365.Service
-	// Templates holds mail.html and mail.txt, the single layout of every
-	// message.
+	// Templates holds mail.html and mail.txt, the layout of every message.
 	Templates fs.FS
-	// Look returns the sender's name and the message styling. It is called
-	// for every message, so that messages follow the Appearance page.
+	// Look returns the sender's name and styling, called per message so
+	// messages follow the Appearance page.
 	Look func() Look
 	// Now is the clock. If nil, time.Now is used.
 	Now func() time.Time
@@ -206,9 +197,8 @@ func Open(o Options) (*Service, error) {
 	return s, nil
 }
 
-// Fault returns the error that prevented loading the stored settings at
-// startup, which left email off, or nil. A successful save clears it,
-// because the settings in use are then the saved ones.
+// Fault returns the error that left email off at startup, or nil. A
+// successful save clears it.
 func (s *Service) Fault() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -238,9 +228,8 @@ func (s *Service) HasPassword() bool {
 	return s.secret() != ""
 }
 
-// Save validates and stores the settings. A non-empty password replaces
-// the stored one, and an empty password keeps it. Without a username there
-// is no password, and a stored one is removed.
+// Save validates and stores the settings. A non-empty password replaces the
+// stored one, an empty one keeps it, and no username removes it.
 func (s *Service) Save(settings Settings, password string) error {
 	s.saving.Lock()
 	defer s.saving.Unlock()
@@ -295,20 +284,19 @@ func (s Settings) tidy() Settings {
 	return s
 }
 
-// ascii reports whether an address has only ASCII characters. An address
-// goes into the headers of a message and the commands of an SMTP session
-// as it is, and a server accepts other characters there only with an
-// extension that it need not support.
+// ascii reports whether an address is ASCII. Addresses go into headers and
+// SMTP commands as they are, and a server accepts other characters only with
+// an extension (SMTPUTF8) it need not support.
 func ascii(address string) bool {
 	return !strings.ContainsFunc(address, func(r rune) bool { return r > unicode.MaxASCII })
 }
 
-// international ends the message for an address that is not ASCII. Only
-// the domain of such an address has an ASCII form.
+// international ends the message for a non-ASCII address; only its domain
+// has an ASCII form.
 const international = " must be ASCII. Enter an internationalized domain in its xn-- form."
 
-// check validates the settings. While email is off, the fields may be
-// incomplete: only the selected delivery method must be complete.
+// check validates the settings. Only the selected delivery method must be
+// complete.
 func (s Settings) check(hasPassword bool) error {
 	switch {
 	case len(s.From) > visit.MaxEmail || len(s.Host) > 253 || len(s.User) > 255:
@@ -357,10 +345,9 @@ func (s Settings) check(hasPassword bool) error {
 	return nil
 }
 
-// Send builds a message from a letter for one address and sends it with
-// the configured delivery method. It returns nil if the server accepted the
-// message, ErrOff while email is off, and otherwise a Failure, which tells
-// whether the next message is worth trying.
+// Send builds and sends a letter to one address. It returns nil once the
+// server accepts it, ErrOff while email is off, and otherwise a Failure,
+// which tells whether the next message is worth trying.
 func (s *Service) Send(ctx context.Context, to string, letter Letter) error {
 	settings := s.Settings()
 	if settings.Way == Off {
@@ -371,8 +358,7 @@ func (s *Service) Send(ctx context.Context, to string, letter Letter) error {
 		return &Failure{Recipient: true, Words: "the email address is invalid."}
 	}
 	if !ascii(address) {
-		// This fails only this message, like an address that a server
-		// rejects. No server is asked.
+		// Fails only this message, like a rejected address.
 		return &Failure{Recipient: true, Words: "the recipient address" + international}
 	}
 	message, err := s.compose(settings.From, address, letter)

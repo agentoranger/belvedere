@@ -1,16 +1,15 @@
 // Package apply is root's side of the hand-over that internal/system
-// describes. Root's cron starts it every minute, as `visitor system`, and it
-// keeps running for that minute: it runs once, and again as soon as the
-// service makes a request, so a change requested on a page starts within
-// seconds. It is the only code in this binary that runs as root.
+// describes, and the only code in this binary that runs as root. Root's cron
+// starts it every minute as `visitor system`; it runs once, then again as
+// soon as the service makes a request, so a change requested on a page
+// starts within seconds.
 //
-// It trusts nothing the service wrote. The request is parsed strictly, and
-// every choice is checked against the fixed lists again; a certificate and
-// its key are parsed and validated here as they were on the page. The files
-// it writes for the web server are generated from those validated values by
-// this binary's own code. Then Caddy validates the result, is restarted, and
-// is queried for the service's health check; if any of that fails, the
-// previous state is restored.
+// It trusts nothing the service wrote: the request is parsed strictly, every
+// choice is checked against the fixed lists again, and a certificate and key
+// are validated here as on the page. The web server's files are generated
+// from those values by this binary's own code; Caddy then validates them, is
+// restarted and is queried for the service's health check, and if any of
+// that fails, the previous state is restored.
 package apply
 
 import (
@@ -53,9 +52,8 @@ type Paths struct {
 	// Options is the file that tells Caddy's service which configuration to
 	// run.
 	Options string
-	// Caddy is the web server's program, as the package installs it, and
-	// Process the file in which its supervisor keeps the process id, which
-	// changes whenever the program starts again.
+	// Caddy is the web server's program, and Process the file where its
+	// supervisor keeps the process id, which changes on every start.
 	Caddy, Process string
 	// Lock is the update run's lock, so the two never change the web server
 	// at the same time.
@@ -102,7 +100,6 @@ var Production = Paths{
 // toolset holds the programs and the health check this run needs. The tests
 // replace them.
 type toolset struct {
-	// Run runs a program to completion and returns its output.
 	Run func(ctx context.Context, name string, args ...string) (string, error)
 	// Start starts a program without waiting for it.
 	Start func(name string, args ...string) error
@@ -200,11 +197,10 @@ const (
 // be what expired, and a variable only because a test shortens it.
 var rollback = time.Minute
 
-// limit returns when a process that watches for span, with runs of patience,
-// ends itself, because a hung run would keep holding the update run's lock.
-// It is later than the latest moment at which a run that started in the
-// last tick of the watch can still be restoring: ending the process there
-// would leave the web server's files partly restored.
+// limit returns when a watching process ends itself, since a hung run would
+// keep holding the update run's lock. It falls after the latest moment a run
+// started in the watch's last tick can still be restoring, so ending there
+// never leaves the web server's files partly restored.
 func limit(span, patience time.Duration) time.Duration {
 	return span + patience + rollback + rollback/2
 }
@@ -240,14 +236,11 @@ func job(args []string, p Paths, tools toolset) error {
 	return watch(context.Background(), p, tools, span, tick, patience)
 }
 
-// watch covers root's minute. It runs once when cron starts it, and again
-// whenever the service makes a request, until the minute is nearly over and
-// cron starts the next one. An idle second costs only a check of two files.
-//
-// span, tick and patience are the constants of those names, or a test's
-// values. Only one process watches at a time: a start that finds another
-// still running, for example during a slow web server change, waits five
-// ticks for it and then leaves the minute to it.
+// watch covers root's minute: it runs once, then again whenever the service
+// makes a request, until cron starts the next minute. An idle second costs
+// only a check of two files. Only one process watches at a time: a start
+// that finds another still running (during a slow web server change, say)
+// waits five ticks for it, then leaves the minute to it.
 func watch(ctx context.Context, p Paths, tools toolset, span, tick, patience time.Duration) error {
 	only, err := os.OpenFile(p.Watch, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -303,12 +296,11 @@ func fingerprint(data *os.Root) string {
 
 // run performs one run: at most one web server change, at most one update
 // run started, and the status written. The steps must stay in this order:
-// load the previous run's state and the current request, read what a web
-// server that was replaced can do, settle a change that an earlier run
-// left, change the web server, take or order a certificate from Let's
-// Encrypt, prove what it serves, copy the certificate
-// for the service, start the update run (after releasing the lock), and
-// finally write the state for the next run and the status for the pages.
+// load the previous state and the request, read what a replaced web server
+// can do, settle a change an earlier run left, change the web server, take
+// or order a certificate from Let's Encrypt, prove what it serves, copy the
+// certificate for the service, start the update run (after releasing the
+// lock), and write the state for the next run and the status for the pages.
 func run(ctx context.Context, p Paths, tools toolset, now time.Time) error {
 	if err := os.MkdirAll(p.Web, 0o755); err != nil {
 		return err
@@ -369,17 +361,13 @@ func (st *state) remember(p Paths) error {
 // read, or empty.
 func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools toolset, request system.Request, asked bool, problem string, now time.Time) {
 	unread := problem != ""
-	// The service writes an offered certificate first and then the request
-	// that announces it, and the offer names that request's serial. A run
-	// that falls between the two writes leaves the offer for the run that
-	// the request starts a moment later, whether the request it finds was
-	// already answered or is an earlier one that is still unanswered. The
-	// result of an offer taken now would be written for that earlier
-	// request, and the run for the announcing request would find nothing
-	// wrong and report that.
-	//
-	// The offer is read once, so what decides whether this run takes it is
-	// what is then parsed. Without the file, nothing is offered.
+	// The service writes an offered certificate, then the request that
+	// announces it, and the offer names that request's serial. A run that
+	// falls between the two writes leaves the offer to the run the request
+	// starts a moment later: taken now, its result would be reported for an
+	// earlier request, and the announcing request's run would report nothing
+	// wrong. The offer is read once, so what decides whether to take it is
+	// what is then parsed.
 	offer, unfit := handed(data, system.Offered)
 	offered := !errors.Is(unfit, fs.ErrNotExist) && st.Serial != request.Serial && system.Announced(offer) != request.Serial+1
 	if _, err := os.Stat(filepath.Join(p.Web, configFile)); !asked && !offered && err != nil {
@@ -392,21 +380,20 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 	if st.Retried > request.Serial {
 		st.Retried = 0
 	}
-	// A release before the choices in force were kept left them unnamed. A
-	// configuration generated here for the request that was answered without
-	// a problem is that request's.
+	// State without Active: a configuration generated here for a request
+	// answered without a problem is that request's.
 	if _, err := os.Stat(filepath.Join(p.Web, configFile)); err == nil && st.Active == nil && st.Problem == "" && problem == "" && st.Serial == request.Serial {
 		st.Active = &request.Web
 	}
 	// Once the web server runs a configuration generated here, it always
-	// does: without a request, that configuration is the defaults again.
-	// That is the way back from choices that shut everyone out, so a change
-	// made for a missing request waits for no browser.
+	// does: without a request, that is the defaults again. That is the way
+	// back from choices that shut everyone out, so a change made for a
+	// missing request waits for no browser.
 	//
-	// Choices that failed, or that no browser confirmed, are not tried
-	// again every minute, which would restart the web server every minute,
-	// nor by a request of another kind. They wait for other choices, a new
-	// certificate, or the Administrator's retry.
+	// Choices that failed, or that no browser confirmed, are not tried again
+	// every minute (restarting the web server each time) nor by a request of
+	// another kind: they wait for other choices, a new certificate, or the
+	// Administrator's retry.
 	if wanted := tried(request.Web.Caddyfile()); problem == "" &&
 		(offered || st.Problem == "" || wanted != st.Tried || request.Retry > st.Retried) {
 		var bundle *certs.Bundle
@@ -425,27 +412,24 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 		st.Problem = problem
 	}
 	st.Serial = request.Serial
-	// A request that could not be read was not answered. Whatever replaces
-	// it later counts as new, including no request at all, whose serial is
-	// 0 like the defaults that stood in for the unreadable request. The
-	// serial -1 matches neither.
+	// An unreadable request was not answered. Serial -1 makes whatever
+	// replaces it count as new, including no request at all, whose serial 0
+	// equals that of the defaults that stood in for it.
 	if unread {
 		st.Serial = -1
 	}
 }
 
-// updateRun starts at most one update run: a manually requested run first,
-// else a requested update check, else the scheduled run. If a run cannot be
-// started, the error is returned so that this run's status reports it
-// (nobody reads this run's output), and the start is retried the next
-// minute. unread reports a request that could not be read.
+// updateRun starts at most one update run: a requested run first, else a
+// requested check, else the scheduled run. A start that fails is returned
+// for this run's status to report (nobody reads this run's output) and is
+// retried the next minute. unread reports a request that could not be read.
 func (st *state) updateRun(p Paths, tools toolset, request system.Request, first, unread bool, now time.Time) (unstarted error) {
-	// A saved serial exceeds the request's own only when the request's count
-	// started again: the file was deleted, which is how to recover from
-	// choices that lock everyone out, or the service replaced a request it
-	// could not read. What was saved belongs to the earlier count and is
-	// forgotten, so that an Update now of the new count is acted on, also
-	// when it is that count's first request.
+	// A saved serial exceeds the request's only when the count started
+	// again: the file was deleted (the way to recover from choices that lock
+	// everyone out) or the service replaced a request it could not read. The
+	// earlier count's serials are forgotten, so an Update now of the new
+	// count is acted on, even as its first request.
 	if !unread && (st.UpdateNow > request.Serial || st.Check > request.Serial) {
 		st.UpdateNow, st.Check = 0, 0
 	}
@@ -540,12 +524,11 @@ func lockFile(file *os.File) error {
 	return syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 }
 
-// handed reads a file from the hand-over folder inside the data directory.
-// It rejects a symbolic link that leads outside the directory, anything that
-// is not a regular file, and a file larger than system.MaxFile. The file is
-// opened non-blocking, because a named pipe placed there by the service
-// would otherwise block this run, and its lock, until something wrote to
-// the pipe.
+// handed reads a file from the hand-over folder. It rejects a symbolic link
+// that leads outside the data directory, anything not a regular file, and a
+// file over system.MaxFile. It opens non-blocking, so a named pipe the
+// service placed there cannot block this run, and its lock, until something
+// writes to it.
 func handed(data *os.Root, name string) ([]byte, error) {
 	file, err := data.OpenFile(filepath.Join(system.Folder, name), os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -562,19 +545,17 @@ func handed(data *os.Root, name string) ([]byte, error) {
 	return text, err
 }
 
-// project is the project's own repository, which the update run follows if
-// the container names no other. onGitHub matches a GitHub address in the
-// forms git accepts: HTTPS or SSH, with or without a user, and git's
-// scp-like short form.
+// project is the repository the update run follows if the container names
+// no other. onGitHub matches a GitHub address in the forms git accepts:
+// HTTPS or SSH, with or without a user, and the scp-like short form.
 const project = "https://github.com/agentoranger/belvedere"
 
 var onGitHub = regexp.MustCompile(`^(?:(?:https|ssh)://(?:[^/@]+@)?github\.com/|(?:[^/@:]+@)?github\.com:)([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$`)
 
 // repository returns the web address of the repository the update run
-// follows if it is on GitHub, or "" otherwise. The Updates page links to a
-// release's changelog there. Only the repository owner and name are taken
-// from the file, so a credential in the address is never passed to the
-// service.
+// follows if it is on GitHub, for the Updates page's changelog link, or "".
+// Only the owner and name are taken from the file, so a credential in the
+// address never reaches the service.
 func repository(file string) string {
 	text, err := os.ReadFile(file)
 	if errors.Is(err, fs.ErrNotExist) {

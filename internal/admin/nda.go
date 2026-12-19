@@ -14,7 +14,6 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// ndaRow is one published NDA text in the list of all of them.
 type ndaRow struct {
 	ID        int64
 	Published string
@@ -23,14 +22,13 @@ type ndaRow struct {
 }
 
 type ndaPage struct {
-	// Current is nil until a text is published. Until then the kiosks show
+	// Current is nil until a text is published; until then the kiosks show
 	// the attention page.
 	Current *ndaRow
 	Text    []string
 	History []ndaRow
 	// Draft returns a rejected text to the form.
-	Draft string
-	// Heading is shown above the text on the kiosk.
+	Draft   string
 	Heading string
 }
 
@@ -51,8 +49,6 @@ func (h *Handler) ndaData(r *http.Request) (ndaPage, error) {
 	return page, nil
 }
 
-// showNDA responds with the current page and, after an action, the
-// action's result.
 func (h *Handler) showNDA(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, fill func(*ndaPage)) {
 	page, err := h.ndaData(r)
 	reloaded(h, w, r, user, code, page, err, said, fill)
@@ -62,17 +58,13 @@ func (h *Handler) nda(w http.ResponseWriter, r *http.Request, user store.User) {
 	h.showNDA(w, r, user, http.StatusOK, "", nil)
 }
 
-// unseen returns the number of the first line of an agreement's text that
-// holds a character a reader cannot see, or 0 when no line does. Such a
-// character is a control character other than the line feed and the tab, a
-// format character such as a zero-width space or a bidirectional control,
-// or a line or paragraph separator. Every other character is allowed,
-// typographic quotes and a non-breaking space among them.
-//
-// A text pasted from a word processor can carry one, and a published
-// version stays in the record for good: in its hash and in every printed
-// visit. The rule for a typed line does not fit here, because it replaces
-// white space, and an agreement is published as it was written.
+// unseen returns the first line of an agreement that holds an invisible
+// character (a control character other than line feed and tab, a format
+// character such as a zero-width space or bidirectional control, or a line
+// or paragraph separator), or 0. Text pasted from a word processor can
+// carry one, and a published version stays in the record for good. The
+// typed-line rule does not fit: it replaces white space, and an agreement
+// is published as written.
 func unseen(text string) int {
 	line := 1
 	for _, r := range text {
@@ -86,9 +78,8 @@ func unseen(text string) int {
 	return 0
 }
 
-// publishNDA makes a new text the current NDA. Earlier visits keep
-// referring to the text that was agreed to, and every idle kiosk loads the
-// new text within a minute.
+// publishNDA makes a new text the current NDA; earlier visits keep the text
+// they agreed to, and idle kiosks load the new one within a minute.
 func (h *Handler) publishNDA(w http.ResponseWriter, r *http.Request, user store.User) {
 	text := strings.TrimSpace(strings.ReplaceAll(r.PostFormValue("text"), "\r\n", "\n"))
 	problem := ""
@@ -119,9 +110,8 @@ func (h *Handler) publishNDA(w http.ResponseWriter, r *http.Request, user store.
 	h.showNDA(w, r, user, http.StatusOK, "Successfully published NDA version "+strconv.FormatInt(published.ID, 10)+". Kiosks update within one minute.", nil)
 }
 
-// saveHeading saves the heading shown above the agreement on the kiosk. An
-// empty heading restores the default. A rejected heading is returned to
-// its field.
+// saveHeading saves the heading shown above the agreement on the kiosk; an
+// empty one restores the default.
 func (h *Handler) saveHeading(w http.ResponseWriter, r *http.Request, user store.User) {
 	heading := r.PostFormValue("heading")
 	err := h.settings.SaveHeading(r.Context(), heading)

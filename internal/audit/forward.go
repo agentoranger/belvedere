@@ -24,32 +24,27 @@ const (
 	// Patience is how long the collector may be unreachable before an
 	// alert is raised.
 	Patience = 5 * time.Minute
-	// hurry is the timeout for making a connection and for writing a line.
+	// hurry is the timeout for a connection and for writing a line.
 	hurry = 10 * time.Second
 	// parting is how long queued lines have to be sent at shutdown.
 	parting = 3 * time.Second
-	// longest is the maximum retry interval. The first retry is after one
-	// second.
+	// longest is the maximum retry interval; the first is one second.
 	longest = 30 * time.Second
-	// brief is how long a connection must last to count as stable. A
-	// connection the collector closes sooner counts as refused, and only a
-	// stable connection ends an outage.
+	// brief is how long a connection must last to count as stable. One
+	// closed sooner counts as refused; only a stable one ends an outage.
 	brief = 5 * time.Second
-	// datagram is the maximum size of a UDP message. A longer line is
-	// truncated.
+	// datagram is the maximum UDP message; a longer line is truncated.
 	datagram = 8192
 )
 
-// errEnded is the error for a collector that accepts a connection and
-// closes it immediately, for example one that requires a client
-// certificate, or a load balancer with no backend.
+// errEnded is for a collector that closes a connection at once, such as one
+// requiring a client certificate, or a load balancer with no backend.
 var errEnded = errors.New("connection closed by the syslog server immediately after connecting")
 
 // facility is the syslog facility of every line: local0.
 const facility = 16
 
-// line is one log line queued for the collector, numbered in the order the
-// lines were written.
+// line is one queued log line, numbered in the order written.
 type line struct {
 	n        int64
 	severity int
@@ -57,48 +52,43 @@ type line struct {
 	text     []byte
 }
 
-// Forwarder sends every line of the service log to a syslog collector. The
-// log writes to it as well as to the file, and it never blocks that writer:
-// each line is queued and sent by a single sender goroutine. When the queue
-// is full, the oldest line is dropped and counted. The Forwarder never
-// writes to the log itself.
+// Forwarder sends every line of the service log to a syslog collector. It
+// never blocks the log's writer: a single sender goroutine sends the queue,
+// and a full queue drops and counts its oldest line. It never writes to the
+// log itself.
 type Forwarder struct {
 	app string
-	// now gives each line its time and measures how long a connection and
-	// an outage have lasted. timer starts the wait before the next attempt.
-	// The deadlines of a connection follow the real clock.
+	// now stamps lines and times connections and outages; timer starts the
+	// wait before the next attempt. Connection deadlines use the real clock.
 	now   func() time.Time
 	timer func(time.Duration) *time.Timer
 	wake  chan struct{}
 
 	mu sync.Mutex
-	// host returns the name of this installation.
+	// host returns the installation's name.
 	host func() string
-	// held is true until the first call to Set. Lines written during
-	// startup are queued until then.
+	// held is true until the first Set; startup lines queue until then.
 	held bool
 	to   Syslog
-	// turn is incremented on every change of destination, so that the
-	// sender closes its current connection.
+	// turn counts changes of destination, so the sender drops its
+	// connection.
 	turn  int
 	queue []line
-	// written counts every line ever accepted.
+	// written counts every line accepted.
 	written int64
-	// dropped counts the lines dropped since the last line was sent, and
-	// lost counts every line ever dropped.
+	// dropped counts lines dropped since the last line was sent, lost all
+	// lines ever dropped.
 	dropped, lost int64
-	// away is when the collector became unreachable, or zero, and fault is
-	// the reason. Making a connection changes neither: the outage ends
-	// when a connection has lasted brief, which settle finds out.
+	// away is when the collector became unreachable (or zero), fault why.
+	// A connection ends the outage only once it has lasted brief (settle).
 	away  time.Time
 	fault error
-	// connected is true while a connection is open, live is that
-	// connection, and up is when it was made.
+	// live is the open connection, made at up.
 	connected bool
 	live      net.Conn
 	up        time.Time
-	// until is when the lines still waiting must have been sent: parting
-	// after the service began to stop. It is zero before that.
+	// until is parting after the stop began, by when waiting lines must be
+	// sent; zero before.
 	until time.Time
 }
 
@@ -111,8 +101,8 @@ func NewForwarder(app string, now func() time.Time) *Forwarder {
 	return &Forwarder{app: word(app, 48), host: func() string { return "" }, now: now, timer: time.NewTimer, wake: make(chan struct{}, 1), held: true}
 }
 
-// Named sets the function that returns this installation's name, which
-// every line carries. It is called each time a line is sent.
+// Named sets the function giving the installation name every line carries,
+// called for each line sent.
 func (f *Forwarder) Named(host func() string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -149,8 +139,7 @@ func (f *Forwarder) nudge() {
 	}
 }
 
-// Set changes the destination for all later lines. Turning forwarding off
-// discards the queue.
+// Set changes the destination of later lines; Off discards the queue.
 func (f *Forwarder) Set(to Syslog) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -165,18 +154,14 @@ func (f *Forwarder) Set(to Syslog) {
 
 // Status is the state of forwarding, for display on a page.
 type Status struct {
-	// On is true while forwarding is enabled, and Connected while a
-	// connection to the collector is open.
 	On, Connected bool
 	// Away is when the collector became unreachable, or zero. Fault is the
-	// reason as the page shows it after "Last error:", and Cause is the
-	// same reason in the network's own words, for the log. They stay until
-	// a connection has lasted five seconds, so Connected can be true
-	// meanwhile.
+	// reason for the page ("Last error:"), Cause the network's own words for
+	// the log. They stay until a connection has lasted five seconds, so
+	// Connected can be true meanwhile.
 	Away         time.Time
 	Fault, Cause string
-	// Waiting is the number of queued lines, and Lost the number dropped
-	// since the service started because the queue was full.
+	// Lost counts lines the full queue dropped since the service started.
 	Waiting int
 	Lost    int64
 }
@@ -193,28 +178,27 @@ func (f *Forwarder) Status() Status {
 	return status
 }
 
-// lasted reports whether a connection made at up has lasted long enough to
-// count as stable.
+// lasted reports whether a connection made at up counts as stable.
 func (f *Forwarder) lasted(up time.Time) bool {
 	return f.now().Sub(up) >= brief
 }
 
 // settle ends the outage once the open connection is stable. No event marks
-// that moment, so every read and every change of the connection's state
-// calls settle first. The caller holds the lock.
+// that moment, so every read or change of the state calls settle first,
+// holding the lock.
 func (f *Forwarder) settle() {
 	if f.connected && f.lasted(f.up) {
 		f.away, f.fault = time.Time{}, nil
 	}
 }
 
-// resumed is the reason shown for an outage that began before the service
-// started, until an attempt of this run gives its own.
+// resumed is the reason shown for an outage from before the start, until an
+// attempt of this run gives its own.
 const resumed = "the syslog server was unreachable when the service stopped"
 
-// Resume continues an outage that began before the service started, so
-// that a restart neither ends it nor starts it again. It changes nothing
-// while forwarding is off, or once a connection is stable.
+// Resume continues an outage from before the start, so a restart neither
+// ends nor restarts it. It does nothing while off or once a connection is
+// stable.
 func (f *Forwarder) Resume(began time.Time) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -243,8 +227,8 @@ func (f *Forwarder) failed(turn int, err error) {
 	if turn != f.turn {
 		return
 	}
-	// A stable connection that fails starts a new outage. One that fails
-	// sooner continues the outage it was made in.
+	// A failed stable connection starts a new outage; an unstable one
+	// continues the outage it was made in.
 	f.settle()
 	f.connected = false
 	if f.away.IsZero() {
@@ -253,9 +237,8 @@ func (f *Forwarder) failed(turn int, err error) {
 	f.fault = err
 }
 
-// why words a failure for the page. The two that an Administrator can act
-// on have the words that a failed email has for an SMTP server. Any other
-// keeps its own text.
+// why words a failure for the page: the two an Administrator can act on are
+// worded as for a failed SMTP server; any other keeps its own text.
 func why(err error) string {
 	dial, _ := errors.AsType[*net.OpError](err)
 	switch {
@@ -267,16 +250,15 @@ func why(err error) string {
 	return err.Error()
 }
 
-// Run is the single sender. It sends lines as they are written until the
-// context is cancelled, and then sends the remaining queue until parting
-// has passed since.
+// Run is the single sender. It sends lines as written until the context ends,
+// then sends the rest of the queue for up to parting.
 func (f *Forwarder) Run(ctx context.Context) {
 	var (
 		conn  net.Conn
 		turn  int
 		pause time.Duration
-		// up is when the connection was made. shaky is true from a
-		// connection that was closed immediately until one proves stable.
+		// shaky is true from a connection closed at once until one proves
+		// stable.
 		up    time.Time
 		shaky bool
 	)
@@ -290,9 +272,8 @@ func (f *Forwarder) Run(ctx context.Context) {
 		f.mu.Unlock()
 	}
 	defer hang()
-	// From the stop on, nothing waits for the collector longer than until.
-	// A write that is under way gets it as its deadline here, and every
-	// later write in write.
+	// From the stop on, nothing waits for the collector past until: a write
+	// under way gets that deadline here, later writes in write.
 	stopped := make(chan struct{})
 	defer context.AfterFunc(ctx, func() {
 		f.mu.Lock()
@@ -308,18 +289,15 @@ func (f *Forwarder) Run(ctx context.Context) {
 		to, now, held, until := f.to, f.turn, f.held, f.until
 		gone := conn != nil && f.live != conn
 		f.mu.Unlock()
-		// The round that begins after the stop is the last. It sends the
-		// lines logged during shutdown.
+		// The round after the stop is the last; it sends shutdown's lines.
 		last := !until.IsZero()
 		if now != turn {
 			hang()
 			turn, pause, shaky, gone = now, 0, false, false
 		}
-		// gone: the collector closed the connection. After a stable
-		// connection, reconnect immediately. A connection closed sooner
-		// counts as refused, even if lines were written to it: a failed
-		// attempt like any other, with the same backoff, and the outage
-		// keeps its earlier start time.
+		// gone: the collector closed the connection. After a stable one,
+		// reconnect at once. One closed sooner is a refused attempt, even if
+		// lines were written: same backoff, and the outage keeps its start.
 		refused := gone && !f.lasted(up)
 		if gone {
 			hang()
@@ -330,8 +308,8 @@ func (f *Forwarder) Run(ctx context.Context) {
 		} else if gone || conn != nil && f.lasted(up) {
 			shaky = false
 		}
-		// The stop ends an attempt that is under way. The last round makes
-		// its own, which has what is left of parting.
+		// The stop ends an attempt under way; the last round makes its own
+		// with what is left of parting.
 		dial, within := ctx, hurry
 		if last {
 			dial, within = context.WithoutCancel(ctx), time.Until(until)
@@ -343,8 +321,7 @@ func (f *Forwarder) Run(ctx context.Context) {
 				conn, err = connect(dial, to, f.now(), within)
 				switch {
 				case errors.Is(err, context.Canceled):
-					// An attempt that the stop ended says nothing about the
-					// collector.
+					// The stop ended it: nothing about the collector.
 				case err != nil:
 					f.failed(turn, err)
 				default:
@@ -352,10 +329,9 @@ func (f *Forwarder) Run(ctx context.Context) {
 					f.mu.Lock()
 					f.connected, f.live, f.up = true, conn, up
 					f.mu.Unlock()
-					// A collector never sends data, so anything that ends
-					// the read means the connection closed. Wake the sender
-					// at once: a line written to a closed connection would
-					// be lost silently.
+					// A collector never sends data, so the read ends only
+					// when the connection closes. Wake the sender at once:
+					// a line written to a closed connection is lost silently.
 					go func(conn net.Conn) {
 						_, _ = io.Copy(io.Discard, conn)
 						conn.Close()
@@ -381,8 +357,7 @@ func (f *Forwarder) Run(ctx context.Context) {
 		if last {
 			return
 		}
-		// After a failure, retry with exponential backoff. Otherwise, sleep
-		// until a line is written.
+		// After a failure, back off exponentially; else sleep until a line.
 		var again <-chan time.Time
 		var timer *time.Timer
 		if !held && to.Way != Off && !sent {
@@ -396,13 +371,12 @@ func (f *Forwarder) Run(ctx context.Context) {
 		for {
 			select {
 			case <-stopped:
-				// One more round, for the lines logged during shutdown.
 				break wait
 			case <-again:
 				break wait
 			case <-f.wake:
-				// A line written while the collector is unreachable does
-				// not shorten the backoff. A change of destination does.
+				// A new line does not cut the backoff short; a new
+				// destination does.
 				f.mu.Lock()
 				moved := f.turn != turn
 				f.mu.Unlock()
@@ -417,9 +391,8 @@ func (f *Forwarder) Run(ctx context.Context) {
 	}
 }
 
-// drain sends the queued lines in order, and at shutdown no longer than
-// until. A line is removed from the queue only after it was written, so a
-// failed line is sent again: a duplicate is better than a lost line.
+// drain sends the queue in order, at shutdown until until. A line leaves the
+// queue only once written: a duplicate is better than a lost line.
 func (f *Forwarder) drain(conn net.Conn, turn int) error {
 	for {
 		f.mu.Lock()
@@ -430,7 +403,7 @@ func (f *Forwarder) drain(conn net.Conn, turn int) error {
 		next, dropped, named := f.queue[0], f.dropped, f.host
 		f.mu.Unlock()
 		host := named()
-		// First tell the collector how many lines were dropped.
+		// First tell the collector how many lines it missed.
 		if dropped > 0 {
 			gap := line{severity: 4, at: next.at, text: []byte(`{"time":"` + next.at.UTC().Format(time.RFC3339Nano) +
 				`","level":"WARN","msg":"lines of the log were not forwarded: the collector was away","lines":` + strconv.FormatInt(dropped, 10) + `}`)}
@@ -444,8 +417,7 @@ func (f *Forwarder) drain(conn net.Conn, turn int) error {
 		f.mu.Lock()
 		if turn == f.turn {
 			f.dropped -= min(dropped, f.dropped)
-			// If the queue filled up meanwhile, Write has already dropped
-			// this line.
+			// A full queue may have dropped this line meanwhile.
 			if len(f.queue) > 0 && f.queue[0].n == next.n {
 				f.queue = f.queue[1:]
 			}
@@ -454,10 +426,9 @@ func (f *Forwarder) drain(conn net.Conn, turn int) error {
 	}
 }
 
-// write sends one line as an RFC 5424 message. Over a stream connection
-// the message is prefixed with its length in octets (RFC 5425, RFC 6587).
-// A datagram holds the message alone (RFC 5426). The write must finish
-// within hurry, or at shutdown by until if that is sooner.
+// write sends one line as an RFC 5424 message, prefixed with its octet
+// length over a stream (RFC 5425, RFC 6587) and alone in a datagram (RFC
+// 5426). It must finish within hurry, or by until if sooner.
 func (f *Forwarder) write(conn net.Conn, host string, l line) error {
 	message := fmt.Appendf(nil, "<%d>1 %s %s %s %d - - ", facility*8+l.severity, l.at.UTC().Format("2006-01-02T15:04:05.000000Z"),
 		word(host, 255), f.app, os.Getpid())
@@ -467,8 +438,7 @@ func (f *Forwarder) write(conn net.Conn, host string, l line) error {
 	} else {
 		message = append(fmt.Appendf(nil, "%d ", len(message)), message...)
 	}
-	// The lock keeps the stop, which shortens the deadline of a write that
-	// is under way, from being overtaken by this deadline.
+	// The lock keeps this deadline from overriding the stop's shorter one.
 	f.mu.Lock()
 	deadline := time.Now().Add(hurry)
 	if !f.until.IsZero() && f.until.Before(deadline) {
@@ -483,9 +453,8 @@ func (f *Forwarder) write(conn net.Conn, host string, l line) error {
 	return err
 }
 
-// connect connects to the collector with the configured protocol. Over
-// TLS, the collector's certificate must be valid for its host name and
-// signed by the pasted CA, or else by a CA the system trusts.
+// connect connects to the collector. Over TLS its certificate must be valid
+// for its host name and signed by the pasted CA, or else a system CA.
 func connect(ctx context.Context, to Syslog, now time.Time, within time.Duration) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, within)
 	defer cancel()
@@ -504,8 +473,8 @@ func connect(ctx context.Context, to Syslog, now time.Time, within time.Duration
 	return (&tls.Dialer{NetDialer: dialer, Config: secure}).DialContext(ctx, "tcp", address)
 }
 
-// severity maps the line's level, which the log writes near the start of
-// the line, to a syslog severity: error 3, warning 4, info 6, debug 7.
+// severity maps the level near the line's start to a syslog severity: error
+// 3, warning 4, info 6, debug 7.
 func severity(text []byte) int {
 	const key = `"level":"`
 	head := text[:min(len(text), 96)]
@@ -525,8 +494,8 @@ func severity(text []byte) int {
 	return 6
 }
 
-// word makes a name valid for a syslog header field: printable ASCII with
-// no spaces, no longer than most bytes, and "-" if nothing is left.
+// word makes a name a valid syslog header field: printable ASCII without
+// spaces, at most most bytes, "-" if empty.
 func word(name string, most int) string {
 	name = strings.Map(func(r rune) rune {
 		if r <= ' ' || r > '~' {

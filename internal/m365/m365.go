@@ -1,10 +1,8 @@
-// Package m365 manages this installation's single app registration in
-// Microsoft 365: its cloud and tenant, the key and certificate it
-// authenticates with, the access token obtained with them, and the Microsoft
-// Graph calls the token permits. All communication with Microsoft 365 goes
-// through this package, so there is one credential, stored in one place, with
-// the least privilege it needs. No secret is entered by hand: the key is
-// generated here and never leaves the data directory.
+// Package m365 manages the installation's single Microsoft 365 app
+// registration: its cloud and tenant, its key and certificate, its access
+// token and the Microsoft Graph calls that token permits. All traffic to
+// Microsoft 365 goes through here, so there is one least-privilege credential.
+// The key is generated here and never leaves the data directory.
 package m365
 
 import (
@@ -207,10 +205,9 @@ type Service struct {
 	client *http.Client
 	now    func() time.Time
 
-	// saving is held while a registration file is written. asking holds a
-	// value while a token is requested from Microsoft: a channel and not a
-	// mutex, so that a caller waits for another's request no longer than
-	// its own context allows.
+	// saving is held while a registration file is written. asking is full
+	// while a token is requested: a channel, not a mutex, so a caller waits
+	// for another's request no longer than its own context allows.
 	saving sync.Mutex
 	asking chan struct{}
 	// failed counts the token requests that failed, and failure is the
@@ -231,10 +228,9 @@ type Service struct {
 	grant Grant
 }
 
-// newClient returns the HTTP client for all calls to Microsoft. It has a
-// 15-second timeout. It follows no redirects, so a response that would send a
-// token to another host is not followed. It reads at most 4 MiB of a
-// response body.
+// newClient returns the HTTP client for all calls to Microsoft: a 15-second
+// timeout, bodies capped at 4 MiB, and no redirects, so a token is never sent
+// on to another host.
 func newClient() *http.Client {
 	return &http.Client{
 		Timeout:       15 * time.Second,
@@ -420,11 +416,10 @@ func (s *Service) Expiring() bool {
 	return s.settings.entered() && s.current != nil && s.now().Add(certs.Expiring).After(s.current.cert.NotAfter)
 }
 
-// MakeCertificate generates a key and its certificate. The first one becomes
-// the registration's credential immediately. A later one is stored as
-// pending while the current one keeps working, until Microsoft issues a
-// token for the pending one. This gives an Administrator time to upload it
-// without any sign-in failing. An existing pending certificate is replaced.
+// MakeCertificate generates a key and certificate. The first becomes the
+// credential at once; a later one replaces any pending one and waits until
+// Microsoft issues a token for it, so the current one keeps working while an
+// Administrator uploads it.
 func (s *Service) MakeCertificate() error {
 	s.saving.Lock()
 	defer s.saving.Unlock()
@@ -470,9 +465,8 @@ func (s *Service) DropNext() error {
 	return nil
 }
 
-// promote makes the pending credential the current one, after Microsoft
-// has accepted it. The file is renamed in one atomic step, so a startup
-// finds either the old pair or the new one.
+// promote makes the pending credential current once Microsoft accepts it.
+// One atomic rename, so a startup finds either the old pair or the new one.
 func (s *Service) promote(next *credential) error {
 	s.saving.Lock()
 	defer s.saving.Unlock()

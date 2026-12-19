@@ -13,9 +13,8 @@ import (
 	"time"
 )
 
-// The second factor is a time-based one-time password as defined in RFC
-// 6238, with the parameters that every authenticator app and password
-// manager supports: HMAC-SHA-1, six digits, a 30-second time step.
+// The second factor is an RFC 6238 TOTP with the parameters every
+// authenticator app supports: HMAC-SHA-1, six digits, a 30-second step.
 const (
 	totpStep   = 30 * time.Second
 	totpDigits = 6
@@ -69,11 +68,9 @@ func Code(key []byte, at time.Time) string {
 	return code(key, at.Unix()/int64(totpStep/time.Second))
 }
 
-// Verify checks a typed code against a key. To allow for small clock skew,
-// it also accepts the code of the step before or after the current one. It
-// rejects any step at or before last, the step of the last accepted code,
-// so each code works only once. It returns the step to store as the new
-// last.
+// Verify checks a typed code against a key, accepting one step of clock skew
+// either way. It rejects any step at or before last, the step of the last
+// accepted code, so each code works once, and returns the new last.
 func Verify(key []byte, typed string, now time.Time, last int64) (step int64, ok bool) {
 	typed = strings.ReplaceAll(strings.TrimSpace(typed), " ", "")
 	if len(typed) != totpDigits {

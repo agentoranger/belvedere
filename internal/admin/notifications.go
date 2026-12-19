@@ -13,34 +13,27 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// notificationsPage is the Notifications page, which configures how this
-// installation sends messages. It never contains the SMTP account's
-// password.
+// notificationsPage is the Notifications page. It never holds the SMTP
+// account's password.
 type notificationsPage struct {
 	email.Settings
-	// Port is the port as entered, or empty when it is the default port
-	// for the connection security.
+	// Port is empty when it is the default for the connection security.
 	Port        string
 	HasPassword bool
-	// Registered is true while a Microsoft 365 registration exists that
-	// messages can be sent through.
-	Registered bool
+	Registered  bool
 	// trust is for the SMTP server's certificate.
 	trust
-	// To is the address the test email was last sent to. Ready reports
-	// whether one can be sent, that is, whether email is enabled in the
-	// saved settings.
+	// To is where the test email was last sent. Ready means email is
+	// enabled in the saved settings.
 	To    string
 	Ready bool
-	// HasTeams is true while the registration and its cloud's Teams are
-	// available for notifications, and InTeams while notifications are
-	// sent in Teams. Missed is the number of people for whom Teams
-	// rejected a notification in the last week.
+	// HasTeams means the registration's cloud offers Teams; InTeams means
+	// notifications are sent there. Missed counts the people for whom
+	// Teams rejected a notification in the last week.
 	HasTeams, InTeams bool
 	Missed            int
 	// Unread is why the stored settings did not load at startup, until
-	// this page is saved. Email is off meanwhile, so its raised alert has
-	// no other cause.
+	// this page is saved. Email is off meanwhile, which explains its alert.
 	Unread string
 }
 
@@ -60,8 +53,8 @@ func (h *Handler) notificationsPage(w http.ResponseWriter, r *http.Request, user
 	h.render(w, r, user, h.notificationsData(r.Context(), h.mail.Settings()))
 }
 
-// saveNotifications saves the delivery settings. It sends nothing: the
-// test email is how to verify that the settings work.
+// saveNotifications saves the delivery settings and sends nothing; the test
+// email verifies them.
 func (h *Handler) saveNotifications(w http.ResponseWriter, r *http.Request, user store.User) {
 	settings := email.Settings{
 		Way: formValue(r, "way"), From: formValue(r, "from"), Host: formValue(r, "smtp_host"), Security: formValue(r, "smtp_security"),
@@ -84,9 +77,8 @@ func (h *Handler) saveNotifications(w http.ResponseWriter, r *http.Request, user
 	h.reply(w, r, user, http.StatusOK, h.notificationsData(r.Context(), h.mail.Settings()), done)
 }
 
-// testNotifications sends the test email to the entered address, using
-// the saved delivery method, and reports the result. The log records the
-// result and never the address.
+// testNotifications sends the test email by the saved method. The log
+// records the result, never the address.
 func (h *Handler) testNotifications(w http.ResponseWriter, r *http.Request, user store.User) {
 	bePatient(w, r)
 	page := h.notificationsData(r.Context(), h.mail.Settings())
@@ -99,8 +91,7 @@ func (h *Handler) testNotifications(w http.ResponseWriter, r *http.Request, user
 	failed, isFailure := errors.AsType[*email.Failure](err)
 	switch {
 	case err == nil:
-		// Delivery has just worked, so the alert is cleared for at least
-		// the next minute.
+		// Delivery just worked, so clear the alert until the next check.
 		h.alerts.Set(web.MailFailed, false)
 		h.reply(w, r, user, http.StatusOK, page, "Successfully sent a test email to "+page.To+". If it does not arrive, check the junk email folder.")
 	case errors.Is(err, email.ErrOff):
@@ -114,10 +105,9 @@ func (h *Handler) testNotifications(w http.ResponseWriter, r *http.Request, user
 	}
 }
 
-// inTeams returns the identifier by which Teams knows a signed-in user:
-// their object ID in Entra ID, else the user principal name a directory
-// returned for them, else a sign-in name that has the form of a user
-// principal name. A local account has none.
+// inTeams returns the identifier by which Teams knows a user: the Entra ID
+// object ID, else a directory's UPN, else a sign-in name shaped like a UPN.
+// A local account has none.
 func inTeams(user store.User) string {
 	for _, id := range user.Identities {
 		if id.Source == store.SourceOIDC {
@@ -137,9 +127,8 @@ func inTeams(user store.User) string {
 	return ""
 }
 
-// testTeams sends a test notification to the requesting user in Teams and
-// reports the result. It tests the registration's Teams app: whether it is
-// uploaded, installed for this user, and allowed.
+// testTeams sends the requesting user a test notification, which tests
+// that the Teams app is uploaded, installed for this user, and allowed.
 func (h *Handler) testTeams(w http.ResponseWriter, r *http.Request, user store.User) {
 	bePatient(w, r)
 	page := h.notificationsData(r.Context(), h.mail.Settings())

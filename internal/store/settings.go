@@ -19,8 +19,7 @@ type Site struct {
 	DeskMail string
 }
 
-// ErrInUse is returned for an attempt to remove something that something
-// else still depends on.
+// ErrInUse refuses removing something another thing still depends on.
 var ErrInUse = errors.New("in use")
 
 // Sites returns the sites in the order they were added.
@@ -37,9 +36,8 @@ func (s *Store) Sites(ctx context.Context) ([]Site, error) {
 	return list, nil
 }
 
-// PutSite adds a site after the existing ones. If a site with that code
-// exists, PutSite updates its name, zone and front desk address and keeps
-// its position.
+// PutSite adds a site after the existing ones, or updates an existing one
+// in place.
 func (s *Store) PutSite(ctx context.Context, site Site) error {
 	_, err := s.write.ExecContext(ctx, `
 		INSERT INTO site (code, name, zone, desk_mail, position)
@@ -52,13 +50,10 @@ func (s *Store) PutSite(ctx context.Context, site Site) error {
 	return nil
 }
 
-// RemoveSite removes a site and the data that only concerns its future: the
-// Hosts' assignments to it, its expected guests and the names its tablet
-// suggests. Its visits stay in the record under its code. A visit that is
-// still open is closed here by the system, because the midnight auto-close
-// runs only for existing sites and the visit would otherwise stay open
-// forever. For a site where a tablet is still registered, RemoveSite returns
-// ErrInUse: the tablet must be revoked first.
+// RemoveSite removes a site with its Host assignments, expected guests and
+// people; its visits stay in the record. Open visits are closed here, as
+// the midnight close skips removed sites. A site with an unrevoked tablet is
+// ErrInUse.
 func (s *Store) RemoveSite(ctx context.Context, code string, now time.Time) error {
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		var tablets int
@@ -117,8 +112,7 @@ func (s *Store) Settings(ctx context.Context) (map[string]string, error) {
 	return settings, rows.Err()
 }
 
-// PutSettings stores the given settings in one transaction: all of them or
-// none. An empty value deletes the setting, so that it is unset again.
+// PutSettings stores the settings atomically; an empty value unsets one.
 func (s *Store) PutSettings(ctx context.Context, settings map[string]string) error {
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		for key, value := range settings {
@@ -142,9 +136,8 @@ func (s *Store) PutSettings(ctx context.Context, settings map[string]string) err
 	return nil
 }
 
-// carrySettings copies the sites and the settings into a newly created
-// database: a reset clears the record and the people, and keeps the
-// installation's configuration.
+// carrySettings copies the sites and settings into a fresh database, so a
+// reset keeps the configuration.
 func (s *Store) carrySettings(ctx context.Context, fresh *Store) error {
 	sites, err := s.Sites(ctx)
 	if err != nil {

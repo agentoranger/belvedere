@@ -15,22 +15,19 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// restorePath is the route to which a snapshot is uploaded for a restore.
-// maxUpload is its body limit: a whole database file. The route extends
-// its own deadlines to read the upload.
+// maxUpload is the restore route's body limit: a whole database file.
 const (
 	restorePath = "/admin/backup/restore"
 	maxUpload   = 64 << 20
 )
 
-// patient is the time allowed to a route that transfers a database file.
-// Every other route is subject to the server's short default deadlines.
+// patient is the time allowed to a route that transfers a database file;
+// every other route has the server's short default deadlines.
 const patient = 5 * time.Minute
 
-// bePatient extends the deadlines of the current request. They are
-// connection deadlines, so they use the real clock. A connection whose
-// deadlines cannot be set keeps the server's short ones, which cut a long
-// transfer off, so the request's log line then says why.
+// bePatient extends the request's connection deadlines, which use the real
+// clock. Where they cannot be set, the short ones cut a long transfer off,
+// so the log line says why.
 func bePatient(w http.ResponseWriter, r *http.Request) {
 	c := http.NewResponseController(w)
 	until := time.Now().Add(patient)
@@ -39,7 +36,6 @@ func bePatient(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// lastBackup is the result of the last backup, formatted for the page.
 type lastBackup struct {
 	When        string
 	OK          bool
@@ -57,9 +53,8 @@ type backupPage struct {
 	PublicKey string
 	HostKeys  []string
 	Last      *lastBackup
-	// Host is the text that a restore or a reset asks the admin to type.
-	// HostPattern is the same text as a pattern that the browser validates
-	// the field against.
+	// Host is what a restore or reset asks the admin to type; HostPattern is
+	// it as a pattern the browser validates the field against.
 	Host        string
 	HostPattern string
 }
@@ -93,9 +88,8 @@ func (h *Handler) backupPage(w http.ResponseWriter, r *http.Request, user store.
 	h.render(w, r, user, h.backupData(r))
 }
 
-// saveBackup saves the schedule and the destination. Every field is
-// checked against the backup package's allow-list before anything is
-// written.
+// saveBackup saves the schedule and the destination; the backup package
+// checks every field against its allow-list before writing.
 func (h *Handler) saveBackup(w http.ResponseWriter, r *http.Request, user store.User) {
 	settings := backup.Settings{
 		Schedule: formValue(r, "schedule"), Time: formValue(r, "time"), Destination: formValue(r, "destination"),
@@ -121,8 +115,8 @@ func (h *Handler) saveBackup(w http.ResponseWriter, r *http.Request, user store.
 	h.reply(w, r, user, http.StatusOK, h.backupData(r), "Successfully saved the backup settings.")
 }
 
-// runBackup handles Back up now. It runs the same job as the schedule,
-// and is also how a new destination is tested.
+// runBackup handles Back up now, the scheduled job, which also tests a new
+// destination.
 func (h *Handler) runBackup(w http.ResponseWriter, r *http.Request, user store.User) {
 	bePatient(w, r)
 	err := h.backup.Run(r.Context(), h.now())
@@ -138,7 +132,7 @@ func (h *Handler) runBackup(w http.ResponseWriter, r *http.Request, user store.U
 	}
 }
 
-// downloadBackup sends a fresh snapshot of the database as one file.
+// downloadBackup sends a fresh snapshot of the database.
 func (h *Handler) downloadBackup(w http.ResponseWriter, r *http.Request, user store.User) {
 	if h.elsewhere(w, r, user) {
 		return
@@ -164,14 +158,14 @@ func (h *Handler) downloadBackup(w http.ResponseWriter, r *http.Request, user st
 	_, _ = io.Copy(w, file)
 }
 
-// confirmed reports whether the admin typed the service's host name. A
-// restore and a reset use it as a second confirmation.
+// confirmed reports whether the admin typed the service's host name, the
+// second confirmation of a restore or reset.
 func (h *Handler) confirmed(r *http.Request, typed string) bool {
 	return strings.EqualFold(strings.TrimSpace(typed), h.hostName(r))
 }
 
-// restore accepts an uploaded snapshot. The store checks and stages it;
-// the database is replaced at the restart that restore triggers.
+// restore stages an uploaded snapshot, which the store checks; the restart
+// that follows replaces the database.
 func (h *Handler) restore(w http.ResponseWriter, r *http.Request, user store.User) {
 	bePatient(w, r)
 	form, err := newUpload(r)
@@ -179,8 +173,8 @@ func (h *Handler) restore(w http.ResponseWriter, r *http.Request, user store.Use
 		h.reject(w, r, user, h.backupData(r), "Failed to read the upload. Try again.")
 		return
 	}
-	// The form sends the confirmation before the file, so the file is read
-	// only after the admin has confirmed.
+	// The form sends the confirmation first, so the file is read only once
+	// it is known.
 	file, err := form.file()
 	switch {
 	case errors.Is(err, io.EOF):
@@ -195,8 +189,7 @@ func (h *Handler) restore(w http.ResponseWriter, r *http.Request, user store.Use
 	}
 }
 
-// reset stages an empty database: no visits, no NDA text, no enrolled
-// kiosks. It exists to clear test data before going live.
+// reset stages an empty database, to clear test data before going live.
 func (h *Handler) reset(w http.ResponseWriter, r *http.Request, user store.User) {
 	if !h.confirmed(r, r.PostFormValue("confirm")) {
 		h.reject(w, r, user, h.backupData(r), "Failed to reset the database: the confirmation does not match. Type "+h.hostName(r)+" to confirm.")
@@ -205,10 +198,9 @@ func (h *Handler) reset(w http.ResponseWriter, r *http.Request, user store.User)
 	h.replaced(w, r, user, "reset", h.store.StageReset(r.Context(), user.Name, h.now()))
 }
 
-// replaced writes the response to a restore or a reset. Once one is
-// staged, the service restarts to put the new database in place. Startup
-// logs the admin and both chain heads, and writes the event that records
-// the old chain head.
+// replaced answers a restore or reset and, once it is staged, restarts the
+// service to put the new database in place. Startup logs the admin and both
+// chain heads, and records the old chain head in an event.
 func (h *Handler) replaced(w http.ResponseWriter, r *http.Request, user store.User, kind string, err error) {
 	switch problem, refused := errors.AsType[store.Refused](err); {
 	case refused:

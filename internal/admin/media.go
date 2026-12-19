@@ -9,11 +9,10 @@ import (
 	"github.com/agentoranger/belvedere/internal/store"
 )
 
-// The logo, the welcome message and the background of the tablet's first
-// screen. The Appearance page manages them alongside the look.
+// The logo, welcome message and background of the tablet's first screen,
+// which the Appearance page manages alongside the look.
 
-// mediaPath is the route to which a logo or a background is uploaded.
-// maxMedia is its request body limit, which is larger than any form's
+// maxMedia is the upload route's body limit, larger than any form's
 // because a video is larger.
 const (
 	mediaPath = "/admin/appearance/media"
@@ -25,8 +24,7 @@ type mediaPlace struct {
 	Slot  string
 	Title string
 	// Notes describe what the slot accepts, one line each.
-	Notes []string
-	// Accept lists the file types the file field offers.
+	Notes  []string
 	Accept string
 	// Dark is true when the file is shown on the dark palette.
 	Dark bool
@@ -51,9 +49,8 @@ func mediaPlaces(shown media.Shown) []mediaPlace {
 	return places
 }
 
-// appearanceChanged responds to a change to the Appearance page's settings
-// other than the look: it shows the page again, with the problem or with
-// what was done.
+// appearanceChanged answers a change to the Appearance page other than the
+// look.
 func (h *Handler) appearanceChanged(w http.ResponseWriter, r *http.Request, user store.User, err error, what, done string) {
 	switch {
 	case tooLarge(err):
@@ -67,8 +64,6 @@ func (h *Handler) appearanceChanged(w http.ResponseWriter, r *http.Request, user
 	}
 }
 
-// refuseUpload shows the Appearance page again with the reason a change to
-// it was not made.
 func (h *Handler) refuseUpload(w http.ResponseWriter, r *http.Request, user store.User, code int, problem string) {
 	h.respond(w, r, user, code, h.appearanceData(h.settings.Get().Theme), problem)
 }
@@ -82,9 +77,8 @@ func (h *Handler) saveWelcome(w http.ResponseWriter, r *http.Request, user store
 	h.appearanceChanged(w, r, user, err, "welcome message", done)
 }
 
-// uploadMedia accepts a logo or a background. The form sends the slot
-// before the file. The file is streamed directly into the media library,
-// which checks its type before it stores it.
+// uploadMedia streams a logo or background, sent after its slot, into the
+// media library, which checks its type before storing it.
 func (h *Handler) uploadMedia(w http.ResponseWriter, r *http.Request, user store.User) {
 	bePatient(w, r)
 	form, err := newUpload(r)
@@ -104,23 +98,21 @@ func (h *Handler) uploadMedia(w http.ResponseWriter, r *http.Request, user store
 	}
 }
 
-// unread responds to an upload whose form could not be read up to the
-// file.
+// unread answers an upload whose form could not be read up to the file.
 func (h *Handler) unread(w http.ResponseWriter, r *http.Request, user store.User, err error) {
 	code, problem := uploadProblem(err)
 	h.refuseUpload(w, r, user, code, problem)
 }
 
-// noForm is the message for an upload route that was sent no upload form.
+// noForm answers an upload route that was sent no upload form.
 const noForm = "Failed to read the upload. Try again."
 
-// backgroundPath is the route of the single background form. The form can
-// carry an image or a video, so it has the same body limit as an upload.
+// backgroundPath's form can carry an image or a video, so it has the
+// upload's body limit.
 const backgroundPath = "/admin/appearance/background"
 
-// saveBackground sets the background of the tablet's screens. The form
-// holds the choice, followed by a file field. If a file was selected, it
-// is stored and becomes the background. Otherwise the choice is saved.
+// saveBackground stores a selected file as the background, or else saves
+// the choice that the form sends before its file field.
 func (h *Handler) saveBackground(w http.ResponseWriter, r *http.Request, user store.User) {
 	bePatient(w, r)
 	form, err := newUpload(r)

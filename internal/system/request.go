@@ -1,15 +1,13 @@
 // Package system defines the container settings an Administrator can change
-// from the service: the TLS settings of the web server in front of it and
-// the host names it responds to, the certificate it serves, and when the
-// update run starts.
+// from the service: the web server's TLS settings and host names, the
+// certificate it serves, and when the update run starts.
 //
 // The service does not run as root and changes none of these itself. It
-// writes the requested settings, as choices from fixed lists, to a folder
-// in its data directory. The root job (internal/apply, started by cron
-// every minute) reads the choices, validates each one again, generates the
-// configuration from them, and writes a status file that the service reads.
-// No text an Administrator typed reaches the web server's configuration,
-// except a host name that passed Web.Clean.
+// writes the choices, from fixed lists, to a folder in its data directory;
+// the root job (internal/apply, run by cron every minute) validates each one
+// again, generates the configuration and writes a status file the service
+// reads. No text an Administrator typed reaches the web server's
+// configuration, except a host name that passed Web.Clean.
 package system
 
 import (
@@ -36,10 +34,9 @@ type Option struct {
 
 // Groups are the key exchange groups that Go's TLS stack implements: the
 // post-quantum hybrids, then the classical groups from fastest to slowest.
-// The order is only the page's: Go ignores the order it is given, and its
-// server picks a hybrid whenever the client supports one. The installed
-// Caddy may accept fewer names (Capabilities), and the page offers only
-// those.
+// The order is only the page's: Go ignores it and picks a hybrid whenever the
+// client supports one. The page offers only the names the installed Caddy
+// accepts (Capabilities).
 var Groups = []Option{
 	{"x25519mlkem768", "X25519 with ML-KEM-768", "Recommended. Post-quantum hybrid. Supported by current browsers."},
 	{"secp256r1mlkem768", "P-256 with ML-KEM-768", "Post-quantum hybrid on a NIST curve."},
@@ -96,8 +93,8 @@ type Web struct {
 	Names    []string `json:"names"`
 	// PQC is the post-quantum mode (Modes), FIPS is FIPSRequired or empty,
 	// and HTTP is HTTPOff or empty. HeaderTimeout and IdleTimeout are
-	// seconds from their lists. A request saved before these existed has
-	// none of them, and each empty value is that release's behaviour.
+	// seconds from their lists. Each empty value keeps the behaviour of a
+	// request saved before these existed.
 	PQC           string `json:"pqc,omitempty"`
 	FIPS          string `json:"fips,omitempty"`
 	HTTP          string `json:"http,omitempty"`
@@ -118,23 +115,19 @@ type Updates struct {
 	Days  []string `json:"days"`
 }
 
-// Format is the newest request format version that this release reads and
-// writes. A release that adds something to the request that an older
-// release would need to understand increments it. A request records the
-// lowest format that holds it (Request.needs), so a request that uses
-// nothing new stays readable by the releases before. The first format is 0
-// and is omitted from the file, so releases from before the version field
-// existed can read it.
+// Format is the newest request format this release reads and writes; a
+// release that adds something an older release would need to understand
+// increments it. A request records the lowest format that holds it
+// (Request.needs), and format 0 is omitted from the file, so a request that
+// uses nothing new stays readable by earlier releases.
 //
 // Format 1 adds the post-quantum and FIPS modes, the HTTP listener, the two
-// timeouts, the browser's confirmation, the request to retry, and the choices
-// for certificates from Let's Encrypt.
+// timeouts, the browser's confirmation, the retry, and the choices for
+// certificates from Let's Encrypt.
 const Format = 1
 
-// ErrNewer is returned for a request in a format newer than Format, which
-// means the installation was rolled back to an older release. The request
-// holds an Administrator's choices that this release cannot read, so
-// neither the service nor root acts on it.
+// ErrNewer is returned for a request in a format newer than Format, as after
+// a rollback to an older release. Neither the service nor root acts on it.
 const ErrNewer = web.Problem("These settings were saved by a newer release of Belvedere than the one installed. No changes are applied and automatic updates are suspended until Belvedere is updated.")
 
 // Request holds everything the service requests from root, in one file.
@@ -252,10 +245,8 @@ func (w Web) Clean() (Web, error) {
 }
 
 // validName reports whether name is a host name or an IPv4 address that may
-// appear in the web server's configuration. An IPv4 address consists of
-// digits and dots, as a host name may. No host name contains a colon, which
-// rules out an IPv6 address, and a certificate's wildcard is not a name the
-// web server can match.
+// appear in the web server's configuration. A host name has no colon, which
+// rules out IPv6, and a wildcard is not a name the web server can match.
 func validName(name string) bool {
 	return certs.ValidName(name) && !strings.Contains(name, "*")
 }
@@ -364,8 +355,7 @@ const (
 	// reads.
 	UpdateFile = "status"
 	// OutputFile holds the complete output of the running or the last update
-	// run, as it was written. The Updates page shows it while the run is in
-	// progress.
+	// run, which the Updates page shows while the run is in progress.
 	OutputFile = "log"
 )
 
@@ -439,11 +429,8 @@ type Verification struct {
 // ReadRequest parses a request strictly: an unknown field, any data after
 // the request, or a choice outside the lists is an error. Both the service
 // and root use it. A request that names no delay gets the default of 30
-// minutes, because zero would mean no delay at all.
-//
-// The format version is read first, on its own. A request in a newer format
-// is not read further, because the meaning of its fields is unknown here;
-// ReadRequest returns ErrNewer.
+// minutes, because zero would mean no delay at all. A request in a newer
+// format, read first on its own, is not read further: ErrNewer.
 func ReadRequest(text []byte) (Request, error) {
 	var form struct {
 		Version int `json:"version"`

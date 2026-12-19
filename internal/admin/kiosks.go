@@ -12,7 +12,6 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// kioskRow is one tablet in the list.
 type kioskRow struct {
 	ID    int64
 	Site  string
@@ -25,14 +24,13 @@ type kioskRow struct {
 type kiosksPage struct {
 	Sites []Site
 	Rows  []kioskRow
-	// Code is the one-time code of the tablet that was just registered. It
-	// is shown in this response only and never again, because only its
-	// hash is stored.
+	// Code is a just-registered tablet's one-time code, shown in this
+	// response only, because only its hash is stored.
 	Code      string
 	CodeSite  string
 	CodeLabel string
-	// Waiting is true while a tablet can still enter its code. The list
-	// then refreshes itself and shows the tablet as enrolled once it is.
+	// Waiting is true while a tablet can still enter its code; the list
+	// then refreshes until it shows the tablet enrolled.
 	Waiting bool
 }
 
@@ -61,8 +59,6 @@ func (h *Handler) kiosksData(r *http.Request) (kiosksPage, error) {
 	return page, nil
 }
 
-// showKiosks responds with the current page and, after an action, the
-// action's result.
 func (h *Handler) showKiosks(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, fill func(*kiosksPage)) {
 	page, err := h.kiosksData(r)
 	reloaded(h, w, r, user, code, page, err, said, fill)
@@ -72,11 +68,10 @@ func (h *Handler) kiosks(w http.ResponseWriter, r *http.Request, user store.User
 	h.showKiosks(w, r, user, http.StatusOK, "", nil)
 }
 
-// maxLabel is the maximum length of a tablet's label.
 const maxLabel = 50
 
-// createKiosk registers a tablet and shows its one-time code once, in the
-// response itself. A redirect would put the code in a URL.
+// createKiosk registers a tablet and shows its one-time code in the
+// response itself: a redirect would put the code in a URL.
 func (h *Handler) createKiosk(w http.ResponseWriter, r *http.Request, user store.User) {
 	site, known := h.site(r.PostFormValue("site"))
 	name, ok := visit.Line(r.PostFormValue("label"))
@@ -99,7 +94,6 @@ func (h *Handler) createKiosk(w http.ResponseWriter, r *http.Request, user store
 	})
 }
 
-// revokeKiosk revokes a tablet's access immediately.
 func (h *Handler) revokeKiosk(w http.ResponseWriter, r *http.Request, user store.User) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err == nil {

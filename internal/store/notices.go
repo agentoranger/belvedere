@@ -15,20 +15,18 @@ type Arrival struct {
 	VisitID string
 	Site    string
 	At      time.Time
-	// Name and Company are the guest's, and Host is the name of the person
-	// visited, as stored in the visit's details. All are empty if the
-	// details were purged.
+	// Name, Company and Host come from the visit's details; empty once
+	// purged.
 	Name, Company, Host string
-	// Person is the site person a Host picked for the guest before the
-	// visit, and EnteredBy is the user who entered the guest. Both are zero
-	// for a guest who was not expected, and for a guest who named a
-	// different person at the tablet.
+	// Person is the site person a Host picked in advance and EnteredBy who
+	// entered the guest; both are zero for an unexpected guest or one who
+	// named someone else at the tablet.
 	Person    Person
 	EnteredBy string
 }
 
-// Arrivals lists the check-ins after the given position in the record, in
-// record order, and returns at most most of them.
+// Arrivals lists at most most check-ins after position after, in record
+// order.
 func (s *Store) Arrivals(ctx context.Context, after int64, most int) ([]Arrival, error) {
 	rows, err := s.read.QueryContext(ctx, `SELECT e.seq, e.visit_id, e.site, e.at,
 			COALESCE(d.name, ''), COALESCE(d.company, ''), COALESCE(d.host, ''),
@@ -49,8 +47,7 @@ func (s *Store) Arrivals(ctx context.Context, after int64, most int) ([]Arrival,
 }
 
 // ForgetArrivals deletes the stored notification recipients of arrivals
-// before the given time. Run twice, it deletes what is still there and
-// nothing else.
+// before the given time.
 func (s *Store) ForgetArrivals(ctx context.Context, before time.Time) error {
 	_, err := s.write.ExecContext(ctx, "DELETE FROM visit_person WHERE at < ?", formatTime(before))
 	return err
@@ -62,9 +59,8 @@ const (
 	ByTeams = "teams"
 )
 
-// told returns, for a channel, the column that stores when an entry's person
-// was notified through that channel, and the condition an entry must meet
-// for the channel to reach the person.
+// told returns a channel's column of when the person was notified, and the
+// condition under which the channel can reach them.
 func told(way string) (column, reaches string, err error) {
 	switch way {
 	case ByMail:
@@ -75,9 +71,8 @@ func told(way string) (column, reaches string, err error) {
 	return "", "", fmt.Errorf("store: %q is not a notification channel", way)
 }
 
-// Untold lists the expected guests, entered since the given time, whose
-// person visited can be reached through the channel and has not yet been
-// told through it that the guest is scheduled. The oldest entry is first.
+// Untold lists, oldest first, the expected guests entered since the given
+// time whose person visited the channel can reach and has not yet told.
 func (s *Store) Untold(ctx context.Context, way string, since time.Time) ([]Expected, error) {
 	column, reaches, err := told(way)
 	if err != nil {
@@ -86,9 +81,8 @@ func (s *Store) Untold(ctx context.Context, way string, since time.Time) ([]Expe
 	return s.expected(ctx, "WHERE "+column+" = '' AND "+reaches+" AND entered_at >= ? ORDER BY entered_at, id", formatTime(since))
 }
 
-// Told records that a channel's notification about an expected guest is
-// done: either sent, or rejected for that person. An entry that was deleted
-// in the meantime is not an error.
+// Told records a channel's notification about an expected guest as done
+// (sent, or rejected for that person). A deleted entry is not an error.
 func (s *Store) Told(ctx context.Context, way, id string, now time.Time) error {
 	column, _, err := told(way)
 	if err != nil {
@@ -98,9 +92,8 @@ func (s *Store) Told(ctx context.Context, way, id string, now time.Time) error {
 	return err
 }
 
-// Kept returns internal state that the service stores under a key in the
-// setting table, such as the position a follower of the record has
-// reached. It returns an empty string if nothing is stored.
+// Kept returns internal state stored under a key in the setting table, or
+// "" if none.
 func (s *Store) Kept(ctx context.Context, key string) (string, error) {
 	var value string
 	err := s.read.QueryRowContext(ctx, "SELECT value FROM setting WHERE key = ?", key).Scan(&value)

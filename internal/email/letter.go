@@ -25,16 +25,13 @@ import (
 
 // Look is the sender's branding for a message.
 type Look struct {
-	// Organization is the sender name. If empty, the application name is
-	// used.
+	// Organization is the sender name; empty means the application name.
 	Organization string
-	// Accent is the organization's accent color, as #RRGGBB, used for the
-	// band at the top of a message. If empty, the application's color is
-	// used.
+	// Accent is the #RRGGBB color of the band atop a message; empty means
+	// the application's color.
 	Accent string
-	// Logo is the organization's logo file content, or nil. A PNG or GIF of
-	// at most MaxLogo bytes is embedded in the message. Otherwise the
-	// organization name is shown as text instead.
+	// Logo is the logo file. A PNG or GIF of at most MaxLogo bytes is
+	// embedded; otherwise the organization name is shown as text.
 	Logo []byte
 }
 
@@ -49,11 +46,9 @@ type Fact struct {
 	Label, Value string
 }
 
-// Letter is the content of one message. Every letter uses the same layout:
-// only this text changes.
+// Letter is the text of one message; every letter shares one layout.
 type Letter struct {
-	// Subject is the subject line, and Preview the preview text that a
-	// message list shows next to it.
+	// Preview is what a message list shows next to Subject.
 	Subject string
 	Preview string
 	// Heading is the one-line summary, Lines the paragraphs below it, Facts
@@ -64,8 +59,8 @@ type Letter struct {
 	Note    string
 }
 
-// Test returns the letter an Administrator sends to verify that email
-// delivery works and to see how a message looks in the recipient's client.
+// Test returns the letter an Administrator sends to check delivery and how a
+// message looks.
 func Test() Letter {
 	return Letter{
 		Subject: "Test email from " + brand.Name,
@@ -79,19 +74,17 @@ func Test() Letter {
 	}
 }
 
-// defaultAccent is the accent color of a message where the organization's
-// own is not a six-digit color. Like the other colors of a message, it is
-// neither pure white nor pure black, so that the message stays readable in
-// a client that inverts colors for dark mode.
+// defaultAccent replaces an accent that is not a six-digit color. Like every
+// message color it is neither pure white nor pure black, so the message stays
+// readable in a client that inverts colors for dark mode.
 const defaultAccent = "#15364F"
 
 var color = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
 
-// Conditional comments for classic Outlook, which renders with Word's
-// engine and is the only client that reads them. They set the pixel
-// density and wrap the layout in a fixed-width table, because Outlook
-// ignores the layout's own width. html/template drops comments, so these
-// are passed to the template as data.
+// Conditional comments for classic Outlook (Word's engine), the only client
+// that reads them: they set the pixel density and a fixed-width table, as
+// Outlook ignores the layout's width. html/template drops comments, so these
+// are passed as data.
 const (
 	outlookHead  = `<!--[if mso]><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><![endif]-->`
 	outlookOpen  = `<!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->`
@@ -120,8 +113,8 @@ type page struct {
 	Head, Open, Close htmltemplate.HTML
 }
 
-// drawn returns the logo in a form a message can embed, or nil if it is
-// not a small enough PNG or GIF. The size is the display size.
+// drawn returns the logo to embed, at its display size, or nil if it is not
+// a small enough PNG or GIF.
 func drawn(logo []byte, id string) *picture {
 	if len(logo) == 0 || len(logo) > MaxLogo {
 		return nil
@@ -151,9 +144,8 @@ func line(text string) string {
 	return clean
 }
 
-// fold folds a header into lines of at most 76 characters where it has
-// spaces to break at. Each continuation line starts with the space where
-// the header was broken.
+// fold folds a header into lines of at most 76 characters where it has a
+// space to break at; each continuation line starts with that space.
 func fold(header string) string {
 	var b strings.Builder
 	for len(header) > 76 {
@@ -172,15 +164,12 @@ func fold(header string) string {
 	return b.String()
 }
 
-// compose builds one message from one address to another.
 func (s *Service) compose(from, to string, letter Letter) ([]byte, error) {
 	return s.message(from, to, letter, s.look(), s.now(), strings.ToLower(rand.Text()))
 }
 
-// message builds the complete message: its headers, the letter as plain
-// text, the letter as HTML and, if there is a suitable one, the logo the
-// HTML shows. id is used for the Message-ID, the logo's Content-ID and the
-// MIME boundaries.
+// message builds the complete message: headers, plain text, HTML and any
+// logo. id makes the Message-ID, the logo's Content-ID and the boundaries.
 func (s *Service) message(from, to string, letter Letter, look Look, now time.Time, id string) ([]byte, error) {
 	if look.Organization = line(look.Organization); look.Organization == "" {
 		look.Organization = brand.Name
@@ -236,8 +225,6 @@ func (s *Service) message(from, to string, letter Letter, look Look, now time.Ti
 		if err := printed(whole, "text/html", rich.Bytes()); err != nil {
 			return nil, err
 		}
-		// Close writes the closing boundary, so call it before returning
-		// the buffer.
 		if err := whole.Close(); err != nil {
 			return nil, err
 		}
@@ -267,8 +254,7 @@ func (s *Service) message(from, to string, letter Letter, look Look, now time.Ti
 	if err := with.Close(); err != nil {
 		return nil, err
 	}
-	// This header is long and is folded by hand, because nothing else
-	// folds it.
+	// Folded by hand: nothing else folds this long header.
 	part, err = whole.CreatePart(textproto.MIMEHeader{"Content-Type": {`multipart/related; type="text/html";` + "\r\n" + ` boundary="` + with.Boundary() + `"`}})
 	if err != nil {
 		return nil, err
@@ -282,9 +268,8 @@ func (s *Service) message(from, to string, letter Letter, look Look, now time.Ti
 	return b.Bytes(), nil
 }
 
-// printed adds a text part in UTF-8 with quoted-printable encoding: lines
-// of at most 76 characters that end in CRLF, whatever the text's own line
-// endings were.
+// printed adds a UTF-8 quoted-printable text part: lines of at most 76
+// characters ending in CRLF, whatever the text's own line endings.
 func printed(to *multipart.Writer, kind string, text []byte) error {
 	part, err := to.CreatePart(textproto.MIMEHeader{"Content-Type": {kind + "; charset=utf-8"}, "Content-Transfer-Encoding": {"quoted-printable"}})
 	if err != nil {

@@ -18,11 +18,8 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// signInName matches a local account's sign-in name: lower-case letters,
-// digits, dot, hyphen and underscore.
 var signInName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
-// The display labels for sources and roles.
 var (
 	sourceWords = map[string]string{
 		store.SourceLocal: "Local account", store.SourceOIDC: "Entra ID", store.SourceLDAP: "Active Directory",
@@ -30,18 +27,15 @@ var (
 	roleWords = map[string]string{store.RoleAdministrator: "Administrator", store.RoleHost: "Host"}
 )
 
-// shownUsers is the maximum number of accounts the Users page lists, so that
-// the page and the response to each row's change stay within the time
-// budget: a Host's row offers every site. A search finds the others.
+// shownUsers caps the Users page within the time budget, since a Host's row
+// offers every site. A search finds the others.
 const shownUsers = 100
 
-// siteBox is one site in a Host's list of sites.
 type siteBox struct {
 	Code string
 	On   bool
 }
 
-// userRow is one user on the Users page.
 type userRow struct {
 	ID       int64
 	Name     string
@@ -56,12 +50,10 @@ type userRow struct {
 	Factor   bool
 	Seen     string
 	Sites    []siteBox
-	// SitesLabel lists the Host's sites on one line, as the collapsed list
-	// shows them.
+	// SitesLabel is the collapsed list's one line.
 	SitesLabel string
 	Self       bool
-	// Action is the URL the row's forms post to. It includes the search,
-	// so that the response shows the same list.
+	// Action includes the search, so that the response shows the same list.
 	Action string
 }
 
@@ -71,16 +63,14 @@ type usersPage struct {
 	MinPass int
 	// The create form's values, returned after a rejection.
 	SignIn, Name, Role, Mail string
-	// Sync is true while a directory is enabled and can be synchronized.
-	Sync bool
-	// Find is the search text, and Query the same text as a query string
-	// ("?q=...") or empty.
+	Sync                     bool
+	// Query is Find as a query string ("?q=...") or empty.
 	Find, Query string
 }
 
 func (h *Handler) usersData(r *http.Request, self store.User) (usersPage, error) {
 	page := usersPage{MinPass: auth.MinPassword, Role: store.RoleHost, Sync: len(h.directories()) > 0}
-	// The search is read from the URL, also for a POST, because a row's
+	// The search is read from the URL even for a POST, because a row's
 	// forms post to a URL that includes it.
 	if page.Find = strings.TrimSpace(r.URL.Query().Get("q")); page.Find != "" {
 		page.Query = "?" + url.Values{"q": {page.Find}}.Encode()
@@ -145,16 +135,14 @@ func (h *Handler) users(w http.ResponseWriter, r *http.Request, user store.User)
 	h.render(w, r, user, page)
 }
 
-// usersAnswer responds to a change with the updated Users page and the
-// change's result.
 func (h *Handler) usersAnswer(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, edit func(*usersPage)) {
 	h.raiseDefaultPassword(r)
 	page, err := h.usersData(r, user)
 	reloaded(h, w, r, user, code, page, err, said, edit)
 }
 
-// givenPassword checks and hashes a password that an Administrator assigns
-// to an account. The account must change it at its next sign-in.
+// givenPassword checks and hashes a password that an Administrator assigns,
+// which the account must change at its next sign-in.
 func (h *Handler) givenPassword(password string) (stored, problem string, err error) {
 	if problem = auth.Acceptable(password); problem != "" {
 		return "", problem, nil
@@ -163,8 +151,7 @@ func (h *Handler) givenPassword(password string) (stored, problem string, err er
 	return stored, "", err
 }
 
-// changeUsers handles the Users page forms that are not about a single
-// user: the new account and the directory sync.
+// changeUsers handles the new account and the directory sync.
 func (h *Handler) changeUsers(w http.ResponseWriter, r *http.Request, user store.User) {
 	switch r.PostFormValue("action") {
 	case "sync":
@@ -175,17 +162,15 @@ func (h *Handler) changeUsers(w http.ResponseWriter, r *http.Request, user store
 	}
 }
 
-// editUser applies the values that one row of the list submitted: the role
-// and the email address of a local account, and the sites of a Host. It
-// changes only values that differ. It returns what was rejected and what
-// was changed, one sentence each.
+// editUser applies the values one row submitted that differ: a local
+// account's role and email address, and a Host's sites. It returns what was
+// rejected and what was changed, one sentence each.
 func (h *Handler) editUser(r *http.Request, self, u store.User) (problems, done []string, err error) {
 	ctx := r.Context()
 	if role := r.PostFormValue("role"); role != "" && role != u.Role {
 		switch {
 		// A role applies as soon as it is selected, so one click on their
-		// own row would end an Administrator's access. Another
-		// Administrator can change it.
+		// own row would end an Administrator's access.
 		case u.ID == self.ID:
 			problems = append(problems, "You cannot change your own role.")
 		case u.Source != store.SourceLocal:
@@ -205,8 +190,7 @@ func (h *Handler) editUser(r *http.Request, self, u store.User) (problems, done 
 			done = append(done, "Successfully changed the role of "+u.Name+" to "+roleWords[role]+".")
 		}
 	}
-	// An Administrator enters the email address of a local account. The
-	// address of anyone else comes from the directory.
+	// Anyone else's address comes from the directory.
 	if sent, named := r.PostForm["mail"]; named && u.Source == store.SourceLocal && strings.TrimSpace(sent[0]) != u.Mail {
 		mail, ok := visit.Email(sent[0])
 		if !ok && strings.TrimSpace(sent[0]) != "" {
@@ -219,9 +203,8 @@ func (h *Handler) editUser(r *http.Request, self, u store.User) (problems, done 
 			done = append(done, "Successfully saved the email address of "+u.Name+".")
 		}
 	}
-	// A Host's row sends "host" with its sites. Without it, a row with no
-	// site selected could not be distinguished from a row that has no site
-	// list.
+	// A Host's row sends "host", which tells a row with no site selected
+	// from a row that has no site list.
 	if r.PostFormValue("host") == "" {
 		return problems, done, nil
 	}
@@ -243,7 +226,6 @@ func (h *Handler) editUser(r *http.Request, self, u store.User) (problems, done 
 	return problems, append(done, "Successfully saved the sites of "+u.Name+"."), nil
 }
 
-// createUser creates a local account.
 func (h *Handler) createUser(w http.ResponseWriter, r *http.Request, user store.User) {
 	signIn := strings.ToLower(formValue(r, "signin"))
 	name, clean := visit.Line(r.PostFormValue("name"))
@@ -287,8 +269,7 @@ func (h *Handler) createUser(w http.ResponseWriter, r *http.Request, user store.
 	}
 }
 
-// changeUser handles the buttons of a user's row: set a password, reset
-// the second factor, disable, and enable.
+// changeUser handles the buttons of a user's row.
 func (h *Handler) changeUser(w http.ResponseWriter, r *http.Request, user store.User) {
 	ctx := r.Context()
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -327,8 +308,7 @@ func (h *Handler) changeUser(w http.ResponseWriter, r *http.Request, user store.
 		if target.Source != store.SourceLocal {
 			problem = "The password of this account is managed by the directory."
 		} else if stored, problem, err = h.givenPassword(r.PostFormValue("password")); err == nil && problem == "" {
-			// The Administrator's own session is kept; every other session
-			// of the account is ended.
+			// Every session of the account but the Administrator's ends.
 			err = h.store.SetUserPassword(ctx, id, stored, true, web.Cookie(r, sessionCookie))
 			done = "Successfully set the password of " + target.Name + ". The password must be changed at the next sign-in."
 		}

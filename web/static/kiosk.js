@@ -12,9 +12,8 @@ const undo = $('#undo');
 const notice = $('#notice');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
-// How long a screen waits without a touch before the kiosk starts over, so
-// that the next guest never sees the previous guest's details. The agreement
-// waits longer: a guest who reads carefully touches nothing while reading.
+// Idle time before a screen starts over, so the next guest never sees the last
+// one's details. The agreement waits longer: a careful reader touches nothing.
 const IDLE = {
   about: 60_000, expected: 60_000, agreement: 300_000, checkout: 60_000, done: 10_000,
 };
@@ -24,8 +23,7 @@ const UNDO = 5_000; // how long the Done screen offers Undo
 const PATIENCE = 10_000; // request timeout
 const STALE = 3_600_000; // page age after which the page reloads itself
 
-// The form's fields by the names the server uses, with the words that begin
-// the message shown when the server rejects one.
+// The server's field names, with the words that begin a rejection message.
 const FIELDS = {
   name: 'Your name',
   company: 'The company',
@@ -50,9 +48,8 @@ function say(text) {
   notice.hidden = !text;
 }
 
-// Sets the expected guest the form is filled in from, and whether that
-// guest's host already answered the US person question, in which case the
-// guest is not asked.
+// Sets the expected guest the form came from; answered hides the US person
+// question, which the host answered.
 function from(id = '', answered = false) {
   expected = id;
   question.disabled = question.hidden = answered;
@@ -63,13 +60,11 @@ function arm() {
   if (IDLE[current]) idleTimer = setTimeout(startOver, IDLE[current]);
 }
 
-// A touch, a key press or a scroll restarts the idle timer. The Done screen
-// leaves on its own schedule, whatever is touched.
+// Activity restarts the idle timer, except on Done, which keeps its schedule.
 function touched() {
   if (current !== 'done') arm();
 }
 
-// What each screen does when it is shown.
 const entering = {
   // A form that was filled in for the guest is read first: no keyboard yet.
   about: () => expected || form.elements.name.focus(),
@@ -112,8 +107,7 @@ function startOver() {
   show('welcome');
 }
 
-// Makes one request. The result is always an object: ok, the status, and the
-// body if there is one. A request that got no response has status 0.
+// Always resolves to { ok, status, data }; no response is status 0.
 async function call(method, path, body) {
   try {
     const response = await fetch(path, {
@@ -130,10 +124,9 @@ async function call(method, path, body) {
   }
 }
 
-// Puts the newest NDA text into the page without reloading it, so that a
-// guest who is partway through keeps what they typed. The text comes from a
-// new request for the page itself: the server has no route for the text
-// alone. Returns whether the page now matches what the server has.
+// Puts the newest NDA text in place, so a guest partway through keeps what
+// they typed. It comes from the page itself (no route serves the text alone).
+// Returns whether the page now matches the server.
 async function renewAgreement() {
   let fresh;
   try {
@@ -159,9 +152,6 @@ async function renewAgreement() {
   return true;
 }
 
-// Handles a rejected request. A kiosk that is no longer enrolled needs the
-// page the server would send now, and an NDA text that was replaced needs
-// the new text.
 function problem(result) {
   const reason = result.data?.error;
   if (reason === 'unenrolled') {
@@ -179,11 +169,9 @@ function problem(result) {
   }
 }
 
-// About you, then the agreement. The visit gets its id here, so that a
-// retried request sends the same visit and the server stores it only once.
-// The same form submitted again is the same visit: going Back and then
-// Continue does not create a second one. A guest who is not asked the US
-// person question sends no answer: the server uses the one their host gave.
+// About you, then the agreement. The visit gets its id here, so a retry is
+// stored once, and an unchanged form (Back, then Continue) keeps it. A guest
+// not asked the US person question sends no answer: the host's is used.
 function proceed() {
   const data = new FormData(form);
   const text = (key) => data.get(key).trim();
@@ -209,8 +197,7 @@ form.addEventListener('submit', (event) => {
   proceed();
 });
 
-// I agree is enabled once the end of the text has been on screen, which is
-// immediately when the text fits without scrolling.
+// I agree is enabled once the end of the text has been on screen.
 let endOfText = null;
 function watchEndOfText() {
   agree.disabled = true;
@@ -228,9 +215,8 @@ function watchEndOfText() {
   endOfText.observe($('#nda-end'));
 }
 
-// Only watchEndOfText disables or enables I agree: a new text that arrives
-// while the check-in is pending keeps the button disabled when the request
-// comes back.
+// Only watchEndOfText sets I agree, so a text that arrives during the request
+// keeps it disabled.
 agree.addEventListener('click', async () => {
   agree.parentElement.inert = true; // no second tap and no way back while it is pending
   say('');
@@ -246,10 +232,8 @@ agree.addEventListener('click', async () => {
   problem(result);
 });
 
-// Shows a list of people to tap, as on the check-out and I am expected
-// screens: first name and last initial, in the server's order, with a search
-// box when there are more than twelve. When two open visits have the same
-// label, each also shows its check-in time.
+// A list of names to tap, in the server's order, with a search box past
+// twelve. Open visits that share a label also show their check-in time.
 async function listNames(screen, path, key, tap) {
   const parts = ['input', '.names', '.lead'];
   const [search, names, nobody] = parts.map((s) => screens.get(screen).querySelector(s));
@@ -257,8 +241,7 @@ async function listNames(screen, path, key, tap) {
   search.hidden = true;
   nobody.hidden = true;
   const result = await call('GET', path);
-  // Cleared only after the response, so that two overlapping calls do not
-  // both add their names to the list.
+  // Cleared after the response, so overlapping calls do not both add names.
   names.replaceChildren();
   if (current !== screen) return;
   if (!result.ok) {
@@ -298,9 +281,8 @@ for (const search of document.querySelectorAll('input[type=search]')) {
   });
 }
 
-// A tap on a name checks the guest out immediately. A visit that someone else
-// closed a moment ago is closed all the same, so the guest gets the same
-// goodbye, without Undo: this tap closed nothing.
+// A tap checks out at once. A visit closed elsewhere a moment ago gets the
+// same goodbye, without Undo, since this tap closed nothing.
 async function checkOut(v) {
   const result = await call('POST', `/api/visits/${v.id}/checkout`);
   if (current !== 'checkout') return;
@@ -311,11 +293,9 @@ async function checkOut(v) {
   }
 }
 
-// I am expected: a tap on a name fills in the form with what the guest's
-// host entered before the visit. The guest reviews it, answers the rest and
-// continues, and the check-in records which entry it used. A guest whose
-// host also answered the US person question has nothing left to answer and
-// goes straight to the agreement.
+// I am expected: a tap fills in the form with what the host entered. A guest
+// whose host also answered the US person question goes straight on to the
+// agreement.
 async function fillIn(guest) {
   const result = await call('GET', `/api/expected/${guest.id}`);
   if (current !== 'expected') return;
@@ -333,8 +313,7 @@ async function fillIn(guest) {
   }
 }
 
-// The Done screen. After a check-out it offers Undo for a few seconds, for
-// the guest who tapped the wrong name.
+// The Done screen; after a check-out it offers Undo for a few seconds.
 function finish(title, text, undoable = null) {
   $('#done-title').textContent = title;
   $('#done-text').textContent = text;
@@ -370,15 +349,12 @@ for (const type of ['pointerdown', 'keydown', 'input']) {
 }
 addEventListener('scroll', touched, { passive: true, capture: true }); // a scroll does not bubble
 
-// The kiosk polls for the build, look and NDA text the server has. While
-// nobody is using it, it reloads when one of them differs from what it shows,
-// or when the page is an hour old, because the names it suggests came with
-// the page. The hour is counted in both directions, so a clock that was set
-// back delays that reload by an hour at most. While a guest is partway
-// through, only a new NDA text is loaded, in place.
+// The kiosk polls for the server's build, look and NDA text. Idle, it reloads
+// when one differs or the page is an hour old (its suggested names came with
+// it), counted both ways so a clock set back cannot delay it. With a guest
+// partway through, only a new NDA text is loaded, in place.
 setInterval(async () => {
-  // An error response says nothing about what this page should show: the
-  // page stays, and polls again.
+  // An error response leaves the page as it is.
   const { ok, data } = await call('GET', '/healthz');
   if (!ok || !data?.version) return;
   // Another build, or another look: its colors, or the name on Welcome.

@@ -18,36 +18,27 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// sourcesPage is the Authentication page, which configures the sign-in
-// sources. It never contains the directory account's password, only
-// whether one is stored.
+// sourcesPage is the Authentication page. It never holds the directory
+// account's password, only whether one is stored.
 type sourcesPage struct {
 	auth.Settings
 	HasPassword bool
-	// Port is the directory's port when it differs from the default port
-	// for the selected connection security, and empty otherwise.
-	Port string
-	// Suggest lists, for each configured site, the groups whose members
-	// that site's tablet suggests.
+	// Port is empty when it is the default for the connection security.
+	Port    string
 	Suggest []siteGroup
-	// Registered is true while a Microsoft 365 registration exists through
-	// which Entra ID can be reached. Returns is true while a public address
-	// exists for Entra ID to redirect a sign-in back to.
+	// Registered means Entra ID can be reached through a Microsoft 365
+	// registration; Returns means a public address exists for its redirect.
 	Registered, Returns bool
 	// trust is for the directory's certificate.
 	trust
-	// Sync is true while a directory is enabled in the saved settings and
-	// can be synchronized.
 	Sync bool
-	// Fault says that the saved settings were rejected at startup, which
-	// left both directories disabled, and why. Without it the page would
-	// show two sources that are simply off. It is empty otherwise.
+	// Fault says why the saved settings were rejected at startup, leaving
+	// both directories disabled; without it they would look simply off.
 	Fault string
 }
 
-// siteGroup is a site and the two groups from which its tablet's name
-// suggestions are read: the Entra ID group by object ID, and the Active
-// Directory group by distinguished name.
+// siteGroup is a site and its suggestion groups: the Entra ID group by
+// object ID, the Active Directory group by distinguished name.
 type siteGroup struct {
 	Site  string
 	Entra string
@@ -62,8 +53,8 @@ func (h *Handler) sourcesData(settings auth.Settings) sourcesPage {
 	}
 	if err := h.sources.Fault(); err != nil {
 		page.Fault = "The stored settings were rejected at startup, and both directories are disabled."
-		// A setting that fails its check has a message for the page. Any
-		// other reason, such as a file that does not parse, is in the log.
+		// Any other reason, such as a file that does not parse, is in the
+		// log.
 		if problem, ok := problemOf(err); ok {
 			page.Fault += " " + problem
 		}
@@ -83,8 +74,7 @@ func (h *Handler) sourcesPage(w http.ResponseWriter, r *http.Request, user store
 	h.render(w, r, user, h.sourcesData(h.sources.Settings()))
 }
 
-// saveSources saves the page's form, then tests the enabled sources so
-// that the Administrator learns at once whether they work. A source that
+// saveSources saves the form, then tests the enabled sources. A source that
 // does not respond is saved anyway: the network may be at fault, and local
 // accounts can sign in whatever this page contains.
 func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -105,8 +95,7 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 			AdminGroup: formValue(r, "ldap_admins"), HostGroup: formValue(r, "ldap_hosts"),
 		},
 	}
-	// Save one group per directory for each configured site, and for no
-	// other site.
+	// Only configured sites get a group.
 	settings.OIDC.Suggest, settings.LDAP.Suggest = map[string]string{}, map[string]string{}
 	for _, site := range h.settings.Get().Sites {
 		settings.OIDC.Suggest[site.Code] = formValue(r, "oidc_suggest_"+site.Code)
@@ -128,8 +117,8 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 	page := h.sourcesData(h.sources.Settings())
 	code, said := http.StatusOK, []string{"Successfully saved the settings."}
 	if page.OIDC.On {
-		// The directory sync below calls Microsoft Graph. Reach tests what
-		// a sign-in uses.
+		// The sync below tests Microsoft Graph; Reach tests what a sign-in
+		// uses.
 		if err := h.sources.Reach(ctx); err != nil {
 			web.Note(ctx, slog.String("entra_id_error", err.Error()))
 			code, said = http.StatusBadGateway, append(said, "Failed to connect to Entra ID: Microsoft did not respond. Microsoft sign-in is unavailable.")
@@ -142,10 +131,9 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 	h.reply(w, r, user, code, page, strings.Join(append(said, found...), "\n"))
 }
 
-// directorySaid runs the directory sync now and returns its results as text
-// for a page, one line of the notice each, and the status code: 200 for a
-// sync that finished without an error, 409 while another sync is in
-// progress, and 502 otherwise.
+// directorySaid runs the directory sync and returns one notice line per
+// result, with 200 for a clean sync, 409 while another sync runs, and 502
+// otherwise.
 func (h *Handler) directorySaid(ctx context.Context) ([]string, int) {
 	read, err := h.ReadDirectory(ctx)
 	if err != nil {
@@ -182,9 +170,8 @@ func (h *Handler) directorySaid(ctx context.Context) ([]string, int) {
 	return said, http.StatusOK
 }
 
-// syncDirectory handles the Sync directories button of the Users page and
-// the Authentication page. It returns the status code and the notice, and
-// each page responds with itself.
+// syncDirectory handles the Sync directories button of the Users and
+// Authentication pages, each of which responds with itself.
 func (h *Handler) syncDirectory(w http.ResponseWriter, r *http.Request) (int, string) {
 	if len(h.directories()) == 0 {
 		return http.StatusConflict, "No directory is enabled."
@@ -195,9 +182,9 @@ func (h *Handler) syncDirectory(w http.ResponseWriter, r *http.Request) (int, st
 	return code, strings.Join(said, "\n")
 }
 
-// words returns the result of one directory's sync as text for the page.
-// A group that was not read is named as the Authentication page labels its
-// field. The directory's own error message is in the log.
+// words returns one directory's sync result for the page, naming a group as
+// the Authentication page labels its field. The directory's own error is in
+// the log.
 func (s SourceRead) words() string {
 	group := "group"
 	if fault, ok := errors.AsType[*groupFault](s.Err); ok {
@@ -224,8 +211,6 @@ func (s SourceRead) words() string {
 	return fmt.Sprintf("Successfully synchronized %s from %s.", counted(s.Administrators, "administrator"), s.Label)
 }
 
-// whyNot explains why the directory, or one of its servers, did not
-// respond.
 func whyNot(err error) string {
 	switch {
 	case errors.Is(err, auth.ErrReader):
@@ -236,7 +221,6 @@ func whyNot(err error) string {
 	return "the server is unreachable or rejected the connection."
 }
 
-// whyNotMicrosoft explains why the groups in the tenant were not read.
 func whyNotMicrosoft(err error) string {
 	refused, isRefused := errors.AsType[*m365.Refused](err)
 	switch {
@@ -250,17 +234,16 @@ func whyNotMicrosoft(err error) string {
 	return "Microsoft did not respond."
 }
 
-// ErrSyncInProgress is returned by ReadDirectory when another directory sync
-// is in progress, which does the same work.
+// ErrSyncInProgress is returned by ReadDirectory while another directory
+// sync is in progress.
 var ErrSyncInProgress = errors.New("a directory sync is already in progress")
 
 // errTogether reports that a site's groups in the two directories have
 // more members combined than a tablet suggests.
 var errTogether = errors.New("the site's groups have too many members in total")
 
-// groupFault is the reason a sync did not use a group, with the group as
-// the Authentication page labels its field: the Administrators group, the
-// Hosts group, or the suggestion group for a site.
+// groupFault is why a sync did not use a group, named as the Authentication
+// page labels its field.
 type groupFault struct {
 	group string
 	err   error
@@ -273,32 +256,28 @@ func (g *groupFault) Unwrap() error { return g.err }
 type Directory struct {
 	// Sources holds the result for each enabled directory, Entra ID first.
 	Sources []SourceRead
-	// Joined is the number of user rows removed because the sync showed
-	// that each was a person the record already had under another source.
+	// Joined counts user rows removed as a person the record already had
+	// under another source.
 	Joined int
-	// Unlinked is the number of Entra ID accounts that left a person's row
-	// because the sync showed that the row's two accounts have different
-	// security identifiers.
+	// Unlinked counts Entra ID accounts that left a person's row because
+	// the row's two accounts have different security identifiers.
 	Unlinked int
-	// Silent maps the name of an Active Directory server to the reason it
-	// did not respond, while the other server did and the sync completed.
+	// Silent maps an Active Directory server to why it did not respond
+	// while the other server did.
 	Silent map[string]error
-	// Suggested lists, for each site whose groups were read, how many
-	// people a tablet there suggests from them.
+	// Suggested counts, for each site whose groups were read, the people
+	// its tablet suggests.
 	Suggested []SitePeople
 }
 
 // SourceRead is the result of one directory's sync.
 type SourceRead struct {
-	// Source is the directory's name in the record, and Label its name on
-	// a page.
+	// Source is the directory's name in the record, Label its name on a page.
 	Source, Label string
-	// Administrators and Hosts are the number of people to whom the two
-	// groups gave each role. Someone in both groups is an Administrator
-	// and is counted once. HostGroup is false when no Hosts group is set.
+	// Someone in both groups is counted once, as an Administrator.
 	Administrators, Hosts int
 	HostGroup             bool
-	// Err is the reason the directory, or one of its groups, was not read.
+	// Err is why the directory, or one of its groups, was not read.
 	Err error
 }
 
@@ -308,10 +287,10 @@ type SitePeople struct {
 	People int
 }
 
-// named applies the rule for a typed line, and the limit on a name's
-// length, to a name from a sign-in source. A tablet suggests directory
-// names, and a check-in rejects a host name that breaks the rule. A name
-// that cannot be displayed is replaced by other.
+// named applies the typed-line rule and the name length limit to a name
+// from a sign-in source, because a tablet suggests it and a check-in
+// rejects a host name that breaks the rule. An undisplayable name becomes
+// other.
 func named(name, other string) string {
 	name, ok := visit.Line(name)
 	if !ok || name == "" {
@@ -323,10 +302,8 @@ func named(name, other string) string {
 	return name
 }
 
-// principal returns a source's user principal name for a person, and
-// whether it can be stored: it follows the rule for a typed line and is no
-// longer than a name that a sign-in accepts. A person without one has the
-// empty name, which passes.
+// principal returns a user principal name and whether it can be stored: a
+// typed line no longer than a sign-in name. The empty name passes.
 func principal(text string) (string, bool) {
 	upn, ok := visit.Line(text)
 	return upn, ok && len(upn) <= maxName
@@ -335,10 +312,9 @@ func principal(text string) (string, bool) {
 // securityIdentifier matches a security identifier (SID) in text form.
 var securityIdentifier = regexp.MustCompile(`^S-1(-[0-9]{1,20}){2,16}$`)
 
-// known converts a source's data about a person into the form the record
-// stores. Both names must follow the rule for a typed line. The values
-// that link a person's identities are kept whole or dropped, because a
-// truncated value could identify someone else.
+// known converts a source's person into the record's form. The values that
+// link a person's identities are kept whole or dropped, because a truncated
+// value could identify someone else.
 func known(p auth.Person, role string) store.Listed {
 	listed := store.Listed{Name: named(p.Name, p.Subject), SignIn: named(p.SignIn, ""), Role: role}
 	if upn, ok := principal(p.UPN); ok {
@@ -356,11 +332,10 @@ func known(p auth.Person, role string) store.Listed {
 	return listed
 }
 
-// sitePerson converts a directory's data about one of a site's people into
-// the form the record stores. A person has the same user principal name in
-// both directories, so the UPN is the person's key. A person without a UPN
-// is keyed by their directory's own identifier. A name that cannot be
-// displayed becomes empty, and the person is then left out.
+// sitePerson converts one of a site's people into the record's form, keyed
+// by UPN, which is the same in both directories, or else by the directory's
+// own identifier. An undisplayable name becomes empty, and the caller drops
+// the person.
 func sitePerson(source string, p auth.Person) store.Person {
 	one := store.Person{Key: source + ":" + p.Subject, Name: named(p.Name, "")}
 	if upn, ok := principal(p.UPN); ok && upn != "" {
@@ -375,9 +350,7 @@ func sitePerson(source string, p auth.Person) store.Person {
 	return one
 }
 
-// directory describes one directory for a sync: its two groups whose
-// members may sign in, the suggestion group of each site, and the function
-// that fetches a group's members.
+// directory describes one directory for a sync.
 type directory struct {
 	source, label string
 	admins, hosts string
@@ -385,7 +358,6 @@ type directory struct {
 	members       func(context.Context, string) ([]auth.Person, error)
 }
 
-// directories lists the enabled directories, Entra ID first.
 func (h *Handler) directories() []directory {
 	settings := h.sources.Settings()
 	var list []directory
@@ -398,15 +370,14 @@ func (h *Handler) directories() []directory {
 	return list
 }
 
-// people syncs the members of one directory's two sign-in groups into the
-// record and returns the counts. When either group cannot be read, no
-// account is changed: a list without one group's members would remove
-// every prepared account of that role, with its sites.
+// people syncs one directory's two sign-in groups into the record. When
+// either group cannot be read, no account changes: a list without one
+// group's members would remove every prepared account of that role, with
+// its sites.
 func (h *Handler) people(ctx context.Context, d directory) (read SourceRead, joined, unlinked int, _ error) {
 	read = SourceRead{Source: d.source, Label: d.label, HostGroup: d.hosts != ""}
 	listed := map[string]store.Listed{}
-	// Read the Hosts group first, so that someone in both groups ends up
-	// as an Administrator.
+	// Hosts first, so that someone in both groups ends up an Administrator.
 	for _, of := range []struct{ group, role, name string }{
 		{d.hosts, store.RoleHost, "Hosts group"}, {d.admins, store.RoleAdministrator, "Administrators group"},
 	} {
@@ -432,25 +403,16 @@ func (h *Handler) people(ctx context.Context, d directory) (read SourceRead, joi
 	return read, joined, unlinked, err
 }
 
-// ReadDirectory runs the directory sync. The scheduler runs it once a day,
-// the Authentication page after every save, and Sync directories on demand.
-//
-// The members of each directory's two sign-in groups become users before
-// they first sign in, so that the Users page lists everyone who can sign in
-// and an Administrator can assign a Host's sites. The members of each site's
-// suggestion groups become that site's people, whose names its tablet
-// suggests. A site without a group, or with every directory disabled, is
-// left with only its Hosts' names.
-//
-// A directory that fails, or a group that does not exist or has too many
-// members, keeps the data from its last successful sync and raises the
-// alert, which names the directory. Everything else is still read.
-//
-// One sync runs at a time. While one is in progress, ReadDirectory reads
-// nothing, changes nothing, and returns ErrSyncInProgress.
+// ReadDirectory runs the directory sync: daily, after every save of the
+// Authentication page, and on demand. Sign-in group members become users
+// before they first sign in, so that an Administrator can assign a Host's
+// sites; suggestion group members become their site's people. A failed
+// directory or group keeps its last good data and raises the alert, which
+// names the directory; everything else is still read. One sync runs at a
+// time; another returns ErrSyncInProgress and changes nothing.
 func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
-	// A second sync would read the same groups and write the same rows
-	// again, and each caller would report counts of its own for one change.
+	// A second sync would rewrite the same rows, and each caller would
+	// report counts of its own for one change.
 	if !h.syncing.CompareAndSwap(false, true) {
 		return Directory{}, ErrSyncInProgress
 	}
@@ -458,18 +420,16 @@ func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 	var found Directory
 	var errs []error
 	all := h.directories()
-	// down holds the directories that are not queried again in this sync,
-	// and wrong holds the ones the alert names.
+	// down holds the directories not queried again in this sync, and wrong
+	// the ones the alert names.
 	down, wrong := map[string]bool{}, map[string]bool{}
 	fault := func(d directory, i int, err error) {
 		errs, wrong[d.label] = append(errs, fmt.Errorf("%s: %w", d.label, err)), true
 		if found.Sources[i].Err == nil {
 			found.Sources[i].Err = err
 		}
-		// A directory that stopped responding, or a sync that was canceled,
-		// would cost every remaining group its timeout. A directory that
-		// answered that one group cannot be used is still asked for the
-		// others.
+		// A silent directory or a canceled sync would cost every remaining
+		// group its timeout; one bad group does not stop the others.
 		if errors.Is(err, auth.ErrUnavailable) || ctx.Err() != nil {
 			down[d.source] = true
 		}
@@ -483,9 +443,9 @@ func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 		}
 	}
 
-	// Sites often share a group, so each group is fetched once per sync,
-	// whether it could be read or not: a group over the member limit costs
-	// a read of the whole limit each time it is asked for.
+	// Sites often share a group, so each is fetched once per sync, even a
+	// failed one: a group over the member limit costs a read of the whole
+	// limit each time.
 	type fetched struct {
 		people []store.Person
 		err    error
@@ -527,12 +487,10 @@ func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 		if !whole {
 			continue
 		}
-		// A person listed in both directories counts once.
 		people = store.OnePerKey(people)
-		// Each group can be within the read limit while the two together
-		// exceed what a tablet suggests. The list is never truncated
-		// silently: the site keeps its current people, and the sync
-		// reports why.
+		// Two groups within the read limit can together exceed what a
+		// tablet suggests. The list is never truncated silently: the site
+		// keeps its current people, and the sync reports why.
 		if len(people) > store.MaxSuggested {
 			for i, d := range all {
 				if d.suggest[site.Code] != "" {
@@ -546,16 +504,13 @@ func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 		}
 		errs = append(errs, h.store.SetSitePeople(ctx, site.Code, people))
 	}
-	// A sync that was canceled, by a shutdown or by a browser that left the
-	// page, found no directory failing: every group after the cancellation
-	// failed for that reason alone. The alert and the directories it names
-	// stay as the last complete sync set them.
+	// A canceled sync (a shutdown, or a browser that left the page) found no
+	// directory failing, so the alert stays as the last complete sync set it.
 	if err := ctx.Err(); err != nil {
 		return found, err
 	}
-	// A sync succeeds while either of the two servers responds. Each server
-	// is also checked separately, so that a server that is down is reported
-	// as a sync error and raises the alert before the other one fails too.
+	// A sync succeeds while either server responds, so each is also checked
+	// alone: one that is down raises the alert before the other fails too.
 	if l := h.sources.Settings().LDAP; l.On && l.Secondary != "" && !wrong["Active Directory"] {
 		found.Silent = h.sources.Silent(ctx)
 		for _, server := range slices.Sorted(maps.Keys(found.Silent)) {

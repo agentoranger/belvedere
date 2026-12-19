@@ -7,9 +7,9 @@ import (
 	"sync"
 )
 
-// The alert codes. An alert appears as a code in the health route, a banner
-// on every admin page, and an error in the log. When the list of raised
-// alerts changes, it is emailed to the alerts address, if one is set.
+// The alert codes. An alert shows as a code in the health route, a banner on
+// every admin page and an error in the log; a change to the list is emailed
+// to the alerts address, if set.
 const (
 	ChainBroken         = "chain_broken"
 	UpdateFailed        = "update_failed"
@@ -17,26 +17,21 @@ const (
 	BackupFailed        = "backup_failed"
 	DefaultPassword     = "default_password"
 	DirectoryFailed     = "directory_failed"
-	// The certificate of the Microsoft 365 app registration, which is not
-	// the certificate the web server serves.
+	// The Microsoft 365 app registration's certificate, not the web server's.
 	M365CertificateExpiring = "m365_certificate_expiring"
-	// An email could not be sent, and no email is sent until the problem is
-	// fixed.
+	// No email is sent until the problem is fixed.
 	MailFailed = "mail_failed"
-	// A notification could not be sent to Teams, and no notification is
-	// sent until the problem is fixed.
+	// No Teams notification is sent until the problem is fixed.
 	TeamsFailed = "teams_failed"
-	// The syslog collector that receives the forwarded log has been
-	// unreachable for five minutes.
+	// The syslog collector has been unreachable for five minutes.
 	SyslogFailed = "syslog_failed"
-	// A visit could not be written to the SharePoint visitor log, and none
-	// is written until the problem is fixed.
+	// No visit is written to the SharePoint visitor log until fixed.
 	SharePointFailed = "sharepoint_failed"
-	// The web server did not serve its certificate and settings when the
-	// system service last checked them.
+	// The web server did not serve its certificate and settings at the
+	// system service's last check.
 	TLSFailed = "tls_failed"
-	// Certificates from Let's Encrypt have failed to renew for a day, or a
-	// certificate was issued and could not be installed.
+	// Let's Encrypt renewal has failed for a day, or an issued certificate
+	// could not be installed.
 	ACMEFailed = "acme_failed"
 )
 
@@ -83,9 +78,8 @@ func (a *Alerts) List() []string {
 // HealthPattern is the pattern of the health route.
 const HealthPattern = "GET /healthz"
 
-// Health is the health route, the only status route. It returns 200 while
-// the process is up and the database accepts writes, and 503 otherwise. It
-// returns no visitor data.
+// Health is the only status route: 200 while the database accepts writes,
+// else 503, and no visitor data.
 type Health struct {
 	Version string
 	Alerts  *Alerts

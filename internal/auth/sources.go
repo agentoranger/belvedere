@@ -21,15 +21,14 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// The files of the sign-in sources, in the data directory. Database
-// snapshots do not include them, and a restore or a reset leaves them
-// unchanged.
+// The sign-in sources' files in the data directory. Database snapshots omit
+// them, and a restore or reset leaves them unchanged.
 const (
 	home         = "auth"
 	settingsFile = home + "/settings.json"
 	passwordFile = home + "/ldap-password"
-	// oldSecretFile is the Entra ID client secret of earlier versions. The
-	// service deletes it at startup.
+	// oldSecretFile is an earlier version's Entra ID client secret, deleted
+	// at startup.
 	oldSecretFile = home + "/oidc-secret"
 )
 
@@ -40,44 +39,37 @@ const (
 	PortLDAP  = 389
 )
 
-// OIDC configures Entra ID as a sign-in source. The tenant and the app
-// registration come from the installation's single Microsoft 365
-// registration, which is configured elsewhere.
+// OIDC configures Entra ID as a sign-in source. The tenant and app come from
+// the installation's single Microsoft 365 registration.
 type OIDC struct {
 	On bool `json:"on"`
-	// AdminGroup and HostGroup are the object IDs of the two groups whose
-	// members, including members of nested groups, may sign in with that
-	// role.
+	// AdminGroup and HostGroup are the object IDs of the groups whose
+	// members, nested included, may sign in with that role.
 	AdminGroup string `json:"admin_group"`
 	HostGroup  string `json:"host_group"`
-	// Suggest maps a site code to the group whose members that site's tablet
-	// suggests when a guest enters whom they are visiting. Membership in this
-	// group does not allow anyone to sign in.
+	// Suggest maps a site code to the group whose members that site's
+	// tablet suggests as Hosts. It grants no sign-in.
 	Suggest map[string]string `json:"suggest,omitempty"`
 }
 
-// LDAP configures Active Directory as a sign-in source, and the service
-// account used to read it. The service account's password is stored
-// separately.
+// LDAP configures Active Directory as a sign-in source and the service
+// account that reads it; that account's password is stored separately.
 type LDAP struct {
 	On   bool   `json:"on"`
 	Host string `json:"host"`
-	// Secondary is a second server of the same directory, or empty. Either
-	// server can handle a sign-in or a read; both use the same port,
-	// connection type and certificate authority.
+	// Secondary is an optional second server of the same directory, with
+	// the same port, connection type and CA.
 	Secondary string `json:"secondary,omitempty"`
 	Port      int    `json:"port"`
 	// Plain selects LDAP without TLS. The default is LDAPS.
 	Plain bool `json:"plain"`
-	// CA is the certificate authority that signed the directory's
-	// certificate, in PEM form.
+	// CA is the PEM certificate authority of the directory's certificate.
 	CA     string `json:"ca"`
 	BindDN string `json:"bind_dn"`
 	// BaseDN is the search base for people.
 	BaseDN string `json:"base_dn"`
-	// AdminGroup and HostGroup are the distinguished names of the two groups
-	// whose members, including members of nested groups, may sign in with
-	// that role.
+	// AdminGroup and HostGroup are the DNs of the groups whose members,
+	// nested included, may sign in with that role.
 	AdminGroup string `json:"admin_group"`
 	HostGroup  string `json:"host_group"`
 	// Suggest is as in OIDC, with a group's distinguished name per site.
@@ -88,43 +80,35 @@ type LDAP struct {
 type Settings struct {
 	OIDC OIDC `json:"oidc"`
 	LDAP LDAP `json:"ldap"`
-	// RequireFactor restricts every account whose password is checked
-	// locally or by the directory to its account page until the account has
-	// a second factor.
+	// RequireFactor confines every account whose password is checked here
+	// or by the directory to its account page until it has a second factor.
 	RequireFactor bool `json:"require_factor"`
 }
 
-// The errors a sign-in through a source returns when it does not return an
-// identity.
+// The errors of a sign-in or read through a source.
 var (
 	// ErrOff: the source is turned off.
 	ErrOff = errors.New("the sign-in source is off")
 	// ErrRefused: the name or the password is wrong.
 	ErrRefused = errors.New("the name or the password is incorrect")
-	// ErrNoRole: the source knows the person, but the person has neither
-	// role.
+	// ErrNoRole: the source knows the person, who has neither role.
 	ErrNoRole = errors.New("the account has neither role")
 	// ErrUnavailable: the source did not respond, or responded incorrectly.
 	ErrUnavailable = errors.New("the sign-in source is not available")
-	// ErrLimited: the caller's rate limit allows the person no further
-	// attempt for now.
+	// ErrLimited: the caller's rate limit allows the person no attempt now.
 	ErrLimited = errors.New("the person has no attempts left")
 	// ErrTooMany: a group has more members than the read limit.
 	ErrTooMany = errors.New("the group has too many members")
-	// ErrNoGroup: the directory answered that it has no such group. A group
-	// that was deleted is one, and so is an Active Directory group that was
-	// renamed or moved, because its distinguished name then names nothing.
+	// ErrNoGroup: the directory has no such group, as after an Active
+	// Directory group is deleted, renamed or moved.
 	ErrNoGroup = errors.New("the group does not exist")
-	// ErrSearch: the directory accepted the connection and the service
-	// account, and then did not complete a search. It comes with
-	// ErrUnavailable.
+	// ErrSearch: the directory bound the service account, then did not
+	// complete a search. It comes with ErrUnavailable.
 	ErrSearch = errors.New("the directory did not complete the search")
-	// ErrReader and ErrCertificate give the reason the directory was
-	// unavailable, where it is known: the directory rejected the service
-	// account, or its certificate was not issued by the pasted authority or
-	// does not match its host name. A pasted authority that can no longer
-	// be used, as when it has expired, is ErrCertificate too, with a
-	// web.Problem that names it.
+	// ErrReader and ErrCertificate say why the directory was unavailable:
+	// it rejected the service account, or its certificate is not from the
+	// pasted CA or not for its host. An unusable pasted CA (expired) is
+	// ErrCertificate too, with a web.Problem naming it.
 	ErrReader      = errors.New("the directory rejected the read-only account")
 	ErrCertificate = errors.New("the directory's certificate was not accepted")
 )
@@ -150,38 +134,32 @@ type Identity struct {
 type Options struct {
 	// Root is the data directory.
 	Root *os.Root
-	// M365 is the app registration used to reach Entra ID. While nothing
-	// is entered in it, Entra ID is off regardless of the settings.
+	// M365 is the app registration; while it is empty, Entra ID is off.
 	M365 *m365.Service
-	// Redirect returns this service's registered /admin/callback URL. It is
-	// called on every use, so it follows changes to the public address. Nil
-	// means no URL.
+	// Redirect returns the /admin/callback URL, called on every use so it
+	// follows the public address. Nil means no URL.
 	Redirect func() string
 	// Now is the clock. If nil, time.Now is used.
 	Now func() time.Time
 }
 
-// Sources holds the sign-in sources that an Administrator configures: Entra
-// ID and Active Directory. Local accounts need no configuration and are not
-// handled here.
+// Sources holds the sign-in sources an Administrator configures: Entra ID and
+// Active Directory. Local accounts are not handled here.
 type Sources struct {
 	root     *os.Root
 	m365     *m365.Service
 	redirect func() string
 	now      func() time.Time
 
-	// saving serializes Save. Two concurrent saves would write the same
-	// temporary file, and the settings in memory could end up from one save
-	// while the file on disk is from the other.
+	// saving serializes Save: concurrent saves would share a temporary file
+	// and could leave memory and disk from different saves.
 	saving sync.Mutex
 
-	// second is true while the directory's secondary server is the one that
-	// responded last, and is therefore tried first.
+	// second is true while the secondary server responded last.
 	second atomic.Bool
 
-	// finding is held while the tenant's configuration is fetched. missed
-	// counts the fetches that failed, and miss is the error of the last one.
-	// finding guards miss.
+	// finding is held during a fetch of the tenant's configuration and
+	// guards miss, the last failed fetch's error; missed counts failures.
 	finding sync.Mutex
 	missed  atomic.Uint32
 	miss    error
@@ -190,9 +168,8 @@ type Sources struct {
 	settings Settings
 	// fault is the error that Fault returns. A save clears it.
 	fault error
-	// provider is the OIDC discovery configuration of the tenant that issuer
-	// names. It is fetched when the first user signs in through Entra ID and
-	// cleared when the settings change.
+	// provider is the OIDC configuration of issuer's tenant, fetched at the
+	// first Entra ID sign-in and cleared when the settings change.
 	provider *oidc.Provider
 	issuer   string
 }
@@ -217,33 +194,28 @@ func New(o Options) (*Sources, error) {
 	if err := s.root.Remove(oldSecretFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("sign-in sources: %w", err)
 	}
-	// The file is read over the defaults, and is used only if all of it
-	// could be read.
+	// The file is read over the defaults and used only if read whole.
 	stored := s.settings
 	found, err := atomicfile.ReadJSON(s.root, settingsFile, &stored)
 	if err == nil && found {
-		// A file from an earlier version names no group for Entra ID. Entra
-		// ID then stays off until its groups are set, and the file's Active
-		// Directory settings still apply.
+		// An earlier version's file names no Entra ID group: Entra ID stays
+		// off until one is set, and the Active Directory settings apply.
 		if stored.OIDC.AdminGroup == "" {
 			stored.OIDC.On = false
 		}
 		s.settings, err = stored, stored.check(s.HasPassword())
 	}
 	if err != nil {
-		// Settings that cannot be read or are incomplete do not prevent
-		// startup: the lobby works without them, and local accounts can
-		// still sign in. Both sources stay off until an Administrator saves
-		// the page again.
+		// Bad settings do not stop startup: the lobby and local accounts
+		// work, and both sources stay off until an Administrator saves.
 		s.fault = fmt.Errorf("sign-in sources: %s: %w", settingsFile, err)
 		s.settings.OIDC.On, s.settings.LDAP.On = false, false
 	}
 	return s, nil
 }
 
-// Fault returns the reason the stored settings were rejected at startup,
-// which left both sources off, or nil. A successful save clears it, because
-// the settings in use are then the saved ones.
+// Fault returns why the stored settings were rejected at startup, leaving
+// both sources off, or nil. A successful save clears it.
 func (s *Sources) Fault() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -257,9 +229,8 @@ func (s *Sources) Settings() Settings {
 	return s.settings
 }
 
-// RedirectURL returns the URL to register with Entra ID: this service's
-// /admin/callback at its public address, or "" while no public address is
-// set.
+// RedirectURL returns the URL to register with Entra ID, /admin/callback at
+// the public address, or "" while none is set.
 func (s *Sources) RedirectURL() string {
 	return s.redirect()
 }
@@ -270,15 +241,13 @@ func (s *Sources) secret() string {
 	return atomicfile.ReadText(s.root, passwordFile)
 }
 
-// HasPassword reports whether the directory service account's password is
-// stored.
+// HasPassword reports whether the service account's password is stored.
 func (s *Sources) HasPassword() bool {
 	return s.secret() != ""
 }
 
-// Save validates and stores the settings. If password is not empty, it
-// replaces the stored directory service account password; otherwise the
-// stored password is kept.
+// Save validates and stores the settings. A non-empty password replaces the
+// stored service account password.
 func (s *Sources) Save(settings Settings, password string) error {
 	s.saving.Lock()
 	defer s.saving.Unlock()
@@ -286,9 +255,8 @@ func (s *Sources) Save(settings Settings, password string) error {
 	if !atomicfile.Secret(password) {
 		return web.Problem("Active Directory: Bind password must be a single line of at most 1,024 characters.")
 	}
-	// The CA certificate is accepted as any tool exports it, with its line
-	// endings and bag attributes, and is stored as plain PEM. Only LDAPS
-	// reads it.
+	// The CA is accepted as any tool exports it (line endings, bag
+	// attributes) and stored as plain PEM. Only LDAPS reads it.
 	clean, err := certs.CleanCA(settings.LDAP.CA, settings.LDAP.On && !settings.LDAP.Plain, s.now())
 	if err != nil {
 		return web.Problem("Active Directory: Invalid CA certificate. " + err.Error())
@@ -314,9 +282,8 @@ func (s *Sources) Save(settings Settings, password string) error {
 	return nil
 }
 
-// suggested returns the per-site suggestion groups in stored form: trimmed,
-// without sites that have no group, and in a new map, because the map passed
-// in belongs to the caller.
+// suggested returns the per-site groups trimmed, without empty ones, in a new
+// map (the caller owns typed).
 func suggested(typed map[string]string, tidy func(string) string) map[string]string {
 	groups := map[string]string{}
 	for site, group := range typed {
@@ -330,9 +297,8 @@ func suggested(typed map[string]string, tidy func(string) string) map[string]str
 	return groups
 }
 
-// tidy trims the entered values, lowercases Entra ID object IDs (Microsoft
-// returns them in lower case), and fills in the default directory port: 636,
-// or 389 when plain LDAP is selected.
+// tidy trims the values, lowercases object IDs (as Microsoft returns them),
+// and defaults the port to 636, or 389 for plain LDAP.
 func (s Settings) tidy() Settings {
 	for _, field := range []*string{
 		&s.LDAP.Host, &s.LDAP.Secondary, &s.LDAP.CA, &s.LDAP.BindDN, &s.LDAP.BaseDN, &s.LDAP.AdminGroup, &s.LDAP.HostGroup,
@@ -352,8 +318,8 @@ func (s Settings) tidy() Settings {
 	return s
 }
 
-// check returns the first problem with the settings, or nil. A source that
-// is off may be partly filled in; only a source that is on must be complete.
+// check returns the first problem with the settings, or nil. Only a source
+// that is on must be complete.
 func (s Settings) check(hasPassword bool) error {
 	if o := s.OIDC; o.On {
 		switch {
@@ -407,7 +373,6 @@ func (s Settings) check(hasPassword bool) error {
 	return nil
 }
 
-// distinguished reports whether text is a valid distinguished name.
 func distinguished(text string) bool {
 	if text == "" || len(text) > 512 || !utf8.ValidString(text) || strings.ContainsFunc(text, unicode.IsControl) {
 		return false

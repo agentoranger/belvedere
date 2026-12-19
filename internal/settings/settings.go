@@ -1,10 +1,8 @@
 // Package settings holds the settings an Administrator saves on the staff
-// pages and every part of the service reads: the sites, the organization's
-// name, the public address, the retention period, the look and the tablet's
-// welcome screen. They are stored in the database, except for the logo and
-// the background, which are files in the media library. This package
-// validates a change before it is stored, and keeps the current settings in
-// memory, so that reading them adds no cost to a request.
+// pages and every part of the service reads. They are stored in the
+// database, except the logo and background (media library files). A change
+// is validated before it is stored, and the current settings stay in
+// memory, so reading them adds no cost to a request.
 package settings
 
 import (
@@ -59,15 +57,14 @@ const (
 	BackgroundMedia = "media" // the uploaded picture or video, likewise
 )
 
-// Site is one building: its code (stored in the record), its display name,
-// and the time zone that defines its day.
+// Site is one building. Code is stored in the record, and Zone defines its
+// day.
 type Site struct {
 	Code string
 	Name string
 	Zone *time.Location
-	// Desk is the email address of the site's front desk. The front desk is
-	// notified of a guest whose host does not match any person the site
-	// knows by that name. Empty if the site has none.
+	// Desk is the front desk's email address, notified of a guest whose host
+	// matches no person the site knows; empty for none.
 	Desk string
 }
 
@@ -79,10 +76,9 @@ func (s Site) Label() string {
 	return s.Name + " (" + s.Code + ")"
 }
 
-// Midnight returns the start of the site's day that contains the given
-// time. On a day when the zone's clock skips midnight, time.Date may return
-// a time in the previous evening, so the day starts at the first moment
-// that belongs to it.
+// Midnight returns the start of the site's day that contains now. Where
+// the clock skips midnight, time.Date may return the previous evening, so
+// the day starts at its first moment.
 func (s Site) Midnight(now time.Time) time.Time {
 	local := now.In(s.Zone)
 	start := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, s.Zone)
@@ -92,62 +88,56 @@ func (s Site) Midnight(now time.Time) time.Time {
 	return start
 }
 
-// Day returns the site's date at the given time, in the format of an
-// expected guest's row.
+// Day returns the site's date at now, as an expected guest's row holds it.
 func (s Site) Day(now time.Time) string {
 	return now.In(s.Zone).Format(time.DateOnly)
 }
 
-// Current is a snapshot of the settings at one moment. It is immutable: a
-// change creates a new Current.
+// Current is an immutable snapshot of the settings: a change creates a new
+// one.
 type Current struct {
-	// Sites are in the order they were added. The first site's time zone is
-	// used for the backup schedule and for a date that has no site.
+	// Sites are in the order they were added. The first site's zone serves
+	// the backup schedule and a date that has no site.
 	Sites []Site
-	// Organization is the name shown on the tablet's welcome screen and on
-	// the staff pages; empty until an Administrator enters one.
+	// Organization is shown on the tablet and the staff pages; empty until
+	// entered.
 	Organization string
-	// Address is the public HTTPS origin, to which Entra ID redirects after
-	// a sign-in; nil until an Administrator enters one.
+	// Address is the public HTTPS origin Entra ID redirects to after a
+	// sign-in; nil until entered.
 	Address *url.URL
-	// Retention is how long a visitor's details are kept. It is zero until
-	// an Administrator sets it, and nothing is purged until then.
+	// Retention is zero until set, and nothing is purged until then.
 	Retention time.Duration
 	// Mode selects which of the theme's two palettes a page uses.
 	Mode  string
 	Theme web.Theme
-	// Welcome is the line under the logo on the tablet's first screen;
-	// empty for none.
+	// Welcome is the line under the logo on the tablet's first screen.
 	Welcome string
-	// Heading is the heading above the agreement on the tablet: the default
-	// until an Administrator enters another.
+	// Heading is the heading above the agreement on the tablet.
 	Heading string
-	// Background is the background of the tablet's screens: one of the three
-	// Background constants. Media without an uploaded file counts as none.
+	// Background is one of the Background constants. Media without an
+	// uploaded file counts as none.
 	Background string
-	// Backdrop is the background color, as #RRGGBB, used when Background is
-	// color. It is kept while another background is selected.
+	// Backdrop (#RRGGBB) is used when Background is color, and kept while
+	// another is selected.
 	Backdrop string
 	// Media holds the uploaded logo and background.
 	Media media.Shown
-	// SetupDismissed reports whether an Administrator dismissed the
-	// Dashboard's setup checklist before completing every step.
+	// SetupDismissed reports that the Dashboard's setup checklist was
+	// dismissed before every step was done.
 	SetupDismissed bool
-	// seeded lists which of the three values from the settings file were
-	// ever set, here or from the file. A listed value is never read from
-	// the file again, so one that an Administrator cleared stays empty.
-	// SaveGeneral adds the address and the retention period when it sets
-	// them, RemoveSite adds the sites, and Seed adds whatever is set at a
-	// start.
+	// seeded lists which of the three settings-file values were ever set,
+	// here or from the file. A listed value is never read from the file
+	// again, so one an Administrator cleared stays empty. SaveGeneral adds
+	// the address and retention when it sets them, RemoveSite the sites,
+	// and Seed whatever is set at a start.
 	seeded string
 	// fault names each site whose stored time zone this build cannot load.
 	fault error
-	// Look names the stylesheets for this build and this theme. It changes
-	// whenever any setting here that a page displays changes.
+	// Look names the stylesheets. It changes with the build and with any
+	// setting here that a page displays.
 	Look string
-	// css and samples are the rules the stylesheets start with. They are
-	// made once, when the settings are read, so that a request for a
-	// stylesheet computes nothing.
+	// css and samples are made once per read, so a stylesheet request
+	// computes nothing.
 	css, samples string
 }
 
@@ -170,8 +160,7 @@ func (c *Current) Zone() *time.Location {
 	return c.Sites[0].Zone
 }
 
-// Headline returns the organization's name, or the application's name as a
-// fallback.
+// Headline returns the organization's name, or the application's.
 func (c *Current) Headline() string {
 	if c.Organization == "" {
 		return brand.Name
@@ -179,8 +168,7 @@ func (c *Current) Headline() string {
 	return c.Organization
 }
 
-// RetentionDays returns the retention period in days, or zero if it is not
-// set.
+// RetentionDays returns the retention period in days, zero if unset.
 func (c *Current) RetentionDays() int {
 	return int(c.Retention / (24 * time.Hour))
 }
@@ -194,16 +182,14 @@ func (c *Current) Callback() string {
 	return c.Address.String() + "/admin/callback"
 }
 
-// Sheets returns what the stylesheets start with. The rules of both are
-// the theme's and, when the background of the tablet's screens is a color,
-// that color. Only the staff pages' stylesheet adds the two palettes as
+// Sheets returns what the stylesheets start with: the theme's rules and a
+// backdrop color, plus, for the staff pages only, the two palettes as
 // classes (web.Theme.Samples).
 func (c *Current) Sheets() web.Sheets {
 	return web.Sheets{Look: c.Look, Rules: c.css, Staff: c.samples}
 }
 
-// Live holds the current settings and provides the methods that change
-// them.
+// Live holds the current settings and the methods that change them.
 type Live struct {
 	store   Store
 	build   string
@@ -213,9 +199,8 @@ type Live struct {
 	mu sync.Mutex // one change at a time
 }
 
-// Load reads the settings. build is the build's version, which is part of
-// the stylesheets' name, and library stores the logo and the background.
-// If this build cannot parse the stored theme, the default theme is used.
+// Load reads the settings. build, the version, is part of the stylesheets'
+// name. A stored theme this build cannot parse gives the default theme.
 func Load(ctx context.Context, db Store, build string, library *media.Library) (*Live, error) {
 	l := &Live{store: db, build: build, media: library}
 	return l, l.reload(ctx)
@@ -227,15 +212,13 @@ func (l *Live) Get() *Current {
 }
 
 // Fault names each site whose stored time zone this build cannot load, or
-// returns nil. Such a site's day follows UTC until an Administrator enters
-// a time zone again: its open visits are closed, and its expected guests
-// removed, at midnight UTC. Only the Sites page shows it, so the start logs
-// it.
+// returns nil. Such a site's day, its closing of visits and removal of
+// expected guests, follows UTC until a zone is entered again. Only the
+// Sites page shows it, so the start logs it.
 func (l *Live) Fault() error {
 	return l.Get().fault
 }
 
-// reload reads the database into a new Current.
 func (l *Live) reload(ctx context.Context) error {
 	stored, err := l.store.Sites(ctx)
 	if err != nil {
@@ -248,9 +231,8 @@ func (l *Live) reload(ctx context.Context) error {
 	c := &Current{Organization: values[keyOrganization], Mode: web.ModeLight, Theme: web.DefaultTheme()}
 	var faults []error
 	for _, site := range stored {
-		// A zone missing from this build's time zone data is read as UTC.
-		// The site is kept, and the Sites page shows UTC for it until a
-		// zone is entered again.
+		// A zone missing from this build's data is read as UTC, and the
+		// site kept.
 		zone, err := time.LoadLocation(site.Zone)
 		if err != nil {
 			zone = time.UTC
@@ -279,10 +261,9 @@ func (l *Live) reload(ctx context.Context) error {
 	if !web.ValidColor(c.Backdrop) {
 		c.Backdrop = defaultBackdrop
 	}
-	// A backup does not hold the uploaded files. A database restored from a
-	// backup that was made before the first background was uploaded stores
-	// no choice, while the file is still in the library: it is shown, as
-	// the logos are.
+	// A backup does not hold the uploaded files, so a database restored
+	// from before the first background upload stores no choice while the
+	// file is in the library: it is shown, as the logos are.
 	switch mode := values[keyBackground]; {
 	case mode == BackgroundColor:
 		c.Background = BackgroundColor

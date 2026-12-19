@@ -19,11 +19,9 @@ type appearancePage struct {
 	Icons []string
 	// Welcome is the line under the logo on the tablet's first screen.
 	Welcome string
-	// Background is the background of the tablet's screens. Backdrop is
-	// its color when the background is a plain color.
+	// Backdrop is the color of a plain-color Background.
 	Background, Backdrop string
-	// Media are the slots a file can be uploaded to.
-	Media []mediaPlace
+	Media                []mediaPlace
 }
 
 type presetChoice struct {
@@ -32,8 +30,7 @@ type presetChoice struct {
 	On bool
 }
 
-// sampleIcons are the icons used to preview a look: some for a lobby, some
-// for an office.
+// sampleIcons preview a look: some for a lobby, some for an office.
 var sampleIcons = []string{"sign-in", "visitor", "badge", "expected", "kiosk", "agreement", "verified", "backup", "location", "branding"}
 
 func (h *Handler) appearanceData(theme web.Theme) appearancePage {
@@ -49,9 +46,8 @@ func (h *Handler) appearancePage(w http.ResponseWriter, r *http.Request, user st
 	h.render(w, r, user, h.appearanceData(h.settings.Get().Theme))
 }
 
-// saveAppearance saves one of three things: a mode, a preset look, or the
-// form's custom values. The mode is a separate setting: saving it does not
-// change the look, and saving a look does not change the mode.
+// saveAppearance saves a mode, a preset look, or the form's custom values.
+// The mode and the look are separate settings; saving one keeps the other.
 func (h *Handler) saveAppearance(w http.ResponseWriter, r *http.Request, user store.User) {
 	theme, saved := h.settings.Get().Theme, "Successfully saved the theme."
 	save := func() error { return h.settings.SaveTheme(r.Context(), theme) }
@@ -80,7 +76,7 @@ func (h *Handler) saveAppearance(w http.ResponseWriter, r *http.Request, user st
 		return
 	}
 	changed(r, "appearance")
-	// The response page is already rendered in the new look.
+	// The response is already rendered in the new look.
 	h.reply(w, r, user, http.StatusOK, h.appearanceData(h.settings.Get().Theme),
 		saved+" Kiosks update within one minute.")
 }

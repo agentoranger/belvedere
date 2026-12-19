@@ -19,43 +19,38 @@ import (
 )
 
 const (
-	// ldapTimeout is the timeout for each operation with the directory.
+	// ldapTimeout bounds each operation with the directory.
 	ldapTimeout = 5 * time.Second
-	// maxAnswers is the most that one connection reads of the directory's
-	// answers. A group of MaxPeople members is well under 1 MiB.
+	// maxAnswers caps the bytes one connection reads; a group of MaxPeople
+	// members is well under 1 MiB.
 	maxAnswers = 16 << 20
-	// MaxPeople is the maximum number of members read from one group. A
-	// group with more members is not read at all.
+	// MaxPeople is the most members read from one group; a larger group is
+	// not read at all.
 	MaxPeople = 1000
 
-	// Active Directory's matching rules: LDAP_MATCHING_RULE_IN_CHAIN, which
-	// follows nested groups, and LDAP_MATCHING_RULE_BIT_AND, which tests
-	// bits of a number.
+	// Active Directory's LDAP_MATCHING_RULE_IN_CHAIN (nested groups) and
+	// LDAP_MATCHING_RULE_BIT_AND.
 	inChain = "1.2.840.113556.1.4.1941"
 	bitAnd  = "1.2.840.113556.1.4.803"
-	// enabledPerson matches a person's user account that is not disabled.
+	// enabledPerson matches a user account that is not disabled.
 	enabledPerson = "(objectCategory=person)(objectClass=user)(!(userAccountControl:" + bitAnd + ":=2))"
 )
 
 // Person is a person as reported by a source.
 type Person struct {
-	// Subject is the source's stable identifier for the person. It does not
-	// change when their name or email address changes.
+	// Subject is the source's stable identifier, unchanged by a rename.
 	Subject string
 	// Name is the display name used on the pages and in the log.
 	Name string
-	// SignIn is the person's sign-in name at the source, if the source
-	// provides one.
+	// SignIn is the sign-in name at the source, if it provides one.
 	SignIn string
-	// UPN is the person's user principal name, and SID is the security
-	// identifier of their Active Directory account in text form. Entra ID
-	// reports both for an account synchronized from Active Directory, which
-	// is how one person is matched across both sources. Either is empty if
-	// the source does not provide it.
+	// UPN and SID (text form) match one person across both sources: Entra
+	// ID reports both for an account synchronized from Active Directory.
+	// Either is empty if the source does not provide it.
 	UPN, SID string
-	// Mail is the person's email address, if the source provides one.
+	// Mail is the email address, if the source provides one.
 	Mail string
-	// Was is the subject that an earlier version used for the person at this
+	// Was is the subject an earlier version used for the person at this
 	// source, if the source still provides it.
 	Was string
 }
@@ -63,11 +58,9 @@ type Person struct {
 // personAttributes are the attributes read from a person's entry.
 var personAttributes = []string{"objectGUID", "displayName", "sAMAccountName", "userPrincipalName", "objectSid", "mail"}
 
-// sidText converts a security identifier from the binary form a directory
-// stores to the text form Windows and Entra ID use, S-1-5-21-.... The binary
-// form is a revision byte, a count of the subauthorities that follow, a
-// 6-byte big-endian authority, and the subauthorities, 4 bytes each,
-// little-endian. Bytes that are not a valid identifier return "".
+// sidText converts a binary security identifier (revision byte, subauthority
+// count, 6-byte big-endian authority, 4-byte little-endian subauthorities) to
+// the text form S-1-5-21-... that Entra ID uses. Invalid bytes return "".
 func sidText(b []byte) string {
 	if len(b) < 8 || len(b) != 8+4*int(b[1]) {
 		return ""
@@ -79,9 +72,8 @@ func sidText(b []byte) string {
 	return text
 }
 
-// servers lists the directory's servers in the order they are tried. The one
-// that responded last comes first, so a server that is down costs one
-// connection its timeout, not every later connection.
+// servers lists the directory's servers in the order they are tried, the one
+// that responded last first, so a server that is down costs its timeout once.
 func (s *Sources) servers(l LDAP) []string {
 	switch {
 	case l.Secondary == "":
@@ -92,9 +84,8 @@ func (s *Sources) servers(l LDAP) []string {
 	return []string{l.Host, l.Secondary}
 }
 
-// connect connects to the first of the directory's servers that responds,
-// bound as the service account. If none responds, the error combines the
-// errors of every server.
+// connect returns a connection to the first server that responds, bound as
+// the service account, or the errors of every server.
 func (s *Sources) connect(ctx context.Context, l LDAP) (*ldap.Conn, error) {
 	var errs []error
 	for _, host := range s.servers(l) {
@@ -104,8 +95,7 @@ func (s *Sources) connect(ctx context.Context, l LDAP) (*ldap.Conn, error) {
 			return conn, nil
 		}
 		errs = append(errs, err)
-		// If one server rejects the service account, the whole directory
-		// does, so the other server is not tried.
+		// A rejected service account is rejected by both servers.
 		if errors.Is(err, ErrReader) {
 			break
 		}
@@ -113,20 +103,17 @@ func (s *Sources) connect(ctx context.Context, l LDAP) (*ldap.Conn, error) {
 	return nil, errors.Join(errs...)
 }
 
-// Silent connects to each of the directory's servers separately and returns
-// the error of each server that does not respond, keyed by host name. Sign-ins
-// and reads succeed while either server is up, so only this check reveals
-// that one of the two is down.
+// Silent connects to each directory server and returns the error of each that
+// does not respond, keyed by host. Only this check reveals one server down,
+// since sign-ins and reads succeed while either is up.
 func (s *Sources) Silent(ctx context.Context) map[string]error {
 	l := s.Settings().LDAP
 	silent := map[string]error{}
 	if !l.On {
 		return silent
 	}
-	// The caller raises the directory's alert for every server named here,
-	// and clears it when none is. A check that the end of the context
-	// interrupted could be reported neither way, so each check runs to its
-	// own end, which the timeout of an operation bounds.
+	// The caller raises or clears the alert from this result, so a check
+	// is not cut short by the context; ldapTimeout bounds it.
 	ctx = context.WithoutCancel(ctx)
 	for _, host := range s.servers(l) {
 		conn, err := s.dial(ctx, l, host)
@@ -139,8 +126,8 @@ func (s *Sources) Silent(ctx context.Context) map[string]error {
 	return silent
 }
 
-// dial connects to one of the directory's servers and binds as the service
-// account. The end of the context ends the connection attempt and the bind.
+// dial connects to one server and binds as the service account; the end of the
+// context aborts both.
 func (s *Sources) dial(ctx context.Context, l LDAP, host string) (*ldap.Conn, error) {
 	address := net.JoinHostPort(host, strconv.Itoa(l.Port))
 	dialer := &net.Dialer{Timeout: ldapTimeout}
@@ -149,12 +136,9 @@ func (s *Sources) dial(ctx context.Context, l LDAP, host string) (*ldap.Conn, er
 	if l.Plain {
 		raw, err = dialer.DialContext(ctx, "tcp", address)
 	} else {
-		// The directory's certificate is verified only against the CA
-		// certificate that the Administrator pasted. No setting skips the
-		// check, and without a pasted certificate nothing is trusted: the
-		// system's CAs never are. A pasted certificate that can no longer be
-		// used, as when it has expired, fails the connection with that
-		// reason before anything is sent.
+		// The certificate is verified only against the CA the Administrator
+		// pasted, never the system's CAs, and no setting skips the check.
+		// No pasted CA, or an unusable one (expired), fails before sending.
 		secure, problem := certs.ClientTLS(host, l.CA, s.now())
 		switch {
 		case problem != nil:
@@ -173,7 +157,6 @@ func (s *Sources) dial(ctx context.Context, l LDAP, host string) (*ldap.Conn, er
 	conn := ldap.NewConn(&certs.Metered{Conn: raw, Left: maxAnswers}, !l.Plain)
 	conn.Start()
 	conn.SetTimeout(ldapTimeout)
-	// Closing the connection when the context ends aborts the bind.
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	err = conn.Bind(l.BindDN, s.secret())
 	stop()
@@ -187,8 +170,8 @@ func (s *Sources) dial(ctx context.Context, l LDAP, host string) (*ldap.Conn, er
 	return conn, nil
 }
 
-// search returns at most limit entries. The second result reports whether
-// there were more, which the directory signals with a size-limit error.
+// search returns at most limit entries, and whether there were more (the
+// directory's size-limit error).
 func search(conn *ldap.Conn, base string, scope, limit int, filter string, attributes ...string) ([]*ldap.Entry, bool, error) {
 	result, err := conn.Search(ldap.NewSearchRequest(base, scope, ldap.NeverDerefAliases,
 		limit, int(ldapTimeout.Seconds()), false, filter, attributes, nil))
@@ -201,9 +184,8 @@ func search(conn *ldap.Conn, base string, scope, limit int, filter string, attri
 	return result.Entries, false, nil
 }
 
-// person extracts the fields the service stores from a directory entry. The
-// subject is the entry's objectGUID, which does not change when the entry is
-// renamed or moved.
+// person reads a directory entry. The subject is its objectGUID, which
+// survives a rename or move.
 func person(entry *ldap.Entry) Person {
 	subject := hex.EncodeToString(entry.GetEqualFoldRawAttributeValue("objectGUID"))
 	account := entry.GetEqualFoldAttributeValue("sAMAccountName")
@@ -217,26 +199,22 @@ func person(entry *ldap.Entry) Person {
 	}
 }
 
-// Directory checks a name and a password against Active Directory. It finds
-// the one enabled person whose sAMAccountName or userPrincipalName equals the
-// name, binds as that person, and reads which of the two groups the person
-// belongs to, nested groups included. A member of both is an Administrator.
+// Directory checks a name and password against Active Directory: it finds the
+// one enabled person whose sAMAccountName or userPrincipalName equals the
+// name, binds as them, and reads their group, nested groups included. A
+// member of both groups is an Administrator.
 //
-// A sign-in that is refused after the name matched one person still returns
-// that person's identity: with ErrRefused for a wrong password, with
-// ErrLimited and with ErrNoRole. The log of a guessing attack then names the
-// account. A name that matched nobody returns ErrRefused and no identity.
-//
-// A person has two sign-in names, so attempts are counted per person, not per
-// name typed. try is called with the person's subject before the password is
-// sent, and Directory returns ErrLimited if it returns false.
+// A refusal after the name matched one person (ErrRefused, ErrLimited,
+// ErrNoRole) still returns the identity, so the log of a guessing attack names
+// the account; an unmatched name returns ErrRefused alone. Attempts are
+// counted per person, not per name typed: try gets the subject before the
+// password is sent, and false makes Directory return ErrLimited.
 func (s *Sources) Directory(ctx context.Context, name, password string, try func(subject string) bool) (Identity, error) {
 	l := s.Settings().LDAP
 	if !l.On {
 		return Identity{}, ErrOff
 	}
-	// A directory treats an empty password as an anonymous bind and returns
-	// success, so an empty password is refused before anything is sent.
+	// A directory takes an empty password as an anonymous bind and succeeds.
 	if name == "" || password == "" || len(name) > 254 {
 		return Identity{}, ErrRefused
 	}
@@ -244,8 +222,7 @@ func (s *Sources) Directory(ctx context.Context, name, password string, try func
 	if err != nil {
 		return Identity{}, err
 	}
-	// Closing the connection when the context ends aborts the operation in
-	// progress, when the service stops or the request is canceled.
+	// The end of the context closes the connection, aborting the operation.
 	defer context.AfterFunc(ctx, func() { conn.Close() })()
 	defer conn.Close()
 
@@ -270,7 +247,7 @@ func (s *Sources) Directory(ctx context.Context, name, password string, try func
 		}
 		return Identity{}, unavailable(err)
 	}
-	// Group membership is queried as the service account again.
+	// Group membership is read as the service account.
 	if err := conn.Bind(l.BindDN, s.secret()); err != nil {
 		return Identity{}, unavailable(err)
 	}
@@ -291,8 +268,8 @@ func (s *Sources) Directory(ctx context.Context, name, password string, try func
 	return id, ErrNoRole
 }
 
-// Members lists the enabled people in a group, including nested groups. For
-// a group that the directory does not have, Members returns ErrNoGroup.
+// Members lists the enabled people in a group, nested groups included, or
+// returns ErrNoGroup for a group the directory does not have.
 func (s *Sources) Members(ctx context.Context, group string) ([]Person, error) {
 	l := s.Settings().LDAP
 	if !l.On {
@@ -305,19 +282,15 @@ func (s *Sources) Members(ctx context.Context, group string) ([]Person, error) {
 	// As in Directory, the end of the context closes the connection.
 	defer context.AfterFunc(ctx, func() { conn.Close() })()
 	defer conn.Close()
-	// The member search answers a distinguished name that names nothing as
-	// it answers an empty group, so a group that was renamed, moved or
-	// deleted would empty its list without an error. The group's own entry
-	// is therefore read first, by its name, because a group may lie outside
-	// the Base DN. Only the answer that there is no such object is used
-	// here: the member search reports any other failure.
+	// The member search answers a DN that names nothing as an empty group,
+	// so a renamed or deleted group would silently empty its list. Read the
+	// group's entry by name first (it may lie outside the Base DN); the
+	// member search reports any failure other than no such object.
 	if _, _, err := search(conn, group, ldap.ScopeBaseObject, 1, "(objectClass=*)", "1.1"); ldap.IsErrorWithCode(err, ldap.LDAPResultNoSuchObject) {
 		return nil, ErrNoGroup
 	}
-	// The limit is one more than MaxPeople, to tell a group of exactly
-	// MaxPeople members from a larger one. Active Directory itself returns
-	// at most 1,000 entries for a search without paging, and signals when
-	// there were more.
+	// One more than MaxPeople tells a full group from a larger one. Active
+	// Directory returns at most 1,000 entries without paging, and says so.
 	entries, more, err := search(conn, l.BaseDN, ldap.ScopeWholeSubtree, MaxPeople+1,
 		"(&"+enabledPerson+"(memberOf:"+inChain+":="+ldap.EscapeFilter(group)+"))", personAttributes...)
 	if err != nil {

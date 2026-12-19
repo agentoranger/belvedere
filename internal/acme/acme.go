@@ -1,20 +1,13 @@
-// Package acme is the run that orders a certificate from Let's Encrypt:
-// `visitor system acme`, which the root job starts detached as the user
-// visitor-acme. It checks what the method chosen needs (the hostname, its
-// address or its challenge name, CAA, the name server, the CA and its
-// subscriber agreement, the clock) and then runs the ACME client, lego,
-// which answers the challenge: DNS-01 through a DNS provider, HTTP-01 with a
-// file that Caddy serves on port 80, or DNS-PERSIST-01 with a record that an
-// Administrator publishes once. It installs nothing: the root job takes the
-// certificate from lego's folder, checks it again and installs it
-// (internal/apply).
+// Package acme is `visitor system acme`, which the root job starts detached
+// as the user visitor-acme to order a certificate from Let's Encrypt. It
+// checks what the method needs, then runs lego for DNS-01 (a DNS
+// provider), HTTP-01 (a file Caddy serves on port 80) or DNS-PERSIST-01 (a
+// record an Administrator publishes once). It installs nothing: the root
+// job checks and installs lego's certificate (internal/apply).
 //
-// The run reads its job from a file that root writes, and writes what it
-// found to another. It holds a lock while it runs, so that the root job
-// knows it is running and never starts a second one. Nothing it writes
-// holds a credential, a key or a challenge value: the provider's credentials
-// and the account binding pass from root's files to lego's environment and
-// nowhere else.
+// The run holds a lock so the root job never starts a second one. Nothing
+// it writes holds a credential, key or challenge value: the provider's
+// credentials and the account binding go only into lego's environment.
 package acme
 
 import (
@@ -46,10 +39,9 @@ import (
 	"github.com/agentoranger/belvedere/internal/system"
 )
 
-// Home is the ACME user's home: its result, its lock, and lego's folders,
-// one for each environment so that a staging account or certificate never
-// mixes with a production one. JobFile is in root's folder, which the ACME
-// user can read and not write.
+// Home is the ACME user's home: its result, its lock, and one lego folder
+// per environment, so staging never mixes with production. JobFile is in
+// root's folder, which the ACME user can read and not write.
 const (
 	Home       = "/var/lib/visitor-acme"
 	JobFile    = "/etc/visitor/web/acme.json"
@@ -57,10 +49,9 @@ const (
 	LockFile   = "lock"
 )
 
-// CertName is the name lego stores a certificate under, in
-// <environment>/certificates/<name>.crt and .key: the hostname, and the key
-// type when it is not the default, so that a change of either is a new
-// certificate and never a renewal of the old one.
+// CertName is lego's name for a certificate (<environment>/certificates/
+// <name>.crt and .key): the hostname, plus a key type other than the
+// default, so a change of either is a new certificate, never a renewal.
 func CertName(name, key string) string {
 	if key != "" {
 		return name + "-" + key
@@ -86,14 +77,12 @@ type Job struct {
 	Key      string `json:"key,omitempty"`
 	Method   string `json:"method,omitempty"`
 	Provider string `json:"provider,omitempty"`
-	// Directory is the ACME directory of the run's environment, and Trust a
-	// PEM file of the authorities its TLS certificate may chain to, for a
-	// CA that is not public.
+	// Trust is a PEM file of the authorities Directory's TLS certificate
+	// may chain to, for a CA that is not public.
 	Directory string `json:"directory"`
 	Trust     string `json:"trust,omitempty"`
-	// Credentials is the file of the DNS provider's variables, and Binding
-	// the file of the external account binding, if root provisioned one;
-	// both are root's, readable by the ACME user.
+	// Credentials (the DNS provider's variables) and Binding (the external
+	// account binding) are root's files, readable by the ACME user.
 	Credentials string `json:"credentials,omitempty"`
 	Binding     string `json:"binding,omitempty"`
 	// Webroot is the folder Caddy serves challenge files from, for HTTP-01.
@@ -104,8 +93,6 @@ type Job struct {
 	Issuer string `json:"issuer,omitempty"`
 }
 
-// choices returns the Administrator's choices the job carries, which name
-// the method and its challenge type.
 func (j Job) choices() system.ACME {
 	return system.ACME{Name: j.Name, Key: j.Key, Method: j.Method, Provider: j.Provider}
 }
@@ -117,8 +104,8 @@ type Result struct {
 	// Terms is the subscriber agreement the CA names, when the run reached
 	// the CA.
 	Terms string `json:"terms,omitempty"`
-	// Issued marks a run after which lego holds a certificate it did not
-	// hold before: a new one, or a renewal.
+	// Issued marks a run after which lego holds a new or renewed
+	// certificate.
 	Issued bool `json:"issued,omitempty"`
 	// RetryAfter is when the CA said to try again, after a rate limit.
 	RetryAfter time.Time `json:"retry_after,omitzero"`
@@ -161,9 +148,8 @@ func Run(ctx context.Context) error {
 	return atomicfile.WriteJSON(home, ResultFile, result)
 }
 
-// Running reports whether a run holds the lock in home. The root job asks
-// it before it starts a run, and opens the file without blocking, as the
-// ACME user could have put a named pipe there.
+// Running reports whether a run holds the lock in home. It opens the file
+// without blocking, as the ACME user could have put a named pipe there.
 func Running(home *os.Root) bool {
 	lock, err := home.OpenFile(LockFile, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -177,8 +163,7 @@ func Running(home *os.Root) bool {
 	return false
 }
 
-// tools are what a run reaches outside itself, so that tests can stand in
-// for the DNS, the CA and lego.
+// tools let tests stand in for the DNS, the CA and lego.
 type tools struct {
 	home   string
 	lookup lookup
@@ -187,7 +172,6 @@ type tools struct {
 	now    func() time.Time
 }
 
-// lookup asks the DNS what the checks need.
 type lookup interface {
 	CNAME(ctx context.Context, servers []string, name string) (string, error)
 	TXT(ctx context.Context, servers []string, name string) ([][]string, error)
@@ -196,23 +180,23 @@ type lookup interface {
 	Authority(ctx context.Context, server, name string) error
 }
 
-// A check is one step of a run before the order: its name, and why it
-// failed or empty. Each runs only when the one before it passed.
+// A check is one step before the order; run returns why it failed, or
+// nothing.
 type check struct {
 	name string
 	run  func() string
 }
 
-// run checks what the method needs step by step and stops at the first
-// step that fails. An order runs lego only when every check passed.
+// run stops at the first check that fails, so lego runs only when every
+// check passed.
 func (j Job) run(ctx context.Context, t tools) Result {
 	r := Result{Mode: j.Mode, ACMERun: j.choices().For(t.now().Round(0), j.Serial)}
 	resolvers := j.Resolvers
 	if len(resolvers) == 0 {
 		resolvers = dnsq.Resolvers()
 	}
-	// The credentials are read before any step, as lego would read them: a
-	// file root has not written is no use to any step.
+	// The credentials are read first: a file root has not written is no
+	// use to any step.
 	env, problem := j.environment()
 	checks := []check{{"Hostname", func() string { return system.PublicName(j.Name) }}}
 	if j.Credentials != "" || j.Binding != "" {
@@ -282,11 +266,10 @@ func (j Job) run(ctx context.Context, t tools) Result {
 	return r
 }
 
-// updateChecks are the checks of an RFC 2136 update: lego replaces every
-// TXT record at the challenge name, so the name holds nobody else's, and
-// the name server root named answers for it with authority. The challenge
-// name is usually a CNAME into a zone kept for validation, which both
-// checks follow.
+// updateChecks are the checks of an RFC 2136 update. lego replaces every
+// TXT record at the challenge name, so it must hold nobody else's, and the
+// named server must be authoritative for it. Both follow the usual CNAME
+// into a zone kept for validation.
 func (j Job) updateChecks(ctx context.Context, t tools, resolvers, env []string) []check {
 	target := "_acme-challenge." + j.Name
 	server := ""
@@ -331,8 +314,8 @@ func (j Job) environment() ([]string, string) {
 	var env []string
 	if j.Credentials != "" {
 		values, err := readVariables(j.Credentials, func(name string) bool {
-			// The variables that would change which program runs, or how lego
-			// itself runs, are lego's and the system's, not a provider's.
+			// A provider may not set what changes which program runs or
+			// how lego runs.
 			return name != "PATH" && name != "HOME" && !strings.HasPrefix(name, "LD_") && !strings.HasPrefix(name, "LEGO_")
 		})
 		if err != nil {
@@ -351,13 +334,10 @@ func (j Job) environment() ([]string, string) {
 	return env, ""
 }
 
-// variableName matches the name of an environment variable a file may set.
 var variableName = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
 
-// readVariables reads a file of NAME=value lines, as a shell's environment
-// file holds them, with comments and blank lines, an optional export, and
-// values in quotes. Every name must be one allowed. An error names the line
-// and never its value.
+// readVariables reads a shell environment file of NAME=value lines, sorted.
+// Every name must be allowed. An error names the line, never its value.
 func readVariables(path string, allowed func(string) bool) ([]string, error) {
 	text, err := os.ReadFile(path)
 	if err != nil {
@@ -385,8 +365,6 @@ func readVariables(path string, allowed func(string) bool) ([]string, error) {
 	return values, nil
 }
 
-// fingerprint returns a digest of the certificate lego holds for a job, or
-// nothing if it holds none.
 func fingerprint(home string, j Job) string {
 	text, err := os.ReadFile(filepath.Join(Folder(home, j.Mode), "certificates", CertName(j.Name, j.Key)+".crt"))
 	if err != nil {
@@ -395,8 +373,8 @@ func fingerprint(home string, j Job) string {
 	return fmt.Sprintf("%x", sha256.Sum256(text))
 }
 
-// args returns lego's command line for a job. It holds no credential: those
-// are in the environment, which only the ACME user and root can read.
+// args holds no credential: those are in the environment, which only the
+// ACME user and root can read.
 func (j Job) args() []string {
 	key := "EC256"
 	if j.Key == system.KeyRSA {
@@ -416,8 +394,7 @@ func (j Job) args() []string {
 	if len(j.Resolvers) > 0 && resolvers != "" {
 		args = append(args, resolvers, strings.Join(j.Resolvers, ","))
 	}
-	// A test orders every time, which is what it tests; an order renews
-	// only when lego finds the certificate due.
+	// A test always orders; an order renews only when lego finds it due.
 	if j.Mode == ModeTest {
 		args = append(args, "--renew-force")
 	}
@@ -427,9 +404,8 @@ func (j Job) args() []string {
 	return args
 }
 
-// lego runs the ACME client for a job, with the variables read from root's
-// files. Its input is empty, so a step that would wait for a person at a
-// terminal fails at once instead.
+// lego runs the ACME client with empty input, so a step that would wait
+// for a person at a terminal fails at once.
 func lego(ctx context.Context, j Job, env []string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
@@ -446,9 +422,8 @@ func lego(ctx context.Context, j Job, env []string) (string, error) {
 // DNS-PERSIST-01 when it cannot find it: "<name> IN TXT <value>".
 var recordLine = regexp.MustCompile(`(?m)^(_validation-persist\.[a-z0-9.-]+\.?) IN TXT ([^\x00-\x1f\x7f]{1,1000}?)\r?$`)
 
-// persistRecord returns the DNS-PERSIST-01 record that lego's output asks
-// for, or nothing. It names the CA and the account, which are public, and
-// no secret.
+// persistRecord returns the DNS-PERSIST-01 record lego's output asks for,
+// or nothing. It names only the CA and the account, which are public.
 func persistRecord(out string) string {
 	m := recordLine.FindStringSubmatch(out)
 	if m == nil {
@@ -461,14 +436,13 @@ func persistRecord(out string) string {
 // value: time=... level=ERROR msg=... error="...".
 var logged = regexp.MustCompile(`^time=\S+ level=ERROR .*?\berror=("(?:[^"\\]|\\.)*")$`)
 
-// token matches what in lego's output can be a challenge value, a token, a
-// nonce or a key: a long run of base64 or base64url characters. Names,
-// addresses and words are shorter, or broken by dots and spaces.
+// token matches a challenge value, token, nonce or key in lego's output:
+// names, addresses and words are shorter, or broken by dots and spaces.
 var token = regexp.MustCompile(`[A-Za-z0-9+/_=-]{32,}`)
 
-// said returns the last line of lego's output, which explains its failure:
-// for an error lego logged, its message. Tokens are masked and the length
-// limited, so that the page shows why and nothing that could be used.
+// said returns the last line of lego's output (for a logged error, its
+// message), with tokens masked and the length limited, so the page shows
+// why and nothing that could be used.
 func said(out string, err error) string {
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	line := strings.TrimSpace(lines[len(lines)-1])
@@ -487,7 +461,7 @@ func said(out string, err error) string {
 	return line
 }
 
-// retryAfter finds when a rate limit ends in lego's output.
+// retryPattern finds when a rate limit ends in lego's output.
 var retryPattern = regexp.MustCompile(`(?i)retry after (\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}) ?UTC`)
 
 func retryAfter(out string) time.Time {
@@ -544,7 +518,6 @@ func fetch(ctx context.Context, directory, trust string) (string, time.Time, err
 	return dir.Meta.Terms, date, nil
 }
 
-// dnsLookup asks the DNS through dnsq.
 type dnsLookup struct{}
 
 func (dnsLookup) CNAME(ctx context.Context, servers []string, name string) (string, error) {
@@ -563,9 +536,8 @@ func (dnsLookup) Addresses(ctx context.Context, servers []string, name string) (
 	return dnsq.Addresses(ctx, servers, name)
 }
 
-// Authority asks the name server for the SOA record at name. A server that
-// holds the zone answers with authority, also when the name has no records
-// of its own yet, as a challenge name before its first record has none.
+// Authority asks for the SOA record at name: a server that holds the zone
+// answers with authority even for a challenge name with no records yet.
 func (dnsLookup) Authority(ctx context.Context, server, name string) error {
 	answer, err := dnsq.Query(ctx, server, name, dnsq.TypeSOA)
 	if err != nil {
@@ -577,7 +549,6 @@ func (dnsLookup) Authority(ctx context.Context, server, name string) error {
 	return nil
 }
 
-// lockFile takes the run's lock, or fails at once if another run holds it.
 func lockFile(file *os.File) error {
 	return syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 }

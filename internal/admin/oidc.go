@@ -16,16 +16,14 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// The two cookies of the staff pages.
 const (
 	sessionCookie = "admin"
 	loginCookie   = "login"
 	loginLife     = 10 * time.Minute
 )
 
-// notSignedIn responds to an Entra ID sign-in that did not produce a
-// session. It shows the sign-in page with the reason, in the same way as a
-// rejected password sign-in.
+// notSignedIn shows the sign-in page with the reason an Entra ID sign-in
+// failed, as for a rejected password sign-in.
 func (h *Handler) notSignedIn(w http.ResponseWriter, r *http.Request, code int, why string) {
 	h.reply(w, r, store.User{}, code, loginPage{Microsoft: h.microsoft()}, why)
 }
@@ -35,15 +33,13 @@ func (h *Handler) providerDown(w http.ResponseWriter, r *http.Request, err error
 	h.notSignedIn(w, r, http.StatusServiceUnavailable, "Microsoft sign-in is unavailable. Try again later or sign in with a local account.")
 }
 
-// sourceOff responds to an Entra ID sign-in while that source is disabled.
 func (h *Handler) sourceOff(w http.ResponseWriter, r *http.Request) {
 	web.Note(r.Context(), slog.String("refused", "sign-in through Entra ID is off"))
 	h.notSignedIn(w, r, http.StatusNotFound, "Microsoft sign-in is disabled.")
 }
 
-// login starts an Entra ID sign-in. The state, the nonce and the PKCE
-// verifier of this sign-in are stored in a short-lived cookie that only
-// this browser has.
+// login starts an Entra ID sign-in, keeping its state, nonce and PKCE
+// verifier in a short-lived cookie that only this browser has.
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	l := auth.NewLogin()
 	target, err := h.sources.AuthCodeURL(r.Context(), l)
@@ -60,7 +56,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 }
 
 // refuse ends a sign-in that failed validation. The page gives little
-// detail; the log line records which check failed.
+// detail; the log records which check failed.
 func (h *Handler) refuse(w http.ResponseWriter, r *http.Request, why string) {
 	web.Note(r.Context(), slog.String("refused", why))
 	h.notSignedIn(w, r, http.StatusBadRequest, "The sign-in was interrupted or timed out. Sign in again.")
@@ -73,9 +69,8 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(web.Cookie(r, loginCookie), ".")
 	web.ClearCookie(w, loginCookie)
 	query := r.URL.Query()
-	// A sign-in that this service started has a state, a nonce and a
-	// verifier. A cookie with an empty part is refused, so that a request
-	// without a state cannot match an empty one.
+	// A cookie with an empty part is refused, so that a request without a
+	// state cannot match an empty one.
 	if len(parts) != 3 || slices.Contains(parts, "") {
 		h.refuse(w, r, "no sign-in was started in this browser")
 		return
@@ -89,10 +84,9 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 		h.refuse(w, r, "the provider answered "+code)
 		return
 	}
-	// The state lives only in the browser's cookie, so any client can make
-	// up a callback that reaches this point, and redeeming its code signs
-	// an assertion and calls Microsoft. These requests count against the
-	// same limit per address as a password sign-in.
+	// The state lives only in the browser's cookie, so any client can reach
+	// this point, and redeeming a code signs an assertion and calls
+	// Microsoft: these count against the per-address sign-in limit.
 	if !h.byAddress.Allow(web.ClientAddr(r), h.now()) {
 		h.tooMany(w, r, loginPage{Microsoft: h.microsoft()})
 		return
@@ -133,10 +127,9 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	h.begin(w, r, user)
 }
 
-// noteMoved logs the user rows that a sign-in changed: the ID of a row
-// that was removed because it and another row are one person's, and the ID
-// of a row that the account left because its two accounts are not one
-// person's.
+// noteMoved logs the user rows a sign-in changed: one removed as the same
+// person as another row, and one the account left because its two accounts
+// are not one person's.
 func noteMoved(ctx context.Context, moved store.Moved) {
 	if moved.Joined != 0 {
 		web.Note(ctx, slog.Int64("joined_user", moved.Joined))
@@ -146,7 +139,6 @@ func noteMoved(ctx context.Context, moved store.Moved) {
 	}
 }
 
-// roleOf returns the role that a sign-in source assigned.
 func roleOf(id auth.Identity) string {
 	if id.Administrator {
 		return store.RoleAdministrator
@@ -154,14 +146,12 @@ func roleOf(id auth.Identity) string {
 	return store.RoleHost
 }
 
-// logout ends the local session and redirects to the sign-in page. It does
-// not sign the admin out of the identity provider, which other
-// applications share.
+// logout ends the local session only, not the identity provider's, which
+// other applications share.
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	if id := web.Cookie(r, sessionCookie); id != "" {
-		// Look up the session's user for the log, without counting the
-		// lookup as session activity. A session that cannot be deleted is
-		// still that user's, so the error page keeps the staff layout.
+		// Watching does not count as session activity. A session that cannot
+		// be deleted is still the user's, so the error keeps the staff layout.
 		user, err := h.store.Watching(r.Context(), id, h.now())
 		if err == nil {
 			web.Note(r.Context(), slog.String("admin", user.Name), slog.Int64("user", user.ID))

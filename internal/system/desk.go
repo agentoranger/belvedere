@@ -113,13 +113,11 @@ func (d *Desk) change(edit func(*Request) error) error {
 	return d.write(RequestFile, append(text, '\n'))
 }
 
-// SaveWeb requests the given web server settings.
-//
-// The root job tries choices that failed, or that no browser confirmed, only
-// once: a later request of another kind does not try them again. Saving the
-// same choices again is how an Administrator asks for another try, and
-// Retry records it. Saving other choices clears both marks, so a request
-// that uses nothing new stays readable by earlier releases.
+// SaveWeb requests the given web server settings. The root job tries choices
+// that failed, or that no browser confirmed, only once; saving the same
+// choices again asks for another try, which Retry records. Saving other
+// choices clears both marks, so the request stays readable by earlier
+// releases.
 func (d *Desk) SaveWeb(web Web) error {
 	return d.change(func(r *Request) error {
 		r.Confirm, r.Retry = 0, 0
@@ -187,12 +185,11 @@ func (d *Desk) CheckNow() error {
 
 // Offer hands a certificate and its key to root in one file, so root never
 // finds one without the other. The file is written before the request that
-// announces it, and its first line names that request's serial. Root takes
-// the file only together with a request it has not answered, and never
-// while the request it names is still to come, so root's answer to the
-// announcing request says what became of the certificate. The key stays in
-// the data directory, which only the service can read, until the root job
-// takes it: a few seconds, or as long as a running update run takes.
+// announces it, and its first line names that request's serial; root takes it
+// only with a request it has not answered and never before the one it names,
+// so root's answer to that request says what became of the certificate. The
+// key stays in the data directory, which only the service can read, until
+// root takes it: seconds, or as long as a running update run takes.
 func (d *Desk) Offer(bundle *certs.Bundle) error {
 	certificate, key, err := bundle.PEM()
 	if err != nil {
@@ -250,8 +247,7 @@ func (d *Desk) answer(name string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(file, MaxFile))
 }
 
-// Status returns root's status. If there is none yet, it returns the zero
-// value.
+// Status returns root's status, or the zero value if there is none yet.
 func (d *Desk) Status() Status {
 	var status Status
 	if text, err := d.answer(StatusFile); err == nil {
@@ -275,11 +271,10 @@ func (d *Desk) Served() (leaf *x509.Certificate, chain []*x509.Certificate) {
 	return list[0], list[1:]
 }
 
-// runEnded lists the suffixes, after the timestamp, of the last line of an
-// update run's output: the four that a run of this release writes, and the
-// two that a run of a release before 0.17 wrote (that run is the one that
-// installs this release). Output without such a line belongs to a run that
-// is in progress or that stopped without reporting.
+// runEnded lists the suffixes, after the timestamp, of an update run's last
+// line: four from this release, and two from a release before 0.17, whose run
+// is the one that installs this release. Output without one belongs to a run
+// in progress or one that stopped without reporting.
 var runEnded = []string{" Update completed", " Update failed", " Update check completed", " Update check failed",
 	" the run ended, well", " the run ended, failed"}
 
@@ -288,23 +283,19 @@ func ended(line string) bool {
 	return slices.ContainsFunc(runEnded, func(end string) bool { return strings.HasSuffix(line, end) })
 }
 
-// Silence is the longest a running update run can go without writing a
-// line: its longest quiet step is the minute it waits for a release server
-// to respond. Older output without a final line belongs to a run that
-// stopped.
+// Silence is the longest a running update run goes without writing a line
+// (its longest quiet step waits a minute for a release server). Older output
+// without a final line belongs to a run that stopped.
 const Silence = 10 * time.Minute
 
 // Progress is the state of an update run or an update check.
 type Progress struct {
-	// Output is the output of the running or the last run. A run that is
-	// starting has written nothing yet; the existing output belongs to the
-	// previous run and is not shown as this run's.
+	// Output is the output of the running or the last run; empty while a run
+	// starts, since the existing output is the previous run's.
 	Output string
-	// Busy reports a run that was requested and has not started yet, or a
-	// run that is in progress.
+	// Busy reports a run that was requested or is in progress.
 	Busy bool
-	// Starting reports a run that is starting and has not written a line
-	// yet.
+	// Starting reports a run that has not written a line yet.
 	Starting bool
 }
 
@@ -328,8 +319,8 @@ func (d *Desk) Progress(state State, now time.Time) Progress {
 	if err != nil {
 		return p
 	}
-	// For output larger than MaxFile, only the end is shown, because that
-	// is where the outcome is, starting at the first complete line.
+	// Past MaxFile, show only the end, where the outcome is, from the first
+	// complete line.
 	cut := info.Size() > MaxFile
 	if cut {
 		if _, err := file.Seek(-MaxFile, io.SeekEnd); err != nil {
@@ -343,9 +334,8 @@ func (d *Desk) Progress(state State, now time.Time) Progress {
 	}
 	p.Output = strings.TrimRight(string(text), "\n")
 	last := p.Output[strings.LastIndexByte(p.Output, '\n')+1:]
-	// The output belongs either to the previous run or to this run. If it
-	// is this run's, the run is in progress until it writes its final line
-	// or goes silent.
+	// Output of this run means the run is in progress until it writes its
+	// final line or goes silent.
 	before := info.ModTime().Before(status.Started)
 	writing := !before && !ended(last) && now.Sub(info.ModTime()) < Silence
 	p.Busy = p.Busy || writing || before && starting
@@ -363,8 +353,7 @@ const (
 	outcomeTime   = "2006-01-02 15:04:05 -0700"
 	outcomeFailed = "update_failed"
 	// outcomeExpiring is the word a release before 0.24 wrote for a
-	// certificate near its expiry, which the root job reports now. An
-	// outcome written then is read without it.
+	// certificate near expiry, which the root job now reports; it is skipped.
 	outcomeExpiring = "certificate_expiring"
 )
 

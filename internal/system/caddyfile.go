@@ -5,9 +5,8 @@ import (
 	"strings"
 )
 
-// The paths of the web server's files, all three named in the
-// configuration. The root job writes the certificate and the key; the service
-// creates the socket.
+// The paths of the web server's files, named in the configuration. The root
+// job writes the certificate and the key; the service creates the socket.
 const (
 	CertificateFile = "/etc/visitor/tls/cert.pem"
 	KeyFile         = "/etc/visitor/tls/key.pem"
@@ -25,8 +24,7 @@ func (w Web) Caddyfile() string {
 }
 
 // CaddyfileWith returns the configuration with another certificate and key,
-// which is how the root job validates staged files before it puts them in
-// place.
+// so the root job can validate staged files before putting them in place.
 func (w Web) CaddyfileWith(certificate, key string) string {
 	var b strings.Builder
 	b.WriteString(`# Caddy terminates TLS and hands every request to the service on its Unix

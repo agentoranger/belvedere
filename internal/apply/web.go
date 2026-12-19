@@ -60,10 +60,9 @@ func served(p Paths) {
 }
 
 // healthy tries fifteen times, two seconds apart: half a minute if the web
-// server refuses connections immediately, longer if attempts hit their
-// five-second timeout. The request never leaves the container, so the
-// certificate is not verified here; it was validated before it was
-// installed.
+// server refuses connections, longer if attempts hit their five-second
+// timeout. The request never leaves the container, so the certificate,
+// validated before it was installed, is not verified here.
 func healthy(ctx context.Context, host string) error {
 	client := &http.Client{
 		Timeout: 5 * time.Second,
@@ -115,9 +114,9 @@ func keep(path string, body []byte, mode fs.FileMode) error {
 	return put(path, body, mode, "")
 }
 
-// put writes a file atomically: the data is synced to disk before the file
-// is renamed into place. It sets the mode and, if group is not empty, the
-// group.
+// put writes a file atomically: the data is synced to disk, and the mode
+// and, if group is not empty, owner root and that group are set, before the
+// file is renamed into place.
 func put(path string, body []byte, mode fs.FileMode, group string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err

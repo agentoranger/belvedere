@@ -17,9 +17,9 @@ import (
 	"github.com/agentoranger/belvedere/internal/m365"
 )
 
-// Login holds the state of a sign-in through Entra ID that is in progress:
-// the state, the nonce and the PKCE verifier. They are carried in a
-// short-lived cookie held only by the browser that started the sign-in.
+// Login holds the state, nonce and PKCE verifier of an Entra ID sign-in in
+// progress, carried in a short-lived cookie held only by the browser that
+// started it.
 type Login struct {
 	State, Nonce, Verifier string
 }
@@ -36,14 +36,11 @@ func (s *Sources) Registered() bool {
 	return ok
 }
 
-// discover returns the OIDC configuration of the registration's tenant. It
-// is fetched at the first sign-in through Entra ID, not at startup, because
-// the lobby must work while Microsoft is unreachable. A failure is not
-// cached: the next sign-in retries. Without a usable registration, Entra ID
-// is off.
+// discover returns the OIDC configuration of the registration's tenant,
+// fetched at the first Entra ID sign-in rather than at startup, because the
+// lobby must work while Microsoft is unreachable. A failure is not cached.
 func (s *Sources) discover(ctx context.Context) (*oidc.Provider, *oauth2.Config, OIDC, error) {
-	// Read first, so that a fetch that fails from here on is one that this
-	// request waited for.
+	// Read first, so a fetch failing after this is one this request awaited.
 	missed := s.missed.Load()
 	issuer, client, registered := s.m365.Registration()
 	s.mu.Lock()
@@ -59,23 +56,20 @@ func (s *Sources) discover(ctx context.Context) (*oidc.Provider, *oauth2.Config,
 			return nil, nil, o, err
 		}
 	}
-	// The registration has no client secret. A request sends the client ID
-	// in its parameters, and Redeem adds a client assertion that proves the
-	// caller's identity.
+	// No client secret: the client ID goes in the parameters, and Redeem
+	// adds a client assertion.
 	endpoint := provider.Endpoint()
 	endpoint.AuthStyle = oauth2.AuthStyleInParams
 	return provider, &oauth2.Config{
 		ClientID:    client,
 		Endpoint:    endpoint,
 		RedirectURL: redirect,
-		// The sign-in requests only the person's identity, none of their
-		// data.
+		// Identity only, none of the person's data.
 		Scopes: []string{oidc.ScopeOpenID, "profile"},
 	}, o, nil
 }
 
-// found returns the fetched configuration of the tenant that issuer names,
-// or nil. A configuration of another tenant is not used.
+// found returns the fetched configuration if it is issuer's tenant, else nil.
 func (s *Sources) found(issuer string) *oidc.Provider {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -85,15 +79,11 @@ func (s *Sources) found(issuer string) *oidc.Provider {
 	return s.provider
 }
 
-// find fetches the configuration of the tenant that issuer names. One fetch
-// runs at a time. A request that arrives during it waits and takes its
-// result, so that a Microsoft that does not respond is asked once and not
-// by every request. missed is the count of failed fetches when the request
-// arrived.
+// find fetches the tenant's configuration, one fetch at a time; a request
+// arriving during it takes its result, so a silent Microsoft is asked once.
+// missed is the count of failed fetches when the request arrived.
 func (s *Sources) find(ctx context.Context, issuer string, missed uint32) (*oidc.Provider, error) {
-	// The fetch runs without holding mu, which every staff page takes to
-	// read the settings, so no page waits for a provider that does not
-	// respond.
+	// Not under mu, which every staff page takes to read the settings.
 	s.finding.Lock()
 	defer s.finding.Unlock()
 	if provider := s.found(issuer); provider != nil {
@@ -105,8 +95,7 @@ func (s *Sources) find(ctx context.Context, issuer string, missed uint32) (*oidc
 	provider, err := oidc.NewProvider(oidc.ClientContext(ctx, s.m365.Client()), issuer)
 	if err != nil {
 		err = unavailable(reason(err))
-		// A fetch that ended with its request says nothing about Microsoft,
-		// so no other request takes its error.
+		// A fetch ended by its own request says nothing about Microsoft.
 		if ctx.Err() == nil {
 			s.miss = err
 			s.missed.Add(1)
@@ -119,12 +108,10 @@ func (s *Sources) find(ctx context.Context, issuer string, missed uint32) (*oidc
 	return provider, nil
 }
 
-// reason returns the error of a call that a library made to Microsoft as a
-// log line may hold it. A rejected token request keeps its status and its
-// error code and loses the text sent with them, which can quote the
-// request. Any other error keeps the start of its text, because a failed
-// fetch is reported with the whole response. A request that ended with its
-// context stays the error it is.
+// reason makes a library's error from Microsoft fit for a log line. A rejected
+// token request keeps only its status and error code, since its text can
+// quote the request; another error keeps the start of its text, since a
+// failed fetch carries the whole response. A context error is kept as is.
 func reason(err error) error {
 	refused, isRefused := errors.AsType[*oauth2.RetrieveError](err)
 	switch {
@@ -136,34 +123,32 @@ func reason(err error) error {
 	return errors.New(m365.Brief(err.Error()))
 }
 
-// Reach fetches the tenant's configuration from Entra ID, so that an
-// Administrator who just saved the settings learns whether they work.
+// Reach fetches the tenant's configuration, so an Administrator who saved the
+// settings learns whether they work.
 func (s *Sources) Reach(ctx context.Context) error {
 	_, _, _, err := s.discover(ctx)
 	return err
 }
 
-// AuthCodeURL starts the authorization code flow with PKCE. It returns the
+// AuthCodeURL starts the authorization code flow with PKCE and returns the
 // Entra ID URL to redirect the browser to.
 func (s *Sources) AuthCodeURL(ctx context.Context, l Login) (string, error) {
 	_, config, _, err := s.discover(ctx)
 	if err != nil {
 		return "", err
 	}
-	// Without a public address, Entra ID has no URL to redirect the browser
-	// back to, so the source is treated as turned off.
+	// Without a public address there is no redirect URL: the source is off.
 	if config.RedirectURL == "" {
 		return "", ErrOff
 	}
 	return config.AuthCodeURL(l.State, oidc.Nonce(l.Nonce), oauth2.S256ChallengeOption(l.Verifier)), nil
 }
 
-// Redeem completes the flow. It exchanges the code for an ID token,
-// authenticating with the registration's certificate, validates the token's
-// signature, issuer, audience, expiry and nonce, and asks Microsoft Graph
-// which of the two groups the person belongs to, at any depth of nesting. A
-// member of both is an Administrator. With ErrNoRole, the returned identity
-// still names the person who was refused.
+// Redeem completes the flow: it exchanges the code for an ID token using the
+// registration's certificate, validates the token's signature, issuer,
+// audience, expiry and nonce, and asks Microsoft Graph for the person's
+// groups, nested included. A member of both is an Administrator. With
+// ErrNoRole the identity still names the person refused.
 func (s *Sources) Redeem(ctx context.Context, l Login, code string) (Identity, error) {
 	provider, config, o, err := s.discover(ctx)
 	if err != nil {
@@ -172,8 +157,7 @@ func (s *Sources) Redeem(ctx context.Context, l Login, code string) (Identity, e
 	if config.RedirectURL == "" {
 		return Identity{}, ErrOff
 	}
-	// The client assertion is bound to the token endpoint and is valid for
-	// one use.
+	// The assertion is bound to the token endpoint, valid for one use.
 	proof, err := s.m365.Assertion(config.Endpoint.TokenURL)
 	if err != nil {
 		return Identity{}, unavailable(err)
@@ -182,10 +166,8 @@ func (s *Sources) Redeem(ctx context.Context, l Login, code string) (Identity, e
 	token, err := config.Exchange(ctx, code, oauth2.VerifierOption(l.Verifier),
 		oauth2.SetAuthURLParam("client_assertion_type", m365.AssertionType), oauth2.SetAuthURLParam("client_assertion", proof))
 	if err != nil {
-		// A rejected code (invalid_grant) is a problem of this sign-in only.
-		// Any other rejection, most often an unknown certificate, is a
-		// problem of the registration and affects every sign-in until it is
-		// fixed.
+		// invalid_grant concerns this sign-in only; any other rejection,
+		// most often an unknown certificate, is the registration's.
 		if refused, ok := errors.AsType[*oauth2.RetrieveError](err); ok && refused.ErrorCode == "invalid_grant" {
 			return Identity{}, Refusal("the provider refused the code")
 		}
@@ -206,27 +188,24 @@ func (s *Sources) Redeem(ctx context.Context, l Login, code string) (Identity, e
 		Object   string `json:"oid"`
 		Name     string `json:"name"`
 		Username string `json:"preferred_username"`
-		// Two optional claims a registration can add to its tokens: the user
-		// principal name, and the security identifier of the Active
-		// Directory account that an Entra ID account was synchronized from.
+		// Optional claims: the UPN, and the SID of the Active Directory
+		// account the Entra ID account was synchronized from.
 		UPN string `json:"upn"`
 		SID string `json:"onprem_sid"`
 	}
 	if err := idToken.Claims(&claims); err != nil {
 		return Identity{}, Refusal("the ID token's claims cannot be read")
 	}
-	// The object ID is the account's stable identifier in the tenant: it is
-	// the same in every token and in every group member list. The token's
-	// subject identifies the account only for this registration. It is kept
-	// as Was, because earlier versions stored it as the identifier.
+	// The object ID is stable across tokens and group member lists; the
+	// token's subject is per registration and is kept as Was, the identifier
+	// earlier versions stored.
 	object := strings.ToLower(claims.Object)
 	if !m365.Identifier(object) {
 		return Identity{}, Refusal("the ID token names no object ID")
 	}
-	// The display name from the directory is preferred, because a tablet
-	// suggests a Host to a guest by name, and an email address should not be
-	// shown in a lobby. A work account's sign-in name is its user principal
-	// name, so it is used as the UPN even when the token has no upn claim.
+	// The display name is preferred: a tablet suggests Hosts by name, and
+	// an email address should not show in a lobby. A work account's sign-in
+	// name is its UPN, used when the token has no upn claim.
 	id := Identity{Person: Person{
 		Subject: object, Was: idToken.Subject, Name: cmp.Or(strings.TrimSpace(claims.Name), claims.Username, object),
 		SignIn: claims.Username, UPN: cmp.Or(claims.UPN, claims.Username), SID: claims.SID,
@@ -249,10 +228,9 @@ func (s *Sources) Redeem(ctx context.Context, l Login, code string) (Identity, e
 	return id, nil
 }
 
-// EntraMembers lists the people in a group of the tenant, including members
-// of nested groups. A group with more than MaxPeople members is not read,
-// and EntraMembers returns ErrTooMany. For a group that the tenant does not
-// have, it returns ErrNoGroup.
+// EntraMembers lists the people in a tenant group, nested groups included. It
+// returns ErrTooMany past MaxPeople members and ErrNoGroup for a group the
+// tenant does not have.
 func (s *Sources) EntraMembers(ctx context.Context, group string) ([]Person, error) {
 	if !s.Registered() {
 		return nil, ErrOff
@@ -263,9 +241,8 @@ func (s *Sources) EntraMembers(ctx context.Context, group string) ([]Person, err
 	case errors.Is(err, m365.ErrTooMany):
 		return nil, ErrTooMany
 	case isRefused && refused.Status == http.StatusNotFound:
-		// The tenant answered, so this is no reason to stop asking it. A
-		// missing permission (403) concerns every group and stays
-		// unavailable.
+		// The tenant answered, so it stays available; a missing
+		// permission (403) concerns every group and does not.
 		return nil, fmt.Errorf("%w: %w", ErrNoGroup, err)
 	case err != nil:
 		return nil, unavailable(err)

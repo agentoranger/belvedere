@@ -18,15 +18,12 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// maxReplies is the most that one session reads from the SMTP server, the
-// TLS handshake included. A session's replies are a few hundred bytes and
-// a certificate chain a few thousand. Nothing else limits a reply: without
-// this, a line that never ends is kept in memory until the session times
-// out.
+// maxReplies caps what one session reads from the SMTP server, TLS handshake
+// included; replies are a few hundred bytes and a chain a few thousand.
+// Nothing else limits a reply line, so one that never ends would be held in
+// memory until the session timed out.
 const maxReplies = 64 << 10
 
-// viaGraph submits a message to Exchange Online, to be sent as the mailbox
-// in the From address.
 func (s *Service) viaGraph(ctx context.Context, settings Settings, message []byte) error {
 	err := s.m365.SendMail(ctx, settings.From, message)
 	if err == nil {
@@ -41,8 +38,7 @@ func (s *Service) viaGraph(ctx context.Context, settings Settings, message []byt
 	case isRefused && refused.Status == http.StatusNotFound:
 		return &Failure{cause: err, Words: "mailbox " + settings.From + " was not found in the tenant."}
 	case isRefused && (refused.Status == http.StatusBadRequest || refused.Status == http.StatusRequestEntityTooLarge || refused.Status == http.StatusUnprocessableEntity):
-		// The message or its recipient was rejected: the next message may
-		// be accepted.
+		// Only this message or recipient was rejected.
 		return &Failure{Recipient: true, code: refused.Status, cause: err, Words: "Microsoft Graph rejected the message (" + refused.Code + ")."}
 	case isRefused:
 		return &Failure{cause: err, Words: "Microsoft Graph returned " + refused.Code + "."}
@@ -50,11 +46,9 @@ func (s *Service) viaGraph(ctx context.Context, settings Settings, message []byt
 	return &Failure{Words: "Microsoft did not respond.", cause: err}
 }
 
-// answered builds the Failure for a failed step of the SMTP session. If
-// the server sent a reply, the page text ends with the start of its first
-// line, and the log gets only the reply code. A temporary (4xx) reply asks
-// the sender to try again later without saying when, so the Failure holds
-// a *pace.Wait.
+// answered builds the Failure for a failed SMTP step. A server reply adds its
+// brief first line to the page text and only its code to the log. A 4xx reply
+// means try later without saying when, so the Failure holds a *pace.Wait.
 func answered(words string, err error) *Failure {
 	failure := &Failure{cause: err, Words: words}
 	if line, ok := errors.AsType[*textproto.Error](err); ok {
@@ -67,11 +61,9 @@ func answered(words string, err error) *Failure {
 	return failure
 }
 
-// refusal classifies a server's rejection of a recipient or a message. A
-// permanent (5xx) rejection applies to this message only, and the next one
-// is tried. The exception is an enhanced status code of 5.7.x, a sender or
-// policy problem: a relay that does not relay for this installation
-// accepts no message at all.
+// refusal classifies a rejected recipient or message. A 5xx applies to this
+// message only, except an enhanced status 5.7.x (sender or policy): a relay
+// that refuses this installation accepts no message at all.
 func refusal(words, otherwise string, err error) *Failure {
 	line, ok := errors.AsType[*textproto.Error](err)
 	if ok && line.Code >= 500 && !strings.HasPrefix(strings.TrimSpace(line.Msg), "5.7.") {
@@ -82,23 +74,20 @@ func refusal(words, otherwise string, err error) *Failure {
 	return answered(otherwise, err)
 }
 
-// viaSMTP submits a message to the SMTP server.
 func (s *Service) viaSMTP(ctx context.Context, settings Settings, to string, message []byte) error {
 	var secure *tls.Config
 	if settings.Security != Plain {
 		var err error
 		if secure, err = certs.ClientTLS(settings.Host, settings.CA, s.now()); err != nil {
-			// A saved CA certificate was valid when it was saved. The
-			// usual fault is that it has expired since, and the reason
-			// says so in words for a page.
+			// It was valid when saved, so it has usually expired since.
 			if problem, ok := errors.AsType[web.Problem](err); ok {
 				return &Failure{Words: "the stored CA certificate is invalid. " + string(problem)}
 			}
 			return &Failure{Words: "the stored CA certificate is invalid. Save the Notifications page again.", cause: err}
 		}
 	}
-	// A message has as long as a follower's delivery, also when it is the
-	// test message of the page, which no follower sends.
+	// The same limit as a follower's delivery, also for the page's test
+	// message, which no follower sends.
 	ctx, cancel := context.WithTimeout(ctx, pace.Deadline)
 	defer cancel()
 	dialed, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(settings.Host, strconv.Itoa(settings.Port)))
@@ -106,20 +95,17 @@ func (s *Service) viaSMTP(ctx context.Context, settings Settings, to string, mes
 		return &Failure{Words: "the SMTP server did not respond.", cause: err}
 	}
 	defer dialed.Close()
-	// A service shutdown ends the session immediately by closing the dialed
-	// connection, whatever TLS layer is later added over it.
+	// Shutdown ends the session at once by closing the dialed connection,
+	// under whatever TLS layer.
 	defer context.AfterFunc(ctx, func() { dialed.Close() })()
-	// The context always has a deadline: at the latest the one set above,
-	// or the caller's if that is sooner. The connection's deadline holds the
-	// TLS handshakes and every command to it, as no reply is read otherwise.
+	// The context always has a deadline. Set on the connection, it bounds
+	// the TLS handshakes and every command, which net/smtp does not.
 	deadline, _ := ctx.Deadline()
 	_ = dialed.SetDeadline(deadline)
-	// The limit is set on the dialed connection for the same reason: it
-	// then counts what a TLS layer reads as well.
+	// Metered under any TLS layer, so it counts the handshake too.
 	conn := &certs.Metered{Conn: dialed, Left: maxReplies}
 	if err := s.session(ctx, conn, secure, settings, to, message); err != nil {
-		// Whichever step was reading when the limit or the deadline was
-		// reached, this is why it failed.
+		// Whatever step was reading, the limit or deadline is the cause.
 		switch {
 		case conn.Over:
 			return &Failure{Words: "the SMTP server sent more than 64 KB in one session."}
@@ -131,11 +117,9 @@ func (s *Service) viaSMTP(ctx context.Context, settings Settings, to string, mes
 	return nil
 }
 
-// session sends one message over a connection to the SMTP server. secure
-// is the TLS configuration, which a session without encryption does not
-// use. An error it returns is a *Failure.
+// session sends one message over conn; secure is unused without encryption.
+// Its errors are *Failure.
 func (s *Service) session(ctx context.Context, conn net.Conn, secure *tls.Config, settings Settings, to string, message []byte) error {
-	// untrusted builds the Failure for a failed TLS handshake.
 	untrusted := func(err error) *Failure {
 		if certs.Untrusted(err) {
 			return &Failure{cause: err, Words: "the certificate of the SMTP server was rejected. It must match the hostname and be issued by the configured CA certificate or, if none is configured, by a CA the system trusts."}
@@ -151,21 +135,18 @@ func (s *Service) session(ctx context.Context, conn net.Conn, secure *tls.Config
 	}
 	client, err := smtp.NewClient(conn, settings.Host)
 	if _, replied := errors.AsType[*textproto.Error](err); replied {
-		// A greeting other than 220, such as 421 from a server with too
-		// many connections.
+		// A greeting other than 220, such as 421 for too many connections.
 		return answered("the SMTP server refused the connection.", err)
 	}
 	if err != nil {
 		return &Failure{cause: err, Words: "the SMTP server returned an unexpected response for this encryption setting."}
 	}
 	defer client.Close()
-	// The EHLO name is the domain of the From address.
 	if err := client.Hello(settings.From[strings.LastIndexByte(settings.From, '@')+1:]); err != nil {
 		return answered("the SMTP server rejected the greeting.", err)
 	}
 	if settings.Security == StartTLS {
-		// If the server does not offer STARTTLS, nothing more is sent: a
-		// message configured for encryption is never sent without it.
+		// Never fall back to sending unencrypted.
 		if offered, _ := client.Extension("STARTTLS"); !offered {
 			return &Failure{Words: "the SMTP server does not support STARTTLS."}
 		}
@@ -194,8 +175,7 @@ func (s *Service) session(ctx context.Context, conn net.Conn, secure *tls.Config
 	if err := body.Close(); err != nil {
 		return refusal("the SMTP server rejected the message.", "the SMTP server did not accept the message.", err)
 	}
-	// The server has accepted the message, so the result of QUIT does not
-	// matter.
+	// The message is accepted; QUIT's result does not matter.
 	_ = client.Quit()
 	return nil
 }

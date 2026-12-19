@@ -6,18 +6,16 @@ import (
 	"time"
 )
 
-// Follower is the state that one follower of the record keeps between its
-// runs, in the setting table. Under its key it stores the sequence number
-// of the last event it handled, and under a second key the time since which
-// its destination has failed. Nothing is stored while there is nothing to
-// say, so a follower that is off leaves no state behind, and one that is
-// turned on starts at the end of the record. A follower's owner calls one
-// method at a time.
+// Follower is a record follower's state between runs, in the setting table:
+// under its key the last event handled, under key+"_failed" the time its
+// destination began failing. Nothing is stored while there is nothing to
+// say, so a follower turned on starts at the end of the record. Its owner
+// calls one method at a time.
 type Follower struct {
 	store *Store
 	key   string
-	// known is true once failing says whether the record holds a failure:
-	// after the first read and after every write.
+	// known is true once failing matches the record: after the first read
+	// or any write.
 	known, failing bool
 }
 
@@ -26,8 +24,6 @@ func (s *Store) Follower(key string) *Follower {
 	return &Follower{store: s, key: key}
 }
 
-// failed is what the key of a follower's failure adds to the follower's
-// own key.
 const failed = "_failed"
 
 // Place is a follower's position in the record during one run.
@@ -35,16 +31,14 @@ type Place struct {
 	// Seq is the sequence number of the last event the follower handled.
 	Seq int64
 
-	// store and key are where the position is stored, and kept is the
-	// position as it is stored.
+	// store and key locate the stored position; kept is its stored text.
 	store *Store
 	key   string
 	kept  string
 }
 
-// Place returns the position a run continues from, given the sequence
-// number of the chain head. With no stored position, or one beyond the
-// head (as a reset leaves it), the follower starts at the head.
+// Place returns the position a run continues from. With none stored, or one
+// beyond head (as a reset leaves it), it starts at head.
 func (f *Follower) Place(ctx context.Context, head int64) (*Place, error) {
 	kept, err := f.store.Kept(ctx, f.key)
 	if err != nil {
@@ -57,8 +51,7 @@ func (f *Follower) Place(ctx context.Context, head int64) (*Place, error) {
 	return &Place{Seq: seq, store: f.store, key: f.key, kept: kept}, nil
 }
 
-// Keep moves the position to an event, and stores it if it differs from
-// the stored one.
+// Keep moves the position to an event, writing only if it changed.
 func (p *Place) Keep(ctx context.Context, seq int64) error {
 	p.Seq = seq
 	now := strconv.FormatInt(seq, 10)
@@ -72,11 +65,9 @@ func (p *Place) Keep(ctx context.Context, seq int64) error {
 	return nil
 }
 
-// Resume returns the time since which the destination had failed when the
-// service stopped, as Fail stored it, or the zero time if it worked. After
-// a restart, the alert for a failing destination is raised again from this
-// value. Only a follower that knows nothing of the record yet asks it: once
-// it has read or written the failure, Resume returns the zero time.
+// Resume returns when the destination began failing, as Fail stored it, or
+// zero, so a restart can raise the alert again. Once the follower has read
+// or written the failure, it returns zero.
 func (f *Follower) Resume(ctx context.Context) (time.Time, error) {
 	if f.known {
 		return time.Time{}, nil
@@ -85,17 +76,15 @@ func (f *Follower) Resume(ctx context.Context) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
-	// A value that is not a time was not stored by Fail, and counts as
-	// none.
+	// A value that is not a time counts as none.
 	since, _ := parseTime(kept)
 	f.known, f.failing = true, !since.IsZero()
 	return since, nil
 }
 
-// Fail stores whether the destination is failing, and since when if it is.
-// It writes only when that changes what the record holds, so a destination
-// that stays failing keeps the time stored first. A write that fails is
-// repeated by the next call.
+// Fail stores whether the destination is failing and since when, writing
+// only on a change, so a lasting failure keeps its first time. A failed
+// write is retried by the next call.
 func (f *Follower) Fail(ctx context.Context, failing bool, since time.Time) error {
 	if f.known && failing == f.failing {
 		return nil
@@ -111,9 +100,8 @@ func (f *Follower) Fail(ctx context.Context, failing bool, since time.Time) erro
 	return nil
 }
 
-// Forget clears the follower's state, and writes nothing if there is none.
-// The next run starts at the end of the record, with a destination that
-// counts as working.
+// Forget clears the follower's state, writing nothing if there is none. The
+// next run starts at the end of the record with a working destination.
 func (f *Follower) Forget(ctx context.Context) error {
 	var stored bool
 	err := f.store.read.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM setting WHERE key IN (?, ?))", f.key, f.key+failed).Scan(&stored)

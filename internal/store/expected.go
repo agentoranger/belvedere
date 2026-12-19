@@ -9,41 +9,36 @@ import (
 	"time"
 )
 
-// Expected is a guest a Host entered before the visit: a form filled in in
-// advance. It is not part of the record and not in the hash chain.
+// Expected is a guest a Host entered before the visit. It is not part of
+// the record or the hash chain.
 type Expected struct {
 	ID   string
 	Site string
-	// Day is the day of the visit on the site's own calendar, as YYYY-MM-DD.
+	// Day is the visit's day on the site's calendar, as YYYY-MM-DD.
 	Day     string
 	Name    string
 	Company string
-	// Email is the guest's address, if the host entered one. The visit uses
-	// it unless the guest gives their own.
+	// Email, if entered, is used unless the guest gives their own.
 	Email string
-	// Host is the name of the person the guest visits, as the record will
-	// store it. Person is that person if the Host picked one of the site's
-	// people, as the person was at that time, and zero if the name matches
-	// none of them.
+	// Host is the name of the person visited, as the record will store it.
+	// Person is the site person the Host picked, as they were then, or zero.
 	Host    string
 	Person  Person
 	Purpose string
-	// Told is set when the entry is created, if the person visited is not to
-	// be emailed that the guest is scheduled: they entered the guest
-	// themselves, or email notifications are off at that time. ToldTeams is
-	// the same for the Teams notification.
+	// Told, set at creation, means the person visited is not to be emailed
+	// (they entered the guest, or email notifications are off); ToldTeams
+	// is the same for Teams.
 	Told, ToldTeams bool
-	// USPerson is the host's answer to the US person question, if the host
-	// gave one; the guest is then not asked. Nil leaves the question to the
-	// guest.
+	// USPerson is the host's answer to the US person question; nil leaves
+	// it to the guest.
 	USPerson *bool
 	// EnteredBy is the display name of the user who entered the guest.
 	EnteredBy string
 	EnteredAt time.Time
 }
 
-// ValidExpectedID reports whether s has the form of an expected guest's id,
-// which is 26 characters of crypto/rand.Text.
+// ValidExpectedID reports whether s has the form of an expected guest's id:
+// 26 characters of crypto/rand.Text.
 func ValidExpectedID(s string) bool {
 	if len(s) != 26 {
 		return false
@@ -82,7 +77,7 @@ func scanExpected(row scanner) (Expected, error) {
 	return e, err
 }
 
-// Expect stores an expected guest under a new id that no earlier guest had.
+// Expect stores an expected guest under a new id.
 func (s *Store) Expect(ctx context.Context, e Expected, now time.Time) (Expected, error) {
 	e.ID, e.EnteredAt = rand.Text(), now
 	var us any
@@ -107,8 +102,8 @@ func (s *Store) expected(ctx context.Context, where string, args ...any) ([]Expe
 	return collect(rows, err, scanExpected)
 }
 
-// ExpectedGuests lists the expected guests of the given sites, or of every
-// site when sites is nil, by day, then site, then name.
+// ExpectedGuests lists the expected guests of sites (nil: all) by day, site
+// and name.
 func (s *Store) ExpectedGuests(ctx context.Context, sites []string) ([]Expected, error) {
 	const order = " ORDER BY day, site, name COLLATE NOCASE, id"
 	if sites == nil {
@@ -118,8 +113,8 @@ func (s *Store) ExpectedGuests(ctx context.Context, sites []string) ([]Expected,
 	return s.expected(ctx, "WHERE site "+in+order, args...)
 }
 
-// among returns the condition that a column is one of the given sites, and
-// its arguments. An empty list matches nothing.
+// among returns an IN condition on sites and its arguments; an empty list
+// matches nothing.
 func among(sites []string) (string, []any) {
 	args := make([]any, len(sites))
 	for i, site := range sites {
@@ -138,9 +133,8 @@ func (s *Store) ExpectedGuest(ctx context.Context, id string) (Expected, error) 
 	return scanExpected(s.read.QueryRowContext(ctx, `SELECT `+expectedColumns+` FROM expected_guest WHERE id = ?`, id))
 }
 
-// RemoveExpected removes an expected guest that was not used. A guest who
-// does not exist returns ErrNotFound, and so does a guest at a site the
-// user has no access to: for that user the guest does not exist.
+// RemoveExpected removes an unused expected guest. A guest at a site the
+// user cannot access is ErrNotFound, like a missing one.
 func (s *Store) RemoveExpected(ctx context.Context, id string, by User) error {
 	where, args := "", []any{id}
 	if !by.Administrator() {
@@ -154,9 +148,8 @@ func (s *Store) RemoveExpected(ctx context.Context, id string, by User) error {
 	return err
 }
 
-// ExpireExpected deletes the guests who were expected at a site before the
-// given day and did not arrive, and returns the number deleted. Run twice,
-// or a week late, it deletes what is still there and nothing else.
+// ExpireExpected deletes a site's expected guests from before day and
+// returns the count. It is safe to run twice or late.
 func (s *Store) ExpireExpected(ctx context.Context, site, day string) (int, error) {
 	n, err := changed(s.write.ExecContext(ctx, "DELETE FROM expected_guest WHERE site = ? AND day < ?", site, day))
 	return int(n), err

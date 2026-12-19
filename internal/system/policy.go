@@ -88,8 +88,7 @@ type Capabilities struct {
 }
 
 // Known reports whether the root job has reported the capabilities. Until
-// it has, the static lists of Caddy 2.11 apply, which is what every release
-// before the inventory offered.
+// it has, the static lists of Caddy 2.11 apply.
 func (c Capabilities) Known() bool { return len(c.Groups) > 0 }
 
 // staticCapabilities are the groups and suites that Caddy 2.11.9 accepts,
@@ -161,12 +160,11 @@ func (m Module) carries(goVersion string) bool {
 }
 
 // FIPSReady returns why FIPS mode cannot be required with these
-// capabilities, or "" if it can. The answer rests on verified facts only: a
-// Caddy built with a module version that has a validation certificate, by
-// a Go release that carries the validated build of it. That the module runs
-// in its approved mode is checked by the root job after a restart, and that
-// the platform is one the module's security policy names stays the
-// operator's attestation.
+// capabilities, or "" if it can: a Caddy built with a module version that
+// has a validation certificate, by a Go release that carries its validated
+// build. The root job checks after a restart that the module runs in its
+// approved mode; that the platform is one the module's security policy
+// names stays the operator's attestation.
 func (c Capabilities) FIPSReady() string {
 	if !c.Known() {
 		return "the web server's capabilities have not been read yet. Try again in a minute."
@@ -280,10 +278,9 @@ func (w Web) checkModes() error {
 
 // Resolve returns the policy these choices put in force on a web server
 // with the given capabilities and serving the given certificate, or why it
-// cannot. The choices must already be clean. Every caller goes through it:
-// the page's save and preview, and the root job before it writes anything.
-// A selection the web server cannot honour is an error that names it,
-// never dropped.
+// cannot. The choices must already be clean. The page's save and preview and
+// the root job, before it writes anything, all go through it. A selection
+// the web server cannot honour is an error that names it, never dropped.
 func (w Web) Resolve(caps Capabilities, leaf *x509.Certificate) (Effective, error) {
 	caps = caps.Assumed()
 	e := Effective{Mode: w.Mode(), FIPS: w.FIPS == FIPSRequired, TLS12: w.TLS12, Groups: w.Groups}

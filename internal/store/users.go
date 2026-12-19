@@ -23,8 +23,8 @@ const (
 	SourceLDAP  = "ldap"
 )
 
-// directories is the number of sources that are directories, which list
-// people: Entra ID and Active Directory.
+// directories counts the sources that list people: Entra ID and Active
+// Directory.
 const directories = 2
 
 // The two roles.
@@ -33,12 +33,11 @@ const (
 	RoleHost          = "host"
 )
 
-// ErrLastAdministrator is returned for a change that would leave no enabled
-// local Administrator: that account is the way in when every other source
-// fails.
+// ErrLastAdministrator refuses leaving no enabled local Administrator, the
+// way in when every other source fails.
 var ErrLastAdministrator = errors.New("the last local Administrator cannot be disabled, demoted or removed")
 
-// ErrTaken is returned for a local account whose name is already in use.
+// ErrTaken refuses a local account name already in use.
 var ErrTaken = errors.New("that name is taken")
 
 // User is someone who may sign in to the staff pages.
@@ -47,42 +46,32 @@ type User struct {
 	Source  string
 	Subject string
 	Name    string
-	// Identities are the person's identities in the directories that list
-	// them. A local account has none. Source and Subject are those of one
-	// of them: the identity the row was created with, for as long as the
-	// row has it.
+	// Identities are the person's directory identities (none for a local
+	// account). Source and Subject are the one the row was created with,
+	// while the row has it.
 	Identities []Identity
-	// SignIn is the name a directory user signs in with: the Active
-	// Directory name if they have one, because that is the name entered with
-	// a password here. A local account has no sign-in name apart from its
-	// subject.
+	// SignIn is the Active Directory name if any, as that is the name typed
+	// with a password here.
 	SignIn string
-	// Via is the source the session was signed in through, for a user
-	// returned by a session lookup.
+	// Via is the source a looked-up session signed in through.
 	Via string
-	// Role is the role of the account. For a local account it is what an
-	// Administrator selected. For a directory's person it is what a
-	// directory said last, at a sign-in or in the list of a sync. A user
-	// returned by a session lookup has the role of that session's sign-in.
+	// Role is what an Administrator chose for a local account, else what a
+	// directory said last; a looked-up session has its own sign-in's role.
 	Role string
-	// Mail is the address that messages for the person are sent to: the
-	// directory's address for a directory user, and the address an
-	// Administrator entered for a local account. Empty if there is none.
+	// Mail is where messages for the person go: the directory's address,
+	// or the one entered for a local account.
 	Mail string
-	// A disabled account cannot sign in anywhere, and its sessions end
-	// immediately.
+	// A disabled account cannot sign in and its sessions end at once.
 	Disabled bool
 	// Password is a local account's password in its stored form.
 	Password string
-	// MustChange marks a password that was assigned to the account, not
-	// chosen by its user.
+	// MustChange marks a password assigned, not chosen by the user.
 	MustChange bool
-	// TOTPKey is the key of the second factor, if the account has one, and
-	// TOTPStep is the time step of the last accepted code.
+	// TOTPKey is the second factor's key, if any; TOTPStep is the time
+	// step of the last accepted code.
 	TOTPKey  []byte
 	TOTPStep int64
-	// Sites are a Host's sites. An Administrator has access to every site,
-	// and none are listed.
+	// Sites are a Host's sites; an Administrator's are not listed.
 	Sites  []string
 	SeenAt time.Time
 }
@@ -97,10 +86,8 @@ func (u User) Allows(site string) bool {
 	return u.Administrator() || slices.Contains(u.Sites, site)
 }
 
-// SignsInWithAPassword reports whether the current session's password was
-// checked here or by the directory, not by Entra ID. A person in both
-// directories typed a password for the directory sign-in and none for the
-// Entra ID sign-in.
+// SignsInWithAPassword reports whether the session's password was checked
+// here or by the directory, not by Entra ID.
 func (u User) SignsInWithAPassword() bool {
 	via := cmp.Or(u.Via, u.Source)
 	return via == SourceLocal || via == SourceLDAP
@@ -132,8 +119,7 @@ func scanUser(row scanner) (User, error) {
 		return u, err
 	}
 	u.Password = password.String
-	// The identities are sorted by source name, which puts Active Directory
-	// (ldap) first.
+	// Sorted by source, Active Directory (ldap) comes first.
 	if u.Identities = identities(known.String); len(u.Identities) > 0 {
 		u.SignIn = u.Identities[0].SignIn
 	}
@@ -159,10 +145,9 @@ func (s *Store) UserBySubject(ctx context.Context, source, subject string) (User
 		"SELECT "+userColumns+" FROM user u WHERE u.source = ? AND u.subject = ?", source, subject))
 }
 
-// contains is the SQL function that reports whether a text contains a
-// search text given in lower case, ignoring case as strings.ToLower does.
-// SQLite's own LIKE and lower() fold only ASCII letters, so they would not
-// find "Émile" by "émile".
+// contains is an SQL function: whether a text contains a lowercase search,
+// folding case as strings.ToLower does. SQLite's LIKE and lower() fold only
+// ASCII letters.
 const contains = "contains_folded"
 
 func init() {
@@ -173,29 +158,22 @@ func init() {
 	})
 }
 
-// Users returns the users a search finds, local accounts first, sorted by
-// name, and at most most of them; a most of 0 has no limit. A search finds
-// the users whose name, email address, or a sign-in name or user principal
-// name of one of their identities contains its text, ignoring case, and an
-// empty search finds everyone. Only a local account's subject is a sign-in
-// name: a directory account's subject is the directory's own identifier,
-// which no page shows, so a search finds nobody by it.
+// Users returns at most most (0: no limit) users, local first, by name,
+// whose name, email, or an identity's sign-in name or UPN contains find,
+// ignoring case; "" finds everyone. A directory subject is never searched:
+// no page shows it.
 func (s *Store) Users(ctx context.Context, find string, most int) ([]User, error) {
 	rows, err := s.read.QueryContext(ctx, usersQuery, strings.ToLower(find), cmp.Or(most, -1))
 	return collect(rows, err, scanUser)
 }
 
-// usersOrder is the order of the Users page.
 const usersOrder = `ORDER BY u.source <> 'local', u.name COLLATE NOCASE, u.id`
 
-// usersQuery is the statement of Users. Its inner statement chooses the
-// page's accounts from their rows alone, and only those accounts read their
-// sites and identities. SQLite computes a row's columns before it sorts, and
-// with a limit it skips only a row that sorts after a full page: a statement
-// that sorted the columns as well read the sites and identities of each
-// account that entered the page on the way, several times the page where
-// the accounts were created in another order than their names, as a sync
-// creates them. The outer sort orders the page alone.
+// usersQuery picks the page's accounts from their rows alone, so only those
+// read their sites and identities. SQLite computes columns before sorting,
+// so sorting them too read every account that passed through the page,
+// several pages' worth when creation order differs from name order, as
+// after a sync.
 const usersQuery = "SELECT " + userColumns + ` FROM (SELECT u.id FROM user u
 		WHERE ?1 = '' OR ` + contains + `(u.name, ?1) OR ` + contains + `(u.mail, ?1)
 			OR (u.source = 'local' AND ` + contains + `(u.subject, ?1))
@@ -204,11 +182,9 @@ const usersQuery = "SELECT " + userColumns + ` FROM (SELECT u.id FROM user u
 		` + usersOrder + ` LIMIT ?2) p
 	JOIN user u ON u.id = p.id ` + usersOrder
 
-// CreateLocalUser creates a local account with a password that must be
-// changed at the first sign-in, and returns the account's ID. The sign-in
-// name is stored in lower case, and mail is the account's email address or
-// empty. The account is one statement, so a failure leaves no account whose
-// name a second try would find taken.
+// CreateLocalUser creates a local account whose password must be changed
+// at first sign-in, with a lowercase sign-in name, and returns its ID. One
+// statement, so a failure leaves no name a retry would find taken.
 func (s *Store) CreateLocalUser(ctx context.Context, subject, name, role, mail, password string, now time.Time) (int64, error) {
 	var id int64
 	err := s.write.QueryRowContext(ctx, `INSERT INTO user (source, subject, name, role, mail, password, must_change, created_at)
@@ -223,8 +199,8 @@ func (s *Store) CreateLocalUser(ctx context.Context, subject, name, role, mail, 
 	return id, nil
 }
 
-// HasUsers reports whether the database has any user. A start asks this
-// before it hashes the first account's password, which is slow by design.
+// HasUsers reports whether there is any user, so a start can skip hashing
+// the first password, which is slow by design.
 func (s *Store) HasUsers(ctx context.Context) (bool, error) {
 	var some bool
 	if err := s.read.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM user)`).Scan(&some); err != nil {
@@ -233,8 +209,8 @@ func (s *Store) HasUsers(ctx context.Context) (bool, error) {
 	return some, nil
 }
 
-// EnsureFirstUser creates the first account in a database that has no
-// users, and reports whether it did.
+// EnsureFirstUser creates the first account if there are no users, and
+// reports whether it did.
 func (s *Store) EnsureFirstUser(ctx context.Context, subject, password string, now time.Time) (bool, error) {
 	n, err := changed(s.write.ExecContext(ctx, `INSERT INTO user (source, subject, name, role, password, must_change, created_at)
 		SELECT 'local', ?, 'Administrator', 'administrator', ?, 1, ? WHERE NOT EXISTS (SELECT 1 FROM user)`,
@@ -245,10 +221,9 @@ func (s *Store) EnsureFirstUser(ctx context.Context, subject, password string, n
 	return n == 1, nil
 }
 
-// ResetFirstUser restores the first account to its state on a fresh
-// install: enabled, an Administrator, with the given password (which must be
-// changed) and no second factor. Its sessions end. It is the recovery path
-// for an operator with root access to the container.
+// ResetFirstUser restores the first account as on a fresh install (enabled
+// Administrator, given password to change, no second factor) and ends its
+// sessions: the recovery path for root on the container.
 func (s *Store) ResetFirstUser(ctx context.Context, subject, password string, now time.Time) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO user (source, subject, name, role, password, must_change, created_at)
@@ -265,19 +240,16 @@ func (s *Store) ResetFirstUser(ctx context.Context, subject, password string, no
 	})
 }
 
-// SeeSourceUser records a sign-in through Entra ID or the directory. place
-// finds or creates the person's row, and its names and role are updated
-// from the source at every sign-in. The sites and the second factor belong
-// to this application and are kept. moved says which other rows the sign-in
-// changed.
+// SeeSourceUser records a sign-in through Entra ID or the directory,
+// updating names and role from the source and keeping sites and second
+// factor. moved says which other rows changed.
 func (s *Store) SeeSourceUser(ctx context.Context, source, subject string, said Listed, now time.Time) (user User, moved Moved, err error) {
 	var id int64
 	err = s.tx(ctx, func(tx *sql.Tx) (err error) {
 		if id, moved, err = place(ctx, tx, source, subject, said, now); err != nil {
 			return err
 		}
-		// The user is read before anyone else writes, so the role is the
-		// one that this sign-in was given, whoever signs in next.
+		// Read in the transaction, so the role is this sign-in's.
 		user, err = scanUser(tx.QueryRowContext(ctx, "SELECT "+userColumns+" FROM user u WHERE u.id = ?", id))
 		return err
 	})
@@ -287,12 +259,8 @@ func (s *Store) SeeSourceUser(ctx context.Context, source, subject string, said 
 	return user, moved, nil
 }
 
-// localAdministrator is the condition on an account that can always sign
-// in and change every setting: an enabled local Administrator.
 const localAdministrator = `source = 'local' AND role = 'administrator' AND disabled = 0`
 
-// guardLastAdministrator fails a transaction that leaves no enabled local
-// Administrator.
 func guardLastAdministrator(ctx context.Context, tx *sql.Tx) error {
 	var left int
 	err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM user WHERE `+localAdministrator).Scan(&left)
@@ -302,8 +270,8 @@ func guardLastAdministrator(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-// SetUserRole sets a local account's role. For any other account the role
-// comes from its source.
+// SetUserRole sets a local account's role; others take it from their
+// source.
 func (s *Store) SetUserRole(ctx context.Context, id int64, role string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		n, err := changed(tx.ExecContext(ctx, "UPDATE user SET role = ? WHERE source = 'local' AND id = ?", role, id))
@@ -317,8 +285,8 @@ func (s *Store) SetUserRole(ctx context.Context, id int64, role string) error {
 	})
 }
 
-// SetUserMail stores the email address of a local account, or clears it.
-// For any other account the address comes from the directory.
+// SetUserMail sets or clears a local account's address; others take it
+// from the directory.
 func (s *Store) SetUserMail(ctx context.Context, id int64, mail string) error {
 	n, err := changed(s.write.ExecContext(ctx, "UPDATE user SET mail = ? WHERE source = 'local' AND id = ?", mail, id))
 	if err != nil {
@@ -350,9 +318,8 @@ func (s *Store) SetUserDisabled(ctx context.Context, id int64, disabled bool) er
 	})
 }
 
-// SetUserPassword stores a local account's new password. given marks a
-// password that an Administrator assigned, which the account must change.
-// In either case every other session of the account ends.
+// SetUserPassword stores a local account's password; given marks one an
+// Administrator assigned, to be changed. Every other session ends.
 func (s *Store) SetUserPassword(ctx context.Context, id int64, password string, given bool, keepSession string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		n, err := changed(tx.ExecContext(ctx, "UPDATE user SET password = ?, must_change = ? WHERE source = 'local' AND id = ?",
@@ -368,8 +335,8 @@ func (s *Store) SetUserPassword(ctx context.Context, id int64, password string, 
 	})
 }
 
-// SetUserTOTP turns an account's second factor on, with a key and the step
-// of the code that confirmed it, or off, with a nil key.
+// SetUserTOTP turns the second factor on, with a key and the confirming
+// code's step, or off with a nil key.
 func (s *Store) SetUserTOTP(ctx context.Context, id int64, key []byte, step int64) error {
 	n, err := changed(s.write.ExecContext(ctx, "UPDATE user SET totp_key = ?, totp_step = ? WHERE id = ?", key, step, id))
 	if err != nil {
@@ -381,9 +348,9 @@ func (s *Store) SetUserTOTP(ctx context.Context, id int64, key []byte, step int6
 	return nil
 }
 
-// UseTOTPStep records the step of an accepted code, unless a code of that
-// step or a later one was accepted in the meantime. It reports whether this
-// code was recorded, which means it is valid.
+// UseTOTPStep records an accepted code's step unless that step or a later
+// one was already used, and reports whether it did: only then is the code
+// valid.
 func (s *Store) UseTOTPStep(ctx context.Context, id, step int64) (bool, error) {
 	n, err := changed(s.write.ExecContext(ctx, "UPDATE user SET totp_step = ? WHERE id = ? AND totp_step < ?", step, id, step))
 	return n == 1, err
@@ -412,8 +379,7 @@ func (s *Store) SetUserSites(ctx context.Context, id int64, sites []string) erro
 }
 
 // GivenPasswords reports whether an enabled local Administrator still has
-// an assigned password that they did not choose. The default_password alert
-// reports this condition.
+// an assigned password, for the default_password alert.
 func (s *Store) GivenPasswords(ctx context.Context) (bool, error) {
 	var n int
 	err := s.read.QueryRowContext(ctx, `SELECT COUNT(*) FROM user WHERE `+localAdministrator+` AND must_change = 1`).Scan(&n)
@@ -426,15 +392,12 @@ const (
 	SessionAbsolute = 8 * time.Hour
 )
 
-// CreateSession signs a user in and returns the session id; only its hash is
-// stored. The session stores the source the user signed in through, which
-// is the user's Via, and for a directory's person the role that this
-// sign-in was given. A person in both directories can have a different
-// role in each. What a session may do must not change because the same
-// person, or a row that was wrongly joined with theirs, signs in through
-// the other directory. A local account's role is the account's own, so its
-// session stores none. Every sign-in sets Via: a session that stores no
-// source is not found again.
+// CreateSession signs a user in and returns the session id, stored hashed.
+// The session keeps Via and, for a directory person, this sign-in's role:
+// a person may have a different role in each directory, and signing in
+// through the other (or a wrongly joined row) must not change what this
+// session may do. Every sign-in sets Via; a session without one is never
+// found.
 func (s *Store) CreateSession(ctx context.Context, user User, now time.Time) (string, error) {
 	id := rand.Text() + rand.Text()
 	role := user.Role
@@ -455,24 +418,19 @@ func (s *Store) CreateSession(ctx context.Context, user User, now time.Time) (st
 	return id, nil
 }
 
-// seenEvery is the precision with which a session's last use is stored: a
-// request within this interval of the last stored time is not written, so
-// that loading a staff page is a read and not a durable write on the single
-// write connection.
+// seenEvery is how precisely a session's last use is stored, so loading a
+// staff page is a read, not a durable write on the single write connection.
 const seenEvery = time.Minute
 
-// Session returns the user a session belongs to, in their current state
-// and with the role of the session's own sign-in, and marks the session as
-// used. For a session that is unknown, idle for longer than SessionIdle,
-// older than SessionAbsolute, or owned by a disabled user, it returns
-// ErrNotFound.
+// Session returns a session's user, current but with the session's role,
+// and marks it used. An unknown, idle (SessionIdle), old (SessionAbsolute)
+// or disabled user's session is ErrNotFound.
 func (s *Store) Session(ctx context.Context, id string, now time.Time) (User, error) {
 	return s.session(ctx, id, now, true)
 }
 
-// Watching returns the user as Session does, but does not mark the session
-// as used: a page that refreshes itself is not a person using it, and a
-// session that nobody uses ends once it has been idle long enough.
+// Watching is Session without marking the session used: a self-refreshing
+// page is not a person, so an unused session still idles out.
 func (s *Store) Watching(ctx context.Context, id string, now time.Time) (User, error) {
 	return s.session(ctx, id, now, false)
 }
@@ -503,9 +461,8 @@ func (s *Store) session(ctx context.Context, id string, now time.Time, used bool
 		return User{}, err
 	}
 	u.Via, u.Role = via, cmp.Or(role, u.Role)
-	// A session through a directory acts for the row only while the row
-	// has an account in that directory. A sign-in that was on its way when
-	// its account was unlinked from the row gets no session for it.
+	// A directory session acts for the row only while the row has an
+	// account there, so a sign-in racing an unlink gets nothing.
 	has := func(id Identity) bool { return id.Source == u.Via }
 	if u.Disabled || u.Via != SourceLocal && !slices.ContainsFunc(u.Identities, has) {
 		return User{}, ErrNotFound
@@ -519,39 +476,32 @@ func (s *Store) DeleteSession(ctx context.Context, id string) error {
 	return err
 }
 
-// ExpireSessions deletes every session that has expired.
+// ExpireSessions deletes expired sessions.
 func (s *Store) ExpireSessions(ctx context.Context, now time.Time) error {
 	_, err := s.write.ExecContext(ctx, `DELETE FROM admin_session WHERE last_seen_at <= ? OR created_at <= ?`,
 		formatTime(now.Add(-SessionIdle)), formatTime(now.Add(-SessionAbsolute)))
 	return err
 }
 
-// Listed is what a source reports about a person: their display name, their
-// sign-in name, the role the source gives them, and the three values that
-// link a person's directories: the security identifier of their Active
-// Directory account, their user principal name and their email address. A
-// source that does not provide one of these values leaves it empty.
+// Listed is what a source reports about a person; values it does not
+// provide are empty. UPN, SID and Mail link a person's directories.
 type Listed struct {
 	Name, SignIn, Role string
 	UPN, SID           string
 	Mail               string
-	// Was is the subject an earlier version used for the person at this
-	// source, if the source still reports it. The identity stored under it
-	// belongs to this person, and is moved to the current subject.
+	// Was is a subject the source used earlier for the person; its
+	// identity is moved to the current subject.
 	Was string
-	// sharedUPN and sharedMail mark a user principal name or an email
-	// address that the list this person came in gives to a second person as
-	// well, in the way that samePerson describes. Such a value links
-	// nobody, whichever of the two the sync comes to first.
+	// sharedUPN and sharedMail mark a value the same list gives a second
+	// person too (see samePerson); it links nobody, in either order.
 	sharedUPN, sharedMail bool
-	// whole marks a person from a directory's list, which states the user
-	// principal name and the email address of every account. One that it
-	// leaves empty is one that the account does not have.
+	// whole marks a person from a directory's list, which states every
+	// account's UPN and email: an empty one is absent.
 	whole bool
 }
 
-// markShared marks every person as one of a directory's list (whole), and
-// marks the names that the list gives to more than one of them.
+// markShared marks every person whole and flags names the list gives to
+// more than one.
 func markShared(people map[string]Listed) {
 	upns, mails := map[string]int{}, map[string]int{}
 	for _, person := range people {
@@ -575,24 +525,14 @@ func markShared(people map[string]Listed) {
 	}
 }
 
-// KnowSourceUsers adds the people a source lists before they first sign in,
-// so that the Users page shows who can sign in, and an Administrator can
-// assign a Host's sites in advance. people maps each person's subject to
-// what the source reports about them, and place finds or creates each row.
-//
-// Everyone listed takes names and role from the list, also a person who has
-// signed in: the role on the row is what a directory said last, in a list
-// or at a sign-in. An open session is not changed by it, because a session
-// has the role of its own sign-in.
-//
-// A person who is no longer listed, has never signed in and is not disabled
-// loses that identity, and is deleted if it was their last one.
-//
-// joined counts the rows removed because the list showed that two rows were
-// the same person, and unlinked the accounts that left a row because it
-// showed that the two accounts in it were not.
+// KnowSourceUsers adds the people a source lists (subject to what it says)
+// before they sign in, so the Users page shows them and sites can be
+// assigned in advance. Everyone listed takes names and role from the list;
+// open sessions keep their own role. An unlisted, never signed in, enabled
+// person loses that identity, and the row with its last one. joined and
+// unlinked count the rows place merged and the accounts it split off.
 func (s *Store) KnowSourceUsers(ctx context.Context, source string, people map[string]Listed, now time.Time) (joined, unlinked int, err error) {
-	// The marks are made on a copy: the list is the caller's.
+	// Marked on a copy: the list is the caller's.
 	people = maps.Clone(people)
 	markShared(people)
 	err = s.tx(ctx, func(tx *sql.Tx) error {
@@ -631,8 +571,7 @@ func (s *Store) KnowSourceUsers(ctx context.Context, source string, people map[s
 				return err
 			}
 		}
-		// Process the subjects in sorted order, so that a directory sync
-		// produces the same rows whatever order the list arrived in.
+		// Sorted, so a sync gives the same rows in any list order.
 		for _, subject := range slices.Sorted(maps.Keys(people)) {
 			_, moved, err := place(ctx, tx, source, subject, people[subject], now)
 			if err != nil {

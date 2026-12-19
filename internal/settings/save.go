@@ -29,7 +29,6 @@ const (
 	maxHeading   = 80
 )
 
-// change runs one write under the lock and then reloads the settings.
 func (l *Live) change(ctx context.Context, write func() error) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -39,8 +38,7 @@ func (l *Live) change(ctx context.Context, write func() error) error {
 	return l.reload(ctx)
 }
 
-// validCode reports whether a site code is 2 to 8 capital letters or
-// digits, so that it is safe wherever it is shown or sent.
+// validCode keeps a site code safe wherever it is shown or sent.
 func validCode(code string) bool {
 	if len(code) < 2 || len(code) > 8 {
 		return false
@@ -70,8 +68,8 @@ func parseAddress(text string) (*url.URL, error) {
 	return u, nil
 }
 
-// line cleans one line of text that an Administrator typed and checks its
-// length. what is the field name that starts the error message.
+// line cleans one typed line and checks its length. what is the field name
+// that starts the error message.
 func line(what, text string, most int) (string, error) {
 	text, ok := visit.Line(text)
 	switch {
@@ -83,7 +81,6 @@ func line(what, text string, most int) (string, error) {
 	return text, nil
 }
 
-// parseRetention reads a retention period: a whole number of days.
 func parseRetention(text string) (string, error) {
 	days, err := strconv.Atoi(text)
 	if err != nil || days < 1 || days > maxRetention {
@@ -92,8 +89,7 @@ func parseRetention(text string) (string, error) {
 	return strconv.Itoa(days), nil
 }
 
-// SaveSite adds a site, or updates the name, zone and front desk address
-// (which may be empty) of the site with that code. A site's code never
+// SaveSite adds a site or updates the one with that code. A code never
 // changes, because the record refers to it.
 func (l *Live) SaveSite(ctx context.Context, code, name, zone, desk string) error {
 	code, zone, desk = strings.TrimSpace(code), strings.TrimSpace(zone), strings.TrimSpace(desk)
@@ -115,16 +111,16 @@ func (l *Live) SaveSite(ctx context.Context, code, name, zone, desk string) erro
 		if !ok {
 			return web.Problem("Front desk email address must be a single email address, for example frontdesk@example.com.")
 		}
-		// No message can be sent to an address that is not ASCII, so the
-		// page refuses it here, in the words of the Notifications page.
+		// No message can be sent to a non-ASCII address; the words are
+		// the Notifications page's.
 		if strings.ContainsFunc(address, func(r rune) bool { return r > unicode.MaxASCII }) {
 			return web.Problem("Front desk email address must be ASCII. Enter an internationalized domain in its xn-- form.")
 		}
 		desk = address
 	}
 	return l.change(ctx, func() error {
-		// The limit is tested here, under the lock, so that of two saves
-		// that arrive together the later one counts the earlier one's site.
+		// Counted under the lock, so of two concurrent saves the later
+		// counts the earlier's site.
 		if _, known := l.Get().Site(code); !known && len(l.Get().Sites) >= MaxSites {
 			return web.Problem(fmt.Sprintf("Maximum number of sites (%d) reached.", MaxSites))
 		}
@@ -135,11 +131,10 @@ func (l *Live) SaveSite(ctx context.Context, code, name, zone, desk string) erro
 // RemoveSite removes a site. Its visits stay in the record, and any that
 // are still open are closed as of now.
 func (l *Live) RemoveSite(ctx context.Context, code string, now time.Time) error {
-	// The seeded list records the sites before the last one can go, so that
-	// the settings file does not bring its sites back at the next start. The
-	// write is separate and made while there is a site, so it is true
-	// whether or not the removal succeeds. The reload after it keeps a later
-	// save from writing an older list.
+	// The seeded list records the sites before the last one can go, so the
+	// settings file does not bring them back. The write is separate, made
+	// while a site exists, so it holds whether or not the removal succeeds;
+	// its reload keeps a later save from writing an older list.
 	if c := l.Get(); len(c.Sites) > 0 && !c.ever(everSites) {
 		err := l.change(ctx, func() error {
 			return l.store.PutSettings(ctx, map[string]string{keySeeded: l.Get().everSet(everSites)})
@@ -158,7 +153,7 @@ func (l *Live) RemoveSite(ctx context.Context, code string, now time.Time) error
 }
 
 // SaveGeneral stores the organization's name, the public address and the
-// retention period, each as typed. An empty value clears the setting.
+// retention period. An empty value clears the setting.
 func (l *Live) SaveGeneral(ctx context.Context, organization, address, retention string) error {
 	organization, err := line("Organization name", organization, maxName)
 	if err != nil {
@@ -179,10 +174,9 @@ func (l *Live) SaveGeneral(ctx context.Context, organization, address, retention
 		}
 	}
 	return l.change(ctx, func() error {
-		// A value set here joins the seeded list in the same write. A
-		// retention period that is set and then cleared before the next
-		// start must not come back from the settings file: the purge that
-		// follows cannot be undone.
+		// A value set here joins the seeded list in the same write: a
+		// retention period set and then cleared must not come back from
+		// the settings file, as the purge that follows cannot be undone.
 		var set []string
 		if address != "" {
 			set = append(set, everAddress)
@@ -203,8 +197,7 @@ func (l *Live) DismissSetup(ctx context.Context) error {
 	})
 }
 
-// SaveTheme stores the theme. The mode is stored in the same value and
-// keeps its current setting.
+// SaveTheme stores the theme, keeping the mode stored in the same value.
 func (l *Live) SaveTheme(ctx context.Context, theme web.Theme) error {
 	theme.Light, theme.Dark = upper(theme.Light), upper(theme.Dark)
 	if err := theme.Valid(); err != nil {
@@ -215,8 +208,7 @@ func (l *Live) SaveTheme(ctx context.Context, theme web.Theme) error {
 	})
 }
 
-// SaveMode stores which palette a page uses, and leaves the theme
-// unchanged.
+// SaveMode stores which palette a page uses.
 func (l *Live) SaveMode(ctx context.Context, mode string) error {
 	if err := web.ValidMode(mode); err != nil {
 		return web.Problem(err.Error() + ".")
@@ -226,19 +218,18 @@ func (l *Live) SaveMode(ctx context.Context, mode string) error {
 	})
 }
 
-// SaveWelcome stores the line under the logo on the tablet's first screen.
-// An empty value removes the line.
+// SaveWelcome stores the line under the logo on the tablet's first screen;
+// empty removes it.
 func (l *Live) SaveWelcome(ctx context.Context, text string) error {
 	return l.saveLine(ctx, keyWelcome, "Welcome message", text, maxWelcome)
 }
 
-// SaveHeading stores the heading above the agreement on the tablet. An
-// empty value restores the default.
+// SaveHeading stores the heading above the agreement on the tablet; empty
+// restores the default.
 func (l *Live) SaveHeading(ctx context.Context, text string) error {
 	return l.saveLine(ctx, keyHeading, "Heading", text, maxHeading)
 }
 
-// saveLine stores one line of tablet text under its key.
 func (l *Live) saveLine(ctx context.Context, key, name, text string, most int) error {
 	text, err := line(name, text, most)
 	if err != nil {
@@ -252,9 +243,7 @@ func (l *Live) saveLine(ctx context.Context, key, name, text string, most int) e
 // PutMedia stores an uploaded logo or background in its slot. Uploading a
 // background also selects it as the background.
 func (l *Live) PutMedia(ctx context.Context, slot string, upload io.Reader) error {
-	// The file is read before the settings lock is taken. Otherwise an
-	// upload over a slow connection would block every other change until
-	// it finished.
+	// Read before the lock, so a slow upload blocks no other change.
 	if _, err := l.media.Put(slot, upload); err != nil {
 		return err
 	}
@@ -266,8 +255,7 @@ func (l *Live) PutMedia(ctx context.Context, slot string, upload io.Reader) erro
 	})
 }
 
-// SaveBackground selects the background of the tablet's screens: none, a
-// color, or the uploaded file, which must exist.
+// SaveBackground selects the background of the tablet's screens.
 func (l *Live) SaveBackground(ctx context.Context, mode, color string) error {
 	change := map[string]string{keyBackground: mode}
 	switch mode {
