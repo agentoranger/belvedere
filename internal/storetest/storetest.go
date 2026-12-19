@@ -10,8 +10,9 @@
 // directly.
 //
 // A test of what the service does when the database fails gets its database
-// from OpenFaulty, and chooses the statement that fails with Faults. A test
-// that checks visits in gets their IDs from VisitID.
+// from OpenFaulty, or the function that opens it from Faulty, and chooses
+// the statement that fails with Faults. A test that checks visits in gets
+// their IDs from VisitID.
 package storetest
 
 import (

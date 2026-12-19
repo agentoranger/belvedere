@@ -155,6 +155,15 @@ var drivers atomic.Int64
 // does.
 func OpenFaulty[S io.Closer](t testing.TB, path string, open func(ctx context.Context, path, driver string) (S, error)) (S, *Faults) {
 	t.Helper()
+	faulty, f := Faulty(t, open)
+	return Open(t, path, faulty), f
+}
+
+// Faulty is OpenFaulty for a test of code that opens the database itself:
+// it returns open bound to a driver of the test's own, which fails the
+// statements that the returned Faults chooses. open is store.OpenWith.
+func Faulty[S any](t testing.TB, open func(ctx context.Context, path, driver string) (S, error)) (func(ctx context.Context, path string) (S, error), *Faults) {
+	t.Helper()
 	// The SQLite driver is registered by internal/store, which this package
 	// does not import: the driver is taken from a handle that connects to
 	// nothing.
@@ -174,7 +183,7 @@ func OpenFaulty[S io.Closer](t testing.TB, path string, open func(ctx context.Co
 			t.Errorf("storetest: no statement reached the fault planted for %q", p.fragment)
 		}
 	})
-	return Open(t, path, func(ctx context.Context, path string) (S, error) { return open(ctx, path, f.name) }), f
+	return func(ctx context.Context, path string) (S, error) { return open(ctx, path, f.name) }, f
 }
 
 // wrapper is the SQLite driver with one test's faults.
