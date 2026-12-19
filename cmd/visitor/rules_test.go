@@ -61,7 +61,8 @@ func TestImportDirection(t *testing.T) {
 		"email":       {"internal/atomicfile", "internal/brand", "internal/certs", "internal/m365", "internal/visit", "internal/web"},
 		"certs":       {"internal/brand", "internal/web"},
 		"system":      {"internal/atomicfile", "internal/certs", "internal/web"},
-		"apply":       {"internal/brand", "internal/certs", "internal/system"},
+		"apply":       {"internal/acme", "internal/brand", "internal/certs", "internal/system"},
+		"acme":        {"internal/atomicfile", "internal/dnsq", "internal/system"},
 		"store":       {"internal/atomicfile", "internal/brand", "internal/visit", "migrations"},
 		"notify":      {"internal/brand", "internal/email", "internal/m365", "internal/settings", "internal/store", "internal/web"},
 		"audit":       {"internal/atomicfile", "internal/certs", "internal/m365", "internal/store", "internal/web"},
@@ -108,14 +109,15 @@ func TestImportDirection(t *testing.T) {
 }
 
 // internal/store is the only package that imports the SQLite driver.
-// internal/backup and internal/apply are the only packages that start
-// another program: backup runs as the service, and apply runs as root's own
-// run. internal/browsertest starts the browser and is in neither build.
+// internal/backup, internal/apply and internal/acme are the only packages
+// that start another program: backup runs as the service, apply as root's
+// own run, and acme as the ACME user's. internal/browsertest starts the
+// browser and is in neither build.
 func TestRestrictedImports(t *testing.T) {
 	t.Parallel()
 	only := map[string][]string{
 		"modernc.org/sqlite":                 {"store"},
-		"os/exec":                            {"backup", "apply", "browsertest"},
+		"os/exec":                            {"backup", "apply", "acme", "browsertest"},
 		"github.com/go-ldap/ldap/v3":         {"auth"},
 		"github.com/coreos/go-oidc/v3/oidc":  {"auth"},
 		"golang.org/x/oauth2":                {"auth"},

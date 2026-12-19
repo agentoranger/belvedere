@@ -144,6 +144,32 @@ func (d *Desk) Confirm(serial int64) error {
 	})
 }
 
+// SaveACME saves the choices for certificates from Let's Encrypt. The
+// requests to test and to renew stay as they were, except when the choices
+// are cleared, which turns the feature off and forgets them too.
+func (d *Desk) SaveACME(a ACME) error {
+	return d.change(func(r *Request) error {
+		a.Test, a.Renew = 0, 0
+		if a.Name != "" {
+			a.Test, a.Renew = r.ACME.Test, r.ACME.Renew
+		}
+		r.ACME = a
+		return nil
+	})
+}
+
+// TestACME asks the root job to test the configuration for Let's Encrypt
+// with an order from the CA's staging environment, which installs nothing.
+func (d *Desk) TestACME() error {
+	return d.change(func(r *Request) error { r.ACME.Test = r.Serial + 1; return nil })
+}
+
+// RenewACME asks the root job to renew the certificate from Let's Encrypt
+// now if the CA's schedule says that a renewal is due.
+func (d *Desk) RenewACME() error {
+	return d.change(func(r *Request) error { r.ACME.Renew = r.Serial + 1; return nil })
+}
+
 // SaveUpdates requests the given update schedule.
 func (d *Desk) SaveUpdates(updates Updates) error {
 	return d.change(func(r *Request) error { r.Updates = updates; return nil })

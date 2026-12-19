@@ -35,6 +35,9 @@ const (
 	// The web server did not serve its certificate and settings when the
 	// system service last checked them.
 	TLSFailed = "tls_failed"
+	// Certificates from Let's Encrypt have failed to renew for a day, or a
+	// certificate was issued and could not be installed.
+	ACMEFailed = "acme_failed"
 )
 
 // Alerts is the set of currently raised alerts. The zero value is ready to

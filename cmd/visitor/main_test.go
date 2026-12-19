@@ -76,8 +76,8 @@ func (s *safeBuilder) String() string {
 func TestCommandLineWithAWordTooManyIsRefused(t *testing.T) {
 	t.Parallel()
 	for line, want := range map[string]bool{
-		"": false, "version": false, "system": false, "system watch": false, "serve": false,
-		"system now": true, "version extra": true, "watch system": true, "system watch again": true,
+		"": false, "version": false, "system": false, "system watch": false, "serve": false, "acme": false,
+		"system now": true, "acme now": true, "version extra": true, "watch system": true, "system watch again": true,
 	} {
 		if got := surplus(strings.Fields(line)); got != want {
 			t.Errorf("the words %q after the program's name: one too many is %v, want %v", line, got, want)

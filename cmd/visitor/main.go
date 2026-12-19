@@ -26,6 +26,7 @@ import (
 	// embeds its own database.
 	_ "time/tzdata"
 
+	"github.com/agentoranger/belvedere/internal/acme"
 	"github.com/agentoranger/belvedere/internal/admin"
 	"github.com/agentoranger/belvedere/internal/apply"
 	"github.com/agentoranger/belvedere/internal/audit"
@@ -67,6 +68,15 @@ func main() {
 	// the only part of this binary that runs as root.
 	if len(os.Args) > 1 && os.Args[1] == "system" {
 		os.Exit(apply.Main(os.Args))
+	}
+	// The run that orders a certificate from Let's Encrypt (internal/acme),
+	// which the root job starts as the ACME user and never as root.
+	if len(os.Args) > 1 && os.Args[1] == "acme" && os.Geteuid() != 0 {
+		if err := acme.Run(context.Background()); err != nil {
+			fmt.Fprintln(os.Stderr, "visitor acme:", err)
+			os.Exit(1)
+		}
+		return
 	}
 	// Any other argument is an error, and so is running as root: either
 	// would take over the running service's socket and open its database a
@@ -118,6 +128,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: visitor            the service, as its own user and never as root")
 	fmt.Fprintln(os.Stderr, "       visitor version    the build")
 	fmt.Fprintln(os.Stderr, "       visitor system     the root job, which cron starts each minute")
+	fmt.Fprintln(os.Stderr, "       visitor acme       a certificate order, which the root job starts as visitor-acme")
 	os.Exit(2)
 }
 
@@ -510,8 +521,10 @@ func jobs(logger *slog.Logger, live *settings.Live, db *store.Store, backups *ba
 			alerts.Set(web.UpdateFailed, err != nil || outcome.Failed)
 			return err
 		}},
-		{Name: "read the system service's report on the web server", Run: func(context.Context, time.Time) error {
-			report := desk.Status().Web
+		{Name: "read the system service's report on the web server", Run: func(_ context.Context, now time.Time) error {
+			status := desk.Status()
+			report := status.Web
+			alerts.Set(web.ACMEFailed, status.ACME.Failed(now))
 			alerts.Set(web.CertificateExpiring, report.Expiring)
 			alerts.Set(web.TLSFailed, report.Verified != nil && report.Verified.Problem != "")
 			return nil

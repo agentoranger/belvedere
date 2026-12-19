@@ -124,6 +124,10 @@ func (b *box) tools() toolset {
 				return "handshake failure", errors.New("exit status 1")
 			case name == "su" && b.refuse:
 				return "2026/12/10 info\nError: adapting config: unrecognized directive\n", errors.New("exit status 1")
+			case name == "apk" && args[0] == "add":
+				b.write(b.paths.Lego, "the ACME client\n")
+			case name == b.paths.Lego:
+				return "lego version v5.5.2 linux/amd64\n", nil
 			}
 			return "", nil
 		},

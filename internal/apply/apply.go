@@ -30,6 +30,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/acme"
 	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/system"
 )
@@ -68,6 +69,11 @@ type Paths struct {
 	// Group is the group that can read the key, which is Caddy's group. If
 	// empty, the files' group is left unchanged.
 	Group string
+	// ACME is the folder of root's configuration for certificates from
+	// Let's Encrypt, ACMEHome the home of ACMEUser, the user the ACME client
+	// runs as, and Lego the client's program. Binary is this program, which
+	// starts the client's run as that user.
+	ACME, ACMEHome, ACMEUser, Lego, Binary string
 }
 
 // Production holds the paths on a provisioned container.
@@ -84,6 +90,11 @@ var Production = Paths{
 	Update:      "/etc/periodic/daily/visitor-update",
 	Repository:  "/etc/visitor/repository",
 	Group:       "caddy",
+	ACME:        "/etc/visitor/acme",
+	ACMEHome:    acme.Home,
+	ACMEUser:    "visitor-acme",
+	Lego:        "/usr/bin/lego",
+	Binary:      "/usr/local/bin/visitor",
 }
 
 // toolset holds the programs and the health check this run needs. The tests
@@ -169,6 +180,8 @@ type state struct {
 	// Pending is the change that waits for a browser, as the journal holds
 	// it; each run reads it again.
 	Pending *system.Pending `json:"-"`
+	// ACME is what the step of certificates from Let's Encrypt keeps.
+	ACME acmeKept `json:"acme,omitzero"`
 }
 
 // The timings of the root job. span is how long one start watches for
@@ -255,7 +268,9 @@ func watch(ctx context.Context, p Paths, tools toolset, span, tick, patience tim
 	var errs []error
 	seen := ""
 	for first := true; ; first = false {
-		if now := fingerprint(data); first || now != seen {
+		// A result of the ACME client is a reason to run as well, so that a
+		// test's outcome reaches the page within seconds.
+		if now := fingerprint(data) + stampOf(filepath.Join(p.ACMEHome, acme.ResultFile)); first || now != seen {
 			seen = now
 			limited, cancel := context.WithTimeout(ctx, patience)
 			errs = append(errs, run(limited, p, tools, time.Now()))
@@ -288,7 +303,8 @@ func fingerprint(data *os.Root) string {
 // run started, and the status written. The steps must stay in this order:
 // load the previous run's state and the current request, read what a web
 // server that was replaced can do, settle a change that an earlier run
-// left, change the web server, prove what it serves, copy the certificate
+// left, change the web server, take or order a certificate from Let's
+// Encrypt, prove what it serves, copy the certificate
 // for the service, start the update run (after releasing the lock), and
 // finally write the state for the next run and the status for the pages.
 func run(ctx context.Context, p Paths, tools toolset, now time.Time) error {
@@ -316,6 +332,7 @@ func run(ctx context.Context, p Paths, tools toolset, now time.Time) error {
 	st.inventory(ctx, p, tools)
 	st.settle(ctx, p, tools, request, now)
 	st.webServer(ctx, p, data, tools, request, asked, problem, now)
+	st.acme(ctx, p, tools, request, problem != "", now)
 	st.check(ctx, p, tools, now)
 	served(p)
 	// The update run acquires the lock itself.
@@ -461,7 +478,7 @@ func (st *state) updateRun(p Paths, tools toolset, request system.Request, first
 // answer writes this run's status for the pages.
 func (st *state) answer(p Paths, request system.Request, unstarted error, now time.Time) error {
 	status := system.Status{Serial: request.Serial, At: now, Problem: st.Problem, Zone: zoneName(), Started: st.Started, Repository: repository(p.Repository), Caddy: st.Caddy,
-		Web: system.WebState{Capabilities: st.Capabilities, Active: st.Active, Pending: st.Pending, Verified: st.Verified}}
+		Web: system.WebState{Capabilities: st.Capabilities, Active: st.Active, Pending: st.Pending, Verified: st.Verified}, ACME: st.ACME.ACMEState}
 	if leaf := first(chainOf(p)); leaf != nil {
 		status.Web.Expiring = certs.Due(leaf, now)
 	}

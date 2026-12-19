@@ -127,7 +127,8 @@ type Updates struct {
 // existed can read it.
 //
 // Format 1 adds the post-quantum and FIPS modes, the HTTP listener, the two
-// timeouts, the browser's confirmation and the request to retry.
+// timeouts, the browser's confirmation, the request to retry, and the choices
+// for certificates from Let's Encrypt.
 const Format = 1
 
 // ErrNewer is returned for a request in a format newer than Format, which
@@ -157,6 +158,8 @@ type Request struct {
 	// Retry is the serial at which the same web choices were saved again,
 	// which asks the root job to try choices it tried already.
 	Retry int64 `json:"retry,omitempty"`
+	// ACME holds the choices for certificates from Let's Encrypt.
+	ACME ACME `json:"acme,omitzero"`
 }
 
 func values(options []Option) []string {
@@ -284,9 +287,13 @@ func (r Request) Clean() (Request, error) {
 	if r.Updates, err = r.Updates.Clean(); err != nil {
 		return r, err
 	}
+	if r.ACME, err = r.ACME.Clean(); err != nil {
+		return r, err
+	}
 	// No page sends such a request. The root job reports it, after "Failed to
 	// read the request: ", as it reports a file that is no request.
-	if r.Version < r.needs() || r.Version > Format || r.Serial < 0 || r.Confirm < 0 || r.Confirm > r.Serial || r.Retry < 0 || r.Retry > r.Serial || r.UpdateNow < 0 || r.UpdateNow > r.Serial || r.Check < 0 || r.Check > r.Serial {
+	if r.Version < r.needs() || r.Version > Format || r.Serial < 0 || r.Confirm < 0 || r.Confirm > r.Serial || r.Retry < 0 || r.Retry > r.Serial || r.UpdateNow < 0 || r.UpdateNow > r.Serial || r.Check < 0 || r.Check > r.Serial ||
+		r.ACME.Test < 0 || r.ACME.Test > r.Serial || r.ACME.Renew < 0 || r.ACME.Renew > r.Serial {
 		return r, web.Problem("the serial numbers in the request file are out of order.")
 	}
 	return r, nil
@@ -295,7 +302,7 @@ func (r Request) Clean() (Request, error) {
 // needs returns the lowest request format that holds the request.
 func (r Request) needs() int {
 	w := r.Web
-	if w.PQC != "" || w.FIPS != "" || w.HTTP != "" || w.HeaderTimeout != 0 || w.IdleTimeout != 0 || r.Confirm != 0 || r.Retry != 0 {
+	if w.PQC != "" || w.FIPS != "" || w.HTTP != "" || w.HeaderTimeout != 0 || w.IdleTimeout != 0 || r.Confirm != 0 || r.Retry != 0 || r.ACME.on() {
 		return 1
 	}
 	return 0
@@ -384,6 +391,8 @@ type Status struct {
 	Repository string `json:"repository,omitempty"`
 	// Web is what the root job knows of the web server beyond its version.
 	Web WebState `json:"web,omitzero"`
+	// ACME is the report on certificates from Let's Encrypt.
+	ACME ACMEState `json:"acme,omitzero"`
 }
 
 // WebState is the root job's report on the web server: what the installed
