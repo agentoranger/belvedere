@@ -1133,6 +1133,7 @@ func TestScriptsNameRootJobPaths(t *testing.T) {
 			"echo '*\t*\t*\t*\t*\t/usr/local/bin/visitor system'\n",
 		},
 		"../../deploy/provision/provision.sh": {
+			"exec 9>" + p.Lock + "\n",
 			"folder " + p.Data + " visitor:visitor 0700\n",
 			"folder " + p.Answers + " root:root 0755\n",
 			" " + p.Certificate + " root:" + p.Group + " 0640\n",

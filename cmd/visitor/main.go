@@ -157,6 +157,16 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	}
 	defer root.Close()
 
+	// Only one service runs on a data directory. A second one would open the
+	// database beside the first and take the socket from it, and both would
+	// run the scheduler's jobs. So nothing below happens before this run
+	// holds the lock, which it keeps until it ends.
+	held, err := exclusive(ctx, logger, root, time.Second)
+	if err != nil || held == nil {
+		return err
+	}
+	defer held.Close()
+
 	// Startup is the only code that opens the database, and the only code
 	// that replaces it: a restore or a reset that an Administrator staged is
 	// put in place first. The log line names the Administrator and both
@@ -456,6 +466,46 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	}
 	work.Wait()
 	return failed
+}
+
+// lockFile is the file in the data directory that a running service holds
+// a lock on for its whole life.
+const lockFile = "visitor.lock"
+
+// exclusive takes the service's lock. While another process holds it, this
+// one waits and tries again every poll, so that it starts the moment the
+// other one ends, and it touches nothing else meanwhile. It returns the
+// file that holds the lock, which closing releases, or nil when ctx ends
+// first. The kernel releases the lock of a process that ends in any way.
+func exclusive(ctx context.Context, logger *slog.Logger, root *os.Root, poll time.Duration) (*os.File, error) {
+	file, err := root.OpenFile(lockFile, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("lock: %w", err)
+	}
+	waited := false
+	for {
+		err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			if waited {
+				logger.Info("the other instance of the service ended, and this one starts")
+			}
+			return file, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			file.Close()
+			return nil, fmt.Errorf("lock: %w", err)
+		}
+		if !waited {
+			logger.Warn("another instance of the service is running on the data directory, and this one waits until it ends")
+			waited = true
+		}
+		select {
+		case <-ctx.Done():
+			file.Close()
+			return nil, nil
+		case <-time.After(poll):
+		}
+	}
 }
 
 // jobs returns every job the scheduler runs. Each job brings its state up to

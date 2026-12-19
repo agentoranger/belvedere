@@ -224,6 +224,84 @@ func TestRun(t *testing.T) {
 	}
 }
 
+// A second service started on the same data directory, as two overlapping
+// restarts can start one, waits while the first runs: it neither takes the
+// socket nor opens the database. It starts when the first ends, and one
+// that is stopped while it waits ends cleanly without having started.
+func TestRunWaitsWhileAnotherInstanceRuns(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	p := wired(dir)
+	type instance struct {
+		logs   *safeBuilder
+		cancel context.CancelFunc
+		done   chan error
+	}
+	start := func() instance {
+		ctx, cancel := context.WithCancel(t.Context())
+		i := instance{logs: &safeBuilder{}, cancel: cancel, done: make(chan error, 1)}
+		go func() { i.done <- run(ctx, slog.New(slog.NewJSONHandler(i.logs, nil)), env(seed), "test", p) }()
+		return i
+	}
+	until := func(i instance, what, want string) {
+		t.Helper()
+		for range 500 {
+			if strings.Contains(i.logs.String(), want) {
+				return
+			}
+			select {
+			case err := <-i.done:
+				t.Fatalf("%s: the service returned %v before its log contained %s: %s", what, err, want, i.logs)
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+		t.Fatalf("%s: the log does not contain %s after 10 seconds: %s", what, want, i.logs)
+	}
+	stop := func(i instance, what string) {
+		t.Helper()
+		i.cancel()
+		select {
+		case err := <-i.done:
+			if err != nil {
+				t.Errorf("%s returned an error when stopped: %v", what, err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s did not end within 10 seconds of its stop", what)
+		}
+	}
+	const waits, serving = "this one waits until it ends", `"msg":"serving"`
+
+	first := start()
+	until(first, "the first service", serving)
+	socket, err := os.Stat(p.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := start()
+	until(second, "the second service", waits)
+	// One that is stopped while it waits leaves the first undisturbed.
+	third := start()
+	until(third, "the third service", waits)
+	stop(third, "the third service")
+	if now, err := os.Stat(p.socket); err != nil || !os.SameFile(now, socket) {
+		t.Errorf("the socket after two more services started on the data directory: error %v, want the first service's socket in place", err)
+	}
+	for name, i := range map[string]instance{"second": second, "third": third} {
+		for _, unwanted := range []string{serving, "the database was replaced", "the first account was created"} {
+			if strings.Contains(i.logs.String(), unwanted) {
+				t.Errorf("the %s service, started while the first ran, logged %s: %s", name, unwanted, i.logs)
+			}
+		}
+	}
+
+	stop(first, "the first service")
+	until(second, "the second service after the first ended", serving)
+	if !strings.Contains(second.logs.String(), "the other instance of the service ended, and this one starts") {
+		t.Errorf("the second service's log does not say that it starts after the first ended: %s", second.logs)
+	}
+	stop(second, "the second service")
+}
+
 // The settings file only seeds the settings: a value in it that cannot be
 // accepted is logged and does not prevent startup, and it never overwrites
 // a setting saved by an Administrator.

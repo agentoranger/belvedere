@@ -66,3 +66,23 @@ start_pre() {
 	checkpath --directory --owner root:root --mode 0750 /var/log/visitor
 	checkpath --file --owner root:root --mode 0640 /var/log/visitor/visitor.log
 }
+
+start_post() {
+	# supervise-daemon returns as soon as it has forked, before the
+	# supervisor has written its pid, and OpenRC accepts the next command
+	# for the service once this function returns. A stop that came then
+	# would find no pid, stop nothing and still succeed, and the start
+	# after it would run a second supervisor beside the first. So the start
+	# ends only when the file that the next stop reads names a running
+	# supervisor. The service itself also refuses to run twice.
+	supervisor=$(service_get_value pidfile)
+	waited=0
+	until [ -n "$supervisor" ] && kill -0 "$(cat "$supervisor" 2>/dev/null)" 2>/dev/null; do
+		if [ "$waited" -ge 50 ]; then
+			ewarn "The supervisor has not written its process ID."
+			return 0
+		fi
+		waited=$((waited + 1))
+		sleep 0.1
+	done
+}

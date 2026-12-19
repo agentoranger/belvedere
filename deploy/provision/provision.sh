@@ -298,9 +298,21 @@ link "$releases/current/visitor.logrotate" /etc/logrotate.d/visitor
 link "$releases/current/visitor-update" /etc/periodic/daily/visitor-update
 
 # A running service reads changed settings or a changed certificate only
-# after a restart. On a first run no service is running yet.
+# after a restart. On a first run no service is running yet. The restart
+# takes the update run's lock, as the update run does for its own restarts,
+# so that two restarts never overlap. The service does not inherit the lock
+# (9>&-), and the lock is released before the update run below needs it.
 if [ "$settings_changed" != 0 ] && rc-service visitor status >/dev/null 2>&1; then
-  rc-service --quiet visitor restart
+  exec 9>/run/visitor-update.lock
+  waited=0
+  until flock -n 9; do
+    [ "$waited" -lt 300 ] ||
+      die 'an update run or a web server change was in progress for five minutes, so the service was not restarted: run this script again when it has ended'
+    waited=$((waited + 2))
+    sleep 2
+  done
+  rc-service --quiet visitor restart 9>&-
+  exec 9>&-
 fi
 if [ "$certificate_changed" != 0 ] && rc-service caddy status >/dev/null 2>&1; then
   rc-service --quiet caddy restart
