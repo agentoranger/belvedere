@@ -20,6 +20,15 @@ What each release changed, for whoever runs a kiosk. The newest release is first
 - **Web server:** A change is validated by Caddy in a staging folder before anything in force changes, the files in force are kept until the change is proven, and a change interrupted halfway is undone by the next run. The root job checks with its own client that the served certificate, chain, groups, TLS versions and suites, port 80 and HTTP/3 are exactly as asked, after each change and every hour.
 - **Alerts:** `certificate_expiring` is raised by the root job, within a minute, once the certificate is within a fifth of its lifetime of its expiry and never more than 30 days before it. It no longer waits for an update run.
 - **Web Server:** Choices that failed or were not confirmed are not tried again when another page is saved. Saving the same choices again retries them.
+- **Notifications and the visitor log:** They wait as long as Microsoft's Retry-After asks, at most 15 minutes, and 5 minutes after a mail server's temporary reply or a throttling answer without a time, instead of trying again every minute. A wait holds back only the delivery that was asked to wait, and saving its settings ends the wait.
+- **Notifications and the visitor log:** Each email, Teams notification and visitor log write has 20 seconds in all, and a token request 15 seconds, so a server that accepts a connection and never answers no longer holds up delivery. An SMTP message has 20 seconds instead of 30.
+
+### Fixed
+
+- **Directory sync:** A sync requested while another is in progress is refused with "Failed to synchronize the directories: a synchronization is already in progress." It used to run a second time beside the first. A save of the Authentication page is still stored, and the daily sync counts a sync in progress as its own.
+- **Service:** Two restarts in quick succession can no longer leave two service processes running. A start ends only once its supervisor can be stopped, and a second service on the same data directory waits until the first one ends.
+- **Provisioning:** A restart for changed settings waits for an update run in progress instead of overlapping its restart.
+- **Notifications:** An SMTP server that refuses the connection in its greeting (for example 421, too many connections) is reported as such, with its reply, instead of as an unexpected response for the encryption setting.
 
 ## v0.23.0 (2026-12-19)
 
