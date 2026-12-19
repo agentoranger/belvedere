@@ -10,15 +10,13 @@ import (
 	"testing"
 )
 
-// made holds, for every schema version, the SHA-256 of the schema that the
-// migrations up to it make: each table, index and trigger with the statement
-// that SQLite stored for it, in the order of their names. SQLite stores a
-// statement as it was written, with the comments and the spacing inside it,
-// and a restore accepts a file only if its statements are exactly those that
-// this binary's migrations make for the file's version (see check). A digest
-// that changes therefore means that every backup made before the change
-// would be refused. A migration gets its line when it is added, and no line
-// ever changes.
+// made holds, per schema version, the SHA-256 of the schema the migrations
+// up to it make: each table, index and trigger with the statement SQLite
+// stored for it (verbatim, comments and spacing included), by name. A
+// restore accepts a file only if its statements are exactly what this
+// binary makes for its version (see check), so a changed digest means every
+// earlier backup would be refused. A migration's line is added with it and
+// never changes.
 var made = map[int]string{
 	1:  "6beffd3a218df0917dc2433bc9891d937de2f7a535d8c759ef97f695797dd434",
 	2:  "83b0c8fec6f000dd95b89fe62fab0385faab1641b12c805d6eaf8fc52f1321a7",
@@ -43,9 +41,9 @@ var made = map[int]string{
 	21: "513038e16a419100e84b37a3aa3ba85688629677cf3c1d430007eabed8d19023",
 }
 
-// A released migration never changes: not a column, and not a letter of a
-// comment inside a statement. The same test fails if an update of SQLite
-// stores the statement of an added column differently.
+// A released migration never changes, not even a comment letter inside a
+// statement. This also fails if a SQLite update stores an added column's
+// statement differently.
 func TestMigrationsMakeTheSchemaTheyWereReleasedWith(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -61,8 +59,7 @@ func TestMigrationsMakeTheSchemaTheyWereReleasedWith(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	// One connection, because each further one would open an empty database
-	// of its own.
+	// One connection: each further one would open its own empty database.
 	db.SetMaxOpenConns(1)
 	for _, m := range list {
 		if err := m.apply(ctx, db); err != nil {
@@ -83,8 +80,7 @@ func TestMigrationsMakeTheSchemaTheyWereReleasedWith(t *testing.T) {
 		case got != want:
 			t.Errorf("the schema after migration %s has the digest %s, and its recorded digest is %s. A statement of this migration changed, or SQLite stores one differently, "+
 				"and a restore would refuse every backup made before. Put the migration back as it was: a change to the schema is a new migration.", m.name, got, want)
-			// Every later version includes this one, so it would only
-			// repeat the report.
+			// Every later version would only repeat the report.
 			return
 		}
 	}

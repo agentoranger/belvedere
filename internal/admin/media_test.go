@@ -13,15 +13,14 @@ import (
 	"github.com/agentoranger/belvedere/internal/settings"
 )
 
-// sendMedia uploads a file to a media slot, as the Appearance page's form
-// does.
+// sendMedia uploads a file to a media slot as the Appearance form does.
 func (f *fixture) sendMedia(session map[string]string, slot string, file []byte) *httptest.ResponseRecorder {
 	f.t.Helper()
 	return f.sendForm(mediaPath, session, field("slot", slot), fileNamed("upload.exe", file))
 }
 
-// sendBackground submits the background form: the background choice, the
-// color, and the file field, which is empty when file is nil.
+// sendBackground submits the background form; a nil file leaves the file
+// field empty.
 func (f *fixture) sendBackground(session map[string]string, mode, color string, file []byte) *httptest.ResponseRecorder {
 	f.t.Helper()
 	name := ""
@@ -69,8 +68,8 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 		t.Errorf("saving a blank welcome message: status %d, stored message %q; want 200, \"Successfully removed the welcome message.\" and no stored message", w.Code, f.settings.Get().Welcome)
 	}
 
-	// A logo is stored regardless of the file name the browser sent, shown
-	// on the page, and served as an image that cannot run scripts.
+	// A logo is stored whatever its file name, and served as an image that
+	// cannot run scripts.
 	look = f.settings.Get().Look
 	w = f.sendMedia(session, media.Logo, []byte(testLogo))
 	body := w.Body.String()
@@ -106,8 +105,7 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 			t.Errorf("uploading an invalid file to the slot %q: status %d, body %s; want 400 and the message %q", test.slot, w.Code, w.Body, test.want)
 		}
 	}
-	// A form that is not an upload form gets an error message, not an empty
-	// response.
+	// A non-upload form gets an error message, not an empty response.
 	if w := f.request("POST", mediaPath, session, url.Values{"slot": {media.Logo}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `role="alert">Failed to read the upload. Try again.`) {
 		t.Errorf("posting a form without multipart encoding to %s: status %d, body %s; want 400 and the alert \"Failed to read the upload. Try again.\"", mediaPath, w.Code, w.Body)
 	}
@@ -115,9 +113,8 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 		t.Errorf("a rejected upload changed the stored media: %+v", now)
 	}
 
-	// The background has one form with one button. A file selected in it
-	// is stored and used whatever background choice is selected beside it,
-	// and the page then plays the video.
+	// The one background form stores and uses a selected file whatever the
+	// choice beside it, and the page plays the video.
 	video := append([]byte("\x1a\x45\xdf\xa3\x9fB\x82\x84webm"), make([]byte, 100)...)
 	w = f.sendBackground(session, "none", "#000000", video)
 	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, `<video src="/media/background-`) || !strings.Contains(body, "Successfully uploaded the background.") ||
@@ -125,8 +122,7 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 		t.Errorf("uploading a video as the background: status %d, %d buttons on the page (%d before the upload), background setting %q, body %s; want 200, a video element, \"Successfully uploaded the background.\", one more button on the page, and the background set to the file",
 			w.Code, strings.Count(body, "<button"), strings.Count(page, "<button"), f.settings.Get().Background, body)
 	}
-	// Without a file the same form saves the choice, and the stored file is
-	// kept.
+	// Without a file it saves the choice and keeps the stored file.
 	w = f.sendBackground(session, "none", "", nil)
 	if w.Code != http.StatusOK || f.settings.Get().Background != settings.BackgroundNone || !f.settings.Get().Media.Background.Video {
 		t.Errorf("saving the choice of no background without a file: status %d, background setting %q, stored file is a video: %v; want 200, the background set to none, and the stored video kept",
@@ -154,8 +150,7 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 		t.Errorf("uploading a file over the route's size limit: status %d; want 413 and \"exceeds the maximum size of 64 MB\"", w.Code)
 	}
 
-	// The background has three choices. The rejected uploads left the stored
-	// file selected.
+	// The rejected uploads left the stored file selected.
 	if now := f.settings.Get(); now.Background != settings.BackgroundMedia {
 		t.Errorf("the background choice after the rejected uploads is %q, want settings.BackgroundMedia", now.Background)
 	}
@@ -169,9 +164,8 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 			t.Errorf("posting the invalid background choice %q with the color %q: status %d, backdrop color %q; want 400 and the backdrop color still #3355AA", form[0], form[1], w.Code, f.settings.Get().Backdrop)
 		}
 	}
-	// The page's form is a multipart form, with or without a file. The same
-	// fields as a plain form are refused like any upload that cannot be
-	// read, and nothing is saved.
+	// The form is always multipart; the same fields as a plain form are
+	// refused as an unreadable upload, and nothing is saved.
 	w = f.request("POST", backgroundPath, session, url.Values{"background": {"color"}, "color": {"#112233"}})
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `role="alert">Failed to read the upload. Try again.`) || f.settings.Get().Backdrop != "#3355AA" {
 		t.Errorf("posting the background as a plain form: status %d, backdrop color %q, body %s; want 400, \"Failed to read the upload. Try again.\" and the backdrop color still #3355AA", w.Code, f.settings.Get().Backdrop, w.Body)
@@ -190,8 +184,7 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 	}
 }
 
-// The page shows a stored file's size in kilobytes below one megabyte, and
-// in megabytes from there on.
+// A stored file's size is in kilobytes below one megabyte, megabytes above.
 func TestAppearancePageFileSizeUnits(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

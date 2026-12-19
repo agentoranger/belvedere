@@ -2,11 +2,10 @@
 
 package admin
 
-// This test applies the time budget of internal/kiosk's test to the staff
-// pages that count and list visits, and to the two checks that the scheduler
-// runs every minute. The record is large enough to expose a query whose cost
-// grows with it. The check script runs this test separately, without the
-// race detector:
+// This test applies internal/kiosk's time budget to the staff pages that
+// count and list visits and to the scheduler's two per-minute checks, on a
+// record large enough to expose a cost that grows with it. The check script
+// runs it separately, without the race detector:
 //
 //	go test -tags budget -run HandlerTime ./internal/admin
 
@@ -28,10 +27,9 @@ import (
 // Not parallel: it measures time, and nothing else may run beside it.
 func TestHandlerTimeBudget(t *testing.T) {
 	const (
-		// The 99th percentile of 100 rounds is the second slowest round, as
-		// in the store's budget test. What the budget catches is a cost that
-		// grows with the record, which slows every round, so more rounds
-		// would only sample the builder's noise for longer.
+		// The 99th percentile of 100 rounds is the second slowest, as in the
+		// store's budget test. A cost growing with the record slows every
+		// round, so more rounds would only sample noise for longer.
 		rounds = 100
 		budget = 50 * time.Millisecond
 		record = 5000 // visits, over the last 250 days
@@ -45,9 +43,8 @@ func TestHandlerTimeBudget(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// The record is as the service leaves it: every visit of an earlier day
-	// was closed at the site's midnight, and only today's are open. This
-	// first close reads the whole record.
+	// As the service leaves it, only today's visits are open; this first
+	// close reads the whole record.
 	site, _ := f.settings.Get().Site("NYC")
 	midnight := site.Midnight(f.now)
 	if _, err := f.store.AutoClose(ctx, "NYC", midnight, f.now); err != nil {
@@ -82,10 +79,8 @@ func TestHandlerTimeBudget(t *testing.T) {
 	measure("GET /admin/", page(administrator, "/admin/"))
 	measure("GET /admin/visits", page(administrator, "/admin/visits"))
 
-	// A Host's lists are limited to the Host's sites. Two sites without a
-	// visit, beside the 5,000 visits of another site, are the case in which
-	// a list that is read from every site's visits never fills and reads
-	// them all.
+	// A Host of two empty sites beside another's 5,000 visits: a list read
+	// from every site's visits would never fill and read them all.
 	if err := f.settings.SaveSite(ctx, "LON", "", "Europe/London", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -94,11 +89,9 @@ func TestHandlerTimeBudget(t *testing.T) {
 	measure("GET /admin/ as a Host of 2 sites", page(quiet, "/admin/"))
 	measure("GET /admin/visits as a Host of 2 sites", page(quiet, "/admin/visits"))
 
-	// The Dashboard counts the day of every site, and the Expected Guests
-	// page lists the people of every site. Both are measured again with as
-	// many sites as an installation can have, each with people of its own
-	// and a guest expected today. A Host of all of them has the longest
-	// list of sites that a search can be limited to.
+	// The Dashboard and Expected Guests read every site, so measure them at
+	// the most sites, each with people and a guest expected today. A Host of
+	// all of them has the longest site list a search can be limited to.
 	const people = 20
 	for i := len(f.settings.Get().Sites); i < settings.MaxSites; i++ {
 		code := fmt.Sprintf("S%02d", i)
@@ -129,12 +122,10 @@ func TestHandlerTimeBudget(t *testing.T) {
 	measure("GET /admin/ as a Host of 50 sites", page(everywhere, "/admin/"))
 	measure("GET /admin/visits as a Host of 50 sites", page(everywhere, "/admin/visits"))
 
-	// A Host's row on the Users page offers every site. Each directory's
-	// sync may bring as many Hosts as its group may have members, and two
-	// directories that link nobody bring twice as many. The page is
-	// measured as the response to a row's change, which reads and shows it
-	// whole after the write, and with a search that matches more accounts
-	// than it lists.
+	// A Users row offers every site, and two unlinked directories may each
+	// bring a full group of Hosts. Measured as a row change's response,
+	// which reads the whole page after the write, and as a search matching
+	// more than it lists.
 	for _, source := range []string{store.SourceOIDC, store.SourceLDAP} {
 		listed := make(map[string]store.Listed, auth.MaxPeople)
 		for i := range auth.MaxPeople {
@@ -153,8 +144,7 @@ func TestHandlerTimeBudget(t *testing.T) {
 		}
 		return nil
 	})
-	// Each Host assigned to a site makes them one of its people, whom a
-	// tablet suggests and the Expected Guests page offers.
+	// A Host assigned to a site becomes one of its people.
 	accounts, err := f.store.Users(ctx, "", 0)
 	if err != nil {
 		t.Fatal(err)
@@ -165,8 +155,7 @@ func TestHandlerTimeBudget(t *testing.T) {
 		}
 	}
 	measure("GET /admin/expected with 2,000 Hosts", page(administrator, "/admin/expected"))
-	// With every Host assigned to every site, each site has 2,000 people,
-	// and the sites together 100,000.
+	// Every Host at every site: 2,000 people per site, 100,000 in all.
 	for _, u := range accounts {
 		if err := f.store.SetUserSites(ctx, u.ID, codes); err != nil {
 			t.Fatal(err)
@@ -174,8 +163,7 @@ func TestHandlerTimeBudget(t *testing.T) {
 	}
 	measure("GET /admin/expected, 50 sites per Host", page(administrator, "/admin/expected"))
 
-	// The visits were closed above, so each call is the check that runs
-	// every minute.
+	// Already closed above, so each call is the per-minute check.
 	measure("midnight auto-close", func() error {
 		_, err := f.store.AutoClose(ctx, "NYC", midnight, f.now)
 		return err

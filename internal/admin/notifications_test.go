@@ -18,8 +18,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// An Administrator configures email delivery and sends a test email to
-// verify it, through an SMTP server and through Microsoft 365.
+// Email delivery is configured and tested through SMTP and Microsoft 365.
 func TestNotificationsPageEmailDelivery(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -31,8 +30,7 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 		return w.Code, w.Body.String()
 	}
 
-	// Email is off until it is configured: the page offers the two delivery
-	// methods, and no test email.
+	// Off until configured: two methods offered, no test email.
 	page := f.request("GET", "/admin/notifications", session, nil).Body.String()
 	for _, want := range []string{"<h1>Notifications</h1>", `href="/admin/notifications"`, `<option value="">Disabled</option>`, `<option value="graph">Microsoft 365 (Microsoft Graph)</option>`,
 		`name="smtp_port" value=""`, "Email is disabled. Select a delivery method and save to send a test email.", "Exchange Online role <code>Application Mail.Send</code>, this mailbox only."} {
@@ -47,8 +45,7 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 		t.Errorf("sending a test email while email is disabled: status %d, body %s; want 400 and the alert \"Email is disabled. Select a delivery method and save.\"", code, body)
 	}
 
-	// Every field must be complete and valid, and a rejected form is
-	// returned as it was sent.
+	// Every field must be valid; a rejected form comes back as sent.
 	code, body := post("/admin/notifications", url.Values{"way": {"smtp"}, "from": {"nobody"}, "smtp_host": {"mail.example.com"}, "smtp_port": {"twenty-five"}})
 	if code != http.StatusBadRequest || !strings.Contains(body, `role="alert">From address is required`) || !strings.Contains(body, `name="from" value="nobody"`) ||
 		!strings.Contains(body, `<option value="smtp" selected>`) || f.mail.On() {
@@ -71,8 +68,7 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// An SMTP server that requires authentication, over STARTTLS, with a
-	// certificate issued by its own private CA.
+	// SMTP with authentication over STARTTLS, from a private CA.
 	server, err := smtptest.Start("127.0.0.1:0", smtptest.StartTLS)
 	if err != nil {
 		t.Fatal(err)
@@ -115,8 +111,7 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 		}
 	}
 
-	// A recipient rejected by the server fails only that message, and the
-	// log contains no email address.
+	// A rejected recipient fails only that message; no address is logged.
 	server.Refuse("sam@example.com", "550 5.1.1 User unknown")
 	code, body = post("/admin/notifications/test", url.Values{"to": {"sam@example.com"}})
 	if code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Failed to send the test email: the SMTP server rejected the recipient. Server response: 550 5.1.1 User unknown`) {
@@ -129,9 +124,8 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 		!strings.Contains(logs, `"notifications":"test message"`) {
 		t.Errorf("the log must contain \"the message was refused (550)\" and \"notifications\":\"test message\", and neither the recipient's address nor the SMTP password: %s", logs)
 	}
-	// The mail server's own response line can name a person, so it is shown
-	// on the page and stays out of the log, whose "refused" field holds only
-	// the service's own messages.
+	// The server's response line can name a person, so it is shown but not
+	// logged; "refused" holds only the service's own messages.
 	if logs := f.logs.String(); strings.Contains(logs, "User unknown") {
 		t.Errorf("the log contains the SMTP server's response \"User unknown\", which the page alone shows: %s", logs)
 	}
@@ -141,9 +135,8 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 		t.Errorf("sending a test email to an SMTP server that is down: status %d, body %s; want 502 and the alert \"Failed to send the test email: the SMTP server did not respond.\"", code, body)
 	}
 
-	// Without encryption the page shows a warning for as long as the
-	// setting is in effect, and rejects SMTP authentication.
-	// The log of each save records whether SMTP is used without encryption.
+	// Unencrypted SMTP shows a warning while in effect and refuses
+	// authentication; each save's log records whether it is unencrypted.
 	if logs := f.logs.String(); strings.Contains(logs, `"plain_smtp":true`) || !strings.Contains(logs, `"plain_smtp":false`) {
 		t.Errorf("the log of the saves with encryption must contain \"plain_smtp\":false and not \"plain_smtp\":true: %s", logs)
 	}
@@ -160,8 +153,7 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 		t.Errorf("saving an SMTP user name without encryption: status %d, body %s; want 400 and \"SMTP: Authentication requires encryption.\"", code, body)
 	}
 
-	// Through Microsoft 365: sent as the one mailbox that the registration
-	// has access to.
+	// Through Microsoft 365, as the one mailbox the registration may use.
 	f.provider.Mailboxes = map[string]bool{"visitors@example.com": true}
 	if code, body := post("/admin/notifications", url.Values{"way": {"graph"}, "from": {"visitors@example.com"}}); code != http.StatusOK || !strings.Contains(body, `<option value="graph" selected>`) {
 		t.Fatalf("selecting Microsoft 365 delivery: status %d, body %s; want 200 and the graph option selected", code, body)
@@ -190,9 +182,8 @@ func TestGraphEmailRequiresAppRegistration(t *testing.T) {
 	}
 }
 
-// When a registration holds the Microsoft Graph permission to send as every
-// mailbox (Mail.Send), the page shows what that permission covers and marks
-// it for removal, because email here uses the Exchange Online role instead.
+// Graph's Mail.Send covers every mailbox, so the page shows that and marks
+// it for removal: email here uses the Exchange Online role instead.
 func TestMailSendPermissionIsMarkedForRemoval(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

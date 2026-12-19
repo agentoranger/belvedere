@@ -112,10 +112,9 @@ func BenchmarkUsers(b *testing.B) {
 	}
 }
 
-// A site's people are the people of its directory groups and its Hosts. The
-// 2,000 Hosts are assigned one site each, and NYC has 1,000 people of its
-// own: its tablet suggests names from both, and the Expected Guests page
-// searches them for a Host.
+// A site's people: the 2,000 Hosts have one site each, and NYC has 1,000
+// group people too. Its tablet suggests from both, and the Expected Guests
+// page searches them for a Host.
 func BenchmarkPeople(b *testing.B) {
 	f := hosted(b)
 	logEnv(b, f.Store)

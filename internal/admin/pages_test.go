@@ -23,9 +23,8 @@ import (
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
-// patientWriter is a response writer whose connection deadlines can be set,
-// as those of a real connection can. It records the deadlines a handler
-// sets. A plain recorder cannot have any.
+// patientWriter is a recorder whose connection deadlines can be set, as a
+// plain recorder's cannot, and records those a handler sets.
 type patientWriter struct {
 	*httptest.ResponseRecorder
 	read, write time.Time
@@ -41,8 +40,7 @@ func (w *patientWriter) SetWriteDeadline(until time.Time) error {
 	return nil
 }
 
-// patiently sends one request as request does, to a writer that records the
-// deadlines the route sets for its connection.
+// patiently is request, to a patientWriter.
 func (f *fixture) patiently(method, target string, session map[string]string, form url.Values) *patientWriter {
 	f.t.Helper()
 	r := httptest.NewRequest(method, origin+target, strings.NewReader(form.Encode()))
@@ -58,8 +56,7 @@ func (f *fixture) patiently(method, target string, session map[string]string, fo
 	return w
 }
 
-// extended reports whether both deadlines of a response that was requested
-// at began are five minutes after the request.
+// extended reports whether both deadlines are five minutes after began.
 func (w *patientWriter) extended(began time.Time) bool {
 	for _, until := range []time.Time{w.read, w.write} {
 		if until.Before(began.Add(patient)) || until.After(time.Now().Add(patient)) {
@@ -69,9 +66,8 @@ func (w *patientWriter) extended(began time.Time) bool {
 	return true
 }
 
-// A route that transfers a file, or waits for another server, gets five
-// minutes for its request and its response. Every other route keeps the
-// server's short deadlines.
+// A route that transfers a file or waits for another server gets five
+// minutes each way; every other route keeps the server's short deadlines.
 func TestSlowRoutesExtendDeadlines(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -84,8 +80,7 @@ func TestSlowRoutesExtendDeadlines(t *testing.T) {
 		{"POST", "/admin/auditing/list", http.StatusBadRequest},
 		{"POST", "/admin/backup/run", http.StatusOK},
 		{"GET", "/admin/backup/download", http.StatusOK},
-		// The three uploads are sent without a file: the deadlines are for
-		// reading the upload, so the route sets them before it reads.
+		// Uploads without a file: the deadlines must be set before reading.
 		{"POST", restorePath, http.StatusBadRequest},
 		{"POST", mediaPath, http.StatusBadRequest},
 		{"POST", backgroundPath, http.StatusBadRequest},
@@ -103,8 +98,8 @@ func TestSlowRoutesExtendDeadlines(t *testing.T) {
 	if w := f.patiently("GET", "/admin/visits", session, nil); w.Code != http.StatusOK || !w.read.IsZero() || !w.write.IsZero() {
 		t.Errorf("GET /admin/visits: status %d, read deadline %v, write deadline %v; want 200 and no deadline set by the route", w.Code, w.read, w.write)
 	}
-	// A connection whose deadlines cannot be set keeps the short ones, which
-	// would cut the transfer off without a trace. The log line says so.
+	// Short deadlines that cannot be extended would cut a transfer off
+	// silently, so the log line says so.
 	const unset = `"deadline_error":"`
 	if strings.Contains(f.logs.String(), unset) {
 		t.Errorf("the log reports deadlines that could not be set, on connections that accept them: %s", f.logs)
@@ -122,8 +117,7 @@ func TestSlowRoutesExtendDeadlines(t *testing.T) {
 	}
 }
 
-// A rejected NDA text and a rejected heading are returned to their fields,
-// so that an Administrator corrects them instead of typing them again.
+// A rejected NDA text and heading come back in their fields for correction.
 func TestNDAPageReturnsRejectedInput(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -137,16 +131,14 @@ func TestNDAPageReturnsRejectedInput(t *testing.T) {
 	if body := w.Body.String(); w.Code != http.StatusBadRequest || !strings.Contains(body, `name="heading" value="`+long+`"`) {
 		t.Errorf("saving a heading of 81 characters: status %d, body %s; want 400 and the heading in its field", w.Code, body)
 	}
-	// A page that is only opened shows an empty text area and the saved
-	// heading.
+	// Opened fresh: an empty text area and the saved heading.
 	page := f.request("GET", "/admin/nda", session, nil).Body.String()
 	if !strings.Contains(page, `required></textarea>`) || !strings.Contains(page, `name="heading" value="Our confidentiality agreement"`) {
 		t.Errorf("GET /admin/nda after the rejected forms: want an empty text area and the default heading; body %s", page)
 	}
 }
 
-// The oldest chain head an Administrator can have recorded is the first
-// event, whose sequence number is 1.
+// The oldest recordable chain head is the first event, sequence number 1.
 func TestVerifyAcceptsRecordedHeadOfFirstEvent(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -166,8 +158,8 @@ func TestVerifyAcceptsRecordedHeadOfFirstEvent(t *testing.T) {
 	}
 }
 
-// The Visits page lists 500 visits. Only when more match does it say that
-// the list is cut, and the export still holds them all.
+// The Visits page lists 500 visits and says so only when more match; the
+// export holds them all.
 func TestVisitsPageListsAtMost500(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -199,7 +191,7 @@ func TestVisitsPageListsAtMost500(t *testing.T) {
 	if listed != shown || !cut {
 		t.Errorf("the Visits page with %d visits: %d listed, the note that the list is cut shown = %v; want %d listed and the note", shown+1, listed, cut, shown)
 	}
-	// The newest visit is listed, and the oldest is the one left out.
+	// The oldest is the one left out.
 	page := f.request("GET", "/admin/visits", session, nil).Body.String()
 	if !strings.Contains(page, storetest.VisitID(shown+1)) || strings.Contains(page, storetest.VisitID(1)) {
 		t.Errorf("the Visits page with %d visits: want the newest visit listed and the oldest left out", shown+1)
@@ -209,9 +201,8 @@ func TestVisitsPageListsAtMost500(t *testing.T) {
 	}
 }
 
-// unreadable is a store that cannot list the users, and with failing set
-// cannot read a session for a page's own refresh either, as when the
-// database itself is what failed.
+// unreadable is a store that cannot list users and, with failing set, cannot
+// read a session for a refresh either, as when the database failed.
 type unreadable struct {
 	Store
 	failing bool
@@ -228,9 +219,8 @@ func (u unreadable) Watching(ctx context.Context, id string, now time.Time) (sto
 	return u.Store.Watching(ctx, id, now)
 }
 
-// The page of an internal error keeps the staff layout for a user who is
-// signed in. The layout of the sign-in page would read as having been
-// signed out, while the session is intact.
+// An internal error keeps the staff layout for a signed-in user; the sign-in
+// layout would read as a sign-out while the session is intact.
 func TestInternalErrorKeepsTheStaffLayout(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -255,8 +245,7 @@ func TestInternalErrorKeepsTheStaffLayout(t *testing.T) {
 	if !strings.Contains(f.logs.String(), `"error":"the list of users cannot be read"`) {
 		t.Errorf("the log does not contain the error that the page reports: %s", f.logs)
 	}
-	// A page's own refresh that ends in the error page is not activity: it
-	// does not keep an idle session alive.
+	// A refresh ending in the error page does not keep an idle session alive.
 	f.now = f.now.Add(store.SessionIdle - time.Minute)
 	if w := f.request("GET", "/admin/users", session, nil, func(r *http.Request) { r.Header.Set("Sec-Fetch-Dest", "empty") }); w.Code != http.StatusInternalServerError {
 		t.Fatalf("a page's own refresh of /admin/users shortly before the session is idle too long: status %d, want 500", w.Code)
@@ -266,16 +255,15 @@ func TestInternalErrorKeepsTheStaffLayout(t *testing.T) {
 		t.Errorf("GET /admin/users after the session was idle too long: status %d, Location %q; want 303 to /admin/login, as an error page must not renew a session", w.Code, w.Header().Get("Location"))
 	}
 
-	// The error page asks the database for nothing, so it keeps the staff
-	// layout when the session cannot be read a second time, as when the
-	// database itself is what failed.
+	// The error page asks the database nothing, so it keeps the layout when
+	// the session cannot be read a second time.
 	session = f.as("boss")
 	f.admin.store = unreadable{Store: f.store, failing: true}
 	if page := f.request("GET", "/admin/users", session, nil).Body.String(); !strings.Contains(page, text) || !strings.Contains(page, `<body class="app">`) {
 		t.Errorf("the error page while neither the users nor the session can be read: %s; want %q in the staff layout", page, text)
 	}
-	// A page has no user when the request's own read of the session fails,
-	// and on the routes where nobody is signed in.
+	// No user when the request's own session read fails, or when nobody is
+	// signed in.
 	refresh := f.request("GET", "/admin/users", session, nil, func(r *http.Request) { r.Header.Set("Sec-Fetch-Dest", "empty") })
 	nobody := httptest.NewRecorder()
 	f.admin.fail(nobody, httptest.NewRequest("GET", origin+"/admin/login", nil), store.User{}, errors.New("an internal error"))
@@ -286,14 +274,11 @@ func TestInternalErrorKeepsTheStaffLayout(t *testing.T) {
 	}
 }
 
-// The layout writes both notice slots on every page, the alert slot first,
-// and puts the result of an action in the one its status calls for: the
-// status slot below 400, the alert slot from 400. The notice that visit
-// data is stored only on the server is the one notice without a link in
-// the notice area, after any alerts, and the Verify page reports inside the
-// page. scripts/lab/driver judges every staff action, that notice and the
-// report by this markup, with these patterns, and not by their words, so a
-// change to the markup fails this test rather than the end-to-end run.
+// Every page has both notice slots, alert first; a result goes in the status
+// slot below 400 and the alert slot from 400. The server-only storage notice
+// is the one unlinked notice, after any alerts; Verify reports in the page.
+// scripts/lab/driver judges by this markup, not by words, so a markup change
+// fails here rather than in the end-to-end run.
 func TestLayoutMarksResultsAsTheLabDriverReadsThem(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -329,10 +314,9 @@ func TestLayoutMarksResultsAsTheLabDriverReadsThem(t *testing.T) {
 	}
 }
 
-// A stored CA certificate that has expired cannot be used, and the
-// connection it was stored for fails with a certificate error. Each of the
-// three pages that hold a CA certificate says so in place of its list of
-// trusted certificates: an empty list would suggest a fault of the server.
+// An expired stored CA certificate fails its connection. Each of the three
+// pages holding one says so in place of its trusted list, since an empty
+// list would suggest a server fault.
 func TestPagesSayThatAStoredCACertificateHasExpired(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -366,9 +350,8 @@ func TestPagesSayThatAStoredCACertificateHasExpired(t *testing.T) {
 	}
 }
 
-// An agreement's text may hold line feeds, tabs and every character that a
-// reader can see. A published version cannot be taken back, so a character
-// that nobody can see is refused, and the notice says on which line it is.
+// A published version cannot be taken back, so an invisible character is
+// refused with its line number; line feeds, tabs and visible ones pass.
 func TestPublishNDARefusesACharacterThatCannotBeSeen(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -397,9 +380,8 @@ func TestPublishNDARefusesACharacterThatCannotBeSeen(t *testing.T) {
 		t.Fatalf("NDA versions after the refused texts: %d, error %v; want the 1 of the fixture", len(list), err)
 	}
 
-	// Tabs, typographic quotes and dashes, a non-breaking space, accented
-	// and other letters and a pictograph are published as they were
-	// written.
+	// Tabs, typographic quotes and dashes, a no-break space, accented and
+	// other letters and a pictograph are published as written.
 	const written = "1.\tThe \u201cRecipient\u201d \u2014 that is you \u2014 keeps it confidential.\n\n" +
 		"2.\tDamages of 10\u00a0000\u00a0\u20ac apply; see the caf\u00e9 notice, \u5951\u7d04, \U0001F512."
 	w := f.request("POST", "/admin/nda", session, url.Values{"text": {strings.ReplaceAll(written, "\n", "\r\n")}})
@@ -409,9 +391,8 @@ func TestPublishNDARefusesACharacterThatCannotBeSeen(t *testing.T) {
 	}
 }
 
-// A form that the service's own validation rejects says why in the log, on
-// every page: the "refused" field of the request's log line is the notice
-// that the page shows.
+// On every page, a rejected form's log line has the shown notice in its
+// "refused" field.
 func TestRejectedFormNamesItsReasonInTheLog(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -460,8 +441,8 @@ func TestRejectedFormNamesItsReasonInTheLog(t *testing.T) {
 		{"a site that has a registered kiosk", "POST", "/admin/sites/NYC/remove", nil, 409},
 		{"a busy timeout of 61 seconds", "POST", "/admin/database", url.Values{"synchronous": {"FULL"}, "cache": {"2"}, "busy": {"61"}, "checkpoint": {"1000"}}, 400},
 		{"a certificate form without an upload", "POST", certificatePath, url.Values{}, 400},
-		// What a form asks for can be gone, or under way, by the time it is
-		// submitted. These refusals are logged like a rejected field.
+		// What a form asks for can be gone or under way when submitted;
+		// these refusals are logged the same way.
 		{"the row of a site that does not exist", "POST", "/admin/sites", url.Values{"code": {"LAX"}, "zone": {"America/Los_Angeles"}}, 404},
 		{"the removal of a site that does not exist", "POST", "/admin/sites/LAX/remove", nil, 404},
 		{"the revocation of a kiosk that does not exist", "POST", "/admin/kiosks/999/revoke", nil, 404},
@@ -473,7 +454,7 @@ func TestRejectedFormNamesItsReasonInTheLog(t *testing.T) {
 		return func() *httptest.ResponseRecorder { return f.request("POST", target, session, form) }
 	}
 	f.checkIn(1, "Jane Doe", "Acme", start)
-	// The same answer that logs a refusal logs none for what was done.
+	// What was done logs no refusal.
 	mark := f.logs.Len()
 	if w := post("/admin/visits/"+storetest.VisitID(1)+"/checkout", nil)(); w.Code != http.StatusOK || strings.Contains(f.logs.String()[mark:], `"refused"`) {
 		t.Fatalf("checking out an open visit: status %d, want 200 and no \"refused\" field in the log: %s", w.Code, f.logs.String()[mark:])
@@ -498,8 +479,7 @@ func TestRejectedFormNamesItsReasonInTheLog(t *testing.T) {
 	if code := <-done; code != http.StatusOK {
 		t.Fatalf("the backup that was in progress: status %d, want 200", code)
 	}
-	// An upload that is refused is logged the same way, whatever status
-	// code the page answers with.
+	// A refused upload is logged the same way, whatever its status.
 	refused("a logo that is no picture", 400, func() *httptest.ResponseRecorder { return f.sendMedia(session, media.Logo, []byte("no picture")) })
 	refused("a restore from a file that is no database", 422, func() *httptest.ResponseRecorder {
 		return f.upload(session, host, bytes.Repeat([]byte("no database "), 500))
@@ -508,8 +488,7 @@ func TestRejectedFormNamesItsReasonInTheLog(t *testing.T) {
 		return f.upload(session, host, make([]byte, 2<<20))
 	})
 
-	// The export answers with a message page, and its reason is logged the
-	// same way.
+	// So is the export's message page.
 	before := f.logs.Len()
 	w := f.request("GET", "/admin/export.csv?from=yesterday", session, nil)
 	if logged := f.logs.String()[before:]; w.Code != http.StatusBadRequest || !strings.Contains(logged, `"refused":"Invalid search: `) {

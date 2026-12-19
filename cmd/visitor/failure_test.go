@@ -17,9 +17,8 @@ import (
 	"github.com/agentoranger/belvedere/internal/storetest"
 )
 
-// A startup that cannot create the first account stops with the error. It
-// must not go on to serve an installation that nobody can sign in to, and
-// it must not log that the account was created.
+// A startup that cannot create the first account stops with the error
+// rather than serve an installation nobody can sign in to.
 func TestFirstUserFailsWhenTheAccountCannotBeStored(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -45,7 +44,6 @@ func TestFirstUserFailsWhenTheAccountCannotBeStored(t *testing.T) {
 	if strings.Contains(logs.String(), "the first account was created") {
 		t.Errorf("the log of the failed startup says that the first account was created: %s", logs)
 	}
-	// The next startup, with a database that works, creates the account.
 	if err := firstUser(ctx, logger, root, db, passwords); err != nil {
 		t.Fatalf("firstUser once the database works: %v", err)
 	}
@@ -54,10 +52,8 @@ func TestFirstUserFailsWhenTheAccountCannotBeStored(t *testing.T) {
 	}
 }
 
-// A startup that cannot read whether there are users, or cannot reset the
-// first account, stops with the error and changes nothing: no account is
-// created, and the reset file stays for the next startup. A startup that
-// finds users and no reset file writes nothing.
+// A startup that cannot read the users or reset the first account stops
+// with the error and changes nothing; the reset file stays for next time.
 func TestFirstUserStopsWhenItCannotReadOrReset(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -100,21 +96,17 @@ func TestFirstUserStopsWhenItCannotReadOrReset(t *testing.T) {
 	}
 }
 
-// A database that fails while the service starts: the start logs what it
-// could not record and serves, or stops with the error where serving would
-// show a record, settings or notifications that are not what they are.
+// A database failing at startup is logged and served through, unless
+// serving would show a wrong record, settings or notifications.
 func TestRunWithFailingDatabase(t *testing.T) {
 	t.Parallel()
 	broken := errors.New("disk I/O error")
-	// faulty returns the wiring of a service in its own folder, whose
-	// database is opened through a driver that fails what the test chooses.
 	faulty := func(t *testing.T) (wiring, *storetest.Faults) {
 		p := wired(t.TempDir())
 		open, faults := storetest.Faulty(t, store.OpenWith)
 		p.open = open
 		return p, faults
 	}
-	// replacing stages a reset, so that the next start applies it.
 	replacing := func(t *testing.T, p wiring) {
 		db, err := store.Open(t.Context(), filepath.Join(p.data, "visitor.db"))
 		if err != nil {
@@ -146,16 +138,16 @@ func TestRunWithFailingDatabase(t *testing.T) {
 		prepare func(*testing.T, wiring, *storetest.Faults, context.CancelFunc)
 		want    string
 	}{
-		// A stop that comes while the record is verified ends the start.
+		// A stop during verification ends the start.
 		{"verify", func(_ *testing.T, _ wiring, faults *storetest.Faults, cancel context.CancelFunc) {
 			faults.After("row_hash FROM event ORDER BY seq", cancel)
 		}, "verify: "},
 		{"settings", func(_ *testing.T, _ wiring, faults *storetest.Faults, _ context.CancelFunc) {
 			faults.Fail("SELECT code, name, zone, desk_mail FROM site", 0, broken)
 		}, "settings: sites: disk I/O error"},
-		// After a replacement, the visitor log and the notifications start at
-		// the end of the new record. A start that cannot make them would
-		// write and send what the replacement brought.
+		// After a replacement, the visitor log and the notifications must
+		// skip to the new record's end, or they would write and send what
+		// the replacement brought.
 		{"auditing", func(t *testing.T, p wiring, faults *storetest.Faults, _ context.CancelFunc) {
 			replacing(t, p)
 			faults.Fail("SELECT EXISTS (SELECT 1 FROM setting WHERE key IN", 0, broken)
@@ -181,9 +173,8 @@ func TestRunWithFailingDatabase(t *testing.T) {
 	}
 }
 
-// A save of the Notifications page wakes the delivery of the notifications
-// at once: what it changed is not left to the next run of the jobs, a
-// minute later.
+// A save of the Notifications page wakes delivery at once, not at the next
+// run of the jobs a minute later.
 func TestRunWakesDeliveryWhenSaved(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -193,7 +184,7 @@ func TestRunWakesDeliveryWhenSaved(t *testing.T) {
 	p.open = open
 	// Every delivery begins by forgetting old check-ins.
 	deliveries := faults.Count("DELETE FROM visit_person WHERE at <")
-	// An Administrator who has set a password of their own.
+	// An Administrator with a password of their own, so sign-in succeeds.
 	const password = "a password of its own"
 	db, err := store.Open(ctx, filepath.Join(dir, "visitor.db"))
 	if err != nil {
@@ -216,7 +207,6 @@ func TestRunWakesDeliveryWhenSaved(t *testing.T) {
 
 	running := serve(t, p, nil)
 	defer running.stop()
-	// waited waits until there have been more deliveries than before.
 	waited := func(before int) bool {
 		for range 500 {
 			if deliveries() > before {
@@ -226,7 +216,7 @@ func TestRunWakesDeliveryWhenSaved(t *testing.T) {
 		}
 		return false
 	}
-	// The scheduler's first run of the jobs ends with a delivery.
+	// The jobs' first run ends with a delivery.
 	if !waited(0) {
 		t.Fatal("the first run of the jobs did not deliver the notifications within 10 seconds")
 	}

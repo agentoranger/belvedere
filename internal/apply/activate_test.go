@@ -19,11 +19,9 @@ func (b *box) save(web system.Web) {
 	}
 }
 
-// A change that refuses a handshake the browser may depend on stays in
-// force only once a browser confirms it, over a connection made after the
-// restart. Without a confirmation, the first run after the deadline goes
-// back, and a request of another kind does not try the change again; saving
-// the same choices again does.
+// Without a confirmation over a new connection, the first run after the
+// deadline goes back; a request of another kind does not try the change
+// again, and saving the same choices again does.
 func TestNarrowingChangeIsKeptOnlyOnceConfirmed(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
@@ -202,8 +200,7 @@ func TestFIPSModeIsProvenInForce(t *testing.T) {
 }
 
 // Deleting the request file is the way back from choices that shut every
-// browser out, so the defaults wait for no confirmation, also while a
-// change waits for one.
+// browser out, so the defaults wait for no confirmation.
 func TestRemovedRequestRestoresDefaultsWithoutConfirmation(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
@@ -278,9 +275,8 @@ func TestStatusReportsCertificateWithinItsWarning(t *testing.T) {
 	}
 }
 
-// An installation upgraded from a release that did not keep the choices in
-// force takes the request's, so the first change after the upgrade compares
-// with what it runs.
+// State without the choices in force takes the request's, so the first
+// change after the upgrade compares with what it runs.
 func TestUpgradeTakesTheRequestAsTheChoicesInForce(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
@@ -297,10 +293,9 @@ func TestUpgradeTakesTheRequestAsTheChoicesInForce(t *testing.T) {
 	}
 }
 
-// Only choices that the root job answered without a problem, with a
-// configuration generated here, are taken as the choices in force. For any
-// other, the defaults are, so choices narrower than the defaults wait for
-// a confirmation.
+// Only choices answered without a problem, with a configuration generated
+// here, are taken as in force; otherwise the defaults are, so narrower
+// choices wait for a confirmation.
 func TestUpgradeTakesOnlyAnsweredChoices(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {

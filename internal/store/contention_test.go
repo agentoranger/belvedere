@@ -2,21 +2,18 @@
 
 package store
 
-// The contention suite runs the store as the service does when many clients
-// use it at once: tablets that check guests in and out, staff pages that
-// read, and the long jobs (the export, Verify, a directory sync, a purge
-// that has work, a snapshot) beside the tablets. It measures what each
-// client waits, from the moment it submitted its request, and what the two
-// connection pools did. It reports and checks correctness; it sets no time
-// budget, because its numbers depend on the machine and on the settings
-// under study. It never runs in the check:
+// The contention suite runs many clients at once: tablets checking guests in
+// and out, staff pages, and the long jobs (export, Verify, a directory sync,
+// a purge with work, a snapshot). It measures each client's wait from
+// submission and what the two pools did, and checks correctness. It sets no
+// time budget, since its numbers depend on the machine and the settings
+// under study, and never runs in the check:
 //
 //	TMPDIR=/var/tmp go test -tags contention -run Contention -v ./internal/store
 //
-// BELVEDERE_READERS sets the most connections of the read pool (database/sql
-// allows any number by default), BELVEDERE_CACHE_MB the page cache of each
-// connection, through the database.json that the service reads beside its
-// database, and BELVEDERE_BENCH_VISITS the size of the fixture.
+// BELVEDERE_READERS caps the read pool (database/sql's default is no cap),
+// BELVEDERE_CACHE_MB sets each connection's page cache through database.json,
+// and BELVEDERE_BENCH_VISITS the fixture's size.
 
 import (
 	"context"
@@ -49,11 +46,11 @@ type client struct {
 	name string
 	// rounds is the number of requests it makes.
 	rounds int
-	// every is the interval at which it submits a request; zero submits the
-	// next one as soon as the last one is answered.
+	// every is the interval between submissions; zero submits the next one
+	// as soon as the last is answered.
 	every time.Duration
-	// offset delays a scheduled client's first request, so that clients
-	// with the same interval can be spread over it.
+	// offset delays a scheduled client's first request, to spread clients
+	// with the same interval.
 	offset time.Duration
 	// run makes request i.
 	run func(ctx context.Context, i int) error
@@ -264,12 +261,10 @@ func staffClients(f scaledStore, n, rounds int, every time.Duration) []client {
 	return clients
 }
 
-// healthClients returns n tablets' polls of the health route, which reads
-// the NDA id and then begins and rolls back a transaction on the write
-// connection, as the route does. Spread, the polls are spaced evenly over
-// the interval, as tablets that loaded their pages at different moments
-// poll; otherwise every tablet polls at the same moment, as tablets that
-// all loaded their pages together do.
+// healthClients returns n tablets' polls of the health route: the NDA id,
+// then a rolled-back write transaction. Spread, the polls are spaced evenly
+// over the interval (pages loaded at different moments); otherwise all poll
+// at once (pages loaded together).
 func healthClients(f scaledStore, n, rounds int, every time.Duration, spread bool) []client {
 	var clients []client
 	for i := range n {
@@ -352,10 +347,8 @@ func runScenario(t *testing.T, name string, f scaledStore, readers, cacheMB int,
 			<-gate
 			start := time.Now()
 			for i := range c.rounds {
-				// A request is submitted at its time in the schedule, or at
-				// once by a client without one. Its latency counts from then,
-				// so that a client held up by a slow request also counts the
-				// time its next requests waited to be made.
+				// Latency counts from the scheduled time, so a client held
+				// up by a slow request also counts its next requests' delay.
 				submitted := time.Now()
 				if c.every > 0 {
 					submitted = start.Add(c.offset + time.Duration(i)*c.every)
@@ -405,9 +398,8 @@ func runScenario(t *testing.T, name string, f scaledStore, readers, cacheMB int,
 		r.CheckOuts += int(tb.outs.Load())
 	}
 
-	// The completion checks: every request that the tablets were answered
-	// for is in the record, each checked-out guest is gone from the open
-	// visits, and the record verifies.
+	// Every answered request is in the record, checked-out guests are not
+	// open, and the record verifies.
 	ctx := t.Context()
 	var written int
 	if err := f.Store.read.QueryRowContext(ctx, "SELECT COUNT(*) FROM event WHERE type = 'check_in' AND visit_id >= ?", newVisitID(1_000_000)).Scan(&written); err != nil {
@@ -555,12 +547,11 @@ func TestContention(t *testing.T) {
 		})
 	}
 
-	// The health route's write probe beside guests and the two jobs that
-	// hold the write connection longest. A hundred tablets poll every
-	// second, thirty times as often as the page does, spread over the second
-	// or all at once; the scenario without polls is the guests' baseline.
-	// Compare the tablets' percentiles across the three, and read a health
-	// check's wait against the five seconds the update run allows it.
+	// The health route's write probe beside guests and the two jobs that hold
+	// the write connection longest. A hundred tablets poll every second (30
+	// times the page's rate), spread or at once; "none" is the baseline.
+	// Read a health check's wait against the five seconds the update run
+	// allows it.
 	for _, polls := range []string{"none", "spread", "burst"} {
 		scenario("health polls, "+polls, func(f scaledStore) ([]*simTablet, []client) {
 			tablets, clients := tabletClients(f, 4, 100, 50*time.Millisecond)

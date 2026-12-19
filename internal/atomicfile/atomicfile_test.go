@@ -26,8 +26,7 @@ func TestWriteReplacesWholeFile(t *testing.T) {
 			t.Errorf("after writing %q the file contains %q, read error %v", body, got, err)
 		}
 	}
-	// No temporary file remains, and only the service account can access
-	// the file.
+	// No temporary file remains.
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 1 {
 		t.Errorf("the folder contains %d entries, want 1 (read error %v)", len(entries), err)
@@ -51,7 +50,6 @@ func TestWriteFailsForMissingFolderAndOutsideRoot(t *testing.T) {
 	if err := Write(root, "missing/settings.json", []byte("x")); err == nil {
 		t.Error("Write into a missing folder returned no error")
 	}
-	// The os.Root itself rejects a name that leads outside the root.
 	if err := Write(root, "../outside.json", []byte("x")); err == nil {
 		t.Error("Write to a path outside the root returned no error")
 	}
@@ -60,9 +58,7 @@ func TestWriteFailsForMissingFolderAndOutsideRoot(t *testing.T) {
 	}
 }
 
-// A value written as JSON is read back whole. A file that does not exist is
-// not an error, and reads as nothing found: settings that were never saved.
-// A file that cannot be read, or that is not the JSON of the value, is one.
+// A missing file is not an error; an unreadable or malformed one is.
 func TestJSONIsReadBackAndMissingFileIsNoError(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -106,8 +102,7 @@ func TestJSONIsReadBackAndMissingFileIsNoError(t *testing.T) {
 	}
 }
 
-// A secret is stored as one line. A file that holds none reads as the empty
-// text, whether it is missing or cannot be read.
+// A missing or unreadable secret file reads as "".
 func TestSecretIsOneLineOfAtMost1024Bytes(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

@@ -38,9 +38,8 @@ const (
 	pat    = "pat@example.com"
 )
 
-// fixture is the service over a database with two sites (one with a front
-// desk address), a mail server that accepts every message, and a tenant
-// with Teams.
+// fixture is the service over two sites (one with a front desk address), a
+// mail server that accepts everything, and a tenant with Teams.
 type fixture struct {
 	t       *testing.T
 	store   *store.Store
@@ -51,9 +50,7 @@ type fixture struct {
 	server  *smtptest.Server
 	alerts  *web.Alerts
 	service *Service
-	// options is the complete set of options the service was made with,
-	// and mailing the options of the email service. dir is the data
-	// directory.
+	// options and mailing are what the service and email were made with.
 	options Options
 	mailing email.Options
 	dir     string
@@ -133,8 +130,7 @@ func setup(t *testing.T) *fixture {
 	return f
 }
 
-// email turns email on, through the fixture's server, with the given
-// alerts address, which may be empty.
+// email turns email on through the fixture's server; alerts may be empty.
 func (f *fixture) email(alerts string) {
 	f.t.Helper()
 	err := f.mail.Save(email.Settings{Way: email.SMTP, From: sender, Host: f.server.Host(), Port: f.server.Port(), Security: email.StartTLS,
@@ -144,8 +140,8 @@ func (f *fixture) email(alerts string) {
 	}
 }
 
-// restart starts the service again, as a new process does: with no alert
-// raised, over the same record and the same data directory.
+// restart starts the service again as a new process does: no alert raised,
+// same record and data directory.
 func (f *fixture) restart() {
 	f.t.Helper()
 	var err error
@@ -172,8 +168,7 @@ func (f *fixture) deliver() {
 	}
 }
 
-// arrive checks in a guest at a site to visit a host, with or without an
-// expected guest entry.
+// arrive checks in a guest, with or without an expected guest entry.
 func (f *fixture) arrive(site, guest, host, expected string) string {
 	f.t.Helper()
 	f.visits++
@@ -185,8 +180,7 @@ func (f *fixture) arrive(site, guest, host, expected string) string {
 	return id
 }
 
-// expect enters an expected guest, for a selected person or for a name
-// only.
+// expect enters an expected guest for a selected person or a name only.
 func (f *fixture) expect(guest string, person store.Person) store.Expected {
 	f.t.Helper()
 	e, err := f.store.Expect(f.t.Context(), store.Expected{Site: "NYC", Day: "2026-12-11", Name: guest, Company: "Acme Tooling",
@@ -218,13 +212,11 @@ func (f *fixture) took(seen *int) []letter {
 	return list
 }
 
-// has reports whether text contains every one of the given strings.
 func has(text string, words ...string) bool {
 	return !slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(text, word) })
 }
 
-// The person a Host selected is notified once when the guest is scheduled
-// and once when the guest arrives, and the log names neither of them.
+// Once each, and the log names neither person.
 func TestSelectedHostNotifiedWhenScheduledAndOnArrival(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -280,9 +272,7 @@ func TestSelectedHostNotifiedWhenScheduledAndOnArrival(t *testing.T) {
 	}
 }
 
-// An unexpected guest's arrival is notified to the one person at the site
-// whose name matches the name the guest entered, otherwise to the site's
-// front desk, otherwise to nobody.
+// Only a unique name match at the site counts; with no desk, nobody is told.
 func TestUnexpectedGuestArrivalNotifiesNameMatchOrFrontDesk(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -307,8 +297,7 @@ func TestUnexpectedGuestArrivalNotifiesNameMatchOrFrontDesk(t *testing.T) {
 	f.arrive("NYC", "Dee Four", "Somebody Else", "")
 	f.arrive("PIT", "Eve Five", "Somebody Else", "")
 	f.arrive("PIT", "Fay Six", "Pat Smith", "")
-	// The selected person has no email address here, so the name match
-	// decides, as for any guest.
+	// The selected person has no email address, so the name match decides.
 	entry := f.expect("Gus Seven", store.Person{Name: "Pat Smith", UPN: pat})
 	f.arrive("NYC", "Gus Seven", "Pat Smith", entry.ID)
 	// The guest enters a different person from the one the Host selected.
@@ -336,9 +325,8 @@ func TestUnexpectedGuestArrivalNotifiesNameMatchOrFrontDesk(t *testing.T) {
 	}
 }
 
-// Nothing old is notified: not events in the record before the follower
-// started, not events while email was off, not events added by a restore,
-// and not an arrival or an entry that waited for more than an hour.
+// Not events before the follower started, while email was off or added by a
+// restore, nor any that waited over an hour.
 func TestOldEventsAreNotNotified(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -364,8 +352,8 @@ func TestOldEventsAreNotNotified(t *testing.T) {
 		}
 		return strconv.FormatInt(h.Seq, 10)
 	}
-	// quiet runs a minute in which nothing is sent, and checks the
-	// follower's position afterwards: at the end of the record, or unset.
+	// quiet runs a minute that sends nothing and checks the position: at
+	// the end of the record, or unset.
 	quiet := func(why string, started bool) {
 		t.Helper()
 		f.deliver()
@@ -440,9 +428,8 @@ func TestOldEventsAreNotNotified(t *testing.T) {
 	}
 }
 
-// A message rejected for one address fails only that message. A failing
-// delivery channel blocks every later notification, raises the alert, and
-// sends the waiting notifications in record order once it is fixed.
+// A rejected address fails only its message. Once fixed, the waiting
+// notifications go in record order.
 func TestFailingEmailBlocksLaterNotificationsUntilFixed(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -481,16 +468,15 @@ func TestFailingEmailBlocksLaterNotificationsUntilFixed(t *testing.T) {
 	if got := f.took(&seen); len(got) != 0 || !slices.Equal(f.alerts.List(), []string{web.BackupFailed, web.MailFailed}) {
 		t.Errorf("while the SMTP server rejects every message: emails sent %+v, alerts %v; want no email and the alerts BackupFailed and MailFailed", got, f.alerts.List())
 	}
-	// The log has the server's reply code and never its text, which can
-	// contain the recipient.
+	// The log has the reply code, never the text, which may name the
+	// recipient.
 	if logs := f.logs.String(); !has(logs, `"msg":"a notification could not be sent, and none is sent until the problem is fixed"`, `"mail_error":"the SMTP server did not accept the message (451)"`) ||
 		strings.Contains(logs, "Try again later") {
 		t.Errorf("the log of a failing delivery lacks the failure entry or contains the server's reply text: %s", logs)
 	}
 
-	// The server asked to be tried again later without saying when, so
-	// nothing is sent before the usual wait has passed, although the
-	// server would now accept.
+	// The server asked for an unstated wait, so nothing goes before the
+	// usual wait, though it would now accept.
 	f.server.RefuseAll("")
 	f.now = f.now.Add(time.Minute)
 	f.deliver()
@@ -514,9 +500,7 @@ func TestFailingEmailBlocksLaterNotificationsUntilFixed(t *testing.T) {
 	}
 }
 
-// The alerts address is notified when the alert list changes: which alerts
-// were raised, which were cleared and which are still active. It is never
-// notified of the alert that email is failing.
+// Raised, cleared and still active, but never email's own failure.
 func TestAlertAddressNotifiedWhenAlertListChanges(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -568,8 +552,7 @@ func TestAlertAddressNotifiedWhenAlertListChanges(t *testing.T) {
 		t.Errorf("emails after all alerts were cleared: %+v, want one \"Belvedere: 3 alerts cleared\" email without a \"Raised\" line", got)
 	}
 
-	// Without an address nobody is notified, either then or after an
-	// address is set.
+	// Without an address nobody is told, then or after one is set.
 	f.email("")
 	f.alerts.Set(web.BackupFailed, true)
 	f.deliver()
@@ -584,8 +567,8 @@ func TestAlertAddressNotifiedWhenAlertListChanges(t *testing.T) {
 		t.Errorf("emails after that alert was cleared: %+v, want one \"Belvedere: alert cleared\" email", got)
 	}
 
-	// While email is off nothing is stored, and an alert raised meanwhile
-	// is not notified after email is turned on. Its clearing is notified.
+	// An alert raised while email is off is not told when it comes on;
+	// its clearing is.
 	if err := f.mail.Save(email.Settings{}, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -609,8 +592,6 @@ func TestAlertAddressNotifiedWhenAlertListChanges(t *testing.T) {
 	}
 }
 
-// A check-in wakes the follower, which sends the notification immediately,
-// without waiting for the per-minute job.
 func TestCheckInWakesFollower(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -639,7 +620,6 @@ func TestCheckInWakesFollower(t *testing.T) {
 	}
 }
 
-// New fails if any option is missing.
 func TestNewRejectsMissingOption(t *testing.T) {
 	t.Parallel()
 	if _, err := New(Options{}); err == nil {
@@ -664,8 +644,8 @@ func TestNewRejectsMissingOption(t *testing.T) {
 	}
 }
 
-// stopper is a log that cancels a context when a line with a given text is
-// written to it. A test uses it to cancel a delivery at a known step.
+// stopper is a log that cancels a context when a given text is written, to
+// cancel a delivery at a known step.
 type stopper struct {
 	bytes.Buffer
 	at     string
@@ -679,9 +659,8 @@ func (s *stopper) Write(p []byte) (int, error) {
 	return s.Buffer.Write(p)
 }
 
-// A delivery that cannot use the record returns the error to the scheduler,
-// which logs it, and so does a clearing of the positions. A follower that is
-// being stopped logs nothing about the delivery it abandons.
+// The scheduler logs them, also from clearing the positions; a stopping
+// follower logs nothing about the delivery it abandons.
 func TestRecordErrorsReachTheCaller(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -698,9 +677,8 @@ func TestRecordErrorsReachTheCaller(t *testing.T) {
 		t.Error("Skip with a cancelled context returned no error")
 	}
 
-	// The context is cancelled once the first email is sent, so the record
-	// fails for one channel in the middle of the delivery: the position
-	// behind that email is still stored, and the next read fails.
+	// Cancel after the first email, so the record fails mid-delivery: the
+	// position behind that email is stored and the next read fails.
 	f.arrive("NYC", "Ada One", "Pat Smith", "")
 	stopped := func() (*Service, *stopper, context.Context) {
 		t.Helper()
@@ -723,8 +701,8 @@ func TestRecordErrorsReachTheCaller(t *testing.T) {
 		t.Fatalf("the log of that delivery: %s, want the line for the email that was sent", logs)
 	}
 
-	// The delivery above stored its position behind that email, so the
-	// follower gets an arrival of its own to send.
+	// The position is behind that email, so the follower needs a new
+	// arrival to send.
 	f.arrive("NYC", "Bea Two", "Pat Smith", "")
 	service, logs, ctx = stopped()
 	done := make(chan struct{})
@@ -743,10 +721,8 @@ func TestRecordErrorsReachTheCaller(t *testing.T) {
 	}
 }
 
-// A channel's alert survives a restart of the service: the next delivery
-// raises it again from the stored state. The log records the failure once,
-// however long it lasts and across a restart. The stored state is cleared
-// when a message is sent, by a restore, and while the channel is off.
+// The log records the failure once, across a restart. The stored state is
+// cleared by a sent message, a restore, or turning the channel off.
 func TestChannelAlertSurvivesRestart(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -760,8 +736,7 @@ func TestChannelAlertSurvivesRestart(t *testing.T) {
 		t.Fatalf("stored settings of a working channel: %v, want no failure stored", kept)
 	}
 
-	// No arrival waits. The alerts address is owed an email for a change
-	// of the alert list, which is tried again in every run.
+	// No arrival waits; the alert email is retried in every run.
 	f.server.RefuseAll("451 4.3.0 Try again later")
 	f.alerts.Set(web.BackupFailed, true)
 	for range 3 {
@@ -785,8 +760,7 @@ func TestChannelAlertSurvivesRestart(t *testing.T) {
 		t.Errorf("after a restart while the mail server still refuses: alerts %v, stored settings %v, failures logged %d; want the MailFailed alert raised again, still stored, no second log line and no email", f.alerts.List(), kept, f.failures())
 	}
 
-	// The mail server accepts the alert email of the first run after the
-	// wait it asked for.
+	// The first run after the asked-for wait gets through.
 	f.server.RefuseAll("")
 	f.now = f.now.Add(pace.Unstated)
 	f.deliver()
@@ -838,10 +812,8 @@ func TestChannelAlertSurvivesRestart(t *testing.T) {
 	}
 }
 
-// Stored email settings that do not load turn email off. From the first
-// delivery until the page is saved again, the MailFailed alert is raised,
-// so that notifications that stopped are not silent. The save that
-// replaces the settings clears the alert at once, whatever it stores.
+// Notifications that stopped are not silent. The save clears the alert at
+// once, whatever it stores.
 func TestUnreadEmailSettingsRaiseAlertUntilSaved(t *testing.T) {
 	t.Parallel()
 	for name, save := range map[string]func(f *fixture) error{
@@ -859,8 +831,8 @@ func TestUnreadEmailSettingsRaiseAlertUntilSaved(t *testing.T) {
 		if f.mail.Fault() == nil || f.mail.On() || f.alerts.Raised(web.MailFailed) {
 			t.Fatalf("a new process over a settings file that is not JSON: fault %v, email on %v, alerts %v; want a fault, email off and no alert before the first delivery", f.mail.Fault(), f.mail.On(), f.alerts.List())
 		}
-		// A check-in only wakes the follower: the alert is settled by a
-		// delivery and by the page's save, not by a tablet's request.
+		// A check-in only wakes the follower; a tablet's request settles
+		// no alert.
 		f.service.Arrived()
 		if len(f.alerts.List()) != 0 {
 			t.Errorf("alerts after a check-in, before the first delivery: %v, want none", f.alerts.List())
@@ -875,8 +847,7 @@ func TestUnreadEmailSettingsRaiseAlertUntilSaved(t *testing.T) {
 		if err := save(f); err != nil {
 			t.Fatal(err)
 		}
-		// The page's save wakes the follower, and that call settles the
-		// alert before the page is shown again.
+		// Wake settles the alert before the page is shown again.
 		f.service.Wake()
 		if f.alerts.Raised(web.MailFailed) {
 			t.Errorf("the MailFailed alert is still raised after the page was saved %s", name)
@@ -899,8 +870,7 @@ func TestUnreadEmailSettingsRaiseAlertUntilSaved(t *testing.T) {
 	}
 }
 
-// A send that the service's shutdown interrupts says nothing about the
-// channel: it raises no alert and logs no failure, on either channel.
+// No alert and no logged failure, on either channel.
 func TestInterruptedSendIsNoFailure(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -924,16 +894,13 @@ func TestInterruptedSendIsNoFailure(t *testing.T) {
 	}
 }
 
-// A message that the server accepted just before the service began to stop
-// is recorded as sent, so the restarted service does not send it again: a
-// scheduled guest, an arrival and an alert list alike.
+// A scheduled guest, an arrival and an alert list alike.
 func TestMessageAcceptedAsServiceStopsIsNotSentAgain(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	seen := 0
-	// stopping runs a delivery in which the stop arrives the moment the
-	// server has accepted a message, then starts the service again and runs
-	// the per-minute job.
+	// stopping stops a delivery the moment the server accepts a message,
+	// then restarts the service and runs the per-minute job.
 	stopping := func(raised ...string) {
 		t.Helper()
 		run, stop := context.WithCancel(t.Context())
@@ -944,8 +911,7 @@ func TestMessageAcceptedAsServiceStopsIsNotSentAgain(t *testing.T) {
 			stop()
 			return err
 		}
-		// The interrupted delivery reports the stop, which the scheduler
-		// does not log.
+		// It reports the stop, which the scheduler does not log.
 		_ = f.service.Deliver(run, f.now)
 		f.restart()
 		for _, code := range raised {

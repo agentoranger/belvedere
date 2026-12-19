@@ -9,8 +9,8 @@ import (
 	"github.com/agentoranger/belvedere/internal/storetest"
 )
 
-// A guest who is on site has the same tag on the Dashboard, on Visits and
-// on the visit's record. A visit that has ended is plain text on all three.
+// On site is the same tag on Dashboard, Visits and the record; an ended
+// visit is plain text on all three.
 func TestOnSiteIsATagOnEveryPageThatShowsAVisit(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

@@ -1,11 +1,9 @@
 // Package oidctest is a stand-in for Entra ID and the Microsoft 365 tenant
-// behind it, at the same paths that Microsoft uses. It provides an OpenID
-// Connect provider that signs in every request as a configured account, a
-// token endpoint that authenticates an app registration by its certificate
-// instead of a client secret, and the parts of Microsoft Graph that the
-// kiosk calls. The tests and the lab's end-to-end run use it. It is never
-// part of the kiosk's binary, and it imports no other package of this
-// module.
+// behind it, at Microsoft's paths: an OpenID Connect provider that signs in
+// every request as a configured account, a token endpoint that authenticates
+// an app registration by its certificate, and the parts of Microsoft Graph
+// the kiosk calls. The tests and the lab's end-to-end run use it; it imports
+// no other package of this module.
 package oidctest
 
 import (
@@ -28,8 +26,7 @@ import (
 // a test can change them between sign-ins to simulate another account,
 // another tenant or a misbehaving provider.
 type Provider struct {
-	// Base is the base URL of the stand-in, set once it is known. Login and
-	// Graph return the two endpoints of its cloud.
+	// Base is the stand-in's base URL, set once it is known.
 	Base string
 	// Tenant is the ID of the stand-in's tenant, and ClientID is the ID of
 	// the single app registration in it.
@@ -47,8 +44,7 @@ type Provider struct {
 
 	// User is the user principal name of the account for the next sign-in.
 	// Name is its display name; the token includes it only when it is set.
-	// The account's object ID is ObjectID(User), which is how the account is
-	// matched to group members.
+	// Its object ID, ObjectID(User), matches it to group members.
 	User string
 	Name string
 	// SID is the security identifier of the Active Directory account that the

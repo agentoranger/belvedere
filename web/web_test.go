@@ -48,8 +48,7 @@ func TestEveryManifestIconIsValid(t *testing.T) {
 	}
 }
 
-// Every icon a template names exists in the library. A missing name would
-// make the page that uses it fail for the first person who opens it.
+// Every icon a template names exists, or its page would fail when opened.
 func TestTemplateIconsExist(t *testing.T) {
 	t.Parallel()
 	pages, err := fs.Glob(files, "templates/*.html")
@@ -70,8 +69,7 @@ func TestTemplateIconsExist(t *testing.T) {
 	}
 }
 
-// Only the layout shows the result of an action, once for every staff page.
-// A page that printed its own notice would be a second way of doing it.
+// Only the layout shows the result of an action, for every staff page.
 func TestOnlyLayoutShowsActionResult(t *testing.T) {
 	t.Parallel()
 	pages, err := fs.Glob(files, "templates/admin_*.html")
@@ -92,13 +90,10 @@ func TestOnlyLayoutShowsActionResult(t *testing.T) {
 	}
 }
 
-// Each page's script is one module with a size budget: the kiosk page's,
-// the staff pages', and the script of the enrollment page, which manages
-// the tablet's key. The budget counts lines of code. Comment lines and
-// blank lines do not count, so that explaining the code never competes
-// with writing it. No line may be wider than 100 characters, so that the
-// budget cannot be met by packing lines. A script that outgrows its budget
-// is a sign of a design problem; the fix is not a higher number.
+// Each page's script is one module with a budget of lines of code; comment
+// and blank lines do not count. No line may be wider than 100 characters, so
+// packing cannot meet it. Outgrowing a budget is a design problem; the fix is
+// not a higher number.
 func TestScriptLineBudgets(t *testing.T) {
 	t.Parallel()
 	for name, budget := range map[string]int{"kiosk.js": 320, "admin.js": 110, "device.js": 50} {
@@ -118,8 +113,7 @@ func TestScriptLineBudgets(t *testing.T) {
 		if code > budget {
 			t.Errorf("%s has %d lines of code, over its budget of %d", name, code, budget)
 		}
-		// The count treats only a line that starts with two slashes as a
-		// comment.
+		// Only a line starting with // counts as a comment.
 		if strings.Contains(string(text), "/*") {
 			t.Errorf("%s contains a block comment, which the line budget would count as code", name)
 		}
@@ -132,11 +126,9 @@ func TestScriptLineBudgets(t *testing.T) {
 	}
 }
 
-// The application's own SVG drawings contain only shapes, and nothing a
-// page's content security policy would block. The sign-in page's picture
-// paints its background beyond its own edges. That is why the stylesheet
-// sets no color for the half of the page the picture is in, and leaves the
-// browser to center it.
+// The application's SVG drawings contain only shapes, nothing the content
+// security policy would block. The sign-in picture paints its background
+// past its edges, so the stylesheet sets no color for its half of the page.
 func TestSVGDrawingsContainOnlyShapes(t *testing.T) {
 	t.Parallel()
 	drawings, err := fs.Glob(files, "static/*.svg")
@@ -164,9 +156,8 @@ func TestSVGDrawingsContainOnlyShapes(t *testing.T) {
 	}
 }
 
-// The stylesheets are written for current browsers, without vendor
-// prefixes, except for the one the design names: the tablet's tap
-// highlight, which no standard property removes.
+// No vendor prefixes, except the tap highlight, which no standard property
+// removes.
 func TestStylesheetsHaveNoVendorPrefixes(t *testing.T) {
 	t.Parallel()
 	prefixed := regexp.MustCompile(`-(?:webkit|moz|ms|o|apple)-[a-z-]+`)
@@ -182,11 +173,8 @@ func TestStylesheetsHaveNoVendorPrefixes(t *testing.T) {
 }
 
 // A browser ignores autocomplete="off" on a password field and fills in the
-// sign-in it saved for the site, which on a staff page is the staff member's
-// own. A field for another system's password (the mail server's, the
-// directory's, a certificate file's) would then be saved with it. Every
-// password field therefore says which password it takes: the user's current
-// one, or a new one, which a browser does not fill in.
+// staff member's own, which would then be saved as another system's. Every
+// password field says current-password or new-password (never filled in).
 func TestPasswordFieldsSayWhichPasswordTheyTake(t *testing.T) {
 	t.Parallel()
 	pages, err := fs.Glob(files, "templates/*.html")
@@ -212,10 +200,8 @@ func TestPasswordFieldsSayWhichPasswordTheyTake(t *testing.T) {
 	}
 }
 
-// Every page that configures or maintains something opens with one sentence
-// that says what it is for, short enough for one line across the page. The
-// pages named here are the ones that configure nothing: the sign-in pages,
-// the Dashboard, the two pages of visits, and the user's own account.
+// Every page that configures something opens with a one-line sentence on what
+// it is for. The pages named here configure nothing.
 func TestConfigurationPagesOpenWithOneLine(t *testing.T) {
 	t.Parallel()
 	pages, err := fs.Glob(files, "templates/admin_*.html")
@@ -244,9 +230,8 @@ func TestConfigurationPagesOpenWithOneLine(t *testing.T) {
 	}
 }
 
-// A label is the name of its field alone. A limit belongs in the help text
-// below the field, where a long one does not wrap the label, and a field
-// that may be left empty says (optional), not when it is required.
+// A label is its field's name alone: a limit goes in the help text, and an
+// optional field says (optional), never a required one.
 func TestLabelsCarryNoLimit(t *testing.T) {
 	t.Parallel()
 	pages, err := fs.Glob(files, "templates/admin_*.html")
@@ -273,8 +258,8 @@ func TestLabelsCarryNoLimit(t *testing.T) {
 	}
 }
 
-// The computer the service runs on is the server on every page. What kind
-// of computer it is, a container, is the setup script's business.
+// Every page calls the computer the service runs on the server, not a
+// container.
 func TestPagesCallTheServerTheServer(t *testing.T) {
 	t.Parallel()
 	pages, err := fs.Glob(files, "templates/*.html")
@@ -292,10 +277,9 @@ func TestPagesCallTheServerTheServer(t *testing.T) {
 	}
 }
 
-// A placeholder is an example of what to type, the same for every reader.
-// What the server knows, such as that a password is saved, is a note under
-// the field, which is drawn at full contrast and stays when the field has
-// the keyboard.
+// A placeholder is a fixed example. What the server knows (a password is
+// saved) is a note under the field, at full contrast and still there when
+// the field has focus.
 func TestNoPlaceholderDependsOnThePageData(t *testing.T) {
 	t.Parallel()
 	pages, err := fs.Glob(files, "templates/*.html")
@@ -314,9 +298,8 @@ func TestNoPlaceholderDependsOnThePageData(t *testing.T) {
 	}
 }
 
-// Where a page explains two or more of its buttons by name, the
-// explanations are a table with the name on the left, as on every other
-// page, and not one paragraph per button that starts with the button's text.
+// Two or more buttons explained by name are a table, name on the left, not
+// a paragraph per button.
 func TestButtonsAreExplainedInATableAndNotInParagraphs(t *testing.T) {
 	t.Parallel()
 	pages, err := fs.Glob(files, "templates/admin_*.html")
@@ -348,9 +331,8 @@ func TestButtonsAreExplainedInATableAndNotInParagraphs(t *testing.T) {
 	}
 }
 
-// An Administrator without a site reads "No sites configured" once, in the
-// notice the layout shows on every page, with the link Add site. A card of
-// a page says only what that card lacks, and names the link the same way.
+// "No sites configured" appears once, in the layout's notice with the link
+// Add site. A card says only what it lacks, naming the link the same way.
 func TestCardsDoNotRepeatTheNoticeAboutMissingSites(t *testing.T) {
 	t.Parallel()
 	pages, err := fs.Glob(files, "templates/admin_*.html")
@@ -370,9 +352,9 @@ func TestCardsDoNotRepeatTheNoticeAboutMissingSites(t *testing.T) {
 	}
 }
 
-// A card's own button has an icon before its text. The buttons without one
-// are those of a table row, which name their row in an aria-label, the
-// three mode buttons, and the two of the layout's confirmation dialog.
+// A card's own button has an icon before its text. Exempt: a table row's
+// (named by aria-label), the three mode buttons, and the confirmation
+// dialog's two.
 func TestButtonsOfACardHaveAnIcon(t *testing.T) {
 	t.Parallel()
 	pages, err := fs.Glob(files, "templates/admin_*.html")
@@ -425,11 +407,9 @@ func TestPortFieldsHaveTheSameAttributes(t *testing.T) {
 	}
 }
 
-// A row of buttons is built one way: the class actions, or save for the
-// Save bar of a form with several cards, which has the same layout. A row
-// of labeled fields with its button is the class filters, and a single
-// button is a child of its form. No paragraph without a class holds a
-// button, where the space between two buttons would be a blank.
+// A row of buttons is class actions (or save, the multi-card Save bar); a row
+// of fields with a button is filters; a single button is its form's child.
+// No classless paragraph holds a button.
 func TestRowsOfButtonsAreBuiltOneWay(t *testing.T) {
 	t.Parallel()
 	pages, err := fs.Glob(files, "templates/admin_*.html")
@@ -471,8 +451,7 @@ type declaration struct {
 	within, property, value string
 }
 
-// declarations reads a stylesheet as its declarations, so that a rule about
-// a property can also say where the property may appear.
+// declarations reads a stylesheet's declarations, with where each appears.
 func declarations(t *testing.T, name string) []declaration {
 	t.Helper()
 	raw, err := files.ReadFile("static/" + name)
@@ -508,10 +487,8 @@ func declarations(t *testing.T, name string) []declaration {
 	return found
 }
 
-// Nothing a person reads is dimmed: text drawn at part of its opacity falls
-// under the contrast the theme mixes its colors for. Opacity marks only what
-// cannot be used: a disabled control, and the buttons of a form whose
-// request is under way. A value of 1 dims nothing.
+// Opacity would drop text under the theme's contrast, so it marks only what
+// cannot be used: a disabled control, a pending form's buttons. 1 is fine.
 func TestStylesheetsDimOnlyWhatCannotBeUsed(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"admin.css", "kiosk.css"} {
@@ -531,9 +508,8 @@ func TestStylesheetsDimOnlyWhatCannotBeUsed(t *testing.T) {
 	}
 }
 
-// A field on a staff page shows where it is without the pointer on it: its
-// border at rest is the edge color, which the theme mixes to a contrast of
-// 3 against the card around the field and against the field's own fill.
+// A staff field's border at rest is the edge color, contrast 3 against the
+// card and the field's fill.
 func TestStaffFieldsHaveAnEdge(t *testing.T) {
 	t.Parallel()
 	for _, d := range declarations(t, "admin.css") {
@@ -544,9 +520,8 @@ func TestStaffFieldsHaveAnEdge(t *testing.T) {
 	t.Error("static/admin.css: the rule for input, select and textarea does not draw their border in var(--edge)")
 }
 
-// A card's title is a heading, also where the card opens and closes: the
-// summary of such a card holds the heading, so the title looks and is
-// announced like every other card's.
+// A card's title is a heading, inside the summary where the card opens and
+// closes.
 func TestACardThatOpensHasAHeading(t *testing.T) {
 	t.Parallel()
 	pages, err := fs.Glob(files, "templates/admin_*.html")
@@ -572,10 +547,8 @@ func TestACardThatOpensHasAHeading(t *testing.T) {
 	}
 }
 
-// A set of radio buttons is one question, and its fieldset's legend is what
-// names the question to a screen reader: without it a button is announced
-// as "1 of 2" of nothing. Every radio button of a staff page is therefore
-// inside a fieldset.
+// Every staff radio button is in a fieldset, whose legend names the
+// question to a screen reader.
 func TestRadioButtonsAreInAFieldset(t *testing.T) {
 	t.Parallel()
 	pages, err := fs.Glob(files, "templates/admin_*.html")
@@ -609,8 +582,7 @@ func TestRadioButtonsAreInAFieldset(t *testing.T) {
 	}
 }
 
-// The navigation comes before the page in every staff page, so the first
-// thing the keyboard reaches is a link past it, to the page's own content.
+// The keyboard first reaches a link past the navigation.
 func TestStaffLayoutStartsWithASkipLink(t *testing.T) {
 	t.Parallel()
 	layout, err := files.ReadFile("templates/admin_layout.html")
@@ -622,9 +594,7 @@ func TestStaffLayoutStartsWithASkipLink(t *testing.T) {
 	}
 }
 
-// A list without rows says so in one line, a note in the list's card, on
-// every page. A table row that spans the columns to say it would be a
-// second way.
+// An empty list says so in a note in its card, never a spanning table row.
 func TestAnEmptyListIsANoteAndNotATableRow(t *testing.T) {
 	t.Parallel()
 	pages, err := fs.Glob(files, "templates/admin_*.html")
@@ -642,9 +612,8 @@ func TestAnEmptyListIsANoteAndNotATableRow(t *testing.T) {
 	}
 }
 
-// TestAHintIsNamedByItsField: a note directly under a field's label is that
-// field's hint. The stylesheet pulls it up to the field, and the field
-// names it, so that a screen reader says the hint with the field.
+// A note right under a field's label is its hint: the field names it, so a
+// screen reader reads them together.
 func TestAHintIsNamedByItsField(t *testing.T) {
 	t.Parallel()
 	pages, err := fs.Glob(files, "templates/admin_*.html")
@@ -677,11 +646,9 @@ func TestAHintIsNamedByItsField(t *testing.T) {
 	}
 }
 
-// The staff stylesheet has one scale of text sizes and weights, which its
-// first rule defines. Every other rule takes a step of it and names no size
-// or weight of its own: two sizes a fraction of a pixel apart, or a weight
-// that only some fonts have, cannot come back one rule at a time. A media
-// query states a width as a range, the one form the file uses.
+// The staff stylesheet's first rule defines its one scale of text sizes and
+// weights; no other rule names its own. A media query states a width as a
+// range, the file's one form.
 func TestStaffStylesheetTakesSizesAndWeightsFromItsScale(t *testing.T) {
 	t.Parallel()
 	step := map[string]string{"font-size": "var(--text", "font-weight": "var(--weight-", "font": "var(--text"}

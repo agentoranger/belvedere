@@ -41,10 +41,8 @@ func TestLimiter(t *testing.T) {
 	}
 }
 
-// The limiter holds a fixed number of keys, so that a flood of keys cannot
-// take memory without limit. While it is full of keys that are inside their
-// window, a new key is rejected and the keys it holds are served as before.
-// A key that has left its window makes room.
+// A limiter full of keys inside their window rejects a new key and serves the
+// held ones as before; a key that has left its window makes room.
 func TestLimiterHoldsLimitedNumberOfKeys(t *testing.T) {
 	t.Parallel()
 	l := NewLimiter(2, time.Minute)
@@ -77,8 +75,7 @@ func TestLimiterHoldsLimitedNumberOfKeys(t *testing.T) {
 	}
 }
 
-// A limiter whose events all pass another limiter first is given room for
-// every key that one lets through, and holds that many keys and no more.
+// A limiter behind another holds as many keys as it is given, and no more.
 func TestLimiterHoldsNumberOfKeysItIsGiven(t *testing.T) {
 	t.Parallel()
 	l := NewLimiter(1, time.Minute).Holding(LimiterKeys + 1)
@@ -114,8 +111,8 @@ func TestClientAddr(t *testing.T) {
 	}
 }
 
-// The pages share their buffers, and still each response is one page alone
-// and complete. A page that fails to render sends nothing.
+// Shared buffers still send each page alone and whole; a failed render sends
+// nothing.
 func TestPagesWriteSendsEachPageAlone(t *testing.T) {
 	t.Parallel()
 	var pages Pages
@@ -132,8 +129,7 @@ func TestPagesWriteSendsEachPageAlone(t *testing.T) {
 		return w
 	}
 	long := strings.Repeat("a long page ", 100)
-	// A buffer is not reused on every call, so the pair is written many
-	// times.
+	// A sync.Pool does not reuse on every call, hence many rounds.
 	for range 100 {
 		if first, second := write(long), write("a short page"); first.Body.String() != long || second.Body.String() != "a short page" {
 			t.Fatalf("a long page and then a short page were sent as %d and %d bytes, want %d and 12: the second is %q", first.Body.Len(), second.Body.Len(), len(long), second.Body.String())
@@ -159,10 +155,8 @@ func TestPagesWriteSendsEachPageAlone(t *testing.T) {
 	}
 }
 
-// A buffer that rendered an ordinary page or the largest page of normal use
-// is kept for the next page, emptied and zeroed. One that an exceptionally
-// large page grew is not kept, so that it does not serve every page after
-// it. The buffers grow in small writes, as a template writes a page.
+// A buffer up to the largest normal page is kept, zeroed; one an exceptional
+// page grew is not. The buffers grow in small writes, as a template's do.
 func TestPagesKeepOnlyBuffersOfNormalPages(t *testing.T) {
 	t.Parallel()
 	var pages Pages
@@ -250,8 +244,7 @@ func TestHealth(t *testing.T) {
 	if code, s = get(); code != 503 || s.Status != "degraded" {
 		t.Errorf("with a database that is not writable: status %d, body %+v, want 503 with the status degraded", code, s)
 	}
-	// A database that cannot be read is as unhealthy as one that cannot be
-	// written, and the write is then not tried.
+	// An unreadable database is unhealthy too, and no write is tried.
 	broken, unread = nil, errors.New("database is locked")
 	if code, s = get(); code != 503 || s.Status != "degraded" {
 		t.Errorf("with a database that does not return the NDA: status %d, body %+v, want 503 with the status degraded", code, s)
@@ -314,10 +307,8 @@ func TestRequestLogRecordsRouteNotURL(t *testing.T) {
 	}
 }
 
-// A handler that panics is answered with 500 and still gets its request
-// line: at error level, with the route, what the handler noted before, the
-// panic and its stack. Without the line, a fault in a route has no route,
-// no request id and no error in the log.
+// A panicking handler is answered with 500 and gets its request line at error
+// level, with the route, its notes, the panic and the stack.
 func TestRequestLogRecordsPanicOfHandler(t *testing.T) {
 	t.Parallel()
 	var out strings.Builder
@@ -369,9 +360,8 @@ func TestRequestLogRecordsPanicOfHandler(t *testing.T) {
 		t.Errorf("the log contains the query string: %s", out.String())
 	}
 
-	// A response that has started cannot become an error response. Its
-	// connection is closed, which is what net/http does with this panic, so
-	// that the client does not take the part for the whole.
+	// A started response has its connection closed, so the client does not
+	// take the part for the whole.
 	rec, left, line = serve("/admin/export")
 	if left != http.ErrAbortHandler || rec.Body.String() != "the first row\n" {
 		t.Errorf("a handler that panics after it began to respond: panic %v left the middleware, body %q; want http.ErrAbortHandler and only what the handler wrote",
@@ -381,8 +371,7 @@ func TestRequestLogRecordsPanicOfHandler(t *testing.T) {
 		t.Errorf("the log line is %v, want level ERROR, the route GET /admin/export, the status 200 that was sent, and the panic", line)
 	}
 
-	// A handler that ends its response on purpose is none of the log's
-	// business: the panic passes through as it is.
+	// A deliberate http.ErrAbortHandler passes through unlogged.
 	rec, left, line = serve("/admin/stream")
 	if left != http.ErrAbortHandler || rec.Body.Len() != 0 || line != nil {
 		t.Errorf("a handler that aborts its response: panic %v left the middleware, body %q, log line %v; want http.ErrAbortHandler, no body and no line",

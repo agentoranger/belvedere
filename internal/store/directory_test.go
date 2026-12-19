@@ -49,10 +49,9 @@ func TestSuggestionsListSitePeopleAndHosts(t *testing.T) {
 		t.Errorf("suggestions for NYC before any people or Hosts exist: %v, want none", got)
 	}
 
-	// A site suggests the people the directory lists for it and the enabled
-	// Hosts assigned to it, each name once, sorted by name without regard to
-	// case. It does not suggest an Administrator, a Host of another site, or
-	// a disabled Host.
+	// A site suggests its directory people and enabled Hosts, each name once,
+	// sorted case-insensitively; not Administrators, other sites' Hosts or
+	// disabled Hosts.
 	if err := f.SetSitePeople(ctx, "NYC", byName("Grace Hopper", "alan Turing", "Grace Hopper", "", "Host here")); err != nil {
 		t.Fatal(err)
 	}
@@ -73,8 +72,7 @@ func TestSuggestionsListSitePeopleAndHosts(t *testing.T) {
 		t.Errorf("suggestions for STL: %v, want %v", got, want)
 	}
 
-	// A directory sync replaces the result of the previous sync, for that
-	// site only.
+	// A sync replaces the previous one's result, for that site only.
 	if err := f.SetSitePeople(ctx, "NYC", byName("Ada Lovelace")); err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +89,6 @@ func TestSuggestionsListSitePeopleAndHosts(t *testing.T) {
 		t.Errorf("suggestions for STL after the directory syncs of NYC: %v, want 3 names", got)
 	}
 
-	// A site suggests at most a thousand names, however many people it has.
 	var many []string
 	for i := range MaxSuggested + 5 {
 		many = append(many, fmt.Sprintf("Person %04d", i))
@@ -104,9 +101,8 @@ func TestSuggestionsListSitePeopleAndHosts(t *testing.T) {
 	}
 }
 
-// A site's people are the members of its directory groups and the Hosts
-// assigned to it. Each person appears once, with the details from both
-// sources combined.
+// A site's people are its directory group members and its Hosts, each once,
+// with both sources' details combined.
 func TestPeopleMergesDirectoryAndHosts(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -123,9 +119,8 @@ func TestPeopleMergesDirectoryAndHosts(t *testing.T) {
 		t.Errorf("people of NYC before any directory sync: %+v, want none", got)
 	}
 
-	// Two people with the same name remain two people, distinguished by
-	// their other details. Of two rows with the same key, the first is kept.
-	// A row without a name or a key is dropped.
+	// Two people with one name stay two. Of two rows with one key the first
+	// is kept; a row without a name or a key is dropped.
 	grace := Person{Key: "grace@example.com", Name: "Grace Hopper", Mail: "grace.hopper@example.com", UPN: "Grace@example.com", Entra: "oid-grace"}
 	alan := Person{Key: "alan@example.com", Name: "Alan Turing", UPN: "alan@example.com"}
 	other := Person{Key: "ldap:guid-alan", Name: "Alan Turing"}
@@ -143,10 +138,9 @@ func TestPeopleMergesDirectoryAndHosts(t *testing.T) {
 		t.Error("Hint did not return the user principal name, or the email address when there is no user principal name, or an empty string when there is neither")
 	}
 
-	// A Host assigned to the site is one of its people. A local account
-	// appears with its name and the address an Administrator entered. A
-	// directory user appears under their user principal name, with their
-	// object ID if Entra ID has one for them.
+	// A local Host appears with the address an Administrator entered; a
+	// directory Host under their user principal name, with any Entra ID
+	// object ID.
 	if _, err := f.CreateLocalUser(ctx, "boss", "The boss", RoleAdministrator, "", "hash", t0); err != nil {
 		t.Fatal(err)
 	}
@@ -171,9 +165,8 @@ func TestPeopleMergesDirectoryAndHosts(t *testing.T) {
 		t.Errorf("people of STL with two Hosts assigned: %+v, want %+v", got, want)
 	}
 
-	// A Host who is also in the site's group appears as one person. The name
-	// comes from the directory sync of the group, and the account supplies
-	// the details the sync did not provide.
+	// A Host also in the site's group is one person: the name from the sync,
+	// the missing details from the account.
 	if err := f.SetSitePeople(ctx, "STL", []Person{{Key: "pat@example.com", Name: "Patricia Host", UPN: "pat@example.com"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -182,8 +175,8 @@ func TestPeopleMergesDirectoryAndHosts(t *testing.T) {
 		t.Errorf("people of STL with a Host who is also in the site's group: %+v, want Hedy Host and one Patricia Host with the account's details", got)
 	}
 
-	// Each site has its own people: a person whom nothing links to the
-	// Host's account is not merged with the Host of another site.
+	// A person nothing links to the Host's account is not merged with the
+	// Host of another site.
 	elsewhere := Person{Key: "pat@example.com", Name: "Pat Elsewhere"}
 	if err := f.SetSitePeople(ctx, "NYC", []Person{grace, elsewhere}); err != nil {
 		t.Fatal(err)
@@ -198,9 +191,8 @@ func TestPeopleMergesDirectoryAndHosts(t *testing.T) {
 		t.Errorf("people of a site without people: %+v, want none", got)
 	}
 
-	// A disabled Host is not one of the site's people. An address entered
-	// for a directory user is rejected, because the directory supplies that
-	// user's address.
+	// A disabled Host is not listed. A directory user's address comes from
+	// the directory, so one entered for them is rejected.
 	if err := f.SetUserDisabled(ctx, local, true); err != nil {
 		t.Fatal(err)
 	}
@@ -218,9 +210,8 @@ func TestPeopleMergesDirectoryAndHosts(t *testing.T) {
 	}
 }
 
-// A database from before migration 13 stores only names for a site. The
-// site keeps suggesting those names until a directory sync replaces them
-// with the site's people.
+// A database from before migration 13 stores only names; the site suggests
+// them until a directory sync replaces them.
 func TestSiteKeepsLegacyNamesUntilFirstSync(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -265,10 +256,9 @@ func TestSiteKeepsLegacyNamesUntilFirstSync(t *testing.T) {
 	}
 }
 
-// The Hosts of a site are read from the index of each site's users, and
-// whether a Host is one of the site's people from the directories from the
-// index of their accounts. Read by user, every user is looked at for each
-// site, however few are Hosts there.
+// A site's Hosts are read through the index of each site's users and matched
+// to its people through their accounts' index: read by user, every user
+// would be looked at for each site.
 func TestHostsOfASiteAreReadByTheSite(t *testing.T) {
 	t.Parallel()
 	s := open(t)
@@ -291,9 +281,8 @@ func TestSyncFindsAccountsByIndex(t *testing.T) {
 	}
 }
 
-// A search lists the people of one site whose name, user principal name or
-// address, or whose text as the form lists it, contains the search text in
-// any letter case, sorted by name, and at most as many as asked for.
+// A search matches name, user principal name, address or the form's listed
+// text in any case, within one site, sorted by name, up to the limit.
 func TestFindPeopleSearchesOneSite(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -334,11 +323,10 @@ func TestFindPeopleSearchesOneSite(t *testing.T) {
 	}
 }
 
-// A person whose two directory accounts are one user, linked by their email
-// address and with different user principal names, is one of a site's
-// people, also when both directories list them and they are a Host of the
-// site. The entry that comes first keeps its key and name, and the other
-// fills in what it lacks.
+// Two directory accounts linked by email address into one user, with
+// different user principal names, are one person, even when both directories
+// list them and they are a Host of the site. The first entry keeps its key
+// and name; the other fills in what it lacks.
 func TestLinkedAccountsAreOnePerson(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -383,10 +371,8 @@ func TestSitePersonFollowsTheAccount(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
-	// Sam Host's two accounts are linked by their user principal name,
-	// while Entra ID provides no security identifier. Kim Host's are two
-	// rows, which nothing links yet. A list of a sync is the whole list of
-	// its directory.
+	// Sam Host's two accounts are linked by user principal name (Entra ID
+	// gives no security identifier). Kim Host's are two unlinked rows.
 	listed := map[string]map[string]Listed{
 		SourceLDAP: {
 			"guid-sam": {Name: "Sam Host", SignIn: "sam", Role: RoleHost, UPN: "sam@example.com", SID: "S-1-5-21-1-2-3-1001"},
@@ -438,10 +424,9 @@ func TestSitePersonFollowsTheAccount(t *testing.T) {
 	}
 	people("with both entries linked", "kim@corp.example.com", "kim@example.net", "sam@example.com")
 
-	// The Entra ID sign-in shows another security identifier: the two
-	// accounts are two people. The entry with the Entra ID object ID is the
-	// person of the Entra ID account, and the Active Directory account,
-	// which keeps the sites, is a Host beside it.
+	// A sign-in with another security identifier unlinks them: the entry
+	// follows the Entra ID account, and the Active Directory account, which
+	// keeps the sites, is a Host beside it.
 	if _, _, err := f.SeeSourceUser(ctx, SourceOIDC, "oid-sam", Listed{Name: "Sam Host", SignIn: "sam@example.com", Role: RoleHost, UPN: "sam@example.com", SID: "S-1-5-21-1-2-3-2002"}, t0); err != nil {
 		t.Fatal(err)
 	}
@@ -450,9 +435,8 @@ func TestSitePersonFollowsTheAccount(t *testing.T) {
 	}
 	people("after Sam Host's accounts were unlinked", "kim@corp.example.com", "kim@example.net", "sam@example.com", "sam@example.com")
 
-	// A sign-in joins Kim Host's two rows. The entry of the Entra ID account
-	// stays linked to the row that is kept, so the Host is not listed beside
-	// it.
+	// A sign-in joins Kim Host's rows; the entry stays linked to the kept
+	// row, so the Host is not listed beside it.
 	if _, _, err := f.SeeSourceUser(ctx, SourceOIDC, "oid-kim", Listed{Name: "Kim Host", SignIn: "kim@example.net", Role: RoleHost, UPN: "kim@example.net", SID: "S-1-5-21-1-2-3-3003"}, t0); err != nil {
 		t.Fatal(err)
 	}
@@ -462,9 +446,8 @@ func TestSitePersonFollowsTheAccount(t *testing.T) {
 	people("after Kim Host's rows were joined", "kim@example.net", "sam@example.com", "sam@example.com")
 }
 
-// A database from before migration 21 links the people its syncs stored to
-// their accounts when it is migrated, so that a Host who is one of them is
-// still one person before the next sync.
+// Migration 21 links stored people to their accounts, so a Host among them
+// is still one person before the next sync.
 func TestMigrationLinksStoredPeople(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -517,11 +500,10 @@ func TestMigrationLinksStoredPeople(t *testing.T) {
 	}
 }
 
-// A site's people are written only where they changed: the same list writes
-// no row, and a changed list deletes who left, inserts who came and updates
-// who changed, each row once. What is stored is always what a plain reading
-// of the list gives: no person without a name or a key, and of two with the
-// same key the first. Another site's people are not touched.
+// A site's people are written only where they changed, each row once. What
+// is stored is always the plain reading of the list (no person without a
+// name or key; of two with one key, the first), and other sites are
+// untouched.
 func TestSetSitePeopleWritesOnlyWhatChanged(t *testing.T) {
 	t.Parallel()
 	s := open(t)
@@ -581,10 +563,9 @@ func TestSetSitePeopleWritesOnlyWhatChanged(t *testing.T) {
 	for n := range 20 {
 		list = append(list, person(n))
 	}
-	// A person without a name, one without a key, and a second entry for a
-	// key, which the first entry outranks.
-	// An entry without a name ahead of the one with it for the same key does
-	// not count as the first.
+	// A nameless entry, a keyless one, and a second entry for a key. A
+	// nameless entry ahead of a named one with its key does not count as
+	// the first.
 	list = slices.Insert(list, 6, Person{Key: "p6@example.com"})
 	list = append(list, Person{Key: "nameless@example.com"}, Person{Name: "No Key"}, Person{Key: "p3@example.com", Name: "Second p3"})
 	set("the first list", "NYC", list, 20)

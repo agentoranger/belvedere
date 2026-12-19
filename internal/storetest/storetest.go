@@ -1,18 +1,12 @@
 // Package storetest gives a test a migrated, empty database without running
-// the migrations again.
-//
-// Opening a new database runs every migration. That takes longer than
-// everything else a test's setup does, above all under the race detector,
-// and most tests need a database. The first call in a test binary migrates
-// one database and keeps the bytes of its file. Every later call writes
-// those bytes to the test's own file and opens that, which finds nothing
-// left to migrate. A test of the migrations themselves opens its database
+// the migrations again, which takes longer than the rest of a test's setup,
+// above all under the race detector. The first call in a test binary
+// migrates one database and keeps its file's bytes; every later call writes
+// them to the test's own file. A test of the migrations opens its database
 // directly.
 //
-// A test of what the service does when the database fails gets its database
-// from OpenFaulty, or the function that opens it from Faulty, and chooses
-// the statement that fails with Faults. A test that checks visits in gets
-// their IDs from VisitID.
+// OpenFaulty and Faulty give a database whose statements fail where Faults
+// chooses. VisitID gives a test the IDs of its visits.
 package storetest
 
 import (
@@ -25,9 +19,8 @@ import (
 	"testing"
 )
 
-// migrated holds the bytes of the migrated database file. The first call of
-// Open in a test binary creates it, and failed is the error if that did not
-// work.
+// migrated holds the migrated database file that the first Open in a test
+// binary creates; failed is the error if that did not work.
 var (
 	once     sync.Once
 	migrated []byte
@@ -36,8 +29,8 @@ var (
 
 // Open creates the database file at path, returns the store that open
 // returns for it, and closes the store when the test ends. open is
-// store.Open. It is a parameter so that this package does not import
-// internal/store, whose own tests use this package too.
+// store.Open, a parameter so that this package does not import
+// internal/store, whose own tests use it.
 func Open[S io.Closer](t testing.TB, path string, open func(context.Context, string) (S, error)) S {
 	t.Helper()
 	once.Do(func() {

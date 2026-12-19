@@ -46,8 +46,8 @@ func setup(t *testing.T) *fixture {
 	return build(t, open(t), true)
 }
 
-// setupWithout returns a kiosk enrolled before any NDA text is published,
-// which is also the state after a reset.
+// setupWithout returns a kiosk enrolled before any NDA text is published (as
+// after a reset).
 func setupWithout(t *testing.T) *fixture {
 	t.Helper()
 	return build(t, open(t), false)
@@ -426,8 +426,8 @@ func TestCheckInRateLimitPerKiosk(t *testing.T) {
 	}
 }
 
-// enrollFrom enrolls a kiosk from another address, so that a test does not
-// hit the enrollment rate limit of the fixture's own address.
+// enrollFrom enrolls a kiosk from another address, clear of the fixture's
+// enrollment rate limit.
 func (f *fixture) enrollFrom(site, address string) string {
 	f.t.Helper()
 	_, code, err := f.store.CreateKiosk(f.t.Context(), site, "Lobby", f.now)
@@ -609,8 +609,7 @@ func TestEveryResponseHasSecurityHeaders(t *testing.T) {
 	}
 }
 
-// people returns a site's people as a directory that provides only names
-// would list them.
+// people returns a site's people as a names-only directory lists them.
 func people(names []string) []store.Person {
 	list := make([]store.Person, len(names))
 	for i, name := range names {

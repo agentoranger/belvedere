@@ -12,20 +12,16 @@ import (
 	"github.com/agentoranger/belvedere/internal/storetest"
 )
 
-// These tests fail an operation that writes several rows in the middle: a
-// statement after the first write fails, or the request is canceled between
-// two statements. The operation must report the failure and leave every
-// table exactly as it was, so that no event exists without its details or
-// the other way round, and no sync is half applied. The same operation then
-// succeeds once the database works, with no second event.
+// These tests break a multi-row write midway, by a failing statement or a
+// canceled request. It must report the failure and leave every table as it
+// was; the retry then succeeds with no second event.
 
-// headRead is the text of the statement that reads the chain's head. Inside
-// a write it comes before the insert of each event.
+// headRead reads the chain's head; inside a write it precedes each event's
+// insert.
 const headRead = "SELECT seq, row_hash FROM event ORDER BY seq DESC LIMIT 1"
 
-// everything returns every row of every table, all columns, as text. Two
-// calls that return the same text saw the same database, whatever a failed
-// operation did in between.
+// everything returns every row of every table as text, to compare before
+// and after a failed operation.
 func everything(t *testing.T, s *Store) string {
 	t.Helper()
 	ctx := t.Context()
@@ -65,9 +61,8 @@ func everything(t *testing.T, s *Store) string {
 	return b.String()
 }
 
-// cancelAt calls then once the nth query whose text contains fragment has
-// been read, counting from 1. storetest follows one query; each one that is
-// followed plants the next.
+// cancelAt calls then once the nth query (from 1) containing fragment has
+// been read. storetest follows one query, so each plants the next.
 func cancelAt(faults *storetest.Faults, fragment string, n int, then func()) {
 	if n <= 1 {
 		faults.After(fragment, then)
@@ -76,7 +71,6 @@ func cancelAt(faults *storetest.Faults, fragment string, n int, then func()) {
 	faults.After(fragment, func() { cancelAt(faults, fragment, n-1, then) })
 }
 
-// count returns the result of a query that counts rows.
 func count(t *testing.T, s *Store, query string, args ...any) int {
 	t.Helper()
 	var n int
@@ -86,8 +80,6 @@ func count(t *testing.T, s *Store, query string, args ...any) int {
 	return n
 }
 
-// intact fails the test unless the record verifies with no problem and has
-// the given number of events.
 func intact(t *testing.T, s *Store, events int64, when string) {
 	t.Helper()
 	report, err := s.Verify(t.Context(), nil)
@@ -96,16 +88,14 @@ func intact(t *testing.T, s *Store, events int64, when string) {
 	}
 }
 
-// midway is one way to break an operation in the middle. plant sets up the
-// fault; cancel stops the request's context. A case with canceled set
-// expects the context's error, the others errBroken.
+// midway is one way to break an operation. A canceled case expects the
+// context's error, the others errBroken.
 type midway struct {
 	name     string
 	canceled bool
 	plant    func(faults *storetest.Faults, cancel func())
 }
 
-// broken fails the statement after skip earlier ones with the fragment.
 func broken(fragment string, skip int) midway {
 	return midway{
 		name:  fmt.Sprintf("%q fails after %d", fragment, skip),
@@ -113,8 +103,8 @@ func broken(fragment string, skip int) midway {
 	}
 }
 
-// canceledAfter cancels the request once the nth query with the fragment was
-// read, so that the statement after it meets a canceled context.
+// canceledAfter cancels once the nth query with the fragment was read, so
+// the next statement meets a canceled context.
 func canceledAfter(fragment string, n int) midway {
 	return midway{
 		name:     fmt.Sprintf("canceled after query %d with %q", n, fragment),
@@ -123,9 +113,8 @@ func canceledAfter(fragment string, n int) midway {
 	}
 }
 
-// operation is a write that several statements make. prepare builds the
-// state it starts from and returns what run needs; run is the operation;
-// done checks the state after the run that succeeded.
+// operation is a multi-statement write. prepare builds the start state and
+// returns what run needs; done checks the state after the successful run.
 type operation struct {
 	name    string
 	prepare func(t *testing.T, f fixture) string
@@ -134,9 +123,8 @@ type operation struct {
 	ways    []midway
 }
 
-// checkMidway runs each operation once for each way to break it, each in a
-// database of its own: the failed run must change nothing, and a second run
-// must do the whole operation once.
+// checkMidway runs each operation once per way to break it, each in its own
+// database: the failed run changes nothing, and the retry does it once.
 func checkMidway(t *testing.T, operations []operation) {
 	t.Helper()
 	for _, op := range operations {
@@ -173,9 +161,9 @@ func checkMidway(t *testing.T, operations []operation) {
 	}
 }
 
-// A check-in from an expected guest's entry stores the details, the event,
-// the person the Host picked, and removes the entry. A failure at any of
-// these leaves no trace of the visit and keeps the entry for the retry.
+// A check-in from an expected guest's entry stores details, event and
+// picked person and removes the entry; a failure keeps the entry for the
+// retry.
 func TestCheckInThatFailsMidwayLeavesNothing(t *testing.T) {
 	t.Parallel()
 	guest := detail(1, "Ada Lovelace")
@@ -221,13 +209,12 @@ func TestCheckInThatFailsMidwayLeavesNothing(t *testing.T) {
 	}})
 }
 
-// latestRead is the text of the query that reads a visit's newest
-// state-changing event inside a check-out or an undo.
+// latestRead reads a visit's newest state-changing event inside a check-out
+// or an undo.
 const latestRead = "type IN " + stands + " ORDER BY seq DESC LIMIT 1"
 
-// The three operations that close or reopen a visit read the visit and append
-// one event. A failure between the read and the append, or of the append,
-// changes nothing, and the retry appends the event once.
+// The three operations that close or reopen a visit read it and append one
+// event; a failure between or at the append changes nothing.
 func TestCheckOutThatFailsMidwayLeavesNothing(t *testing.T) {
 	t.Parallel()
 	id := storetest.VisitID(1)
@@ -289,10 +276,8 @@ func TestCheckOutThatFailsMidwayLeavesNothing(t *testing.T) {
 	})
 }
 
-// One purge run deletes the details of each visit due and appends its purge
-// event, all in one transaction. A failure at the third visit purges none:
-// no visit is left with its details deleted and no purge event, or with a
-// purge event and its details still stored.
+// One purge run is one transaction: a failure at the third visit purges
+// none, so details and purge events never disagree.
 func TestPurgeThatFailsMidwayPurgesNothing(t *testing.T) {
 	t.Parallel()
 	const due = 5
@@ -330,16 +315,14 @@ func TestPurgeThatFailsMidwayPurgesNothing(t *testing.T) {
 			broken("INSERT INTO event (", 2),
 			// The run reads the chain head once, at its first append.
 			broken(headRead, 0),
-			// The first visit's details are deleted, and its event is next.
+			// After the first visit's delete, before its event.
 			canceledAfter(headRead, 1),
 		},
 	}})
 }
 
-// A directory sync stores a source's whole list in one transaction: the
-// accounts it no longer lists are removed and the new ones added. A failure
-// at the third new account leaves the people as they were, also the one the
-// list no longer has.
+// A directory sync is one transaction: a failure at the third new account
+// leaves the people as they were, including the one the list dropped.
 func TestSyncThatFailsMidwayChangesNothing(t *testing.T) {
 	t.Parallel()
 	listed := func(subjects ...string) map[string]Listed {
@@ -388,8 +371,6 @@ func TestSyncThatFailsMidwayChangesNothing(t *testing.T) {
 	}})
 }
 
-// The people of a site are replaced in one transaction. A failure at the
-// third person leaves the site with the people it had.
 func TestSitePeopleThatFailMidwayAreNotReplaced(t *testing.T) {
 	t.Parallel()
 	people := func(names ...string) []Person {
@@ -424,10 +405,9 @@ func TestSitePeopleThatFailMidwayAreNotReplaced(t *testing.T) {
 	}})
 }
 
-// A record from before the chain covered the NDA texts gets one publish
-// event for each text in one transaction. A failure at the second leaves no
-// first event: a record with the events of some texts only would fail
-// Verify for the others.
+// A record from before the chain covered NDA texts gets their publish
+// events in one transaction: events for only some texts would fail Verify
+// for the others.
 func TestRecordNDAsThatFailsMidwayAppendsNothing(t *testing.T) {
 	t.Parallel()
 	for _, way := range []midway{broken("INSERT INTO event (", 1), broken(headRead, 0), canceledAfter(headRead, 1)} {
@@ -453,9 +433,6 @@ func TestRecordNDAsThatFailsMidwayAppendsNothing(t *testing.T) {
 	}
 }
 
-// A restore copies this installation's tablets into the restored database in
-// one transaction. A failure at the second tablet copies none, so that a
-// tablet is never half carried over.
 func TestRestoredTabletsThatFailMidwayAreNotCopied(t *testing.T) {
 	t.Parallel()
 	here := setup(t)
@@ -487,7 +464,6 @@ func TestRestoredTabletsThatFailMidwayAreNotCopied(t *testing.T) {
 	}
 }
 
-// mustCode creates a kiosk and returns its one-time code.
 func mustCode(t *testing.T, s fixture, site, label string) string {
 	t.Helper()
 	_, code, err := s.CreateKiosk(t.Context(), site, label, t0)
@@ -497,11 +473,8 @@ func mustCode(t *testing.T, s fixture, site, label string) string {
 	return code
 }
 
-// A migration and the schema version it brings are one transaction. When
-// the statement that sets the version fails after the migration's own
-// statements ran, or one of those statements fails after the first, none of
-// the migration stays: the next start applies it whole. The migrations
-// before it stay applied, and the record goes on.
+// A migration and its schema version are one transaction: a failure leaves
+// none of it, the next start applies it whole, and earlier migrations stay.
 func TestMigrationThatFailsMidwayLeavesNoPartOfIt(t *testing.T) {
 	t.Parallel()
 	s, faults := breakable(t)

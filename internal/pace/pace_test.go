@@ -10,9 +10,6 @@ import (
 
 var t0 = time.Date(2026, 12, 10, 15, 0, 0, 0, time.UTC)
 
-// Retry-After gives seconds or an HTTP date. What cannot be read is no
-// request to wait, a date in the past is a wait of nothing, and a count of
-// seconds of any size is read without overflow.
 func TestRetryAfterReadsSecondsAndDates(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
@@ -39,8 +36,7 @@ func TestRetryAfterReadsSecondsAndDates(t *testing.T) {
 	}
 }
 
-// A delivery ends at the gate's deadline when the server never answers,
-// and the follower's own context still ends it sooner.
+// The follower's own context can still end a delivery sooner.
 func TestDeliveryEndsAtTheDeadline(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -65,9 +61,7 @@ func TestDeliveryEndsAtTheDeadline(t *testing.T) {
 	})
 }
 
-// A server that asks to wait closes the gate for as long as it asked, at
-// most Longest, and a reset opens it again. Another failure, or a success,
-// leaves the gate open.
+// A reset opens the gate; a plain failure or a success leaves it open.
 func TestGateHoldsAsLongAsTheServerAsks(t *testing.T) {
 	t.Parallel()
 	now := t0

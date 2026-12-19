@@ -11,14 +11,12 @@ import (
 	"github.com/agentoranger/belvedere/internal/storetest"
 )
 
-// goldenRecord is the SHA-256 of every column of every event that the
-// workload of TestRecordOfAFixedWorkloadIsUnchanged writes, in record order.
-// It was taken from the code before a change to how events are appended,
-// so that the test shows the change writes the same record byte for byte:
-// the same sequence numbers, the same links and the same hashes.
+// goldenRecord is the SHA-256 of every column of every event the workload of
+// TestRecordOfAFixedWorkloadIsUnchanged writes, in record order. It pins the
+// record byte for byte (sequence numbers, links, hashes) across changes to
+// how events are appended.
 const goldenRecord = "3de34af60973ae98e7375842674986dbe03487817ad793d1925232d561bd28f4"
 
-// recordDigest hashes every column of every event, in record order.
 func recordDigest(t *testing.T, s *Store) (string, int) {
 	t.Helper()
 	rows, err := s.read.Query(`SELECT seq, quote(visit_id), type, quote(site), quote(kiosk_id), at,
@@ -44,14 +42,12 @@ func recordDigest(t *testing.T, s *Store) (string, int) {
 	return hex.EncodeToString(h.Sum(nil)), n
 }
 
-// A fixed workload, with a fixed clock, fixed visit ids and a fixed source of
-// randomness for the salts, writes the same record that it wrote before: the
-// check-ins and check-outs, a midnight close of several visits, a purge of
-// several in one run, and the removal of a site that closes its open visits.
+// A fixed workload (fixed clock, visit ids and salt randomness) writes the
+// same record as before: check-ins and check-outs, a midnight close and a
+// purge of several visits, and a site removal that closes its visits.
 //
-// Not parallel: cryptotest.SetGlobalRandom makes every source of randomness
-// in the process deterministic, which a test that runs beside others may not
-// do.
+// Not parallel: cryptotest.SetGlobalRandom makes all randomness in the
+// process deterministic.
 func TestRecordOfAFixedWorkloadIsUnchanged(t *testing.T) {
 	cryptotest.SetGlobalRandom(t, 1)
 	f := setup(t)

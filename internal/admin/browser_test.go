@@ -2,13 +2,8 @@
 
 package admin
 
-// The staff pages in a real browser. Every page works fully without
-// JavaScript, as the handler tests prove. Only a browser runs the
-// JavaScript, so this test proves what it adds: the console that follows an
-// update run, the list that refreshes itself, the confirmation before an
-// irreversible button, the warning before leaving a changed form, the Copy
-// button, the response to a POST applied in place, and the Users list, whose
-// rows are saved as they change.
+// The staff pages in a real browser. The handler tests prove every page
+// works without JavaScript; these prove what the JavaScript adds.
 //
 //	go test -tags browser -run InABrowser ./internal/admin
 
@@ -31,18 +26,16 @@ import (
 	"github.com/agentoranger/belvedere/internal/system"
 )
 
-// The page's timers are shortened, and the shortest still leave the test
-// time to act within them while the package's other tests use every core,
-// so it runs beside them.
+// The page's timers are shortened, but still leave time to act while the
+// package's other tests use every core, so it runs in parallel.
 func TestStaffPagesInABrowser(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
-	// looks counts the requests that the browser marks as script requests.
-	// These requests do not extend the session.
+	// looks counts script requests, which do not extend the session.
 	var looks atomic.Int64
-	// down makes the next POST get the answer that the web server gives
-	// while the service is not running.
+	// down makes the next POST get the web server's answer while the
+	// service is down.
 	var down atomic.Bool
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Sec-Fetch-Dest") == "empty" {
@@ -60,8 +53,8 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	const patience = 5 * time.Second
 	loaded := `document.readyState === 'complete' && document.documentElement.classList.contains('scripted')`
 
-	// The console. A requested run appears on the page at once, and its
-	// output arrives without a page reload.
+	// The console shows a requested run at once, and its output without a
+	// reload.
 	if err := f.system.UpdateNow(); err != nil {
 		t.Fatal(err)
 	}
@@ -84,8 +77,8 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	ends := func(with string) string {
 		return `document.querySelector('#output').textContent.endsWith('` + with + `')`
 	}
-	// The run writes its output before the root job's status reports that
-	// the run started, so the page never sees a moment without either.
+	// Output comes before the status reports the start, so the page never
+	// sees a moment without either.
 	output(200, "")
 	f.rootAnswers("", nil)
 	b.Wait("the first 200 output lines of the update run", ends("line 200"), patience)
@@ -105,8 +98,7 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	if looks.Load() == 0 {
 		t.Error("no request of the page's script arrived with the header Sec-Fetch-Dest: empty")
 	}
-	// When the run ends, the whole page is refreshed in place and stops
-	// polling.
+	// At the run's end the page refreshes in place and stops polling.
 	output(260, "12:03:10 Update completed\n")
 	b.Wait("the page to show the completed update run and stop polling", loaded+` && window.kept === true && !document.querySelector('[data-live]') && !document.querySelector('button[disabled]') && `+ends("Update completed"), patience)
 	asked := looks.Load()
@@ -115,8 +107,7 @@ func TestStaffPagesInABrowser(t *testing.T) {
 		t.Error("the page still polls the server after the update run ended")
 	}
 
-	// Copy puts the console text on the clipboard, and the button shows
-	// Copied for a moment.
+	// Copy puts the console text on the clipboard and briefly shows Copied.
 	if shown := b.Do(`getComputedStyle(document.querySelector('[data-copy=output]')).display`); shown == "none" {
 		t.Error("the Copy button is hidden although JavaScript runs")
 	}
@@ -125,8 +116,7 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	b.Wait("the console text on the clipboard and the button label Copied", `window.copied === document.querySelector('#output').textContent && document.querySelector('[data-copy=output] span').textContent === 'Copied'`, patience)
 	b.Wait("the button label to return to Copy", `document.querySelector('[data-copy=output] span').textContent === 'Copy'`, patience)
 
-	// An irreversible button asks for confirmation first, and Cancel has
-	// the keyboard focus.
+	// An irreversible button asks first, with the focus on Cancel.
 	revoked := func() bool {
 		t.Helper()
 		list, err := f.store.Kiosks(t.Context())
@@ -164,8 +154,8 @@ func TestStaffPagesInABrowser(t *testing.T) {
 		t.Error("the page shows Revoked, but the kiosk is not revoked in the database")
 	}
 
-	// The kiosk list refreshes itself until the tablet enters its one-time
-	// code. Then the full page is shown again, without the code.
+	// The kiosk list refreshes until the tablet enters its one-time code,
+	// then shows the full page without it.
 	b.Do(`(() => { const form = document.querySelector('form[action="/admin/kiosks"]'); form.elements.label.value = 'Side door'; form.requestSubmit(); })()`)
 	b.Wait("the one-time code and the self-refreshing kiosk list", loaded+` && !!document.querySelector('code.big') && document.querySelector('#kiosks').dataset.live === '5'`, patience)
 	if _, err := f.store.Enroll(t.Context(), b.Text("code.big"), nil, f.now); err != nil {
@@ -176,8 +166,7 @@ func TestStaffPagesInABrowser(t *testing.T) {
 		t.Error("the page was reloaded for a POST or for a poll")
 	}
 
-	// Leaving a changed form asks for confirmation. Leaving a saved form
-	// does not.
+	// Leaving a changed form asks first; a saved one does not.
 	leaving := `(() => { const event = new Event('beforeunload', { cancelable: true }); dispatchEvent(event); return event.defaultPrevented; })()`
 	b.Open(server.URL + "/admin/settings")
 	b.Wait("the Settings page with its guarded form", loaded+` && !!document.querySelector('form[data-guard]')`, patience)
@@ -190,8 +179,7 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	}
 	b.Do(`document.querySelector('form[data-guard]').requestSubmit()`)
 	b.Wait("the notice Successfully saved the settings.", loaded+` && document.body.innerText.includes('Successfully saved the settings.')`, patience)
-	// The layout shows the result as a notice fixed over the corner of the
-	// window, for 15 seconds.
+	// The result is a notice fixed over the window's corner for 15 seconds.
 	if said := b.Do(`(() => { const s = getComputedStyle(document.querySelector('body > .ok')); return s.position + ' ' + s.animationName + ' ' + s.animationDelay; })()`); said != "fixed said 15s" {
 		t.Errorf("the notice of a saved form has the position, animation name and animation delay %v, want \"fixed said 15s\"", said)
 	}
@@ -206,10 +194,9 @@ func TestStaffPagesInABrowser(t *testing.T) {
 		return `(() => { const field = document.querySelector('` + field + `'); field.value = '` + text + `'; field.dispatchEvent(new Event('input', { bubbles: true })); })()`
 	}
 
-	// The Users list. A Host's sites and role are saved as they change, and
-	// the site list stays open while its check boxes are ticked. The table
-	// fits the window, so no action is off the screen. The Edit panel saves
-	// an email address with its own button and also stays open.
+	// Users: sites and role save as they change, with the site list kept
+	// open. The table fits the window. The Edit panel saves an address with
+	// its own button and stays open.
 	jo := f.local("jo", store.RoleHost)
 	id := strconv.FormatInt(jo.ID, 10)
 	stored := func() store.User {
@@ -239,8 +226,7 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	if sites := stored().Sites; !slices.Equal(sites, []string{"STL"}) {
 		t.Errorf("the stored sites of the Host are %v, want [STL]", sites)
 	}
-	// The button's accessible name says which sites it shows, and follows
-	// them.
+	// The button's accessible name follows the sites it shows.
 	if name := b.Do(`document.querySelector('[popovertarget="sites-` + id + `"]').getAttribute('aria-label')`); name != "Sites of The jo: STL" {
 		t.Errorf("the accessible name of the sites button is %q after STL was selected, want \"Sites of The jo: STL\"", name)
 	}
@@ -262,14 +248,12 @@ func TestStaffPagesInABrowser(t *testing.T) {
 		t.Errorf("the stored role is %q, want the Administrator role", role)
 	}
 
-	// The response to a POST is applied in place. The page is not
-	// reloaded, keeps its scroll position, keeps the focus on the button and
-	// the text typed into another form, and shows the new theme.
+	// A POST's response applies in place: no reload, and scroll, focus and
+	// text typed into another form are kept.
 	dark := `document.querySelector('button[name=mode][value=dark]')`
 	b.Open(server.URL + "/admin/appearance")
 	b.Wait("the Appearance page with the dark mode button", loaded+` && !!`+dark, patience)
-	// The two samples of the custom theme show the light and the dark
-	// palette side by side, whatever the page's own mode is.
+	// The custom theme's samples show light and dark whatever the page mode.
 	if schemes := b.Do(`['.look-light', '.look-dark'].map((s) => getComputedStyle(document.querySelector('fieldset' + s)).colorScheme).join(' ')`); schemes != "light dark" {
 		t.Errorf("the two samples of the custom theme have the color schemes %q, want \"light dark\"", schemes)
 	}
@@ -291,8 +275,8 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	if mode := f.settings.Get().Mode; mode != "dark" {
 		t.Errorf("the saved mode is %q, want \"dark\"", mode)
 	}
-	// The notice stays the element it was, which a screen reader watches, and
-	// the same message a second time is shown again for its full duration.
+	// The notice stays the element a screen reader watches, and a repeated
+	// message shows again for its full duration.
 	if seen := b.Do(`(() => { window.note = document.querySelector('body > .ok'); document.getAnimations().find((run) => run.animationName === 'said').finish(); return getComputedStyle(window.note).visibility; })()`); seen != "hidden" {
 		t.Errorf("the notice has the visibility %v once its 15 seconds have passed, want hidden", seen)
 	}
@@ -305,17 +289,15 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	if b.Do(`document.querySelectorAll('button[name=preset]').length > 0 && !document.querySelector('button[name=preset]:not([aria-pressed])')`) != true {
 		t.Error("a theme button has no aria-pressed attribute, so it is not announced as a button that is pressed or not")
 	}
-	// A form marked for it is submitted as soon as one of its fields
-	// changes. Its button is hidden, and remains for a browser without
-	// JavaScript.
+	// A marked form submits on any field change; its button is hidden but
+	// kept for a browser without JavaScript.
 	b.Do(`(() => { const field = document.querySelector('select[name=corners]'); field.value = 'square'; field.dispatchEvent(new Event('change', { bubbles: true })); })()`)
 	b.Wait("the square corners applied without a page reload", `getComputedStyle(document.documentElement).getPropertyValue('--corner').trim() === '2px' && window.kept === true`, patience)
 	if shown := b.Do(`getComputedStyle(document.querySelector('form[data-now] > button')).display`); shown != "none" || f.settings.Get().Theme.Corners != "square" {
 		t.Errorf("the saved corners are %q, want \"square\"; the button of the auto-submitting form has the display value %v, want none", f.settings.Get().Theme.Corners, shown)
 	}
-	// The script does not send a POST that would discard a guarded form's
-	// changes. The browser sends it, and asks for confirmation first. The
-	// guarded form's own POST saves the changes.
+	// A POST that would discard a guarded form's changes is left to the
+	// browser, which asks first; the form's own POST saves them.
 	b.Do(typed("input[name=welcome]", "Good morning"))
 	if taken := b.Do(`(() => { const event = new Event('submit', { bubbles: true, cancelable: true }); ` + dark + `.form.dispatchEvent(event); return event.defaultPrevented; })()`); taken != false {
 		t.Error("the script sent another form's POST although a guarded form has unsaved changes")
@@ -325,9 +307,8 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	if asks := b.Do(leaving); asks != false || f.settings.Get().Welcome != "Good morning" {
 		t.Errorf("the saved welcome message is %q, want \"Good morning\"; leaving the page asks for confirmation: %v, want false", f.settings.Get().Welcome, asks)
 	}
-	// An answer that is not a page of this service, such as the web server's
-	// own error while the service restarts, is not applied in place: that
-	// would leave an empty page. The browser loads the page again.
+	// An answer not from this service, such as the web server's error during
+	// a restart, would leave an empty page in place, so the browser reloads.
 	down.Store(true)
 	b.Click(`button[name=mode][value=light]`)
 	b.Wait("the page loaded again after an answer that is no page", loaded+` && window.kept !== true && !!document.querySelector('button[name=mode][value=light]')`, patience)
@@ -335,8 +316,8 @@ func TestStaffPagesInABrowser(t *testing.T) {
 		t.Errorf("a POST that the service did not get changed the mode to %q, want \"dark\"", mode)
 	}
 	b.Do(`window.kept = true`)
-	// A response from another URL, such as the sign-in page after the
-	// session ended, is shown at that URL.
+	// A response from another URL, such as sign-in after the session ended,
+	// is shown at that URL.
 	if err := f.store.DeleteSession(t.Context(), session["__Host-admin"]); err != nil {
 		t.Fatal(err)
 	}
@@ -347,10 +328,8 @@ func TestStaffPagesInABrowser(t *testing.T) {
 	}
 }
 
-// Two buttons side by side are the same distance apart on every page,
-// whether they are a form's own buttons, a card's actions or a Save bar.
-// Each page has five seconds to load, which is enough beside the package's
-// other tests, so it runs beside them.
+// Side-by-side buttons have one gap on every page. Five seconds per page is
+// enough in parallel with the package's other tests.
 func TestButtonsSideBySideHaveOneGapInABrowser(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -359,10 +338,8 @@ func TestButtonsSideBySideHaveOneGapInABrowser(t *testing.T) {
 	t.Cleanup(server.Close)
 	b := browsertest.Start(t)
 	b.Cookie("__Host-admin", session["__Host-admin"], server.URL)
-	// gaps lists the distance, in rem, between each button and the next
-	// one on the same line of the same card or Save bar. The buttons of a
-	// table row and of a row of labeled fields are laid out by their own
-	// rules.
+	// gaps lists the rem between neighboring buttons on one line of a card
+	// or Save bar. Table rows and rows of labeled fields have their own rules.
 	gaps := `(() => {
 		const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
 		const buttons = [...document.querySelectorAll('main button, main a.button')]
@@ -385,15 +362,11 @@ func TestButtonsSideBySideHaveOneGapInABrowser(t *testing.T) {
 	}
 }
 
-// The staff pages in a window of 1366 by 768 pixels, the size DESIGN names
-// as the one that counts. No field cuts what it holds: its value or
-// placeholder, or a drop-down list's longest option. An explanation that is
-// one line by the page's rule is one line, and a Copy button stands beside
-// its value. Fields side by side stand on one line with their labels. Sign
-// out is inside the window, and a field that takes the focus is not behind
-// the Save bar.
-// Each page has five seconds to load, which is enough beside the package's
-// other tests, so it runs beside them.
+// The staff pages at 1366 by 768, the size DESIGN names. No field cuts its
+// value, placeholder or longest option; a one-line explanation is one line;
+// Copy stands beside its value; side-by-side fields share a line with their
+// labels; Sign out is in the window; a focused field is not behind the Save
+// bar. Five seconds per page is enough in parallel.
 func TestStaffPagesFitTheirWindowInABrowser(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -407,8 +380,7 @@ func TestStaffPagesFitTheirWindowInABrowser(t *testing.T) {
 	if err := b.Call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1366, "height": 768, "deviceScaleFactor": 1, "mobile": false}, nil); err != nil {
 		t.Fatal(err)
 	}
-	// defects lists what does not fit, each with the name or the first
-	// words of its element.
+	// defects lists what does not fit, by element name or first words.
 	defects := `(() => {
 		const found = [];
 		const say = (what, el) => found.push(what + ' ' + (el.name || el.textContent.trim().slice(0, 50)));
@@ -459,19 +431,17 @@ func TestStaffPagesFitTheirWindowInABrowser(t *testing.T) {
 	}
 }
 
-// On a full Users page, each row's form sends that row's own fields and no
-// other row's: in the full list, in a search, after a save that did not
-// reach the service, and once the page is loaded again. A box ticked in one
-// row changes only that row's sites, and it keeps the focus while the page
-// is updated in place. The page has five seconds for each step, which is
-// enough beside the package's other tests, so it runs beside them.
+// Each Users row's form sends only its own fields: in the full list, in a
+// search, after a save that failed to arrive, and after a reload. A ticked
+// box changes only its row and keeps the focus through the in-place update.
+// Five seconds per step is enough in parallel.
 func TestUsersRowsSendTheirOwnFieldsInABrowser(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
 	_, hosts := crowd(f)
-	// down makes the next POST get the answer that the web server gives
-	// while the service is not running.
+	// down makes the next POST get the web server's answer while the
+	// service is down.
 	var down atomic.Bool
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && down.CompareAndSwap(true, false) {
@@ -485,13 +455,11 @@ func TestUsersRowsSendTheirOwnFieldsInABrowser(t *testing.T) {
 	b.Cookie("__Host-admin", session["__Host-admin"], server.URL)
 	const patience = 5 * time.Second
 	loaded := `document.readyState === 'complete' && document.documentElement.classList.contains('scripted')`
-	// sent lists what each row's form would send, one row per line, its
-	// fields sorted.
+	// sent lists each row's form fields, sorted, one row per line.
 	sent := `[...document.querySelectorAll('form[data-now]')].map((form) =>
 		[...new FormData(form)].map(([name, value]) => name + '=' + value).sort().join('&')).join('\n')`
-	// stored is what sent must be for the Hosts whose rows the page shows:
-	// a directory account's role is the directory's, so its Role box sends
-	// nothing.
+	// stored is what sent must be for the shown Hosts; a directory account's
+	// Role box sends nothing.
 	stored := func(shown []store.User) string {
 		t.Helper()
 		var rows []string
@@ -523,8 +491,8 @@ func TestUsersRowsSendTheirOwnFieldsInABrowser(t *testing.T) {
 		t.Error("the button that opens a row's sites is hidden although JavaScript runs")
 	}
 
-	// tick ticks the first box of a row that is not ticked, or unticks the
-	// first that is, with the focus on it, and waits for the notice.
+	// tick toggles a row's first unticked (or ticked) box with the focus on
+	// it, and waits for the notice.
 	tick := func(host store.User, checked bool) {
 		t.Helper()
 		id := strconv.FormatInt(host.ID, 10)
@@ -552,8 +520,7 @@ func TestUsersRowsSendTheirOwnFieldsInABrowser(t *testing.T) {
 	}
 	check("after a box was unticked in a search", hosts[7:8])
 
-	// A save that does not reach the service reloads the page, which shows
-	// the stored sites.
+	// A save that fails to arrive reloads the page with the stored sites.
 	b.Open(server.URL + "/admin/users?q=host")
 	b.Wait("the Users page again", loaded+` && document.querySelectorAll('form[data-now]').length === 100`, patience)
 	b.Do(`window.kept = true`)

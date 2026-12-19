@@ -7,9 +7,8 @@ import (
 	"time"
 )
 
-// A follower with no stored position starts at the chain head, and so does
-// one whose stored position is beyond the head, as a reset leaves it. A
-// stored position at or before the head is where the run continues.
+// A follower with no stored position, or one beyond the head (as a reset
+// leaves it), starts at the head; otherwise it continues from its position.
 func TestFollowerStartsAtTheHeadAndContinuesFromItsPosition(t *testing.T) {
 	t.Parallel()
 	s := open(t)
@@ -42,8 +41,7 @@ func TestFollowerStartsAtTheHeadAndContinuesFromItsPosition(t *testing.T) {
 		t.Errorf("the position with a stored value that is not a number, and the head at event 5: %+v, error %v; want event 5", place, err)
 	}
 
-	// The record that cannot be read is reported, and not taken for an
-	// empty one.
+	// A failed read is reported, not taken for an empty one.
 	gone, cancel := context.WithCancel(ctx)
 	cancel()
 	if _, err := follower.Place(gone, 5); err == nil {
@@ -51,8 +49,6 @@ func TestFollowerStartsAtTheHeadAndContinuesFromItsPosition(t *testing.T) {
 	}
 }
 
-// A position is written when it moves, and not again while it stays where
-// it is stored.
 func TestPlaceIsStoredOnlyWhenItMoves(t *testing.T) {
 	t.Parallel()
 	s := open(t)
@@ -64,8 +60,7 @@ func TestPlaceIsStoredOnlyWhenItMoves(t *testing.T) {
 	if err != nil || place.Seq != 4 {
 		t.Fatalf("the position with event 4 stored: %+v, error %v; want event 4", place, err)
 	}
-	// Something else changes the stored value. A run that keeps its
-	// position where it read it does not write, so that value stays.
+	// A value stored meanwhile shows that an unmoved position writes nothing.
 	if err := s.Keep(ctx, "audit_sharepoint", "elsewhere"); err != nil {
 		t.Fatal(err)
 	}
@@ -90,9 +85,8 @@ func TestPlaceIsStoredOnlyWhenItMoves(t *testing.T) {
 	}
 }
 
-// Since when a follower's destination has failed is stored beside its
-// position, read back as it was stored by the follower of the next start,
-// and cleared with the position.
+// When a follower's destination began failing is stored beside its
+// position, read back at the next start, and cleared with the position.
 func TestFollowerStoresSinceWhenItsDestinationFailed(t *testing.T) {
 	t.Parallel()
 	s := open(t)
@@ -116,8 +110,6 @@ func TestFollowerStoresSinceWhenItsDestinationFailed(t *testing.T) {
 	if got, err := other.Resume(ctx); err != nil || !got.IsZero() {
 		t.Errorf("Resume of another follower: %v, error %v; want the zero time", got, err)
 	}
-	// The position is stored under the follower's own key, and the failure
-	// under a second one.
 	place, err := follower.Place(ctx, 12)
 	if err != nil {
 		t.Fatal(err)
@@ -176,9 +168,8 @@ func TestFollowerStoresSinceWhenItsDestinationFailed(t *testing.T) {
 	}
 }
 
-// A follower knows what the record holds of its destination's failure once
-// it has read or written it. From then on it writes only a change, repeats
-// a write that failed, and has nothing more to resume.
+// Once a follower has read or written its failure it writes only a change,
+// repeats a failed write, and has nothing more to resume.
 func TestFollowerWritesItsFailureOnlyWhenItChanges(t *testing.T) {
 	t.Parallel()
 	s := open(t)
@@ -191,8 +182,8 @@ func TestFollowerWritesItsFailureOnlyWhenItChanges(t *testing.T) {
 			t.Errorf("the stored failure %s: %q, error %v; want %q", when, got, err, want)
 		}
 	}
-	// The record holds a failure that the follower has not read. Whatever
-	// it is told first is written.
+	// Over a failure the follower has not read, what it is told first is
+	// written.
 	if err := s.Keep(ctx, key, "2026-12-01T08:00:00Z"); err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +196,6 @@ func TestFollowerWritesItsFailureOnlyWhenItChanges(t *testing.T) {
 		t.Errorf("Resume after the follower wrote: %v, error %v; want the zero time", since, err)
 	}
 
-	// A write that fails is repeated by the next call.
 	gone, cancel := context.WithCancel(ctx)
 	cancel()
 	if err := follower.Fail(gone, true, first); err == nil {
@@ -217,8 +207,8 @@ func TestFollowerWritesItsFailureOnlyWhenItChanges(t *testing.T) {
 	}
 	kept("after the next Fail", "2026-12-10T15:04:05Z")
 
-	// A destination that stays failing keeps the time stored first, and
-	// what something else stored meanwhile shows that nothing is written.
+	// A still-failing destination keeps the first time; a value stored
+	// meanwhile shows nothing is written.
 	if err := follower.Fail(ctx, true, first.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +221,6 @@ func TestFollowerWritesItsFailureOnlyWhenItChanges(t *testing.T) {
 	}
 	kept("after a third Fail for a failing destination", "elsewhere")
 
-	// Forget is known to the follower too: the next failure is written.
 	if err := follower.Forget(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -241,8 +230,8 @@ func TestFollowerWritesItsFailureOnlyWhenItChanges(t *testing.T) {
 	}
 	kept("after a Fail that follows Forget", "2026-12-10T15:04:05Z")
 
-	// What a follower read is what it knows: a second Resume has nothing to
-	// say, and a failure that is stored already is not written again.
+	// After a Resume, a second has nothing to say and the stored failure is
+	// not written again.
 	again := s.Follower("audit_sharepoint")
 	if since, err := again.Resume(ctx); err != nil || !since.Equal(first) {
 		t.Errorf("Resume of a new follower: %v, error %v; want %v", since, err, first)

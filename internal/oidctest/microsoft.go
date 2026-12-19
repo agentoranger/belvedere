@@ -25,13 +25,10 @@ import (
 	"time"
 )
 
-// This file holds the parts of the Microsoft 365 stand-in other than
-// sign-in: validation of the client assertion that a registration sends
-// instead of a secret, the app-only Graph token, and the Microsoft Graph
-// endpoints for group membership, for sending mail as a mailbox, and for
-// Teams activity notifications. The SharePoint lists are in sharepoint.go.
-// The stand-in rejects what Microsoft rejects, so that a request that works
-// here is also formed the way Microsoft requires.
+// The Microsoft 365 stand-in apart from sign-in: the client assertion, the
+// app-only Graph token, and the Graph endpoints for group membership, mail
+// and Teams (SharePoint is in sharepoint.go). It rejects what Microsoft
+// rejects, so a request that works here is formed as Microsoft requires.
 
 // Member is a user in a group of the stand-in's tenant.
 type Member struct {
@@ -42,8 +39,7 @@ type Member struct {
 }
 
 // ObjectID returns the object ID of the account with a user principal name
-// in the stand-in's tenant. It is derived from the name, so it is always
-// the same for the same name.
+// in the stand-in's tenant, derived from the name.
 func ObjectID(upn string) string {
 	sum := sha256.Sum256([]byte(upn))
 	return fmt.Sprintf("%x-%x-%x-%x-%x", sum[0:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])
@@ -86,11 +82,10 @@ var credential = sync.OnceValues(func() ([]byte, error) {
 		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...), nil
 })
 
-// Credential returns a private key and its certificate as PEM, key first:
-// the credential an app registration keeps. A test that does not need to
-// generate its own credential uses this one, because key generation is
-// slow. Returned from Certificate, it is also the certificate uploaded to
-// the stand-in's registration.
+// Credential returns a private key and its certificate as PEM, key first: an
+// app registration's credential, shared because key generation is slow.
+// Returned from Certificate, it is also the certificate uploaded to the
+// stand-in's registration.
 func Credential() ([]byte, error) {
 	return credential()
 }
@@ -367,15 +362,14 @@ func (p *Provider) membership(w http.ResponseWriter, r *http.Request) {
 }
 
 // MailSend is the Microsoft Graph permission to send as any mailbox in a
-// tenant. A registration set up as the guide describes does not have it.
-// Instead it has an Exchange Online role for one mailbox, which does not
-// appear in any token.
+// tenant. A registration set up as the guide describes has instead an
+// Exchange Online role for one mailbox, which appears in no token.
 const MailSend = "Mail.Send"
 
 // TeamsActivitySend is the Microsoft Graph permission to send Teams
 // notifications to every user in the tenant. A registration set up as the
-// guide describes does not have it. Instead its Teams app may notify the
-// users it is installed for.
+// guide describes has instead a Teams app that may notify the users it is
+// installed for.
 const TeamsActivitySend = "TeamsActivity.Send"
 
 // Sent is a message that Exchange Online accepted for sending as a mailbox.
@@ -464,11 +458,9 @@ func (p *Provider) Activities() []Activity {
 	return slices.Clone(p.told)
 }
 
-// notify accepts a notification for a user's activity feed. The user is
-// identified by object ID or user principal name. The app may notify the
-// users it is installed for, and the token carries no permission for that.
-// A token with the Graph permission TeamsActivity.Send may notify every
-// user.
+// notify accepts a notification for the activity feed of a user named by
+// object ID or user principal name. The app may notify the users it is
+// installed for, which no token shows; TeamsActivity.Send allows every user.
 func (p *Provider) notify(w http.ResponseWriter, r *http.Request) {
 	p.count("teams")
 	if !p.allowed(w, r) {

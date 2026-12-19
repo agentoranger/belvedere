@@ -34,9 +34,8 @@ import (
 	frontend "github.com/agentoranger/belvedere/web"
 )
 
-// The mailbox the registration may send as. It may also send as oddbox,
-// whose address has the characters that end a path or start a query in a
-// URL.
+// The mailboxes the registration may send as; oddbox holds characters that
+// end a URL path or start a query.
 const (
 	mailbox = "visitors@example.com"
 	oddbox  = "front/desk?a=1#b%2fc@example.com"
@@ -45,8 +44,8 @@ const (
 // noon is noon in New York on the test date.
 var noon = time.Date(2026, 12, 10, 12, 0, 0, 0, time.FixedZone("EST", -5*60*60))
 
-// fixture is email in its own data directory, with a registration in a
-// fake tenant whose Exchange Online accepts messages.
+// fixture is email in its own data directory, registered in a fake tenant
+// whose Exchange Online accepts messages.
 type fixture struct {
 	t        *testing.T
 	dir      string
@@ -86,8 +85,7 @@ func (f *fixture) open() *Service {
 	return s
 }
 
-// server starts a test mail server with the given encryption and returns
-// the settings that connect to it.
+// server starts a test mail server and returns the settings for it.
 func (f *fixture) server(security string) (*smtptest.Server, Settings) {
 	f.t.Helper()
 	server, err := smtptest.Start("127.0.0.1:0", security)
@@ -98,8 +96,6 @@ func (f *fixture) server(security string) (*smtptest.Server, Settings) {
 	return server, Settings{Way: SMTP, From: mailbox, Host: server.Host(), Port: server.Port(), Security: security, CA: string(server.CA())}
 }
 
-// failure returns the error of a send as a *Failure, and fails the test if
-// it is not one.
 func failure(t *testing.T, err error) *Failure {
 	t.Helper()
 	failed, ok := errors.AsType[*Failure](err)
@@ -117,8 +113,7 @@ var arrived = Letter{
 	Note:  "Nothing needs to be done.",
 }
 
-// parts is a message parsed as a mail client parses it: its headers, its
-// plain text, its HTML and, if it has one, its embedded image and Content-ID.
+// parts is a message parsed as a mail client parses it.
 type parts struct {
 	header        mail.Header
 	plain, rich   string
@@ -203,8 +198,7 @@ func read(t *testing.T, message []byte) parts {
 	return p
 }
 
-// A message without a logo, byte for byte: its headers, the plain text, and
-// the MIME boundaries.
+// A message without a logo: headers, plain text and MIME boundaries.
 func TestMessageExactBytes(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -251,8 +245,7 @@ Content-Type: text/html; charset=utf-8
 	if !bytes.HasSuffix(message, []byte("</html>\r\n\r\n--=_a_abc123--\r\n")) {
 		t.Errorf("the message does not end with </html> and the closing boundary; it ends: %q", message[max(len(message)-80, 0):])
 	}
-	// Every line ends in CRLF, and none is longer than the limit a mail
-	// server must accept.
+	// Every line ends in CRLF and is within the length a server must accept.
 	for _, line := range strings.SplitAfter(string(message), "\n") {
 		if line != "" && (!strings.HasSuffix(line, "\r\n") || strings.Contains(strings.TrimSuffix(line, "\r\n"), "\r") || len(line) > 78) {
 			t.Fatalf("a line of the message does not end in CRLF, contains a bare CR or is longer than 78 bytes: %q", line)
@@ -265,9 +258,8 @@ Content-Type: text/html; charset=utf-8
 	}
 }
 
-// The HTML uses only what every mail client renders: a table layout,
-// inline styles on each element, and nothing that is fetched, executed or
-// linked.
+// The HTML uses a table layout and inline styles, with nothing fetched,
+// executed or linked.
 func TestMessageHTMLFollowsEmailClientRules(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -294,9 +286,8 @@ func TestMessageHTMLFollowsEmailClientRules(t *testing.T) {
 					t.Errorf("%s: the HTML does not contain the required text %q", name, needed)
 				}
 			}
-			// Every table is marked as a layout table, and every background
-			// color is also set as a bgcolor attribute, for clients that
-			// drop styles.
+			// Tables are layout tables, and background colors are also
+			// bgcolor attributes, for clients that drop styles.
 			for _, table := range regexp.MustCompile(`<table[^>]*>`).FindAllString(html, -1) {
 				if !strings.Contains(table, `role="presentation"`) || !strings.Contains(table, `cellpadding="0"`) {
 					t.Errorf("%s: a table without role=\"presentation\" or cellpadding=\"0\": %s", name, table)
@@ -332,9 +323,8 @@ func TestMessageHTMLFollowsEmailClientRules(t *testing.T) {
 			if letter.Heading != "" && !strings.Contains(p.plain, letter.Heading) {
 				t.Errorf("%s: the plain text does not contain the heading: %q", name, p.plain)
 			}
-			// With a logo, the HTML shows it by the Content-ID of its MIME
-			// part, with an explicit size. Without one, the organization
-			// name is shown as text.
+			// A logo is shown by Content-ID with an explicit size; without
+			// one, the organization name is shown as text.
 			img := regexp.MustCompile(`<img [^>]*>`).FindAllString(html, -1)
 			if look.Logo == nil {
 				if len(img) != 0 || p.picture != nil || !strings.Contains(html, `;">`+cmp.Or(look.Organization, "Belvedere")+"</p>") {
@@ -363,8 +353,6 @@ func drawing(t *testing.T, width, height int) []byte {
 	return b.Bytes()
 }
 
-// A logo is embedded in a message only if it is in a format every client
-// renders and is small enough for email.
 func TestLogoEmbeddingByFormatAndSize(t *testing.T) {
 	t.Parallel()
 	for name, tt := range map[string]struct {
@@ -389,18 +377,15 @@ func TestLogoEmbeddingByFormatAndSize(t *testing.T) {
 	}
 }
 
-// screen returns the first bytes of a GIF file, which hold its size: all
-// that is read of a logo to learn its format and dimensions.
+// screen returns a GIF header with its size: all DecodeConfig reads.
 func screen(width, height int) []byte {
 	return []byte{'G', 'I', 'F', '8', '9', 'a', byte(width), byte(width >> 8), byte(height), byte(height >> 8), 0, 0, 0}
 }
 
-// The limits of an embedded logo: at most MaxLogo bytes, a PNG or a GIF and
-// no other format that can be decoded, and at least one pixel each way.
+// At most MaxLogo bytes, PNG or GIF only, at least one pixel each way.
 func TestLogoEmbeddingLimits(t *testing.T) {
 	t.Parallel()
-	// padded returns a PNG of the given size in bytes. A decoder ignores the
-	// bytes after the end of the image.
+	// padded returns a PNG of size bytes; decoders ignore the padding.
 	padded := func(size int) []byte {
 		small := drawing(t, 10, 10)
 		return append(small, make([]byte, size-len(small))...)
@@ -435,15 +420,13 @@ func TestLogoEmbeddingLimits(t *testing.T) {
 	}
 }
 
-// The logo is written in base64 lines of 76 characters, and the last line
-// is followed by the closing boundary alone, also where the logo fills its
-// last line exactly.
+// The closing boundary follows the last base64 line alone, also where the
+// logo fills that line exactly.
 func TestLogoIsWrappedAtLineLength(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	small := drawing(t, 10, 10)
-	// 57 bytes fill one line, so these logos end one byte short of a line,
-	// at its end, and one byte into the next.
+	// 57 bytes fill a line: these end one byte short, exactly, and one over.
 	full := (len(small)/57 + 1) * 57
 	for _, size := range []int{full - 1, full, full + 1} {
 		logo := append(bytes.Clone(small), make([]byte, size-len(small))...)
@@ -465,8 +448,6 @@ func TestLogoIsWrappedAtLineLength(t *testing.T) {
 	}
 }
 
-// A header is a single line whatever the letter's text contains, encodes
-// non-ASCII text as a header must, and is folded where it is long.
 func TestMessageHeadersAreEncodedAndInjectionSafe(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -508,16 +489,14 @@ func TestMessageHeadersAreEncodedAndInjectionSafe(t *testing.T) {
 	if when, err := read(t, one).header.Date(); err != nil || !when.Equal(noon) {
 		t.Errorf("Date header of a message the service composed: %v, error %v; want the time of the service's clock, %v", when, err, noon)
 	}
-	// No line is longer than 76 characters and its line ending: the long
-	// Subject and From headers are folded.
+	// The long Subject and From are folded to 76 characters a line.
 	for _, line := range strings.SplitAfter(string(message), "\n") {
 		if len(line) > 78 {
 			t.Errorf("a line of the message with long headers is %d bytes long, want at most 78: %q", len(line), line)
 		}
 	}
-	// A control character that is not white space becomes a space as well,
-	// the delete character included. The spaces the subject already has
-	// stay as they are.
+	// Any control character, DEL included, becomes a space; existing
+	// spaces stay.
 	bell, err := f.mail.message(mailbox, "sam@example.com", Letter{Subject: "Fire\adrill\x7fat  noon", Heading: "H"}, f.look, noon, "abc123")
 	if err != nil {
 		t.Fatal(err)
@@ -527,8 +506,7 @@ func TestMessageHeadersAreEncodedAndInjectionSafe(t *testing.T) {
 	}
 }
 
-// A header of more than 76 characters is folded at the last space within
-// that width, and each continuation line starts with that space.
+// A header is folded at the last space within 76 characters.
 func TestLongHeadersAreFolded(t *testing.T) {
 	t.Parallel()
 	x := func(n int) string { return strings.Repeat("x", n) }
@@ -548,8 +526,7 @@ func TestLongHeadersAreFolded(t *testing.T) {
 	}
 }
 
-// The settings an Administrator enters must be complete for the selected
-// delivery method, and a rejected save stores nothing.
+// A rejected save stores nothing.
 func TestSaveValidatesSettings(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -595,8 +572,7 @@ func TestSaveValidatesSettings(t *testing.T) {
 		t.Errorf("a rejected save wrote the settings file: Stat returned %v, want a not-exist error", err)
 	}
 
-	// The input is trimmed, the default port is filled in, and only the
-	// service can read the two files.
+	// Input is trimmed, the default port filled in, and both files private.
 	typed := good
 	typed.From, typed.Host, typed.Port, typed.Security = "  "+mailbox+" ", " "+server.Host()+" ", 0, ""
 	typed.Alerts = " it@example.com "
@@ -618,8 +594,8 @@ func TestSaveValidatesSettings(t *testing.T) {
 	if body, _ := os.ReadFile(filepath.Join(f.dir, settingsFile)); strings.Contains(string(body), "a password") {
 		t.Errorf("the settings file contains the password: %s", body)
 	}
-	// A restart loads them. A save without a password keeps the stored
-	// one, and removing the username removes the password.
+	// A save without a password keeps the stored one; no username removes
+	// it.
 	if again := f.open(); again.Settings() != stored || !again.HasPassword() || again.Fault() != nil {
 		t.Errorf("after a restart: settings %+v, fault %v; want the stored settings, the password and no fault", again.Settings(), again.Fault())
 	}
@@ -640,8 +616,7 @@ func TestSaveValidatesSettings(t *testing.T) {
 	if err := f.mail.Save(Settings{Host: "half a name", From: "nobody"}, ""); err != nil || f.mail.On() {
 		t.Errorf("saving incomplete settings with no delivery method: error %v; want no error and email off", err)
 	}
-	// Microsoft 365 delivery requires the registration and no SMTP
-	// settings.
+	// Microsoft 365 delivery needs the registration, not SMTP settings.
 	if err := f.mail.Save(Settings{Way: Graph, From: mailbox}, ""); err != nil {
 		t.Errorf("saving Microsoft 365 delivery: %v", err)
 	}
@@ -650,8 +625,7 @@ func TestSaveValidatesSettings(t *testing.T) {
 		t.Errorf("saving Microsoft 365 delivery without an app registration: error %v, want the \"app registration is not configured\" problem", err)
 	}
 
-	// Invalid stored settings do not prevent startup: email is off, and
-	// the reason is kept for the log.
+	// Invalid stored settings leave email off and keep the reason.
 	if err := os.WriteFile(filepath.Join(f.dir, settingsFile), []byte(`{"way":"smtp","from":"nobody"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -659,16 +633,15 @@ func TestSaveValidatesSettings(t *testing.T) {
 	if broken.On() || broken.Fault() == nil || !strings.Contains(broken.Fault().Error(), "mail/settings.json") {
 		t.Errorf("startup with invalid stored settings: settings %+v, fault %v; want email off and a fault that names mail/settings.json", broken.Settings(), broken.Fault())
 	}
-	// A save that is rejected changes nothing, so the fault stands. A save
-	// that stores the page ends it: the settings in use are the saved ones.
+	// A rejected save leaves the fault; a stored save clears it.
 	if err := broken.Save(Settings{Way: "pigeon"}, ""); err == nil || broken.Fault() == nil {
 		t.Errorf("a rejected save after that startup: error %v, fault %v; want an error and the fault still reported", err, broken.Fault())
 	}
 	if err := broken.Save(Settings{}, ""); err != nil || broken.Fault() != nil {
 		t.Errorf("a save with email off after that startup: error %v, fault %v; want no error and no fault", err, broken.Fault())
 	}
-	// A stored alert address must be exactly one address, as a save stores
-	// it: here a space precedes it.
+	// A stored alert address must be exactly as a save stores it: here a
+	// space precedes it.
 	if err := os.WriteFile(filepath.Join(f.dir, settingsFile), []byte(`{"alerts":" it@example.com"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -677,8 +650,7 @@ func TestSaveValidatesSettings(t *testing.T) {
 	}
 }
 
-// Open fails if the data directory, the registration or the templates are
-// missing, rather than leave the service to fail at its first use of them.
+// Open fails at once rather than at the first use of a missing option.
 func TestOpenRejectsMissingOption(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -711,8 +683,7 @@ func errorText(err error) string {
 	return err.Error()
 }
 
-// A message is sent through an SMTP server with each encryption option,
-// authenticating where the server requires it.
+// Each encryption option, authenticating where the server requires it.
 func TestSendOverSMTP(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -743,16 +714,14 @@ func TestSendOverSMTP(t *testing.T) {
 			t.Errorf("%s: the received message lacks the subject, the facts or the accent color: headers %v\n%s", security, p.header, p.rich)
 		}
 	}
-	// An invalid address fails only this message, and no server is
-	// contacted.
+	// An invalid address fails only this message, contacting no server.
 	if failed := failure(t, f.mail.Send(t.Context(), "sam at example", arrived)); !failed.Recipient {
 		t.Errorf("sending to an invalid address: failure %+v, want Recipient true", failed)
 	}
 }
 
-// A CA certificate that has expired since it was saved fails the send with
-// that reason, before the server is contacted. A session without
-// encryption does not read the CA certificate.
+// The send fails before contacting the server; a session without encryption
+// does not read the CA certificate.
 func TestSendReportsSavedCAThatHasExpired(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -781,9 +750,8 @@ func TestSendReportsSavedCAThatHasExpired(t *testing.T) {
 	}
 }
 
-// A stored CA certificate that has expired refuses a save only if the saved
-// settings connect with it. The page posts the certificate with every save,
-// so every other setting can still be saved.
+// The page posts the certificate with every save, so other settings must
+// still save.
 func TestExpiredCARefusesOnlyASaveThatUsesIt(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -819,8 +787,8 @@ func TestExpiredCARefusesOnlyASaveThatUsesIt(t *testing.T) {
 	}
 }
 
-// Server rejections are classified: either only this message, which is
-// skipped, or every message, until the problem is fixed.
+// A rejection is either of this message only, which is skipped, or of every
+// message until fixed.
 func TestSMTPRejectionsAreClassified(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -839,16 +807,15 @@ func TestSMTPRejectionsAreClassified(t *testing.T) {
 	}
 	save(settings, "the relay's password")
 
-	// A rejected recipient: the message is skipped, and the log gets only
-	// the reply code.
+	// A rejected recipient skips the message; the log gets only the code.
 	server.Refuse("sam@example.com", "550 5.1.1 <sam@example.com>: Recipient address rejected: User unknown")
 	failed := send()
 	if !failed.Recipient || failed.Words != "the SMTP server rejected the recipient. Server response: 550 5.1.1 <sam@example.com>: Recipient address rejected: User unknown" ||
 		failed.Error() != "the message was refused (550)" {
 		t.Errorf("a rejected recipient: failure %+v, error %v; want Recipient true, the server response in Words and only the reply code in the error", failed, failed)
 	}
-	// A server that does not relay for this installation accepts no
-	// message, and a temporary rejection is retried.
+	// A relay that refuses this installation (5.7.x) accepts no message,
+	// and a temporary rejection is retried.
 	for _, line := range []string{"554 5.7.1 <sam@example.com>: Relay access denied", "451 4.3.0 Try again later"} {
 		server.Refuse("sam@example.com", line)
 		if failed := send(); failed.Recipient || !strings.HasPrefix(failed.Words, "the SMTP server did not accept the recipient. Server response: "+line[:3]) {
@@ -891,8 +858,7 @@ func TestSMTPRejectionsAreClassified(t *testing.T) {
 	if failed := send(); failed.Recipient || !strings.HasPrefix(failed.Words, "the certificate of the SMTP server was rejected.") {
 		t.Errorf("a server certificate signed by a different CA: failure %+v, want Recipient false and the rejected certificate in Words", failed)
 	}
-	// Nothing is sent to a server that does not offer STARTTLS, least of
-	// all the credentials.
+	// Nothing, least of all credentials, goes to a server without STARTTLS.
 	bare, plain := f.server(Plain)
 	plain.Security = StartTLS
 	save(plain, "")
@@ -913,11 +879,9 @@ func TestSMTPRejectionsAreClassified(t *testing.T) {
 	}
 }
 
-// flooding starts a mail server that never stops talking. It sends the
-// opening, waits for one line from the client if the opening is a complete
-// greeting, and then sends one megabyte of the filler, sixteen times what a
-// session reads. It returns the settings that connect to it, without
-// encryption.
+// flooding starts an unencrypted mail server that sends the opening, waits
+// for one client line if the opening is a complete greeting, then sends 1 MB
+// of filler, sixteen times what a session reads.
 func (f *fixture) flooding(opening, filler string) Settings {
 	f.t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -945,8 +909,7 @@ func (f *fixture) flooding(opening, filler string) Settings {
 				if _, err := io.WriteString(conn, strings.Repeat(filler, (1<<20)/len(filler))); err != nil {
 					return
 				}
-				// The connection stays open, as it would while more is on
-				// its way, until the client closes it.
+				// Stay open, as if more were coming, until the client closes.
 				_, _ = io.Copy(io.Discard, conn)
 			}()
 		}
@@ -955,9 +918,8 @@ func (f *fixture) flooding(opening, filler string) Settings {
 	return Settings{Way: SMTP, From: mailbox, Host: address.IP.String(), Port: address.Port, Security: Plain}
 }
 
-// A session reads no more than its limit from the server. A reply line
-// that never ends, or a reply of lines without end, ends the session when
-// the limit is reached and not when the session's time is up.
+// An endless reply line, or endless reply lines, end the session at the
+// limit, not at the session's deadline.
 func TestSMTPSessionReadsAtMostItsLimit(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -979,11 +941,9 @@ func TestSMTPSessionReadsAtMostItsLimit(t *testing.T) {
 	}
 }
 
-// mute starts a mail server that sends the first of its replies as the
-// greeting, answers each line the client sends with the next one, and then
-// reads on without ever answering again. Without replies, it accepts a
-// connection and never answers at all. It returns the settings that
-// connect to it with the given encryption.
+// mute starts a mail server that greets with the first reply, answers each
+// client line with the next, then reads on without answering. With no
+// replies it never answers at all.
 func (f *fixture) mute(security string, replies ...string) Settings {
 	f.t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -1011,8 +971,8 @@ func (f *fixture) mute(security string, replies ...string) Settings {
 						return
 					}
 				}
-				// The client gives up and closes the connection, which
-				// ends the read.
+				// The client's giving up closes the connection and ends
+				// the read.
 				_, _ = io.Copy(io.Discard, lines)
 			}()
 		}
@@ -1021,9 +981,8 @@ func (f *fixture) mute(security string, replies ...string) Settings {
 	return Settings{Way: SMTP, From: mailbox, Host: address.IP.String(), Port: address.Port, Security: security}
 }
 
-// A session ends at its caller's deadline wherever the server stops
-// answering: before the greeting, in the TLS handshake, or at a command. A
-// follower's delivery is such a caller.
+// Wherever the server stops answering: before the greeting, in the TLS
+// handshake, or at a command.
 func TestSMTPSessionEndsAtTheCallersDeadline(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1052,9 +1011,8 @@ func TestSMTPSessionEndsAtTheCallersDeadline(t *testing.T) {
 	}
 }
 
-// A temporary (4xx) reply asks the sender to try again later, without
-// saying when, and a permanent (5xx) reply does not. A greeting other than
-// 220 is the server's reply like any other.
+// A 4xx reply asks for an unstated wait and a 5xx does not. A greeting other
+// than 220 counts like any other reply.
 func TestSMTPTemporaryReplyAsksToWait(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1103,7 +1061,7 @@ func TestSMTPTemporaryReplyAsksToWait(t *testing.T) {
 	}
 }
 
-// The page shows the start of a long reply, cut between two characters.
+// The cut falls between two characters.
 func TestLongSMTPReplyIsCutOnThePage(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1128,8 +1086,8 @@ func TestLongSMTPReplyIsCutOnThePage(t *testing.T) {
 	}
 }
 
-// A message is sent through Microsoft 365 as the one mailbox the
-// registration has a role for, and Microsoft's rejections are classified.
+// The message is sent as the mailbox the registration has a role for, and
+// Microsoft's rejections are classified.
 func TestSendThroughMicrosoft365(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1151,14 +1109,13 @@ func TestSendThroughMicrosoft365(t *testing.T) {
 	if p := read(t, sent[0].Message); p.header.Get("Subject") != arrived.Subject || !strings.Contains(p.plain, "Guest: Jane Doe") || !bytes.Contains(sent[0].Message, []byte("\r\n\r\n--=_a_")) {
 		t.Errorf("the message sent through Microsoft 365 lacks the subject, the facts or CRLF line endings: %s", sent[0].Message)
 	}
-	// The token lists no send permission: Exchange Online assigns the
-	// mailbox role, and the registration has no Graph permission for it.
+	// The token lists no send permission: Exchange Online's mailbox role
+	// grants it.
 	if grant := f.m365.Grant(); len(grant.Permissions) != 0 {
 		t.Errorf("permissions in the token of the registration: %v, want none", grant.Permissions)
 	}
 
-	// An address Exchange Online cannot deliver to fails only that
-	// message.
+	// An undeliverable address fails only that message.
 	f.provider.Undeliverable = "sam@example.com"
 	if failed := failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived)); !failed.Recipient || failed.Words != "Microsoft Graph rejected the message (ErrorInvalidRecipients)." ||
 		failed.Error() != "the message was refused (400)" {
@@ -1186,9 +1143,8 @@ func TestSendThroughMicrosoft365(t *testing.T) {
 	}
 }
 
-// The From address and the alerts address are ASCII only, where they are
-// saved and where they are loaded. A recipient whose address is not ASCII
-// is that message's own rejection, and no server is contacted for it.
+// From and alerts are checked on save and on load. A non-ASCII recipient
+// fails only its message, contacting no server.
 func TestAddressesAreASCIIOnly(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1230,8 +1186,7 @@ func TestAddressesAreASCIIOnly(t *testing.T) {
 		t.Errorf("sending to an ASCII address afterwards: error %v, %d messages received; want no error and 1 message", err, len(server.Messages()))
 	}
 
-	// Stored settings are held to the same rule at startup. In JSON, \u00fc
-	// is the letter itself.
+	// The same rule at startup. In JSON, \u00fc is the letter itself.
 	for what, stored := range map[string]string{
 		"From address":   `{"way":"graph","from":"b\u00fcro@example.com"}`,
 		"alerts address": `{"alerts":"it@b\u00fccher.example"}`,
@@ -1245,9 +1200,7 @@ func TestAddressesAreASCIIOnly(t *testing.T) {
 	}
 }
 
-// A From address may hold a slash, a question mark, a number sign or a
-// percent sign. The Notifications page accepts it, and a message is sent
-// through Microsoft 365 as that mailbox like any other.
+// The Notifications page accepts a From address with / ? # or %.
 func TestSendThroughMicrosoft365AsMailboxWithPathCharacters(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1266,8 +1219,6 @@ func TestSendThroughMicrosoft365AsMailboxWithPathCharacters(t *testing.T) {
 	}
 }
 
-// TestHeaderLineIsValidUTF8 proves that a header line made from text with
-// both invalid UTF-8 and a control character contains neither.
 func TestHeaderLineIsValidUTF8(t *testing.T) {
 	t.Parallel()
 	got := line("Jane\xff Doe\x01 of Example")

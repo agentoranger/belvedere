@@ -117,9 +117,7 @@ func steps(r Result) []string {
 	return names
 }
 
-// Every check of DNS-01 through an RFC 2136 update passes in order, lego
-// runs once with the provider's variables, and the result says it issued,
-// without anything but names in it.
+// The result of an RFC 2136 order holds nothing but names.
 func TestRunPassesEveryCheckAndOrders(t *testing.T) {
 	t.Parallel()
 	tl, dns, _, got := setup(t)
@@ -153,10 +151,8 @@ func TestRunPassesEveryCheckAndOrders(t *testing.T) {
 	}
 }
 
-// Each method checks what it needs and runs lego with its own flags: HTTP-01
-// an address and the folder Caddy serves, another DNS provider only CAA and
-// the CA, DNS-PERSIST-01 the same, and an account binding becomes lego's
-// own variables.
+// HTTP-01 checks an address; another DNS provider and DNS-PERSIST-01 check
+// only CAA and the CA; an account binding becomes lego's own variables.
 func TestEachMethodChecksAndRunsItsOwnWay(t *testing.T) {
 	t.Parallel()
 	binding := filepath.Join(t.TempDir(), "eab.key")
@@ -207,8 +203,6 @@ func TestEachMethodChecksAndRunsItsOwnWay(t *testing.T) {
 	}
 }
 
-// Each check stops the run at its own step with a problem that says what to
-// do, and lego does not run.
 func TestRunStopsAtTheFirstCheckThatFails(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -287,9 +281,8 @@ func TestRunStopsAtTheFirstCheckThatFails(t *testing.T) {
 	}
 }
 
-// When lego fails, its last line is the problem, without the long quoted
-// values that can be tokens or challenge values, and a rate limit's end is
-// kept.
+// lego's last line is the problem, with tokens masked; a rate limit's end
+// is kept.
 func TestRunReportsWhatLegoSaid(t *testing.T) {
 	t.Parallel()
 	tl, _, output, _ := setup(t)
@@ -331,9 +324,8 @@ func TestRunReportsWhatLegoSaid(t *testing.T) {
 	}
 }
 
-// When DNS-PERSIST-01's record is not published, lego prints it and fails
-// at its prompt, which has no input: the run reports the record and asks for
-// it to be published.
+// Without the DNS-PERSIST-01 record, lego prints it and fails at its
+// prompt, which has no input.
 func TestRunReportsTheRecordToPublish(t *testing.T) {
 	t.Parallel()
 	tl, _, output, _ := setup(t)
@@ -358,8 +350,6 @@ func TestRunReportsTheRecordToPublish(t *testing.T) {
 	}
 }
 
-// The certificate's name changes with the hostname and the key type, and the
-// two environments never share a folder.
 func TestNamesAndFolders(t *testing.T) {
 	t.Parallel()
 	if CertName("kiosk.example.net", "") != "kiosk.example.net" || CertName("kiosk.example.net", system.KeyRSA) != "kiosk.example.net-rsa" {
@@ -400,9 +390,8 @@ func TestRunningSeesTheLock(t *testing.T) {
 	}
 }
 
-// The directory is read over TLS with the configured authorities only: its
-// terms and the CA's clock, no redirect, and nothing that is not a
-// directory.
+// The directory is read with the configured authorities only, without
+// following a redirect.
 func TestFetchReadsTheDirectory(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

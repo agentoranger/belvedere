@@ -17,12 +17,10 @@ import (
 	frontend "github.com/agentoranger/belvedere/web"
 )
 
-// Stored settings that did not load at startup are named on the page that
-// holds them, in one line with the reason, until that page is saved. The
-// Notifications page shows the line while the notifier has the alert raised
-// for it, and the notifier clears the alert when the page's save wakes it.
-// The Microsoft 365 page names each file of the registration that did not
-// load.
+// Settings that did not load at startup get one line with the reason on
+// their page until it is saved. On Notifications the line lasts while the
+// notifier's alert is raised, which the save's wake-up clears. Microsoft 365
+// names each registration file that did not load.
 func TestPagesShowWhyStoredSettingsDidNotLoad(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -35,8 +33,8 @@ func TestPagesShowWhyStoredSettingsDidNotLoad(t *testing.T) {
 		}
 	}
 
-	// The next start of the service finds the three settings files damaged,
-	// and the registration's next certificate too.
+	// The next start finds three settings files and the next certificate
+	// damaged.
 	for _, file := range []string{"mail/settings.json", "audit/settings.json", "m365/settings.json", "m365/next.pem"} {
 		if err := os.MkdirAll(filepath.Join(f.dir, filepath.Dir(file)), 0o700); err != nil {
 			t.Fatal(err)
@@ -62,9 +60,8 @@ func TestPagesShowWhyStoredSettingsDidNotLoad(t *testing.T) {
 		t.Fatalf("opening auditing over a settings file that is not JSON: error %v, fault %v; want no error and a fault", err, f.audit.Fault())
 	}
 	f.admin.mail, f.admin.audit, f.admin.m365 = f.mail, f.audit, f.m365
-	// The notifier's part, as the service wires it: its first delivery
-	// raises the alert, and a save of the page wakes it, which settles the
-	// alert before the page is shown again.
+	// As wired: the notifier's first delivery raises the alert, and the
+	// save's wake-up settles it before the page is shown again.
 	f.alerts.Set(web.MailFailed, true)
 	f.admin.told = func() {
 		f.told++
@@ -81,14 +78,12 @@ func TestPagesShowWhyStoredSettingsDidNotLoad(t *testing.T) {
 			t.Errorf("%s after a start that could not load its settings does not contain %q: %s", path, wants[path], page)
 		}
 	}
-	// A save that is rejected leaves the line, and a save that stores the
-	// page removes it from the page it answers with.
+	// A rejected save leaves the line; a stored save removes it.
 	if w := f.request("POST", "/admin/auditing", session, url.Values{"syslog_way": {"tls"}, "syslog_host": {"logs example"}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), line) {
 		t.Errorf("a rejected save of the Auditing page: status %d, body %s; want 400 and the line about the stored settings", w.Code, w.Body)
 	}
 	for _, path := range pages {
-		// The cloud is the one field a save of the Microsoft 365 page needs,
-		// and the other two pages have no such field.
+		// The cloud is the one field the Microsoft 365 save needs.
 		if w := f.request("POST", path, session, url.Values{"cloud": {m365.Commercial}}); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully saved the settings.") || strings.Contains(w.Body.String(), line) {
 			t.Errorf("saving %s with nothing turned on or entered: status %d, body %s; want 200, \"Successfully saved the settings.\" and no line about the stored settings", path, w.Code, w.Body)
 		}

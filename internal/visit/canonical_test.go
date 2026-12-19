@@ -9,11 +9,10 @@ import (
 	"time"
 )
 
-// The golden vectors of canonical serialization version 1. The hashes were
-// computed with openssl over byte strings written out by hand, not with this
-// package, so they test the format itself and not only that the code agrees
-// with itself. They never change: a record written today must verify for as
-// long as it is kept.
+// The golden vectors of canonical serialization version 1, hashed with
+// openssl over hand-written bytes so that they test the format, not the code
+// against itself. They never change: a record must verify as long as it is
+// kept.
 
 const goldenID = "3f2b8c1e-5d4a-4f6b-9a7c-0123456789ab"
 
@@ -180,9 +179,8 @@ func decode(t testing.TB, b []byte) []string {
 	return fields
 }
 
-// FuzzCanonicalDetail checks that the encoding is lossless: whatever the
-// fields contain, including digits and colons, they decode to their original
-// values.
+// FuzzCanonicalDetail checks that the encoding is lossless, digits and
+// colons in the fields included.
 func FuzzCanonicalDetail(f *testing.F) {
 	f.Add("Jane Doe", "Acme", "", "Sam Host", "Meeting", true)
 	f.Add("1:1", "-1:", "3:abc", "", "v1", false)

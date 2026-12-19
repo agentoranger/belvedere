@@ -29,12 +29,10 @@ import (
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
-// withVisits returns an installation whose record holds n visits, the newest
-// checked in at start and each other one three minutes before the next:
-// most at NYC, one in five at STL, and one in fifty at a site that is no
-// longer configured. Visits from before the last day are closed, and those
-// older than 150 days are purged. The database is opened with the given
-// tuning. It also returns an Administrator's session.
+// withVisits returns an installation with the given tuning and n visits,
+// three minutes apart up to start: most at NYC, one in five at STL, one in
+// fifty at a removed site. Visits before the last day are closed, those over
+// 150 days old purged. It also returns an Administrator's session.
 func withVisits(tb testing.TB, n int, tuning store.Tuning) (*fixture, map[string]string) {
 	tb.Helper()
 	f := installOn(tb, true, func(path string) *store.Store {
@@ -89,17 +87,17 @@ func withVisits(tb testing.TB, n int, tuning store.Tuning) (*fixture, map[string
 	return f, f.signIn()
 }
 
-// quick is the tuning of a fixture that only reads: synchronous NORMAL
-// builds it faster and changes nothing that a read measures.
+// quick is a read-only fixture's tuning: synchronous NORMAL builds faster
+// and changes nothing a read measures.
 func quick() store.Tuning {
 	tuning := store.DefaultTuning()
 	tuning.Synchronous = "NORMAL"
 	return tuning
 }
 
-// heapPeak samples the heap while a request runs. objects is the most heap
-// memory that held objects, live or not yet freed, and live the most that
-// a collection found live, both above what was in use when it started.
+// heapPeak samples the heap during a request: objects is the peak held by
+// objects, live or not yet freed, and live the peak a collection found live,
+// both above the starting use.
 type heapPeak struct {
 	stop          chan struct{}
 	done          chan struct{}
@@ -139,7 +137,6 @@ func (p *heapPeak) end() {
 	<-p.done
 }
 
-// cpuTime is the processor time the test process has used.
 func cpuTime(tb testing.TB) time.Duration {
 	var use syscall.Rusage
 	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &use); err != nil {
@@ -148,18 +145,16 @@ func cpuTime(tb testing.TB) time.Duration {
 	return time.Duration(use.Utime.Nano() + use.Stime.Nano())
 }
 
-// received is what a client read of an export: its bytes and lines, and when
-// the first byte arrived. It keeps nothing else, so that the client does
-// not hold the file in memory.
+// received counts what a client read of an export, and when the first byte
+// arrived, without holding the file in memory.
 type received struct {
 	first        time.Duration
 	bytes, lines int
 }
 
-// fetchExport downloads the export over a real connection, as a browser
-// does, and reads at most most bytes of it (all, for -1). It returns once
-// the handler has returned, and reports how long that took after the client
-// stopped reading.
+// fetchExport downloads the export over a real connection, reading at most
+// most bytes (-1 for all). It returns after the handler does, with how long
+// that took after the client stopped reading.
 func fetchExport(tb testing.TB, client *http.Client, server string, session map[string]string, ended <-chan struct{}, most int) (received, time.Duration) {
 	tb.Helper()
 	ctx, cancel := context.WithCancel(tb.Context())
@@ -208,12 +203,10 @@ func fetchExport(tb testing.TB, client *http.Client, server string, session map[
 	return got, time.Since(left)
 }
 
-// BenchmarkExport measures the export of a small, a typical and a large
-// record through a real HTTP connection: the time to the first byte and to
-// the last, the processor time, the allocations, and the heap it needs above
-// what was in use before it began. "a client that leaves" reads the first
-// 64 KB and disconnects, and leave-ns is the time the handler takes to
-// return after that.
+// BenchmarkExport measures exports of a small, typical and large record over
+// a real connection: time to first and last byte, CPU time, allocations and
+// added heap. "a client that leaves" reads 64 KB and disconnects; leave-ns is
+// how long the handler then takes to return.
 func BenchmarkExport(b *testing.B) {
 	for _, n := range []int{20, 5000, 100000} {
 		b.Run(fmt.Sprintf("%d visits", n), func(b *testing.B) {
@@ -252,8 +245,7 @@ func BenchmarkExport(b *testing.B) {
 				b.ReportMetric(float64(live), "peak-live-bytes")
 			})
 			if n < 5000 {
-				// The whole file is smaller than what the client reads before
-				// it leaves.
+				// The file is smaller than what the client reads.
 				return
 			}
 			b.Run("a client that leaves", func(b *testing.B) {
@@ -268,10 +260,9 @@ func BenchmarkExport(b *testing.B) {
 	}
 }
 
-// referenceExport writes visits as the export is specified, from the list
-// the store returns and the settings: a second implementation, apart from
-// the handler's, whose bytes the handler's are compared with. A site that
-// is no longer configured has the first site's time zone.
+// referenceExport is a second implementation of the export's specification,
+// for comparing the handler's bytes with. A removed site has the first
+// site's time zone.
 func referenceExport(list []store.Visit, now *settings.Current) []byte {
 	var b bytes.Buffer
 	out := csv.NewWriter(&b)
@@ -308,13 +299,10 @@ func referenceExport(list []store.Visit, now *settings.Current) []byte {
 	return b.Bytes()
 }
 
-// The export holds, byte for byte, what the specification gives for the
-// visits a search finds: each time in its site's zone on its own date, a
-// site that is no longer configured in the first site's zone, the newest
-// first and of two at the same time the later check-in first, and every
-// value that a spreadsheet would read as a formula made safe. The file
-// declares its length, so that a client can tell a cut-off file from a
-// whole one, and the log records what was selected and what was sent.
+// The export matches the specification byte for byte: times in each site's
+// zone (a removed site's in the first site's), newest first with ties by
+// later check-in, formulas made safe. It declares its length so a client
+// can tell a cut-off file, and the log records what was selected and sent.
 func TestExportFileMatchesTheRecord(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -436,9 +424,8 @@ func TestExportFileMatchesTheRecord(t *testing.T) {
 	}
 }
 
-// brokenWriter accepts the first left bytes of a response and then fails
-// every write, as a connection that the client closed does. It counts the
-// writes that reach it after the first failure.
+// brokenWriter accepts the first left bytes, then fails every write as a
+// closed connection does, counting writes after the first failure.
 type brokenWriter struct {
 	*patientWriter
 	left, after int
@@ -458,9 +445,8 @@ func (w *brokenWriter) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// An export whose connection fails stops at the failure. Its log line keeps
-// the rows the search selected, and names the rows that were sent in full
-// and why the rest was not: neither reads as a complete file.
+// A failed connection stops the export. Its log line gives the rows
+// selected, the rows sent in full and why the rest was not.
 func TestExportStopsWhenTheConnectionFails(t *testing.T) {
 	t.Parallel()
 	f, session := withVisits(t, 2000, quick())
@@ -486,8 +472,8 @@ func TestExportStopsWhenTheConnectionFails(t *testing.T) {
 	}
 }
 
-// smallBuffers gives each connection a send buffer of 4 KB, so that a
-// response the client does not read fills it within a few writes.
+// smallBuffers gives each connection a 4 KB send buffer, so an unread
+// response fills it within a few writes.
 type smallBuffers struct{ net.Listener }
 
 func (l smallBuffers) Accept() (net.Conn, error) {
@@ -498,14 +484,12 @@ func (l smallBuffers) Accept() (net.Conn, error) {
 	return c, err
 }
 
-// A client that stops reading an export holds up nothing in the record: a
-// check-in and a purge with its checkpoint complete while the export waits
-// for the client. The read that selected the rows ended before the first
-// byte was sent, and a checkpoint is owed only while a reader holds one up.
+// A stalled export client holds up nothing: a check-in and a purge with its
+// checkpoint complete meanwhile, because the selecting read ended before the
+// first byte was sent.
 func TestExportStalledClientHoldsUpNoCheckpoint(t *testing.T) {
 	t.Parallel()
-	// The checkpoint waits a second for a reader, not the default five, so
-	// that a failure is quick.
+	// A one-second checkpoint wait, not the default five, fails quickly.
 	tuning := store.DefaultTuning()
 	tuning.BusySeconds = 1
 	f, session := withVisits(t, 600, tuning)
@@ -561,10 +545,9 @@ func TestExportStalledClientHoldsUpNoCheckpoint(t *testing.T) {
 	}
 }
 
-// A sheet keeps every block but the last full, starts a short export in a
-// block of 4 KB that grows by doubling, and gives every later block the
-// full size at once: the layout that bounds the export's memory to about
-// its size with few copies. The bytes come back as written.
+// A sheet keeps every block but the last full, starts with 4 KB doubling,
+// and gives later blocks the full size at once, bounding memory to about the
+// export's size with few copies. The bytes come back as written.
 func TestSheetBlocks(t *testing.T) {
 	t.Parallel()
 	short := &sheet{}
@@ -604,8 +587,8 @@ func TestSheetBlocks(t *testing.T) {
 	}
 }
 
-// unflushable is a ResponseWriter that cannot flush, as a writer some
-// middleware wraps may be: the export is then sent whole all the same.
+// unflushable cannot flush, as a middleware-wrapped writer may not; the
+// export is still sent whole.
 type unflushable struct{ w *httptest.ResponseRecorder }
 
 func (u unflushable) Header() http.Header         { return u.w.Header() }

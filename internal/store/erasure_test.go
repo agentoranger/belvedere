@@ -19,13 +19,11 @@ import (
 	"github.com/agentoranger/belvedere/internal/storetest"
 )
 
-// These tests follow a purged guest's details into everything the database
-// keeps on disk: the database file, its write-ahead log, and the planner's
-// statistics. secure_delete overwrites a deleted row in its page, but the
-// page's earlier version stays in the log until a checkpoint empties it, so
-// the purge owes that checkpoint until one succeeds.
+// These tests follow a purged guest's details into the file, the
+// write-ahead log and the planner's statistics. secure_delete overwrites the
+// row, but the page's earlier version stays in the log until a checkpoint,
+// so the purge owes that checkpoint until one succeeds.
 
-// onDisk returns the bytes of the database file and its write-ahead log.
 func onDisk(t *testing.T, path string) []byte {
 	t.Helper()
 	database, err := os.ReadFile(path)
@@ -39,20 +37,15 @@ func onDisk(t *testing.T, path string) []byte {
 	return append(database, log...)
 }
 
-// owes reports whether the store still owes the checkpoint after a purge.
 func owes(s *Store) bool {
 	s.sweeping.Lock()
 	defer s.sweeping.Unlock()
 	return s.owed
 }
 
-// A reader that holds a snapshot from before a purge blocks the checkpoint
-// that empties the log. The purge reports the checkpoint as owed, and the
-// purged name stays on disk while it is. The debt outlives a stop of the
-// service: the stop's own checkpoint is blocked as well, and the store that
-// opens next owes the checkpoint from its start. It retries on each run,
-// fails while the reader is there, and succeeds once it has gone. Only then
-// is the name gone from the file and the log.
+// A reader's snapshot from before a purge blocks the checkpoint, and the
+// debt outlives a stop: the next store owes it from its start and retries
+// each run until the reader has gone, and only then is the name off disk.
 func TestPurgeErasureIsOwedAcrossARestart(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -61,8 +54,8 @@ func TestPurgeErasureIsOwedAcrossARestart(t *testing.T) {
 	f.checkIn(t, 2, "Kept Guest", t0)
 	before := t0.Add(-24 * time.Hour)
 
-	// The reader is a connection of its own, as another process's would be,
-	// so that closing the store does not end its snapshot.
+	// Its own connection, as another process's, so closing the store does
+	// not end its snapshot.
 	reader, err := sql.Open("sqlite", "file:"+f.path+"?mode=ro")
 	if err != nil {
 		t.Fatal(err)
@@ -121,16 +114,12 @@ func TestPurgeErasureIsOwedAcrossARestart(t *testing.T) {
 	intact(t, s, 4, "after the purge and the restart")
 }
 
-// statRow is one row of SQLite's planner statistics: the index it describes
-// and, for sqlite_stat4, one sampled key of that index.
 type statRow struct {
 	table, index string
 	sample       []any
 	raw          []byte
 }
 
-// statistics returns the rows of sqlite_stat1 and sqlite_stat4, if the
-// tables exist.
 func statistics(t *testing.T, s *Store) (stat1 []string, stat4 []statRow) {
 	t.Helper()
 	ctx := t.Context()
@@ -162,9 +151,8 @@ func statistics(t *testing.T, s *Store) (stat1 []string, stat4 []statRow) {
 	return stat1, stat4
 }
 
-// record decodes the values of a record in SQLite's file format, the form in
-// which sqlite_stat4 keeps a sampled index key. A value it cannot decode
-// ends the list.
+// record decodes a record in SQLite's file format, as sqlite_stat4 keeps a
+// sampled key. A value it cannot decode ends the list.
 func record(b []byte) []any {
 	varint := func(b []byte) (uint64, int) {
 		var v uint64
@@ -225,18 +213,12 @@ func record(b []byte) []any {
 	return values
 }
 
-// SQLite keeps sampled keys of an index in sqlite_stat4 when it analyzes the
-// index in full. The Optimize task on the Database page analyzes with a
-// limit and gathers no samples, so a database that only this service has
-// analyzed holds none. A full ANALYZE of the file, or of a snapshot that is
-// then restored, samples every index, until the next start removes the
-// samples (TestStartForgetsSampledKeys). No index holds a guest's details,
-// so no guest's name, company, address, host or purpose is sampled in either
-// case, and the purged names are gone from the file once a checkpoint has
-// run after the purge. The accounts of the directories are indexed: the test
-// logs what their samples keep after an account is removed, while the
-// service runs on. A sample stays until its index is analyzed again, which
-// the Optimize task does only after a large change.
+// The Optimize task analyzes with a limit and gathers no sqlite_stat4
+// samples; a full ANALYZE samples every index until the next start removes
+// them (TestStartForgetsSampledKeys). No index holds a guest's details. The
+// directory accounts are indexed, so the test logs what their samples keep
+// after removal: a sample stays until a large change makes Optimize
+// analyze its index again.
 func TestPlannerStatisticsHoldNoGuestDetails(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -306,21 +288,16 @@ func TestPlannerStatisticsHoldNoGuestDetails(t *testing.T) {
 		t.Fatal(err)
 	}
 	report("after the Optimize task")
-	// The Optimize task analyzes with a limit, which gathers no samples: in a
-	// database that was never analyzed in full, no key of any index is
-	// sampled at all.
 	if _, stat4 := statistics(t, f.Store); len(stat4) != 0 {
 		t.Errorf("sqlite_stat4 after the Optimize task: %d samples, want none", len(stat4))
 	}
-	// The worst case: every index analyzed, as a full ANALYZE leaves it.
+	// The worst case: every index sampled.
 	if _, err := f.write.ExecContext(ctx, "ANALYZE"); err != nil {
 		t.Fatal(err)
 	}
 	report("after ANALYZE")
 
-	// sampled counts the samples that hold a text, and onFile reports whether
-	// the database file or its log holds it, after a checkpoint, so that only
-	// the live pages count.
+	// onFile checkpoints first, so that only the live pages count.
 	sampled := func(text string) (n int) {
 		_, stat4 := statistics(t, f.Store)
 		for _, row := range stat4 {
@@ -356,8 +333,8 @@ func TestPlannerStatisticsHoldNoGuestDetails(t *testing.T) {
 	t.Logf("the removed account in sqlite_stat4: %d samples hold its address, %d its subject; on disk after a checkpoint: %v",
 		sampled("staff00@example.com"), sampled("oid-staff-00"), onFile("staff00@example.com"))
 
-	// The directory stops listing everyone: the change is large enough for
-	// the Optimize task to analyze the accounts again.
+	// Removing every account is a change large enough for Optimize to
+	// analyze the accounts again.
 	if _, _, err := f.KnowSourceUsers(ctx, SourceOIDC, nil, t0); err != nil {
 		t.Fatal(err)
 	}
@@ -369,9 +346,8 @@ func TestPlannerStatisticsHoldNoGuestDetails(t *testing.T) {
 		sampled("@example.com"), onFile("staff01@example.com"))
 }
 
-// A start removes the sampled index keys that a full ANALYZE leaves in
-// sqlite_stat4, whether the file itself was analyzed or a snapshot that was
-// then restored, and keeps the row counts of sqlite_stat1.
+// A start removes sqlite_stat4's samples, of the file or of a restored
+// snapshot, and keeps sqlite_stat1's row counts.
 func TestStartForgetsSampledKeys(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -418,9 +394,8 @@ func TestStartForgetsSampledKeys(t *testing.T) {
 	forgot("after a restore of an analyzed snapshot", reopen(t, f.path), want)
 }
 
-// A start that cannot remove the sampled keys fails, whether the look for
-// the table or the delete fails, so that the service never serves a file
-// whose samples it meant to remove.
+// A start that cannot remove the samples fails, so the service never
+// serves a file whose samples it meant to remove.
 func TestStartFailsWhenTheSamplesCannotBeRemoved(t *testing.T) {
 	t.Parallel()
 	for _, fragment := range []string{"name = 'sqlite_stat4'", "DELETE FROM sqlite_stat4"} {
@@ -431,8 +406,8 @@ func TestStartFailsWhenTheSamplesCannotBeRemoved(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.Close()
-			// OpenFaulty registers the faulty driver with a scratch database
-			// of its own; the analyzed file is then opened through it.
+			// OpenFaulty registers the driver with a scratch database; the
+			// analyzed file is then opened through it.
 			var driver string
 			_, faults := storetest.OpenFaulty(t, filepath.Join(t.TempDir(), "scratch.db"), func(ctx context.Context, path, name string) (*Store, error) {
 				driver = name

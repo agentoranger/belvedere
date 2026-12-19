@@ -10,10 +10,8 @@ import (
 	"github.com/agentoranger/belvedere/internal/storetest"
 )
 
-// A visit that cannot be read from the database is not skipped: the run
-// ends with the error, the position stays before that visit, and the next
-// run writes it. The failure is the database's, so it raises no alert
-// about SharePoint.
+// The position stays before the unreadable visit, and the database's
+// failure raises no SharePoint alert.
 func TestFollowStopsAtAVisitThatCannotBeRead(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -38,10 +36,8 @@ func TestFollowStopsAtAVisitThatCannotBeRead(t *testing.T) {
 	}
 }
 
-// The record stores since when the visitor log's alert is raised, for the
-// next start of the service. A write of that state that fails is repeated
-// by the next run, when the alert is raised and when it is cleared, and
-// the log has no second line for either.
+// A failed write of the alert's state, raised or cleared, is repeated by the
+// next run without a second log line.
 func TestListAlertStateThatWasNotStoredIsStoredByTheNextRun(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -92,8 +88,6 @@ func TestListAlertStateThatWasNotStoredIsStoredByTheNextRun(t *testing.T) {
 	}
 }
 
-// The same holds for the alert of log forwarding: a write of its state
-// that fails is repeated by the next run of Watch.
 func TestSyslogAlertStateThatWasNotStoredIsStoredByTheNextRun(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -118,8 +112,7 @@ func TestSyslogAlertStateThatWasNotStoredIsStoredByTheNextRun(t *testing.T) {
 		t.Errorf("after the next run: alert %v, stored outage %v, log %s; want the alert, the outage stored with its start, %v, and no second log line", w.away, w.stored(), w.logs, began)
 	}
 
-	// The collector accepts the new process's connection, and the outage
-	// ends when that has lasted five seconds.
+	// The outage ends once the new connection has lasted five seconds.
 	w.open()
 	eventually(t, "the forwarder is connected after the restart", func() bool { return w.audit.Forwarding().Connected })
 	w.run()

@@ -116,10 +116,9 @@ func TestLocalUsers(t *testing.T) {
 	}
 }
 
-// A search of the users ignores case beyond ASCII, finds a local account by
-// its sign-in name and a directory account by the names of its identities
-// but not by the directory's identifier, and the limit keeps the order:
-// local accounts first, then by name.
+// A user search ignores case beyond ASCII and finds accounts by sign-in
+// name and identity names, not by the directory's identifier; the limit
+// keeps the order (local accounts first, then by name).
 func TestUsersSearchAndLimit(t *testing.T) {
 	t.Parallel()
 	s := open(t)
@@ -290,8 +289,7 @@ func TestUseTOTPStepAcceptsOnlyLaterSteps(t *testing.T) {
 }
 
 // A session's last use is stored to the minute, so that loading a staff page
-// does not write to the database: a request within a minute of the stored
-// time leaves it as it is, and a request a minute after it replaces it.
+// does not write to the database.
 func TestSessionStoresLastUseOncePerMinute(t *testing.T) {
 	t.Parallel()
 	s := open(t)

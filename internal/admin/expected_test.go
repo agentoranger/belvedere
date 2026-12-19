@@ -14,8 +14,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
-// day returns a date in the NYC site's time zone (America/New_York): the
-// test clock's date plus the given number of days.
+// day returns the test clock's date in America/New_York plus ahead days.
 func (f *fixture) day(ahead int) string {
 	f.t.Helper()
 	eastern, err := time.LoadLocation("America/New_York")
@@ -46,8 +45,7 @@ func TestExpectedGuestEmailIsStoredAndValidated(t *testing.T) {
 	if !strings.Contains(w.Body.String(), "<td>Analytical Engines</td><td>ada@example.org</td><td>Sam Host</td>") {
 		t.Errorf("the Expected Guests list does not show the guest's email address: %s", w.Body)
 	}
-	// An invalid address is rejected, and the form keeps it so that it can
-	// be corrected.
+	// An invalid address is rejected and kept in the form for correction.
 	form = guest("NYC", f.day(0), "Di Lane")
 	form.Set("email", "di at example.org")
 	w = f.request("POST", "/admin/expected", here, form)
@@ -56,8 +54,7 @@ func TestExpectedGuestEmailIsStoredAndValidated(t *testing.T) {
 	}
 }
 
-// A Host can answer the US person question for the guest, or leave it for
-// the guest to answer at check-in.
+// A Host can answer the US person question or leave it for check-in.
 func TestExpectedGuestUSPersonAnswer(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -119,7 +116,7 @@ func TestHostRegistersExpectedGuestsAtOwnSitesOnly(t *testing.T) {
 	}
 
 	// The form offers the Host's sites, fills in the Host as the person
-	// visited, and accepts dates from today to 90 days ahead.
+	// visited, and accepts today to 90 days ahead.
 	page := f.request("GET", "/admin/expected", here, nil)
 	body := page.Body.String()
 	if page.Code != http.StatusOK || !strings.Contains(body, `<option value="NYC"`) || strings.Contains(body, `<option value="STL"`) ||
@@ -127,8 +124,7 @@ func TestHostRegistersExpectedGuestsAtOwnSitesOnly(t *testing.T) {
 		!strings.Contains(body, `min="`+f.day(0)+`" max="`+f.day(90)+`" value="`+f.day(0)+`"`) || !strings.Contains(body, "No expected guests.") {
 		t.Fatalf("GET /admin/expected as a Host of NYC: status %d, body %s; want 200, only the NYC site, the Host as the person visited, dates from today to 90 days ahead, and \"No expected guests.\"", page.Code, body)
 	}
-	// A Host without a site is told that no site is assigned to them, not
-	// that an Administrator has yet to add one.
+	// A Host without a site is told none is assigned, not that none exists.
 	if page := f.request("GET", "/admin/expected", f.as("nowhere"), nil); page.Code != http.StatusOK || strings.Contains(page.Body.String(), "<form method=\"post\" action=\"/admin/expected\"") ||
 		!strings.Contains(page.Body.String(), "No sites are assigned to your account.") || strings.Contains(page.Body.String(), "No sites configured.") {
 		t.Errorf("GET /admin/expected as a Host without a site: status %d, body %s; want 200, no registration form, \"No sites are assigned to your account.\" and not \"No sites configured.\"", page.Code, page.Body)
@@ -203,8 +199,7 @@ func TestHostRegistersExpectedGuestsAtOwnSitesOnly(t *testing.T) {
 	if w := f.request("POST", "/admin/expected/"+ada.ID+"/remove", boss, url.Values{}); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Successfully removed the expected guest.`) {
 		t.Errorf("removing the guest as an Administrator: status %d, body %s; want 200 and the status \"Successfully removed the expected guest.\"", w.Code, w.Body)
 	}
-	// Removing a guest who is already gone shows the error on the Expected
-	// Guests page.
+	// Removing an already removed guest shows the error on that page.
 	if w := f.request("POST", "/admin/expected/"+ada.ID+"/remove", here, url.Values{}); w.Code != http.StatusNotFound ||
 		!strings.Contains(w.Body.String(), `role="alert">Expected guest not found`) || !strings.Contains(w.Body.String(), "<h1>Expected Guests</h1>") {
 		t.Errorf("removing a guest that was already removed: status %d; want 404 and the alert \"Expected guest not found\" on the Expected Guests page", w.Code)
@@ -228,8 +223,7 @@ func TestStaffCheckOutClosesVisit(t *testing.T) {
 	if page := f.request("GET", record, here, nil); !strings.Contains(page.Body.String(), `action="`+close+`"`) {
 		t.Fatalf("the Visit Record page of an open visit lacks the check-out form: %s", page.Body)
 	}
-	// A Host of another site gets 404, and so does an unknown or malformed
-	// id.
+	// Another site's Host, an unknown or a malformed id: 404.
 	for who, path := range map[string]string{
 		"a visit of the NYC site": close,
 		"an unknown visit id":     "/admin/visits/" + storetest.VisitID(2) + "/checkout",
@@ -258,14 +252,13 @@ func TestStaffCheckOutClosesVisit(t *testing.T) {
 		t.Errorf("the log lacks the route, the Host or the visit id of the staff check-out: %s", f.logs)
 	}
 
-	// The pages and the export show that staff closed the visit, never that
-	// the guest checked out. The record offers no second check-out.
+	// Pages and export show staff closed the visit, never a guest check-out,
+	// and no second check-out is offered.
 	page := f.request("GET", record, here, nil).Body.String()
 	if !strings.Contains(page, "Closed by staff") || strings.Contains(page, `action="`+close+`"`) || strings.Contains(page, "Checked out") {
 		t.Errorf("the Visit Record page after the staff check-out must show \"Closed by staff\", no check-out form and no \"Checked out\": %s", page)
 	}
-	// The list of events names the kiosk of the check-in, and no kiosk for
-	// the event that staff added.
+	// Events name the check-in's kiosk, and none for the staff event.
 	for _, event := range []string{
 		"<td>Checked in; agreed to the NDA</td><td>Dec 10, 2026, 12:00:00 PM EST</td><td>Kiosk 1</td>",
 		"<td>Closed by staff (guest left without checking out)</td><td>Dec 10, 2026, 12:10:00 PM EST</td><td></td>",
@@ -290,8 +283,8 @@ func TestStaffCheckOutClosesVisit(t *testing.T) {
 	}
 }
 
-// When the host entered on the form matches one of the site's people, the
-// expected guest is linked to that person, and the entry stores their name.
+// A host matching one of the site's people links the guest to that person,
+// storing their name.
 func TestExpectedGuestHostMatchesSitePeople(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -308,16 +301,13 @@ func TestExpectedGuestHostMatchesSitePeople(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The form offers the people of its site that its host field finds: for
-	// a new form, the Host, who is one of them.
+	// A new form offers what its host field finds: the Host.
 	page := f.request("GET", "/admin/expected", here, nil).Body.String()
 	if !strings.Contains(page, `<datalist id="people"><option value="The here"></datalist>`) {
 		t.Fatalf("the \"people\" datalist of a new form does not offer exactly the Host: %s", page)
 	}
-	// Find host offers the people that the host field finds, and shows the
-	// form as it was sent, without a notice. Each entry shows the name and,
-	// where needed, what tells two people of the same name apart. An empty
-	// field finds everyone.
+	// Find host returns the form as sent, without a notice, offering each
+	// match by name plus what tells namesakes apart. Empty finds everyone.
 	find := func(host string) string {
 		t.Helper()
 		w := f.request("POST", "/admin/expected", here, url.Values{"site": {"NYC"}, "name": {"Zoe Partial"}, "host": {host}, "find": {"1"}})
@@ -372,16 +362,14 @@ func TestExpectedGuestHostMatchesSitePeople(t *testing.T) {
 	if code != http.StatusOK || e == nil || e.Host != "Grace Hopper" || e.Person != grace {
 		t.Errorf("entering a host by a name that only one person has: status %d, expected guest %+v; want 200 and the guest linked to Grace Hopper", code, e)
 	}
-	// A name that two people share is rejected until one of them is
-	// selected, and the form is returned as it was sent.
+	// A shared name is rejected until one person is selected.
 	e, code, body = enter("Cy Young", "Alan Turing")
 	if code != http.StatusBadRequest || e != nil || !strings.Contains(body, `role="alert">More than one person at NYC has that name. Select the host from the list.`) ||
 		!strings.Contains(body, `list="people" autocomplete="off" value="Alan Turing"`) {
 		t.Errorf("entering a host by a name that two people share: status %d, expected guest %+v, body %s; want 400, no guest stored, the alert, and the form as it was sent", code, e, body)
 	}
-	// Any other text is stored as a plain name, as a guest might type one
-	// at the tablet: a name that matches no one, or a person of another
-	// site.
+	// Other text, such as no match or another site's person, is a plain
+	// name, as a guest might type at the tablet.
 	for guest, host := range map[string]string{"Di Lane": "Somebody Else", "Ed Wynn": "Other Site"} {
 		e, code, _ = enter(guest, host)
 		if code != http.StatusOK || e == nil || e.Host != host || e.Person != (store.Person{}) {
@@ -393,17 +381,15 @@ func TestExpectedGuestHostMatchesSitePeople(t *testing.T) {
 	if code != http.StatusOK || e == nil || e.Host != "The here" || e.Person != (store.Person{}) {
 		t.Errorf("entering the signed-in Host as the person visited: status %d, expected guest %+v; want 200 and the host stored as a plain name", code, e)
 	}
-	// Text that matches no one and exceeds the name length limit is
-	// rejected.
+	// Unmatched text over the name length limit is rejected.
 	e, code, body = enter("Gil Scott", strings.Repeat("x", 120))
 	if code != http.StatusBadRequest || e != nil || !strings.Contains(body, "Host must be at most 100 characters.") {
 		t.Errorf("entering a host of 120 characters that matches no one: status %d, expected guest %+v; want 400 and no guest stored", code, e)
 	}
 
-	// A person of another site, entered as the list shows them after a Find
-	// at that site, is rejected, as is any other text written that way:
-	// stored as a plain name, that text would show an email address on the
-	// tablet. The name alone is accepted as a plain name.
+	// Text in the list's form (name and address) for another site's person
+	// or anyone else is rejected: as a plain name it would show an address
+	// on the tablet. The name alone is accepted.
 	if err := f.store.SetSitePeople(ctx, "STL", []store.Person{{Key: "eve@example.com", Name: "Eve Elsewhere", Mail: "eve@example.com"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -426,8 +412,7 @@ func TestExpectedGuestHostMatchesSitePeople(t *testing.T) {
 	if w := f.request("POST", "/admin/expected", both, form); w.Code != http.StatusOK {
 		t.Errorf("entering a person of another site by name only: status %d, want 200", w.Code)
 	}
-	// A person listed at both sites is a person of the selected site, and is
-	// accepted as the list shows them.
+	// A person of both sites is accepted as the list shows them.
 	if err := f.store.SetSitePeople(ctx, "STL", []store.Person{{Key: "ldap:guid-grace", Name: "Grace Hopper", Mail: "grace@example.com"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -447,10 +432,9 @@ func TestExpectedGuestHostMatchesSitePeople(t *testing.T) {
 	}
 }
 
-// The form lists at most 20 of the people that its host field finds, and
-// says when it finds more. It lists nobody of a site that is not the
-// user's. A rejected form lists the people that its host field finds, so
-// that a name two people share offers both.
+// The form lists at most 20 matches and says when there are more, nobody of
+// another user's site, and on rejection the matches, so a shared name
+// offers both.
 func TestExpectedGuestFormListsAtMost20People(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

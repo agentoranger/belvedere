@@ -291,9 +291,6 @@ func TestSaveRejectsValuesOutsideAllowList(t *testing.T) {
 	}
 }
 
-// The complete arguments of each transport: a fixed program path, a fixed
-// argument list, and the snapshot named without a path, run from inside its
-// folder.
 func TestRunCommandArgumentsPerDestination(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -421,10 +418,8 @@ func same(a, b call) bool {
 func TestStoredFilesAreOwnerOnly(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
-	// ssh-keygen and ssh create the public key and the recorded host key with
-	// the mode that the umask leaves. The fake ssh-keygen writes its public
-	// key with mode 0644, and this scp does the same with the host key before
-	// its copy fails.
+	// Like the real programs under the umask, the fake ssh-keygen writes its
+	// public key with mode 0644, and this scp the host key before it fails.
 	hosts := filepath.Join(f.dir, "backup", "known_hosts")
 	f.Service.run = func(ctx context.Context, dir, program string, args ...string) ([]byte, error) {
 		if program == scp {
@@ -479,8 +474,7 @@ func TestStoredFilesAreOwnerOnly(t *testing.T) {
 		}
 	}
 
-	// A start corrects the mode of the two files where an earlier release
-	// left it as ssh set it.
+	// A start corrects the mode of the two files where ssh set it.
 	for _, name := range []string{"backup/id_ed25519.pub", "backup/known_hosts"} {
 		if err := os.Chmod(filepath.Join(f.dir, filepath.FromSlash(name)), 0o640); err != nil {
 			t.Fatal(err)
@@ -807,10 +801,8 @@ func TestDownload(t *testing.T) {
 	}
 }
 
-// A download returns a file only if its snapshot exists and could be
-// deleted again. A failed snapshot that left no file reports its own error
-// alone. Where its partial file cannot be deleted, the error names that
-// reason too.
+// A failed snapshot reports its own error, plus why its partial file could
+// not be deleted, if it could not.
 func TestSnapshotFailuresAreReported(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -847,8 +839,6 @@ func TestSnapshotFailuresAreReported(t *testing.T) {
 	}
 }
 
-// A partial snapshot that an earlier run left behind does not stop the next
-// backup, which replaces it.
 func TestRunReplacesLeftoverPartialSnapshot(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -883,9 +873,8 @@ func TestProgramOutputIsCutToItsEnd(t *testing.T) {
 	}
 }
 
-// Stored settings that cannot be read, or that the allow-list rejects, are
-// not used: no backup is scheduled, and the failed-backup alert says why
-// until an Administrator saves the page.
+// Unreadable or rejected stored settings schedule no backup, and the alert
+// says why until the page is saved.
 func TestUnusableStoredSettingsRaiseAlert(t *testing.T) {
 	t.Parallel()
 	for what, stored := range map[string]string{
@@ -959,9 +948,6 @@ func TestHostKeys(t *testing.T) {
 	}
 }
 
-// execute runs a program with exactly the given arguments, an empty
-// environment, the given folder, no shell, and a timeout.
-//
 // Not parallel: it sets an environment variable of the test process.
 func TestExec(t *testing.T) {
 	t.Setenv("VISITOR_OIDC_CLIENT_SECRET", "not for a child")

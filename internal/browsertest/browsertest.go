@@ -16,13 +16,11 @@ import (
 	"time"
 )
 
-// faster shortens every timer delay of a page. It is loaded before the
-// page's own script. A delay under 30 seconds is one a test acts within,
-// such as the five seconds for which Undo is offered. It is divided by 10:
-// half a second is enough time to act even on a busy machine. A delay of
-// 30 seconds or more is one a test only waits for, such as the poll for a
-// new NDA text or the reset of an idle screen. It is divided by 50, so a
-// one-minute wait takes 1.2 seconds.
+// faster shortens every timer delay of a page, ahead of the page's own
+// script. A delay under 30 seconds is one a test acts within, such as Undo's
+// five seconds: divided by 10, since half a second is enough even on a busy
+// machine. A longer one a test only waits for, such as the NDA poll or the
+// idle reset: divided by 50.
 const faster = `{
 	const timeout = window.setTimeout, interval = window.setInterval;
 	const sooner = ms => ms / (ms >= 30000 ? 50 : 10);
@@ -49,10 +47,9 @@ func Start(t *testing.T) *Browser {
 	if path == "" {
 		path = "chromium-headless-shell"
 	}
-	// The profile does not use the test's own temporary directory (t.TempDir).
-	// The browser's helper processes still write to it for a moment after
-	// the browser is killed, and a directory that cannot be removed at once
-	// must not fail the test.
+	// Not t.TempDir: the browser's helpers write to the profile for a moment
+	// after the kill, and a directory that cannot be removed at once must not
+	// fail the test.
 	profile, err := os.MkdirTemp("", "browsertest")
 	if err != nil {
 		t.Fatal(err)
@@ -150,10 +147,8 @@ func (b *Browser) Call(method string, params, result any) error {
 	}
 }
 
-// Cookie sets a cookie in the browser with the attributes the service uses
-// for its own cookies: scoped to one host, Secure, HttpOnly, and
-// SameSite=Lax (sent on a cross-site request only for a top-level
-// navigation).
+// Cookie sets a cookie with the attributes of the service's own cookies:
+// host-only, Secure, HttpOnly and SameSite=Lax.
 func (b *Browser) Cookie(name, value, origin string) {
 	b.t.Helper()
 	if err := b.Call("Network.setCookie", map[string]any{

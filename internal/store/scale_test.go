@@ -18,20 +18,16 @@ import (
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
-// The scaled fixture is the record of an installation with 50 sites after
-// 250 days, written through the store's own methods: check-ins, check-outs
-// with some undone, staff check-outs, repeated submissions, the midnight
-// close, the purge, expected guests and two directories' accounts. NYC has
-// most of the visits, STL and LON have none, seven sites have a few, and the
-// other 40 share the rest. The times are fixed and derived from t0, so that
-// two runs build the same record but for the salts, and every tenth visit
-// begins a group of three check-ins with the same time.
+// The scaled fixture is the record of 50 sites after 250 days, written
+// through the store's own methods: check-ins, check-outs with some undone,
+// staff check-outs, repeats, the midnight close, the purge, expected guests
+// and two directories' accounts. NYC has most visits, STL and LON none,
+// seven sites a few, and 40 share the rest. Times derive from t0, so two
+// runs differ only in the salts; every tenth visit begins a group of three
+// check-ins at the same time.
 //
-// It is built once per size in a test process, checked (Verify against its
-// head, and the counts against what was written), and kept as the bytes of
-// a snapshot made with VACUUM INTO. Each benchmark or test writes those bytes
-// to a file of its own and opens it with Open, so that every run starts from
-// the same, separate database that holds nothing from an earlier run.
+// It is built and checked once per size per process and kept as VACUUM INTO
+// snapshot bytes, which each benchmark or test writes to its own file.
 
 const (
 	// scaleDays is the length of the record in days; the last day is today.
@@ -40,11 +36,9 @@ const (
 	// visits of the oldest 100 days have no details.
 	scaleRetention = 150 * 24 * time.Hour
 	// scaleRecent is the number of days before today whose visits were
-	// closed at their own site's midnight. Visits that were left open before
-	// those days were closed in one sweep at the midnight that begins them:
-	// one close per site and day over the whole record would read every
-	// event once per site, which takes minutes at the scale size and tests
-	// nothing the recent days do not.
+	// closed at their own site's midnight; older ones were closed in one
+	// sweep. A close per site and day over the whole record takes minutes
+	// at the scale size and tests nothing the recent days do not.
 	scaleRecent = 14
 	// scaleDefault is the size of the fast reference: 5,000 visits.
 	scaleDefault = 5000
@@ -155,7 +149,6 @@ func openScaled(tb testing.TB, size int) scaledStore {
 	return scaledStore{Store: s, scaled: sc, file: file}
 }
 
-// open writes the snapshot to a file and opens it.
 func (sc *scaled) open(file string) (*Store, error) {
 	if err := os.WriteFile(file, sc.snapshot, 0o600); err != nil {
 		return nil, err
@@ -249,7 +242,6 @@ func buildScaled(ctx context.Context, size int) (*scaled, error) {
 	return sc, nil
 }
 
-// write writes the whole fixture.
 func (sc *scaled) write(ctx context.Context, s *Store) error {
 	first := dayStart(0).Add(-24 * time.Hour)
 	var err error
@@ -522,7 +514,6 @@ func scaledIndex(id string) int {
 	return n
 }
 
-// visitIDs lists the ids of visits in their order.
 func visitIDs(list []Visit) []string {
 	ids := make([]string, len(list))
 	for i, v := range list {
@@ -618,7 +609,6 @@ func (list records) openToday(site string) []string {
 	return ids
 }
 
-// countWhere counts the visits of the plan that a condition selects.
 func (sc *scaled) countWhere(keep func(planned) bool) int {
 	n := 0
 	for _, v := range sc.plan {
@@ -635,7 +625,6 @@ func newVisitID(n int) string {
 	return storetest.VisitID(900_000_000_000 + n)
 }
 
-// sortedSites lists the sites with a value in a map, in order.
 func sortedSites[V any](m map[string]V) []string {
 	sites := make([]string, 0, len(m))
 	for site := range m {

@@ -16,16 +16,15 @@ func creationPair(t *testing.T, s *Store, row int64, source, subject string) {
 	}
 }
 
-// A row is created with the source and subject of its first account. An
-// account that a sync removed and that returns is matched by what its
-// directory says now. It does not return to a row only because the row was
-// created with it: the other account in that row may be another person's.
+// A returning account is matched by what its directory says now, not
+// returned to the row created with it: that row's other account may be
+// another person's.
 func TestReturningAccountIsMatchedAgain(t *testing.T) {
 	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
-	// Entra ID lists Lee, and Active Directory an administrative account
-	// that has Lee's address. The address links the two.
+	// Lee's Entra ID account and an administrative Active Directory account
+	// with Lee's address are linked by it.
 	lee := Listed{Name: "Lee Host", Role: RoleHost, UPN: "lee@example.com"}
 	admin := Listed{Name: "Lee Host (Admin)", Role: RoleAdministrator, UPN: "lee_admin@corp.example.com", SID: sidAdmin, Mail: "lee@example.com"}
 	syncList(t, s, SourceOIDC, map[string]Listed{"oid-lee": lee})
@@ -34,14 +33,11 @@ func TestReturningAccountIsMatchedAgain(t *testing.T) {
 	if len(linked) != 1 || linked[0].Source != SourceOIDC || len(linked[0].Identities) != 2 {
 		t.Fatalf("users after both directories listed the accounts: %+v, want one row, created with the Entra ID account, with both", linked)
 	}
-	// Entra ID no longer lists Lee. The row remains for the administrative
-	// account, and is that account's row now.
 	syncList(t, s, SourceOIDC, nil)
 	if left := people(t, s); len(left) != 1 || left[0].ID != linked[0].ID || left[0].Source != SourceLDAP || left[0].Subject != "guid-admin" {
 		t.Fatalf("users after Entra ID stopped listing Lee: %+v, want the same row with the source and subject of the Active Directory account", left)
 	}
-	// Lee signs in through Entra ID with the security identifier of an
-	// everyday account, which is not the administrative account's.
+	// Lee signs in with an everyday account's security identifier.
 	lee.SID = sidLee
 	seen, moved, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-lee", lee, t0)
 	if err != nil || seen.ID == linked[0].ID || moved != (Moved{}) || len(seen.Identities) != 1 {
@@ -53,10 +49,9 @@ func TestReturningAccountIsMatchedAgain(t *testing.T) {
 	}
 }
 
-// A database of an earlier release can have a row that still has the
-// source and subject of an account that a sync removed from it. The account
-// gets a row of its own all the same, and the first row takes the source
-// and subject of the account that it has.
+// An earlier release's row may keep the source and subject of an account a
+// sync removed. The account still gets its own row, and the first row takes
+// those of the account it has.
 func TestRowGivesUpAccountItNoLongerHas(t *testing.T) {
 	t.Parallel()
 	s := open(t)
@@ -74,8 +69,8 @@ func TestRowGivesUpAccountItNoLongerHas(t *testing.T) {
 		t.Errorf("the first row afterwards: %+v, error %v, want the source and subject of its Active Directory account, and only that account", admin, err)
 	}
 
-	// A row without any account comes from a database that stored no
-	// identities. It was created for exactly this account, which takes it.
+	// A row without accounts, from a database that stored no identities, was
+	// created for this account, which takes it.
 	result, err := s.write.ExecContext(ctx, `INSERT INTO user (source, subject, name, role, created_at)
 		VALUES ('oidc', 'oid-kim', 'Kim Host', 'host', ?)`, formatTime(t0))
 	if err != nil {
@@ -88,9 +83,8 @@ func TestRowGivesUpAccountItNoLongerHas(t *testing.T) {
 	}
 }
 
-// Two accounts that leave each other's row each get a row with that
-// account's source and subject. A third row of an earlier release that
-// still has either of them gives it up.
+// Two accounts that part each get a row with their own source and subject;
+// a third, earlier-release row holding either gives it up.
 func TestUnlinkWhenAnotherRowHasAnAccountsSourceAndSubject(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct {
@@ -127,11 +121,10 @@ func TestUnlinkWhenAnotherRowHasAnAccountsSourceAndSubject(t *testing.T) {
 	}
 }
 
-// After a rollback, an older release creates a row for an account that the
-// newer release had linked into a person's row. That row remains without
-// any account, and with the account's source and subject, which the
-// account's own row needs when two differing security identifiers separate
-// the two. Nobody can sign in to such a row, and it is removed.
+// After a rollback, an older release may create a row for an account linked
+// into a person's row. That row has no account but holds the source and
+// subject the account's own row needs when security identifiers part them.
+// Nobody can sign in to it, so it is removed.
 func TestUnlinkWhenARowWithoutAccountsHasAnAccountsSourceAndSubject(t *testing.T) {
 	t.Parallel()
 	everyday := Listed{Name: "Pat Host", SignIn: "pat@example.com", Role: RoleHost, UPN: "pat@example.com", Mail: "pat.host@example.com"}
@@ -191,9 +184,8 @@ func TestUnlinkWhenARowWithoutAccountsHasAnAccountsSourceAndSubject(t *testing.T
 }
 
 // A session through a directory acts for a row only while the row has an
-// account in that directory. A sign-in through Entra ID that was on its
-// way while the account left the row gets no session for the row of the
-// Active Directory account.
+// account there: an Entra ID sign-in in flight while its account left the
+// row gets no session for it.
 func TestSessionNeedsAnAccountInItsDirectory(t *testing.T) {
 	t.Parallel()
 	s := open(t)
@@ -211,9 +203,8 @@ func TestSessionNeedsAnAccountInItsDirectory(t *testing.T) {
 	}
 }
 
-// A directory's list states every account's address. An address that the
-// directory removed from an account no longer links that account, and is
-// no longer the person's, unless their other account has one.
+// An address the directory removed from an account no longer links it and
+// is no longer the person's, unless their other account has it.
 func TestAddressThatADirectoryRemovedNoLongerLinks(t *testing.T) {
 	t.Parallel()
 	s := open(t)
@@ -229,9 +220,8 @@ func TestAddressThatADirectoryRemovedNoLongerLinks(t *testing.T) {
 		t.Errorf("a sync of Entra ID after the directory removed the address: joined %d, users %+v, want two rows", joined, people(t, s))
 	}
 
-	// A sign-in states nothing about an address that it does not provide.
-	// The directory lists the address again, a sign-in without it follows,
-	// and the address still links.
+	// A sign-in without an address says nothing about it: the address
+	// listed again still links.
 	syncAdmin(t, s, SourceLDAP)
 	if rows := people(t, s); len(rows) != 1 {
 		t.Fatalf("users after the directory listed the address again: %+v, want one row", rows)
@@ -247,10 +237,9 @@ func TestAddressThatADirectoryRemovedNoLongerLinks(t *testing.T) {
 	}
 }
 
-// An account of an earlier release has no stored address until the first
-// sync after the update. An account that leaves the row before that sync
-// leaves the address with the row, unless the address is known to be the
-// leaving account's.
+// An earlier release's account has no stored address until the first sync.
+// An account leaving before then leaves the address with the row, unless it
+// is known to be the leaving account's.
 func TestAccountLeavesBeforeAccountsHaveStoredAddresses(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct{ blank, want string }{

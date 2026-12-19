@@ -204,9 +204,6 @@ func TestInvalidSettingsReturnProblem(t *testing.T) {
 	}
 }
 
-// The limit on the number of sites holds when two saves of new sites arrive
-// together. The limit is tested under the lock that puts the saves in an
-// order, so the later one sees the site of the earlier one.
 func TestSiteLimitHoldsForSavesThatArriveTogether(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -239,8 +236,6 @@ func TestSiteLimitHoldsForSavesThatArriveTogether(t *testing.T) {
 	}
 }
 
-// The seeded list is a set of names. A name is in it only as a whole word,
-// so a name that is part of another is not taken for it.
 func TestSeededListHoldsWholeNames(t *testing.T) {
 	t.Parallel()
 	c := &Current{seeded: "sites retention"}
@@ -252,9 +247,6 @@ func TestSeededListHoldsWholeNames(t *testing.T) {
 	}
 }
 
-// A site code is 2 to 8 capital letters or digits. A code one character
-// shorter or longer is rejected, and so is a character just outside the
-// letters or the digits.
 func TestSiteCodeLimits(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -271,8 +263,6 @@ func TestSiteCodeLimits(t *testing.T) {
 	}
 }
 
-// A retention period is 1 to maxRetention days: both ends are accepted, and
-// the day below and the day above are rejected and change nothing.
 func TestRetentionPeriodLimits(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -404,11 +394,9 @@ func TestSeedSetsOnlyUnsetValues(t *testing.T) {
 	}
 }
 
-// A value counts as set before it can be cleared, not from the next start.
-// A retention period that is set and cleared while the service keeps running
-// stays cleared at the next start: the settings file does not bring it back,
-// and with it a purge that cannot be undone. The same holds for the public
-// address and for the sites.
+// A value counts as set before it can be cleared, so the settings file
+// does not bring back a cleared retention period, and with it a purge
+// that cannot be undone; likewise the address and the sites.
 func TestValueSetAndClearedBetweenStartsIsNotSeeded(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -469,9 +457,8 @@ func TestValueSetAndClearedBetweenStartsIsNotSeeded(t *testing.T) {
 		t.Errorf("Seed at the start after a rejected save, a save of empty values and a removal of no site: applied %v, errors %v, settings %+v; want the site, the public address and the retention period of the file applied", took, wrong, now)
 	}
 
-	// A database that an earlier release wrote can hold a value without
-	// the record that it was set. A start adds the record, so that the
-	// value stays cleared once an Administrator clears it.
+	// A database can hold a value without the record that it was set. A
+	// start adds the record, so the value stays cleared once cleared.
 	live, db = load(t)
 	if err := live.SaveGeneral(ctx, "", "", "90"); err != nil {
 		t.Fatal(err)
@@ -515,11 +502,9 @@ func (c *counted) PutSettings(ctx context.Context, settings map[string]string) e
 	return c.Store.PutSettings(ctx, settings)
 }
 
-// The seeding stores the values it takes from the file, and the record
-// that they were set, in one write. It writes nothing else: not the
-// organization's name, which a database may hold in a form that the
-// Settings page refuses today, and which must not keep the file's values
-// out.
+// Seed writes nothing else, not even the organization's name, which a
+// database may hold in a form the Settings page now refuses and which must
+// not keep the file's values out.
 func TestSeedStoresValuesAndTheirRecordInOneWrite(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -571,9 +556,6 @@ func TestSeedStoresValuesAndTheirRecordInOneWrite(t *testing.T) {
 	}
 }
 
-// The heading above the agreement is the default until an Administrator
-// enters another, and an empty value restores the default. The heading is
-// part of what the tablets show.
 func TestSaveHeadingNormalizesAndRestoresDefault(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -679,10 +661,8 @@ func TestWelcomeMediaAndBackgroundChangeLook(t *testing.T) {
 	}
 }
 
-// A backup does not hold the uploaded files, so a database restored from a
-// backup that was made before the first background was uploaded stores no
-// choice of background, while the file is still in the library. The file
-// is shown, as the logos are, until an Administrator chooses otherwise.
+// A database restored from before the first background upload stores no
+// choice while the file is in the library: the file is shown.
 func TestBackgroundFileWithoutStoredChoiceIsShown(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -707,9 +687,6 @@ func TestBackgroundFileWithoutStoredChoiceIsShown(t *testing.T) {
 	}
 }
 
-// The rules the stylesheets start with are made when the settings are read
-// and kept with them, so a request for a stylesheet computes nothing.
-//
 // Not parallel: it counts the allocations of the whole process.
 func TestLookRulesAreKeptWithSettings(t *testing.T) {
 	live, _ := load(t)

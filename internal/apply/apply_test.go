@@ -32,10 +32,9 @@ type box struct {
 	// every name asked.
 	asked string
 	hosts []string
-	// version is what Caddy answers when it is asked for its version, and
-	// mute makes it fail in place of an answer. restless replaces the
-	// program after every answer, as a package upgrade does, so that every
-	// run asks again. queries counts the times it was asked.
+	// version is Caddy's answer for its version, and mute makes it fail.
+	// restless replaces the program after every answer, as a package upgrade
+	// does, so every run asks again. queries counts the times it was asked.
 	version        string
 	mute, restless bool
 	queries        int
@@ -169,10 +168,8 @@ func (b *box) run(now time.Time) string {
 	return strings.Join(ran, "\n")
 }
 
-// announce stores the request again under the next serial, which is what
-// Desk.Offer does after it wrote the offer. A test that writes an offer
-// file itself calls it, because root takes an offer only with a request it
-// has not answered.
+// announce stores the request again under the next serial, as Desk.Offer
+// does: root takes an offer only with a request it has not answered.
 func (b *box) announce() {
 	b.t.Helper()
 	if err := b.desk.SaveWeb(b.desk.Request().Web); err != nil {
@@ -357,9 +354,8 @@ func TestOfferedCertificateIsValidatedInstalledAndRemoved(t *testing.T) {
 		t.Errorf("the run after the confirmation ran %q and left %+v pending; want no program, nothing pending and the certificate kept", ran, b.desk.Status().Web.Pending)
 	}
 
-	// The content of the service's folder is validated here again,
-	// regardless of the page's checks: a key that belongs to another
-	// certificate, an expired certificate, arbitrary text.
+	// The service's folder is validated here again, whatever the page
+	// checked.
 	other, _ := certs.SelfSigned([]string{"other.example.com"}, noon)
 	_, otherKey, _ := other.PEM()
 	old, _ := certs.SelfSigned([]string{"old.example.com"}, noon.AddDate(-3, 0, 0))
@@ -399,12 +395,9 @@ func TestOfferedCertificateIsValidatedInstalledAndRemoved(t *testing.T) {
 	}
 }
 
-// The service writes an offered certificate first and the request that
-// announces it second. A run that falls between the two writes leaves the
-// offer for the run that the request starts. If it took the offer, its
-// refusal would be written for the request that was already answered, and
-// the run for the announcing request would find nothing wrong: the page
-// would show a certificate as applied that root refused.
+// A run between the offer's write and its request's leaves the offer to the
+// request's run. Taken early, its refusal would be written for the answered
+// request, and the page would show as applied a certificate root refused.
 func TestOfferFoundBeforeItsRequestIsAnsweredWithThatRequest(t *testing.T) {
 	t.Parallel()
 	other, _ := certs.SelfSigned([]string{"other.example.com"}, noon)
@@ -466,11 +459,10 @@ func TestOfferFoundBeforeItsRequestIsAnsweredWithThatRequest(t *testing.T) {
 	}
 }
 
-// The offer names the request that announces it. A run that falls between
-// the two writes while an earlier request is still unanswered answers that
-// request and leaves the offer, so that the refusal is written for the
-// announcing request. An offer whose request was overtaken by a later one
-// is taken with the later one.
+// A run between the two writes while an earlier request is unanswered
+// answers that request and leaves the offer, so the refusal is written for
+// the announcing request. An offer whose request a later one overtook is
+// taken with the later one.
 func TestOfferFoundBesideAnEarlierUnansweredRequestWaitsForItsOwn(t *testing.T) {
 	t.Parallel()
 	other, _ := certs.SelfSigned([]string{"other.example.com"}, noon)
@@ -637,9 +629,8 @@ func TestUpdateRunStartsOnScheduleAndOnRequest(t *testing.T) {
 		t.Errorf("the run one minute after the two requests ran %q, want no program", ran)
 	}
 
-	// Deleting the request file, the way to recover from choices that lock
-	// everyone out, restores the default schedule, and the next Update now,
-	// which counts from one again, is acted on.
+	// Deleting the request file restores the default schedule, and the next
+	// Update now, counting from one again, is acted on.
 	if err := os.Remove(filepath.Join(b.paths.Data, system.Folder, system.RequestFile)); err != nil {
 		t.Fatal(err)
 	}
@@ -654,9 +645,8 @@ func TestUpdateRunStartsOnScheduleAndOnRequest(t *testing.T) {
 	}
 }
 
-// The first run counts the day's scheduled run as started when it runs in
-// the scheduled hour itself, so an installation does not update in the
-// minutes after this code first runs on it. The next day's run starts.
+// An installation does not update in the minutes after this code first runs
+// on it, even in the scheduled hour; the next day's run starts.
 func TestFirstRunInScheduledHourStartsNoRun(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
@@ -709,11 +699,9 @@ func TestLastLineKeepsAtMost400Bytes(t *testing.T) {
 	}
 }
 
-// A request in a newer format than this release's means the installation
-// was rolled back to an older release. Its choices cannot be read here, so
-// none of them is guessed: the web server is unchanged, no run starts, and
-// the status explains why. The service does not overwrite the request
-// either.
+// A request in a newer format, after a rollback, is not guessed at: the web
+// server is unchanged, no run starts, the status explains why, and the
+// service does not overwrite the request.
 func TestRequestInNewerFormatIsIgnored(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
@@ -731,9 +719,8 @@ func TestRequestInNewerFormatIsIgnored(t *testing.T) {
 	if err := b.desk.UpdateNow(); !errors.Is(err, system.ErrNewer) || b.read(path) != newer {
 		t.Errorf("UpdateNow over a request in a newer format: error %v; want ErrNewer and the request file unchanged", err)
 	}
-	// Without the newer release, the way out is to delete the file. The
-	// defaults then apply, the problem goes away with the file, and the
-	// day's run on the default schedule, which had not started, starts.
+	// The way out is to delete the file: the defaults apply, the problem
+	// goes, and the day's run on the default schedule starts.
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
@@ -742,9 +729,8 @@ func TestRequestInNewerFormatIsIgnored(t *testing.T) {
 	}
 }
 
-// A request that could not be read was not answered, so whatever replaces
-// it later is treated as new, including no request at all (the defaults)
-// once the file is deleted.
+// An unreadable request was not answered, so whatever replaces it is new,
+// including no request at all once the file is deleted.
 func TestNextRequestAppliesAfterUnreadableRequest(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
@@ -770,11 +756,10 @@ func TestNextRequestAppliesAfterUnreadableRequest(t *testing.T) {
 	}
 }
 
-// The request's count starts again when the service replaces a request that
-// cannot be read, or writes one after the file was deleted. The first
-// request of the new count then has a lower serial than the last Update now
-// that root acted on, and is acted on all the same, whether or not a run saw
-// the file damaged or missing in between.
+// The count starts again when the service replaces an unreadable request or
+// writes one after the file was deleted. The new count's first request, with
+// a lower serial than the last one root acted on, is acted on all the same,
+// whether or not a run saw the file damaged or missing in between.
 func TestUpdateRunIsStartedByFirstRequestAfterCountStartedAgain(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -849,8 +834,6 @@ func TestCronStartHandsMinuteToWatchingProcess(t *testing.T) {
 	}
 }
 
-// Root's minute watches for requests: it runs once when cron starts it, and
-// again as soon as the service makes a request, and not in between.
 func TestWatchRunsAgainOnNewRequest(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
@@ -882,9 +865,7 @@ func TestWatchRunsAgainOnNewRequest(t *testing.T) {
 	}
 }
 
-// Only one process watches at a time, or two would change the web server
-// in the same minute. A start that finds another watcher waits five ticks
-// for it. It then leaves the minute to the other and runs nothing.
+// Two watchers would change the web server in the same minute.
 func TestWatchLeavesMinuteToWatcherThatIsStillRunning(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
@@ -908,9 +889,8 @@ func TestWatchLeavesMinuteToWatcherThatIsStillRunning(t *testing.T) {
 	}
 }
 
-// A start that finds another watcher takes the minute over when the other
-// ends within the wait, or a slow change that ended a moment after the
-// minute began would leave that minute without a watcher.
+// Otherwise a slow change that ended a moment after the minute began would
+// leave that minute without a watcher.
 func TestWatchTakesOverFromWatcherThatEndsWithinWait(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
@@ -938,16 +918,10 @@ func TestWatchTakesOverFromWatcherThatEndsWithinWait(t *testing.T) {
 	}
 }
 
-// The web server's version is asked of its program once and kept for the
-// runs that follow. It is asked again when the program was replaced, as a
-// package upgrade does, and in the run after one in which it did not
-// answer.
 func TestCaddyVersionIsAskedOnlyOfProgramNotAskedBefore(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
 	minute := 0
-	// check performs the next minute's run. It compares how often the
-	// program was asked in that run, and the version the status then has.
 	check := func(what string, queries int, version string) {
 		t.Helper()
 		before := b.queries
@@ -1072,15 +1046,12 @@ func TestZoneNameReadsLocaltimeLink(t *testing.T) {
 	}
 }
 
-// The process outlives the latest run it can start, including that run's
-// rollback: a limit that fell into the rollback would end the process with
-// the web server's files only partly restored. Here the watch's first run is
-// also its last, and each restart of Caddy hangs until its timeout: the
-// first until the run's, the second, with the restored files, until the
-// rollback's.
+// A limit that fell into a run's rollback would end the process with the web
+// server's files partly restored. Here the watch's first run is its last,
+// and each restart of Caddy hangs until its timeout: the first until the
+// run's, the second, with the restored files, until the rollback's.
 //
-// Not parallel: it shortens the rollback's timeout, which every run in this
-// package reads.
+// Not parallel: it shortens the rollback's timeout, which every run reads.
 func TestWatchReturnsBeforeLimitWhenEveryRestartHangs(t *testing.T) {
 	was := rollback
 	t.Cleanup(func() { rollback = was })
@@ -1116,10 +1087,9 @@ func TestWatchReturnsBeforeLimitWhenEveryRestartHangs(t *testing.T) {
 	}
 }
 
-// The root job and the two scripts name the same files, and nothing else
-// would notice a path that changed on one side only. With two paths for the
-// lock, each program takes its own, both always succeed, and the root job
-// restarts Caddy in the middle of an update run's health check.
+// Nothing else would notice a path changed on one side only. With two paths
+// for the lock, both programs always succeed, and the root job restarts
+// Caddy in the middle of an update run's health check.
 func TestScriptsNameRootJobPaths(t *testing.T) {
 	t.Parallel()
 	p := Production

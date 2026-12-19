@@ -9,10 +9,8 @@ import (
 	"time"
 )
 
-// The two accounts of one administrator, as two directories list them: the
-// Active Directory account has a user principal name in the forest's own
-// domain and the address of the Entra ID account, which is not synchronized
-// and therefore has no security identifier.
+// One administrator's two accounts: the address links them, and the Entra
+// ID account, not synchronized, has no security identifier.
 var (
 	adminInDirectory = Listed{Name: "Pat Admin", SignIn: "pat_admin", Role: RoleAdministrator,
 		UPN: "pat_admin@corp.example.com", Mail: "Pat_Admin@example.com", SID: sidAdmin}
@@ -20,8 +18,6 @@ var (
 		UPN: "pat_admin@example.com", Mail: "pat_admin@example.com"}
 )
 
-// linkedAdmin syncs both accounts, which the address links, and returns
-// the person's one row.
 func linkedAdmin(t *testing.T, s *Store) User {
 	t.Helper()
 	syncAdmin(t, s, SourceOIDC, SourceLDAP)
@@ -32,8 +28,6 @@ func linkedAdmin(t *testing.T, s *Store) User {
 	return rows[0]
 }
 
-// syncAdmin runs a directory sync that lists the administrator's account,
-// for each of the given directories in turn.
 func syncAdmin(t *testing.T, s *Store, directories ...string) (joined, unlinked int) {
 	t.Helper()
 	for _, source := range directories {
@@ -50,7 +44,6 @@ func syncAdmin(t *testing.T, s *Store, directories ...string) (joined, unlinked 
 	return joined, unlinked
 }
 
-// sessionOf signs the user in through a source and returns the session.
 func sessionOf(t *testing.T, s *Store, user User, via string) string {
 	t.Helper()
 	user.Via = via
@@ -61,10 +54,8 @@ func sessionOf(t *testing.T, s *Store, user User, via string) string {
 	return session
 }
 
-// apart signs the administrator's Entra ID account in with the security
-// identifier of another Active Directory account, which shows the two
-// accounts in the row to be two people's, and returns the account's own
-// row.
+// apart signs the Entra ID account in with another account's security
+// identifier, which splits the row, and returns the account's new row.
 func apart(t *testing.T, s *Store, row int64) User {
 	t.Helper()
 	synced := adminInEntra
@@ -76,17 +67,14 @@ func apart(t *testing.T, s *Store, row int64) User {
 	return left
 }
 
-// Two security identifiers that differ show that a name linked the accounts
-// of two people, and the Entra ID account gets a row of its own. The Active
-// Directory account keeps the row and what belongs to this application, and
-// the Entra ID account starts again without it.
+// Differing security identifiers show a name linked two people. The Active
+// Directory account keeps the row with its sites and second factor.
 func TestCorrectedLinkGivesEntraAccountItsOwnRow(t *testing.T) {
 	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
-	// The row is created with the Entra ID account. The directory's account
-	// has no security identifier yet, as in a row of an earlier release, and
-	// the Entra ID account signs in with the identifier of another account.
+	// The row is created with the Entra ID account, and the directory's
+	// account has no security identifier yet, as in an older row.
 	early, synced := adminInDirectory, adminInEntra
 	early.SID, synced.SID = "", sidPat
 	syncList(t, s, SourceOIDC, map[string]Listed{"oid-admin": adminInEntra})
@@ -100,7 +88,6 @@ func TestCorrectedLinkGivesEntraAccountItsOwnRow(t *testing.T) {
 	}
 	withPassword, withEntra := sessionOf(t, s, pat, SourceLDAP), sessionOf(t, s, pat, SourceOIDC)
 
-	// The directory's next sync provides the identifier of its account.
 	if joined, unlinked := syncAdmin(t, s, SourceLDAP); joined != 0 || unlinked != 1 {
 		t.Fatalf("the sync that provides the identifier: joined %d, unlinked %d, want one account unlinked", joined, unlinked)
 	}
@@ -129,9 +116,7 @@ func TestCorrectedLinkGivesEntraAccountItsOwnRow(t *testing.T) {
 		t.Errorf("the session through Entra ID after that sync: error %v, want ErrNotFound", err)
 	}
 
-	// The address still matches and the identifiers still differ: neither
-	// directory's sync links the two again, in either order, and neither
-	// does a sign-in.
+	// The address still matches, but no sync or sign-in links them again.
 	for _, order := range [][]string{{SourceOIDC, SourceLDAP}, {SourceLDAP, SourceOIDC}} {
 		if joined, unlinked := syncAdmin(t, s, order...); joined != 0 || unlinked != 0 || len(people(t, s)) != 2 {
 			t.Errorf("a sync of %v after the correction: joined %d, unlinked %d, users %+v, want two rows and no change", order, joined, unlinked, people(t, s))
@@ -145,17 +130,12 @@ func TestCorrectedLinkGivesEntraAccountItsOwnRow(t *testing.T) {
 	}
 }
 
-// A name can link an Entra ID account to the wrong Active Directory
-// account while Entra ID has provided no security identifier for it: a
-// directory sync learns none. The first sign-in through Entra ID brings
-// the identifier of the account that Entra ID synchronizes from, and an
-// identifier that differs from the linked account's corrects the link.
+// A sync learns no Entra ID security identifier, so a name can link the
+// wrong Active Directory account until a sign-in brings one that differs.
 func TestSecurityIdentifierCorrectsLinkByName(t *testing.T) {
 	t.Parallel()
-	// The Entra ID account of Pat's everyday work is synchronized from the
-	// Active Directory account with sidPat. Only Pat's administrative
-	// account is in a group of the directory, and its address is the
-	// everyday account's user principal name.
+	// Pat's everyday Entra ID account syncs from sidPat; only the
+	// administrative account is listed, with the everyday UPN as address.
 	everyday := Listed{Name: "Pat Host", SignIn: "pat@example.com", Role: RoleHost, UPN: "pat@example.com", Mail: "pat.host@example.com"}
 	admin := Listed{Name: "Pat Admin", SignIn: "pat_admin", Role: RoleAdministrator,
 		UPN: "pat_admin@corp.example.com", Mail: "pat@example.com", SID: sidAdmin}
@@ -203,8 +183,7 @@ func TestSecurityIdentifierCorrectsLinkByName(t *testing.T) {
 		if user, err := s.Session(ctx, withPassword, t0); err != nil || user.ID != row.ID {
 			t.Errorf("the session through Active Directory: user %d, error %v, want it to continue for row %d", user.ID, err, row.ID)
 		}
-		// The names still match, and the identifiers still differ: no sync
-		// and no sign-in links the two again.
+		// No later sync or sign-in links them again.
 		for _, source := range []string{SourceOIDC, SourceLDAP, SourceOIDC} {
 			list := map[string]Listed{"guid-admin": admin}
 			if source == SourceOIDC {
@@ -224,9 +203,7 @@ func TestSecurityIdentifierCorrectsLinkByName(t *testing.T) {
 		s := open(t)
 		ctx := t.Context()
 		row := wrong(t, s)
-		// The everyday Active Directory account is listed later, with a
-		// user principal name of the forest and no address, so that no name
-		// links it.
+		// The everyday account has no name that links it.
 		list := map[string]Listed{
 			"guid-admin": admin,
 			"guid-pat":   {Name: "Pat Host", SignIn: "pat", Role: RoleHost, UPN: "pat@corp.example.com", SID: sidPat},
@@ -251,10 +228,8 @@ func TestSecurityIdentifierCorrectsLinkByName(t *testing.T) {
 		t.Parallel()
 		s := open(t)
 		ctx := t.Context()
-		// A row of an earlier release has an Active Directory account
-		// without a security identifier, to which the sign-in through Entra
-		// ID was linked by the address. The next sync of the directory
-		// provides the identifier.
+		// An older row's directory account has no security identifier
+		// until the next sync provides it.
 		early := admin
 		early.SID = ""
 		if _, _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{"guid-admin": early}, t0); err != nil {
@@ -282,10 +257,8 @@ func TestSecurityIdentifierCorrectsLinkByName(t *testing.T) {
 		t.Parallel()
 		s := open(t)
 		ctx := t.Context()
-		// An account that moves to another domain of the forest keeps its
-		// permanent identifier and is given a new security identifier. Each
-		// directory provides the new one at its own time, and until both
-		// have, the two stored identifiers differ.
+		// A move to another domain of the forest gives a new security
+		// identifier, which each directory learns at its own time.
 		inDirectory := Listed{Name: "Pat Host", SignIn: "pat", Role: RoleHost, UPN: "pat@example.com", SID: sidPat}
 		inEntra := Listed{Name: "Pat Host", Role: RoleHost, UPN: "pat@example.com", SID: sidPat}
 		if _, _, err := s.KnowSourceUsers(ctx, SourceLDAP, map[string]Listed{"guid-pat": inDirectory}, t0); err != nil {
@@ -315,8 +288,6 @@ func TestSecurityIdentifierCorrectsLinkByName(t *testing.T) {
 		t.Parallel()
 		s := open(t)
 		row := wrong(t, s)
-		// A sign-in that brings no identifier, or the identifier of the
-		// linked account, states nothing against the link.
 		for _, sid := range []string{"", sidAdmin} {
 			said := everyday
 			said.SID = sid
@@ -328,9 +299,8 @@ func TestSecurityIdentifierCorrectsLinkByName(t *testing.T) {
 	})
 }
 
-// unlink is for a row with an account of each directory. For a row with one
-// account it changes nothing and says what it found: it does not answer
-// "not found", which every caller takes for a row that is missing.
+// unlink must not answer ErrNotFound for a one-account row: every caller
+// takes that for a missing row.
 func TestUnlinkRefusesRowWithOneAccount(t *testing.T) {
 	t.Parallel()
 	s := open(t)

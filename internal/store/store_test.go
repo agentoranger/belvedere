@@ -75,9 +75,8 @@ func (f fixture) checkIn(t *testing.T, n int, name string, at time.Time) {
 	}
 }
 
-// through returns the user as a sign-in through the row's own source gives
-// it to CreateSession: a session stores the source that its sign-in went
-// through.
+// through sets Via to the row's own source, as a sign-in gives the user to
+// CreateSession.
 func through(u User) User {
 	u.Via = u.Source
 	return u
@@ -137,8 +136,7 @@ func TestOpenTwiceMigratesOnce(t *testing.T) {
 		if err := s.Close(); err != nil {
 			t.Fatal(err)
 		}
-		// A database that held nothing before its migrations gets no safety
-		// copy: there is no record in it to keep.
+		// An empty database gets no safety copy: no record to keep.
 		if left := beside(t, s); len(left) != 0 {
 			t.Errorf("files beside the database after Open: %v, want none", left)
 		}
@@ -158,8 +156,7 @@ func TestCheckInRetryIsIdempotent(t *testing.T) {
 		t.Error("the first check-in was reported as a repeat")
 	}
 
-	// A retry with different content, a minute later: the call reports that
-	// the visit is already stored, and nothing changes.
+	// A retry with different content reports a repeat and changes nothing.
 	again := detail(1, "Someone Else")
 	repeat, err := f.CheckIn(ctx, f.kiosk, again, f.nda.ID, "", true, t0.Add(time.Minute))
 	if err != nil {
@@ -317,8 +314,6 @@ func TestPurgeErasesDetailsAndKeepsChainValid(t *testing.T) {
 	f.checkIn(t, 1, "Old Guest", t0.Add(-48*time.Hour))
 	f.checkIn(t, 2, "New Guest", t0)
 
-	// files returns the database's bytes on disk, including its write-ahead
-	// log.
 	files := func() []byte {
 		t.Helper()
 		database, err := os.ReadFile(f.path)
@@ -353,9 +348,9 @@ func TestPurgeErasesDetailsAndKeepsChainValid(t *testing.T) {
 		t.Errorf("Verify after the purge reported problems: %+v", report.Problems)
 	}
 
-	// Nothing that remains can confirm a guess at the visitor's identity. No
-	// column holds the name any more, and neither do the files' bytes, where
-	// a deleted row could survive in a free page or in the write-ahead log.
+	// Nothing may confirm a guess at the visitor's name: no column, and no
+	// byte of the files, where a deleted row could survive in a free page or
+	// the write-ahead log.
 	var hits int
 	err = f.read.QueryRow(`SELECT (SELECT COUNT(*) FROM visitor_detail WHERE name = 'Old Guest')
 		+ (SELECT COUNT(*) FROM event WHERE visit_id = ? AND detail_digest IS NULL AND type = 'check_in')`, storetest.VisitID(1)).Scan(&hits)
@@ -369,9 +364,8 @@ func TestPurgeErasesDetailsAndKeepsChainValid(t *testing.T) {
 	}
 }
 
-// One run of the purge takes a limited number of visits, so that the write
-// connection is not held for as long as a year of visits takes. The runs
-// that follow take the rest, and the record verifies after each run.
+// A limited run keeps the write connection from being held for a year of
+// visits; the record verifies after each run.
 func TestPurgeTakesALimitedNumberOfVisitsInOneRun(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -416,9 +410,8 @@ func TestPurgeTakesALimitedNumberOfVisitsInOneRun(t *testing.T) {
 	}
 }
 
-// The checkpoint after a purge waits for readers, so it runs only when one
-// is due: once after the store opens, after a purge, and again after a
-// checkpoint that a reader blocked.
+// The checkpoint waits for readers, so it runs only when due: once after
+// open, after a purge, and after one a reader blocked.
 func TestPurgeCheckpointRunsOnlyWhenDue(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -452,9 +445,8 @@ func TestPurgeCheckpointRunsOnlyWhenDue(t *testing.T) {
 	if purged != 1 || err == nil || !strings.Contains(err.Error(), "a reader blocked it") || !owed() {
 		t.Fatalf("Purge while a reader holds a transaction open: purged %d, checkpoint due %v, error %v, want 1, true and an error that contains \"a reader blocked it\"", purged, owed(), err)
 	}
-	// The Checkpoint task of the Database page reports the same reader as
-	// holding it up, and so does the Compact task, which then has no sizes
-	// to compare.
+	// The Checkpoint and Compact tasks report the reader too; Compact then
+	// has no sizes to compare.
 	for _, task := range []string{Checkpoint, Compact} {
 		if did, err := f.Maintain(ctx, task); err != nil || !did.HeldUp || did.Before != 0 || did.After != 0 {
 			t.Errorf("Maintain(%s) while a reader holds a transaction open: %+v, error %v; want held up, no sizes and no error", task, did, err)
@@ -471,8 +463,8 @@ func TestPurgeCheckpointRunsOnlyWhenDue(t *testing.T) {
 		t.Errorf("the write-ahead log file after the checkpoint: %v, error %v, want a size of 0 and no error", log, err)
 	}
 
-	// With no checkpoint due and nothing to purge, Purge runs no checkpoint,
-	// so a reader that would block one does not make it fail.
+	// With nothing due, a reader that would block a checkpoint cannot fail
+	// Purge.
 	f.checkIn(t, 2, "New Guest", t0)
 	if reader, err = f.read.BeginTx(ctx, nil); err != nil {
 		t.Fatal(err)
@@ -588,10 +580,9 @@ func TestVerifyDetectsForcedEdits(t *testing.T) {
 			"NDA version 1: text missing despite a publish event",
 		},
 	}
-	// The service writes NULL where an event has no value, and the hash is the
-	// same for an empty text or a zero in its place. Event 1 is the publish
-	// event, which has no visit, site or kiosk, and event 5 the check-out,
-	// which has no NDA version, digest or replaced head.
+	// The service writes NULL for no value, and the hash is the same for ''
+	// or 0. Event 1 (publish) has no visit, site or kiosk; event 5
+	// (check-out) no NDA version, digest or replaced head.
 	for _, edited := range []string{
 		"visit_id = '' WHERE seq = 1", "site = '' WHERE seq = 1", "kiosk_id = 0 WHERE seq = 1",
 		"nda_version_id = 0 WHERE seq = 5", "detail_digest = '' WHERE seq = 5", "replaced_head = '' WHERE seq = 5",
@@ -627,11 +618,9 @@ func TestVerifyDetectsForcedEdits(t *testing.T) {
 	}
 }
 
-// Verify compares a row with the form the service writes it in, so that form
-// must be the one every release has written. The rows here are the golden
-// vectors of internal/visit, typed out as text and not written through this
-// package: their hashes were computed outside the code, and they never
-// change. A record of such rows is intact.
+// Verify compares a row with the form the service writes, which must be
+// every release's. The rows are internal/visit's golden vectors, typed out
+// as text with hashes computed outside the code; they never change.
 func TestVerifyAcceptsRowsAsEveryReleaseWroteThem(t *testing.T) {
 	t.Parallel()
 	s := open(t)
@@ -659,10 +648,8 @@ func TestVerifyAcceptsRowsAsEveryReleaseWroteThem(t *testing.T) {
 	}
 }
 
-// An attacker with write access to the database file can append an event
-// that is correctly linked into the hash chain. A second event for the same
-// NDA version's text or the same visit's details does not override the
-// first one: Verify uses the first event of each kind.
+// Write access to the file can append a correctly linked event, so a second
+// event for an NDA text or a visit's details must not override the first.
 func TestVerifyUsesFirstEventOfEachKind(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -713,9 +700,8 @@ func TestVerifyDetectsTruncationWithRecordedHead(t *testing.T) {
 		t.Fatalf("Verify of the unmodified chain against the recorded head: %+v, want no problems and Recorded true", report)
 	}
 
-	// An attacker with write access to the database file truncates the chain
-	// after its first check-in. The remainder is a valid chain, and Verify
-	// alone would accept it.
+	// Truncated after its first check-in, the chain is still valid, and
+	// Verify without a recorded head would accept it.
 	edit(t, "file:"+f.path, "DROP TRIGGER event_no_delete",
 		"DELETE FROM event WHERE seq > 2",
 		"DELETE FROM visitor_detail WHERE visit_id <> '"+storetest.VisitID(1)+"'")
@@ -728,16 +714,14 @@ func TestVerifyDetectsTruncationWithRecordedHead(t *testing.T) {
 	}
 }
 
-// olderText returns the statement that stores an NDA text as a record from
-// before the hash chain covered the texts holds it: the row, without an
-// event.
+// olderText returns the statement that stores an NDA text without an event,
+// as a record from before the chain covered the texts holds it.
 func olderText(body string) string {
 	return "INSERT INTO nda_version (body, body_sha256, published_at, published_by) VALUES ('" + body + "', '', '2026-12-01T00:00:00Z', 'admin@example.com')"
 }
 
-// A record created before the hash chain covered the NDA texts gets one
-// publish event for each text, once. From then on Verify checks the texts
-// against those events.
+// A record from before the chain covered NDA texts gets one publish event
+// per text, once; Verify then checks the texts against them.
 func TestRecordNDAs(t *testing.T) {
 	t.Parallel()
 	f := fixture{Store: open(t)}
@@ -755,8 +739,8 @@ func TestRecordNDAs(t *testing.T) {
 		t.Errorf("Verify after RecordNDAs: %+v, want no problems and 2 events", report)
 	}
 
-	// A text added later outside the chain is reported as a problem, and a
-	// later start does not turn it into a published text.
+	// A text added later outside the chain is a problem that no later start
+	// publishes.
 	edit(t, "file:"+f.path, olderText("Tell everyone."))
 	if texts, err := f.RecordNDAs(ctx, t0); err != nil || texts != 0 {
 		t.Errorf("RecordNDAs after an NDA text was inserted without an event: recorded %d texts, error %v, want 0 and no error", texts, err)
@@ -927,10 +911,8 @@ func TestSearchTreatsQueryAsLiteralText(t *testing.T) {
 	}
 }
 
-// A text matches only a visit that still has its details, so a search by
-// text reads no check-in from before the oldest of those, which the purge
-// keeps in memory. The oldest visit itself is found, and so is one that was
-// checked in with an earlier time afterwards.
+// A search by text starts at the purge's cached oldest visit with details,
+// and still finds that visit and one later checked in with an earlier time.
 func TestSearchByTextStartsAtOldestVisitWithDetails(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -951,8 +933,7 @@ func TestSearchByTextStartsAtOldestVisitWithDetails(t *testing.T) {
 	f.checkIn(t, 2, "Oldest Guest", t0.Add(-2*day))
 	f.checkIn(t, 3, "Newest Guest", t0)
 	find(Filter{Query: "guest"}, "Newest Guest", "Oldest Guest", "Purged Guest")
-	// The first run purges, and the second reads which visit is the oldest
-	// now.
+	// The second run reads which visit is now the oldest.
 	for _, want := range []int{1, 0} {
 		if purged, err := f.Purge(ctx, t0.Add(-3*day), t0); err != nil || purged != want {
 			t.Fatalf("Purge: purged %d, error %v, want %d and no error", purged, err, want)
@@ -1008,9 +989,8 @@ func TestMigrationsAreNumberedInOrder(t *testing.T) {
 	}
 }
 
-// After the midnight close has scanned a site, later runs for the same
-// midnight check only the events written since. A visit that was reopened
-// in the meantime is still closed.
+// Later runs for the same midnight check only events since the scan, and
+// still close a visit reopened in between.
 func TestAutoCloseClosesVisitReopenedAfterScan(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1035,9 +1015,8 @@ func TestAutoCloseClosesVisitReopenedAfterScan(t *testing.T) {
 	if closed, err := f.AutoClose(ctx, "NYC", midnight, midnight.Add(2*time.Minute)); err != nil || closed != 0 {
 		t.Fatalf("third AutoClose for the same midnight: closed %d, error %v, want 0 and no error", closed, err)
 	}
-	// For the next midnight the scan reads the check-ins since this one: the
-	// visit that the last scan already saw is closed, and so is the one after
-	// it.
+	// The next midnight's scan closes both the visit the last scan saw and
+	// the one after it.
 	f.checkIn(t, 2, "Stayed", midnight.Add(time.Hour))
 	next := midnight.Add(24 * time.Hour)
 	if closed, err := f.AutoClose(ctx, "NYC", next, next); err != nil || closed != 2 {
@@ -1062,8 +1041,8 @@ func TestTodayCounts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// A site is counted from its own midnight and on its own date: STL's
-	// day here began an hour before the first check-in and is the next date.
+	// Each site counts from its own midnight and date: STL's day began an
+	// hour before the first check-in and has another date.
 	got, err := f.Today(ctx, []SiteDay{{"NYC", midnight, day}, {"STL", midnight.Add(-2 * time.Hour), "2099-01-01"}, {"LAX", midnight, day}})
 	if want := []Day{{Visits: 2, Open: 1, Expected: 1}, {}, {}}; err != nil || !slices.Equal(got, want) {
 		t.Errorf("Today for the sites NYC, STL and LAX: %+v, error %v, want %+v and no error", got, err, want)
@@ -1081,9 +1060,8 @@ func TestTodayCounts(t *testing.T) {
 	}
 }
 
-// The purge reads the details once, and after that only when the oldest
-// check-in it found is due. A check-in older than that one is not missed,
-// and neither is a retention period that was shortened.
+// The purge rereads details only when its cached oldest is due, yet misses
+// neither an older check-in nor a shortened retention period.
 func TestPurgeTracksOldestKeptCheckIn(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1118,12 +1096,9 @@ func TestPurgeTracksOldestKeptCheckIn(t *testing.T) {
 	}
 }
 
-// Once the purge has found the oldest kept check-in, it looks for it again
-// from the time it cached: it reads the visits purged since, and not every
-// detail. The time it caches is the true oldest also where check-ins share
-// a time, where the visit ids are in another order than the times, and
-// where a check-in was recorded with a time before the cached one. Only a
-// store without details reads every detail again.
+// The purge looks for the oldest kept check-in from its cached time, not
+// in every detail, and caches the true oldest despite shared times, ids out
+// of time order and a backdated check-in. Only an empty store rereads all.
 func TestPurgeReadsOldestKeptFromTheCachedTime(t *testing.T) {
 	t.Parallel()
 	s, faults := breakable(t)
@@ -1132,8 +1107,7 @@ func TestPurgeReadsOldestKeptFromTheCachedTime(t *testing.T) {
 	const day = 24 * time.Hour
 	whole := faults.Count("SELECT MIN(c.at) FROM visitor_detail")
 	from := faults.Count(oldestFrom)
-	// oldest is the reference: the check-in time of the oldest visit that
-	// has details, by the plainest query, or empty.
+	// oldest is the reference, by the plainest query.
 	oldest := func() string {
 		t.Helper()
 		var at sql.NullString
@@ -1168,8 +1142,7 @@ func TestPurgeReadsOldestKeptFromTheCachedTime(t *testing.T) {
 	if f.oldestDetail != oldest() {
 		t.Errorf("after the run that followed a purge, the cached oldest kept check-in is %q, want %q", f.oldestDetail, oldest())
 	}
-	// A guest checked in with a time before the cached one, as after the
-	// clock was set back, lowers the cached time and is purged.
+	// A check-in before the cached time (a clock set back) lowers it.
 	f.checkIn(t, 6, "Set Back", t0.Add(-5*day))
 	run("a run after a check-in before the cached time", t0.Add(-day), 3)
 	run("the run after it", t0.Add(-day), 0)
@@ -1179,8 +1152,7 @@ func TestPurgeReadsOldestKeptFromTheCachedTime(t *testing.T) {
 	if whole() != 1 || from() != 4 {
 		t.Errorf("the runs read every detail %d times and from the cached time %d times, want 1 and 4", whole(), from())
 	}
-	// With no details left, nothing is cached, and the next run reads the
-	// details, of which there are none.
+	// With no details left nothing is cached.
 	run("a run that purges every visit", t0.Add(time.Hour), 2)
 	run("the run after it", t0.Add(time.Hour), 0)
 	run("the next run", t0.Add(time.Hour), 0)
@@ -1192,9 +1164,6 @@ func TestPurgeReadsOldestKeptFromTheCachedTime(t *testing.T) {
 	}
 }
 
-// The query for the oldest kept check-in from the cached time reads the
-// check-ins by time through their index and looks up each one's details:
-// it neither scans a table nor sorts, in a new database and after ANALYZE.
 func TestOldestKeptFromTheCachedTimeReadsTheCheckInsByTime(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1217,32 +1186,24 @@ func TestOldestKeptFromTheCachedTimeReadsTheCheckInsByTime(t *testing.T) {
 	check("after ANALYZE")
 }
 
-// The two queries the scheduler runs every minute use query plans whose cost
-// does not grow with the length of the record.
+// The scheduler's per-minute queries must not grow with the record.
 func TestPerMinuteQueriesDoNotScanWholeRecord(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	plan := func(query string, args ...any) string { return queryPlan(t, f.read, query, args...) }
-	// The purge starts from the details that still exist, and so does its
-	// query for the oldest of them.
-	// It takes the first rows of that walk that are due, so it has no sort,
-	// which would read every row that is due.
+	// The purge walks the remaining details and takes the first due rows:
+	// a sort would read every due row.
 	if got := plan(purgeDue, formatTime(t0), purgeAtOnce); !strings.HasPrefix(got, "SCAN d") || strings.Contains(got, "TEMP B-TREE") {
 		t.Errorf("the query plan of purgeDue does not start from the detail rows (want the prefix \"SCAN d\"), or it sorts (want no \"TEMP B-TREE\"):\n%s", got)
 	}
-	// For a single MIN, SQLite reports the walk through the table as a
-	// SEARCH.
+	// For a single MIN, SQLite reports the table walk as a SEARCH.
 	if got := plan(oldestKept); !strings.HasPrefix(got, "SEARCH d USING PRIMARY KEY\n") {
 		t.Errorf("the query plan of oldestKept does not start from the detail rows (want the prefix \"SEARCH d USING PRIMARY KEY\"):\n%s", got)
 	}
-	// Once a site has been scanned, the midnight close starts from the
-	// events written since the scan.
 	got := plan(openSince, "NYC", formatTime(t0), 0)
 	if !strings.Contains(got, "SEARCH n USING INTEGER PRIMARY KEY (rowid>?)") || !strings.Contains(got, "SEARCH c USING INDEX event_check_in (visit_id=?)") {
 		t.Errorf("the query plan of openSince does not start from the events written since the last scan:\n%s", got)
 	}
-	// For another midnight it also reads the site's check-ins since the
-	// midnight of the last scan, and not the site's older ones.
 	next := plan(openNext, "NYC", formatTime(t0), formatTime(t0.Add(-24*time.Hour)), "NYC", formatTime(t0), 0)
 	if !strings.Contains(next, "SEARCH c USING INDEX event_check_in_at (site=? AND at>? AND at<?)") || !strings.Contains(next, "SEARCH n USING INTEGER PRIMARY KEY (rowid>?)") || strings.Contains(next, "SCAN c") || strings.Contains(next, "SCAN n") {
 		t.Errorf("the query plan of openNext does not start from the check-ins since the last midnight and from the events written since the last scan:\n%s", next)
@@ -1251,9 +1212,6 @@ func TestPerMinuteQueriesDoNotScanWholeRecord(t *testing.T) {
 	t.Logf("query plan of openNext:\n%s", next)
 }
 
-// A search by date reads only the check-ins in its date range, with or
-// without a site. The page of the newest visits, which has no date, is read
-// from the end of the record and needs no sort.
 func TestSearchQueryPlansUseCheckInIndexes(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1274,8 +1232,7 @@ func TestSearchQueryPlansUseCheckInIndexes(t *testing.T) {
 			t.Errorf("%s: the query plan of the search by date does not read only the check-ins in its date range:\n%s", name, got)
 		}
 	}
-	// A search by text with no date reads back to the oldest visit that still
-	// has its details, and no further, in index order.
+	// A search by text reads back only to the oldest visit with details.
 	for name, c := range map[string]struct {
 		filter Filter
 		want   string
@@ -1288,9 +1245,8 @@ func TestSearchQueryPlansUseCheckInIndexes(t *testing.T) {
 			t.Errorf("%s: the query plan of the search by text reads check-ins from before the oldest visit with details, or it sorts:\n%s", name, got)
 		}
 	}
-	// A page of the newest visits is read backward from the newest check-in,
-	// in index order, with no sort. For a site with few visits, the query
-	// does not have to read the record back to its start.
+	// The newest page is read backward by index with no sort, so a site with
+	// few visits need not read the record back to its start.
 	for name, c := range map[string]struct {
 		filter Filter
 		want   string
@@ -1306,10 +1262,8 @@ func TestSearchQueryPlansUseCheckInIndexes(t *testing.T) {
 	}
 }
 
-// A follower that keeps a copy of the visits elsewhere reads the changes
-// after a position in the record: check-ins, check-outs and their undos,
-// closes and purges, in order, and no events that do not belong to a visit.
-// A visit is read in its current state.
+// A follower that copies the visits elsewhere reads only visit events after
+// a position, in order, each visit in its current state.
 func TestChangesReturnsVisitEventsInOrder(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1384,8 +1338,6 @@ func TestVerifyCountsProblemsItDoesNotDescribe(t *testing.T) {
 	}
 }
 
-// The write handle has a single connection, whose transactions take the
-// write lock when they begin. The read pool cannot write.
 func TestWriteHandleAndReadPool(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1394,8 +1346,8 @@ func TestWriteHandleAndReadPool(t *testing.T) {
 		t.Errorf("connections the write handle may open: %d, want 1", most)
 	}
 
-	// A transaction that has not yet run a statement already holds the write
-	// lock, so a write from any other connection is refused at once.
+	// A transaction holds the write lock before its first statement, so
+	// another connection's write is refused at once.
 	tx, err := f.write.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -1412,8 +1364,8 @@ func TestWriteHandleAndReadPool(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The pool opened the file read-only. Turning off the pragma that also
-	// forbids writes does not let one through.
+	// The pool opened the file read-only, so turning off query_only does not
+	// let a write through.
 	reader, err := f.read.Conn(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -1427,8 +1379,7 @@ func TestWriteHandleAndReadPool(t *testing.T) {
 	}
 }
 
-// The health check reports a database that does not accept a transaction,
-// and it leaves the single write connection free for the next write.
+// The health check must leave the single write connection free.
 func TestWritable(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1447,8 +1398,8 @@ func TestWritable(t *testing.T) {
 	f.checkIn(t, 1, "Jane Doe", t0)
 }
 
-// A request that was canceled gets an error from the store, not an empty
-// result that reads like an answer.
+// A canceled request gets an error, not an empty result that reads like an
+// answer.
 func TestCanceledContextIsReported(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1477,8 +1428,7 @@ func TestCanceledContextIsReported(t *testing.T) {
 	}
 }
 
-// An action is done only when its event is in the record. If the event
-// cannot be appended, the action reports the failure and changes nothing.
+// An action is done only when its event is in the record.
 func TestActionFailsWhenItsEventIsNotAppended(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1515,15 +1465,14 @@ func TestActionFailsWhenItsEventIsNotAppended(t *testing.T) {
 	}
 }
 
-// A stored time that cannot be read is reported as an error. It is never
-// returned as a zero time in a result that looks complete.
+// An unreadable time is never returned as a zero time in a result that
+// looks complete.
 func TestUnreadableTimesAreReported(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
-	// Three visits: one open, one checked out, and one whose check-out was
-	// undone, so that it has an event that is neither its first nor its
-	// newest.
+	// The third visit's undone check-out gives it an event that is neither
+	// its first nor its newest.
 	for n, name := range []string{"Jane Doe", "Raj Patel", "Ana Silva"} {
 		f.checkIn(t, n+1, name, t0)
 	}
@@ -1549,9 +1498,8 @@ func TestUnreadableTimesAreReported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The visits agreed to the first NDA text. Only the second one is made
-	// unreadable, so that the record of a visit can still be read up to its
-	// events.
+	// Only the second text, not the one the visits agreed to, is made
+	// unreadable, so a visit's record still reads up to its events.
 	if _, err := f.PublishNDA(ctx, "A newer text.", admin, t0); err != nil {
 		t.Fatal(err)
 	}
@@ -1583,9 +1531,7 @@ func TestUnreadableTimesAreReported(t *testing.T) {
 	}
 }
 
-// The label of a visit's kiosk is an addition to the record of the visit,
-// not a condition of it: a visit whose kiosk has no row is shown without a
-// label.
+// The kiosk label is an addition to a visit's record, not a condition of it.
 func TestRecordOfVisitWhoseKioskHasNoRow(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

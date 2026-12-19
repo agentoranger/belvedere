@@ -12,11 +12,9 @@ import (
 	"github.com/agentoranger/belvedere/internal/storetest"
 )
 
-// These tests show what the staff pages do when something they depend on
-// fails or is not as the store normally leaves it.
+// These tests cover staff pages whose dependencies fail or hold odd data.
 
-// failing is setup over a database whose statements the test can make
-// fail.
+// failing is setup over a database whose statements a test can make fail.
 func failing(t *testing.T) (*fixture, *storetest.Faults) {
 	t.Helper()
 	var faults *storetest.Faults
@@ -28,10 +26,8 @@ func failing(t *testing.T) (*fixture, *storetest.Faults) {
 	return f, faults
 }
 
-// A directory accepted the name and the password, and the database fails
-// while the person is stored. The sign-in ends with the error page, no
-// session begins, and the log names the failure of the database, not a
-// later error that follows from it.
+// The directory accepts, but storing the person fails: the error page, no
+// session, and the log names the database failure, not a later symptom.
 func TestDirectorySignInFailsWhenTheUserCannotBeStored(t *testing.T) {
 	t.Parallel()
 	f, faults := failing(t)
@@ -52,16 +48,14 @@ func TestDirectorySignInFailsWhenTheUserCannotBeStored(t *testing.T) {
 	}
 }
 
-// The second factor's key is shown as a QR code. A code holds a limited
-// amount of text, and the key's address contains the sign-in name. If the
-// code cannot be drawn, the Account page fails as a whole: a page with the
-// key and an empty code would look complete.
+// The key's QR code holds the sign-in name and has limited room. If it
+// cannot be drawn the Account page fails whole, since a key with an empty
+// code would look complete.
 func TestAccountPageFailsWhenTheQRCodeCannotBeDrawn(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
-	// The largest QR code holds 2,331 bytes at this level of error
-	// correction. No form accepts a name this long, so the account and its
-	// session are made in the store.
+	// The largest QR code holds 2,331 bytes at this error correction. No
+	// form accepts so long a name, so the store makes the account.
 	user := f.local(strings.Repeat("a", 3000), store.RoleHost)
 	user.Via = store.SourceLocal
 	session, err := f.store.CreateSession(t.Context(), user, f.now)
@@ -74,10 +68,9 @@ func TestAccountPageFailsWhenTheQRCodeCannotBeDrawn(t *testing.T) {
 	}
 }
 
-// The store gives every account from a directory at least one identity,
-// and the Users page takes the account's sources from its identities. An
-// account whose identities are gone, as in a database that was edited by
-// hand, still shows the source it was created from, not an empty cell.
+// The Users page takes sources from identities. A directory account whose
+// identities are gone, as after a hand edit, still shows its creating
+// source, not an empty cell.
 func TestUsersPageNamesTheSourceOfAnAccountWithoutAnIdentity(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -86,8 +79,7 @@ func TestUsersPageNamesTheSourceOfAnAccountWithoutAnIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The store has no operation that leaves such a row, so the identity is
-	// deleted in the file.
+	// No store operation leaves such a row, so edit the file.
 	db, err := sql.Open("sqlite", f.path)
 	if err != nil {
 		t.Fatal(err)

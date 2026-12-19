@@ -7,7 +7,6 @@ import (
 	"testing"
 )
 
-// column describes one column of a table, as SQLite reports it.
 type column struct {
 	name, kind string
 	required   bool
@@ -27,8 +26,8 @@ func columnsOf(t *testing.T, s *Store, table string) []column {
 	return list
 }
 
-// valueOf returns a value for column c of row n that no other column and no
-// other row uses: a number, bytes or text, depending on the column's type.
+// valueOf returns a value of the column's type for row n that no other
+// column or row uses.
 func valueOf(c column, at, n int) any {
 	switch c.kind {
 	case "INTEGER":
@@ -39,9 +38,8 @@ func valueOf(c column, at, n int) any {
 	return fmt.Sprintf("%s %d", c.name, n)
 }
 
-// fillRow inserts row n into a table with a value in every column, including
-// any column that a later migration added. set supplies the columns that need
-// a specific value.
+// fillRow inserts row n with a value in every column, including any a later
+// migration added; set supplies the columns that need a specific value.
 func fillRow(t *testing.T, s *Store, table string, n int, set map[string]any) {
 	t.Helper()
 	var names, marks []string
@@ -59,7 +57,6 @@ func fillRow(t *testing.T, s *Store, table string, n int, set map[string]any) {
 	}
 }
 
-// wholeRows returns every row of a table, with all of its columns, as text.
 func wholeRows(t *testing.T, s *Store, table string) string {
 	t.Helper()
 	list := columnsOf(t, s, table)
@@ -89,23 +86,20 @@ func wholeRows(t *testing.T, s *Store, table string) string {
 	return b.String()
 }
 
-// A restore copies the tablets into the new database, and a reset copies the
-// sites and the settings. The statements that copy them list their columns
-// explicitly. A column that a later migration adds to one of these tables is
-// therefore not copied until someone adds it to those statements, and
-// nothing reports the omission. This test gives every column a value and
-// checks that each one arrives.
+// A restore copies the tablets, and a reset the sites and settings, with
+// statements that list their columns: a column a later migration adds would
+// silently not be copied. This test gives every column a value and checks
+// that each arrives.
 func TestRestoreAndResetCopyEveryColumn(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
-	// After a restore, a tablet that exists in both databases is identical in
-	// the restored database to the one in the database it replaces.
+	// A tablet in both databases is, after a restore, identical to the one
+	// in the database replaced.
 	old, restored := open(t), open(t)
 	fillRow(t, old, "kiosk", 1, nil)
 	fillRow(t, restored, "kiosk", 1, nil)
-	// The columns that identify the tablet stay the same. Every other column
-	// gets a different value or NULL.
+	// Every column but the identifying ones gets a different value or NULL.
 	same := []string{"id", "site", "created_at"}
 	var others []string
 	for at, c := range columnsOf(t, restored, "kiosk") {
@@ -140,8 +134,7 @@ func TestRestoreAndResetCopyEveryColumn(t *testing.T) {
 		t.Errorf("the restore did not copy every column of the kiosk row. A column is missing in tablets or keepTablets:\nwas %sis  %s", was, is)
 	}
 
-	// After a reset, a site and a setting are unchanged in the new database.
-	// A site's position is its order among the sites, so the first site has
+	// A reset keeps a site and a setting unchanged. The only site must have
 	// position 1.
 	before, reset := open(t), open(t)
 	fillRow(t, before, "site", 1, map[string]any{"position": 1})

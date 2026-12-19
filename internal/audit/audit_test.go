@@ -16,8 +16,8 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// open opens auditing on a data directory, which outlives the service,
-// with its own record and a registration that was never entered.
+// open opens auditing on a data directory that outlives the service, with
+// its own record and an empty registration.
 func open(t *testing.T, dir string) (*Service, *Forwarder) {
 	t.Helper()
 	return openAt(t, dir, nil)
@@ -44,9 +44,8 @@ func openAt(t *testing.T, dir string, now func() time.Time) (*Service, *Forwarde
 	return s, forward
 }
 
-// A stored CA certificate that has expired refuses a save only if syslog
-// over TLS, which reads it, is selected. The page posts the certificate with
-// every save, so every other setting can still be saved.
+// The page posts the CA with every save, so an expired one must not block
+// other settings.
 func TestExpiredCARefusesOnlyASaveThatUsesIt(t *testing.T) {
 	t.Parallel()
 	server, err := syslogtest.Start("127.0.0.1:0", syslogtest.TLS)
@@ -79,8 +78,8 @@ func TestExpiredCARefusesOnlyASaveThatUsesIt(t *testing.T) {
 	}
 }
 
-// The log destination is stored completely or not at all, in a file only
-// the service can read, and is loaded again at the next startup.
+// The destination is stored whole or not at all, in a file only the service
+// can read.
 func TestSyslogSettingsAreValidatedAndStored(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -142,15 +141,13 @@ func TestSyslogSettingsAreValidatedAndStored(t *testing.T) {
 	if again.Fault() != nil || again.Settings() != want || !again.Forwarding().On {
 		t.Errorf("after a restart: settings %+v, fault %v; want the stored settings, no fault and forwarding on", again.Settings(), again.Fault())
 	}
-	// Turning forwarding off keeps the other fields.
 	want.Syslog.Way = Off
 	if err := again.Save(t.Context(), want); err != nil || again.Forwarding().On || again.Settings().Syslog.Host != "logs.example.com" {
 		t.Errorf("after turning forwarding off: settings %+v, error %v; want forwarding off and the hostname kept", again.Settings(), err)
 	}
 }
 
-// Invalid stored settings do not prevent startup: nothing is forwarded
-// until the page is saved again.
+// Invalid stored settings do not prevent startup.
 func TestInvalidStoredSettingsDisableForwarding(t *testing.T) {
 	t.Parallel()
 	for name, body := range map[string]string{
@@ -176,8 +173,7 @@ func TestInvalidStoredSettingsDisableForwarding(t *testing.T) {
 	}
 }
 
-// Open fails if an option is missing, rather than leave the service to
-// fail at its first use of it. Only the clock and Away have a default.
+// Only the clock and Away have a default.
 func TestOpenRejectsMissingOption(t *testing.T) {
 	t.Parallel()
 	root, err := os.OpenRoot(t.TempDir())
@@ -217,8 +213,7 @@ func TestOpenRejectsMissingOption(t *testing.T) {
 }
 
 // watcher is auditing over a forwarder whose clock and waits the test
-// controls, with the alerts it raises and the log it writes. The data
-// directory, the record and the log outlive a restart of the service.
+// controls. The data directory, record and log outlive a restart.
 type watcher struct {
 	t      *testing.T
 	dir    string
@@ -230,8 +225,8 @@ type watcher struct {
 	away, listed bool
 }
 
-// watching opens auditing on a new data directory. If body is not empty,
-// it is the stored settings file.
+// watching opens auditing on a new data directory, with body as the stored
+// settings file if not empty.
 func watching(t *testing.T, body string) *watcher {
 	t.Helper()
 	return watchingOn(t, body, storetest.Open(t, filepath.Join(t.TempDir(), "visitor.db"), store.Open))
@@ -253,8 +248,8 @@ func watchingOn(t *testing.T, body string, db *store.Store) *watcher {
 	return w
 }
 
-// open starts the service, as a restart does if it ran before: with a new
-// forwarder, no alert raised, and the clock where it was.
+// open starts the service as a restart does: a new forwarder, no alert
+// raised, the clock where it was.
 func (w *watcher) open() {
 	w.t.Helper()
 	was := w.sender
@@ -300,8 +295,7 @@ func (w *watcher) save(to Syslog) {
 	}
 }
 
-// stored returns since when the collector has been unreachable, as the
-// record keeps it for the next start of the service.
+// stored returns the outage start the record keeps for the next start.
 func (w *watcher) stored() time.Time {
 	w.t.Helper()
 	since, err := w.record.Follower("audit_syslog").Resume(w.t.Context())
@@ -316,10 +310,8 @@ func (w *watcher) lines() int {
 	return strings.Count(w.logs.String(), "\n")
 }
 
-// The alert for log forwarding is raised when the collector has been
-// unreachable for five minutes, and the log records that once. A restart
-// neither clears the alert nor reports the outage again: the outage keeps
-// its start, and ends when a connection has lasted five seconds.
+// The alert rises after five minutes, logged once. A restart keeps the
+// outage's start; it ends when a connection has lasted five seconds.
 func TestSyslogAlertIsRaisedOnceAndSurvivesRestart(t *testing.T) {
 	t.Parallel()
 	collector := listen(t)
@@ -343,8 +335,8 @@ func TestSyslogAlertIsRaisedOnceAndSurvivesRestart(t *testing.T) {
 		t.Errorf("five minutes into the outage, after two runs: alert %v, stored outage %v, log %s; want the alert, the outage stored with its start, %v, and one ERROR line with the reason as syslog_error", w.away, w.stored(), logs, began)
 	}
 
-	// The collector accepts the new process's connection, which has not
-	// lasted five seconds at the first run.
+	// The new process's connection has not lasted five seconds at the
+	// first run.
 	w.open()
 	eventually(t, "the forwarder is connected after the restart", func() bool { return w.audit.Forwarding().Connected })
 	w.run()
@@ -364,9 +356,8 @@ func TestSyslogAlertIsRaisedOnceAndSurvivesRestart(t *testing.T) {
 	}
 }
 
-// The log records a recovery only for a collector that is connected. When
-// forwarding is turned off during an outage, or given another collector
-// that has accepted nothing, the alert is cleared and nothing is logged.
+// Turning forwarding off, or moving it to a collector that has accepted
+// nothing, clears the alert without logging a recovery.
 func TestSyslogRecoveryIsLoggedOnlyForConnectedCollector(t *testing.T) {
 	t.Parallel()
 	collector := listen(t)
@@ -383,7 +374,6 @@ func TestSyslogRecoveryIsLoggedOnlyForConnectedCollector(t *testing.T) {
 		}
 	}
 	fail()
-	// A save that leaves the collector as it is leaves its alert too.
 	w.save(collector.to)
 	if !w.away {
 		t.Error("the alert was cleared by a save that did not change the syslog settings, during an outage")
@@ -394,8 +384,7 @@ func TestSyslogRecoveryIsLoggedOnlyForConnectedCollector(t *testing.T) {
 		t.Errorf("after forwarding was turned off during an outage: alert %v, stored outage %v, log %s; want no alert, nothing stored, and no line but the outage's", w.away, w.stored(), w.logs)
 	}
 
-	// The other collector refuses connections: nothing listens at its
-	// address.
+	// Nothing listens at the other collector's address.
 	fail()
 	other := listen(t)
 	other.close()
@@ -412,9 +401,7 @@ func TestSyslogRecoveryIsLoggedOnlyForConnectedCollector(t *testing.T) {
 	}
 }
 
-// Stored settings that do not load turn their destinations off. Until the
-// page is saved again, the alert of each destination that the file had
-// turned on is raised, from the first run of the jobs.
+// From the first run until a save, each destination the file had on alerts.
 func TestUnreadSettingsRaiseTheirAlertsUntilSaved(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -437,7 +424,7 @@ func TestUnreadSettingsRaiseTheirAlertsUntilSaved(t *testing.T) {
 				t.Errorf("%s, after the jobs ran: syslog alert %v, visitor log alert %v; want %v and %v", name, w.away, w.listed, c.away, c.listed)
 			}
 		}
-		// The save clears the alerts itself, without a run of the jobs.
+		// The save itself clears the alerts, without a run.
 		w.save(Syslog{})
 		if w.audit.Fault() != nil || w.away || w.listed {
 			t.Errorf("%s, after the page was saved: fault %v, syslog alert %v, visitor log alert %v; want no fault and no alert", name, w.audit.Fault(), w.away, w.listed)

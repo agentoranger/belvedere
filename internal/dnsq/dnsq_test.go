@@ -35,11 +35,9 @@ type reply struct {
 	authority []rr
 }
 
-// fake is an in-process DNS server on 127.0.0.1 that answers from a table of
-// zone data, over UDP and TCP on one port. A name the table does not hold at
-// all is NXDOMAIN, and a name it holds only with other types is an empty
-// NOERROR. The other fields choose a misbehaviour. They are set before start
-// and only read after it.
+// fake is a DNS server on 127.0.0.1, UDP and TCP on one port. A name the
+// table lacks is NXDOMAIN, one held only with other types an empty
+// NOERROR. The other fields choose a misbehaviour and are set before start.
 type fake struct {
 	zone        map[string]reply
 	notAA       bool
@@ -154,9 +152,8 @@ func (f *fake) counts() (udp, tcp int) {
 	return f.udp, f.tcp
 }
 
-// answer builds the reply to a query from the zone. An owner name that is
-// the question's is written as a pointer to it, as real servers compress
-// it.
+// answer compresses an owner name that is the question's, as real servers
+// do.
 func (f *fake) answer(query []byte, truncated bool) []byte {
 	off := headerLen
 	var labels []string

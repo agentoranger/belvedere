@@ -12,9 +12,8 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// Notification recipients are set on three pages: a site's front desk on
-// Sites, the alert address on Notifications, and the person visited on
-// Expected Guests, whose response says who is notified.
+// Recipients are set on three pages: front desk on Sites, alert address on
+// Notifications, person visited on Expected Guests, which says who is told.
 func TestNotificationRecipientSettings(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -26,8 +25,7 @@ func TestNotificationRecipientSettings(t *testing.T) {
 		return w.Code, w.Body.String()
 	}
 
-	// A site's front desk email address is optional, and an invalid address
-	// is rejected.
+	// The front desk address is optional; an invalid one is rejected.
 	site := url.Values{"code": {"NYC"}, "name": {"New York"}, "zone": {"America/New_York"}, "desk": {" FrontDesk@example.com "}}
 	code, body := post("/admin/sites", session, site)
 	if now, _ := f.settings.Get().Site("NYC"); code != http.StatusOK || now.Desk != "FrontDesk@example.com" ||
@@ -49,8 +47,7 @@ func TestNotificationRecipientSettings(t *testing.T) {
 		t.Errorf("the front desk email address was not cleared: site %+v", now)
 	}
 
-	// The alert address is saved whether email is on or off, and must be a
-	// single address.
+	// The alert address saves with email on or off and must be one address.
 	if code, body := post("/admin/notifications", session, url.Values{"alerts": {" it@example.com "}}); code != http.StatusOK || f.mail.Settings().Alerts != "it@example.com" ||
 		!strings.Contains(body, `name="alerts" value="it@example.com"`) || f.mail.On() {
 		t.Errorf("saving the alert email address with email disabled: status %d, settings %+v, body %s; want 200, the trimmed address stored and shown, and email still off", code, f.mail.Settings(), body)
@@ -60,8 +57,8 @@ func TestNotificationRecipientSettings(t *testing.T) {
 		t.Errorf("saving an invalid alert email address: status %d, body %s; want 400, the alert \"Alert email address must be a single email address\", and the stored address unchanged", code, body)
 	}
 
-	// The person visited: one of the site's people with an email address,
-	// the Host who enters the guest, and a name that matches no one.
+	// The person visited: a site person with an address, the entering Host,
+	// and a name matching no one.
 	here := f.local("here", store.RoleHost, "NYC")
 	if err := f.store.SetUserMail(ctx, here.ID, "Here@example.com"); err != nil {
 		t.Fatal(err)
@@ -97,9 +94,8 @@ func TestNotificationRecipientSettings(t *testing.T) {
 		return names
 	}
 
-	// Saving the delivery settings wakes the notifier. While email is off,
-	// the response for a new expected guest promises no notification, and
-	// the notifier is not woken.
+	// Saving delivery settings wakes the notifier. With email off, a new
+	// guest's response promises nothing and wakes nothing.
 	if f.told != 1 {
 		t.Errorf("the saves of the Notifications page woke the notifier %d times, want 1", f.told)
 	}
@@ -128,9 +124,8 @@ func TestNotificationRecipientSettings(t *testing.T) {
 			t.Errorf("registering %s with the host %s, for whom no email address is known: status message %q, notifier woken %d times; want \"Successfully registered the guest.\" and 3", guest, visiting, said, f.told)
 		}
 	}
-	// Only one entry has a pending "guest scheduled" email: the one entered
-	// while email was on, for a person with an address who did not enter the
-	// guest.
+	// Only one "guest scheduled" email is pending: entered with email on,
+	// for a person with an address who did not enter the guest.
 	if names := owed(); len(names) != 1 || names[0] != "Bea Arthur" {
 		t.Errorf("expected guests with a pending email notification: %v, want only \"Bea Arthur\"", names)
 	}
@@ -138,8 +133,7 @@ func TestNotificationRecipientSettings(t *testing.T) {
 		t.Errorf("a page request sent an email directly: %+v; want no message at the SMTP server", server.Messages())
 	}
 
-	// The email delivery alert appears on every page, with the same text
-	// that an alert email would use.
+	// The delivery alert is on every page, in an alert email's words.
 	f.alerts.Set(web.MailFailed, true)
 	page := f.request("GET", "/admin/notifications", session, nil).Body.String()
 	if words := f.admin.AlertSays(web.MailFailed); !strings.HasPrefix(words, "Email delivery failed. No email is sent until delivery succeeds.") || !strings.Contains(page, words) {

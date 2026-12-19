@@ -11,8 +11,8 @@ import (
 	"github.com/agentoranger/belvedere/internal/syslogtest"
 )
 
-// collected starts a syslog collector and stores the auditing settings
-// that forward the log to it in dir.
+// collected starts a syslog collector and stores in dir the auditing
+// settings that forward to it.
 func collected(t *testing.T, dir string) *syslogtest.Server {
 	t.Helper()
 	collector, err := syslogtest.Start("127.0.0.1:0", syslogtest.TCP)
@@ -24,16 +24,14 @@ func collected(t *testing.T, dir string) *syslogtest.Server {
 	return collector
 }
 
-// The log of a whole run reaches the configured collector exactly as the
-// log file holds it: from the first startup line, which waits until the
-// settings are read, to the shutdown line, under the host name of the
-// installation.
+// The collector receives every line of a run exactly as logged, from the
+// first startup line (held until the settings are read) to the shutdown
+// line, under the installation's host name.
 func TestServiceForwardsLogToCollector(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	collector := collected(t, dir)
 	logs := &safeBuilder{}
-	// A line that never reaches the collector is explained by the log.
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Logf("the service's log:\n%s", logs)
@@ -73,9 +71,8 @@ func TestServiceForwardsLogToCollector(t *testing.T) {
 	}
 }
 
-// A start that fails sends its last line, the reason, to the collector,
-// under the host's own name while the settings name no address for the
-// installation.
+// A failed start forwards its reason, under the host's own name while the
+// settings name no address.
 func TestServiceForwardsWhyItStopped(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

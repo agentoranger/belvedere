@@ -13,9 +13,8 @@ import (
 	"github.com/agentoranger/belvedere/internal/storetest"
 )
 
-// expect adds an expected guest as a host would on the staff pages. ahead
-// is the number of days after the test's current day, in the New York time
-// zone. answer, if given, is the host's answer to the US person question.
+// expect adds an expected guest ahead days after the test's day (New York
+// time). answer, if given, is the host's answer to the US person question.
 func (f *fixture) expect(site string, ahead int, name string, answer ...bool) store.Expected {
 	f.t.Helper()
 	zone, err := time.LoadLocation("America/New_York")
@@ -102,9 +101,8 @@ func TestExpectedListShowsOnlyTodaysGuestsAtSite(t *testing.T) {
 		}
 	}
 
-	// A check-in that names the expected guest works like any other
-	// check-in, stores the data the guest sent, and removes the guest from
-	// the list.
+	// A check-in naming the expected guest stores what the guest sent and
+	// removes the guest from the list.
 	checkIn := func(n int, expected string) *http.Response {
 		t.Helper()
 		body, _ := json.Marshal(map[string]any{
@@ -145,9 +143,8 @@ func TestExpectedListShowsOnlyTodaysGuestsAtSite(t *testing.T) {
 	}
 }
 
-// The tablet never receives an email address the host entered. If the
-// check-in sends no email address, the visit stores the one the host
-// entered.
+// The tablet never receives the email address the host entered; a check-in
+// without one stores the host's.
 func TestExpectedGuestEmailIsNotSentToKiosk(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -198,9 +195,8 @@ func TestExpectedGuestKeepsOwnUSPersonAnswer(t *testing.T) {
 	}
 }
 
-// If the host answered the US person question in advance, the guest is not
-// asked. The tablet learns that there is an answer but never the answer
-// itself, and a check-in that sends no answer stores the entry's answer.
+// If the host answered the US person question, the guest is not asked: the
+// tablet learns only that there is an answer, and the visit stores it.
 func TestExpectedGuestWithHostAnswerSkipsUSPersonQuestion(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

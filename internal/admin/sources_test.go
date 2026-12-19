@@ -29,8 +29,8 @@ import (
 	frontend "github.com/agentoranger/belvedere/web"
 )
 
-// The test directory: two groups whose members may sign in, each with a
-// nested group, and the service account used to read the directory.
+// The test directory: two sign-in groups, each with a nested group, and the
+// service account that reads the directory.
 const (
 	base       = "DC=lab,DC=test"
 	reader     = "CN=svc-visitor,OU=Service," + base
@@ -65,8 +65,8 @@ func directoryEntries() []ldaptest.Entry {
 	}
 }
 
-// directoryForm returns the sources page form with Active Directory enabled
-// against the test LDAP server, and Entra ID configured as in the fixture.
+// directoryForm returns the sources form with Active Directory enabled
+// against the test LDAP server.
 func (f *fixture) directoryForm(port int, authority string) url.Values {
 	return url.Values{
 		"oidc_on": {"on"}, "oidc_admins": {adminGroup}, "oidc_hosts": {hostGroup},
@@ -77,15 +77,13 @@ func (f *fixture) directoryForm(port int, authority string) url.Values {
 }
 
 // directory starts the test LDAP server and enables Active Directory through
-// the sources page, as an Administrator would. It returns the server and the
-// Administrator's session.
+// the sources page, returning the server and the Administrator's session.
 func (f *fixture) directory() (*ldaptest.Server, map[string]string) {
 	f.t.Helper()
 	return f.directoryOf(directoryEntries()...)
 }
 
-// directoryOf does what directory does, for a directory with the given
-// entries.
+// directoryOf is directory with the given entries.
 func (f *fixture) directoryOf(entries ...ldaptest.Entry) (*ldaptest.Server, map[string]string) {
 	f.t.Helper()
 	server, authority, err := ldaptest.Start(entries...)
@@ -102,7 +100,6 @@ func (f *fixture) directoryOf(entries ...ldaptest.Entry) (*ldaptest.Server, map[
 	return server, session
 }
 
-// readOf returns the result of a directory sync for one source.
 func readOf(read Directory, source string) SourceRead {
 	for _, of := range read.Sources {
 		if of.Source == source {
@@ -112,8 +109,7 @@ func readOf(read Directory, source string) SourceRead {
 	return SourceRead{}
 }
 
-// A display name from a directory follows the same rules as any line of
-// text typed into the service.
+// A directory display name follows the rules of any typed line of text.
 func TestNamedNormalizesDisplayNameOrUsesFallback(t *testing.T) {
 	t.Parallel()
 	for _, tt := range [][2]string{
@@ -130,10 +126,9 @@ func TestNamedNormalizesDisplayNameOrUsesFallback(t *testing.T) {
 	}
 }
 
-// The values that link a person's identities are stored whole or not at
-// all: a user principal name of up to 254 characters, and an earlier
-// subject of up to 255. A person of a site is keyed by the user principal
-// name, or without one by the directory's own identifier.
+// Linking values are stored whole or not at all: a UPN of up to 254
+// characters, an earlier subject of up to 255. A site person is keyed by the
+// UPN, or without one by the directory's own identifier.
 func TestDirectoryLinkValuesAreKeptWholeOrDropped(t *testing.T) {
 	t.Parallel()
 	for _, n := range []int{254, 255} {
@@ -158,8 +153,7 @@ func TestDirectoryLinkValuesAreKeptWholeOrDropped(t *testing.T) {
 			t.Errorf("known with an earlier subject of %d characters: stored one of %d characters, want %d", n, len(got), len(want))
 		}
 	}
-	// The key is the user principal name in lower case, which is the same in
-	// both directories.
+	// The key is the lower-case UPN, the same in both directories.
 	if got := sitePerson(store.SourceOIDC, auth.Person{Subject: "object-1", Name: "Ada Lovelace", UPN: "Ada@Example.com"}); got.Key != "ada@example.com" || got.UPN != "Ada@Example.com" || got.Entra != "object-1" {
 		t.Errorf("sitePerson for an Entra ID person with the UPN Ada@Example.com: %+v, want the key ada@example.com, the UPN as given and the object ID", got)
 	}
@@ -188,8 +182,7 @@ func TestSourcesPage(t *testing.T) {
 			t.Errorf("the /admin/sources page does not contain %q", want)
 		}
 	}
-	// The registration and the public address both exist, so the page asks
-	// for neither.
+	// The registration and public address exist, so the page asks for neither.
 	for _, notice := range []string{"Configure the app registration on the", "Configure the public address on the"} {
 		if strings.Contains(page, notice) {
 			t.Errorf("the /admin/sources page contains the notice %q although the registration and the public address are configured", notice)
@@ -199,8 +192,7 @@ func TestSourcesPage(t *testing.T) {
 		t.Errorf("the /admin/sources page reports the app registration or the public address as not configured, shows Active Directory as enabled, or warns about plain text: %s", page)
 	}
 
-	// An enabled source must be fully configured, and a rejected form
-	// stores nothing.
+	// An enabled source must be complete; a rejected form stores nothing.
 	before := f.sources.Settings()
 	good := func() url.Values { return f.directoryForm(server.Port(), authority) }
 	for want, edit := range map[string]func(url.Values){
@@ -227,8 +219,7 @@ func TestSourcesPage(t *testing.T) {
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) {
 			t.Errorf("a form that must be rejected with %q: status %d, body %s, want 400 and that message", want, w.Code, w.Body)
 		}
-		// The form is returned as sent, so that only the wrong field needs
-		// correcting.
+		// The form comes back as sent, so only the wrong field needs fixing.
 		if !strings.Contains(w.Body.String(), `name="ldap_on" checked`) || strings.Contains(w.Body.String(), readerPass) {
 			t.Errorf("the form rejected with %q was not returned with its values, or the response contains the bind password", want)
 		}
@@ -259,8 +250,8 @@ func TestSourcesPage(t *testing.T) {
 	if strings.Contains(body, "Successfully synchronized suggestion group members") {
 		t.Errorf("the result of a save without suggestion groups contains \"Successfully synchronized suggestion group members\": %s", body)
 	}
-	// The files are accessible only to the service user, and no secret is
-	// stored where a database snapshot would include it.
+	// The files are the service user's alone, and no secret is stored where a
+	// database snapshot would include it.
 	err = filepath.WalkDir(filepath.Join(f.dir, "auth"), func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
@@ -278,10 +269,9 @@ func TestSourcesPage(t *testing.T) {
 		t.Error("auth/settings.json contains the bind password")
 	}
 
-	// The members of the directory's two groups become users immediately,
-	// before any of them signs in: a Host can be assigned sites, and a
-	// member of both groups is an Administrator. A user disabled in the
-	// directory is not listed.
+	// Group members become users before they sign in, so a Host can be
+	// assigned sites. A member of both groups is an Administrator; a user
+	// disabled in the directory is not listed.
 	users, _ := f.store.Users(t.Context(), "", 0)
 	var known []string
 	for _, user := range users {
@@ -296,15 +286,13 @@ func TestSourcesPage(t *testing.T) {
 	if want := []string{"Ann Admin administrator ann", "Bo Both administrator both", "Hal Host host hal", "Holly Host host holly"}; !slices.Equal(known, want) {
 		t.Errorf("users from Active Directory after the save: %v, want Ann and Bo as administrators and Hal and Holly as hosts", known)
 	}
-	// The Users page shows each user's sign-in name under the display name,
-	// which distinguishes two people with the same name.
+	// The sign-in name under the display name tells namesakes apart.
 	if page := f.request("GET", "/admin/users", session, nil).Body.String(); !strings.Contains(page, `<strong>Hal Host</strong><small class="facts"><span>hal</span><span>Active Directory</span>`) ||
 		!strings.Contains(page, `<strong>Ann Admin</strong><small class="facts"><span>ann</span><span>Active Directory</span>`) {
 		t.Errorf("the Users page does not show the sign-in names of the Active Directory users under their display names: %s", page)
 	}
 
-	// A stored secret is kept when the form omits it, and the service loads
-	// the saved settings again at startup.
+	// A secret the form omits is kept, and a restart loads the saved settings.
 	again := good()
 	again.Del("ldap_password")
 	again.Set("factor", "on")
@@ -322,9 +310,8 @@ func TestSourcesPage(t *testing.T) {
 	}
 }
 
-// Saved settings that a start rejects leave both directories disabled.
-// The Authentication page says so, with the reason where a setting failed
-// its check, until the page is saved.
+// Saved settings that a start rejects leave both directories disabled, and
+// the Authentication page says so, with the reason, until it is saved.
 func TestAuthenticationPageSaysThatSavedSettingsWereRejected(t *testing.T) {
 	t.Parallel()
 	const said = `<p class="problem">The stored settings were rejected at startup, and both directories are disabled.`
@@ -387,9 +374,8 @@ func TestSourcesSaveReportsDirectoryFailure(t *testing.T) {
 	}
 	other.Close()
 
-	// The settings are saved whatever the sources return. A save that finds
-	// a source misconfigured is still reported as a problem: one notice
-	// reports both the save and the failure.
+	// The settings are saved whatever the sources return; one notice reports
+	// both the save and a source's failure.
 	save := func(code int, edit func(url.Values)) string {
 		t.Helper()
 		form := f.directoryForm(server.Port(), authority)
@@ -414,8 +400,7 @@ func TestSourcesSaveReportsDirectoryFailure(t *testing.T) {
 		if !slices.Contains(f.alerts.List(), web.DirectoryFailed) {
 			t.Errorf("after the save that reports %q, the web.DirectoryFailed alert is not raised: alerts %v", want, f.alerts.List())
 		}
-		// The alert appears on an Administrator's pages and names the
-		// directory. The other directory was still synced.
+		// The alert names the directory; the other one was still synced.
 		if page := f.request("GET", "/admin/visits", session, nil).Body.String(); !strings.Contains(page, `role="alert">The last synchronization of Active Directory failed, or a server did not respond. Select Sync directories on the Authentication page to retry.`) {
 			t.Errorf("after the save that reports %q, /admin/visits does not show the alert banner for Active Directory", want)
 		}
@@ -423,8 +408,7 @@ func TestSourcesSaveReportsDirectoryFailure(t *testing.T) {
 			t.Errorf("the save that reports %q did not sync Entra ID: %s", want, body)
 		}
 	}
-	// A wrong setting locks nobody out: the local Administrator can still
-	// sign in.
+	// A wrong setting does not lock out the local Administrator.
 	if w := f.post("boss", chosen, ""); w.Code != http.StatusSeeOther {
 		t.Errorf("sign-in of the local Administrator while the directory settings are wrong: status %d, want 303", w.Code)
 	}
@@ -448,9 +432,8 @@ func TestSourcesSaveReportsDirectoryFailure(t *testing.T) {
 	}
 }
 
-// A directory user can sign in with a short name or with a name that
-// includes the domain. Failed attempts for that user share one counter, not
-// one per name.
+// Failed attempts under a short name and a domain-qualified name share one
+// counter per directory user.
 func TestDirectoryUserHasOneSignInAttemptCounter(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -460,15 +443,13 @@ func TestDirectoryUserHasOneSignInAttemptCounter(t *testing.T) {
 			t.Fatalf("attempt %d, as %s with a wrong password: status %d, body %s, want 401", try+1, name, w.Code, w.Body)
 		}
 	}
-	// Neither name has reached the limit on its own, but the user has, so
-	// the sixth attempt is refused whatever it contains.
+	// Neither name alone reached the limit, but the user did.
 	for _, name := range []string{"hal", "Hal@lab.test"} {
 		if w := f.post(name, dirPass, ""); w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "Too many attempts. Try again in 10 minutes.") {
 			t.Errorf("a sixth attempt, as %s with the correct password: status %d, body %s, want 429 and \"Too many attempts. Try again in 10 minutes.\"", name, w.Code, w.Body)
 		}
 	}
-	// The log names the person for the five wrong passwords and for the two
-	// attempts that the limit refused.
+	// The log names the person for all seven attempts.
 	wrong, limited := 0, 0
 	for line := range strings.Lines(f.logs.String()) {
 		if !strings.Contains(line, `"admin":"Hal Host"`) {
@@ -512,8 +493,7 @@ func TestDirectorySignIn(t *testing.T) {
 		t.Errorf("the log does not record the sign-in with \"admin\":\"Ann Admin\" and \"signed_in\":\"ldap\": %s", f.logs)
 	}
 
-	// A Host, signed in with the domain-qualified name, sees nothing until
-	// an Administrator assigns a site, and keeps the site at the next
+	// A Host sees nothing until assigned a site, and keeps it at the next
 	// sign-in.
 	f.checkIn(1, "Jane Doe", "Acme", f.now)
 	w = f.post("Hal@lab.test", dirPass, "")
@@ -577,9 +557,8 @@ func TestDirectorySignIn(t *testing.T) {
 			t.Errorf("the log does not contain the \"refused\" reason %q", why)
 		}
 	}
-	// A rejected password for a person the directory found names the
-	// person, which is what the log of a guessing attack is read for. A
-	// name that matched no person, or two, names nobody.
+	// A rejected password names the person the directory found, for reading
+	// a guessing attack; a name matching no one, or two, names nobody.
 	named := 0
 	for line := range strings.Lines(f.logs.String()) {
 		if !strings.Contains(line, `"refused":"the directory refused the name or the password"`) || !strings.Contains(line, `"admin":`) {
@@ -598,8 +577,8 @@ func TestDirectorySignIn(t *testing.T) {
 			t.Errorf("the log contains %q, a typed name that matched no single person", name)
 		}
 	}
-	// An empty password is rejected before anything is sent: a directory
-	// treats it as an anonymous bind and returns success.
+	// An empty password is rejected before sending: LDAP treats it as an
+	// anonymous bind and returns success.
 	binds := len(server.Binds())
 	if w := f.post("hal", "", ""); w.Code != http.StatusUnauthorized {
 		t.Errorf("a sign-in with an empty password: status %d, want 401", w.Code)
@@ -611,8 +590,7 @@ func TestDirectorySignIn(t *testing.T) {
 		t.Error("the log contains a password")
 	}
 
-	// A local account with the same name is checked first, and the
-	// directory is not tried.
+	// A local account of the same name wins; the directory is not tried.
 	f.local("holly", store.RoleHost)
 	if w := f.post("holly", dirPass, ""); w.Code != http.StatusUnauthorized {
 		t.Errorf("a sign-in with a local account's name and the directory password: status %d, want 401", w.Code)
@@ -621,8 +599,7 @@ func TestDirectorySignIn(t *testing.T) {
 		t.Errorf("a sign-in of the local account with its own password: status %d, want 303", w.Code)
 	}
 
-	// The role follows the directory at the next sign-in; the sites are
-	// kept.
+	// The role follows the directory at the next sign-in; sites are kept.
 	entries := directoryEntries()
 	for i, entry := range entries {
 		if strings.HasPrefix(entry.DN, "CN=Hal Host,") {
@@ -639,8 +616,7 @@ func TestDirectorySignIn(t *testing.T) {
 		t.Errorf("Hal's user after his directory entry changed: %+v, want an Administrator named Hal Host-Smith who keeps the site NYC", now)
 	}
 
-	// A directory account disabled in the service is rejected whatever the
-	// directory returns, and its sessions end.
+	// Disabled here, a directory account is rejected and its sessions end.
 	if w := f.request("POST", fmt.Sprintf("/admin/users/%d", halUser.ID), admin, url.Values{"action": {"disable"}}); w.Code != http.StatusOK {
 		t.Fatalf("disabling Hal's account: status %d, want 200", w.Code)
 	}
@@ -651,8 +627,8 @@ func TestDirectorySignIn(t *testing.T) {
 		t.Errorf("Hal's sign-in after his account was disabled: status %d, want 401", w.Code)
 	}
 
-	// The directory goes down: its users see that it is unavailable, a
-	// local account can sign in, and existing sessions keep working.
+	// The directory goes down: its users are told, a local account signs in,
+	// and existing sessions keep working.
 	server.Close()
 	f.now = f.now.Add(10 * time.Minute)
 	w = f.post("ann", dirPass, "")
@@ -700,8 +676,7 @@ func TestPlainLDAPIsAllowedWithWarning(t *testing.T) {
 		t.Errorf("a sign-in over plain LDAP: status %d, want 303", w.Code)
 	}
 
-	// Each connection type has a default port: with no port given, LDAPS
-	// uses 636 and plain LDAP uses 389. Nothing listens on either port here,
+	// With no port, LDAPS uses 636 and plain LDAP 389. Nothing listens there,
 	// so the save stores the settings and reports the connection failure.
 	form.Del("ldap_port")
 	// The page shows a port only when it differs from the default.
@@ -733,17 +708,15 @@ func TestRequiredSecondFactorRedirectsToAccountPage(t *testing.T) {
 	entra := f.signIn()
 	hal := map[string]string{"__Host-admin": cookie(f.post("hal", dirPass, ""), "__Host-admin").Value}
 
-	// A directory account sets up a second factor like a local account. The
-	// service cannot change its password, so the form asks for the name and
-	// the password the account signs in with.
+	// A directory account sets up a second factor with its sign-in name and
+	// password, since the service cannot change that password.
 	page := f.request("GET", "/admin/account", hal, nil).Body.String()
 	shown := keyOnPage.FindStringSubmatch(page)
 	if shown == nil || !qrOnPage.MatchString(page) || strings.Contains(page, "<h2>Change Password</h2>") || !strings.Contains(page, `<label>Username <input name="name" required`) || strings.Contains(page, "Two-factor authentication is required. Set it up to continue.") {
 		t.Fatalf("the account page of a directory account must show a second factor key, its QR code and a Username field, and must not show Change Password or the notice that the factor is required: %s", page)
 	}
 
-	// The Administrator requires a second factor for everyone who signs in
-	// with a password.
+	// A second factor becomes required for every password sign-in.
 	form := f.directoryForm(f.sources.Settings().LDAP.Port, f.sources.Settings().LDAP.CA)
 	form.Del("ldap_password")
 	form.Set("factor", "on")
@@ -764,11 +737,9 @@ func TestRequiredSecondFactorRedirectsToAccountPage(t *testing.T) {
 		t.Errorf("GET /admin/visits as an Entra ID account while a second factor is required: status %d, want 200", w.Code)
 	}
 
-	// Once the factor is set up, the account can continue, and its next
-	// sign-in requires the code.
+	// Once set up, the account continues and its next sign-in needs the code.
 	key, _ := auth.ParseKey(shown[1])
-	// A directory account enables it with the name and the password it signs
-	// in with. Another person's credentials are rejected, even if valid.
+	// Another person's valid credentials are rejected.
 	on := func(name, password string) (int, string) {
 		w := f.request("POST", "/admin/account", hal, url.Values{"action": {"factor-on"}, "key": {shown[1]}, "code": {auth.Code(key, f.now)}, "name": {name}, "current": {password}})
 		return w.Code, w.Body.String()
@@ -798,8 +769,8 @@ func TestRequiredSecondFactorRedirectsToAccountPage(t *testing.T) {
 	}
 }
 
-// Two servers of one directory: either one can serve a sign-in and a sync,
-// and a sync reports the server that is down.
+// Either of two servers serves a sign-in and a sync, and a sync reports the
+// one that is down.
 func TestSecondaryLDAPServerFailover(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -840,8 +811,7 @@ func TestSecondaryLDAPServerFailover(t *testing.T) {
 		!strings.Contains(body, `name="ldap_secondary" value="127.0.0.2"`) {
 		t.Fatalf("saving two servers: status %d, body %s, want 200, the sync result and no \"did not respond\"", code, body)
 	}
-	// Both servers were contacted: the sync used the first, and each was
-	// also tested on its own.
+	// The sync used the first server, and each was also tested on its own.
 	if len(first.Binds()) == 0 || len(second.Binds()) == 0 {
 		t.Errorf("binds after the save: first server %v, second server %v, want at least one on each", first.Binds(), second.Binds())
 	}
@@ -850,8 +820,8 @@ func TestSecondaryLDAPServerFailover(t *testing.T) {
 		return w.Code, w.Body.String()
 	}
 
-	// The first server goes down. The second serves a sign-in and a sync,
-	// and the sync reports that the first is down and raises the alert.
+	// The first server goes down: the second serves, and the sync reports
+	// the first and raises the alert.
 	first.Close()
 	if w := f.post("hal", dirPass, ""); w.Code != http.StatusSeeOther {
 		t.Fatalf("a sign-in while the first server is down: status %d, want 303", w.Code)
@@ -866,8 +836,7 @@ func TestSecondaryLDAPServerFailover(t *testing.T) {
 		t.Error("the web.DirectoryFailed alert is not raised while one server is down")
 	}
 
-	// The first server is back and the second goes down: the first serves
-	// again.
+	// The first is back and the second goes down.
 	first = listen("127.0.0.1:" + port)
 	if code, body := sync(); code != http.StatusOK || strings.Contains(body, "did not respond") || slices.Contains(f.alerts.List(), web.DirectoryFailed) {
 		t.Errorf("a sync with both servers up again: status %d, alerts %v, body %s, want 200, no \"did not respond\" and no web.DirectoryFailed alert", code, f.alerts.List(), body)
@@ -880,21 +849,19 @@ func TestSecondaryLDAPServerFailover(t *testing.T) {
 		t.Errorf("a sync while the second server is down: status %d, body %s, want 502 and \"Failed to connect to server 127.0.0.2\"", code, body)
 	}
 
-	// Both servers down: no directory user can sign in, and the sync
-	// reports it.
+	// Both servers down.
 	first.Close()
 	if w := f.post("hal", dirPass, ""); w.Code == http.StatusSeeOther {
 		t.Error("a directory sign-in succeeded while both servers are down")
 	}
-	// The directory as a whole failed, which the result says once: the two
-	// servers are not also reported one by one.
+	// The directory failing is reported once, not also per server.
 	if code, body := sync(); code != http.StatusBadGateway || !strings.Contains(body, "Failed to connect to Active Directory") || strings.Contains(body, "Server 127.0.0.") {
 		t.Errorf("a sync while both servers are down: status %d, body %s, want 502, \"Failed to connect to Active Directory\" and no line for a single server", code, body)
 	}
 }
 
-// Sync directories, on the Users and the Authentication page, runs the daily
-// directory sync on demand. It saves nothing from either page.
+// Sync directories, on the Users and Authentication pages, runs the daily
+// sync on demand and saves nothing from either page.
 func TestSyncButtonRunsDirectorySync(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -906,8 +873,6 @@ func TestSyncButtonRunsDirectorySync(t *testing.T) {
 		if page := f.request("GET", path, session, nil).Body.String(); !strings.Contains(page, button) || !strings.Contains(page, `<form id="sync" method="post" action="`+path+`" hidden>`) {
 			t.Errorf("%s does not show the Sync button and its form: %s", path, page)
 		}
-		// A user joins the Hosts group in the directory, and the sync finds
-		// them.
 		joined := fmt.Sprintf("Joined %d", i)
 		server.Set(append(directoryEntries(), person(strings.ToLower(strings.ReplaceAll(joined, " ", "")), joined, reception))...)
 		w := f.request("POST", path, session, url.Values{"action": {"sync"}})
@@ -925,8 +890,7 @@ func TestSyncButtonRunsDirectorySync(t *testing.T) {
 		t.Error("the log does not contain \"sources\":\"sync\"")
 	}
 
-	// A directory that does not respond is reported as a problem on the page
-	// that started the sync, and raises the alert.
+	// A silent directory is a problem on the starting page and an alert.
 	server.Close()
 	for _, path := range pages {
 		w := f.request("POST", path, session, url.Values{"action": {"sync"}})
@@ -935,8 +899,7 @@ func TestSyncButtonRunsDirectorySync(t *testing.T) {
 		}
 	}
 
-	// With the directory disabled there is no button, and a sync request
-	// sent anyway syncs nothing.
+	// Disabled: no button, and a sync request sent anyway syncs nothing.
 	if w := f.request("POST", "/admin/sources", session, url.Values{}); w.Code != http.StatusOK || f.sources.Settings().LDAP.On {
 		t.Fatalf("disabling both sources: status %d, body %s, want 200 and Active Directory disabled", w.Code, w.Body)
 	}
@@ -951,16 +914,13 @@ func TestSyncButtonRunsDirectorySync(t *testing.T) {
 	}
 }
 
-// One directory sync runs at a time. Sync directories and the sync of a save
-// that arrive while a sync is in progress are refused with a notice: they
-// read nothing, leave the alert as it was and do not disturb the sync in
-// progress. Once that sync has ended, the next one runs.
+// One sync runs at a time. A sync requested during one is refused with a
+// notice, reads nothing and leaves the alert and the running sync alone.
 func TestSyncWhileASyncIsInProgressIsRefused(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	server, session := f.directory()
-	// A server that accepts connections and never answers holds a sync at
-	// Active Directory until the sync is canceled.
+	// A server that accepts and never answers holds a sync until canceled.
 	silent, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -1061,9 +1021,8 @@ func TestDirectorySyncRemovesUsersWhoNeverSignedIn(t *testing.T) {
 	if got := names(); !slices.Equal(got, []string{"Ann Admin administrator", "Bo Both administrator", "Hal Host host", "Holly Host host"}) {
 		t.Fatalf("directory users after the first sync: %v, want Ann and Bo as administrators and Hal and Holly as hosts", got)
 	}
-	// Hal signs in; Holly never does. Both leave the group, and Hana joins.
-	// Ann also signs in, and then becomes a Host in the directory. So does
-	// Bo, who never signed in.
+	// Hal signs in, Holly never does; both leave the group and Hana joins.
+	// Ann (signed in) and Bo (never) become Hosts in the directory.
 	for _, name := range []string{"hal", "ann"} {
 		if w := f.post(name, dirPass, ""); w.Code != http.StatusSeeOther {
 			t.Fatalf("sign-in of the directory user %s: status %d, body %s; want 303", name, w.Code, w.Body)
@@ -1080,9 +1039,8 @@ func TestDirectorySyncRemovesUsersWhoNeverSignedIn(t *testing.T) {
 	if read, err := f.admin.ReadDirectory(ctx); err != nil || readOf(read, store.SourceLDAP).Hosts != 3 || readOf(read, store.SourceLDAP).Administrators != 0 {
 		t.Fatalf("the directory sync: %+v, error %v, want 3 Hosts and 0 Administrators from Active Directory", read, err)
 	}
-	// Everyone listed has the role of the directory's list, whether or not
-	// they have signed in. Users who signed in and are no longer listed
-	// keep their row.
+	// Everyone listed has the directory's role; users who signed in and are
+	// no longer listed keep their row.
 	if got := names(); !slices.Equal(got, []string{"Ann Admin host", "Bo Both host", "Hal Host host", "Hana Host host"}) {
 		t.Errorf("directory users after the second sync: %v, want Ann and Bo as hosts, Hal kept, Holly removed and Hana added", got)
 	}
@@ -1096,9 +1054,8 @@ func TestDirectorySyncRemovesUsersWhoNeverSignedIn(t *testing.T) {
 	}
 }
 
-// A canceled sync, as when a browser leaves the page before the answer,
-// learns nothing about the directories. The alert and the directories it
-// names stay as the last complete sync set them.
+// A sync canceled by a browser leaving the page learns nothing: the alert
+// stays as the last complete sync set it.
 func TestCanceledSyncLeavesTheAlertAsItWas(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1127,8 +1084,8 @@ func TestCanceledSyncLeavesTheAlertAsItWas(t *testing.T) {
 		t.Errorf("after a canceled sync, Holly Host, who never signed in, is not a user any more: %+v", users)
 	}
 
-	// Only Active Directory fails. A canceled sync after that neither
-	// clears the alert nor adds Entra ID to what it names.
+	// Only Active Directory fails; a canceled sync then neither clears the
+	// alert nor adds Entra ID to it.
 	server.Close()
 	if _, err := f.admin.ReadDirectory(t.Context()); err == nil || banner() != "Active Directory" {
 		t.Fatalf("a sync while Active Directory is down: error %v, banner names %q; want an error and a banner that names Active Directory", err, banner())
@@ -1138,9 +1095,8 @@ func TestCanceledSyncLeavesTheAlertAsItWas(t *testing.T) {
 	}
 }
 
-// renamed returns the directory's entries after a group is renamed or moved
-// to another organizational unit: its members belong to it under the new
-// distinguished name, and the old name names nothing.
+// renamed returns the entries after a group is renamed or moved: its
+// members belong to the new distinguished name, and the old names nothing.
 func renamed(entries []ldaptest.Entry, group, to string) []ldaptest.Entry {
 	after := slices.Clone(entries)
 	for i, entry := range after {
@@ -1157,11 +1113,9 @@ func renamed(entries []ldaptest.Entry, group, to string) []ldaptest.Entry {
 	return after
 }
 
-// The Hosts group is moved in Active Directory, so the distinguished name on
-// the Authentication page names nothing. A search for the members of such a
-// name answers as it does for an empty group. The sync must not read that as
-// an empty list: it would delete every Host who has not signed in yet, with
-// the sites assigned to them.
+// A moved Hosts group answers a member search like an empty group. The sync
+// must not read that as empty, or it would delete every Host who has not
+// signed in yet, with their sites.
 func TestSyncKeepsAccountsWhenASignInGroupNoLongerExists(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1178,8 +1132,7 @@ func TestSyncKeepsAccountsWhenASignInGroupNoLongerExists(t *testing.T) {
 	if w := f.request("POST", "/admin/sources", session, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully synchronized suggestion group members: NYC 1.") {
 		t.Fatalf("saving a suggestion group for NYC: status %d, body %s, want 200 and \"Successfully synchronized suggestion group members: NYC 1.\"", w.Code, w.Body)
 	}
-	// Holly is a Host who has never signed in, and an Administrator assigned
-	// her a site in advance.
+	// Holly never signed in and was assigned a site in advance.
 	holly, err := f.store.UserBySubject(ctx, store.SourceLDAP, subjectOf(t, f, "Holly Host"))
 	if err != nil || !holly.SeenAt.IsZero() {
 		t.Fatalf("Holly's account after the first sync: %+v, error %v, want an account that has never signed in", holly, err)
@@ -1221,8 +1174,7 @@ func TestSyncKeepsAccountsWhenASignInGroupNoLongerExists(t *testing.T) {
 	if now, err := f.store.User(ctx, holly.ID); err != nil || !slices.Equal(now.Sites, []string{"NYC"}) {
 		t.Errorf("Holly's account after the Hosts group was moved: %+v, error %v, want the account with its site NYC", now, err)
 	}
-	// The alert is raised and names the directory, and the log names the
-	// group.
+	// The alert names the directory, and the log the group.
 	if !slices.Contains(f.alerts.List(), web.DirectoryFailed) {
 		t.Errorf("alerts after the Hosts group was moved: %v, want web.DirectoryFailed", f.alerts.List())
 	}
@@ -1232,8 +1184,7 @@ func TestSyncKeepsAccountsWhenASignInGroupNoLongerExists(t *testing.T) {
 	if !strings.Contains(f.logs.String(), "Active Directory: the Hosts group: the group does not exist") {
 		t.Errorf("the log does not name the group that does not exist: %s", f.logs)
 	}
-	// Every other group is still read: the site's group, with its new
-	// member, and the other directory.
+	// Every other group, and the other directory, is still read.
 	if !strings.Contains(w.Body.String(), "Successfully synchronized suggestion group members: NYC 2.") || !strings.Contains(w.Body.String(), "Successfully synchronized 1 administrator and 0 hosts from Entra ID.") {
 		t.Errorf("the sync after the Hosts group was moved did not read the site's group or Entra ID: %s", w.Body)
 	}
@@ -1241,8 +1192,7 @@ func TestSyncKeepsAccountsWhenASignInGroupNoLongerExists(t *testing.T) {
 		t.Errorf("suggestions for NYC after the Hosts group was moved: %v, error %v, want Grace Hopper, Holly Host and Katherine Johnson", names, err)
 	}
 
-	// With the group's new name on the page, the sync succeeds and the alert
-	// clears.
+	// With the new name saved, the sync succeeds and the alert clears.
 	form.Set("ldap_hosts", moved)
 	form.Set("ldap_password", "")
 	if w := f.request("POST", "/admin/sources", session, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully synchronized 2 administrators and 2 hosts from Active Directory.") || slices.Contains(f.alerts.List(), web.DirectoryFailed) {
@@ -1253,9 +1203,8 @@ func TestSyncKeepsAccountsWhenASignInGroupNoLongerExists(t *testing.T) {
 	}
 }
 
-// A site's suggestion group that does not exist in Active Directory is
-// skipped: the site keeps the names of the last sync, and the next site's
-// group is still read.
+// A missing suggestion group is skipped: its site keeps the last sync's
+// names, and the next site's group is still read.
 func TestSyncKeepsSuggestionsWhenASiteGroupNoLongerExists(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1305,9 +1254,8 @@ func TestEntraIDAssignsRoleAndCanBeDisabled(t *testing.T) {
 	f.local("boss", store.RoleAdministrator)
 	f.checkIn(1, "Jane Doe", "Acme", f.now)
 
-	// Membership of the Hosts group makes a user a Host, with no site yet,
-	// identified by the account's object ID in the tenant. The token's
-	// display name becomes the Host's name, not the email address.
+	// The Hosts group makes a Host with no site, keyed by the object ID and
+	// named by the token's display name, not the email address.
 	f.plays("host@example.com", "Hedy Host", hostGroup)
 	host := f.signIn()
 	user, err := f.store.UserBySubject(ctx, store.SourceOIDC, oidctest.ObjectID("host@example.com"))
@@ -1324,8 +1272,7 @@ func TestEntraIDAssignsRoleAndCanBeDisabled(t *testing.T) {
 	if names, err := f.store.Suggestions(ctx, "NYC"); err != nil || !slices.Equal(names, []string{"Hedy Host"}) {
 		t.Errorf("suggestions for NYC: %v, error %v, want only Hedy Host", names, err)
 	}
-	// Membership of both groups makes an Administrator, and the sites are
-	// kept in case the role is removed again.
+	// Both groups make an Administrator; sites are kept for a later demotion.
 	f.plays("host@example.com", "Hedy Host", hostGroup, adminGroup)
 	f.signIn()
 	if now, _ := f.store.User(ctx, user.ID); !now.Administrator() || !slices.Equal(now.Sites, []string{"NYC"}) {
@@ -1338,8 +1285,8 @@ func TestEntraIDAssignsRoleAndCanBeDisabled(t *testing.T) {
 		t.Errorf("suggestions for NYC after its Host became an Administrator: %v, error %v, want none", names, err)
 	}
 
-	// With Entra ID disabled, the sign-in page offers no Microsoft sign-in
-	// and the route starts none. Existing sessions stay signed in.
+	// Entra ID disabled: no Microsoft sign-in is offered or started, and
+	// existing sessions stay.
 	session := f.as("boss")
 	if w := f.request("POST", "/admin/sources", session, url.Values{"oidc_admins": {adminGroup}, "oidc_hosts": {hostGroup}}); w.Code != http.StatusOK {
 		t.Fatalf("disabling Entra ID: status %d, body %s, want 200", w.Code, w.Body)
@@ -1388,17 +1335,15 @@ func TestSiteSuggestionsComeFromSuggestionGroup(t *testing.T) {
 		return strings.Join(names, "; ")
 	}
 
-	// A group that is not a distinguished name is rejected, and the error
-	// names its site.
+	// A group that is not a distinguished name is rejected, naming its site.
 	if w := f.request("POST", "/admin/sources", session, form("New York Staff")); w.Code != http.StatusBadRequest ||
 		!strings.Contains(w.Body.String(), "Suggestion group DN for NYC must be a valid distinguished name") ||
 		!strings.Contains(w.Body.String(), `name="ldap_suggest_NYC" value="New York Staff"`) {
 		t.Fatalf("saving a suggestion group that is not a distinguished name: status %d, body %s, want 400, an error that names NYC and the form returned with the value", w.Code, w.Body)
 	}
 
-	// Once saved, the group is read immediately: its enabled members,
-	// including nested groups, by display name. A site without a configured
-	// group gets no suggestions.
+	// A saved group is read at once: enabled members, nested groups included,
+	// by display name. A site without a group gets no suggestions.
 	w := f.request("POST", "/admin/sources", session, form(staff))
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully synchronized suggestion group members: NYC 2.") ||
 		!strings.Contains(w.Body.String(), `name="ldap_suggest_NYC" value="`+staff+`"`) || !strings.Contains(w.Body.String(), `name="ldap_suggest_STL" value=""`) {
@@ -1434,8 +1379,8 @@ func TestSiteSuggestionsComeFromSuggestionGroup(t *testing.T) {
 		t.Errorf("suggestions for NYC after the next sync: %q, want Katherine Johnson added", got)
 	}
 
-	// A group with more than a thousand members is not read: the names from
-	// the last sync are kept, and the alert reports that the sync failed.
+	// A group over a thousand members is not read: the last names are kept,
+	// and the alert is raised.
 	crowd := slices.Clone(people)
 	for i := range auth.MaxPeople + 1 {
 		crowd = append(crowd, person(fmt.Sprintf("p%d", i), fmt.Sprintf("Person %04d", i), staff))
@@ -1474,8 +1419,7 @@ func TestSiteSuggestionsComeFromSuggestionGroup(t *testing.T) {
 	}
 }
 
-// subjectOf returns the subject (the directory's own identifier) of the user
-// with the given display name.
+// subjectOf returns the directory's own identifier of the named user.
 func subjectOf(t *testing.T, f *fixture, name string) string {
 	t.Helper()
 	users, err := f.store.Users(t.Context(), "", 0)
@@ -1491,8 +1435,7 @@ func subjectOf(t *testing.T, f *fixture, name string) string {
 	return ""
 }
 
-// mustAuthorityOf returns the CA certificate the fixture's directory was
-// enabled with.
+// mustAuthorityOf returns the CA certificate the directory was enabled with.
 func mustAuthorityOf(t *testing.T, f *fixture) string {
 	t.Helper()
 	return f.sources.Settings().LDAP.CA
@@ -1503,8 +1446,8 @@ func TestOversizedSourcesFormChangesNothing(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 	before := f.sources.Settings()
-	// If the parse error were ignored, a form over the limit would read as
-	// one with every box empty, and would be saved with both sources off.
+	// Ignoring the parse error would save an oversize form as all-empty,
+	// with both sources off.
 	w := f.request("POST", "/admin/sources", session, url.Values{"ldap_ca": {strings.Repeat("A", web.MaxBody)}})
 	if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "No Changes Saved") {
 		t.Errorf("POST /admin/sources with a form over the request size limit: status %d, want 413 and \"No Changes Saved\"", w.Code)
@@ -1514,10 +1457,8 @@ func TestOversizedSourcesFormChangesNothing(t *testing.T) {
 	}
 }
 
-// The check of a form before its handler runs does not read a multipart
-// body, and a handler that read the fields of one that is cut short would
-// see every field empty. Only the routes that take a file accept such a
-// form.
+// The pre-handler form check does not read a multipart body, and a cut-short
+// one would read as all-empty, so only file routes accept multipart.
 func TestMultipartFormIsRefusedOnARouteThatTakesNoFile(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1548,8 +1489,7 @@ func TestMultipartFormIsRefusedOnARouteThatTakesNoFile(t *testing.T) {
 		t.Errorf("the log does not record the refused multipart form: %s", f.logs)
 	}
 
-	// The routes that take a file are the ones whose form a page sends as
-	// multipart.
+	// The file routes are those whose page form is multipart.
 	pages, err := fs.Glob(frontend.Templates, "admin_*.html")
 	if err != nil || len(pages) == 0 {
 		t.Fatalf("the staff templates: %v, error %v", pages, err)
@@ -1578,9 +1518,8 @@ func TestMultipartFormIsRefusedOnARouteThatTakesNoFile(t *testing.T) {
 	if !slices.Equal(sent, marked) || len(marked) != 4 {
 		t.Errorf("the routes marked as taking a file are %v, and the pages send a multipart form to %v; want the same four", marked, sent)
 	}
-	// The server gives each of them a body limit of its own, above that of
-	// a plain form, and no other path. Without one, the route would cut a
-	// file off at the size of a form.
+	// Each, and no other path, has a body limit above a plain form's, or a
+	// file would be cut off at the size of a form.
 	limits := Bodies()
 	for _, pattern := range sent {
 		if path := strings.TrimPrefix(pattern, "POST "); limits[path] <= web.MaxBody {
@@ -1592,8 +1531,7 @@ func TestMultipartFormIsRefusedOnARouteThatTakesNoFile(t *testing.T) {
 	}
 }
 
-// rowsOf returns the users with the given display name. One person should
-// have one row.
+// rowsOf returns the users with the given display name.
 func rowsOf(t *testing.T, f *fixture, name string) []store.User {
 	t.Helper()
 	all, err := f.store.Users(t.Context(), "", 0)
@@ -1603,14 +1541,12 @@ func rowsOf(t *testing.T, f *fixture, name string) []store.User {
 	return slices.DeleteFunc(all, func(u store.User) bool { return u.Name != name })
 }
 
-// A name links Hal's two accounts while one of them has no security
-// identifier. As soon as both have one and the two differ, the accounts
-// are unlinked: at the sign-in through Entra ID whose token brings the
-// identifier, and at the directory sync that reads it.
+// A name links two accounts while one lacks a security identifier. Once
+// both have differing ones, at an Entra ID sign-in or a directory sync, the
+// accounts are unlinked.
 func TestSecurityIdentifierUnlinksAccountsLinkedByName(t *testing.T) {
 	t.Parallel()
-	// The Entra ID account is synchronized from another Active Directory
-	// account than the one that has its user principal name.
+	// The Entra ID account syncs from another AD account than its UPN's.
 	other := ldaptest.SID("CN=Hal Elsewhere,OU=People," + base)
 	sources := func(rows []store.User) (list []string) {
 		for _, row := range rows {
@@ -1641,8 +1577,7 @@ func TestSecurityIdentifierUnlinksAccountsLinkedByName(t *testing.T) {
 		if !strings.Contains(f.logs.String(), `"unlinked_user":`) {
 			t.Error("the log does not contain \"unlinked_user\" for the row that the account left")
 		}
-		// The session is the Entra ID account's own, which no site was
-		// assigned to.
+		// The session is the Entra ID account's own, with no site.
 		if home := f.request("GET", "/admin/", hal, nil); home.Code != http.StatusOK {
 			t.Errorf("the home page for the session of that sign-in: status %d, want 200", home.Code)
 		}
@@ -1651,8 +1586,8 @@ func TestSecurityIdentifierUnlinksAccountsLinkedByName(t *testing.T) {
 	t.Run("at a directory sync", func(t *testing.T) {
 		t.Parallel()
 		f := setup(t)
-		// The directory first lists Hal without a security identifier, as a
-		// row of an earlier release has him.
+		// The directory first lists Hal without a security identifier, as
+		// an earlier release stored him.
 		entries := directoryEntries()
 		at := slices.IndexFunc(entries, func(e ldaptest.Entry) bool { return e.DN == "CN=Hal Host,OU=People,"+base })
 		early := maps.Clone(entries[at].Attributes)
@@ -1689,10 +1624,8 @@ func TestUserInBothDirectoriesHasOneRow(t *testing.T) {
 			rows[0].Identities[0].Source == store.SourceLDAP && rows[0].Identities[1].Source == store.SourceOIDC
 	}
 
-	// The directory sync listed Hal. He signs in through Entra ID, which
-	// identifies him by the same user principal name as the directory: one
-	// row, which the Users page shows with both sources and both of his
-	// sign-in names.
+	// Hal signs in through Entra ID under the directory's UPN: one row,
+	// shown with both sources and both sign-in names.
 	f.plays("hal@lab.test", "Hal Host", hostGroup)
 	hal := f.signIn()
 	if rows := rowsOf(t, f, "Hal Host"); !both(rows) || rows[0].SeenAt.IsZero() {
@@ -1702,16 +1635,12 @@ func TestUserInBothDirectoriesHasOneRow(t *testing.T) {
 	if !strings.Contains(page, `<strong>Hal Host</strong><small class="facts"><span>hal, hal@lab.test</span><span>Active Directory, Entra ID</span><span>Last sign-in `) {
 		t.Errorf("the Users page does not show Hal as one user with both sources and both sign-in names: %s", page)
 	}
-	// That session did not use a password here, so the account page offers
-	// it no second factor, even though the same person has a directory
-	// password.
+	// That session used no password here, so no second factor is offered.
 	if account := f.request("GET", "/admin/account", hal, nil).Body.String(); strings.Contains(account, `value="factor-on"`) {
 		t.Errorf("the account page offers a second factor to a session that signed in through Entra ID: %s", account)
 	}
 
-	// Entra ID knows Ann by a different name. Her token carries the
-	// identifier of her directory account, which links her to the same
-	// person.
+	// Ann's different name is linked by her token's directory identifier.
 	f.plays("ann.admin@example.com", "Ann Admin", adminGroup)
 	f.provider.SID = ldaptest.SID("CN=Ann Admin,OU=People," + base)
 	f.signIn()
@@ -1719,9 +1648,8 @@ func TestUserInBothDirectoriesHasOneRow(t *testing.T) {
 		t.Errorf("Ann's rows after an Entra ID sign-in whose token carried the SID of her directory account: %+v, want one row with both identities", rows)
 	}
 
-	// Holly's token has a different name and no identifier: she gets a
-	// separate row until a sign-in provides the identifier and the two rows
-	// are merged.
+	// Holly's token has a different name and no identifier: a separate row
+	// until a sign-in brings the identifier and the rows merge.
 	f.plays("holly.host@example.com", "Holly Host", hostGroup)
 	f.provider.SID = ""
 	f.signIn()
@@ -1736,8 +1664,7 @@ func TestUserInBothDirectoriesHasOneRow(t *testing.T) {
 	if !strings.Contains(f.logs.String(), `"joined_user":`) {
 		t.Error("the log does not contain \"joined_user\" for the row that was merged")
 	}
-	// The next directory sync finds each of them as before and merges
-	// nobody.
+	// The next sync merges nobody.
 	if w := f.request("POST", "/admin/users", session, url.Values{"action": {"sync"}}); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "across directories") {
 		t.Errorf("a sync after the rows were merged: status %d, body %s, want 200 and no \"across directories\"", w.Code, w.Body)
 	}
@@ -1748,10 +1675,9 @@ func TestUserInBothDirectoriesHasOneRow(t *testing.T) {
 	}
 }
 
-// Both directories are synced together. A person listed by both is one
-// account, a site's people are the members of its group in each directory,
-// and a directory that fails affects neither the other directory nor the
-// site's existing names.
+// Both directories sync together: a person in both is one account, a site's
+// people come from its group in each, and a failing directory affects
+// neither the other nor the site's existing names.
 func TestDirectorySyncCombinesBothDirectories(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1768,9 +1694,9 @@ func TestDirectorySyncCombinesBothDirectories(t *testing.T) {
 	defer server.Close()
 	f.local("boss", store.RoleAdministrator)
 	session := f.as("boss")
-	// In the tenant, Hal is a Host, as he is in the directory under the same
-	// user principal name, and so is Erin, who is not in the directory.
-	// The site's group has Alan, as the directory's group does, and Dorothy.
+	// Tenant: Hal is a Host under his directory UPN, and so is Erin, who is
+	// not in the directory. The site's group has Alan (also in AD's) and
+	// Dorothy.
 	hal, erin := oidctest.Person("hal@lab.test", "Hal Host"), oidctest.Person("erin@example.com", "Erin Entra")
 	nyc := []oidctest.Member{oidctest.Person("alan@lab.test", "Alan Turing"), oidctest.Person("dorothy@example.com", "Dorothy Vaughan")}
 	// The tenant has no email address for Alan; the directory does.
@@ -1811,8 +1737,7 @@ func TestDirectorySyncCombinesBothDirectories(t *testing.T) {
 	if got := suggested(); got != "Alan Turing; Dorothy Vaughan; Grace Hopper" {
 		t.Errorf("suggestions for NYC: %q, want \"Alan Turing; Dorothy Vaughan; Grace Hopper\"", got)
 	}
-	// Each of the site's people has the data a notification needs: Alan
-	// appears once, combining what each directory returned for him.
+	// Alan appears once, combining what each directory returned.
 	people, err := f.store.People(ctx, "NYC")
 	want := []store.Person{
 		{Key: "alan@lab.test", Name: "Alan Turing", Mail: "alan@lab.test", UPN: "alan@lab.test", Entra: oidctest.ObjectID("alan@lab.test")},
@@ -1822,8 +1747,8 @@ func TestDirectorySyncCombinesBothDirectories(t *testing.T) {
 	if err != nil || !slices.Equal(people, want) {
 		t.Errorf("people of NYC: %+v, error %v, want Alan once with the data from both directories, then Dorothy and Grace", people, err)
 	}
-	// The same applies to users who may sign in. The Users page shows the
-	// address once, because here it is also one of Hal's sign-in names.
+	// Likewise for users; the page shows Hal's address once, as it is also a
+	// sign-in name.
 	if rows := rowsOf(t, f, "Hal Host"); len(rows) != 1 || rows[0].Mail != "hal@lab.test" || strings.Count(page, "hal@lab.test") != 1 {
 		t.Errorf("Hal's rows: %+v, want one row with the email address hal@lab.test, which the Users page shows exactly once", rows)
 	}
@@ -1836,8 +1761,7 @@ func TestDirectorySyncCombinesBothDirectories(t *testing.T) {
 	}
 	f.provider.PageSize = 0
 
-	// A user who leaves a group before ever signing in follows the list:
-	// Erin is removed, and Hal keeps only his Active Directory identity.
+	// Leaving a group before signing in: Erin is removed, Hal keeps only AD.
 	f.provider.Groups[hostGroup] = nil
 	if code, body := sync(); code != http.StatusOK || !strings.Contains(body, "Successfully synchronized 1 administrator and 0 hosts from Entra ID.") {
 		t.Errorf("a sync after both members left the tenant's Hosts group: status %d, body %s, want 200 and 1 administrator and 0 hosts", code, body)
@@ -1847,9 +1771,8 @@ func TestDirectorySyncCombinesBothDirectories(t *testing.T) {
 	}
 	f.provider.Groups[hostGroup] = []oidctest.Member{hal, erin}
 
-	// The site's group in the tenant is deleted. The directory is still
-	// synced, the site keeps its existing names, and the alert names
-	// Entra ID.
+	// The tenant's site group is deleted: AD still syncs, the site keeps its
+	// names, and the alert names Entra ID.
 	delete(f.provider.Groups, nycGroup)
 	code, body := sync()
 	const gone = "Failed to synchronize the suggestion group for NYC from Entra ID: the group does not exist. The previous list is kept."
@@ -1862,8 +1785,7 @@ func TestDirectorySyncCombinesBothDirectories(t *testing.T) {
 	if page := f.request("GET", "/admin/visits", session, nil).Body.String(); !strings.Contains(page, `role="alert">The last synchronization of Entra ID failed, or a server did not respond.`) {
 		t.Errorf("the alert banner on /admin/visits does not name Entra ID: %s", page)
 	}
-	// The members of the two role groups were read before the failure, and
-	// are kept.
+	// The role groups, read before the failure, are kept.
 	if len(rowsOf(t, f, "Erin Entra")) != 1 {
 		t.Error("the sync that failed on the site's group did not keep the members of the two role groups: Erin Entra does not have exactly one row")
 	}
@@ -1897,9 +1819,8 @@ func TestDirectorySyncCombinesBothDirectories(t *testing.T) {
 	if got := suggested(); got != "Alan Turing; Dorothy Vaughan; Grace Hopper" {
 		t.Errorf("suggestions for NYC after a sync of a group with more than 1000 members: %q, want the previous list", got)
 	}
-	// Neither are two groups that are each within the limit but exceed it
-	// together: a tablet would suggest the first thousand by name and
-	// silently leave out the rest.
+	// Nor two that exceed it together: a tablet would silently drop all
+	// past the first thousand.
 	many := slices.Clone(entries)
 	for i := range 600 {
 		many = append(many, person(fmt.Sprintf("d%d", i), fmt.Sprintf("Directory %04d", i), staff))
@@ -1912,8 +1833,8 @@ func TestDirectorySyncCombinesBothDirectories(t *testing.T) {
 	if got := suggested(); got != "Alan Turing; Dorothy Vaughan; Grace Hopper" {
 		t.Errorf("suggestions for NYC after a sync of two groups with more than 1000 members combined: %q, want the previous list", got)
 	}
-	// Exactly as many as a tablet suggests are accepted: the directory's
-	// group has Alan and Grace, and the tenant's group the others.
+	// Exactly the tablet's limit is accepted: AD has Alan and Grace, the
+	// tenant the others.
 	server.Set(entries...)
 	f.provider.Groups[nycGroup] = crowd[:store.MaxSuggested-2]
 	if code, body := sync(); code != http.StatusOK || !strings.Contains(body, fmt.Sprintf("Successfully synchronized suggestion group members: NYC %d.", store.MaxSuggested)) {
@@ -1921,9 +1842,9 @@ func TestDirectorySyncCombinesBothDirectories(t *testing.T) {
 	}
 	f.provider.Groups[nycGroup] = nyc
 
-	// Both fail, and the alert names both. The tenant's Administrators group
-	// is deleted: the notice names it, and the accounts of both groups stay
-	// as they are, Erin's among them, who is a Host and has never signed in.
+	// Both fail and the alert names both. The tenant's Administrators group is
+	// deleted: the notice names it, and both groups' accounts stay, Erin's
+	// (a Host who never signed in) among them.
 	server.Close()
 	delete(f.provider.Groups, adminGroup)
 	const noAdmins = "Failed to synchronize the Administrators group from Entra ID: the group does not exist. The previous list is kept."
@@ -1938,8 +1859,8 @@ func TestDirectorySyncCombinesBothDirectories(t *testing.T) {
 	}
 	f.provider.Groups[adminGroup] = []oidctest.Member{oidctest.Person("admin@example.com", "")}
 
-	// Entra ID alone is still a directory to sync: the button remains, the
-	// sync finds its people, and the site suggests only the tenant's group.
+	// Entra ID alone still syncs: the button remains and the site suggests
+	// only the tenant's group.
 	form.Del("ldap_on")
 	if w := f.request("POST", "/admin/sources", session, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully saved the settings.\n"+entra+"\nSuccessfully synchronized suggestion group members: NYC 2.") ||
 		!strings.Contains(w.Body.String(), `<button name="action" value="sync" form="sync">`) || !strings.Contains(w.Body.String(), "<span>Sync directories</span>") {
@@ -1953,10 +1874,9 @@ func TestDirectorySyncCombinesBothDirectories(t *testing.T) {
 	}
 }
 
-// A sync reads the suggestion group of each site in turn. A group that has
-// too many members or does not exist does not stop the sync of the next
-// site's group, because the directory answered. A directory that does not
-// answer is not asked again for the remaining sites.
+// A suggestion group too large or missing does not stop the next site's,
+// since the directory answered; a silent directory is not asked again for
+// the remaining sites.
 func TestDirectorySyncAfterOneSuggestionGroupFails(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1984,8 +1904,7 @@ func TestDirectorySyncAfterOneSuggestionGroupFails(t *testing.T) {
 		t.Fatalf("the first sync: error %v, suggestions for NYC %q and for STL %q, want no error, Alan Turing and Grace Hopper", err, suggested("NYC"), suggested("STL"))
 	}
 
-	// The group of NYC, the first site, grows over the limit. The tenant
-	// still answers, so the group of STL is read, with its new member.
+	// NYC's group, the first, grows over the limit; STL's is still read.
 	crowd := make([]oidctest.Member, auth.MaxPeople+1)
 	for i := range crowd {
 		crowd[i] = oidctest.Person(fmt.Sprintf("p%d@example.com", i), fmt.Sprintf("Person %04d", i))
@@ -1995,9 +1914,8 @@ func TestDirectorySyncAfterOneSuggestionGroupFails(t *testing.T) {
 		t.Errorf("a sync while the group of NYC is over the limit: error %v, suggestions for NYC %q and for STL %q, want auth.ErrTooMany, NYC unchanged and Katherine Johnson added for STL", err, suggested("NYC"), suggested("STL"))
 	}
 
-	// The tenant no longer has the group of NYC. The tenant answered, so the
-	// sync skips that one group and still reads the group of STL: NYC keeps
-	// its names, STL follows its group, and the alert is raised.
+	// NYC's group is gone: NYC keeps its names, STL follows its group, and
+	// the alert is raised.
 	delete(f.provider.Groups, nycGroup)
 	f.provider.Groups[stlGroup] = []oidctest.Member{grace}
 	asked := f.provider.Asked("members")
@@ -2009,9 +1927,8 @@ func TestDirectorySyncAfterOneSuggestionGroupFails(t *testing.T) {
 		t.Errorf("alerts after the sync that skipped a group: %v, want web.DirectoryFailed", f.alerts.List())
 	}
 
-	// The tenant does not answer for the group of NYC. After the two sign-in
-	// groups and that group, the sync asks the tenant nothing more, and STL
-	// keeps its names.
+	// The tenant does not answer for NYC's group: it is asked nothing more,
+	// and STL keeps its names.
 	f.provider.Groups[nycGroup], f.provider.Groups[stlGroup] = []oidctest.Member{alan}, []oidctest.Member{grace, katherine}
 	f.provider.GroupDown = nycGroup
 	asked = f.provider.Asked("members")
@@ -2024,9 +1941,8 @@ func TestDirectorySyncAfterOneSuggestionGroupFails(t *testing.T) {
 	}
 }
 
-// Two sites share a suggestion group. A sync asks the directory for the
-// group once, also when the group cannot be read: both sites then keep
-// their names, and the error names both.
+// A group two sites share is asked for once; if unreadable, both sites keep
+// their names and the error names both.
 func TestSyncAsksOnceForAGroupThatSitesShare(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -2070,9 +1986,8 @@ func TestSyncAsksOnceForAGroupThatSitesShare(t *testing.T) {
 	}
 }
 
-// A person who signed in through Entra ID under an earlier version is
-// identified by that token's subject. The next sign-in finds that account
-// and keeps its sites, under the current ID.
+// An account keyed by an earlier version's token subject is found at the
+// next Entra ID sign-in and keeps its sites under the current ID.
 func TestEntraIDSignInKeepsAccountFromEarlierVersion(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -2089,8 +2004,7 @@ func TestEntraIDSignInKeepsAccountFromEarlierVersion(t *testing.T) {
 	if _, err := f.store.CreateSession(ctx, earlier, f.now.Add(-24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	// The daily directory sync runs first, and lists the account in a
-	// separate row.
+	// The daily sync runs first and lists the account in a separate row.
 	if _, err := f.admin.ReadDirectory(ctx); err != nil || len(rowsOf(t, f, "Hedy Host")) != 2 {
 		t.Fatalf("the directory sync before the sign-in: error %v, rows of Hedy Host %+v, want 2 rows", err, rowsOf(t, f, "Hedy Host"))
 	}
@@ -2110,8 +2024,8 @@ func TestEntraIDSignInKeepsAccountFromEarlierVersion(t *testing.T) {
 	}
 }
 
-// A sync that finds no Microsoft 365 registration gives the reason in the
-// words every page uses for it, as the reason of a notice.
+// A sync without a Microsoft 365 registration gives the reason in the
+// shared words for it.
 func TestSyncNamesTheMissingRegistration(t *testing.T) {
 	t.Parallel()
 	const want = "the Microsoft 365 app registration is not configured. Configure it on the Microsoft 365 page."

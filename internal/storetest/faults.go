@@ -14,12 +14,11 @@ import (
 	"testing"
 )
 
-// Faults makes statements of one test's database fail. The database of
-// OpenFaulty runs through a driver that wraps the SQLite driver. Every
-// statement reaches SQLite unchanged, except the one a test names by a
-// fragment of its text: that statement fails the way a failing disk makes
-// it fail, with an error from the driver. A fault is used once, and the
-// statements after it run again.
+// Faults makes statements of one test's database fail. OpenFaulty's database
+// runs through a wrapper of the SQLite driver that passes every statement on
+// unchanged, except the one a test names by a fragment of its text: that one
+// fails as a failing disk makes it fail, with an error from the driver. A
+// fault is used once.
 //
 // A fault that no statement reached fails the test: the statement's text
 // has changed, and the test no longer shows anything.
@@ -78,17 +77,15 @@ func (f *Faults) Spoil(fragment string) {
 
 // After lets the next query whose text contains fragment run, and calls then
 // once the query's rows are read and closed, before the caller has the
-// answer. A test uses it for what another request does between a read and
-// the use of what was read.
+// answer: what another request does between a read and its use.
 func (f *Faults) After(fragment string, then func()) {
 	f.plant(&plan{fragment: fragment, where: atClose, then: then})
 }
 
 // Count returns a function that reports how many statements whose text
-// contains fragment have reached the driver since Count was called. A test
-// uses it to show how often an operation runs a statement, or that it does
-// not run it at all: a lookup that is not needed changes no result, so
-// only the count shows that it was left out.
+// contains fragment have reached the driver since Count was called. It shows
+// that an operation leaves out a lookup it does not need, which no result
+// shows.
 func (f *Faults) Count(fragment string) func() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()

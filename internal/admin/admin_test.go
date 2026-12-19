@@ -36,13 +36,12 @@ import (
 )
 
 // The handler tests run the routes behind the real middleware, against a
-// real database in a temporary file and a fake Entra ID with its tenant.
+// real database file and a fake Entra ID tenant.
 
 const (
 	origin  = "https://visitor.example.com"
 	version = "v1.2.3-abc1234"
-	// The fake provider's tenant, its single app registration, and the two
-	// tenant groups whose members may sign in.
+	// The fake tenant, its app registration and its two sign-in groups.
 	tenantID   = m365test.TenantID
 	clientID   = m365test.ClientID
 	adminGroup = "7e57ab1e-0000-4000-8000-00000000000a"
@@ -71,29 +70,26 @@ type fixture struct {
 	kiosk    store.Kiosk
 	nda      store.NDA
 
-	// dir is the data directory. A fake replaces every program the backups
-	// start: programs records each start, copyFails is the error each copy
-	// returns, and a copy calls copying first, if it is set, so that a test
-	// can hold a backup while it is in progress.
+	// dir is the data directory. A fake runs the backups' programs:
+	// programs records each start, copyFails is each copy's result, and a
+	// copy first calls copying, if set, so a test can hold a backup open.
 	dir       string
 	backups   *backup.Service
 	programs  []string
 	copyFails error
 	copying   func()
-	// told counts how often the notifier was woken, and missed is the number
-	// of people for whom it reports that Teams rejected a notification.
+	// told counts notifier wake-ups; missed is how many people it reports
+	// Teams rejected.
 	told, missed int
-	// restarts counts how often a service restart was requested.
+	// restarts counts requested service restarts.
 	restarts int
-	// settings are those saved by an Administrator: two sites, the base URL,
-	// and a retention of one year.
+	// settings: two sites, the base URL and a retention of one year.
 	settings *settings.Live
-	// system is the service's side of the hand-over to root's per-minute
-	// job, and answers is the folder where a test writes that job's
-	// responses.
+	// system is the hand-over to root's per-minute job; a test writes that
+	// job's responses into answers.
 	system  *system.Desk
 	answers string
-	// addresses counts the client addresses that password sign-ins used.
+	// addresses counts the client addresses password sign-ins used.
 	addresses int
 }
 
@@ -104,9 +100,8 @@ func setup(t testing.TB) *fixture {
 	return install(t, true)
 }
 
-// install returns an installation as setup does, or, when registered is
-// false, one with no Microsoft 365 configuration yet: no registration, no
-// certificate, and Entra ID disabled.
+// install is setup, or, when registered is false, an installation with no
+// registration, no certificate and Entra ID disabled.
 func install(t testing.TB, registered bool) *fixture {
 	t.Helper()
 	return installOn(t, registered, func(path string) *store.Store { return storetest.Open(t, path, store.Open) })
@@ -123,11 +118,9 @@ func installOn(t testing.TB, registered bool, open func(path string) *store.Stor
 	f.store = s
 	var err error
 
-	// The tenant. When registered, the Microsoft 365 registration is
-	// configured in a cloud at the stand-in's addresses and holds the
-	// certificate uploaded to it. The registration has the two permissions
-	// that group reads require, and the user who signs in is in the
-	// Administrators group.
+	// When registered, the registration points at the stand-in and holds the
+	// uploaded certificate. It has the two permissions group reads need, and
+	// the signing-in user is an Administrator.
 	f.provider, f.idp, f.m365 = m365test.Tenant(t, f.dir, nil, registered)
 	f.provider.RedirectURL = origin + "/admin/callback"
 	f.provider.Permissions = []string{oidctest.GroupMemberReadAll, oidctest.UserReadBasicAll}
@@ -151,7 +144,6 @@ func installOn(t testing.TB, registered bool, open func(path string) *store.Stor
 	if err != nil {
 		t.Fatal(err)
 	}
-	// When registered, Entra ID is enabled with the two groups.
 	if registered {
 		if err := f.sources.Save(auth.Settings{OIDC: auth.OIDC{On: true, AdminGroup: adminGroup, HostGroup: hostGroup}}, ""); err != nil {
 			t.Fatal(err)
@@ -173,8 +165,7 @@ func installOn(t testing.TB, registered bool, open func(path string) *store.Stor
 	if f.system, err = system.Open(root, f.answers); err != nil {
 		t.Fatal(err)
 	}
-	// Email, disabled, with the organization's name and colors, wired as
-	// main wires it.
+	// Email, disabled, wired as main wires it.
 	f.mail, err = email.Open(email.Options{Root: root, M365: f.m365, Templates: frontend.Templates, Now: func() time.Time { return f.now }, Look: func() email.Look {
 		now := f.settings.Get()
 		return email.Look{Organization: now.Organization, Accent: now.Theme.Light.Accent, Logo: library.Read(media.Logo, email.MaxLogo)}
@@ -182,8 +173,7 @@ func installOn(t testing.TB, registered bool, open func(path string) *store.Stor
 	if err != nil || f.mail.Fault() != nil {
 		t.Fatal(err, f.mail.Fault())
 	}
-	// The audit forwarder has no destination, and no test writes its log to
-	// it.
+	// The audit forwarder has no destination.
 	f.forward = audit.NewForwarder("belvedere", func() time.Time { return f.now })
 	if f.audit, err = audit.Open(audit.Options{Root: root, Forward: f.forward, Store: s, M365: f.m365, Logger: slog.New(slog.NewJSONHandler(f.logs, nil)),
 		Alert: func(failing bool) { f.alerts.Set(web.SharePointFailed, failing) }, Now: func() time.Time { return f.now }}); err != nil || f.audit.Fault() != nil {
@@ -218,8 +208,8 @@ func installOn(t testing.TB, registered bool, open func(path string) *store.Stor
 	mux.Handle(media.Pattern, library)
 	mux.Handle(web.StaticPattern, web.Static(version, frontend.Static))
 	mux.Handle(web.LookPattern, web.Styles(frontend.Static, func() web.Sheets { return f.settings.Get().Sheets() }))
-	// The body limits are small here (1 MB for a restore, 2 MB for an
-	// upload for the tablet's first page) so that a test can exceed them.
+	// Small body limits (1 MB restore, 2 MB uploads) so a test can exceed
+	// them.
 	f.handler = web.Stack(slog.New(slog.NewJSONHandler(f.logs, nil)), smaller(Bodies(), map[string]int64{restorePath: 1 << 20, mediaPath: 2 << 20, backgroundPath: 2 << 20}), mux)
 
 	if f.nda, err = s.PublishNDA(ctx, "Keep it confidential.\n\nAll of it.", "first@example.com", f.now); err != nil {
@@ -239,9 +229,8 @@ func installOn(t testing.TB, registered bool, open func(path string) *store.Stor
 	return f
 }
 
-// smaller returns the body limits of the upload routes with those of the
-// given paths lowered. A path that has no limit gets none here either, so a
-// route that is missing from the service's limits is missing in the tests.
+// smaller lowers the given paths' body limits. A path without a limit gets
+// none, so a route missing from the service's limits is missing here too.
 func smaller(limits, lowered map[string]int64) map[string]int64 {
 	for path := range limits {
 		if less, ok := lowered[path]; ok {
@@ -251,8 +240,8 @@ func smaller(limits, lowered map[string]int64) map[string]int64 {
 	return limits
 }
 
-// plays makes the next Entra ID sign-in use the given account, and puts the
-// account in the named groups and in no others.
+// plays makes the next Entra ID sign-in use the given account, in exactly
+// the named groups.
 func (f *fixture) plays(upn, name string, groups ...string) {
 	f.provider.User, f.provider.Name = upn, name
 	who := oidctest.Person(upn, name)
@@ -264,8 +253,8 @@ func (f *fixture) plays(upn, name string, groups ...string) {
 	}
 }
 
-// program fakes the programs the backups start. ssh-keygen writes its two
-// key files; a copy does nothing except return its result.
+// program fakes the backups' programs: ssh-keygen writes its two key files,
+// a copy only returns its result.
 func (f *fixture) program(_ context.Context, _, program string, args ...string) ([]byte, error) {
 	f.programs = append(f.programs, program+" "+strings.Join(args, " "))
 	if strings.HasSuffix(program, "ssh-keygen") {
@@ -284,9 +273,8 @@ func (f *fixture) program(_ context.Context, _, program string, args ...string) 
 	return nil, nil
 }
 
-// request sends one request as a browser on the admin pages would. The
-// response is written to a connection whose deadlines can be set, as those
-// of a real connection can.
+// request sends one request as a staff page's browser would, to a recorder
+// whose deadlines can be set like a real connection's.
 func (f *fixture) request(method, target string, cookies map[string]string, form url.Values, edit ...func(*http.Request)) *httptest.ResponseRecorder {
 	f.t.Helper()
 	var body *strings.Reader
@@ -311,7 +299,7 @@ func (f *fixture) request(method, target string, cookies map[string]string, form
 	return w.ResponseRecorder
 }
 
-// part is one field of an upload form: a file, or text.
+// part is one field of an upload form: a file or text.
 type part struct {
 	name, filename string
 	body           []byte
@@ -324,9 +312,8 @@ func fileNamed(filename string, body []byte) part {
 	return part{name: "file", filename: filename, body: body, file: true}
 }
 
-// sendForm posts a multipart upload form as a browser does, with its parts
-// in the given order. The order matters: a field is read only if it comes
-// before the file.
+// sendForm posts a multipart form with its parts in order; a field is read
+// only if it comes before the file.
 func (f *fixture) sendForm(path string, session map[string]string, parts ...part) *httptest.ResponseRecorder {
 	f.t.Helper()
 	var body bytes.Buffer
@@ -361,8 +348,8 @@ func cookie(w *httptest.ResponseRecorder, name string) *http.Cookie {
 	return nil
 }
 
-// begin starts a sign-in and completes it at the provider. It returns the
-// callback's query and the login cookie that goes with it.
+// begin starts a sign-in, completes it at the provider and returns the
+// callback's query and its login cookie.
 func (f *fixture) begin() (url.Values, string) {
 	f.t.Helper()
 	login := f.request("GET", "/admin/login/oidc", nil, nil)
@@ -387,8 +374,7 @@ func (f *fixture) begin() (url.Values, string) {
 	return back.Query(), state.Value
 }
 
-// signIn signs in as the provider's current user and returns the session
-// cookies.
+// signIn signs in as the provider's user and returns the session cookies.
 func (f *fixture) signIn() map[string]string {
 	f.t.Helper()
 	query, login := f.begin()
@@ -408,8 +394,8 @@ func (f *fixture) checkIn(n int, name, company string, at time.Time) {
 	}
 }
 
-// A user who is not signed in sees the application's picture, which carries
-// the logo, and the organization's name above the page title.
+// A signed-out user sees the picture with the logo, and the organization's
+// name above the title.
 func TestSignInPageShowsFormAndOrganization(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -451,8 +437,7 @@ func TestEntraIDSignIn(t *testing.T) {
 	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "admin@example.com") {
 		t.Errorf("GET /admin/visits after the sign-in: status %d, body %s, want 200 and a page that contains admin@example.com", page.Code, page.Body)
 	}
-	// The navigation names a page by its title, or by its shorter label
-	// where the page has one.
+	// The navigation uses a page's shorter label where it has one.
 	for _, entry := range []string{`<span>Dashboard</span></a>`, `<span>Expected</span></a>`, `<span>Integrity</span></a>`, `<span>Web Server</span></a>`} {
 		if !strings.Contains(page.Body.String(), entry) {
 			t.Errorf("the navigation of GET /admin/visits does not contain %s", entry)
@@ -470,10 +455,9 @@ func TestEntraIDSignIn(t *testing.T) {
 	}
 }
 
-// The state of an Entra ID sign-in lives only in the browser's cookie, so a
-// client can make up a callback whose code the service then redeems at
-// Microsoft. Such callbacks count against the limit per address that the
-// password sign-in has.
+// Sign-in state lives only in the browser's cookie, so a client can forge a
+// callback whose code the service redeems at Microsoft. Such callbacks count
+// against the password sign-in's per-address limit.
 func TestEntraIDCallbackCountsAgainstTheAddressLimit(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -498,15 +482,13 @@ func TestEntraIDCallbackCountsAgainstTheAddressLimit(t *testing.T) {
 	if !strings.Contains(f.logs.String(), `"refused":"too many sign-in attempts"`) {
 		t.Errorf("the log does not record the callback that the limit refused: %s", f.logs)
 	}
-	// The limit is the one of the password sign-in, and it is per address.
 	if w := f.request("POST", "/admin/login", nil, url.Values{"name": {"boss"}, "password": {chosen}}, from("198.51.100.7")); w.Code != http.StatusTooManyRequests {
 		t.Errorf("a password sign-in from the address that is over the limit: status %d, want 429", w.Code)
 	}
 	if w := madeUp("198.51.100.8"); w.Code != http.StatusBadRequest {
 		t.Errorf("a made-up callback from another address: status %d, want 400", w.Code)
 	}
-	// A callback that fails before its code is redeemed costs nothing and
-	// is not counted.
+	// A callback that fails before redeeming its code is not counted.
 	for i := range signInsPerAddress + 1 {
 		if w := f.request("GET", "/admin/callback?state=ANOTHERSTATE&code=MADEUPCODE", map[string]string{"__Host-login": "ASTATE.ANONCE.AVERIFIER"}, nil, from("198.51.100.9")); w.Code != http.StatusBadRequest {
 			t.Fatalf("callback %d with the state of another sign-in: status %d, want 400", i+1, w.Code)
@@ -525,8 +507,7 @@ func TestEntraIDSignInFailuresCreateNoSession(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name string
-		// provider changes the provider's behavior; callback changes what is
-		// sent back to the service.
+		// provider alters the provider; callback, what is sent back.
 		provider func(*oidctest.Provider)
 		callback func(query url.Values, cookies map[string]string)
 		code     int
@@ -535,8 +516,7 @@ func TestEntraIDSignInFailuresCreateNoSession(t *testing.T) {
 		{name: "callback without the login cookie",
 			callback: func(_ url.Values, cookies map[string]string) { delete(cookies, "__Host-login") },
 			code:     400, logged: "no sign-in was started"},
-		// A cookie of three empty parts would match a callback that has no
-		// state at all.
+		// Three empty parts would match a callback with no state.
 		{name: "login cookie of empty parts and a callback without a state",
 			callback: func(query url.Values, cookies map[string]string) { cookies["__Host-login"] = ".."; query.Del("state") },
 			code:     400, logged: "no sign-in was started"},
@@ -580,8 +560,7 @@ func TestEntraIDSignInFailuresCreateNoSession(t *testing.T) {
 		{name: "account in no group",
 			provider: func(p *oidctest.Provider) { p.Groups = nil },
 			code:     403, logged: `"admin":"admin@example.com"`},
-		// A registration problem is not a rejection of one user's sign-in:
-		// Microsoft sign-in is unavailable for everyone.
+		// A registration problem makes Microsoft sign-in unavailable to all.
 		{name: "tenant does not have the registration's certificate",
 			provider: func(p *oidctest.Provider) { p.Certificate = nil },
 			code:     503, logged: "invalid_client"},
@@ -633,10 +612,9 @@ func TestProviderOutageAffectsOnlySignIn(t *testing.T) {
 	}
 }
 
-// adminRoutes lists every staff route, with a path that matches it and the
-// role it requires. It is written out here, separately from the handler's
-// own list, so that a route added there without deciding who may use it
-// fails TestEveryRouteDeclaresRequiredRole.
+// adminRoutes lists every staff route with a matching path and its role,
+// apart from the handler's list, so a route added there without a decided
+// role fails TestEveryRouteDeclaresRequiredRole.
 var adminRoutes = []struct {
 	method, pattern, path string
 	needs                 int
@@ -722,7 +700,7 @@ var adminRoutes = []struct {
 }
 
 // routeForm returns a form that would change something on every route that
-// accepts a form, if the request were allowed.
+// takes one, if allowed.
 func routeForm() url.Values {
 	return url.Values{"text": {"A new text."}, "site": {"NYC"}, "label": {"Side door"},
 		"schedule": {"daily"}, "time": {"02:30"}, "destination": {"local"}, "confirm": {"visitor.example.com"},
@@ -764,8 +742,7 @@ func TestAdminRoutesRedirectWithoutValidSession(t *testing.T) {
 		check(who, cookies)
 	}
 
-	// A session expires after half an hour idle, and eight hours after the
-	// sign-in however active it is.
+	// A session expires after 30 minutes idle, or 8 hours after sign-in.
 	f.now = start.Add(31 * time.Minute)
 	check("session idle for 31 minutes", session)
 	f.now = start
@@ -852,9 +829,8 @@ func TestCrossSitePostsAreRejected(t *testing.T) {
 			t.Errorf("cross-site POST %s: status %d, want 403", path, w.Code)
 		}
 	}
-	// The forms above are the ones whose effects are checked below. Every
-	// other route that changes something is also rejected: the test walks
-	// the route table and fills in each wildcard.
+	// Every other changing route is also rejected: walk the route table,
+	// filling in each wildcard.
 	wildcard := regexp.MustCompile(`\{[a-z]+\}`)
 	for _, route := range f.admin.routes() {
 		method, pattern, _ := strings.Cut(route.pattern, " ")
@@ -888,8 +864,8 @@ func TestSearch(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 	f.checkIn(1, "Jane Doe", "Acme", start.Add(-48*time.Hour))
-	// A guest of the second site, at 11:30 PM on the 9th local time, which
-	// is already the 10th at the first site.
+	// A guest at the second site at 11:30 PM on the 9th local time, already
+	// the 10th at the first site.
 	_, code, err := f.store.CreateKiosk(t.Context(), "STL", "Side door", f.now)
 	if err != nil {
 		t.Fatal(err)
@@ -974,8 +950,7 @@ func TestVisitRecordPage(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 	f.checkIn(1, "Jane Doe", "Acme", start)
-	// The NDA text changes after the visit: the record keeps the version the
-	// guest agreed to.
+	// A newer NDA: the record keeps the version the guest agreed to.
 	if _, err := f.store.PublishNDA(t.Context(), "A newer text.", "admin@example.com", start.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
@@ -1034,9 +1009,8 @@ func TestVisitRecordPage(t *testing.T) {
 	if list := f.request("GET", "/admin/visits", session, nil).Body.String(); !strings.Contains(list, "Details purged") {
 		t.Error("the visit list does not show \"Details purged\" for the purged visit")
 	}
-	// The export states that the details were purged, does not claim the
-	// guest was not a US person, and keeps the fields that show the visit
-	// took place.
+	// The export says the details were purged, makes no claim about US
+	// person status, and keeps the fields that show the visit happened.
 	export, err := csv.NewReader(strings.NewReader(f.request("GET", "/admin/export.csv", session, nil).Body.String())).ReadAll()
 	if err != nil {
 		t.Fatal(err)
@@ -1073,8 +1047,8 @@ func TestExport(t *testing.T) {
 	if len(records) != 4 || records[0][3] != "name" || len(records[0]) != 14 {
 		t.Fatalf("the export: %v, want 4 rows of 14 columns with \"name\" as the header of column 3", records)
 	}
-	// Newest first. Every guest-entered cell that a spreadsheet would
-	// evaluate as a formula starts with an apostrophe.
+	// Newest first. A guest-entered cell a spreadsheet would evaluate as a
+	// formula starts with an apostrophe.
 	if got := records[1][3]; got != `'-Dash, "Quote"` {
 		t.Errorf("name in row 1: %q, want the name with an apostrophe before the leading minus sign", got)
 	}
@@ -1174,8 +1148,7 @@ func TestPublishNDAText(t *testing.T) {
 	if !strings.Contains(f.logs.String(), `"nda":2`) {
 		t.Errorf("the log does not record the publication with \"nda\":2: %s", f.logs)
 	}
-	// A text over the request size limit is rejected entirely, not
-	// truncated.
+	// A text over the size limit is rejected, not truncated.
 	long := f.request("POST", "/admin/nda", session, url.Values{"text": {strings.Repeat("a", web.MaxBody)}})
 	if long.Code != http.StatusRequestEntityTooLarge || !strings.Contains(long.Body.String(), "No Changes Saved") {
 		t.Errorf("publishing a text over the request size limit: status %d, want 413 and \"No Changes Saved\"", long.Code)
@@ -1279,8 +1252,8 @@ func TestVerifyAndAlertBanner(t *testing.T) {
 		t.Fatalf("alerts before any Verify failed: %v, want none", f.alerts.List())
 	}
 
-	// A recorded head that the chain does not contain means that the record
-	// was rewritten or truncated since the head was recorded.
+	// A recorded head missing from the chain means the record was rewritten
+	// or truncated.
 	wrong := strings.Repeat("ab", 32)
 	code, body := verify(url.Values{"seq": {"2"}, "hash": {wrong}})
 	if code != http.StatusOK || !strings.Contains(body, "Failed to verify the visit log: 1 problem found in 4 events") || !strings.Contains(body, "Recorded chain head not found (event 2, hash "+wrong) {
@@ -1289,8 +1262,7 @@ func TestVerifyAndAlertBanner(t *testing.T) {
 	if list := f.alerts.List(); len(list) != 1 || list[0] != web.ChainBroken {
 		t.Errorf("alerts after the failed Verify: %v, want only web.ChainBroken", list)
 	}
-	// The banner appears on every page, as text, and only for a signed-in
-	// admin.
+	// The banner is text on every page, for signed-in staff only.
 	for _, target := range []string{"/admin/visits", "/admin/nda", "/admin/kiosks", "/admin/verify", "/admin/backup"} {
 		if page := f.request("GET", target, session, nil).Body.String(); !strings.Contains(page, `class="alert"`) || !strings.Contains(page, "The visit log failed verification. See the Visit Log Integrity page") {
 			t.Errorf("%s does not show the alert banner for the failed verification", target)
@@ -1320,9 +1292,8 @@ func TestVerifyAndAlertBanner(t *testing.T) {
 	}
 }
 
-// A page that refreshes its content gets responses, but the refreshes do
-// not count as use of the session: the browser marks the requests a script
-// makes, and a session that receives only those expires like an idle one.
+// A page's script-marked refreshes are answered but are not session use: a
+// session that gets only those expires like an idle one.
 func TestPollingDoesNotExtendSession(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -1353,8 +1324,7 @@ func TestPollingDoesNotExtendSession(t *testing.T) {
 	}
 }
 
-// The staff pages load one script, this build's module, and contain nothing
-// inline.
+// The staff pages load one script, this build's module, and nothing inline.
 func TestAdminPagesSetSecurityHeadersAndNoInlineCode(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

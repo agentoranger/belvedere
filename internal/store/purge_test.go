@@ -11,12 +11,8 @@ import (
 	"time"
 )
 
-// These tests compare what the purge leaves with a plain reference: the
-// visits that keep their details are exactly those that the runs had no
-// reason or no room to take.
-
-// kept returns the check-in time of every visit that still has its details,
-// by visit id, read by the plainest query.
+// kept returns the check-in time of every visit with details, by visit id,
+// read by the plainest query as the purge tests' reference.
 func kept(t *testing.T, s *Store) map[string]string {
 	t.Helper()
 	rows, err := s.read.Query(`SELECT c.visit_id, c.at FROM event c
@@ -39,9 +35,8 @@ func kept(t *testing.T, s *Store) map[string]string {
 	return list
 }
 
-// purgeRun is one run of the purge checked against the reference: it takes
-// min(most, due) visits, every one of them due, and leaves the cached time
-// no later than the true oldest. It returns the number purged.
+// purgeRun checks that one run takes min(most, due) visits, all due, and
+// leaves the cached time no later than the true oldest.
 func purgeRun(t *testing.T, s *Store, before time.Time, most int) int {
 	t.Helper()
 	was := kept(t, s)
@@ -78,8 +73,6 @@ func purgeRun(t *testing.T, s *Store, before time.Time, most int) int {
 	return purged
 }
 
-// purgeAll runs the purge until a run takes nothing, and then checks that
-// no visit that is due keeps its details.
 func purgeAll(t *testing.T, s *Store, before time.Time, most int) {
 	t.Helper()
 	for range 1000 {
@@ -94,8 +87,6 @@ func purgeAll(t *testing.T, s *Store, before time.Time, most int) {
 	}
 }
 
-// purgedOnce checks that every visit without details has exactly one purge
-// event, every visit with details none, and that the record verifies.
 func purgedOnce(t *testing.T, s *Store) {
 	t.Helper()
 	var wrong int
@@ -111,12 +102,8 @@ func purgedOnce(t *testing.T, s *Store) {
 	}
 }
 
-// The purge takes exactly the visits that are due, in runs of at most the
-// given number, on a record whose check-ins share times and whose visit ids
-// are in another order than the times. A check-in recorded with a time
-// before the cached one, as after the clock was set back, is purged; a run
-// whose transaction fails takes nothing and the next takes what is due; and
-// after a restart, which loses the cached time, nothing is missed either.
+// Exactness also holds for a check-in before the cached time (a clock set
+// back), after a failed run, and after a restart loses the cached time.
 func TestPurgeTakesExactlyTheVisitsThatAreDue(t *testing.T) {
 	t.Parallel()
 	s, faults := breakable(t)
@@ -124,8 +111,7 @@ func TestPurgeTakesExactlyTheVisitsThatAreDue(t *testing.T) {
 	ctx := t.Context()
 	const day = 24 * time.Hour
 	random := rand.New(rand.NewPCG(5, 21))
-	// Sixty visits on twelve days, five a day, all at the same time of day,
-	// and ids that follow no order of the times.
+	// Five visits a day share each time, and ids follow no order of time.
 	ids := random.Perm(60)
 	for i, n := range ids {
 		f.checkIn(t, n+1, "Guest", t0.Add(-time.Duration(i%12)*day))
@@ -135,12 +121,11 @@ func TestPurgeTakesExactlyTheVisitsThatAreDue(t *testing.T) {
 		t.Errorf("after the runs of the purge, the cached oldest kept check-in is %q, want %q", f.oldestDetail, formatTime(t0.Add(-8*day)))
 	}
 
-	// A guest checked in with a time before every other.
+	// Before the cached time, as after the clock was set back.
 	f.checkIn(t, 100, "Set Back", t0.Add(-30*day))
 	purgeAll(t, f.Store, t0.Add(-8*day), 3)
 
-	// A run whose transaction fails part way takes nothing, and leaves the
-	// chain as it was.
+	// A run that fails part way takes nothing and leaves the chain as it was.
 	head, was := headOf(t, f.Store), kept(t, f.Store)
 	faults.Fail("DELETE FROM visitor_detail WHERE visit_id = ?", 1, errBroken)
 	if purged, err := f.purge(ctx, t0.Add(-6*day), t0, 3); err == nil || purged != 0 {
@@ -156,8 +141,7 @@ func TestPurgeTakesExactlyTheVisitsThatAreDue(t *testing.T) {
 	purgeAll(t, f.Store, t0.Add(-6*day), 3)
 	purgedOnce(t, f.Store)
 
-	// A restart loses the cached time. A guest checked in before the first
-	// run, with a time before every other, is purged too.
+	// A restart loses the cached time; a check-in older than all is purged.
 	path := f.path
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
@@ -180,10 +164,8 @@ func TestPurgeTakesExactlyTheVisitsThatAreDue(t *testing.T) {
 	purgedOnce(t, g.Store)
 }
 
-// Guests checked in while the purge runs, some with a time before the cached
-// one, change nothing of the result: once the check-ins end and the runs
-// catch up, exactly the visits that are due are purged, each once, the
-// cached time is no later than the true oldest, and the record verifies.
+// Check-ins during the runs, some before the cached time, change nothing:
+// once the runs catch up, exactly the due visits are purged, each once.
 func TestPurgeDuringCheckInsTakesExactlyTheVisitsThatAreDue(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -210,8 +192,8 @@ func TestPurgeDuringCheckInsTakesExactlyTheVisitsThatAreDue(t *testing.T) {
 		defer close(done)
 		for ctx.Err() == nil {
 			n, err := f.purge(ctx, before, t0, 5)
-			// A checkpoint that a check-in held up is retried by the next
-			// run; what the run purged is still counted.
+			// A checkpoint a reader blocked is retried by the next run; what
+			// the run purged still counts.
 			if err != nil && !strings.Contains(err.Error(), "a reader blocked it") {
 				if ctx.Err() == nil {
 					t.Error(err)
@@ -235,10 +217,6 @@ func TestPurgeDuringCheckInsTakesExactlyTheVisitsThatAreDue(t *testing.T) {
 	purgedOnce(t, f.Store)
 }
 
-// The query of the visits that are due from the cached time reads the
-// check-ins between the two times through their index and looks up each
-// one's details: it neither scans a table nor sorts, in a new database and
-// after ANALYZE.
 func TestPurgeFromTheCachedTimeReadsTheCheckInsByTime(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -260,10 +238,8 @@ func TestPurgeFromTheCachedTimeReadsTheCheckInsByTime(t *testing.T) {
 	check("after ANALYZE")
 }
 
-// The purge opens its write transaction only when a visit is due: not when
-// the oldest kept check-in is exactly the time given, which is not before
-// it, and not when no visit has details. A run whose cached time is that
-// time reads nothing at all.
+// A check-in exactly at the time given is not due. A run whose cached time
+// is that time reads nothing at all.
 func TestPurgeOpensNoTransactionWhenNothingIsDue(t *testing.T) {
 	t.Parallel()
 	s, faults := breakable(t)

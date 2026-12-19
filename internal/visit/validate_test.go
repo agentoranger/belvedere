@@ -87,8 +87,7 @@ func TestNormalizeCountsCharactersNotBytes(t *testing.T) {
 	}
 }
 
-// An email address is limited by its length in bytes: one of exactly
-// MaxEmail bytes is accepted, and one byte more is rejected.
+// An email address is limited in bytes, not characters.
 func TestEmailLengthLimit(t *testing.T) {
 	t.Parallel()
 	const domain = "@example.com"

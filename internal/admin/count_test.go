@@ -6,8 +6,7 @@ import (
 	"time"
 )
 
-// A count has a comma between its thousands, and its word matches its
-// number: the singular for exactly one, the plural for every other number.
+// The singular is for exactly one, the plural for every other number.
 func TestCountGroupsThousandsAndMatchesTheWordToTheNumber(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -39,8 +38,7 @@ func TestCountGroupsThousandsAndMatchesTheWordToTheNumber(t *testing.T) {
 	}
 }
 
-// A size is in whole kilobytes, rounded up, below one megabyte and in
-// megabytes with one decimal from there on, with a comma between thousands.
+// Whole kilobytes, rounded up, below one megabyte; then one decimal.
 func TestSizeChoosesTheUnitAndGroupsThousands(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -66,9 +64,8 @@ func TestSizeChoosesTheUnitAndGroupsThousands(t *testing.T) {
 	}
 }
 
-// A message that names a limit is built from the limit, and writes it the
-// way the pages write numbers. The notice for too many attempts names the
-// window of the rate limits that refuse them.
+// A message naming a limit is built from it, written as pages write numbers;
+// the too-many-attempts notice names the rate limits' window.
 func TestMessagesNameTheLimitTheyAreBuiltFrom(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct{ got, want string }{

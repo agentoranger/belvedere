@@ -9,16 +9,13 @@ import (
 	"github.com/agentoranger/belvedere/internal/storetest"
 )
 
-// The list of the people Teams rejected is read, changed and stored again.
-// If it cannot be read, a rejection changes nothing: the people who are
-// already counted stay counted, and the list is not replaced by one that
-// holds only the person rejected last.
+// Otherwise the list would be replaced by one holding only the person
+// rejected last.
 func TestTeamsRejectionChangesNothingWhenTheListCannotBeRead(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
-	// The service as the fixture makes it, over a database whose statements
-	// the test can make fail.
+	// The fixture's service over a database the test can make fail.
 	db, faults := storetest.OpenFaulty(t, filepath.Join(t.TempDir(), "visitor.db"), store.OpenWith)
 	options := f.options
 	options.Store = db

@@ -18,15 +18,12 @@ import (
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
-// The plan checks take the statements that the store's methods on the hot
-// paths actually run, captured through a driver that wraps SQLite's, and
-// read SQLite's query plan of each with the arguments it ran with: in a new
-// database without statistics, which is how the service plans until an
-// Administrator runs Optimize, and in a populated copy after ANALYZE. They
-// check properties, not whole plans: no full scan of a table that the path
-// has no reason to read whole, no automatic index, and no sort of the
-// result where the result is not bounded by a site's day or by a small
-// table.
+// The plan checks capture the statements the hot paths run, through a driver
+// that wraps SQLite's, and read each one's query plan with its arguments: in
+// a new database without statistics (how the service plans until an
+// Administrator runs Optimize) and in a populated copy after ANALYZE. They
+// check properties: no unneeded full scan, no automatic index, and no sort
+// of a result not bounded by a site's day or a small table.
 
 // planSize is the number of visits of the record the plans are read in.
 const planSize = 1000
@@ -38,7 +35,6 @@ type capture struct {
 	seen []captured
 }
 
-// captured is one statement and the arguments it ran with.
 type captured struct {
 	query string
 	args  []any
@@ -346,7 +342,6 @@ func hotPaths() []hotPath {
 	}
 }
 
-// tableNames lists the tables of the schema.
 func tableNames(t *testing.T, s *Store) []string {
 	t.Helper()
 	rows, err := s.read.QueryContext(t.Context(), "SELECT name FROM sqlite_master WHERE type = 'table'")
@@ -475,9 +470,8 @@ func TestHotPathPlans(t *testing.T) {
 			}
 			used[st.path.name] = append(used[st.path.name], allowed...)
 		}
-		// Statistics may turn a scan into a search, so an allowance needs to
-		// be used in one of the two databases only; it is reported here in
-		// the second.
+		// Statistics may turn a scan into a search, so an allowance need be
+		// used in only one of the two databases.
 		if db.read != s.read {
 			usedFresh = used
 			continue

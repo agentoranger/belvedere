@@ -59,8 +59,8 @@ var (
 	webm = append([]byte("\x1a\x45\xdf\xa3\x9fB\x82\x84webm"), make([]byte, 64)...)
 )
 
-// data opens a temporary data directory and returns it with the path of the
-// library's folder in it.
+// data opens a temporary data directory and returns it with the library's
+// folder path.
 func data(t *testing.T) (*os.Root, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -88,14 +88,14 @@ func TestPutAcceptsOnlyAllowedFileTypesPerSlot(t *testing.T) {
 		video bool
 	}{
 		{Logo, small, "image/png", false},
-		// A file of exactly the maximum size is accepted.
+		// Exactly the maximum size is accepted.
 		{Logo, append(small, make([]byte, MaxLogo-len(small))...), "image/png", false},
 		{Logo, animated, "image/gif", false},
 		{Logo, []byte(plainSVG), "image/svg+xml", false},
 		{LogoDark, []byte(plainSVG), "image/svg+xml", false},
 		{Background, small, "image/png", false},
 		{Background, append(small, make([]byte, MaxImage-len(small))...), "image/png", false},
-		// So is a picture of exactly the maximum width or height.
+		// So is exactly the maximum width or height.
 		{Background, picture(t, "png", maxSide, 1), "image/png", false},
 		{Background, picture(t, "png", 1, maxSide), "image/png", false},
 		{Background, photo, "image/jpeg", false},
@@ -114,7 +114,7 @@ func TestPutAcceptsOnlyAllowedFileTypesPerSlot(t *testing.T) {
 			t.Errorf("Put of %s data in the slot %s stored %+v; the type, the video flag, the size or the URL prefix /media/<slot>- is wrong", test.mime, test.slot, file)
 		}
 	}
-	// One file per slot: replaced files are removed from the folder.
+	// Replaced files are removed from the folder.
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -204,14 +204,13 @@ func TestLibraryServesStoredFilesByName(t *testing.T) {
 		w.Header().Get("Content-Security-Policy") != "default-src 'none'; style-src 'unsafe-inline'; sandbox" {
 		t.Errorf("GET of the logo: status %d, headers %v; want 200, the SVG as the body, Content-Type image/svg+xml, an immutable Cache-Control and a sandbox Content-Security-Policy", w.Code, w.Header())
 	}
-	// A video supports range requests, as a player makes them.
+	// A video player makes range requests.
 	if w := get(l, l.Shown().Background.URL(), "Range", "bytes=0-3"); w.Code != http.StatusPartialContent || w.Body.Len() != 4 || w.Header().Get("Content-Type") != "video/webm" {
 		t.Errorf("GET of the video with Range bytes=0-3: status %d, headers %v; want 206, a body of 4 bytes and Content-Type video/webm", w.Code, w.Header())
 	}
 
-	// The files on disk are read again at the next start, under the same
-	// names, and an unfinished upload is removed. A file of a type that the
-	// library does not store fills no slot, whatever its name.
+	// The next start reads the same files under the same names, removes an
+	// unfinished upload, and ignores a file of a type it does not store.
 	if err := os.WriteFile(filepath.Join(dir, uploadPrefix+"123"), []byte("half"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -229,8 +228,7 @@ func TestLibraryServesStoredFilesByName(t *testing.T) {
 		t.Error("the unfinished upload file was not removed when the library was opened again")
 	}
 
-	// A new logo gets a new name, and the old name returns 404. So do a
-	// name that never existed and a slot that was emptied.
+	// A replaced, unknown or removed name returns 404.
 	other, err := l.Put(Logo, bytes.NewReader(picture(t, "png", 2, 2)))
 	if err != nil {
 		t.Fatal(err)
@@ -247,8 +245,7 @@ func TestLibraryServesStoredFilesByName(t *testing.T) {
 	if get(l, other.URL()).Code != http.StatusNotFound || l.Shown().Logo.URL() != "" {
 		t.Error("after Remove, the logo's URL does not return 404, or Shown still has a logo")
 	}
-	// A slot whose file is already gone from the folder is emptied all the
-	// same.
+	// A slot whose file is already gone is emptied all the same.
 	if err := os.Remove(filepath.Join(dir, Background+".webm")); err != nil {
 		t.Fatal(err)
 	}
@@ -257,8 +254,6 @@ func TestLibraryServesStoredFilesByName(t *testing.T) {
 	}
 }
 
-// A picture used somewhere other than a page is read whole, and only if it
-// is no larger than the limit the caller gives.
 func TestReadReturnsFileUpToSizeLimit(t *testing.T) {
 	t.Parallel()
 	root, dir := data(t)
@@ -283,8 +278,7 @@ func TestReadReturnsFileUpToSizeLimit(t *testing.T) {
 		t.Error("Read returned data for a file one byte over the limit, or for the empty dark logo slot")
 	}
 
-	// A file that replaces one of the same type takes its place in the
-	// folder, and is the one read from then on.
+	// A replacement of the same type takes the same path.
 	other := picture(t, "png", 2, 2)
 	if _, err := l.Put(Logo, bytes.NewReader(other)); err != nil {
 		t.Fatal(err)
@@ -292,8 +286,7 @@ func TestReadReturnsFileUpToSizeLimit(t *testing.T) {
 	if got := l.Read(Logo, MaxLogo); !bytes.Equal(got, other) {
 		t.Errorf("Read after the logo was replaced by another PNG returned %d bytes, want the %d bytes of the new file", len(got), len(other))
 	}
-	// The limit holds for the bytes that are read, also when the file grew
-	// in the folder after it was stored.
+	// The limit applies to the bytes read, even if the file grew on disk.
 	if err := os.WriteFile(filepath.Join(dir, Logo+".png"), append(bytes.Clone(other), 0), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -302,9 +295,8 @@ func TestReadReturnsFileUpToSizeLimit(t *testing.T) {
 	}
 }
 
-// An upload that replaced a logo by one of another type, and was interrupted
-// between its two steps, leaves two files for the slot. The next start keeps
-// one, removes the other, and says so for the log.
+// An interrupted replacement by another type leaves two files in a slot;
+// the next start keeps one and reports removing the other.
 func TestOpenReportsSecondFileOfSlot(t *testing.T) {
 	t.Parallel()
 	root, dir := data(t)
@@ -333,7 +325,6 @@ func TestOpenReportsSecondFileOfSlot(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, Logo+".svg")); !os.IsNotExist(err) {
 		t.Errorf("the second logo after Open: os.Stat returned %v, want the file removed", err)
 	}
-	// The next start finds one file per slot, and nothing to report.
 	again, err := Open(root)
 	if err != nil {
 		t.Fatal(err)
@@ -343,8 +334,6 @@ func TestOpenReportsSecondFileOfSlot(t *testing.T) {
 	}
 }
 
-// A stored file that cannot be read leaves its slot empty and does not stop
-// the start. The library gives the reason, for the log.
 func TestOpenReportsFileItCannotRead(t *testing.T) {
 	t.Parallel()
 	root, dir := data(t)

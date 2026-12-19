@@ -38,8 +38,7 @@ func TestPasswordHashAndCheck(t *testing.T) {
 		}
 	}
 
-	// A hash of a single round is the weakest stored form that still
-	// verifies.
+	// One round is the weakest stored form that still verifies.
 	weak, err := (Passwords{Rounds: 1}).Hash("correct horse battery")
 	if err != nil {
 		t.Fatal(err)
@@ -47,10 +46,9 @@ func TestPasswordHashAndCheck(t *testing.T) {
 	if !p.Check(weak, "correct horse battery") {
 		t.Errorf("Check rejected the correct password for the stored hash %s, which has one round", weak)
 	}
-	// A stored form that cannot be parsed never matches, even where the
-	// parts of it that can be read are the hash of the password. The hash
-	// that is cut short keeps its first 40 characters, which decode to the
-	// first 30 bytes of the key, and ends in a character outside base64.
+	// An unparsable form never matches, even where its readable parts hash
+	// the password. The cut hash keeps 40 characters (the key's first 30
+	// bytes) and ends in a character outside base64.
 	parts := strings.Split(stored, "$")
 	for name, broken := range map[string]string{
 		"a fifth part":     stored + "$more",
@@ -82,8 +80,7 @@ func TestAcceptable(t *testing.T) {
 	}
 }
 
-// The test vectors of RFC 6238, appendix B, for SHA-1, truncated to six
-// digits.
+// RFC 6238 appendix B vectors for SHA-1, truncated to six digits.
 func TestCodeMatchesRFC6238Vectors(t *testing.T) {
 	t.Parallel()
 	key := []byte("12345678901234567890")

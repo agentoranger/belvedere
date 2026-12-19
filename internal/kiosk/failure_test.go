@@ -16,21 +16,17 @@ import (
 	"github.com/agentoranger/belvedere/internal/storetest"
 )
 
-// failing is setup over a database whose statements the test can make
-// fail.
+// failing is setup over a database whose statements the test can fail.
 func failing(t *testing.T) (*fixture, *storetest.Faults) {
 	t.Helper()
 	s, faults := storetest.OpenFaulty(t, filepath.Join(t.TempDir(), "visitor.db"), store.OpenWith)
 	return build(t, s, true), faults
 }
 
-// What a guest at the tablet gets when the database fails under a route. A
-// route of the API answers 500 with the error code that the page turns into
-// "Please try again". A route that answers with a page answers with a plain
-// one that sends the guest to a person and loads the kiosk page again every
-// minute, since it runs no script. Either way the request's log line is an
-// error that carries the database's error and no name of a guest, and the
-// request changes nothing: the same request works once the database does.
+// When the database fails, an API route answers 500 with the code the page
+// shows as "Please try again", and a page route a plain page that sends the
+// guest to a person and reloads every minute. The log line carries the
+// database's error and no guest's name, and the request changes nothing.
 func TestRoutesAnswerAFailingDatabase(t *testing.T) {
 	t.Parallel()
 	f, faults := failing(t)
@@ -85,8 +81,8 @@ func TestRoutesAnswerAFailingDatabase(t *testing.T) {
 		statement string // a fragment of the statement that fails
 		send      func() *httptest.ResponseRecorder
 		page      bool // the route answers with a page
-		// cookies is the number of cookies the response sets. The kiosk page
-		// renews the tablet's cookie before it reads what it shows.
+		// cookies is how many cookies the response sets. The kiosk page
+		// renews the cookie before it reads the database.
 		cookies int
 	}{
 		{"any route of the API, the kiosk's row", lookup, api("GET", "/api/visits/open", ""), false, 0},

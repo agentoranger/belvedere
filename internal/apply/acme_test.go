@@ -450,10 +450,10 @@ func TestACMEConfiguration(t *testing.T) {
 	}
 }
 
-// Each validation method needs what root provides for it, and the page is
-// told what is missing: a DNS provider's credentials, readable by root
-// alone until the job makes them the ACME user's; a provider lego has; port
-// 80 for HTTP-01. Each job names only what its method uses.
+// The page is told what a method is missing: a DNS provider's credentials,
+// readable by root alone until the job gives them to the ACME user; a
+// provider lego has; port 80 for HTTP-01. Each job names only what its
+// method uses.
 func TestACMEMethodsNeedTheirOwnSetup(t *testing.T) {
 	t.Parallel()
 	b, _ := acmeBox(t)

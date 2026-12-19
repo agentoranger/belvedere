@@ -8,9 +8,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/oidctest"
 )
 
-// A list is found, with its columns, by its site URL and its name, and an
-// item is found by its title. An item is created with its column values and
-// updated by the named columns, with only a write grant on the one site.
+// All of it works with only a write grant on the one site.
 func TestFindListAndWriteListItems(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

@@ -8,9 +8,8 @@ import (
 	"testing"
 )
 
-// A stored tuning takes effect at the next start. A file that SaveTuning
-// could not have written is not used, also when it is well-formed: the
-// database then opens with the defaults.
+// A stored tuning takes effect at the next start. A file SaveTuning could
+// not have written, even well-formed, is ignored for the defaults.
 func TestTuningFallsBackToDefaults(t *testing.T) {
 	t.Parallel()
 	s := open(t)
@@ -32,8 +31,7 @@ func TestTuningFallsBackToDefaults(t *testing.T) {
 	if _, next := s.Tuning(); next != DefaultTuning() {
 		t.Errorf("Tuning for the next start, read from a file with a mode that is not allowed: %+v, want the defaults", next)
 	}
-	// The defaults are then in use without anyone having chosen them, and
-	// the store gives the reason, for the log.
+	// Nobody chose these defaults, so the store gives the reason for the log.
 	if err := s.TuningFault(); err == nil || !strings.Contains(err.Error(), tuningFile) || !strings.Contains(err.Error(), "Synchronous must be") {
 		t.Errorf("TuningFault for a file with a mode that is not allowed: %v, want an error that names %s and the setting", err, tuningFile)
 	}
@@ -46,7 +44,6 @@ func TestTuningFallsBackToDefaults(t *testing.T) {
 	if again := reopen(t, s.path); again.tuning != DefaultTuning() {
 		t.Errorf("the tuning of a database opened beside a file that is not complete JSON: %+v, want the defaults", again.tuning)
 	}
-	// Without a file, the defaults are the tuning and nothing is wrong.
 	if err := os.Remove(s.sibling(tuningFile)); err != nil {
 		t.Fatal(err)
 	}
@@ -80,8 +77,7 @@ func TestDatabaseFacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// What depends on the build of SQLite is taken as read, and only has to
-	// be there.
+	// What depends on the SQLite build only has to be present.
 	want := facts
 	want.File, want.Size, want.Log = f.path, file.Size(), log.Size()
 	want.Journal, want.Synchronous, want.AutoVacuum = "WAL", "FULL", "NONE"
@@ -91,7 +87,6 @@ func TestDatabaseFacts(t *testing.T) {
 		t.Errorf("facts of a database opened with the default tuning: %+v, want %+v, with a version, a page size, a page count and compile options", facts, want)
 	}
 
-	// A value of a setting that has no name is shown as its number.
 	names := []string{"NONE", "FULL"}
 	for n, name := range map[int64]string{-1: "-1", 0: "NONE", 1: "FULL", 2: "2"} {
 		if got := word(names, n); got != name {
@@ -100,8 +95,7 @@ func TestDatabaseFacts(t *testing.T) {
 	}
 }
 
-// The integrity check passes a file only when SQLite's whole answer is
-// "ok". A single message of damage is a failed check.
+// The integrity check passes only when SQLite's whole answer is "ok".
 func TestMaintainCheckReportsDamage(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -120,8 +114,6 @@ func TestMaintainCheckReportsDamage(t *testing.T) {
 	}
 }
 
-// A compaction that no reader holds up reports the size of the database
-// file as it was before and as it is afterwards.
 func TestMaintainCompactReportsBothSizes(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

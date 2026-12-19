@@ -44,9 +44,8 @@ var seed = map[string]string{
 	"VISITOR_RETENTION_DAYS": "365",
 }
 
-// wired returns the wiring of a service that a test starts with all of its
-// files in dir: a password hash that is quick to compute, and a forwarder
-// that nothing runs, so the log is forwarded nowhere.
+// wired returns a test service's wiring in dir, with a quick password hash
+// and a forwarder that nothing runs.
 func wired(dir string) wiring {
 	return wiring{socket: filepath.Join(dir, "visitor.sock"), data: dir, answers: dir, passwords: auth.Passwords{Rounds: 1000}, open: store.Open,
 		forward: audit.NewForwarder("test", nil)}
@@ -71,11 +70,8 @@ func (s *safeBuilder) String() string {
 	return s.b.String()
 }
 
-// A command line with a word too many is refused: "visitor system" followed
-// by anything but the root job's own "watch" must not run the root job, and
-// "visitor version" followed by a word is not a question about the build.
-// An unknown word is refused, and so are the service and the certificate
-// order started as root; the build and the root job answer anyone.
+// A word too many, an unknown word, and the service or acme as root are
+// refused; "system watch" is the one two-word line.
 func TestCommandLine(t *testing.T) {
 	t.Parallel()
 	refused := "refused"
@@ -101,7 +97,7 @@ func TestCommandLine(t *testing.T) {
 	}
 }
 
-// serving is the whole service, started as run in a test, on its socket.
+// serving is the whole service, started by a test, on its socket.
 type serving struct {
 	t      *testing.T
 	logs   *safeBuilder
@@ -110,8 +106,7 @@ type serving struct {
 	done   chan error
 }
 
-// serve starts the whole service with the given wiring and settings file,
-// and returns once it serves. The test fails if run returns before that.
+// serve starts the service and returns once it serves.
 func serve(t *testing.T, p wiring, values map[string]string) *serving {
 	t.Helper()
 	s := &serving{t: t, logs: &safeBuilder{}, done: make(chan error, 1)}
@@ -137,8 +132,7 @@ func serve(t *testing.T, p wiring, values map[string]string) *serving {
 	return nil
 }
 
-// stop shuts the service down and returns what it logged. The test fails
-// if run returns an error.
+// stop shuts the service down and returns what it logged.
 func (s *serving) stop() string {
 	s.t.Helper()
 	s.cancel()
@@ -148,7 +142,6 @@ func (s *serving) stop() string {
 	return s.logs.String()
 }
 
-// status returns what the health route reports.
 func (s *serving) status() web.Status {
 	s.t.Helper()
 	response, err := s.client.Get("http://visitor/healthz")
@@ -163,10 +156,9 @@ func (s *serving) status() web.Status {
 	return status
 }
 
-// raised waits until the health route lists every one of the alerts, which
-// the scheduler's first run of the jobs may still have to raise, and
-// returns the alerts it lists then. The test fails if that takes longer
-// than 10 seconds: the next run of the jobs is a minute later.
+// raised waits until the health route lists all codes, which the jobs'
+// first run may still have to raise, and returns the alerts listed then. It
+// gives up after 10 seconds, as the next run is a minute later.
 func (s *serving) raised(codes ...string) []string {
 	s.t.Helper()
 	var alerts []string
@@ -181,14 +173,12 @@ func (s *serving) raised(codes ...string) []string {
 	return nil
 }
 
-// The whole service, started as main starts it, on a socket in a temporary
-// folder: it serves, reports the update's result, and shuts down cleanly.
 func TestRun(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	p := wired(dir)
 	p.answers = filepath.Join(dir, "update")
-	// A socket left by a run that did not shut down cleanly is no obstacle.
+	// A socket left by an unclean shutdown is no obstacle.
 	if err := os.WriteFile(p.socket, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -243,8 +233,7 @@ func TestRun(t *testing.T) {
 		return 0, ""
 	}
 
-	// A fresh install has one account, and reports that its password is the
-	// default until the account sets its own.
+	// A fresh install's one account has the default password.
 	var status web.Status
 	var code int
 	for range 100 {
@@ -279,7 +268,6 @@ func TestRun(t *testing.T) {
 	if code, _ := get("/admin/visits"); code != http.StatusSeeOther {
 		t.Errorf("GET /admin/visits without a session: status %d, want 303", code)
 	}
-	// The stylesheets and the uploaded files have their own routes.
 	if code, body := get("/look/" + status.Look + "/kiosk.css"); code != 200 || !strings.HasPrefix(body, ":root{") {
 		t.Errorf("GET /look/%s/kiosk.css: status %d, a body of %d bytes; want 200 and a stylesheet that starts with the theme's rules, \":root{\"", status.Look, code, len(body))
 	}
@@ -304,26 +292,21 @@ func TestRun(t *testing.T) {
 			t.Errorf("the log does not contain %s: %s", want, logs)
 		}
 	}
-	// Work that found nothing to do is not logged: no NDA text to add to the
-	// chain at startup, and nothing for the jobs to close, remove or purge.
-	// Neither is a fallback that the start did not need: the tuning, the
-	// sites' time zones and the stored logo were all used as they are.
+	// Neither work that found nothing to do nor an unneeded fallback is
+	// logged.
 	for _, unwanted := range []string{"the published NDA texts were added to the chain", "visits closed at midnight", "expected guests removed after their date", "visitor details purged",
 		"the stored database tuning could not be loaded", "stored time zone could not be loaded", "a stored logo or background was not loaded"} {
 		if strings.Contains(logs.String(), unwanted) {
 			t.Errorf("the log of a fresh install contains %q: %s", unwanted, logs)
 		}
 	}
-	// A clean shutdown leaves no write-ahead log behind to be replayed.
 	if info, err := os.Stat(filepath.Join(dir, "visitor.db-wal")); err == nil && info.Size() != 0 {
 		t.Errorf("visitor.db-wal is %d bytes after a clean shutdown, want 0", info.Size())
 	}
 }
 
-// A second service started on the same data directory, as two overlapping
-// restarts can start one, waits while the first runs: it neither takes the
-// socket nor opens the database. It starts when the first ends, and one
-// that is stopped while it waits ends cleanly without having started.
+// A second service on the same data directory, as overlapping restarts can
+// start, touches neither socket nor database until the first ends.
 func TestRunWaitsWhileAnotherInstanceRuns(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -375,7 +358,6 @@ func TestRunWaitsWhileAnotherInstanceRuns(t *testing.T) {
 	}
 	second := start()
 	until(second, "the second service", waits)
-	// One that is stopped while it waits leaves the first undisturbed.
 	third := start()
 	until(third, "the third service", waits)
 	stop(third, "the third service")
@@ -398,9 +380,8 @@ func TestRunWaitsWhileAnotherInstanceRuns(t *testing.T) {
 	stop(second, "the second service")
 }
 
-// The settings file only seeds the settings: a value in it that cannot be
-// accepted is logged and does not prevent startup, and it never overwrites
-// a setting saved by an Administrator.
+// The settings file only seeds: a rejected value is logged without
+// preventing startup, and a saved setting is never overwritten.
 func TestRunSeedsSettingsFromFileWithoutOverwriting(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -445,7 +426,6 @@ func TestRunSeedsSettingsFromFileWithoutOverwriting(t *testing.T) {
 		return len(sites), values
 	}
 
-	// No settings file at all: the service serves with nothing set.
 	if logs := start(nil); strings.Contains(logs, "settings file") {
 		t.Errorf("the log of a startup without a settings file mentions \"settings file\": %s", logs)
 	}
@@ -453,8 +433,6 @@ func TestRunSeedsSettingsFromFileWithoutOverwriting(t *testing.T) {
 		t.Errorf("a startup without a settings file stored %d sites and the settings %v, want none", sites, values)
 	}
 
-	// A file with one invalid value: the others are accepted, and the log
-	// names the invalid one.
 	wrong := map[string]string{}
 	for key, value := range seed {
 		wrong[key] = value
@@ -468,16 +446,15 @@ func TestRunSeedsSettingsFromFileWithoutOverwriting(t *testing.T) {
 		t.Errorf("imported from a settings file with an invalid VISITOR_BASE_URL: %d sites and the settings %v; want 2 sites, retention_days 365 and no address", sites, values)
 	}
 
-	// Saved settings stay: another file changes only the address, which was
-	// not set.
+	// Another file sets only the address, which was not set.
 	start(map[string]string{"VISITOR_BASE_URL": "https://visitor.example.com", "VISITOR_SITES": "LAX=America/Los_Angeles", "VISITOR_RETENTION_DAYS": "30"})
 	if sites, values := stored(); sites != 2 || values["retention_days"] != "365" || values["address"] != "https://visitor.example.com" {
 		t.Errorf("after a startup with a second settings file: %d sites and the settings %v; want 2 sites, retention_days 365 and the address https://visitor.example.com", sites, values)
 	}
 
-	// A retention period that an Administrator cleared does not come back at
-	// the next startup, which every release causes: otherwise the purge
-	// would run within the minute.
+	// A cleared retention period does not come back at the next startup
+	// (every release causes one); otherwise the purge would run within the
+	// minute.
 	db, err := store.Open(t.Context(), filepath.Join(dir, "visitor.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -495,9 +472,8 @@ func TestRunSeedsSettingsFromFileWithoutOverwriting(t *testing.T) {
 	}
 }
 
-// A restore or a reset that an Administrator staged is put in place at the
-// next startup, before anything is served, and the log names the
-// Administrator and both chain heads.
+// A staged reset is applied before anything is served, and the log names
+// the Administrator and both chain heads.
 func TestRunAppliesStagedResetAtStartup(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -510,7 +486,7 @@ func TestRunAppliesStagedResetAtStartup(t *testing.T) {
 	if _, err := db.PublishNDA(ctx, "Keep it confidential.", "admin@example.com", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	// The record being replaced holds one event: the NDA text's publication.
+	// The replaced record holds one event: the NDA text's publication.
 	old, err := db.Head(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -552,8 +528,8 @@ func TestRunAppliesStagedResetAtStartup(t *testing.T) {
 			t.Errorf("the log does not contain %s:\n%s", want, logs)
 		}
 	}
-	// The replaced database is kept next to the new one, and the backups
-	// have their two folders, accessible only to the service.
+	// The replaced database is kept, and the backups' two folders are
+	// private to the service.
 	for name, mode := range map[string]os.FileMode{"before-reset.db": 0, "backup": 0o700, "snapshots": 0o700} {
 		info, err := os.Stat(filepath.Join(dir, name))
 		if err != nil {
@@ -570,17 +546,14 @@ func TestRunAppliesStagedResetAtStartup(t *testing.T) {
 	}
 }
 
-// served starts the whole service with the given wiring, waits until it
-// serves, shuts it down, and returns what it logged.
+// served starts the service, stops it once it serves, and returns its log.
 func served(t *testing.T, p wiring, values map[string]string) string {
 	t.Helper()
 	return serve(t, p, values).stop()
 }
 
-// A start that stopped after it moved a staged database into place, and
-// before its log line, left the replacement unreported. The next start
-// reports it, with the Administrator and both chain heads, and the start
-// after that does not report it again.
+// A start interrupted between moving a staged database into place and
+// logging it leaves the report to the next start, and only to that one.
 func TestRunReportsReplacementOfInterruptedStart(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -604,8 +577,8 @@ func TestRunReportsReplacementOfInterruptedStart(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	// The interrupted start: it replaced the database, and stopped before it
-	// removed the note and before it logged anything.
+	// The interrupted start replaced the database but neither removed the
+	// note nor logged.
 	note, err := os.ReadFile(filepath.Join(dir, "pending.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -632,11 +605,8 @@ func TestRunReportsReplacementOfInterruptedStart(t *testing.T) {
 	}
 }
 
-// Three things an installation stored can be unusable at a start, and each
-// is replaced by a fallback so that the lobby keeps working: the database
-// tuning by the defaults, a site's time zone by UTC, and a second file of a
-// media slot by nothing. Each changes what the service does, so each gets a
-// log line that says what was replaced and why.
+// Each unusable stored value falls back (tuning to the defaults, a time
+// zone to UTC, a media slot's second file to nothing) with a log line.
 func TestRunLogsFallbacksForStoredValuesItCannotUse(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -675,8 +645,7 @@ func TestRunLogsFallbacksForStoredValuesItCannotUse(t *testing.T) {
 	}
 }
 
-// A record that cannot be read to the end does not prevent startup: the
-// service serves and reports that the record failed verification.
+// A record that cannot be read to the end does not prevent startup.
 func TestRunStartsWithUnreadableRecord(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -713,8 +682,7 @@ func TestRunStartsWithUnreadableRecord(t *testing.T) {
 	}
 }
 
-// stored writes files into the data directory, each under its path there,
-// with the folders they are in.
+// stored writes files, by slash path, into the data directory.
 func stored(t *testing.T, dir string, files map[string]string) {
 	t.Helper()
 	for name, body := range files {
@@ -728,14 +696,13 @@ func stored(t *testing.T, dir string, files map[string]string) {
 	}
 }
 
-// A part that cannot start stops the start with its error before anything
-// is served, so that the supervisor starts the service again and the log
-// says why.
+// A part that cannot start ends the run with its error before anything is
+// served, so that the supervisor restarts the service.
 func TestRunStopsWhenAPartCannotStart(t *testing.T) {
 	t.Parallel()
 	broken := errors.New("the disk is gone")
-	// taken puts a file where a part keeps its folder. full puts a folder
-	// that is not empty where the start removes a file.
+	// taken puts a file where a part keeps its folder; full puts a non-empty
+	// folder where the start removes a file.
 	taken := func(name string) func(*testing.T, *wiring) {
 		return func(t *testing.T, p *wiring) { stored(t, p.data, map[string]string{name: ""}) }
 	}
@@ -775,12 +742,10 @@ func TestRunStopsWhenAPartCannotStart(t *testing.T) {
 	}
 }
 
-// Stored settings that cannot be read leave their part off without
-// preventing the start. Each is logged, and each raises the alert of what
-// it turned off: email, log forwarding and the SharePoint visitor log, which
-// the scheduler's first run of the jobs raises, and the backup, which the
-// start raises before anything is served, so that a scheduler that a slow
-// job holds up does not hide it.
+// Unreadable stored settings leave their part off without preventing the
+// start, each logged and alerted. The jobs raise the email, syslog and
+// SharePoint alerts; the start raises the backup alert before serving, so a
+// slow job cannot hide it.
 func TestRunReportsSettingsItCannotRead(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -788,8 +753,7 @@ func TestRunReportsSettingsItCannotRead(t *testing.T) {
 	open, faults := storetest.Faulty(t, store.OpenWith)
 	p.open = open
 	stored(t, dir, map[string]string{"m365/settings.json": "{", "auth/settings.json": "{", "mail/settings.json": "{", "audit/settings.json": "{", "backup/settings.json": "{"})
-	// The first job that reads the database waits until the first request
-	// is answered.
+	// Hold the first database job until the first request is answered.
 	held := make(chan struct{})
 	release := sync.OnceFunc(func() { close(held) })
 	t.Cleanup(release)
@@ -814,15 +778,12 @@ func TestRunReportsSettingsItCannotRead(t *testing.T) {
 	}
 }
 
-// The keys under which the notifications and log forwarding store their
-// state in the database: email's position in the record, and since when
-// the collector has been unreachable.
+// The database keys of email's position in the record and of since when
+// the syslog collector has been unreachable.
 const mailState, syslogState = "notify_mail", "audit_syslog"
 
-// A destination that was failing when the service stopped is reported again
-// by the next start, until it works: email and log forwarding here. A
-// restore or a reset clears what the replaced database had stored, so that
-// a failure the database brought with it is not taken for a current one.
+// A destination failing at shutdown is reported again by the next start,
+// unless a restore or reset replaced the database that stored the failure.
 func TestRunResumesOutagesUnlessReplaced(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -847,7 +808,7 @@ func TestRunResumesOutagesUnlessReplaced(t *testing.T) {
 	running.raised(web.MailFailed, web.SyslogFailed)
 	running.stop()
 
-	// The reset carries the settings, and the stored outages with them.
+	// The reset carries the settings and the stored outages with them.
 	if db, err = store.Open(ctx, path); err != nil {
 		t.Fatal(err)
 	}
@@ -868,9 +829,8 @@ func TestRunResumesOutagesUnlessReplaced(t *testing.T) {
 	}
 }
 
-// A record from before the chain covered the NDA texts gets a publish event
-// for each text at the start, which the log reports once, and the record
-// then passes verification.
+// A record whose chain lacks the NDA texts gets a publish event for each at
+// one start, and then passes verification.
 func TestRunChainsNDATextsOfAnOlderRecord(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -903,10 +863,9 @@ func TestRunChainsNDATextsOfAnOlderRecord(t *testing.T) {
 	}
 }
 
-// A staged replacement that cannot be applied is discarded, and the lobby
-// continues with its database. A reset staged over a database that cannot
-// be read is applied, and the start says that the new record does not name
-// the head of the one it replaced.
+// A staged replacement that cannot be applied is discarded. A reset over an
+// unreadable database is applied, and the log says the new record cannot
+// name the old head.
 func TestRunReportsFailedReplacements(t *testing.T) {
 	t.Parallel()
 	t.Run("unused", func(t *testing.T) {
@@ -950,8 +909,6 @@ func TestRunReportsFailedReplacements(t *testing.T) {
 	})
 }
 
-// The delivery loop of the notifications starts again after a panic, which
-// it logs, and ends when its context is done.
 func TestFollowStartsAgainAfterAPanic(t *testing.T) {
 	t.Parallel()
 	logs := &safeBuilder{}
@@ -980,8 +937,6 @@ func TestFollowStartsAgainAfterAPanic(t *testing.T) {
 	}
 }
 
-// The first account is created once, for a database with no user, and a
-// file that root creates in the data directory resets it.
 func TestFirstUserCreatesAndResetsDefaultAccount(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -1015,8 +970,7 @@ func TestFirstUserCreatesAndResetsDefaultAccount(t *testing.T) {
 	if !first.Administrator() || !first.MustChange || !passwords.Check(first.Password, auth.DefaultPassword) {
 		t.Fatalf("the default account after the first startup: %+v; want an Administrator with the default password who must change it", first)
 	}
-	// The account sets a password and a second factor; the reset below
-	// removes both.
+	// The reset below must remove this password and second factor.
 	own, _ := passwords.Hash("a password of its own")
 	if err := db.SetUserPassword(ctx, first.ID, own, false, ""); err != nil {
 		t.Fatal(err)
@@ -1044,14 +998,12 @@ func TestFirstUserCreatesAndResetsDefaultAccount(t *testing.T) {
 	if !strings.Contains(logs.String(), "reset to its default password") {
 		t.Errorf("the log does not contain \"reset to its default password\": %s", logs)
 	}
-	// The reset happens once, not at every later startup.
 	if err := db.SetUserPassword(ctx, first.ID, own, false, ""); err != nil {
 		t.Fatal(err)
 	}
 	if again := start(); again.Password != own {
 		t.Error("the account was reset a second time, at a startup without the reset file")
 	}
-	// A database whose users cannot be read stops the startup.
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -1060,9 +1012,8 @@ func TestFirstUserCreatesAndResetsDefaultAccount(t *testing.T) {
 	}
 }
 
-// scheduled holds the scheduler's jobs, wired as run wires them, over a
-// database in a temporary folder. A test runs one job at a time, at a time
-// of its choosing.
+// scheduled holds the scheduler's jobs, wired as run wires them, for a test
+// to run one at a time at a time of its choosing.
 type scheduled struct {
 	t       *testing.T
 	answers string // the folder of the update run's result
@@ -1072,14 +1023,12 @@ type scheduled struct {
 	backups *backup.Service
 	logs    *safeBuilder
 	jobs    []sched.Job
-	// snapshot and directory are the errors that the next backup and the
-	// next read of the directories end with. reads counts those reads, and
-	// found is what the next one reports.
+	// snapshot and directory are the errors the next backup and directory
+	// read end with; reads counts the reads, and found is what they report.
 	snapshot, directory error
 	reads               int
 	found               admin.Directory
-	// held, if set, is called by each backup before it writes its
-	// snapshot.
+	// held, if set, is called by each backup before its snapshot.
 	held func()
 }
 
@@ -1128,14 +1077,12 @@ func newScheduled(t *testing.T) *scheduled {
 		s.reads++
 		return s.found, s.directory
 	}
-	// The jobs that belong to the notifications, to log forwarding and to
-	// the SharePoint visitor log are those services' own methods, and no
-	// test here runs them, so the jobs are made without the two services.
+	// No test here runs the notify and audit services' jobs, so they are nil.
 	s.jobs = jobs(slog.New(slog.NewJSONHandler(s.logs, nil)), s.live, s.db, s.backups, s.alerts, desk, registration, read, nil, nil)
 	return s
 }
 
-// run runs the job with the given name once, as the scheduler would at now.
+// run runs the named job once, as the scheduler would at now.
 func (s *scheduled) run(name string, now time.Time) error {
 	s.t.Helper()
 	for _, job := range s.jobs {
@@ -1151,17 +1098,15 @@ func (s *scheduled) raised(code string) bool {
 	return slices.Contains(s.alerts.List(), code)
 }
 
-// The jobs that close visits at midnight, remove expected guests whose date
-// has passed, and purge details past the retention period each log what they
-// did, and nothing when there was nothing to do. Without a retention period,
-// nothing is purged.
+// The close, expire and purge jobs log what they did and nothing when idle.
+// Without a retention period, nothing is purged.
 func TestJobsCloseExpireAndPurgeWhatIsDue(t *testing.T) {
 	t.Parallel()
 	s := newScheduled(t)
 	ctx := t.Context()
 	const closing, expiring, purging = "close the visits still open at midnight", "remove the expected guests whose date has passed", "purge the details past the retention period"
 	// Noon in New York. Two days earlier a guest checked in and never
-	// checked out, and a guest who was expected that day did not come.
+	// checked out, and an expected guest did not come.
 	now := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
 	then := now.Add(-48 * time.Hour)
 	if err := s.live.SaveSite(ctx, "NYC", "", "America/New_York", ""); err != nil {
@@ -1191,8 +1136,7 @@ func TestJobsCloseExpireAndPurgeWhatIsDue(t *testing.T) {
 		return visits[0]
 	}
 
-	// Each job runs twice. Its second run finds nothing to do and logs
-	// nothing.
+	// Each job runs twice; the second run finds nothing to do.
 	for _, job := range []string{closing, expiring, purging, closing, expiring, purging} {
 		if err := s.run(job, now); err != nil {
 			t.Fatalf("the job %q: %v", job, err)
@@ -1207,7 +1151,6 @@ func TestJobsCloseExpireAndPurgeWhatIsDue(t *testing.T) {
 	if guests, err := s.db.ExpectedGuests(ctx, nil); err != nil || len(guests) != 0 {
 		t.Errorf("the expected guests after the job that removes them: %+v, error %v, want none", guests, err)
 	}
-	// No retention period is set, so the purge job left the details alone.
 	if v := stored(); v.State != store.StateClosedBySystem || v.Purged || v.Detail.Name != "Jane Doe" || strings.Contains(logs, "visitor details purged") {
 		t.Errorf("the visit after the jobs ran without a retention period: %+v; want it closed by the system, with its details, and no purge in the log: %s", v, logs)
 	}
@@ -1229,16 +1172,14 @@ func TestJobsCloseExpireAndPurgeWhatIsDue(t *testing.T) {
 	}
 }
 
-// Each alert follows what its job finds at every run: the job raises it,
-// and clears it again when the reason is gone. A job that could not do its
-// work returns the error, which the scheduler logs.
+// Each alert follows what its job finds at every run, raised and cleared. A
+// job that could not do its work returns the error.
 func TestJobsRaiseAndClearAlerts(t *testing.T) {
 	t.Parallel()
 	s := newScheduled(t)
 	now := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
 
-	// No Microsoft 365 certificate is stored, so an alert that an earlier
-	// state raised is cleared.
+	// No Microsoft 365 certificate is stored, so a stale alert is cleared.
 	const expiring = "check whether the Microsoft 365 certificate is about to expire"
 	s.alerts.Set(web.M365CertificateExpiring, true)
 	if err := s.run(expiring, now); err != nil || s.raised(web.M365CertificateExpiring) {
@@ -1253,8 +1194,8 @@ func TestJobsRaiseAndClearAlerts(t *testing.T) {
 		failed bool
 	}{
 		{web.UpdateFailed + "\n", true},
-		// A release before 0.24 wrote this word for the alert the root job
-		// raises now.
+		// The update notes may still hold this code; only the root job's
+		// report raises it.
 		{web.CertificateExpiring + "\n", false},
 		{web.UpdateFailed + "\n" + web.CertificateExpiring + "\n", true},
 		{"", false},
@@ -1267,8 +1208,7 @@ func TestJobsRaiseAndClearAlerts(t *testing.T) {
 				outcome, test.text, err, s.alerts.List(), web.UpdateFailed, test.failed, web.CertificateExpiring)
 		}
 	}
-	// Notes that cannot be read mean that the update was not healthy. Here
-	// the notes' name belongs to a folder.
+	// Unreadable notes (here a folder) count as a failed update.
 	if err := errors.Join(os.Remove(notes), os.Mkdir(notes, 0o755)); err != nil {
 		t.Fatal(err)
 	}
@@ -1276,9 +1216,9 @@ func TestJobsRaiseAndClearAlerts(t *testing.T) {
 		t.Errorf("the job %q with notes that cannot be read: error %v, the alerts %v; want an error and the alert %s", outcome, err, s.alerts.List(), web.UpdateFailed)
 	}
 
-	// The root job reports a certificate near its expiry, a failed proof of
-	// what the web server serves, and certificate orders from Let's Encrypt
-	// that have failed for a day or whose certificate was not installed.
+	// The root job reports a certificate near expiry, a failed check of what
+	// the web server serves, and ACME orders failing for a day or whose
+	// certificate was not installed.
 	const report = "read the system service's report on the web server"
 	status := filepath.Join(s.answers, system.StatusFile)
 	for _, test := range []struct {
@@ -1302,8 +1242,7 @@ func TestJobsRaiseAndClearAlerts(t *testing.T) {
 		}
 	}
 
-	// The backup alert follows the last backup. A failed backup is tried
-	// again after an hour.
+	// A failed backup is tried again after an hour.
 	const backing = "back up the database when it is due"
 	if err := s.run(backing, now); err != nil || s.raised(web.BackupFailed) {
 		t.Errorf("the job %q without a backup schedule: error %v, the alerts %v; want no error and no alert %s", backing, err, s.alerts.List(), web.BackupFailed)
@@ -1319,9 +1258,7 @@ func TestJobsRaiseAndClearAlerts(t *testing.T) {
 	if err := s.run(backing, now.Add(time.Hour)); err != nil || s.raised(web.BackupFailed) || !s.backups.Last().OK {
 		t.Errorf("the job %q an hour later, with a backup that works: error %v, the alerts %v, the last backup %+v; want no error, no alert %s and a backup that succeeded", backing, err, s.alerts.List(), s.backups.Last(), web.BackupFailed)
 	}
-	// A backup that is due while another one runs counts as that one: the
-	// job reports no error, and the alert follows the last backup that
-	// ended.
+	// A backup due while another runs counts as that one, without error.
 	started, release := make(chan struct{}), make(chan struct{})
 	s.held = func() {
 		close(started)
@@ -1339,7 +1276,6 @@ func TestJobsRaiseAndClearAlerts(t *testing.T) {
 	}
 	s.held = nil
 
-	// A job that cannot read the database returns the error.
 	const password = "check whether an Administrator still has a temporary password"
 	if err := s.run(password, now); err != nil || s.raised(web.DefaultPassword) {
 		t.Errorf("the job %q with no account: error %v, the alerts %v; want no error and no alert %s", password, err, s.alerts.List(), web.DefaultPassword)
@@ -1352,8 +1288,7 @@ func TestJobsRaiseAndClearAlerts(t *testing.T) {
 	}
 }
 
-// The chain head is logged once a day, and the directories are read once a
-// day, or an hour after a read that failed.
+// The directories are read again a day later, or an hour after a failure.
 func TestJobsLogChainHeadAndReadDirectoriesOnceADay(t *testing.T) {
 	t.Parallel()
 	s := newScheduled(t)
@@ -1388,9 +1323,8 @@ func TestJobsLogChainHeadAndReadDirectoriesOnceADay(t *testing.T) {
 			t.Errorf("the job %q run %v after its first run: error %v, %d reads of the directories so far; want the error %v and %d reads", reading, step.after, err, s.reads, step.fails, step.reads)
 		}
 	}
-	// A sync that linked or unlinked accounts says so in the log, because
-	// those accounts lost sessions. A sync that changed neither logs
-	// nothing.
+	// Only a sync that linked or unlinked accounts (which lose sessions)
+	// logs.
 	if strings.Contains(s.logs.String(), `"msg":"directory sync"`) {
 		t.Errorf("the log after syncs that linked and unlinked nobody contains a directory sync line: %s", s.logs)
 	}
@@ -1402,8 +1336,7 @@ func TestJobsLogChainHeadAndReadDirectoriesOnceADay(t *testing.T) {
 		}
 	}
 
-	// A chain head that cannot be read is an error, not a log line, and is
-	// read again at the next run.
+	// An unreadable chain head is an error, retried at the next run.
 	if err := s.db.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -1414,9 +1347,8 @@ func TestJobsLogChainHeadAndReadDirectoriesOnceADay(t *testing.T) {
 	}
 }
 
-// A daily sync that is due while an Administrator's sync is in progress
-// counts as that sync: the job reports no error and reads the directories
-// again a day later, not an hour later as after a failure.
+// A daily sync due during an Administrator's sync counts as that sync: no
+// error, and the next read is a day later, not an hour.
 func TestJobsCountASyncInProgressAsTheDailySync(t *testing.T) {
 	t.Parallel()
 	s := newScheduled(t)

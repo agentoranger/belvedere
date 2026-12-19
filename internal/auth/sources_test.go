@@ -33,9 +33,8 @@ const (
 	entraHosts  = "7e57ab1e-0000-4000-8000-00000000000b"
 )
 
-// sourcesIn creates the sources for a data directory, with a Microsoft 365
-// app registration that has a tenant and a certificate, or with one in
-// which nothing was entered.
+// sourcesIn creates the sources for a data directory, with a complete or an
+// empty Microsoft 365 registration.
 func sourcesIn(t *testing.T, dir string, registered bool) *Sources {
 	t.Helper()
 	root, err := os.OpenRoot(dir)
@@ -71,9 +70,8 @@ func TestSourcesStartOffAndPersistSavedSettings(t *testing.T) {
 		t.Errorf("EntraMembers without an app registration: error %v, want ErrOff", err)
 	}
 
-	// A source that is off may be partly filled in, and the entered values
-	// are tidied: surrounding spaces are trimmed, and object IDs are
-	// lowercased, as Microsoft returns them.
+	// A source that is off may be partial; values are trimmed and object
+	// IDs lowercased.
 	typed := map[string]string{"NYC": " CN=Staff,DC=example,DC=com ", "STL": "  "}
 	objects := map[string]string{"NYC": " " + strings.ToUpper(entraHosts) + " ", "STL": ""}
 	half := Settings{
@@ -86,8 +84,6 @@ func TestSourcesStartOffAndPersistSavedSettings(t *testing.T) {
 	if got := s.Settings(); got.OIDC.AdminGroup != entraAdmins || got.OIDC.HostGroup != "the hosts" || got.LDAP.Host != "dc1.example.com" || got.LDAP.Secondary != "dc2.example.com" || got.LDAP.Port != PortLDAP {
 		t.Errorf("the saved settings were not normalized: %+v; want trimmed values, lowercase groups and the plain LDAP port", got)
 	}
-	// A site without a group gets no entry, and the maps passed in are not
-	// modified.
 	if got := s.Settings().LDAP.Suggest; len(got) != 1 || got["NYC"] != "CN=Staff,DC=example,DC=com" || len(typed) != 2 {
 		t.Errorf("saved Active Directory suggestion groups by site: %v, want only NYC, trimmed; the caller's map: %v, want it unchanged", got, typed)
 	}
@@ -95,8 +91,7 @@ func TestSourcesStartOffAndPersistSavedSettings(t *testing.T) {
 		t.Errorf("saved Entra ID suggestion groups by site: %v, want only NYC, trimmed and lowercase; the caller's map: %v, want it unchanged", got, objects)
 	}
 
-	// When Entra ID is on, its settings must be complete: the groups must be
-	// object IDs, and the two groups must differ.
+	// Entra ID on needs distinct object IDs for its groups.
 	on := Settings{
 		OIDC: OIDC{On: true, AdminGroup: entraAdmins, HostGroup: entraHosts, Suggest: map[string]string{"NYC": entraHosts}},
 		LDAP: LDAP{Suggest: map[string]string{"NYC": "CN=Staff,DC=example,DC=com"}},
@@ -115,7 +110,6 @@ func TestSourcesStartOffAndPersistSavedSettings(t *testing.T) {
 			t.Errorf("Save of invalid Entra ID settings: want a problem containing %q, got %v", want, err)
 		}
 	}
-	// It also requires an app registration.
 	var problem web.Problem
 	if err := s.Save(on, ""); !errors.As(err, &problem) || !strings.Contains(string(problem), "the Microsoft 365 page") || s.Settings().OIDC.On {
 		t.Errorf("Save with Entra ID on and no app registration: error %v; want a problem that names \"the Microsoft 365 page\", and Entra ID still off", err)
@@ -124,7 +118,7 @@ func TestSourcesStartOffAndPersistSavedSettings(t *testing.T) {
 	if err := s.Save(on, ""); err != nil || !s.Registered() {
 		t.Fatalf("Save with Entra ID on and an app registration: error %v, Registered %v; want no error and Registered true", err, s.Registered())
 	}
-	// The Hosts group is optional. Without it, no Entra ID user is a Host.
+	// The Hosts group is optional.
 	alone := on
 	alone.OIDC.HostGroup = ""
 	if err := s.Save(alone, ""); err != nil {
@@ -141,8 +135,6 @@ func TestSourcesStartOffAndPersistSavedSettings(t *testing.T) {
 	if again := sourcesIn(t, dir, true); !reflect.DeepEqual(again.Settings(), s.Settings()) || again.Fault() != nil {
 		t.Errorf("settings loaded at the next startup: %+v, fault %v; want the saved settings and no fault", again.Settings(), again.Fault())
 	}
-	// A startup without the registration keeps the stored settings, and
-	// Entra ID is off until the registration is back.
 	without := sourcesIn(t, dir, false)
 	if _, err := without.AuthCodeURL(t.Context(), NewLogin()); !without.Settings().OIDC.On || without.Fault() != nil || !errors.Is(err, ErrOff) {
 		t.Errorf("startup without the app registration: settings %+v, fault %v, AuthCodeURL error %v; want Entra ID still on in the settings, no fault and ErrOff", without.Settings(), without.Fault(), err)
@@ -151,9 +143,8 @@ func TestSourcesStartOffAndPersistSavedSettings(t *testing.T) {
 
 func TestInvalidStoredSettingsTurnSourcesOffAtStartup(t *testing.T) {
 	t.Parallel()
-	// The last file has everything that Active Directory requires, and the
-	// read-only account's password is stored, but one group is named by a
-	// space.
+	// The last file is complete for Active Directory, with the password
+	// stored, except one group that is a space.
 	for name, damaged := range map[string]string{
 		"file is not JSON":                                 "{not json",
 		"group is not an object ID":                        `{"oidc":{"on":true,"admin_group":"Kiosk Admins"}}`,
@@ -173,20 +164,16 @@ func TestInvalidStoredSettingsTurnSourcesOffAtStartup(t *testing.T) {
 		if again.Fault() == nil || again.Settings().OIDC.On || again.Settings().LDAP.On {
 			t.Errorf("%s: fault %v, settings %+v; want a fault and both sources off", name, again.Fault(), again.Settings())
 		}
-		// A save that is rejected changes nothing, so the fault stands.
 		if err := again.Save(Settings{OIDC: OIDC{On: true, AdminGroup: "Kiosk Admins"}}, ""); err == nil || again.Fault() == nil {
 			t.Errorf("%s: a rejected save after the startup: error %v, fault %v; want an error and the fault still reported", name, err, again.Fault())
 		}
-		// Saving the page again turns the source back on, and the settings
-		// in use are the saved ones: the fault is over.
 		if err := again.Save(on, ""); err != nil || !again.Settings().OIDC.On || again.Fault() != nil {
 			t.Errorf("%s: saving the settings again: error %v, fault %v; want Entra ID on and no fault", name, err, again.Fault())
 		}
 	}
 }
 
-// A stored file of which one value cannot be read is not used at all: the
-// values that could be read do not stay in the settings.
+// A stored file with one unreadable value is not used at all.
 func TestDamagedStoredSettingsLeaveTheDefaults(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -204,8 +191,6 @@ func TestDamagedStoredSettingsLeaveTheDefaults(t *testing.T) {
 	}
 }
 
-// New fails if the data directory or the registration is missing, rather
-// than leave the service to fail at its first use of it.
 func TestNewRejectsMissingOption(t *testing.T) {
 	t.Parallel()
 	root, err := os.OpenRoot(t.TempDir())
@@ -229,9 +214,8 @@ func TestNewRejectsMissingOption(t *testing.T) {
 	}
 }
 
-// The stored settings of an earlier version name an issuer, a client secret
-// and two app roles, and no group. Entra ID stays off until its groups are
-// set, Active Directory keeps working, and the client secret is deleted.
+// An earlier version's settings name an issuer, client secret and app roles
+// but no group; Active Directory keeps working.
 func TestLegacyEntraIDSettingsStayOffAndSecretIsDeleted(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -261,8 +245,7 @@ func TestLegacyEntraIDSettingsStayOffAndSecretIsDeleted(t *testing.T) {
 	}
 }
 
-// The directory of the tests: the base that people are searched under, the
-// read-only account with its password, and the two groups.
+// The test directory: search base, read-only account and password, groups.
 const (
 	dirBase   = "DC=lab,DC=test"
 	dirReader = "CN=svc-visitor,OU=Service," + dirBase
@@ -274,9 +257,8 @@ const (
 // always allows every sign-in attempt.
 func always(string) bool { return true }
 
-// directoryIn returns sources with Active Directory on, for a stand-in
-// directory that listens on a port of 127.0.0.1 and, if secondary is not
-// empty, on the same port of a second address.
+// directoryIn returns sources with Active Directory on, for a stand-in on a
+// port of 127.0.0.1 and, if secondary is set, the same port there.
 func directoryIn(t *testing.T, port int, authority, secondary string) *Sources {
 	t.Helper()
 	s := sourcesIn(t, t.TempDir(), false)
@@ -290,8 +272,6 @@ func directoryIn(t *testing.T, port int, authority, secondary string) *Sources {
 	return s
 }
 
-// Bytes whose length does not fit their own count of subauthorities are not
-// a security identifier.
 func TestSIDTextReadsBinaryIdentifier(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -313,9 +293,7 @@ func TestSIDTextReadsBinaryIdentifier(t *testing.T) {
 	}
 }
 
-// An empty name, an empty password and a name of more than 254 characters
-// are refused before anything is sent to the directory. A name of 254
-// characters is looked up like any other.
+// A name of 254 characters is still looked up; 255 is refused unsent.
 func TestDirectoryRefusesEmptyAndOverlongInputUnsent(t *testing.T) {
 	t.Parallel()
 	longest := strings.Repeat("n", 254)
@@ -346,9 +324,7 @@ func TestDirectoryRefusesEmptyAndOverlongInputUnsent(t *testing.T) {
 	}
 }
 
-// A sign-in that is refused after the name matched one person still names
-// that person, so that the log says whose password was guessed. A name that
-// matched nobody names nobody.
+// The log must say whose password was guessed.
 func TestDirectoryNamesThePersonOfARefusedSignIn(t *testing.T) {
 	t.Parallel()
 	server, authority, err := ldaptest.Start(
@@ -381,8 +357,6 @@ func TestDirectoryNamesThePersonOfARefusedSignIn(t *testing.T) {
 	}
 }
 
-// A group of exactly MaxPeople members is read whole. With one member more,
-// it is not read at all.
 func TestMembersReadsGroupOfAtMostMaxPeople(t *testing.T) {
 	t.Parallel()
 	const staff = "CN=Staff,OU=Groups," + dirBase
@@ -407,9 +381,7 @@ func TestMembersReadsGroupOfAtMostMaxPeople(t *testing.T) {
 	}
 }
 
-// A directory that sends more than a connection reads is not available:
-// the search ends there, and nothing of it is used. Two members with a name
-// of 9 MiB each are more than the 16 MiB of a connection.
+// Two members with a 9 MiB name exceed a connection's 16 MiB.
 func TestMembersStopsReadingAtTheLimitOfAConnection(t *testing.T) {
 	t.Parallel()
 	const staff = "CN=Staff,OU=Groups," + dirBase
@@ -427,15 +399,12 @@ func TestMembersStopsReadingAtTheLimitOfAConnection(t *testing.T) {
 	if people, err := s.Members(t.Context(), staff); !errors.Is(err, ErrUnavailable) || people != nil {
 		t.Errorf("Members from a directory that sends 18 MiB: %d people, error %v; want none and ErrUnavailable", len(people), err)
 	}
-	// One such member is within the limit, and is read.
 	server.Set(entries[:3]...)
 	if people, err := s.Members(t.Context(), staff); err != nil || len(people) != 1 || len(people[0].Name) != len(long) {
 		t.Errorf("Members from a directory that sends 9 MiB: %d people, error %v; want the one member and no error", len(people), err)
 	}
 }
 
-// A distinguished name that names no entry returns ErrNoGroup, not an empty
-// list. A group may lie outside the Base DN.
 func TestMembersTellsAMissingGroupFromAnEmptyOne(t *testing.T) {
 	t.Parallel()
 	const (
@@ -461,16 +430,14 @@ func TestMembersTellsAMissingGroupFromAnEmptyOne(t *testing.T) {
 	if !errors.Is(err, ErrNoGroup) || errors.Is(err, ErrUnavailable) || people != nil {
 		t.Errorf("Members of a distinguished name that names nothing: %d people, error %v; want ErrNoGroup, which is not ErrUnavailable, and no list", len(people), err)
 	}
-	// A directory that does not answer is unavailable, whatever the group.
 	server.Close()
 	if _, err := s.Members(t.Context(), missing); !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrNoGroup) {
 		t.Errorf("Members while the directory is down: error %v, want ErrUnavailable and not ErrNoGroup", err)
 	}
 }
 
-// gate is a listener that can go out of service: while shut is set, it
-// closes every connection as soon as it accepts it. met counts the
-// connections it accepted.
+// gate is a listener that, while shut is set, closes each connection it
+// accepts. met counts accepted connections.
 type gate struct {
 	net.Listener
 	shut atomic.Bool
@@ -488,10 +455,8 @@ func (g *gate) Accept() (net.Conn, error) {
 	return conn, err
 }
 
-// A stored CA certificate that has expired fails a connection to the
-// directory with that reason, before the server is contacted. A directory
-// without a stored CA certificate is never contacted over TLS: the system's
-// CAs are not trusted for it.
+// An expired CA fails before the server is contacted, and without a stored
+// CA the system's CAs are never trusted.
 func TestDirectoryIsNotContactedWithoutAUsableCA(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -542,17 +507,15 @@ func TestDirectoryIsNotContactedWithoutAUsableCA(t *testing.T) {
 	}
 }
 
-// The end of the context ends a connection to a server that accepts it and
-// then says nothing, long before the timeout of an operation: over TLS in
-// the handshake, and without TLS in the bind.
+// Long before the operation timeout: over TLS in the handshake, without TLS
+// in the bind.
 func TestEndOfContextEndsConnectionToSilentServer(t *testing.T) {
 	t.Parallel()
 	_, authority, err := ldaptest.Authority("127.0.0.1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Nothing accepts or answers: the system completes each connection, and
-	// the client waits.
+	// The kernel completes each connection; nothing answers.
 	mute, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -586,8 +549,6 @@ func TestEndOfContextEndsConnectionToSilentServer(t *testing.T) {
 	}
 }
 
-// Of a directory's two servers, the one that responded last is tried first,
-// so that a server that is out of service does not delay every sign-in.
 func TestDirectoryTriesServerThatRespondedLastFirst(t *testing.T) {
 	t.Parallel()
 	certificate, authority, err := ldaptest.Authority("127.0.0.1", "127.0.0.2")
@@ -614,8 +575,7 @@ func TestDirectoryTriesServerThatRespondedLastFirst(t *testing.T) {
 	secondDoor, second := listen("127.0.0.2:" + strconv.Itoa(first.Port()))
 	s := directoryIn(t, first.Port(), authority, "127.0.0.2")
 
-	// A sign-in binds three times, all on the server that serves it: as the
-	// read-only account, as the person, and as the read-only account again.
+	// A sign-in binds three times on one server: reader, person, reader.
 	signIn := func(when string, wantFirst, wantSecond int) {
 		t.Helper()
 		if id, err := s.Directory(t.Context(), "ann", "ann's password", always); err != nil || !id.Administrator {
@@ -640,10 +600,9 @@ func TestDirectoryTriesServerThatRespondedLastFirst(t *testing.T) {
 // callback is the redirect URI registered in the test tenant.
 const callback = "https://visitor.example.com/admin/callback"
 
-// tenant starts the stand-in for Entra ID, behind wrap if it is not nil. It
-// returns the stand-in with its server, and the sources that sign in through
-// it with their registration, which holds the certificate uploaded to the
-// stand-in. redirect is the sources' Redirect option.
+// tenant starts the Entra ID stand-in, behind wrap if not nil, and returns it,
+// its server, and sources whose registration holds the uploaded certificate.
+// redirect is the sources' Redirect option.
 func tenant(t *testing.T, wrap func(http.Handler) http.Handler, redirect func() string) (*oidctest.Provider, *httptest.Server, *m365.Service, *Sources) {
 	t.Helper()
 	dir := t.TempDir()
@@ -664,9 +623,7 @@ func tenant(t *testing.T, wrap func(http.Handler) http.Handler, redirect func() 
 	return provider, idp, registration, s
 }
 
-// The tenant's sign-in configuration is fetched when it is first needed and
-// then kept. It is one tenant's configuration: once the registration names
-// another tenant, it is not used again.
+// The configuration is fetched once, and not used for another tenant.
 func TestEntraConfigurationIsKeptForOneTenant(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -690,8 +647,7 @@ func TestEntraConfigurationIsKeptForOneTenant(t *testing.T) {
 	if err := s.Reach(ctx); err != nil || fetched.Load() != 1 {
 		t.Errorf("after two sign-ins were started and Reach was called: error %v, the tenant's configuration was fetched %d times; want no error and 1 fetch", err, fetched.Load())
 	}
-	// The provider has no other tenant, so a sign-in for another tenant can
-	// only fail. A URL would be the first tenant's.
+	// The provider has no other tenant; a URL would be the first tenant's.
 	entered := registration.Settings()
 	entered.Tenant = "7e57ab1e-0000-4000-8000-0000000000ff"
 	if err := registration.Save(entered); err != nil {
@@ -702,10 +658,8 @@ func TestEntraConfigurationIsKeptForOneTenant(t *testing.T) {
 	}
 }
 
-// Requests that need the tenant's configuration at the same moment fetch it
-// once between them: the others wait for that fetch and take its result,
-// also when it failed. A request that arrives after a failed fetch fetches
-// again.
+// Concurrent requests share one fetch's result, failed or not; a request
+// after a failed fetch fetches again.
 func TestConcurrentSignInsShareOneFetchOfTheConfiguration(t *testing.T) {
 	t.Parallel()
 	const callers = 16
@@ -714,8 +668,7 @@ func TestConcurrentSignInsShareOneFetchOfTheConfiguration(t *testing.T) {
 		waiting := make(chan struct{})
 		_, _, _, s := tenant(t, func(routes http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				// The first fetch is answered once every other request
-				// waits for it.
+				// Answer the first fetch once every other request waits.
 				if strings.HasSuffix(r.URL.Path, "/.well-known/openid-configuration") && fetched.Add(1) == 1 {
 					select {
 					case <-waiting:
@@ -730,9 +683,7 @@ func TestConcurrentSignInsShareOneFetchOfTheConfiguration(t *testing.T) {
 				routes.ServeHTTP(w, r)
 			})
 		}, func() string {
-			// A request reads the redirect URI when it looks for the
-			// configuration, just before it waits for the fetch that is
-			// under way.
+			// A request reads this just before it waits for the fetch.
 			if looked.Add(1) == callers {
 				close(waiting)
 			}
@@ -758,16 +709,13 @@ func TestConcurrentSignInsShareOneFetchOfTheConfiguration(t *testing.T) {
 	}
 }
 
-// The error of a sign-in that failed on Microsoft's answer becomes a log
-// line. It holds the status and the error code of a rejected code exchange
-// and never the text sent with them, which can quote the request, and of
-// any other answer at most the start: an error page has no bound on its
-// length.
+// The error becomes a log line: a rejected exchange's status and code only,
+// since its text can quote the request; of other answers at most the start,
+// since an error page is unbounded.
 func TestFailedEntraSignInLeavesOutMicrosoftsText(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	// What a gateway answers with its error page: nothing, every path, or
-	// only the path of the tenant's signing keys.
+	// Which paths a gateway answers with its error page.
 	const (
 		nothing int32 = iota
 		everything
@@ -806,8 +754,7 @@ func TestFailedEntraSignInLeavesOutMicrosoftsText(t *testing.T) {
 		}
 		return back.Query().Get("code")
 	}
-	// size is the length of an error's text, for a message that does not
-	// print a text of 100 KB.
+	// size keeps a 100 KB text out of the failure message.
 	size := func(err error) int { return len(fmt.Sprint(err)) }
 
 	down.Store(everything)
@@ -821,16 +768,14 @@ func TestFailedEntraSignInLeavesOutMicrosoftsText(t *testing.T) {
 	if _, err := s.Redeem(ctx, login, redeemed); !errors.Is(err, ErrUnavailable) || size(err) >= 400 || !strings.Contains(err.Error(), "502") || strings.Contains(err.Error(), "gateway") {
 		t.Errorf("Redeem while a gateway answers for the token endpoint with a page of %d bytes: an error of %d bytes; want ErrUnavailable in fewer than 400 bytes that name the status 502 and nothing of the page", len(page), size(err))
 	}
-	// The stand-in's description of a rejection has a second line, as
-	// Microsoft's has.
+	// The stand-in's rejection text has a second line, as Microsoft's has.
 	down.Store(nothing)
 	uploaded := provider.Certificate
 	provider.Certificate = nil
 	if _, err := s.Redeem(ctx, NewLogin(), "a code"); !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "401 invalid_client") || strings.Contains(err.Error(), "AADSTS") || strings.Contains(err.Error(), "Trace ID") {
 		t.Errorf("Redeem with a certificate that Entra ID does not know: error %v; want ErrUnavailable with the status 401 and the code invalid_client, and nothing of the description", err)
 	}
-	// The code is redeemed, and the keys that the ID token is checked with
-	// cannot be fetched.
+	// The code is redeemed but the signing keys cannot be fetched.
 	provider.Certificate = uploaded
 	login = NewLogin()
 	redeemed = code(login)
@@ -841,8 +786,6 @@ func TestFailedEntraSignInLeavesOutMicrosoftsText(t *testing.T) {
 	}
 }
 
-// The read-only account's password is a single line of at most 1,024
-// characters. A rejected password does not replace the stored one.
 func TestBindPasswordLimits(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -867,8 +810,6 @@ func TestBindPasswordLimits(t *testing.T) {
 	}
 }
 
-// A distinguished name is at most 512 characters of valid UTF-8 without
-// control characters, and every part of it is an attribute with a value.
 func TestDirectorySettingsRequireDistinguishedNames(t *testing.T) {
 	t.Parallel()
 	s := sourcesIn(t, t.TempDir(), false)
@@ -901,8 +842,8 @@ func TestDirectorySettingsRequireDistinguishedNames(t *testing.T) {
 	}
 }
 
-// unregistered returns a Microsoft 365 app registration in which nothing
-// was entered, in a data directory of its own.
+// unregistered returns an empty Microsoft 365 registration in its own data
+// directory.
 func unregistered(t *testing.T) *m365.Service {
 	t.Helper()
 	root, err := os.OpenRoot(t.TempDir())
@@ -917,9 +858,8 @@ func unregistered(t *testing.T) *m365.Service {
 	return registration
 }
 
-// A stored CA certificate that has expired refuses a save only if LDAPS,
-// which reads it, is on. The page posts the certificate with every save, so
-// every other setting can still be saved.
+// The page posts the CA with every save, so an expired one must not block
+// other settings.
 func TestExpiredCARefusesOnlyASaveThatUsesIt(t *testing.T) {
 	t.Parallel()
 	_, authority, err := ldaptest.Authority("127.0.0.1")
@@ -961,8 +901,7 @@ func TestExpiredCARefusesOnlyASaveThatUsesIt(t *testing.T) {
 	}
 }
 
-// A stored CA certificate of more than 64 KiB is rejected at startup, also
-// while Active Directory is off.
+// The limit applies while Active Directory is off too.
 func TestStoredCACertificateSizeLimit(t *testing.T) {
 	t.Parallel()
 	const most = 64 << 10

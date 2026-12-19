@@ -9,9 +9,8 @@ import (
 )
 
 // A run that appends many events reads the chain's head once, inside its
-// transaction: a purge of five visits, a midnight close of nine (the five
-// purged visits were still open) and the removal of a site with three open
-// visits each read it once.
+// transaction: a purge of five, a midnight close of nine (the five purged
+// were still open) and a site removal closing three.
 func TestRunsReadTheHeadOncePerTransaction(t *testing.T) {
 	t.Parallel()
 	s, faults := breakable(t)
@@ -60,9 +59,9 @@ func TestRunsReadTheHeadOncePerTransaction(t *testing.T) {
 	}
 }
 
-// An event appended in the same transaction around the carried head, which
-// no code does, makes the next append fail on its sequence number: the
-// chain cannot fork, and nothing of the transaction is kept.
+// An event appended around the carried head (no code does) makes the next
+// append fail on its sequence number: the chain cannot fork, and nothing of
+// the transaction is kept.
 func TestACarriedHeadThatIsStaleFailsTheTransaction(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

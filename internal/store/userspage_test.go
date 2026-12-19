@@ -7,9 +7,8 @@ import (
 	"testing"
 )
 
-// usersReference is the statement of Users as it was before the page was
-// chosen first: one statement that reads every column and sorts. It is the
-// plainest reading of what Users returns.
+// usersReference is the plainest reading of what Users returns: one
+// statement that reads every column and sorts.
 const usersReference = "SELECT " + userColumns + ` FROM user u
 	WHERE ?1 = '' OR ` + contains + `(u.name, ?1) OR ` + contains + `(u.mail, ?1)
 		OR (u.source = 'local' AND ` + contains + `(u.subject, ?1))
@@ -17,12 +16,10 @@ const usersReference = "SELECT " + userColumns + ` FROM user u
 			AND (` + contains + `(i.sign_in, ?1) OR ` + contains + `(i.upn, ?1)))
 	ORDER BY u.source <> 'local', u.name COLLATE NOCASE, u.id LIMIT ?2`
 
-// Users returns what the single sorting statement returns, row for row and
-// field for field: for searches that find nobody, some, exactly 100 and more
-// than 100 accounts, at the page's limit and without one, on accounts whose
-// names sort against the order they were created in, share a name, differ
-// only in case or have a letter outside ASCII, with local accounts among
-// them, sites and identities in both directories.
+// Users returns exactly what the sorting statement returns, for searches
+// finding none, some, 100 and over 100, with and without the limit, on names
+// that sort against creation order, repeat, differ only in case or leave
+// ASCII, among local accounts, sites and both directories' identities.
 func TestUsersPageMatchesTheSortingStatement(t *testing.T) {
 	t.Parallel()
 	s := open(t)
@@ -32,8 +29,7 @@ func TestUsersPageMatchesTheSortingStatement(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Each directory lists its people in an order against their names, and
-	// a hundred of them have "centum" in their name.
+	// Listed against name order; a hundred have "centum" in their name.
 	for _, source := range []string{SourceLDAP, SourceOIDC} {
 		listed := map[string]Listed{}
 		for n := range 250 {

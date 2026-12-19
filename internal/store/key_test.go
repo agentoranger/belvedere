@@ -7,9 +7,8 @@ import (
 	"time"
 )
 
-// enrolled registers a tablet and enrolls it, with the key of its browser
-// or with nil for a browser that has none. It returns the kiosk and its
-// token.
+// enrolled registers and enrolls a tablet with its browser's key (nil for
+// none) and returns the kiosk and its token.
 func enrolled(t *testing.T, s *Store, site, label string, key []byte, at time.Time) (Kiosk, string) {
 	t.Helper()
 	_, code, err := s.CreateKiosk(t.Context(), site, label, at)
@@ -27,15 +26,13 @@ func enrolled(t *testing.T, s *Store, site, label string, key []byte, at time.Ti
 	return k, token
 }
 
-// A tablet's browser holds a key. The key belongs to one browser only, it
-// lets the tablet obtain a new token, and it stops working when the tablet
-// is revoked.
+// A browser's key belongs to one tablet only, lets it obtain a new token,
+// and stops working when the tablet is revoked.
 func TestKioskKeyLookupAndReenroll(t *testing.T) {
 	t.Parallel()
 	s := open(t)
 	ctx := t.Context()
 	key := bytes.Repeat([]byte{7}, 32)
-	// A browser without a key is enrolled without one.
 	if k, _ := enrolled(t, s, "NYC", "Side door", nil, t0); k.Key != nil {
 		t.Errorf("a kiosk enrolled without a key: %+v, want no key", k)
 	}
@@ -47,7 +44,6 @@ func TestKioskKeyLookupAndReenroll(t *testing.T) {
 		t.Fatalf("KioskByKey after an enrollment with the key: %+v, error %v, want the first kiosk with its key", k, err)
 	}
 
-	// A new token for the kiosk invalidates its previous token.
 	again, err := s.Reenroll(ctx, first.ID)
 	if err != nil || len(again) != 52 || again == token {
 		t.Fatalf("Reenroll: token %q, error %v, want a new token of 52 characters", again, err)
@@ -76,7 +72,6 @@ func TestKioskKeyLookupAndReenroll(t *testing.T) {
 		t.Errorf("the kiosk that had the key before: %+v, error %v, want no key", k, err)
 	}
 
-	// A revoked tablet has no key, and it cannot obtain a new token.
 	if err := s.RevokeKiosk(ctx, second.ID, t0); err != nil {
 		t.Fatal(err)
 	}
@@ -89,8 +84,6 @@ func TestKioskKeyLookupAndReenroll(t *testing.T) {
 	if _, err := s.KioskByKey(ctx, nil); !errors.Is(err, ErrNotFound) {
 		t.Errorf("KioskByKey with a nil key: error %v, want ErrNotFound", err)
 	}
-	// A tablet that has not yet enrolled with its code cannot obtain a token
-	// either.
 	waiting, _, err := s.CreateKiosk(ctx, "NYC", "Spare", t0)
 	if err != nil {
 		t.Fatal(err)
@@ -100,9 +93,8 @@ func TestKioskKeyLookupAndReenroll(t *testing.T) {
 	}
 }
 
-// An enrollment is all or nothing. When either of its statements fails, the
-// tablet is not enrolled, the kiosk that held the browser's key keeps it,
-// and the code still works for the next attempt.
+// An enrollment is all or nothing: when either statement fails, the kiosk
+// that held the key keeps it and the code still works.
 func TestFailedEnrollmentChangesNothing(t *testing.T) {
 	t.Parallel()
 	s, faults := breakable(t)

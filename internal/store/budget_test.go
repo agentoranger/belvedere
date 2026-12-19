@@ -2,17 +2,16 @@
 
 package store
 
-// This test checks the store's own latency budgets: the 99th percentile of
-// each method that a request or the per-minute job calls, on the reference
-// fixture (5,000 visits over 250 days at 50 sites, 1,000 Hosts in each of
-// two directories), with the database on disk and synchronous FULL, as the
-// service runs. Each budget is a few times the 99th percentile measured on
-// the lab's builder and far under the guide's 50 milliseconds for a whole
-// request, so that a lost index or a statement that reads the whole record
-// fails it while the builder's noise does not. It also checks two bounds
-// that no clock decides: the allocations of the hot reads, and the pages
-// that the idle per-minute job reads, which must not grow with the record.
-// The check script runs it beside the handlers' budgets:
+// This test checks the store's latency budgets: the 99th percentile of each
+// method a request or the per-minute job calls, on the reference fixture
+// (5,000 visits over 250 days at 50 sites, 1,000 Hosts in each of two
+// directories), on disk with synchronous FULL, as the service runs. Each
+// budget is a few times the 99th percentile measured on the lab's builder
+// and far under the guide's 50 milliseconds for a whole request, so a lost
+// index or a whole-record read fails it while the builder's noise does not.
+// It also bounds two counts no clock decides: the hot reads' allocations,
+// and the pages the idle per-minute job reads, which must not grow with the
+// record. The check script runs it beside the handlers' budgets:
 //
 //	go test -tags budget -run TimeBudget -p 1 ./internal/store
 
@@ -60,9 +59,8 @@ func TestStoreTimeBudget(t *testing.T) {
 	f := openScaled(t, scaleDefault)
 	steady(t, f)
 	measured := map[string][]time.Duration{}
-	// measure runs a case for every round, checks each result, and checks
-	// the 99th percentile against the budget. The check of a result is not
-	// timed.
+	// measure runs a case every round and checks its 99th percentile against
+	// the budget. The check of a result is not timed.
 	measure := func(name string, budget time.Duration, run func(i int) error) {
 		t.Helper()
 		times := make([]time.Duration, 0, budgetRounds)
@@ -275,9 +273,9 @@ func allocationBounds(t *testing.T, f scaledStore) {
 	}
 }
 
-// pagesRead counts the pages that SQLite has read through the page cache of
-// the store's two pools, each held to one connection, so that the count is
-// the work of everything the store ran.
+// pagesRead counts the pages SQLite read through the page cache of the
+// store's two pools, each held to one connection, so the count covers
+// everything the store ran.
 func pagesRead(t *testing.T, s *Store) int {
 	t.Helper()
 	total := 0
@@ -309,14 +307,13 @@ func pagesRead(t *testing.T, s *Store) int {
 }
 
 // workBounds checks that the idle per-minute job reads no more pages when
-// the record is four times as long: in a service that has run for years it
-// must cost what it cost in the first month. A B-tree that grows a level
-// reads one more page per search: the idle close searches once per site
-// and the close after a check-in three times, and the bounds allow one page
-// more for each. On the builder the counts were 150 and 200 pages for the
-// idle close of 50 sites, 550 and 700 after a check-in, and none for the
-// idle purge, the same on every run; a close that read a site's history
-// would read hundreds of pages more.
+// the record is four times as long: after years it must cost what it cost
+// in the first month. A B-tree that grows a level reads one more page per
+// search, so the bounds allow one page more per search (one per site for
+// the idle close, three after a check-in). On the builder the counts were
+// 150 and 200 pages for the idle close of 50 sites, 550 and 700 after a
+// check-in, and none for the idle purge, the same on every run; a close
+// that read a site's history would read hundreds of pages more.
 func workBounds(t *testing.T) {
 	t.Helper()
 	type work struct{ idleClose, closeAfterCheckIn, idlePurge int }

@@ -16,8 +16,7 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// inTeams sets whether people are notified in Teams, leaving the other
-// email settings unchanged.
+// inTeams turns Teams on or off, keeping the other email settings.
 func (f *fixture) inTeams(on bool) {
 	f.t.Helper()
 	settings := f.mail.Settings()
@@ -27,8 +26,7 @@ func (f *fixture) inTeams(on bool) {
 	}
 }
 
-// notified returns the notifications the tenant's Teams accepted since the
-// last call.
+// notified returns what Teams accepted since the last call.
 func (f *fixture) notified(seen *int) []oidctest.Activity {
 	all := f.tenant.Activities()
 	list := all[*seen:]
@@ -46,10 +44,8 @@ func (f *fixture) kept() map[string]string {
 	return all
 }
 
-// A person is notified by email and in Teams of a scheduled guest and of
-// the arrival. Teams reaches only the users the app is installed for. A
-// user that Teams rejects is counted, raises no alert and blocks nobody,
-// and the front desk is notified by email only.
+// Teams reaches only users the app is installed for. A rejected user is
+// counted, raises no alert and blocks nobody; the front desk gets email only.
 func TestHostNotifiedInTeamsAndByEmail(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -57,8 +53,7 @@ func TestHostNotifiedInTeamsAndByEmail(t *testing.T) {
 	ada, bob := oidctest.Person("ada@example.com", "Ada Lovelace"), oidctest.Person("bob@example.com", "Bob Typed")
 	f.tenant.Groups = map[string][]oidctest.Member{"0f0f0f0f-0000-4000-8000-000000000001": {ada, bob}}
 	f.tenant.Installed = map[string]bool{ada.UPN: true}
-	// Ada is identified by her object ID. Bob, listed only by Active
-	// Directory, is identified by the UPN both directories share.
+	// Ada by object ID; Bob, only in Active Directory, by the shared UPN.
 	people := []store.Person{
 		{Key: ada.UPN, Name: ada.Name, Mail: ada.Mail, UPN: ada.UPN, Entra: ada.ID},
 		{Key: bob.UPN, Name: bob.Name, Mail: bob.Mail, UPN: bob.UPN},
@@ -106,10 +101,9 @@ func TestHostNotifiedInTeamsAndByEmail(t *testing.T) {
 		t.Errorf("emails for the arrival: %+v, want one with the subject \"Jane Doe has arrived\"", got)
 	}
 
-	// The app is not installed for Bob. Teams rejects him, which affects
-	// only him: the email reaches him, no alert is raised, later
-	// notifications proceed, and he is counted. The log has Microsoft's
-	// status code and not its error description.
+	// Teams rejects Bob, which affects only him: his email arrives, no
+	// alert, later ones proceed, and he is counted. The log has the status
+	// code, not Microsoft's description.
 	f.arrive("NYC", "Walk In", "bob typed", "")
 	f.arrive("NYC", "Nobody's Guest", "Charles Babbage", "")
 	f.arrive("NYC", "Second Guest", ada.Name, "")
@@ -129,8 +123,7 @@ func TestHostNotifiedInTeamsAndByEmail(t *testing.T) {
 		strings.Contains(logs, bob.UPN) || strings.Contains(logs, "not authorized") {
 		t.Errorf("the log of a Teams rejection lacks the rejection entry, or contains the user's UPN or Microsoft's error description: %s", logs)
 	}
-	// A second rejection still counts him once. Once the app is installed
-	// for him, he is notified and no longer counted.
+	// A second rejection counts him once; once installed, he is uncounted.
 	f.arrive("NYC", "Third Guest", bob.Name, "")
 	f.deliver()
 	if missed, sent := f.service.Missed(ctx), f.notified(&feeds); missed != 1 || len(sent) != 0 {
@@ -158,16 +151,13 @@ func TestHostNotifiedInTeamsAndByEmail(t *testing.T) {
 	}
 }
 
-// A person Teams does not know is rejected like a person the app is not
-// installed for: counted, with no alert, and nobody waits behind them. A
-// rejection is counted for exactly a week, and for at most 200 people: of
-// more, the person rejected longest ago is dropped.
+// An unknown user counts like one without the app. A rejection counts for
+// exactly a week and for at most 200 people, dropping the oldest.
 func TestTeamsRejectionLimits(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
-	// The app is installed for Ada and not for Bob, and Cy is not in the
-	// tenant.
+	// The app is installed for Ada, not Bob; Cy is not in the tenant.
 	ada, bob := oidctest.Person("ada@example.com", "Ada Lovelace"), oidctest.Person("bob@example.com", "Bob Typed")
 	f.tenant.Groups = map[string][]oidctest.Member{"0f0f0f0f-0000-4000-8000-000000000001": {ada, bob}}
 	f.tenant.Installed = map[string]bool{ada.UPN: true}
@@ -196,8 +186,8 @@ func TestTeamsRejectionLimits(t *testing.T) {
 		t.Errorf("the log of a rejection for a person Teams does not know lacks the rejection entry with \"Microsoft returned 404 NotFound\": %s", logs)
 	}
 
-	// Exactly a week later the rejection still counts, also for a run that
-	// stores another rejection at that moment. A second later it does not.
+	// Exactly a week later it still counts, even in a run storing another
+	// rejection; a second later it does not.
 	f.now = f.now.Add(week)
 	f.arrive("NYC", "Third Guest", bob.Name, "")
 	f.deliver()
@@ -209,8 +199,7 @@ func TestTeamsRejectionLimits(t *testing.T) {
 		t.Errorf("Missed with one rejection a week and a second old and one new: %d, want 1", missed)
 	}
 
-	// The stored list is written directly with 199 people. Having Teams
-	// reject that many would only repeat the two rejections that follow.
+	// Write 199 people directly; rejecting that many would add nothing.
 	rejected := map[string]time.Time{"oldest@example.com": f.now.Add(-time.Hour)}
 	for n := range 198 {
 		rejected[fmt.Sprintf("person%d@example.com", n)] = f.now.Add(-time.Minute)
@@ -234,11 +223,8 @@ func TestTeamsRejectionLimits(t *testing.T) {
 	}
 }
 
-// Neither channel waits for the other. One run in which Teams does not
-// answer is not an outage. When the next run fails too, the alert is
-// raised and stays raised, the log records the failure once, the alerts
-// address is notified, and the email is sent meanwhile. Teams
-// notifications wait until Teams responds again.
+// One run without an answer is no outage. A second raises the alert, logged
+// and emailed once, while email goes on and Teams notifications wait.
 func TestTeamsFailureDoesNotBlockEmail(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -253,8 +239,7 @@ func TestTeamsFailureDoesNotBlockEmail(t *testing.T) {
 	mails, feeds := 0, 0
 	f.deliver()
 
-	// Teams is busy in one run. It did not say for how long, so the run
-	// after the usual wait tries again, and Teams answers.
+	// Busy for an unstated time: the run after the usual wait succeeds.
 	f.tenant.Busy = true
 	f.arrive("NYC", "Early Guest", ada.Name, "")
 	f.deliver()
@@ -296,16 +281,14 @@ func TestTeamsFailureDoesNotBlockEmail(t *testing.T) {
 		t.Errorf("the log after Teams failed in three runs in a row: %s, want one entry for the failing Teams delivery, with Microsoft's status code", logs)
 	}
 
-	// A new process raises the alert again at its first delivery, without
-	// a second log line or a second alert email.
+	// A new process raises it again, with no second log line or email.
 	f.restart()
 	f.deliver()
 	if list := f.alerts.List(); len(list) != 1 || list[0] != web.TeamsFailed || f.failures() != 1 || len(f.took(&mails)) != 0 {
 		t.Errorf("after a restart while Teams is failing: alerts %v, failures logged %d; want only TeamsFailed, raised again, no second log line and no email", list, f.failures())
 	}
 
-	// Teams responds again: the waiting notifications are sent in order,
-	// and the alert is cleared.
+	// Teams is back: the waiting ones go in order and the alert clears.
 	f.arrive("NYC", "Second Guest", ada.Name, "")
 	f.tenant.Busy = false
 	f.now = f.now.Add(pace.Unstated)
@@ -321,8 +304,7 @@ func TestTeamsFailureDoesNotBlockEmail(t *testing.T) {
 		t.Errorf("after Teams responds again: alerts %v, stored settings %v; want no alert, equal positions and no failure stored", f.alerts.List(), kept)
 	}
 
-	// With Teams turned off, nothing is stored for it, and its alert is
-	// cleared.
+	// Teams off: nothing stored for it and its alert cleared.
 	f.tenant.Busy = true
 	f.arrive("NYC", "Third Guest", ada.Name, "")
 	for range 2 {
@@ -339,13 +321,11 @@ func TestTeamsFailureDoesNotBlockEmail(t *testing.T) {
 	}
 	f.tenant.Busy = false
 
-	// Teams only: email is off, and a person is still notified. Events
-	// from while Teams was off are not notified.
+	// Teams only, email off. Events from while Teams was off are skipped.
 	if err := f.mail.Save(email.Settings{Teams: true}, ""); err != nil {
 		t.Fatal(err)
 	}
-	// As after every save of the page, the follower is woken, and Teams no
-	// longer waits for the time its last answer asked for.
+	// As every save does, wake the follower, ending Teams' last wait.
 	f.service.Wake()
 	f.took(&mails)
 	f.notified(&feeds)
@@ -360,9 +340,8 @@ func TestTeamsFailureDoesNotBlockEmail(t *testing.T) {
 	if kept := f.kept(); len(f.took(&mails)) != 0 || kept[placeKey] != "" || kept[alertsKey] != "" || kept[teamsKey] == "" {
 		t.Errorf("with email off, an email was sent, state is stored for email, or the Teams position is not stored: stored settings %v", kept)
 	}
-	// After a restore, every channel starts at the end, and both the alert
-	// list last emailed and the list of users that Teams rejected are
-	// cleared.
+	// A restore restarts every channel at the end and clears the emailed
+	// alert list and the rejected users.
 	for _, key := range []string{alertsKey, missedKey} {
 		if err := f.store.Keep(ctx, key, "[]"); err != nil {
 			t.Fatal(err)
@@ -376,10 +355,8 @@ func TestTeamsFailureDoesNotBlockEmail(t *testing.T) {
 	}
 }
 
-// Only the per-minute job's runs count toward the Teams alert. Each check-in
-// starts a run of its own, and two check-ins during one throttling answer
-// are seconds apart: they are not two failed runs. Such a run between two
-// per-minute runs neither counts nor ends the run of failures.
+// Two check-ins during one throttling answer are not two failed runs. Such
+// a run between per-minute runs neither counts nor ends the streak.
 func TestTeamsFailuresOfCheckInRunsRaiseNoAlert(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -400,7 +377,7 @@ func TestTeamsFailuresOfCheckInRunsRaiseNoAlert(t *testing.T) {
 		}
 	}
 	feeds := 0
-	// Teams asks for no wait at all, so that every run tries.
+	// No wait asked, so every run tries.
 	f.tenant.Busy, f.tenant.RetryAfter = true, "0"
 	for _, guest := range []string{"First Guest", "Second Guest", "Third Guest"} {
 		f.arrive("NYC", guest, ada.Name, "")
@@ -426,8 +403,7 @@ func TestTeamsFailuresOfCheckInRunsRaiseNoAlert(t *testing.T) {
 	}
 }
 
-// A rejection by Microsoft that is not about one user raises the Teams
-// alert in the first run: it does not pass by itself.
+// A rejection not about one user does not pass by itself.
 func TestTeamsRejectionRaisesAlertAtOnce(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -440,8 +416,7 @@ func TestTeamsRejectionRaisesAlertAtOnce(t *testing.T) {
 	}
 	f.inTeams(true)
 	f.deliver()
-	// The registration names a Teams endpoint that is not the tenant's, so
-	// Microsoft rejects the link in every notification.
+	// A wrong Teams endpoint makes Microsoft reject every link.
 	registration := f.m365.Settings()
 	registration.Teams = "https://teams.example.com"
 	if err := f.m365.Save(registration); err != nil {
@@ -470,11 +445,9 @@ func (f *fixture) ada() oidctest.Member {
 	return ada
 }
 
-// When Teams asks to be called again later, Teams is not called before
-// then, also when a check-in wakes the follower, and email goes on
-// meanwhile. A wait of more than fifteen minutes is cut to fifteen, and a
-// save of the page ends the wait. Runs that did not call Teams do not count
-// toward its alert.
+// Not even a check-in calls Teams early, and email goes on. A wait over
+// fifteen minutes is cut to fifteen, a save ends it, and runs that did not
+// call Teams do not count toward its alert.
 func TestTeamsWaitsAsLongAsMicrosoftAsks(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -510,8 +483,8 @@ func TestTeamsWaitsAsLongAsMicrosoftAsks(t *testing.T) {
 		t.Errorf("once the 150 seconds have passed: Teams notifications %+v, alerts %v, failures logged %d; want the four waiting notifications in order, no alert and no log line", told, f.alerts.List(), f.failures())
 	}
 
-	// A day is cut to fifteen minutes. The refused call and the next one
-	// that fails, after the wait, are two runs in a row that failed.
+	// A day is cut to fifteen minutes. The refused call and the failure
+	// after the wait are two failed runs in a row.
 	f.tenant.Busy, f.tenant.RetryAfter = true, "86400"
 	f.arrive("NYC", "Second Guest", ada.Name, "")
 	f.deliver()
@@ -536,17 +509,15 @@ func TestTeamsWaitsAsLongAsMicrosoftAsks(t *testing.T) {
 	}
 }
 
-// A Teams that accepts each call and never answers holds the follower for
-// one message's deadline, not longer, and email is not held with it. One
-// such run is like one timeout: it raises no alert.
+// A Teams that never answers holds the follower one message's deadline, not
+// email, and one such run raises no alert.
 func TestStalledTeamsIsGivenUpAtTheDeadline(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ada := f.ada()
 	f.inTeams(true)
 	f.deliver()
-	// Teams is given a deadline the test can wait for, and email keeps its
-	// own.
+	// A short Teams deadline the test can wait for; email keeps its own.
 	const deadline = 300 * time.Millisecond
 	teams := f.service.ways[slices.IndexFunc(f.service.ways, func(w *way) bool { return w.name == store.ByTeams })]
 	teams.gate = pace.New(f.options.Now, deadline)

@@ -2,12 +2,10 @@
 
 package kiosk
 
-// This test checks the guide's latency budget for the server's handlers:
-// the 99th percentile of each kiosk request stays under 50 milliseconds. The
-// budget is absolute, with no stored baseline, and is measured against a
-// real database file, where every write waits for the disk. The check
-// script runs this test separately, without the race detector, which would
-// make it several times slower:
+// The guide's latency budget: the 99th percentile of each kiosk request stays
+// under 50 milliseconds, absolute, against a real database file where every
+// write waits for the disk. The check runs it apart, without the race
+// detector, which would make it several times slower:
 //
 //	go test -tags budget -run HandlerTime ./internal/kiosk
 
@@ -29,8 +27,7 @@ func TestHandlerTimeBudget(t *testing.T) {
 		budget = 50 * time.Millisecond
 	)
 	f := setup(t)
-	// measure times one kind of request over all rounds and checks the 99th
-	// percentile against the budget.
+	// measure checks one kind of request's 99th percentile over all rounds.
 	measure := func(name string, want int, request func(i int) int) {
 		t.Helper()
 		times := make([]time.Duration, 0, rounds)
@@ -72,8 +69,7 @@ func TestHandlerTimeBudget(t *testing.T) {
 		return f.request("GET", "/healthz", f.token, "", "").Code
 	})
 	measure("a check-in", http.StatusCreated, func(i int) int {
-		// Advance the clock so that the rate limit of ten check-ins per
-		// minute does not affect the measurement.
+		// Keeps clear of the limit of ten check-ins per minute.
 		f.now = f.now.Add(7 * time.Second)
 		return f.send("PUT", "/api/visits/"+storetest.VisitID(i), f.token, f.visitBody("Guest Number")).Code
 	})

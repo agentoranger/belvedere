@@ -1,12 +1,9 @@
-// Package ldaptest is a stand-in for Active Directory, for the tests and for
-// the lab's end-to-end run. It is never part of a release.
-//
-// It implements the subset of LDAP that the service uses: a simple bind,
-// and a search with the filters the service builds, including Active
-// Directory's two extensible matching rules (one follows nested groups, the
-// other tests bits). Like a real directory, it treats a bind with an empty
-// password as an unauthenticated bind and returns success. That is why the
-// service must never send one.
+// Package ldaptest is a stand-in for Active Directory, for the tests and the
+// lab's end-to-end run. It implements the LDAP the service uses: a simple
+// bind, and a search with the filters the service builds, including Active
+// Directory's matching rules for nested groups and for bits. Like a real
+// directory, it accepts a bind with an empty password as unauthenticated,
+// which is why the service must never send one.
 package ldaptest
 
 import (
@@ -139,12 +136,11 @@ func Authority(names ...string) (tls.Certificate, string, error) {
 	return Certificate("the stand-in directory", 72*time.Hour, names...)
 }
 
-// Certificate creates a self-signed certificate for a stand-in that is
-// reached under the given host names and IP addresses: the directory, and
-// the mail server and the syslog collector, which import it from here. It
-// has the common name that the pages show for it, and is valid for the
-// given time from now. The returned PEM is the CA certificate that an
-// Administrator would paste into the service.
+// Certificate creates a self-signed certificate for a stand-in reached under
+// the given host names and IP addresses (the directory, the mail server, the
+// syslog collector), with the common name the pages show, valid for the
+// given time. The returned PEM is the CA certificate an Administrator would
+// paste into the service.
 func Certificate(common string, valid time.Duration, names ...string) (tls.Certificate, string, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {

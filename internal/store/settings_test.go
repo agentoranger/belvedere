@@ -18,8 +18,7 @@ func TestSitesKeepOrderAndRemoveSiteRequiresNoKiosk(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Saving an existing site again keeps its position: the first site stays
-	// first.
+	// Saving an existing site again keeps its position.
 	nyc.Name, nyc.Zone = "New York office", "America/Detroit"
 	if err := f.PutSite(ctx, nyc); err != nil {
 		t.Fatal(err)
@@ -46,10 +45,9 @@ func TestSitesKeepOrderAndRemoveSiteRequiresNoKiosk(t *testing.T) {
 		t.Errorf("expected guests at the removed site STL: %v, error %v, want none", guests, err)
 	}
 
-	// A site with a tablet cannot be removed until the tablet is revoked. Its
-	// visits stay in the record after the removal. Every visit that was still
-	// open is closed by the system at the time of the removal, because the
-	// midnight close would never reach it.
+	// A site with a tablet cannot be removed until it is revoked. Its visits
+	// stay in the record, and open ones are closed by the system at removal,
+	// since the midnight close would never reach them.
 	f.checkIn(t, 1, "Jane Doe", t0)
 	f.checkIn(t, 2, "John Roe", t0)
 	if err := f.RemoveSite(ctx, "NYC", t0); !errors.Is(err, ErrInUse) {

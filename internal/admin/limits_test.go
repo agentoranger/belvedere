@@ -14,9 +14,8 @@ import (
 	"github.com/agentoranger/belvedere/internal/storetest"
 )
 
-// The routes that wait for a directory, and the one that runs database
-// maintenance, get five minutes for their request and their response, as the
-// routes that transfer a file do.
+// Routes that wait for a directory or run database maintenance get five
+// minutes each way, as file transfers do.
 func TestDirectoryAndDatabaseRoutesExtendDeadlines(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -39,8 +38,8 @@ func TestDirectoryAndDatabaseRoutesExtendDeadlines(t *testing.T) {
 	}
 }
 
-// Each step of the setup checklist is complete only when its own setting is
-// made, and the checklist is hidden once every step is.
+// A checklist step completes only with its own setting; the checklist hides
+// once all are.
 func TestHomePageSetupChecklistSteps(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -56,13 +55,12 @@ func TestHomePageSetupChecklistSteps(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	// A step that is not complete links to the page where it is completed.
+	// An open step links to the page that completes it.
 	open := func(step, path, page string) string {
 		return fmt.Sprintf(`<span>%s</span> <a href="%s">%s</a></li>`, step, path, page)
 	}
 
-	// An account that signs in with a password has one more step: its own
-	// second factor.
+	// A password account has one more step: its own second factor.
 	factor := open("Enable two-factor authentication for your account", "/admin/account", "Account")
 	if page := home(boss); !strings.Contains(page, "4 of 7 steps completed.") || !strings.Contains(page, factor) {
 		t.Errorf("the home page of a local Administrator without two-factor authentication lacks \"4 of 7 steps completed.\" or the open step %s:\n%s", factor, page)
@@ -71,9 +69,8 @@ func TestHomePageSetupChecklistSteps(t *testing.T) {
 		t.Errorf("the home page of an Entra ID Administrator lacks \"4 of 6 steps completed.\" or lists the two-factor step:\n%s", page)
 	}
 
-	// With the last two settings made, every step of the Entra ID
-	// Administrator is complete and the checklist is gone. The local
-	// Administrator still sees it, for the one step left.
+	// With the last two settings, the Entra ID Administrator's checklist is
+	// gone; the local Administrator still has one step.
 	if err := f.settings.SaveGeneral(ctx, "Example Aerospace", origin, "365"); err != nil {
 		t.Fatal(err)
 	}
@@ -87,8 +84,8 @@ func TestHomePageSetupChecklistSteps(t *testing.T) {
 		t.Errorf("the home page of a local Administrator after every other step was completed lacks \"6 of 7 steps completed.\" or the open step %s:\n%s", factor, page)
 	}
 
-	// A revoked kiosk is not an enrolled one, a removed site is not a site,
-	// and a cleared retention period is not set: each opens its step again.
+	// A revoked kiosk, a removed site or a cleared retention reopens its
+	// step.
 	if err := f.store.RevokeKiosk(ctx, f.kiosk.ID, f.now); err != nil {
 		t.Fatal(err)
 	}
@@ -113,16 +110,15 @@ func TestHomePageSetupChecklistSteps(t *testing.T) {
 		t.Errorf("the home page after the retention period was cleared lacks \"3 of 6 steps completed.\" or the open step %s:\n%s", retention, page)
 	}
 
-	// The dismissal is a change of the settings, and the log records it.
+	// The dismissal is a logged settings change.
 	if w := f.request("POST", "/admin/setup/dismiss", session, nil); w.Code != http.StatusOK || !strings.Contains(f.logs.String(), `"changed":"setup checklist dismissed"`) {
 		t.Errorf("dismissing the checklist: status %d, want 200 and a log line with \"changed\":\"setup checklist dismissed\"; log %s", w.Code, f.logs)
 	}
 }
 
-// The home page lists the current day. A visit from an earlier day is not
-// listed as on site. A row of today shows its time of day, and an earlier
-// row its date. Rows fill the list only up to its length, and the note
-// about guests who are not listed appears only when there are any.
+// The home page lists today: an earlier day's visit is not on site, today's
+// rows show a time and earlier rows a date, extra rows fill only up to the
+// length, and the unlisted-guests note shows only when there are some.
 func TestHomePageListDatesAndLimits(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -135,8 +131,7 @@ func TestHomePageListDatesAndLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.checkIn(3, "Guest Today", "Acme", f.now)
-	// expect registers guests for today until there are as many as given, and
-	// returns the page.
+	// expect registers guests for today, up to guests, and returns the page.
 	registered := 0
 	expect := func(guests int) string {
 		t.Helper()
@@ -161,9 +156,8 @@ func TestHomePageListDatesAndLimits(t *testing.T) {
 		}
 	}
 
-	// The guest who checked in yesterday and never checked out is not a guest
-	// of today. The visit that ended yesterday fills the short list, with its
-	// date.
+	// Yesterday's unclosed guest is not today's; yesterday's ended visit
+	// fills the short list, with its date.
 	page := expect(0)
 	counts(page, 0, map[string]int{"Guest Stale": 0, `<span class="tag">On site</span>`: 1, "<td>Checked out</td>": 1})
 	for row, pattern := range map[string]string{
@@ -175,13 +169,11 @@ func TestHomePageListDatesAndLimits(t *testing.T) {
 		}
 	}
 
-	// One row short of a full list, the ended visit still fills it. A list
-	// that the day's own rows fill exactly gets no other row.
+	// One short, the ended visit fills it; exactly full gets no other row.
 	counts(expect(listRows-2), listRows-2, map[string]int{"<td>Today</td>": listRows - 2, "<td>Checked out</td>": 1, "additional guest": 0})
 	counts(expect(listRows-1), listRows-1, map[string]int{"<td>Today</td>": listRows - 1, "<td>Checked out</td>": 0, "additional guest": 0})
 
-	// Every expected guest is listed up to the list's maximum, and only a
-	// guest beyond it is counted instead.
+	// Up to the maximum all are listed; beyond it, counted instead.
 	counts(expect(listMost), listMost, map[string]int{"<td>Today</td>": listMost, "additional guest": 0})
 	counts(expect(listMost+1), listMost+1, map[string]int{"<td>Today</td>": listMost, "1 additional guest expected.": 1, "additional guest": 1})
 }

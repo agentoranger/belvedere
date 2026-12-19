@@ -12,11 +12,8 @@ import (
 	"testing/fstest"
 )
 
-// pairs lists what the stylesheets draw on what: text on its background, a
-// filled button's text on its fill at rest and under the pointer, and a
-// field's border against what lies next to it, each with the least contrast
-// the two may have. A pair that a stylesheet starts to use is added here,
-// and holds from then on for every palette the tests know.
+// pairs lists what the stylesheets draw on what, each with its least
+// contrast. A pair a stylesheet starts to use is added here.
 var pairs = []struct {
 	over, under string
 	least       float64
@@ -35,8 +32,8 @@ var pairs = []struct {
 	{"edge", "surface", accentContrast}, {"edge", "page", accentContrast}, {"edge", "field", accentContrast},
 }
 
-// shades returns the colors derived from a palette by name, as a browser
-// gets them: rounded to whole channels.
+// shades returns a palette's derived colors by name, rounded as a browser
+// gets them.
 func shades(p Palette) map[string]rgb {
 	colors, _ := derive(p)
 	named := map[string]rgb{}
@@ -46,9 +43,8 @@ func shades(p Palette) map[string]rgb {
 	return named
 }
 
-// meetsPairs fails the test for every pair whose contrast in a palette is
-// under its minimum. Colors are written rounded, which the tolerance of
-// 0.01 allows for.
+// meetsPairs fails for every pair under its minimum, with 0.01 tolerance
+// for rounding.
 func meetsPairs(t *testing.T, what string, p Palette) {
 	t.Helper()
 	named := shades(p)
@@ -64,12 +60,9 @@ func meetsPairs(t *testing.T, what string, p Palette) {
 	}
 }
 
-// A custom palette from an Administrator may have a surface between the
-// lightest and the darkest, where the status colors chosen for those two
-// lack contrast, or an accent that is too light for white text on a filled
-// button. Every pair still meets its minimum there: the status colors, and
-// a button's text on its fill under the pointer, which moves away from the
-// text whichever of the two the text is.
+// Every pair meets its minimum on a custom palette with a middle surface,
+// where the status colors lack contrast, or an accent too light for white
+// button text.
 func TestCustomPalettesMeetContrast(t *testing.T) {
 	t.Parallel()
 	for _, p := range []Palette{
@@ -85,11 +78,9 @@ func TestCustomPalettesMeetContrast(t *testing.T) {
 	}
 }
 
-// A palette's accent needs a contrast of only 3 with its surface. Where the
-// accent is the color of text (a link, a tag, the current entry of the
-// navigation), it still meets the minimum for text on every background such
-// text appears on. An accent on which neither white nor near-black text
-// reads gets black text on a filled button.
+// An accent at the minimum contrast of 3 still meets the text minimum where
+// it is text, and gets black button text where neither white nor near-black
+// reads.
 func TestAccentAsTextMeetsContrastWithALowContrastAccent(t *testing.T) {
 	t.Parallel()
 	for _, p := range []Palette{
@@ -108,15 +99,13 @@ func TestAccentAsTextMeetsContrastWithALowContrastAccent(t *testing.T) {
 	}
 }
 
-// Every preset the Appearance page offers meets the contrast minimums in
-// both of its palettes, and survives a round trip through storage.
+// Every preset meets the contrast minimums and survives storage.
 func TestPresetsMeetContrastAndRoundTrip(t *testing.T) {
 	t.Parallel()
 	if DefaultTheme() != Presets[0].Theme {
 		t.Error("DefaultTheme is not the theme of the first preset")
 	}
-	// The mode and the theme are stored as one JSON value, with the mode
-	// first, so that every release can read the value it stored.
+	// The stored format must stay readable by every release.
 	if text := DefaultTheme().Stored(ModeAuto); !strings.HasPrefix(text, `{"mode":"auto","light":{"ink":"#122B49",`) {
 		t.Errorf("the default theme is stored as %s, want JSON that starts with the mode auto, then the light palette", text)
 	}
@@ -133,8 +122,7 @@ func TestPresetsMeetContrastAndRoundTrip(t *testing.T) {
 		if err != nil || mode != ModeDark || back != preset.Theme {
 			t.Errorf("the preset %s after a round trip through storage: %+v, error %v, want the same theme in dark mode", preset.Name, back, err)
 		}
-		// The colors mixed from the three base colors also meet the
-		// contrast minimums.
+		// So do the mixed colors.
 		meetsPairs(t, "the preset "+preset.Name+", light", preset.Theme.Light)
 		meetsPairs(t, "the preset "+preset.Name+", dark", preset.Theme.Dark)
 	}
@@ -199,20 +187,16 @@ func TestThemeCSS(t *testing.T) {
 		":root{color-scheme:light;--ink:#122B49;--accent:#265DFA;--surface:#FFFFFF;",
 		"@media (prefers-color-scheme:dark){:root{color-scheme:dark;--ink:#F4F7FB;--accent:#7EA2FF;--surface:#0F1B2D;",
 		"--corner:10px;", "--desk-ink:currentColor;--desk-accent:var(--accent);--desk-tint:0.15;",
-		// A field's border and muted text are mixed no further than their
-		// contrast minimums require. On white, the border is the surface
-		// with 54 percent ink and muted text the ink with 32 percent
-		// surface. On the dark surface, the border is the surface with 40
-		// percent ink, which a field's own fill requires, and muted text
-		// meets its minimum with the first mix, 36 percent surface.
+		// Edge and muted are mixed no further than their minimums need: on
+		// white, 54 percent ink and 32 percent surface; on the dark
+		// surface, 40 percent ink (for the field's fill) and 36 percent.
 		"--edge:#7F8D9D;--muted:#5E6F83;", "--edge:#6B737F;--muted:#A2A8B1;",
 	} {
 		if !strings.Contains(auto, want) {
 			t.Errorf("the stylesheet lacks %s:\n%s", want, auto)
 		}
 	}
-	// The two classes that apply one palette to a box, whatever the mode,
-	// are rules of their own: only the staff pages' stylesheet gets them.
+	// Only the staff stylesheet gets the two palette classes.
 	if samples := theme.Samples(); !strings.HasPrefix(samples, ".look-light{color-scheme:light;--ink:#122B49;") || !strings.Contains(samples, "}.look-dark{color-scheme:dark;--ink:#F4F7FB;") || strings.Contains(auto, ".look-") {
 		t.Errorf("Samples returned %s, want the light palette for .look-light and the dark palette for .look-dark; and the theme's own rules must not contain either class:\n%s", samples, auto)
 	}
@@ -232,9 +216,8 @@ func TestThemeCSS(t *testing.T) {
 	if round := theme.CSS(ModeAuto); !strings.Contains(round, "--corner:18px;") {
 		t.Errorf("the stylesheet for round corners lacks --corner:18px;: %s", round)
 	}
-	// The pages around the sign-in use the application's own colors under
-	// every theme, in the theme's mode and with its corners, and those
-	// colors form a valid theme.
+	// The sign-in pages use the application's own colors, a valid theme,
+	// in the theme's mode and corners.
 	if err := own.Valid(); err != nil || luminance(rgb{0x19, 0x29, 0x3A}) >= 0.2 {
 		t.Errorf("the application's own colors are not a valid theme (error %v), or the color #19293A has a luminance of 0.2 or more", err)
 	}
@@ -312,8 +295,7 @@ func TestStylesPrependsThemeAndSetsCacheHeaders(t *testing.T) {
 	if w := get("/look/0123456789abcdef/kiosk.css"); w.Code != 200 || w.Body.String() != theme.CSS(ModeAuto)+"main{color:var(--ink)}" {
 		t.Errorf("GET /look/0123456789abcdef/kiosk.css: status %d, body %s; want 200 and the theme followed by the file, without the two palette classes", w.Code, w.Body)
 	}
-	// The current theme is served under any requested name, but is not
-	// cacheable under a name other than its own.
+	// Under another name the current theme is served, not cacheable.
 	theme = Presets[1].Theme
 	if w := get("/look/another/admin.css"); w.Code != 200 || !strings.Contains(w.Body.String(), "--accent:#008477;") || w.Header().Get("Cache-Control") != "no-store" {
 		t.Errorf("GET /look/another/admin.css after a theme change: status %d, want 200, the new theme and Cache-Control no-store", w.Code)
@@ -330,16 +312,14 @@ func TestStylesPrependsThemeAndSetsCacheHeaders(t *testing.T) {
 			t.Errorf("GET %s: status %d, want 404", path, w.Code)
 		}
 	}
-	// The two stylesheets were read when the route was made, and none of
-	// the requests above read a file.
+	// Each file was read once, when the route was made.
 	if reads != 2 {
 		t.Errorf("the stylesheets were read %d times for one route and its requests, want 2: each file once", reads)
 	}
 }
 
-// The stylesheets define no colors of their own, so an Administrator's
-// palette applies to every rule. Only the QR code is black on white, for
-// the camera.
+// The stylesheets define no colors of their own; only the QR code is black
+// on white, for the camera.
 func TestStylesheetsUseOnlyThemeColors(t *testing.T) {
 	t.Parallel()
 	color := regexp.MustCompile(`#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|oklch|oklab|lab|lch)\(`)

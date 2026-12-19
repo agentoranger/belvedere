@@ -11,16 +11,11 @@ import (
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
-// The reference tests compare the store's searches with a plain Go reading
-// of the raw tables: every event and every stored detail, filtered and
-// ordered in Go by the rules the methods document. The data is the small
-// scaled fixture with what makes a search go wrong added: visits with equal
-// times, purged details, a quiet site with no visit and one with a single
-// visit, a removed site, a check-in dated before every stored detail, and a
-// text with the characters that LIKE treats specially. The statements may
-// take any path they like; they must return what the reference returns.
+// The reference tests compare the store's searches with the raw tables
+// filtered and ordered in Go by the documented rules, on the small scaled
+// fixture plus the cases that break searches (see addAdversarial). The
+// statements may take any path but must return what the reference returns.
 
-// refVisit is one visit as the raw tables hold it.
 type refVisit struct {
 	id, site, at string
 	seq          int64
@@ -47,7 +42,6 @@ func (v refVisit) open() bool {
 	return v.latest == visit.CheckIn || v.latest == visit.CheckOutUndone
 }
 
-// rawVisits reads every visit from the raw tables.
 func rawVisits(t *testing.T, s *Store) []refVisit {
 	t.Helper()
 	ctx := t.Context()
@@ -96,10 +90,8 @@ func rawVisits(t *testing.T, s *Store) []refVisit {
 	return list
 }
 
-// refSearch is Visits by the reference: the sites of the filter, its times,
-// its text matched without regard to ASCII case in a stored name, company
-// or Host, its state, the newest check-in first and the later of two equal
-// times first, and its limit.
+// refSearch is Visits by the reference: text matches a stored name,
+// company or Host ignoring ASCII case; newest first, ties by later seq.
 func refSearch(list []refVisit, f Filter) []refVisit {
 	sites := f.Sites
 	if f.Site != "" {
@@ -132,7 +124,8 @@ func refSearch(list []refVisit, f Filter) []refVisit {
 	return found
 }
 
-// addAdversarial writes what the fixture lacks for a reference test.
+// addAdversarial adds equal times, LIKE's special characters, a backdated
+// check-in and a removed site to the fixture.
 func addAdversarial(t *testing.T, f scaledStore) {
 	t.Helper()
 	ctx := t.Context()
@@ -154,16 +147,13 @@ func addAdversarial(t *testing.T, f scaledStore) {
 	if err := f.CheckOut(ctx, f.kiosks["LON"], out, midnight, t0); err != nil {
 		t.Fatal(err)
 	}
-	// A text with a percent sign and an underscore, which a search must take
-	// literally, and its look-alike, which a search for them must not find.
+	// % and _ must match literally, not the look-alike.
 	checkIn("NYC", "Percent 100% Off_Name", t0)
 	checkIn("NYC", "Percent 1000 OffXName", t0)
-	// A check-in dated before every visit that still has its details: the
-	// search by text bounds its read by the oldest such visit, which this
-	// check-in must lower.
+	// The search by text bounds its read by the oldest visit with details,
+	// which this backdated check-in must lower.
 	checkIn("S20", "Backdated Zelda", t0.Add(-scaleRetention-48*time.Hour))
-	// A site that had visits, some open, is removed after its tablet is
-	// revoked: its visits stay in the record, closed.
+	// A removed site's visits stay in the record, closed.
 	checkIn("S11", "Removed Site Guest", t0)
 	if err := f.RevokeKiosk(ctx, f.kiosks["S11"].ID, t0); err != nil {
 		t.Fatal(err)
@@ -173,7 +163,6 @@ func addAdversarial(t *testing.T, f scaledStore) {
 	}
 }
 
-// referenceFilters are the searches compared with the reference.
 func referenceFilters() []Filter {
 	return []Filter{
 		{},
@@ -212,8 +201,7 @@ func referenceFilters() []Filter {
 	}
 }
 
-// The store's searches and counts against the reference, with the purge's
-// cached oldest detail and, in a store opened anew, without it.
+// The store opened anew lacks the purge's cached oldest detail.
 func TestSearchesAgainstReference(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -244,8 +232,7 @@ func TestSearchesAgainstReference(t *testing.T) {
 			}
 		}
 	}
-	// The adversarial cases are in the data: a search that found nothing
-	// would agree with a reference that found nothing too.
+	// The cases must be in the data, or an empty search would agree.
 	for _, c := range []struct {
 		filter Filter
 		want   int
@@ -266,7 +253,6 @@ func TestSearchesAgainstReference(t *testing.T) {
 		t.Error("no visit in the data was purged")
 	}
 
-	// Today and the check-out list of every site.
 	days, err := f.Today(ctx, siteDays())
 	if err != nil {
 		t.Fatal(err)
@@ -291,8 +277,7 @@ func TestSearchesAgainstReference(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// The check-out list shows the visits with their details, in the
-		// order of the record, the newest first.
+		// The check-out list: open visits with details, newest seq first.
 		slices.SortFunc(open, func(a, b refVisit) int { return cmp.Compare(b.seq, a.seq) })
 		var wantIDs []string
 		for _, v := range open {
@@ -310,8 +295,6 @@ func TestSearchesAgainstReference(t *testing.T) {
 	}
 }
 
-// compareVisits returns what differs between a search's visits and the
-// reference's, or nothing.
 func compareVisits(got []Visit, want []refVisit) string {
 	if len(got) != len(want) {
 		return fmt.Sprintf("%d visits, want %d", len(got), len(want))
@@ -332,7 +315,6 @@ func compareVisits(got []Visit, want []refVisit) string {
 	return ""
 }
 
-// The reference itself, on a few visits whose answers are known.
 func TestReferenceSearch(t *testing.T) {
 	t.Parallel()
 	at := func(minute int) string { return formatTime(t0.Add(time.Duration(minute) * time.Minute)) }

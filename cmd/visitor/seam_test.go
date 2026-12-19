@@ -10,9 +10,8 @@ import (
 	"testing"
 )
 
-// store.OpenWith opens the database through a driver that the caller
-// names, so that a test can make a statement fail. Only tests may call it:
-// in the service, no setting and no request chooses the driver.
+// store.OpenWith takes the caller's driver, so that a test can make a
+// statement fail; no setting or request may choose the service's driver.
 func TestOnlyTestsOpenTheStoreThroughAnotherDriver(t *testing.T) {
 	t.Parallel()
 	const declared = "../../internal/store/store.go"

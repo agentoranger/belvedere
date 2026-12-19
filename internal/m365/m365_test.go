@@ -50,10 +50,9 @@ type fixture struct {
 	service  *Service
 }
 
-// setup enters a registration in the fake tenant. If credential is true,
-// it also writes a key and a certificate already known to the tenant. The
-// pair is written rather than generated, because generating a key of the
-// size a registration uses takes seconds.
+// setup enters a registration in the fake tenant and, if credential is true,
+// writes a pair the tenant already knows: generating a real key takes
+// seconds.
 func setup(t *testing.T, credential bool) *fixture {
 	t.Helper()
 	f := &fixture{t: t, dir: t.TempDir(), now: time.Now()}
@@ -440,8 +439,6 @@ func TestTokenIsCachedAndReportsGrantedPermissions(t *testing.T) {
 	}
 }
 
-// Callers that find no usable token at the same moment make one request
-// between them: the others wait for it and use its token.
 func TestConcurrentCallersShareOneTokenRequest(t *testing.T) {
 	t.Parallel()
 	f := setup(t, true)
@@ -467,9 +464,8 @@ func TestConcurrentCallersShareOneTokenRequest(t *testing.T) {
 	}
 }
 
-// Callers that wait while another caller's token request fails take its
-// error: Microsoft is asked once for all of them, not once more by each in
-// turn. A caller that arrives after the failure asks again.
+// Microsoft is asked once for all waiting callers, not once by each in turn;
+// a caller arriving after the failure asks again.
 func TestCallersThatWaitedShareOneFailedTokenRequest(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -487,16 +483,16 @@ func TestCallersThatWaitedShareOneFailedTokenRequest(t *testing.T) {
 	t.Cleanup(func() { root.Close() })
 	s, err := Open(Options{
 		Root: root,
-		// A caller reads the clock when it looks for a cached token, just
-		// before it waits for the request that is under way.
+		// A caller reads the clock just before it waits for the request
+		// under way.
 		Now: func() time.Time {
 			if stalled.Load() && looked.Add(1) == callers-1 {
 				close(waiting)
 			}
 			return f.now
 		},
-		// While down is set, the first token request is answered once every
-		// other caller waits for it, and each one with 503.
+		// While down, every request gets 503, the first only once all the
+		// other callers wait for it.
 		Client: &http.Client{Transport: answers(func(r *http.Request) (*http.Response, error) {
 			if !down.Load() {
 				return f.idp.Client().Transport.RoundTrip(r)
@@ -516,8 +512,7 @@ func TestCallersThatWaitedShareOneFailedTokenRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// With a token that has expired, a caller reads the clock to find that
-	// it has.
+	// Expire the token, so every caller reads the clock.
 	if _, err := s.Token(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -544,9 +539,6 @@ func TestCallersThatWaitedShareOneFailedTokenRequest(t *testing.T) {
 	}
 }
 
-// A caller that gives up during its token request says nothing about
-// Microsoft: a caller that waited for it does not take its error, asks
-// Microsoft itself and is answered.
 func TestCallerThatGaveUpDoesNotFailTheCallerThatWaited(t *testing.T) {
 	t.Parallel()
 	f := setup(t, true)
@@ -562,16 +554,15 @@ func TestCallerThatGaveUpDoesNotFailTheCallerThatWaited(t *testing.T) {
 	t.Cleanup(func() { root.Close() })
 	s, err := Open(Options{
 		Root: root,
-		// The second caller reads the clock when it looks for a cached
-		// token, just before it waits for the request that is under way.
+		// The second caller reads the clock just before it waits for the
+		// request under way.
 		Now: func() time.Time {
 			if stalled.Load() && looked.Add(1) == 1 {
 				close(waiting)
 			}
 			return f.now
 		},
-		// Once slow is set, the first token request lasts until its caller
-		// gives up.
+		// Once slow, the first request lasts until its caller gives up.
 		Client: &http.Client{Transport: answers(func(r *http.Request) (*http.Response, error) {
 			if slow.Load() && asked.Add(1) == 1 {
 				stalled.Store(true)
@@ -585,8 +576,7 @@ func TestCallerThatGaveUpDoesNotFailTheCallerThatWaited(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// With a token that has expired, a caller reads the clock to find that
-	// it has.
+	// Expire the token, so every caller reads the clock.
 	if _, err := s.Token(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -703,9 +693,8 @@ func TestGraphGroupMembersAndMemberOf(t *testing.T) {
 	}
 }
 
-// A complete message is submitted to Exchange Online, to be sent as a
-// mailbox. The token lists no permission for it: Exchange Online decides
-// which mailboxes the registration may send as.
+// Exchange Online, not a token permission, decides which mailboxes the
+// registration may send as.
 func TestSendMailSubmitsMessageAsMailbox(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -745,9 +734,8 @@ func TestSendMailSubmitsMessageAsMailbox(t *testing.T) {
 	}
 }
 
-// An address may hold characters that end a path or start a query. The
-// mailbox is escaped, so it reaches Exchange Online as one name, whatever
-// it holds, and a message is sent as such a mailbox like any other.
+// An address may hold characters that end a path or start a query; it
+// still reaches Exchange Online as one name.
 func TestSendMailEscapesMailboxInPath(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -762,9 +750,8 @@ func TestSendMailEscapesMailboxInPath(t *testing.T) {
 	if sent := f.provider.Mail(); len(sent) != 1 || sent[0].Mailbox != odd {
 		t.Errorf("messages Exchange Online received: %+v, want one, from the mailbox %q", sent, odd)
 	}
-	// A name that continues the path is one name all the same: it is a
-	// mailbox the tenant does not have, and never another call as the
-	// mailbox in front of the slash.
+	// A name that continues the path is an unknown mailbox, never another
+	// call as the mailbox before the slash.
 	for _, name := range []string{"visitors@example.com/messages", "visitors@example.com/../ceo@example.com", "visitors@example.com?x=", "visitors@example.com#"} {
 		if err := f.service.SendMail(ctx, name, message); refused(err) != "ErrorInvalidUser" {
 			t.Errorf("SendMail as the mailbox name %q: error %v, want ErrorInvalidUser, as for a mailbox that is not in the tenant", name, err)
@@ -775,8 +762,7 @@ func TestSendMailEscapesMailboxInPath(t *testing.T) {
 	}
 }
 
-// A stored credential is used only if its key is an RSA key and its
-// certificate is that key's. Entra ID accepts no other.
+// Entra ID accepts no other credential.
 func TestStoredCredentialMustBeRSAKeyWithItsCertificate(t *testing.T) {
 	t.Parallel()
 	pair, err := oidctest.Credential()
@@ -830,22 +816,20 @@ type answers func(*http.Request) (*http.Response, error)
 
 func (a answers) RoundTrip(r *http.Request) (*http.Response, error) { return a(r) }
 
-// scripted is a registration in the commercial cloud whose requests never
-// leave the test, for the answers that the stand-in tenant does not give.
+// scripted is a commercial-cloud registration whose requests never leave the
+// test, for answers the stand-in tenant does not give.
 type scripted struct {
 	service *Service
-	// tokens counts the token requests. Each is answered with a new token:
-	// token-1, token-2 and so on.
+	// tokens counts token requests, answered token-1, token-2 and so on.
 	tokens int
-	// calls holds the calls to Microsoft Graph, in order.
+	// calls holds the Graph calls, in order.
 	calls []*http.Request
-	// retry, if set, is the Retry-After header of every answer from
-	// Microsoft Graph.
+	// retry, if set, is the Retry-After header of every Graph answer.
 	retry string
 }
 
-// script returns a registration with a certificate. The test answers each
-// call to Microsoft Graph with a status and a body.
+// script returns a registration with a certificate whose Graph calls graph
+// answers.
 func script(t *testing.T, graph func(*http.Request) (int, string)) *scripted {
 	t.Helper()
 	dir := t.TempDir()
@@ -889,8 +873,6 @@ func script(t *testing.T, graph func(*http.Request) (int, string)) *scripted {
 	return f
 }
 
-// A call to Microsoft Graph goes to the cloud's Graph endpoint, carries the
-// registration's token and asks for JSON.
 func TestGraphCallCarriesTokenAndAsksForJSON(t *testing.T) {
 	t.Parallel()
 	person := oidctest.ObjectID("ann@example.com")
@@ -912,9 +894,8 @@ func TestGraphCallCarriesTokenAndAsksForJSON(t *testing.T) {
 	}
 }
 
-// The status of Microsoft Graph's answer decides the outcome of a call: 2xx
-// is success, 4xx other than 429 is a rejection with Microsoft's code, and
-// every other status means that Microsoft is unavailable for now.
+// 2xx is success, 4xx other than 429 a rejection with Microsoft's code, and
+// any other status an outage.
 func TestGraphStatusDecidesSuccessRejectionOrOutage(t *testing.T) {
 	t.Parallel()
 	const success, rejection, outage = "success", "a rejection", "an outage"
@@ -956,9 +937,8 @@ func TestGraphStatusDecidesSuccessRejectionOrOutage(t *testing.T) {
 	}
 }
 
-// An outage answer that carries Retry-After asks the caller to wait that
-// long, and a 429 without it asks for the usual wait. A rejection, and a
-// 5xx without the header, ask for nothing.
+// An outage with Retry-After asks for that wait, a 429 without it for the
+// usual wait; a rejection, or a 5xx without the header, for none.
 func TestGraphRetryAfterAsksToWait(t *testing.T) {
 	t.Parallel()
 	status := http.StatusOK
@@ -990,9 +970,8 @@ func TestGraphRetryAfterAsksToWait(t *testing.T) {
 	}
 }
 
-// stalled is a registration whose every request to Microsoft is accepted
-// and never answered, until its caller gives up. It runs in the test's
-// bubble, so that its waits take no time.
+// stalled is a registration whose requests are never answered until the
+// caller gives up. It runs in the test's bubble, so its waits take no time.
 func stalled(t *testing.T, pair []byte) *Service {
 	t.Helper()
 	dir := t.TempDir()
@@ -1021,10 +1000,9 @@ func stalled(t *testing.T, pair []byte) *Service {
 	return s
 }
 
-// A token request that Microsoft never answers ends after its own 15
-// seconds, though its caller would wait longer. A caller that waits for
-// that request gives up at its own deadline, and does not take an error
-// from a request it did not wait for to the end.
+// An unanswered token request ends after its own 15 seconds, though its
+// caller would wait longer. A caller waiting for it gives up at its own
+// deadline and does not take that request's error.
 func TestTokenRequestEndsAtItsDeadline(t *testing.T) {
 	t.Parallel()
 	pair, err := oidctest.Credential()
@@ -1055,8 +1033,7 @@ func TestTokenRequestEndsAtItsDeadline(t *testing.T) {
 	})
 }
 
-// A token that Microsoft Graph rejects is discarded, so that the next call
-// requests a new one. Any other rejection keeps the token.
+// Any rejection other than of the token keeps the token.
 func TestGraphRejectedTokenIsDiscarded(t *testing.T) {
 	t.Parallel()
 	status := http.StatusForbidden
@@ -1083,9 +1060,7 @@ func TestGraphRejectedTokenIsDiscarded(t *testing.T) {
 	}
 }
 
-// A rejection keeps the first line of Microsoft's description, cut to 300
-// characters, as its detail. Its error text, which is what gets logged,
-// leaves the description out.
+// The error text, which is logged, leaves the description out.
 func TestRefusalDetailIsFirstLineOfAtMost300Characters(t *testing.T) {
 	t.Parallel()
 	var message string
@@ -1116,7 +1091,6 @@ func TestRefusalDetailIsFirstLineOfAtMost300Characters(t *testing.T) {
 	}
 }
 
-// An answer of exactly 4 MiB is read whole. A longer one is not used.
 func TestAnswerOfAtMost4MiBIsRead(t *testing.T) {
 	t.Parallel()
 	size := maxAnswer

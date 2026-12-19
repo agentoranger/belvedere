@@ -38,9 +38,8 @@ func leafWith(t *testing.T, key any) *x509.Certificate {
 	return nil
 }
 
-// Each of the six combinations of FIPS mode and the post-quantum mode, on a
-// web server that can do both, resolves to the policy the table in the
-// design states, or is refused with the reason.
+// On a web server that can do both, each combination resolves to the policy
+// in the design's table, or is refused with the reason.
 func TestSixCombinationsOfFIPSAndPostQuantum(t *testing.T) {
 	t.Parallel()
 	p256, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)

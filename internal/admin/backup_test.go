@@ -120,9 +120,8 @@ func TestBackupNoticeShownUntilExternalCopyConfigured(t *testing.T) {
 	f.save(session, with(sshForm, "schedule", "off"))
 	shows(off)
 
-	// Forwarding the log to a syslog collector also counts as an external
-	// copy: it removes the notice, as a backup destination does, and
-	// completes the checklist step.
+	// Syslog forwarding counts as an external copy: it removes the notice
+	// and completes the checklist step, as a backup destination does.
 	step := func() string {
 		home := f.request("GET", "/admin/", session, nil).Body.String()
 		_, rest, _ := strings.Cut(home, "Configure external backups or auditing")
@@ -156,8 +155,7 @@ func TestBackupSettings(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 
-	// A fresh install: backups are off, no key is generated and no program
-	// is started.
+	// Fresh install: backups off, no key generated, no program started.
 	page := f.backupPage(session)
 	for _, want := range []string{
 		"No backups yet.", `value="off" checked`, `value="local" checked`, `name="time" required value="01:00"`,
@@ -178,7 +176,6 @@ func TestBackupSettings(t *testing.T) {
 		`value="daily" checked`, `value="ssh" checked`, `name="time" required value="02:30"`,
 		`name="ssh_host" maxlength="255" spellcheck="false" value="backup.example.com"`, `name="ssh_port" inputmode="numeric" maxlength="5" autocomplete="off" value="2222"`,
 		`value="kiosk"`, `value="backups/visitor"`,
-		// The public key of the key pair that the service generated.
 		`<code id="key">ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq belvedere</code>`,
 	} {
 		if !strings.Contains(page, want) {
@@ -199,8 +196,7 @@ func TestBackupSettings(t *testing.T) {
 		t.Errorf("the log of the save lacks \"changed\":\"backup settings\": %s", f.logs)
 	}
 
-	// A field value outside its allow-list: the page shows an error and the
-	// submitted value, and nothing is saved.
+	// A value outside its allow-list: error, value kept, nothing saved.
 	saved := f.backups.Settings()
 	refusals := map[string]url.Values{
 		"SSH hostname may contain only": with(sshForm, "ssh_host", "-oProxyCommand=id"),
@@ -233,8 +229,7 @@ func TestBackupSettings(t *testing.T) {
 		t.Errorf("a rejected form started a program: %q", f.programs[1:])
 	}
 
-	// The page shows the recorded host key as a fingerprint, and the forget
-	// option deletes it.
+	// The recorded host key shows as a fingerprint; forget deletes it.
 	hosts := filepath.Join(f.dir, "backup", "known_hosts")
 	key := base64.StdEncoding.EncodeToString(append([]byte("\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20"), make([]byte, 32)...))
 	if err := os.WriteFile(hosts, []byte("[backup.example.com]:2222 ssh-ed25519 "+key+"\n"), 0o600); err != nil {
@@ -264,8 +259,7 @@ func TestSMBPasswordIsStoredAndNeverShown(t *testing.T) {
 	}
 	f.save(session, smbForm)
 
-	// A save with an empty password keeps the stored password while the
-	// share changes.
+	// An empty password keeps the stored one while the share changes.
 	f.save(session, with(smbForm, "smb_password", "", "smb_share", "Archive"))
 	if got := f.dataFile("backup/smb.credentials"); got != "username = svc_kiosk\npassword = "+password+"\ndomain = EXAMPLE\n" {
 		t.Errorf("the credentials file contains %q, want the saved username, password and domain", got)
@@ -299,8 +293,8 @@ func TestSMBPasswordIsStoredAndNeverShown(t *testing.T) {
 	}
 }
 
-// Back up now runs the same job as the schedule. A failed copy raises the
-// alert, and the next successful copy clears it.
+// Back up now runs the scheduled job. A failed copy raises the alert; the
+// next success clears it.
 func TestBackUpNow(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -386,8 +380,8 @@ func (f *fixture) download(session map[string]string) []byte {
 	return w.Body.Bytes()
 }
 
-// The browser sends the session cookie with a link from any site, so a
-// download requested by another site is refused.
+// A browser sends the session cookie on a link from any site, so a
+// cross-site download is refused.
 func TestDownloadsRejectCrossSiteRequests(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -437,16 +431,14 @@ func TestDownload(t *testing.T) {
 	}
 }
 
-// upload sends the restore form as a browser does: the confirmation first,
-// then the file.
+// upload sends the restore form: the confirmation first, then the file.
 func (f *fixture) upload(session map[string]string, confirm string, file []byte) *httptest.ResponseRecorder {
 	f.t.Helper()
 	return f.sendForm(restorePath, session, field("confirm", confirm), fileNamed("visitor.db", file))
 }
 
-// backupFiles reads every file the backups keep, so that a test can compare
-// them before and after. The test first saves SSH and then SMB as the
-// destination: the key pair stays, so both secrets are on disk.
+// backupFiles reads every file the backups keep, for a before and after
+// comparison. Saving SSH then SMB leaves both secrets on disk.
 func (f *fixture) backupFiles() map[string]string {
 	f.t.Helper()
 	files := map[string]string{}
@@ -522,8 +514,7 @@ func TestRestoreFromFile(t *testing.T) {
 		t.Errorf("a rejected upload changed the database: the chain head is now %+v", head)
 	}
 
-	// The unmodified snapshot is accepted. The host name is not a secret,
-	// so the confirmation ignores case.
+	// The host name is no secret, so the confirmation ignores case.
 	w := f.upload(session, " Visitor.Example.COM ", snapshot)
 	if w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), "Replacing Database") || f.restarts != 1 {
 		t.Fatalf("restore of the unmodified snapshot: status %d, %d restarts, want 202 with \"Replacing Database\" and 1 restart; body %s", w.Code, f.restarts, w.Body)
@@ -553,8 +544,8 @@ func TestRestoreFromFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	// The chain continues from the end of the snapshot, with a restore
-	// event that records the old chain head.
+	// The chain continues from the snapshot with a restore event recording
+	// the old chain head.
 	var kind, head string
 	query(t, f.path, "SELECT type FROM event ORDER BY seq DESC LIMIT 1", &kind)
 	query(t, f.path, "SELECT replaced_head FROM event ORDER BY seq DESC LIMIT 1", &head)
@@ -584,8 +575,7 @@ func TestRestoreFromFile(t *testing.T) {
 		t.Errorf("before-restore.db ends at the row hash %s, want the old chain head", head)
 	}
 
-	// The backup settings are not stored in the database, so the restore
-	// does not change them.
+	// Backup settings live outside the database, so a restore keeps them.
 	for name, before := range settings {
 		if after := f.dataFile("backup/" + name); after != before {
 			t.Errorf("the restore changed the file backup/%s", name)
@@ -691,9 +681,8 @@ func mustRoot(t *testing.T, dir string) *os.Root {
 	return root
 }
 
-// Every page with a port field shows the port the same way and reads what
-// was typed into it the same way: an empty field is the usual port, and
-// anything that is not a port is refused.
+// Every port field shows and reads a port alike: empty is the usual port,
+// and anything else that is not a port is refused.
 func TestPortFieldsAreShownAndReadTheSameWay(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {

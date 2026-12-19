@@ -34,8 +34,7 @@ func (c *clock) add(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
-// backoff is one wait before the next attempt, as the sender asked for it.
-// The wait lasts until the test ends it.
+// backoff is one wait the sender asked for, lasting until the test ends it.
 type backoff struct {
 	wait  time.Duration
 	timer *time.Timer
@@ -45,9 +44,8 @@ func (b backoff) end() {
 	b.timer.Reset(0)
 }
 
-// sender is a running forwarder, a logger that writes to both the
-// forwarder and a file, and that file. Its clock stands still until the
-// test moves it, and so does each wait before another attempt.
+// sender is a running forwarder with a logger writing to it and to a file.
+// Its clock and each backoff stand still until the test moves them.
 type sender struct {
 	t       *testing.T
 	forward *Forwarder
@@ -106,8 +104,7 @@ func (s *sender) lines() []string {
 	return strings.Split(strings.TrimRight(s.file.String(), "\n"), "\n")
 }
 
-// eventually waits up to 10 seconds for a condition that the sender's
-// goroutine brings about.
+// eventually waits up to 10 seconds for a condition the sender brings about.
 func eventually(t *testing.T, what string, yes func() bool) {
 	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); !yes(); time.Sleep(5 * time.Millisecond) {
@@ -121,9 +118,8 @@ func to(server *syslogtest.Server, way string) Syslog {
 	return Syslog{Way: way, Host: server.Host(), Port: server.Port(), CA: string(server.CA())}
 }
 
-// Every log line reaches the collector exactly as it was written to the
-// file, as an RFC 5424 message over TLS. This includes the startup lines,
-// which are queued until a destination is set.
+// Each line arrives exactly as in the file, as RFC 5424 over TLS, including
+// startup lines queued until a destination is set.
 func TestForwarderSendsEveryLogLine(t *testing.T) {
 	t.Parallel()
 	server, err := syslogtest.Start("127.0.0.1:0", syslogtest.TLS)
@@ -161,7 +157,6 @@ func TestForwarderSendsEveryLogLine(t *testing.T) {
 		t.Errorf("status while the collector accepts every line: %+v, want on, connected, no fault, nothing queued and nothing dropped", status)
 	}
 
-	// The lines logged during shutdown are sent too.
 	s.logger.Info("shutting down")
 	s.stop()
 	eventually(t, "the shutdown line has arrived", func() bool { return len(server.Lines()) == 5 })
@@ -170,8 +165,6 @@ func TestForwarderSendsEveryLogLine(t *testing.T) {
 	}
 }
 
-// A collector whose certificate was not signed by the pasted CA receives
-// no lines.
 func TestForwarderRejectsCollectorWithUntrustedCertificate(t *testing.T) {
 	t.Parallel()
 	server, err := syslogtest.Start("127.0.0.1:0", syslogtest.TLS)
@@ -198,8 +191,8 @@ func TestForwarderRejectsCollectorWithUntrustedCertificate(t *testing.T) {
 	eventually(t, "the queued line has arrived", func() bool { return len(server.Lines()) == 1 })
 }
 
-// Where nothing listens, the reason on the page is a sentence that an
-// Administrator can act on, without the network's own text and addresses.
+// The page gets an actionable sentence, not the network's text and
+// addresses.
 func TestForwarderSaysThatCollectorDidNotRespond(t *testing.T) {
 	t.Parallel()
 	server, err := syslogtest.Start("127.0.0.1:0", syslogtest.TCP)
@@ -217,10 +210,8 @@ func TestForwarderSaysThatCollectorDidNotRespond(t *testing.T) {
 	}
 }
 
-// While the collector is unreachable, lines are queued. When the queue is
-// full, the oldest lines are dropped, and on reconnection the collector is
-// first told how many were dropped. An outage that has lasted Patience
-// counts as failing.
+// A full queue drops its oldest lines; on reconnection the collector is first
+// told how many. An outage of Patience counts as failing.
 func TestForwarderQueuesDuringOutageAndResends(t *testing.T) {
 	t.Parallel()
 	server, err := syslogtest.Start("127.0.0.1:0", syslogtest.TCP)
@@ -276,9 +267,8 @@ func TestForwarderQueuesDuringOutageAndResends(t *testing.T) {
 	if bad := back.Bad(); len(bad) != 0 {
 		t.Errorf("the collector rejected messages: %v", bad)
 	}
-	// A new connection does not end the outage, whatever was written to
-	// it: the collector may still close it. The outage ends when the
-	// connection has lasted five seconds.
+	// The collector may still close a new connection, so the outage ends
+	// only when it has lasted five seconds.
 	eventually(t, "no line is waiting", func() bool { return s.forward.Status().Waiting == 0 })
 	s.clock.add(brief - time.Nanosecond)
 	if status := s.forward.Status(); !status.Connected || !status.Away.Equal(began) || status.Fault == "" || status.Lost != 5 || !s.forward.Failing() {
@@ -296,8 +286,6 @@ func TestForwarderQueuesDuringOutageAndResends(t *testing.T) {
 	}
 }
 
-// A datagram holds only the message, and a line too long for one is
-// truncated.
 func TestForwarderSendsUDPDatagramsAndTruncatesLongLines(t *testing.T) {
 	t.Parallel()
 	server, err := syslogtest.Start("127.0.0.1:0", syslogtest.UDP)
@@ -319,7 +307,6 @@ func TestForwarderSendsUDPDatagramsAndTruncatesLongLines(t *testing.T) {
 	}
 }
 
-// With forwarding off, nothing is queued and nothing is dropped.
 func TestForwarderQueuesNothingWhenOff(t *testing.T) {
 	t.Parallel()
 	s := start(t)
@@ -329,17 +316,15 @@ func TestForwarderQueuesNothingWhenOff(t *testing.T) {
 	if status := s.forward.Status(); status.On || status.Waiting != 0 || status.Lost != 0 || s.forward.Failing() {
 		t.Errorf("status while forwarding is off: %+v, want off, nothing queued, nothing dropped and not failing", status)
 	}
-	// The sender makes no connection while forwarding is off, so it has no
-	// fault to report. Stopping it waits for its last round.
+	// Off, the sender never connects, so has no fault. Stopping it waits
+	// for its last round.
 	s.stop()
 	if status := s.forward.Status(); status.Connected || !status.Away.IsZero() || status.Fault != "" {
 		t.Errorf("status after the sender ran with forwarding off: %+v, want not connected, no outage and no fault", status)
 	}
 }
 
-// A change of destination closes the connection to the earlier collector,
-// and the next line goes to the new one. Turning forwarding off closes the
-// connection too.
+// Turning forwarding off closes the connection too.
 func TestForwarderMovesToNewDestination(t *testing.T) {
 	t.Parallel()
 	first, err := syslogtest.Start("127.0.0.1:0", syslogtest.TCP)
@@ -441,11 +426,9 @@ func (p *peers) received(conn net.Conn, text string) {
 	}
 }
 
-// A line written while the collector is unreachable does not shorten the
-// wait before the next attempt. A connection that carried a line and was
-// closed within five seconds is a failed attempt like the one before it:
-// the outage keeps the start time of the first failure, and the next wait
-// is twice as long.
+// A new line does not shorten the backoff. A connection that carried a line
+// and closed within five seconds is a failed attempt: the outage keeps its
+// start and the next wait doubles.
 func TestClosedConnectionKeepsBackoffAndOutageStart(t *testing.T) {
 	t.Parallel()
 	collector := listen(t)
@@ -460,8 +443,7 @@ func TestClosedConnectionKeepsBackoffAndOutageStart(t *testing.T) {
 	if first.wait != time.Second {
 		t.Errorf("the wait after the first connection that the collector closed: %v, want 1s", first.wait)
 	}
-	// Each written line wakes the sender. Once it has taken the second
-	// wake-up, it has decided about the first.
+	// Once the sender takes the second wake-up, it has decided the first.
 	s.clock.add(time.Minute)
 	for _, text := range []string{"written during the wait", "also written during the wait"} {
 		s.idle()
@@ -475,8 +457,8 @@ func TestClosedConnectionKeepsBackoffAndOutageStart(t *testing.T) {
 	second := collector.next()
 	collector.received(second, "also written during the wait")
 
-	// The sender's next round finds the connection open and young. The
-	// collector closes it after that round's line.
+	// The next round finds the connection young; the collector closes it
+	// after that round's line.
 	s.logger.Info("written to the open connection")
 	collector.received(second, "written to the open connection")
 	eventually(t, "no line is waiting", func() bool { return s.forward.Status().Waiting == 0 })
@@ -492,17 +474,14 @@ func TestClosedConnectionKeepsBackoffAndOutageStart(t *testing.T) {
 	}
 }
 
-// A connection ends the outage when it has lasted five seconds, not a
-// moment sooner. When the collector closes it after that, the forwarder
-// connects again at once, and the next failure starts a new outage with a
-// wait of one second.
+// Not a moment sooner. Closed after that, it is reconnected at once, and the
+// next failure starts a new outage with a one-second wait.
 func TestConnectionThatLastsFiveSecondsEndsTheOutage(t *testing.T) {
 	t.Parallel()
 	collector := listen(t)
 	s := start(t)
 	s.forward.Set(collector.to)
-	// Two connections that the collector closes at once, so that the next
-	// wait would be four seconds.
+	// Two connections closed at once make the next wait four seconds.
 	collector.next().Close()
 	s.backoff().end()
 	collector.next().Close()
@@ -522,24 +501,21 @@ func TestConnectionThatLastsFiveSecondsEndsTheOutage(t *testing.T) {
 	if status := s.forward.Status(); !status.Connected || !status.Away.IsZero() || status.Fault != "" {
 		t.Errorf("status five seconds into a connection: %+v; want connected, no outage and no fault", status)
 	}
-	// The sender finds the connection stable at its next round, which a
-	// written line starts.
+	// A written line starts the round that finds the connection stable.
 	s.logger.Info("written to the stable connection")
 	collector.received(third, "written to the stable connection")
 	eventually(t, "no line is waiting", func() bool { return s.forward.Status().Waiting == 0 })
 	s.idle()
 
-	// A connection closed exactly five seconds after it was made was
-	// stable: the forwarder connects again without a wait, and no outage
-	// begins.
+	// Closed at exactly five seconds it was stable: reconnect without a
+	// wait, and no outage.
 	third.Close()
 	fourth := collector.next()
 	eventually(t, "the forwarder has the fourth connection", func() bool { return s.forward.Status().Connected })
 	if status := s.forward.Status(); !status.Away.IsZero() || status.Fault != "" || len(s.waits) != 0 {
 		t.Errorf("status after the collector closed a connection that had lasted five seconds: %+v, waits begun %d; want no outage, no fault and a new connection without a wait", status, len(s.waits))
 	}
-	// Closed at once, the fourth connection is the first failure of a new
-	// outage.
+	// Closed at once, the fourth starts a new outage.
 	fourth.Close()
 	if wait := s.backoff(); wait.wait != time.Second {
 		t.Errorf("the wait after the first failure that follows a stable connection: %v, want 1s", wait.wait)
@@ -549,9 +525,7 @@ func TestConnectionThatLastsFiveSecondsEndsTheOutage(t *testing.T) {
 	}
 }
 
-// A connection ends the outage after five seconds whether or not anything
-// asks for the status meanwhile: when the collector then closes it, the
-// next connection does not carry the earlier outage.
+// The next connection must not carry the earlier outage.
 func TestStableConnectionEndsTheOutageWithoutStatusRead(t *testing.T) {
 	t.Parallel()
 	collector := listen(t)
@@ -566,8 +540,8 @@ func TestStableConnectionEndsTheOutageWithoutStatusRead(t *testing.T) {
 	}
 	s.clock.add(brief)
 	second.Close()
-	// The forwarder connects again only after it has noticed that the
-	// second connection closed, so the status is not read before that.
+	// The forwarder reconnects only after noticing the close, so the
+	// status is not read before that.
 	collector.next()
 	eventually(t, "the forwarder has the third connection", func() bool { return s.forward.Status().Connected })
 	if status := s.forward.Status(); !status.Away.IsZero() || status.Fault != "" || len(s.waits) != 0 {
@@ -575,9 +549,8 @@ func TestStableConnectionEndsTheOutageWithoutStatusRead(t *testing.T) {
 	}
 }
 
-// A line that the full queue drops while the sender is writing it is not
-// taken from the queue a second time: the line behind it is sent, after
-// the notice of the dropped line.
+// A line dropped while being written is not dequeued twice: the next line is
+// sent, after the dropped-lines notice.
 func TestQueueOverflowDuringWriteLosesNoOtherLine(t *testing.T) {
 	t.Parallel()
 	f := NewForwarder("belvedere", nil)
@@ -599,8 +572,8 @@ func TestQueueOverflowDuringWriteLosesNoOtherLine(t *testing.T) {
 	write(1)
 	done := make(chan error, 1)
 	go func() { done <- f.drain(near, turn) }()
-	// A write to a pipe returns only when all of it was read, so once one
-	// byte has arrived the sender is in the middle of writing line 1.
+	// A pipe write returns only when fully read, so once one byte arrives
+	// the sender is mid-way through line 1.
 	if err := far.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -653,9 +626,8 @@ func (d *deadlined) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// The write of a line has ten seconds, so that a collector that stops
-// reading cannot hold the sender for good. At shutdown it has no longer
-// than the time that is left for the queue.
+// Ten seconds, so a collector that stops reading cannot hold the sender; at
+// shutdown, only what is left for the queue.
 func TestLineWriteDeadline(t *testing.T) {
 	t.Parallel()
 	f := NewForwarder("belvedere", nil)
@@ -680,10 +652,8 @@ func TestLineWriteDeadline(t *testing.T) {
 	}
 }
 
-// The stop ends an attempt that is under way, so that the lines still
-// waiting get their own attempt in the three seconds of a shutdown, and not
-// after the ten seconds an attempt may take. The attempt that the stop
-// ended is no failure of the collector.
+// Waiting lines then get their own attempt within shutdown's three seconds,
+// not after an attempt's ten. The ended attempt is no collector failure.
 func TestStopEndsAttemptThatIsUnderWay(t *testing.T) {
 	t.Parallel()
 	// Over TLS, this collector accepts a connection and never answers.
@@ -717,9 +687,7 @@ func TestStopEndsAttemptThatIsUnderWay(t *testing.T) {
 	}
 }
 
-// From the stop on, a write that is under way has no longer than the time
-// that is left for the queue: a collector that stopped reading holds the
-// shutdown for three seconds and not for ten.
+// A collector that stopped reading holds shutdown three seconds, not ten.
 func TestStopShortensWriteThatIsUnderWay(t *testing.T) {
 	t.Parallel()
 	s := start(t)
@@ -757,11 +725,8 @@ func TestSeverityAndWord(t *testing.T) {
 	}
 }
 
-// A collector that accepts each connection and closes it immediately counts
-// as unreachable, however often it accepts. It is retried with the same
-// backoff as a collector that refuses connections: after one second, then
-// at intervals that double up to thirty seconds, and never before a wait
-// has ended.
+// It gets a refusing collector's backoff: one second, doubling to thirty,
+// never before a wait has ended.
 func TestCollectorThatClosesEveryConnectionCountsAsUnreachable(t *testing.T) {
 	t.Parallel()
 	collector := listen(t)
@@ -774,8 +739,8 @@ func TestCollectorThatClosesEveryConnectionCountsAsUnreachable(t *testing.T) {
 		if wait.wait != want || len(collector.accepted) != 0 {
 			t.Errorf("after connection %d that the collector closed: a wait of %v, and %d more connections made before it ended; want a wait of %v and no connection", attempt+1, wait.wait, len(collector.accepted), want)
 		}
-		// The last wait is left to stand, so that no connection is open
-		// while the outage is measured.
+		// The last wait stands, so no connection is open while the outage
+		// is measured.
 		if attempt < len(waits)-1 {
 			wait.end()
 		}
@@ -793,17 +758,13 @@ func TestCollectorThatClosesEveryConnectionCountsAsUnreachable(t *testing.T) {
 	}
 }
 
-// An outage that began before the service started keeps its earlier start:
-// the restart neither ends it nor starts it again. It ends as any outage
-// does, when a connection has lasted five seconds.
 func TestResumedOutageKeepsItsStartUntilConnectionIsStable(t *testing.T) {
 	t.Parallel()
 	collector := listen(t)
 	s := start(t)
 	began := s.clock.Now().Add(-time.Hour)
 
-	// Before a destination is set, and while forwarding is off, there is no
-	// outage to continue.
+	// Before Set, and while off, there is no outage to continue.
 	s.forward.Resume(began)
 	if status := s.forward.Status(); !status.Away.IsZero() || status.Fault != "" {
 		t.Errorf("status after resuming an outage before a destination was set: %+v, want no outage and no fault", status)
@@ -814,9 +775,8 @@ func TestResumedOutageKeepsItsStartUntilConnectionIsStable(t *testing.T) {
 		t.Errorf("status after resuming an outage with forwarding off: %+v, failing %v; want no outage and no fault", status, s.forward.Failing())
 	}
 
-	// With a connection that has not lasted five seconds, the outage
-	// continues, and it counts as failing at once: it is older than
-	// Patience.
+	// With a young connection the outage continues, failing at once since
+	// it is older than Patience.
 	s.forward.Set(collector.to)
 	conn := collector.next()
 	eventually(t, "the forwarder is connected", func() bool { return s.forward.Status().Connected })
@@ -845,8 +805,7 @@ func TestResumedOutageKeepsItsStartUntilConnectionIsStable(t *testing.T) {
 		t.Errorf("status after resuming an outage while the connection is stable: %+v, want no outage and no fault", status)
 	}
 
-	// An outage that this run has met already keeps its own reason, and
-	// takes the earlier start.
+	// An outage this run met keeps its reason and takes the earlier start.
 	s.forward.Set(collector.to)
 	conn.Close()
 	collector.next().Close()

@@ -13,9 +13,8 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// Teams notifications are one setting on the Notifications page, beside the
-// email delivery method. The test notification goes to the signed-in user,
-// and the response names any Teams setup step that is still missing.
+// Teams is one setting beside the email method. The test notification goes
+// to the signed-in user, and the response names any missing setup step.
 func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -41,17 +40,15 @@ func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 		t.Errorf("sending a test notification while Teams is disabled: status %d, body %s; want 400 and the alert that Teams notifications are disabled or not configured", code, body)
 	}
 
-	// Teams turned on with email off: the Teams setting is saved on its
-	// own, and the notifier is woken.
+	// Teams on, email off: saved on its own, and the notifier is woken.
 	code, body := post("/admin/notifications", session, url.Values{"teams": {"on"}})
 	if code != http.StatusOK || !f.mail.Settings().Teams || f.mail.On() || f.told != 1 || !strings.Contains(body, `name="teams" checked> Enable Teams notifications`) ||
 		!strings.Contains(body, `action="`+test+`"`) || strings.Contains(body, "app registration is not configured") || !strings.Contains(f.logs.String(), `"teams":true`) {
 		t.Fatalf("enabling Teams with email disabled: status %d, notifier woken %d times, settings %+v, body %s; want 200, one wake-up, Teams on, email off, the check box checked, the test form, and \"teams\":true in the log", code, f.told, f.mail.Settings(), body)
 	}
 
-	// The app is not installed for the signed-in user: the response says
-	// so, and the log records Microsoft's status code but not its error
-	// text.
+	// App not installed: the response says so; the log keeps Microsoft's
+	// status code, not its error text.
 	code, body = post(test, session, nil)
 	if code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Failed to send the test notification: the Teams app is not installed for this account.`) {
 		t.Errorf("sending a test notification without the Teams app installed: status %d, body %s; want 400 and the alert that the Teams app is not installed for this account", code, body)
@@ -60,10 +57,8 @@ func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 		strings.Contains(logs, "not authorized") || strings.Contains(logs, me.ID) {
 		t.Errorf("the log of a rejected test notification must contain \"notifications\":\"test notification\" and \"teams_error\":\"Microsoft returned 403 Forbidden\", and neither Microsoft's error text nor the user's object ID: %s", logs)
 	}
-	// With the app installed, the notification arrives in Teams for the
-	// signed-in account.
-	// A test notification that Teams accepts clears the alert that delivery
-	// failed.
+	// With the app installed, the notification arrives and clears the
+	// delivery alert.
 	f.provider.Installed = map[string]bool{me.UPN: true}
 	f.alerts.Set(web.TeamsFailed, true)
 	code, body = post(test, session, nil)
@@ -98,8 +93,7 @@ func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 		t.Errorf("sending a test notification as a local account: status %d, body %s; want 400 and the alert that the account has no Entra ID or Active Directory identity", code, body)
 	}
 
-	// The page shows the number of users for whom Teams rejected a
-	// notification.
+	// The page counts users whose notification Teams rejected.
 	for missed, want := range map[int]string{1: "Rejected by Teams in the last seven days: 1 user.", 3: "Rejected by Teams in the last seven days: 3 users."} {
 		f.missed = missed
 		if page := f.request("GET", "/admin/notifications", session, nil).Body.String(); !strings.Contains(page, want) {
@@ -107,14 +101,13 @@ func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 		}
 	}
 
-	// A save without the check box turns Teams off, and the page no longer
-	// shows the count.
+	// Without the box, Teams is off and the count is gone.
 	if code, body := post("/admin/notifications", session, url.Values{}); code != http.StatusOK || f.mail.Settings().Teams || strings.Contains(body, "Teams rejected") || strings.Contains(body, test) {
 		t.Errorf("disabling Teams: status %d, body %s; want 200, Teams off, no rejection count and no test form", code, body)
 	}
 
-	// With no Teams endpoint entered for the cloud, no Teams notification
-	// is sent, and the page links to the page where it is fixed.
+	// Without the cloud's Teams endpoint nothing is sent, and the page links
+	// to where it is fixed.
 	now := f.m365.Settings()
 	now.Teams = ""
 	if err := f.m365.Save(now); err != nil {
@@ -127,8 +120,7 @@ func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 	}
 }
 
-// Without an app registration the Teams setting is saved, but no Teams
-// notification is sent.
+// Without a registration the Teams setting saves, but nothing is sent.
 func TestTeamsRequiresAppRegistration(t *testing.T) {
 	t.Parallel()
 	f := install(t, false)
@@ -140,9 +132,8 @@ func TestTeamsRequiresAppRegistration(t *testing.T) {
 	}
 }
 
-// The Expected Guests page says through which channels the person visited
-// is notified. Each channel tracks its pending notifications for an entry
-// separately.
+// The Expected Guests page names the channels that notify the person
+// visited; each tracks an entry's pending notifications separately.
 func TestExpectedGuestConfirmationNamesNotificationChannels(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -193,8 +184,7 @@ func TestExpectedGuestConfirmationNamesNotificationChannels(t *testing.T) {
 		}
 	}
 
-	// Teams only: people with a Teams identity are notified there, and no
-	// one by email.
+	// Teams only: people with a Teams identity, no email.
 	save(url.Values{"teams": {"on"}})
 	woken := f.told
 	for _, c := range []struct{ guest, visiting, said string }{
@@ -228,10 +218,9 @@ func TestExpectedGuestConfirmationNamesNotificationChannels(t *testing.T) {
 	}
 }
 
-// Teams identifies a person by their Entra ID object ID. A person known only
-// to Active Directory is identified by the user principal name that the
-// directory returned, whatever name they sign in with. Where the directory
-// returned none, a sign-in name that contains an "@" identifies them.
+// Teams identifies a person by Entra ID object ID; an AD-only person by the
+// UPN the directory returned, whatever their sign-in name, or failing that
+// by a sign-in name containing "@".
 func TestInTeamsIdentity(t *testing.T) {
 	t.Parallel()
 	directory := store.Identity{Source: store.SourceLDAP, Subject: "guid-pat", SignIn: "pat", UPN: "pat@example.com"}

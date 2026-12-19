@@ -15,8 +15,7 @@ import (
 
 const module = "github.com/agentoranger/belvedere/"
 
-// imports lists the import paths of the Go files in one folder, excluding
-// test files.
+// imports lists the import paths of the non-test Go files in dir.
 func imports(t *testing.T, dir string) []string {
 	t.Helper()
 	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
@@ -43,11 +42,9 @@ func imports(t *testing.T, dir string) []string {
 	return list
 }
 
-// The guide's dependency direction. A package imports exactly the packages
-// of this module that are listed for it, so the table is the program's
-// shape: an import that is not listed fails, and so does a listed one that
-// no file imports any more. Its tests may also import the packages that
-// cmd/visitor wires its code to.
+// The guide's dependency direction: a package imports exactly the module
+// packages listed for it, no more and no fewer. Its tests may also import
+// what cmd/visitor wires it to.
 func TestImportDirection(t *testing.T) {
 	t.Parallel()
 	allowed := map[string][]string{
@@ -109,11 +106,9 @@ func TestImportDirection(t *testing.T) {
 	}
 }
 
-// internal/store is the only package that imports the SQLite driver.
-// internal/backup, internal/apply and internal/acme are the only packages
-// that start another program: backup runs as the service, apply as root's
-// own run, and acme as the ACME user's. internal/browsertest starts the
-// browser and is in neither build.
+// Only internal/store imports the SQLite driver. Only backup (as the
+// service), apply (as root) and acme (as the ACME user) start programs, and
+// browsertest, which is in neither build.
 func TestRestrictedImports(t *testing.T) {
 	t.Parallel()
 	only := map[string][]string{
@@ -142,7 +137,7 @@ func TestRestrictedImports(t *testing.T) {
 }
 
 // The dependency budget: the standard library plus exactly these direct
-// modules. Tools and what they bring with them are marked indirect.
+// modules. Tools and their dependencies are marked indirect.
 func TestDependencyBudget(t *testing.T) {
 	t.Parallel()
 	budget := []string{
@@ -169,12 +164,10 @@ func TestDependencyBudget(t *testing.T) {
 	}
 }
 
-// Tests run in parallel, which is what keeps the check short: most of a
-// test's time is processor time, and the builder has several cores. Every
-// test starts with t.Parallel(), so it must not change anything that
-// another test of its package reads. A test that has to (it measures time,
-// sets an environment variable, or replaces a package variable) says why in
-// its comment, in a line that starts with "Not parallel:".
+// Parallel tests keep the check short on the builder's several cores. A
+// test that cannot start with t.Parallel() (it measures time, sets an
+// environment variable or replaces a package variable) says why in a doc
+// comment line starting "Not parallel:".
 func TestEveryTestIsParallelOrExplainsWhyNot(t *testing.T) {
 	t.Parallel()
 	for _, root := range []string{"../../cmd", "../../internal", "../../web"} {
@@ -206,8 +199,8 @@ func TestEveryTestIsParallelOrExplainsWhyNot(t *testing.T) {
 	}
 }
 
-// startsParallel reports whether the first statement of a test is a call of
-// Parallel on the test's own parameter.
+// startsParallel reports whether a test's first statement calls Parallel on
+// its own parameter.
 func startsParallel(test *ast.FuncDecl) bool {
 	if len(test.Body.List) == 0 || len(test.Type.Params.List) != 1 || len(test.Type.Params.List[0].Names) != 1 {
 		return false

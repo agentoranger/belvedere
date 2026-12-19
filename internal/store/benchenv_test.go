@@ -13,15 +13,13 @@ import (
 	"testing"
 )
 
-// The environment of a benchmark run is printed once per test process, as
-// one line that starts with "bench-env " and holds JSON, so that
-// scripts/lab/benchcmp can refuse to compare runs that were not made under
-// the same conditions. The same facts are logged in words.
+// A benchmark run's environment is printed once per process as a JSON line
+// starting "bench-env ", so that scripts/lab/benchcmp can refuse to compare
+// runs made under different conditions.
 
 var benchEnvOnce sync.Once
 
-// logEnv prints the environment of the run, the first time a benchmark
-// calls it, from the store the benchmark uses.
+// logEnv prints the run's environment the first time a benchmark calls it.
 func logEnv(b *testing.B, s *Store) {
 	b.Helper()
 	benchEnvOnce.Do(func() {
@@ -39,10 +37,7 @@ func logEnv(b *testing.B, s *Store) {
 	})
 }
 
-// benchEnv collects the facts a comparison depends on: the platform, the
-// processor and its limits, the filesystem of the temporary directory, the
-// SQLite library and the settings both handles have in effect, and the size
-// of the fixture.
+// benchEnv collects the facts a comparison depends on.
 func benchEnv(ctx context.Context, s *Store, visits int) (map[string]any, error) {
 	env := map[string]any{
 		"goos":         runtime.GOOS,
@@ -91,9 +86,8 @@ func benchEnv(ctx context.Context, s *Store, visits int) (map[string]any, error)
 	return env, nil
 }
 
-// pragmas reads the connection-local settings of one connection of a
-// handle, as SQLite reports them, which shows that the DSN's options were
-// applied.
+// pragmas reads one connection's settings as SQLite reports them, which
+// shows the DSN's options were applied.
 func pragmas(ctx context.Context, db queryer) (map[string]string, error) {
 	values := map[string]string{}
 	for _, name := range []string{"journal_mode", "synchronous", "busy_timeout", "cache_size", "foreign_keys",
@@ -134,8 +128,8 @@ func memoryLimit() string {
 	return strings.TrimSpace(string(text))
 }
 
-// filesystemOf is the type of the filesystem that holds a directory: that
-// of the longest mount point in /proc/self/mounts that contains it.
+// filesystemOf is the type of the longest mount point in /proc/self/mounts
+// that contains a directory.
 func filesystemOf(dir string) string {
 	text, err := os.ReadFile("/proc/self/mounts")
 	if err != nil {

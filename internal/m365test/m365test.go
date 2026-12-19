@@ -1,7 +1,7 @@
 // Package m365test gives a test a Microsoft 365 tenant, which the stand-in
 // of internal/oidctest plays, and this installation's registration in it.
 // It is the only package besides internal/m365 that knows where a
-// registration keeps its credential. It is never part of a release.
+// registration keeps its credential.
 package m365test
 
 import (
@@ -28,10 +28,9 @@ const CredentialFile = "m365/credential.pem"
 
 // Tenant starts the stand-in for Microsoft 365, behind wrap if it is not
 // nil, and returns it with its server and the registration in the data
-// directory dir. If registered is true, the registration names the
-// stand-in's tenant and holds the certificate uploaded to it. Otherwise
-// nothing is entered in it and no certificate is uploaded, as on a new
-// installation.
+// directory dir. If registered, the registration names the stand-in's
+// tenant and holds the certificate uploaded to it; otherwise it is empty, as
+// on a new installation.
 func Tenant(t testing.TB, dir string, wrap func(http.Handler) http.Handler, registered bool) (*oidctest.Provider, *httptest.Server, *m365.Service) {
 	t.Helper()
 	provider, err := oidctest.New(TenantID, ClientID, "")
@@ -47,8 +46,8 @@ func Tenant(t testing.TB, dir string, wrap func(http.Handler) http.Handler, regi
 	provider.Base = server.URL
 
 	if registered {
-		// The registration reads the pair when it opens. It is written
-		// because the registration takes seconds to generate one.
+		// Written for the registration to read when it opens: generating
+		// one takes seconds.
 		pair, err := oidctest.Credential()
 		if err != nil {
 			t.Fatal(err)

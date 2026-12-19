@@ -31,9 +31,8 @@ func TestCheckInUsesExpectedGuestUSPersonAnswer(t *testing.T) {
 	}
 	ada, bob, cy, dee := enter("Ada Lovelace", &no), enter("Bob Asked", nil), enter("Cy Young", &yes), enter("Dee Dee", &yes)
 
-	// The detail says the guest is a US person. A guest who was not asked
-	// gets the entry's answer instead, and a guest who answered keeps their
-	// own answer.
+	// detail says US person: a guest not asked gets the entry's answer, and
+	// a guest who answered keeps their own.
 	if _, err := f.CheckIn(ctx, f.kiosk, detail(1, "Ada Lovelace"), f.nda.ID, ada.ID, false, t0); err != nil {
 		t.Fatal(err)
 	}
@@ -47,9 +46,8 @@ func TestCheckInUsesExpectedGuestUSPersonAnswer(t *testing.T) {
 		t.Errorf("visits after two check-ins: %+v, error %v, want 2 visits with USPerson false", visits, err)
 	}
 
-	// A guest who was not asked is rejected when the entry has no answer,
-	// when there is no entry, or when the entry is for another name. Nothing
-	// is stored or removed.
+	// Without an answer from a usable entry, a guest not asked is rejected,
+	// and nothing is stored or removed.
 	for why, entry := range map[string]string{"an entry without an answer": bob.ID, "an entry already used by a check-in": ada.ID, "another guest's entry": dee.ID, "no entry": ""} {
 		if _, err := f.CheckIn(ctx, f.kiosk, detail(3, "Bob Asked"), f.nda.ID, entry, false, t0); !errors.Is(err, ErrUnanswered) {
 			t.Errorf("check-in of a guest who was not asked, with %s: error %v, want ErrUnanswered", why, err)
@@ -63,8 +61,7 @@ func TestCheckInUsesExpectedGuestUSPersonAnswer(t *testing.T) {
 	if visits, err := f.Visits(ctx, Filter{}); err != nil || len(visits) != 2 {
 		t.Errorf("visits after the rejected check-ins: %+v, error %v, want 2 visits", visits, err)
 	}
-	// A retry of a check-in that is already stored is still treated as a
-	// retry, even though its entry has been removed.
+	// A retry is still a retry after its entry is removed.
 	if again, err := f.CheckIn(ctx, f.kiosk, detail(1, "Ada Lovelace"), f.nda.ID, ada.ID, false, t0); err != nil || !again {
 		t.Errorf("retry of a stored check-in whose entry was removed: repeat %v, error %v, want true and no error", again, err)
 	}
@@ -73,10 +70,8 @@ func TestCheckInUsesExpectedGuestUSPersonAnswer(t *testing.T) {
 	}
 }
 
-// An email address that a host entered is used for the visit when the guest
-// gives none. An address the guest gives takes precedence. An entry that has
-// been removed, or that belongs to another site or another name, supplies no
-// address.
+// A host-entered email is used when the guest gives none; the guest's own
+// wins, and an entry that is removed or of another site or name gives none.
 func TestCheckInUsesExpectedGuestEmail(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -117,8 +112,7 @@ func TestCheckInUsesExpectedGuestEmail(t *testing.T) {
 	if err != nil || !maps.Equal(emails, want) {
 		t.Errorf("emails of the stored visits by guest name: %v, error %v, want ahead@example.org for Ada Lovelace, cy@example.org for Cy Young and none for the others", emails, err)
 	}
-	// A check-in removes the entry it names at its own site, and no other
-	// entry.
+	// A check-in removes only the entry it names at its own site.
 	if left, err := f.ExpectedGuests(ctx, nil); err != nil || len(left) != 1 || left[0].ID != away.ID {
 		t.Errorf("expected guests left after the check-ins: %+v, error %v, want only the entry at PIT", left, err)
 	}
@@ -157,8 +151,7 @@ func TestExpectedGuests(t *testing.T) {
 	other := expect("STL", today, "Other Site")
 	zed := expect("NYC", today, "aaron Zed")
 
-	// The tablet's list holds its site's guests for the day, sorted by name
-	// without regard to case.
+	// The tablet's list is its site's day, sorted by name ignoring case.
 	if got := names(f.ExpectedOn(ctx, "NYC", today)); got != "aaron Zed; Ada Lovelace; " {
 		t.Errorf("expected guests at NYC today: %s, want \"aaron Zed; Ada Lovelace; \"", got)
 	}
@@ -184,9 +177,8 @@ func TestExpectedGuests(t *testing.T) {
 	if _, err := f.ExpectedGuest(ctx, ada.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("reading the entry of the guest who checked in: error %v, want ErrNotFound", err)
 	}
-	// A tablet does not remove an expected guest of another site. A rejected
-	// check-in removes no entry, and neither does a retry of a check-in that
-	// is already stored.
+	// No entry is removed by a check-in at another site, a rejected
+	// check-in, or a retry.
 	if _, err := f.CheckIn(ctx, f.kiosk, detail(2, "Mallory"), f.nda.ID, other.ID, true, t0); err != nil {
 		t.Fatal(err)
 	}
@@ -200,8 +192,7 @@ func TestExpectedGuests(t *testing.T) {
 		t.Errorf("expected guests after the check-ins: %s, want \"Yes Terday; aaron Zed; Other Site; Tom Morrow; \"", got)
 	}
 
-	// For a Host, an expected guest at a site that is not assigned to them
-	// does not exist. An Administrator removes a guest at any site.
+	// To a Host, an entry at a site not assigned to them does not exist.
 	for _, sites := range [][]string{nil, {"STL"}, {"STL", "PIT"}} {
 		if err := f.RemoveExpected(ctx, zed.ID, User{Role: RoleHost, Sites: sites}); !errors.Is(err, ErrNotFound) {
 			t.Errorf("a Host of the sites %v removing an expected guest at NYC: error %v, want ErrNotFound", sites, err)
@@ -217,8 +208,7 @@ func TestExpectedGuests(t *testing.T) {
 		t.Errorf("removing an expected guest a second time: error %v, want ErrNotFound", err)
 	}
 
-	// After midnight the expected guests of earlier days at that site are
-	// removed, and running the job again removes nothing.
+	// ExpireExpected removes the site's earlier days, once.
 	if n, err := f.ExpireExpected(ctx, "NYC", today); err != nil || n != 1 {
 		t.Errorf("ExpireExpected for NYC: removed %d, error %v, want 1", n, err)
 	}
@@ -287,9 +277,7 @@ func TestStaffCheckOut(t *testing.T) {
 	if last := rec.Events[len(rec.Events)-1]; len(rec.Events) != 2 || last.Type != visit.StaffCheckOut || last.KioskID != 0 || last.Site != "NYC" {
 		t.Errorf("events of the visit: %+v, want 2, the last one a staff check-out at NYC without a kiosk", rec.Events)
 	}
-	// The visit is closed for the tablet too: it is not on the tablet's
-	// list, and the tablet cannot undo the check-out. The midnight close
-	// finds nothing left to close.
+	// The tablet cannot list or undo it, and the midnight close skips it.
 	if list, err := f.OpenVisits(ctx, "NYC", midnight); err != nil || len(list) != 0 {
 		t.Errorf("open visits at NYC after the staff check-out: %+v, error %v, want none", list, err)
 	}
@@ -304,8 +292,7 @@ func TestStaffCheckOut(t *testing.T) {
 	}
 }
 
-// When a Host picks one of the site's people, that person is stored with
-// the entry as they were at that time. An entry whose host is only a typed
+// A picked person is stored with the entry as they were then; a typed host
 // name has no person.
 func TestExpectStoresPickedPerson(t *testing.T) {
 	t.Parallel()

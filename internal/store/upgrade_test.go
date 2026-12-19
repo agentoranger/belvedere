@@ -7,16 +7,13 @@ import (
 	"github.com/agentoranger/belvedere/internal/storetest"
 )
 
-// TestUpgradeAndRollBack is the upgrade test described in the guide.
-// Release N-1 writes records, release N migrates the database and writes
-// more, and then release N-1 (after a rollback) continues writing. At each
-// step the hash chain must verify against the chain head of the previous
-// step.
+// TestUpgradeAndRollBack is the guide's upgrade test: release N-1 writes,
+// N migrates and writes, then N-1 (after a rollback) writes again, and each
+// step's chain verifies against the previous step's head.
 //
-// N-1 is this binary. N is this binary with one additional migration of the
-// only kind the guide allows: it adds a nullable column to a table that the
-// older release writes, and adds a table and an index. It renames, drops and
-// retypes nothing.
+// N-1 is this binary; N adds one migration of the only kind the guide
+// allows: a nullable column on a table the older release writes, plus a
+// table and an index. It renames, drops and retypes nothing.
 func TestUpgradeAndRollBack(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -45,8 +42,7 @@ func TestUpgradeAndRollBack(t *testing.T) {
 	}
 	first := headOf(t, f.Store)
 
-	// Release N: at startup it makes a copy of the database and migrates it,
-	// then writes to the new table and column.
+	// Release N migrates a copy at startup, then writes to the new table.
 	if err := f.migrate(ctx, append(list, next), true); err != nil {
 		t.Fatal(err)
 	}
@@ -62,9 +58,8 @@ func TestUpgradeAndRollBack(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Release N-1 again, as after a rollback. It opens the newer schema
-	// without migrating it forward or back, and reads and writes the record
-	// as before.
+	// Release N-1 after a rollback opens the newer schema without migrating
+	// it and reads and writes as before.
 	old := fixture{Store: reopen(t, f.path), nda: f.nda, kiosk: f.kiosk, token: f.token}
 	if got := version(old.Store); got != next.version {
 		t.Errorf("after the rollback the schema is version %d, want %d", got, next.version)
@@ -82,9 +77,8 @@ func TestUpgradeAndRollBack(t *testing.T) {
 		t.Errorf("rows that release N wrote to the host table, counted after the rollback: %d rows, error %v, want 1", hosts, err)
 	}
 
-	// Release N once more, after the rollback: there is nothing left to
-	// migrate, and the record includes what the older release wrote in the
-	// meantime.
+	// Release N again: nothing left to migrate, and the record includes what
+	// the older release wrote.
 	if err := old.migrate(ctx, append(list, next), true); err != nil {
 		t.Fatal(err)
 	}

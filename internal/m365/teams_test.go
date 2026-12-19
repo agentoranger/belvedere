@@ -15,9 +15,8 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// A user for whom the app is installed is notified in Teams, identified by
-// object ID or user principal name, with an activity type the app declares.
-// The token lists no permission for it.
+// A user is named by object ID or user principal name, and the token lists
+// no permission for it.
 func TestNotifySendsTeamsActivityToInstalledUser(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -108,9 +107,8 @@ func TestNotifySendsTeamsActivityToInstalledUser(t *testing.T) {
 	}
 }
 
-// The Teams app is a package Teams accepts: a manifest that names the
-// registration, requests the single permission and declares every activity
-// type that is sent, and the two icons in the sizes Teams requires.
+// The manifest names the registration, requests the one permission and
+// declares every activity type sent; the icons have the sizes Teams requires.
 func TestTeamsAppPackageManifestAndIcons(t *testing.T) {
 	t.Parallel()
 	f := setup(t, true)
@@ -246,9 +244,7 @@ func TestTeamsAppPackageManifestAndIcons(t *testing.T) {
 		t.Errorf("TeamsApp without an organization name: error %v, want a package that contains manifest.json", err)
 	}
 
-	// Teams takes a developer name of at most 32 characters. A name of 32
-	// characters is kept whole, whatever its length in bytes, and a longer
-	// one is cut to its first 32.
+	// Teams takes a developer name of at most 32 characters, not bytes.
 	const exact = "Thirty-Two Characters Of Company"
 	accented := strings.Repeat(string(rune(0xE9)), 32) // e with an acute accent, two bytes each
 	for _, name := range [][2]string{{exact, exact}, {exact + "s", exact}, {accented, accented}, {accented + "s", accented}} {
@@ -262,8 +258,6 @@ func TestTeamsAppPackageManifestAndIcons(t *testing.T) {
 	}
 }
 
-// developer returns the developer name in the manifest of a Teams app
-// package.
 func developer(t *testing.T, file []byte) string {
 	t.Helper()
 	pack, err := zip.NewReader(bytes.NewReader(file), int64(len(file)))

@@ -11,9 +11,8 @@ import (
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
-// plain is a search as one statement that names its sites in a list and
-// sorts what it finds. It says what a search returns, whatever index the
-// search is read from, and it reads every check-in to say it.
+// plain is the reference search: one statement that reads every check-in,
+// filters by a site list and sorts.
 func plain(f Filter) (string, []any) {
 	query := `SELECT ` + visitColumns + visitFrom
 	var args []any
@@ -52,19 +51,15 @@ func plain(f Filter) (string, []any) {
 	return query, args
 }
 
-// A search that is limited to sites reads each site's check-ins from the
-// per-site index and merges them in order. It returns exactly the visits,
-// in exactly the order, of one statement that sorts the visits of all those
-// sites, and it reads no check-in of another site and sorts nothing. So a
-// Host whose sites have few visits does not read the record back to its
-// start to fill a page.
+// A search limited to sites merges one read of the per-site index per site,
+// returning what plain returns without sorting or reading other sites, so a
+// Host with few visits does not read the record back to its start.
 func TestSearchOfSeveralSitesMergesThePerSiteIndex(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
-	// Four sites with 15 visits each. The check-in times are not in the
-	// order of the record, and every time is shared by six visits: three of
-	// one site and three of another.
+	// Check-in times are out of record order, and each time is shared by six
+	// visits of two sites, so ties exercise the order by seq.
 	busy := []string{"NYC", "LON", "STL", "CHI"}
 	kiosks := map[string]Kiosk{"NYC": f.kiosk}
 	for _, site := range busy[1:] {
@@ -98,9 +93,8 @@ func TestSearchOfSeveralSitesMergesThePerSiteIndex(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// The visits end in every way: closed at a midnight at two sites, all
-	// of one site's and part of the other's, and every fifth visit closed
-	// by staff if it was still open. The oldest lose their details.
+	// Visits end every way: auto-closed (all of LON's, part of CHI's), every
+	// fifth closed by staff, and the oldest purged.
 	for site, before := range map[string]time.Duration{"LON": 5 * hour, "CHI": 24 * hour} {
 		if _, err := f.AutoClose(ctx, site, t0.Add(before), t0.Add(24*hour)); err != nil {
 			t.Fatal(err)
@@ -115,16 +109,13 @@ func TestSearchOfSeveralSitesMergesThePerSiteIndex(t *testing.T) {
 		t.Fatalf("Purge: purged %d, error %v, want 12 and no error", purged, err)
 	}
 
-	// Whose visits a search reads: those of every site, of a Host of one
-	// site, of two, of two that include a site without a visit, and of six,
-	// each whole and narrowed to one site, which a list may lack. A site
-	// that a list names twice is one site, and an empty list is no site.
+	// Scopes include a site without visits, a Site outside the list, a site
+	// named twice (one site) and an empty list (no site).
 	six := append([]string{"SFO", "PAR"}, busy...)
 	two := []string{"NYC", "LON"}
 	scopes := []Filter{{}, {Site: "LON"}, {Sites: []string{"LON"}}, {Sites: two}, {Sites: two, Site: "LON"}, {Sites: two, Site: "STL"},
 		{Sites: []string{"STL", "SFO"}}, {Sites: six}, {Sites: six, Site: "CHI"}, {Sites: []string{"LON", "CHI", "LON"}}, {Sites: []string{}}}
-	// What a search asks for: an export, the page of the newest visits, the
-	// Dashboard's two lists, and searches by date and by text.
+	// An export, the newest page, the Dashboard's two lists, by date, by text.
 	from, to := t0.Add(3*hour), t0.Add(8*hour)
 	asked := []Filter{{}, {Limit: 7}, {Ended: true, Limit: 7}, {From: from, Open: true, Limit: 7},
 		{From: from, To: to}, {Query: "doe"}, {From: from, To: to, Query: "doe", Ended: true, Limit: 3}}
@@ -146,13 +137,11 @@ func TestSearchOfSeveralSitesMergesThePerSiteIndex(t *testing.T) {
 			}
 		}
 	}
-	// The lists that were compared have visits in them.
 	if all, err := f.Visits(ctx, Filter{Sites: six}); err != nil || len(all) != visits {
 		t.Fatalf("the visits of all four sites: %d, error %v, want %d", len(all), err, visits)
 	}
-	// EachVisit, on which Visits is built, stops at the first error its
-	// function returns and returns that error, so that the export stops
-	// reading when it cannot go on.
+	// EachVisit stops at its function's first error and returns it, so an
+	// export stops reading when it cannot go on.
 	enough, calls := errors.New("enough"), 0
 	err := f.EachVisit(ctx, Filter{}, func(Visit) error {
 		if calls++; calls == 3 {
@@ -164,7 +153,7 @@ func TestSearchOfSeveralSitesMergesThePerSiteIndex(t *testing.T) {
 		t.Errorf("EachVisit with a function that fails on the third visit: called %d times, error %v, want 3 calls and that error", calls, err)
 	}
 
-	// The plans, without statistics and with them: the Database page's
+	// Plans are checked with and without statistics: the Database page's
 	// Optimize collects them, and SQLite then chooses by them.
 	const day = 24 * hour
 	plans := func(when string) {

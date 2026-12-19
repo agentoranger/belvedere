@@ -18,25 +18,22 @@ import (
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
-// The benchmarks below cover the store's part of every request and job, on
-// the scaled fixture (scale_test.go) at the size BELVEDERE_BENCH_VISITS
-// gives. Each benchmark checks every result against what the fixture holds,
-// so that a workload that fails or returns nothing cannot pass for a fast
-// one. A benchmark that writes starts from its own copy of the fixture, and
-// one that writes a visit per iteration fails if it wrote more than
-// maxWrites, so that the record stays near the size it measures.
+// These benchmarks cover the store's part of every request and job, on the
+// scaled fixture (scale_test.go) at the size BELVEDERE_BENCH_VISITS gives.
+// Each checks its results against the fixture, so that a failing or empty
+// workload cannot pass for a fast one. A writing benchmark works on its own
+// copy and fails past maxWrites, so the record stays near the measured size.
 //
 //	BELVEDERE_BENCH_VISITS=100000 go test -run '^$' -bench . -benchmem ./internal/store
 //
-// scripts/lab/bench runs them against a base revision and compares.
+// scripts/lab/bench compares them against a base revision.
 
 // maxWrites is the most visits one benchmark may add to its copy.
 const maxWrites = 50_000
 
-// steady brings a fresh copy into the state the service is in a minute after
-// its start: the midnight close has scanned every site and the purge has
-// cached the oldest check-in with details, so that neither reads the whole
-// record again.
+// steady brings a fresh copy to the state a minute after the service starts:
+// the midnight close has scanned every site and the purge has cached the
+// oldest check-in with details, so neither reads the whole record again.
 func steady(tb testing.TB, f scaledStore) {
 	tb.Helper()
 	ctx := tb.Context()
@@ -50,8 +47,7 @@ func steady(tb testing.TB, f scaledStore) {
 	}
 }
 
-// sameIDs reports whether a result lists exactly the wanted visits, in the
-// wanted order.
+// sameIDs fails unless a result lists exactly the wanted visits, in order.
 func sameIDs(b *testing.B, what string, got, want []string) {
 	if !slices.Equal(got, want) {
 		b.Helper()
@@ -59,9 +55,8 @@ func sameIDs(b *testing.B, what string, got, want []string) {
 	}
 }
 
-// writer makes the visits a benchmark acts on, at a site of the fixture,
-// outside the timing: the timer is stopped while it makes a batch. Its clock
-// starts at t0 and advances a second for every write.
+// writer makes the visits a benchmark acts on, at one site, with the timer
+// stopped. Its clock starts at t0 and advances a second per write.
 type writer struct {
 	b     *testing.B
 	f     scaledStore
@@ -81,13 +76,11 @@ func newWriter(b *testing.B, f scaledStore, site string) *writer {
 	return &writer{b: b, f: f, k: f.kiosks[site], clock: t0}
 }
 
-// tick advances the clock.
 func (w *writer) tick() time.Time {
 	w.clock = w.clock.Add(time.Second)
 	return w.clock
 }
 
-// nextID returns the id of the writer's next visit.
 func (w *writer) nextID() string {
 	w.b.Helper()
 	if w.made++; w.made > maxWrites {
@@ -96,7 +89,6 @@ func (w *writer) nextID() string {
 	return newVisitID(w.made)
 }
 
-// checkIn checks a new visit in now and returns its id.
 func (w *writer) checkIn() string {
 	w.b.Helper()
 	id := w.nextID()
@@ -107,7 +99,7 @@ func (w *writer) checkIn() string {
 	return id
 }
 
-// nextOpen returns a visit that is open.
+// nextOpen returns an open visit, checking in 100 at a time off the timer.
 func (w *writer) nextOpen() string {
 	if len(w.open) == 0 {
 		w.b.StopTimer()
@@ -768,16 +760,15 @@ func BenchmarkScheduler(b *testing.B) {
 			b.StartTimer()
 		}
 	})
-	// In a minute of the day, the oldest visit or group of visits with
-	// details ages out: each iteration moves the retention cutoff past the
-	// next one, and the purge takes it and empties the log.
+	// Each minute the oldest visit (or group) with details ages out: each
+	// iteration moves the cutoff past the next one, and the purge takes it
+	// and empties the log.
 	b.Run("the purge of the visits that aged out", func(b *testing.B) {
 		var f scaledStore
 		var kept []planned
 		next := 0
-		// A fast purge reaches the last visits with details within one
-		// run: a new copy of the fixture, outside the timer, gives the
-		// next iterations visits to age out again.
+		// A fast purge runs out of visits within one run: a fresh copy, off
+		// the timer, gives the next iterations more to age out.
 		fresh := func() {
 			f = openScaled(b, size)
 			steady(b, f)
@@ -886,11 +877,10 @@ func BenchmarkScheduler(b *testing.B) {
 		}
 		return func() { rows.Close(); tx.Rollback() }
 	}
-	// The held-up run waits the busy timeout for the reader, so one
-	// iteration takes seconds. The retry is reported as a metric of the
-	// same iteration rather than as a benchmark of its own: timed alone,
-	// with the wait outside the timer, its few milliseconds would make the
-	// benchmark loop grow its count, and every iteration would still wait.
+	// One iteration waits the busy timeout, so takes seconds. The retry is a
+	// metric of the same iteration, not a benchmark of its own: timed alone,
+	// its few milliseconds would make the loop grow its count, and every
+	// iteration would still wait.
 	b.Run("the purge held up by a long reader", func(b *testing.B) {
 		sc := scaledFixture(b, size)
 		cutoff := t0.Add(-100 * 24 * time.Hour)

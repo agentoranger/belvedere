@@ -22,8 +22,7 @@ func problem(err error) string {
 	return ""
 }
 
-// The file in the repository matches what the defaults generate, so an
-// unchanged installation and one whose choices are the defaults run the
+// An unchanged installation and one whose choices are the defaults run the
 // same text.
 func TestRepositoryCaddyfileMatchesDefaults(t *testing.T) {
 	t.Parallel()
@@ -39,10 +38,9 @@ func TestRepositoryCaddyfileMatchesDefaults(t *testing.T) {
 	}
 }
 
-// Caddy writes the URL and the headers of a request that ended in an error
-// to the logger http.log.error, and a search's URL can hold a visitor's name.
-// The default log must leave that logger out, whatever an Administrator
-// chose on the Web server page.
+// Caddy logs the URL and headers of a failed request to http.log.error, and a
+// search's URL can hold a visitor's name: the log must leave that logger out,
+// whatever the choices on the Web server page.
 func TestCaddyfileLogsNoFailedRequest(t *testing.T) {
 	t.Parallel()
 	chosen, err := Web{
@@ -303,9 +301,8 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 	if request := desk.Request(); request.Serial != 0 {
 		t.Errorf("Request with an invalid request file: %+v, want the defaults with serial 0", request)
 	}
-	// A request in a newer format than this release's is also read as the
-	// defaults, but it still holds an Administrator's choices, so no change
-	// overwrites it.
+	// A request in a newer format is read as the defaults, but no change
+	// overwrites the Administrator's choices it holds.
 	unreadable, _ := os.ReadFile(filepath.Join(folder, "data", Folder, RequestFile))
 	newer := `{"version":99,"serial":9,"later":true}` + "\n"
 	if err := os.WriteFile(filepath.Join(folder, "data", Folder, RequestFile), []byte(newer), 0o600); err != nil {
@@ -455,9 +452,6 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 	}
 }
 
-// A run's progress is derived from root's status and the update run's
-// output: requested, just started, in progress, ended, or silent without a
-// final line.
 func TestProgressReportsUpdateRunState(t *testing.T) {
 	t.Parallel()
 	folder := t.TempDir()
@@ -602,11 +596,10 @@ func TestUpdateScriptUsesServiceFileNamesAndEndLines(t *testing.T) {
 	}
 }
 
-// The update run's build shares the container's two processors with the
-// service and Caddy, which serve the lobby while it runs. At the lowest
-// priority it leaves them their processor time and takes no longer while
-// they are idle; at the default priority it doubled the 99th percentile of a
-// light request's time in the lab.
+// The build shares the container's two processors with the service and
+// Caddy, which serve the lobby meanwhile. At the default priority it doubled
+// the 99th percentile of a light request's time in the lab; at the lowest it
+// takes no longer while they are idle.
 func TestUpdateScriptBuildsAtLowestPriority(t *testing.T) {
 	t.Parallel()
 	script, err := os.ReadFile("../../deploy/update/visitor-update")

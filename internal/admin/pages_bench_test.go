@@ -1,9 +1,8 @@
 package admin
 
-// The staff pages that grow with the data, each at the size the design
-// allows it, and the Users page in its parts: the database and the page's
-// data, the template alone, and the whole request as a browser sends it.
-// Each benchmark reports the size of the page it renders as page-bytes.
+// The staff pages that grow with the data, each at its design maximum, and
+// the Users page in parts: data, template and whole request. Each reports
+// its rendered size as page-bytes.
 //
 //	go test -run '^$' -bench StaffPages ./internal/admin
 
@@ -27,11 +26,10 @@ import (
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
-// crowd fills the Users page to its limits: as many sites as an
-// installation can have, and a full page of Hosts from a directory, whom a
-// search for "host" lists and nobody else. Each Host is assigned a
-// different share of the sites, from every site to one in seven. It
-// returns the site codes in their order and the Hosts in the page's order.
+// crowd fills the Users page to its limits: the most sites, and a full page
+// of directory Hosts that only a search for "host" lists, each assigned
+// from every site to one in seven. It returns the site codes in order and
+// the Hosts in page order.
 func crowd(f *fixture) (codes []string, hosts []store.User) {
 	f.t.Helper()
 	ctx := f.t.Context()
@@ -80,9 +78,8 @@ func BenchmarkStaffPages(b *testing.B) {
 		b.Fatalf("the signed-in Administrator: %d accounts, error %v, want 1", len(admins), err)
 	}
 
-	// The visit lists at their limits: more visits than the Visits page
-	// lists, and more of today's visits and expected guests than the
-	// Dashboard lists of each kind.
+	// Over the limits: more visits than Visits lists, and more of today's
+	// visits and expected guests than the Dashboard lists.
 	for i := range shown + 20 {
 		at := f.now.Add(-time.Duration(shown+20-i) * 20 * time.Minute)
 		d := visit.Detail{VisitID: storetest.VisitID(i), Name: fmt.Sprintf("Guest Number%d", i), Company: "Example Works", Host: "Sam Host", Purpose: "Meeting"}
@@ -97,7 +94,7 @@ func BenchmarkStaffPages(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
-	// The output of an update run that has ended, as long as a build's.
+	// An ended update run's output, as long as a build's.
 	text := &strings.Builder{}
 	for n := range 2000 {
 		fmt.Fprintf(text, "12:00:02 line %d of the update run's output\n", n+1)

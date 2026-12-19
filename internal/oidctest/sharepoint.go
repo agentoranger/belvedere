@@ -11,10 +11,9 @@ import (
 	"time"
 )
 
-// This file holds the SharePoint part of the stand-in: the Microsoft Graph
-// endpoints that look up a site by its URL and a list by its name, list a
-// list's columns, and find, create and update list items. A registration
-// can access only the sites it has a grant on.
+// The SharePoint part of the stand-in: the Graph endpoints for a site by URL,
+// a list by name, a list's columns, and finding, creating and updating items.
+// A registration can access only the sites it has a grant on.
 
 // SitesSelected is the Microsoft Graph permission that gives a
 // registration access to the sites it has a grant on.
@@ -61,8 +60,7 @@ type Written struct {
 	Fields     map[string]any
 }
 
-// ID returns the site's ID in Microsoft Graph's format. It is derived from
-// the URL, so it is always the same for the same URL.
+// ID returns the site's ID in Microsoft Graph's format, derived from the URL.
 func (s *Site) ID() string {
 	return s.Host + "," + ObjectID("site:"+s.Host+s.Path) + "," + ObjectID("web:"+s.Host+s.Path)
 }

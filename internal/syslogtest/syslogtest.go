@@ -1,8 +1,7 @@
 // Package syslogtest is a stand-in for a syslog collector, for the tests
-// and the lab. It accepts RFC 5424 messages over TLS, over TCP or over UDP,
-// and keeps them in memory only. It rejects what a real collector rejects,
-// so that a sender that works against it also frames and formats its
-// messages correctly. It is never part of the binary.
+// and the lab. It accepts RFC 5424 messages over TLS, TCP or UDP and keeps
+// them in memory. It rejects what a real collector rejects, so a sender that
+// works against it frames and formats its messages correctly.
 package syslogtest
 
 import (

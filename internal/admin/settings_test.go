@@ -59,8 +59,7 @@ func TestSites(t *testing.T) {
 		t.Errorf("the log lacks \"changed\":\"site LAX\": %s", f.logs)
 	}
 
-	// An invalid site is rejected with an error message, and the form keeps
-	// the submitted values.
+	// An invalid site is rejected, keeping the submitted values.
 	for _, test := range []struct {
 		form url.Values
 		want string
@@ -80,8 +79,7 @@ func TestSites(t *testing.T) {
 		t.Errorf("sites after the rejected forms: %d, want 3", n)
 	}
 
-	// The add form never changes an existing site: an existing code is
-	// rejected, and the form is returned as it was sent.
+	// The add form never changes an existing site: its code is rejected.
 	code, body = post("/admin/sites", url.Values{"add": {"1"}, "code": {"nyc"}, "name": {"Typed Twice"}, "zone": {"America/Denver"}})
 	if code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Site NYC already exists. Edit it in the list.`) || !strings.Contains(body, `value="Typed Twice"`) {
 		t.Errorf("adding a site whose code already exists: status %d, body %s; want 400, the alert \"Site NYC already exists. Edit it in the list.\" and the form as it was sent", code, body)
@@ -90,8 +88,7 @@ func TestSites(t *testing.T) {
 		t.Errorf("the first site after the rejected add: %+v; want NYC unchanged", first)
 	}
 
-	// Editing an existing site saves its new name and time zone, and the
-	// site keeps its position in the list.
+	// An edited site keeps its position in the list.
 	code, body = post("/admin/sites", url.Values{"code": {"NYC"}, "name": {"New York"}, "zone": {"America/Detroit"}})
 	if code != http.StatusOK || !strings.Contains(body, "Successfully saved site NYC.") {
 		t.Errorf("editing the site NYC: status %d, body %s; want 200 and \"Successfully saved site NYC.\"", code, body)
@@ -100,8 +97,7 @@ func TestSites(t *testing.T) {
 		t.Errorf("the first site after the edit: %+v; want NYC with the name \"New York\" and the zone America/Detroit", first)
 	}
 
-	// A site with a registered kiosk cannot be removed. A site without one
-	// can, and its Hosts lose their assignment to it.
+	// Only a site without a kiosk can be removed; its Hosts lose it.
 	there := f.local("there", store.RoleHost, "STL")
 	code, body = post("/admin/sites/NYC/remove", nil)
 	if code != http.StatusConflict || !strings.Contains(body, "Site NYC has a registered kiosk and cannot be removed.") {
@@ -123,8 +119,7 @@ func TestSites(t *testing.T) {
 	if code, _ := post("/admin/sites/STL/remove", nil); code != http.StatusNotFound {
 		t.Errorf("removing a site that was already removed: status %d, want 404", code)
 	}
-	// A page that was loaded before the removal still has the site's row.
-	// Saving that row does not add the site again.
+	// Saving the row from a page loaded before the removal does not re-add.
 	code, body = post("/admin/sites", url.Values{"code": {"STL"}, "name": {"St. Louis"}, "zone": {"America/Chicago"}})
 	if _, ok := f.settings.Get().Site("STL"); code != http.StatusNotFound || !strings.Contains(body, `role="alert">Site not found.`) || ok {
 		t.Errorf("saving the row of a removed site: status %d, the site exists again = %v, body %s; want 404, \"Site not found.\" and no site STL", code, ok, body)
@@ -186,9 +181,8 @@ func TestSettings(t *testing.T) {
 		t.Errorf("a rejected form changed the settings: %+v", now)
 	}
 
-	// Clearing the fields returns each setting to unset, and every page an
-	// Administrator sees explains the effect. A Host does not see the
-	// message.
+	// Cleared fields unset each setting, and every Administrator page (not a
+	// Host's) explains the effect.
 	if w := f.request("POST", "/admin/settings", session, url.Values{}); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `name="retention" value=""`) {
 		t.Errorf("saving an empty settings form: status %d, body %s; want 200 and an empty retention field", w.Code, w.Body)
 	}
@@ -203,8 +197,7 @@ func TestSettings(t *testing.T) {
 	if page := f.request("GET", "/admin/visits", f.as("here"), nil).Body.String(); strings.Contains(page, undecided) {
 		t.Error("a Host's page shows the notice that no retention period is configured, which only an Administrator should see")
 	}
-	// Without a public address, the pages ask for the host name of the
-	// request.
+	// Without a public address, the pages ask for the request's host name.
 	if backups := f.request("GET", "/admin/backup", session, nil).Body.String(); !strings.Contains(backups, "<code>visitor.example.com</code>") {
 		t.Error("without a public address, /admin/backup does not show the host name of the request, visitor.example.com")
 	}
@@ -223,8 +216,7 @@ func TestAppearance(t *testing.T) {
 	}
 	look := f.settings.Get().Look
 
-	// A preset theme takes effect at once, and the response page already
-	// uses it.
+	// A preset takes effect at once, in the response page too.
 	w := f.request("POST", "/admin/appearance", session, url.Values{"preset": {"Violet"}})
 	body := w.Body.String()
 	if w.Code != http.StatusOK || !strings.Contains(body, "Successfully saved the theme.") || !strings.Contains(body, `value="Violet" class="on"`) {
@@ -238,8 +230,7 @@ func TestAppearance(t *testing.T) {
 		t.Errorf("selecting the unknown preset theme \"Neon\": status %d, want 400", w.Code)
 	}
 
-	// The mode is a separate setting: its button saves only the mode, the
-	// theme stays the same, and a theme chosen later keeps the mode.
+	// Mode is separate: its button keeps the theme, a later theme keeps it.
 	w = f.request("POST", "/admin/appearance", session, url.Values{"mode": {"dark"}})
 	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, `value="dark" class="on"`) || !strings.Contains(body, `value="Violet" class="on"`) {
 		t.Errorf("selecting the dark mode: status %d; want 200, the dark button pressed and the Violet preset still selected", w.Code)
@@ -271,8 +262,7 @@ func TestAppearance(t *testing.T) {
 		t.Errorf("the log lacks \"changed\":\"appearance\": %s", f.logs)
 	}
 
-	// A theme with unreadable contrast, and a form with values the page
-	// cannot send, change nothing.
+	// Unreadable contrast, or values the page cannot send, change nothing.
 	edit := func(key, value string) url.Values {
 		form := url.Values{}
 		for k, v := range own {
@@ -356,9 +346,9 @@ func TestHomePage(t *testing.T) {
 	}
 }
 
-// The home page list shows every guest on site and every guest expected
-// today. A short list is filled with guests expected on later days and the
-// most recent ended visits. A long list drops only those extra rows.
+// The home list shows every guest on site and expected today, filled out
+// with later expected guests and recent ended visits; a long list drops only
+// those extra rows.
 func TestHomePageGuestList(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -395,9 +385,8 @@ func TestHomePageGuestList(t *testing.T) {
 		t.Errorf("the home page list is out of order: on site at offset %d, expected at offset %d, ended at offset %d; want on site first, then expected, then ended", on, expected, ended)
 	}
 
-	// A full day: guests on site and guests expected today are never dropped
-	// for other rows. Only guests beyond the list's maximum are counted
-	// instead of listed.
+	// A full day: today's guests are never dropped for other rows; only
+	// those beyond the maximum are counted instead of listed.
 	for n := 6; n <= 53; n++ {
 		f.checkIn(n, "Crowd Member", "Acme", f.now)
 	}

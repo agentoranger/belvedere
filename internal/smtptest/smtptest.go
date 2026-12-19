@@ -1,9 +1,8 @@
 // Package smtptest is a stand-in for a mail server, for the tests and the
-// lab. It implements the subset of SMTP needed to submit a message, over
-// STARTTLS, implicit TLS or plain TCP, with or without authentication. It
-// stores the messages it accepts and delivers nothing. It rejects what a
-// real mail server rejects, so that a client that works against it also
-// follows the protocol correctly. It is never part of the binary.
+// lab: the SMTP needed to submit a message over STARTTLS, implicit TLS or
+// plain TCP, with or without authentication. It stores what it accepts and
+// delivers nothing. It rejects what a real mail server rejects, so a client
+// that works against it follows the protocol.
 package smtptest
 
 import (
@@ -142,10 +141,8 @@ func (s *Server) Messages() []Message {
 	return slices.Clone(s.messages)
 }
 
-// Read returns a message's subject and plain text, as a mail client that
-// does not render HTML would show them: the subject with its MIME encoded
-// words decoded, and the first text/plain part with its quoted-printable
-// encoding decoded.
+// Read returns a message's decoded subject and its first text/plain part,
+// decoded from quoted-printable: what a mail client without HTML shows.
 func Read(message []byte) (subject, text string, err error) {
 	m, err := mail.ReadMessage(bytes.NewReader(message))
 	if err != nil {

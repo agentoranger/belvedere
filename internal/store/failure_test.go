@@ -14,23 +14,19 @@ import (
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
-// These tests show what the store does when the database fails in the
-// middle of an operation: the error reaches the caller, and the operation
-// leaves nothing behind. The database runs through storetest's driver,
-// which fails the one statement a test names.
+// These tests fail one named statement through storetest's driver: the
+// error must reach the caller and the operation leave nothing behind.
 
 // errBroken stands for whatever a failing disk makes SQLite return.
 var errBroken = errors.New("disk I/O error")
 
-// breakable is open with a database whose statements the test can make fail.
 func breakable(t *testing.T) (*Store, *storetest.Faults) {
 	t.Helper()
 	return storetest.OpenFaulty(t, filepath.Join(t.TempDir(), "visitor.db"), OpenWith)
 }
 
-// A guest is told that the check-in worked only when the visit is in the
-// record. If the record cannot be read to see whether the request is a
-// repeat, the check-in fails and stores nothing.
+// A guest is told the check-in worked only when the visit is in the record,
+// so a failed read for a repeat fails it and stores nothing.
 func TestCheckInFailsWhenTheRecordCannotBeRead(t *testing.T) {
 	t.Parallel()
 	s, faults := breakable(t)
@@ -48,14 +44,12 @@ func TestCheckInFailsWhenTheRecordCannotBeRead(t *testing.T) {
 	if after := headOf(t, s); after != before {
 		t.Errorf("the chain head after the failed check-in: %+v, was %+v", after, before)
 	}
-	// The kiosk sends the same request again, and it is stored.
 	if repeat, err := f.CheckIn(ctx, f.kiosk, detail(1, "Jane Doe"), f.nda.ID, "", true, t0); err != nil || repeat {
 		t.Errorf("the same check-in once the database works: repeat %v, error %v, want it stored as a first request", repeat, err)
 	}
 }
 
-// The follower of the record must never take a row it could not read for a
-// change: it would copy a visit that has no id.
+// An unreadable row taken for a change would copy a visit with no id.
 func TestChangesFailsOnARowItCannotRead(t *testing.T) {
 	t.Parallel()
 	s, faults := breakable(t)
@@ -68,9 +62,7 @@ func TestChangesFailsOnARowItCannotRead(t *testing.T) {
 	}
 }
 
-// RecordNDAs appends publish events only to a record that has none. If it
-// cannot read whether the record has one, it appends nothing: a second
-// publish event for a text would be a problem that Verify reports.
+// A second publish event for a text would be a problem Verify reports.
 func TestRecordNDAsAppendsNothingWhenTheRecordCannotBeRead(t *testing.T) {
 	t.Parallel()
 	s, faults := breakable(t)
@@ -86,9 +78,7 @@ func TestRecordNDAsAppendsNothingWhenTheRecordCannotBeRead(t *testing.T) {
 	}
 }
 
-// The one-time code is shown with the kiosk that CreateKiosk returns. If
-// the new row cannot be read back, the caller gets the error, not an empty
-// kiosk with a code.
+// The caller must get the error, not an empty kiosk with a one-time code.
 func TestCreateKioskFailsWhenTheNewRowCannotBeRead(t *testing.T) {
 	t.Parallel()
 	s, faults := breakable(t)
@@ -99,9 +89,7 @@ func TestCreateKioskFailsWhenTheNewRowCannotBeRead(t *testing.T) {
 	}
 }
 
-// An action that reports a failure has changed nothing. CreateKiosk inserts
-// the row and reads it back in one transaction, so a failed read leaves no
-// kiosk whose one-time code nobody saw.
+// A failed read-back leaves no kiosk whose one-time code nobody saw.
 func TestCreateKioskLeavesNoKioskWhenItFails(t *testing.T) {
 	t.Parallel()
 	s, faults := breakable(t)
@@ -115,9 +103,8 @@ func TestCreateKioskLeavesNoKioskWhenItFails(t *testing.T) {
 	}
 }
 
-// A database that replaced another gets its first event, and loses the
-// sessions that came with the file, in one transaction. If the new head
-// cannot be read at its end, none of it happened, and the caller learns so.
+// A replaced database's first event and the end of the file's sessions are
+// one transaction, undone if the new head cannot be read.
 func TestMarkReplacedWritesNothingWhenTheHeadCannotBeRead(t *testing.T) {
 	t.Parallel()
 	s, faults := breakable(t)
@@ -135,8 +122,7 @@ func TestMarkReplacedWritesNothingWhenTheHeadCannotBeRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := headOf(t, s)
-	// The first read of the head is the one that appends the event, and the
-	// second is the one whose result markReplaced returns.
+	// The second read of the head is the one markReplaced returns.
 	faults.Fail("SELECT seq, row_hash FROM event ORDER BY seq DESC LIMIT 1", 1, errBroken)
 	head, err := f.markReplaced(ctx, visit.Restore, before.Hash, t0.Add(time.Hour))
 	if !errors.Is(err, errBroken) || head != (Head{}) {
@@ -150,9 +136,8 @@ func TestMarkReplacedWritesNothingWhenTheHeadCannotBeRead(t *testing.T) {
 	}
 }
 
-// The count of the rows a statement deleted can fail by the contract of
-// database/sql. ExpireExpected then reports the error and not a count of
-// zero, which would read as "nothing was due".
+// database/sql lets RowsAffected fail; a count of zero would read as
+// "nothing was due".
 func TestExpireExpectedFailsWhenTheCountCannotBeRead(t *testing.T) {
 	t.Parallel()
 	s, faults := breakable(t)
@@ -166,10 +151,8 @@ func TestExpireExpectedFailsWhenTheCountCannotBeRead(t *testing.T) {
 	}
 }
 
-// A sign-in through a directory stores the person's row, the identity, the
-// address, the name and the role in one transaction. If any of these
-// statements fails, the sign-in fails and none of it is stored: a row
-// without its identity would be a person whom the next sign-in cannot find.
+// A sign-in's rows are one transaction: a row without its identity would be
+// a person the next sign-in cannot find.
 func TestSignInStoresNothingWhenAStatementFails(t *testing.T) {
 	t.Parallel()
 	s, faults := breakable(t)
@@ -190,16 +173,14 @@ func TestSignInStoresNothingWhenAStatementFails(t *testing.T) {
 			t.Errorf("users from directories after the sign-in in which %q failed: %+v, want none", statement, rows)
 		}
 	}
-	// Once the database works, the same sign-in stores the whole person.
 	pat, _, err := s.SeeSourceUser(ctx, SourceOIDC, "oid-pat", said, t0)
 	if err != nil || len(pat.Identities) != 1 || !pat.Is(SourceOIDC, "oid-pat") || pat.Mail != said.Mail || pat.Role != RoleHost {
 		t.Errorf("the same sign-in once the database works: user %+v, error %v, want a Host with the identity oid-pat and the address", pat, err)
 	}
 }
 
-// A sign-in under a new subject moves the identity and the row's creation
-// pair to that subject. If the row cannot be changed, the identity stays
-// where it was, so that the next sign-in moves both.
+// The identity and the row's creation pair move together, so the next
+// sign-in moves both.
 func TestSignInUnderANewSubjectMovesNothingWhenTheRowCannotBeChanged(t *testing.T) {
 	t.Parallel()
 	s, faults := breakable(t)
@@ -224,9 +205,7 @@ func TestSignInUnderANewSubjectMovesNothingWhenTheRowCannotBeChanged(t *testing.
 	}
 }
 
-// The operator's recovery resets the first account and ends its sessions
-// together. If the sessions cannot be ended, the account is not reset
-// either: a reset that reports success has signed everyone out.
+// A reset that reports success has signed everyone out.
 func TestResetFirstUserResetsNothingWhenTheSessionsCannotBeEnded(t *testing.T) {
 	t.Parallel()
 	s, faults := breakable(t)
@@ -258,9 +237,8 @@ func TestResetFirstUserResetsNothingWhenTheSessionsCannotBeEnded(t *testing.T) {
 	}
 }
 
-// A change to an account is refused when it would leave no enabled local
-// Administrator. If the Administrators cannot be counted, the change is
-// refused as well: a count that failed must not pass for "one is left".
+// A failed count of enabled local Administrators must not pass for "one is
+// left".
 func TestUserChangeFailsWhenTheAdministratorsCannotBeCounted(t *testing.T) {
 	t.Parallel()
 	s, faults := breakable(t)
@@ -281,10 +259,8 @@ func TestUserChangeFailsWhenTheAdministratorsCannotBeCounted(t *testing.T) {
 	}
 }
 
-// A security identifier that separates two accounts changes several rows in
-// one transaction. If any statement fails, the person is as before: an
-// account that kept its sessions would act for a row that is no longer its
-// own.
+// The unlink is one transaction: an account that kept its sessions would act
+// for a row no longer its own.
 func TestCorrectedLinkChangesNothingWhenAStatementFails(t *testing.T) {
 	t.Parallel()
 	s, faults := breakable(t)
@@ -319,10 +295,6 @@ func TestCorrectedLinkChangesNothingWhenAStatementFails(t *testing.T) {
 	}
 }
 
-// A directory sync removes the accounts that the directory no longer
-// lists, and the addresses that it no longer has, in the transaction that
-// stores the list. If a statement of either fails, the sync fails and the
-// people are as before.
 func TestSyncRemovesNothingWhenAStatementFails(t *testing.T) {
 	t.Parallel()
 	s, faults := breakable(t)
@@ -334,9 +306,8 @@ func TestSyncRemovesNothingWhenAStatementFails(t *testing.T) {
 		"UPDATE OR IGNORE user SET (source, subject) =": nil,
 		"UPDATE user SET mail = '' WHERE id = ?1":       {"guid-admin": without},
 	} {
-		// The row was created with the Entra ID account, which the first
-		// sync no longer lists. The second removes the other account's
-		// address.
+		// The first sync drops the Entra ID account the row was created
+		// with; the second drops the other account's address.
 		source := SourceOIDC
 		if list != nil {
 			source = SourceLDAP
@@ -355,11 +326,9 @@ func TestSyncRemovesNothingWhenAStatementFails(t *testing.T) {
 	}
 }
 
-// The purge caches the check-in time of the oldest visit that has details,
-// and a search by text reads no check-in from before it. A guest who is
-// checked in while the purge reads, with a time before every other because
-// the clock was set back, is not in the purge's answer. That answer is not
-// cached, and the guest is found.
+// A search by text reads nothing before the purge's cached oldest detail.
+// A backdated check-in during the purge's read outruns its answer, so that
+// answer must not be cached.
 func TestPurgeDoesNotCacheAnAnswerThatACheckInOutran(t *testing.T) {
 	t.Parallel()
 	s, faults := breakable(t)
@@ -381,11 +350,8 @@ func TestPurgeDoesNotCacheAnAnswerThatACheckInOutran(t *testing.T) {
 	}
 }
 
-// At a site's next midnight the close does not read all of the site's
-// visits again. It closes the visits of the day between, and a visit from
-// before the last midnight that was reopened after the last scan. The same
-// holds for an earlier midnight, which a change of the site's time zone
-// gives.
+// The close at a later midnight, or an earlier one after a time zone
+// change, still closes a visit reopened after the last scan.
 func TestAutoCloseForAnotherMidnightDoesNotReadEveryVisit(t *testing.T) {
 	t.Parallel()
 	s, faults := breakable(t)
@@ -435,9 +401,8 @@ func TestAutoCloseForAnotherMidnightDoesNotReadEveryVisit(t *testing.T) {
 		t.Errorf("the visits after the next midnight: %s, want %s", got, want)
 	}
 
-	// A scan for the same midnight reads the visits that have had an event
-	// since the last one, here the two that it closed. With no event since,
-	// the next scan reads nothing.
+	// A scan for the same midnight reads only visits with an event since the
+	// last scan: here the two it closed, then none.
 	if closed, err := f.AutoClose(ctx, "NYC", next, next); err != nil || closed != 0 {
 		t.Fatalf("second AutoClose for the next midnight: closed %d, error %v, want 0 and no error", closed, err)
 	}
@@ -446,8 +411,7 @@ func TestAutoCloseForAnotherMidnightDoesNotReadEveryVisit(t *testing.T) {
 		t.Errorf("third AutoClose for the next midnight: closed %d, error %v, %d reads of the visits, want 0, no error and no read", closed, err, since())
 	}
 
-	// The site's midnight is set back by an hour. A guest whose check-in is
-	// recorded with a time before it is closed, and one after it is not.
+	// The site's midnight is set back by an hour.
 	f.checkIn(t, 5, "Before", next.Add(-2*time.Hour))
 	f.checkIn(t, 6, "After", next.Add(-30*time.Minute))
 	earlier := next.Add(-time.Hour)
@@ -466,8 +430,6 @@ func TestAutoCloseForAnotherMidnightDoesNotReadEveryVisit(t *testing.T) {
 	}
 }
 
-// Verify never passes a record whose guest details it could not read, and
-// says that it could not read them.
 func TestVerifyReportsDetailsItCannotRead(t *testing.T) {
 	t.Parallel()
 	s, faults := breakable(t)
@@ -480,11 +442,8 @@ func TestVerifyReportsDetailsItCannotRead(t *testing.T) {
 	}
 }
 
-// The count of the rows a statement changed can fail by the contract of
-// database/sql. A count that could not be read says nothing about the rows,
-// so no operation takes it for "no row changed": none reports that a code
-// is wrong or used, or that nothing was found. Each reports the error of
-// the count, as it reports the error of a statement that failed.
+// database/sql lets RowsAffected fail. No operation may take that for "no
+// row changed" and report a wrong code or nothing found.
 func TestNoOperationTakesACountThatCannotBeReadForZero(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct {
@@ -576,8 +535,8 @@ func TestNoOperationTakesACountThatCannotBeReadForZero(t *testing.T) {
 	}
 }
 
-// silent is a test whose failures and cleanups are kept and not acted on,
-// for a test of what storetest reports when a test ends.
+// silent records failures and cleanups without acting on them, to test what
+// storetest reports when a test ends.
 type silent struct {
 	testing.TB
 	cleanups []func()
@@ -592,10 +551,8 @@ func (r *silent) Cleanup(f func()) {
 	r.cleanups = append(r.cleanups, f)
 }
 
-// A fault acts on one kind of statement: the count of changed rows belongs to
-// a statement that is executed, and rows belong to a query. A fault that
-// meets only statements of the other kind does nothing to them. It stays
-// planted and fails its test, like a fault that no statement reached.
+// A count fault acts only on Exec and a rows fault only on Query; one that
+// meets only the other kind stays planted and fails its test.
 func TestFaultStaysPlantedForAStatementOfTheWrongKind(t *testing.T) {
 	t.Parallel()
 	r := &silent{TB: t}
@@ -621,9 +578,8 @@ func TestFaultStaysPlantedForAStatementOfTheWrongKind(t *testing.T) {
 	}
 }
 
-// A local account is one statement, with its address. When the statement
-// fails, the error is not that the name is taken, no account exists, and a
-// second try creates the account whole.
+// A local account and its address are one statement: a failure is not
+// "name taken", and the retry creates the account whole.
 func TestCreateLocalUserThatFailsLeavesNoAccount(t *testing.T) {
 	t.Parallel()
 	s, faults := breakable(t)
@@ -650,9 +606,6 @@ func TestCreateLocalUserThatFailsLeavesNoAccount(t *testing.T) {
 	}
 }
 
-// A maintenance task whose statement fails reports the failure, so the page
-// never says that a check, a checkpoint or a compaction succeeded when it did
-// not.
 func TestMaintainReportsAStatementThatFails(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {

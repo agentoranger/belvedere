@@ -9,9 +9,6 @@ import (
 	"time"
 )
 
-// A pasted CA is the only one trusted for the connection, and without one
-// the system's CAs are. Either way the server is verified by its name, over
-// TLS 1.2 or later.
 func TestClientTLSTrustsOnlyThePastedCA(t *testing.T) {
 	t.Parallel()
 	p, other := newPKI(t), newPKI(t)
@@ -46,8 +43,7 @@ func TestClientTLSTrustsOnlyThePastedCA(t *testing.T) {
 	}
 }
 
-// A pasted CA that cannot be used fails the connection with its reason,
-// and never falls back to the system's CAs.
+// An unusable pasted CA never falls back to the system's CAs.
 func TestClientTLSRefusesAPastedCAItCannotUse(t *testing.T) {
 	t.Parallel()
 	p := newPKI(t)
@@ -70,8 +66,6 @@ func TestClientTLSRefusesAPastedCAItCannotUse(t *testing.T) {
 	}
 }
 
-// A CA is stored as plain PEM, each certificate once, whatever a tool put
-// around it.
 func TestCleanCAStoresPlainPEM(t *testing.T) {
 	t.Parallel()
 	p := newPKI(t)
@@ -95,9 +89,8 @@ func TestCleanCAStoresPlainPEM(t *testing.T) {
 	}
 }
 
-// A CA certificate that no connection uses does not refuse a save: what
-// cannot be used is stored as it was entered, without the white space
-// around it. The same text is refused once a connection uses it.
+// Unusable CA text that no connection uses is stored trimmed; once used,
+// it is refused.
 func TestCleanCAStoresUnusedTextItCannotUse(t *testing.T) {
 	t.Parallel()
 	old := string(certPEM(issue(t, func(c *x509.Certificate) {

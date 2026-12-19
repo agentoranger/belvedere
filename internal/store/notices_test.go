@@ -7,10 +7,9 @@ import (
 	"github.com/agentoranger/belvedere/internal/storetest"
 )
 
-// The person a Host picked is stored with the visit of a guest who names
-// that person, outside the record, and is deleted a day later. A guest who
-// names somebody else, or whose host is only a typed name, has no person
-// stored with the visit.
+// The person a Host picked is stored, outside the record, with the visit of
+// a guest who names that person, and deleted a day later. A guest naming
+// somebody else or a typed name has none.
 func TestArrivalsIncludePickedPersonUntilForgotten(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -61,11 +60,9 @@ func TestArrivalsIncludePickedPersonUntilForgotten(t *testing.T) {
 		t.Errorf("the last arrival is event %d and the chain head is event %d, want the same event, and host Somebody Else on the third arrival: %+v", arrivals[3].Seq, head.Seq, arrivals)
 	}
 
-	// Arrivals after a given position, up to a maximum count.
 	if after, err := f.Arrivals(ctx, arrivals[1].Seq, 1); err != nil || len(after) != 1 || after[0].VisitID != storetest.VisitID(3) {
 		t.Errorf("Arrivals after the second arrival with a limit of 1: %+v, error %v, want only the third visit", after, err)
 	}
-	// A check-out is not an arrival.
 	if err := f.CheckOut(ctx, f.kiosk, storetest.VisitID(4), midnight, t0.Add(4*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
@@ -73,8 +70,6 @@ func TestArrivalsIncludePickedPersonUntilForgotten(t *testing.T) {
 		t.Errorf("Arrivals after the last arrival, when only a check-out followed: %+v, error %v, want none", after, err)
 	}
 
-	// A day later no person is stored with the visit, and the record is
-	// unchanged.
 	if err := f.ForgetArrivals(ctx, t0.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -86,10 +81,9 @@ func TestArrivalsIncludePickedPersonUntilForgotten(t *testing.T) {
 	}
 }
 
-// The expected guest entry alone determines whether its notification is
-// still due. It is due when the person visited has an address, until the
-// notification is recorded as done. It is not due when the entry was created
-// as already notified, or when it is older than the requested time.
+// The entry alone decides whether its notification is due: when the person
+// has an address, until it is marked done; not when created as already
+// notified or older than the requested time.
 func TestUntoldListsEntriesDueForNotification(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -137,17 +131,15 @@ func TestUntoldListsEntriesDueForNotification(t *testing.T) {
 	if got := names(t0.Add(-3 * time.Hour)); len(got) != 1 || got[0] != "Dee Later" {
 		t.Errorf("entries due by email after two were marked as notified: %v, want [Dee Later]", got)
 	}
-	// An entry that was removed in the meantime needs no notification, and
-	// marking it as notified is not an error.
+	// Marking an entry removed meanwhile as notified is not an error.
 	if err := f.RemoveExpected(ctx, later.ID, User{Role: RoleAdministrator}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.Told(ctx, ByMail, later.ID, t0); err != nil {
 		t.Errorf("marking a removed entry as notified: %v", err)
 	}
-	// In Teams a person is reached by their Teams identity, with or without
-	// an address. Each channel tracks its own notification state for an
-	// entry.
+	// Teams reaches a person by their Teams identity, with or without an
+	// address. Each channel tracks its own state.
 	inTeams := func() (list []string) {
 		t.Helper()
 		untold, err := f.Untold(ctx, ByTeams, t0.Add(-3*time.Hour))
@@ -162,8 +154,7 @@ func TestUntoldListsEntriesDueForNotification(t *testing.T) {
 	if got := inTeams(); len(got) != 0 {
 		t.Errorf("entries due in Teams when every entry was created as already notified there: %v, want none", got)
 	}
-	// The entries are created a minute apart, so that the oldest is listed
-	// first.
+	// A minute apart, so the oldest is listed first.
 	for i, e := range []Expected{
 		{Name: "Eve Entra", Person: Person{Name: "Pat Smith", Entra: "0b1f"}},
 		{Name: "Fay Named", Person: Person{Name: "Pat Smith", UPN: "pat@example.com"}},
@@ -196,14 +187,11 @@ func TestUntoldListsEntriesDueForNotification(t *testing.T) {
 	if err := f.Told(ctx, "pigeon", owed.ID, t0); err == nil {
 		t.Error("Told for the unknown channel \"pigeon\" returned no error")
 	}
-	// Whether notified or not, every entry is still listed.
 	if list, err := f.ExpectedGuests(ctx, nil); err != nil || len(list) != 7 {
 		t.Errorf("ExpectedGuests after the notifications: %+v, error %v, want 7 entries", list, err)
 	}
 }
 
-// The service stores its internal state in the setting table, and a site
-// stores its front desk's email address.
 func TestKeepStoresStateAndPutSiteStoresDeskMail(t *testing.T) {
 	t.Parallel()
 	s := open(t)

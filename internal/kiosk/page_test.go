@@ -23,9 +23,8 @@ func (f *fixture) get(path, token string) (int, string, http.Header) {
 	return w.Code, w.Body.String(), w.Header()
 }
 
-// A device that is not enrolled gets the enrollment page. The page carries
-// the application's own branding (its logo and colors) and a line of text
-// for a guest who sees it.
+// A device not enrolled gets the enrollment page, in the application's own
+// branding, with a line for a guest who sees it.
 func TestUnenrolledDeviceGetsEnrollmentPage(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -66,8 +65,7 @@ func TestUnenrolledDeviceGetsEnrollmentPage(t *testing.T) {
 			t.Errorf("GET %s: the page lacks the expected message, or shows an alert where none is expected: %s", path, body)
 		}
 	}
-	// Only one of these requests sent a cookie, an unknown one, and the log
-	// marks that request. The other requests sent no cookie.
+	// The log marks the one request that sent an unknown cookie.
 	if logs := f.logs.String(); strings.Count(logs, `"cookie":"unknown"`) != 1 || !regexp.MustCompile(`"route":"GET /\{\$\}","status":200,"duration":[0-9]+,"cookie":"unknown"`).MatchString(logs) {
 		t.Errorf("the log does not mark exactly one request, a GET / with status 200, with \"cookie\":\"unknown\": %s", logs)
 	}
@@ -147,8 +145,7 @@ func TestKioskPage(t *testing.T) {
 		t.Errorf("response headers: %v, want Cache-Control no-store and a text/html Content-Type", header)
 	}
 
-	// The cookie is set again with its full lifetime, so that a tablet in
-	// use never loses its enrollment.
+	// The cookie is set again with its full lifetime.
 	cookie := header.Get("Set-Cookie")
 	for _, want := range []string{"__Host-kiosk=" + f.token, "Max-Age=34560000", "Secure", "HttpOnly", "SameSite=Lax", "Path=/"} {
 		if !strings.Contains(cookie, want) {
@@ -157,9 +154,8 @@ func TestKioskPage(t *testing.T) {
 	}
 }
 
-// The content security policy allows no inline content, and the pages need
-// none: no script without a src, no style element or attribute, and no
-// event handler attribute.
+// The content security policy allows no inline script, style or event
+// handler, and the pages have none.
 func TestPagesHaveNoInlineContent(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -184,13 +180,10 @@ func TestPagesHaveNoInlineContent(t *testing.T) {
 	}
 }
 
-// This test checks the performance budgets that need no browser. A page
-// load takes three requests: the document, one stylesheet and one module.
-// The icon is a fourth request that the browser makes once, for whichever
-// of the icon's two versions suits the device. With the maximum number of
-// suggested names, the total is under 100 KB before compression. The
-// budget for the scripts' line counts is checked in the web package, where
-// both scripts are.
+// The performance budgets that need no browser: a load is three requests
+// (document, one stylesheet, one module) plus the icon once, and with the
+// most suggested names under 100 KB before compression. The scripts' line
+// budgets are checked in the web package.
 func TestKioskPageSizeBudget(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -223,9 +216,8 @@ func TestKioskPageSizeBudget(t *testing.T) {
 	}
 }
 
-// The first screen shows the logo, welcome message and background uploaded
-// by an Administrator. Without them, the page has neither the elements nor
-// space reserved for them.
+// The first screen shows the uploaded logo, welcome and background, and
+// without them has neither the elements nor space for them.
 func TestWelcomeScreenShowsUploadedBranding(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -275,9 +267,9 @@ func TestWelcomeScreenShowsUploadedBranding(t *testing.T) {
 		}
 	}
 
-	// A second logo is for dark mode. A look that follows the device's mode
-	// leaves the choice to the device, and a look that is always dark shows
-	// only the dark logo. A video plays muted and inline.
+	// A second logo is for dark mode: a look that follows the device leaves
+	// the choice to it, an always dark look shows only that logo. A video
+	// plays muted and inline.
 	if err := f.settings.PutMedia(ctx, media.LogoDark, strings.NewReader(strings.Replace(logo, "<rect", `<rect fill="#FFF"`, 1))); err != nil {
 		t.Fatal(err)
 	}
@@ -297,9 +289,8 @@ func TestWelcomeScreenShowsUploadedBranding(t *testing.T) {
 			t.Errorf("the page lacks %s", want)
 		}
 	}
-	// A background color draws the screens as cards, as a file does, but
-	// adds no element of its own. With no background, the page returns to
-	// its original form.
+	// A background color draws cards as a file does, with no element of its
+	// own. With no background, the page returns to its original form.
 	if err := f.settings.SaveBackground(ctx, settings.BackgroundColor, "#224466"); err != nil {
 		t.Fatal(err)
 	}

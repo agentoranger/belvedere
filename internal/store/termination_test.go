@@ -20,44 +20,28 @@ import (
 	"github.com/agentoranger/belvedere/internal/visit"
 )
 
-// These tests kill the process that writes the database while a write is in
-// flight, and open the file again as the next start would. Process
-// termination is not power loss: the operating system still writes out
-// whatever the killed process had handed to it, so what this shows is what
-// SQLite promises for a crashed process in WAL mode with synchronous FULL.
-// Every transaction whose commit returned is in the file, and nothing of the
-// transaction that had not committed is, even where its pages had already
-// reached the write-ahead log. What a power cut or a disk that acknowledges
-// a write it has not made does to the file is not tested here, and cannot be
-// in the lab: that rests on SQLite's fsync calls and on the storage keeping
-// its word.
+// These tests kill the writing process mid-write and reopen the file. A
+// kill is not power loss: the OS still writes what the process handed it, so
+// this shows SQLite's promise for a crashed process in WAL mode with
+// synchronous FULL. Power loss and lying disks cannot be tested in the lab;
+// they rest on fsync and the storage.
 
-// The environment of the child process: the write it is killed in, and the
-// database file it writes.
 const (
 	childWrite    = "STORE_TEST_KILLED_WRITE"
 	childDatabase = "STORE_TEST_KILLED_DATABASE"
 )
 
-// childSays starts every line the child writes for the parent, so that the
-// test binary's own output is never taken for one.
+// childSays prefixes the child's lines for the parent, so the test binary's
+// own output is never taken for one.
 const childSays = "killed-writer:"
 
-// The writes that the child commits before the one it is killed in: half of
-// them old enough for the purge.
+// acknowledged is the writes the child commits before the one it is killed
+// in; half are old enough for the purge.
 const acknowledged = 12
 
-// A writer that is killed loses nothing it acknowledged and leaves nothing
-// half written. The test binary runs again as a child process, which commits
-// check-ins one at a time and reports each to the parent only once the call
-// has returned, then starts one more write and stops inside its transaction.
-// The parent kills it there and opens the file again: SQLite finds the file
-// intact, every foreign key holds, the record verifies against the chain head
-// the child recorded after its last acknowledged write, every acknowledged
-// visit is there with its details, and nothing of the write in flight is.
-// A change to an event in the file then makes Verify fail. This holds for a
-// file the current schema created, for one an early release created and a
-// later one migrated, and for one a restore put in place.
+// The test binary reruns as a child that acknowledges each check-in only
+// after its call returns, then stops inside one more write and is killed. It
+// runs on a fresh, a migrated and a restored file.
 func TestKilledWriterLosesNothingAcknowledged(t *testing.T) {
 	t.Parallel()
 	if write := os.Getenv(childWrite); write != "" {
@@ -81,7 +65,6 @@ func TestKilledWriterLosesNothingAcknowledged(t *testing.T) {
 	}
 }
 
-// freshDatabase returns a file with the current schema and no record.
 func freshDatabase(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "visitor.db")
@@ -91,9 +74,8 @@ func freshDatabase(t *testing.T) string {
 	return path
 }
 
-// migratedDatabase returns a file that the first migration created and that
-// release wrote a visit to, migrated by Open to the current schema, with the
-// publish event the first start of a newer release appends.
+// migratedDatabase returns a file the first migration created, with a visit
+// in that release's columns, migrated by Open to the current schema.
 func migratedDatabase(t *testing.T) string {
 	t.Helper()
 	ctx := t.Context()
@@ -110,8 +92,6 @@ func migratedDatabase(t *testing.T) string {
 	if err := list[0].apply(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	// The visit as the first release wrote it: its details and its check-in
-	// event, in the columns that release had.
 	first := detail(1001, "Early Guest")
 	first.Salt = bytes.Repeat([]byte{7}, 16)
 	tx, err := db.BeginTx(ctx, nil)
@@ -152,8 +132,6 @@ func migratedDatabase(t *testing.T) string {
 	return path
 }
 
-// restoredDatabase returns the file of an installation that a snapshot of
-// another one has replaced.
 func restoredDatabase(t *testing.T) string {
 	t.Helper()
 	origin := setup(t)
@@ -172,8 +150,6 @@ func restoredDatabase(t *testing.T) string {
 	return here.path
 }
 
-// killWhileWriting runs the child on the file, kills it once it is inside
-// the given write, and checks the file as the next start opens it.
 func killWhileWriting(t *testing.T, path, write string) {
 	ctx, stop := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer stop()
@@ -188,7 +164,6 @@ func killWhileWriting(t *testing.T, path, write string) {
 	if err := child.Start(); err != nil {
 		t.Fatal(err)
 	}
-	// Whatever happens below, the child does not outlive the test.
 	defer func() {
 		child.Process.Kill()
 		child.Wait()
@@ -197,9 +172,7 @@ func killWhileWriting(t *testing.T, path, write string) {
 	var acked []string
 	var head Head
 	var lines []string
-	// committed and inFlight describe the write-ahead log after the last
-	// acknowledged write and inside the write in flight: its size and the
-	// digest of its bytes.
+	// The log's size and digest after the last ack and inside the write.
 	var committed, inFlight string
 	killed := false
 	for scanner := bufio.NewScanner(out); !killed && scanner.Scan(); {
@@ -218,8 +191,7 @@ func killWhileWriting(t *testing.T, path, write string) {
 			committed = fields[3]
 		case "inflight":
 			inFlight = fields[1]
-			// SIGKILL: the child runs no deferred function, closes nothing
-			// and gets no chance to roll back.
+			// SIGKILL: no deferred function, no close, no rollback.
 			if err := child.Process.Kill(); err != nil {
 				t.Fatal(err)
 			}
@@ -274,8 +246,7 @@ func killWhileWriting(t *testing.T, path, write string) {
 		t.Errorf("purge events after the kill: %d, want none: the purge never committed", n)
 	}
 
-	// Someone with the file changes one event of the record. Verify finds it,
-	// also against the recorded head.
+	// Tampering with one event is still detected after the kill.
 	record, err := s.Record(ctx, acked[0])
 	if err != nil {
 		t.Fatal(err)
@@ -292,14 +263,10 @@ func killWhileWriting(t *testing.T, path, write string) {
 	}
 }
 
-// killedWriter is the child: it commits the acknowledged check-ins, then
-// starts the given write and stops inside its transaction until it is
-// killed.
 func killedWriter(t *testing.T, write, path string) {
 	ctx := t.Context()
-	// The database at path is opened through storetest's driver, so that the
-	// child can stop between two statements. OpenFaulty registers that driver
-	// for a scratch database of its own.
+	// storetest's driver lets the child stop between two statements;
+	// OpenFaulty registers it with a scratch database of its own.
 	var driver string
 	_, faults := storetest.OpenFaulty(t, filepath.Join(t.TempDir(), "scratch.db"), func(ctx context.Context, path, name string) (*Store, error) {
 		driver = name
@@ -313,8 +280,7 @@ func killedWriter(t *testing.T, write, path string) {
 	say := func(format string, args ...any) {
 		fmt.Printf(childSays+" "+format+"\n", args...)
 	}
-	// logState describes the write-ahead log by its size and the digest of
-	// its bytes: a log that SQLite starts again from its beginning keeps its
+	// The digest matters: a log SQLite restarts from its beginning keeps its
 	// size and changes its bytes.
 	logState := func() string {
 		log, err := os.ReadFile(path + "-wal")
@@ -346,17 +312,15 @@ func killedWriter(t *testing.T, write, path string) {
 	}
 	switch write {
 	case "check-in":
-		// The details are written; the event is next. They take 3 MB, more
-		// than the write connection's cache of 2 MB holds, so SQLite has
-		// written pages of the transaction to the write-ahead log before
-		// its commit.
+		// Stop between details and event. 3 MB of details overflow the
+		// 2 MB cache, so uncommitted pages reach the log.
 		large := detail(99, "In Flight")
 		large.Purpose = strings.Repeat("A long purpose. ", 3<<16)
 		faults.After(headRead, stay)
 		f.CheckIn(ctx, f.kiosk, large, f.nda.ID, "", true, t0)
 	case "purge":
-		// The first visit's details are deleted, and its purge event is
-		// next: the run reads the chain head once, at its first append.
+		// Stop after the first delete, before its purge event: the run
+		// reads the chain head once, at its first append.
 		faults.After(headRead, stay)
 		f.Purge(ctx, t0.Add(-24*time.Hour), t0)
 	}

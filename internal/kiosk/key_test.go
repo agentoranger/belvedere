@@ -27,9 +27,7 @@ func (f *fixture) challenged() string {
 	return found[1]
 }
 
-// A tablet's browser holds a key pair. The public key is sent with the
-// enrollment code, and a signature gets the tablet a new cookie when it has
-// lost the old one.
+// A signature with the key sent at enrollment gets a tablet a new cookie.
 func TestKioskKeyRestoresLostCookie(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -124,10 +122,8 @@ func TestKioskKeyRestoresLostCookie(t *testing.T) {
 	}
 	refused("a revoked kiosk's key", answer(public, private, f.challenged()), http.StatusNotFound)
 
-	// Only a whole key is stored: one that is a byte short is ignored, and
-	// so is one followed by text that is not base64. Each tablet is still
-	// enrolled. The requests come from another address, which keeps them
-	// clear of the enrollment rate limit.
+	// A key a byte short, or followed by text that is not base64, is ignored
+	// and the tablet still enrolled. Another address avoids the rate limit.
 	for _, partial := range [][2]string{
 		{"a key of 31 bytes", base64.StdEncoding.EncodeToString(other[:ed25519.PublicKeySize-1])},
 		{"a key followed by text that is not base64", base64.StdEncoding.EncodeToString(other) + "!"},
@@ -149,16 +145,14 @@ func TestKioskKeyRestoresLostCookie(t *testing.T) {
 	}
 }
 
-// The key of a kiosk whose site the settings do not have gets no cookie. It
-// is not reported as unknown either: the browser would replace a key that
-// the kiosk's row still holds, and the tablet would have to be enrolled
-// again. The key gets a cookie once the site is configured again.
+// The key of a kiosk whose site is not configured gets no cookie, and is not
+// reported unknown, which would make the browser replace a key the row still
+// holds. It gets a cookie once the site is configured again.
 func TestKioskKeyOfMissingSiteIsKeptWithoutCookie(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	ctx := t.Context()
-	// The site is stored without the settings learning of it, which leaves
-	// its kiosk as one whose site is missing from the settings.
+	// The site is stored without the settings learning of it.
 	if err := f.store.PutSite(ctx, store.Site{Code: "LAX", Name: "LAX", Zone: "America/Los_Angeles"}); err != nil {
 		t.Fatal(err)
 	}
@@ -207,8 +201,7 @@ func TestKioskKeyOfMissingSiteIsKeptWithoutCookie(t *testing.T) {
 		t.Errorf("the log line of that request is %s, want %s and no note about the cookie", logs, noted)
 	}
 
-	// The site is configured again, and the key the browser kept gets the
-	// tablet its cookie.
+	// The site is configured again.
 	if err := f.settings.SaveSite(ctx, "LAX", "", "America/Los_Angeles", ""); err != nil {
 		t.Fatal(err)
 	}

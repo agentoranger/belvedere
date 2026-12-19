@@ -6,9 +6,8 @@ import (
 	"time"
 )
 
-// folded returns what fold makes of a header. A fold that never returns
-// writes line breaks without end and would fill the machine's memory, so
-// folded panics after two seconds: only a panic stops the whole test run.
+// folded returns fold(header), or panics after two seconds: a fold that never
+// returns would fill memory, and only a panic stops the whole test run.
 func folded(header string) string {
 	done := make(chan string, 1)
 	go func() { done <- fold(header) }()
@@ -20,11 +19,9 @@ func folded(header string) string {
 	}
 }
 
-// A line of a header should have at most 78 characters, and a header can
-// be broken only at a space (RFC 5322, sections 2.1.1 and 2.2.3). A word
-// longer than a line therefore stays whole, also on a continuation line,
-// which starts with the space of the break and has no other. The header is
-// broken again at the first space after the word, or not at all.
+// A header line should be at most 78 characters and may break only at a
+// space (RFC 5322, sections 2.1.1 and 2.2.3), so an overlong word stays whole
+// and the next break is the first space after it.
 func TestFoldKeepsALongWordWholeOnAContinuationLine(t *testing.T) {
 	t.Parallel()
 	x := func(n int) string { return strings.Repeat("x", n) }
@@ -46,8 +43,7 @@ func TestFoldKeepsALongWordWholeOnAContinuationLine(t *testing.T) {
 		if got != tt.want {
 			t.Errorf("folding a header with %s:\n got %q\nwant %q", name, got, tt.want)
 		}
-		// Unfolding removes each line break that a space follows, and must
-		// give the header back.
+		// Unfolding (RFC 5322, section 2.2.3) must give the header back.
 		if back := strings.ReplaceAll(got, "\r\n ", " "); back != tt.header || strings.Count(got, "\r\n") != strings.Count(got, "\r\n ") {
 			t.Errorf("the folded header with %s does not unfold to the header: %q", name, got)
 		}
