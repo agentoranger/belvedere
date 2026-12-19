@@ -2,6 +2,15 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## v0.24.1 (2026-12-19)
+
+**Nothing a guest or a member of staff sees changes.** The update adds no migration.
+
+### Changed
+
+- **Documentation:** The design guide, the decisions, the setup and operator pages and the Microsoft 365 guide are shorter, and each fact is stated in one place. No command, setting or step changes.
+- **Code:** Comments in the code and the scripts state only their reasons. No code changes.
+
 ## v0.24.0 (2026-12-19)
 
 **The Web Server page gains post-quantum and FIPS 140-3 modes, every change to the web server is proven before it is kept, and the TLS Certificate page gets certificates from Let's Encrypt.** The update adds one migration, which links each of a site's people to their account, and saves a safety copy of the database first; v0.23.0 still opens the database after it. A request saved by this release records a newer format, so a rollback to v0.23.0 leaves the web server's settings and the update schedule as they are until this release is back.
