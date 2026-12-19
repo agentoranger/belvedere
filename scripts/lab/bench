@@ -1,11 +1,10 @@
 #!/bin/sh
-# Compares the benchmarks of one package (the store's by default) of the
-# working tree (the candidate) with those of a base revision, in the lab's builder, and prints benchcmp's
-# table (see scripts/lab/benchcmp). Both are built once in folders of their
-# own and then run alternately, base and candidate, so that a change in the
-# builder's load falls on both. Not part of the check: the builder is
-# shared, and its numbers need a person to read them. No baseline is
-# stored; the raw output of each side is kept in .lab/bench/<UTC time>/.
+# Compares one package's benchmarks (the store's by default) in the working
+# tree with a base revision, in the builder, and prints benchcmp's table
+# (scripts/lab/benchcmp). Each side is built once, then they run in turn,
+# so a change in the builder's load falls on both. Not part of the check:
+# the numbers need a person to read them. The raw output is kept in
+# .lab/bench/<UTC time>/.
 #
 #   scripts/lab/bench                          HEAD against the working tree
 #   scripts/lab/bench -base v0.21.0            another base
@@ -16,8 +15,8 @@
 #   scripts/lab/bench -contention              the contention suite as well
 #   scripts/lab/bench -procs 4                 GOMAXPROCS of the runs
 #
-# The exit status is benchcmp's: 0 no regression, 1 a regression, 2 input
-# that cannot be compared.
+# Exit status is benchcmp's: 0 no regression, 1 a regression, 2 input that
+# cannot be compared.
 set -eu
 # shellcheck source=scripts/lab/lib.sh
 . "$(dirname "$0")/lib.sh"
@@ -73,13 +72,13 @@ mkdir -p "$out"
 
 lab_init
 address=$(lab_builder)
-# The candidate is the tree that lab_builder put in /src; the base is the
-# revision's own files, vendor/ included.
+# The candidate is lab_builder's /src; the base is the revision's own files,
+# vendor/ included.
 work=/var/tmp/bench
 (cd "$LAB_ROOT" && git archive "$revision") |
   lab_ssh "$address" "rm -rf $work && mkdir -p $work/base && tar --no-same-owner -xf - -C $work/base && cp -a /src $work/candidate"
 
-# Each side's tests are built once, so that the runs measure no compiler.
+# Built once, so the runs measure no compiler.
 tags=
 [ -z "$contention" ] || tags='-tags contention'
 say "building the base ($revision) and the candidate"
@@ -87,9 +86,8 @@ lab_ssh "$address" "set -e; for side in base candidate; do
     cd $work/\$side && go test -c $tags -o $work/\$side.test $pkg
   done"
 
-# The arguments of a run, quoted for the builder's shell. -test.run skips
-# the ordinary tests, unless the contention suite is asked for, which is a
-# test.
+# Quoted for the builder's shell. -test.run skips the ordinary tests, or
+# picks the contention suite, which is a test.
 run_test="-test.bench $(quote "$bench") -test.benchmem -test.count 1"
 if [ -n "$contention" ]; then
   run_test="$run_test -test.run TestContention -test.v"
@@ -106,7 +104,7 @@ while [ "$i" -le "$count" ]; do
     say "run $i of $count: $side"
     rev=$revision
     [ "$side" = base ] || rev=working-tree
-    # A failed run is kept in the output, where benchcmp finds it.
+    # A failed run stays in the output for benchcmp to find.
     lab_ssh "$address" "cd $work/$side/${pkg#./} && $environment BELVEDERE_BENCH_REV=$rev $work/$side.test $run_test" \
       >>"$out/$side.txt" 2>&1 || say "the $side's run $i failed"
   done

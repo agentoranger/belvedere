@@ -156,7 +156,6 @@ func TestMalformed(t *testing.T) {
 
 func TestMissing(t *testing.T) {
 	t.Parallel()
-	// A file that does not exist, and one without a result.
 	if status, out := compareTexts(t, output(10, 1, ""), ""); status != exitUnusable {
 		t.Errorf("no candidate file: status %d\n%s", status, out)
 	}

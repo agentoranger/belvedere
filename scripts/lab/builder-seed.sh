@@ -1,17 +1,13 @@
 #!/bin/sh
-# What the builder prepares for a kiosk that follows a repository in the
-# builder, the way a real kiosk follows a private repository on GitHub.
-# Sourced by e2e-builder.sh and show-builder.sh, which run inside the
-# builder. Never run.
+# A repository in the builder for a kiosk to follow, as a real kiosk
+# follows a private repository on GitHub. Sourced inside the builder by
+# e2e-builder.sh and show-builder.sh; never run.
 
-# repository_for FOLDER USER ADDRESS: makes an empty bare repository,
-# FOLDER/visitor.git, and a work tree to commit from, FOLDER/work. USER owns
-# both, and is created if needed. It makes the only key that can read the
-# repository over SSH. The key cannot write: whatever command its holder
-# requests, the server runs git-upload-pack, which only sends. It writes
-# what an operator would put in the seed folder, FOLDER/seed, which must
-# exist: the key, the builder's host key for ADDRESS, and the repository's
-# address.
+# repository_for FOLDER USER ADDRESS: makes FOLDER/visitor.git (bare) and
+# FOLDER/work, owned by USER (created if needed), and a read-only deploy
+# key: whatever its holder asks, the server runs git-upload-pack. It writes
+# the seed files into the existing FOLDER/seed: the key, the builder's host
+# key for ADDRESS, and the repository's address.
 repository_for() {
   id "$2" >/dev/null 2>&1 || useradd --create-home --shell /bin/sh "$2"
   ssh-keygen -q -t ed25519 -N '' -C "visitor-kiosk-lab-$2" -f "$1/seed/deploy_key"
@@ -31,8 +27,7 @@ repository_for() {
   printf '%s@%s:%s/visitor.git\n' "$2" "$3" "$1" >"$1/seed/repository"
 }
 
-# settings_for FOLDER HOSTNAME: writes the settings file of the seed folder,
-# for a kiosk that is reached under HOSTNAME.
+# settings_for FOLDER HOSTNAME: writes the seed's visitor.env.
 settings_for() {
   cat >"$1/seed/visitor.env" <<EOF
 VISITOR_BASE_URL=https://$2

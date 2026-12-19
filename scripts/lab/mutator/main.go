@@ -1,8 +1,7 @@
-// Command mutator measures how well the tests check the service's code. It
-// plants one small fault at a time (a mutation), runs the tests against it,
-// and lists the faults that no test notices. `scripts/lab/mutate` runs it in
-// the builder. It is not part of the check: its list needs a person to read
-// it.
+// Command mutator measures how well the tests check the service's code: it
+// plants one small fault (a mutation) at a time, runs the tests against it,
+// and lists the faults no test notices. `scripts/lab/mutate` runs it in the
+// builder. It is not part of the check: its list needs a person to read it.
 //
 //	mutator [-list] [-max N] [-seed N] [-only REGEXP] [-sites FILE] [-own] [-jobs N] [PACKAGE...]
 //
@@ -16,36 +15,29 @@
 //   - `return ..., err` to `return ..., nil`
 //   - a call whose results are not used, removed
 //
-// A fault in a statement that no test runs is counted and not tried: the
-// check's coverage step already reports such code. Every other fault is tried
-// against each test that runs its statement, the tests of its own package
-// first and then those of the other packages from the fastest to the
-// slowest, until one fails.
+// A fault in a statement no test runs is counted, not tried: the check's
+// coverage step reports such code. Every other fault is tried against each
+// test that runs its statement, its own package's first, then the others
+// from the fastest to the slowest, until one fails.
 //
-// The tests are built once, not once for every fault. Each file is written
-// again with all of its faults in it, each behind a switch with a number
-// (see write), the test programs are built from those copies, and a fault is
-// tried by running them with its number in the environment. Which tests run
-// a statement is measured first, by running every test by itself with
-// coverage. A whole run therefore costs two builds and a short run of a few
-// tests for each fault, where building and running a package's tests for
-// every fault took nine times as long.
+// The tests are built once, not per fault: each file is written again with
+// all its faults behind numbered switches (see write), and a fault is tried
+// by running the test programs with its number in the environment. Which
+// tests run a statement is measured first, by running each test alone with
+// coverage. A run costs two builds plus a few short tests per fault, a ninth
+// of the time of building per fault.
 //
-// The copy of a file holds each fault as the compiler would read it in a
-// file that held only that fault, so a fault behaves the same in both. Where
-// the copy cannot hold a fault (see drop), the fault is tried the slow way:
-// its file is passed to the compiler with -overlay, and the tests of each
-// package that runs its statement are built and run. The tree itself never
-// changes.
+// The copy holds each fault as the compiler would read it in a file with only
+// that fault. A fault the copy cannot hold (see drop) is tried the slow way,
+// with -overlay and a build of each package whose tests run it. The tree
+// itself never changes.
 //
-// To try again the faults that an earlier run listed, after the tests were
-// improved, or only the faults in lines that changed, -sites takes a file
-// with one file:line per line. With -own, a fault is tried only against the
-// tests of the named packages.
+// -sites takes a file of file:line lines, to retry the faults an earlier run
+// listed or only those in changed lines. With -own, a fault is tried only
+// against the tests of the named packages.
 //
-// A test that fails only because the builder is busy makes a fault count as
-// noticed, so the list of faults that were not noticed can be too short and
-// is never too long.
+// A test that fails only because the builder is busy counts its fault as
+// noticed, so the list of unnoticed faults can be too short, never too long.
 package main
 
 import (
@@ -163,11 +155,9 @@ var swaps = map[token.Token]string{
 
 // Removing one of these calls changes nothing a test can observe (a log
 // line), or only makes the tests hang or leak (a lock, a wait group, a
-// timer, a close). Each is a name and the package its function or method
-// belongs to, because the name alone says too little: http.Error answers a
-// request, and the Add of a query's values is not a wait group's. A path
-// that starts with a slash is a package of the service. Whatever is named
-// Close closes something.
+// timer, a close). Each name maps to its function's package, since the name
+// alone says too little: http.Error answers a request. A path that starts
+// with a slash is a package of the service; "" matches any package.
 var kept = map[string]string{
 	"Lock": "sync", "Unlock": "sync", "RLock": "sync", "RUnlock": "sync",
 	"Done": "sync", "Add": "sync", "Wait": "sync", "Stop": "time",
@@ -194,9 +184,8 @@ func faultIn(first, last int) bool { return first <= faultActive && faultActive 
 `
 )
 
-// The folders this run made. A run that fails or is stopped removes them as
-// a run that ends does: they would otherwise stay on the builder's small
-// disk.
+// The folders this run made, removed also by a run that fails or is stopped:
+// the builder's disk is small.
 var made []string
 
 func tidy() {
@@ -1104,9 +1093,8 @@ func (r *runner) try(worker int, f *fault, t *tester) string {
 		return r.alone(f, t)
 	}
 	// Most faults are noticed by any test that runs them, so the three
-	// fastest go first: a fault in code that every test runs is then
-	// noticed in the time of three tests, and one that makes them hang in
-	// the time three tests may take.
+	// fastest go first: a fault in code every test runs, or one that makes
+	// them hang, then costs the time of three tests.
 	names := slices.Clone(f.tests[t.pkg.ImportPath])
 	sort.Slice(names, func(i, j int) bool { return t.seconds[names[i]] < t.seconds[names[j]] })
 	if len(names) > 3 {

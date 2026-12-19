@@ -1,34 +1,29 @@
 #!/sbin/openrc-run
-# Runs Belvedere under OpenRC's supervisor: one process, under its own user,
-# restarted whenever it exits. A restore or a reset stops it on purpose, and
-# the next start puts the new database in place.
+# Runs Belvedere under OpenRC's supervisor as user visitor, restarted
+# whenever it exits. A restore or a reset exits on purpose, and the next
+# start puts the new database in place.
 
 name="Belvedere"
 description="Belvedere, self-hosted guest management"
 
 supervisor=supervise-daemon
 
-# The supervisor starts the service as root, and su switches it to the user
-# visitor. OpenRC's built-in option (command_user) would also open the log
-# as that user, and the service must not own the log.
+# su, not command_user, which would also open the log as visitor: the
+# service must not own its log.
 command=/bin/su
 command_args="-s /bin/sh visitor -c 'exec /usr/local/bin/visitor'"
 umask=027
 no_new_privs=yes
 
-# A stop waits for the service to drain its requests (the service allows
-# twenty seconds for that) before it kills the process.
+# The service drains requests for up to twenty seconds after TERM.
 retry="TERM/25/KILL/5"
 
-# Restart the service two seconds after it exits, with no limit on restarts.
 respawn_delay=2
 respawn_max=0
 
-# The service writes JSON lines to its output, which is a pipe. A process
-# owned by root reads the pipe and appends the lines to the file, so the
-# service can add lines but can never change one. This makes the daily line
-# with the chain head, and the line for every admin action, a log that the
-# service cannot rewrite.
+# A root process appends the service's JSON lines from a pipe, so the
+# service can add lines but never rewrite one: the daily chain head and
+# every admin action stay as written.
 output_logger="cat >>/var/log/visitor/visitor.log"
 error_logger="cat >>/var/log/visitor/visitor.log"
 
@@ -38,19 +33,16 @@ depend() {
 }
 
 start_pre() {
-	# The settings file is owned by root and readable only by root. Its
-	# KEY=value lines become the service's environment, which the service
-	# reads once at start. Each line is used literally and is never run as
-	# shell. An installation configured on its staff pages has an empty
-	# file, or none.
+	# The root-only settings file's KEY=value lines become the service's
+	# environment, read once at start; a line is used literally, never run
+	# as shell. A kiosk set up on its staff pages has an empty file or none.
 	if [ -f /etc/visitor/visitor.env ]; then
 		# Also read a last line that has no trailing line break.
 		while IFS= read -r line || [ -n "$line" ]; do
 			case $line in
 			VISITOR_*=*)
-				# Exporting a name that is not a valid variable name
-				# would end this script, and the service would not
-				# start.
+				# Exporting an invalid name would end this script, and
+				# the service would not start.
 				case ${line%%=*} in
 				*[!A-Z0-9_]*) ewarn "visitor.env: ${line%%=*} is no setting's name" ;;
 				*) export "${line?}" ;;
@@ -60,21 +52,17 @@ start_pre() {
 		done </etc/visitor/visitor.env
 	fi
 
-	# Only the service and Caddy (a member of the service's group) can
-	# access the socket's directory.
+	# Only the service and Caddy (in group visitor) reach the socket.
 	checkpath --directory --owner visitor:visitor --mode 0750 /run/visitor
 	checkpath --directory --owner root:root --mode 0750 /var/log/visitor
 	checkpath --file --owner root:root --mode 0640 /var/log/visitor/visitor.log
 }
 
 start_post() {
-	# supervise-daemon returns as soon as it has forked, before the
-	# supervisor has written its pid, and OpenRC accepts the next command
-	# for the service once this function returns. A stop that came then
-	# would find no pid, stop nothing and still succeed, and the start
-	# after it would run a second supervisor beside the first. So the start
-	# ends only when the file that the next stop reads names a running
-	# supervisor. The service itself also refuses to run twice.
+	# supervise-daemon returns before writing its pid file. A stop in that
+	# gap would stop nothing and succeed, and the next start would run a
+	# second supervisor, so the start waits for the pid file. The service
+	# itself also refuses to run twice.
 	supervisor=$(service_get_value pidfile)
 	waited=0
 	until [ -n "$supervisor" ] && kill -0 "$(cat "$supervisor" 2>/dev/null)" 2>/dev/null; do

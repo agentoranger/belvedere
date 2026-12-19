@@ -5,16 +5,14 @@
 #
 #   sh deploy/provision/provision.sh [seed folder]
 #
-# It has no other prerequisites. The first run from a clone records the
-# repository the clone came from, and the kiosk follows that repository;
-# without a clone it follows the project's own. A later run does not change
-# the record: to move a kiosk to another repository, put the address in
-# `repository` in the seed folder. The container creates a self-signed
-# certificate, and every other setting is made on the staff pages after the
-# first sign-in.
+# The kiosk follows the repository of the clone the first run came from,
+# else the project's own; a later run changes that only through
+# `repository` in the seed folder. Without a supplied certificate the
+# container makes a self-signed one; every other setting is made on the
+# staff pages after the first sign-in.
 #
-# The seed folder (default /root/visitor-seed) is optional. It holds the
-# files an operator wants in place before anyone signs in:
+# The optional seed folder (default /root/visitor-seed) holds files to put
+# in place before anyone signs in:
 #
 #   cert.pem      the certificate, with its chain
 #   key.pem       the certificate's private key
@@ -26,8 +24,8 @@
 #                 private repository read over SSH
 #   known_hosts   the repository host's key, if the host is not GitHub
 #
-# The script is idempotent: every step checks the current state first. A
-# later run needs the seed folder only for the files that are to change.
+# Idempotent: every step checks the current state first, so a later run
+# needs seed files only for what is to change.
 set -eu
 umask 022
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -48,10 +46,9 @@ changed() {
   printf 'provision: %s\n' "$*"
 }
 
-# put SOURCE TARGET OWNER:GROUP MODE: installs a file unless the target
-# already has the same content, owner and mode. The file is written under a
-# name beside the target and renamed, so that a run cut short leaves the
-# target as it was or whole, never a part of it.
+# put SOURCE TARGET OWNER:GROUP MODE: installs a file unless the target has
+# the same content, owner and mode, through a rename so that a run cut
+# short never leaves part of a file.
 put() {
   if cmp -s "$1" "$2" && [ "$(stat -c '%U:%G %a' "$2")" = "$3 ${4#0}" ]; then
     return 0
@@ -61,15 +58,14 @@ put() {
   changed "installed $2"
 }
 
-# write TARGET OWNER:GROUP MODE: installs the text on its standard input,
-# as put installs a file.
+# write TARGET OWNER:GROUP MODE: puts its standard input.
 write() {
   cat >"$scratch"
   put "$scratch" "$@"
 }
 
-# seeded NAME TARGET OWNER:GROUP MODE: installs a file from the seed folder.
-# If the seed folder lacks the file, an earlier run must have installed it.
+# seeded NAME TARGET OWNER:GROUP MODE: puts a seed file, which an earlier
+# run must have installed if the seed folder lacks it.
 seeded() {
   if [ -f "$seed/$1" ]; then
     put "$seed/$1" "$2" "$3" "$4"
@@ -78,7 +74,6 @@ seeded() {
   fi
 }
 
-# link TARGET NAME: makes NAME a symlink to TARGET unless it already is one.
 link() {
   if [ "$(readlink "$2" 2>/dev/null || true)" != "$1" ]; then
     ln -sfn "$1" "$2"
@@ -86,14 +81,11 @@ link() {
   fi
 }
 
-# folder PATH OWNER:GROUP MODE
 folder() {
   [ -d "$1" ] || changed "made $1"
   install -d -o "${2%:*}" -g "${2#*:}" -m "$3" "$1"
 }
 
-# enabled SERVICE: adds the service to the default runlevel, so it starts
-# with the container.
 enabled() {
   if [ ! -e "/etc/runlevels/default/$1" ]; then
     rc-update --quiet add "$1" default
@@ -107,43 +99,39 @@ if [ -d "$seed" ]; then
   chmod -R go-rwx "$seed"
 fi
 
-# The scratch file holds the text that write installs, and what openssl
-# says when it fails. The shell runs the EXIT trap when it exits, but not
-# when a signal kills it, so the signals are turned into an exit.
+# A signal skips the EXIT trap, so signals are turned into an exit.
 scratch=$(mktemp)
 made=
 trap 'rm -rf "$scratch" "$made"' EXIT
 trap 'exit 1' HUP INT TERM
 
-# The container tracks Alpine's latest stable release. The update run's
-# upgrade installs the next release, and no file here names a version.
+# Alpine's latest-stable, so the update run's upgrade moves to each next
+# Alpine release.
 write /etc/apk/repositories root:root 0644 <<'EOF'
 https://dl-cdn.alpinelinux.org/alpine/latest-stable/main
 https://dl-cdn.alpinelinux.org/alpine/latest-stable/community
 EOF
 apk update --quiet
 
-# Caddy is the web server. Go and git build each release. The SSH and SMB
-# clients transfer the backups an admin may set up. curl and openssl run the
-# update run's checks. The time zone data lets the update run use the
-# site's time zone.
+# Go and git build each release; the SSH and SMB clients carry backups;
+# curl and openssl serve the update run's checks; tzdata gives the site's
+# time zone.
 missing=
 for package in caddy go git openssh-client-default openssh-keygen samba-client \
   curl openssl logrotate tzdata; do
   apk info --quiet --installed "$package" || missing="$missing $package"
 done
 if [ -n "$missing" ]; then
-  # Upgrade the system before adding packages. If no package is missing,
-  # the update run at the end of this script does the upgrade.
+  # Upgrade before adding; otherwise the update run below upgrades.
   apk upgrade --available --quiet
   # shellcheck disable=SC2086
   apk add --quiet $missing
   changed "installed the packages:$missing"
 fi
 
-# Two users without a shell or a password. The service owns only its data;
-# the build user owns only its work folder. Caddy joins the service's group,
-# which gives it access to the socket.
+# Two users without shell or password: visitor owns only its data,
+# visitor-build only its work folder. Caddy joins group visitor to reach
+# the socket.
 if ! getent group visitor >/dev/null; then
   addgroup -S visitor
   changed 'made the group visitor'
@@ -153,8 +141,7 @@ if ! getent passwd visitor >/dev/null; then
   changed 'made the user visitor'
 fi
 if ! getent passwd visitor-build >/dev/null; then
-  # The group may exist from an earlier run that was interrupted after
-  # creating it.
+  # An interrupted earlier run may have made the group.
   getent group visitor-build >/dev/null || addgroup -S visitor-build
   adduser -S -D -H -h /var/lib/visitor-build -s /sbin/nologin -G visitor-build \
     -g 'Belvedere build' visitor-build
@@ -176,29 +163,27 @@ folder /etc/visitor/tls root:caddy 0750
 folder "$releases" root:root 0755
 folder /var/log/caddy caddy:caddy 0750
 
-# Install the files the operator supplied, if any. The settings and a deploy
-# key are readable only by root. Caddy, which does not run as root, reads
+# The seed files. Settings and deploy key are root's alone; Caddy reads
 # the certificate's key through its group.
 before=$changes
 if [ -f "$seed/visitor.env" ]; then
   put "$seed/visitor.env" /etc/visitor/visitor.env root:root 0600
 elif [ ! -f /etc/visitor/visitor.env ]; then
-  # Create an empty file, so that the steps below that read it find one.
+  # The steps below read it.
   write /etc/visitor/visitor.env root:root 0600 </dev/null
 fi
 settings_changed=$((changes - before))
 before=$changes
 if [ -f "$seed/cert.pem" ] || [ -f "$seed/key.pem" ] || [ -f /etc/visitor/tls/cert.pem ]; then
-  # The certificate and key as they will be after this run must match, or
-  # neither is replaced: the web server does not start with a key that
-  # belongs to another certificate.
+  # The resulting certificate and key must match, or neither is replaced:
+  # Caddy does not start with a mismatched pair.
   pair_cert=/etc/visitor/tls/cert.pem
   pair_key=/etc/visitor/tls/key.pem
   if [ -f "$seed/cert.pem" ]; then pair_cert=$seed/cert.pem; fi
   if [ -f "$seed/key.pem" ]; then pair_key=$seed/key.pem; fi
   { [ -f "$pair_cert" ] && [ -f "$pair_key" ]; } || die 'cert.pem and key.pem are both required'
-  # Read each file separately, so that two unreadable files never count as
-  # a matching pair. A password-protected key is rejected without a prompt.
+  # Read separately, so two unreadable files never match. A key with a
+  # password is rejected without a prompt.
   cert_key=$(openssl x509 -in "$pair_cert" -noout -pubkey 2>/dev/null) ||
     die 'cert.pem is not a certificate in PEM'
   key_key=$(openssl pkey -in "$pair_key" -passin pass: -pubout 2>/dev/null) ||
@@ -209,10 +194,9 @@ if [ -f "$seed/cert.pem" ] || [ -f "$seed/key.pem" ] || [ -f /etc/visitor/tls/ce
   seeded cert.pem /etc/visitor/tls/cert.pem root:caddy 0640
   seeded key.pem /etc/visitor/tls/key.pem root:caddy 0640
 else
-  # No certificate was supplied: the container creates a self-signed one
-  # for its host name, the address in the settings if there is one, and
-  # each of its IP addresses. TLS works from the first minute, and the
-  # TLS Certificate page replaces the certificate.
+  # A self-signed certificate for the host name, the settings' address and
+  # each IP address, so TLS works at once; the TLS Certificate page
+  # replaces it.
   names="DNS:$(hostname),DNS:localhost,IP:127.0.0.1"
   named=$(sed -n 's|^VISITOR_BASE_URL=https://\([^/:]*\).*|\1|p' /etc/visitor/visitor.env)
   case $named in
@@ -231,9 +215,9 @@ else
     cat "$scratch" >&2
     die 'no certificate could be made'
   }
-  # The key first: this branch is chosen by the absence of a certificate,
-  # so a run cut short between the two files is followed by a run that
-  # makes a new pair, not by one that finds a certificate without its key.
+  # The key first: this branch runs when no certificate exists, so a run
+  # cut short between the two files is followed by one that makes a new
+  # pair.
   put "$made/key.pem" /etc/visitor/tls/key.pem root:caddy 0640
   put "$made/cert.pem" /etc/visitor/tls/cert.pem root:caddy 0640
   rm -rf "$made"
@@ -247,17 +231,15 @@ if [ -f "$seed/known_hosts" ]; then
 elif [ ! -f /etc/visitor/known_hosts ]; then
   put "$here/known_hosts" /etc/visitor/known_hosts root:root 0644
 fi
-# The repository the kiosk follows: the one named in the seed folder, else
-# the one this script was cloned from, which the first run records. Without
-# either, the update run uses the project's own repository. The file is
-# readable only by root, because a URL can contain a password.
+# The repository the kiosk follows (see the top). Only root reads the
+# file: a URL can contain a password.
 origin=$(git -C "$here" remote get-url origin 2>/dev/null) || origin=
 if [ -f "$seed/repository" ]; then
   put "$seed/repository" /etc/visitor/repository root:root 0600
 elif [ ! -f /etc/visitor/repository ]; then
   if [ -n "$origin" ]; then
-    # From a here-document and not through a pipe, whose last command the
-    # shell runs as a process of its own: the change would not be counted.
+    # Not through a pipe, whose last command runs in a subshell, where the
+    # change would not be counted.
     write /etc/visitor/repository root:root 0600 <<EOF
 $origin
 EOF
@@ -268,16 +250,14 @@ else
     chmod 0600 /etc/visitor/repository
     changed 'closed /etc/visitor/repository to everyone but root'
   fi
-  # A later run does not move the kiosk to the repository of the clone it
-  # is run from. It says so, without printing either address.
+  # Neither address is printed: a URL can contain a password.
   if [ -n "$origin" ] && [ "$origin" != "$(cat /etc/visitor/repository)" ]; then
     echo "provision: the kiosk follows the repository in /etc/visitor/repository, not this clone's: to change it, put the address in $seed/repository"
   fi
 fi
 
-# The update run's schedule uses the container's time zone. If the settings
-# file names a first site, set the time zone to that site's, which the
-# backup schedule also uses. Otherwise leave the time zone as it is.
+# The update and backup schedules use the container's time zone: set it to
+# the first site's, if the settings name one.
 zone=$(sed -n 's/^VISITOR_SITES=[^=]*=\([^,]*\).*/\1/p' /etc/visitor/visitor.env)
 if [ -n "$zone" ]; then
   [ -f "/usr/share/zoneinfo/$zone" ] ||
@@ -289,19 +269,17 @@ if [ -n "$zone" ]; then
   fi
 fi
 
-# The system reaches the active release through these symlinks, which never
-# change again: the update run moves `current`, and every link follows it.
+# These links never change: the update run moves `current` and they follow.
 link "$releases/current/visitor" /usr/local/bin/visitor
 link "$releases/current/visitor.initd" /etc/init.d/visitor
 link "$releases/current/Caddyfile" /etc/caddy/Caddyfile
 link "$releases/current/visitor.logrotate" /etc/logrotate.d/visitor
 link "$releases/current/visitor-update" /etc/periodic/daily/visitor-update
 
-# A running service reads changed settings or a changed certificate only
-# after a restart. On a first run no service is running yet. The restart
-# takes the update run's lock, as the update run does for its own restarts,
-# so that two restarts never overlap. The service does not inherit the lock
-# (9>&-), and the lock is released before the update run below needs it.
+# A running service reads changed settings or certificate only after a
+# restart. The restart holds the update run's lock so that two restarts
+# never overlap; the service does not inherit it (9>&-), and it is released
+# before the update run below needs it.
 if [ "$settings_changed" != 0 ] && rc-service visitor status >/dev/null 2>&1; then
   exec 9>/run/visitor-update.lock
   waited=0
@@ -318,18 +296,15 @@ if [ "$certificate_changed" != 0 ] && rc-service caddy status >/dev/null 2>&1; t
   rc-service --quiet caddy restart
 fi
 
-# The update run does the rest, as it does on its schedule: it fetches the
-# repository, builds the newest release, starts it and runs its health
-# check. The first run uses the copy next to this script, because no
-# release with its own copy has been built yet.
+# The update run fetches, builds, starts and checks the newest release. The
+# first run uses the copy beside this script: no release exists yet.
 update=$releases/current/visitor-update
 [ -x "$update" ] || update=$here/../update/visitor-update
 ran=0
 sh "$update" --now || ran=$?
 if [ "$ran" = 75 ]; then
-  # The run waited for another run, a scheduled one for example, or for a
-  # web server change, and gave up. Nothing failed, and nothing of this
-  # run happened either.
+  # It gave up waiting for another run or a web server change, and did
+  # nothing.
   die 'another update run or a web server change was in progress for five minutes, so the update run did not start: run this script again when it has ended'
 elif [ "$ran" != 0 ]; then
   tail -n 30 /var/log/visitor-update.log >&2

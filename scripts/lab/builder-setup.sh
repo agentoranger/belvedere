@@ -1,18 +1,14 @@
 #!/bin/sh
-# Runs inside the builder container, from /src: installs what scripts/check.sh
-# needs, and the newest patch release of the Go version that go.mod names.
-# Safe to run before every check: it does nothing once everything is
-# installed. It also makes room for the run.
+# Runs in the builder, from /src, before every lab command: makes room, and
+# installs what scripts/check.sh needs and the newest patch release of
+# go.mod's Go version, doing nothing once they are there.
 set -eu
 
-# A harness command has the builder to itself (lab_turn), so whatever is in
-# the temporary folders was left by an earlier run: a test program that is
-# stopped does not remove the folders of its tests.
+# The command has the builder to itself (lab_turn), so anything here is an
+# earlier run's: a stopped test program leaves its folders behind.
 find /tmp /var/tmp -mindepth 1 -maxdepth 1 ! -name 'systemd-private-*' -exec rm -rf {} +
-# Go removes an entry from the build cache only after five days without use,
-# which is too late for the builder's disk on a day of many changes. A cache
-# that leaves less room than a run needs is emptied, and the next run builds
-# everything once.
+# Go evicts cache entries only after five days unused, too late for this
+# disk on a busy day, so a cache that crowds out a run is emptied.
 free() {
   df -Pm /root | awk 'NR == 2 { print $4 }'
 }
@@ -30,10 +26,9 @@ if ! command -v shellcheck >/dev/null 2>&1 || ! command -v gcc >/dev/null 2>&1 |
   ! command -v chromium-headless-shell >/dev/null 2>&1 || ! command -v ssh-keygen >/dev/null 2>&1; then
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
-  # gcc and libc6-dev are for the race detector, which needs cgo. The
-  # headless browser runs the tests of the kiosk page and the staff pages,
-  # and the backup tests check their key fingerprints against the real
-  # ssh-keygen.
+  # gcc and libc6-dev: the race detector needs cgo. The headless browser
+  # runs the page tests; the backup tests compare key fingerprints with
+  # the real ssh-keygen.
   apt-get install -y -qq --no-install-recommends \
     ca-certificates curl gcc libc6-dev git shellcheck chromium-headless-shell \
     openssh-client >/dev/null

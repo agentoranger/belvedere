@@ -1,17 +1,16 @@
 #!/bin/sh
 # Shared functions of the lab harness. Sourced, never run.
 #
-# The harness talks to one Proxmox host through its API, and works inside the
-# containers it creates over SSH, because the API cannot run a command in a
-# container. Its safety limits are in this file: the host allow-list and the
-# pinned certificate (lab_init), and the VMID range and the tag (lab_owned),
-# which every function that changes or destroys a container checks.
+# The harness drives one Proxmox host through its API, and works inside its
+# containers over SSH (the API cannot run a command in one). Its safety
+# limits live here: the host allow-list and pinned certificate (lab_init),
+# and the VMID range and tag (lab_owned), checked before any container is
+# changed or destroyed.
 
 LAB_TAG=visitor-kiosk-lab
 LAB_ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-# The lab's settings and state belong to the clone. A second working tree of
-# the clone (git worktree) uses the .env.lab and .lab of the first, so that a
-# command run there tests that tree with the same lab.
+# A git worktree uses the main tree's .env.lab and .lab, so it tests its own
+# tree with the same lab.
 LAB_MAIN_TREE=$LAB_ROOT
 if lab_common=$(cd "$LAB_ROOT" && git rev-parse --git-common-dir 2>/dev/null); then
   LAB_MAIN_TREE=$(cd "$LAB_ROOT" && cd "$lab_common/.." && pwd)
@@ -28,19 +27,16 @@ say() {
   printf 'lab: %s\n' "$*" >&2
 }
 
-# lab_turn waits until no other harness command runs, in any working tree of
-# the clone. The commands share the builder: each puts its own tree in /src
-# and builds there. Two at the same time would replace each other's tree and
-# leave the tests too little processor time to pass. The lock is a folder
-# that holds the process ID of its command. The next command takes over the
-# folder of a command that was killed.
+# lab_turn waits until no other harness command runs, in any worktree. They
+# share the builder's /src, and two at once would overwrite each other's
+# tree and starve the tests of processor time. The lock is a folder holding
+# its command's PID; a killed command's lock is taken over.
 lab_turn() {
   mkdir -p "$LAB_STATE"
   turn_told=
   until mkdir "$LAB_STATE/turn" 2>/dev/null; do
     turn_holder=$(cat "$LAB_STATE/turn/pid" 2>/dev/null) || turn_holder=
-    # Moving the file away decides which of several waiting commands gets
-    # the turn of a command that is gone.
+    # The mv decides which of several waiting commands takes over.
     if [ -n "$turn_holder" ] && ! kill -0 "$turn_holder" 2>/dev/null &&
       mv "$LAB_STATE/turn/pid" "$LAB_STATE/turn/pid.$$" 2>/dev/null; then
       rm -f "$LAB_STATE/turn/pid.$$"
@@ -55,30 +51,27 @@ lab_turn() {
   trap lab_leave EXIT
 }
 
-# lab_leave ends the turn of this command. A command that sets its own trap
-# for its exit calls it there.
+# lab_leave ends this command's turn; a command with its own EXIT trap
+# calls it there.
 lab_leave() {
   [ "${LAB_TURN:-}" != $$ ] || rm -rf "$LAB_STATE/turn"
 }
 
-# lab_commit prints the commit of the working tree, if the tree is exactly
-# that commit: no file changed, and none that git does not know.
+# lab_commit prints HEAD if the tree is exactly HEAD, untracked files
+# included.
 lab_commit() {
   (cd "$LAB_ROOT" && [ -z "$(git status --porcelain)" ] && git rev-parse HEAD) || true
 }
 
-# lab_passed NAME COMMIT: records that a commit passed the check or the
-# end-to-end run, if the tree was that commit when the run began and still
-# is. scripts/release.sh reads the record, and does not repeat a run that
-# passed on the commit it releases.
+# lab_passed NAME COMMIT: records a passed check or end-to-end run for
+# scripts/release.sh, if the tree was that commit at the start and still is.
 lab_passed() {
   [ -n "$2" ] && [ "$(lab_commit)" = "$2" ] || return 0
   printf '%s %s\n' "$2" "$(date +%s)" >"$LAB_STATE/passed-$1"
 }
 
-# lab_init takes this command's turn, reads .env.lab and stops unless the API
-# host is the one the file allows and presents the certificate the file
-# records.
+# lab_init takes the turn, reads .env.lab, and stops unless the API host is
+# the allowed one and presents the recorded certificate.
 lab_init() {
   [ -f "$LAB_MAIN_TREE/.env.lab" ] || die ".env.lab is missing"
   lab_turn
@@ -96,10 +89,8 @@ lab_init() {
   [ "${lab_hostport%:*}" = "$LAB_API_HOST_ALLOWED" ] ||
     die "the API host ${lab_hostport%:*} is not the allowed lab host"
 
-  # curl prints the certificates the host presents, its own first. The
-  # request carries no token: the host is not trusted until the fingerprint
-  # below matches. (`openssl s_client` prints the certificate too, but on
-  # Windows it ends only two seconds after the answer.)
+  # No token until the fingerprint matches. curl, not `openssl s_client`,
+  # which on Windows ends two seconds after the answer.
   lab_cert=$(curl --silent --insecure --max-time 20 --output /dev/null --write-out '%{certs}' \
     "https://$lab_hostport/" | openssl x509 2>/dev/null) ||
     die "cannot read the certificate of $lab_hostport"
@@ -115,8 +106,8 @@ lab_init() {
   fi
 }
 
-# api METHOD PATH [curl arguments]: one API call. Prints the response body and
-# fails on a transport error or an HTTP status of 400 or more.
+# api METHOD PATH [curl arguments]: prints the response body; fails on a
+# transport error or a status of 400 or more.
 api() {
   api_method=$1
   api_path=$2
@@ -133,9 +124,8 @@ api() {
   [ "$api_code" -lt 400 ]
 }
 
-# json_field NAME: prints the string or number value with that name from
-# stdin. It takes the first line that has one, and the last match on that
-# line.
+# json_field NAME: prints that string or number field from stdin: the last
+# match on the first line that has one.
 json_field() {
   sed -n 's/.*"'"$1"'":"\{0,1\}\([^",}]*\).*/\1/p' | head -n 1
 }
@@ -143,8 +133,7 @@ json_field() {
 # wait_task UPID: waits for a Proxmox task and fails unless it ended OK.
 wait_task() {
   task=$(printf '%s' "$1" | sed 's/:/%3A/g; s/@/%40/g')
-  # Every loop of the harness that waits counts in this one variable, which
-  # a shell function cannot keep to itself. So none of them calls another
+  # Every waiting loop counts in this one global, so none calls another
   # inside its loop.
   tries=0
   while [ "$tries" -lt 300 ]; do
@@ -152,8 +141,8 @@ wait_task() {
     case $status in
     *'"status":"stopped"'*)
       case $status in
-      # A task that ended with warnings succeeded: for example, creating a
-      # Debian container warns that systemd may need nesting.
+      # Warnings are success: a Debian container warns that systemd may
+      # need nesting.
       *'"exitstatus":"OK"'* | *'"exitstatus":"WARNINGS'*) return 0 ;;
       *) die "task failed: $(printf '%s' "$status" | json_field exitstatus)" ;;
       esac
@@ -169,27 +158,23 @@ in_range() {
   [ "$1" -ge "$LAB_VMID_FIRST" ] && [ "$1" -le "$LAB_VMID_LAST" ]
 }
 
-# lab_owned VMID: true only for a container inside the range that has the
-# harness's tag. Nothing is stopped, changed or destroyed without this check.
-# The status is 1 for a container that is not the harness's, and 2 for one
-# whose configuration cannot be read, about which nothing is known. The
-# configuration it read stays in owned_config.
+# lab_owned VMID: true only for a container in the range with the harness's
+# tag; nothing is stopped, changed or destroyed without it. Status 1: not
+# the harness's; 2: configuration unreadable, so unknown. The configuration
+# stays in owned_config.
 lab_owned() {
   in_range "$1" || return 1
   owned_config=$(api GET "/nodes/$LAB_NODE/lxc/$1/config" 2>/dev/null) || return 2
-  # Match the whole tag in the tag list, which Proxmox separates with
-  # semicolons.
+  # The whole tag, in Proxmox's semicolon-separated list.
   case ";$(printf '%s' "$owned_config" | json_field tags);" in
   *";$LAB_TAG;"*) return 0 ;;
   *) return 1 ;;
   esac
 }
 
-# lab_list: prints each of the harness's containers on a line: its VMID, then
-# the description the harness gave it, "role=<role> created=<seconds since
-# 1970>". It fails when the node's list or a container in the range cannot
-# be read. A container left out for that reason would be taken for one that
-# does not exist, and the command that looked for it would create a second.
+# lab_list: prints "VMID role=<role> created=<epoch>" per harness container.
+# It fails when any container in the range cannot be read: one left out
+# would look missing, and its caller would create a second.
 lab_list() {
   list=$(api GET "/nodes/$LAB_NODE/lxc") || die "cannot list containers"
   case $list in
@@ -203,9 +188,8 @@ lab_list() {
     case $list_owned in
     0) printf '%s %s\n' "$list_id" "$(printf '%s' "$owned_config" | json_field description)" ;;
     1)
-      # A container gets its tag when its creation ends. One that is still
-      # being created may therefore be the harness's, requested by a command
-      # that was interrupted.
+      # The tag arrives when creation ends, so a container still being
+      # created may be one an interrupted command requested.
       case $owned_config in
       *'"lock":"create"'*) die "container $list_id is still being created: run the command again in a minute" ;;
       esac
@@ -215,9 +199,8 @@ lab_list() {
   done
 }
 
-# lab_find ROLE: prints the VMID of the harness's container with that role,
-# or nothing when it has none. It fails when lab_list does: its caller then
-# stops, and creates nothing.
+# lab_find ROLE: prints the VMID of the container with that role, or
+# nothing; it fails when lab_list does, so its caller creates nothing.
 lab_find() {
   find_all=$(lab_list) || return 1
   printf '%s\n' "$find_all" | sed -n "s/^\([0-9]*\) .*role=$1.*/\1/p" | head -n 1
@@ -239,23 +222,18 @@ lab_free_vmid() {
   die "no free VMID between $LAB_VMID_FIRST and $LAB_VMID_LAST"
 }
 
-# lab_mac VMID: prints the MAC address of a container's network card, always
-# the same for a VMID. A container re-created under a VMID then gets the
-# lease of the previous one. Otherwise every new container would hold its
-# own lease until it expired, and the DHCP pool would run out. This also
-# needs the lab template, whose DHCP client requests its lease by the MAC
-# address alone (template-build.sh). The first byte marks the address as
-# locally administered.
+# lab_mac VMID: prints a locally administered MAC address fixed per VMID, so
+# a re-created container gets its predecessor's lease rather than holding a
+# new one until the DHCP pool runs out. Needs the lab template, whose DHCP
+# client requests its lease by MAC address alone (template-build.sh).
 lab_mac() {
   printf '02:56:4B:00:%02X:%02X\n' $(($1 / 256)) $(($1 % 256))
 }
 
 # lab_make ROLE TEMPLATE MEMORY_MB DISK_GB CORES: requests an unprivileged
-# container with the harness's tag and key, which starts once it is created.
-# Prints its VMID and the ID of the task that creates it, for wait_task. The
-# VMID is taken by the time this returns, so the next call finds another:
-# several containers can be requested one after another and created in
-# parallel.
+# container with the harness's tag and key, started once created, and
+# prints "VMID UPID". The VMID is taken on return, so several can be
+# requested in turn and created in parallel.
 lab_make() {
   create_id=$(lab_free_vmid)
   create_net="name=eth0,bridge=$LAB_BRIDGE,hwaddr=$(lab_mac "$create_id"),ip=dhcp"
@@ -280,9 +258,8 @@ lab_make() {
     --data-urlencode "description=role=$1 created=$(date +%s)" \
     --data-urlencode "ssh-public-keys=$(cat "$LAB_KEY.pub")") ||
     die "cannot create a container: $upid"
-  # The line is printed as soon as the container is requested, before the
-  # wait below: the caller destroys what the line names when it ends, also
-  # when an interrupt ends it during the wait.
+  # Printed before the wait, so that a caller interrupted during it still
+  # destroys the container.
   printf '%s %s\n' "$create_id" "$(printf '%s' "$upid" | json_field data)"
   tries=0
   until api GET "/nodes/$LAB_NODE/lxc/$create_id/config" >/dev/null 2>&1; do
@@ -292,26 +269,24 @@ lab_make() {
   done
 }
 
-# lab_made VMID TASK: waits until the container is created, and checks that it
-# has the MAC address of its VMID (lab_mac). With any other MAC address it
-# takes a new lease, so the run stops before it takes more.
+# lab_made VMID TASK: waits for the creation and stops unless the container
+# has its VMID's MAC address (lab_mac); any other takes a new lease.
 lab_made() {
   wait_task "$2"
   api GET "/nodes/$LAB_NODE/lxc/$1/config" | grep -qiF "hwaddr=$(lab_mac "$1")" ||
     die "container $1 does not have the MAC address of its VMID"
 }
 
-# lab_create ROLE TEMPLATE MEMORY_MB DISK_GB CORES: calls lab_make and waits
-# until the container is created. Prints its VMID.
+# lab_create ROLE TEMPLATE MEMORY_MB DISK_GB CORES: lab_make, then waits;
+# prints the VMID.
 lab_create() {
   create_made=$(lab_make "$@") || exit 1
   lab_made "${create_made%% *}" "${create_made#* }"
   printf '%s\n' "${create_made%% *}"
 }
 
-# lab_stop VMID: stops a container that its caller knows to be the harness's,
-# and waits until it has stopped. The host refuses the request for a
-# container that is not running, which stays as it is.
+# lab_stop VMID: stops a container the caller knows is the harness's. The
+# host refuses for one not running, which is fine.
 lab_stop() {
   if upid=$(api POST "/nodes/$LAB_NODE/lxc/$1/status/stop" 2>/dev/null); then
     wait_task "$(printf '%s' "$upid" | json_field data)"
@@ -327,10 +302,9 @@ lab_destroy() {
   wait_task "$(printf '%s' "$upid" | json_field data)"
 }
 
-# lab_address VMID: waits for the container's IPv4 address and prints it.
-# The address is stored in .lab/addresses. A VMID that comes back with a
-# different address is reported: it got a new lease, which lab_mac exists to
-# prevent.
+# lab_address VMID: waits for the IPv4 address and prints it, recording it
+# in .lab/addresses to report a changed one: a new lease, which lab_mac
+# exists to prevent.
 lab_address() {
   tries=0
   while [ "$tries" -lt 60 ]; do
@@ -351,8 +325,7 @@ lab_address() {
   die "container $1 got no address"
 }
 
-# The containers are disposable, and so are their host keys, so the keys are
-# neither checked nor stored.
+# Disposable containers, so their host keys are neither checked nor stored.
 lab_ssh() {
   ssh_address=$1
   shift
@@ -361,15 +334,13 @@ lab_ssh() {
     "root@$ssh_address" "$@"
 }
 
-# quote ARGUMENTS: prints the arguments as one string that a remote shell
-# parses back into the same arguments.
+# quote ARGUMENTS: quotes them for a remote shell.
 quote() {
   for argument in "$@"; do
     printf "'%s' " "$(printf '%s' "$argument" | sed "s/'/'\\\\''/g")"
   done
 }
 
-# lab_wait_ssh ADDRESS: waits until the container accepts an SSH sign-in.
 lab_wait_ssh() {
   tries=0
   while [ "$tries" -lt 60 ]; do

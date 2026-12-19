@@ -3,19 +3,15 @@
 #
 #   scripts/release.sh vMAJOR.MINOR.PATCH
 #
-# It refuses a working tree that is not clean and identical to origin/main.
-# It runs the check and the end-to-end run in the lab against that tree,
-# unless the lab recorded in the last day that they passed on that commit.
-# It creates and pushes the annotated tag only when both pass. The tag
-# therefore means "this commit passed", and every kiosk builds it on its
-# next update run. Finally it creates the release's page on GitHub, which
-# contains the release's section of the changelog.
+# On a clean tree identical to origin/main, it runs the check and the
+# end-to-end run in the lab (unless each passed on this commit within a
+# day), and only then pushes the annotated tag, which every kiosk builds
+# on its next update run. Last it creates the GitHub release page from the
+# release's changelog section.
 #
 #   scripts/release.sh page vMAJOR.MINOR.PATCH
 #
-# creates only that page, or updates it from the changelog in the tag. The
-# tag must already be on GitHub. This is for a release whose page could not
-# be created.
+# creates or updates only the page of a tag already on GitHub.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -30,17 +26,14 @@ newest() {
     sort -t. -k1.2,1n -k2,2n -k3,3n | tail -n 1
 }
 
-# page creates the GitHub release page of a tag, or updates the page if it
-# exists. The page is named after the tag and holds the tag's section of the
-# changelog, as stored in the tag. The credential is the one git pushes
-# with. It is read from git, kept in a variable and passed to curl on its
-# standard input, so that it is never in a file or on a command line.
+# page: creates or updates $tag's GitHub release page from the changelog
+# section stored in the tag. git's own credential goes to curl on standard
+# input, never into a file or onto a command line.
 page() {
   # Asked for the page of a tag it does not have, GitHub creates the tag.
   git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null ||
     die "$tag is not a tag on GitHub"
-  # The notes and the newest release are read from the local tags, which
-  # may be out of date when the page is made by itself on another day.
+  # The local tags may be stale when the page is made on another day.
   git fetch --quiet --tags origin || die 'cannot fetch the tags from GitHub'
   notes=$(git show "$tag:CHANGELOG.md" | awk -v head="## $tag " '
     /^## / { on = index($0, head) == 1; next }
@@ -63,7 +56,6 @@ page() {
       curl --silent --show-error --config - --header 'Accept: application/vnd.github+json' "$@"
   }
 
-  # The newest release is the one GitHub shows as the latest.
   latest=false
   [ "$(git tag --list 'v*' | newest)" != "$tag" ] || latest=true
   body=$(mktemp)
@@ -122,18 +114,16 @@ if [ -n "$last" ]; then
   fi
 fi
 
-# A release documents its changes for the people who run kiosks. Its section
-# must be the first in the changelog, so that none of its changes are left
+# The release's section must come first, so none of its changes are left
 # under another heading.
 case $(grep -m 1 '^## ' CHANGELOG.md) in
 "## $tag "*) ;;
 *) die "CHANGELOG.md does not begin with the section for $tag" ;;
 esac
 
-# The lab records the commit that passed a run (lab_passed in
-# scripts/lab/lib.sh). A run that passed on this commit in the last day is
-# not repeated. After a day it is, because the lab installs the packages and
-# the Go patch release of the day it runs.
+# A run recorded as passed on this commit (lab_passed in scripts/lab/lib.sh)
+# is reused for a day; after that the lab's packages and Go patch release
+# may have changed.
 for run in check e2e; do
   at=0
   if [ -f ".lab/passed-$run" ]; then
@@ -153,15 +143,13 @@ if [ -n "$(git status --porcelain)" ] || [ "$(git rev-parse HEAD)" != "$head" ];
   die 'the working tree changed while the lab ran'
 fi
 git tag --annotate --message "$tag" "$tag"
-# A tag that did not reach GitHub is deleted, so that the next attempt finds
-# no release with that number.
+# Delete a tag that did not reach GitHub, so the next attempt can use it.
 git push origin "$tag" || {
   git tag --delete "$tag"
   die 'the push failed, and the local tag was deleted'
 }
 printf 'release: %s is on GitHub, at %s\n' "$tag" "$head"
-# The tag is the release, and remains valid whatever happens to its page.
-# The page step runs in a subshell, so that whatever stops it, the message
-# below says that the release stands and how to make the page.
+# The tag is the release whatever happens to its page. A subshell, so that
+# whatever stops the page step, the message below still says so.
 (page) ||
   die "the release page was not created, for the reason above. $tag is released all the same: to create its page, run scripts/release.sh page $tag"

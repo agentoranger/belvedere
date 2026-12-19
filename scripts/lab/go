@@ -1,7 +1,6 @@
 #!/bin/sh
-# Runs one Go command in the lab's builder against the working tree and copies
-# back the files it changed. The workstation has no Go toolchain, and
-# `go mod vendor`, `go get` and `go fmt` have to run somewhere.
+# Runs one Go command on the working tree in the lab's builder (the
+# workstation has no Go) and copies back the files it changed.
 #
 #   scripts/lab/go mod vendor
 #   scripts/lab/go fmt ./...
@@ -17,8 +16,6 @@ lab_init
 address=$(lab_builder)
 lab_ssh "$address" "cd /src && find . -type f | sort >/tmp/before && touch /tmp/marker && go $(quote "$@")"
 
-# Files the command removed are removed here, and files it wrote are copied
-# here.
 lab_ssh "$address" 'cd /src && find . -type f | sort >/tmp/after && comm -23 /tmp/before /tmp/after' |
   while read -r removed; do
     case $removed in

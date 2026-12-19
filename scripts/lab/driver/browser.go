@@ -82,11 +82,10 @@ func newBrowser(kiosk string, follow bool) *browser {
 	return &browser{client: client, session: "session-" + kiosk}
 }
 
-// acceptAlso lets the browser go on under the lab's name once the kiosk
-// serves a certificate from another CA for another name, as it does when
-// certificates from Let's Encrypt are turned on: the chain must lead to the
-// lab's CA or to root, and the certificate must name the lab's name or name.
-// The session's cookie stays the lab name's.
+// acceptAlso keeps the browser working under the lab's name once the kiosk
+// serves a certificate from another CA (Let's Encrypt): the chain must lead
+// to the lab's CA or to root, and the certificate must name the lab's name or
+// name. The session cookie stays the lab name's.
 func (b *browser) acceptAlso(root []byte, name string) {
 	roots := trust()
 	want(roots.AppendCertsFromPEM(root), "the other CA's root certificate cannot be read")
@@ -122,9 +121,8 @@ type page struct {
 }
 
 // returned fails the run unless the response has the status, and returns
-// it. It is the whole check of a response that holds no notice: a redirect,
-// an answer to the tablet, a page of a single statement. what names the
-// step in the message.
+// it. It is the whole check of a response without a notice: a redirect, an
+// answer to the tablet, a page of a single statement.
 func (p page) returned(what string, status int) page {
 	want(p.StatusCode == status, "%s: status %d, want %d; body: %s", what, p.StatusCode, status, p.body)
 	return p
@@ -140,12 +138,11 @@ var slots = regexp.MustCompile(`<p class="problem" role="alert">([^<]*)</p>\s*<p
 // alerts, the one notice without a link.
 var standing = regexp.MustCompile(`<div class="said">\s*(?:<p class="alert" role="alert">[^<]*</p>\s*)*<p class="notice">[^<]+</p>`)
 
-// shows fails the run unless the page has the status and a notice in the
-// slot that the status calls for, and nothing in the other: below 400 the
-// status slot, from 400 the alert slot. The handler tests pin the words of
-// each notice, so a step gives texts only where they are what the step
-// proves, such as a count or the reason for a refusal, and the notice must
-// contain each of them. It returns the page.
+// shows fails the run unless the page has the status, a notice in the slot
+// the status calls for (below 400 the status slot, from 400 the alert slot)
+// and nothing in the other, and returns the page. The handler tests pin the
+// words of notices, so texts are given only where they are the result, such
+// as a count or a refusal's reason; the notice must contain each.
 func (p page) shows(what string, status int, texts ...string) page {
 	p.returned(what, status)
 	m := slots.FindStringSubmatch(p.body)
@@ -170,9 +167,8 @@ func (b *browser) do(method, path, contentType string, body io.Reader, header ..
 	return p
 }
 
-// try sends one request and reads the whole response. While the kiosk's
-// service or web server restarts, the request fails. try returns that
-// error, and the caller decides whether it is a failure.
+// try sends one request and reads the whole response. It returns the error
+// of a request that meets a restart, for the caller to judge.
 func (b *browser) try(method, path, contentType string, body io.Reader, header ...string) (page, error) {
 	target := path
 	if strings.HasPrefix(path, "/") {
@@ -302,10 +298,9 @@ func (b *browser) until(patience time.Duration, what string, wanted func(health)
 const firstAccount, defaultPassword = "admin", "password"
 
 // signIn signs the browser in as the first account, or reuses the session
-// an earlier scene saved, as a real browser would. The service rate-limits
-// sign-ins to five per name in ten minutes, and the run has more scenes
-// than that. The session is saved per kiosk, because the run plays scenes
-// at several kiosks at the same time.
+// an earlier scene saved: sign-ins are limited to five per name in ten
+// minutes, and the run has more scenes. Sessions are kept per kiosk, since
+// the run plays several kiosks at once.
 func (b *browser) signIn() {
 	at := &url.URL{Scheme: "https", Host: kioskHost, Path: "/"}
 	if kept, err := os.ReadFile(filepath.Join(lab, "state", b.session)); err == nil {
@@ -513,14 +508,12 @@ func (b *browser) confirm() {
 	want(!strings.Contains(p.body, `action="/admin/web/confirm"`), "the Web server page still asks to confirm the change after it was confirmed:\n%s", p.body)
 }
 
-// applied waits until the root job on the kiosk has processed the change a
-// page just requested, and checks that the change was applied. The web
-// server restarts in the meantime, so a request that fails is retried.
+// applied waits until the root job has processed the change a page just
+// requested, and checks that it was applied. The web server restarts in the
+// meantime, so a failed request is retried.
 func (b *browser) applied(path string) {
-	// The root job watches for requests throughout each minute, so the result
-	// arrives within seconds.
-	// The page marks a change the root job has not answered yet, which
-	// includes every change before the root job's first answer.
+	// The root job watches throughout each minute, so the result arrives
+	// within seconds. The page marks a change the root job has not answered.
 	eventually(30*time.Second, func() bool {
 		p, err := b.try(http.MethodGet, path, "", nil)
 		if err != nil || p.StatusCode != http.StatusOK || strings.Contains(p.body, `id="answer"`) {

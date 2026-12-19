@@ -29,10 +29,9 @@ func repository() {
 // entraAddress is the base URL of the stand-in for Entra ID and its tenant.
 var entraAddress = "https://" + net.JoinHostPort(idpHost, idpPort)
 
-// idp serves the stand-in for Entra ID and its tenant over HTTPS, at the
-// two endpoints the kiosk's registration uses as its cloud. It signs in
-// every request as the lab's single admin. The registration's certificate
-// is the one a scene uploaded, read from the file the scene saved.
+// idp serves the stand-in for Entra ID and its tenant over HTTPS, and signs
+// in every request as the lab's single admin. The registration's certificate
+// is the one a scene uploaded and saved.
 func idp() {
 	provider, err := oidctest.New(entraTenant, entraClient, "https://"+kioskHost+"/admin/callback")
 	must(err)
@@ -40,10 +39,8 @@ func idp() {
 	provider.User = entraAdmin
 	provider.Name = "Lab Admin"
 	provider.Permissions = []string{oidctest.GroupMemberReadAll, oidctest.UserReadBasicAll, oidctest.SitesSelected}
-	// SharePoint has one site, on which the registration has a write grant.
-	// The site has the visitor log list as the guide sets it up: these
-	// columns and an index on Title. Every write to the list is recorded
-	// for the scenes.
+	// One SharePoint site with a write grant and the visitor log list as the
+	// guide sets it up: these columns and an index on Title.
 	text, moment, number, yesNo := oidctest.TextColumn, oidctest.MomentColumn, oidctest.NumberColumn, oidctest.BooleanColumn
 	provider.Sites = []*oidctest.Site{{Host: listHost, Path: listPath, Grant: "write", Lists: []*oidctest.SiteList{{Name: listName, Indexed: true, Columns: map[string]string{
 		"VisitSite": text, "CheckedIn": moment, "VisitorName": text, "VisitorCompany": text, "VisitorEmail": text, "VisitHost": text, "VisitPurpose": text,
@@ -51,12 +48,10 @@ func idp() {
 	}}}}}
 	go follow(provider.Writings, func(w oidctest.Written) { record(listSink, w) })
 	// Exchange Online allows the registration to send as the one mailbox.
-	// Every accepted message is recorded for the scenes.
 	provider.Mailboxes = map[string]bool{mailFrom: true}
 	go follow(provider.Mail, func(m oidctest.Sent) { took(graphSink, m.To, m.Message) })
-	// The Teams app is installed for the lab's admin and for one of the
-	// site's people, as a tenant's app setup policy would do. Every
-	// accepted notification is recorded for the scenes.
+	// The Teams app is installed for the lab's admin and one of the site's
+	// people, as a tenant's app setup policy would do.
 	provider.Installed = map[string]bool{entraAdmin: true, "alan@lab.test": true}
 	go follow(provider.Activities, func(a oidctest.Activity) { record(teamsSink, a) })
 	provider.Certificate = func() []byte {
@@ -235,10 +230,9 @@ func told(sink, to, subject string) taken {
 	})
 }
 
-// mailServer serves the stand-in for an SMTP server over STARTTLS, with a
-// self-signed certificate. It saves the CA certificate for the scene that
-// pastes it into the Notifications page, and records every accepted
-// message for the scenes.
+// mailServer serves the SMTP stand-in over STARTTLS with a self-signed
+// certificate, saves its CA for the scene that pastes it into the
+// Notifications page, and records every accepted message.
 func mailServer() {
 	server, err := smtptest.Start(":587", smtptest.StartTLS, mailHost)
 	must(err)
@@ -253,16 +247,15 @@ const (
 	syslogSink = "syslog-took"
 )
 
-// collector serves the stand-in for a syslog collector over TLS on the RFC
-// 5425 port, with a self-signed certificate. It saves the CA certificate
-// for the scene that pastes it into the Auditing page, and records every
-// accepted message for the scenes.
+// collector serves the syslog stand-in over TLS on the RFC 5425 port with a
+// self-signed certificate, saves its CA for the scene that pastes it into
+// the Auditing page, and records every accepted message.
 func collector() {
 	server, err := syslogtest.Start(":6514", syslogtest.TLS, syslogHost)
 	must(err)
 	keep("syslog-ca.pem", string(server.CA()))
-	// As in follow, with a check of the rejected messages in every round,
-	// also in one in which no message arrived.
+	// As follow, but checking for rejected messages every round, even one
+	// in which nothing arrived.
 	for seen := 0; ; time.Sleep(200 * time.Millisecond) {
 		for _, line := range server.Lines()[seen:] {
 			record(syslogSink, line)

@@ -1,10 +1,9 @@
 #!/bin/sh
-# Runs inside the builder, from /src, for the end-to-end run. The builder
-# simulates everything around the kiosk: GitHub (a bare repository that one
-# key can read but never write over SSH, and that anyone can read over HTTP),
-# the internal PKI (a disposable certificate authority), Entra ID (the
-# stand-in identity provider), a mail server and a syslog collector
-# (stand-ins that store what they receive), and the people (the driver).
+# Runs in the builder, from /src, for the end-to-end run, and simulates
+# everything around the kiosk: GitHub (a bare repository, read-only over
+# SSH to one key, public over HTTP), the PKI (a disposable CA), Entra ID,
+# a mail server and a syslog collector (stand-ins that store what they
+# receive), and the people (the driver).
 #
 #   e2e-builder.sh prepare ADDRESS PREVIOUS
 #                                      everything above, with the tree in the
@@ -23,9 +22,8 @@ as_git() {
   su git -s /bin/sh -c "cd $lab/work && $1"
 }
 
-# certificate NAME DAYS [AGE]: creates a key and a certificate for
-# NAME.lab.test, signed by the lab's certificate authority, that expires in
-# DAYS days and was issued AGE days ago (none by default).
+# certificate NAME DAYS [AGE]: a key and a lab-CA certificate for
+# NAME.lab.test, expiring in DAYS days, issued AGE days ago (default 0).
 certificate() {
   openssl req -quiet -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
     -subj "/CN=$1.lab.test" -addext "subjectAltName=DNS:$1.lab.test" \
@@ -41,8 +39,7 @@ stamp() {
 }
 
 stop() {
-  # The driver of a scene that is still running would keep requesting a
-  # kiosk that no longer exists until its timeout.
+  # A running scene would keep calling a vanished kiosk until its timeout.
   pkill -f "$lab/driver play" || true
   for part in idp directory mail syslog repository; do
     if [ -f "$lab/$part.pid" ]; then
@@ -64,17 +61,15 @@ prepare)
   certificate idp 3
   certificate ad 3
   certificate visitor 90
-  # The kiosk has two certificates: visitor-long, and visitor-short, which is
-  # close enough to expiry to be flagged: within a fifth of its lifetime.
+  # visitor-short is within the last fifth of its lifetime, so flagged.
   cp "$lab/pki/visitor.pem" "$lab/pki/visitor-long.pem"
   cp "$lab/pki/visitor.key" "$lab/pki/visitor-long.key"
   certificate visitor 10 60
   mv "$lab/pki/visitor.pem" "$lab/pki/visitor-short.pem"
   mv "$lab/pki/visitor.key" "$lab/pki/visitor-short.key"
 
-  # The same two certificates in the formats an Administrator gets from other
-  # tools: a password-protected PFX, and a PEM file with the bag attributes
-  # that OpenSSL writes around each of its parts.
+  # The same two as other tools give them: a PFX with a password, and a PEM
+  # with OpenSSL's bag attributes around each part.
   printf '%s' "$(openssl rand -hex 12)" >"$lab/state/pfx-password"
   openssl pkcs12 -export -inkey "$lab/pki/visitor-short.key" -in "$lab/pki/visitor-short.pem" \
     -certfile "$lab/pki/ca.pem" -passout "file:$lab/state/pfx-password" -out "$lab/state/short.pfx"
@@ -85,12 +80,9 @@ prepare)
 
   repository_for "$lab" git "$2"
   settings_for "$lab" visitor.lab.test
-  # The repository's history is the project's in two commits: the tree of
-  # the previous release as v0.0.1, then the working tree as v0.1.0. A second
-  # repository, previous.git, ends at the first commit. The kiosk of the
-  # updates story is set up from it: a new kiosk installs the newest release
-  # of the repository it follows, and that kiosk has to start a release
-  # behind.
+  # Two commits: the previous release as v0.0.1, the working tree as v0.1.0.
+  # previous.git ends at the first, so the updates story's kiosk, which
+  # installs its repository's newest release, starts one release behind.
   mkdir "$lab/previous.git"
   cp -a "$3/." "$lab/work/"
   chown -R git:git "$lab/work" "$lab/previous.git"
@@ -100,10 +92,8 @@ prepare)
   find "$lab/work" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
   cp -a /src/. "$lab/work/"
   chown -R git:git "$lab/work"
-  # Over HTTP the repository is read as plain files, so a hook writes the two
-  # index files that such a client starts from after each push. A working
-  # tree that is the previous release itself still gets a commit and a tag
-  # of its own.
+  # The dumb HTTP protocol needs update-server-info after each push. A tree
+  # identical to the previous release still gets its own commit and tag.
   as_git "printf '#!/bin/sh\nexec git update-server-info\n' >$lab/visitor.git/hooks/post-update &&
     chmod +x $lab/visitor.git/hooks/post-update &&
     git add --all && git commit --quiet --allow-empty --message 'The working tree' &&
@@ -112,8 +102,7 @@ prepare)
 
   # The password the first account chooses in place of the default.
   printf '%s' "$(openssl rand -hex 12)" >"$lab/state/admin-password"
-  # The people in the directory share one password; the account the kiosk
-  # uses to read the directory has its own.
+  # The directory's people share one; the kiosk's reader account has its own.
   printf '%s' "$(openssl rand -hex 12)" >"$lab/state/directory-password"
   printf '%s' "$(openssl rand -hex 12)" >"$lab/state/reader-password"
 

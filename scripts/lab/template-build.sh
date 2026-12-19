@@ -1,8 +1,7 @@
 #!/bin/sh
-# Runs inside the builder: builds the lab's Alpine template from the official
-# one, which it downloads from Proxmox and verifies against the checksum
-# Proxmox publishes for it. The differences are an SSH server, started at
-# boot, and the identifier its DHCP client uses to request a lease.
+# Runs in the builder: builds the lab's Alpine template from Proxmox's
+# official one, verified against its published checksum, adding an SSH
+# server started at boot and changing the DHCP client's lease identifier.
 #
 #   template-build.sh <official file name> <lab file name>
 set -eu
@@ -32,22 +31,18 @@ want=$(curl -fsSL "$mirror/aplinfo-pve-9.dat" |
 }
 echo "$want  $work/$official" | sha512sum -c - >/dev/null
 
-# Device nodes cannot be created in an unprivileged container, and a
-# container gets its own from the host anyway.
+# An unprivileged container cannot make device nodes, and gets its own.
 tar -xJf "$work/$official" -C "$work/root" --numeric-owner --exclude='./dev/*'
 
-# The template's own package manager installs the SSH server, so that it
-# comes from the template's Alpine release.
+# Through the template's own apk, to match its Alpine release.
 cp /etc/resolv.conf "$work/root/etc/resolv.conf"
 chroot "$work/root" /sbin/apk add --no-cache openssh-server >/dev/null
 chroot "$work/root" /sbin/rc-update add sshd default >/dev/null
 rm -f "$work/root/etc/resolv.conf"
 
-# The official template's DHCP client requests its lease with an identifier
-# that it generates at first start from the MAC address and the time, so
-# every new container would take a new lease, whatever its MAC address.
-# `duid ll` derives the identifier from the MAC address alone, which is the
-# same for a VMID (lab_mac in lib.sh).
+# The default DUID mixes in the time of first start, so every new container
+# would take a new lease. `duid ll` uses the MAC address alone, fixed per
+# VMID (lab_mac in lib.sh).
 sed -i 's/^duid$/duid ll/' "$work/root/etc/dhcpcd.conf"
 grep -qx 'duid ll' "$work/root/etc/dhcpcd.conf" || {
   echo "template: $official has no dhcpcd.conf with a duid line" >&2

@@ -47,8 +47,7 @@ const (
 	zone           = "America/New_York"
 
 	guest = "Ada Lovelace"
-	// An expected guest, registered by a Host, who checks in without typing
-	// their details.
+	// A guest a Host registers in advance.
 	expectedGuest = "Margaret Hamilton"
 	ndaText       = "The lab's agreement: what a guest sees here stays here."
 )
@@ -105,11 +104,9 @@ func keep(name, body string) {
 	must(os.WriteFile(filepath.Join(lab, "state", name), []byte(body), 0o600))
 }
 
-// forwarded tests log forwarding: it is configured on the Auditing page,
-// over TLS, to a collector with a private CA. The log line of the save
-// itself arrives first, with the kiosk's host name, and the line of the
-// Administrator's next action reaches the collector shortly after. The
-// scene turns forwarding off at the end.
+// forwarded turns on log forwarding over TLS to a collector with a private
+// CA, checks the forwarded lines of the save and of the next action, and
+// turns forwarding off again.
 func forwarded(admin *browser) {
 	admin.signIn()
 	admin.post("/admin/auditing", url.Values{"syslog_way": {"tls"}, "syslog_host": {syslogHost}, "syslog_ca": {state("syslog-ca.pem")}}).
@@ -165,9 +162,8 @@ func play(scene, kiosk string, args []string) {
 		want(strings.Contains(p.body, `class="qr"`) && strings.Contains(p.body, `class="key"`), "the account page does not show the QR code and the key for setting up a second factor:\n%s", p.body)
 		admin.until(time.Minute, "no default_password alert", func(h health) bool { return !slices.Contains(h.Alerts, "default_password") })
 	case "updates-off":
-		// The run's repository gets new commits while this kiosk's scenes
-		// run, and those scenes do not test updates, so automatic updates
-		// are turned off on this kiosk.
+		// The run's repository gets new commits during this kiosk's scenes,
+		// which do not test updates.
 		admin.signIn()
 		p := admin.get("/admin/updates")
 		want(strings.Contains(p.body, `name="automatic" checked`), "the Updates page of a new installation does not show automatic updates turned on:\n%s", p.body)
@@ -192,11 +188,10 @@ func play(scene, kiosk string, args []string) {
 	case "forwarded":
 		forwarded(admin)
 	case "ssh":
-		// The public key is now installed on the target, so turning the
-		// schedule on produces the first backup within a minute. The run
-		// plays this scene beside the notifications, whose visitor log also
-		// clears the notice that visit data is stored only here, so the smb
-		// scene checks that notice instead.
+		// The public key is on the target by now, so the first backup comes
+		// within a minute. The smb scene checks the notice that visit data is
+		// stored only here: the visitor log of the notifications scene, which
+		// runs beside this one, also clears it.
 		admin.signIn()
 		form := backupForm("daily", "00:00", "ssh")
 		form.Set("ssh_host", argument)
@@ -209,17 +204,15 @@ func play(scene, kiosk string, args []string) {
 		want(strings.Contains(p.body, "<code>"+argument+" ") && strings.Contains(p.body, " SHA256:"), "the backup page does not show the SSH host key of the backup target:\n%s", p.body)
 		say("a scheduled backup was written to %s over SSH", argument)
 	case "smb":
-		// The SSH destination of the scene before is still set, and neither
-		// the visitor log nor log forwarding is on any more, so only the
+		// The visitor log and log forwarding are off again, so only the SSH
 		// destination can have cleared the notice.
 		admin.signIn()
 		p := admin.get("/admin/backup")
 		want(!standing.MatchString(p.body), "the backup page still shows the notice that visit data is stored only on this server, although a destination is set:\n%s", p.body)
-		// The scheduled time is the minute in progress in the site's time
-		// zone, which has begun after the SSH backup, so the scheduler itself
-		// starts this backup at its next cycle. In the minute of the SSH
-		// backup it is the next minute instead, because a daily time is due
-		// only when the last backup came before it.
+		// Schedule the minute in progress in the site's zone, so the
+		// scheduler starts the backup at its next cycle; or the next minute,
+		// if the SSH backup ran in this one, since a daily time is due only
+		// when the last backup came before it.
 		site, err := time.LoadLocation(zone)
 		must(err)
 		before, err := time.Parse(time.RFC3339Nano, state("ssh-backup"))
@@ -271,10 +264,9 @@ func play(scene, kiosk string, args []string) {
 	}
 }
 
-// first plays a day at a new installation: the transport checks, an admin
-// setting the kiosk up, a guest checking in and out, and the record of the
-// visit. It chooses SSH for backups, so that the page shows the public key
-// to install on the target. The enrollment rate limit is used up last.
+// first plays a day at a new installation: the transport, setup, a guest
+// checking in and out, and the visit's record. It chooses SSH for backups so
+// that the page shows the public key to install on the target.
 func first(admin, tablet *browser, kiosk, target string) {
 	h := admin.until(time.Minute, "the status \"ok\"", func(h health) bool { return h.Status == "ok" })
 
@@ -450,10 +442,9 @@ func first(admin, tablet *browser, kiosk, target string) {
 	p = admin.post("/admin/backup", form)
 	keep("backup.pub", find(p.body, `<code id="key">(ssh-ed25519 [^<]+)</code>`, "the SSH public key for backups")[1]+"\n")
 
-	// Caddy replaces any X-Forwarded-For header a client sends, so sending a
-	// different address each time does not bypass the enrollment rate limit
-	// of five tries in ten minutes. This check comes last because it uses up
-	// the limit.
+	// Caddy replaces a client's X-Forwarded-For, so a new address per try
+	// does not bypass the enrollment limit of five tries in ten minutes.
+	// Last, because it uses up the limit.
 	stranger := newBrowser(kiosk, false)
 	for try := 1; try <= 6; try++ {
 		p = stranger.post("/enroll", url.Values{"code": {"WRONGCODE"}}, "X-Forwarded-For", fmt.Sprintf("203.0.113.%d", try))
@@ -560,32 +551,12 @@ func sources(admin *browser, kiosk string) {
 	say("sign-in through Entra ID and through Active Directory is turned on, an administrative account kept separately in each directory is one account, and an Administrator signed in through Active Directory over LDAPS")
 }
 
-// delivered tests what the kiosk delivers about a visit: who is notified of
-// what, through both email channels and in Teams, and the visit's item in the
-// visitor log in SharePoint.
-//
-// Through the SMTP server: a test message, the person a Host selected when
-// registering an expected guest (at registration and again at check-in),
-// and the front desk for a guest who names nobody the site knows.
-//
-// Through Microsoft 365: a test message, the person a walk-in names, and
-// the alerts address when an alert is raised and when it is cleared.
-//
-// In Teams, in addition to email: a test notification, the person a walk-in
-// names, and a person the app is not installed for, who is counted and
-// still notified by email.
-//
-// In SharePoint: the visitor log is turned on on the Auditing page, which
-// verifies the list before it saves the setting. A guest who checks in gets
-// a list item with the same fields as the visit export, and the check-out
-// updates the item. The service writes an item, and sends an alert's email,
-// in its one-minute cycle, so this guest checks in before the alert is
-// raised and checks out before it is cleared. The two waits for the item
-// then fall into the two waits for the alert's emails, and the scene takes
-// no longer than the notifications alone.
-//
-// The scene turns the visitor log, email and Teams off again and saves the
-// new chain head, because it wrote to the record.
+// delivered tests who is notified of a visit by email (SMTP and Microsoft
+// 365) and in Teams, and the visit's item in the SharePoint visitor log. The
+// service writes items and sends alert emails in its one-minute cycle, so
+// the visitor-log guest checks in before an alert is raised and out before
+// it is cleared: the waits overlap. At the end it turns the visitor log,
+// email and Teams off and saves the new chain head.
 func delivered(admin *browser, kiosk string) {
 	admin.signIn()
 	sent := func(what string, form url.Values, texts ...string) page {
@@ -657,10 +628,9 @@ func delivered(admin *browser, kiosk string) {
 	m = told(graphSink, "alan@lab.test", "Christine Darden has arrived")
 	want(strings.Contains(m.Text, "You received this notification because the guest entered your name"), "the arrival email to the person named by a walk-in guest does not contain \"You received this notification because the guest entered your name\":\n%s", m.Text)
 
-	// A raised alert is emailed to the alerts address within the next
-	// minute, and so is its clearing. The guest of the visitor log checks
-	// in before the alert is raised, and the item is written in the cycle
-	// that sends the email.
+	// An alert's raising and clearing are emailed to the alerts address
+	// within a minute. The visitor-log guest checks in first, so the item is
+	// written in the cycle that sends the email.
 	id := visitID()
 	p = tablet.json(http.MethodPut, "/api/visits/"+id, map[string]any{
 		"nda": h.NDA, "name": "Mae Jemison", "company": "Flight Research", "email": "mae@example.com",
@@ -922,10 +892,8 @@ func lapsed(admin *browser, kiosk string) {
 	say("the root job restored the confirmed settings after nobody confirmed Require post-quantum, and the page says so")
 }
 
-// updates plays an Administrator on the Updates page, on a kiosk whose
-// update schedule is off: an update check, and a manual update run, which
-// installs the named release. The page tracks both and shows the output of
-// each.
+// updates runs an update check and then a manual update to the named release
+// from the Updates page of a kiosk whose schedule is off.
 func updates(admin *browser, version string) {
 	admin.signIn()
 	// An update check names the available release and builds nothing.
@@ -966,14 +934,11 @@ func updates(admin *browser, version string) {
 // zone that the target's BIND serves.
 const acmeName = "kiosk.example.net"
 
-// letsEncrypt plays an Administrator who sets up certificates from Let's
-// Encrypt on the TLS Certificate page, against the lab's Pebble and BIND.
-// The first test stops at the CA, whose agreement nobody has accepted, and
-// names it; the second, with the agreement accepted, orders from the CA and
-// installs nothing; turned on, the root job orders, checks and installs the
-// certificate, which the kiosk then serves under the hostname, chained to
-// the CA's root. Every run uses root's external account binding, which the
-// lab's CA demands. A test by HTTP-01 follows, through Caddy at port 80.
+// letsEncrypt sets up Let's Encrypt on the TLS Certificate page against the
+// lab's Pebble and BIND; the CA demands root's external account binding. A
+// first test stops at the unaccepted agreement, a second orders and installs
+// nothing, and turning it on makes the root job install a certificate
+// chained to the CA's root. An HTTP-01 test through Caddy at port 80 follows.
 func letsEncrypt(admin *browser, kiosk string) {
 	admin.signIn()
 	var p page

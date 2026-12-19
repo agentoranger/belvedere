@@ -1,31 +1,26 @@
 #!/bin/sh
-# The single quality gate. Any failure exits non-zero. It runs where Go is
-# installed, which is the lab's builder container: start it with
-# scripts/lab/check.
+# The single quality gate; any failure exits non-zero. It runs in the lab's
+# builder container: start it with scripts/lab/check.
 set -eu
 cd "$(dirname "$0")/.."
 
-# Each step's heading shows the seconds since the check began, so that the
-# output shows where the time goes.
+# Each heading shows the seconds since the start, to show where time goes.
 began=$(date +%s)
 step() {
   printf '\n== %s (%ds)\n' "$*" "$(($(date +%s) - began))"
 }
 
-# The shell runs the EXIT trap when it exits, but not when a signal kills
-# it, so the signals are turned into an exit.
+# A signal skips the EXIT trap, so signals are turned into an exit.
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 
-# The vulnerability check uses one core and needs nothing from the other
-# steps, so it runs beside them. Its result is read where its step is. The
-# same holds for shellcheck.
+# govulncheck and shellcheck need nothing from the other steps, so they run
+# beside them; each result is read at its own step.
 go tool govulncheck ./... >"$work/govulncheck" 2>&1 &
 govulncheck=$!
 
-# starting_with TEXT FOLDER...: lists the files in the folders that begin
-# with TEXT.
+# starting_with TEXT FOLDER...: lists the files that begin with TEXT.
 starting_with() {
   text=$1
   shift
@@ -35,14 +30,13 @@ starting_with() {
     fi
   done
 }
-# The scripts are shared out among several processes, because shellcheck
-# reads the scripts that a script sources again for each script. xargs
-# fails when one of them does, and their output names each file.
+# Spread over several processes, because shellcheck rereads sourced
+# scripts for each script; xargs fails when one of them does.
 shell_scripts() {
   starting_with '#!/bin/sh' scripts deploy |
     xargs -P "$(nproc)" -n 3 shellcheck --shell=sh --external-sources || return 1
-  # An OpenRC service script is sh that OpenRC reads. OpenRC uses the
-  # variables it sets, which SC2034 would report as unused.
+  # OpenRC reads the variables a service script sets, which SC2034 would
+  # report as unused.
   starting_with '#!/sbin/openrc-run' deploy |
     xargs -r shellcheck --shell=sh --exclude=SC2034
 }
@@ -69,8 +63,8 @@ if ! wait "$shellcheck"; then
 fi
 
 step 'no em or en dashes'
-# The exit status of xargs means nothing here: it is 123 as soon as one of
-# several grep runs found no dash, whatever the others found.
+# xargs' status means nothing here: it is 123 as soon as one grep run
+# found no dash.
 dashed=$(find . -type f -not -path './vendor/*' -not -path './.git/*' -print0 |
   xargs -0 -r grep -I -l -e "$(printf '\342\200\224')" -e "$(printf '\342\200\223')" || true)
 if [ -n "$dashed" ]; then
@@ -79,21 +73,12 @@ if [ -n "$dashed" ]; then
   exit 1
 fi
 
-# The browser tag adds the tests that act as a guest on the kiosk page and
-# as an Administrator on the staff pages, in the builder's headless Chromium.
-#
-# The tests of a package run in parallel and in a random order, so a test
-# that depends on another test, or on running alone, fails here. A failed
-# run prints its seed, and -shuffle=<seed> repeats its order.
-#
-# The race detector also checks every pointer conversion (checkptr). That is
-# turned off for the SQLite library alone, which is C translated to Go: the
-# check makes the tests a third slower there and tests no code of this
-# project.
-#
-# Coverage counts the statements of the service's own packages. The test
-# doubles (the packages whose names end in "test") and the lab's driver are
-# not part of the binary.
+# The browser tag adds the tests that drive the kiosk and staff pages in the
+# builder's headless Chromium. Random order catches a test that depends on
+# another; a failed run prints its seed for -shuffle=<seed>. checkptr is off
+# for the SQLite library alone (C translated to Go): it makes the tests a
+# third slower and tests no code of ours. Coverage counts the service's own
+# packages, not the test doubles (names ending in "test") or the lab driver.
 step 'tests, with the race detector and the browser, in parallel and in random order'
 covered=$(go list ./cmd/... ./internal/... ./web/... ./migrations/... | grep -v 'test$' | paste -sd, -)
 if ! CGO_ENABLED=1 go test -race -count=1 -shuffle=on -tags browser \
@@ -104,8 +89,8 @@ if ! CGO_ENABLED=1 go test -race -count=1 -shuffle=on -tags browser \
 fi
 sed 's/\tcoverage: .*//' "$work/tests"
 
-# The floor is a little under what the tests cover. It does not say that the
-# tests are good, only that new code did not arrive without any.
+# The floor, a little under the actual coverage, catches new code that
+# arrived without tests.
 step 'coverage'
 floor=85
 total=$(go tool cover -func="$work/cover" | awk '$1 == "total:" { sub("%", "", $3); print $3 }')
@@ -116,8 +101,7 @@ if ! awk -v total="$total" -v floor="$floor" 'BEGIN { exit !(total >= floor) }';
   exit 1
 fi
 
-# The vulnerability check is waited for before the time budget, so that no
-# process this script started runs beside a measurement.
+# Waited for before the time budgets, so nothing runs beside a measurement.
 step govulncheck
 if ! wait "$govulncheck"; then
   cat "$work/govulncheck"
@@ -125,19 +109,16 @@ if ! wait "$govulncheck"; then
 fi
 cat "$work/govulncheck"
 
-# The time budgets are absolute, with no stored baseline: the store's own
-# methods (TestStoreTimeBudget) and the server's handlers
-# (TestHandlerTimeBudget). They are measured without the race detector,
-# which is several times slower, with the database on disk, because /tmp may
-# be in memory, and one package at a time (-p 1), so that no package's
-# measurement runs beside another's.
+# The absolute time budgets (TestStoreTimeBudget, TestHandlerTimeBudget):
+# without the race detector, with the database on disk (/tmp may be in
+# memory), one package at a time (-p 1) so no measurements overlap.
 step 'the time budgets'
 if ! measured=$(TMPDIR=/var/tmp go test -count=1 -p 1 -tags budget -run 'TimeBudget$' -v ./internal/store ./internal/kiosk ./internal/admin); then
   printf '%s\n' "$measured"
   exit 1
 fi
-# A package whose budget test is gone passes too, and the other packages'
-# lines would satisfy the search below. Go says that it ran nothing there.
+# A package whose budget test is gone would pass silently, the others'
+# lines satisfying the search below.
 if unmeasured=$(printf '%s\n' "$measured" | grep -e '\[no tests to run\]' -e '\[no test files\]'); then
   printf '%s\nthe package above has no time budget test\n' "$unmeasured"
   exit 1

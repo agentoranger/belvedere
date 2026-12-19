@@ -1,9 +1,8 @@
 #!/bin/sh
-# Plants one small fault at a time in the service's code, in the lab's
-# builder, and lists the faults that no test notices (see
-# scripts/lab/mutator). Not part of the check: its list needs a person to
-# read it. All faults take a few minutes, and those in the lines that
-# changed since a commit take less than one.
+# Plants one small fault at a time in the service's code, in the builder,
+# and lists those no test notices (scripts/lab/mutator). Not part of the
+# check: the list needs a person. All faults take a few minutes; -since
+# takes under one.
 #
 #   scripts/lab/mutate                        every package
 #   scripts/lab/mutate ./internal/visit       one package
@@ -16,8 +15,8 @@ set -eu
 # shellcheck source=scripts/lab/builder.sh
 . "$(dirname "$0")/builder.sh"
 
-# -since COMMIT becomes the mutator's -sites FILE: the lines of the service's
-# files that the working tree adds to that commit or changes in it.
+# -since COMMIT becomes the mutator's -sites FILE: the non-test Go lines the
+# working tree adds or changes since that commit.
 since=
 if [ "${1:-}" = -since ]; then
   [ "$#" -ge 2 ] || die 'usage: scripts/lab/mutate [-since COMMIT] [arguments of the mutator]'

@@ -1,35 +1,30 @@
 // Command benchcmp compares two sets of benchmark runs, a base and a
 // candidate, and says whether the candidate is slower. `scripts/lab/bench`
-// runs it in the builder after it has run the store's benchmarks of both,
-// alternately, several times each. It is not part of the check, and it
-// never stores a baseline: both sides are measured in the same session.
+// runs it in the builder after running the store's benchmarks of both,
+// alternately, several times each. It is not part of the check and never
+// stores a baseline: both sides are measured in the same session.
 //
 //	benchcmp [-threshold PERCENT] [-alpha P] [-min N] [-json] BASE CANDIDATE
 //
-// BASE and CANDIDATE are the output of `go test -bench` with any number of
-// runs in each (-count, or several runs one after the other). It also reads
-// two kinds of lines that the store's tests print: `bench-env {...}`, the
-// environment of a run, and `contention {...}`, a scenario of the
-// contention suite, whose latencies and counts are compared like a
-// benchmark's metrics.
+// BASE and CANDIDATE are `go test -bench` output with any number of runs. It
+// also reads the store's `bench-env {...}` lines (a run's environment) and
+// `contention {...}` lines (a contention scenario, whose latencies and
+// counts are compared like a benchmark's metrics).
 //
-// For every benchmark and metric it prints the number of samples on each
-// side, their medians and median absolute deviations, the change of the
-// median, and the p-value of a two-sided Mann-Whitney U test. A change is a
-// regression or an improvement only when the test finds it significant
-// (p below -alpha, or for samples too small to reach it, every sample of
-// one side beyond every sample of the other) AND it is larger than
-// -threshold. The threshold should be
-// above the noise of the machine: compare two runs of the same revision
-// (both sides the base) and look at the largest change it reports.
+// For each benchmark and metric it prints the samples per side, their
+// medians and median absolute deviations, the median's change, and the
+// p-value of a two-sided Mann-Whitney U test. A change is a regression or an
+// improvement only when it is significant (p below -alpha, or, for samples
+// too small to reach it, every sample of one side beyond every sample of the
+// other) AND larger than -threshold. Set the threshold above the machine's
+// noise: compare two runs of the same revision and take the largest change.
 //
-// The exit status is 0 when there is no regression, 1 when there is one,
-// and 2 when the input cannot be used: a file that is missing or holds no
-// result, a malformed line, a failed run, or environments that differ in
-// what a timing depends on (the operating system, the architecture, the
-// processor, GOMAXPROCS, the Go version, the SQLite version, the size of
-// the fixture). A metric with fewer than -min samples on a side is reported
-// as insufficient evidence and is neither a regression nor an improvement.
+// The exit status is 0 without a regression, 1 with one, and 2 when the
+// input cannot be used: a missing or empty file, a malformed line, a failed
+// run, or environments that differ in the operating system, architecture,
+// processor, GOMAXPROCS, Go version, SQLite version or fixture size. A
+// metric with fewer than -min samples on a side is insufficient evidence,
+// neither a regression nor an improvement.
 package main
 
 import (

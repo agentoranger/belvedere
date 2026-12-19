@@ -1,7 +1,6 @@
 #!/bin/sh
-# Runs one shell command in the lab's builder, in the current working tree,
-# and copies nothing back. Use it to inspect what a check alone does not
-# show.
+# Runs one shell command on the working tree in the lab's builder, copying
+# nothing back: for inspecting what a check does not show.
 #
 #   scripts/lab/run 'go test -run TestVerify -v ./internal/store'
 set -eu

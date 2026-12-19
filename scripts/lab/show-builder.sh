@@ -1,8 +1,7 @@
 #!/bin/sh
-# Runs inside the builder, from /src, for scripts/lab/show. For the kept
-# kiosk, the builder plays the role that GitHub and the internal PKI play for
-# a real one. Both have their own folder and their own user, so that an
-# end-to-end run, which makes its own anew every time, leaves them untouched.
+# Runs in the builder, from /src, for scripts/lab/show: GitHub and the PKI
+# for the kept kiosk, in their own folder and user, so that an end-to-end
+# run, which remakes its own, leaves them untouched.
 #
 #   show-builder.sh prepare VMID ADDRESS NAME   a certificate authority, the kiosk's certificate
 #                                               for NAME, a repository and its read-only key
@@ -24,8 +23,7 @@ prepare)
   printf '%s\n' "$2" >"$show/kiosk"
   printf '%s\n' "$4" >"$show/name"
 
-  # The certificate authority and the certificate stay valid for as long as
-  # a kept kiosk may exist.
+  # Valid for as long as a kept kiosk may exist.
   openssl req -quiet -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 730 \
     -subj '/CN=visitor-kiosk lab authority, for the kept kiosk' -addext 'basicConstraints=critical,CA:TRUE' \
     -keyout "$show/pki/ca.key" -out "$show/pki/ca.pem" 2>/dev/null

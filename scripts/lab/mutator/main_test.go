@@ -122,10 +122,8 @@ func sampleFile(t *testing.T, text string) (*file, []*fault) {
 	return &file{path: "/p/p.go", src: src, sites: sites}, faults
 }
 
-// A call statement is kept or removed by what it calls, not by its name: the
-// Add of a query, http.Error, a Lock of the package's own and a cancel function
-// with a name of its own are removed like
-// any other call.
+// The Add of a query, http.Error, the package's own Lock and a cancel
+// function with a name of its own are removed like any other call.
 func TestCallIsKeptByWhatItCalls(t *testing.T) {
 	t.Parallel()
 	_, faults := sampleFile(t, calls)
@@ -139,9 +137,6 @@ func TestCallIsKeptByWhatItCalls(t *testing.T) {
 	}
 }
 
-// The copy of a file holds each fault of a site behind a switch with its
-// number, as the whole expression or statement written again with the
-// fault, and is a file the parser accepts.
 func TestCopyHoldsEveryFaultBehindItsSwitch(t *testing.T) {
 	t.Parallel()
 	f, faults := sampleFile(t, sample)
@@ -164,9 +159,8 @@ func TestCopyHoldsEveryFaultBehindItsSwitch(t *testing.T) {
 	}
 }
 
-// A site that the compiler refuses is taken out of the copy by the place of
-// the compiler's error, its faults lose their numbers, and the faults after
-// it are numbered again.
+// A site found by the place of a compiler error loses its switches and
+// numbers, and the faults after it are numbered again.
 func TestDroppedSiteIsWrittenAsItWas(t *testing.T) {
 	t.Parallel()
 	f, faults := sampleFile(t, sample)
