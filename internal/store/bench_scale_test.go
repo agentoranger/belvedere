@@ -869,46 +869,45 @@ func BenchmarkScheduler(b *testing.B) {
 		}
 		return func() { rows.Close(); tx.Rollback() }
 	}
-	for _, retry := range []bool{false, true} {
-		name := "the purge held up by a long reader"
-		if retry {
-			name = "the purge's retry after the long reader"
-		}
-		b.Run(name, func(b *testing.B) {
-			sc := scaledFixture(b, size)
-			cutoff := t0.Add(-100 * 24 * time.Hour)
-			dir := b.TempDir()
-			for i := 0; b.Loop(); i++ {
-				b.StopTimer()
-				s, err := sc.open(filepath.Join(dir, fmt.Sprintf("visitor%d.db", i)))
-				if err != nil {
-					b.Fatal(err)
-				}
-				release := held(b, s)
-				if !retry {
-					b.StartTimer()
-				}
-				purged, err := s.Purge(b.Context(), cutoff, t0)
-				b.StopTimer()
-				if purged != purgeAtOnce || err == nil || !strings.Contains(err.Error(), "a reader blocked it") {
-					b.Fatalf("Purge beside a long reader: purged %d, error %v, want %d and the checkpoint blocked", purged, err, purgeAtOnce)
-				}
-				release()
-				if retry {
-					b.StartTimer()
-				}
-				purged, err = s.Purge(b.Context(), t0.Add(-scaleRetention), t0)
-				b.StopTimer()
-				if purged != 0 || err != nil {
-					b.Fatalf("the purge's retry: purged %d, error %v, want none", purged, err)
-				}
-				if err := s.Close(); err != nil {
-					b.Fatal(err)
-				}
-				b.StartTimer()
+	// The held-up run waits the busy timeout for the reader, so one
+	// iteration takes seconds. The retry is reported as a metric of the
+	// same iteration rather than as a benchmark of its own: timed alone,
+	// with the wait outside the timer, its few milliseconds would make the
+	// benchmark loop grow its count, and every iteration would still wait.
+	b.Run("the purge held up by a long reader", func(b *testing.B) {
+		sc := scaledFixture(b, size)
+		cutoff := t0.Add(-100 * 24 * time.Hour)
+		dir := b.TempDir()
+		var retries time.Duration
+		var n int
+		for b.Loop() {
+			b.StopTimer()
+			s, err := sc.open(filepath.Join(dir, fmt.Sprintf("visitor%d.db", n)))
+			if err != nil {
+				b.Fatal(err)
 			}
-		})
-	}
+			release := held(b, s)
+			b.StartTimer()
+			purged, err := s.Purge(b.Context(), cutoff, t0)
+			b.StopTimer()
+			if purged != purgeAtOnce || err == nil || !strings.Contains(err.Error(), "a reader blocked it") {
+				b.Fatalf("Purge beside a long reader: purged %d, error %v, want %d and the checkpoint blocked", purged, err, purgeAtOnce)
+			}
+			release()
+			began := time.Now()
+			purged, err = s.Purge(b.Context(), t0.Add(-scaleRetention), t0)
+			retries += time.Since(began)
+			if purged != 0 || err != nil {
+				b.Fatalf("the purge's retry: purged %d, error %v, want none", purged, err)
+			}
+			if err := s.Close(); err != nil {
+				b.Fatal(err)
+			}
+			n++
+			b.StartTimer()
+		}
+		b.ReportMetric(float64(retries.Nanoseconds())/float64(n), "retry-ns/op")
+	})
 }
 
 // Long reads: a follower's catch-up, the export, the verification and the
