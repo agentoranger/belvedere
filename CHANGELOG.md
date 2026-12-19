@@ -2,6 +2,24 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## v0.23.0 (2026-12-19)
+
+**This release is dedicated to speed and to steady use of memory, measured on a container with two cores and 1 GB.** Nothing a guest or a member of staff sees changes, except that the Users page and the export are faster. The update adds no migration.
+
+### Fixed
+
+- **Notifications:** A message that the mail server or Teams accepted just before the service stopped is no longer sent a second time after the restart.
+- **Database:** A full ANALYZE run by hand on the database, or on a snapshot that was then restored, left sampled values of the indexes in the planner's statistics: staff sign-in names, addresses and kiosk token hashes, also of accounts that were removed later. The service now removes them at every start, and a start that cannot remove them fails. The service itself never gathered them.
+
+### Changed
+
+- **Export:** The CSV file is built in memory from one read of the record and then sent with its length, so a download that is cut off cannot pass for a complete file, and a slow download no longer holds up the purge. At 100,000 visits the export needs about a third of the memory it needed (31.5 MB at its peak, against 104), a quarter less processor time, and ends 10% sooner. The log line of an export adds the rows the connection accepted (`written`) and, for an export that stopped early, why (`stopped`).
+- **Users:** With 100 Hosts at 50 sites the page takes 13.5 ms where it took 18, and is 577 KB where it was 653.
+- **Retention:** The per-minute purge reads only the visits from the oldest one that still has its details: 0.3 ms where it took 6.3 at 5,000 visits. The midnight close and a purge of many visits take 20 to 30% less time.
+- **Directory sync:** A site's people are written only where they changed: a sync that changes nothing writes nothing for them.
+- **Staff pages:** One exceptionally large page no longer leaves its memory held for good, and a reused page buffer is cleared first.
+- **Update run:** The build runs at the lowest priority, so the lobby is answered as quickly during an update: a light request's slowest one in a hundred took 4.2 ms where it took 5.9, and the build takes as long as before.
+
 ## v0.22.0 (2026-12-18)
 
 **This release is dedicated to the quality, speed and efficiency of the code and the staff pages.** The staff pages look different: every field has a border, nothing is dimmed, a section that is switched off is marked Off, and several headings and explanations are shorter (see Changed). The Users page lists at most 100 accounts, and a search finds the others. The update adds one index to the database.
