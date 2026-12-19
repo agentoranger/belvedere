@@ -17,6 +17,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
+	"html"
 	"net"
 	"net/http"
 	"net/url"
@@ -177,6 +178,8 @@ func play(scene, kiosk string, args []string) {
 		webServer(admin, kiosk)
 	case "lapsed":
 		lapsed(admin, kiosk)
+	case "acme":
+		letsEncrypt(admin, kiosk)
 	case "update":
 		// update KIOSK VERSION: an update started from the Updates page.
 		updates(admin, argument)
@@ -946,4 +949,73 @@ func updates(admin *browser, version string) {
 	// check is gone.
 	want(!strings.Contains(p.body, "Update available: "), "the console on the Updates page still shows the output of the earlier update check (\"Update available: \"):\n%s", p.body)
 	say("an update run started from the Updates page installed version %s", h.Version)
+}
+
+// acmeName is the hostname of the lab's certificate from its ACME CA, in the
+// zone that the target's BIND serves.
+const acmeName = "kiosk.example.net"
+
+// letsEncrypt plays an Administrator who sets up certificates from Let's
+// Encrypt on the TLS Certificate page, against the lab's Pebble and BIND.
+// The first test stops at the CA, whose agreement nobody has accepted, and
+// names it; the second, with the agreement accepted, orders from the CA and
+// installs nothing; turned on, the root job orders, checks and installs the
+// certificate, which the kiosk then serves under the hostname, chained to
+// the CA's root.
+func letsEncrypt(admin *browser, kiosk string) {
+	admin.signIn()
+	var p page
+	card := func(patience time.Duration, failure string, wanted func() bool) {
+		eventually(patience, func() bool { p = admin.get("/admin/certificate"); return wanted() },
+			func() string { return failure + ":\n" + p.body })
+	}
+	card(90*time.Second, "the TLS Certificate page does not show the validation zone of root's configuration within 90 seconds", func() bool {
+		return strings.Contains(p.body, ".acme.example.net</code>")
+	})
+	form := url.Values{"do": {"test"}, "name": {acmeName}, "contact": {"it@example.com"}}
+	admin.post("/admin/certificate/acme", form).shows("saving and testing the Let's Encrypt settings", http.StatusOK)
+	card(2*time.Minute, "the first test did not report the CA's subscriber agreement within 2 minutes", func() bool {
+		return strings.Contains(p.body, `name="terms" value="`)
+	})
+	for _, step := range []string{"Hostname", "Delegation", "Challenge name", "CAA", "Name server"} {
+		want(strings.Contains(p.body, "<li>"+step+": passed</li>"), "the first test does not report the step %s as passed:\n%s", step, p.body)
+	}
+	want(strings.Contains(p.body, `Certificate authority: <span class="problem">`), "the first test does not stop at the CA:\n%s", p.body)
+	terms := html.UnescapeString(between(p.body, `name="terms" value="`, `"`))
+	form.Set("terms", terms)
+	admin.post("/admin/certificate/acme", form).shows("testing again with the subscriber agreement accepted", http.StatusOK)
+	card(3*time.Minute, "the second test did not pass within 3 minutes", func() bool {
+		return strings.Contains(p.body, "<li>Test order: passed</li>")
+	})
+	want(!strings.Contains(p.body, "The active certificate is from Let&#39;s Encrypt") && !strings.Contains(p.body, "The active certificate is from Let's Encrypt"),
+		"a test installed its certificate:\n%s", p.body)
+	form.Set("do", "on")
+	admin.post("/admin/certificate/acme", form).shows("turning on certificates from Let's Encrypt", http.StatusOK)
+	card(3*time.Minute, "the ordered certificate was not installed within 3 minutes", func() bool {
+		return strings.Contains(p.body, "The active certificate is from Let's Encrypt")
+	})
+	want(strings.Contains(p.body, "<dt>Next Attempt</dt>") && strings.Contains(p.body, "<dd>lego 5."), "the card does not show the next attempt and the client:\n%s", p.body)
+
+	// A client that trusts only the CA's root reaches the kiosk under the
+	// hostname.
+	roots := x509.NewCertPool()
+	want(roots.AppendCertsFromPEM([]byte(state("pebble-root.pem"))), "the CA's root certificate cannot be read")
+	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 10 * time.Second}, "tcp", net.JoinHostPort(kiosk, "443"),
+		&tls.Config{ServerName: acmeName, RootCAs: roots, MinVersion: tls.VersionTLS13})
+	want(err == nil, "a client that trusts only the CA's root could not connect as %s: %v", acmeName, err)
+	leaf := conn.ConnectionState().PeerCertificates[0]
+	conn.Close()
+	want(slices.Equal(leaf.DNSNames, []string{acmeName}), "the served certificate names %v, want only %s", leaf.DNSNames, acmeName)
+
+	admin.post("/admin/certificate/acme", url.Values{"do": {"renew"}}).shows("asking for a renewal when due", http.StatusOK)
+	admin.post("/admin/certificate/acme", url.Values{"do": {"pause"}}).shows("pausing automatic renewal", http.StatusOK)
+	say("a test against the lab's ACME CA stopped at its agreement, passed once it was accepted and installed nothing; turned on, the root job ordered, checked and installed %s, served under that name and chained to the CA's root", acmeName)
+}
+
+// between returns the text of body between the first start and the end
+// after it.
+func between(body, start, end string) string {
+	_, rest, _ := strings.Cut(body, start)
+	text, _, _ := strings.Cut(rest, end)
+	return text
 }

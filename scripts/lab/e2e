@@ -294,7 +294,10 @@ find / -xdev \( -user visitor -o -group visitor \) ! -path /var/lib/visitor ! -p
 find / -xdev -user visitor-build ! -path /var/lib/visitor-build | sed 's/^/the build user left a file behind: /'
 find / -xdev -type f -perm -0002 | sed 's/^/world-writable file: /'
 find / -xdev -type d -perm -0002 ! -perm -1000 | sed 's/^/world-writable directory without the sticky bit: /'
-for user in visitor visitor-build caddy; do
+# The ACME client's user exists only on a kiosk that uses it.
+find / -xdev -user visitor-acme ! -path /var/lib/visitor-acme ! -path '/var/lib/visitor-acme/*' 2>/dev/null |
+  sed 's/^/the ACME user owns a file outside its home: /'
+for user in visitor visitor-build caddy $(getent passwd visitor-acme | cut -d: -f1); do
   [ "$(getent passwd "$user" | cut -d: -f7)" = /sbin/nologin ] || echo "the user $user has a login shell"
   case $(grep "^$user:" /etc/shadow | cut -d: -f2) in
   '!'* | '*'*) ;;
@@ -312,9 +315,10 @@ EOF
   # Try the secrets that do not belong to the service one file at a time:
   # cat fails when any one of several files cannot be read. The deploy key
   # exists only where the seed provided one.
-  for secret in /etc/visitor/visitor.env /etc/visitor/tls/key.pem /etc/visitor/repository /etc/visitor/deploy_key; do
+  for secret in /etc/visitor/visitor.env /etc/visitor/tls/key.pem /etc/visitor/repository /etc/visitor/deploy_key /etc/visitor/acme/tsig.key; do
     in_kiosk "test -f $secret" || {
-      [ "$secret" = /etc/visitor/deploy_key ] || fail "the secret $secret does not exist, so the read test cannot run"
+      [ "$secret" = /etc/visitor/deploy_key ] || [ "$secret" = /etc/visitor/acme/tsig.key ] ||
+        fail "the secret $secret does not exist, so the read test cannot run"
       continue
     }
     in_kiosk "su -s /bin/sh visitor -c 'cat $secret' >/dev/null 2>&1" &&
@@ -578,6 +582,28 @@ story_day() {
   in_kiosk 'curl --fail --silent --insecure --tls-max 1.2 --max-time 5 https://127.0.0.1/healthz >/dev/null' &&
     fail 'the kiosk still accepts TLS 1.2 after the web server settings were removed'
   in_kiosk 'cmp -s /etc/visitor/web/Caddyfile /etc/caddy/Caddyfile' || fail 'the running Caddyfile is not the default one after the web server settings were removed'
+
+  # Root provisions the DNS-01 challenge as the operator's guide says: the
+  # name server and the validation zone, the TSIG key readable by root only,
+  # and, for a CA that is not Let's Encrypt, its directory and the
+  # authorities it is trusted by. The key passes from the target to the
+  # kiosk and is written nowhere else.
+  step "certificates from Let's Encrypt: a test, the order and its installation, against the lab's Pebble and BIND"
+  in_kiosk 'mkdir -p /etc/visitor/acme'
+  lab_ssh "$target" 'cat /etc/pebble/cert.pem' | in_kiosk 'cat >/etc/visitor/acme/pebble-tls.pem'
+  lab_ssh "$target" 'cat /etc/pebble/root.pem' | in_kiosk 'cat >/etc/visitor/acme/pebble-root.pem'
+  lab_ssh "$target" 'cat /etc/pebble/root.pem' | lab_ssh "$builder" 'cat >/srv/e2e/state/pebble-root.pem'
+  lab_ssh "$target" 'cat /etc/bind/acme.key' | in_kiosk 'umask 077 && cat >/etc/visitor/acme/tsig.key'
+  in_kiosk "printf '%s\n' NAMESERVER=$target:53 ZONE=acme.example.net RESOLVERS=$target:53 \
+    DIRECTORY=https://$target:14000/dir CAA=lab.example TRUST=pebble-tls.pem ROOTS=pebble-root.pem >/etc/visitor/acme/dns.conf"
+  play acme
+  in_kiosk 'su -s /bin/sh visitor -c "cat /etc/visitor/acme/tsig.key" >/dev/null 2>&1' &&
+    fail 'the service user can read the TSIG key'
+  in_kiosk 'grep -q "secret \"..*\"" /etc/visitor/acme/tsig.key' || fail 'the TSIG key file holds no secret, so the search for it proves nothing'
+  # shellcheck disable=SC2016
+  in_kiosk 'secret=$(sed -n "s/.*secret \"\(.*\)\".*/\1/p" /etc/visitor/acme/tsig.key)
+    grep -rlF -- "$secret" /var/log /var/lib/visitor /var/lib/visitor-update /var/lib/visitor-acme /etc/visitor/web' &&
+    fail 'the TSIG key is in a log, the service data, the root job report, the ACME user home or the job file'
 
   step 'inspect the kiosk from inside after its day'
   service_rss=$(in_kiosk "sed -n 's/^VmRSS:[^0-9]*\([0-9]*\).*/\1/p' /proc/\$(pgrep -x -f /usr/local/bin/visitor)/status")
