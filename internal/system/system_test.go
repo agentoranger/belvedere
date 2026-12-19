@@ -588,3 +588,19 @@ func TestUpdateScriptUsesServiceFileNamesAndEndLines(t *testing.T) {
 		}
 	}
 }
+
+// The update run's build shares the container's two processors with the
+// service and Caddy, which serve the lobby while it runs. At the lowest
+// priority it leaves them their processor time and takes no longer while
+// they are idle; at the default priority it doubled the 99th percentile of a
+// light request's time in the lab.
+func TestUpdateScriptBuildsAtLowestPriority(t *testing.T) {
+	t.Parallel()
+	script, err := os.ReadFile("../../deploy/update/visitor-update")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(script), "exec nice -n 19 env -i ") {
+		t.Error("deploy/update/visitor-update does not start the build with nice -n 19")
+	}
+}

@@ -572,7 +572,11 @@ else
   su -s /bin/sh visitor-build -c "tar -x -C $work/src -f $work/src.tar"
   rm -f "$work/src.tar"
   started=$(date +%s)
-  su -s /bin/sh visitor-build -c "cd $work/src && exec env -i HOME=$work/home PATH=/usr/bin:/bin \
+  # The build runs at the lowest priority. The service and Caddy go on
+  # answering the lobby on the same processors while it runs, and are
+  # served first. While they are idle the build has every processor, so it
+  # takes no longer.
+  su -s /bin/sh visitor-build -c "cd $work/src && exec nice -n 19 env -i HOME=$work/home PATH=/usr/bin:/bin \
     CGO_ENABLED=0 GOPROXY=off GOTOOLCHAIN=local GOFLAGS=-mod=vendor \
     GOCACHE=$work/cache GOPATH=$work/go ${level:+GOAMD64=$level} \
     go build -v -trimpath -ldflags '-s -w -X main.version=$target -X main.commit=$commit' \
