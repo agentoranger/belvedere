@@ -35,7 +35,7 @@ func TestFirstUserFailsWhenTheAccountCannotBeStored(t *testing.T) {
 	if err := firstUser(ctx, logger, root, db, passwords); !errors.Is(err, broken) {
 		t.Errorf("firstUser while the account cannot be stored: error %v, want the error of the failed statement", err)
 	}
-	if users, err := db.Users(ctx); err != nil || len(users) != 0 {
+	if users, err := db.Users(ctx, "", 0); err != nil || len(users) != 0 {
 		t.Errorf("the users after the failed startup: %+v, error %v, want none", users, err)
 	}
 	if strings.Contains(logs.String(), "the first account was created") {

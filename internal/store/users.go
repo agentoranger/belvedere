@@ -5,12 +5,15 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
 	"time"
+
+	"modernc.org/sqlite"
 )
 
 // The sources a user comes from.
@@ -156,10 +159,35 @@ func (s *Store) UserBySubject(ctx context.Context, source, subject string) (User
 		"SELECT "+userColumns+" FROM user u WHERE u.source = ? AND u.subject = ?", source, subject))
 }
 
-// Users returns all users, local accounts first, sorted by name.
-func (s *Store) Users(ctx context.Context) ([]User, error) {
+// contains is the SQL function that reports whether a text contains a
+// search text given in lower case, ignoring case as strings.ToLower does.
+// SQLite's own LIKE and lower() fold only ASCII letters, so they would not
+// find "Émile" by "émile".
+const contains = "contains_folded"
+
+func init() {
+	sqlite.MustRegisterDeterministicScalarFunction(contains, 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		text, _ := args[0].(string)
+		find, _ := args[1].(string)
+		return strings.Contains(strings.ToLower(text), find), nil
+	})
+}
+
+// Users returns the users a search finds, local accounts first, sorted by
+// name, and at most most of them; a most of 0 has no limit. A search finds
+// the users whose name, email address, or a sign-in name or user principal
+// name of one of their identities contains its text, ignoring case, and an
+// empty search finds everyone. Only a local account's subject is a sign-in
+// name: a directory account's subject is the directory's own identifier,
+// which no page shows, so a search finds nobody by it.
+func (s *Store) Users(ctx context.Context, find string, most int) ([]User, error) {
 	rows, err := s.read.QueryContext(ctx, "SELECT "+userColumns+` FROM user u
-		ORDER BY u.source <> 'local', u.name COLLATE NOCASE, u.id`)
+		WHERE ?1 = '' OR `+contains+`(u.name, ?1) OR `+contains+`(u.mail, ?1)
+			OR (u.source = 'local' AND `+contains+`(u.subject, ?1))
+			OR EXISTS (SELECT 1 FROM user_identity i WHERE i.user_id = u.id
+				AND (`+contains+`(i.sign_in, ?1) OR `+contains+`(i.upn, ?1)))
+		ORDER BY u.source <> 'local', u.name COLLATE NOCASE, u.id LIMIT ?2`,
+		strings.ToLower(find), cmp.Or(most, -1))
 	return collect(rows, err, scanUser)
 }
 

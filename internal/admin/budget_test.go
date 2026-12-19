@@ -13,10 +13,12 @@ package admin
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/auth"
 	"github.com/agentoranger/belvedere/internal/settings"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/storetest"
@@ -118,10 +120,35 @@ func TestHandlerTimeBudget(t *testing.T) {
 	for _, site := range f.settings.Get().Sites {
 		codes = append(codes, site.Code)
 	}
-	f.local("everywhere", store.RoleHost, codes...)
+	hostOfAll := f.local("everywhere", store.RoleHost, codes...)
 	everywhere := f.as("everywhere")
 	measure("GET /admin/ as a Host of 50 sites", page(everywhere, "/admin/"))
 	measure("GET /admin/visits as a Host of 50 sites", page(everywhere, "/admin/visits"))
+
+	// A Host's row on the Users page offers every site. Each directory's
+	// sync may bring as many Hosts as its group may have members, and two
+	// directories that link nobody bring twice as many. The page is
+	// measured whole, with a search that matches more accounts than it
+	// lists, and as the response to a row's change, which shows it again.
+	for _, source := range []string{store.SourceOIDC, store.SourceLDAP} {
+		listed := make(map[string]store.Listed, auth.MaxPeople)
+		for i := range auth.MaxPeople {
+			upn := fmt.Sprintf("host%d@%s.example.com", i, source)
+			listed[fmt.Sprintf("subject-%d", i)] = store.Listed{Name: fmt.Sprintf("Host Number%d", i), SignIn: upn, Role: store.RoleHost, UPN: upn, Mail: upn}
+		}
+		if _, _, err := f.store.KnowSourceUsers(ctx, source, listed, f.now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	measure("GET /admin/users at 50 sites", page(administrator, "/admin/users"))
+	measure("GET /admin/users?q=host1 at 50 sites", page(administrator, "/admin/users?q=host1"))
+	unchanged := url.Values{"action": {"edit"}, "host": {"1"}, "site": codes}
+	measure("a Users row saved at 50 sites", func() error {
+		if code := f.request("POST", fmt.Sprintf("/admin/users/%d", hostOfAll.ID), administrator, unchanged).Code; code != http.StatusOK {
+			return fmt.Errorf("status %d", code)
+		}
+		return nil
+	})
 
 	// The visits were closed above, so each call is the check that runs
 	// every minute.

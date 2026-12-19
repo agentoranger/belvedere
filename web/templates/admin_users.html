@@ -31,7 +31,8 @@
   {{if .Sync}}<button name="action" value="sync" form="sync">{{icon "sync"}}<span>Sync directories</span></button>
 {{end}}</form>
 {{if .Sync}}<form id="sync" method="post" action="/admin/users{{.Query}}" hidden></form>
-{{end}}{{if .Rows}}<div class="scroll">
+{{end}}{{if .Rows}}{{if .More}}<p class="note">Showing the first 100 matching accounts. Search to find the others.</p>
+{{end}}<div class="scroll">
 <table class="users">
   <thead>
     <tr><th>Account</th><th>Role</th><th>Sites</th><th>Two-factor</th><th>Actions</th></tr>
@@ -51,8 +52,7 @@
         <input type="hidden" name="host" value="1" form="edit-{{.ID}}">
         <button type="button" class="pick" popovertarget="sites-{{.ID}}" aria-label="Sites of {{.Name}}: {{.SitesLabel}}"><span>{{.SitesLabel}}</span></button>
         <div class="menu" id="sites-{{.ID}}" popover>
-          {{$id := .ID}}{{range .Sites}}<label class="choice"><input type="checkbox" name="site" value="{{.Code}}" form="edit-{{$id}}"{{if .On}} checked{{end}}> {{.Code}}</label>
-          {{end}}
+          {{$id := .ID}}{{range .Sites}}<label class="choice"><input type="checkbox" name="site" value="{{.Code}}" form="edit-{{$id}}"{{if .On}} checked{{end}}> {{.Code}}</label>{{end}}
         </div>
         {{else}}<button type="button" class="pick" disabled><span>{{.SitesLabel}}</span></button>{{end}}
       </td>

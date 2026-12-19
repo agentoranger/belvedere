@@ -70,6 +70,39 @@ func BenchmarkVisitsPage(b *testing.B) {
 	}
 }
 
+// The Users page reads the accounts that two directories' syncs bring at
+// most: the 1,000 Hosts of each, none of them linked.
+func BenchmarkUsers(b *testing.B) {
+	f := setup(b)
+	for _, source := range []string{SourceOIDC, SourceLDAP} {
+		listed := make(map[string]Listed, 1000)
+		for i := range 1000 {
+			upn := fmt.Sprintf("host%d@%s.example.com", i, source)
+			listed[fmt.Sprintf("subject-%d", i)] = Listed{Name: fmt.Sprintf("Host Number%d", i), SignIn: upn, Role: RoleHost, UPN: upn, Mail: upn}
+		}
+		if _, _, err := f.KnowSourceUsers(b.Context(), source, listed, t0); err != nil {
+			b.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name, find string
+		most       int
+	}{
+		{"every account", "", 0},
+		{"the page", "", 101},
+		{"a search", "host1", 101},
+		{"a search that finds nobody", "nobody", 101},
+	} {
+		b.Run(c.name, func(b *testing.B) {
+			for b.Loop() {
+				if _, err := f.Users(b.Context(), c.find, c.most); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 // The Dashboard counts the day of every site in one statement.
 func BenchmarkToday(b *testing.B) {
 	f := recorded(b)

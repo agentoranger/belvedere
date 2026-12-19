@@ -120,7 +120,7 @@ func TestRoutesEnforceRequiredRole(t *testing.T) {
 	if err := f.store.SetUserDisabled(ctx, gone.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	before, _ := f.store.Users(ctx)
+	before, _ := f.store.Users(ctx, "", 0)
 
 	walk := func(who string, expect func(needs int, w *httptest.ResponseRecorder) bool) {
 		t.Helper()
@@ -174,7 +174,7 @@ func TestRoutesEnforceRequiredRole(t *testing.T) {
 	if now := f.settings.Get(); len(now.Sites) != 2 || now.Organization != "" || now.RetentionDays() != 365 || now.Theme != web.DefaultTheme() || now.Welcome != "" || now.Background != "none" || now.Media != (media.Shown{}) {
 		t.Errorf("the rejected requests changed the settings: %+v", now)
 	}
-	if after, _ := f.store.Users(ctx); !reflect.DeepEqual(before, after) {
+	if after, _ := f.store.Users(ctx, "", 0); !reflect.DeepEqual(before, after) {
 		t.Errorf("the rejected requests changed the users; before:\n%+v\nafter:\n%+v", before, after)
 	}
 	if !strings.Contains(f.logs.String(), `"refused":"not an Administrator"`) || !strings.Contains(f.logs.String(), `"admin":"The here","user":`) {
@@ -186,7 +186,7 @@ func TestRoutesEnforceRequiredRole(t *testing.T) {
 	walk("boss", func(_ int, w *httptest.ResponseRecorder) bool {
 		return w.Code != http.StatusForbidden && w.Code != http.StatusSeeOther
 	})
-	if after, _ := f.store.Users(ctx); len(after) != len(before)+1 {
+	if after, _ := f.store.Users(ctx, "", 0); len(after) != len(before)+1 {
 		t.Errorf("users after the Administrator's requests: %d, want one more than before (the form creates an account)", len(after))
 	}
 }
@@ -692,7 +692,7 @@ func TestUsersPage(t *testing.T) {
 			t.Errorf("expected the error %q: status %d, want 400; body %s", want, code, body)
 		}
 	}
-	if list, _ := f.store.Users(ctx); len(list) != 2 {
+	if list, _ := f.store.Users(ctx, "", 0); len(list) != 2 {
 		t.Fatalf("users after the rejected requests: %d, want 2", len(list))
 	}
 
@@ -878,7 +878,7 @@ func TestEntraIDUserIsStoredAndCanBeDisabled(t *testing.T) {
 	// The second sign-in maps to the same user; once disabled, the user is
 	// rejected.
 	f.signIn()
-	if list, _ := f.store.Users(ctx); len(list) != 2 {
+	if list, _ := f.store.Users(ctx, "", 0); len(list) != 2 {
 		t.Fatalf("users after two sign-ins of the same Entra ID user: %d, want 2", len(list))
 	}
 	if err := f.store.SetUserDisabled(ctx, user.ID, true); err != nil {
@@ -1052,6 +1052,32 @@ func TestUsersPageSearch(t *testing.T) {
 	w := f.request("POST", fmt.Sprintf("/admin/users/%d?q=grace", grace.ID), session, url.Values{"action": {"disable"}})
 	if w.Code != http.StatusOK || rows(w.Body.String()) != 1 || !strings.Contains(w.Body.String(), `value="grace"`) {
 		t.Errorf("disabling an account from a filtered list: status %d, %d rows, want 200 and the same filtered list of 1 row", w.Code, rows(w.Body.String()))
+	}
+}
+
+// The list shows at most shownUsers accounts and says so, and a search
+// reaches the others.
+func TestUsersPageListsAtMostItsLimit(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	listed := map[string]store.Listed{}
+	for i := range shownUsers {
+		listed[fmt.Sprintf("subject-%d", i)] = store.Listed{Name: fmt.Sprintf("Zed Number%03d", i), SignIn: fmt.Sprintf("zed%03d", i), Role: store.RoleHost}
+	}
+	if _, _, err := f.store.KnowSourceUsers(t.Context(), store.SourceLDAP, listed, f.now); err != nil {
+		t.Fatal(err)
+	}
+	note := fmt.Sprintf("Showing the first %d matching accounts. Search to find the others.", shownUsers)
+	rows := func(page string) int { return strings.Count(page, `data-now>`) }
+	// With the first local account, one more account than the page lists.
+	page := f.request("GET", "/admin/users", session, nil).Body.String()
+	if rows(page) != shownUsers || !strings.Contains(page, note) || strings.Contains(page, "Zed Number099") {
+		t.Errorf("the page of %d accounts lists %d, or lacks %q, or lists the last account by name", shownUsers+1, rows(page), note)
+	}
+	page = f.request("GET", "/admin/users?q=Number099", session, nil).Body.String()
+	if rows(page) != 1 || strings.Contains(page, note) || !strings.Contains(page, "Zed Number099") {
+		t.Errorf("a search for the last account lists %d accounts, or says that more match", rows(page))
 	}
 }
 

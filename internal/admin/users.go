@@ -30,6 +30,11 @@ var (
 	roleWords = map[string]string{store.RoleAdministrator: "Administrator", store.RoleHost: "Host"}
 )
 
+// shownUsers is the maximum number of accounts the Users page lists, so that
+// the page and the response to each row's change stay within the time
+// budget: a Host's row offers every site. A search finds the others.
+const shownUsers = 100
+
 // siteBox is one site in a Host's list of sites.
 type siteBox struct {
 	Code string
@@ -62,6 +67,7 @@ type userRow struct {
 
 type usersPage struct {
 	Rows    []userRow
+	More    bool // more accounts match than the page lists
 	MinPass int
 	// The create form's values, returned after a rejection.
 	SignIn, Name, Role, Mail string
@@ -79,15 +85,16 @@ func (h *Handler) usersData(r *http.Request, self store.User) (usersPage, error)
 	if page.Find = strings.TrimSpace(r.URL.Query().Get("q")); page.Find != "" {
 		page.Query = "?" + url.Values{"q": {page.Find}}.Encode()
 	}
-	list, err := h.store.Users(r.Context())
+	list, err := h.store.Users(r.Context(), page.Find, shownUsers+1)
 	if err != nil {
 		return page, err
 	}
+	if len(list) > shownUsers {
+		list, page.More = list[:shownUsers], true
+	}
 	sites := h.settings.Get().Sites
+	page.Rows = make([]userRow, 0, len(list))
 	for _, u := range list {
-		if !matches(u, page.Find) {
-			continue
-		}
 		row := userRow{
 			ID: u.ID, Name: u.Name, Source: sourceWords[u.Source], Mail: u.Mail,
 			Local: u.Source == store.SourceLocal, Host: !u.Administrator(), Disabled: u.Disabled,
@@ -127,25 +134,6 @@ func (h *Handler) usersData(r *http.Request, self store.User) (usersPage, error)
 		page.Rows = append(page.Rows, row)
 	}
 	return page, nil
-}
-
-// matches reports whether a user's name, one of their sign-in names, or
-// their email address contains the search text. The match ignores case,
-// and an empty search matches everyone. Only a local account's subject is a
-// sign-in name. A directory account's subject is the directory's own
-// identifier, which no page shows, so a search finds nobody by it.
-func matches(u store.User, find string) bool {
-	find = strings.ToLower(find)
-	fields := []string{u.Name, u.Mail}
-	if u.Source == store.SourceLocal {
-		fields = append(fields, u.Subject)
-	}
-	for _, id := range u.Identities {
-		fields = append(fields, id.SignIn, id.UPN)
-	}
-	return slices.ContainsFunc(fields, func(field string) bool {
-		return strings.Contains(strings.ToLower(field), find)
-	})
 }
 
 func (h *Handler) users(w http.ResponseWriter, r *http.Request, user store.User) {

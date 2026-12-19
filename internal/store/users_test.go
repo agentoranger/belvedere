@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -109,9 +110,60 @@ func TestLocalUsers(t *testing.T) {
 		t.Errorf("SetUserSites for a user id that does not exist: error %v, want ErrNotFound", err)
 	}
 
-	list, err := s.Users(ctx)
+	list, err := s.Users(ctx, "", 0)
 	if err != nil || len(list) != 2 {
 		t.Fatalf("Users: %d users, error %v, want 2", len(list), err)
+	}
+}
+
+// A search of the users ignores case beyond ASCII, finds a local account by
+// its sign-in name and a directory account by the names of its identities
+// but not by the directory's identifier, and the limit keeps the order:
+// local accounts first, then by name.
+func TestUsersSearchAndLimit(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	ctx := t.Context()
+	if _, err := s.CreateLocalUser(ctx, "zed", "Zed Local", RoleHost, "", "hash", t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateLocalUser(ctx, "emile", "Émile Zola", RoleHost, "ZOLA@example.com", "hash", t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.SeeSourceUser(ctx, SourceLDAP, "0a1b2c3d", Listed{Name: "Ada Quill", SignIn: "aquill", Role: RoleHost, UPN: "Ada.Q@example.com"}, t0); err != nil {
+		t.Fatal(err)
+	}
+	names := func(find string, most int) string {
+		t.Helper()
+		list, err := s.Users(ctx, find, most)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var found []string
+		for _, u := range list {
+			found = append(found, u.Name)
+		}
+		return strings.Join(found, ", ")
+	}
+	for _, c := range []struct {
+		find string
+		most int
+		want string
+	}{
+		{"", 0, "Zed Local, Émile Zola, Ada Quill"},
+		{"", 2, "Zed Local, Émile Zola"},
+		{"ÉMILE", 0, "Émile Zola"},
+		{"zola@", 0, "Émile Zola"},
+		{"zed", 0, "Zed Local"},
+		{"z", 1, "Zed Local"},
+		{"AQUILL", 0, "Ada Quill"},
+		{"ada.q@", 0, "Ada Quill"},
+		{"0a1b", 0, ""},
+		{"%", 0, ""},
+	} {
+		if got := names(c.find, c.most); got != c.want {
+			t.Errorf("Users(%q, %d): %q, want %q", c.find, c.most, got, c.want)
+		}
 	}
 }
 

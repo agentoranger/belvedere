@@ -281,7 +281,7 @@ func TestSourcesPage(t *testing.T) {
 	// before any of them signs in: a Host can be assigned sites, and a
 	// member of both groups is an Administrator. A user disabled in the
 	// directory is not listed.
-	users, _ := f.store.Users(t.Context())
+	users, _ := f.store.Users(t.Context(), "", 0)
 	var known []string
 	for _, user := range users {
 		if user.Source == store.SourceLDAP {
@@ -442,7 +442,7 @@ func TestSourcesSaveReportsDirectoryFailure(t *testing.T) {
 	if body := save(http.StatusBadGateway, func(url.Values) {}); !strings.Contains(body, "Failed to synchronize the Hosts group from Active Directory: the group has more than 1,000 members") {
 		t.Errorf("saving while a group is over the member limit: body %s, want \"Failed to synchronize the Hosts group from Active Directory: the group has more than 1,000 members\"", body)
 	}
-	if users, _ := f.store.Users(t.Context()); len(users) > 10 {
+	if users, _ := f.store.Users(t.Context(), "", 0); len(users) > 10 {
 		t.Errorf("users after the sync of a group over the member limit failed: %d, want at most 10", len(users))
 	}
 }
@@ -527,7 +527,7 @@ func TestDirectorySignIn(t *testing.T) {
 		t.Errorf("GET /admin/sources as a Host: status %d, want 403", w.Code)
 	}
 	var halUser store.User
-	users, _ := f.store.Users(ctx)
+	users, _ := f.store.Users(ctx, "", 0)
 	for _, user := range users {
 		if user.Name == "Hal Host" {
 			halUser = user
@@ -791,7 +791,7 @@ func TestRequiredSecondFactorRedirectsToAccountPage(t *testing.T) {
 		t.Errorf("Hal's sign-in with the verification code: status %d, want 303", w.Code)
 	}
 	// The store keeps the key on the directory user across sign-ins.
-	users, _ := f.store.Users(ctx)
+	users, _ := f.store.Users(ctx, "", 0)
 	if !slices.ContainsFunc(users, func(u store.User) bool { return u.Name == "Hal Host" && string(u.TOTPKey) == string(key) }) {
 		t.Error("the store did not keep the directory user's second factor key across sign-ins")
 	}
@@ -957,7 +957,7 @@ func TestDirectorySyncRemovesUsersWhoNeverSignedIn(t *testing.T) {
 	ctx := t.Context()
 	names := func() []string {
 		var list []string
-		users, _ := f.store.Users(ctx)
+		users, _ := f.store.Users(ctx, "", 0)
 		for _, user := range users {
 			if user.Source == store.SourceLDAP {
 				list = append(list, user.Name+" "+user.Role)
@@ -1027,7 +1027,7 @@ func TestCanceledSyncLeavesTheAlertAsItWas(t *testing.T) {
 	if _, err := f.admin.ReadDirectory(canceled); !errors.Is(err, context.Canceled) || slices.Contains(f.alerts.List(), web.DirectoryFailed) || banner() != "" {
 		t.Errorf("a canceled sync after a sync that succeeded: error %v, alerts %v, banner names %q; want context.Canceled and no web.DirectoryFailed alert", err, f.alerts.List(), banner())
 	}
-	users, err := f.store.Users(t.Context())
+	users, err := f.store.Users(t.Context(), "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1098,7 +1098,7 @@ func TestSyncKeepsAccountsWhenASignInGroupNoLongerExists(t *testing.T) {
 	accounts := func() string {
 		t.Helper()
 		var list []string
-		users, err := f.store.Users(ctx)
+		users, err := f.store.Users(ctx, "", 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1386,7 +1386,7 @@ func TestSiteSuggestionsComeFromSuggestionGroup(t *testing.T) {
 // with the given display name.
 func subjectOf(t *testing.T, f *fixture, name string) string {
 	t.Helper()
-	users, err := f.store.Users(t.Context())
+	users, err := f.store.Users(t.Context(), "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1504,7 +1504,7 @@ func TestMultipartFormIsRefusedOnARouteThatTakesNoFile(t *testing.T) {
 // have one row.
 func rowsOf(t *testing.T, f *fixture, name string) []store.User {
 	t.Helper()
-	all, err := f.store.Users(t.Context())
+	all, err := f.store.Users(t.Context(), "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

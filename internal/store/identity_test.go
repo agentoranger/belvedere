@@ -12,7 +12,7 @@ import (
 // people returns the users that are not local accounts.
 func people(t *testing.T, s *Store) []User {
 	t.Helper()
-	all, err := s.Users(t.Context())
+	all, err := s.Users(t.Context(), "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

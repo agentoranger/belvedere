@@ -44,7 +44,7 @@ type Store interface {
 
 	User(ctx context.Context, id int64) (store.User, error)
 	UserBySubject(ctx context.Context, source, subject string) (store.User, error)
-	Users(ctx context.Context) ([]store.User, error)
+	Users(ctx context.Context, find string, most int) ([]store.User, error)
 	CreateLocalUser(ctx context.Context, subject, name, role, mail, password string, now time.Time) (int64, error)
 	SeeSourceUser(ctx context.Context, source, subject string, said store.Listed, now time.Time) (user store.User, moved store.Moved, err error)
 	SetUserRole(ctx context.Context, id int64, role string) error

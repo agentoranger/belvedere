@@ -217,7 +217,7 @@ type unreadable struct {
 	failing bool
 }
 
-func (unreadable) Users(context.Context) ([]store.User, error) {
+func (unreadable) Users(context.Context, string, int) ([]store.User, error) {
 	return nil, errors.New("the list of users cannot be read")
 }
 
