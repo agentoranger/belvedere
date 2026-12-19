@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -155,6 +156,38 @@ func TestPagesWriteSendsEachPageAlone(t *testing.T) {
 		if next := write("the next page"); next.Body.String() != "the next page" {
 			t.Fatalf("the page after one that failed to render was sent as %q, want \"the next page\"", next.Body.String())
 		}
+	}
+}
+
+// A buffer that rendered an ordinary page or the largest page of normal use
+// is kept for the next page, emptied and zeroed. One that an exceptionally
+// large page grew is not kept, so that it does not serve every page after
+// it. The buffers grow in small writes, as a template writes a page.
+func TestPagesKeepOnlyBuffersOfNormalPages(t *testing.T) {
+	t.Parallel()
+	var pages Pages
+	chunk := strings.Repeat("a secret ", 455)
+	for size, kept := range map[int]bool{30 << 10: true, 577 << 10: true, 1100 << 10: false, 5 << 20: false} {
+		out := new(bytes.Buffer)
+		for out.Len() < size {
+			out.WriteString(chunk)
+		}
+		if got := pages.release(out); got != kept {
+			t.Errorf("a buffer of %d bytes of capacity, grown by a page of %d bytes: kept %v, want %v", out.Cap(), size, got, kept)
+			continue
+		}
+		if all := out.Bytes()[:out.Cap()]; kept && (out.Len() != 0 || bytes.ContainsFunc(all, func(r rune) bool { return r != 0 })) {
+			t.Errorf("a kept buffer of a page of %d bytes holds %d bytes, or bytes of its page", size, out.Len())
+		}
+	}
+	// A page larger than any buffer that is kept is still sent whole.
+	page := strings.Repeat("x", 2*pooledBytes)
+	w := httptest.NewRecorder()
+	if err := pages.Write(w, http.StatusOK, func(out io.Writer) error {
+		_, err := io.WriteString(out, page)
+		return err
+	}); err != nil || w.Body.String() != page {
+		t.Errorf("a page of %d bytes: error %v, %d bytes sent, want the whole page", len(page), err, w.Body.Len())
 	}
 }
 

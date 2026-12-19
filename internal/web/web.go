@@ -177,6 +177,15 @@ func logRequests(logger *slog.Logger, next http.Handler) http.Handler {
 // allocations of a page of 500 rows.
 type Pages struct{ buffers sync.Pool }
 
+// pooledBytes is the capacity of the largest buffer that Pages reuses. A
+// buffer doubles as it grows, and the largest page of normal use, the Users
+// page of 100 Hosts at 50 sites (577 KB), fills one of 1 MiB. Only the
+// Updates page grows past it, with the output of an update run near its own
+// limit of 1 MiB, or up to five times that once escaped. Kept, such a buffer
+// would serve every later page, and the polling of the Dashboard would hold
+// it for good.
+const pooledBytes = 1 << 20
+
 // Write renders a page and sends it with the status code. If rendering
 // fails, it writes nothing and returns the error, and the caller writes
 // the error response.
@@ -185,18 +194,31 @@ func (p *Pages) Write(w http.ResponseWriter, code int, render func(io.Writer) er
 	if !ok {
 		out = new(bytes.Buffer)
 	}
-	defer func() {
-		out.Reset()
-		p.buffers.Put(out)
-	}()
+	defer p.release(out)
 	if err := render(out); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(code)
 	// A write error means the client's connection is gone.
-	_, _ = out.WriteTo(w)
+	_, _ = w.Write(out.Bytes())
 	return nil
+}
+
+// release returns a buffer for reuse, or leaves one larger than pooledBytes
+// to the garbage collector, and reports whether it kept it. A kept buffer
+// is zeroed first: a page can hold what is shown only once, such as a
+// second factor's key or a kiosk's one-time code, and the buffer outlives
+// the request. Past the page's own bytes, a buffer is zero already: fresh
+// from the allocator, or cleared by the release before.
+func (p *Pages) release(out *bytes.Buffer) bool {
+	if out.Cap() > pooledBytes {
+		return false
+	}
+	clear(out.Bytes())
+	out.Reset()
+	p.buffers.Put(out)
+	return true
 }
 
 // JSON writes a response with a JSON body.
