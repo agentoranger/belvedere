@@ -492,7 +492,6 @@ story_day() {
   # this kiosk's first sign-in. The updates story's first scene tests what a
   # first sign-in rejects.
   play updates-off
-  root_answers || fail 'the root job wrote no result on the new kiosk in 90 seconds'
   after target ended
   target=$(cat "$run/target.address")
 
@@ -506,6 +505,9 @@ story_day() {
   step 'the service log is forwarded to a syslog collector over TLS'
   play forwarded
 
+  # The first scene that needs root's per-minute job. Its first result came
+  # during the scenes above, a minute at most after provisioning.
+  root_answers || fail 'the root job wrote no result on the new kiosk in 90 seconds'
   step 'the web server applies the settings and the certificate saved on the staff pages'
   play web
 
