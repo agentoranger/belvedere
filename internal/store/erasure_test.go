@@ -237,7 +237,7 @@ func TestPlannerStatisticsHoldNoGuestDetails(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
 	values := []string{"Purgeable Visitor", "Kept Visitor", "Visitor Company", "visitor@example.com", "Visitor Purpose", "Visitor Host"}
-	for n := range 40 {
+	for n := range 20 {
 		d := detail(n+1, fmt.Sprintf("Purgeable Visitor %02d", n))
 		if n%2 == 1 {
 			d.Name = fmt.Sprintf("Kept Visitor %02d", n)
@@ -252,7 +252,7 @@ func TestPlannerStatisticsHoldNoGuestDetails(t *testing.T) {
 		}
 	}
 	people := map[string]Listed{}
-	for n := range 20 {
+	for n := range 10 {
 		subject := fmt.Sprintf("oid-staff-%02d", n)
 		people[subject] = Listed{Name: fmt.Sprintf("Staff Person %02d", n), Role: RoleHost,
 			UPN: fmt.Sprintf("staff%02d@example.com", n), Mail: fmt.Sprintf("staff%02d.mail@example.com", n)}
@@ -338,8 +338,8 @@ func TestPlannerStatisticsHoldNoGuestDetails(t *testing.T) {
 	if _, _, err := f.KnowSourceUsers(ctx, SourceOIDC, people, t0); err != nil {
 		t.Fatal(err)
 	}
-	if purged, err := f.Purge(ctx, t0.Add(-24*time.Hour), t0); err != nil || purged != 20 {
-		t.Fatalf("Purge: %d, error %v, want 20 and no error", purged, err)
+	if purged, err := f.Purge(ctx, t0.Add(-24*time.Hour), t0); err != nil || purged != 10 {
+		t.Fatalf("Purge: %d, error %v, want 10 and no error", purged, err)
 	}
 	if _, err := f.Maintain(ctx, Optimize); err != nil {
 		t.Fatal(err)

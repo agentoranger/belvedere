@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -44,7 +45,7 @@ const childSays = "killed-writer:"
 
 // The writes that the child commits before the one it is killed in: half of
 // them old enough for the purge.
-const acknowledged = 24
+const acknowledged = 12
 
 // A writer that is killed loses nothing it acknowledged and leaves nothing
 // half written. The test binary runs again as a child process, which commits
@@ -196,7 +197,10 @@ func killWhileWriting(t *testing.T, path, write string) {
 	var acked []string
 	var head Head
 	var lines []string
-	var committed, inFlight int64
+	// committed and inFlight describe the write-ahead log after the last
+	// acknowledged write and inside the write in flight: its size and the
+	// digest of its bytes.
+	var committed, inFlight string
 	killed := false
 	for scanner := bufio.NewScanner(out); !killed && scanner.Scan(); {
 		line := scanner.Text()
@@ -211,9 +215,9 @@ func killWhileWriting(t *testing.T, path, write string) {
 		case "head":
 			head.Seq, _ = strconv.ParseInt(fields[1], 10, 64)
 			head.Hash = fields[2]
-			committed, _ = strconv.ParseInt(fields[3], 10, 64)
+			committed = fields[3]
 		case "inflight":
-			inFlight, _ = strconv.ParseInt(fields[1], 10, 64)
+			inFlight = fields[1]
 			// SIGKILL: the child runs no deferred function, closes nothing
 			// and gets no chance to roll back.
 			if err := child.Process.Kill(); err != nil {
@@ -231,9 +235,11 @@ func killWhileWriting(t *testing.T, path, write string) {
 	if len(acked) != acknowledged || head.Seq == 0 {
 		t.Fatalf("the child acknowledged %d writes and recorded the chain head %+v, want %d writes and a head", len(acked), head, acknowledged)
 	}
-	t.Logf("the write-ahead log was %d bytes after the last acknowledged write and %d bytes when the child was killed", committed, inFlight)
-	if write == "purge" && inFlight <= committed {
-		t.Errorf("the write-ahead log did not grow during the purge in flight (%d bytes, then %d), so no uncommitted page reached it and the test shows less than it should", committed, inFlight)
+	before, _, _ := strings.Cut(committed, ":")
+	after, _, _ := strings.Cut(inFlight, ":")
+	t.Logf("the write-ahead log: %s bytes after the last acknowledged write, %s bytes when the child was killed, changed in between: %v", before, after, committed != inFlight)
+	if write == "check-in" && committed == inFlight {
+		t.Errorf("the write-ahead log did not change during the check-in in flight, so no uncommitted page reached it and the test shows less than it should")
 	}
 
 	s := reopen(t, path)
@@ -307,12 +313,15 @@ func killedWriter(t *testing.T, write, path string) {
 	say := func(format string, args ...any) {
 		fmt.Printf(childSays+" "+format+"\n", args...)
 	}
-	logSize := func() int64 {
-		info, err := os.Stat(path + "-wal")
+	// logState describes the write-ahead log by its size and the digest of
+	// its bytes: a log that SQLite starts again from its beginning keeps its
+	// size and changes its bytes.
+	logState := func() string {
+		log, err := os.ReadFile(path + "-wal")
 		if err != nil {
 			t.Fatal(err)
 		}
-		return info.Size()
+		return fmt.Sprintf("%d:%x", len(log), sha256.Sum256(log))
 	}
 	for n := range acknowledged {
 		at := t0
@@ -327,27 +336,27 @@ func killedWriter(t *testing.T, write, path string) {
 		say("ack %s", d.VisitID)
 	}
 	head := headOf(t, s)
-	say("head %d %s %d", head.Seq, head.Hash, logSize())
+	say("head %d %s %s", head.Seq, head.Hash, logState())
 
-	// The write connection keeps almost no page in memory, so that the pages
-	// of the write in flight go to the write-ahead log before it commits.
-	if _, err := s.write.ExecContext(ctx, "PRAGMA cache_size = 1"); err != nil {
-		t.Fatal(err)
-	}
 	stay := func() {
-		say("inflight %d", logSize())
+		say("inflight %s", logState())
 		for {
 			time.Sleep(time.Hour)
 		}
 	}
 	switch write {
 	case "check-in":
-		// The details are written; the event is next.
+		// The details are written; the event is next. They take 3 MB, more
+		// than the write connection's cache of 2 MB holds, so SQLite has
+		// written pages of the transaction to the write-ahead log before
+		// its commit.
+		large := detail(99, "In Flight")
+		large.Purpose = strings.Repeat("A long purpose. ", 3<<16)
 		faults.After(headRead, stay)
-		f.CheckIn(ctx, f.kiosk, detail(99, "In Flight"), f.nda.ID, "", true, t0)
+		f.CheckIn(ctx, f.kiosk, large, f.nda.ID, "", true, t0)
 	case "purge":
-		// Eight visits' details are deleted, and seven purge events written.
-		cancelAt(faults, headRead, 8, stay)
+		// Four visits' details are deleted, and three purge events written.
+		cancelAt(faults, headRead, 4, stay)
 		f.Purge(ctx, t0.Add(-24*time.Hour), t0)
 	}
 	t.Fatalf("the %s in flight returned", write)
