@@ -276,3 +276,100 @@ func TestHostsOfASiteAreReadByTheSite(t *testing.T) {
 		t.Errorf("the Hosts of two sites are not read from the index of each site's users:\n%s", plan)
 	}
 }
+
+// A site's people are written only where they changed: the same list writes
+// no row, and a changed list deletes who left, inserts who came and updates
+// who changed, each row once. What is stored is always what a plain reading
+// of the list gives: no person without a name or a key, and of two with the
+// same key the first. Another site's people are not touched.
+func TestSetSitePeopleWritesOnlyWhatChanged(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	ctx := t.Context()
+	written := func() (n int64) {
+		t.Helper()
+		if err := s.write.QueryRowContext(ctx, "SELECT total_changes()").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	stored := func(site string) []string {
+		t.Helper()
+		rows, err := s.read.Query("SELECT person, name, mail, upn, entra FROM site_person WHERE site = ? ORDER BY person", site)
+		list, err := collect(rows, err, func(row scanner) (string, error) {
+			var key, name, mail, upn, entra string
+			err := row.Scan(&key, &name, &mail, &upn, &entra)
+			return strings.Join([]string{key, name, mail, upn, entra}, "|"), err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return list
+	}
+	// reference is what the list gives, read the plainest way.
+	reference := func(people []Person) []string {
+		var list []string
+		seen := map[string]bool{}
+		for _, p := range people {
+			if p.Name == "" || p.Key == "" || seen[p.Key] {
+				continue
+			}
+			seen[p.Key] = true
+			list = append(list, strings.Join([]string{p.Key, p.Name, p.Mail, p.UPN, p.Entra}, "|"))
+		}
+		slices.Sort(list)
+		return list
+	}
+	set := func(step, site string, people []Person, writes int64) {
+		t.Helper()
+		before := written()
+		if err := s.SetSitePeople(ctx, site, people); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := stored(site), reference(people); !slices.Equal(got, want) {
+			t.Errorf("%s: the people of %s are %q, want %q", step, site, got, want)
+		}
+		if n := written() - before; n != writes {
+			t.Errorf("%s: %d rows written, want %d", step, n, writes)
+		}
+	}
+	person := func(n int) Person {
+		name := "Person " + strconv.Itoa(n)
+		return Person{Key: fmt.Sprintf("p%d@example.com", n), Name: name, Mail: fmt.Sprintf("p%d@example.com", n), UPN: fmt.Sprintf("p%d@example.com", n)}
+	}
+	var list []Person
+	for n := range 20 {
+		list = append(list, person(n))
+	}
+	// A person without a name, one without a key, and a second entry for a
+	// key, which the first entry outranks.
+	list = append(list, Person{Key: "nameless@example.com"}, Person{Name: "No Key"}, Person{Key: "p3@example.com", Name: "Second p3"})
+	set("the first list", "NYC", list, 20)
+	set("another site's first list", "STL", list[:5], 5)
+	set("the same list again", "NYC", list, 0)
+	// In the reverse order, the second entry for that key comes first.
+	slices.Reverse(list)
+	set("the same people in another order", "NYC", list, 1)
+
+	// Three leave, two come, one is renamed and one gets an Entra ID object.
+	var changed []Person
+	for _, p := range list {
+		switch p.Key {
+		case "p1@example.com", "p5@example.com", "p9@example.com":
+			continue
+		case "p2@example.com":
+			p.Name = "Renamed"
+		case "p7@example.com":
+			p.Entra = "5f0c7f4e-0000-4000-8000-000000000007"
+		}
+		changed = append(changed, p)
+	}
+	changed = append(changed, person(30), person(31), Person{Key: "p31@example.com", Name: "Later Entry"})
+	set("a changed list", "NYC", changed, 7)
+	set("the changed list again", "NYC", changed, 0)
+	set("a list of other people", "NYC", []Person{person(40), person(41)}, 21)
+	set("an empty list", "NYC", nil, 2)
+	if got, want := stored("STL"), reference(list[len(list)-5:]); !slices.Equal(got, want) {
+		t.Errorf("the people of STL after the changes at NYC: %q, want %q", got, want)
+	}
+}

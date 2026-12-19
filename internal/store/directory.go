@@ -36,15 +36,60 @@ func (p Person) Hint() string {
 // An empty list leaves the site with no such people. A person without a
 // name or a key is skipped, and of two people with the same key the first
 // is kept.
+//
+// Only the rows that differ are written: a person who left is deleted, one
+// who came is inserted, and one whose values changed is updated. Every
+// site is synced every day and its people rarely change, so deleting and
+// inserting them all made each sync's transactions, and the write-ahead log,
+// as large as the groups.
 func (s *Store) SetSitePeople(ctx context.Context, site string, people []Person) error {
+	listed := make(map[string]Person, len(people))
+	for _, p := range people {
+		if _, seen := listed[p.Key]; !seen && p.Name != "" && p.Key != "" {
+			listed[p.Key] = p
+		}
+	}
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM site_person WHERE site = ?", site); err != nil {
+		rows, err := tx.QueryContext(ctx, "SELECT person, name, mail, upn, entra FROM site_person WHERE site = ?", site)
+		stored, err := collect(rows, err, func(row scanner) (p Person, err error) {
+			return p, row.Scan(&p.Key, &p.Name, &p.Mail, &p.UPN, &p.Entra)
+		})
+		if err != nil {
 			return err
 		}
+		var left []string
+		known := make(map[string]bool, len(stored))
+		for _, p := range stored {
+			known[p.Key] = true
+			now, still := listed[p.Key]
+			switch {
+			case !still:
+				left = append(left, p.Key)
+			case now != p:
+				if _, err := tx.ExecContext(ctx, "UPDATE site_person SET name = ?, mail = ?, upn = ?, entra = ? WHERE site = ? AND person = ?",
+					now.Name, now.Mail, now.UPN, now.Entra, site, p.Key); err != nil {
+					return err
+				}
+			}
+		}
+		// A site whose people have all left, as at the first sync of a site
+		// that had only the names of an earlier release, is emptied at once.
+		if len(left) > 0 && len(left) == len(stored) {
+			left = nil
+			if _, err := tx.ExecContext(ctx, "DELETE FROM site_person WHERE site = ?", site); err != nil {
+				return err
+			}
+		}
+		for _, key := range left {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM site_person WHERE site = ? AND person = ?", site, key); err != nil {
+				return err
+			}
+		}
 		for _, p := range people {
-			if p.Name == "" || p.Key == "" {
+			if first, ok := listed[p.Key]; !ok || first != p || known[p.Key] {
 				continue
 			}
+			known[p.Key] = true
 			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO site_person (site, person, name, mail, upn, entra)
 				VALUES (?, ?, ?, ?, ?, ?)`, site, p.Key, p.Name, p.Mail, p.UPN, p.Entra); err != nil {
 				return err
