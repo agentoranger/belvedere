@@ -259,3 +259,37 @@ func TestPurgeFromTheCachedTimeReadsTheCheckInsByTime(t *testing.T) {
 	}
 	check("after ANALYZE")
 }
+
+// The purge opens its write transaction only when a visit is due: not when
+// the oldest kept check-in is exactly the time given, which is not before
+// it, and not when no visit has details. A run whose cached time is that
+// time reads nothing at all.
+func TestPurgeOpensNoTransactionWhenNothingIsDue(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	f := fit(t, s)
+	ctx := t.Context()
+	const day = 24 * time.Hour
+	whole := faults.Count("SELECT MIN(c.at) FROM visitor_detail")
+	from := faults.Count(oldestFrom)
+	runs := faults.Count("SELECT c.visit_id, c.site FROM ")
+	purge := func(step string, before time.Time, want int) {
+		t.Helper()
+		if purged, err := f.Purge(ctx, before, t0); err != nil || purged != want {
+			t.Fatalf("%s: purged %d, error %v, want %d and no error", step, purged, err, want)
+		}
+	}
+	f.checkIn(t, 1, "Guest", t0.Add(-2*day))
+	purge("a run at the time of the oldest check-in", t0.Add(-2*day), 0)
+	purge("the next run at that time", t0.Add(-2*day), 0)
+	if whole() != 1 || from() != 0 || runs() != 0 {
+		t.Errorf("two runs at the time of the oldest check-in read every detail %d times, from the cached time %d times and the due visits %d times, want 1, 0 and 0",
+			whole(), from(), runs())
+	}
+	purge("a run that purges the visit", t0, 1)
+	purge("a run with no details left", t0, 0)
+	purge("the next run with no details left", t0, 0)
+	if runs() != 1 {
+		t.Errorf("the runs read the due visits %d times, want once: only the run that purged", runs())
+	}
+}
