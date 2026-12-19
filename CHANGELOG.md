@@ -4,7 +4,7 @@ What each release changed, for whoever runs a kiosk. The newest release is first
 
 ## Unreleased
 
-**The Web Server page gains post-quantum and FIPS 140-3 modes, and every change to the web server is proven before it is kept.** The update adds no migration. A request saved by this release records a newer format, so a rollback to v0.23.0 leaves the web server's settings and the update schedule as they are until this release is back.
+**The Web Server page gains post-quantum and FIPS 140-3 modes, every change to the web server is proven before it is kept, and the TLS Certificate page gets certificates from Let's Encrypt.** The update adds one migration, which links each of a site's people to their account, and saves a safety copy of the database first; v0.23.0 still opens the database after it. A request saved by this release records a newer format, so a rollback to v0.23.0 leaves the web server's settings and the update schedule as they are until this release is back.
 
 ### Added
 
@@ -20,6 +20,8 @@ What each release changed, for whoever runs a kiosk. The newest release is first
 - **Web server:** A change is validated by Caddy in a staging folder before anything in force changes, the files in force are kept until the change is proven, and a change interrupted halfway is undone by the next run. The root job checks with its own client that the served certificate, chain, groups, TLS versions and suites, port 80 and HTTP/3 are exactly as asked, after each change and every hour.
 - **Alerts:** `certificate_expiring` is raised by the root job, within a minute, once the certificate is within a fifth of its lifetime of its expiry and never more than 30 days before it. It no longer waits for an update run.
 - **Web Server:** Choices that failed or were not confirmed are not tried again when another page is saved. Saving the same choices again retries them.
+- **Expected Guests:** The Host list shows at most 20 people of the selected site that match the Host field, and Find host searches without script. With 50 sites per Host and 100,000 people the page takes 9.7 ms where it took 541. A host written as a listed person who is not at the selected site is refused.
+- **Directory sync:** Each of a site's people is linked to their account, so a person whose Active Directory and Entra ID accounts are linked is listed once among the site's people, in the tablet's suggestions and on the Expected Guests form, and a Host who is also in the site's group is not listed twice. A sync of a site of 1,000 people takes 3.8 ms where it took 1.1.
 - **Notifications and the visitor log:** They wait as long as Microsoft's Retry-After asks, at most 15 minutes, and 5 minutes after a mail server's temporary reply or a throttling answer without a time, instead of trying again every minute. A wait holds back only the delivery that was asked to wait, and saving its settings ends the wait.
 - **Notifications and the visitor log:** Each email, Teams notification and visitor log write has 20 seconds in all, and a token request 15 seconds, so a server that accepts a connection and never answers no longer holds up delivery. An SMTP message has 20 seconds instead of 30.
 
