@@ -305,9 +305,9 @@ func hotPaths() []hotPath {
 			_, err := f.AutoClose(ctx, "NYC", midnight.Add(24*time.Hour), t0.Add(24*time.Hour))
 			return err
 		}},
-		// The purge walks the stored details by design: they are the visits
-		// within the retention period, not the whole record.
-		{name: "the purge", scans: []string{"visitor_detail"}, run: func(ctx context.Context, f scaledStore) error {
+		// The purge reads the check-ins through the check-in index from the
+		// oldest one that still has its details, and scans no table.
+		{name: "the purge", run: func(ctx context.Context, f scaledStore) error {
 			_, err := f.Purge(ctx, t0.Add(-100*24*time.Hour), t0)
 			return err
 		}},
