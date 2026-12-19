@@ -36,6 +36,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -456,21 +457,32 @@ func persistRecord(out string) string {
 	return strings.TrimSuffix(m[1], ".") + " TXT " + m[2]
 }
 
-// quoted matches a quoted string, which in lego's output can be a challenge
-// value or a token.
-var quoted = regexp.MustCompile(`"[^"]{16,}"`)
+// logged matches lego's log line of an error, whose message is one quoted
+// value: time=... level=ERROR msg=... error="...".
+var logged = regexp.MustCompile(`^time=\S+ level=ERROR .*?\berror=("(?:[^"\\]|\\.)*")$`)
 
-// said returns the last line of lego's output that explains its failure,
-// with quoted values removed and its length limited.
+// token matches what in lego's output can be a challenge value, a token, a
+// nonce or a key: a long run of base64 or base64url characters. Names,
+// addresses and words are shorter, or broken by dots and spaces.
+var token = regexp.MustCompile(`[A-Za-z0-9+/_=-]{32,}`)
+
+// said returns the last line of lego's output, which explains its failure:
+// for an error lego logged, its message. Tokens are masked and the length
+// limited, so that the page shows why and nothing that could be used.
 func said(out string, err error) string {
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	line := strings.TrimSpace(lines[len(lines)-1])
 	if line == "" {
 		return err.Error()
 	}
-	line = quoted.ReplaceAllString(line, `"…"`)
-	if len(line) > 300 {
-		line = line[:300]
+	if m := logged.FindStringSubmatch(line); m != nil {
+		if message, err := strconv.Unquote(m[1]); err == nil {
+			line = strings.Join(strings.Fields(message), " ")
+		}
+	}
+	line = token.ReplaceAllString(line, "…")
+	if runes := []rune(line); len(runes) > 300 {
+		line = string(runes[:300])
 	}
 	return line
 }

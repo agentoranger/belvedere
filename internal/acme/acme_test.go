@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/agentoranger/belvedere/internal/dnsq"
 	"github.com/agentoranger/belvedere/internal/system"
@@ -305,12 +306,25 @@ func TestRunReportsWhatLegoSaid(t *testing.T) {
 	if r.Issued || r.Record != "" {
 		t.Error("a failed run issued, or asks for a record")
 	}
-	// Silence gives the program's own error, and a long line is cut.
-	if got := said("", errors.New("signal: killed")); got != "signal: killed" {
-		t.Errorf("said %q", got)
+	// An error lego logged is its message, unquoted, with what could be a
+	// challenge value or a key masked and the names and words kept.
+	for line, want := range map[string]string{
+		`time=2026-12-19T17:08:13.769-05:00 level=ERROR msg=Error error="one or more domains had a problem:\n[kiosk.example.net] ` +
+			`acme: error: 403 :: urn:ietf:params:acme:error:unauthorized :: Incorrect TXT record \"Q2hhbGxlbmdlVmFsdWVPZkZvcnR5VGhyZWVDaGFyYWN0ZXJz\" ` +
+			`found at _acme-challenge.kiosk.example.net"`: `one or more domains had a problem: [kiosk.example.net] acme: error: 403 :: ` +
+			`urn:ietf:params:acme:error:unauthorized :: Incorrect TXT record "…" found at _acme-challenge.kiosk.example.net`,
+		`time=x level=ERROR msg=Error error="dnsupdate: failed to insert: DNS update failed: server replied: NOTAUTH"`: "dnsupdate: failed to insert: DNS update failed: server replied: NOTAUTH",
+		`time=x level=ERROR msg=Error error="cut \"`:            `time=x level=ERROR msg=Error error="cut \"`,
+		"key c2VjcmV0c2VjcmV0c2VjcmV0c2VjcmV0c2VjcmV0+/== left": "key … left",
+		"": "signal: killed",
+	} {
+		if got := said(line, errors.New("signal: killed")); got != want {
+			t.Errorf("said %q\nfrom %q\nwant %q", got, line, want)
+		}
 	}
-	if got := said(strings.Repeat("x", 400), errors.New("exit status 1")); len(got) != 300 {
-		t.Errorf("a long line is %d bytes", len(got))
+	// A long line is cut at 300 characters, not inside one.
+	if got := said(strings.Repeat("é. ", 200), errors.New("exit status 1")); len([]rune(got)) != 300 || !utf8.ValidString(got) {
+		t.Errorf("a long line is %d characters", len([]rune(got)))
 	}
 	if !retryAfter("no limit here").IsZero() {
 		t.Error("a retry time without one in the output")
