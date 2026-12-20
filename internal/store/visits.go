@@ -775,18 +775,20 @@ func (s *Store) Visit(ctx context.Context, id string) (Visit, error) {
 }
 
 // Change is an event that created a visit, changed its state, or purged it.
+// Purge marks the last.
 type Change struct {
 	Seq     int64
 	VisitID string
+	Purge   bool
 }
 
 // Changes lists at most most changes after position after, in record
 // order.
 func (s *Store) Changes(ctx context.Context, after int64, most int) ([]Change, error) {
-	rows, err := s.read.QueryContext(ctx, `SELECT seq, visit_id FROM event
+	rows, err := s.read.QueryContext(ctx, `SELECT seq, visit_id, type = 'purge' FROM event
 		WHERE seq > ? AND visit_id IS NOT NULL AND (type IN `+stands+` OR type = 'purge') ORDER BY seq LIMIT ?`, after, most)
 	return collect(rows, err, func(row scanner) (c Change, err error) {
-		err = row.Scan(&c.Seq, &c.VisitID)
+		err = row.Scan(&c.Seq, &c.VisitID, &c.Purge)
 		return c, err
 	})
 }

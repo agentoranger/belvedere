@@ -316,7 +316,7 @@ rounds:
 					return errors.Join(err, place.Keep(ctx, seq))
 				}
 				if err == nil {
-					write := func(ctx context.Context) error { return s.list(ctx, to.Found, v) }
+					write := func(ctx context.Context) error { return s.list(ctx, to.Found, v, !c.Purge) }
 					if err := s.gate.Deliver(ctx, write); err != nil {
 						// A cancelled run says nothing about SharePoint.
 						var kept error
@@ -341,7 +341,10 @@ rounds:
 }
 
 // list creates a visit's item, or updates it to the visit's current state.
-func (s *Service) list(ctx context.Context, to m365.List, v store.Visit) error {
+// A visit whose details are purged gets a new item only if it changed while
+// the list was followed (changed): one whose purge alone is followed began
+// and ended before, and is owed nothing.
+func (s *Service) list(ctx context.Context, to m365.List, v store.Visit, changed bool) error {
 	item, err := s.m365.ListItem(ctx, to, v.ID)
 	if err != nil {
 		return err
@@ -354,21 +357,24 @@ func (s *Service) list(ctx context.Context, to m365.List, v store.Visit) error {
 		// The item keeps the details it was created with.
 		return s.m365.SetListItem(ctx, to, item, stands)
 	}
-	// A visit purged before it had an item has nothing to write.
-	if v.Purged {
+	if v.Purged && !changed {
 		return nil
 	}
 	stands[colTitle] = v.ID
 	stands[colSite] = v.Site
 	stands[colIn] = stamp(v.CheckedIn)
-	stands[colName] = v.Detail.Name
-	stands[colCompany] = v.Detail.Company
-	stands[colEmail] = v.Detail.Email
-	stands[colHost] = v.Detail.Host
-	stands[colPurpose] = oneLine(v.Detail.Purpose)
-	stands[colUS] = v.Detail.USPerson
 	stands[colNDA] = v.NDAVersion
 	stands[colKiosk] = v.KioskID
+	// Purged while SharePoint was behind, as in an outage longer than the
+	// retention period: the item has what the record still holds.
+	if !v.Purged {
+		stands[colName] = v.Detail.Name
+		stands[colCompany] = v.Detail.Company
+		stands[colEmail] = v.Detail.Email
+		stands[colHost] = v.Detail.Host
+		stands[colPurpose] = oneLine(v.Detail.Purpose)
+		stands[colUS] = v.Detail.USPerson
+	}
 	// A new item omits a column it has no value for.
 	if stands[colEnded] == nil {
 		delete(stands, colEnded)

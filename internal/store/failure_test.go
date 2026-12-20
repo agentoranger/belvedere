@@ -55,7 +55,7 @@ func TestChangesFailsOnARowItCannotRead(t *testing.T) {
 	s, faults := breakable(t)
 	f := fit(t, s)
 	f.checkIn(t, 1, "Jane Doe", t0)
-	faults.Spoil("SELECT seq, visit_id FROM event")
+	faults.Spoil("SELECT seq, visit_id, type = 'purge' FROM event")
 	changes, err := f.Changes(t.Context(), 0, 10)
 	if err == nil || len(changes) != 0 {
 		t.Errorf("Changes over a row that cannot be read: %+v, error %v, want no change and an error", changes, err)
@@ -558,7 +558,7 @@ func TestFaultStaysPlantedForAStatementOfTheWrongKind(t *testing.T) {
 	r := &silent{TB: t}
 	s, faults := storetest.OpenFaulty(r, filepath.Join(t.TempDir(), "visitor.db"), OpenWith)
 	ctx := t.Context()
-	const executed, queried = "DELETE FROM expected_guest WHERE site = ? AND day < ?", "SELECT seq, visit_id FROM event"
+	const executed, queried = "DELETE FROM expected_guest WHERE site = ? AND day < ?", "SELECT seq, visit_id, type = 'purge' FROM event"
 	faults.Spoil(executed)
 	faults.After(executed, func() { t.Error("the statement that is executed was followed like a query") })
 	faults.FailCount(queried, errBroken)

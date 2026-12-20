@@ -445,6 +445,54 @@ func TestSharePointFailureBlocksLaterWrites(t *testing.T) {
 	}
 }
 
+// An outage longer than the retention period: the details of a waiting
+// visit are purged before SharePoint takes it, and its item has what the
+// record still holds. A visit that ended before the list was turned on is
+// owed nothing for its purge.
+func TestVisitPurgedWhileWaitingStillGetsAnItem(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := listed(t, true)
+	f.checkIn(1, "Early Bird")
+	f.now = f.now.Add(6 * time.Hour)
+	if closed, err := f.store.AutoClose(ctx, "NYC", f.now, f.now); err != nil || closed != 1 {
+		t.Fatalf("AutoClose closed %d visits, error %v; want 1", closed, err)
+	}
+	f.on()
+	f.provider.Down = true
+	f.checkIn(2, "Grace Hopper")
+	in := f.now
+	f.follow()
+	f.follow()
+	if !f.failing {
+		t.Fatal("SharePoint was unavailable in two runs, and the alert is not raised")
+	}
+	if purged, err := f.store.Purge(ctx, f.now, f.now); err != nil || purged != 2 {
+		t.Fatalf("Purge purged %d visits, error %v; want 2", purged, err)
+	}
+	f.provider.Down = false
+	f.follow()
+	if early := f.item(1); early != nil {
+		t.Errorf("the item of the visit that ended before the visitor log was turned on: %+v, want none", early)
+	}
+	want := map[string]any{
+		"Title": storetest.VisitID(2), "VisitSite": "NYC", "CheckedIn": in.Format(time.RFC3339), "NDAVersion": float64(f.nda.ID),
+		"VisitState": "open", "KioskID": float64(f.kiosk.ID), "DetailsPurged": true,
+	}
+	got := f.item(2)
+	for name, value := range want {
+		if got[name] != value {
+			t.Errorf("the purged visit's column %s is %v, want %v", name, got[name], value)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("the purged visit's item: %+v, want only the columns the record still holds", got)
+	}
+	if f.failing || !strings.Contains(f.logs.String(), "is accepting visits for the visitor log again") {
+		t.Errorf("after SharePoint took the purged visit: failing %v, log %s; want no alert and the recovery logged", f.failing, f.logs)
+	}
+}
+
 // Nor is anything logged. A run the shutdown interrupts is no failure.
 func TestSingleUnavailableRunRaisesNoAlert(t *testing.T) {
 	t.Parallel()
