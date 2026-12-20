@@ -335,17 +335,18 @@ if [ -z "$check" ] && [ -f "$state/pending" ]; then
   rm -f "$state/pending"
 fi
 
-# A check only simulates the upgrade; the daily start upgrades nothing. A
-# replaced Caddy binary is detected from its metadata: reading its 60 MB
-# twice would add two thirds of a second to every run.
+# A check only simulates the upgrade; the daily start upgrades nothing.
 if [ -n "$mode" ]; then
   begin "$([ -n "$check" ] && echo 'Checking for package upgrades' || echo 'Upgrading system packages')"
-  caddy_was=$(stat -c '%i %s %Y' /usr/sbin/caddy)
   apk update --quiet
   apk upgrade --available ${check:+--simulate}
-  if [ "$(stat -c '%i %s %Y' /usr/sbin/caddy)" != "$caddy_was" ]; then
-    # Restart now: if a later step stopped the run, the old binary would
-    # keep serving and the next run would find nothing to do.
+  # Caddy runs the program it started with until it restarts, and the kernel
+  # names that program's file deleted once an upgrade replaced it: by this
+  # run, or by one that failed after replacing it, which a comparison within
+  # one run would miss. Restart now: if a later step stopped the run, the old
+  # program would keep serving.
+  if [ -z "$check" ] && caddy_pid=$(pidof -s caddy) && caddy_exe=$(readlink "/proc/$caddy_pid/exe") &&
+    [ "$caddy_exe" != /usr/sbin/caddy ]; then
     if rc-service caddy restart 9>&-; then
       note 'Web server upgraded and restarted.'
     else

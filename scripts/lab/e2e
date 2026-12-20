@@ -715,11 +715,19 @@ story_bare() {
     fail 'the bare kiosk is not configured to update from the repository it was cloned from'
   in_kiosk 'test ! -e /etc/visitor/deploy_key' || fail 'the bare kiosk has a deploy key, and none was provided'
   # Damage the copy as a cut-short run could; the run must remake it and
-  # find nothing newer.
+  # find nothing newer. Caddy's program is replaced as by an upgrade in an
+  # earlier run that then failed: this run must restart Caddy.
   in_kiosk 'rm /var/lib/visitor-update/repo.git/HEAD'
+  was=$(in_kiosk 'pidof caddy')
+  in_kiosk 'cp -p /usr/sbin/caddy /usr/sbin/caddy.new && mv /usr/sbin/caddy.new /usr/sbin/caddy'
   in_kiosk '/etc/periodic/daily/visitor-update --now && grep -q "No newer release" /var/lib/visitor-update/status' ||
     fail "the bare kiosk's update run failed with a damaged copy of the repository, or its status is not 'No newer release'"
   in_kiosk 'test -f /var/lib/visitor-update/repo.git/HEAD' || fail 'the update run did not make the damaged copy of the repository again'
+  [ "$(in_kiosk 'pidof caddy')" != "$was" ] ||
+    fail 'the update run did not restart Caddy, whose program an earlier upgrade had replaced'
+  # shellcheck disable=SC2016
+  in_kiosk 'test "$(readlink "/proc/$(pidof caddy)/exe")" = /usr/sbin/caddy' ||
+    fail 'Caddy does not run the program on disk after the update run'
   in_kiosk 'curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz' | grep -q '"alerts":\["default_password"\]' ||
     fail "the bare kiosk's health check does not report exactly the alert default_password"
   lab_ssh "$builder" "curl --fail --silent --insecure --max-time 5 https://$kiosk/admin/login" | grep -q 'action="/admin/login"' ||

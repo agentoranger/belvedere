@@ -1168,7 +1168,7 @@ func TestScriptsNameRootJobPaths(t *testing.T) {
 			"state=" + p.Answers + "\n",
 			"[ -f " + p.Repository + " ]",
 			"[ -f " + filepath.Join(p.Web, hostFile) + " ]",
-			"stat -c '%i %s %Y' " + p.Caddy + ")",
+			"[ \"$caddy_exe\" != " + p.Caddy + " ]",
 			"echo '*\t*\t*\t*\t*\t/usr/local/bin/visitor system'\n",
 		},
 		"../../deploy/provision/provision.sh": {
