@@ -19,6 +19,7 @@ const IDLE = {
 };
 const POLL = 30_000; // interval between polls of /healthz
 const TRY_AGAIN = 'The request could not be completed. Please try again.';
+const UNCONFIRMED = 'Please open Check out. If the name is listed, the guest is still checked in.';
 const UNDO = 5_000; // how long the Done screen offers Undo
 const PATIENCE = 10_000; // request timeout
 const STALE = 3_600_000; // page age after which the page reloads itself
@@ -332,9 +333,12 @@ undo.addEventListener('click', async () => {
   undo.hidden = true;
   const result = await call('POST', `/api/visits/${checkedOut}/checkout/undo`);
   if (current !== 'done') return;
-  $('#done-title').textContent = result.ok ? 'Check-out undone.' : 'Unable to undo the check-out.';
-  $('#done-text').textContent = result.ok
-    ? 'No guest was checked out.' : 'The guest remains checked out.';
+  // No response leaves the outcome unknown: the server may have undone it.
+  const [title, text] = result.ok ? ['Check-out undone.', 'No guest was checked out.']
+    : result.status ? ['Unable to undo the check-out.', 'The guest remains checked out.']
+      : ['The undo could not be confirmed.', UNCONFIRMED];
+  $('#done-title').textContent = title;
+  $('#done-text').textContent = text;
   arm();
 });
 

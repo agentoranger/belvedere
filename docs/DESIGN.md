@@ -164,7 +164,7 @@ Tapping I agree is the acceptance. The check-in event records the NDA version, t
 Check-out takes two taps and under five seconds.
 
 - The list shows the site's open visits for today, most recent first, by first name and last initial. Over 12 visits, a search box filters the list. It never shows a company, a host or a full last name. Anyone in the lobby can check out any visit open today.
-- Tapping a name checks the visit out at once. Done offers Undo for 5 seconds; the server accepts the undo only from the same kiosk within 15 seconds, as a `check_out_undone` event.
+- Tapping a name checks the visit out at once. Done offers Undo for 5 seconds; the server accepts the undo only from the same kiosk within 15 seconds, as a `check_out_undone` event. An undo that gets no response is displayed as unconfirmed, with where to look, never as failed.
 - A Host or an Administrator can close an open visit from the staff pages, as a `staff_check_out` event that records who did it.
 - The service closes a visit with an `auto_close` event if it is still open at midnight in its site's time zone, or when its site is removed. Neither close is ever shown as a guest's check-out.
 

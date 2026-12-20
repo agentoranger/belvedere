@@ -103,6 +103,7 @@ func TestKioskPageInABrowser(t *testing.T) {
 		"a visit":                 visitScene,
 		"a new agreement":         agreementScene,
 		"expected guests":         expectedScene,
+		"an undo with no answer":  undoScene,
 		"the page reloads itself": reloadScene,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -348,6 +349,42 @@ func agreementScene(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.Wait("the page to load the sixth NDA text", `document.body.dataset.nda === '6'`, 10*time.Second)
+	f.intact()
+}
+
+// An Undo whose answer never arrives, as when the tablet loses its network:
+// the service undid the check-out, and the page, which cannot know, must not
+// say that the guest remains checked out.
+func undoScene(t *testing.T) {
+	f := setup(t)
+	b := tablet(t, f, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/checkout/undo") {
+			f.handler.ServeHTTP(httptest.NewRecorder(), r)
+			panic(http.ErrAbortHandler) // closes the connection with no response
+		}
+		f.handler.ServeHTTP(w, r)
+	}))
+	f.checkIn(1, "Jane Doe")
+	b.Click(`[data-go=checkout]`)
+	b.screen("checkout")
+	b.Wait("one name in the check-out list", `document.querySelectorAll('#checkout .names button').length === 1`, 3*time.Second)
+	b.Click("#checkout .names button")
+	b.screen("done")
+	b.Click("#undo")
+	b.Wait("the Done screen to show the result of the undo", `document.querySelector('#done-title').textContent !== 'Goodbye, Jane.'`, 5*time.Second)
+	const unconfirmed = "The undo could not be confirmed.|Please open Check out. If the name is listed, the guest is still checked in."
+	if shown := b.Text("#done-title") + "|" + b.Text("#done-text"); shown != unconfirmed {
+		t.Errorf("after an undo that got no response the Done screen shows %q, want %q", shown, unconfirmed)
+	}
+	visits, err := f.store.Visits(t.Context(), store.Filter{})
+	if err != nil || len(visits) != 1 || visits[0].State != store.StateOpen {
+		t.Fatalf("stored visits after the undo whose answer was lost: %+v, error %v; want the one visit, open", visits, err)
+	}
+	// The list the page points to shows the name again.
+	b.home()
+	b.Click(`[data-go=checkout]`)
+	b.screen("checkout")
+	b.Wait("the name back in the check-out list", `document.querySelector('#checkout .names button')?.textContent === 'Jane D.'`, 3*time.Second)
 	f.intact()
 }
 
