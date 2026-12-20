@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -168,6 +169,31 @@ func TestCapabilitiesLimitTheChoices(t *testing.T) {
 	b.save(web)
 	if ran := b.run(noon.Add(2 * time.Minute)); ran != "" || !strings.Contains(b.desk.Status().Problem, "FIPS mode is unavailable: the installed Caddy v2.11.9 was built with go1.27.4 and Go's development cryptographic module") {
 		t.Errorf("FIPS mode on a stock Caddy ran %q and reported %q, want no program and the prerequisite", ran, b.desk.Status().Problem)
+	}
+}
+
+// A state written before capabilities were recorded names the program's file
+// with no capabilities: the inventory still runs, or FIPS mode would wait
+// for a Caddy upgrade that may not come for months.
+func TestStateWithoutCapabilitiesIsInventoried(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.run(noon)
+	file := filepath.Join(b.paths.Web, stateFile)
+	text, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var older map[string]any
+	if err := json.Unmarshal(text, &older); err != nil || older["capabilities"] == nil || older["caddy_file"] == nil {
+		t.Fatalf("the state after an inventory: %s, error %v; want capabilities and the program's file", text, err)
+	}
+	delete(older, "capabilities")
+	text, _ = json.Marshal(older)
+	b.write(file, string(text))
+	b.run(noon.Add(time.Minute))
+	if caps := b.desk.Status().Web.Capabilities; !caps.Known() || caps.Go != "go1.27.4" {
+		t.Errorf("capabilities after a state that named the program without them: %+v, want them read again", caps)
 	}
 }
 

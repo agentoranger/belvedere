@@ -18,13 +18,15 @@ const probeFile = "probe.Caddyfile"
 // Only a package upgrade, which replaces the program, changes them, so the
 // program is asked only when its file changed. An answer that did not come
 // is asked for again in the next run; until then nothing beyond Caddy
-// 2.11's capabilities is assumed.
+// 2.11's capabilities is assumed. A state from a release that recorded the
+// file without capabilities is asked too, or FIPS mode would wait for the
+// next Caddy upgrade.
 func (st *state) inventory(ctx context.Context, p Paths, tools toolset) {
 	file := ""
 	if info, err := os.Stat(p.Caddy); err == nil {
 		file = fmt.Sprintf("%d %d", info.Size(), info.ModTime().UnixNano())
 	}
-	if file == st.CaddyFile {
+	if file == st.CaddyFile && (file == "" || st.Capabilities.Known()) {
 		return
 	}
 	st.Caddy, st.CaddyFile, st.Capabilities = "", "", system.Capabilities{}
