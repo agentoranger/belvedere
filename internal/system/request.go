@@ -312,16 +312,30 @@ func (u Updates) Due(now time.Time, started string) bool {
 	return u.Automatic && slices.Contains(u.Days, dayOf(now)) && now.Hour() >= u.Hour && started != now.Format(time.DateOnly)
 }
 
-// Next returns the time of the next scheduled run, or false if the schedule
-// never starts one.
-func (u Updates) Next(now time.Time) (time.Time, bool) {
+// Unstarted is the started of Due before the root job's first run, which
+// takes a day whose hour has passed as started, so that an installation does
+// not update in the minute the root job first runs on it.
+func (u Updates) Unstarted(now time.Time) string {
+	if now.Hour() >= u.Hour {
+		return now.Format(time.DateOnly)
+	}
+	return ""
+}
+
+// Next returns when the schedule next starts a run, by the rule of Due and
+// with the same started: the next minute if one is due now, since the root
+// job starts it then. It returns false if the schedule never starts one.
+func (u Updates) Next(now time.Time, started string) (time.Time, bool) {
+	if u.Due(now, started) {
+		return now.Truncate(time.Minute).Add(time.Minute), true
+	}
 	if !u.Automatic {
 		return time.Time{}, false
 	}
 	for ahead := range 8 {
 		day := now.AddDate(0, 0, ahead)
 		at := time.Date(day.Year(), day.Month(), day.Day(), u.Hour, 0, 0, 0, now.Location())
-		if at.After(now) && slices.Contains(u.Days, dayOf(at)) {
+		if at.After(now) && slices.Contains(u.Days, dayOf(at)) && at.Format(time.DateOnly) != started {
 			return at, true
 		}
 	}
@@ -374,8 +388,12 @@ type Status struct {
 	// Zone is the container's time zone, in which the schedule is read.
 	Zone string `json:"zone,omitempty"`
 	// Started is when the root job last started an update run or an update
-	// check.
+	// check, and Updated when it last started an update run.
 	Started time.Time `json:"started,omitzero"`
+	Updated time.Time `json:"updated,omitzero"`
+	// Scheduled is the date of the last scheduled start, which the next
+	// scheduled start depends on (Updates.Next).
+	Scheduled string `json:"scheduled,omitempty"`
 	// Repository is the web address of the repository the update run
 	// follows, if it is on GitHub, where a release's changelog can be found.
 	Repository string `json:"repository,omitempty"`

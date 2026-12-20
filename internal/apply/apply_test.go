@@ -611,11 +611,12 @@ func TestUpdateRunStartsOnScheduleAndOnRequest(t *testing.T) {
 	// An update check is requested the same way and started once. When a
 	// check and a run are both requested, the run handles both.
 	later := night.AddDate(0, 0, 1).Add(time.Hour)
+	updated := b.desk.Status().Updated
 	if err := b.desk.CheckNow(); err != nil {
 		t.Fatal(err)
 	}
-	if ran := b.run(later); ran != "started visitor-update --check" || !b.desk.Status().Started.Equal(later) {
-		t.Errorf("the run after an update check request ran %q; want \"started visitor-update --check\" and the time of the start in the status", ran)
+	if ran := b.run(later); ran != "started visitor-update --check" || !b.desk.Status().Started.Equal(later) || !b.desk.Status().Updated.Equal(updated) || updated.IsZero() {
+		t.Errorf("the run after an update check request ran %q, status %+v; want \"started visitor-update --check\", the time of the start in the status, and the last update still %v", ran, b.desk.Status(), updated)
 	}
 	if ran := b.run(later.Add(time.Minute)); ran != "" {
 		t.Errorf("the run one minute after the update check ran %q, want no program", ran)

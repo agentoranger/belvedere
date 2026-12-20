@@ -162,6 +162,8 @@ func TestUpdateScheduleDueNextAndClean(t *testing.T) {
 	nightly := Defaults().Updates
 	weekend := Updates{Automatic: true, Hour: 23, Days: []string{"sat", "sun"}}
 	off := Updates{Hour: 2, Days: []string{"mon"}}
+	afternoon := nightly
+	afternoon.Hour = 14
 	tests := []struct {
 		name    string
 		updates Updates
@@ -171,11 +173,13 @@ func TestUpdateScheduleDueNextAndClean(t *testing.T) {
 		next    string
 	}{
 		{"nightly schedule, before the start time", nightly, at(10, 1, 59), "2026-12-09", false, "2026-12-10 02:00"},
-		{"nightly schedule, at the start time", nightly, at(10, 2, 0), "2026-12-09", true, "2026-12-11 02:00"},
+		{"nightly schedule, at the start time", nightly, at(10, 2, 0), "2026-12-09", true, "2026-12-10 02:01"},
 		{"nightly schedule, later that day, already started", nightly, at(10, 15, 0), "2026-12-10", false, "2026-12-11 02:00"},
-		{"nightly schedule, later that day, after a missed start", nightly, at(10, 15, 0), "2026-12-09", true, "2026-12-11 02:00"},
+		{"nightly schedule, later that day, after a missed start", nightly, at(10, 15, 0), "2026-12-09", true, "2026-12-10 15:01"},
+		{"nightly schedule turned on later that day", nightly, at(10, 10, 30), "", true, "2026-12-10 10:31"},
+		{"start time moved later on a day already started", afternoon, at(10, 10, 0), "2026-12-10", false, "2026-12-11 14:00"},
 		{"weekend schedule, on a weekday", weekend, at(10, 23, 30), "", false, "2026-12-12 23:00"},
-		{"weekend schedule, Saturday at the start time", weekend, at(12, 23, 0), "2026-12-06", true, "2026-12-13 23:00"},
+		{"weekend schedule, Saturday at the start time", weekend, at(12, 23, 0), "2026-12-06", true, "2026-12-12 23:01"},
 		{"weekend schedule, Sunday before the start time", weekend, at(13, 9, 0), "2026-12-12", false, "2026-12-13 23:00"},
 		{"automatic updates off", off, at(14, 3, 0), "", false, ""},
 	}
@@ -183,7 +187,7 @@ func TestUpdateScheduleDueNextAndClean(t *testing.T) {
 		if got := test.updates.Due(test.now, test.started); got != test.due {
 			t.Errorf("%s: Due returned %v, want %v", test.name, got, test.due)
 		}
-		next, ok := test.updates.Next(test.now)
+		next, ok := test.updates.Next(test.now, test.started)
 		if got := next.Format("2006-01-02 15:04"); ok != (test.next != "") || ok && got != test.next {
 			t.Errorf("%s: Next returned %s, ok %v; want %q with ok true, or ok false where no next run is expected", test.name, got, ok, test.next)
 		}

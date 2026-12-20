@@ -578,11 +578,15 @@ func (h *Handler) updatesData(state system.State, updates system.Updates) update
 	if updates.Delay > 0 {
 		page.Later = minutesWords(updates.Delay)
 	}
-	if next, ok := updates.Next(h.now().In(zone)); ok {
+	now, started := h.now().In(zone), status.Scheduled
+	if status.At.IsZero() {
+		started = updates.Unstarted(now)
+	}
+	if next, ok := updates.Next(now, started); ok {
 		page.Next = next.Format("Mon, Jan 2, 3:04 PM MST")
 	}
-	if !status.Started.IsZero() {
-		page.Started = status.Started.In(zone).Format(timeLayout)
+	if !status.Updated.IsZero() {
+		page.Started = status.Updated.In(zone).Format(timeLayout)
 	}
 	progress := h.system.Progress(state, h.now())
 	page.Output, page.Busy, page.Starting = progress.Output, progress.Busy, progress.Starting

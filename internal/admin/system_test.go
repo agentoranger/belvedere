@@ -33,7 +33,8 @@ import (
 // request, and the certificate the web server serves.
 func (f *fixture) rootAnswers(problem string, served *certs.Bundle) {
 	f.t.Helper()
-	status := system.Status{Serial: f.system.Request().Serial, At: f.now, Problem: problem, Caddy: "v2.11.9", Zone: "America/New_York", Repository: "https://github.com/example/visitor-kiosk"}
+	status := system.Status{Serial: f.system.Request().Serial, At: f.now, Problem: problem, Caddy: "v2.11.9", Zone: "America/New_York", Repository: "https://github.com/example/visitor-kiosk",
+		Scheduled: f.now.Format(time.DateOnly)}
 	text, err := json.Marshal(status)
 	if err != nil {
 		f.t.Fatal(err)
@@ -55,6 +56,10 @@ func (f *fixture) rootAnswers(problem string, served *certs.Bundle) {
 func (f *fixture) rootStatus(status system.Status) {
 	f.t.Helper()
 	status.Serial, status.At = f.system.Request().Serial, f.now
+	// As after this morning's scheduled start, unless the test names another.
+	if status.Scheduled == "" {
+		status.Scheduled = f.now.Format(time.DateOnly)
+	}
 	text, err := json.Marshal(status)
 	if err != nil {
 		f.t.Fatal(err)
@@ -547,12 +552,21 @@ func TestUpdatesPageShowsContainerTimeZoneAndLastStart(t *testing.T) {
 	}
 
 	// The container is in another zone, where the clock reads 11:00 AM.
-	f.rootStatus(system.Status{Zone: "America/Chicago", Started: f.now.Add(-time.Hour), Repository: "https://github.com/example/visitor-kiosk"})
+	// A check a minute ago is not an update.
+	f.rootStatus(system.Status{Zone: "America/Chicago", Updated: f.now.Add(-time.Hour), Started: f.now.Add(-time.Minute), Repository: "https://github.com/example/visitor-kiosk"})
 	body = page()
 	for _, want := range []string{"Start time (America/Chicago)", "<dd>Fri, Dec 11, 2:00 AM CST</dd>", "<dt>Last update started</dt><dd>Dec 10, 2026, 10:00:00 AM CST</dd>",
 		`<a href="https://github.com/example/visitor-kiosk/releases/tag/v1.2.3" rel="noreferrer">v1.2.3 changelog on GitHub</a>`} {
 		if !strings.Contains(body, want) {
-			t.Errorf("with the container in America/Chicago and a run started an hour ago, the page lacks %q", want)
+			t.Errorf("with the container in America/Chicago, a run started an hour ago and a check a minute ago, the page lacks %q", want)
+		}
+	}
+	// The next run is the root job's: today's, past its hour and not yet
+	// started, begins in the next minute; once started, tomorrow's.
+	for scheduled, want := range map[string]string{"2026-12-09": "<dd>Thu, Dec 10, 11:01 AM CST</dd>", "2026-12-10": "<dd>Fri, Dec 11, 2:00 AM CST</dd>"} {
+		f.rootStatus(system.Status{At: f.now, Zone: "America/Chicago", Scheduled: scheduled})
+		if body := page(); !strings.Contains(body, want) {
+			t.Errorf("with the last scheduled start on %s, the page lacks %q", scheduled, want)
 		}
 	}
 

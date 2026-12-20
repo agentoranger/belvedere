@@ -153,8 +153,10 @@ type state struct {
 	Check     int64 `json:"check"`
 	// Scheduled is the date of the last scheduled start.
 	Scheduled string `json:"scheduled"`
-	// Started is when an update run or an update check was last started.
+	// Started is when an update run or an update check was last started,
+	// and Updated when an update run was.
 	Started time.Time `json:"started,omitzero"`
+	Updated time.Time `json:"updated,omitzero"`
 	// Problem and Serial are the last result for the web server. It remains
 	// in effect until another change is requested.
 	Problem string `json:"problem,omitempty"`
@@ -346,6 +348,11 @@ func remembered(p Paths) (st *state, first bool) {
 	if text, err := os.ReadFile(filepath.Join(p.Web, stateFile)); err == nil {
 		first = json.Unmarshal(text, st) != nil
 	}
+	// A state from before Updated was kept knows only the last start of
+	// either kind, which the page showed until then.
+	if st.Updated.IsZero() {
+		st.Updated = st.Started
+	}
 	return st, first
 }
 
@@ -437,18 +444,13 @@ func (st *state) updateRun(p Paths, tools toolset, request system.Request, first
 	today := now.Format(time.DateOnly)
 	switch {
 	case first:
-		// The first run does not start a scheduled run for a day whose hour
-		// has already passed, so an installation does not update in the
-		// minute this code first runs on it.
-		if now.Hour() >= request.Updates.Hour {
-			st.Scheduled = today
-		}
+		st.Scheduled = request.Updates.Unstarted(now)
 		st.UpdateNow, st.Check = request.UpdateNow, request.Check
 	case request.UpdateNow > st.UpdateNow:
 		// An update run checks for a newer release itself, so it also
 		// satisfies a pending check request.
 		if unstarted = tools.Start(p.Update, "--now"); unstarted == nil {
-			st.UpdateNow, st.Check, st.Started = request.UpdateNow, request.Check, now
+			st.UpdateNow, st.Check, st.Started, st.Updated = request.UpdateNow, request.Check, now, now
 		}
 	case request.Check > st.Check:
 		if unstarted = tools.Start(p.Update, "--check"); unstarted == nil {
@@ -456,7 +458,7 @@ func (st *state) updateRun(p Paths, tools toolset, request system.Request, first
 		}
 	case request.Updates.Due(now, st.Scheduled):
 		if unstarted = tools.Start(p.Update, "--scheduled", strconv.Itoa(request.Updates.Delay)); unstarted == nil {
-			st.Scheduled, st.Started = today, now
+			st.Scheduled, st.Started, st.Updated = today, now, now
 		}
 	}
 	return unstarted
@@ -464,7 +466,7 @@ func (st *state) updateRun(p Paths, tools toolset, request system.Request, first
 
 // answer writes this run's status for the pages.
 func (st *state) answer(p Paths, request system.Request, unstarted error, now time.Time) error {
-	status := system.Status{Serial: request.Serial, At: now, Problem: st.Problem, Zone: zoneName(), Started: st.Started, Repository: repository(p.Repository), Caddy: st.Caddy,
+	status := system.Status{Serial: request.Serial, At: now, Problem: st.Problem, Zone: zoneName(), Started: st.Started, Updated: st.Updated, Scheduled: st.Scheduled, Repository: repository(p.Repository), Caddy: st.Caddy,
 		Web: system.WebState{Capabilities: st.Capabilities, Active: st.Active, Pending: st.Pending, Verified: st.Verified}, ACME: st.ACME.ACMEState}
 	if leaf := first(chainOf(p)); leaf != nil {
 		status.Web.Expiring = certs.Due(leaf, now)
