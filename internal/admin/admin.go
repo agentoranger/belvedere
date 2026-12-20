@@ -644,7 +644,7 @@ var readers sync.Map
 // a browser without scripts, it is the first site's.
 func (h *Handler) viewer(r *http.Request) *time.Location {
 	c, err := r.Cookie(zoneCookie)
-	if err != nil || c.Value == "" || len(c.Value) > 64 || c.Value == "Local" {
+	if err != nil || c.Value == "" || c.Value == "Local" {
 		return h.settings.Get().Zone()
 	}
 	if zone, ok := readers.Load(c.Value); ok {

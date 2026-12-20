@@ -872,18 +872,27 @@ func TestTimesAreInTheReadersZone(t *testing.T) {
 	for zone, want := range map[string]string{
 		"America/Los_Angeles": "Dec 10, 2026, 9:00:00 AM",
 		"Asia/Tokyo":          "Dec 11, 2026, 2:00:00 AM",
+		"(no cookie)":         "Dec 10, 2026, 12:00:00 PM",
 		"":                    "Dec 10, 2026, 12:00:00 PM",
 		"Local":               "Dec 10, 2026, 12:00:00 PM",
 		"../../../etc/passwd": "Dec 10, 2026, 12:00:00 PM",
 		"Mars/Olympus_Mons":   "Dec 10, 2026, 12:00:00 PM",
 	} {
 		cookies := maps.Clone(session)
-		if zone != "" {
+		if zone != "(no cookie)" {
 			cookies[zoneCookie] = zone
 		}
 		if body := f.request("GET", "/admin/visits", cookies, nil).Body.String(); !strings.Contains(body, want) {
 			t.Errorf("the visit list for a browser in %q lacks the check-in time %q", zone, want)
 		}
+	}
+	// Only names the time zone database has are kept, so a browser cannot
+	// grow the cache.
+	if _, kept := readers.Load("Asia/Tokyo"); !kept {
+		t.Error("a zone a browser named is loaded again for every time on every page")
+	}
+	if _, kept := readers.Load("Mars/Olympus_Mons"); kept {
+		t.Error("a name that is no zone is kept")
 	}
 }
 
