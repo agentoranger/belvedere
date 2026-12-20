@@ -99,7 +99,8 @@ type fault struct {
 	file      string // absolute path
 	rel       string // path from the module root
 	line, col int
-	from, to  int // the bytes that are replaced
+	ran       [2]int // the line and column at which a coverage profile shows that its code ran
+	from, to  int    // the bytes that are replaced
 	with      string
 	what      string
 	text      string // the source line
@@ -561,24 +562,43 @@ func (c *checker) find(p *pkg, path, rel string, src []byte, uses map[*ast.Ident
 		sites = append(sites, s)
 		return s
 	}
-	add := func(s *site, from, to token.Pos, with, what string) {
-		at := fset.Position(from)
-		f := &fault{
-			pkg: p, file: path, rel: rel, line: at.Line, col: at.Column,
-			from: at.Offset, to: offset(to), with: with, what: what,
-			text: strings.TrimSpace(string(lines[at.Line-1])),
-		}
-		faults = append(faults, f)
-		if s != nil {
-			s.faults = append(s.faults, f)
-		}
-	}
 	// The nodes from the file down to the one being visited, and the
 	// outermost expression with a fault among them: every fault within it
 	// belongs to its site.
 	var stack []ast.Node
 	var outer *site
 	var outerNode ast.Node
+	add := func(s *site, from, to token.Pos, with, what string) {
+		at := fset.Position(from)
+		f := &fault{
+			pkg: p, file: path, rel: rel, line: at.Line, col: at.Column, ran: [2]int{at.Line, at.Column},
+			from: at.Offset, to: offset(to), with: with, what: what,
+			text: strings.TrimSpace(string(lines[at.Line-1])),
+		}
+		// A coverage profile has no block for what a case clause tests, so
+		// a fault there would count as run by no test: it runs when the
+		// switch or select statement does, which the enclosing block holds.
+		for i := len(stack) - 1; i >= 2; i-- {
+			var colon token.Pos
+			switch clause := stack[i].(type) {
+			case *ast.CaseClause:
+				colon = clause.Colon
+			case *ast.CommClause:
+				colon = clause.Colon
+			default:
+				continue
+			}
+			if from < colon {
+				head := fset.Position(stack[i-2].Pos())
+				f.ran = [2]int{head.Line, head.Column}
+			}
+			break
+		}
+		faults = append(faults, f)
+		if s != nil {
+			s.faults = append(s.faults, f)
+		}
+	}
 	expression := func(n ast.Node) *site {
 		if outer == nil {
 			outer, outerNode = place(condition, n), n
@@ -791,8 +811,9 @@ type coverage map[string][][4]int
 
 func (c coverage) has(f *fault) bool {
 	for _, b := range c[f.pkg.ImportPath+"/"+filepath.Base(f.file)] {
-		after := f.line > b[0] || f.line == b[0] && f.col >= b[1]
-		before := f.line < b[2] || f.line == b[2] && f.col < b[3]
+		line, col := f.ran[0], f.ran[1]
+		after := line > b[0] || line == b[0] && col >= b[1]
+		before := line < b[2] || line == b[2] && col < b[3]
 		if after && before {
 			return true
 		}
