@@ -204,8 +204,9 @@ func (s *Service) TeamsOn() bool {
 	return s.mail.Settings().Teams && s.m365.HasTeams()
 }
 
-// Arrived wakes the follower after a check-in and returns at once, so a
-// notification problem never delays the guest.
+// Arrived wakes the follower after a check-in or a saved expected guest and
+// returns at once, so a notification problem never delays the request. A
+// channel that waits stays closed: only Wake ends a wait.
 func (s *Service) Arrived() {
 	s.stir()
 }

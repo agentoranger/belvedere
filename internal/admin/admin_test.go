@@ -78,9 +78,10 @@ type fixture struct {
 	programs  []string
 	copyFails error
 	copying   func()
-	// told counts notifier wake-ups; missed is how many people it reports
+	// told counts the Notifications page's wake-ups of the notifier and owed
+	// the deliveries a saved guest starts; missed is how many people it reports
 	// Teams rejected.
-	told, missed int
+	told, owed, missed int
 	// restarts counts requested service restarts.
 	restarts int
 	// settings: two sites, the base URL and a retention of one year.
@@ -186,6 +187,7 @@ func installOn(t testing.TB, registered bool, open func(path string) *store.Stor
 		Mail:      f.mail,
 		Audit:     f.audit,
 		Told:      func() { f.told++ },
+		Owed:      func() { f.owed++ },
 		Teams:     func() bool { return f.mail.Settings().Teams && f.m365.HasTeams() },
 		Missed:    func(context.Context) int { return f.missed },
 		Passwords: auth.Passwords{Rounds: 1000},

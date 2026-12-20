@@ -360,6 +360,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 		Mail:      mail,
 		Audit:     auditing,
 		Told:      telling.Wake,
+		Owed:      telling.Arrived,
 		Teams:     telling.TeamsOn,
 		Missed:    telling.Missed,
 		Passwords: p.passwords,

@@ -263,7 +263,7 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		said += " You are notified " + how + " when the guest checks in."
 	default:
 		said += " " + person.Name + " is notified " + how + " now, and again when the guest checks in."
-		h.told()
+		h.owed()
 	}
 	h.showExpected(w, r, user, http.StatusOK, said, nil)
 }

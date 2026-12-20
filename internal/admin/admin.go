@@ -95,8 +95,12 @@ type Options struct {
 	M365    *m365.Service
 	Mail    *email.Service
 	Audit   *audit.Service
-	// Told wakes the notifier.
+	// Told wakes the notifier after a save of the Notifications page, which
+	// also ends a channel's wait.
 	Told func()
+	// Owed wakes the notifier for an expected guest's message. It must not
+	// end a wait: a server that asked to be called later is not called early.
+	Owed func()
 	// Teams reports whether notifications are sent in Teams. Missed returns
 	// the number of people for whom Teams rejected a notification in the
 	// last week.
@@ -131,6 +135,7 @@ type Handler struct {
 	mail      *email.Service
 	audit     *audit.Service
 	told      func()
+	owed      func()
 	teams     func() bool
 	missed    func(context.Context) int
 	passwords auth.Passwords
@@ -183,6 +188,7 @@ func New(o Options) (*Handler, error) {
 		mail:      o.Mail,
 		audit:     o.Audit,
 		told:      o.Told,
+		owed:      o.Owed,
 		teams:     o.Teams,
 		missed:    o.Missed,
 		passwords: o.Passwords,

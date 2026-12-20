@@ -458,6 +458,8 @@ func TestTeamsWaitsAsLongAsMicrosoftAsks(t *testing.T) {
 	mails, feeds := 0, 0
 	woken := func() {
 		t.Helper()
+		// What a check-in and a saved expected guest call, then its run.
+		f.service.Arrived()
 		if err := f.service.deliver(ctx, f.now, false); err != nil {
 			t.Fatal(err)
 		}

@@ -94,13 +94,15 @@ func TestNotificationRecipientSettings(t *testing.T) {
 		return names
 	}
 
-	// Saving delivery settings wakes the notifier. With email off, a new
+	// Saving delivery settings wakes the notifier, which ends a channel's
+	// wait. A new guest's message only starts a delivery, so a server that
+	// asked to be called later is not called early. With email off, a new
 	// guest's response promises nothing and wakes nothing.
 	if f.told != 1 {
 		t.Errorf("the saves of the Notifications page woke the notifier %d times, want 1", f.told)
 	}
-	if said := enter("Ada Lovelace", "Alan Turing"); said != "Successfully registered the guest." || f.told != 1 {
-		t.Errorf("registering a guest while email is disabled: status message %q, notifier woken %d times; want \"Successfully registered the guest.\" and 1", said, f.told)
+	if said := enter("Ada Lovelace", "Alan Turing"); said != "Successfully registered the guest." || f.told != 1 || f.owed != 0 {
+		t.Errorf("registering a guest while email is disabled: status message %q, the page's wake-ups %d, deliveries started for a guest %d; want \"Successfully registered the guest.\", 1 and 0", said, f.told, f.owed)
 	}
 
 	server, err := smtptest.Start("127.0.0.1:0", smtptest.StartTLS)
@@ -113,15 +115,15 @@ func TestNotificationRecipientSettings(t *testing.T) {
 	if code, body := post("/admin/notifications", session, smtp); code != http.StatusOK || !f.mail.On() || f.told != 2 {
 		t.Fatalf("enabling email through SMTP: status %d, notifier woken %d times, body %s; want 200, email on, and 2", code, f.told, body)
 	}
-	if said := enter("Bea Arthur", "Alan Turing"); said != "Successfully registered the guest. Alan Turing is notified by email now, and again when the guest checks in." || f.told != 3 {
-		t.Errorf("registering a guest for a person with an email address: status message %q, notifier woken %d times; want the message that Alan Turing is notified by email, and 3", said, f.told)
+	if said := enter("Bea Arthur", "Alan Turing"); said != "Successfully registered the guest. Alan Turing is notified by email now, and again when the guest checks in." || f.told != 2 || f.owed != 1 {
+		t.Errorf("registering a guest for a person with an email address: status message %q, the page's wake-ups %d, deliveries started for a guest %d; want the message that Alan Turing is notified by email, 2 and 1", said, f.told, f.owed)
 	}
-	if said := enter("Cy Young", "The here"); said != "Successfully registered the guest. You are notified by email when the guest checks in." || f.told != 3 {
-		t.Errorf("registering a guest for the Host who enters the guest: status message %q, notifier woken %d times; want \"Successfully registered the guest. You are notified by email when the guest checks in.\" and 3", said, f.told)
+	if said := enter("Cy Young", "The here"); said != "Successfully registered the guest. You are notified by email when the guest checks in." || f.told != 2 || f.owed != 1 {
+		t.Errorf("registering a guest for the Host who enters the guest: status message %q, the page's wake-ups %d, deliveries started for a guest %d; want \"Successfully registered the guest. You are notified by email when the guest checks in.\", 2 and 1", said, f.told, f.owed)
 	}
 	for guest, visiting := range map[string]string{"Di Lane": "No Address", "Ed Wynn": "Somebody Else"} {
-		if said := enter(guest, visiting); said != "Successfully registered the guest." || f.told != 3 {
-			t.Errorf("registering %s with the host %s, for whom no email address is known: status message %q, notifier woken %d times; want \"Successfully registered the guest.\" and 3", guest, visiting, said, f.told)
+		if said := enter(guest, visiting); said != "Successfully registered the guest." || f.told != 2 || f.owed != 1 {
+			t.Errorf("registering %s with the host %s, for whom no email address is known: status message %q, the page's wake-ups %d, deliveries started for a guest %d; want \"Successfully registered the guest.\", 2 and 1", guest, visiting, said, f.told, f.owed)
 		}
 	}
 	// Only one "guest scheduled" email is pending: entered with email on,

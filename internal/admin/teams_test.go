@@ -186,7 +186,7 @@ func TestExpectedGuestConfirmationNamesNotificationChannels(t *testing.T) {
 
 	// Teams only: people with a Teams identity, no email.
 	save(url.Values{"teams": {"on"}})
-	woken := f.told
+	woken, saves := f.owed, f.told
 	for _, c := range []struct{ guest, visiting, said string }{
 		{"Ann One", "Alan Turing", "Successfully registered the guest. Alan Turing is notified in Teams now, and again when the guest checks in."},
 		{"Bob Two", "Grace Hopper", "Successfully registered the guest. Grace Hopper is notified in Teams now, and again when the guest checks in."},
@@ -198,8 +198,8 @@ func TestExpectedGuestConfirmationNamesNotificationChannels(t *testing.T) {
 			t.Errorf("registering %s with the host %s, with only Teams enabled: the status message is %q", c.guest, c.visiting, said)
 		}
 	}
-	if teams, mail := owed(store.ByTeams), owed(store.ByMail); teams != "Ann One, Bob Two" || mail != "" || f.told != woken+2 {
-		t.Errorf("with only Teams enabled: pending Teams notifications for %q, pending email notifications for %q, notifier woken %d times; want \"Ann One, Bob Two\", none, and 2", teams, mail, f.told-woken)
+	if teams, mail := owed(store.ByTeams), owed(store.ByMail); teams != "Ann One, Bob Two" || mail != "" || f.owed != woken+2 || f.told != saves {
+		t.Errorf("with only Teams enabled: pending Teams notifications for %q, pending email notifications for %q, deliveries started for a guest %d, wake-ups of the Notifications page %d; want \"Ann One, Bob Two\", none, 2 and 0", teams, mail, f.owed-woken, f.told-saves)
 	}
 
 	// Both channels: each channel notifies the people it can reach.
