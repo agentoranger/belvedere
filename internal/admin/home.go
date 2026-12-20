@@ -129,7 +129,7 @@ func (h *Handler) list(ctx context.Context, page *homePage, sites []string, days
 		list, err := h.store.Visits(ctx, f)
 		for _, v := range list {
 			page.Rows = append(page.Rows, homeRow{Link: "/admin/visits/" + v.ID, Name: v.Detail.Name, Host: v.Detail.Host,
-				When: when(v), State: stateWords(v), Here: v.State == store.StateOpen, Purged: v.Purged})
+				When: when(v), State: v.State.Words(), Here: v.State == store.StateOpen, Purged: v.Purged})
 		}
 		return len(list), err
 	}

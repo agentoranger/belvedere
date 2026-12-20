@@ -215,7 +215,7 @@ func TestSharePointListFollowsEveryVisit(t *testing.T) {
 	want := map[string]any{
 		"Title": storetest.VisitID(2), "VisitSite": "NYC", "CheckedIn": in.Format(time.RFC3339), "VisitorName": "Grace Hopper", "VisitorCompany": "Acme",
 		"VisitorEmail": "guest@example.org", "VisitHost": "Sam Host", "VisitPurpose": "Meeting", "USPerson": false, "NDAVersion": float64(f.nda.ID),
-		"VisitState": "open", "KioskID": float64(f.kiosk.ID), "DetailsPurged": false,
+		"VisitState": "On site", "KioskID": float64(f.kiosk.ID), "DetailsPurged": false,
 	}
 	got := f.item(2)
 	for name, value := range want {
@@ -244,8 +244,8 @@ func TestSharePointListFollowsEveryVisit(t *testing.T) {
 	}
 	f.now = out
 	f.follow()
-	if got := f.item(2); got["VisitState"] != "checked out" || got["VisitEnded"] != out.Format(time.RFC3339) || got["VisitorName"] != "Grace Hopper" {
-		t.Errorf("the item after the check-out: %+v, want VisitState \"checked out\", VisitEnded the check-out time, and the guest's name kept", got)
+	if got := f.item(2); got["VisitState"] != "Checked out" || got["VisitEnded"] != out.Format(time.RFC3339) || got["VisitorName"] != "Grace Hopper" {
+		t.Errorf("the item after the check-out: %+v, want VisitState \"Checked out\", VisitEnded the check-out time, and the guest's name kept", got)
 	}
 	wrote := len(f.provider.Writings())
 	if err := f.store.UndoCheckOut(ctx, f.kiosk, storetest.VisitID(2), out.Add(5*time.Second)); err != nil {
@@ -259,8 +259,8 @@ func TestSharePointListFollowsEveryVisit(t *testing.T) {
 	}
 	f.follow()
 	got = f.item(2)
-	if _, ended := got["VisitEnded"]; ended || got["VisitState"] != "open" {
-		t.Errorf("the item after the check-out was undone: %+v, want VisitState \"open\" and no VisitEnded", got)
+	if _, ended := got["VisitEnded"]; ended || got["VisitState"] != "On site" {
+		t.Errorf("the item after the check-out was undone: %+v, want VisitState \"On site\" and no VisitEnded", got)
 	}
 	if now := len(f.provider.Writings()); now != wrote+1 {
 		t.Errorf("three changes to one visit in one run caused %d writes, want 1", now-wrote)
@@ -274,18 +274,18 @@ func TestSharePointListFollowsEveryVisit(t *testing.T) {
 	}
 	f.now = closing
 	f.follow()
-	if early := f.item(1); early["VisitorName"] != "Early Bird" || early["VisitState"] != "closed by the system" || early["USPerson"] != true || early["VisitEnded"] == nil {
-		t.Errorf("the item of the visit from before the visitor log was turned on: %+v, want it written with VisitState \"closed by the system\" and VisitEnded set", early)
+	if early := f.item(1); early["VisitorName"] != "Early Bird" || early["VisitState"] != "Closed by system" || early["USPerson"] != true || early["VisitEnded"] == nil {
+		t.Errorf("the item of the visit from before the visitor log was turned on: %+v, want it written with VisitState \"Closed by system\" and VisitEnded set", early)
 	}
-	if got := f.item(2); got["VisitState"] != "closed by the system" {
-		t.Errorf("the item after the automatic close: %+v, want VisitState \"closed by the system\"", got)
+	if got := f.item(2); got["VisitState"] != "Closed by system" {
+		t.Errorf("the item after the automatic close: %+v, want VisitState \"Closed by system\"", got)
 	}
 
 	if purged, err := f.store.Purge(ctx, f.now, f.now); err != nil || purged != 2 {
 		t.Fatalf("Purge purged %d visits, error %v; want 2", purged, err)
 	}
 	f.follow()
-	if got := f.item(2); got["DetailsPurged"] != true || got["VisitorName"] != "Grace Hopper" || got["VisitorEmail"] != "guest@example.org" || got["VisitState"] != "closed by the system" {
+	if got := f.item(2); got["DetailsPurged"] != true || got["VisitorName"] != "Grace Hopper" || got["VisitorEmail"] != "guest@example.org" || got["VisitState"] != "Closed by system" {
 		t.Errorf("the item after the purge: %+v, want DetailsPurged true and the details in SharePoint unchanged", got)
 	}
 	head, err := f.store.Head(ctx)
@@ -477,7 +477,7 @@ func TestVisitPurgedWhileWaitingStillGetsAnItem(t *testing.T) {
 	}
 	want := map[string]any{
 		"Title": storetest.VisitID(2), "VisitSite": "NYC", "CheckedIn": in.Format(time.RFC3339), "NDAVersion": float64(f.nda.ID),
-		"VisitState": "open", "KioskID": float64(f.kiosk.ID), "DetailsPurged": true,
+		"VisitState": "On site", "KioskID": float64(f.kiosk.ID), "DetailsPurged": true,
 	}
 	got := f.item(2)
 	for name, value := range want {

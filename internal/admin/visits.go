@@ -86,7 +86,7 @@ func (h *Handler) visitRow(v store.Visit) visitRow {
 	return visitRow{
 		ID: v.ID, When: h.when(v.Site, v.CheckedIn), Site: v.Site,
 		Name: v.Detail.Name, Company: v.Detail.Company, USPerson: yesNo(v.Detail.USPerson), Host: v.Detail.Host,
-		State: stateWords(v), Ended: h.when(v.Site, v.Ended), Purged: v.Purged, Here: v.State == store.StateOpen,
+		State: v.State.Words(), Ended: h.when(v.Site, v.Ended), Purged: v.Purged, Here: v.State == store.StateOpen,
 	}
 }
 
@@ -96,22 +96,6 @@ type visitsPage struct {
 	Rows   []visitRow
 	More   bool   // more visits match than the page lists
 	Export string // set only when the search is valid
-}
-
-// stateWords returns a visit's state for the pages and the export. A visit
-// that the service or staff closed is never shown as the guest's own
-// check-out.
-func stateWords(v store.Visit) string {
-	switch v.State {
-	case store.StateCheckedOut:
-		return "Checked out"
-	case store.StateClosedByStaff:
-		return "Closed by staff"
-	case store.StateClosedBySystem:
-		return "Closed by system"
-	default:
-		return "On site"
-	}
 }
 
 func (h *Handler) visits(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -208,7 +192,7 @@ func (h *Handler) showRecord(w http.ResponseWriter, r *http.Request, user store.
 	page := recordPage{
 		ID: v.ID, Purged: v.Purged, Detail: v.Detail, Site: v.Site,
 		Kiosk: kioskLabel(rec.Kiosk, v.KioskID), When: h.when(v.Site, v.CheckedIn),
-		State: stateWords(v), Open: v.State == store.StateOpen, Ended: h.when(v.Site, v.Ended),
+		State: v.State.Words(), Open: v.State == store.StateOpen, Ended: h.when(v.Site, v.Ended),
 		NDA: rec.NDA, Published: h.when(v.Site, rec.NDA.PublishedAt), Text: visit.Paragraphs(rec.NDA.Body),
 		Printed: h.when(v.Site, h.now()),
 	}
@@ -358,7 +342,7 @@ func writeExport(ctx context.Context, st Store, f store.Filter, now *settings.Cu
 		record = [14]string{
 			v.ID, v.Site, stamp(v.CheckedIn, zone),
 			cell(v.Detail.Name), cell(v.Detail.Company), cell(v.Detail.Email), cell(v.Detail.Host), cell(v.Detail.Purpose),
-			us, strconv.FormatInt(v.NDAVersion, 10), stateWords(v), stamp(v.Ended, zone),
+			us, strconv.FormatInt(v.NDAVersion, 10), v.State.Words(), stamp(v.Ended, zone),
 			strconv.FormatInt(v.KioskID, 10), purged,
 		}
 		if err := out.Write(record[:]); err != nil {

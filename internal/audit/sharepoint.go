@@ -349,7 +349,7 @@ func (s *Service) list(ctx context.Context, to m365.List, v store.Visit, changed
 	if err != nil {
 		return err
 	}
-	stands := map[string]any{colState: string(v.State), colEnded: nil, colPurged: v.Purged}
+	stands := map[string]any{colState: v.State.Words(), colEnded: nil, colPurged: v.Purged}
 	if !v.Ended.IsZero() {
 		stands[colEnded] = stamp(v.Ended)
 	}

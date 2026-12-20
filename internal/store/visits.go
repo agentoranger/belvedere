@@ -553,6 +553,22 @@ const (
 	StateClosedByStaff  State = "closed by staff"
 )
 
+// Words returns the state as the pages, the export and the visitor log name
+// it. A visit that the service or staff closed is never shown as the guest's
+// own check-out.
+func (s State) Words() string {
+	switch s {
+	case StateCheckedOut:
+		return "Checked out"
+	case StateClosedByStaff:
+		return "Closed by staff"
+	case StateClosedBySystem:
+		return "Closed by system"
+	default:
+		return "On site"
+	}
+}
+
 // Visit is one visit as an admin sees it.
 type Visit struct {
 	ID         string

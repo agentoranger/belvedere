@@ -207,8 +207,8 @@ func TestAuditingPageSharePointVisitorLog(t *testing.T) {
 	if err := f.audit.Follow(ctx, f.now); err != nil {
 		t.Fatal(err)
 	}
-	if items := f.provider.Items(site, "Visitor Log"); len(items) != 1 || items[0]["VisitorName"] != "Grace Hopper" || items[0]["VisitState"] != "open" {
-		t.Fatalf("the SharePoint list has the items %+v; want one item with the VisitorName \"Grace Hopper\" and the VisitState \"open\"", items)
+	if items := f.provider.Items(site, "Visitor Log"); len(items) != 1 || items[0]["VisitorName"] != "Grace Hopper" || items[0]["VisitState"] != "On site" {
+		t.Fatalf("the SharePoint list has the items %+v; want one item with the VisitorName \"Grace Hopper\" and the VisitState \"On site\"", items)
 	}
 
 	// A rejected visit: the page shows since when and why; the alert is a
