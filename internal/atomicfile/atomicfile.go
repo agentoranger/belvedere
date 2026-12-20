@@ -16,12 +16,19 @@ import (
 // Write replaces the file name inside root with body, mode 0600. The body
 // goes to "<name>.new", is synced, then renamed over name: without the sync,
 // a power cut just after the rename could leave name empty.
-func Write(root *os.Root, name string, body []byte) error {
+func Write(root *os.Root, name string, body []byte) (err error) {
 	fresh := name + ".new"
 	file, err := root.OpenFile(fresh, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}
+	// A failed write leaves no copy behind: one of a secret would outlive
+	// the file that replaces or removes it.
+	defer func() {
+		if err != nil {
+			_ = root.Remove(fresh)
+		}
+	}()
 	_, err = file.Write(body)
 	if err = errors.Join(err, file.Sync(), file.Close()); err != nil {
 		return err

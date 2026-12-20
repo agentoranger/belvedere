@@ -117,7 +117,7 @@ func keep(path string, body []byte, mode fs.FileMode) error {
 // put writes a file atomically: the data is synced to disk, and the mode
 // and, if group is not empty, owner root and that group are set, before the
 // file is renamed into place.
-func put(path string, body []byte, mode fs.FileMode, group string) error {
+func put(path string, body []byte, mode fs.FileMode, group string) (err error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -127,6 +127,13 @@ func put(path string, body []byte, mode fs.FileMode, group string) error {
 	if err != nil {
 		return err
 	}
+	// A failed put leaves no copy behind, which of a key would stay
+	// until the next put of the same path.
+	defer func() {
+		if err != nil {
+			_ = os.Remove(fresh)
+		}
+	}()
 	_, err = file.Write(body)
 	if err = errors.Join(err, file.Sync(), file.Close()); err != nil {
 		return err

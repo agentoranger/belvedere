@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1086,6 +1087,21 @@ func TestWatchReturnsBeforeLimitWhenEveryRestartHangs(t *testing.T) {
 	}
 	if end := limit(tick, patience); took >= end {
 		t.Errorf("a watch whose restarts of Caddy hang took %v, want less than its limit of %v", took, end)
+	}
+}
+
+// A put that fails, here a rename over a folder, leaves no copy of a key.
+func TestFailedPutLeavesNoCopy(t *testing.T) {
+	t.Parallel()
+	key := filepath.Join(t.TempDir(), "tls", "key.pem")
+	if err := os.MkdirAll(filepath.Join(key, "inside"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := put(key, []byte("a private key\n"), 0o640, ""); err == nil {
+		t.Error("put over a folder returned no error")
+	}
+	if _, err := os.Stat(key + ".new"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("after a failed put, key.pem.new: stat error %v; want it removed", err)
 	}
 }
 

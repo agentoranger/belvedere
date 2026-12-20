@@ -1,6 +1,8 @@
 package atomicfile
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -55,6 +57,16 @@ func TestWriteFailsForMissingFolderAndOutsideRoot(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(dir), "outside.json")); err == nil {
 		t.Error("Write created the file outside.json outside the root")
+	}
+	// A rename that fails, here over a folder, leaves no copy of a secret.
+	if err := os.MkdirAll(filepath.Join(dir, "smb.credentials", "inside"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(root, "smb.credentials", []byte("password = secret\n")); err == nil {
+		t.Error("Write over a folder returned no error")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "smb.credentials.new")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("after a failed Write, smb.credentials.new: stat error %v; want it removed", err)
 	}
 }
 
