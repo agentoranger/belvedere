@@ -45,11 +45,11 @@ func (h *Handler) kiosksData(r *http.Request) (kiosksPage, error) {
 		row := kioskRow{ID: k.ID, Site: k.Site, Label: k.Label, Active: true}
 		switch {
 		case !k.RevokedAt.IsZero():
-			row.State, row.Active = "Revoked "+h.when(k.Site, k.RevokedAt), false
+			row.State, row.Active = "Revoked "+h.when(r, k.RevokedAt), false
 		case !k.EnrolledAt.IsZero():
-			row.State = "Enrolled " + h.when(k.Site, k.EnrolledAt)
+			row.State = "Enrolled " + h.when(r, k.EnrolledAt)
 		case k.CodeExpiresAt.After(now):
-			row.State = "Pending enrollment (code expires " + h.when(k.Site, k.CodeExpiresAt) + ")"
+			row.State = "Pending enrollment (code expires " + h.when(r, k.CodeExpiresAt) + ")"
 			page.Waiting = true
 		default:
 			row.State = "Enrollment code expired"

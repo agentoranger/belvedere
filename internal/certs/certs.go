@@ -36,7 +36,7 @@ import (
 // now's zone, the zone the caller's page shows, so both name the same day.
 const (
 	dayLayout  = "Jan 2, 2006"
-	timeLayout = dayLayout + ", 3:04:05 PM MST"
+	timeLayout = dayLayout + ", 3:04:05 PM"
 )
 
 // The upload limits. No real certificate file comes close to them. MaxCA is

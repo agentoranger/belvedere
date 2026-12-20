@@ -15,6 +15,7 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -624,17 +625,43 @@ func siteZone(now *settings.Current, code string) *time.Location {
 	return now.Zone()
 }
 
-// here returns the current time in the first site's zone, which shows every
-// time that belongs to no site. The certificate package dates its notices in
-// the zone of the time it is given, so they match the page.
-func (h *Handler) here() time.Time {
-	return h.now().In(h.settings.Get().Zone())
+// here returns the current time in the reader's zone. The certificate
+// package dates its notices in the zone of the time it is given, so they
+// match the page.
+func (h *Handler) here(r *http.Request) time.Time {
+	return h.now().In(h.viewer(r))
 }
 
-// Times include the zone, because sites can be in different zones.
+// zoneCookie holds the time zone that admin.js reads from the browser.
+const zoneCookie = "zone"
+
+// readers caches the locations that browsers named. Only names the time zone
+// database has are kept, so it holds at most one entry for each.
+var readers sync.Map
+
+// viewer returns the time zone of the browser that sent r, in which a page
+// writes every time, so that no time names its zone. Without one, as from
+// a browser without scripts, it is the first site's.
+func (h *Handler) viewer(r *http.Request) *time.Location {
+	c, err := r.Cookie(zoneCookie)
+	if err != nil || c.Value == "" || len(c.Value) > 64 || c.Value == "Local" {
+		return h.settings.Get().Zone()
+	}
+	if zone, ok := readers.Load(c.Value); ok {
+		return zone.(*time.Location)
+	}
+	zone, err := time.LoadLocation(c.Value)
+	if err != nil {
+		return h.settings.Get().Zone()
+	}
+	readers.Store(c.Value, zone)
+	return zone
+}
+
+// A time has no zone: it is the reader's.
 const (
 	dateLayout = "Jan 2, 2006"
-	timeLayout = dateLayout + ", 3:04:05 PM MST"
+	timeLayout = dateLayout + ", 3:04:05 PM"
 )
 
 // date formats a stored YYYY-MM-DD date.
@@ -645,11 +672,12 @@ func date(day string) string {
 	return day
 }
 
-func (h *Handler) when(site string, t time.Time) string {
+// when writes a time in the zone of the browser that sent r.
+func (h *Handler) when(r *http.Request, t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
-	return t.In(h.zone(site)).Format(timeLayout)
+	return t.In(h.viewer(r)).Format(timeLayout)
 }
 
 // day is for a list that has no room for the full time.

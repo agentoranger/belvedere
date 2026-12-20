@@ -77,7 +77,7 @@ func (h *Handler) backupData(r *http.Request) backupPage {
 	}
 	if last := h.backup.Last(); !last.At.IsZero() {
 		page.Last = &lastBackup{
-			When: h.when("", last.At), OK: last.OK, Error: last.Error,
+			When: h.when(r, last.At), OK: last.OK, Error: last.Error,
 			File: last.File, Destination: destinationWords[last.Destination],
 		}
 	}

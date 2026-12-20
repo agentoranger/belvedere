@@ -106,7 +106,7 @@ func (h *Handler) describe(cert *x509.Certificate) *proof {
 	return &proof{Until: until, Days: days, Fingerprint: info.Fingerprint}
 }
 
-func (h *Handler) registrationData(settings m365.Settings) registrationPage {
+func (h *Handler) registrationData(r *http.Request, settings m365.Settings) registrationPage {
 	page := registrationPage{Settings: settings, Redirect: h.sources.RedirectURL(), HasTeams: settings.Cloud != m365.Other || settings.Teams != "", Unread: unloaded(h.m365.Fault())}
 	page.Portal, page.TeamsAdmin = portals[settings.Cloud][0], portals[settings.Cloud][1]
 	active, next := h.m365.Certificates()
@@ -114,7 +114,7 @@ func (h *Handler) registrationData(settings m365.Settings) registrationPage {
 	grant := h.m365.Grant()
 	checked := !grant.At.IsZero()
 	if checked {
-		page.Checked, page.Unnamed = h.when("", grant.At), !grant.Named
+		page.Checked, page.Unnamed = h.when(r, grant.At), !grant.Named
 	}
 	known := checked && grant.Named
 	for _, use := range graphUses {
@@ -143,7 +143,7 @@ func (h *Handler) registrationData(settings m365.Settings) registrationPage {
 }
 
 func (h *Handler) registrationPage(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.render(w, r, user, h.registrationData(h.m365.Settings()))
+	h.render(w, r, user, h.registrationData(r, h.m365.Settings()))
 }
 
 // registrationSaid requests a token now and reports, as text for the page,
@@ -181,7 +181,7 @@ func (h *Handler) answerRegistration(w http.ResponseWriter, r *http.Request, use
 			code = http.StatusBadGateway
 		}
 	}
-	h.reply(w, r, user, code, h.registrationData(h.m365.Settings()), strings.TrimSpace(strings.Join(said, "\n")))
+	h.reply(w, r, user, code, h.registrationData(r, h.m365.Settings()), strings.TrimSpace(strings.Join(said, "\n")))
 }
 
 // saveRegistration saves the registration, then tests it with a token
@@ -191,7 +191,7 @@ func (h *Handler) saveRegistration(w http.ResponseWriter, r *http.Request, user 
 	settings := m365.Settings{Cloud: formValue(r, "cloud"), Tenant: formValue(r, "tenant"), ClientID: formValue(r, "client"), Login: formValue(r, "login"), Graph: formValue(r, "graph"), Teams: formValue(r, "teams")}
 	web.Note(r.Context(), slog.String("m365", "save"), slog.String("cloud", settings.Cloud))
 	err := h.m365.Save(settings)
-	if h.unsaved(w, r, user, err, func() content { return h.registrationData(settings) }) {
+	if h.unsaved(w, r, user, err, func() content { return h.registrationData(r, settings) }) {
 		return
 	}
 	changed(r, "microsoft 365")
@@ -205,7 +205,7 @@ func (h *Handler) checkRegistration(w http.ResponseWriter, r *http.Request, user
 	if !taken {
 		code = http.StatusBadGateway
 	}
-	h.reply(w, r, user, code, h.registrationData(h.m365.Settings()), words)
+	h.reply(w, r, user, code, h.registrationData(r, h.m365.Settings()), words)
 }
 
 // makeProof generates the registration's certificate, or its replacement.
@@ -217,7 +217,7 @@ func (h *Handler) makeProof(w http.ResponseWriter, r *http.Request, user store.U
 		return
 	}
 	changed(r, "microsoft 365 certificate")
-	h.reply(w, r, user, http.StatusOK, h.registrationData(h.m365.Settings()),
+	h.reply(w, r, user, http.StatusOK, h.registrationData(r, h.m365.Settings()),
 		"Successfully generated the certificate. Download it, upload it to the app registration, then test the connection.")
 }
 
@@ -228,7 +228,7 @@ func (h *Handler) dropProof(w http.ResponseWriter, r *http.Request, user store.U
 		return
 	}
 	changed(r, "microsoft 365 certificate discarded")
-	h.reply(w, r, user, http.StatusOK, h.registrationData(h.m365.Settings()), "Successfully discarded the pending certificate.")
+	h.reply(w, r, user, http.StatusOK, h.registrationData(r, h.m365.Settings()), "Successfully discarded the pending certificate.")
 }
 
 // downloadProof serves the pending certificate, else the one in use.

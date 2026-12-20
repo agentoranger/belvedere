@@ -11,6 +11,8 @@
 
 // The stylesheet uses this class for what only works with the script.
 document.documentElement.classList.add('scripted');
+// The server writes every time in the reader's zone, which only the browser knows.
+document.cookie = `zone=${Intl.DateTimeFormat().resolvedOptions().timeZone};path=/admin;secure`;
 
 const live = () => document.querySelectorAll('[data-live][id]');
 const dialog = () => document.querySelector('dialog');

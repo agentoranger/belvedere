@@ -52,15 +52,15 @@ type answer struct {
 	Until   string
 }
 
-func (h *Handler) answer(state system.State) answer {
+func (h *Handler) answer(r *http.Request, state system.State) answer {
 	status := state.Status
 	a := answer{Never: status.At.IsZero(), Waiting: state.Waiting(), Caddy: status.Caddy}
 	if !a.Waiting {
 		a.Problem = status.Problem
 	}
-	a.When = h.when("", status.At)
+	a.When = h.when(r, status.At)
 	if p := status.Web.Pending; p != nil && !a.Waiting {
-		a.Pending, a.Until = p, h.when("", p.Deadline)
+		a.Pending, a.Until = p, h.when(r, p.Deadline)
 	}
 	return a
 }
@@ -151,7 +151,7 @@ func (h *Handler) webData(r *http.Request, state system.State, w system.Web) web
 		Suites: choices(system.Suites, w.Suites), Compress: choices(system.Encodings, w.Compress),
 		Headers: timeouts(system.HeaderTimeouts, w.HeaderTimeout, "Caddy default (1 minute)"),
 		Idles:   timeouts(system.IdleTimeouts, w.IdleTimeout, "Caddy default (5 minutes)"),
-		Names:   strings.Join(w.Names, "\n"), Here: hostOf(r), Answer: h.answer(state),
+		Names:   strings.Join(w.Names, "\n"), Here: hostOf(r), Answer: h.answer(r, state),
 		Caps: reported.Capabilities, Unavailable: reported.Capabilities.FIPSReady(), Validated: reported.Capabilities.Certificate(),
 	}
 	// A group or suite the web server rejects is shown, so the page says
@@ -180,7 +180,7 @@ func (h *Handler) webData(r *http.Request, state system.State, w system.Web) web
 		}
 	}
 	if v := reported.Verified; v != nil {
-		page.Verified = &verified{Verification: *v, When: h.when("", v.At)}
+		page.Verified = &verified{Verification: *v, When: h.when(r, v.At)}
 	}
 	return page
 }
@@ -306,7 +306,7 @@ func (p certificatePage) reload() int { return p.Answer.reload() }
 func (h *Handler) certificateData(r *http.Request) certificatePage {
 	now := h.settings.Get()
 	state := h.system.Look()
-	page := certificatePage{Here: hostOf(r), Answer: h.answer(state), Organization: now.Organization}
+	page := certificatePage{Here: hostOf(r), Answer: h.answer(r, state), Organization: now.Organization}
 	names := state.Request.Web.Names
 	if !slices.Contains(names, page.Here) {
 		names = append(slices.Clone(names), page.Here)
@@ -323,7 +323,7 @@ func (h *Handler) certificateData(r *http.Request) certificatePage {
 	if request, _, ok := h.system.Pending(); ok {
 		page.Pending = string(request)
 	}
-	page.ACME = h.acmeCard(state, page.Served)
+	page.ACME = h.acmeCard(r, state, page.Served)
 	return page
 }
 
@@ -386,13 +386,13 @@ func (h *Handler) uploadCertificate(w http.ResponseWriter, r *http.Request, user
 		return
 	}
 	// The password is used exactly as typed, including spaces.
-	bundle, notes, err := certs.Parse(files, form.fields["password"], h.here())
+	bundle, notes, err := certs.Parse(files, form.fields["password"], h.here(r))
 	what := "Successfully imported the certificate."
 	// A certificate without a key is the response to the pending request.
 	paired := false
 	if errors.Is(err, certs.ErrNoKey) {
 		if _, key, ok := h.system.Pending(); ok {
-			bundle, notes, err = certs.Pair(files, key, h.here())
+			bundle, notes, err = certs.Pair(files, key, h.here(r))
 			what, paired = "Successfully imported the certificate and paired it with the private key of the CSR.", true
 		}
 	}
@@ -539,13 +539,13 @@ func (h *Handler) containerZone(name string) (*time.Location, bool) {
 	return zone, true
 }
 
-func (h *Handler) updatesNow() updatesPage {
+func (h *Handler) updatesNow(r *http.Request) updatesPage {
 	state := h.system.Look()
-	return h.updatesData(state, state.Request.Updates)
+	return h.updatesData(r, state, state.Request.Updates)
 }
 
 // updatesData builds the page for the stored schedule or one a form sent.
-func (h *Handler) updatesData(state system.State, updates system.Updates) updatesPage {
+func (h *Handler) updatesData(r *http.Request, state system.State, updates system.Updates) updatesPage {
 	status := state.Status
 	// The schedule uses the container's time zone.
 	zone := h.settings.Get().Zone()
@@ -556,10 +556,10 @@ func (h *Handler) updatesData(state system.State, updates system.Updates) update
 	outcome, _ := h.system.Outcome()
 	page := updatesPage{
 		Version: h.version, Updates: updates, Days: choices(system.Days, updates.Days), Zone: zone.String(),
-		Notes: outcome.Notes, Failed: outcome.Failed, Answer: h.answer(state),
+		Notes: outcome.Notes, Failed: outcome.Failed, Answer: h.answer(r, state),
 	}
 	if !outcome.Ended.IsZero() {
-		page.Ended = outcome.Ended.In(zone).Format(timeLayout)
+		page.Ended = h.when(r, outcome.Ended)
 	}
 	for value, label := range hours {
 		page.Hours = append(page.Hours, numberChoice{Value: value, Label: label, On: value == updates.Hour})
@@ -583,10 +583,10 @@ func (h *Handler) updatesData(state system.State, updates system.Updates) update
 		started = updates.Unstarted(now)
 	}
 	if next, ok := updates.Next(now, started); ok {
-		page.Next = next.Format("Mon, Jan 2, 3:04 PM MST")
+		page.Next = next.In(h.viewer(r)).Format("Mon, Jan 2, 3:04 PM")
 	}
 	if !status.Updated.IsZero() {
-		page.Started = status.Updated.In(zone).Format(timeLayout)
+		page.Started = h.when(r, status.Updated)
 	}
 	progress := h.system.Progress(state, h.now())
 	page.Output, page.Busy, page.Starting = progress.Output, progress.Busy, progress.Starting
@@ -601,13 +601,13 @@ func (p updatesPage) reload() int {
 }
 
 func (h *Handler) updatesPage(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.render(w, r, user, h.updatesNow())
+	h.render(w, r, user, h.updatesNow(r))
 }
 
 func (h *Handler) saveUpdates(w http.ResponseWriter, r *http.Request, user store.User) {
 	wanted := system.Updates{Automatic: ticked(r, "automatic"), Hour: number(r, "hour"), Delay: number(r, "delay"), Days: r.PostForm["day"]}
 	err := h.system.SaveUpdates(wanted)
-	if h.unsaved(w, r, user, err, func() content { return h.updatesData(h.system.Look(), wanted) }) {
+	if h.unsaved(w, r, user, err, func() content { return h.updatesData(r, h.system.Look(), wanted) }) {
 		return
 	}
 	changed(r, "update schedule")
@@ -615,7 +615,7 @@ func (h *Handler) saveUpdates(w http.ResponseWriter, r *http.Request, user store
 	if !wanted.Automatic {
 		said = "Successfully disabled automatic updates. No updates are installed, including security updates, until Update now is selected."
 	}
-	h.reply(w, r, user, http.StatusOK, h.updatesNow(), said)
+	h.reply(w, r, user, http.StatusOK, h.updatesNow(r), said)
 }
 
 // updateNow requests an update run, which the root job starts within a
@@ -641,7 +641,7 @@ func (h *Handler) startRun(w http.ResponseWriter, r *http.Request, user store.Us
 	} else {
 		changed(r, what)
 	}
-	h.respond(w, r, user, code, h.updatesNow(), said)
+	h.respond(w, r, user, code, h.updatesNow(r), said)
 }
 
 // The Database page.

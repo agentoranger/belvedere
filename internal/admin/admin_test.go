@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"io"
 	"log/slog"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -861,6 +862,31 @@ func TestCrossSitePostsAreRejected(t *testing.T) {
 	}
 }
 
+// Every time is written in the zone the reader's browser reports, so no time
+// names one; without a usable zone, in the first site's.
+func TestTimesAreInTheReadersZone(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	session := f.signIn()
+	f.checkIn(1, "Jane Doe", "Acme", start)
+	for zone, want := range map[string]string{
+		"America/Los_Angeles": "Dec 10, 2026, 9:00:00 AM",
+		"Asia/Tokyo":          "Dec 11, 2026, 2:00:00 AM",
+		"":                    "Dec 10, 2026, 12:00:00 PM",
+		"Local":               "Dec 10, 2026, 12:00:00 PM",
+		"../../../etc/passwd": "Dec 10, 2026, 12:00:00 PM",
+		"Mars/Olympus_Mons":   "Dec 10, 2026, 12:00:00 PM",
+	} {
+		cookies := maps.Clone(session)
+		if zone != "" {
+			cookies[zoneCookie] = zone
+		}
+		if body := f.request("GET", "/admin/visits", cookies, nil).Body.String(); !strings.Contains(body, want) {
+			t.Errorf("the visit list for a browser in %q lacks the check-in time %q", zone, want)
+		}
+	}
+}
+
 func TestSearch(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -899,7 +925,7 @@ func TestSearch(t *testing.T) {
 		return w.Body.String()
 	}
 	all := rows("/admin/visits")
-	for _, want := range []string{"Jane Doe", "Raj Patel", "&lt;b&gt;Mallory&lt;/b&gt;", "Checked out", "Dec 10, 2026, 12:00:00 PM EST", "Dec 10, 2026, 1:00:00 PM EST", "/admin/visits/" + storetest.VisitID(1)} {
+	for _, want := range []string{"Jane Doe", "Raj Patel", "&lt;b&gt;Mallory&lt;/b&gt;", "Checked out", "Dec 10, 2026, 12:00:00 PM", "Dec 10, 2026, 1:00:00 PM", "/admin/visits/" + storetest.VisitID(1)} {
 		if !strings.Contains(all, want) {
 			t.Errorf("the visit list does not contain %q", want)
 		}
@@ -967,11 +993,11 @@ func TestVisitRecordPage(t *testing.T) {
 	w := f.request("GET", "/admin/visits/"+storetest.VisitID(1), session, nil)
 	body := w.Body.String()
 	for _, want := range []string{
-		"Jane Doe of Acme agreed to NDA version 1 at NYC on Dec 10, 2026, 12:00:00 PM EST.",
+		"Jane Doe of Acme agreed to NDA version 1 at NYC on Dec 10, 2026, 12:00:00 PM.",
 		"<p>Keep it confidential.</p>", "<p>All of it.</p>",
 		f.nda.SHA256, "first@example.com",
 		"guest@example.org", "Sam Host", "Meeting", "Front lobby (Kiosk 1)",
-		"Checked out, Dec 10, 2026, 2:00:00 PM EST",
+		"Checked out, Dec 10, 2026, 2:00:00 PM",
 		record.Events[0].RowHash, record.Events[1].RowHash, record.Events[0].DetailDigest,
 		"Checked in; agreed to the NDA",
 	} {
@@ -1173,7 +1199,7 @@ func TestKiosks(t *testing.T) {
 	code := found[1]
 	// The code appears only in this response, and nowhere afterwards.
 	list := f.request("GET", "/admin/kiosks", session, nil).Body.String()
-	if strings.Contains(list, code) || strings.Contains(f.logs.String(), code) || !strings.Contains(list, "Pending enrollment (code expires Dec 10, 2026, 11:10:00 AM CST)") {
+	if strings.Contains(list, code) || strings.Contains(f.logs.String(), code) || !strings.Contains(list, "Pending enrollment (code expires Dec 10, 2026, 12:10:00 PM)") {
 		t.Errorf("the kiosk list or the log contains the enrollment code, or the list does not show the pending enrollment with its expiry: %s", list)
 	}
 	token, err := f.store.Enroll(t.Context(), code, nil, f.now)

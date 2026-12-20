@@ -101,7 +101,7 @@ func TestAuditingPageSyslogForwarding(t *testing.T) {
 	// The collector goes down: the page shows since when, lines queued and
 	// dropped, and the alert is a banner on every page.
 	server.Close()
-	shows("Not connected since Dec 10, 2026, 12:00:00 PM EST.")
+	shows("Not connected since Dec 10, 2026, 12:00:00 PM.")
 	for range audit.Waiting + 3 {
 		if _, err := f.forward.Write([]byte("a line\n")); err != nil {
 			t.Fatal(err)
@@ -219,7 +219,7 @@ func TestAuditingPageSharePointVisitorLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	page = f.request("GET", "/admin/auditing", session, nil).Body.String()
-	if !strings.Contains(page, `<p class="problem">No visits written since Dec 10, 2026, 12:00:00 PM EST. Last error: Microsoft returned 403 accessDenied. Later visits are pending`) {
+	if !strings.Contains(page, `<p class="problem">No visits written since Dec 10, 2026, 12:00:00 PM. Last error: Microsoft returned 403 accessDenied. Later visits are pending`) {
 		t.Errorf("the Auditing page does not show since when no visits were written and the last error, 403 accessDenied: %s", page)
 	}
 	page = f.request("GET", "/admin/visits", session, nil).Body.String()

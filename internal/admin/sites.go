@@ -45,7 +45,7 @@ func (h *Handler) sitesData(r *http.Request) (sitesPage, error) {
 		return page, err
 	}
 	for i, site := range h.settings.Get().Sites {
-		row := siteRow{Site: site, ZoneName: site.Zone.String(), Clock: h.now().In(site.Zone).Format("Mon 3:04 PM MST"), First: i == 0}
+		row := siteRow{Site: site, ZoneName: site.Zone.String(), Clock: h.now().In(site.Zone).Format("Mon 3:04 PM"), First: i == 0}
 		for _, k := range tablets {
 			if k.Site == site.Code && k.RevokedAt.IsZero() {
 				row.Tablets++

@@ -82,7 +82,7 @@ func (h *Handler) showHome(w http.ResponseWriter, r *http.Request, user store.Us
 		page.Here, page.Today, page.Expected = page.Here+row.Here, page.Today+row.Today, page.Expected+row.Expected
 	}
 	if len(days) > 0 {
-		if err := h.list(ctx, &page, reach(user), days); err != nil {
+		if err := h.list(ctx, &page, reach(user), days, h.viewer(r)); err != nil {
 			h.fail(w, r, user, err)
 			return
 		}
@@ -109,7 +109,7 @@ func (h *Handler) showHome(w http.ResponseWriter, r *http.Request, user store.Us
 // site), given at least one day: the visits open since the earliest of the
 // sites' midnights, the guests expected today by their site's date, and the
 // rows that fill a short list.
-func (h *Handler) list(ctx context.Context, page *homePage, sites []string, days []store.SiteDay) error {
+func (h *Handler) list(ctx context.Context, page *homePage, sites []string, days []store.SiteDay, zone *time.Location) error {
 	today, since := make(map[string]string, len(days)), days[0].Since
 	for _, day := range days {
 		today[day.Site] = day.Day
@@ -121,7 +121,7 @@ func (h *Handler) list(ctx context.Context, page *homePage, sites []string, days
 	when := func(v store.Visit) string {
 		at := v.CheckedIn.In(h.zone(v.Site))
 		if at.Format(time.DateOnly) == today[v.Site] {
-			return at.Format("3:04 PM")
+			return v.CheckedIn.In(zone).Format("3:04 PM")
 		}
 		return at.Format(dateLayout)
 	}

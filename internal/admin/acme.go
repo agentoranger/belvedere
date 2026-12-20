@@ -41,10 +41,10 @@ type acmeRun struct {
 	When string
 }
 
-func (h *Handler) acmeCard(state system.State, served *certs.Info) acmeCard {
+func (h *Handler) acmeCard(r *http.Request, state system.State, served *certs.Info) acmeCard {
 	s := state.Status.ACME
-	card := acmeCard{ACME: state.Request.ACME, State: s, Next: h.when("", s.Next), Succeeded: h.when("", s.Succeeded),
-		Failing: h.when("", s.Failing), Installed: h.when("", s.Installed)}
+	card := acmeCard{ACME: state.Request.ACME, State: s, Next: h.when(r, s.Next), Succeeded: h.when(r, s.Succeeded),
+		Failing: h.when(r, s.Failing), Installed: h.when(r, s.Installed)}
 	card.Source = served != nil && s.Certificate != "" && served.Fingerprint == s.Certificate
 	card.Accepted = card.Terms != "" && card.Terms == s.Terms
 	if strings.HasPrefix(s.Terms, "https://") {
@@ -56,7 +56,7 @@ func (h *Handler) acmeCard(state system.State, served *certs.Info) acmeCard {
 	}
 	for run, into := range map[*system.ACMERun]**acmeRun{s.Tested: &card.Tested, s.Ordered: &card.Ordered} {
 		if run != nil {
-			*into = &acmeRun{ACMERun: *run, When: h.when("", run.At)}
+			*into = &acmeRun{ACMERun: *run, When: h.when(r, run.At)}
 		}
 	}
 	// The newer run decides: an order that found the test's record ends the

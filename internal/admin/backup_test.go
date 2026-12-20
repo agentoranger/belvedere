@@ -306,7 +306,7 @@ func TestBackUpNow(t *testing.T) {
 		t.Fatalf("POST /admin/backup/run: status %d, want 200 with \"Successfully completed the backup.\"; body %s", w.Code, w.Body)
 	}
 	page := f.backupPage(session)
-	for _, want := range []string{"<dd>Succeeded</dd>", "<code>kiosk@backup.example.com:backups/visitor/visitor-thursday.db</code>", "<dd>SSH</dd>", "Dec 10, 2026, 12:00:00 PM EST"} {
+	for _, want := range []string{"<dd>Succeeded</dd>", "<code>kiosk@backup.example.com:backups/visitor/visitor-thursday.db</code>", "<dd>SSH</dd>", "Dec 10, 2026, 12:00:00 PM"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the Backups page after a backup lacks %q", want)
 		}

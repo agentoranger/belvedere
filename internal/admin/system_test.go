@@ -411,8 +411,8 @@ func TestUpdatesPage(t *testing.T) {
 	for _, want := range []string{
 		"<code>" + version + "</code>", `name="automatic" checked`, `<option value="2" selected>2:00 AM</option>`, `name="day" value="sun" checked`,
 		// The clock is Thursday noon in New York: the next run is tonight.
-		"<dd>Fri, Dec 11, 2:00 AM EST</dd>", "<dt>Random delay</dt><dd>Up to 30 minutes</dd>", "<li>v1.2.3 is running.</li>", "Start time (America/New_York)",
-		`<p class="note">Ended Dec 10, 2026, 2:11:40 AM EST.</p>`, "<ul>\n<li>Built v1.2.3 in 35 seconds.</li>",
+		"<dd>Fri, Dec 11, 2:00 AM</dd>", "<dt>Random delay</dt><dd>Up to 30 minutes</dd>", "<li>v1.2.3 is running.</li>", "Start time (America/New_York)",
+		`<p class="note">Ended Dec 10, 2026, 2:11:40 AM.</p>`, "<ul>\n<li>Built v1.2.3 in 35 seconds.</li>",
 		`<li><a href="https://github.com/example/visitor-kiosk/releases/tag/v1.2.3" rel="noreferrer">v1.2.3 changelog on GitHub</a></li>`,
 		// The list of delays, with the saved one selected.
 		`<option value="0">None</option>`, `<option value="30" selected>Up to 30 minutes</option>`, `<option value="60">Up to 1 hour</option>`,
@@ -424,7 +424,7 @@ func TestUpdatesPage(t *testing.T) {
 
 	w := f.request("POST", "/admin/updates", session, url.Values{"automatic": {"on"}, "hour": {"23"}, "delay": {"120"}, "day": {"sat", "sun"}})
 	if got := f.system.Request().Updates; w.Code != http.StatusOK || got.Hour != 23 || got.Delay != 120 || !strings.Contains(w.Body.String(), "<dt>Random delay</dt><dd>Up to 2 hours</dd>") || strings.Join(got.Days, " ") != "sat sun" ||
-		!strings.Contains(w.Body.String(), "<dd>Sat, Dec 12, 11:00 PM EST</dd>") {
+		!strings.Contains(w.Body.String(), "<dd>Sat, Dec 12, 11:00 PM</dd>") {
 		t.Errorf("saving the update schedule: status %d, update settings %+v, want 200, hour 23, delay 120, the days sat sun, and the delay and the next run on the page", w.Code, got)
 	}
 	if !strings.Contains(f.logs.String(), `"changed":"update schedule"`) {
@@ -433,7 +433,7 @@ func TestUpdatesPage(t *testing.T) {
 	// A schedule without a random delay shows none beside the next run.
 	w = f.request("POST", "/admin/updates", session, url.Values{"automatic": {"on"}, "hour": {"23"}, "delay": {"0"}, "day": {"sat", "sun"}})
 	if got := f.system.Request().Updates; w.Code != http.StatusOK || got.Delay != 0 || strings.Contains(w.Body.String(), "<dt>Random delay</dt>") ||
-		!strings.Contains(w.Body.String(), `<option value="0" selected>None</option>`) || !strings.Contains(w.Body.String(), "<dd>Sat, Dec 12, 11:00 PM EST</dd>") {
+		!strings.Contains(w.Body.String(), `<option value="0" selected>None</option>`) || !strings.Contains(w.Body.String(), "<dd>Sat, Dec 12, 11:00 PM</dd>") {
 		t.Errorf("saving a schedule without a random delay: status %d, saved delay %d, want 200, delay 0, the next run on the page, no \"Random delay\" beside it, and None selected in the list; body %s", w.Code, got.Delay, w.Body)
 	}
 	for want, form := range map[string]url.Values{
@@ -542,7 +542,7 @@ func TestUpdatesPageShowsContainerTimeZoneAndLastStart(t *testing.T) {
 
 	// Nothing reported yet: no zone, no run, no repository to link.
 	body := page()
-	for _, want := range []string{"Start time (America/New_York)", "<dd>Fri, Dec 11, 2:00 AM EST</dd>", "<dt>Last update started</dt><dd>Never</dd>", "<li>v1.2.3 is running.</li>"} {
+	for _, want := range []string{"Start time (America/New_York)", "<dd>Fri, Dec 11, 2:00 AM</dd>", "<dt>Last update started</dt><dd>Never</dd>", "<li>v1.2.3 is running.</li>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("before the root job reported, the page lacks %q", want)
 		}
@@ -555,7 +555,7 @@ func TestUpdatesPageShowsContainerTimeZoneAndLastStart(t *testing.T) {
 	// A check a minute ago is not an update.
 	f.rootStatus(system.Status{Zone: "America/Chicago", Updated: f.now.Add(-time.Hour), Started: f.now.Add(-time.Minute), Repository: "https://github.com/example/visitor-kiosk"})
 	body = page()
-	for _, want := range []string{"Start time (America/Chicago)", "<dd>Fri, Dec 11, 2:00 AM CST</dd>", "<dt>Last update started</dt><dd>Dec 10, 2026, 10:00:00 AM CST</dd>",
+	for _, want := range []string{"Start time (America/Chicago)", "<dd>Fri, Dec 11, 3:00 AM</dd>", "<dt>Last update started</dt><dd>Dec 10, 2026, 11:00:00 AM</dd>",
 		`<a href="https://github.com/example/visitor-kiosk/releases/tag/v1.2.3" rel="noreferrer">v1.2.3 changelog on GitHub</a>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("with the container in America/Chicago, a run started an hour ago and a check a minute ago, the page lacks %q", want)
@@ -563,7 +563,7 @@ func TestUpdatesPageShowsContainerTimeZoneAndLastStart(t *testing.T) {
 	}
 	// The next run is the root job's: today's, past its hour and not yet
 	// started, begins in the next minute; once started, tomorrow's.
-	for scheduled, want := range map[string]string{"2026-12-09": "<dd>Thu, Dec 10, 11:01 AM CST</dd>", "2026-12-10": "<dd>Fri, Dec 11, 2:00 AM CST</dd>"} {
+	for scheduled, want := range map[string]string{"2026-12-09": "<dd>Thu, Dec 10, 12:01 PM</dd>", "2026-12-10": "<dd>Fri, Dec 11, 3:00 AM</dd>"} {
 		f.rootStatus(system.Status{At: f.now, Zone: "America/Chicago", Scheduled: scheduled})
 		if body := page(); !strings.Contains(body, want) {
 			t.Errorf("with the last scheduled start on %s, the page lacks %q", scheduled, want)
@@ -574,8 +574,8 @@ func TestUpdatesPageShowsContainerTimeZoneAndLastStart(t *testing.T) {
 	// zone, the other is none.
 	for _, zone := range []string{"Local", "Mars/Olympus_Mons"} {
 		f.rootStatus(system.Status{Zone: zone})
-		if body := page(); !strings.Contains(body, "Start time (America/New_York)") || !strings.Contains(body, "<dd>Fri, Dec 11, 2:00 AM EST</dd>") {
-			t.Errorf("with the container's zone reported as %q, the page does not show the schedule in America/New_York with the next run at 2:00 AM EST", zone)
+		if body := page(); !strings.Contains(body, "Start time (America/New_York)") || !strings.Contains(body, "<dd>Fri, Dec 11, 2:00 AM</dd>") {
+			t.Errorf("with the container's zone reported as %q, the page does not show the schedule in America/New_York with the next run at 2:00 AM", zone)
 		}
 	}
 }
@@ -797,7 +797,7 @@ func TestCertificateNoticeAndPageNameTheSameDay(t *testing.T) {
 	later := issued(time.Date(2026, 12, 11, 3, 0, 0, 0, time.UTC), f.now.AddDate(1, 0, 0))
 	w = f.sendFiles(session, "", keyPEM, files(later))
 	if want := "The certificate is not valid before " + later.NotBefore.In(zone).Format(timeLayout) + "."; w.Code != http.StatusOK || !strings.Contains(w.Body.String(), want) ||
-		!strings.Contains(want, "Dec 10, 2026, 10:00:00 PM EST") {
+		!strings.Contains(want, "Dec 10, 2026, 10:00:00 PM") {
 		t.Errorf("importing a certificate that is not valid yet: status %d, body %s; want 200 and %q, the time in the format of the staff pages", w.Code, w.Body, want)
 	}
 

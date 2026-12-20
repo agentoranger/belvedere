@@ -36,9 +36,9 @@ type auditingPage struct {
 
 type listColumn struct{ Name, Kind, Holds string }
 
-func (h *Handler) auditingData(settings audit.Settings) auditingPage {
+func (h *Handler) auditingData(r *http.Request, settings audit.Settings) auditingPage {
 	page := auditingPage{Settings: settings, Forwarding: h.audit.Forwarding(), Most: audit.Waiting, Listing: h.audit.Listing(), trust: h.authorities(settings.Syslog.CA)}
-	page.Away, page.Held = h.when("", page.Forwarding.Away), h.when("", page.Listing.Since)
+	page.Away, page.Held = h.when(r, page.Forwarding.Away), h.when(r, page.Listing.Since)
 	page.Unread = unloaded(h.audit.Fault())
 	page.Port = shownPort(settings.Syslog.Port, audit.Usual(settings.Syslog.Way))
 	for _, column := range audit.Columns() {
@@ -48,7 +48,7 @@ func (h *Handler) auditingData(settings audit.Settings) auditingPage {
 }
 
 func (h *Handler) auditingPage(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.render(w, r, user, h.auditingData(h.audit.Settings()))
+	h.render(w, r, user, h.auditingData(r, h.audit.Settings()))
 }
 
 // saveAuditing saves where the log is forwarded, starting with this save's
@@ -65,7 +65,7 @@ func (h *Handler) saveAuditing(w http.ResponseWriter, r *http.Request, user stor
 	web.Note(r.Context(), slog.String("auditing", "save"), slog.String("syslog", settings.Syslog.Way),
 		slog.Bool("plain_syslog", settings.Syslog.Way == audit.TCP || settings.Syslog.Way == audit.UDP), slog.Bool("sharepoint", settings.SharePoint.On))
 	err := h.audit.Save(r.Context(), settings)
-	if h.unsaved(w, r, user, err, func() content { return h.auditingData(settings) }) {
+	if h.unsaved(w, r, user, err, func() content { return h.auditingData(r, settings) }) {
 		return
 	}
 	changed(r, "auditing")
@@ -77,7 +77,7 @@ func (h *Handler) saveAuditing(w http.ResponseWriter, r *http.Request, user stor
 	if now.SharePoint.On && now.SharePoint != was.SharePoint {
 		done += "\nSuccessfully verified the list. New visits are written to the list."
 	}
-	h.reply(w, r, user, http.StatusOK, h.auditingData(now), done)
+	h.reply(w, r, user, http.StatusOK, h.auditingData(r, now), done)
 }
 
 // findList looks up the visitor log's list in Microsoft 365 again.
@@ -85,9 +85,9 @@ func (h *Handler) findList(w http.ResponseWriter, r *http.Request, user store.Us
 	bePatient(w, r)
 	web.Note(r.Context(), slog.String("auditing", "find the list"))
 	err := h.audit.Find(r.Context())
-	if h.unsaved(w, r, user, err, func() content { return h.auditingData(h.audit.Settings()) }) {
+	if h.unsaved(w, r, user, err, func() content { return h.auditingData(r, h.audit.Settings()) }) {
 		return
 	}
-	h.reply(w, r, user, http.StatusOK, h.auditingData(h.audit.Settings()),
+	h.reply(w, r, user, http.StatusOK, h.auditingData(r, h.audit.Settings()),
 		"Successfully verified the list. The write status is updated at the next visit, or within one minute if visits are pending.")
 }

@@ -82,11 +82,11 @@ type visitRow struct {
 	Here bool
 }
 
-func (h *Handler) visitRow(v store.Visit) visitRow {
+func (h *Handler) visitRow(r *http.Request, v store.Visit) visitRow {
 	return visitRow{
-		ID: v.ID, When: h.when(v.Site, v.CheckedIn), Site: v.Site,
+		ID: v.ID, When: h.when(r, v.CheckedIn), Site: v.Site,
 		Name: v.Detail.Name, Company: v.Detail.Company, USPerson: yesNo(v.Detail.USPerson), Host: v.Detail.Host,
-		State: v.State.Words(), Ended: h.when(v.Site, v.Ended), Purged: v.Purged, Here: v.State == store.StateOpen,
+		State: v.State.Words(), Ended: h.when(r, v.Ended), Purged: v.Purged, Here: v.State == store.StateOpen,
 	}
 }
 
@@ -116,7 +116,7 @@ func (h *Handler) visits(w http.ResponseWriter, r *http.Request, user store.User
 	}
 	page.Rows = make([]visitRow, 0, len(list))
 	for _, v := range list {
-		page.Rows = append(page.Rows, h.visitRow(v))
+		page.Rows = append(page.Rows, h.visitRow(r, v))
 	}
 	page.Export = "/admin/export.csv?" + url.Values{
 		"from": {s.From}, "to": {s.To}, "site": {s.Site}, "q": {s.Query},
@@ -191,10 +191,10 @@ func (h *Handler) showRecord(w http.ResponseWriter, r *http.Request, user store.
 	v := rec.Visit
 	page := recordPage{
 		ID: v.ID, Purged: v.Purged, Detail: v.Detail, Site: v.Site,
-		Kiosk: kioskLabel(rec.Kiosk, v.KioskID), When: h.when(v.Site, v.CheckedIn),
-		State: v.State.Words(), Open: v.State == store.StateOpen, Ended: h.when(v.Site, v.Ended),
-		NDA: rec.NDA, Published: h.when(v.Site, rec.NDA.PublishedAt), Text: visit.Paragraphs(rec.NDA.Body),
-		Printed: h.when(v.Site, h.now()),
+		Kiosk: kioskLabel(rec.Kiosk, v.KioskID), When: h.when(r, v.CheckedIn),
+		State: v.State.Words(), Open: v.State == store.StateOpen, Ended: h.when(r, v.Ended),
+		NDA: rec.NDA, Published: h.when(r, rec.NDA.PublishedAt), Text: visit.Paragraphs(rec.NDA.Body),
+		Printed: h.when(r, h.now()),
 	}
 	page.USPerson = yesNo(v.Detail.USPerson)
 	who := v.Detail.Name
@@ -209,7 +209,7 @@ func (h *Handler) showRecord(w http.ResponseWriter, r *http.Request, user store.
 		if ev.Type == visit.CheckIn {
 			page.Digest = ev.DetailDigest
 		}
-		row := eventRow{Seq: ev.Seq, What: eventWords[ev.Type], When: h.when(v.Site, ev.At), Hash: ev.RowHash}
+		row := eventRow{Seq: ev.Seq, What: eventWords[ev.Type], When: h.when(r, ev.At), Hash: ev.RowHash}
 		if ev.KioskID != 0 {
 			row.Kiosk = kioskLabel("", ev.KioskID)
 		}
