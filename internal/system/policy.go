@@ -167,22 +167,22 @@ func (m Module) carries(goVersion string) bool {
 // names stays the operator's attestation.
 func (c Capabilities) FIPSReady() string {
 	if !c.Known() {
-		return "the web server's capabilities have not been read yet. Try again in a minute."
+		return "the web server's capabilities are not known yet."
 	}
 	if c.Module == "" {
-		return "the installed Caddy " + c.Caddy + " was built with " + c.Go + " and Go's development cryptographic module, which no FIPS 140-3 certificate covers. FIPS mode requires a Caddy package built with a validated Go Cryptographic Module (GOFIPS140=v1.0.0 or v1.26.0)."
+		return "Caddy " + c.Caddy + " has no validated Go Cryptographic Module."
 	}
 	// A build may name the module with a suffix after its version.
 	version, _, _ := strings.Cut(c.Module, "-")
 	for _, m := range Validated {
 		if m.Version == version {
 			if !m.carries(c.Go) {
-				return "the installed Caddy was built with " + c.Go + ", which carries an earlier, unvalidated iteration of Go Cryptographic Module " + version + ". The validated one needs " + strings.Join(m.Go, ", ") + " or later."
+				return "Caddy was built with " + c.Go + ", before module " + version + " was validated."
 			}
 			return ""
 		}
 	}
-	return "the installed Caddy was built with Go Cryptographic Module " + c.Module + ", which has no FIPS 140-3 certificate."
+	return "Go Cryptographic Module " + c.Module + " has no FIPS 140-3 certificate."
 }
 
 // Certificate returns the CMVP certificate number of the module the

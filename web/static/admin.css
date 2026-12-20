@@ -973,6 +973,13 @@ dd {
   margin: 0;
 }
 
+/* A value that is a list of long names, such as cipher suites, has one name
+   per line, so a half-width card holds it without wrapping a name. */
+dd.lines {
+  display: grid;
+  justify-items: start;
+}
+
 /* The Dashboard. */
 
 .tiles {

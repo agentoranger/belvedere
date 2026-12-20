@@ -47,6 +47,21 @@ var Groups = []Option{
 	{"secp521r1", "P-521", "Slowest. Rarely required."},
 }
 
+// GroupName returns a group's name in the IANA TLS Supported Groups registry,
+// which browsers and scanners show. Caddy's names are the registry's in
+// lowercase.
+func GroupName(value string) string {
+	switch value {
+	case "x25519mlkem768":
+		return "X25519MLKEM768"
+	case "secp256r1mlkem768":
+		return "SecP256r1MLKEM768"
+	case "secp384r1mlkem1024":
+		return "SecP384r1MLKEM1024"
+	}
+	return value
+}
+
 // Suites are the TLS 1.2 cipher suites that Caddy 2.11 supports, limited to
 // forward secrecy with authenticated encryption. TLS 1.3 has three suites
 // of its own, all secure, and no server built with Go allows choosing them.

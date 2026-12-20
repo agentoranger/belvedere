@@ -114,7 +114,7 @@ func TestResolveRefusesWhatTheWebServerCannotDo(t *testing.T) {
 		{"a hybrid the stock Caddy rejects", stock, func(w *Web) { w.Groups = []string{"secp256r1mlkem768", "secp256r1"} }, nil,
 			"does not support the key exchange group P-256 with ML-KEM-768"},
 		{"FIPS on the stock Caddy", stock, func(w *Web) { w.FIPS, w.Groups = FIPSRequired, []string{"secp256r1"} }, nil,
-			"FIPS mode is unavailable: the installed Caddy v2.11.9 was built with go1.27.4 and Go's development cryptographic module"},
+			"FIPS mode is unavailable: Caddy v2.11.9 has no validated Go Cryptographic Module."},
 		{"FIPS with ChaCha20", validated, func(w *Web) {
 			w.FIPS, w.Groups, w.TLS12, w.Suites = FIPSRequired, []string{"secp256r1"}, true, []string{"TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256"}
 		}, nil, "FIPS mode does not allow the cipher suite TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256."},
@@ -151,18 +151,18 @@ func TestFIPSReadyNeedsAValidatedModuleBuild(t *testing.T) {
 		{"go1.27.5", "v1.26.0", "", "5581"},
 		{"go1.28.1", "v1.26.0", "", "5581"},
 		{"go1.26.12", "v1.26.0-b2c1e3f", "", "5581"},
-		{"go1.27.4", "v1.26.0", "earlier, unvalidated iteration", ""},
+		{"go1.27.4", "v1.26.0", "before module v1.26.0 was validated", ""},
 		{"go1.24.8", "v1.0.0", "", "5247"},
-		{"go1.25.1", "v1.0.0", "earlier, unvalidated iteration", ""},
-		{"go1.27.4", "", "development cryptographic module", ""},
-		{"go1.27.4", "v1.27.0", "which has no FIPS 140-3 certificate", ""},
+		{"go1.25.1", "v1.0.0", "before module v1.0.0 was validated", ""},
+		{"go1.27.4", "", "has no validated Go Cryptographic Module", ""},
+		{"go1.27.4", "v1.27.0", "v1.27.0 has no FIPS 140-3 certificate", ""},
 	} {
 		caps := Capabilities{Caddy: "v2.11.9", Go: c.goVersion, Module: c.module, Groups: []string{"secp256r1"}}
 		if got := caps.FIPSReady(); (c.want == "") != (got == "") || !strings.Contains(got, c.want) || caps.Certificate() != c.certificate {
 			t.Errorf("%s with module %q: %q, certificate %q; want %q and certificate %q", c.goVersion, c.module, got, caps.Certificate(), c.want, c.certificate)
 		}
 	}
-	if got := (Capabilities{}).FIPSReady(); !strings.Contains(got, "not been read yet") {
+	if got := (Capabilities{}).FIPSReady(); !strings.Contains(got, "not known yet") {
 		t.Errorf("unknown capabilities: %q, want that they were not read yet", got)
 	}
 }

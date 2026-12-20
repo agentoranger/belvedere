@@ -2,6 +2,38 @@
 <p class="lead">Configure the web server's TLS versions, key exchange, FIPS mode, cipher suites, HTTP listeners, timeouts, compression, and hostnames.</p>
 {{template "answer" .Answer}}
 
+<div class="columns">
+  <section class="card">
+  <h2>Active Configuration</h2>
+  {{with .InForce}}<dl>{{template "effective" .}}</dl>{{else}}{{with $.Problem}}<p class="problem">{{.}}</p>{{else}}<p class="note">Reported within one minute.</p>{{end}}{{end}}
+  </section>
+
+  <div class="cards">
+  <section class="card">
+  <h2>Verification</h2>
+  <dl>
+    {{with .Verified}}<dt>Last verified</dt><dd>{{.When}}</dd>
+    <dt>Result</dt><dd>{{with .Problem}}Failed: {{.}}{{else}}Passed, {{count $.Verified.Checks "handshake" "handshakes"}}{{end}}</dd>
+    {{if not .Problem}}<dt>Negotiated</dt><dd>{{.Version}}, <code>{{group .Group}}</code>{{with .Suite}}, <code>{{.}}</code>{{end}}</dd>{{end}}
+    <dt>Fingerprint</dt><dd><code>{{.Fingerprint}}</code></dd>{{else}}<dt>Last verified</dt><dd>Never</dd>{{end}}
+    {{with .Key}}<dt>Certificate key</dt><dd>{{.}}</dd>{{end}}
+    {{with .Answer.Caddy}}<dt>Web server</dt><dd>Caddy {{.}}{{with $.Caps.Go}} ({{.}}){{end}}</dd>{{end}}
+    <dt>FIPS 140-3</dt><dd>{{if .Unavailable}}Not available{{else}}Go Cryptographic Module {{.Caps.Module}} (CMVP #{{.Validated}}){{end}}</dd>
+  </dl>
+  </section>
+
+  <section class="card">
+  <h2>Fixed Configuration</h2>
+  <dl>
+    <dt>Security headers</dt><dd>Strict CSP, HSTS, nosniff, no framing.</dd>
+    <dt>Access log</dt><dd>Disabled: URLs can hold guest names.</dd>
+    <dt>Admin API</dt><dd>Disabled: the system service sets it.</dd>
+    <dt>Certificate</dt><dd><a href="/admin/certificate">TLS Certificate</a></dd>
+  </dl>
+  </section>
+  </div>
+</div>
+
 <form method="post" action="/admin/web" class="cards" data-guard>
   <div class="flow">
   <section class="card stack wide">
@@ -29,7 +61,8 @@
     <legend>FIPS 140-3 Mode</legend>
     <label class="choice"><input type="radio" name="fips" value=""{{if not .Web.FIPS}} checked{{end}}> Off</label>
     <label class="choice"><input type="radio" name="fips" value="required"{{if .Web.FIPS}} checked{{end}}{{if and .Unavailable (not .Web.FIPS)}} disabled{{end}}> Required <small>Approved algorithms only, such as AES-GCM and the NIST curves.</small></label>
-    <p class="note">{{if .Unavailable}}Unavailable on the installed web server.{{else}}Available on the installed web server.{{end}} See In Force.</p>
+    <p class="note">{{with .Unavailable}}Not available: {{.}}{{else}}Available. The approved mode is checked after each restart.{{end}}</p>
+    <p class="note">Platform coverage is the operator's own attestation.</p>
   </fieldset>
   <fieldset>
     <legend>TLS 1.2 Cipher Suites <span class="tag idle">Off</span></legend>
@@ -81,7 +114,7 @@
 
   {{with .Preview}}<section class="card" id="preview">
   <h2>Preview</h2>
-  {{template "effective" .}}
+  <dl>{{template "effective" .}}</dl>
   <p class="note">Not saved. Save to apply these settings.</p>
   </section>{{end}}
 
@@ -91,35 +124,14 @@
     <button name="defaults" value="1">{{icon "sync"}}<span>Restore defaults</span></button>
   </p>
 </form>
-
-<section class="card">
-<h2>In Force</h2>
-{{with .InForce}}{{template "effective" .}}{{else}}{{with $.Problem}}<p class="problem">{{.}}</p>{{else}}<p class="note">Reported within one minute.</p>{{end}}{{end}}
-<dl>
-  {{with .Verified}}<dt>Last verified</dt><dd>{{.When}}: {{if .Problem}}failed. {{.Problem}}{{else}}{{count .Checks "connection" "connections"}} matched the settings. A full client negotiated {{.Version}} with <code>{{.Group}}</code>{{with .Suite}} and <code>{{.}}</code>{{end}}.{{end}}</dd>
-  <dt>Served certificate</dt><dd><code>{{.Fingerprint}}</code></dd>{{end}}
-  <dt>FIPS 140-3</dt><dd>{{with .Unavailable}}Unavailable: {{.}}{{else}}Go Cryptographic Module {{.Caps.Module}}, CMVP certificate {{.Validated}}. The approved mode is checked after each restart. That this platform is covered by the module's security policy is the operator's own attestation.{{end}}</dd>
-  {{with .Key}}<dt>Certificate key</dt><dd>{{.}}</dd>{{end}}
-  {{with .Answer.Caddy}}<dt>Web server</dt><dd>Caddy {{.}}{{with $.Caps.Go}}, built with {{.}}{{end}}</dd>{{end}}
-</dl>
-</section>
-
-<section class="card">
-<h2>Fixed Configuration</h2>
-<dl>
-  <dt>Security headers</dt><dd>Strict Content Security Policy, framing denied, content type sniffing disabled.</dd>
-  <dt>Access log</dt><dd>Disabled: a URL can contain a guest name. The service log records route and user.</dd>
-  <dt>Admin API</dt><dd>Disabled. The web server is configured only by the system service.</dd>
-  <dt>Certificate</dt><dd><a href="/admin/certificate">TLS Certificate</a></dd>
-</dl>
-</section>
 {{end}}
-{{define "effective"}}<dl>
-  <dt>TLS versions</dt><dd>{{if .TLS12}}TLS 1.3 and TLS 1.2{{else}}TLS 1.3 only{{end}}</dd>
-  <dt>Post-quantum</dt><dd>{{if eq .Mode "require"}}Required{{else if eq .Mode "prefer"}}Preferred{{else}}Off{{end}}{{if .FIPS}}, in FIPS 140-3 mode{{end}}</dd>
-  <dt>Key exchange groups</dt><dd>{{range $i, $g := .Groups}}{{if $i}}, {{end}}<code>{{$g}}</code>{{end}}</dd>
-  {{if .TLS12}}<dt>TLS 1.2 suites</dt><dd>{{range $i, $s := .Suites}}{{if $i}}, {{end}}<code>{{$s}}</code>{{end}}</dd>{{end}}
-  <dt>TLS 1.3 suites</dt><dd>{{range $i, $s := .TLS13}}{{if $i}}, {{end}}<code>{{$s}}</code>{{end}}</dd>
+{{define "effective"}}
+  <dt>TLS versions</dt><dd>{{if .TLS12}}TLS 1.3, TLS 1.2{{else}}TLS 1.3{{end}}</dd>
+  <dt>Post-quantum</dt><dd>{{if eq .Mode "require"}}Required{{else if eq .Mode "prefer"}}Preferred{{else}}Off{{end}}</dd>
+  <dt>FIPS 140-3 mode</dt><dd>{{if .FIPS}}On{{else}}Off{{end}}</dd>
+  <dt>Key exchange</dt><dd>{{range $i, $g := .Groups}}{{if $i}}, {{end}}<code>{{group $g}}</code>{{end}}</dd>
+  <dt>TLS 1.3 suites</dt><dd class="lines">{{range .TLS13}}<code>{{.}}</code>{{end}}</dd>
+  {{if .TLS12}}<dt>TLS 1.2 suites</dt><dd class="lines">{{range .Suites}}<code>{{.}}</code>{{end}}</dd>{{end}}
   <dt>HTTP</dt><dd>{{range $i, $p := .Protocols}}{{if $i}}, {{end}}{{$p}}{{end}}</dd>
   <dt>Ports</dt><dd>{{range $i, $p := .Ports}}{{if $i}}, {{end}}{{$p}}{{end}}</dd>
-</dl>{{end}}
+{{end}}

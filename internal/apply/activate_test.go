@@ -167,7 +167,7 @@ func TestCapabilitiesLimitTheChoices(t *testing.T) {
 	web.FIPS = system.FIPSRequired
 	web.Groups = []string{"x25519mlkem768", "secp256r1"}
 	b.save(web)
-	if ran := b.run(noon.Add(2 * time.Minute)); ran != "" || !strings.Contains(b.desk.Status().Problem, "FIPS mode is unavailable: the installed Caddy v2.11.9 was built with go1.27.4 and Go's development cryptographic module") {
+	if ran := b.run(noon.Add(2 * time.Minute)); ran != "" || !strings.Contains(b.desk.Status().Problem, "FIPS mode is unavailable: Caddy v2.11.9 has no validated Go Cryptographic Module.") {
 		t.Errorf("FIPS mode on a stock Caddy ran %q and reported %q, want no program and the prerequisite", ran, b.desk.Status().Problem)
 	}
 }
