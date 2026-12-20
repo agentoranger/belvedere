@@ -76,8 +76,8 @@ func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 	}
 	// Teams is busy, and then does not find the account.
 	f.provider.Busy = true
-	if code, body := post(test, session, nil); code != http.StatusBadGateway || !strings.Contains(body, `role="alert">Failed to send the test notification: Microsoft did not respond.`) {
-		t.Errorf("sending a test notification while Teams is busy: status %d, body %s; want 502 and the alert \"Failed to send the test notification: Microsoft did not respond.\"", code, body)
+	if code, body := post(test, session, nil); code != http.StatusBadGateway || !strings.Contains(body, `role="alert">Failed to send the test notification: Microsoft is limiting requests. Try again in a few minutes.`) {
+		t.Errorf("sending a test notification while Teams is busy: status %d, body %s; want 502 and the alert that Microsoft is limiting requests", code, body)
 	}
 	f.provider.Busy = false
 	f.provider.Groups[adminGroup] = nil

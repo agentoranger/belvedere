@@ -297,12 +297,12 @@ func (s *Service) refusal(status int, header http.Header, code, detail string) e
 	if status >= 400 && status < 500 && status != http.StatusTooManyRequests {
 		return refused
 	}
-	// Wrap only the text, so that errors.As does not find a *Refused inside
-	// an outage error.
-	err := unavailable(errors.New(refused.Error()))
 	if status < 400 {
-		return err
+		// Wrap only the text, so that errors.As does not find a *Refused
+		// inside an outage error.
+		return unavailable(errors.New(refused.Error()))
 	}
+	err := unavailable(&Busy{Status: status, Code: code})
 	wait, stated := pace.RetryAfter(header.Get("Retry-After"), s.now())
 	switch {
 	case stated:

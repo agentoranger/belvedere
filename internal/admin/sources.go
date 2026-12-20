@@ -121,7 +121,7 @@ func (h *Handler) saveSources(w http.ResponseWriter, r *http.Request, user store
 		// uses.
 		if err := h.sources.Reach(ctx); err != nil {
 			web.Note(ctx, slog.String("entra_id_error", err.Error()))
-			code, said = http.StatusBadGateway, append(said, "Failed to connect to Entra ID: Microsoft did not respond. Microsoft sign-in is unavailable.")
+			code, said = http.StatusBadGateway, append(said, "Failed to connect to Entra ID: "+m365.Unanswered(err)+" Microsoft sign-in is unavailable.")
 		}
 	}
 	found, status := h.directorySaid(ctx)
@@ -231,7 +231,7 @@ func whyNotMicrosoft(err error) string {
 	case isRefused:
 		return "Microsoft rejected the app registration. See the Microsoft 365 page."
 	}
-	return "Microsoft did not respond."
+	return m365.Unanswered(err)
 }
 
 // ErrSyncInProgress is returned by ReadDirectory while another directory

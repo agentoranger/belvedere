@@ -160,7 +160,7 @@ var (
 	ErrNotSetUp = errors.New("the Microsoft 365 registration is not set up")
 	// ErrUnavailable: Microsoft 365 did not respond, or returned an
 	// unexpected response.
-	ErrUnavailable = errors.New("no answer from Microsoft 365")
+	ErrUnavailable = errors.New("no usable answer from Microsoft 365")
 	// ErrTooMany: a group has more members than the caller's limit.
 	ErrTooMany = errors.New("the group has too many members")
 )
@@ -181,6 +181,32 @@ type Refused struct {
 
 func (r *Refused) Error() string {
 	return fmt.Sprintf("Microsoft returned %d %s", r.Status, r.Code)
+}
+
+// Busy is an answer that Microsoft cannot take the request now: a 429 that
+// throttles, or a 5xx of an outage of its own. It is wrapped in
+// ErrUnavailable and is never a *Refused, which rejects the request itself.
+type Busy struct {
+	Status int
+	Code   string
+}
+
+func (b *Busy) Error() string {
+	return fmt.Sprintf("Microsoft returned %d %s", b.Status, b.Code)
+}
+
+// Unanswered words an ErrUnavailable for a page. A throttle or an outage of
+// Microsoft's own is an answer, and saying none would send an Administrator
+// to look for a network fault.
+func Unanswered(err error) string {
+	busy, is := errors.AsType[*Busy](err)
+	switch {
+	case !is:
+		return "Microsoft did not respond."
+	case busy.Status == http.StatusTooManyRequests:
+		return "Microsoft is limiting requests. Try again in a few minutes."
+	}
+	return fmt.Sprintf("Microsoft returned an error (%d). Try again later.", busy.Status)
 }
 
 type credential struct {

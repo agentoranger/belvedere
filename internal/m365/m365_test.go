@@ -1107,3 +1107,22 @@ func TestAnswerOfAtMost4MiBIsRead(t *testing.T) {
 		t.Errorf("MemberOf with an answer of %d bytes: groups %v, error %v; want none and ErrUnavailable", size, in, err)
 	}
 }
+
+// Throttling and an outage of Microsoft's own are named, not taken for a
+// silence; a rejection of the request is never one of them.
+func TestUnansweredNamesWhatMicrosoftSaid(t *testing.T) {
+	t.Parallel()
+	s := &Service{now: time.Now}
+	for want, err := range map[string]error{
+		"Microsoft did not respond.":                                  unavailable(errors.New("dial tcp: i/o timeout")),
+		"Microsoft is limiting requests. Try again in a few minutes.": s.refusal(http.StatusTooManyRequests, http.Header{}, "TooManyRequests", ""),
+		"Microsoft returned an error (503). Try again later.":         s.refusal(http.StatusServiceUnavailable, http.Header{}, "serviceNotAvailable", ""),
+	} {
+		if got := Unanswered(err); got != want || !errors.Is(err, ErrUnavailable) {
+			t.Errorf("Unanswered(%v) = %q, unavailable %v; want %q and unavailable", err, got, errors.Is(err, ErrUnavailable), want)
+		}
+		if _, refused := errors.AsType[*Refused](err); refused {
+			t.Errorf("%v is a *Refused, want an outage only", err)
+		}
+	}
+}

@@ -43,7 +43,7 @@ func (s *Service) viaGraph(ctx context.Context, settings Settings, message []byt
 	case isRefused:
 		return &Failure{cause: err, Words: "Microsoft Graph returned " + refused.Code + "."}
 	}
-	return &Failure{Words: "Microsoft did not respond.", cause: err}
+	return &Failure{Words: m365.Unanswered(err), cause: err}
 }
 
 // answered builds the Failure for a failed SMTP step. A server reply adds its

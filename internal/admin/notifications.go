@@ -164,7 +164,7 @@ func (h *Handler) testTeams(w http.ResponseWriter, r *http.Request, user store.U
 	case isRefused:
 		h.reply(w, r, user, http.StatusBadGateway, page, "Failed to send the test notification: Microsoft Graph returned "+refused.Code+".")
 	case errors.Is(err, m365.ErrUnavailable):
-		h.reply(w, r, user, http.StatusBadGateway, page, "Failed to send the test notification: Microsoft did not respond.")
+		h.reply(w, r, user, http.StatusBadGateway, page, "Failed to send the test notification: "+m365.Unanswered(err))
 	default:
 		h.fail(w, r, user, err)
 	}
