@@ -2,6 +2,14 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## v0.24.2 (2026-12-19)
+
+**A certificate from Let's Encrypt is checked again for trust every time the web server is proven.** The update adds no migration.
+
+### Fixed
+
+- **Web server:** The root job's proof of the web server, after every change and at least every hour, now also checks that a certificate from Let's Encrypt still chains to a trusted root for its hostname. It was checked only when it was installed. A failure raises `tls_failed`. A certificate imported on the TLS Certificate page is checked as before: the web server must serve exactly that certificate and chain.
+
 ## v0.24.1 (2026-12-19)
 
 **Nothing a guest or a member of staff sees changes.** The update adds no migration.
