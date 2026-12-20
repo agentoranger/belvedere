@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -1084,6 +1085,19 @@ func TestWatchReturnsBeforeLimitWhenEveryRestartHangs(t *testing.T) {
 	}
 	if end := limit(tick, patience); took >= end {
 		t.Errorf("a watch whose restarts of Caddy hang took %v, want less than its limit of %v", took, end)
+	}
+}
+
+// A path left empty in production turns off what reads it, and nothing
+// fails: without Process, a restart of Caddy is not proven until the hour
+// is up.
+func TestProductionNamesEveryPath(t *testing.T) {
+	t.Parallel()
+	paths := reflect.ValueOf(Production)
+	for i := range paths.NumField() {
+		if paths.Field(i).String() == "" {
+			t.Errorf("Production.%s is empty", paths.Type().Field(i).Name)
+		}
 	}
 }
 

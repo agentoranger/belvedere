@@ -52,8 +52,8 @@ type Paths struct {
 	// Options is the file that tells Caddy's service which configuration to
 	// run.
 	Options string
-	// Caddy is the web server's program, and Process the file where its
-	// supervisor keeps the process id, which changes on every start.
+	// Caddy is the web server's program, and Process the pid file of its
+	// supervisor, which every start of its service writes again.
 	Caddy, Process string
 	// Lock is the update run's lock, so the two never change the web server
 	// at the same time.
@@ -84,6 +84,7 @@ var Production = Paths{
 	Key:         system.KeyFile,
 	Options:     "/etc/conf.d/caddy",
 	Caddy:       "/usr/sbin/caddy",
+	Process:     "/run/supervise-caddy.pid",
 	Lock:        "/run/visitor-update.lock",
 	Watch:       "/run/visitor-system.lock",
 	Update:      "/etc/periodic/daily/visitor-update",
