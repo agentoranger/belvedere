@@ -372,6 +372,14 @@ func TestStaffPagesFitTheirWindowInABrowser(t *testing.T) {
 	f := setup(t)
 	f.local("jo.host", store.RoleHost, "NYC")
 	f.checkIn(1, "Ada Guest", "Example Works", f.now.Add(-time.Hour))
+	// The Web Server page as on a kiosk with the stock Caddy: what it reads
+	// from Caddy, the longest FIPS reason, and a proof.
+	f.rootStatus(system.Status{At: f.now, Caddy: "v2.11.9", Web: system.WebState{
+		Capabilities: system.Capabilities{Caddy: "v2.11.9", Go: "go1.27.4", Groups: []string{"x25519mlkem768", "x25519", "secp256r1", "secp384r1"},
+			Suites: []string{"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"}, Module: "v1.26.0"},
+		Verified: &system.Verification{At: f.now, Version: "TLS 1.3", Group: "x25519mlkem768", Suite: "TLS_CHACHA20_POLY1305_SHA256",
+			Fingerprint: strings.Repeat("C5", 32), Checks: 14},
+	}})
 	session := f.signIn()
 	server := httptest.NewTLSServer(f.handler)
 	t.Cleanup(server.Close)

@@ -167,22 +167,22 @@ func (m Module) carries(goVersion string) bool {
 // names stays the operator's attestation.
 func (c Capabilities) FIPSReady() string {
 	if !c.Known() {
-		return "the web server's capabilities are not known yet."
+		return "Caddy's capabilities are not known yet."
 	}
 	if c.Module == "" {
-		return "Caddy " + c.Caddy + " has no validated Go Cryptographic Module."
+		return "Caddy has no validated FIPS module."
 	}
 	// A build may name the module with a suffix after its version.
 	version, _, _ := strings.Cut(c.Module, "-")
 	for _, m := range Validated {
 		if m.Version == version {
 			if !m.carries(c.Go) {
-				return "Caddy was built with " + c.Go + ", before module " + version + " was validated."
+				return "Caddy's " + c.Go + " predates validated " + version + "."
 			}
 			return ""
 		}
 	}
-	return "Go Cryptographic Module " + c.Module + " has no FIPS 140-3 certificate."
+	return "Caddy's FIPS module " + c.Module + " is not validated."
 }
 
 // Certificate returns the CMVP certificate number of the module the

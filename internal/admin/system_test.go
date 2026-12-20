@@ -886,7 +886,7 @@ func TestWebServerVerificationIsShortAndCanonical(t *testing.T) {
 	failed := &system.Verification{At: f.now, Fingerprint: "C599", Checks: 3, Problem: "A client with only P-384 was served."}
 	for verified, wants := range map[*system.Verification][]string{
 		passed: {"<dt>Last verified</dt><dd>Dec 10, 2026, 12:00:00 PM</dd>", "<dt>Result</dt><dd>Passed, 14 handshakes</dd>",
-			"<dt>Negotiated</dt><dd>TLS 1.3, <code>X25519MLKEM768</code>, <code>TLS_AES_128_GCM_SHA256</code></dd>", "<dt>Fingerprint</dt><dd><code>C599</code></dd>"},
+			`<dt>Negotiated</dt><dd class="lines"><span>TLS 1.3</span><code>X25519MLKEM768</code><code>TLS_AES_128_GCM_SHA256</code></dd>`, "<dt>Fingerprint</dt><dd><code>C599</code></dd>"},
 		failed: {"<dt>Result</dt><dd>Failed: A client with only P-384 was served.</dd>"},
 	} {
 		f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Verified: verified}})
@@ -915,8 +915,8 @@ func TestWebServerPolicyChoices(t *testing.T) {
 	body := f.request("GET", "/admin/web", session, nil).Body.String()
 	for _, want := range []string{
 		`name="pqc" value="prefer" checked`, `name="group" value="secp256r1mlkem768" disabled> P-256 with ML-KEM-768 <small>Not supported by the installed web server.`,
-		`name="fips" value="required" disabled>`, "Not available: Caddy v2.11.9 has no validated Go Cryptographic Module.", "<dt>FIPS 140-3</dt><dd>Not available</dd>",
-		"<h2>Active Configuration</h2>", "<dt>Key exchange</dt><dd><code>X25519MLKEM768</code>, <code>x25519</code>", "<dt>Web server</dt><dd>Caddy v2.11.9 (go1.27.4)</dd>",
+		`name="fips" value="required" disabled>`, "Unavailable: Caddy has no validated FIPS module.", "<dt>FIPS 140-3</dt><dd>Unavailable</dd>",
+		"<h2>Active Configuration</h2>", `<dt>Key exchange</dt><dd class="lines"><code>X25519MLKEM768</code><code>x25519</code>`, "<dt>Web server</dt><dd>Caddy v2.11.9 (go1.27.4)</dd>",
 		"<dt>Ports</dt><dd>443/tcp, 80/tcp</dd>", `<option value="0" selected>Caddy default (1 minute)</option>`,
 		`value="TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256" checked>`, `value="TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256" checked disabled>`,
 	} {
@@ -940,7 +940,7 @@ func TestWebServerPolicyChoices(t *testing.T) {
 		"Require post-quantum allows hybrid groups only":                          with(url.Values{"pqc": {"require"}}),
 		"Post-quantum key exchange is off, but a hybrid group is selected":        with(url.Values{"pqc": {"off"}}),
 		"does not support the key exchange group P-256 with ML-KEM-768":           with(url.Values{"group": {"secp256r1mlkem768", "x25519"}}),
-		"FIPS mode is unavailable: Caddy v2.11.9":                                 with(url.Values{"fips": {"required"}}),
+		"FIPS mode is unavailable: Caddy has no validated FIPS module":            with(url.Values{"fips": {"required"}}),
 		"does not support the cipher suite TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256": with(url.Values{"tls": {"1.2"}, "suite": {"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"}}),
 		"Unknown post-quantum mode":                                               with(url.Values{"pqc": {"maybe"}}),
 		"Unknown HTTP listener setting":                                           with(url.Values{"http": {"redirect"}}),
