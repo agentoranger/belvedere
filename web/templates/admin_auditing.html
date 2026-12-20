@@ -32,7 +32,7 @@
   {{if .Forwarding.Lost}}<p class="notice">Messages dropped since the service started: {{count .Forwarding.Lost}}. The local service log is complete.</p>{{end}}
   {{end}}
   <p class="note">Sends every service log line as RFC 5424 (facility local0).</p>
-  <p class="note">Sign-ins, staff actions, and the daily log hash. No guest names.</p>
+  <p class="note">Sign-ins, staff actions, and the daily chain head. No guest names.</p>
   <p class="note">While unreachable: {{count .Most "message" "messages"}} queued, oldest dropped first.</p>
   <p class="note">An alert is raised after five minutes unreachable.</p>
   </section>
