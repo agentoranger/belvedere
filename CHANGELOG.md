@@ -2,6 +2,32 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## v0.25.0 (2026-12-20)
+
+**The visitor log in SharePoint names a visit's state as the staff pages do, and fixes keep integrity alerts, visitor log items and notifications from being lost or sent twice.** The update adds no migration.
+
+### Changed
+
+- **Visitor log:** The State column holds the words the staff pages use: On site, Checked out, Closed by staff or Closed by system. It held open, checked out, closed by staff and closed by the system. An item written before this release takes the new words when its visit next changes. A SharePoint view or flow that filters on the old words must be changed.
+- **Microsoft 365:** When Microsoft limits requests or answers with an error of its own, the staff pages say so, with the status code, instead of "Microsoft did not respond".
+- **Updates:** "Next scheduled update" follows the root job's own rule: a schedule turned on after its hour shows a start within the minute, and a day whose run has started shows the next day. "Last update started" no longer counts a Check for updates.
+- **Expected Guests:** After Find host, a note under the form says how many people the Host list holds, or that nobody at the selected site matches.
+
+### Fixed
+
+- **Integrity:** A recorded chain head that Verify did not find raises `chain_missing_head` again after a restart, at every Verify until a head that is found is entered. A restart used to clear the alert.
+- **Visitor log:** A visit whose details were purged before the visitor log wrote it still gets an item, without the details. It used to get none.
+- **Notifications:** A message the mail server took and did not confirm is not sent again, so a slow server no longer gets copies. The log has a warning, and the Notifications page's test email says to check whether it arrives.
+- **Notifications:** Saving an expected guest no longer ends a wait that a mail server or Microsoft asked for. Only a save of the Notifications page does.
+- **Tablet:** An Undo whose answer was lost says that the undo could not be confirmed and that the Check out list shows the guest if still checked in. It used to say the guest remains checked out.
+- **Web server:** A restart of Caddy is proven within the minute, instead of at the next hourly proof.
+- **Updates:** Caddy is restarted whenever the program it runs was replaced, also after an update run that stopped once the upgrade had replaced it.
+- **Provisioning:** A run that stopped before restarting the service or Caddy for changed files has the next run make the restart.
+- **Root job:** A data directory copied from another container is not taken for a new request: Update now, Check for updates and a Let's Encrypt test or renewal it held are not repeated.
+- **Service:** A write of a file that fails leaves no partial copy beside it.
+- **Settings and Auditing:** The help for the retention period gives the deletion rate, 500 visits per minute, and Auditing calls the daily log line the chain head, as the Integrity page does.
+- **Web Server:** The lockout note and the operator reference say that removing the request file also turns off certificates from Let's Encrypt.
+
 ## v0.24.2 (2026-12-19)
 
 **A certificate from Let's Encrypt is checked again for trust every time the web server is proven.** The update adds no migration.
