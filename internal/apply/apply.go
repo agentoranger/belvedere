@@ -179,6 +179,9 @@ type state struct {
 	// what it was made against (mark).
 	Verified *system.Verification `json:"verified,omitempty"`
 	Checked  string               `json:"checked,omitempty"`
+	// Folder identifies the hand-over folder whose requests this state
+	// answers (handOver).
+	Folder string `json:"folder,omitempty"`
 	// Pending is the change that waits for a browser, as the journal holds
 	// it; each run reads it again.
 	Pending *system.Pending `json:"-"`
@@ -326,9 +329,10 @@ func run(ctx context.Context, p Paths, tools toolset, now time.Time) error {
 
 	st, first := remembered(p)
 	request, asked, problem := readRequest(data)
+	copied := problem == "" && st.adopt(handOver(data), request)
 	st.inventory(ctx, p, tools)
 	st.settle(ctx, p, tools, request, now)
-	st.webServer(ctx, p, data, tools, request, asked, problem, now)
+	st.webServer(ctx, p, data, tools, request, asked, !asked || copied, problem, now)
 	st.acme(ctx, p, tools, request, problem != "", now)
 	st.check(ctx, p, tools, now)
 	served(p)
@@ -356,6 +360,39 @@ func remembered(p Paths) (st *state, first bool) {
 	return st, first
 }
 
+// handOver identifies the hand-over folder by its device and inode, or
+// returns "" if it cannot be read. The service makes the folder once, so
+// another one is a data directory copied from another container.
+func handOver(data *os.Root) string {
+	info, err := data.Stat(system.Folder)
+	if err != nil {
+		return ""
+	}
+	sys, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("%d:%d", sys.Dev, sys.Ino)
+}
+
+// adopt records the hand-over folder, and reports whether it is another
+// than the one this state answered: a data directory copied from an old
+// container. Its request's counters were acted on there, so they are taken
+// as handled, and no browser waits to confirm its choices.
+func (st *state) adopt(folder string, request system.Request) bool {
+	if folder == "" {
+		return false
+	}
+	// A state from before Folder was kept takes the folder it finds.
+	copied := st.Folder != "" && st.Folder != folder
+	if copied {
+		st.UpdateNow, st.Check, st.Retried = request.UpdateNow, request.Check, request.Retry
+		st.ACME.Test, st.ACME.Renew = request.ACME.Test, request.ACME.Renew
+	}
+	st.Folder = folder
+	return copied
+}
+
 func (st *state) remember(p Paths) error {
 	text, err := json.MarshalIndent(st, "", "\t")
 	if err != nil {
@@ -365,9 +402,10 @@ func (st *state) remember(p Paths) error {
 }
 
 // webServer is the web server step: it applies the request's choices and
-// any offered certificate. problem is the reason the request could not be
-// read, or empty.
-func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools toolset, request system.Request, asked bool, problem string, now time.Time) {
+// any offered certificate. unattended marks choices no browser waits to
+// confirm, and problem is the reason the request could not be read, or
+// empty.
+func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools toolset, request system.Request, asked, unattended bool, problem string, now time.Time) {
 	unread := problem != ""
 	// The service writes an offered certificate, then the request that
 	// announces it, and the offer names that request's serial. A run that
@@ -409,7 +447,7 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 		if offered {
 			bundle, refused = taken(data, offer, unfit, now)
 		}
-		if problem = st.apply(ctx, p, tools, request.Web, bundle, !asked, request.Serial, now); problem == "" {
+		if problem = st.apply(ctx, p, tools, request.Web, bundle, unattended, request.Serial, now); problem == "" {
 			problem = refused
 		}
 		st.Problem, st.Tried, st.Retried = problem, "", request.Retry

@@ -1090,6 +1090,44 @@ func TestWatchReturnsBeforeLimitWhenEveryRestartHangs(t *testing.T) {
 	}
 }
 
+// A data directory copied from an old container brings a request this job
+// never saw. Its Update now, check and Let's Encrypt test were acted on
+// there; its choices go in force with no browser to confirm them.
+func TestCopiedDataDirectoryIsNotActedOnAsNew(t *testing.T) {
+	t.Parallel()
+	b, _ := acmeBox(t)
+	b.run(noon)
+	old := newBox(t)
+	narrow := system.Defaults().Web
+	narrow.Groups = []string{"x25519"}
+	if err := errors.Join(old.desk.CheckNow(), old.desk.UpdateNow(), old.desk.SaveACME(system.ACME{Name: acmeName}), old.desk.SaveWeb(narrow)); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.desk.TestACME(); err != nil {
+		t.Fatal(err)
+	}
+	request := old.read(filepath.Join(old.paths.Data, system.Folder, system.RequestFile))
+	folder := filepath.Join(b.paths.Data, system.Folder)
+	if err := os.RemoveAll(folder); err != nil {
+		t.Fatal(err)
+	}
+	b.write(filepath.Join(folder, system.RequestFile), request)
+	ran := b.run(noon.Add(time.Minute))
+	if strings.Contains(ran, "visitor-update") || strings.Contains(ran, startedRun) || !strings.Contains(ran, "rc-service caddy restart") {
+		t.Errorf("the run over a copied data directory ran %q; want the web server restarted, and neither an update run, a check nor a test", ran)
+	}
+	if status := b.desk.Status(); status.Web.Pending != nil || status.Web.Active == nil || !slices.Equal(status.Web.Active.Groups, narrow.Groups) {
+		t.Errorf("the web server after a copied data directory: %+v; want its choices in force without a wait for a confirmation", status.Web)
+	}
+	// A request made here afterwards is acted on.
+	if err := b.desk.UpdateNow(); err != nil {
+		t.Fatal(err)
+	}
+	if ran := b.run(noon.Add(2 * time.Minute)); !strings.Contains(ran, "started visitor-update --now") {
+		t.Errorf("the run after an Update now on the new container ran %q, want the update run started", ran)
+	}
+}
+
 // A put that fails, here a rename over a folder, leaves no copy of a key.
 func TestFailedPutLeavesNoCopy(t *testing.T) {
 	t.Parallel()
