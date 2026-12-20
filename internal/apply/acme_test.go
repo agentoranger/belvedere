@@ -260,6 +260,42 @@ func TestACMETestsThenOrdersAndInstallsOnce(t *testing.T) {
 	if ran := b.run(s.Next); !strings.Contains(ran, startedRun) {
 		t.Errorf("a day later, the run ran %q", ran)
 	}
+	// The hourly proof checks that the issued certificate is still trusted,
+	// against the roots it was checked against when it was installed.
+	if e := b.proved[len(b.proved)-1]; e.Public != acmeName || e.Roots != filepath.Join(b.paths.ACME, "roots.pem") {
+		t.Errorf("a day later the proof checked trust for %q under %q, want %q under the configuration's roots", e.Public, e.Roots, acmeName)
+	}
+}
+
+func TestOnlyTheCertificateTheACMEClientIssuedIsCheckedForTrust(t *testing.T) {
+	t.Parallel()
+	issued, _ := certs.SelfSigned([]string{acmeName}, noon)
+	imported, _ := certs.SelfSigned([]string{acmeName}, noon)
+	two, _ := certs.SelfSigned([]string{acmeName, "www." + acmeName}, noon)
+	fingerprint := func(b *certs.Bundle) string { return certs.Describe(b.Leaf, nil).Fingerprint }
+	for _, c := range []struct {
+		what        string
+		installed   *certs.Bundle
+		fingerprint string
+		public      string
+	}{
+		{"the certificate the client issued", issued, fingerprint(issued), acmeName},
+		{"an imported certificate", imported, fingerprint(issued), ""},
+		{"a certificate while the client has issued none", issued, "", ""},
+		{"a certificate for two names", two, fingerprint(two), ""},
+		{"no certificate", nil, fingerprint(issued), ""},
+	} {
+		st := &state{}
+		st.ACME.Certificate = c.fingerprint
+		var chain []*x509.Certificate
+		if c.installed != nil {
+			chain = []*x509.Certificate{c.installed.Leaf}
+		}
+		e := st.expecting(Paths{ACME: t.TempDir()}, system.Defaults().Web, system.Effective{}, chain)
+		if e.Public != c.public || e.Roots != "" {
+			t.Errorf("%s: the proof checks trust for %q under %q, want %q under the system's roots", c.what, e.Public, e.Roots, c.public)
+		}
+	}
 }
 
 // A certificate that fails its checks is not installed, is reported, and is

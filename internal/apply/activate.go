@@ -241,7 +241,7 @@ func (st *state) apply(ctx context.Context, p Paths, tools toolset, choices syst
 	// once that browser confirms it. So is every change made while an
 	// earlier one waits, unless no browser asked for it.
 	confirm := !unattended && (waiting || st.narrows(next, installed, chain))
-	e := expected(choices, next, chain)
+	e := st.expecting(p, choices, next, chain)
 	problem, down := place(ctx, p, tools, choices, bundle, e.Host)
 	if problem == "" && down == nil {
 		v := st.prove(ctx, tools, e, now)
@@ -361,7 +361,7 @@ func (st *state) check(ctx context.Context, p Paths, tools toolset, now time.Tim
 	chain := chainOf(p)
 	next, err := choices.Resolve(st.Capabilities, first(chain))
 	v := system.Verification{At: now}
-	e := expected(choices, next, chain)
+	e := st.expecting(p, choices, next, chain)
 	if err != nil {
 		v.Problem = "The choices in force no longer fit the web server: " + reason(err)
 	} else if err = tools.Healthy(ctx, e.Host); err != nil {
@@ -403,6 +403,23 @@ func expected(choices system.Web, next system.Effective, chain []*x509.Certifica
 		for _, cert := range chain[1:] {
 			e.Chain = append(e.Chain, cert.Raw)
 		}
+	}
+	return e
+}
+
+// expecting is expected, and for the certificate the ACME client issued
+// last, also the name and the roots it was checked against before it was
+// installed, so that every later proof checks it is still trusted.
+func (st *state) expecting(p Paths, choices system.Web, next system.Effective, chain []*x509.Certificate) expect {
+	e := expected(choices, next, chain)
+	leaf := first(chain)
+	if leaf == nil || st.ACME.Certificate == "" || len(leaf.DNSNames) != 1 ||
+		certs.Describe(leaf, nil).Fingerprint != st.ACME.Certificate {
+		return e
+	}
+	e.Public = leaf.DNSNames[0]
+	if c, why := readACMEConfig(p); why == "" {
+		e.Roots = c.Roots
 	}
 	return e
 }

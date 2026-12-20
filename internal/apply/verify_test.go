@@ -3,10 +3,15 @@ package apply
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"io"
 	"log"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -66,6 +71,48 @@ func (s *server) start(t *testing.T, bundle *certs.Bundle) {
 	s.plain = listen(func(ln net.Listener) net.Listener { return ln }, func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "https://"+r.Host+r.URL.RequestURI(), http.StatusMovedPermanently) // as Caddy redirects
 	})
+}
+
+func TestIdentityChecksThatAPublicCertificateIsStillTrusted(t *testing.T) {
+	t.Parallel()
+	// Dated around the real time, which Verify checks against.
+	now := time.Now()
+	valid := func(c *x509.Certificate) *x509.Certificate {
+		c.NotBefore, c.NotAfter = now.Add(-time.Hour), now.Add(time.Hour)
+		return c
+	}
+	ca := &testCA{rootKey: ecKey(t), middleKey: ecKey(t)}
+	ca.root = ca.sign(t, valid(&x509.Certificate{Subject: pkix.Name{CommonName: "Test Root"}, IsCA: true,
+		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}), nil, ca.rootKey, ca.rootKey.Public())
+	ca.middle = ca.sign(t, valid(&x509.Certificate{Subject: pkix.Name{CommonName: "Test Intermediate"}, IsCA: true,
+		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}), ca.root, ca.rootKey, ca.middleKey.Public())
+	leaf := ca.sign(t, valid(&x509.Certificate{DNSNames: []string{acmeName}, KeyUsage: x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}), ca.middle, ca.middleKey, ecKey(t).Public())
+	folder := t.TempDir()
+	roots, others := filepath.Join(folder, "roots.pem"), filepath.Join(folder, "others.pem")
+	other := newCA(t, "Other Intermediate")
+	for path, root := range map[string]*x509.Certificate{roots: ca.root, others: other.root} {
+		if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: root.Raw}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	served := tls.ConnectionState{PeerCertificates: []*x509.Certificate{leaf, ca.middle}}
+	for _, c := range []struct {
+		what, public, roots, problem string
+	}{
+		{"a private certificate, pinned alone", "", "", ""},
+		{"a public certificate under the configured roots", acmeName, roots, ""},
+		{"a public certificate for another name", "other.example.net", roots, "not trusted for other.example.net"},
+		{"a public certificate under roots that do not hold its root", acmeName, others, "not trusted for " + acmeName},
+		{"a public certificate under the system's roots", acmeName, "", "not trusted for " + acmeName},
+		{"a file of roots that is gone", acmeName, filepath.Join(folder, "gone.pem"), "failed to read the trusted roots"},
+	} {
+		p := &prober{e: expect{Leaf: leaf.Raw, Chain: [][]byte{ca.middle.Raw}, Public: c.public, Roots: c.roots}}
+		err := p.identity(served)
+		if c.problem == "" && err != nil || c.problem != "" && (err == nil || !strings.Contains(err.Error(), c.problem)) {
+			t.Errorf("%s: the identity check returned %v, want an error containing %q", c.what, err, c.problem)
+		}
+	}
 }
 
 func TestVerifyComparesWhatIsServedWithThePolicy(t *testing.T) {

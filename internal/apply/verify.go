@@ -12,6 +12,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -32,12 +33,13 @@ type expect struct {
 	Leaf  []byte
 	Chain [][]byte
 	// Public is the name a publicly trusted certificate must be valid for,
-	// checked against the system's roots; empty for a certificate from a
-	// private authority, which the pinned leaf identifies instead.
-	Public    string
-	Effective system.Effective
-	HTTP3     bool
-	HTTPOff   bool
+	// checked against Roots, a PEM file of trusted roots, or the system's
+	// without one; empty for a certificate from a private authority, which
+	// the pinned leaf identifies instead.
+	Public, Roots string
+	Effective     system.Effective
+	HTTP3         bool
+	HTTPOff       bool
 }
 
 // goGroups maps the configuration's group names to Go's identifiers. Every
@@ -112,11 +114,19 @@ func (p *prober) identity(cs tls.ConnectionState) error {
 	if p.e.Public == "" {
 		return nil
 	}
-	intermediates := x509.NewCertPool()
+	options := x509.VerifyOptions{DNSName: p.e.Public, Intermediates: x509.NewCertPool()}
 	for _, c := range served[1:] {
-		intermediates.AddCert(c)
+		options.Intermediates.AddCert(c)
 	}
-	if _, err := served[0].Verify(x509.VerifyOptions{DNSName: p.e.Public, Intermediates: intermediates}); err != nil {
+	if p.e.Roots != "" {
+		text, err := os.ReadFile(p.e.Roots)
+		if err != nil {
+			return fmt.Errorf("failed to read the trusted roots: %w", err)
+		}
+		options.Roots = x509.NewCertPool()
+		options.Roots.AppendCertsFromPEM(text)
+	}
+	if _, err := served[0].Verify(options); err != nil {
 		return fmt.Errorf("the certificate is not trusted for %s: %w", p.e.Public, err)
 	}
 	return nil
