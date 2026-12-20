@@ -646,7 +646,7 @@ func delivered(admin *browser, kiosk string) {
 	made := written("the new item for the visit", func(w oidctest.Written) bool { return w.Made && w.Fields["Title"] == id })
 	for column, value := range map[string]any{
 		"VisitSite": "LAB", "VisitorName": "Mae Jemison", "VisitorCompany": "Flight Research", "VisitorEmail": "mae@example.com", "VisitHost": "Alan Turing",
-		"VisitPurpose": "A review", "USPerson": true, "NDAVersion": float64(h.NDA), "VisitState": "open", "DetailsPurged": false,
+		"VisitPurpose": "A review", "USPerson": true, "NDAVersion": float64(h.NDA), "VisitState": "On site", "DetailsPurged": false,
 	} {
 		want(made.Fields[column] == value, "the new SharePoint list item: column %s is %v, which is not the expected value; the write: %+v", column, made.Fields[column], made)
 	}
@@ -662,7 +662,7 @@ func delivered(admin *browser, kiosk string) {
 	m = told(graphSink, mailAlerts, "alert cleared")
 	want(strings.Contains(m.Text, "Cleared: The last synchronization of"), "the email about a cleared alert does not contain \"Cleared: The last synchronization of\":\n%s", m.Text)
 	closed := written("the update of the visit's item at check-out", func(w oidctest.Written) bool {
-		return !w.Made && w.Item == made.Item && w.Fields["VisitState"] == "checked out"
+		return !w.Made && w.Item == made.Item && w.Fields["VisitState"] == "Checked out"
 	})
 	want(len(closed.Fields) == 3 && closed.Fields["VisitEnded"] != nil && closed.Fields["DetailsPurged"] == false, "the update of the SharePoint list item at check-out is %+v, want exactly 3 fields: VisitState, VisitEnded set and DetailsPurged false", closed)
 	p = admin.get("/admin/auditing")
