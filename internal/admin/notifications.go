@@ -96,6 +96,10 @@ func (h *Handler) testNotifications(w http.ResponseWriter, r *http.Request, user
 		h.reply(w, r, user, http.StatusOK, page, "Successfully sent a test email to "+page.To+". If it does not arrive, check the junk email folder.")
 	case errors.Is(err, email.ErrOff):
 		h.reject(w, r, user, page, "Email is disabled. Select a delivery method and save.")
+	case isFailure && failed.Unconfirmed:
+		// Not a failure: the server may have delivered it.
+		h.reply(w, r, user, http.StatusGatewayTimeout, page,
+			"The test email was sent to "+page.To+", but the SMTP server did not confirm it. Check whether it arrives.")
 	case isFailure && failed.Recipient:
 		h.reply(w, r, user, http.StatusBadRequest, page, "Failed to send the test email: "+failed.Words)
 	case isFailure:

@@ -105,10 +105,14 @@ func (s *Service) viaSMTP(ctx context.Context, settings Settings, to string, mes
 	// Metered under any TLS layer, so it counts the handshake too.
 	conn := &certs.Metered{Conn: dialed, Left: maxReplies}
 	if err := s.session(ctx, conn, secure, settings, to, message); err != nil {
-		// Whatever step was reading, the limit or deadline is the cause.
+		// Whatever step was reading, the limit or deadline is the cause,
+		// unless the whole message was sent: then it may have been delivered.
+		failed, _ := errors.AsType[*Failure](err)
 		switch {
 		case conn.Over:
 			return &Failure{Words: "the SMTP server sent more than 64 KB in one session."}
+		case failed != nil && failed.Unconfirmed:
+			return err
 		case !time.Now().Before(deadline):
 			return &Failure{Words: "the SMTP server did not answer in time.", cause: err}
 		}
@@ -173,6 +177,9 @@ func (s *Service) session(ctx context.Context, conn net.Conn, secure *tls.Config
 		return &Failure{cause: err, Words: "the connection to the SMTP server closed before the message was sent."}
 	}
 	if err := body.Close(); err != nil {
+		if _, replied := errors.AsType[*textproto.Error](err); !replied {
+			return &Failure{Unconfirmed: true, cause: err, Words: "the SMTP server did not confirm the message. It may have been delivered."}
+		}
 		return refusal("the SMTP server rejected the message.", "the SMTP server did not accept the message.", err)
 	}
 	// The message is accepted; QUIT's result does not matter.

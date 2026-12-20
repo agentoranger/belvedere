@@ -451,6 +451,13 @@ func (s *Service) tell(ctx context.Context, mail *way, minute bool, to string) e
 	return s.store.Keep(context.WithoutCancel(ctx), alertsKey, now)
 }
 
+// unconfirmed reports whether a mail server took a whole message and gave
+// no answer, so that it may have delivered it.
+func unconfirmed(err error) bool {
+	failed, is := errors.AsType[*email.Failure](err)
+	return is && failed.Unconfirmed
+}
+
 // raised returns the alerts to email: all but email's own failure.
 func (s *Service) raised() []string {
 	return slices.DeleteFunc(s.alerts.List(), func(code string) bool { return code == web.MailFailed })
@@ -473,6 +480,11 @@ func (s *Service) send(ctx context.Context, w *way, to string, n notice, about .
 	case errors.Is(err, email.ErrOff) || !w.on():
 		// Turned off meanwhile: nothing is owed.
 		return false
+	case unconfirmed(err):
+		// Sent again, it would reach the person once a minute for an hour.
+		s.logger.WarnContext(ctx, "the mail server did not confirm a notification, which may have been delivered and is not sent again",
+			append(about, slog.String(w.fault, err.Error()))...)
+		return true
 	case ctx.Err() != nil:
 		// Shutdown says nothing about the channel; it is sent after restart.
 		return false

@@ -129,6 +129,14 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 	if logs := f.logs.String(); strings.Contains(logs, "User unknown") {
 		t.Errorf("the log contains the SMTP server's response \"User unknown\", which the page alone shows: %s", logs)
 	}
+	// A server that takes the message and does not confirm it may have
+	// delivered it, so the page does not say the send failed.
+	server.Mute(true)
+	if code, body := post("/admin/notifications/test", url.Values{"to": {"lee@example.com"}}); code != http.StatusGatewayTimeout ||
+		!strings.Contains(body, `role="alert">The test email was sent to lee@example.com, but the SMTP server did not confirm it. Check whether it arrives.`) {
+		t.Errorf("sending a test email to an SMTP server that does not confirm it: status %d, body %s; want 504 and the alert that the server did not confirm it", code, body)
+	}
+	server.Mute(false)
 	// An unreachable server fails every message.
 	server.Close()
 	if code, body := post("/admin/notifications/test", url.Values{"to": {"sam@example.com"}}); code != http.StatusBadGateway || !strings.Contains(body, `role="alert">Failed to send the test email: the SMTP server did not respond.`) {

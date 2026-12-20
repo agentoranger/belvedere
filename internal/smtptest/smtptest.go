@@ -61,7 +61,9 @@ type Server struct {
 	// every message.
 	refused   map[string]string
 	refuseAll string
-	messages  []Message
+	// mute keeps every message without confirming it.
+	mute     bool
+	messages []Message
 }
 
 // Start listens on an address, such as 127.0.0.1:0, and serves until it is
@@ -132,6 +134,16 @@ func (s *Server) RefuseAll(line string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.refuseAll = line
+}
+
+// Mute makes the server keep every message it takes and close the connection
+// without confirming it, as one that fails at that moment; to the client it
+// is the same as an answer that comes after its deadline. Messages lists
+// them. false confirms again.
+func (s *Server) Mute(on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.mute = on
 }
 
 // Messages returns the accepted messages, in order.
@@ -212,7 +224,7 @@ func (s *Server) serve(conn net.Conn) {
 		}
 		verb, rest, _ := strings.Cut(line, " ")
 		s.mu.Lock()
-		user, password, refuseAll := s.user, s.password, s.refuseAll
+		user, password, refuseAll, mute := s.user, s.password, s.refuseAll, s.mute
 		s.mu.Unlock()
 		switch strings.ToUpper(verb) {
 		case "EHLO":
@@ -292,9 +304,15 @@ func (s *Server) serve(conn net.Conn) {
 			if err != nil {
 				return
 			}
-			if refuseAll != "" {
+			switch {
+			case refuseAll != "":
 				say(refuseAll)
-			} else {
+			case mute:
+				s.mu.Lock()
+				s.messages = append(s.messages, Message{From: from, To: to, Data: data, Secure: secure, Account: account})
+				s.mu.Unlock()
+				return
+			default:
 				s.mu.Lock()
 				s.messages = append(s.messages, Message{From: from, To: to, Data: data, Secure: secure, Account: account})
 				s.mu.Unlock()
