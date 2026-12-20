@@ -442,6 +442,37 @@ func TestVerifyReportsDetailsItCannotRead(t *testing.T) {
 	}
 }
 
+// A kept head that cannot be read or stored is a head no later Verify
+// checks, which only a reported problem tells an Administrator.
+func TestVerifyReportsAKeptHeadItCannotReadOrStore(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		statement string
+		given     bool
+		want      string
+	}{
+		"read":   {"SELECT value FROM setting WHERE key = ?", false, "Failed to read the recorded chain head"},
+		"stored": {"DELETE FROM setting WHERE key = ?", true, "Failed to keep the recorded chain head"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, faults := breakable(t)
+			f := fit(t, s)
+			f.checkIn(t, 1, "Jane Doe", t0)
+			var recorded *Head
+			if test.given {
+				head := headOf(t, s)
+				recorded = &head
+			}
+			faults.Fail(test.statement, 0, errBroken)
+			report, err := f.Verify(t.Context(), recorded)
+			if err != nil || len(report.Problems) != 1 || !strings.HasPrefix(report.Problems[0], test.want) {
+				t.Errorf("Verify when the kept head's statement fails: problems %q, error %v, want the one problem %q", report.Problems, err, test.want)
+			}
+		})
+	}
+}
+
 // database/sql lets RowsAffected fail. No operation may take that for "no
 // row changed" and report a wrong code or nothing found.
 func TestNoOperationTakesACountThatCannotBeReadForZero(t *testing.T) {

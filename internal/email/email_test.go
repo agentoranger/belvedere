@@ -1011,6 +1011,24 @@ func TestSMTPSessionEndsAtTheCallersDeadline(t *testing.T) {
 	}
 }
 
+// A server that took the whole message and then gave no answer before the
+// deadline may have delivered it: the deadline is not the failure, or the
+// message would be sent again.
+func TestSMTPMessageUnansweredAtTheDeadlineIsUnconfirmed(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	settings := f.mute(Plain, "220 mail.example.test ESMTP", "250 mail.example.test", "250 OK", "250 OK", "354 Go ahead")
+	if err := f.mail.Save(settings, ""); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	failed := failure(t, f.mail.Send(ctx, "sam@example.com", arrived))
+	if !failed.Unconfirmed || failed.Recipient || failed.Words != "the SMTP server did not confirm the message. It may have been delivered." {
+		t.Errorf("failure %+v; want Unconfirmed, Recipient false and the words that it may have been delivered", failed)
+	}
+}
+
 // A 4xx reply asks for an unstated wait and a 5xx does not. A greeting other
 // than 220 counts like any other reply.
 func TestSMTPTemporaryReplyAsksToWait(t *testing.T) {
