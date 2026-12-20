@@ -673,6 +673,15 @@ story_restore() {
     fail 'the second provisioning changed files or processes in the container (the difference is printed above)'
   fi
 
+  step 'a provisioning completes the restart an earlier one stopped before'
+  # The mark a run leaves when it stops between a changed certificate and
+  # Caddy's restart, here without the change, which needs a new pair.
+  was=$(in_kiosk 'pidof caddy')
+  in_kiosk ': >/run/visitor-provision-caddy'
+  provision >/dev/null || fail 'the provisioning after one that stopped before its restarts failed'
+  in_kiosk 'test ! -e /run/visitor-provision-caddy' || fail 'the provisioning left the mark of the restart it owed'
+  [ "$(in_kiosk 'pidof caddy')" != "$was" ] || fail 'the provisioning after one that stopped before restarting Caddy did not restart it'
+
   step 'a reset to a new installation'
   play reset
   in_kiosk 'test -f /var/lib/visitor/before-reset.db' || fail 'the safety copy before-reset.db does not exist'

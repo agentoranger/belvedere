@@ -172,7 +172,11 @@ elif [ ! -f /etc/visitor/visitor.env ]; then
   # The steps below read it.
   write /etc/visitor/visitor.env root:root 0600 </dev/null
 fi
-settings_changed=$((changes - before))
+# A changed file is marked for its service's restart below. The mark is in
+# /run, which a reboot empties as it restarts everything: a run that stops
+# before the restart leaves it, so the next run restarts the service even
+# though it finds its files unchanged.
+[ "$changes" = "$before" ] || : >/run/visitor-provision-visitor
 before=$changes
 if [ -f "$seed/cert.pem" ] || [ -f "$seed/key.pem" ] || [ -f /etc/visitor/tls/cert.pem ]; then
   # The resulting certificate and key must match, or neither is replaced:
@@ -222,7 +226,7 @@ else
   put "$made/cert.pem" /etc/visitor/tls/cert.pem root:caddy 0640
   rm -rf "$made"
 fi
-certificate_changed=$((changes - before))
+[ "$changes" = "$before" ] || : >/run/visitor-provision-caddy
 if [ -f "$seed/deploy_key" ]; then
   put "$seed/deploy_key" /etc/visitor/deploy_key root:root 0600
 fi
@@ -277,23 +281,28 @@ link "$releases/current/visitor.logrotate" /etc/logrotate.d/visitor
 link "$releases/current/visitor-update" /etc/periodic/daily/visitor-update
 
 # A running service reads changed settings or certificate only after a
-# restart. The restart holds the update run's lock so that two restarts
-# never overlap; the service does not inherit it (9>&-), and it is released
-# before the update run below needs it.
-if [ "$settings_changed" != 0 ] && rc-service visitor status >/dev/null 2>&1; then
+# restart, which this or an earlier run marked. The restarts hold the update
+# run's lock so that two restarts never overlap; the services do not inherit
+# it (9>&-), and it is released before the update run below needs it. A
+# service that is not running reads the files when it starts.
+if [ -f /run/visitor-provision-visitor ] || [ -f /run/visitor-provision-caddy ]; then
   exec 9>/run/visitor-update.lock
   waited=0
   until flock -n 9; do
     [ "$waited" -lt 300 ] ||
-      die 'an update run or a web server change was in progress for five minutes, so the service was not restarted: run this script again when it has ended'
+      die 'an update run or a web server change was in progress for five minutes, so the services were not restarted: run this script again when it has ended'
     waited=$((waited + 2))
     sleep 2
   done
-  rc-service --quiet visitor restart 9>&-
+  for service in visitor caddy; do
+    if [ -f "/run/visitor-provision-$service" ]; then
+      if rc-service "$service" status >/dev/null 2>&1; then
+        rc-service --quiet "$service" restart 9>&-
+      fi
+      rm -f "/run/visitor-provision-$service"
+    fi
+  done
   exec 9>&-
-fi
-if [ "$certificate_changed" != 0 ] && rc-service caddy status >/dev/null 2>&1; then
-  rc-service --quiet caddy restart
 fi
 
 # The update run fetches, builds, starts and checks the newest release. The
