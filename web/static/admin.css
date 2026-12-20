@@ -273,6 +273,12 @@ main,
   }
 }
 
+/* Many short cards take a third column where the window has room for one,
+   rather than leaving a wide window's columns half empty. */
+.flow.three {
+  columns: 3 24rem;
+}
+
 /* A card, a Dashboard tile, a menu and the dialog are one box: a surface with
    an edge and a shadow. */
 
