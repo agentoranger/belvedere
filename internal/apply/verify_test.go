@@ -12,7 +12,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -59,13 +61,22 @@ func (s *server) start(t *testing.T, bundle *certs.Bundle) {
 		}
 	})
 	if s.noPlain {
-		// A port that was open a moment ago and is closed now.
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		// A socket bound and never listening refuses connections and keeps
+		// its port, which a closed listener's port does not: another test
+		// running beside this one could listen on it.
+		fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		s.plain = ln.Addr().String()
-		ln.Close()
+		t.Cleanup(func() { syscall.Close(fd) })
+		if err := syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+			t.Fatal(err)
+		}
+		bound, err := syscall.Getsockname(fd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.plain = net.JoinHostPort("127.0.0.1", strconv.Itoa(bound.(*syscall.SockaddrInet4).Port))
 		return
 	}
 	s.plain = listen(func(ln net.Listener) net.Listener { return ln }, func(w http.ResponseWriter, r *http.Request) {
