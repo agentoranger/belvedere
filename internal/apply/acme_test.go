@@ -426,18 +426,29 @@ func TestACMELostRunsAndRenewalsInALoop(t *testing.T) {
 }
 
 // Turned off, the client is removed, and the certificate in force stays.
+// Removing the request file to end a lockout turns it off as the page does,
+// which the operator reference tells whoever runs the command.
 func TestACMETurnedOffRemovesTheClient(t *testing.T) {
 	t.Parallel()
-	b, _ := acmeBox(t)
-	b.acme(system.ACME{Name: acmeName})
-	b.run(noon)
-	first := b.read(b.paths.Certificate)
-	b.acme(system.ACME{})
-	if ran := b.run(noon.Add(time.Minute)); ran != "apk del --quiet lego" || b.read(b.paths.Certificate) != first {
-		t.Errorf("turned off, the run ran %q", ran)
-	}
-	if ran := b.run(noon.Add(2 * time.Minute)); ran != "" || b.desk.Status().ACME.Client != "" {
-		t.Errorf("after the client was removed, the run ran %q", ran)
+	for how, off := range map[string]func(*box){
+		"on the page": func(b *box) { b.acme(system.ACME{}) },
+		"by removing the request file": func(b *box) {
+			if err := os.Remove(filepath.Join(b.paths.Data, system.Folder, system.RequestFile)); err != nil {
+				b.t.Fatal(err)
+			}
+		},
+	} {
+		b, _ := acmeBox(t)
+		b.acme(system.ACME{Name: acmeName})
+		b.run(noon)
+		first := b.read(b.paths.Certificate)
+		off(b)
+		if ran := b.run(noon.Add(time.Minute)); ran != "apk del --quiet lego" || b.read(b.paths.Certificate) != first {
+			t.Errorf("turned off %s, the run ran %q", how, ran)
+		}
+		if ran := b.run(noon.Add(2 * time.Minute)); ran != "" || b.desk.Status().ACME.Client != "" {
+			t.Errorf("after the client was removed, turned off %s, the run ran %q", how, ran)
+		}
 	}
 }
 
