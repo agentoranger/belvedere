@@ -1281,10 +1281,17 @@ func TestVerifyAndAlertBanner(t *testing.T) {
 		t.Error("the sign-in page after the sign-out shows the alert banners, or does not contain \"Sign in\"")
 	}
 
-	// A Verify that passes clears the alert.
+	// The missing head is checked again without being entered, so only a
+	// head the chain holds clears the alert, and a Verify that passes.
 	session = f.signIn()
-	if _, body := verify(url.Values{}); !strings.Contains(body, "Successfully verified") {
-		t.Errorf("Verify without a recorded chain head: body %s, want \"Successfully verified\"", body)
+	if _, body := verify(url.Values{}); !strings.Contains(body, "Recorded chain head not found (event 2, hash "+wrong) {
+		t.Errorf("Verify without a recorded chain head after one was not found: body %s, want \"Recorded chain head not found\"", body)
+	}
+	if !slices.Contains(f.alerts.List(), web.ChainBroken) {
+		t.Error("the web.ChainBroken alert was cleared by a Verify that checked the missing head again")
+	}
+	if _, body := verify(url.Values{"seq": {"3"}, "hash": {head.Hash}}); !strings.Contains(body, "Successfully verified") {
+		t.Errorf("Verify against a recorded chain head the chain holds: body %s, want \"Successfully verified\"", body)
 	}
 	if slices.Contains(f.alerts.List(), web.ChainBroken) {
 		t.Error("the web.ChainBroken alert is still raised after a Verify that passed")

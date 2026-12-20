@@ -154,13 +154,47 @@ func (r *Report) problem(format string, args ...any) {
 	}
 }
 
+// missingHead is the setting that keeps a recorded head the chain did not
+// contain. Alerts live in memory, and without it a restart would verify
+// without the head and clear the alert of a rewritten record.
+const missingHead = "chain_missing_head"
+
 // Verify checks every chain link, every detail row's digest against its
 // check-in, that every visit without details has a purge event, every NDA
 // text against its publish event, and, given a recorded head, that the chain
-// still contains it. A record that cannot be read to the end is reported as
-// a problem; an error means only that the context ended.
+// still contains it. A given head the chain lacks is kept and checked by
+// every later Verify, until a head the chain contains is given. A record
+// that cannot be read to the end is reported as a problem; an error means
+// only that the context ended.
 func (s *Store) Verify(ctx context.Context, recorded *Head) (Report, error) {
-	return verify(ctx, s.read, recorded)
+	given := recorded != nil
+	var unread error
+	if !given {
+		var kept string
+		kept, unread = s.Kept(ctx, missingHead)
+		var head Head
+		if _, err := fmt.Sscanf(kept, "%d %s", &head.Seq, &head.Hash); unread == nil && err == nil {
+			recorded = &head
+		}
+	}
+	report, err := verify(ctx, s.read, recorded)
+	if err != nil {
+		return report, err
+	}
+	if unread != nil {
+		report.problem("Failed to read the recorded chain head kept for later checks: %v", unread)
+	}
+	if !given {
+		return report, nil
+	}
+	keep := ""
+	if !*report.Recorded {
+		keep = fmt.Sprintf("%d %s", recorded.Seq, recorded.Hash)
+	}
+	if err := s.Keep(ctx, missingHead, keep); err != nil {
+		report.problem("Failed to keep the recorded chain head for later checks: %v", err)
+	}
+	return report, nil
 }
 
 // verify is Verify for any open database, including an uploaded restore.

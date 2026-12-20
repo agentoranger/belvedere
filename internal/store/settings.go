@@ -152,5 +152,7 @@ func (s *Store) carrySettings(ctx context.Context, fresh *Store) error {
 	if err != nil {
 		return err
 	}
+	// A new chain cannot hold a head of the old one.
+	delete(settings, missingHead)
 	return fresh.PutSettings(ctx, settings)
 }

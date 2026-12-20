@@ -379,6 +379,10 @@ func TestReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := headOf(t, f.Store)
+	// A head the old chain lacked would fail every Verify of the new one.
+	if report, err := f.Verify(ctx, &Head{Seq: old.Seq, Hash: strings.Repeat("ab", 32)}); err != nil || report.OK() {
+		t.Fatalf("Verify against a head the chain lacks: %+v, error %v; want a problem", report, err)
+	}
 	if err := f.StageReset(ctx, admin, t0); err != nil {
 		t.Fatal(err)
 	}

@@ -712,6 +712,23 @@ func TestVerifyDetectsTruncationWithRecordedHead(t *testing.T) {
 	if report.OK() || *report.Recorded {
 		t.Errorf("Verify of the truncated chain against the recorded head: %+v, want a problem and Recorded false", report)
 	}
+	// The head the chain lacks is kept, so a later Verify without one, also
+	// after a restart, still fails, until a head the chain holds is given.
+	f.Close()
+	f.Store = reopen(t, f.path)
+	if report := f.verify(t, nil); report.OK() || report.Recorded == nil || *report.Recorded {
+		t.Errorf("Verify without a head after a restart: %+v, want the kept head reported missing", report)
+	}
+	held, err := f.Head(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report := f.verify(t, &held); !report.OK() || !*report.Recorded {
+		t.Errorf("Verify against a head the truncated chain holds: %+v, want no problems", report)
+	}
+	if report := f.verify(t, nil); !report.OK() || report.Recorded != nil {
+		t.Errorf("Verify without a head once a held head replaced the missing one: %+v, want no problems and no head checked", report)
+	}
 }
 
 // olderText returns the statement that stores an NDA text without an event,
