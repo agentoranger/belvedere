@@ -24,11 +24,14 @@
       <option value="no"{{if eq .Form.USPerson "no"}} selected{{end}}>No</option>
     </select>
   </label>
-  <button class="primary">{{icon "invite"}}<span>Register guest</span></button>
-  <button name="find" value="1" formnovalidate>{{icon "search"}}<span>Find host</span></button>
+  <p class="actions">
+    <button class="primary">{{icon "invite"}}<span>Register guest</span></button>
+    <button name="find" value="1" formnovalidate>{{icon "search"}}<span>Find host</span></button>
+  </p>
 </form>
 <datalist id="people">{{range .People}}<option value="{{.}}">{{end}}</datalist>
-{{if .More}}<p class="note">Showing the first 20 matching people. Enter more of the name and find again.</p>
+{{if .More}}<p class="note" role="status">The Host field lists the first 20 matching people. Enter more of the name and find again.</p>
+{{else if .Form.Find}}<p class="note" role="status">{{if .People}}The Host field lists {{count (len .People) "matching person" "matching people"}}.{{else}}No people of the selected site match the Host text.{{end}}</p>
 {{end}}<dl>
   <dt>Visit date</dt><dd>Today to 90 days ahead.</dd>
   <dt>Host</dt><dd>A name from the site's directory, or any other name, which is saved as entered.</dd>

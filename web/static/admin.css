@@ -603,6 +603,11 @@ legend {
   & > button {
     justify-self: start;
   }
+
+  /* Two buttons share a row of their own at every width. */
+  & > .actions {
+    grid-column: 1 / -1;
+  }
 }
 
 /* Choices with short labels, such as the days of a week, use narrower columns. */

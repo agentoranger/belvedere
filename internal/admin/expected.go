@@ -28,6 +28,9 @@ type expectedForm struct {
 	Purpose string
 	// USPerson is yes or no, or empty when the guest is asked.
 	USPerson string
+	// Find marks a form that Find host sent. The page then says what the
+	// host field found, because the field's list shows nothing until opened.
+	Find bool
 }
 
 // expectedRow is one row of the list. Answer is empty when the guest is
@@ -171,10 +174,10 @@ func (h *Handler) expect(w http.ResponseWriter, r *http.Request, user store.User
 		Site: r.PostFormValue("site"), Day: r.PostFormValue("day"),
 		Name: r.PostFormValue("name"), Company: r.PostFormValue("company"), Email: r.PostFormValue("email"),
 		Host: r.PostFormValue("host"), Purpose: r.PostFormValue("purpose"),
-		USPerson: r.PostFormValue("us_person"),
+		USPerson: r.PostFormValue("us_person"), Find: r.PostFormValue("find") != "",
 	}
 	// Find host shows the form again with the people its host field finds.
-	if r.PostFormValue("find") != "" {
+	if form.Find {
 		h.showExpected(w, r, user, http.StatusOK, "", &form)
 		return
 	}

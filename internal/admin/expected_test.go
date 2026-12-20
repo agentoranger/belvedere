@@ -306,29 +306,40 @@ func TestExpectedGuestHostMatchesSitePeople(t *testing.T) {
 	if !strings.Contains(page, `<datalist id="people"><option value="The here"></datalist>`) {
 		t.Fatalf("the \"people\" datalist of a new form does not offer exactly the Host: %s", page)
 	}
+	// Only Find host is answered with what the host field found.
+	const found, none = "The Host field lists ", "No people of the selected site match the Host text."
+	if strings.Contains(page, found) || strings.Contains(page, none) {
+		t.Errorf("a new form says what Find host found, although nothing was searched for: %s", page)
+	}
 	// Find host returns the form as sent, without a notice, offering each
-	// match by name plus what tells namesakes apart. Empty finds everyone.
-	find := func(host string) string {
+	// match by name plus what tells namesakes apart, and says below the form
+	// how many the field lists, which shows nothing until it is opened.
+	// Empty finds everyone.
+	find := func(host string) (list, said string) {
 		t.Helper()
 		w := f.request("POST", "/admin/expected", here, url.Values{"site": {"NYC"}, "name": {"Zoe Partial"}, "host": {host}, "find": {"1"}})
-		if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, `value="Zoe Partial"`) ||
+		body := w.Body.String()
+		if w.Code != http.StatusOK || !strings.Contains(body, `value="Zoe Partial"`) ||
 			!strings.Contains(body, `class="problem" role="alert"></p>`) || !strings.Contains(body, `class="ok" role="status"></p>`) {
 			t.Fatalf("Find host for %q: status %d, body %s; want 200, the form as it was sent, and no notice", host, w.Code, body)
 		}
-		_, list, _ := strings.Cut(w.Body.String(), `<datalist id="people">`)
-		list, _, _ = strings.Cut(list, `</datalist>`)
-		return list
+		_, list, _ = strings.Cut(body, `<datalist id="people">`)
+		list, after, _ := strings.Cut(list, `</datalist>`)
+		if _, said, _ = strings.Cut(after, `<p class="note" role="status">`); said != "" {
+			said, _, _ = strings.Cut(said, `</p>`)
+		}
+		return list, said
 	}
 	all := `<option value="Alan Turing (alan2@example.com)"><option value="Alan Turing (alan@example.com)">` +
 		`<option value="Grace Hopper (grace@example.com)"><option value="The here">`
-	for host, want := range map[string]string{
-		"":                  all,
-		"ALAN":              `<option value="Alan Turing (alan2@example.com)"><option value="Alan Turing (alan@example.com)">`,
-		"grace@example.com": `<option value="Grace Hopper (grace@example.com)">`,
-		"Other Site":        "",
+	for host, want := range map[string][2]string{
+		"":                  {all, found + "4 matching people."},
+		"ALAN":              {`<option value="Alan Turing (alan2@example.com)"><option value="Alan Turing (alan@example.com)">`, found + "2 matching people."},
+		"grace@example.com": {`<option value="Grace Hopper (grace@example.com)">`, found + "1 matching person."},
+		"Other Site":        {"", none},
 	} {
-		if got := find(host); got != want {
-			t.Errorf("the people that Find host offers for %q: %s, want %s", host, got, want)
+		if list, said := find(host); list != want[0] || said != want[1] {
+			t.Errorf("Find host for %q offers %s and says %q, want %s and %q", host, list, said, want[0], want[1])
 		}
 	}
 
@@ -365,8 +376,8 @@ func TestExpectedGuestHostMatchesSitePeople(t *testing.T) {
 	// A shared name is rejected until one person is selected.
 	e, code, body = enter("Cy Young", "Alan Turing")
 	if code != http.StatusBadRequest || e != nil || !strings.Contains(body, `role="alert">More than one person at NYC has that name. Select the host from the list.`) ||
-		!strings.Contains(body, `list="people" autocomplete="off" value="Alan Turing"`) {
-		t.Errorf("entering a host by a name that two people share: status %d, expected guest %+v, body %s; want 400, no guest stored, the alert, and the form as it was sent", code, e, body)
+		!strings.Contains(body, `list="people" autocomplete="off" value="Alan Turing"`) || strings.Contains(body, found) {
+		t.Errorf("entering a host by a name that two people share: status %d, expected guest %+v, body %s; want 400, no guest stored, the alert alone, and the form as it was sent", code, e, body)
 	}
 	// Other text, such as no match or another site's person, is a plain
 	// name, as a guest might type at the tablet.
@@ -452,20 +463,21 @@ func TestExpectedGuestFormListsAtMost20People(t *testing.T) {
 	if err := f.store.SetSitePeople(ctx, "STL", many); err != nil {
 		t.Fatal(err)
 	}
-	const more = "Showing the first 20 matching people."
 	for _, c := range []struct {
 		site, host string
 		listed     int
-		more       bool
+		said       string
 	}{
-		{"NYC", "person", 20, true},
-		{"NYC", "Person 2", 5, false},
-		{"STL", "person", 0, false},
+		{"NYC", "person", 20, "The Host field lists the first 20 matching people. Enter more of the name and find again."},
+		{"NYC", "Person 2", 5, "The Host field lists 5 matching people."},
+		{"STL", "person", 0, "No people of the selected site match the Host text."},
 	} {
 		w := f.request("POST", "/admin/expected", here, url.Values{"site": {c.site}, "host": {c.host}, "find": {"1"}})
 		body := w.Body.String()
-		if n := strings.Count(body, `<option value="Person `); w.Code != http.StatusOK || n != c.listed || strings.Contains(body, more) != c.more {
-			t.Errorf("Find host for %q at %s: status %d, %d people listed, the note %v; want 200, %d, and the note %v", c.host, c.site, w.Code, n, strings.Contains(body, more), c.listed, c.more)
+		_, said, _ := strings.Cut(body, `<p class="note" role="status">`)
+		said, _, _ = strings.Cut(said, `</p>`)
+		if n := strings.Count(body, `<option value="Person `); w.Code != http.StatusOK || n != c.listed || said != c.said {
+			t.Errorf("Find host for %q at %s: status %d, %d people listed, the note %q; want 200, %d, and the note %q", c.host, c.site, w.Code, n, said, c.listed, c.said)
 		}
 	}
 	if err := f.store.SetSitePeople(ctx, "NYC", append(many, store.Person{Key: "twin@example.com", Name: "Person 03", UPN: "twin@example.com"})); err != nil {
