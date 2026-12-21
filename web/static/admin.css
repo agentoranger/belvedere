@@ -844,6 +844,14 @@ legend {
     border-color: var(--accent);
     color: var(--on-accent);
     background: var(--accent);
+
+    /* Forced colors replace the theme's, which alone mark the choice. */
+    @media (forced-colors: active) {
+      forced-color-adjust: none;
+      border-color: Highlight;
+      color: HighlightText;
+      background: Highlight;
+    }
   }
 
   & > label:has(> input:focus-visible) {

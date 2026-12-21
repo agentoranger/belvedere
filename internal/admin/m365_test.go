@@ -117,7 +117,7 @@ func TestM365SetupOnNewInstallation(t *testing.T) {
 	// the connection test says so.
 	w = f.request("POST", "/admin/m365/certificate", session, url.Values{})
 	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, "Successfully generated the certificate. Download it, upload it to the app registration, then test the connection.") ||
-		!strings.Contains(body, "SHA-256 Fingerprint") || !strings.Contains(body, `href="/admin/m365/certificate.cer"`) || !strings.Contains(body, "<span>Generate new certificate</span>") {
+		!strings.Contains(body, "SHA-256 fingerprint") || !strings.Contains(body, `href="/admin/m365/certificate.cer"`) || !strings.Contains(body, "<span>Generate new certificate</span>") {
 		t.Fatalf("generating the certificate: status %d, want 200 with \"Successfully generated the certificate. Download it, upload it to the app registration, then test the connection.\", the fingerprint and the download link; body %s", w.Code, body)
 	}
 	key, err := os.ReadFile(filepath.Join(f.dir, m365test.CredentialFile))

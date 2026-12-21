@@ -389,13 +389,13 @@ func (h *Handler) uploadCertificate(w http.ResponseWriter, r *http.Request, user
 		return
 	}
 	// The password is used exactly as typed, including spaces.
-	bundle, notes, err := certs.Parse(files, form.fields["password"], h.here(r))
+	bundle, notes, err := certs.Parse(files, form.fields["password"], h.here())
 	what := "Successfully imported the certificate."
 	// A certificate without a key is the response to the pending request.
 	paired := false
 	if errors.Is(err, certs.ErrNoKey) {
 		if _, key, ok := h.system.Pending(); ok {
-			bundle, notes, err = certs.Pair(files, key, h.here(r))
+			bundle, notes, err = certs.Pair(files, key, h.here())
 			what, paired = "Successfully imported the certificate and paired it with the private key of the CSR.", true
 		}
 	}

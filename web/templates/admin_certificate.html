@@ -32,10 +32,11 @@
   <dt>Status</dt><dd>{{if .State.Running}}Running{{else if not .On}}Off{{else if .Paused}}Paused{{else}}On{{end}}</dd>
   <dt>Hostname</dt><dd><code>{{.Name}}</code></dd>
   {{if .Source}}<dt>Installed</dt><dd>{{.Installed}}</dd>{{end}}
+  {{if and (not .On) $.Served}}<dt>Renew by</dt><dd>{{$.Until}}</dd>{{end}}
   {{if and .On .Next}}<dt>Next Attempt</dt><dd>{{.Next}}{{if .Paused}} (paused){{end}}</dd>{{end}}
-  {{with .Succeeded}}<dt>Last Success</dt><dd>{{.}}</dd>{{end}}
-  {{with .Ordered}}{{if .Problem}}<dt>Last Failure</dt><dd class="fail">{{.When}}</dd>{{end}}{{end}}
-  {{with .State.Client}}<dt>ACME Client</dt><dd>{{.}}</dd>{{end}}
+  {{with .Succeeded}}<dt>Last success</dt><dd>{{.}}</dd>{{end}}
+  {{with .Ordered}}{{if .Problem}}<dt>Last failure</dt><dd class="fail">{{.When}}</dd>{{end}}{{end}}
+  {{with .State.Client}}<dt>ACME client</dt><dd>{{.}}</dd>{{end}}
   {{if .State.Binding}}<dt>Account Binding</dt><dd>Configured</dd>{{end}}
 </dl>
 {{/* The root job's reasons are long, so each has a box of its own. */ -}}
@@ -52,7 +53,7 @@
 <h2>Renewal</h2>
 <dl>
   <dt>Method</dt><dd>Manual</dd>
-  {{if $.Served}}<dt>Renew By</dt><dd>{{$.Until}}</dd>{{end}}
+  {{if $.Served}}<dt>Renew by</dt><dd>{{$.Until}}</dd>{{end}}
 </dl>
 <p class="note">Replace the certificate before it expires.</p>
 </section>
@@ -81,8 +82,8 @@ stay in the page, so a choice needs no script. */}}
   <legend>Source</legend>
   <label><input type="radio" name="source" value="acme"{{if .ACME.Name}} checked{{end}}> Let's Encrypt</label>
   <label><input type="radio" name="source" value="import"{{if not .ACME.Name}} checked{{end}}> Import</label>
-  <label><input type="radio" name="source" value="request"> Signing Request</label>
-  <label><input type="radio" name="source" value="self"> Self-Signed</label>
+  <label><input type="radio" name="source" value="request"> Signing request</label>
+  <label><input type="radio" name="source" value="self"> Self-signed</label>
 </fieldset>
 
 {{with .ACME}}
@@ -117,7 +118,7 @@ stay in the page, so a choice needs no script. */}}
     </div>{{end}}
   </div>
   <div class="span stack">
-    {{with .State.Terms}}<label class="choice"><input type="checkbox" name="terms" value="{{.}}" {{if $.ACME.Accepted}}checked{{end}}> I accept the {{if $.ACME.Link}}<a href="{{$.ACME.Link}}" rel="noreferrer" target="_blank">subscriber agreement</a>{{else}}subscriber agreement <code>{{.}}</code>{{end}}</label>
+    {{with .State.Terms}}<label class="choice"><input type="checkbox" name="terms" value="{{.}}" {{if $.ACME.Accepted}}checked{{end}}> Accept the {{if $.ACME.Link}}<a href="{{$.ACME.Link}}" rel="noreferrer" target="_blank">subscriber agreement</a>{{else}}subscriber agreement <code>{{.}}</code>{{end}}</label>
     {{else}}<p class="note">The CA's subscriber agreement is shown here after the first test.</p>{{end}}
     <p class="note">Every certificate, with its hostname, is published in public Certificate Transparency logs.</p>
     <div class="actions">
@@ -145,7 +146,7 @@ stay in the page, so a choice needs no script. */}}
 <p class="note">Generates a private key and a CSR to submit to the CA.</p>
 <p class="note">The private key stays on the server.</p>
 <form method="post" action="/admin/certificate/request" class="split">
-  <label>Hostnames and IP addresses <small>One per line.</small>
+  <label>Hostnames and IP addresses <small>One per line, up to 20.</small>
     <textarea name="names" rows="3" maxlength="4096" spellcheck="false" autocomplete="off">{{.Names}}</textarea></label>
   <div class="stack">
     <label>Organization (optional) <input name="organization" value="{{.Organization}}" maxlength="64" autocomplete="off"></label>
@@ -163,7 +164,7 @@ stay in the page, so a choice needs no script. */}}
 <div class="source self">
 <p class="note">Valid for two years, with a browser warning until it is trusted.</p>
 <form method="post" action="/admin/certificate/self" class="split">
-  <label>Hostnames and IP addresses <small>One per line.</small>
+  <label>Hostnames and IP addresses <small>One per line, up to 20.</small>
     <textarea name="names" rows="3" maxlength="4096" spellcheck="false" autocomplete="off">{{.Names}}</textarea></label>
   <div class="span actions"><button class="primary">{{icon "lock"}}<span>Generate and install</span></button></div>
 </form>

@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"math"
 	"mime"
 	"net/http"
 	"strings"
@@ -627,11 +628,12 @@ func siteZone(now *settings.Current, code string) *time.Location {
 	return now.Zone()
 }
 
-// here returns the current time in the reader's zone. The certificate
-// package dates its notices in the zone of the time it is given, so they
-// match the page.
-func (h *Handler) here(r *http.Request) time.Time {
-	return h.now().In(h.viewer(r))
+// here returns the current time in the first site's zone, in which the
+// certificate pages write their dates, since a certificate belongs to no
+// site. The certificate package dates its notices in the zone of the time it
+// is given, so they match the page.
+func (h *Handler) here() time.Time {
+	return h.now().In(h.zone(""))
 }
 
 // zoneCookie holds the time zone that admin.js reads from the browser.
@@ -691,9 +693,10 @@ func (h *Handler) day(t time.Time) string {
 }
 
 // validity returns a certificate's expiry date and the full days left,
-// negative once it expired a day ago or longer.
+// negative as soon as it expired: rounded toward zero, a certificate that
+// expired an hour ago would have 0 days left.
 func (h *Handler) validity(until time.Time) (date string, days int) {
-	return h.day(until), int(until.Sub(h.now()) / (24 * time.Hour))
+	return h.day(until), int(math.Floor(until.Sub(h.now()).Hours() / 24))
 }
 
 // sitesOf returns the sites a user can access, in their configured order.

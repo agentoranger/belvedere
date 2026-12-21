@@ -74,7 +74,7 @@
 {{with .Active}}
 <dl>
   <dt>Valid until</dt><dd>{{.Until}} ({{if lt .Days 0}}expired{{else}}{{count .Days "day" "days"}} remaining{{end}})</dd>
-  <dt>SHA-256 Fingerprint</dt><dd><code id="fingerprint">{{.Fingerprint}}</code> {{template "copy" "fingerprint"}}</dd>
+  <dt>SHA-256 fingerprint</dt><dd><code id="fingerprint">{{.Fingerprint}}</code> {{template "copy" "fingerprint"}}</dd>
 </dl>
 {{else}}
 <p class="note">No certificate has been generated.</p>
@@ -82,7 +82,7 @@
 {{with .Next}}
 <p class="notice">Pending certificate, valid until {{.Until}}. Upload it to the app registration; it becomes active at the first successful authentication.</p>
 <dl>
-  <dt>SHA-256 Fingerprint</dt><dd><code id="next">{{.Fingerprint}}</code> {{template "copy" "next"}}</dd>
+  <dt>SHA-256 fingerprint</dt><dd><code id="next">{{.Fingerprint}}</code> {{template "copy" "next"}}</dd>
 </dl>
 {{end}}
 <p class="note">Valid for two years. The private key never leaves the server and is excluded from backups. No client secret is used.</p>

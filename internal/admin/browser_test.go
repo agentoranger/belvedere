@@ -637,7 +637,7 @@ func TestCertificatePageInABrowser(t *testing.T) {
 	}
 	b.Click(`.segmented input[value="self"]`)
 	if got := panels(); got != "self" || !shown(`.self textarea[name="names"]`) {
-		t.Errorf("choosing Self-Signed shows %q, want only its form", got)
+		t.Errorf("choosing Self-signed shows %q, want only its form", got)
 	}
 	b.Click(`.segmented input[value="acme"]`)
 	if got := panels(); got != "acme" || !shown(".provider") {

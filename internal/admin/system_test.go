@@ -221,7 +221,7 @@ func TestCertificatePage(t *testing.T) {
 	f.rootAnswers("", served)
 	body := f.request("GET", certificatePath, session, nil).Body.String()
 	for _, want := range []string{"<dd>old.example.com</dd>", "<dd>Self-signed</dd>", "<dd>ECDSA (P-256)</dd>", "<dd>ECDSA-SHA256</dd>", "Does not cover <code>visitor.example.com</code>", "days remaining</span>", `<code id="fingerprint"><span>`,
-		`<dt>Renew By</dt>`, `name="source" value="import" checked`} {
+		`<dt>Renew by</dt>`, `name="source" value="import" checked`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
@@ -747,6 +747,9 @@ func TestCertificateNoticeAndPageNameTheSameDay(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	session := f.signIn()
+	// A reader in another zone gets the dates of the page, which are the
+	// first site's, as every date that belongs to no site.
+	session[zoneCookie] = "Asia/Tokyo"
 	zone := f.settings.Get().Zone()
 	rootKey, _, _ := certs.Request([]string{"ca.example.com"}, "", certs.KeyECDSA)
 	template := &x509.Certificate{
@@ -807,6 +810,12 @@ func TestCertificateNoticeAndPageNameTheSameDay(t *testing.T) {
 	if want := "The certificate expired on " + past.NotAfter.In(zone).Format(dateLayout) + "."; w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), want) ||
 		!strings.Contains(want, "Dec 9, 2026") {
 		t.Errorf("importing a certificate that has expired: status %d, body %s; want 422 and %q", w.Code, w.Body, want)
+	}
+
+	// Expired a few hours ago is expired, not 0 days remaining.
+	f.rootAnswers("", &certs.Bundle{Leaf: issued(f.now.AddDate(-1, 0, 0), f.now.Add(-3*time.Hour)), Chain: []*x509.Certificate{authority}, Key: key})
+	if page := f.request("GET", certificatePath, session, nil).Body.String(); !strings.Contains(page, `<span class="fail">Expired</span>`) {
+		t.Errorf("the page of a certificate that expired three hours ago does not say Expired: %s", page)
 	}
 }
 
@@ -1035,7 +1044,13 @@ func TestLetsEncryptCard(t *testing.T) {
 		t.Error("the log does not record the test, or names the contact")
 	}
 
-	// The test reached the CA, which named its agreement.
+	// The test reached the CA, which named its agreement. Until Let's
+	// Encrypt is turned on, the card gives the date to renew by by hand.
+	served, err := certs.SelfSigned([]string{"kiosk.example.com"}, f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.rootAnswers("", served)
 	at := f.now.Add(-time.Hour)
 	f.rootStatus(system.Status{ACME: system.ACMEState{Client: "lego 5.5.2", Terms: terms, Providers: []string{"cloudflare", "dnsupdate", "route53"},
 		Binding: true, Tested: &system.ACMERun{At: at, Name: a.Name, Key: a.Key, Method: a.Method,
@@ -1046,7 +1061,7 @@ func TestLetsEncryptCard(t *testing.T) {
 	for _, want := range []string{`<code id="record">_validation-persist.kiosk.example.com TXT &#34;letsencrypt.org; accounturi=`,
 		`name="terms" value="` + terms + `" >`, "<span>Hostname: passed</span></li>", "<span>Certificate authority: Read it", `<li class="fail">`,
 		"<dd>lego 5.5.2</dd>", `value="rsa" checked`, "<option>cloudflare</option><option selected>dnsupdate</option><option>route53</option>",
-		"<dt>Account Binding</dt><dd>Configured</dd>"} {
+		"<dt>Account Binding</dt><dd>Configured</dd>", "<dt>Renew by</dt>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the card lacks %q", want)
 		}
@@ -1066,10 +1081,6 @@ func TestLetsEncryptCard(t *testing.T) {
 	}
 
 	// Installed and served: the card says where the active certificate is from.
-	served, err := certs.SelfSigned([]string{"kiosk.example.com"}, f.now)
-	if err != nil {
-		t.Fatal(err)
-	}
 	f.rootAnswers("", served)
 	request := f.system.Request()
 	f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms, Installed: at, Succeeded: at, Next: f.now.Add(23 * time.Hour),
@@ -1080,6 +1091,9 @@ func TestLetsEncryptCard(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("the card of an installed certificate lacks %q", want)
 		}
+	}
+	if strings.Contains(body, "<dt>Renew by</dt>") {
+		t.Error("the card of a certificate that Let's Encrypt renews gives a date to renew it by hand")
 	}
 	for do, check := range map[string]func(system.ACME) bool{
 		"renew":  func(a system.ACME) bool { return a.Renew == f.system.Request().Serial && a.On },
