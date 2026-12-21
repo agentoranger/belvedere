@@ -915,7 +915,7 @@ func TestWebServerPolicyChoices(t *testing.T) {
 	body := f.request("GET", "/admin/web", session, nil).Body.String()
 	for _, want := range []string{
 		`name="pqc" value="prefer" checked`, `name="group" value="secp256r1mlkem768" disabled> P-256 with ML-KEM-768 <small>On a NIST curve.`,
-		"Groups the installed web server lacks cannot be selected.", "Suites the installed web server lacks cannot be selected.",
+		"Suites the installed web server lacks cannot be selected.",
 		`name="fips" value="required" disabled>`, "Unavailable: Caddy has no validated FIPS module.", "<dt>FIPS 140-3</dt><dd>Unavailable</dd>",
 		"<h2>Active Configuration</h2>", `<dt>Key exchange</dt><dd class="lines"><code>X25519MLKEM768</code><code>x25519</code>`, "<dt>Web server</dt><dd>Caddy v2.11.9 (go1.27.4)</dd>",
 		"<dt>Ports</dt><dd>443/tcp, 80/tcp</dd>", `<option value="0" selected>Caddy default (1 minute)</option>`,

@@ -80,7 +80,6 @@
   <section class="card stack wide groups">
   <h2>Key Exchange</h2>
   <p class="note">Select at least one group.</p>
-  {{if unsupported .Groups}}<p class="note">Groups the installed web server lacks cannot be selected.</p>{{end}}
   <fieldset>
     <legend>Hybrid</legend>
     {{range .Groups}}{{if hybrid .Value}}{{template "group" .}}{{end}}{{end}}
