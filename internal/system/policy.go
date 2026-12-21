@@ -36,8 +36,8 @@ const HTTPOff = "off"
 // Modes lists the modes of post-quantum key exchange with their labels.
 var Modes = []Option{
 	{PQCOff, "Off", "Classical key exchange only."},
-	{PQCPrefer, "Preferred", "Hybrid when supported by the client."},
-	{PQCRequire, "Required", "Hybrid groups and TLS 1.3 only."},
+	{PQCPrefer, "Preferred", "Use hybrid key exchange when supported."},
+	{PQCRequire, "Required", "Require TLS 1.3 and hybrid key exchange."},
 }
 
 // HeaderTimeouts and IdleTimeouts are the choices, in seconds, for how long
@@ -69,6 +69,12 @@ var (
 		"TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384", "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
 	}
 )
+
+// FIPSAllows reports whether FIPS 140-3 mode allows a key exchange group or
+// TLS 1.2 cipher suite, so the page explains what Resolve refuses.
+func FIPSAllows(value string) bool {
+	return slices.Contains(fipsGroups, value) || slices.Contains(fipsSuites, value)
+}
 
 // Capabilities is what the root job found that the installed web server
 // can do. The page offers, and the root job writes, only what is in it.
@@ -302,12 +308,12 @@ func (w Web) Resolve(caps Capabilities, leaf *x509.Certificate) (Effective, erro
 			return e, web.Problem("FIPS mode is unavailable: " + why)
 		}
 		for _, group := range w.Groups {
-			if !slices.Contains(fipsGroups, group) {
+			if !FIPSAllows(group) {
 				return e, web.Problem("FIPS mode does not allow the key exchange group " + label(Groups, group) + ".")
 			}
 		}
 		for _, suite := range e.Suites {
-			if !slices.Contains(fipsSuites, suite) {
+			if !FIPSAllows(suite) {
 				return e, web.Problem("FIPS mode does not allow the cipher suite " + suite + ".")
 			}
 		}
@@ -326,8 +332,9 @@ func (w Web) Resolve(caps Capabilities, leaf *x509.Certificate) (Effective, erro
 	if w.HTTP3 {
 		e.Protocols, e.Ports = append(e.Protocols, "HTTP/3"), append(e.Ports, "443/udp")
 	}
+	// Ports are in numeric order, as a reader looks them up.
 	if w.HTTP != HTTPOff {
-		e.Ports = append(e.Ports, "80/tcp")
+		e.Ports = append([]string{"80/tcp"}, e.Ports...)
 	}
 	return e, nil
 }

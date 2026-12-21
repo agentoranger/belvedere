@@ -526,6 +526,41 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 	if !shown(".lockout") {
 		t.Error("the lockout warning does not show while the hostnames are restricted")
 	}
+
+	// Why a mode refuses an option shows beside it while that mode is
+	// selected, and only then.
+	hybrid, classical, legacy := `.groups label:has([value="x25519mlkem768"]) .refused`, `.groups label:has([value="x25519"]) .pqc-require`, `.tls label:has([value="1.2"]) .refused`
+	if shown(hybrid) || shown(classical) || shown(legacy) {
+		t.Error("under Prefer post-quantum, an option says it is not allowed")
+	}
+	b.Click(`input[name="pqc"][value="off"]`)
+	if !shown(hybrid) || shown(classical) || shown(legacy) {
+		t.Error("under post-quantum off, the hybrid group does not say it is not allowed, or another option does")
+	}
+	b.Click(`input[name="pqc"][value="require"]`)
+	if shown(hybrid) || !shown(classical) || !shown(legacy) {
+		t.Error("under Require post-quantum, X25519 and TLS 1.2 do not say they are not allowed, or the hybrid group does")
+	}
+
+	// The fingerprint's Copy button copies the whole value and says so, or
+	// says it did not where the browser refuses.
+	origin := strings.TrimSuffix(server.URL, "/")
+	if err := b.Call("Emulation.setFocusEmulationEnabled", map[string]any{"enabled": true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for setting, want := range map[string]string{"granted": "Copied", "denied": "Not copied"} {
+		for _, name := range []string{"clipboard-write", "clipboard-read"} {
+			if err := b.Call("Browser.setPermission", map[string]any{"permission": map[string]any{"name": name}, "setting": setting, "origin": origin}, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		b.Click(`[data-copy="fingerprint"]`)
+		b.Wait("the Copy button to say "+want, `document.querySelector('[data-copy="fingerprint"] span').textContent === '`+want+`'`, 5*time.Second)
+		if setting == "granted" && b.Do(`navigator.clipboard.readText()`) != strings.Repeat("C5", 32) {
+			t.Errorf("the clipboard holds %v, want the whole fingerprint", b.Do(`navigator.clipboard.readText()`))
+		}
+		b.Wait("the Copy button to say Copy again", `document.querySelector('[data-copy="fingerprint"] span').textContent === 'Copy'`, 5*time.Second)
+	}
 }
 
 // Each Users row's form sends only its own fields: in the full list, in a

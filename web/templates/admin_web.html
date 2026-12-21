@@ -13,12 +13,13 @@
   <h2>Verification</h2>
   <dl>
     {{with .Verified}}<dt>Last verified</dt><dd>{{.When}}</dd>
-    <dt>Result</dt><dd>{{with .Problem}}<span class="tag off">Failed</span> {{.}}{{else}}Passed, {{count $.Verified.Checks "handshake" "handshakes"}}{{end}}</dd>{{else}}<dt>Last verified</dt><dd>Never</dd>{{end}}
-    {{with .Answer.Caddy}}<dt>Web server</dt><dd>Caddy {{.}}{{with $.Caps.Go}} ({{.}}){{end}}</dd>{{end}}
-    <dt>FIPS 140-3</dt><dd>{{if .Unavailable}}Unavailable{{else}}Go Cryptographic Module {{.Caps.Module}} (CMVP #{{.Validated}}){{end}}</dd>
+    <dt>Result</dt><dd>{{with .Problem}}<span class="fail">{{icon "deny"}}Failed</span>: {{.}}{{else}}<span class="pass">{{icon "complete"}}Passed</span> &middot; {{count $.Verified.Checks "handshake" "handshakes"}}{{end}}</dd>{{else}}<dt>Last verified</dt><dd>Never</dd>{{end}}
+    {{with .Answer.Caddy}}<dt>Web server</dt><dd>Caddy {{.}}</dd>{{end}}
+    {{with .Caps.Go}}<dt>Go version</dt><dd>{{.}}</dd>{{end}}
+    <dt>FIPS 140-3 support</dt><dd>{{if .Unavailable}}Unavailable{{else}}Go Cryptographic Module {{.Caps.Module}} (CMVP #{{.Validated}}){{end}}</dd>
     <dt>Certificate</dt><dd><a href="/admin/certificate">{{with .Key}}{{.}}{{else}}TLS Certificate{{end}}</a></dd>
     {{with .Verified}}{{if not .Problem}}<dt>Negotiated</dt><dd class="lines"><span>{{.Version}}</span><code>{{group .Group}}</code>{{with .Suite}}<code>{{.}}</code>{{end}}</dd>{{end}}
-    <dt>Fingerprint</dt><dd><code>{{.Fingerprint}}</code></dd>{{end}}
+    <dt>SHA-256 fingerprint</dt><dd><code id="fingerprint">{{.Fingerprint}}</code> {{template "copy" "fingerprint"}}</dd>{{end}}
   </dl>
   </section>
 
@@ -28,21 +29,23 @@
     <dt>Default</dt><dd>Any hostname or IP address.</dd>
     <dt>Current</dt><dd><code>{{.Here}}</code></dd>
   </dl>
-  <label>Hostnames and IPv4 addresses
-    <textarea name="names" rows="4" maxlength="4096" spellcheck="false" autocomplete="off" placeholder="visitor.example.com" aria-describedby="names-hint">{{.Names}}</textarea></label>
-  <p class="note" id="names-hint">One per line, up to 16.</p>
+  <label>Hostnames and IPv4 addresses <small>One per line, up to 16.</small>
+    <textarea name="names" rows="3" maxlength="4096" spellcheck="false" autocomplete="off" placeholder="visitor.example.com">{{.Names}}</textarea></label>
   <label class="choice"><input type="checkbox" name="restrict"{{if .Web.Restrict}} checked{{end}}> Restrict to listed hostnames <small>Requests for other hostnames are dropped.</small></label>
   <p class="notice lockout">Save from a hostname included in the list.</p>
-  <p class="note">Recovery: as root, delete <code>/var/lib/visitor/system/request.json</code>.</p>
+  <details>
+    <summary>Recovery instructions</summary>
+    <p class="note">As root, delete <code>/var/lib/visitor/system/request.json</code>.</p>
+  </details>
   </section>
 
   <section class="card stack wide http">
   <h2>HTTP</h2>
-  <label class="choice"><input type="checkbox" name="http3"{{if .Web.HTTP3}} checked{{end}}> Enable HTTP/3 <small>Opens UDP port 443.</small></label>
+  <label class="choice"><input type="checkbox" name="http3"{{if .Web.HTTP3}} checked{{end}}> Enable HTTP/3 <small>Listens on UDP port 443.</small></label>
   <fieldset>
     <legend>Port 80</legend>
-    <label class="choice"><input type="radio" name="http" value=""{{if not .Web.HTTP}} checked{{end}}> Redirect to HTTPS <small>Default.</small></label>
-    <label class="choice"><input type="radio" name="http" value="off"{{if .Web.HTTP}} checked{{end}}> Off <small>Port 80 is closed.</small></label>
+    <label class="choice"><input type="radio" name="http" value=""{{if not .Web.HTTP}} checked{{end}}> Redirect to HTTPS (default)</label>
+    <label class="choice"><input type="radio" name="http" value="off"{{if .Web.HTTP}} checked{{end}}> Off</label>
   </fieldset>
   <fieldset>
     <legend>Timeouts</legend>
@@ -61,8 +64,8 @@
   <h2>TLS</h2>
   <fieldset>
     <legend>Versions</legend>
-    <label class="choice"><input type="radio" name="tls" value="1.3"{{if not .Web.TLS12}} checked{{end}}> TLS 1.3 only <small>Recommended.</small></label>
-    <label class="choice"><input type="radio" name="tls" value="1.2"{{if .Web.TLS12}} checked{{end}}> TLS 1.3 and TLS 1.2 <small>For legacy clients.</small></label>
+    <label class="choice"><input type="radio" name="tls" value="1.3"{{if not .Web.TLS12}} checked{{end}}> TLS 1.3 only (recommended)</label>
+    <label class="choice"><input type="radio" name="tls" value="1.2"{{if .Web.TLS12}} checked{{end}}> TLS 1.3 and TLS 1.2 <small>For legacy clients.<span class="refused pqc-require">Not allowed while post-quantum is required.</span></small></label>
   </fieldset>
   <fieldset>
     <legend>FIPS 140-3 Mode</legend>
@@ -85,7 +88,7 @@
     {{range .Groups}}{{if hybrid .Value}}{{template "group" .}}{{end}}{{end}}
   </fieldset>
   <fieldset>
-    <legend>Classic</legend>
+    <legend>Classical</legend>
     {{range .Groups}}{{if not (hybrid .Value)}}{{template "group" .}}{{end}}{{end}}
   </fieldset>
   </section>
@@ -99,8 +102,7 @@
   <fieldset class="tls12">
     <legend>TLS 1.2</legend>
     <p class="note">At least one must match the certificate's key.</p>
-    {{if unsupported .Suites}}<p class="note">Suites the installed web server lacks cannot be selected.</p>{{end}}
-    {{range .Suites}}<label class="choice"><input type="checkbox" name="suite" value="{{.Value}}"{{if .On}} checked{{end}}{{if .Off}} disabled{{end}}> {{.Label}}</label>
+    {{range .Suites}}<label class="choice"><input type="checkbox" name="suite" value="{{.Value}}"{{if .On}} checked{{end}}{{if .Off}} disabled{{end}}> {{.Label}}{{if .Off}} <small>{{template "unsupported"}}</small>{{else if not (fips .Value)}} <small>{{template "not-fips"}}</small>{{end}}</label>
     {{end}}
   </fieldset>
   </section>
@@ -119,15 +121,23 @@
   </p>
 </form>
 {{end}}
-{{define "group"}}<label class="choice"><input type="checkbox" name="group" value="{{.Value}}"{{if .On}} checked{{end}}{{if .Off}} disabled{{end}}> {{.Label}} <small>{{.Note}}</small></label>
+{{/* A choice the installed web server lacks says so in place of its note; one
+the selected policy refuses says why while that policy is selected. */}}
+{{define "group"}}<label class="choice"><input type="checkbox" name="group" value="{{.Value}}"{{if .On}} checked{{end}}{{if .Off}} disabled{{end}}> {{.Label}}{{if eq .Value "x25519mlkem768"}} (recommended){{end}} <small>
+    {{- if .Off}}{{template "unsupported"}}{{else}}{{.Note}}
+    {{- if hybrid .Value}}<span class="refused pqc-off">Not allowed while post-quantum is off.</span>
+    {{- else}}<span class="refused pqc-require">Not allowed while post-quantum is required.</span>{{end}}
+    {{- if not (fips .Value)}}{{template "not-fips"}}{{end}}{{end}}</small></label>
     {{end}}
+{{define "unsupported"}}Unsupported by the installed web server.{{end}}
+{{define "not-fips"}}<span class="refused fips">Not allowed in FIPS 140-3 mode.</span>{{end}}
 {{define "effective"}}
-  <dt>Ports</dt><dd>{{range $i, $p := .Ports}}{{if $i}}, {{end}}{{$p}}{{end}}</dd>
+  <dt>Listening ports</dt><dd>{{range $i, $p := .Ports}}{{if $i}}, {{end}}{{$p}}{{end}}</dd>
   <dt>HTTP versions</dt><dd>{{range $i, $p := .Protocols}}{{if $i}}, {{end}}{{$p}}{{end}}</dd>
   <dt>TLS versions</dt><dd>{{if .TLS12}}TLS 1.3, TLS 1.2{{else}}TLS 1.3{{end}}</dd>
   <dt>FIPS 140-3 mode</dt><dd>{{if .FIPS}}On{{else}}Off{{end}}</dd>
   <dt>Post-quantum</dt><dd>{{if eq .Mode "require"}}Required{{else if eq .Mode "prefer"}}Preferred{{else}}Off{{end}}</dd>
   <dt>Key exchange</dt><dd class="lines">{{range .Groups}}<code>{{group .}}</code>{{end}}</dd>
-  <dt>TLS 1.3 suites</dt><dd class="lines">{{range .TLS13}}<code>{{.}}</code>{{end}}</dd>
-  {{if .TLS12}}<dt>TLS 1.2 suites</dt><dd class="lines">{{range .Suites}}<code>{{.}}</code>{{end}}</dd>{{end}}
+  <dt>TLS 1.3 cipher suites</dt><dd class="lines">{{range .TLS13}}<code>{{.}}</code>{{end}}</dd>
+  {{if .TLS12}}<dt>TLS 1.2 cipher suites</dt><dd class="lines">{{range .Suites}}<code>{{.}}</code>{{end}}</dd>{{end}}
 {{end}}

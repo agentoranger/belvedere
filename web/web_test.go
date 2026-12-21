@@ -521,23 +521,23 @@ func TestStaffFieldsHaveAnEdge(t *testing.T) {
 }
 
 // A card's title is a heading, inside the summary where the card opens and
-// closes.
+// closes. A disclosure inside a card is not a card and has no heading.
 func TestACardThatOpensHasAHeading(t *testing.T) {
 	t.Parallel()
 	pages, err := fs.Glob(files, "templates/admin_*.html")
 	if err != nil || len(pages) < 20 {
 		t.Fatalf("files that match templates/admin_*.html: %v, error %v, want at least 20", pages, err)
 	}
-	summary := regexp.MustCompile(`<summary>[^\n]*`)
+	summary := regexp.MustCompile(`<details class="card[^"]*">\s*(<summary>[^\n]*)`)
 	found := 0
 	for _, page := range pages {
 		text, err := files.ReadFile(page)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, line := range summary.FindAllString(string(text), -1) {
+		for _, match := range summary.FindAllStringSubmatch(string(text), -1) {
 			found++
-			if !strings.HasPrefix(line, "<summary><h2>") {
+			if line := match[1]; !strings.HasPrefix(line, "<summary><h2>") {
 				t.Errorf("%s: the summary %s does not start with an h2, want the card's title as a heading", page, line)
 			}
 		}

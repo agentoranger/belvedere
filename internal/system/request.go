@@ -38,13 +38,13 @@ type Option struct {
 // client supports one. The page offers only the names the installed Caddy
 // accepts (Capabilities).
 var Groups = []Option{
-	{"x25519mlkem768", "X25519 with ML-KEM-768", "Recommended."},
+	{"x25519mlkem768", "X25519 with ML-KEM-768", ""},
 	{"secp256r1mlkem768", "P-256 with ML-KEM-768", "On a NIST curve."},
 	{"secp384r1mlkem1024", "P-384 with ML-KEM-1024", "On a NIST curve, at a higher security level."},
-	{"x25519", "X25519", "Fast. Supported by all current browsers."},
+	{"x25519", "X25519", ""},
 	{"secp256r1", "P-256", "For clients that do not support X25519."},
-	{"secp384r1", "P-384", "Slower. Required by some compliance profiles."},
-	{"secp521r1", "P-521", "Slowest. Rarely required."},
+	{"secp384r1", "P-384", "Required by some compliance profiles."},
+	{"secp521r1", "P-521", "Rarely required."},
 }
 
 // GroupName returns a group's name in the IANA TLS Supported Groups registry,
@@ -77,8 +77,8 @@ var Suites = []Option{
 // Encodings are the compression methods the web server may use for a
 // response, best first.
 var Encodings = []Option{
-	{"zstd", "Zstandard", "Smallest and fastest, where the browser supports it."},
-	{"gzip", "gzip", "Supported by all browsers."},
+	{"zstd", "Zstandard", "Preferred when supported."},
+	{"gzip", "gzip", "Broad browser compatibility."},
 }
 
 // Days are the days of the week, with the values the schedule uses.

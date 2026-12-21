@@ -885,9 +885,10 @@ func TestWebServerVerificationIsShortAndCanonical(t *testing.T) {
 	passed := &system.Verification{At: f.now, Version: "TLS 1.3", Group: "x25519mlkem768", Suite: "TLS_AES_128_GCM_SHA256", Fingerprint: "C599", Checks: 14}
 	failed := &system.Verification{At: f.now, Fingerprint: "C599", Checks: 3, Problem: "A client with only P-384 was served."}
 	for verified, wants := range map[*system.Verification][]string{
-		passed: {"<dt>Last verified</dt><dd>Dec 10, 2026, 12:00:00 PM</dd>", "<dt>Result</dt><dd>Passed, 14 handshakes</dd>",
-			`<dt>Negotiated</dt><dd class="lines"><span>TLS 1.3</span><code>X25519MLKEM768</code><code>TLS_AES_128_GCM_SHA256</code></dd>`, "<dt>Fingerprint</dt><dd><code>C599</code></dd>"},
-		failed: {`<dt>Result</dt><dd><span class="tag off">Failed</span> A client with only P-384 was served.</dd>`, "<dt>Fingerprint</dt><dd><code>C599</code></dd>"},
+		passed: {"<dt>Last verified</dt><dd>Dec 10, 2026, 12:00:00 PM</dd>", `<dt>Result</dt><dd><span class="pass">`, "Passed</span> &middot; 14 handshakes</dd>",
+			`<dt>Negotiated</dt><dd class="lines"><span>TLS 1.3</span><code>X25519MLKEM768</code><code>TLS_AES_128_GCM_SHA256</code></dd>`,
+			`<dt>SHA-256 fingerprint</dt><dd><code id="fingerprint">C599</code> <button type="button" data-copy="fingerprint">`},
+		failed: {`<dt>Result</dt><dd><span class="fail">`, "Failed</span>: A client with only P-384 was served.</dd>", `<code id="fingerprint">C599</code>`},
 	} {
 		f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Verified: verified}})
 		body := f.request("GET", "/admin/web", session, nil).Body.String()
@@ -909,17 +910,22 @@ func TestWebServerPolicyChoices(t *testing.T) {
 	f := setup(t)
 	session := f.signIn()
 	stock := system.Capabilities{Caddy: "v2.11.9", Go: "go1.27.4",
-		Groups: []string{"x25519mlkem768", "x25519", "secp256r1", "secp384r1", "secp521r1"}, Suites: []string{"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"}}
+		Groups: []string{"x25519mlkem768", "x25519", "secp256r1", "secp384r1", "secp521r1"},
+		Suites: []string{"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256"}}
 	f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Capabilities: stock}})
 
 	body := f.request("GET", "/admin/web", session, nil).Body.String()
 	for _, want := range []string{
-		`name="pqc" value="prefer" checked`, `name="group" value="secp256r1mlkem768" disabled> P-256 with ML-KEM-768 <small>On a NIST curve.`,
-		"Suites the installed web server lacks cannot be selected.",
-		`name="fips" value="required" disabled>`, "Unavailable: Caddy has no validated FIPS module.", "<dt>FIPS 140-3</dt><dd>Unavailable</dd>",
-		"<h2>Active Configuration</h2>", `<dt>Key exchange</dt><dd class="lines"><code>X25519MLKEM768</code><code>x25519</code>`, "<dt>Web server</dt><dd>Caddy v2.11.9 (go1.27.4)</dd>",
-		"<dt>Ports</dt><dd>443/tcp, 80/tcp</dd>", `<option value="0" selected>Caddy default (1 minute)</option>`,
-		`value="TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256" checked>`, `value="TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256" checked disabled>`,
+		`name="pqc" value="prefer" checked`, `name="group" value="secp256r1mlkem768" disabled> P-256 with ML-KEM-768 <small>Unsupported by the installed web server.</small>`,
+		`name="group" value="x25519mlkem768" checked> X25519 with ML-KEM-768 (recommended) <small><span class="refused pqc-off">`,
+		`name="group" value="x25519" checked> X25519 <small><span class="refused pqc-require">Not allowed while post-quantum is required.</span><span class="refused fips">`,
+		`name="fips" value="required" disabled>`, "Unavailable: Caddy has no validated FIPS module.", "<dt>FIPS 140-3 support</dt><dd>Unavailable</dd>",
+		"<h2>Active Configuration</h2>", `<dt>Key exchange</dt><dd class="lines"><code>X25519MLKEM768</code><code>x25519</code>`,
+		"<dt>Web server</dt><dd>Caddy v2.11.9</dd>", "<dt>Go version</dt><dd>go1.27.4</dd>",
+		"<dt>Listening ports</dt><dd>80/tcp, 443/tcp</dd>", `<option value="0" selected>Caddy default (1 minute)</option>`,
+		`value="TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256" checked> ECDHE-ECDSA with AES-128-GCM</label>`,
+		`value="TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256" checked disabled> ECDHE-RSA with AES-128-GCM <small>Unsupported by the installed web server.</small>`,
+		`ECDHE-ECDSA with ChaCha20-Poly1305 <small><span class="refused fips">Not allowed in FIPS 140-3 mode.</span></small>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
@@ -953,7 +959,7 @@ func TestWebServerPolicyChoices(t *testing.T) {
 	}
 
 	w := f.request("POST", "/admin/web", session, with(url.Values{"preview": {"1"}, "http": {"off"}, "http3": {"on"}}))
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "<dt>Ports</dt><dd>443/tcp, 443/udp</dd>") || f.system.Request().Serial != 0 {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "<dt>Listening ports</dt><dd>443/tcp, 443/udp</dd>") || f.system.Request().Serial != 0 {
 		t.Errorf("a preview: status %d, want 200, the ports of the previewed choices and nothing saved: %s", w.Code, w.Body)
 	}
 
@@ -982,7 +988,7 @@ func TestWebServerPolicyChoices(t *testing.T) {
 	}
 	// The choices in force are shown before the capabilities are known.
 	f.rootStatus(system.Status{Caddy: "v2.11.9", Web: system.WebState{Active: &active}})
-	if body := f.request("GET", "/admin/web", session, nil).Body.String(); !strings.Contains(body, "<dt>Ports</dt><dd>443/tcp, 80/tcp</dd>") {
+	if body := f.request("GET", "/admin/web", session, nil).Body.String(); !strings.Contains(body, "<dt>Listening ports</dt><dd>80/tcp, 443/tcp</dd>") {
 		t.Error("the page does not show the choices in force that the root job reported without its capabilities")
 	}
 }

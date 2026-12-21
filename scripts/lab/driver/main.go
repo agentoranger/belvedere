@@ -822,7 +822,7 @@ func webServer(admin *browser, kiosk string) {
 		fail("port 80 accepts connections after the listener on port 80 was turned off")
 	}
 	p = admin.get("/admin/web")
-	want(strings.Contains(p.body, "<dt>Result</dt><dd>Passed, ") && strings.Contains(p.body, `<dt>Negotiated</dt><dd class="lines"><span>TLS 1.3</span><code>X25519MLKEM768</code>`),
+	want(strings.Contains(p.body, `<dt>Result</dt><dd><span class="pass">`) && strings.Contains(p.body, `<dt>Negotiated</dt><dd class="lines"><span>TLS 1.3</span><code>X25519MLKEM768</code>`),
 		"the Web server page does not show the settings in force as verified, with the hybrid group negotiated:\n%s", p.body)
 	say("the web server applied TLS 1.2, HTTP/3, port 80 off and the single host name once this browser confirmed them, " +
 		"serves a classical client under Prefer post-quantum, and does not serve a request for any other name")

@@ -150,11 +150,12 @@ document.addEventListener('click', async (event) => {
     return asks.showModal();
   }
   const from = document.getElementById(button?.dataset.copy);
+  if (!from) return;
   // Where the browser does not allow copying, the text is still there to select.
-  const text = from?.value ?? from?.textContent;
-  if (!from || (await navigator.clipboard.writeText(text).catch(() => true))) return;
+  const text = from.value ?? from.textContent;
+  const failed = await navigator.clipboard.writeText(text).catch(() => true);
   const label = button.querySelector('span');
   const was = (label.dataset.was ??= label.textContent);
-  label.textContent = 'Copied';
+  label.textContent = failed ? 'Not copied' : 'Copied';
   setTimeout(() => (label.textContent = was), 2_000);
 });
