@@ -272,8 +272,8 @@ func TestStaffCheckOutClosesVisit(t *testing.T) {
 			t.Errorf("GET %s after the staff check-out must show \"Closed by staff\" and not \"Checked out\": %s", path, body)
 		}
 	}
-	if w := f.request("POST", close, here, url.Values{}); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "The visit is already closed") {
-		t.Errorf("checking out a visit that staff already closed: status %d, body %s; want 409 and \"The visit is already closed\"", w.Code, w.Body)
+	if w := f.request("POST", close, here, url.Values{}); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "Failed to check out the guest: the visit is already closed") {
+		t.Errorf("checking out a visit that staff already closed: status %d, body %s; want 409 and \"Failed to check out the guest: the visit is already closed\"", w.Code, w.Body)
 	}
 	if err := f.store.UndoCheckOut(ctx, f.kiosk, storetest.VisitID(1), f.now); !errors.Is(err, store.ErrUndo) {
 		t.Errorf("undoing a staff check-out from the kiosk: error %v, want store.ErrUndo", err)

@@ -900,7 +900,7 @@ func TestDatesAreWrittenInTheCallersTimeZone(t *testing.T) {
 		{"a certificate that has expired", leaf(now.AddDate(-1, 0, 0), early(time.December, 10)),
 			"The certificate expired on Dec 10, 2026.", "The certificate expired on Dec 9, 2026."},
 		{"a certificate that is not valid yet", leaf(early(time.December, 11), now.AddDate(1, 0, 0)),
-			"The certificate is not valid before Dec 11, 2026, 3:00:00 AM.", "The certificate is not valid before Dec 10, 2026, 9:00:00 PM."},
+			"The certificate is not valid before Dec 11, 2026.", "The certificate is not valid before Dec 10, 2026."},
 	} {
 		if got := said(test.files, now); got != test.here {
 			t.Errorf("Parse on %s, at a time in UTC: %q, want %q", test.what, got, test.here)

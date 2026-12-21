@@ -60,7 +60,7 @@ func TestSixCombinationsOfFIPSAndPostQuantum(t *testing.T) {
 		{FIPSRequired, PQCPrefer, []string{"secp256r1mlkem768", "secp256r1"}, false, "secp256r1mlkem768 secp256r1"},
 		{FIPSRequired, PQCRequire, []string{"x25519mlkem768", "secp256r1mlkem768"}, false, "x25519mlkem768 secp256r1mlkem768"},
 		// Contradictions, which no capability changes.
-		{"", PQCOff, []string{"x25519mlkem768", "x25519"}, false, "Post-quantum key exchange is off, but a hybrid group is selected."},
+		{"", PQCOff, []string{"x25519mlkem768", "x25519"}, false, "Post-quantum key exchange is Off, but a hybrid group is selected."},
 		{"", PQCPrefer, []string{"x25519"}, false, "Post-quantum key exchange is Preferred, but no hybrid group is selected. Select one, or choose Off."},
 		{"", PQCPrefer, []string{"x25519mlkem768"}, false, "Post-quantum key exchange is Preferred, but no classical group"},
 		{"", PQCRequire, []string{"x25519mlkem768", "x25519"}, false, "Post-quantum key exchange is Required, but a classical group is selected."},

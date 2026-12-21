@@ -800,9 +800,9 @@ func TestCertificateNoticeAndPageNameTheSameDay(t *testing.T) {
 
 	later := issued(time.Date(2026, 12, 11, 3, 0, 0, 0, time.UTC), f.now.AddDate(1, 0, 0))
 	w = f.sendFiles(session, "", keyPEM, files(later))
-	if want := "The certificate is not valid before " + later.NotBefore.In(zone).Format(timeLayout) + "."; w.Code != http.StatusOK || !strings.Contains(w.Body.String(), want) ||
-		!strings.Contains(want, "Dec 10, 2026, 10:00:00 PM") {
-		t.Errorf("importing a certificate that is not valid yet: status %d, body %s; want 200 and %q, the time in the format of the staff pages", w.Code, w.Body, want)
+	if want := "The certificate is not valid before " + later.NotBefore.In(zone).Format(dateLayout) + "."; w.Code != http.StatusOK || !strings.Contains(w.Body.String(), want) ||
+		!strings.Contains(want, "before Dec 10, 2026.") {
+		t.Errorf("importing a certificate that is not valid yet: status %d, body %s; want 200 and %q, the date in the format of the staff pages", w.Code, w.Body, want)
 	}
 
 	past := issued(f.now.AddDate(-1, 0, 0), time.Date(2026, 12, 10, 3, 0, 0, 0, time.UTC))
@@ -956,7 +956,7 @@ func TestWebServerPolicyChoices(t *testing.T) {
 	}
 	for want, form := range map[string]url.Values{
 		"is Required, but a classical group is selected":                          with(url.Values{"pqc": {"require"}}),
-		"Post-quantum key exchange is off, but a hybrid group is selected":        with(url.Values{"pqc": {"off"}}),
+		"Post-quantum key exchange is Off, but a hybrid group is selected":        with(url.Values{"pqc": {"off"}}),
 		"does not support the key exchange group NIST P-256 with ML-KEM-768":      with(url.Values{"group": {"secp256r1mlkem768", "x25519"}}),
 		"FIPS mode is unavailable: Caddy has no validated FIPS module":            with(url.Values{"fips": {"required"}}),
 		"does not support the cipher suite TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256": with(url.Values{"tls": {"1.2"}, "suite": {"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"}}),

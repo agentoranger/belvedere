@@ -31,13 +31,11 @@ import (
 	"software.sslmate.com/src/go-pkcs12"
 )
 
-// dayLayout and timeLayout match dateLayout and timeLayout in
-// internal/admin, and a test there compares them. Messages write dates in
-// now's zone, the zone the caller's page shows, so both name the same day.
-const (
-	dayLayout  = "Jan 2, 2006"
-	timeLayout = dayLayout + ", 3:04:05 PM"
-)
+// dayLayout matches dateLayout in internal/admin, and a test there compares
+// them. Messages write dates in now's zone, the zone in which the caller's
+// page writes a certificate's dates, so both name the same day: a message has
+// no time, which the staff pages write in the reader's zone.
+const dayLayout = "Jan 2, 2006"
 
 // The upload limits. No real certificate file comes close to them. MaxCA is
 // the limit for the CA certificates of one server, pasted or stored.
@@ -249,7 +247,7 @@ func (b *Bundle) check(now time.Time) ([]string, error) {
 
 	var notes []string
 	if now.Before(leaf.NotBefore) {
-		notes = append(notes, "The certificate is not valid before "+leaf.NotBefore.In(now.Location()).Format(timeLayout)+".")
+		notes = append(notes, "The certificate is not valid before "+leaf.NotBefore.In(now.Location()).Format(dayLayout)+".")
 	}
 	if Due(leaf, now) {
 		notes = append(notes, "The certificate expires on "+leaf.NotAfter.In(now.Location()).Format(dayLayout)+", within "+Days(Warning(leaf))+".")

@@ -278,7 +278,7 @@ func (h *Handler) changeUser(w http.ResponseWriter, r *http.Request, user store.
 		target, found = h.store.User(ctx, id)
 	}
 	if errors.Is(found, store.ErrNotFound) {
-		h.usersAnswer(w, r, user, http.StatusNotFound, "User not found.", nil)
+		h.usersAnswer(w, r, user, http.StatusNotFound, "Failed to change the account: it was not found.", nil)
 		return
 	}
 	if found != nil {

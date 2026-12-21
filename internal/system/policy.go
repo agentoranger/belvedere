@@ -262,7 +262,7 @@ func (w Web) checkModes() error {
 	switch w.PQC {
 	case PQCOff:
 		if hybrids {
-			return web.Problem("Post-quantum key exchange is off, but a hybrid group is selected. Clear the hybrid group, or choose Preferred or Required.")
+			return web.Problem("Post-quantum key exchange is Off, but a hybrid group is selected. Clear the hybrid group, or choose Preferred or Required.")
 		}
 	case PQCPrefer:
 		if !hybrids {

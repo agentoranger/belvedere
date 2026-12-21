@@ -231,7 +231,7 @@ func (h *Handler) checkOut(w http.ResponseWriter, r *http.Request, user store.Us
 	case errors.Is(err, store.ErrNotFound):
 		// showRecord reports the missing visit itself.
 	case errors.Is(err, store.ErrNotOpen):
-		code, said = http.StatusConflict, "The visit is already closed."
+		code, said = http.StatusConflict, "Failed to check out the guest: the visit is already closed."
 	case err != nil:
 		h.fail(w, r, user, err)
 		return
