@@ -288,6 +288,8 @@ type certificatePage struct {
 	// From is set only for a certificate that is not yet valid.
 	From, Until string
 	Days        int
+	// Due reports that it is within the period in which the alert warns.
+	Due bool
 	// Covered reports whether it covers Here, the host of this request.
 	Covered bool
 	Here    string
@@ -316,6 +318,7 @@ func (h *Handler) certificateData(r *http.Request) certificatePage {
 		info := certs.Describe(leaf, chain)
 		page.Served, page.Covered = &info, certs.Covers(leaf, page.Here)
 		page.Until, page.Days = h.validity(info.Until)
+		page.Due = certs.Due(leaf, h.now())
 		if info.From.After(h.now()) {
 			page.From = h.day(info.From)
 		}

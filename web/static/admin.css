@@ -273,12 +273,8 @@ main,
   }
 }
 
-/* The Web Server page lays out its cards by the width the page has, not the
-   window's: the status cards share the first row at one height, and below
-   it each column stacks on its own. A card spanning the flexible row puts
-   what it needs beyond its neighbors' rows into that row alone, so no card
-   waits below a taller card's row. Two columns need room for a cipher
-   suite's name, and three for three of them. */
+/* A page of several cards lays them out by the width the page has, not the
+   window's, in one column until there is room for more. */
 :has(> .board) {
   container-type: inline-size;
 }
@@ -286,8 +282,16 @@ main,
 .board {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-areas: "active" "verified" "hosts" "http" "tls" "groups" "suites";
   gap: var(--gap-cards);
+}
+
+/* The Web Server page: the status cards share the first row at one height,
+   and below it each column stacks on its own. A card spanning the flexible
+   row puts what it needs beyond its neighbors' rows into that row alone, so
+   no card waits below a taller card's row. Two columns need room for a
+   cipher suite's name, and three for three of them. */
+.board.web {
+  grid-template-areas: "active" "verified" "hosts" "http" "tls" "groups" "suites";
 
   & > .card:not(.active, .verified, .hosts) {
     align-self: start;
@@ -323,7 +327,7 @@ main,
 }
 
 @container (width >= 58rem) {
-  .board {
+  .board.web {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-template-rows: auto auto 1fr auto auto;
     grid-template-areas:
@@ -341,7 +345,7 @@ main,
 }
 
 @container (width >= 86rem) {
-  .board {
+  .board.web {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     grid-template-rows: auto auto 1fr;
     grid-template-areas:
@@ -351,17 +355,47 @@ main,
   }
 }
 
+/* The TLS Certificate page: the active certificate beside how it is renewed
+   and any pending CSR, at one height, then the ways to replace it. The
+   active certificate takes the wider column for its fingerprint. */
+.renewal {
+  display: grid;
+  gap: var(--gap-cards);
+}
+
+@container (width >= 58rem) {
+  .board.certificate {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+
+    & > .replace {
+      grid-column: 1 / -1;
+    }
+  }
+}
+
+/* A SHA-256 fingerprint in four lines of eight bytes, so that its Copy
+   button fits beside it in a card that shares a laptop window. */
+#fingerprint:has(> span) {
+  display: inline-grid;
+}
+
 /* What applies to one choice shows only while it is chosen: the lockout
    warning while the hostnames are restricted, TLS 1.2's cipher suites while
-   TLS 1.2 is on, and why a post-quantum or FIPS mode refuses an option while
-   that mode is selected. Hidden fields stay in the form, so their values are
-   still saved and come back with the choice. */
+   TLS 1.2 is on, why a post-quantum or FIPS mode refuses an option while
+   that mode is selected, the DNS provider while DNS-01 is, and the form of
+   the chosen way to replace the certificate. Hidden fields stay in the
+   form, so their values are still saved and come back with the choice. */
 form:not(:has(input[name="restrict"]:checked)) .lockout,
 form:has(input[name="tls"][value="1.3"]:checked) .tls12,
 form:has(input[name="tls"][value="1.2"]:checked) .tls13,
 form:not(:has(input[name="pqc"][value="off"]:checked)) .pqc-off,
 form:not(:has(input[name="pqc"][value="require"]:checked)) .pqc-require,
-form:not(:has(input[name="fips"][value="required"]:checked)) .fips {
+form:not(:has(input[name="fips"][value="required"]:checked)) .fips,
+form:not(:has(input[name="method"][value=""]:checked)) .provider,
+.replace:not(:has(input[name="source"][value="acme"]:checked)) > .acme,
+.replace:not(:has(input[name="source"][value="import"]:checked)) > .import,
+.replace:not(:has(input[name="source"][value="request"]:checked)) > .request,
+.replace:not(:has(input[name="source"][value="self"]:checked)) > .self {
   display: none;
 }
 
@@ -377,17 +411,22 @@ form:not(:has(input[name="fips"][value="required"]:checked)) .fips {
   color: var(--danger);
 }
 
-/* A verification's result: the state's color and icon beside its word, which
-   keeps the line's baseline. */
+/* A result or a state: its color, and an icon beside its word, which keeps
+   the line's baseline. A list of steps spaces its icons itself. A
+   certificate is due once the alert warns of its expiry. */
 .pass {
   color: var(--ok);
+}
+
+.due {
+  color: var(--warn);
 }
 
 .fail {
   color: var(--danger);
 }
 
-:is(.pass, .fail) > .icon {
+:is(.pass, .fail):not(li) > .icon {
   margin-inline-end: .3rem;
 }
 
@@ -744,6 +783,95 @@ legend {
 /* Choices with short labels, such as the days of a week, use narrower columns. */
 .fields.short {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.5rem), 1fr));
+}
+
+/* A form across a full-width card, in two columns where they fit; what
+   spans both, such as its buttons, comes last. */
+.split {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  gap: var(--gap-fields) var(--gap-cards);
+  align-items: start;
+
+  & > .stack {
+    max-inline-size: none;
+  }
+
+  & > .span {
+    grid-column: 1 / -1;
+  }
+}
+
+/* One of several ways to do a thing, chosen by a row of joined buttons that
+   are radio buttons; the chosen way's part follows under a rule. */
+.segmented {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 0;
+  border: 0;
+
+  & > legend {
+    float: inline-start;
+    margin-inline-end: 1rem;
+    padding: 0;
+    color: var(--muted);
+    font-weight: var(--weight-normal);
+  }
+
+  & > label {
+    margin-inline-start: -1px;
+    padding: .45rem 1.1rem;
+    border: 1px solid var(--edge);
+    background: var(--surface);
+    font-weight: var(--weight-strong);
+    cursor: pointer;
+  }
+
+  & > label:first-of-type {
+    border-start-start-radius: var(--corner-small);
+    border-end-start-radius: var(--corner-small);
+  }
+
+  & > label:last-of-type {
+    border-start-end-radius: var(--corner-small);
+    border-end-end-radius: var(--corner-small);
+  }
+
+  /* The chosen button draws over its neighbors' shared borders. */
+  & > label:has(> input:checked) {
+    position: relative;
+    border-color: var(--accent);
+    color: var(--on-accent);
+    background: var(--accent);
+  }
+
+  & > label:has(> input:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  /* The radio button is drawn by its label, and still reached by the
+     keyboard and a screen reader. */
+  & input {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+.source {
+  display: grid;
+  gap: var(--gap-fields);
+  padding-block-start: var(--gap-fields);
+  border-block-start: 1px solid var(--line);
+}
+
+/* A PEM block to copy, such as a CSR, in the code font. */
+textarea.pem {
+  font: var(--text-hash)/1.5 var(--mono);
 }
 
 /* A row of labeled fields with the button that submits them. */

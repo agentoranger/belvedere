@@ -220,7 +220,8 @@ func TestCertificatePage(t *testing.T) {
 	}
 	f.rootAnswers("", served)
 	body := f.request("GET", certificatePath, session, nil).Body.String()
-	for _, want := range []string{"<dd>old.example.com</dd>", "<dd>Self-signed</dd>", "<dd>ECDSA (P-256)</dd>", "<dd>ECDSA-SHA256</dd>", "does not cover <code>visitor.example.com</code>", "(30 days remaining)"} {
+	for _, want := range []string{"<dd>old.example.com</dd>", "<dd>Self-signed</dd>", "<dd>ECDSA (P-256)</dd>", "<dd>ECDSA-SHA256</dd>", "Does not cover <code>visitor.example.com</code>", "days remaining</span>", `<code id="fingerprint"><span>`,
+		`<dt>Renew By</dt>`, `name="source" value="import" checked`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
@@ -790,7 +791,7 @@ func TestCertificateNoticeAndPageNameTheSameDay(t *testing.T) {
 		t.Errorf("importing a certificate that expires soon: status %d, body %s; want 200 and %q", w.Code, w.Body, want)
 	}
 	f.rootAnswers("", &certs.Bundle{Leaf: soon, Chain: []*x509.Certificate{authority}, Key: key})
-	if page := f.request("GET", certificatePath, session, nil).Body.String(); !strings.Contains(page, "<dt>Validity Period</dt><dd>"+day+" (") {
+	if page := f.request("GET", certificatePath, session, nil).Body.String(); !strings.Contains(page, "<dt>Validity Period</dt><dd>Until "+day+" &middot;") {
 		t.Errorf("the page of the certificate that the notice said expires on %s does not show that day as the end of its validity period: %s", day, page)
 	}
 
@@ -1002,7 +1003,7 @@ func TestLetsEncryptCard(t *testing.T) {
 	session := f.signIn()
 	page := func() string { return f.request("GET", "/admin/certificate", session, nil).Body.String() }
 	f.rootStatus(system.Status{ACME: system.ACMEState{Ready: "Not configured. As root, write /etc/visitor/acme/dnsupdate.env"}})
-	if body := page(); !strings.Contains(body, "Not configured. As root, write /etc/visitor/acme/dnsupdate.env") || !strings.Contains(body, "<dd>Not set up</dd>") ||
+	if body := page(); !strings.Contains(body, "Not configured. As root, write /etc/visitor/acme/dnsupdate.env") || !strings.Contains(body, "<dt>Method</dt><dd>Manual</dd>") ||
 		strings.Contains(body, `value="renew"`) || strings.Count(body, `class="problem"`) != 1 ||
 		!strings.Contains(body, "<option selected>dnsupdate</option>") || !strings.Contains(body, "Every provider of the ACME client is listed") {
 		// The one problem is the layout's empty notice: an unused feature
@@ -1026,8 +1027,9 @@ func TestLetsEncryptCard(t *testing.T) {
 		a.Method != system.MethodPersist || a.Provider != "" {
 		t.Errorf("saved %+v", a)
 	}
-	if body := page(); !strings.Contains(body, "DNS-PERSIST-01 is a draft") || !strings.Contains(body, `value="persist" checked`) {
-		t.Error("the card does not show DNS-PERSIST-01 chosen, as a preview")
+	if body := page(); !strings.Contains(body, `value="persist" checked> Persistent DNS record (DNS-PERSIST-01) <small>A draft that`) ||
+		!strings.Contains(body, `name="source" value="acme" checked`) {
+		t.Error("the page does not open on Let's Encrypt with DNS-PERSIST-01 chosen, as a draft")
 	}
 	if !strings.Contains(f.logs.String(), `"changed":"lets encrypt test"`) || strings.Contains(f.logs.String(), "it@example.com") {
 		t.Error("the log does not record the test, or names the contact")
@@ -1042,7 +1044,7 @@ func TestLetsEncryptCard(t *testing.T) {
 			Problem: "Read it, and accept it on the TLS Certificate page."}}})
 	body := page()
 	for _, want := range []string{`<code id="record">_validation-persist.kiosk.example.com TXT &#34;letsencrypt.org; accounturi=`,
-		`name="terms" value="` + terms + `" >`, "<li>Hostname: passed</li>", "Certificate authority: <span class=\"problem\">Read it",
+		`name="terms" value="` + terms + `" >`, "<span>Hostname: passed</span></li>", "<span>Certificate authority: Read it", `<li class="fail">`,
 		"<dd>lego 5.5.2</dd>", `value="rsa" checked`, "<option>cloudflare</option><option selected>dnsupdate</option><option>route53</option>",
 		"<dt>Account Binding</dt><dd>Configured</dd>"} {
 		if !strings.Contains(body, want) {
@@ -1073,7 +1075,7 @@ func TestLetsEncryptCard(t *testing.T) {
 	f.rootStatus(system.Status{ACME: system.ACMEState{Terms: terms, Installed: at, Succeeded: at, Next: f.now.Add(23 * time.Hour),
 		Certificate: certs.Describe(served.Leaf, nil).Fingerprint, Uninstalled: "The issued certificate is not for kiosk.example.com alone."}})
 	body = page()
-	for _, want := range []string{"The active certificate is from Let's Encrypt, installed", "<dt>Next Attempt</dt>",
+	for _, want := range []string{"<dt>Installed</dt>", "<dt>Next Attempt</dt>",
 		"is not for kiosk.example.com alone", `value="renew"`, `name="terms" value="` + terms + `" checked>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the card of an installed certificate lacks %q", want)

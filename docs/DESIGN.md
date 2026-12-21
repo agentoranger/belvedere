@@ -252,7 +252,7 @@ The Dashboard, Account, Visits and Expected pages are for Staff; every other pag
 | Settings | Organization name, public address, retention period |
 | Appearance | Mode, theme, welcome message, background and logos, each saved separately |
 | Web Server | TLS versions, key exchange groups, cipher suites, HTTP/3, compression, the names it answers to |
-| TLS Certificate | The active certificate; Let's Encrypt; import as PEM, DER or PKCS #12; self-signed; a private key and CSR generated here |
+| TLS Certificate | The active certificate beside how it is renewed (Let's Encrypt or by hand) and any pending CSR; then one way at a time to replace it: Let's Encrypt, import as PEM, DER or PKCS #12, a private key and CSR generated here, or self-signed |
 | Updates | The running release, the last update run and its output, the schedule, Update now, Check for updates |
 | Database | Properties, tuning, maintenance (check, checkpoint, optimize, compact), restart |
 

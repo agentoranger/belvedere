@@ -955,8 +955,8 @@ func letsEncrypt(admin *browser, kiosk string) {
 		},
 			func() string { return failure + ":\n" + p.body })
 	}
-	card(30*time.Second, "the TLS Certificate page does not show Let's Encrypt as not set up within 30 seconds", func() bool {
-		return strings.Contains(p.body, "<dd>Not set up</dd>")
+	card(30*time.Second, "the TLS Certificate page does not show manual renewal, with Let's Encrypt not set up, within 30 seconds", func() bool {
+		return strings.Contains(p.body, "<dt>Method</dt><dd>Manual</dd>")
 	})
 	form := url.Values{"do": {"test"}, "name": {acmeName}, "contact": {"it@example.com"}, "method": {""}, "provider": {"dnsupdate"}}
 	admin.post("/admin/certificate/acme", form).shows("saving and testing the Let's Encrypt settings", http.StatusOK)
@@ -964,25 +964,25 @@ func letsEncrypt(admin *browser, kiosk string) {
 		return strings.Contains(p.body, `name="terms" value="`)
 	})
 	for _, step := range []string{"Hostname", "Credentials", "Challenge name", "Name server", "CAA"} {
-		want(strings.Contains(p.body, "<li>"+step+": passed</li>"), "the first test does not report the step %s as passed:\n%s", step, p.body)
+		want(strings.Contains(p.body, "<span>"+step+": passed</span>"), "the first test does not report the step %s as passed:\n%s", step, p.body)
 	}
 	// The client lists every provider it has, and root's binding is noted.
 	want(strings.Contains(p.body, "<option selected>dnsupdate</option>") && strings.Contains(p.body, "<option>cloudflare</option>") &&
 		strings.Contains(p.body, "<dt>Account Binding</dt><dd>Configured</dd>"), "the card does not list lego's providers and the binding:\n%s", p.body)
-	want(strings.Contains(p.body, `Certificate authority: <span class="problem">`), "the first test does not stop at the CA:\n%s", p.body)
+	want(strings.Contains(p.body, "<span>Certificate authority: ") && !strings.Contains(p.body, "<span>Certificate authority: passed</span>"), "the first test does not stop at the CA:\n%s", p.body)
 	terms := html.UnescapeString(between(p.body, `name="terms" value="`, `"`))
 	form.Set("terms", terms)
 	admin.post("/admin/certificate/acme", form).shows("testing again with the subscriber agreement accepted", http.StatusOK)
 	card(3*time.Minute, "the second test did not pass within 3 minutes", func() bool {
-		return strings.Contains(p.body, "<li>Test order: passed</li>")
+		return strings.Contains(p.body, "<span>Test order: passed</span>")
 	})
-	want(!strings.Contains(p.body, "The active certificate is from Let&#39;s Encrypt") && !strings.Contains(p.body, "The active certificate is from Let's Encrypt"),
+	want(!strings.Contains(p.body, "<dt>Installed</dt>"),
 		"a test installed its certificate:\n%s", p.body)
 	form.Set("do", "on")
 	admin.acceptAlso([]byte(state("pebble-root.pem")), acmeName)
 	admin.post("/admin/certificate/acme", form).shows("turning on certificates from Let's Encrypt", http.StatusOK)
 	card(3*time.Minute, "the ordered certificate was not installed within 3 minutes", func() bool {
-		return strings.Contains(p.body, "The active certificate is from Let's Encrypt")
+		return strings.Contains(p.body, "<dt>Installed</dt>")
 	})
 	want(strings.Contains(p.body, "<dt>Next Attempt</dt>") && strings.Contains(p.body, "<dd>lego 5."), "the card does not show the next attempt and the client:\n%s", p.body)
 
@@ -1002,10 +1002,10 @@ func letsEncrypt(admin *browser, kiosk string) {
 	form.Set("method", "http")
 	admin.post("/admin/certificate/acme", form).shows("testing HTTP-01 validation", http.StatusOK)
 	card(3*time.Minute, "the HTTP-01 test did not finish within 3 minutes", func() bool {
-		return strings.Contains(p.body, "<li>Address: ") && strings.Contains(p.body, "<li>Test order: ")
+		return strings.Contains(p.body, "<span>Address: ") && strings.Contains(p.body, "<span>Test order: ")
 	})
-	want(strings.Contains(p.body, "<li>Address: passed</li>") && strings.Contains(p.body, "<li>Test order: passed</li>") &&
-		!strings.Contains(p.body, "<li>Challenge name: "), "the HTTP-01 test did not pass by its own steps:\n%s", p.body)
+	want(strings.Contains(p.body, "<span>Address: passed</span>") && strings.Contains(p.body, "<span>Test order: passed</span>") &&
+		!strings.Contains(p.body, "<span>Challenge name: "), "the HTTP-01 test did not pass by its own steps:\n%s", p.body)
 
 	admin.post("/admin/certificate/acme", url.Values{"do": {"renew"}}).shows("asking for a renewal when due", http.StatusOK)
 	admin.post("/admin/certificate/acme", url.Values{"do": {"pause"}}).shows("pausing automatic renewal", http.StatusOK)

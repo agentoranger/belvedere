@@ -1,128 +1,173 @@
 {{define "content"}}
-<p class="lead">Configure the web server's TLS certificate: from Let's Encrypt, imported, from a signing request (CSR), or self-signed.</p>
+<p class="lead">Configure the web server's TLS certificate.</p>
 {{template "answer" .Answer}}
 
-<section class="card">
+<div class="board certificate">
+<section class="card served">
 <h2>Active Certificate</h2>
 {{with .Served}}
+{{if not $.Covered}}<p class="problem">Does not cover <code>{{$.Here}}</code>. Browsers display a security warning.</p>{{end}}
 <dl>
   <dt>Subject</dt><dd>{{.Subject}}</dd>
-  <dt>Subject Alternative Names</dt><dd>{{range $i, $name := .Names}}{{if $i}}, {{end}}<code>{{$name}}</code>{{end}}</dd>
+  <dt>Subject Alternative Names</dt><dd class="lines">{{range .Names}}<code>{{.}}</code>{{end}}</dd>
   <dt>Issuer</dt><dd>{{if .SelfSigned}}Self-signed{{else}}{{.Issuer}}{{end}}</dd>
-  <dt>Validity Period</dt><dd>{{$.Until}} ({{if $.From}}not valid before {{$.From}}{{else if lt $.Days 0}}expired{{else}}{{count $.Days "day" "days"}} remaining{{end}})</dd>
+  <dt>Validity Period</dt><dd>{{if $.From}}Not valid before {{$.From}}{{else}}Until {{$.Until}} &middot; {{if lt $.Days 0}}<span class="fail">Expired</span>{{else}}<span class="{{if $.Due}}due{{else}}pass{{end}}">{{count $.Days "day" "days"}} remaining</span>{{end}}{{end}}</dd>
   <dt>Public Key</dt><dd>{{.Key}}</dd>
   <dt>Signature Algorithm</dt><dd>{{.Signature}}</dd>
-  <dt>Certificate Chain</dt><dd>{{if .Chain}}{{range $i, $name := .Chain}}{{if $i}}, then {{end}}{{$name}}{{end}}{{else if .SelfSigned}}Not required{{else}}None provided. Untrusted issuers may trigger browser warnings.{{end}}</dd>
-  <dt>OCSP Stapling</dt><dd>{{if .Stapling}}Enabled{{else if .SelfSigned}}Not applicable to self-signed certificates.{{else}}Unavailable. Requires the issuer certificate and an OCSP responder URL.{{end}}</dd>
-  <dt>SHA-256 Fingerprint</dt><dd><code id="fingerprint">{{.Fingerprint}}</code> {{template "copy" "fingerprint"}}</dd>
+  <dt>Certificate Chain</dt><dd>{{if .Chain}}{{range $i, $name := .Chain}}{{if $i}}, then {{end}}{{$name}}{{end}}{{else if .SelfSigned}}Not required{{else}}None provided. Browsers may not trust the issuer.{{end}}</dd>
+  <dt>OCSP Stapling</dt><dd>{{if .Stapling}}Enabled{{else if .SelfSigned}}Not applicable{{else}}Unavailable. Requires the issuer and an OCSP responder.{{end}}</dd>
+  {{/* Four lines of eight bytes beside Copy, which takes them as one. */ -}}
+  <dt>SHA-256 Fingerprint</dt><dd><code id="fingerprint"><span>{{slice .Fingerprint 0 24}}</span><span>{{slice .Fingerprint 24 48}}</span><span>{{slice .Fingerprint 48 72}}</span><span>{{slice .Fingerprint 72}}</span></code> {{template "copy" "fingerprint"}}</dd>
 </dl>
-{{if not $.Covered}}<p class="problem">This certificate does not cover <code>{{$.Here}}</code>. Browsers display a security warning.</p>{{end}}
 {{else}}
-<p class="note">No certificate has been read yet. The active certificate is displayed here within one minute.</p>
+<p class="note">The active certificate is displayed here within one minute.</p>
 {{end}}
 </section>
 
+<div class="renewal">
+{{with .ACME}}{{if .Name}}
 <section class="card">
 <h2>Let's Encrypt</h2>
-{{with .ACME}}
-<p class="note">Issues and renews a publicly trusted certificate for one hostname.</p>
-{{if .State.Ready}}<p class="{{if .Name}}problem{{else}}note{{end}}">{{.State.Ready}}</p>{{end}}
 <dl>
-  <dt>Status</dt><dd>{{if .On}}On{{if .Paused}}, automatic renewal paused{{end}}{{else if .Name}}Off{{else}}Not set up{{end}}{{if .State.Running}}. A run is in progress.{{end}}</dd>
-  {{if .Source}}<dt>Source</dt><dd>The active certificate is from Let's Encrypt, installed {{.Installed}}.</dd>{{end}}
-  {{with .Record}}<dt>DNS Record</dt><dd><code id="record">{{.}}</code> {{template "copy" "record"}}</dd>{{end}}
+  <dt>Status</dt><dd>{{if .State.Running}}Running{{else if not .On}}Off{{else if .Paused}}Paused{{else}}On{{end}}</dd>
+  <dt>Hostname</dt><dd><code>{{.Name}}</code></dd>
+  {{if .Source}}<dt>Installed</dt><dd>{{.Installed}}</dd>{{end}}
   {{if and .On .Next}}<dt>Next Attempt</dt><dd>{{.Next}}{{if .Paused}} (paused){{end}}</dd>{{end}}
   {{with .Succeeded}}<dt>Last Success</dt><dd>{{.}}</dd>{{end}}
-  {{with .Ordered}}{{if .Problem}}<dt>Last Failure</dt><dd>{{.When}}: {{.Problem}}</dd>{{end}}{{end}}
-  {{with .State.Uninstalled}}<dt>Not Installed</dt><dd class="problem">{{.}}</dd>{{end}}
-  {{with .Tested}}<dt>Last Test</dt><dd>{{.When}}: {{if .Problem}}failed{{else}}passed{{end}}</dd>{{end}}
+  {{with .Ordered}}{{if .Problem}}<dt>Last Failure</dt><dd class="fail">{{.When}}</dd>{{end}}{{end}}
   {{with .State.Client}}<dt>ACME Client</dt><dd>{{.}}</dd>{{end}}
   {{if .State.Binding}}<dt>Account Binding</dt><dd>Configured</dd>{{end}}
 </dl>
-{{with .Tested}}<ol class="steps">{{range .Steps}}<li>{{.Name}}: {{if .Problem}}<span class="problem">{{.Problem}}</span>{{else}}passed{{end}}</li>{{end}}</ol>{{end}}
-<form method="post" action="/admin/certificate/acme" class="stack wide">
-  <label>Hostname <input name="name" value="{{.Name}}" maxlength="253" autocomplete="off" spellcheck="false" placeholder="kiosk.example.com"></label>
-  <label>Contact email (optional) <input type="email" name="contact" value="{{.Contact}}" maxlength="254" autocomplete="off"></label>
-  <fieldset>
-    <legend>Validation</legend>
-    <label class="choice"><input type="radio" name="method" value="" {{if not .Method}}checked{{end}}> DNS (DNS-01) <small>Through a DNS provider. No inbound port.</small></label>
-    <label class="choice"><input type="radio" name="method" value="http" {{if eq .Method "http"}}checked{{end}}> HTTP (HTTP-01) <small>Port 80 reachable from the internet.</small></label>
-    <label class="choice"><input type="radio" name="method" value="persist" {{if eq .Method "persist"}}checked{{end}}> Persistent DNS record (DNS-PERSIST-01) <small>Preview.</small></label>
-  </fieldset>
-  <label>DNS provider (DNS-01) <select name="provider"{{if not .State.Providers}} aria-describedby="provider-hint"{{end}}>{{range .Providers}}<option{{if eq . $.ACME.Code}} selected{{end}}>{{.}}</option>{{end}}</select></label>
-  {{if not .State.Providers}}<p class="note" id="provider-hint">Every provider of the ACME client is listed once a hostname is saved.</p>{{end}}
-  {{if eq .Method "persist"}}<p class="note">DNS-PERSIST-01 is a draft that Let's Encrypt does not yet offer in production.</p>{{end}}
-  <fieldset>
-    <legend>Private Key</legend>
-    <label class="choice"><input type="radio" name="key" value="" {{if not .Key}}checked{{end}}> ECDSA P-256 <small>Recommended.</small></label>
-    <label class="choice"><input type="radio" name="key" value="rsa" {{if .Key}}checked{{end}}> RSA 3072</label>
-  </fieldset>
-  {{with .State.Terms}}<label class="choice"><input type="checkbox" name="terms" value="{{.}}" {{if $.ACME.Accepted}}checked{{end}}> I accept the {{if $.ACME.Link}}<a href="{{$.ACME.Link}}" rel="noreferrer" target="_blank">subscriber agreement</a>{{else}}subscriber agreement <code>{{.}}</code>{{end}}</label>
-  {{else}}<p class="note">The CA's subscriber agreement is shown here after the first test.</p>{{end}}
-  <p class="note">Every certificate, with its hostname, is published in public Certificate Transparency logs.</p>
-  <div class="actions">
-    <button class="primary" name="do" value="test">{{icon "verified"}}<span>Save and test</span></button>
-    {{if not .On}}<button name="do" value="on">{{icon "lock"}}<span>Turn on</span></button>{{end}}
-  </div>
-</form>
-{{if .Name}}
+{{/* The root job's reasons are long, so each has a box of its own. */ -}}
+{{with .Ordered}}{{if .Problem}}<p class="problem">{{.Problem}}</p>{{end}}{{end}}
+{{with .State.Uninstalled}}<p class="problem">Not installed: {{.}}</p>{{end}}
 <div class="actions">
   {{if .On}}<form method="post" action="/admin/certificate/acme"><button name="do" value="renew">{{icon "sync"}}<span>Renew when due</span></button></form>
-  <form method="post" action="/admin/certificate/acme"><button name="do" value="{{if .Paused}}resume{{else}}pause{{end}}">{{icon "wait"}}<span>{{if .Paused}}Resume automatic renewal{{else}}Pause automatic renewal{{end}}</span></button></form>{{end}}
+  <form method="post" action="/admin/certificate/acme"><button name="do" value="{{if .Paused}}resume{{else}}pause{{end}}">{{icon "wait"}}<span>{{if .Paused}}Resume renewal{{else}}Pause renewal{{end}}</span></button></form>{{end}}
   <form method="post" action="/admin/certificate/acme"><button name="do" value="off" data-confirm="Turn off certificates from Let's Encrypt? The certificate in force stays until it expires or is replaced, and the ACME client is removed.">{{icon "deny"}}<span>Turn off</span></button></form>
 </div>
-{{end}}
-{{end}}
 </section>
-
+{{else}}
 <section class="card">
-<h2>Import Certificate</h2>
-<p class="note">Select the certificate, its private key, and any intermediate certificates together, in any order.</p>
-<p class="note">Supported formats: PEM, DER, and PKCS #12 (PFX). The certificate is validated before installation.</p>
-<form method="post" action="/admin/certificate" enctype="multipart/form-data" class="stack wide">
-  <label>Certificate files <input type="file" name="file" multiple required accept=".pem,.crt,.cer,.key,.pfx,.p12,.der,.p7b,.txt"></label>
-  <label>Password (optional) <input type="password" name="password" maxlength="1024" autocomplete="new-password"></label>
-  <button class="primary">{{icon "upload"}}<span>Validate and install</span></button>
-</form>
+<h2>Renewal</h2>
+<dl>
+  <dt>Method</dt><dd>Manual</dd>
+  {{if $.Served}}<dt>Renew By</dt><dd>{{$.Until}}</dd>{{end}}
+</dl>
+<p class="note">Replace the certificate before it expires.</p>
 </section>
+{{end}}{{end}}
 
-<div class="columns">
+{{with .Pending}}
 <section class="card">
-<h2>Certificate Signing Request (CSR)</h2>
-{{if .Pending}}
-<p class="note">Submit this CSR to the CA, then import the issued certificate.</p>
-<p class="note">The private key stays on the server.</p>
-<textarea id="request" rows="10" readonly spellcheck="false" aria-label="CSR">{{.Pending}}</textarea>
+<h2>Certificate Signing Request</h2>
+<p class="note">Import the certificate the CA issues for it.</p>
+<textarea id="request" class="pem" rows="7" readonly spellcheck="false" aria-label="CSR">{{.}}</textarea>
 <div class="actions">
   <a class="button" href="/admin/certificate/request.csr">{{icon "download"}}<span>Download CSR</span></a>
   <button type="button" data-copy="request">{{icon "duplicate"}}<span aria-live="polite">Copy CSR</span></button>
   <form method="post" action="/admin/certificate/request/remove"><button data-confirm="Discard the CSR? Its private key is deleted, and a certificate issued for it can no longer be imported.">{{icon "deny"}}<span>Discard CSR</span></button></form>
 </div>
+</section>
+{{end}}
+</div>
+
+{{/* One way to replace the certificate shows at a time, starting with the
+one in use: Let's Encrypt once set up, else an import. The others' forms
+stay in the page, so a choice needs no script. */}}
+<section class="card replace">
+<h2>Replace Certificate</h2>
+<fieldset class="segmented">
+  <legend>Source</legend>
+  <label><input type="radio" name="source" value="acme"{{if .ACME.Name}} checked{{end}}> Let's Encrypt</label>
+  <label><input type="radio" name="source" value="import"{{if not .ACME.Name}} checked{{end}}> Import</label>
+  <label><input type="radio" name="source" value="request"> Signing Request</label>
+  <label><input type="radio" name="source" value="self"> Self-Signed</label>
+</fieldset>
+
+{{with .ACME}}
+<div class="source acme">
+<p class="note">Issues and renews a publicly trusted certificate for one hostname.</p>
+{{if .State.Ready}}<p class="{{if .Name}}problem{{else}}note{{end}}">{{.State.Ready}}</p>{{end}}
+{{with .Record}}<p class="note">Publish this DNS record: <code id="record">{{.}}</code> {{template "copy" "record"}}</p>{{end}}
+<form method="post" action="/admin/certificate/acme" class="split">
+  <div class="stack">
+    <label>Hostname <input name="name" value="{{.Name}}" maxlength="253" autocomplete="off" spellcheck="false" placeholder="kiosk.example.com"></label>
+    <label>Contact email (optional) <input type="email" name="contact" value="{{.Contact}}" maxlength="254" autocomplete="off"></label>
+    <div class="stack provider">
+      <label>DNS provider <select name="provider"{{if not .State.Providers}} aria-describedby="provider-hint"{{end}}>{{range .Providers}}<option{{if eq . $.ACME.Code}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+      {{if not .State.Providers}}<p class="note" id="provider-hint">Every provider of the ACME client is listed once a hostname is saved.</p>{{end}}
+    </div>
+    <fieldset>
+      <legend>Private Key</legend>
+      <label class="choice"><input type="radio" name="key" value="" {{if not .Key}}checked{{end}}> ECDSA P-256 (recommended)</label>
+      <label class="choice"><input type="radio" name="key" value="rsa" {{if .Key}}checked{{end}}> RSA 3072</label>
+    </fieldset>
+  </div>
+  <div class="stack">
+    <fieldset>
+      <legend>Validation</legend>
+      <label class="choice"><input type="radio" name="method" value="" {{if not .Method}}checked{{end}}> DNS (DNS-01) <small>Through a DNS provider. No inbound port.</small></label>
+      <label class="choice"><input type="radio" name="method" value="http" {{if eq .Method "http"}}checked{{end}}> HTTP (HTTP-01) <small>Port 80 reachable from the internet.</small></label>
+      <label class="choice"><input type="radio" name="method" value="persist" {{if eq .Method "persist"}}checked{{end}}> Persistent DNS record (DNS-PERSIST-01) <small>A draft that Let's Encrypt does not offer yet.</small></label>
+    </fieldset>
+    {{with .Tested}}<div>
+      <p class="note">Last test, {{.When}}</p>
+      <ol class="steps">{{range .Steps}}{{if .Problem}}<li class="fail">{{icon "deny"}}<span>{{.Name}}: {{.Problem}}</span></li>{{else}}<li class="pass">{{icon "complete"}}<span>{{.Name}}: passed</span></li>{{end}}{{end}}</ol>
+    </div>{{end}}
+  </div>
+  <div class="span stack">
+    {{with .State.Terms}}<label class="choice"><input type="checkbox" name="terms" value="{{.}}" {{if $.ACME.Accepted}}checked{{end}}> I accept the {{if $.ACME.Link}}<a href="{{$.ACME.Link}}" rel="noreferrer" target="_blank">subscriber agreement</a>{{else}}subscriber agreement <code>{{.}}</code>{{end}}</label>
+    {{else}}<p class="note">The CA's subscriber agreement is shown here after the first test.</p>{{end}}
+    <p class="note">Every certificate, with its hostname, is published in public Certificate Transparency logs.</p>
+    <div class="actions">
+      <button class="primary" name="do" value="test">{{icon "verified"}}<span>Save and test</span></button>
+      {{if not .On}}<button name="do" value="on">{{icon "lock"}}<span>Turn on</span></button>{{end}}
+    </div>
+  </div>
+</form>
+</div>
+{{end}}
+
+<div class="source import">
+<p class="note">Select the certificate, its private key, and any intermediate certificates together: PEM, DER, or PKCS #12 (PFX).</p>
+<form method="post" action="/admin/certificate" enctype="multipart/form-data" class="split">
+  <label>Certificate files <input type="file" name="file" multiple required accept=".pem,.crt,.cer,.key,.pfx,.p12,.der,.p7b,.txt"></label>
+  <label>Password (optional) <input type="password" name="password" maxlength="1024" autocomplete="new-password"></label>
+  <div class="span actions"><button class="primary">{{icon "upload"}}<span>Validate and install</span></button></div>
+</form>
+</div>
+
+<div class="source request">
+{{if .Pending}}
+<p class="note">A CSR is pending: import the issued certificate, or discard the CSR to generate another.</p>
 {{else}}
-<p class="note">Generates a private key and a CSR. The key stays on the server.</p>
-<p class="note">Submit the CSR to the CA, then import the issued certificate.</p>
-<form method="post" action="/admin/certificate/request" class="stack wide">
-  <label>Hostnames and IP addresses (one per line)
+<p class="note">Generates a private key and a CSR to submit to the CA.</p>
+<p class="note">The private key stays on the server.</p>
+<form method="post" action="/admin/certificate/request" class="split">
+  <label>Hostnames and IP addresses <small>One per line.</small>
     <textarea name="names" rows="3" maxlength="4096" spellcheck="false" autocomplete="off">{{.Names}}</textarea></label>
-  <label>Organization (optional) <input name="organization" value="{{.Organization}}" maxlength="64" autocomplete="off"></label>
-  <fieldset>
-    <legend>Private Key</legend>
-    <label class="choice"><input type="radio" name="key" value="ecdsa" checked> ECDSA P-256 <small>Recommended. Smaller and faster.</small></label>
-    <label class="choice"><input type="radio" name="key" value="rsa"> RSA 3072 <small>For certificate authorities that do not issue ECDSA certificates.</small></label>
-  </fieldset>
-  <button class="primary">{{icon "key"}}<span>Generate CSR</span></button>
+  <div class="stack">
+    <label>Organization (optional) <input name="organization" value="{{.Organization}}" maxlength="64" autocomplete="off"></label>
+    <fieldset>
+      <legend>Private Key</legend>
+      <label class="choice"><input type="radio" name="key" value="ecdsa" checked> ECDSA P-256 (recommended)</label>
+      <label class="choice"><input type="radio" name="key" value="rsa"> RSA 3072 <small>For CAs that do not issue ECDSA certificates.</small></label>
+    </fieldset>
+  </div>
+  <div class="span actions"><button class="primary">{{icon "key"}}<span>Generate CSR</span></button></div>
 </form>
 {{end}}
-</section>
+</div>
 
-<section class="card">
-<h2>Self-Signed Certificate</h2>
-<p class="note">Valid for two years. Browsers warn until it is trusted.</p>
-<form method="post" action="/admin/certificate/self" class="stack wide">
-  <label>Hostnames and IP addresses (one per line)
+<div class="source self">
+<p class="note">Valid for two years, with a browser warning until it is trusted.</p>
+<form method="post" action="/admin/certificate/self" class="split">
+  <label>Hostnames and IP addresses <small>One per line.</small>
     <textarea name="names" rows="3" maxlength="4096" spellcheck="false" autocomplete="off">{{.Names}}</textarea></label>
-  <button class="primary">{{icon "lock"}}<span>Generate and install</span></button>
+  <div class="span actions"><button class="primary">{{icon "lock"}}<span>Generate and install</span></button></div>
 </form>
+</div>
 </section>
 </div>
 {{end}}

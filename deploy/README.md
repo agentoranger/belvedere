@@ -131,7 +131,7 @@ At startup, the service restores the `admin` account to its initial state (enabl
 
 ## Renew the certificate
 
-Import the certificate on the TLS Certificate page, from the files the certificate authority or Windows provided (PEM, DER or PFX, with its password if it has one). The root job checks the certificate against its private key, its validity dates and its names, installs it, and restarts Caddy within seconds. If the certificate is rejected or Caddy does not accept it, nothing changes. The page can also generate the private key and the CSR, so that only the issued certificate needs to be imported.
+On the TLS Certificate page, under Replace Certificate, choose Import and select the files the certificate authority or Windows provided (PEM, DER or PFX, with its password if it has one). The root job checks the certificate against its private key, its validity dates and its names, installs it, and restarts Caddy within seconds. If the certificate is rejected or Caddy does not accept it, nothing changes. The page can also generate the private key and the CSR, so that only the issued certificate needs to be imported.
 
 To renew by hand, as root: replace the two files in `/etc/visitor/tls/` (owner `root:caddy`, mode 0640) and run `rc-service caddy restart`. Caddy's admin endpoint is disabled, so a reload is not possible; the restart takes less than a second. `certificate_expiring` clears within a minute.
 
@@ -204,14 +204,14 @@ Save and test shows a TXT record on the page, at `_validation-persist.<hostname>
 
 ### On the TLS Certificate page
 
-Under Let's Encrypt: enter the hostname and, optionally, a contact address for the CA's account; choose the method, for DNS-01 the provider, and the key type; and select Save and test. The list of providers is complete once a hostname is saved and the client installed. The first test checks the hostname, the credentials, what the method needs (the challenge name and the name server for `dnsupdate`, the address for HTTP-01), CAA and the CA, and stops at the CA's subscriber agreement: read it, accept it, and select Save and test again. That test orders a certificate from the CA's staging environment, which no browser trusts and which is never installed. Once it has passed, Turn on orders the real certificate, installed within a minute or two through the same checks and confirmation as an imported one. From then on the kiosk renews it by itself. A change of method or provider is tested again before the next order. Every certificate Let's Encrypt issues is published, with its hostname, in the public Certificate Transparency logs.
+Under Replace Certificate, choose Let's Encrypt: enter the hostname and, optionally, a contact address for the CA's account; choose the method, for DNS-01 the provider, and the key type; and select Save and test. The list of providers is complete once a hostname is saved and the client installed. The first test checks the hostname, the credentials, what the method needs (the challenge name and the name server for `dnsupdate`, the address for HTTP-01), CAA and the CA, and stops at the CA's subscriber agreement: read it, accept it, and select Save and test again. That test orders a certificate from the CA's staging environment, which no browser trusts and which is never installed. Once it has passed, Turn on orders the real certificate, installed within a minute or two through the same checks and confirmation as an imported one. From then on the kiosk renews it by itself. A change of method or provider is tested again before the next order. Every certificate Let's Encrypt issues is published, with its hostname, in the public Certificate Transparency logs.
 
 If the domain has CAA records, add `0 issue "letsencrypt.org"` for the hostname or the domain. A record with `validationmethods` must name the method chosen.
 
 | On the page | Meaning |
 | --- | --- |
 | Renew when due | Asks at once whether a renewal is due, and renews if it is. At most once in ten minutes. |
-| Pause | Stops the daily renewal and keeps everything else. The certificate stays in force until it expires. |
+| Pause renewal | Stops the daily renewal and keeps everything else. The certificate stays in force until it expires. |
 | Turn off | Clears the choices and removes the `lego` package. The certificate in force stays until another replaces it. The client's account and certificates stay in `/var/lib/visitor-acme/`. |
 
 ### When it does not work

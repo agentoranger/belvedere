@@ -3,7 +3,7 @@
 {{template "answer" .Answer}}
 
 <form method="post" action="/admin/web" class="cards" data-guard>
-  <div class="board">
+  <div class="board web">
   <section class="card active">
   <h2>Active Configuration</h2>
   {{with .InForce}}<dl>{{template "effective" .}}</dl>{{else}}{{with $.Problem}}<p class="problem">{{.}}</p>{{else}}<p class="note">Reported within one minute.</p>{{end}}{{end}}

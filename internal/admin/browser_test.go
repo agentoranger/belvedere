@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/browsertest"
+	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/store"
 	"github.com/agentoranger/belvedere/internal/system"
 )
@@ -583,6 +584,71 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 			t.Errorf("the clipboard holds %v, want the whole fingerprint", b.Do(`navigator.clipboard.readText()`))
 		}
 		b.Wait("the Copy button to say Copy again", `document.querySelector('[data-copy="fingerprint"] span').textContent === 'Copy'`, 5*time.Second)
+	}
+}
+
+// The TLS Certificate page puts the active certificate beside its renewal in
+// a laptop's window and above it in a narrow one, the ways to replace it
+// below. One way shows at a time, an import first; the DNS provider only
+// for DNS-01. The fingerprint's lines are copied as one value.
+func TestCertificatePageInABrowser(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	served, err := certs.SelfSigned([]string{"visitor.example.com", "192.0.2.10"}, f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.rootAnswers("", served)
+	session := f.signIn()
+	server := httptest.NewTLSServer(f.handler)
+	t.Cleanup(server.Close)
+	b := browsertest.Start(t)
+	b.Cookie("__Host-admin", session["__Host-admin"], server.URL)
+	box := func(selector string) string {
+		return fmt.Sprint(b.Do(`(() => { const r = document.querySelector('` + selector + `').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.bottom)].join(); })()`))
+	}
+	for width, beside := range map[int]bool{1920: true, 1366: true, 768: false} {
+		if err := b.Call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil); err != nil {
+			t.Fatal(err)
+		}
+		b.Open(server.URL + "/admin/certificate")
+		b.Wait("the TLS Certificate page", `document.readyState === 'complete' && document.documentElement.classList.contains('scripted') && !!document.querySelector('.board')`, 5*time.Second)
+		layout := b.Do(`(() => {
+			const [served, side, replace] = ['.served', '.renewal', '.replace'].map((s) => document.querySelector(s).getBoundingClientRect());
+			const near = (a, b) => Math.abs(a - b) <= 1;
+			const fits = document.documentElement.scrollWidth <= document.documentElement.clientWidth;
+			const besides = near(served.top, side.top) && near(served.bottom, side.bottom) && side.left > served.right;
+			const stacked = side.top > served.bottom && near(side.left, served.left);
+			return [fits, besides, stacked, near(replace.left, served.left) && replace.top > Math.max(served.bottom, side.bottom)].join();
+		})()`)
+		if want := fmt.Sprintf("true,%t,%t,true", beside, !beside); layout != want {
+			t.Errorf("at %d pixels wide: fits, beside, stacked, replace below are %v, want %s (served %s, side %s)", width, layout, want, box(".served"), box(".renewal"))
+		}
+	}
+
+	shown := func(selector string) bool {
+		return b.Do(`document.querySelector('`+selector+`').getClientRects().length > 0`) == true
+	}
+	panels := func() string {
+		return fmt.Sprint(b.Do(`['acme', 'import', 'request', 'self'].filter((s) => document.querySelector('.replace > .' + s).getClientRects().length).join()`))
+	}
+	if got := panels(); got != "import" {
+		t.Errorf("the page opens on %q, want only the import", got)
+	}
+	b.Click(`.segmented input[value="self"]`)
+	if got := panels(); got != "self" || !shown(`.self textarea[name="names"]`) {
+		t.Errorf("choosing Self-Signed shows %q, want only its form", got)
+	}
+	b.Click(`.segmented input[value="acme"]`)
+	if got := panels(); got != "acme" || !shown(".provider") {
+		t.Errorf("choosing Let's Encrypt shows %q, or no DNS provider under DNS-01", got)
+	}
+	b.Click(`input[name="method"][value="http"]`)
+	if shown(".provider") {
+		t.Error("the DNS provider shows under HTTP-01")
+	}
+	if got := b.Do(`document.querySelector('#fingerprint').textContent`); got != certs.Describe(served.Leaf, nil).Fingerprint {
+		t.Errorf("the fingerprint's text is %v, want the whole fingerprint", got)
 	}
 }
 
