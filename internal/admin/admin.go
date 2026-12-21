@@ -664,16 +664,12 @@ func (h *Handler) viewer(r *http.Request) *time.Location {
 }
 
 // zoneName reports whether name is spelled as the time zone database names
-// a zone: up to three parts of letters, digits, _, + and -, the first
-// starting with a letter. The database on disk also opens other spellings
-// of a zone's path, such as America//New_York, which would each be cached.
+// a zone: parts of letters, digits, _, + and -, none empty. The database on
+// disk also opens other spellings of a zone's path, such as America//New_York
+// or ./America/New_York, which would each be cached.
 func zoneName(name string) bool {
 	const allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_+-"
-	parts := strings.Split(name, "/")
-	if len(parts) > 3 || name == "" || !strings.ContainsRune(allowed[:52], rune(name[0])) {
-		return false
-	}
-	for _, part := range parts {
+	for _, part := range strings.Split(name, "/") {
 		if part == "" || strings.Trim(part, allowed) != "" {
 			return false
 		}
