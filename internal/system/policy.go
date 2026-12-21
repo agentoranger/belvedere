@@ -266,17 +266,17 @@ func (w Web) checkModes() error {
 		}
 	case PQCPrefer:
 		if !hybrids {
-			return web.Problem("Prefer post-quantum needs at least one hybrid group.")
+			return web.Problem("Post-quantum key exchange is Preferred, but no hybrid group is selected. Select one, or choose Off.")
 		}
 		if !classical {
-			return web.Problem("Prefer post-quantum needs at least one classical group for clients without a hybrid group. Select one, or choose Required.")
+			return web.Problem("Post-quantum key exchange is Preferred, but no classical group is selected for clients without a hybrid group. Select one, or choose Required.")
 		}
 	case PQCRequire:
 		if classical {
-			return web.Problem("Require post-quantum allows hybrid groups only. Clear the classical groups, or choose Preferred.")
+			return web.Problem("Post-quantum key exchange is Required, but a classical group is selected. Clear the classical groups, or choose Preferred.")
 		}
 		if w.TLS12 {
-			return web.Problem("Require post-quantum needs TLS 1.3 only: TLS 1.2 has no hybrid key exchange.")
+			return web.Problem("Post-quantum key exchange is Required, but TLS 1.2 is enabled. Select TLS 1.3 only: TLS 1.2 has no hybrid key exchange.")
 		}
 	}
 	return nil

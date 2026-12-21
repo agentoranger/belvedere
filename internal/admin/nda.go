@@ -39,7 +39,6 @@ func (h *Handler) ndaData(r *http.Request) (ndaPage, error) {
 		return page, err
 	}
 	for i, n := range list {
-		// The NDA has no site, so its times use the first site's zone.
 		row := ndaRow{ID: n.ID, Published: h.when(r, n.PublishedAt), By: n.PublishedBy, SHA256: n.SHA256}
 		if i == 0 {
 			page.Current, page.Text = &row, visit.Paragraphs(n.Body)

@@ -61,10 +61,10 @@ func TestSixCombinationsOfFIPSAndPostQuantum(t *testing.T) {
 		{FIPSRequired, PQCRequire, []string{"x25519mlkem768", "secp256r1mlkem768"}, false, "x25519mlkem768 secp256r1mlkem768"},
 		// Contradictions, which no capability changes.
 		{"", PQCOff, []string{"x25519mlkem768", "x25519"}, false, "Post-quantum key exchange is off, but a hybrid group is selected."},
-		{"", PQCPrefer, []string{"x25519"}, false, "Prefer post-quantum needs at least one hybrid group."},
-		{"", PQCPrefer, []string{"x25519mlkem768"}, false, "Prefer post-quantum needs at least one classical group"},
-		{"", PQCRequire, []string{"x25519mlkem768", "x25519"}, false, "Require post-quantum allows hybrid groups only."},
-		{"", PQCRequire, []string{"x25519mlkem768"}, true, "Require post-quantum needs TLS 1.3 only"},
+		{"", PQCPrefer, []string{"x25519"}, false, "Post-quantum key exchange is Preferred, but no hybrid group is selected. Select one, or choose Off."},
+		{"", PQCPrefer, []string{"x25519mlkem768"}, false, "Post-quantum key exchange is Preferred, but no classical group"},
+		{"", PQCRequire, []string{"x25519mlkem768", "x25519"}, false, "Post-quantum key exchange is Required, but a classical group is selected."},
+		{"", PQCRequire, []string{"x25519mlkem768"}, true, "Post-quantum key exchange is Required, but TLS 1.2 is enabled."},
 		// FIPS mode refuses what its module does not approve.
 		{FIPSRequired, PQCOff, []string{"x25519", "secp256r1"}, false, "FIPS mode does not allow the key exchange group X25519 (Curve25519)."},
 	} {

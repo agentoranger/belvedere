@@ -530,8 +530,8 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 
 	// A post-quantum mode disables what it refuses, which the form then does
 	// not send, and says why beside it while that mode is selected. A refused
-	// TLS 1.2 passes its selection to TLS 1.3 only; a refused group keeps its
-	// tick for when another mode is selected.
+	// group or TLS 1.2 keeps its tick for when another mode is selected; the
+	// TLS version is then not sent, which the server reads as TLS 1.3 only.
 	hybrid, classical, legacy := `.groups label:has([value="x25519mlkem768"]) .pqc-off`, `.groups label:has([value="x25519"]) .pqc-require`, `.tls label:has([value="1.2"]) .pqc-require`
 	refused := func() string {
 		return fmt.Sprint(b.Do(`['x25519mlkem768', 'x25519', '1.2'].map((v) => document.querySelector('input[value="' + v + '"]').disabled).join()`))
@@ -548,12 +548,13 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 	if shown(hybrid) || !shown(classical) || !shown(legacy) || refused() != "false,true,true" {
 		t.Errorf("under Require post-quantum, X25519 and TLS 1.2 are not the ones refused (hybrid, X25519, TLS 1.2 disabled: %s)", refused())
 	}
-	if sent := b.Do(form + `.getAll('group').join() + ' ' + ` + form + `.get('tls')`); sent != "x25519mlkem768 1.3" || shown(".suites fieldset") {
-		t.Errorf("under Require post-quantum, the form sends the groups and TLS version %v, want x25519mlkem768 1.3, with no suites shown", sent)
+	if sent := b.Do(form + `.getAll('group').join() + ' ' + ` + form + `.get('tls')`); sent != "x25519mlkem768 null" || shown(".suites fieldset") || !shown(".suites .tls13") {
+		t.Errorf("under Require post-quantum, the form sends the groups and TLS version %v, want x25519mlkem768 and none, with TLS 1.2 shown as disabled", sent)
 	}
 	b.Click(`input[name="pqc"][value="prefer"]`)
-	if refused() != "false,false,false" || b.Do(`document.querySelector('input[value="x25519"]').checked`) != true {
-		t.Errorf("back under Prefer post-quantum, an option stays refused (%s), or X25519 lost its tick", refused())
+	ticks := `['x25519', '1.2'].map((v) => document.querySelector('input[value="' + v + '"]').checked).join()`
+	if refused() != "false,false,false" || b.Do(ticks) != "true,true" || !shown(".suites fieldset") {
+		t.Errorf("back under Prefer post-quantum, an option stays refused (%s), or X25519 and TLS 1.2 lost their ticks (%v), or the suites are hidden", refused(), b.Do(ticks))
 	}
 	// A refused selection does not stop a submission, and the page that
 	// answers it refuses the same options.

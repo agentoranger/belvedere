@@ -8,6 +8,7 @@
 //   data-copy="id"   a button that copies the text of the element with that id
 //   data-guard       a form with unsubmitted changes is not left without confirmation
 //   data-now         a form that is submitted as soon as one of its fields changes
+//   data-off="sel"   a choice disabled while a field of its form matching sel is checked
 
 // The stylesheet uses this class for what only works with the script.
 document.documentElement.classList.add('scripted');
@@ -34,11 +35,11 @@ document.addEventListener('change', ({ target }) =>
 
 // A choice marked data-off="selector" is disabled, and so not sent, while a
 // field of its form matching the selector is checked: the server would refuse
-// it. A refused radio button that was selected selects the first of its group,
-// as a click on it would.
+// it. It keeps its tick, so a switch back finds it as it was; a group whose
+// selected radio button is refused sends nothing, which the server reads as
+// its first choice.
 const refuse = () => document.querySelectorAll('[data-off]').forEach((input) => {
   input.disabled = Boolean(input.form.querySelector(`${input.dataset.off}:checked`));
-  if (input.matches('[type=radio]:checked:disabled')) input.form.elements[input.name][0].click();
 });
 
 // renew updates an element to the server's version, leaving what matches, so

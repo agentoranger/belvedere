@@ -955,7 +955,7 @@ func TestWebServerPolicyChoices(t *testing.T) {
 		return form
 	}
 	for want, form := range map[string]url.Values{
-		"Require post-quantum allows hybrid groups only":                          with(url.Values{"pqc": {"require"}}),
+		"is Required, but a classical group is selected":                          with(url.Values{"pqc": {"require"}}),
 		"Post-quantum key exchange is off, but a hybrid group is selected":        with(url.Values{"pqc": {"off"}}),
 		"does not support the key exchange group NIST P-256 with ML-KEM-768":      with(url.Values{"group": {"secp256r1mlkem768", "x25519"}}),
 		"FIPS mode is unavailable: Caddy has no validated FIPS module":            with(url.Values{"fips": {"required"}}),
