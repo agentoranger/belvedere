@@ -112,7 +112,7 @@ func TestRoutesAnswerAFailingDatabase(t *testing.T) {
 			t.Errorf("%s: status %d, %d cookies, want 500 and %d", test.name, w.Code, len(w.Result().Cookies()), test.cookies)
 		}
 		if body := strings.TrimSpace(w.Body.String()); test.page {
-			if body != "This kiosk is temporarily unavailable. Please ask your host or the front desk to sign you in." ||
+			if body != "This kiosk is temporarily unavailable. Please ask your host or the front desk for help." ||
 				w.Header().Get("Refresh") != "60; url=/" || w.Header().Get("Cache-Control") != "no-store" {
 				t.Errorf("%s: body %q, Refresh %q, Cache-Control %q; want the sentence that sends the guest to a person, \"60; url=/\" and no-store",
 					test.name, body, w.Header().Get("Refresh"), w.Header().Get("Cache-Control"))

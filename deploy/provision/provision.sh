@@ -327,6 +327,8 @@ rc-service crond status >/dev/null 2>&1 || rc-service --quiet crond start
 
 if [ "$changes" = 0 ]; then
   echo 'provision: nothing changed'
+elif [ "$changes" = 1 ]; then
+  echo 'provision: done, with the change above'
 else
   echo "provision: done, with the $changes changes above"
 fi

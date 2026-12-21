@@ -35,7 +35,7 @@ func TestUnenrolledDeviceGetsEnrollmentPage(t *testing.T) {
 			t.Errorf("GET / with the token %q: status %d, body %s, want 200 and the enrollment page with its code field", token, code, body)
 		}
 		if !strings.Contains(body, `<body class="door" `) || !strings.Contains(body, `<img class="belvedere" src="/static/`+version+`/belvedere-logo-light.svg"`) ||
-			!strings.Contains(body, "Please ask your host or the front desk to sign you in.") {
+			!strings.Contains(body, "Please ask your host or the front desk for help.") {
 			t.Errorf("the enrollment page lacks the application's colors (the class door), its logo or its text for a guest: %s", body)
 		}
 		if strings.Contains(body, "Jane") || strings.Contains(body, "confidential") {

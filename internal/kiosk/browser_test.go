@@ -372,7 +372,7 @@ func undoScene(t *testing.T) {
 	b.screen("done")
 	b.Click("#undo")
 	b.Wait("the Done screen to show the result of the undo", `document.querySelector('#done-title').textContent !== 'Goodbye, Jane.'`, 5*time.Second)
-	const unconfirmed = "The undo could not be confirmed.|Please open Check out. If the name is listed, the guest is still checked in."
+	const unconfirmed = "The undo could not be confirmed.|Please open Check out. If your name is listed, you are still checked in."
 	if shown := b.Text("#done-title") + "|" + b.Text("#done-text"); shown != unconfirmed {
 		t.Errorf("after an undo that got no response the Done screen shows %q, want %q", shown, unconfirmed)
 	}

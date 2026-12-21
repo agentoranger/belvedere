@@ -207,7 +207,7 @@ func internal(w http.ResponseWriter, r *http.Request, err error) {
 func broken(w http.ResponseWriter, r *http.Request, err error) {
 	web.Note(r.Context(), slog.String("error", err.Error()))
 	w.Header().Set("Refresh", "60; url=/")
-	http.Error(w, "This kiosk is temporarily unavailable. Please ask your host or the front desk to sign you in.", http.StatusInternalServerError)
+	http.Error(w, "This kiosk is temporarily unavailable. Please ask your host or the front desk for help.", http.StatusInternalServerError)
 }
 
 // api wraps an API route so that only an enrolled kiosk can call it.

@@ -119,7 +119,7 @@ waited=0
 until flock -n 9; do
   if [ "$waited" -ge 300 ]; then
     # Only to the log: the page shows the other run's output.
-    say 'Another update is in progress. Nothing done.'
+    say 'Another update run or a web server change is in progress. Nothing done.'
     exit 75
   fi
   waited=$((waited + 2))
