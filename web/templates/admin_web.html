@@ -98,7 +98,6 @@
   </dl>
   <fieldset class="tls12">
     <legend>TLS 1.2</legend>
-    <p class="note">All have forward secrecy and authenticated encryption.</p>
     <p class="note">At least one must match the certificate's key.</p>
     {{if unsupported .Suites}}<p class="note">Suites the installed web server lacks cannot be selected.</p>{{end}}
     {{range .Suites}}<label class="choice"><input type="checkbox" name="suite" value="{{.Value}}"{{if .On}} checked{{end}}{{if .Off}} disabled{{end}}> {{.Label}}</label>
