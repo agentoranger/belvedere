@@ -2,6 +2,28 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## v0.26.0 (2026-12-20)
+
+**Staff pages write every time in the reader's time zone, the Web Server and TLS Certificate pages are laid out anew, and every notice reads in the design guide's forms.** The update adds no migration.
+
+### Changed
+
+- **Staff pages:** Every time is written in the time zone of the browser reading the page, without naming it; a browser without scripts gets the first site's. Dates stay the site's day, and messages to hosts still name their zone.
+- **Web Server:** The page shows the Active Configuration beside the last verification, and its settings in seven cards in the order the web server applies them. TLS 1.2's cipher suites show only while TLS 1.2 is enabled. Key exchange groups have their IANA names and are labeled by curve, such as NIST P-256 (secp256r1), and the certificate's fingerprint can be copied.
+- **Web Server:** The options a post-quantum mode refuses are disabled while it is selected, with the reason "Unsupported by the post-quantum configuration.": the classical groups and TLS 1.2 under Required, the hybrid groups under Off. They keep their ticks for a switch back. A refusal names the field and its choice as the page does.
+- **TLS Certificate:** The active certificate sits beside how it is renewed (Let's Encrypt or by hand) and any pending CSR. Below, one way to replace it shows at a time, chosen by a row of buttons and starting with the one in use. The days remaining turn amber when the expiry alert warns, and a Let's Encrypt test lists each step as passed or failed.
+- **Staff pages:** An action refused because of the state it found reads Failed to, the action, and the reason, such as "Failed to start the backup: a backup is already in progress." A rejection names the field as its label does. Directory syncs count Administrators, Hosts and suggestion group members, and buttons name their object, such as Verify visit log.
+- **Kiosk:** After an Undo, the tablet tells the guest "You are still checked in" or "You remain checked out". A kiosk that is unavailable asks the guest to ask their host or the front desk for help.
+
+### Fixed
+
+- **Kiosk:** A guest whose expected guest entry lost the host's answer to the U.S. person question read "An answer to the US person question an answer is needed." It now reads "is required".
+- **Staff pages:** A browser could fill the server's memory by sending another spelling of a time zone's path, such as `America//New_York`, in each request. Only a name spelled as the time zone database spells it is read.
+- **Root job:** On a kiosk installed before v0.24.0, FIPS mode read "not read yet" until Caddy was upgraded. The web server's capabilities are read again.
+- **TLS Certificate:** An import's notice and the page give a certificate's dates in the same time zone. A certificate that expired less than a day ago reads Expired, here and on the Microsoft 365 page, instead of 0 days remaining. While Let's Encrypt is set up but off, its card gives the date to renew by.
+- **Updates:** Settings saved by a newer release say how to leave that state: install that release again from the console, or remove the request file, as the operator reference now describes.
+- **Database:** The Compact notice gives sizes as the page does, in KB or in MB with one decimal.
+
 ## v0.25.0 (2026-12-20)
 
 **The visitor log in SharePoint names a visit's state as the staff pages do, and fixes keep integrity alerts, visitor log items and notifications from being lost or sent twice.** The update adds no migration.
