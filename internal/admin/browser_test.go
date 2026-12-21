@@ -439,6 +439,95 @@ func TestStaffPagesFitTheirWindowInABrowser(t *testing.T) {
 	}
 }
 
+// The Web Server page's cards take three columns in a wide window and two in
+// a laptop's, the status cards side by side at one height and each column
+// below stacked without a gap; one column in a narrow window, in reading
+// order. No width scrolls sideways. TLS 1.2's suites and the lockout warning
+// show only while chosen, and hidden suites keep their selections.
+func TestWebServerPageLayoutInABrowser(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.rootStatus(system.Status{At: f.now, Caddy: "v2.11.9", Web: system.WebState{
+		Capabilities: system.Capabilities{Caddy: "v2.11.9", Go: "go1.27.4", Groups: []string{"x25519mlkem768", "x25519", "secp256r1", "secp384r1"},
+			Suites: []string{"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256"}},
+		Verified: &system.Verification{At: f.now, Version: "TLS 1.3", Group: "x25519mlkem768", Suite: "TLS_CHACHA20_POLY1305_SHA256",
+			Fingerprint: strings.Repeat("C5", 32), Checks: 14},
+	}})
+	session := f.signIn()
+	server := httptest.NewTLSServer(f.handler)
+	t.Cleanup(server.Close)
+	b := browsertest.Start(t)
+	b.Cookie("__Host-admin", session["__Host-admin"], server.URL)
+	// failing returns the conditions that do not hold, each a call of the
+	// helpers below on cards named by their last class.
+	failing := func(conditions []string) any {
+		checks := make([]string, len(conditions))
+		for i, condition := range conditions {
+			checks[i] = fmt.Sprintf("[%q, %s]", condition, condition)
+		}
+		return b.Do(`(() => {
+			const at = {};
+			for (const card of document.querySelectorAll('.board > .card')) at[card.classList[card.classList.length - 1]] = card.getBoundingClientRect();
+			const gap = parseFloat(getComputedStyle(document.querySelector('.board')).rowGap);
+			const near = (a, b) => Math.abs(a - b) <= 1;
+			const under = (card, above) => near(at[card].top, at[above].bottom + gap) && near(at[card].left, at[above].left);
+			const beside = (...cards) => cards.every((card, i) => near(at[card].top, at[cards[0]].top) && (i === 0 || at[card].left > at[cards[i - 1]].right));
+			const level = (...cards) => cards.every((card) => near(at[card].bottom, at[cards[0]].bottom));
+			const columns = (n) => new Set(Object.values(at).map((box) => Math.round(box.left))).size === n;
+			const fits = () => document.documentElement.scrollWidth <= document.documentElement.clientWidth;
+			return [` + strings.Join(checks, ", ") + `].filter(([, held]) => !held).map(([condition]) => condition).join('; ');
+		})()`)
+	}
+	for _, width := range []int{1920, 1600, 1440, 1366, 1280, 1024, 768, 390} {
+		wants := []string{"fits()", "columns(1)", "under('verified', 'active')", "under('suites', 'groups')"}
+		switch {
+		case width >= 1920:
+			wants = []string{"fits()", "columns(3)", "beside('active', 'verified', 'hosts')", "level('active', 'verified', 'hosts')",
+				"under('http', 'active')", "under('tls', 'verified')", "under('groups', 'hosts')", "under('suites', 'groups')"}
+		case width >= 1280:
+			wants = []string{"fits()", "columns(2)", "beside('active', 'verified')", "level('active', 'verified')",
+				"under('hosts', 'active')", "under('http', 'hosts')", "under('tls', 'verified')", "under('groups', 'tls')", "under('suites', 'groups')"}
+		}
+		if err := b.Call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil); err != nil {
+			t.Fatal(err)
+		}
+		b.Open(server.URL + "/admin/web")
+		b.Wait("the Web Server page", `document.readyState === 'complete' && document.documentElement.classList.contains('scripted') && !!document.querySelector('.board')`, 5*time.Second)
+		if found := failing(wants); found != "" {
+			t.Errorf("at %d pixels wide: %v", width, found)
+		}
+	}
+
+	shown := func(selector string) bool {
+		return b.Do(`document.querySelector('`+selector+`').getClientRects().length > 0`) == true
+	}
+	suite := `input[name="suite"][value="TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"]`
+	sent := `new FormData(document.querySelector('form[action="/admin/web"]')).getAll('suite').length`
+	if shown(".suites fieldset") || shown(".suites .tls12") || !shown(".suites .tls13") {
+		t.Error("under TLS 1.3 only, the suites or Enabled show, or Disabled does not")
+	}
+	if ticked := b.Do(`document.querySelectorAll('input[name="suite"]:checked:enabled').length`); ticked == 0.0 || b.Do(sent) != ticked {
+		t.Errorf("under TLS 1.3 only, the form sends %v suites, want the %v selected", b.Do(sent), ticked)
+	}
+	b.Click(`input[name="tls"][value="1.2"]`)
+	if !shown(".suites fieldset") || !shown(".suites .tls12") || shown(".suites .tls13") {
+		t.Error("selecting TLS 1.2 does not show its suites and Enabled")
+	}
+	b.Click(suite)
+	b.Click(`input[name="tls"][value="1.3"]`)
+	b.Click(`input[name="tls"][value="1.2"]`)
+	if b.Do(`document.querySelector('`+suite+`').checked`) != false {
+		t.Error("a suite cleared under TLS 1.2 is selected again after TLS 1.3 only and back")
+	}
+	if shown(".lockout") {
+		t.Error("the lockout warning shows while the hostnames are not restricted")
+	}
+	b.Click(`input[name="restrict"]`)
+	if !shown(".lockout") {
+		t.Error("the lockout warning does not show while the hostnames are restricted")
+	}
+}
+
 // Each Users row's form sends only its own fields: in the full list, in a
 // search, after a save that failed to arrive, and after a reload. A ticked
 // box changes only its row and keeps the focus through the in-place update.

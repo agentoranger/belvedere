@@ -36,8 +36,8 @@ const HTTPOff = "off"
 // Modes lists the modes of post-quantum key exchange with their labels.
 var Modes = []Option{
 	{PQCOff, "Off", "Classical key exchange only."},
-	{PQCPrefer, "Prefer post-quantum", "A client that supports a hybrid group uses it. Others use a classical group."},
-	{PQCRequire, "Require post-quantum", "TLS 1.3 with a hybrid group only. Clients without one cannot connect."},
+	{PQCPrefer, "Preferred", "Hybrid when the client supports one, otherwise classical."},
+	{PQCRequire, "Required", "Hybrid groups and TLS 1.3 only. Other clients cannot connect."},
 }
 
 // HeaderTimeouts and IdleTimeouts are the choices, in seconds, for how long
@@ -50,10 +50,10 @@ var (
 	IdleTimeouts   = []int{0, 30, 120, 300}
 )
 
-// hybrid reports whether a group is a post-quantum hybrid. Go 1.27
+// Hybrid reports whether a group is a post-quantum hybrid. Go 1.27
 // implements all three; whether the installed Caddy accepts a name is a
 // capability the root job finds out (Capabilities).
-func hybrid(group string) bool {
+func Hybrid(group string) bool {
 	return strings.Contains(group, "mlkem")
 }
 
@@ -218,7 +218,7 @@ type Effective struct {
 
 // mode returns the post-quantum mode that a list of groups amounts to.
 func mode(groups []string) string {
-	switch n := len(slices.DeleteFunc(slices.Clone(groups), hybrid)); {
+	switch n := len(slices.DeleteFunc(slices.Clone(groups), Hybrid)); {
 	case n == len(groups):
 		return PQCOff
 	case n == 0:
@@ -251,23 +251,23 @@ func (w Web) checkModes() error {
 	if !slices.Contains(HeaderTimeouts, w.HeaderTimeout) || !slices.Contains(IdleTimeouts, w.IdleTimeout) {
 		return web.Problem("Unknown timeout.")
 	}
-	hybrids := slices.ContainsFunc(w.Groups, hybrid)
-	classical := slices.ContainsFunc(w.Groups, func(g string) bool { return !hybrid(g) })
+	hybrids := slices.ContainsFunc(w.Groups, Hybrid)
+	classical := slices.ContainsFunc(w.Groups, func(g string) bool { return !Hybrid(g) })
 	switch w.PQC {
 	case PQCOff:
 		if hybrids {
-			return web.Problem("Post-quantum key exchange is off, but a hybrid group is selected. Clear the hybrid group, or choose Prefer or Require.")
+			return web.Problem("Post-quantum key exchange is off, but a hybrid group is selected. Clear the hybrid group, or choose Preferred or Required.")
 		}
 	case PQCPrefer:
 		if !hybrids {
 			return web.Problem("Prefer post-quantum needs at least one hybrid group.")
 		}
 		if !classical {
-			return web.Problem("Prefer post-quantum needs at least one classical group for clients without a hybrid group. Select one, or choose Require.")
+			return web.Problem("Prefer post-quantum needs at least one classical group for clients without a hybrid group. Select one, or choose Required.")
 		}
 	case PQCRequire:
 		if classical {
-			return web.Problem("Require post-quantum allows hybrid groups only. Clear the classical groups, or choose Prefer.")
+			return web.Problem("Require post-quantum allows hybrid groups only. Clear the classical groups, or choose Preferred.")
 		}
 		if w.TLS12 {
 			return web.Problem("Require post-quantum needs TLS 1.3 only: TLS 1.2 has no hybrid key exchange.")

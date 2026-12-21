@@ -38,10 +38,10 @@ type Option struct {
 // client supports one. The page offers only the names the installed Caddy
 // accepts (Capabilities).
 var Groups = []Option{
-	{"x25519mlkem768", "X25519 with ML-KEM-768", "Recommended. Post-quantum hybrid. Supported by current browsers."},
-	{"secp256r1mlkem768", "P-256 with ML-KEM-768", "Post-quantum hybrid on a NIST curve."},
-	{"secp384r1mlkem1024", "P-384 with ML-KEM-1024", "Post-quantum hybrid on a NIST curve, at a higher security level."},
-	{"x25519", "X25519", "Classical. Fast. Supported by all current browsers."},
+	{"x25519mlkem768", "X25519 with ML-KEM-768", "Recommended. Supported by current browsers."},
+	{"secp256r1mlkem768", "P-256 with ML-KEM-768", "On a NIST curve."},
+	{"secp384r1mlkem1024", "P-384 with ML-KEM-1024", "On a NIST curve, at a higher security level."},
+	{"x25519", "X25519", "Fast. Supported by all current browsers."},
 	{"secp256r1", "P-256", "For clients that do not support X25519."},
 	{"secp384r1", "P-384", "Slower. Required by some compliance profiles."},
 	{"secp521r1", "P-521", "Slowest. Rarely required."},
@@ -77,7 +77,7 @@ var Suites = []Option{
 // Encodings are the compression methods the web server may use for a
 // response, best first.
 var Encodings = []Option{
-	{"zstd", "Zstandard", "Smallest output and fastest. Used by browsers that support it."},
+	{"zstd", "Zstandard", "Smallest and fastest, where the browser supports it."},
 	{"gzip", "gzip", "Supported by all browsers."},
 }
 

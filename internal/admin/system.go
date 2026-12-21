@@ -88,6 +88,12 @@ func choices(options []system.Option, on []string) []choice {
 	return list
 }
 
+// unsupported reports whether a list holds a choice the installed web server
+// lacks, so a page explains the disabled choices once rather than on each.
+func unsupported(list []choice) bool {
+	return slices.ContainsFunc(list, func(c choice) bool { return c.Off })
+}
+
 // The Web Server page.
 
 type webPage struct {

@@ -1,49 +1,48 @@
 {{define "content"}}
-<p class="lead">Configure the web server's hostnames, HTTP listeners, timeouts, compression, TLS versions, FIPS mode, key exchange, and cipher suites.</p>
+<p class="lead">Configure the web server's hostnames, HTTP, and TLS.</p>
 {{template "answer" .Answer}}
 
 <form method="post" action="/admin/web" class="cards" data-guard>
-  <div class="flow three">
-  <section class="card">
+  <div class="board">
+  <section class="card active">
   <h2>Active Configuration</h2>
   {{with .InForce}}<dl>{{template "effective" .}}</dl>{{else}}{{with $.Problem}}<p class="problem">{{.}}</p>{{else}}<p class="note">Reported within one minute.</p>{{end}}{{end}}
   </section>
 
-  <section class="card">
+  <section class="card verified">
   <h2>Verification</h2>
   <dl>
     {{with .Verified}}<dt>Last verified</dt><dd>{{.When}}</dd>
-    <dt>Result</dt><dd>{{with .Problem}}Failed: {{.}}{{else}}Passed, {{count $.Verified.Checks "handshake" "handshakes"}}{{end}}</dd>
-    {{if not .Problem}}<dt>Negotiated</dt><dd class="lines"><span>{{.Version}}</span><code>{{group .Group}}</code>{{with .Suite}}<code>{{.}}</code>{{end}}</dd>{{end}}
-    <dt>Fingerprint</dt><dd><code>{{.Fingerprint}}</code></dd>{{else}}<dt>Last verified</dt><dd>Never</dd>{{end}}
-    <dt>Certificate</dt><dd><a href="/admin/certificate">{{with .Key}}{{.}}{{else}}TLS Certificate{{end}}</a></dd>
+    <dt>Result</dt><dd>{{with .Problem}}<span class="tag off">Failed</span> {{.}}{{else}}Passed, {{count $.Verified.Checks "handshake" "handshakes"}}{{end}}</dd>{{else}}<dt>Last verified</dt><dd>Never</dd>{{end}}
     {{with .Answer.Caddy}}<dt>Web server</dt><dd>Caddy {{.}}{{with $.Caps.Go}} ({{.}}){{end}}</dd>{{end}}
     <dt>FIPS 140-3</dt><dd>{{if .Unavailable}}Unavailable{{else}}Go Cryptographic Module {{.Caps.Module}} (CMVP #{{.Validated}}){{end}}</dd>
+    <dt>Certificate</dt><dd><a href="/admin/certificate">{{with .Key}}{{.}}{{else}}TLS Certificate{{end}}</a></dd>
+    {{with .Verified}}{{if not .Problem}}<dt>Negotiated</dt><dd class="lines"><span>{{.Version}}</span><code>{{group .Group}}</code>{{with .Suite}}<code>{{.}}</code>{{end}}</dd>{{end}}
+    <dt>Fingerprint</dt><dd><code>{{.Fingerprint}}</code></dd>{{end}}
   </dl>
   </section>
 
-  <section class="card stack wide">
+  <section class="card stack wide hosts">
   <h2>Hostnames</h2>
   <dl>
     <dt>Default</dt><dd>Any hostname or IP address.</dd>
     <dt>Current</dt><dd><code>{{.Here}}</code></dd>
   </dl>
-  <label>Hostnames and IPv4 addresses (one per line)
-    <textarea name="names" rows="4" maxlength="4096" spellcheck="false" autocomplete="off" placeholder="visitor.example.com">{{.Names}}</textarea></label>
-  <label class="choice"><input type="checkbox" name="restrict"{{if .Web.Restrict}} checked{{end}}> Restrict to listed hostnames <small>Requests for any other hostname are dropped.</small></label>
-  <p class="note">Maximum 16. Save from a page opened under a listed hostname.</p>
-  <p class="note">Lockout: as root, delete <code>/var/lib/visitor/system/request.json</code>.</p>
+  <label>Hostnames and IPv4 addresses
+    <textarea name="names" rows="4" maxlength="4096" spellcheck="false" autocomplete="off" placeholder="visitor.example.com" aria-describedby="names-hint">{{.Names}}</textarea></label>
+  <p class="note" id="names-hint">One per line, up to 16.</p>
+  <label class="choice"><input type="checkbox" name="restrict"{{if .Web.Restrict}} checked{{end}}> Restrict to listed hostnames <small>Requests for other hostnames are dropped.</small></label>
+  <p class="notice lockout">Save from a hostname included in the list.</p>
+  <p class="note">Recovery: as root, delete <code>/var/lib/visitor/system/request.json</code>.</p>
   </section>
-  </div>
 
-  <div class="flow three">
-  <section class="card stack wide">
+  <section class="card stack wide http">
   <h2>HTTP</h2>
   <label class="choice"><input type="checkbox" name="http3"{{if .Web.HTTP3}} checked{{end}}> Enable HTTP/3 <small>Opens UDP port 443. Chrome uses it only with a public certificate.</small></label>
   <fieldset>
     <legend>Port 80</legend>
-    <label class="choice"><input type="radio" name="http" value=""{{if not .Web.HTTP}} checked{{end}}> Redirect to HTTPS <small>Default. A browser that is sent to http:// reaches the HTTPS site.</small></label>
-    <label class="choice"><input type="radio" name="http" value="off"{{if .Web.HTTP}} checked{{end}}> Off <small>Nothing listens on port 80. Addresses typed without https:// fail to connect.</small></label>
+    <label class="choice"><input type="radio" name="http" value=""{{if not .Web.HTTP}} checked{{end}}> Redirect to HTTPS <small>Default. Sends http:// requests to HTTPS.</small></label>
+    <label class="choice"><input type="radio" name="http" value="off"{{if .Web.HTTP}} checked{{end}}> Off <small>Port 80 is closed. Addresses typed without https:// fail.</small></label>
   </fieldset>
   <fieldset>
     <legend>Timeouts</legend>
@@ -58,7 +57,7 @@
   </fieldset>
   </section>
 
-  <section class="card stack wide">
+  <section class="card stack wide tls">
   <h2>TLS</h2>
   <fieldset>
     <legend>Versions</legend>
@@ -78,26 +77,34 @@
   </fieldset>
   </section>
 
-  <section class="card stack wide">
+  <section class="card stack wide groups">
   <h2>Key Exchange</h2>
+  <p class="note">Select at least one group.</p>
+  {{if unsupported .Groups}}<p class="note">Groups the installed web server lacks cannot be selected.</p>{{end}}
   <fieldset>
-    <legend>Groups</legend>
-    <p class="note">At least one is required.</p>
-    {{range .Groups}}<label class="choice"><input type="checkbox" name="group" value="{{.Value}}"{{if .On}} checked{{end}}{{if .Off}} disabled{{end}}> {{.Label}} <small>{{if .Off}}Not supported by the installed web server.{{else}}{{.Note}}{{end}}</small></label>
-    {{end}}
+    <legend>Hybrid</legend>
+    {{range .Groups}}{{if hybrid .Value}}{{template "group" .}}{{end}}{{end}}
+  </fieldset>
+  <fieldset>
+    <legend>Classical</legend>
+    {{range .Groups}}{{if not (hybrid .Value)}}{{template "group" .}}{{end}}{{end}}
   </fieldset>
   </section>
 
-  <section class="card stack wide">
+  <section class="card stack wide suites">
   <h2>Cipher Suites</h2>
-  <fieldset>
-    <legend>TLS 1.2 <span class="tag idle">Off</span></legend>
+  <dl>
+    <dt>TLS 1.3</dt><dd>Managed by Caddy</dd>
+    <dt>TLS 1.2</dt><dd><span class="tls13">Disabled</span><span class="tls12">Enabled</span></dd>
+  </dl>
+  <fieldset class="tls12">
+    <legend>TLS 1.2</legend>
     <p class="note">All have forward secrecy and authenticated encryption.</p>
     <p class="note">At least one must match the certificate's key.</p>
-    {{range .Suites}}<label class="choice"><input type="checkbox" name="suite" value="{{.Value}}"{{if .On}} checked{{end}}{{if .Off}} disabled{{end}}> {{.Label}} <small><code>{{.Value}}</code>{{if .Off}}<br>Not supported by the installed web server.{{end}}</small></label>
+    {{if unsupported .Suites}}<p class="note">Suites the installed web server lacks cannot be selected.</p>{{end}}
+    {{range .Suites}}<label class="choice"><input type="checkbox" name="suite" value="{{.Value}}"{{if .On}} checked{{end}}{{if .Off}} disabled{{end}}> {{.Label}} <small><code>{{.Value}}</code></small></label>
     {{end}}
   </fieldset>
-  <p class="note">TLS 1.3 suites are fixed.</p>
   </section>
   </div>
 
@@ -114,9 +121,11 @@
   </p>
 </form>
 {{end}}
+{{define "group"}}<label class="choice"><input type="checkbox" name="group" value="{{.Value}}"{{if .On}} checked{{end}}{{if .Off}} disabled{{end}}> {{.Label}} <small>{{.Note}}</small></label>
+    {{end}}
 {{define "effective"}}
   <dt>Ports</dt><dd>{{range $i, $p := .Ports}}{{if $i}}, {{end}}{{$p}}{{end}}</dd>
-  <dt>HTTP</dt><dd>{{range $i, $p := .Protocols}}{{if $i}}, {{end}}{{$p}}{{end}}</dd>
+  <dt>HTTP versions</dt><dd>{{range $i, $p := .Protocols}}{{if $i}}, {{end}}{{$p}}{{end}}</dd>
   <dt>TLS versions</dt><dd>{{if .TLS12}}TLS 1.3, TLS 1.2{{else}}TLS 1.3{{end}}</dd>
   <dt>FIPS 140-3 mode</dt><dd>{{if .FIPS}}On{{else}}Off{{end}}</dd>
   <dt>Post-quantum</dt><dd>{{if eq .Mode "require"}}Required{{else if eq .Mode "prefer"}}Preferred{{else}}Off{{end}}</dd>
