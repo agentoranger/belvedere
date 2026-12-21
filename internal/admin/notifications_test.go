@@ -41,7 +41,7 @@ func TestNotificationsPageEmailDelivery(t *testing.T) {
 	if strings.Contains(page, "/admin/notifications/test") || strings.Contains(page, "A password is saved") {
 		t.Errorf("the Notifications page of a new installation offers a test email or reports a saved password: %s", page)
 	}
-	if code, body := post("/admin/notifications/test", url.Values{"to": {"sam@example.com"}}); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Email is disabled. Select a delivery method and save.`) {
+	if code, body := post("/admin/notifications/test", url.Values{"to": {"sam@example.com"}}); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Failed to send the test email: email is disabled. Select a delivery method and save.`) {
 		t.Errorf("sending a test email while email is disabled: status %d, body %s; want 400 and the alert \"Email is disabled. Select a delivery method and save.\"", code, body)
 	}
 

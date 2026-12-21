@@ -168,7 +168,7 @@ func (h *Handler) registrationSaid(r *http.Request) (string, bool) {
 	case isRefused:
 		return "Failed to connect to Microsoft 365: Microsoft returned " + refused.Code + ". Verify the cloud, the directory (tenant) ID, and the application (client) ID.", false
 	}
-	return "Failed to connect to Microsoft 365: " + m365.Unanswered(err) + " The settings are saved, and the connection is retried at the next use.", false
+	return "Failed to connect to Microsoft 365: " + m365.Unanswered(err) + " The connection is retried at the next use.", false
 }
 
 // answerRegistration responds to an action with the page and, when the

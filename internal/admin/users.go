@@ -194,7 +194,7 @@ func (h *Handler) editUser(r *http.Request, self, u store.User) (problems, done 
 	if sent, named := r.PostForm["mail"]; named && u.Source == store.SourceLocal && strings.TrimSpace(sent[0]) != u.Mail {
 		mail, ok := visit.Email(sent[0])
 		if !ok && strings.TrimSpace(sent[0]) != "" {
-			problems = append(problems, "Invalid email address for "+u.Name+".")
+			problems = append(problems, "Email of "+u.Name+" must be a single email address.")
 		} else {
 			if err := h.store.SetUserMail(ctx, u.ID, mail); err != nil {
 				return nil, nil, err
@@ -236,7 +236,7 @@ func (h *Handler) createUser(w http.ResponseWriter, r *http.Request, user store.
 	problem := ""
 	switch {
 	case typed != "" && !addressed:
-		problem = "Invalid email address."
+		problem = "Email must be a single email address, for example sam@example.com."
 	case !signInName.MatchString(signIn):
 		problem = "Username must be 1 to 64 characters: lowercase letters, digits, periods, hyphens, and underscores, starting with a letter or digit."
 	case !clean || name == "" || utf8.RuneCountInString(name) > visit.MaxName:

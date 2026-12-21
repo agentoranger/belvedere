@@ -112,7 +112,7 @@ func (h *Handler) saveBackup(w http.ResponseWriter, r *http.Request, user store.
 		return
 	}
 	changed(r, "backup settings")
-	h.reply(w, r, user, http.StatusOK, h.backupData(r), "Successfully saved the backup settings.")
+	h.reply(w, r, user, http.StatusOK, h.backupData(r), "Successfully saved the settings.")
 }
 
 // runBackup handles Back up now, the scheduled job, which also tests a new
@@ -123,7 +123,7 @@ func (h *Handler) runBackup(w http.ResponseWriter, r *http.Request, user store.U
 	h.alerts.Set(web.BackupFailed, h.backup.Failed())
 	switch {
 	case errors.Is(err, backup.ErrRunning):
-		h.respond(w, r, user, http.StatusConflict, h.backupData(r), "A backup is already in progress.")
+		h.respond(w, r, user, http.StatusConflict, h.backupData(r), "Failed to start the backup: a backup is already in progress.")
 	case err != nil:
 		web.Note(r.Context(), slog.String("error", err.Error()))
 		h.reply(w, r, user, http.StatusInternalServerError, h.backupData(r), "Failed to complete the backup. Details are displayed under Last Backup.")
@@ -170,7 +170,7 @@ func (h *Handler) restore(w http.ResponseWriter, r *http.Request, user store.Use
 	bePatient(w, r)
 	form, err := newUpload(r)
 	if err != nil {
-		h.reject(w, r, user, h.backupData(r), "Failed to read the upload. Try again.")
+		h.reject(w, r, user, h.backupData(r), noForm)
 		return
 	}
 	// The form sends the confirmation first, so the file is read only once
@@ -208,7 +208,7 @@ func (h *Handler) replaced(w http.ResponseWriter, r *http.Request, user store.Us
 	case tooLarge(err):
 		h.respond(w, r, user, http.StatusRequestEntityTooLarge, h.backupData(r), "Failed to "+kind+" the database: the file exceeds the maximum size of "+megabytes(maxUpload)+".")
 	case errors.Is(err, store.ErrPending):
-		h.respond(w, r, user, http.StatusConflict, h.backupData(r), "A restore or reset is already pending.")
+		h.respond(w, r, user, http.StatusConflict, h.backupData(r), "Failed to "+kind+" the database: a restore or reset is already pending.")
 	case err != nil:
 		h.fail(w, r, user, err)
 	default:

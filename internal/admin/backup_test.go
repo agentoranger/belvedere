@@ -54,8 +54,8 @@ func with(form url.Values, changes ...string) url.Values {
 
 func (f *fixture) save(session map[string]string, form url.Values) {
 	f.t.Helper()
-	if w := f.request("POST", "/admin/backup", session, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Successfully saved the backup settings.`) {
-		f.t.Fatalf("saving the backup settings: status %d, want 200 with \"Successfully saved the backup settings.\"; body %s", w.Code, w.Body)
+	if w := f.request("POST", "/admin/backup", session, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `role="status">Successfully saved the settings.`) {
+		f.t.Fatalf("saving the backup settings: status %d, want 200 with \"Successfully saved the settings.\"; body %s", w.Code, w.Body)
 	}
 }
 

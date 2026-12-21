@@ -33,11 +33,11 @@
   <dt>Hostname</dt><dd><code>{{.Name}}</code></dd>
   {{if .Source}}<dt>Installed</dt><dd>{{.Installed}}</dd>{{end}}
   {{if and (not .On) $.Served}}<dt>Renew by</dt><dd>{{$.Until}}</dd>{{end}}
-  {{if and .On .Next}}<dt>Next Attempt</dt><dd>{{.Next}}{{if .Paused}} (paused){{end}}</dd>{{end}}
+  {{if and .On .Next}}<dt>Next attempt</dt><dd>{{.Next}}{{if .Paused}} (paused){{end}}</dd>{{end}}
   {{with .Succeeded}}<dt>Last success</dt><dd>{{.}}</dd>{{end}}
   {{with .Ordered}}{{if .Problem}}<dt>Last failure</dt><dd class="fail">{{.When}}</dd>{{end}}{{end}}
   {{with .State.Client}}<dt>ACME client</dt><dd>{{.}}</dd>{{end}}
-  {{if .State.Binding}}<dt>Account Binding</dt><dd>Configured</dd>{{end}}
+  {{if .State.Binding}}<dt>Account binding</dt><dd>Configured</dd>{{end}}
 </dl>
 {{/* The root job's reasons are long, so each has a box of its own. */ -}}
 {{with .Ordered}}{{if .Problem}}<p class="problem">{{.Problem}}</p>{{end}}{{end}}

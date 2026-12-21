@@ -75,7 +75,7 @@ func (h *Handler) saveSite(w http.ResponseWriter, r *http.Request, user store.Us
 	_, known := h.site(code)
 	adding := r.PostFormValue("add") != ""
 	if !adding && !known {
-		h.showSites(w, r, user, http.StatusNotFound, "Site not found.", nil)
+		h.showSites(w, r, user, http.StatusNotFound, "Failed to save site "+code+": it was not found.", nil)
 		return
 	}
 	problem, refused := "Site "+code+" already exists. Edit it in the list.", adding && known
@@ -111,7 +111,7 @@ func (h *Handler) removeSite(w http.ResponseWriter, r *http.Request, user store.
 	case refused:
 		h.showSites(w, r, user, http.StatusConflict, problem, nil)
 	case errors.Is(err, store.ErrNotFound):
-		h.showSites(w, r, user, http.StatusNotFound, "Site not found.", nil)
+		h.showSites(w, r, user, http.StatusNotFound, "Failed to remove site "+code+": it was not found.", nil)
 	case err != nil:
 		h.fail(w, r, user, err)
 	default:

@@ -64,8 +64,8 @@ func TestSites(t *testing.T) {
 		form url.Values
 		want string
 	}{
-		{url.Values{"add": {"1"}, "code": {"P"}, "name": {"Too short"}, "zone": {"America/New_York"}}, "Site code must be 2 to 8 uppercase letters or digits"},
-		{url.Values{"add": {"1"}, "code": {"A B"}, "zone": {"America/New_York"}}, "Site code must be 2 to 8 uppercase letters or digits"},
+		{url.Values{"add": {"1"}, "code": {"P"}, "name": {"Too short"}, "zone": {"America/New_York"}}, "Site code must be 2 to 8 letters or digits"},
+		{url.Values{"add": {"1"}, "code": {"A B"}, "zone": {"America/New_York"}}, "Site code must be 2 to 8 letters or digits"},
 		{url.Values{"code": {"NYC"}, "name": {"New York"}, "zone": {"America/Gotham"}}, "Unknown time zone &#34;America/Gotham&#34;."},
 		{url.Values{"code": {"NYC"}, "zone": {"Local"}}, "Unknown time zone"},
 		{url.Values{"code": {"NYC"}, "name": {strings.Repeat("n", 61)}, "zone": {"America/New_York"}}, "Site name must be at most 60 characters."},
@@ -100,8 +100,8 @@ func TestSites(t *testing.T) {
 	// Only a site without a kiosk can be removed; its Hosts lose it.
 	there := f.local("there", store.RoleHost, "STL")
 	code, body = post("/admin/sites/NYC/remove", nil)
-	if code != http.StatusConflict || !strings.Contains(body, "Site NYC has a registered kiosk and cannot be removed.") {
-		t.Errorf("removing a site that has a registered kiosk: status %d, body %s; want 409 and \"Site NYC has a registered kiosk and cannot be removed.\"", code, body)
+	if code != http.StatusConflict || !strings.Contains(body, "Failed to remove site NYC: it has a registered kiosk.") {
+		t.Errorf("removing a site that has a registered kiosk: status %d, body %s; want 409 and \"Failed to remove site NYC: it has a registered kiosk.\"", code, body)
 	}
 	code, body = post("/admin/sites/STL/remove", nil)
 	if code != http.StatusOK || !strings.Contains(body, "Successfully removed site STL.") || strings.Contains(body, "<strong>STL</strong>") {
@@ -121,8 +121,8 @@ func TestSites(t *testing.T) {
 	}
 	// Saving the row from a page loaded before the removal does not re-add.
 	code, body = post("/admin/sites", url.Values{"code": {"STL"}, "name": {"St. Louis"}, "zone": {"America/Chicago"}})
-	if _, ok := f.settings.Get().Site("STL"); code != http.StatusNotFound || !strings.Contains(body, `role="alert">Site not found.`) || ok {
-		t.Errorf("saving the row of a removed site: status %d, the site exists again = %v, body %s; want 404, \"Site not found.\" and no site STL", code, ok, body)
+	if _, ok := f.settings.Get().Site("STL"); code != http.StatusNotFound || !strings.Contains(body, `role="alert">Failed to save site STL: it was not found.`) || ok {
+		t.Errorf("saving the row of a removed site: status %d, the site exists again = %v, body %s; want 404, \"Failed to save site STL: it was not found.\" and no site STL", code, ok, body)
 	}
 }
 
@@ -167,7 +167,7 @@ func TestSettings(t *testing.T) {
 		{url.Values{"address": {"http://desk.example.com"}, "retention": {"90"}}, "Public address must be an HTTPS URL without a path"},
 		{url.Values{"address": {"https://desk.example.com/kiosk"}, "retention": {"90"}}, "Public address must be an HTTPS URL without a path"},
 		{url.Values{"address": {"https://user@desk.example.com"}}, "Public address must be an HTTPS URL without a path"},
-		{url.Values{"retention": {"0"}}, "Retention period must be a whole number of days from 1 to 36500."},
+		{url.Values{"retention": {"0"}}, "Retention period must be a whole number of days from 1 to 36,500."},
 		{url.Values{"retention": {"a year"}}, "Retention period must be a whole number of days"},
 		{url.Values{"retention": {"36501"}}, "Retention period must be a whole number of days"},
 		{url.Values{"organization": {strings.Repeat("n", 61)}}, "Organization name must be at most 60 characters."},

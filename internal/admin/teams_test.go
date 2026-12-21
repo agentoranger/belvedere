@@ -36,7 +36,7 @@ func TestNotificationsPageTeamsSettingAndTest(t *testing.T) {
 	if strings.Contains(page, test) || strings.Contains(page, "Teams rejected") || strings.Contains(page, "app registration is not configured") {
 		t.Errorf("while Teams notifications are disabled, the Notifications page offers the test notification or shows a Teams warning: %s", page)
 	}
-	if code, body := post(test, session, nil); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Teams notifications are disabled or not configured. Enable them and save.`) {
+	if code, body := post(test, session, nil); code != http.StatusBadRequest || !strings.Contains(body, `role="alert">Failed to send the test notification: Teams notifications are disabled or not configured. Enable them and save.`) {
 		t.Errorf("sending a test notification while Teams is disabled: status %d, body %s; want 400 and the alert that Teams notifications are disabled or not configured", code, body)
 	}
 

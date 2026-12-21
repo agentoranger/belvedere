@@ -7,7 +7,7 @@
   {{range .Steps}}<li{{if .Done}} class="done"{{end}}>{{if .Done}}{{icon "complete"}}{{else}}{{icon "wait"}}{{end}}<span>{{.Text}}</span>{{if not .Done}} <a href="{{.Link}}">{{.LinkText}}</a>{{end}}</li>
   {{end}}
 </ol>
-<form method="post" action="/admin/setup/dismiss" class="actions"><button>{{icon "deny"}}<span>Dismiss</span></button></form>
+<form method="post" action="/admin/setup/dismiss" class="actions"><button>{{icon "deny"}}<span>Dismiss checklist</span></button></form>
 </section>
 {{end}}
 

@@ -60,3 +60,6 @@ func tooLarge(err error) bool {
 
 // incomplete answers an upload that ended before its form did.
 const incomplete = "Failed to read the upload: the transfer was incomplete. Try again."
+
+// noForm answers an upload route that was sent no upload form.
+const noForm = "Failed to read the upload: the request is not a file upload. Try again."

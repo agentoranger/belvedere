@@ -94,7 +94,7 @@ func (f *fixture) directoryOf(entries ...ldaptest.Entry) (*ldaptest.Server, map[
 	f.local("boss", store.RoleAdministrator)
 	session := f.as("boss")
 	w := f.request("POST", "/admin/sources", session, f.directoryForm(server.Port(), authority))
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully synchronized 2 administrators and 2 hosts from Active Directory.") {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully synchronized 2 Administrators and 2 Hosts from Active Directory.") {
 		f.t.Fatalf("enabling Active Directory with POST /admin/sources: status %d, body %s, want 200 and the result of the first sync", w.Code, w.Body)
 	}
 	return server, session
@@ -231,7 +231,7 @@ func TestSourcesPage(t *testing.T) {
 	// A valid form is stored, and both sources are tested immediately.
 	w := f.request("POST", "/admin/sources", session, good())
 	body := w.Body.String()
-	for _, want := range []string{"Successfully saved the settings.\nSuccessfully synchronized 1 administrator and 0 hosts from Entra ID.\nSuccessfully synchronized 2 administrators and 2 hosts from Active Directory.",
+	for _, want := range []string{"Successfully saved the settings.\nSuccessfully synchronized 1 Administrator and 0 Hosts from Entra ID.\nSuccessfully synchronized 2 Administrators and 2 Hosts from Active Directory.",
 		`name="ldap_on" checked`, `name="ldap_port" value="` + strconv.Itoa(server.Port()) + `"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page after the save does not contain %q: %s", want, body)
@@ -247,8 +247,8 @@ func TestSourcesPage(t *testing.T) {
 		t.Errorf("the log does not record the save as a settings change (\"changed\":\"authentication\"): %s", f.logs)
 	}
 	// No site has a suggestion group, so the result names none.
-	if strings.Contains(body, "Successfully synchronized suggestion group members") {
-		t.Errorf("the result of a save without suggestion groups contains \"Successfully synchronized suggestion group members\": %s", body)
+	if strings.Contains(body, "Successfully synchronized the suggestion groups") {
+		t.Errorf("the result of a save without suggestion groups contains \"Successfully synchronized the suggestion groups\": %s", body)
 	}
 	// The files are the service user's alone, and no secret is stored where a
 	// database snapshot would include it.
@@ -404,7 +404,7 @@ func TestSourcesSaveReportsDirectoryFailure(t *testing.T) {
 		if page := f.request("GET", "/admin/visits", session, nil).Body.String(); !strings.Contains(page, `role="alert">The last synchronization of Active Directory failed, or a server did not respond. Select Sync directories on the Authentication page to retry.`) {
 			t.Errorf("after the save that reports %q, /admin/visits does not show the alert banner for Active Directory", want)
 		}
-		if !strings.Contains(body, "Successfully synchronized 1 administrator and 0 hosts from Entra ID.") {
+		if !strings.Contains(body, "Successfully synchronized 1 Administrator and 0 Hosts from Entra ID.") {
 			t.Errorf("the save that reports %q did not sync Entra ID: %s", want, body)
 		}
 	}
@@ -806,7 +806,7 @@ func TestSecondaryLDAPServerFailover(t *testing.T) {
 			t.Errorf("saving the secondary hostname %q: status %d, body %s, want 400 and the error message for this hostname", secondary, code, body)
 		}
 	}
-	const found = "Successfully synchronized 2 administrators and 2 hosts from Active Directory."
+	const found = "Successfully synchronized 2 Administrators and 2 Hosts from Active Directory."
 	if code, body := save("127.0.0.2"); code != http.StatusOK || !strings.Contains(body, found) || strings.Contains(body, "did not respond") ||
 		!strings.Contains(body, `name="ldap_secondary" value="127.0.0.2"`) {
 		t.Fatalf("saving two servers: status %d, body %s, want 200, the sync result and no \"did not respond\"", code, body)
@@ -828,7 +828,7 @@ func TestSecondaryLDAPServerFailover(t *testing.T) {
 	}
 	second.Set(append(directoryEntries(), person("hana", "Hana Host", reception))...)
 	code, body := sync()
-	if code != http.StatusBadGateway || !strings.Contains(body, "Successfully synchronized 2 administrators and 3 hosts from Active Directory.") ||
+	if code != http.StatusBadGateway || !strings.Contains(body, "Successfully synchronized 2 Administrators and 3 Hosts from Active Directory.") ||
 		!strings.Contains(body, "Failed to connect to server 127.0.0.1: the server is unreachable") || !strings.Contains(body, "<strong>Hana Host</strong>") {
 		t.Errorf("a sync while the first server is down: status %d, body %s, want 502, 3 Hosts found through the second server and \"Failed to connect to server 127.0.0.1: the server is unreachable\"", code, body)
 	}
@@ -876,8 +876,8 @@ func TestSyncButtonRunsDirectorySync(t *testing.T) {
 		joined := fmt.Sprintf("Joined %d", i)
 		server.Set(append(directoryEntries(), person(strings.ToLower(strings.ReplaceAll(joined, " ", "")), joined, reception))...)
 		w := f.request("POST", path, session, url.Values{"action": {"sync"}})
-		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully synchronized 2 administrators and 3 hosts from Active Directory.") {
-			t.Errorf("a sync from %s: status %d, body %s, want 200 and 2 administrators and 3 hosts", path, w.Code, w.Body)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully synchronized 2 Administrators and 3 Hosts from Active Directory.") {
+			t.Errorf("a sync from %s: status %d, body %s, want 200 and 2 Administrators and 3 Hosts", path, w.Code, w.Body)
 		}
 		if page := f.request("GET", "/admin/users", session, nil).Body.String(); !strings.Contains(page, "<strong>"+joined+"</strong>") {
 			t.Errorf("after a sync from %s the Users page does not list %s", path, joined)
@@ -908,8 +908,8 @@ func TestSyncButtonRunsDirectorySync(t *testing.T) {
 			t.Errorf("%s shows the Sync button while no directory is enabled", path)
 		}
 		w := f.request("POST", path, session, url.Values{"action": {"sync"}})
-		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "No directory is enabled.") {
-			t.Errorf("a sync from %s while no directory is enabled: status %d, body %s, want 409 and \"No directory is enabled.\"", path, w.Code, w.Body)
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "Failed to synchronize the directories: no directory is enabled.") {
+			t.Errorf("a sync from %s while no directory is enabled: status %d, body %s, want 409 and \"Failed to synchronize the directories: no directory is enabled.\"", path, w.Code, w.Body)
 		}
 	}
 }
@@ -997,8 +997,8 @@ func TestSyncWhileASyncIsInProgressIsRefused(t *testing.T) {
 		t.Errorf("the canceled sync returned %v, want context.Canceled", err)
 	}
 	w = f.request("POST", "/admin/users", session, url.Values{"action": {"sync"}})
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully synchronized 2 administrators and 2 hosts from Active Directory.") {
-		t.Errorf("Sync directories after the sync in progress ended: status %d, body %s; want 200 and 2 administrators and 2 hosts", w.Code, w.Body)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully synchronized 2 Administrators and 2 Hosts from Active Directory.") {
+		t.Errorf("Sync directories after the sync in progress ended: status %d, body %s; want 200 and 2 Administrators and 2 Hosts", w.Code, w.Body)
 	}
 }
 
@@ -1129,8 +1129,8 @@ func TestSyncKeepsAccountsWhenASignInGroupNoLongerExists(t *testing.T) {
 	server.Set(entries...)
 	form := f.directoryForm(server.Port(), mustAuthorityOf(t, f))
 	form.Set("ldap_suggest_NYC", staff)
-	if w := f.request("POST", "/admin/sources", session, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully synchronized suggestion group members: NYC 1.") {
-		t.Fatalf("saving a suggestion group for NYC: status %d, body %s, want 200 and \"Successfully synchronized suggestion group members: NYC 1.\"", w.Code, w.Body)
+	if w := f.request("POST", "/admin/sources", session, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully synchronized the suggestion groups: NYC 1 member.") {
+		t.Fatalf("saving a suggestion group for NYC: status %d, body %s, want 200 and \"Successfully synchronized the suggestion groups: NYC 1 member.\"", w.Code, w.Body)
 	}
 	// Holly never signed in and was assigned a site in advance.
 	holly, err := f.store.UserBySubject(ctx, store.SourceLDAP, subjectOf(t, f, "Holly Host"))
@@ -1185,7 +1185,7 @@ func TestSyncKeepsAccountsWhenASignInGroupNoLongerExists(t *testing.T) {
 		t.Errorf("the log does not name the group that does not exist: %s", f.logs)
 	}
 	// Every other group, and the other directory, is still read.
-	if !strings.Contains(w.Body.String(), "Successfully synchronized suggestion group members: NYC 2.") || !strings.Contains(w.Body.String(), "Successfully synchronized 1 administrator and 0 hosts from Entra ID.") {
+	if !strings.Contains(w.Body.String(), "Successfully synchronized the suggestion groups: NYC 2 members.") || !strings.Contains(w.Body.String(), "Successfully synchronized 1 Administrator and 0 Hosts from Entra ID.") {
 		t.Errorf("the sync after the Hosts group was moved did not read the site's group or Entra ID: %s", w.Body)
 	}
 	if names, err := f.store.Suggestions(ctx, "NYC"); err != nil || strings.Join(names, "; ") != "Grace Hopper; Holly Host; Katherine Johnson" {
@@ -1195,8 +1195,8 @@ func TestSyncKeepsAccountsWhenASignInGroupNoLongerExists(t *testing.T) {
 	// With the new name saved, the sync succeeds and the alert clears.
 	form.Set("ldap_hosts", moved)
 	form.Set("ldap_password", "")
-	if w := f.request("POST", "/admin/sources", session, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully synchronized 2 administrators and 2 hosts from Active Directory.") || slices.Contains(f.alerts.List(), web.DirectoryFailed) {
-		t.Errorf("saving the Hosts group's new name: status %d, alerts %v, body %s, want 200, 2 administrators and 2 hosts, and no web.DirectoryFailed alert", w.Code, f.alerts.List(), w.Body)
+	if w := f.request("POST", "/admin/sources", session, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully synchronized 2 Administrators and 2 Hosts from Active Directory.") || slices.Contains(f.alerts.List(), web.DirectoryFailed) {
+		t.Errorf("saving the Hosts group's new name: status %d, alerts %v, body %s, want 200, 2 Administrators and 2 Hosts, and no web.DirectoryFailed alert", w.Code, f.alerts.List(), w.Body)
 	}
 	if now, err := f.store.User(ctx, holly.ID); err != nil || !slices.Equal(now.Sites, []string{"NYC"}) {
 		t.Errorf("Holly's account after the group's new name was saved: %+v, error %v, want the account with its site NYC", now, err)
@@ -1220,8 +1220,8 @@ func TestSyncKeepsSuggestionsWhenASiteGroupNoLongerExists(t *testing.T) {
 	form := f.directoryForm(server.Port(), mustAuthorityOf(t, f))
 	form.Set("ldap_suggest_NYC", newYork)
 	form.Set("ldap_suggest_STL", stLouis)
-	if w := f.request("POST", "/admin/sources", session, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully synchronized suggestion group members: NYC 1, STL 1.") {
-		t.Fatalf("saving a suggestion group for each site: status %d, body %s, want 200 and \"Successfully synchronized suggestion group members: NYC 1, STL 1.\"", w.Code, w.Body)
+	if w := f.request("POST", "/admin/sources", session, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully synchronized the suggestion groups: NYC 1 member, STL 1 member.") {
+		t.Fatalf("saving a suggestion group for each site: status %d, body %s, want 200 and \"Successfully synchronized the suggestion groups: NYC 1 member, STL 1 member.\"", w.Code, w.Body)
 	}
 	suggested := func(site string) string {
 		t.Helper()
@@ -1236,8 +1236,8 @@ func TestSyncKeepsSuggestionsWhenASiteGroupNoLongerExists(t *testing.T) {
 	server.Set(append(renamed(entries, newYork, "CN=NYC Staff,OU=Groups,"+base), person("katherine", "Katherine Johnson", stLouis))...)
 	w := f.request("POST", "/admin/sources", session, url.Values{"action": {"sync"}})
 	const gone = "Failed to synchronize the suggestion group for NYC from Active Directory: the group does not exist. The previous list is kept."
-	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), gone) || !strings.Contains(w.Body.String(), "Successfully synchronized suggestion group members: STL 2.") {
-		t.Errorf("a sync after the group of NYC was renamed: status %d, body %s, want 502, %q and \"Successfully synchronized suggestion group members: STL 2.\"", w.Code, w.Body, gone)
+	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), gone) || !strings.Contains(w.Body.String(), "Successfully synchronized the suggestion groups: STL 2 members.") {
+		t.Errorf("a sync after the group of NYC was renamed: status %d, body %s, want 502, %q and \"Successfully synchronized the suggestion groups: STL 2 members.\"", w.Code, w.Body, gone)
 	}
 	if nyc, stl := suggested("NYC"), suggested("STL"); nyc != "Grace Hopper" || stl != "Alan Turing; Katherine Johnson" {
 		t.Errorf("suggestions after the group of NYC was renamed: NYC %q, STL %q, want NYC unchanged (Grace Hopper) and Katherine Johnson added for STL", nyc, stl)
@@ -1345,9 +1345,9 @@ func TestSiteSuggestionsComeFromSuggestionGroup(t *testing.T) {
 	// A saved group is read at once: enabled members, nested groups included,
 	// by display name. A site without a group gets no suggestions.
 	w := f.request("POST", "/admin/sources", session, form(staff))
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully synchronized suggestion group members: NYC 2.") ||
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully synchronized the suggestion groups: NYC 2 members.") ||
 		!strings.Contains(w.Body.String(), `name="ldap_suggest_NYC" value="`+staff+`"`) || !strings.Contains(w.Body.String(), `name="ldap_suggest_STL" value=""`) {
-		t.Fatalf("saving a suggestion group for NYC: status %d, body %s, want 200 and \"Successfully synchronized suggestion group members: NYC 2.\"", w.Code, w.Body)
+		t.Fatalf("saving a suggestion group for NYC: status %d, body %s, want 200 and \"Successfully synchronized the suggestion groups: NYC 2 members.\"", w.Code, w.Body)
 	}
 	if got := f.sources.Settings().LDAP.Suggest; len(got) != 1 || got["NYC"] != staff {
 		t.Errorf("the stored suggestion groups: %v, want only the group for NYC", got)
@@ -1719,10 +1719,10 @@ func TestDirectorySyncCombinesBothDirectories(t *testing.T) {
 	}
 
 	w := f.request("POST", "/admin/sources", session, form)
-	const entra, directory = "Successfully synchronized 1 administrator and 2 hosts from Entra ID.", "Successfully synchronized 2 administrators and 2 hosts from Active Directory."
-	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, "Successfully saved the settings.\n"+entra+"\n"+directory+"\nSuccessfully synchronized suggestion group members: NYC 3.") ||
+	const entra, directory = "Successfully synchronized 1 Administrator and 2 Hosts from Entra ID.", "Successfully synchronized 2 Administrators and 2 Hosts from Active Directory."
+	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, "Successfully saved the settings.\n"+entra+"\n"+directory+"\nSuccessfully synchronized the suggestion groups: NYC 3 members.") ||
 		!strings.Contains(body, `name="oidc_suggest_NYC" value="`+nycGroup+`"`) || strings.Contains(body, "across directories") {
-		t.Fatalf("saving with both directories enabled: status %d, body %s, want 200, both sync results, \"Successfully synchronized suggestion group members: NYC 3.\" and no \"across directories\"", w.Code, body)
+		t.Fatalf("saving with both directories enabled: status %d, body %s, want 200, both sync results, \"Successfully synchronized the suggestion groups: NYC 3 members.\" and no \"across directories\"", w.Code, body)
 	}
 	// A person in two directories is one row and one suggestion.
 	if rows := rowsOf(t, f, "Hal Host"); len(rows) != 1 || len(rows[0].Identities) != 2 || !rows[0].SeenAt.IsZero() {
@@ -1763,8 +1763,8 @@ func TestDirectorySyncCombinesBothDirectories(t *testing.T) {
 
 	// Leaving a group before signing in: Erin is removed, Hal keeps only AD.
 	f.provider.Groups[hostGroup] = nil
-	if code, body := sync(); code != http.StatusOK || !strings.Contains(body, "Successfully synchronized 1 administrator and 0 hosts from Entra ID.") {
-		t.Errorf("a sync after both members left the tenant's Hosts group: status %d, body %s, want 200 and 1 administrator and 0 hosts", code, body)
+	if code, body := sync(); code != http.StatusOK || !strings.Contains(body, "Successfully synchronized 1 Administrator and 0 Hosts from Entra ID.") {
+		t.Errorf("a sync after both members left the tenant's Hosts group: status %d, body %s, want 200 and 1 Administrator and 0 Hosts", code, body)
 	}
 	if rows := rowsOf(t, f, "Hal Host"); len(rows) != 1 || len(rows[0].Identities) != 1 || rows[0].Identities[0].Source != store.SourceLDAP || len(rowsOf(t, f, "Erin Entra")) != 0 {
 		t.Errorf("after both members left the tenant's Hosts group: Hal's rows %+v, Erin's rows %+v, want Hal with only his LDAP identity and no row for Erin", rows, rowsOf(t, f, "Erin Entra"))
@@ -1837,7 +1837,7 @@ func TestDirectorySyncCombinesBothDirectories(t *testing.T) {
 	// tenant the others.
 	server.Set(entries...)
 	f.provider.Groups[nycGroup] = crowd[:store.MaxSuggested-2]
-	if code, body := sync(); code != http.StatusOK || !strings.Contains(body, fmt.Sprintf("Successfully synchronized suggestion group members: NYC %d.", store.MaxSuggested)) {
+	if code, body := sync(); code != http.StatusOK || !strings.Contains(body, fmt.Sprintf("Successfully synchronized the suggestion groups: NYC %s members.", thousands(store.MaxSuggested))) {
 		t.Errorf("a sync of two suggestion groups with %d members combined: status %d, body %s, want 200 and that number of suggestion group members for NYC", store.MaxSuggested, code, body)
 	}
 	f.provider.Groups[nycGroup] = nyc
@@ -1862,9 +1862,9 @@ func TestDirectorySyncCombinesBothDirectories(t *testing.T) {
 	// Entra ID alone still syncs: the button remains and the site suggests
 	// only the tenant's group.
 	form.Del("ldap_on")
-	if w := f.request("POST", "/admin/sources", session, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully saved the settings.\n"+entra+"\nSuccessfully synchronized suggestion group members: NYC 2.") ||
+	if w := f.request("POST", "/admin/sources", session, form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully saved the settings.\n"+entra+"\nSuccessfully synchronized the suggestion groups: NYC 2 members.") ||
 		!strings.Contains(w.Body.String(), `<button name="action" value="sync" form="sync">`) || !strings.Contains(w.Body.String(), "<span>Sync directories</span>") {
-		t.Fatalf("saving with only Entra ID enabled: status %d, body %s, want 200, \"Successfully synchronized suggestion group members: NYC 2.\" and the Sync directories button", w.Code, w.Body)
+		t.Fatalf("saving with only Entra ID enabled: status %d, body %s, want 200, \"Successfully synchronized the suggestion groups: NYC 2 members.\" and the Sync directories button", w.Code, w.Body)
 	}
 	if got := suggested(); got != "Alan Turing; Dorothy Vaughan" || slices.Contains(f.alerts.List(), web.DirectoryFailed) {
 		t.Errorf("suggestions for NYC with only Entra ID enabled: %q, alerts %v, want \"Alan Turing; Dorothy Vaughan\" and no web.DirectoryFailed alert", got, f.alerts.List())

@@ -279,7 +279,7 @@ func (h *Handler) removeExpected(w http.ResponseWriter, r *http.Request, user st
 	code, said := http.StatusOK, "Successfully removed the expected guest."
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		code, said = http.StatusNotFound, "Expected guest not found."
+		code, said = http.StatusNotFound, "Failed to remove the expected guest: it was not found."
 	case err != nil:
 		h.fail(w, r, user, err)
 		return

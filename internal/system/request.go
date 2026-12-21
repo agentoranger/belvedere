@@ -143,7 +143,7 @@ const Format = 1
 
 // ErrNewer is returned for a request in a format newer than Format, as after
 // a rollback to an older release. Neither the service nor root acts on it.
-const ErrNewer = web.Problem("These settings were saved by a newer release of Belvedere than the one installed. No changes are applied and automatic updates are suspended until Belvedere is updated.")
+const ErrNewer = web.Problem("These settings were saved by a newer release of Belvedere than the one installed. No change is applied and no update runs until that release is installed again from the console.")
 
 // Request holds everything the service requests from root, in one file.
 type Request struct {

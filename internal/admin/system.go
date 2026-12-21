@@ -358,7 +358,7 @@ func (h *Handler) uploadCertificate(w http.ResponseWriter, r *http.Request, user
 	}
 	form, err := newUpload(r)
 	if err != nil {
-		refuse(http.StatusBadRequest, "Failed to read the upload. Try again.")
+		refuse(http.StatusBadRequest, noForm)
 		return
 	}
 	var files [][]byte
@@ -443,7 +443,7 @@ func (h *Handler) requestCertificate(w http.ResponseWriter, r *http.Request, use
 		return
 	}
 	changed(r, "certificate request")
-	h.reply(w, r, user, http.StatusOK, h.certificateData(r), "Successfully generated the CSR. Its private key is stored locally.")
+	h.reply(w, r, user, http.StatusOK, h.certificateData(r), "Successfully generated the CSR. Its private key stays on the server.")
 }
 
 func (h *Handler) dropRequest(w http.ResponseWriter, r *http.Request, user store.User) {
@@ -625,17 +625,19 @@ func (h *Handler) saveUpdates(w http.ResponseWriter, r *http.Request, user store
 // second or two. While a run or check is in progress no second one is
 // requested, because it would only start after the first finished.
 func (h *Handler) updateNow(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.startRun(w, r, user, h.system.UpdateNow, "update now", "Successfully started the update. Progress is displayed on this page.")
+	h.startRun(w, r, user, h.system.UpdateNow, "update now", "the update")
 }
 
 func (h *Handler) checkForUpdates(w http.ResponseWriter, r *http.Request, user store.User) {
-	h.startRun(w, r, user, h.system.CheckNow, "check for updates", "Successfully started the update check. Progress is displayed on this page.")
+	h.startRun(w, r, user, h.system.CheckNow, "check for updates", "the update check")
 }
 
-func (h *Handler) startRun(w http.ResponseWriter, r *http.Request, user store.User, ask func() error, what, said string) {
-	code := http.StatusOK
+// startRun asks the root job for a run, named in the log by what and on the
+// page by its object.
+func (h *Handler) startRun(w http.ResponseWriter, r *http.Request, user store.User, ask func() error, what, object string) {
+	code, said := http.StatusOK, "Successfully started "+object+". Progress is displayed on this page."
 	if h.system.Progress(h.system.Look(), h.now()).Busy {
-		code, said = http.StatusConflict, "An update or update check is already in progress."
+		code, said = http.StatusConflict, "Failed to start "+object+": an update or update check is already in progress."
 	} else if err := ask(); errors.Is(err, system.ErrNewer) {
 		code, said = http.StatusConflict, err.Error()
 	} else if err != nil {
@@ -726,9 +728,9 @@ func (h *Handler) maintainDatabase(w http.ResponseWriter, r *http.Request, user 
 	case action == store.Checkpoint:
 		done("Successfully completed the checkpoint.")
 	case did.HeldUp:
-		done("Successfully compacted the database. The write-ahead log was in use. Run Checkpoint to finish.")
+		done("Successfully compacted the database. The write-ahead log was in use. Select Checkpoint to finish.")
 	default:
-		done(fmt.Sprintf("Successfully compacted the database from %d KB to %d KB.", did.Before/1024, did.After/1024))
+		done("Successfully compacted the database from " + size(did.Before) + " to " + size(did.After) + ".")
 	}
 }
 

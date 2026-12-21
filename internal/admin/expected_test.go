@@ -201,8 +201,8 @@ func TestHostRegistersExpectedGuestsAtOwnSitesOnly(t *testing.T) {
 	}
 	// Removing an already removed guest shows the error on that page.
 	if w := f.request("POST", "/admin/expected/"+ada.ID+"/remove", here, url.Values{}); w.Code != http.StatusNotFound ||
-		!strings.Contains(w.Body.String(), `role="alert">Expected guest not found`) || !strings.Contains(w.Body.String(), "<h1>Expected Guests</h1>") {
-		t.Errorf("removing a guest that was already removed: status %d; want 404 and the alert \"Expected guest not found\" on the Expected Guests page", w.Code)
+		!strings.Contains(w.Body.String(), `role="alert">Failed to remove the expected guest: it was not found`) || !strings.Contains(w.Body.String(), "<h1>Expected Guests</h1>") {
+		t.Errorf("removing a guest that was already removed: status %d; want 404 and the alert \"Failed to remove the expected guest: it was not found\" on the Expected Guests page", w.Code)
 	}
 	if list = expected(); len(list) != 1 || list[0].Name != "Far Ahead" {
 		t.Errorf("expected guests after the removal: %+v; want only the guest \"Far Ahead\"", list)

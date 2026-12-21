@@ -686,7 +686,7 @@ func TestRequestFileSizeLimit(t *testing.T) {
 	}
 	b.write(path, request+strings.Repeat("\n", system.MaxFile+1-len(request)))
 	b.run(noon.Add(2 * time.Minute))
-	if status := b.desk.Status(); !strings.Contains(status.Problem, "Failed to read the request: the file exceeds the maximum size of 1 MB.") {
+	if status := b.desk.Status(); !strings.Contains(status.Problem, "Failed to read the saved settings: the file exceeds the maximum size of 1 MB.") {
 		t.Errorf("status after a request file of system.MaxFile+1 bytes: %+v, want the problem that the file exceeds the maximum size of 1 MB", status)
 	}
 }
@@ -747,8 +747,8 @@ func TestNextRequestAppliesAfterUnreadableRequest(t *testing.T) {
 	chosen := b.config()
 	path := filepath.Join(b.paths.Data, system.Folder, system.RequestFile)
 	b.write(path, "not a request\n")
-	if ran := b.run(noon.Add(2 * time.Minute)); ran != "" || b.config() != chosen || b.desk.Status().Problem != "Failed to read the request: the request file is not valid." {
-		t.Errorf("an unreadable request: ran %q, status %+v; want no program, the Caddyfile unchanged and the problem \"Failed to read the request: the request file is not valid.\"", ran, b.desk.Status())
+	if ran := b.run(noon.Add(2 * time.Minute)); ran != "" || b.config() != chosen || b.desk.Status().Problem != "Failed to read the saved settings: the request file is not valid." {
+		t.Errorf("an unreadable request: ran %q, status %+v; want no program, the Caddyfile unchanged and the problem \"Failed to read the saved settings: the request file is not valid.\"", ran, b.desk.Status())
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)

@@ -56,7 +56,7 @@
       <label>Folder (optional) <input name="ssh_folder" maxlength="255" spellcheck="false" value="{{.Settings.SSHFolder}}"></label>
       <label>Username <input name="ssh_user" maxlength="255" spellcheck="false" value="{{.Settings.SSHUser}}"></label>
     </div>
-    <p class="note">Default: 22.</p>
+    <p class="note">Default port: 22.</p>
     {{if .PublicKey}}
     <p class="note">Key authentication, no password. Add this public key to the authorized keys of the user on the target:</p>
     <p><code id="key">{{.PublicKey}}</code> {{template "copy" "key"}}</p>

@@ -547,7 +547,7 @@ func readRequest(data *os.Root) (request system.Request, asked bool, problem str
 		return system.Request{}, true, err.Error()
 	}
 	if err != nil {
-		return system.Defaults(), true, "Failed to read the request: " + reason(err)
+		return system.Defaults(), true, "Failed to read the saved settings: " + reason(err)
 	}
 	return request, true, ""
 }

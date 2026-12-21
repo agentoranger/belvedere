@@ -126,7 +126,7 @@ func (a ACME) Clean() (ACME, error) {
 	if a.Contact != "" {
 		if address, err := mail.ParseAddress(a.Contact); err != nil || address.Address != a.Contact || address.Name != "" ||
 			len(a.Contact) > 254 || !strings.Contains(a.Contact[strings.LastIndexByte(a.Contact, '@'):], ".") {
-			return a, web.Problem("The contact must be a single email address, such as it@example.com.")
+			return a, web.Problem("Contact email must be a single email address, for example it@example.com.")
 		}
 	}
 	if a.Terms != "" && !Agreement(a.Terms) {
@@ -160,7 +160,7 @@ func PublicName(name string) string {
 	}
 	// A top-level label of digits only would make an IPv4 address valid.
 	if strings.Trim(labels[len(labels)-1], "0123456789") == "" {
-		return "Enter a hostname, not an address. Let's Encrypt does not issue certificates for addresses."
+		return "Hostname must be a DNS name, not an IP address."
 	}
 	for _, suffix := range internalSuffixes {
 		if name == suffix || strings.HasSuffix(name, "."+suffix) {

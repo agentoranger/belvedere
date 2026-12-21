@@ -148,8 +148,8 @@ func TestM365SetupOnNewInstallation(t *testing.T) {
 
 	// Entra ID can now be turned on, and its users can sign in.
 	w = f.request("POST", "/admin/sources", session, entra)
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully saved the settings.\nSuccessfully synchronized 1 administrator and 0 hosts from Entra ID.") {
-		t.Fatalf("enabling Entra ID: status %d, want 200 with \"Successfully saved the settings.\nSuccessfully synchronized 1 administrator and 0 hosts from Entra ID.\"; body %s", w.Code, w.Body)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully saved the settings.\nSuccessfully synchronized 1 Administrator and 0 Hosts from Entra ID.") {
+		t.Fatalf("enabling Entra ID: status %d, want 200 with \"Successfully saved the settings.\nSuccessfully synchronized 1 Administrator and 0 Hosts from Entra ID.\"; body %s", w.Code, w.Body)
 	}
 	if page := f.request("GET", "/admin/login", nil, nil).Body.String(); !strings.Contains(page, "Microsoft") {
 		t.Error("the sign-in page does not offer Microsoft sign-in after Entra ID was enabled")

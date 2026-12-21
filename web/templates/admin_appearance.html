@@ -116,7 +116,7 @@
 <form method="post" action="/admin/appearance/media/remove" class="actions">
   <input type="hidden" name="slot" value="{{.Slot}}">
   <span class="note">{{.File.Type}}, {{.Size}}</span>
-  <button data-confirm="Remove this file? Kiosks stop displaying it within one minute.">{{icon "deny"}}<span>Remove</span></button>
+  <button data-confirm="Remove this logo? Kiosks stop displaying it within one minute.">{{icon "deny"}}<span>Remove logo</span></button>
 </form>
 {{end}}
 {{range .Notes}}<p class="note">{{.}}</p>

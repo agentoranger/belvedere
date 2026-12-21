@@ -104,9 +104,6 @@ func (h *Handler) unread(w http.ResponseWriter, r *http.Request, user store.User
 	h.refuseUpload(w, r, user, code, problem)
 }
 
-// noForm answers an upload route that was sent no upload form.
-const noForm = "Failed to read the upload. Try again."
-
 // backgroundPath's form can carry an image or a video, so it has the
 // upload's body limit.
 const backgroundPath = "/admin/appearance/background"

@@ -95,7 +95,7 @@ func (h *Handler) testNotifications(w http.ResponseWriter, r *http.Request, user
 		h.alerts.Set(web.MailFailed, false)
 		h.reply(w, r, user, http.StatusOK, page, "Successfully sent a test email to "+page.To+". If it does not arrive, check the junk email folder.")
 	case errors.Is(err, email.ErrOff):
-		h.reject(w, r, user, page, "Email is disabled. Select a delivery method and save.")
+		h.reject(w, r, user, page, "Failed to send the test email: email is disabled. Select a delivery method and save.")
 	case isFailure && failed.Unconfirmed:
 		// Not a failure: the server may have delivered it.
 		h.reply(w, r, user, http.StatusGatewayTimeout, page,
@@ -140,7 +140,7 @@ func (h *Handler) testTeams(w http.ResponseWriter, r *http.Request, user store.U
 	person := inTeams(user)
 	switch {
 	case !h.teams():
-		h.reject(w, r, user, page, "Teams notifications are disabled or not configured. Enable them and save.")
+		h.reject(w, r, user, page, "Failed to send the test notification: Teams notifications are disabled or not configured. Enable them and save.")
 		return
 	case person == "":
 		h.reject(w, r, user, page,

@@ -81,9 +81,9 @@
 <section class="card">
 <h2>Fixed Configuration</h2>
 <dl>
-  <dt>Write-ahead log</dt><dd>{{if eq .Facts.Journal "WAL"}}Enabled{{else}}{{.Facts.Journal}}{{end}}. Reads do not wait for writes.</dd>
-  <dt>Secure delete</dt><dd>{{if .Facts.SecureDelete}}Enabled{{else}}Disabled{{end}}. Deleted details are overwritten.</dd>
-  <dt>Foreign keys</dt><dd>{{if .Facts.ForeignKeys}}Enabled{{else}}Disabled{{end}}. A deleted user's sessions go too.</dd>
+  <dt>Write-ahead log</dt><dd>{{if eq .Facts.Journal "WAL"}}Enabled. Reads do not wait for writes.{{else}}{{.Facts.Journal}}{{end}}</dd>
+  <dt>Secure delete</dt><dd>{{if .Facts.SecureDelete}}Enabled. Deleted details are overwritten.{{else}}Disabled{{end}}</dd>
+  <dt>Foreign keys</dt><dd>{{if .Facts.ForeignKeys}}Enabled. A deleted user's sessions end.{{else}}Disabled{{end}}</dd>
   <dt>Single writer</dt><dd>One connection serializes all writes.</dd>
 </dl>
 </section>

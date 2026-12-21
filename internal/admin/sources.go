@@ -157,9 +157,9 @@ func (h *Handler) directorySaid(ctx context.Context) ([]string, int) {
 	if len(read.Suggested) > 0 {
 		groups := make([]string, len(read.Suggested))
 		for i, site := range read.Suggested {
-			groups[i] = fmt.Sprintf("%s %d", site.Site, site.People)
+			groups[i] = site.Site + " " + counted(site.People, "member")
 		}
-		said = append(said, "Successfully synchronized suggestion group members: "+strings.Join(groups, ", ")+".")
+		said = append(said, "Successfully synchronized the suggestion groups: "+strings.Join(groups, ", ")+".")
 	}
 	for _, server := range slices.Sorted(maps.Keys(read.Silent)) {
 		said = append(said, "Failed to connect to server "+server+": "+whyNot(read.Silent[server]))
@@ -174,7 +174,7 @@ func (h *Handler) directorySaid(ctx context.Context) ([]string, int) {
 // Authentication pages, each of which responds with itself.
 func (h *Handler) syncDirectory(w http.ResponseWriter, r *http.Request) (int, string) {
 	if len(h.directories()) == 0 {
-		return http.StatusConflict, "No directory is enabled."
+		return http.StatusConflict, "Failed to synchronize the directories: no directory is enabled."
 	}
 	bePatient(w, r)
 	web.Note(r.Context(), slog.String("sources", "sync"))
@@ -206,9 +206,9 @@ func (s SourceRead) words() string {
 	case s.Err != nil:
 		return "Failed to connect to Active Directory: " + whyNot(s.Err)
 	case s.HostGroup:
-		return fmt.Sprintf("Successfully synchronized %s and %s from %s.", counted(s.Administrators, "administrator"), counted(s.Hosts, "host"), s.Label)
+		return fmt.Sprintf("Successfully synchronized %s and %s from %s.", counted(s.Administrators, "Administrator"), counted(s.Hosts, "Host"), s.Label)
 	}
-	return fmt.Sprintf("Successfully synchronized %s from %s.", counted(s.Administrators, "administrator"), s.Label)
+	return fmt.Sprintf("Successfully synchronized %s from %s.", counted(s.Administrators, "Administrator"), s.Label)
 }
 
 func whyNot(err error) string {

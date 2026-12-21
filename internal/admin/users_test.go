@@ -933,8 +933,8 @@ func TestLocalAccountEmailAddress(t *testing.T) {
 	form.Set("mail", "hal at example.com")
 	w := f.request("POST", "/admin/users", session, form)
 	if _, err := f.store.UserBySubject(ctx, store.SourceLocal, "hal"); w.Code != http.StatusBadRequest || !errors.Is(err, store.ErrNotFound) ||
-		!strings.Contains(w.Body.String(), `role="alert">Invalid email address.`) || !strings.Contains(w.Body.String(), `name="mail" value="hal at example.com"`) {
-		t.Errorf("creating an account with an invalid email address: status %d, lookup error %v, want 400 with \"Invalid email address.\" and no account", w.Code, err)
+		!strings.Contains(w.Body.String(), `role="alert">Email must be a single email address, for example sam@example.com.`) || !strings.Contains(w.Body.String(), `name="mail" value="hal at example.com"`) {
+		t.Errorf("creating an account with an invalid email address: status %d, lookup error %v, want 400 with \"Email must be a single email address\" and no account", w.Code, err)
 	}
 	// A username in use is reported; its account keeps its own address.
 	form.Set("signin", "hedy")
@@ -966,7 +966,7 @@ func TestLocalAccountEmailAddress(t *testing.T) {
 	if code, body := save("hedy.host@example.com"); code != http.StatusOK || !strings.Contains(body, "No changes to save.") {
 		t.Errorf("saving the same email address again: status %d, want 200 with \"No changes to save.\"", code)
 	}
-	if code, body := save("nobody"); code != http.StatusBadRequest || mail(hedy.ID) != "hedy.host@example.com" || !strings.Contains(body, "Invalid email address for Hedy Host.") {
+	if code, body := save("nobody"); code != http.StatusBadRequest || mail(hedy.ID) != "hedy.host@example.com" || !strings.Contains(body, "Email of Hedy Host must be a single email address.") {
 		t.Errorf("saving an invalid email address: status %d, stored address %q, want 400 and hedy.host@example.com unchanged", code, mail(hedy.ID))
 	}
 	if code, _ := save(""); code != http.StatusOK || mail(hedy.ID) != "" {

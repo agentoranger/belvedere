@@ -13,7 +13,7 @@
 <datalist id="zones">{{range .Zones}}<option value="{{.}}">{{end}}</datalist>
 <dl>
   <dt>Site code</dt><dd>2 to 8 letters or digits, permanent.</dd>
-  <dt>Name</dt><dd>Defaults to the site code.</dd>
+  <dt>Name</dt><dd>Default: the site code.</dd>
   <dt>Time zone</dt><dd>An IANA name such as Europe/Vienna.</dd>
 </dl>
 <p class="note">The front desk is notified of a check-in whose host has no known email address.</p>
@@ -39,7 +39,7 @@
         <form id="site-{{.Code}}" method="post" action="/admin/sites">
           <input type="hidden" name="code" value="{{.Code}}">
           <button aria-label="Save site {{.Code}}">Save</button>
-          <button class="danger" form="remove-{{.Code}}" aria-label="Remove site {{.Code}}" data-confirm="Remove site {{.Code}}? Its expected guests and all Host assignments to it are deleted.">Remove</button>
+          <button class="danger" form="remove-{{.Code}}" aria-label="Remove site {{.Code}}" data-confirm="Remove site {{.Code}}? Its open visits are closed, and its expected guests and Host assignments are deleted.">Remove</button>
         </form>
         <form id="remove-{{.Code}}" method="post" action="/admin/sites/{{.Code}}/remove" hidden></form>
       </td>

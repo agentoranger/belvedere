@@ -106,8 +106,8 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 		}
 	}
 	// A non-upload form gets an error message, not an empty response.
-	if w := f.request("POST", mediaPath, session, url.Values{"slot": {media.Logo}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `role="alert">Failed to read the upload. Try again.`) {
-		t.Errorf("posting a form without multipart encoding to %s: status %d, body %s; want 400 and the alert \"Failed to read the upload. Try again.\"", mediaPath, w.Code, w.Body)
+	if w := f.request("POST", mediaPath, session, url.Values{"slot": {media.Logo}}); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `role="alert">Failed to read the upload: the request is not a file upload. Try again.`) {
+		t.Errorf("posting a form without multipart encoding to %s: status %d, body %s; want 400 and the alert \"Failed to read the upload: the request is not a file upload. Try again.\"", mediaPath, w.Code, w.Body)
 	}
 	if now := f.settings.Get().Media; now.Logo.URL() != address[1] || now.LogoDark.URL() != "" || now.Background.URL() != "" {
 		t.Errorf("a rejected upload changed the stored media: %+v", now)
@@ -167,8 +167,8 @@ func TestAppearancePageWelcomeLogoAndBackground(t *testing.T) {
 	// The form is always multipart; the same fields as a plain form are
 	// refused as an unreadable upload, and nothing is saved.
 	w = f.request("POST", backgroundPath, session, url.Values{"background": {"color"}, "color": {"#112233"}})
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `role="alert">Failed to read the upload. Try again.`) || f.settings.Get().Backdrop != "#3355AA" {
-		t.Errorf("posting the background as a plain form: status %d, backdrop color %q, body %s; want 400, \"Failed to read the upload. Try again.\" and the backdrop color still #3355AA", w.Code, f.settings.Get().Backdrop, w.Body)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `role="alert">Failed to read the upload: the request is not a file upload. Try again.`) || f.settings.Get().Backdrop != "#3355AA" {
+		t.Errorf("posting the background as a plain form: status %d, backdrop color %q, body %s; want 400, \"Failed to read the upload: the request is not a file upload. Try again.\" and the backdrop color still #3355AA", w.Code, f.settings.Get().Backdrop, w.Body)
 	}
 	if w := f.sendBackground(session, "media", "", nil); w.Code != http.StatusOK || f.settings.Get().Background != settings.BackgroundMedia {
 		t.Errorf("selecting the stored file as the background again: status %d, background setting %q; want 200 and the background set to the file", w.Code, f.settings.Get().Background)

@@ -67,7 +67,7 @@ above the form, where a user looks for the reason a sign-in failed. */}}
   <button class="primary">{{icon "verified"}}<span>Confirm</span></button>
 </form>
 {{end}}{{if .Problem}}<p class="problem" role="alert">{{.Problem}}{{with .When}} <small>({{.}})</small>{{end}}</p>
-{{else if .Never}}<p class="notice">Status is not available yet. The system service reports within one minute; after an upgrade, at the next update. Changes are pending.</p>
+{{else if .Never}}<p class="notice">Status is not available yet. The system service reports within one minute; after an upgrade, at the next update.</p>
 {{end}}
 {{end}}
 {{define "trusted"}}{{if .}}<p class="note">Trusted CA certificates: {{range $i, $a := .}}{{if $i}}; {{end}}{{$a.Subject}} (expires {{$a.Until}}){{end}}.</p>{{end}}{{end}}

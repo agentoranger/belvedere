@@ -17,10 +17,10 @@
 <form method="post" action="/admin/verify" class="stack wide">
   <p class="note">Verifies the hash chain, every visit's details, every purge, and every NDA text.</p>
   <p class="note">Enter a recorded chain head to verify that the visit log still contains it.</p>
-  <p class="note">A head not found is checked at every Verify and restart, until one found is entered.</p>
+  <p class="note">A head not found is checked at every verification and restart, until one found is entered.</p>
   <label>Sequence number (optional) <input name="seq" inputmode="numeric" value="{{.Seq}}"></label>
   <label>Hash (optional) <input name="hash" size="64" maxlength="64" spellcheck="false" value="{{.Hash}}"></label>
-  <button class="primary">{{icon "verified"}}<span>Verify</span></button>
+  <button class="primary">{{icon "verified"}}<span>Verify visit log</span></button>
 </form>
 {{if .Ran}}
 {{if .Report.OK}}

@@ -84,7 +84,7 @@ func line(what, text string, most int) (string, error) {
 func parseRetention(text string) (string, error) {
 	days, err := strconv.Atoi(text)
 	if err != nil || days < 1 || days > maxRetention {
-		return "", web.Problem(fmt.Sprintf("Retention period must be a whole number of days from 1 to %d.", maxRetention))
+		return "", web.Problem("Retention period must be a whole number of days from 1 to 36,500.")
 	}
 	return strconv.Itoa(days), nil
 }
@@ -94,7 +94,7 @@ func parseRetention(text string) (string, error) {
 func (l *Live) SaveSite(ctx context.Context, code, name, zone, desk string) error {
 	code, zone, desk = strings.TrimSpace(code), strings.TrimSpace(zone), strings.TrimSpace(desk)
 	if !validCode(code) {
-		return web.Problem("Site code must be 2 to 8 uppercase letters or digits, for example HQ.")
+		return web.Problem("Site code must be 2 to 8 letters or digits, for example HQ.")
 	}
 	name, err := line("Site name", name, maxName)
 	if err != nil {
@@ -109,12 +109,12 @@ func (l *Live) SaveSite(ctx context.Context, code, name, zone, desk string) erro
 	if desk != "" {
 		address, ok := visit.Email(desk)
 		if !ok {
-			return web.Problem("Front desk email address must be a single email address, for example frontdesk@example.com.")
+			return web.Problem("Front desk email must be a single email address, for example frontdesk@example.com.")
 		}
 		// No message can be sent to a non-ASCII address; the words are
 		// the Notifications page's.
 		if strings.ContainsFunc(address, func(r rune) bool { return r > unicode.MaxASCII }) {
-			return web.Problem("Front desk email address must be ASCII. Enter an internationalized domain in its xn-- form.")
+			return web.Problem("Front desk email must be ASCII. Enter an internationalized domain in its xn-- form.")
 		}
 		desk = address
 	}
@@ -146,7 +146,7 @@ func (l *Live) RemoveSite(ctx context.Context, code string, now time.Time) error
 	return l.change(ctx, func() error {
 		err := l.store.RemoveSite(ctx, code, now)
 		if errors.Is(err, store.ErrInUse) {
-			return web.Problem("Site " + code + " has a registered kiosk and cannot be removed. Revoke the kiosk on the Kiosks page first.")
+			return web.Problem("Failed to remove site " + code + ": it has a registered kiosk. Revoke the kiosk on the Kiosks page first.")
 		}
 		return err
 	})

@@ -106,6 +106,8 @@ rc-service visitor restart && rc-service caddy restart
 
 The next run updates to the newer release again unless that release is recorded in `failed`. To hold it back, add the line `<tag> <go version>` to `failed`, with the values from the release folder's name. A release held back this way counts as failed: every update run raises `update_failed` while it is the newest release, until a higher release is installed or the line is removed.
 
+If the newer release saved the settings of the web server and the updates in a newer format, the older release applies no change and starts no update run, and its pages say so. To leave that state, install the newer release again with `/etc/periodic/daily/visitor-update --now`, or remove `/var/lib/visitor/system/request.json`, which returns the defaults listed under "Recover from a web server lockout".
+
 If every update run stops at `Fetching the repository` with an error about the copy itself, such as `bad object refs/heads/main`, a power failure cut a fetch short. Remove `/var/lib/visitor-update/repo.git` and run `/etc/periodic/daily/visitor-update --now`: the run makes the copy again.
 
 ## Move the container to another host

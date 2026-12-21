@@ -518,7 +518,7 @@ func sources(admin *browser, kiosk string) {
 	// Both directories are read. The site's people are the members of its
 	// two groups, and a person in both counts once.
 	p = admin.post("/admin/sources", form).shows("saving the sign-in sources with both directories on", http.StatusOK,
-		"2 administrators and 1 host from Entra ID", "2 administrators and 2 hosts from Active Directory", "suggestion group members: LAB 3.")
+		"2 Administrators and 1 Host from Entra ID", "2 Administrators and 2 Hosts from Active Directory", "the suggestion groups: LAB 3 members.")
 	want(!strings.Contains(p.body, state("reader-password")), "the response to saving the sign-in sources contains the password of the directory service account")
 	admin.until(time.Minute, "no directory_failed alert", func(h health) bool { return !slices.Contains(h.Alerts, "directory_failed") })
 
@@ -540,7 +540,7 @@ func sources(admin *browser, kiosk string) {
 	// A directory sync from the Users page reads both directories again and
 	// leaves the two one account.
 	p = admin.post("/admin/users", url.Values{"action": {"sync"}}).shows("a directory sync from the Users page", http.StatusOK,
-		"2 administrators and 1 host from Entra ID", "2 administrators and 2 hosts from Active Directory")
+		"2 Administrators and 1 Host from Entra ID", "2 Administrators and 2 Hosts from Active Directory")
 	want(len(userRows(p.body, adApartIs)) == 1, "after a directory sync from the Users page, the administrative account of both directories is not one account:\n%s", p.body)
 
 	// An Administrator from the directory, through a nested group.
@@ -968,7 +968,7 @@ func letsEncrypt(admin *browser, kiosk string) {
 	}
 	// The client lists every provider it has, and root's binding is noted.
 	want(strings.Contains(p.body, "<option selected>dnsupdate</option>") && strings.Contains(p.body, "<option>cloudflare</option>") &&
-		strings.Contains(p.body, "<dt>Account Binding</dt><dd>Configured</dd>"), "the card does not list lego's providers and the binding:\n%s", p.body)
+		strings.Contains(p.body, "<dt>Account binding</dt><dd>Configured</dd>"), "the card does not list lego's providers and the binding:\n%s", p.body)
 	want(strings.Contains(p.body, "<span>Certificate authority: ") && !strings.Contains(p.body, "<span>Certificate authority: passed</span>"), "the first test does not stop at the CA:\n%s", p.body)
 	terms := html.UnescapeString(between(p.body, `name="terms" value="`, `"`))
 	form.Set("terms", terms)
@@ -984,7 +984,7 @@ func letsEncrypt(admin *browser, kiosk string) {
 	card(3*time.Minute, "the ordered certificate was not installed within 3 minutes", func() bool {
 		return strings.Contains(p.body, "<dt>Installed</dt>")
 	})
-	want(strings.Contains(p.body, "<dt>Next Attempt</dt>") && strings.Contains(p.body, "<dd>lego 5."), "the card does not show the next attempt and the client:\n%s", p.body)
+	want(strings.Contains(p.body, "<dt>Next attempt</dt>") && strings.Contains(p.body, "<dd>lego 5."), "the card does not show the next attempt and the client:\n%s", p.body)
 
 	// A client that trusts only the CA's root reaches the kiosk under the
 	// hostname.

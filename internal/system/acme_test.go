@@ -16,7 +16,7 @@ func TestPublicName(t *testing.T) {
 		"kiosk.example.com": "", "a.b.example.net": "", "kiosk-1.example.org": "", "kiosk.example.net": "",
 		"kiosk":                                  "fully qualified",
 		"*.example.com":                          "wildcard",
-		"192.0.2.10":                             "not an address",
+		"192.0.2.10":                             "not an IP address",
 		"kiosk.corp":                             "only private networks use",
 		"kiosk.home.arpa":                        "ends in .home.arpa",
 		"kiosk.test":                             "ends in .test",
