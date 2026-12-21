@@ -697,8 +697,16 @@ input[type="color"] {
   cursor: pointer;
 }
 
+/* The browser draws the button and its text at the top of a field's fixed
+   height, so the button fills the height the padding leaves. */
 input[type="file"] {
-  padding: .35rem;
+  padding: calc(.35rem - 1px) .35rem;
+
+  &::file-selector-button {
+    box-sizing: border-box;
+    block-size: 1.9rem;
+    margin-block: 0;
+  }
 }
 
 /* A choice: box and label on one line, its explanation under the label. */
@@ -809,6 +817,8 @@ legend {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  /* A fieldset's gap would part the buttons. */
+  gap: 0;
   padding: 0;
   border: 0;
 

@@ -636,6 +636,12 @@ func TestCertificatePageInABrowser(t *testing.T) {
 	if got := panels(); got != "import" {
 		t.Errorf("the page opens on %q, want only the import", got)
 	}
+	// The Source buttons are one joined row: each shares its neighbor's edge.
+	joined := `(() => { const r = [...document.querySelectorAll('.segmented > label')].map((l) => l.getBoundingClientRect());
+		return r.slice(1).every((b, i) => Math.abs(b.left - r[i].right) <= 1 && Math.abs(b.top - r[i].top) <= 1); })()`
+	if b.Do(joined) != true {
+		t.Error("the Source buttons are apart, or not in one row")
+	}
 	b.Click(`.segmented input[value="self"]`)
 	if got := panels(); got != "self" || !shown(`.self textarea[name="names"]`) {
 		t.Errorf("choosing Self-signed shows %q, want only its form", got)
