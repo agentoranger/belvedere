@@ -639,8 +639,9 @@ func (h *Handler) here() time.Time {
 // zoneCookie holds the time zone that admin.js reads from the browser.
 const zoneCookie = "zone"
 
-// readers caches the locations that browsers named. Only names the time zone
-// database has are kept, so it holds at most one entry for each.
+// readers caches the locations that browsers named. Only names spelled as the
+// time zone database names a zone, and found in it, are kept, so it holds at
+// most one entry for each zone the database has.
 var readers sync.Map
 
 // viewer returns the time zone of the browser that sent r, in which a page
@@ -648,7 +649,7 @@ var readers sync.Map
 // a browser without scripts, it is the first site's.
 func (h *Handler) viewer(r *http.Request) *time.Location {
 	c, err := r.Cookie(zoneCookie)
-	if err != nil || c.Value == "" || c.Value == "Local" {
+	if err != nil || !zoneName(c.Value) || c.Value == "Local" {
 		return h.settings.Get().Zone()
 	}
 	if zone, ok := readers.Load(c.Value); ok {
@@ -660,6 +661,24 @@ func (h *Handler) viewer(r *http.Request) *time.Location {
 	}
 	readers.Store(c.Value, zone)
 	return zone
+}
+
+// zoneName reports whether name is spelled as the time zone database names
+// a zone: up to three parts of letters, digits, _, + and -, the first
+// starting with a letter. The database on disk also opens other spellings
+// of a zone's path, such as America//New_York, which would each be cached.
+func zoneName(name string) bool {
+	const allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_+-"
+	parts := strings.Split(name, "/")
+	if len(parts) > 3 || name == "" || !strings.ContainsRune(allowed[:52], rune(name[0])) {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" || strings.Trim(part, allowed) != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // A time has no zone: it is the reader's.

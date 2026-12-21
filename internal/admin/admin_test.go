@@ -870,13 +870,15 @@ func TestTimesAreInTheReadersZone(t *testing.T) {
 	session := f.signIn()
 	f.checkIn(1, "Jane Doe", "Acme", start)
 	for zone, want := range map[string]string{
-		"America/Los_Angeles": "Dec 10, 2026, 9:00:00 AM",
-		"Asia/Tokyo":          "Dec 11, 2026, 2:00:00 AM",
-		"(no cookie)":         "Dec 10, 2026, 12:00:00 PM",
-		"":                    "Dec 10, 2026, 12:00:00 PM",
-		"Local":               "Dec 10, 2026, 12:00:00 PM",
-		"../../../etc/passwd": "Dec 10, 2026, 12:00:00 PM",
-		"Mars/Olympus_Mons":   "Dec 10, 2026, 12:00:00 PM",
+		"America/Los_Angeles":            "Dec 10, 2026, 9:00:00 AM",
+		"Asia/Tokyo":                     "Dec 11, 2026, 2:00:00 AM",
+		"America/Argentina/Buenos_Aires": "Dec 10, 2026, 2:00:00 PM",
+		"Etc/GMT-14":                     "Dec 11, 2026, 7:00:00 AM",
+		"(no cookie)":                    "Dec 10, 2026, 12:00:00 PM",
+		"":                               "Dec 10, 2026, 12:00:00 PM",
+		"Local":                          "Dec 10, 2026, 12:00:00 PM",
+		"../../../etc/passwd":            "Dec 10, 2026, 12:00:00 PM",
+		"Mars/Olympus_Mons":              "Dec 10, 2026, 12:00:00 PM",
 	} {
 		cookies := maps.Clone(session)
 		if zone != "(no cookie)" {
@@ -893,6 +895,16 @@ func TestTimesAreInTheReadersZone(t *testing.T) {
 	}
 	if _, kept := readers.Load("Mars/Olympus_Mons"); kept {
 		t.Error("a name that is no zone is kept")
+	}
+	// The database on disk also opens another spelling of a zone's path,
+	// of which a browser could send without end.
+	for _, spelling := range []string{"America//New_York", "./America/New_York", "America/./New_York"} {
+		cookies := maps.Clone(session)
+		cookies[zoneCookie] = spelling
+		f.request("GET", "/admin/visits", cookies, nil)
+		if _, kept := readers.Load(spelling); kept {
+			t.Errorf("the spelling %q of a zone's path is kept", spelling)
+		}
 	}
 }
 
