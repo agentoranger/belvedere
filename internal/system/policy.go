@@ -36,8 +36,8 @@ const HTTPOff = "off"
 // Modes lists the modes of post-quantum key exchange with their labels.
 var Modes = []Option{
 	{PQCOff, "Off", "Classical key exchange only."},
-	{PQCPrefer, "Preferred", "Hybrid when the client supports one, otherwise classical."},
-	{PQCRequire, "Required", "Hybrid groups and TLS 1.3 only. Other clients cannot connect."},
+	{PQCPrefer, "Preferred", "Hybrid when supported by the client."},
+	{PQCRequire, "Required", "Hybrid groups and TLS 1.3 only."},
 }
 
 // HeaderTimeouts and IdleTimeouts are the choices, in seconds, for how long

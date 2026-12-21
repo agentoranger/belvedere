@@ -38,7 +38,7 @@ type Option struct {
 // client supports one. The page offers only the names the installed Caddy
 // accepts (Capabilities).
 var Groups = []Option{
-	{"x25519mlkem768", "X25519 with ML-KEM-768", "Recommended. Supported by current browsers."},
+	{"x25519mlkem768", "X25519 with ML-KEM-768", "Recommended."},
 	{"secp256r1mlkem768", "P-256 with ML-KEM-768", "On a NIST curve."},
 	{"secp384r1mlkem1024", "P-384 with ML-KEM-1024", "On a NIST curve, at a higher security level."},
 	{"x25519", "X25519", "Fast. Supported by all current browsers."},
