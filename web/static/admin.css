@@ -365,10 +365,15 @@ form:not(:has(input[name="fips"][value="required"]:checked)) .fips {
   display: none;
 }
 
-/* The reason a selected mode refuses an option, on a line of its own. Save
-   and Preview are refused while it shows beside a selected option. */
-.refused {
+/* Why a mode refuses an option, on a line of its own. The script disables
+   what post-quantum refuses, so its reason reads as a fact, like an option the
+   web server lacks; FIPS mode's is a warning, since Save and Preview are
+   refused while it shows beside a selected option. */
+:is(.refused, .pqc-off, .pqc-require) {
   display: block;
+}
+
+.refused {
   color: var(--danger);
 }
 

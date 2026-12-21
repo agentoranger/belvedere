@@ -39,12 +39,12 @@ type Option struct {
 // accepts (Capabilities).
 var Groups = []Option{
 	{"x25519mlkem768", "X25519 with ML-KEM-768", ""},
-	{"secp256r1mlkem768", "P-256 with ML-KEM-768", "On a NIST curve."},
-	{"secp384r1mlkem1024", "P-384 with ML-KEM-1024", "On a NIST curve, at a higher security level."},
-	{"x25519", "X25519", ""},
-	{"secp256r1", "P-256", "For clients that do not support X25519."},
-	{"secp384r1", "P-384", "Required by some compliance profiles."},
-	{"secp521r1", "P-521", "Rarely required."},
+	{"secp256r1mlkem768", "NIST P-256 with ML-KEM-768", "On a NIST curve."},
+	{"secp384r1mlkem1024", "NIST P-384 with ML-KEM-1024", "On a NIST curve, at a higher security level."},
+	{"x25519", "X25519 (Curve25519)", ""},
+	{"secp256r1", "NIST P-256 (secp256r1)", ""},
+	{"secp384r1", "NIST P-384 (secp384r1)", ""},
+	{"secp521r1", "NIST P-521 (secp521r1)", ""},
 }
 
 // GroupName returns a group's name in the IANA TLS Supported Groups registry,

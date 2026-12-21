@@ -527,19 +527,42 @@ func TestWebServerPageLayoutInABrowser(t *testing.T) {
 		t.Error("the lockout warning does not show while the hostnames are restricted")
 	}
 
-	// Why a mode refuses an option shows beside it while that mode is
-	// selected, and only then.
-	hybrid, classical, legacy := `.groups label:has([value="x25519mlkem768"]) .refused`, `.groups label:has([value="x25519"]) .pqc-require`, `.tls label:has([value="1.2"]) .refused`
-	if shown(hybrid) || shown(classical) || shown(legacy) {
-		t.Error("under Prefer post-quantum, an option says it is not allowed")
+	// A post-quantum mode disables what it refuses, which the form then does
+	// not send, and says why beside it while that mode is selected. A refused
+	// TLS 1.2 passes its selection to TLS 1.3 only; a refused group keeps its
+	// tick for when another mode is selected.
+	hybrid, classical, legacy := `.groups label:has([value="x25519mlkem768"]) .pqc-off`, `.groups label:has([value="x25519"]) .pqc-require`, `.tls label:has([value="1.2"]) .pqc-require`
+	refused := func() string {
+		return fmt.Sprint(b.Do(`['x25519mlkem768', 'x25519', '1.2'].map((v) => document.querySelector('input[value="' + v + '"]').disabled).join()`))
+	}
+	form := `new FormData(document.querySelector('form[action="/admin/web"]'))`
+	if shown(hybrid) || shown(classical) || shown(legacy) || refused() != "false,false,false" {
+		t.Errorf("under Prefer post-quantum, an option is refused (hybrid, X25519, TLS 1.2 disabled: %s)", refused())
 	}
 	b.Click(`input[name="pqc"][value="off"]`)
-	if !shown(hybrid) || shown(classical) || shown(legacy) {
-		t.Error("under post-quantum off, the hybrid group does not say it is not allowed, or another option does")
+	if !shown(hybrid) || shown(classical) || shown(legacy) || refused() != "true,false,false" || b.Do(form+`.getAll('group').includes('x25519mlkem768')`) != false {
+		t.Errorf("under post-quantum off, the hybrid group is not the one refused and unsent (hybrid, X25519, TLS 1.2 disabled: %s)", refused())
 	}
 	b.Click(`input[name="pqc"][value="require"]`)
-	if shown(hybrid) || !shown(classical) || !shown(legacy) {
-		t.Error("under Require post-quantum, X25519 and TLS 1.2 do not say they are not allowed, or the hybrid group does")
+	if shown(hybrid) || !shown(classical) || !shown(legacy) || refused() != "false,true,true" {
+		t.Errorf("under Require post-quantum, X25519 and TLS 1.2 are not the ones refused (hybrid, X25519, TLS 1.2 disabled: %s)", refused())
+	}
+	if sent := b.Do(form + `.getAll('group').join() + ' ' + ` + form + `.get('tls')`); sent != "x25519mlkem768 1.3" || shown(".suites fieldset") {
+		t.Errorf("under Require post-quantum, the form sends the groups and TLS version %v, want x25519mlkem768 1.3, with no suites shown", sent)
+	}
+	b.Click(`input[name="pqc"][value="prefer"]`)
+	if refused() != "false,false,false" || b.Do(`document.querySelector('input[value="x25519"]').checked`) != true {
+		t.Errorf("back under Prefer post-quantum, an option stays refused (%s), or X25519 lost its tick", refused())
+	}
+	// A refused selection does not stop a submission, and the page that
+	// answers it refuses the same options.
+	b.Click(`input[name="restrict"]`)
+	b.Click(`input[name="pqc"][value="require"]`)
+	b.Click(`button[name="preview"]`)
+	problems := `[...document.querySelectorAll('.problem')].map((p) => p.textContent).join('').trim()`
+	b.Wait("the preview of Require post-quantum", `!!document.querySelector('#preview') || !!`+problems, 5*time.Second)
+	if problem := b.Do(problems); problem != "" || refused() != "false,true,true" {
+		t.Errorf("previewing Require post-quantum: problem %q, hybrid, X25519, TLS 1.2 disabled %s, want no problem and false,true,true", problem, refused())
 	}
 
 	// The fingerprint's Copy button copies the whole value and says so, or

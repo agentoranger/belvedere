@@ -102,7 +102,7 @@ func TestWebServerPage(t *testing.T) {
 	w := f.request("GET", "/admin/web", session, nil)
 	body := w.Body.String()
 	for _, want := range []string{
-		`name="tls" value="1.3" checked`, `name="group" value="x25519mlkem768" checked`, `name="group" value="secp521r1">`,
+		`name="tls" value="1.3" checked`, `name="group" value="x25519mlkem768" checked`, `name="group" value="secp521r1" data-off=`,
 		`name="compress" value="zstd" checked`, `<dt>Current</dt><dd><code>visitor.example.com</code></dd>`, "Status is not available yet",
 	} {
 		if !strings.Contains(body, want) {
@@ -916,9 +916,10 @@ func TestWebServerPolicyChoices(t *testing.T) {
 
 	body := f.request("GET", "/admin/web", session, nil).Body.String()
 	for _, want := range []string{
-		`name="pqc" value="prefer" checked`, `name="group" value="secp256r1mlkem768" disabled> P-256 with ML-KEM-768 <small>Unsupported by the installed web server.</small>`,
-		`name="group" value="x25519mlkem768" checked> X25519 with ML-KEM-768 (recommended) <small><span class="refused pqc-off">`,
-		`name="group" value="x25519" checked> X25519 <small><span class="refused pqc-require">Not allowed while post-quantum is required.</span><span class="refused fips">`,
+		`name="pqc" value="prefer" checked`, `name="group" value="secp256r1mlkem768" disabled> NIST P-256 with ML-KEM-768 <small>Unsupported by the installed web server.</small>`,
+		`name="group" value="x25519mlkem768" checked data-off="[name=pqc][value=off]"> X25519 with ML-KEM-768 (recommended) <small><span class="pqc-off">Unsupported by the post-quantum configuration.</span>`,
+		`name="group" value="x25519" checked data-off="[name=pqc][value=require]"> X25519 (Curve25519) <small><span class="pqc-require">Unsupported by the post-quantum configuration.</span><span class="refused fips">`,
+		`name="tls" value="1.2" data-off="[name=pqc][value=require]"> TLS 1.3 and TLS 1.2 <small><span class="pqc-require">Unsupported by the post-quantum configuration.</span></small>`,
 		`name="fips" value="required" disabled>`, "Unavailable: Caddy has no validated FIPS module.", "<dt>FIPS 140-3 support</dt><dd>Unavailable</dd>",
 		"<h2>Active Configuration</h2>", `<dt>Key exchange</dt><dd class="lines"><code>X25519MLKEM768</code><code>x25519</code>`,
 		"<dt>Web server</dt><dd>Caddy v2.11.9</dd>", "<dt>Go version</dt><dd>go1.27.4</dd>",
@@ -946,7 +947,7 @@ func TestWebServerPolicyChoices(t *testing.T) {
 	for want, form := range map[string]url.Values{
 		"Require post-quantum allows hybrid groups only":                          with(url.Values{"pqc": {"require"}}),
 		"Post-quantum key exchange is off, but a hybrid group is selected":        with(url.Values{"pqc": {"off"}}),
-		"does not support the key exchange group P-256 with ML-KEM-768":           with(url.Values{"group": {"secp256r1mlkem768", "x25519"}}),
+		"does not support the key exchange group NIST P-256 with ML-KEM-768":      with(url.Values{"group": {"secp256r1mlkem768", "x25519"}}),
 		"FIPS mode is unavailable: Caddy has no validated FIPS module":            with(url.Values{"fips": {"required"}}),
 		"does not support the cipher suite TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256": with(url.Values{"tls": {"1.2"}, "suite": {"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"}}),
 		"Unknown post-quantum mode":                                               with(url.Values{"pqc": {"maybe"}}),

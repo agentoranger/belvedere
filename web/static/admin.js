@@ -15,7 +15,6 @@ document.documentElement.classList.add('scripted');
 document.cookie = `zone=${Intl.DateTimeFormat().resolvedOptions().timeZone};path=/admin;secure`;
 
 const live = () => document.querySelectorAll('[data-live][id]');
-const dialog = () => document.querySelector('dialog');
 const read = async (answer) => new DOMParser().parseFromString(await answer.text(), 'text/html');
 // A page of this release names this script. Any other answer (the web server's
 // error, a page of the next release) is for the browser to load.
@@ -29,8 +28,18 @@ const unsent = (but) =>
   [...document.forms].some((form) => form !== but && touched.has(form) && 'guard' in form.dataset);
 addEventListener('beforeunload', (event) => unsent() && event.preventDefault());
 document.addEventListener('input', (event) => event.target.form && touched.add(event.target.form));
+// A data-now form's answer is a new page, whose refusals follow() applies.
 document.addEventListener('change', ({ target }) =>
-  target.form?.hasAttribute('data-now') && target.form.requestSubmit());
+  target.form?.hasAttribute('data-now') ? target.form.requestSubmit() : refuse());
+
+// A choice marked data-off="selector" is disabled, and so not sent, while a
+// field of its form matching the selector is checked: the server would refuse
+// it. A refused radio button that was selected selects the first of its group,
+// as a click on it would.
+const refuse = () => document.querySelectorAll('[data-off]').forEach((input) => {
+  input.disabled = Boolean(input.form.querySelector(`${input.dataset.off}:checked`));
+  if (input.matches('[type=radio]:checked:disabled')) input.form.elements[input.name][0].click();
+});
 
 // renew updates an element to the server's version, leaving what matches, so
 // scroll, focus and typed input survive. Matching children at both ends stay;
@@ -39,15 +48,13 @@ document.addEventListener('change', ({ target }) =>
 function renew(old, now) {
   if (!now) return old.remove();
   if (old.isEqualNode(now)) return;
-  const another = old.nodeType !== 1 || old.nodeName !== now.nodeName || touched.has(old);
-  if (another) return old.replaceWith(now);
+  if (!old.tagName || old.tagName !== now.tagName || touched.has(old)) return old.replaceWith(now);
   for (const key of old.getAttributeNames()) if (!now.hasAttribute(key)) old.removeAttribute(key);
-  for (const { name, value } of now.attributes) {
-    if (old.getAttribute(name) !== value) old.setAttribute(name, value);
-  }
+  // An attribute set again, even to its value, can reload what it names.
+  const changed = [...now.attributes].filter(({ name, value }) => old.getAttribute(name) !== value);
+  for (const { name, value } of changed) old.setAttribute(name, value);
   if ('tail' in old.dataset) return grow(old, now.textContent);
-  const was = [...old.childNodes];
-  const is = [...now.childNodes];
+  const [was, is] = [[...old.childNodes], [...now.childNodes]];
   const most = Math.min(was.length, is.length);
   let [first, tail] = [0, 0];
   while (first < most && was[first].isEqualNode(is[first])) first++;
@@ -87,7 +94,9 @@ function show(fresh) {
 // the response is removed; with none left, the whole page is renewed.
 let due;
 
+// follow runs whenever the page is in place: loaded, shown or polled.
 function follow() {
+  refuse();
   clearTimeout(due);
   const waits = [...live()].map((element) => Number(element.dataset.live) || 30);
   due = waits.length && setTimeout(look, Math.min(...waits) * 1000);
@@ -95,7 +104,7 @@ function follow() {
 
 async function look(mine = due) {
   // Nobody reads a hidden page, and nothing changes while a dialog is open.
-  if (document.hidden || dialog()?.open) return follow();
+  if (document.hidden || document.querySelector('dialog')?.open) return follow();
   const fresh10s = { cache: 'no-store', signal: AbortSignal.timeout(10_000) };
   const response = await fetch(location.href, fresh10s).catch(() => null);
   const fresh = response && (await read(response).catch(() => null));
@@ -142,7 +151,7 @@ document.addEventListener('click', async (event) => {
   const button = event.target.closest?.('[data-confirm], [data-copy]');
   if (button?.dataset.confirm && button.form.checkValidity()) {
     event.preventDefault();
-    const asks = dialog();
+    const asks = document.querySelector('dialog');
     asks.querySelector('p').textContent = button.dataset.confirm;
     asks.querySelector('.danger').textContent = button.textContent.trim();
     asks.returnValue = '';
@@ -152,10 +161,9 @@ document.addEventListener('click', async (event) => {
   const from = document.getElementById(button?.dataset.copy);
   if (!from) return;
   // Where the browser does not allow copying, the text is still there to select.
-  const text = from.value ?? from.textContent;
-  const failed = await navigator.clipboard.writeText(text).catch(() => true);
+  const copied = navigator.clipboard.writeText(from.value ?? from.textContent);
   const label = button.querySelector('span');
   const was = (label.dataset.was ??= label.textContent);
-  label.textContent = failed ? 'Not copied' : 'Copied';
+  label.textContent = await copied.then(() => 'Copied', () => 'Not copied');
   setTimeout(() => (label.textContent = was), 2_000);
 });

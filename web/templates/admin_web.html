@@ -65,7 +65,7 @@
   <fieldset>
     <legend>Versions</legend>
     <label class="choice"><input type="radio" name="tls" value="1.3"{{if not .Web.TLS12}} checked{{end}}> TLS 1.3 only (recommended)</label>
-    <label class="choice"><input type="radio" name="tls" value="1.2"{{if .Web.TLS12}} checked{{end}}> TLS 1.3 and TLS 1.2 <small>For legacy clients.<span class="refused pqc-require">Not allowed while post-quantum is required.</span></small></label>
+    <label class="choice"><input type="radio" name="tls" value="1.2"{{if .Web.TLS12}} checked{{end}}{{template "refused-by" "require"}}> TLS 1.3 and TLS 1.2 <small>{{template "pqc" "require"}}</small></label>
   </fieldset>
   <fieldset>
     <legend>FIPS 140-3 Mode</legend>
@@ -123,13 +123,16 @@
 {{end}}
 {{/* A choice the installed web server lacks says so in place of its note; one
 the selected policy refuses says why while that policy is selected. */}}
-{{define "group"}}<label class="choice"><input type="checkbox" name="group" value="{{.Value}}"{{if .On}} checked{{end}}{{if .Off}} disabled{{end}}> {{.Label}}{{if eq .Value "x25519mlkem768"}} (recommended){{end}} <small>
-    {{- if .Off}}{{template "unsupported"}}{{else}}{{.Note}}
-    {{- if hybrid .Value}}<span class="refused pqc-off">Not allowed while post-quantum is off.</span>
-    {{- else}}<span class="refused pqc-require">Not allowed while post-quantum is required.</span>{{end}}
+{{define "group"}}{{$mode := "require"}}{{if hybrid .Value}}{{$mode = "off"}}{{end -}}
+    <label class="choice"><input type="checkbox" name="group" value="{{.Value}}"{{if .On}} checked{{end}}{{if .Off}} disabled{{else}}{{template "refused-by" $mode}}{{end}}> {{.Label}}{{if eq .Value "x25519mlkem768"}} (recommended){{end}} <small>
+    {{- if .Off}}{{template "unsupported"}}{{else}}{{.Note}}{{template "pqc" $mode}}
     {{- if not (fips .Value)}}{{template "not-fips"}}{{end}}{{end}}</small></label>
     {{end}}
 {{define "unsupported"}}Unsupported by the installed web server.{{end}}
+{{/* The post-quantum mode that refuses a choice disables it, by the script, and
+says so while selected. */}}
+{{define "refused-by"}} data-off="[name=pqc][value={{.}}]"{{end}}
+{{define "pqc"}}<span class="pqc-{{.}}">Unsupported by the post-quantum configuration.</span>{{end}}
 {{define "not-fips"}}<span class="refused fips">Not allowed in FIPS 140-3 mode.</span>{{end}}
 {{define "effective"}}
   <dt>Listening ports</dt><dd>{{range $i, $p := .Ports}}{{if $i}}, {{end}}{{$p}}{{end}}</dd>
