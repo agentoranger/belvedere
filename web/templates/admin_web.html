@@ -86,7 +86,7 @@
     {{range .Groups}}{{if hybrid .Value}}{{template "group" .}}{{end}}{{end}}
   </fieldset>
   <fieldset>
-    <legend>Classical</legend>
+    <legend>Classic</legend>
     {{range .Groups}}{{if not (hybrid .Value)}}{{template "group" .}}{{end}}{{end}}
   </fieldset>
   </section>
