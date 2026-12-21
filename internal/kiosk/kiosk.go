@@ -337,7 +337,7 @@ func (h *Handler) checkIn(w http.ResponseWriter, r *http.Request, d device) {
 	switch {
 	case errors.Is(err, store.ErrUnanswered):
 		// The entry has no answer or is gone: the kiosk asks the guest.
-		web.JSON(w, http.StatusUnprocessableEntity, failure{Error: errInvalid, Field: "us_person", Message: "an answer is needed"})
+		web.JSON(w, http.StatusUnprocessableEntity, failure{Error: errInvalid, Field: "us_person", Message: "is required"})
 		return
 	case errors.Is(err, store.ErrStaleNDA):
 		// The kiosk loads the current NDA text into the page.

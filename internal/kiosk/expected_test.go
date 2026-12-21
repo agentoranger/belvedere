@@ -220,8 +220,10 @@ func TestExpectedGuestWithHostAnswerSkipsUSPersonQuestion(t *testing.T) {
 	}
 	unanswered := func(why string, w *httptest.ResponseRecorder) {
 		t.Helper()
-		if got := reason(t, w); w.Code != http.StatusUnprocessableEntity || got.Error != "invalid" || got.Field != "us_person" {
-			t.Errorf("check-in with no US person answer, %s: status %d, body %s, want 422 with the error \"invalid\" for the field us_person", why, w.Code, w.Body)
+		// The kiosk writes the field's name before the message, as for a
+		// form the guest left incomplete.
+		if got := reason(t, w); w.Code != http.StatusUnprocessableEntity || got.Error != "invalid" || got.Field != "us_person" || got.Message != "is required" {
+			t.Errorf("check-in with no US person answer, %s: status %d, body %s, want 422 with the error \"invalid\" and the message \"is required\" for the field us_person", why, w.Code, w.Body)
 		}
 	}
 	// No answer from the guest and none in the entry: the guest is asked.
