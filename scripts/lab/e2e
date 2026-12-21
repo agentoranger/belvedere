@@ -725,9 +725,12 @@ story_bare() {
   in_kiosk 'test -f /var/lib/visitor-update/repo.git/HEAD' || fail 'the update run did not make the damaged copy of the repository again'
   [ "$(in_kiosk 'pidof caddy')" != "$was" ] ||
     fail 'the update run did not restart Caddy, whose program an earlier upgrade had replaced'
+  # Root's per-minute job may be restarting Caddy at this moment, when
+  # pidof names no process or two, so the check is given ten seconds.
   # shellcheck disable=SC2016
-  in_kiosk 'test "$(readlink "/proc/$(pidof caddy)/exe")" = /usr/sbin/caddy' ||
-    fail 'Caddy does not run the program on disk after the update run'
+  in_kiosk 'for _ in 1 2 3 4 5 6 7 8 9 10; do
+      p=$(pidof caddy) && [ "$(readlink "/proc/$p/exe")" = /usr/sbin/caddy ] && exit 0; sleep 1
+    done; exit 1' || fail 'Caddy does not run the program on disk after the update run'
   in_kiosk 'curl --fail --silent --insecure --max-time 5 https://127.0.0.1/healthz' | grep -q '"alerts":\["default_password"\]' ||
     fail "the bare kiosk's health check does not report exactly the alert default_password"
   lab_ssh "$builder" "curl --fail --silent --insecure --max-time 5 https://$kiosk/admin/login" | grep -q 'action="/admin/login"' ||
