@@ -791,8 +791,8 @@ func TestCertificateNoticeAndPageNameTheSameDay(t *testing.T) {
 		t.Errorf("importing a certificate that expires soon: status %d, body %s; want 200 and %q", w.Code, w.Body, want)
 	}
 	f.rootAnswers("", &certs.Bundle{Leaf: soon, Chain: []*x509.Certificate{authority}, Key: key})
-	if page := f.request("GET", certificatePath, session, nil).Body.String(); !strings.Contains(page, "<dt>Validity Period</dt><dd>Until "+day+" &middot;") {
-		t.Errorf("the page of the certificate that the notice said expires on %s does not show that day as the end of its validity period: %s", day, page)
+	if page := f.request("GET", certificatePath, session, nil).Body.String(); !strings.Contains(page, "<dt>Validity Period</dt><dd>Until "+day+` &middot; <span class="due">`) {
+		t.Errorf("the page of the certificate that the notice said expires on %s does not show that day as the end of its validity period, marked as due: %s", day, page)
 	}
 
 	later := issued(time.Date(2026, 12, 11, 3, 0, 0, 0, time.UTC), f.now.AddDate(1, 0, 0))
