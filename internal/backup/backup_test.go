@@ -747,6 +747,19 @@ func TestDue(t *testing.T) {
 	if !f.Due(third) {
 		t.Error("no backup is due at the scheduled time after a manual backup one minute earlier")
 	}
+
+	// A result stored under a clock that ran ahead does not stop the
+	// schedule for as long as it did, whether a success or a failure.
+	ahead := third.AddDate(1, 0, 0)
+	for _, fail := range []error{nil, errors.New("exit status 255")} {
+		f.fail = fail
+		if err := f.Run(t.Context(), ahead); (err == nil) != (fail == nil) {
+			t.Fatalf("Run: error %v, want %v", err, fail)
+		}
+		if !f.Due(third) {
+			t.Errorf("no backup is due while the last result (error %v) is dated a year ahead", fail)
+		}
+	}
 }
 
 // One backup runs at a time.

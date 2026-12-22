@@ -488,9 +488,11 @@ func (s *Service) Due(now time.Time) bool {
 		slot = slot.AddDate(0, 0, -1)
 	}
 	// Only a failure delays the next run; a manual success just before the
-	// scheduled time does not.
-	waiting := !s.last.OK && !s.last.At.IsZero() && now.Sub(s.last.At) < retryAfter
-	return s.last.Succeeded.Before(slot) && !waiting
+	// scheduled time does not. A time well ahead of now was stored
+	// under a wrong clock and holds up nothing.
+	ahead := now.Add(retryAfter)
+	waiting := !s.last.OK && s.last.At.After(now.Add(-retryAfter)) && !s.last.At.After(ahead)
+	return (s.last.Succeeded.Before(slot) || s.last.Succeeded.After(ahead)) && !waiting
 }
 
 // Run performs every backup, scheduled or manual: a snapshot named for the
