@@ -1,6 +1,6 @@
 #!/bin/sh
 # Tests the whole deployment in fresh Alpine containers, then destroys
-# them. Takes about six and a half minutes.
+# them. Takes about eight and a half minutes.
 #
 #   scripts/lab/e2e [--keep]
 #

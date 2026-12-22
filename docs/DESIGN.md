@@ -749,7 +749,7 @@ The harness uses API access to a lab Proxmox host to create, test and destroy co
 | `scripts/lab/check` | The whole quality gate (`scripts/check.sh`), in the Debian builder with the Go release that `go.mod` names. About a minute |
 | `scripts/lab/mutate` | Plants faults one at a time and lists those no test notices; with `-since COMMIT`, only in the lines changed since that commit. Not part of the check |
 | `scripts/lab/bench` | Compares the benchmarks of the store, or of another package (`-pkg`), with HEAD (or `-base REV`), as "Performance requirements" describes. Keeps no baseline. Not part of the check |
-| `scripts/lab/e2e` | The end-to-end run, in fresh Alpine containers. About 6.5 minutes |
+| `scripts/lab/e2e` | The end-to-end run, in fresh Alpine containers. About 8.5 minutes |
 | `scripts/lab/show` | Keeps one kiosk running the working tree's build, updated by its own update run, and prints its address; `--new` replaces it |
 | `scripts/lab/reap` | Destroys harness containers older than 24 hours, or all of them with `--all` |
 
