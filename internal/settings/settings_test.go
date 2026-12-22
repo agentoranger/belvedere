@@ -706,3 +706,19 @@ func TestLookRulesAreKeptWithSettings(t *testing.T) {
 		t.Error("after another theme was saved, the settings still hold the rules of the theme before it")
 	}
 }
+
+// A browser that disconnects after its upload leaves the page and the
+// library agreeing: the upload has replaced the file by then.
+func TestDisconnectedBrowserLeavesSettingsCurrent(t *testing.T) {
+	t.Parallel()
+	live, _ := load(t)
+	ctx, disconnect := context.WithCancel(t.Context())
+	disconnect()
+	const logo = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>`
+	if err := live.PutMedia(ctx, media.Logo, strings.NewReader(logo)); err != nil {
+		t.Fatal(err)
+	}
+	if live.Get().Media.Logo.URL() == "" {
+		t.Error("the logo in use after an upload whose browser disconnected: none, want the uploaded one")
+	}
+}

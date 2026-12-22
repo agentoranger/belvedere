@@ -29,10 +29,14 @@ const (
 	maxHeading   = 80
 )
 
-func (l *Live) change(ctx context.Context, write func() error) error {
+// change makes a write and reads the settings again. A browser that
+// disconnects in between stops neither: what is stored would differ from
+// what is in use until the next change.
+func (l *Live) change(ctx context.Context, write func(context.Context) error) error {
+	ctx = context.WithoutCancel(ctx)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if err := write(); err != nil {
+	if err := write(ctx); err != nil {
 		return err
 	}
 	return l.reload(ctx)
@@ -118,7 +122,7 @@ func (l *Live) SaveSite(ctx context.Context, code, name, zone, desk string) erro
 		}
 		desk = address
 	}
-	return l.change(ctx, func() error {
+	return l.change(ctx, func(ctx context.Context) error {
 		// Counted under the lock, so of two concurrent saves the later
 		// counts the earlier's site.
 		if _, known := l.Get().Site(code); !known && len(l.Get().Sites) >= MaxSites {
@@ -136,14 +140,14 @@ func (l *Live) RemoveSite(ctx context.Context, code string, now time.Time) error
 	// while a site exists, so it holds whether or not the removal succeeds;
 	// its reload keeps a later save from writing an older list.
 	if c := l.Get(); len(c.Sites) > 0 && !c.ever(everSites) {
-		err := l.change(ctx, func() error {
+		err := l.change(ctx, func(ctx context.Context) error {
 			return l.store.PutSettings(ctx, map[string]string{keySeeded: l.Get().everSet(everSites)})
 		})
 		if err != nil {
 			return err
 		}
 	}
-	return l.change(ctx, func() error {
+	return l.change(ctx, func(ctx context.Context) error {
 		err := l.store.RemoveSite(ctx, code, now)
 		if errors.Is(err, store.ErrInUse) {
 			return web.Problem("Failed to remove site " + code + ": it has a registered kiosk. Revoke the kiosk on the Kiosks page first.")
@@ -173,7 +177,7 @@ func (l *Live) SaveGeneral(ctx context.Context, organization, address, retention
 			return err
 		}
 	}
-	return l.change(ctx, func() error {
+	return l.change(ctx, func(ctx context.Context) error {
 		// A value set here joins the seeded list in the same write: a
 		// retention period set and then cleared must not come back from
 		// the settings file, as the purge that follows cannot be undone.
@@ -192,7 +196,7 @@ func (l *Live) SaveGeneral(ctx context.Context, organization, address, retention
 
 // DismissSetup stores that an Administrator dismissed the setup checklist.
 func (l *Live) DismissSetup(ctx context.Context) error {
-	return l.change(ctx, func() error {
+	return l.change(ctx, func(ctx context.Context) error {
 		return l.store.PutSettings(ctx, map[string]string{keySetupDone: "1"})
 	})
 }
@@ -203,7 +207,7 @@ func (l *Live) SaveTheme(ctx context.Context, theme web.Theme) error {
 	if err := theme.Valid(); err != nil {
 		return web.Problem("Failed to save the theme: " + strings.ReplaceAll(err.Error(), "\n", "; ") + ".")
 	}
-	return l.change(ctx, func() error {
+	return l.change(ctx, func(ctx context.Context) error {
 		return l.store.PutSettings(ctx, map[string]string{keyTheme: theme.Stored(l.Get().Mode)})
 	})
 }
@@ -213,7 +217,7 @@ func (l *Live) SaveMode(ctx context.Context, mode string) error {
 	if err := web.ValidMode(mode); err != nil {
 		return web.Problem(err.Error() + ".")
 	}
-	return l.change(ctx, func() error {
+	return l.change(ctx, func(ctx context.Context) error {
 		return l.store.PutSettings(ctx, map[string]string{keyTheme: l.Get().Theme.Stored(mode)})
 	})
 }
@@ -235,7 +239,7 @@ func (l *Live) saveLine(ctx context.Context, key, name, text string, most int) e
 	if err != nil {
 		return err
 	}
-	return l.change(ctx, func() error {
+	return l.change(ctx, func(ctx context.Context) error {
 		return l.store.PutSettings(ctx, map[string]string{key: text})
 	})
 }
@@ -247,7 +251,7 @@ func (l *Live) PutMedia(ctx context.Context, slot string, upload io.Reader) erro
 	if _, err := l.media.Put(slot, upload); err != nil {
 		return err
 	}
-	return l.change(ctx, func() error {
+	return l.change(ctx, func(ctx context.Context) error {
 		if slot != media.Background {
 			return nil
 		}
@@ -273,14 +277,14 @@ func (l *Live) SaveBackground(ctx context.Context, mode, color string) error {
 	default:
 		return web.Problem("Invalid background. Select None, Solid color, or the uploaded image or video.")
 	}
-	return l.change(ctx, func() error {
+	return l.change(ctx, func(ctx context.Context) error {
 		return l.store.PutSettings(ctx, change)
 	})
 }
 
 // RemoveMedia deletes the file in a logo slot or the background slot.
 func (l *Live) RemoveMedia(ctx context.Context, slot string) error {
-	return l.change(ctx, func() error {
+	return l.change(ctx, func(ctx context.Context) error {
 		return l.media.Remove(slot)
 	})
 }

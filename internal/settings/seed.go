@@ -36,7 +36,7 @@ func (c *Current) everSet(names ...string) string {
 func (l *Live) Seed(ctx context.Context, getenv func(string) string) (took []string, errs []error) {
 	c := l.Get()
 	if raw := strings.TrimSpace(getenv("VISITOR_SITES")); raw != "" && len(c.Sites) == 0 && !c.ever(everSites) {
-		for _, part := range strings.Split(raw, ",") {
+		for part := range strings.SplitSeq(raw, ",") {
 			code, zone, _ := strings.Cut(strings.TrimSpace(part), "=")
 			if err := l.SaveSite(ctx, code, "", zone, ""); err != nil {
 				errs = append(errs, fmt.Errorf("VISITOR_SITES: %q: %w", part, err))
@@ -81,7 +81,7 @@ func (l *Live) Seed(ctx context.Context, getenv func(string) string) (took []str
 		change[keySeeded] = seeded
 	}
 	if len(change) > 0 {
-		err := l.change(ctx, func() error {
+		err := l.change(ctx, func(ctx context.Context) error {
 			return l.store.PutSettings(ctx, change)
 		})
 		if err != nil {
