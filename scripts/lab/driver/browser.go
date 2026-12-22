@@ -409,10 +409,12 @@ func (b *browser) signInAsHost() {
 	b.post("/admin/login", url.Values{"name": {adHost}, "password": {state("directory-password")}}).returned("sign-in as the directory Host", http.StatusSeeOther)
 }
 
-// today returns today's date as the Expected page offers it for a new
-// entry.
+// today returns today's date at the user's first site: the date the
+// Expected page proposes for a new entry. The field's earliest date is the
+// earliest today of all sites, which is yesterday at a site further east
+// in the hours after its midnight.
 func (b *browser) today() string {
-	return find(b.get("/admin/expected").body, `name="day" required min="(\d{4}-\d{2}-\d{2})"`, "today's date in the day field of the Expected page")[1]
+	return find(b.get("/admin/expected").body, `name="day" required min="[^"]*" max="[^"]*" value="(\d{4}-\d{2}-\d{2})"`, "today's date in the day field of the Expected page")[1]
 }
 
 func visitID() string {
