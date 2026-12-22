@@ -2,6 +2,30 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## v0.27.0 (2026-12-21)
+
+**A stored password goes only to the server it was entered for, and fixes from a review of the whole code keep notifications, undone changes and scheduled backups from being lost.** The update adds no migration.
+
+### Changed
+
+- **Authentication, Notifications and Backups:** A new hostname for Active Directory, its secondary server or SMTP, or a new SMB server, requires the password to be entered again. A new hostname saved without it while Active Directory is off, or while SMTP is not the delivery method, deletes the stored password. A changed port, encryption or CA certificate keeps it.
+- **Updates:** The root job saves that it starts an update run before it starts it. While its state cannot be saved, on a full disk for example, no update run starts and the page says why. It used to start the same run again every minute.
+- **Authentication:** A sync that read a directory and could not save its accounts or host suggestions says so, instead of blaming the directory.
+
+### Fixed
+
+- **Notifications and visitor log:** When Microsoft rejects the app registration itself, email and Teams notifications wait and their alerts are raised. Each one used to be skipped as if its recipient had been rejected. The notice points to the Microsoft 365 page.
+- **Microsoft 365:** A call that was waiting for its token while another Graph endpoint was saved no longer sends that token to the new endpoint.
+- **Web Server:** An undo that cannot restore a file is tried again every minute until every file is restored, and Caddy is not restarted with files of both configurations. A change that was kept just before the root job was stopped is taken as the one in force.
+- **Web Server:** Requiring FIPS mode is applied and verified also when it changes nothing else in the configuration.
+- **Web Server:** The verification that a resumed session keeps to the TLS settings now resumes one.
+- **TLS Certificate:** Turning Let's Encrypt off clears its earlier failures, which used to keep the alert raised. A setup that was cut short is completed by the next run, and an upload that could not be requested leaves no certificate behind for a later request.
+- **TLS Certificate:** The DNS checks before a Let's Encrypt order no longer wait long for a DNS server that does not answer over TCP. A CAA record that names an ACME account no longer fails them: the CA decides.
+- **Backups:** A last result dated in the future, after the clock was corrected, no longer stops scheduled backups.
+- **Integrity:** Verify of a log that cannot be read to its end also reports that the recorded chain head was not found.
+- **Expected Guests and Visits:** The date field accepts every date that one of the user's sites accepts, also while the sites are on different days. A search by date covers the whole day where the clock skips midnight.
+- **Staff pages:** A page that polls after a form was submitted keeps updating. Settings and images saved by a browser that then disconnected are in use at once.
+
 ## v0.26.0 (2026-12-20)
 
 **Staff pages write every time in the reader's time zone, the Web Server and TLS Certificate pages are laid out anew, and every notice reads in the design guide's forms.** The update adds no migration.
