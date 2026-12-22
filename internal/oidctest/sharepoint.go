@@ -108,31 +108,23 @@ func (p *Provider) sharepoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	first, rest, _ := strings.Cut(r.PathValue("rest"), "/")
+	// A site is named by its id or by its URL: the host alone means its root
+	// site, and a path follows the host after a colon.
+	host, byPath := strings.CutSuffix(first, ":")
+	path := ""
+	if byPath {
+		path, rest = "/"+strings.Trim(rest, "/"), ""
+	}
+	byURL := byPath || rest == ""
 	var site *Site
-	if host, byPath := strings.CutSuffix(first, ":"); byPath || rest == "" {
-		// A site by its URL: the host alone means its root site, and a
-		// path follows the host after a colon.
-		path := ""
-		if byPath {
-			path, rest = "/"+strings.Trim(rest, "/"), ""
-		} else {
-			host = first
+	for _, s := range p.Sites {
+		if (byURL && strings.EqualFold(s.Host, host) && strings.EqualFold(s.Path, path)) || (!byPath && s.ID() == first) {
+			site = s
 		}
-		for _, s := range p.Sites {
-			if (strings.EqualFold(s.Host, host) && strings.EqualFold(s.Path, path)) || (!byPath && s.ID() == first) {
-				site = s
-			}
-		}
-		if r.Method != http.MethodGet {
-			refuseGraph(w, http.StatusMethodNotAllowed, "invalidRequest", "A site is read.")
-			return
-		}
-	} else {
-		for _, s := range p.Sites {
-			if s.ID() == first {
-				site = s
-			}
-		}
+	}
+	if byURL && r.Method != http.MethodGet {
+		refuseGraph(w, http.StatusMethodNotAllowed, "invalidRequest", "A site is read.")
+		return
 	}
 	switch {
 	case site == nil:

@@ -304,18 +304,15 @@ func (s *Server) serve(conn net.Conn) {
 			if err != nil {
 				return
 			}
-			switch {
-			case refuseAll != "":
+			if refuseAll != "" {
 				say(refuseAll)
-			case mute:
+			} else {
 				s.mu.Lock()
 				s.messages = append(s.messages, Message{From: from, To: to, Data: data, Secure: secure, Account: account})
 				s.mu.Unlock()
-				return
-			default:
-				s.mu.Lock()
-				s.messages = append(s.messages, Message{From: from, To: to, Data: data, Secure: secure, Account: account})
-				s.mu.Unlock()
+				if mute {
+					return
+				}
 				say("250 2.0.0 Queued")
 			}
 			from, to = "", nil
