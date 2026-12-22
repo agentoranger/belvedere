@@ -1,4 +1,4 @@
-// Package acme is `visitor system acme`, which the root job starts detached
+// Package acme is `visitor acme`, which the root job starts detached
 // as the user visitor-acme to order a certificate from Let's Encrypt. It
 // checks what the method needs, then runs lego for DNS-01 (a DNS
 // provider), HTTP-01 (a file Caddy serves on port 80) or DNS-PERSIST-01 (a
@@ -14,7 +14,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -104,9 +103,6 @@ type Result struct {
 	// Terms is the subscriber agreement the CA names, when the run reached
 	// the CA.
 	Terms string `json:"terms,omitempty"`
-	// Issued marks a run after which lego holds a new or renewed
-	// certificate.
-	Issued bool `json:"issued,omitempty"`
 	// RetryAfter is when the CA said to try again, after a rate limit.
 	RetryAfter time.Time `json:"retry_after,omitzero"`
 }
@@ -225,7 +221,7 @@ func (j Job) run(ctx context.Context, t tools) Result {
 		if err != nil {
 			return "The CAA records of " + j.Name + " could not be read: " + err.Error()
 		}
-		if ok, why := dnsq.Permits(records, j.Issuer, "", j.choices().Challenge()); !ok {
+		if ok, why := dnsq.Permits(records, j.Issuer, j.choices().Challenge()); !ok {
 			return "The CAA records at " + at + " do not allow " + j.Issuer + " to issue: " + why
 		}
 		return ""
@@ -243,10 +239,7 @@ func (j Job) run(ctx context.Context, t tools) Result {
 		}
 		return ""
 	}}, check{map[string]string{ModeTest: "Test order", ModeOrder: "Order"}[j.Mode], func() string {
-		before := fingerprint(t.home, j)
 		out, err := t.lego(ctx, j, env)
-		after := fingerprint(t.home, j)
-		r.Issued = after != before && after != ""
 		if err == nil {
 			return ""
 		}
@@ -363,14 +356,6 @@ func readVariables(path string, allowed func(string) bool) ([]string, error) {
 	}
 	slices.Sort(values)
 	return values, nil
-}
-
-func fingerprint(home string, j Job) string {
-	text, err := os.ReadFile(filepath.Join(Folder(home, j.Mode), "certificates", CertName(j.Name, j.Key)+".crt"))
-	if err != nil {
-		return ""
-	}
-	return fmt.Sprintf("%x", sha256.Sum256(text))
 }
 
 // args holds no credential: those are in the environment, which only the

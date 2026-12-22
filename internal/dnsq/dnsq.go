@@ -55,8 +55,8 @@ const (
 	maxHops = 8
 	// attempts is one UDP query and two retries.
 	attempts = 3
-	// attemptTimeout bounds one UDP attempt, and the TCP exchange, unless
-	// the context leaves less.
+	// attemptTimeout bounds one UDP attempt, and the TCP exchange with its
+	// connect, unless the context leaves less.
 	attemptTimeout = 2 * time.Second
 )
 
@@ -79,12 +79,6 @@ type CAARecord struct {
 	Value string
 }
 
-// SOARecord holds the fields of an SOA record that the preflight reads.
-type SOARecord struct {
-	MName, RName    string
-	Serial, Minimum uint32
-}
-
 // Record is one resource record of a type the package reads. Name is its
 // owner in lower case without the final dot, and only the field for its
 // Type is set.
@@ -99,16 +93,14 @@ type Record struct {
 	// ACME challenge record is their concatenation.
 	TXT []string
 	CAA CAARecord
-	SOA SOARecord
 }
 
-// Answer is a parsed reply, with the records of its answer and authority
-// sections that the package reads.
+// Answer is a parsed reply, with the records of its answer section that
+// the package reads.
 type Answer struct {
 	RCode         int
 	Authoritative bool
 	Answers       []Record
-	Authority     []Record
 }
 
 type question struct {
@@ -129,7 +121,7 @@ func Query(ctx context.Context, server, name string, qtype uint16) (Answer, erro
 	// Read never fails: crypto/rand ends the program instead.
 	rand.Read(random[:])
 	q := question{id: binary.BigEndian.Uint16(random[:]), name: name, qtype: qtype}
-	query := buildQuery(q, true)
+	query := buildQuery(q)
 	answer, truncated, err := overUDP(ctx, server, q, query)
 	if err == nil && truncated {
 		answer, truncated, err = overTCP(ctx, server, q, query)
@@ -143,14 +135,12 @@ func Query(ctx context.Context, server, name string, qtype uint16) (Answer, erro
 	return answer, nil
 }
 
-// buildQuery adds an OPT record that advertises the UDP payload size
-// (EDNS0, RFC 6891).
-func buildQuery(q question, recurse bool) []byte {
+// buildQuery asks for recursion, and adds an OPT record that advertises the
+// UDP payload size (EDNS0, RFC 6891).
+func buildQuery(q question) []byte {
 	msg := make([]byte, headerLen, headerLen+len(q.name)+2+4+11)
 	binary.BigEndian.PutUint16(msg[0:], q.id)
-	if recurse {
-		msg[2] = 0x01
-	}
+	msg[2] = 0x01
 	binary.BigEndian.PutUint16(msg[4:], 1)
 	binary.BigEndian.PutUint16(msg[10:], 1)
 	for label := range strings.SplitSeq(q.name, ".") {
@@ -220,19 +210,14 @@ func overUDP(ctx context.Context, server string, q question, query []byte) (Answ
 // section 4.2.2). The connection is the query's own, so a reply that does
 // not match is an error.
 func overTCP(ctx context.Context, server string, q question, query []byte) (Answer, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, attemptTimeout)
+	defer cancel()
 	var dialer net.Dialer
 	conn, err := dialer.DialContext(ctx, "tcp", server)
 	if err != nil {
 		return Answer{}, false, err
 	}
 	defer conn.Close()
-	deadline, ok := ctx.Deadline()
-	if !ok {
-		deadline = time.Now().Add(attemptTimeout)
-	}
-	// The deadline is set before the cancellation hook, which may replace it
-	// at once.
-	_ = conn.SetDeadline(deadline)
 	defer context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })()
 	framed := binary.BigEndian.AppendUint16(nil, uint16(len(query)))
 	var size [2]byte
@@ -288,18 +273,14 @@ func parseReply(msg []byte, q question) (Answer, bool, error) {
 	if head[2]&0x02 != 0 {
 		return answer, true, nil
 	}
-	answers := int(binary.BigEndian.Uint16(head[6:]))
-	// The additional section is not read: the preflight needs nothing in it.
-	for i := range answers + int(binary.BigEndian.Uint16(head[8:])) {
+	// The other sections are not read: the preflight needs nothing in them.
+	for i := range int(binary.BigEndian.Uint16(head[6:])) {
 		record, known := r.record()
-		switch {
-		case r.err != nil:
+		if r.err != nil {
 			return Answer{}, false, fmt.Errorf("record %d of the reply: %w", i+1, r.err)
-		case !known:
-		case i < answers:
+		}
+		if known {
 			answer.Answers = append(answer.Answers, record)
-		default:
-			answer.Authority = append(answer.Authority, record)
 		}
 	}
 	return answer, false, nil
@@ -333,8 +314,6 @@ func (r *reader) bytes(n int) []byte {
 func (r *reader) u8() byte { return r.bytes(1)[0] }
 
 func (r *reader) u16() uint16 { return binary.BigEndian.Uint16(r.bytes(2)) }
-
-func (r *reader) u32() uint32 { return binary.BigEndian.Uint32(r.bytes(4)) }
 
 // name returns a possibly compressed name in lower case without the final
 // dot. A pointer must point before the run of labels it ends, so every
@@ -427,13 +406,6 @@ func (r *reader) record() (record Record, known bool) {
 		} else {
 			record.Address = address
 		}
-	case TypeSOA:
-		record.SOA.MName = data.name()
-		record.SOA.RName = data.name()
-		record.SOA.Serial = data.u32()
-		// Refresh, retry and expire are not read.
-		data.bytes(12)
-		record.SOA.Minimum = data.u32()
 	case TypeTXT:
 		for data.off < r.off && data.err == nil {
 			record.TXT = append(record.TXT, string(data.bytes(int(data.u8()))))
@@ -639,35 +611,6 @@ func Addresses(ctx context.Context, servers []string, name string) ([]netip.Addr
 	return addresses, nil
 }
 
-// SOA returns the SOA record and apex of the zone that holds name, asking
-// at name and then each parent until a reply has one in its answer or
-// authority section.
-func SOA(ctx context.Context, servers []string, name string) (SOARecord, string, error) {
-	name, err := canonical(name)
-	if err != nil {
-		return SOARecord{}, "", err
-	}
-	for at := name; at != ""; at = parent(at) {
-		answer, err := ask(ctx, servers, at, TypeSOA)
-		if err != nil {
-			return SOARecord{}, "", err
-		}
-		for _, record := range answer.Answers {
-			if record.Type == TypeSOA && record.Name == at {
-				return record.SOA, at, nil
-			}
-		}
-		// An authority SOA for a zone that cannot hold the name is not
-		// believed.
-		for _, record := range answer.Authority {
-			if record.Type == TypeSOA && (record.Name == at || strings.HasSuffix(at, "."+record.Name)) {
-				return record.SOA, record.Name, nil
-			}
-		}
-	}
-	return SOARecord{}, "", fmt.Errorf("no SOA record was found for %s or a parent", name)
-}
-
 // CAA returns the CAA records that apply to name (RFC 8659 section 3): the
 // first of name and its parents, below the root, that has any. at is that
 // name, or "" when none has any, which permits every CA.
@@ -695,10 +638,10 @@ func CAA(ctx context.Context, servers []string, name string) (records []CAARecor
 var knownTags = []string{"issue", "issuewild", "iodef", "contactemail", "contactphone"}
 
 // Permits reports whether CAA records let issuer (such as letsencrypt.org)
-// issue a non-wildcard certificate to the ACME account accountURI,
-// validated by method such as "dns-01" (RFC 8659, RFC 8657), and if not,
-// why in plain words.
-func Permits(records []CAARecord, issuer string, accountURI string, method string) (bool, string) {
+// issue a non-wildcard certificate validated by method such as "dns-01"
+// (RFC 8659, RFC 8657), and if not, why in plain words. A record that names
+// an ACME account is left to the CA, which alone knows the order's account.
+func Permits(records []CAARecord, issuer, method string) (bool, string) {
 	for _, record := range records {
 		if record.Flags&0x80 != 0 && !slices.Contains(knownTags, record.Tag) {
 			return false, fmt.Sprintf("CAA has the critical property %q, which the CA does not know, so no CA may issue", record.Tag)
@@ -724,7 +667,7 @@ func Permits(records []CAARecord, issuer string, accountURI string, method strin
 				others = append(others, domain)
 			}
 		default:
-			why := restrict(params, issuer, accountURI, method)
+			why := restrict(params, issuer, method)
 			if why == "" {
 				return true, ""
 			}
@@ -748,15 +691,7 @@ func Permits(records []CAARecord, issuer string, accountURI string, method strin
 
 // restrict returns why the parameters of the issuer's issue record rule
 // the request out, or "".
-func restrict(params map[string]string, issuer, accountURI, method string) string {
-	if want, ok := params["accounturi"]; ok {
-		if accountURI == "" {
-			return fmt.Sprintf("CAA allows %q only for the ACME account %s, and the account is not known yet, so this cannot be confirmed", issuer, want)
-		}
-		if want != accountURI {
-			return fmt.Sprintf("CAA allows %q only for the ACME account %s, not for %s", issuer, want, accountURI)
-		}
-	}
+func restrict(params map[string]string, issuer, method string) string {
 	if list, ok := params["validationmethods"]; ok && !slices.Contains(strings.Split(list, ","), method) {
 		return fmt.Sprintf("CAA allows %q only with the validation methods %s, not with %s", issuer, list, method)
 	}

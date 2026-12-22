@@ -130,7 +130,7 @@ func TestRunPassesEveryCheckAndOrders(t *testing.T) {
 	if want := []string{"Hostname", "Credentials", "Challenge name", "Name server", "CAA", "Certificate authority", "Test order"}; !slices.Equal(steps(r), want) {
 		t.Errorf("steps %v, want %v", steps(r), want)
 	}
-	if r.Problem != "" || !r.Issued || r.Terms != terms || r.Mode != ModeTest || r.Name != "kiosk.example.net" || r.Serial != 7 || !r.At.Equal(now) {
+	if r.Problem != "" || r.Terms != terms || r.Mode != ModeTest || r.Name != "kiosk.example.net" || r.Serial != 7 || !r.At.Equal(now) {
 		t.Errorf("result %+v", r)
 	}
 	// The name server is the provider's, with the DNS port, and it is asked
@@ -143,11 +143,6 @@ func TestRunPassesEveryCheckAndOrders(t *testing.T) {
 	}
 	if args := strings.Join(got.args, " "); !strings.Contains(args, "--dns dnsupdate --dns.resolvers 192.0.2.53:53 --renew-force") {
 		t.Errorf("lego's arguments %q", args)
-	}
-	// An order with a certificate that did not change issued nothing.
-	tl.lego = func(context.Context, Job, []string) (string, error) { return "", nil }
-	if r := job(t, ModeTest).run(context.Background(), tl); r.Problem != "" || r.Issued {
-		t.Errorf("a run that renewed nothing reports %+v", r)
 	}
 }
 
@@ -296,8 +291,8 @@ func TestRunReportsWhatLegoSaid(t *testing.T) {
 	if want := time.Date(2026, 12, 20, 10, 11, 12, 0, time.UTC); !r.RetryAfter.Equal(want) {
 		t.Errorf("retry after %v, want %v", r.RetryAfter, want)
 	}
-	if r.Issued || r.Record != "" {
-		t.Error("a failed run issued, or asks for a record")
+	if r.Record != "" {
+		t.Error("a failed run asks for a record")
 	}
 	// An error lego logged is its message, unquoted, with what could be a
 	// challenge value or a key masked and the names and words kept.

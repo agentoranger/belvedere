@@ -265,7 +265,6 @@ func TestQueryParsesEachRecordType(t *testing.T) {
 	t.Parallel()
 	f := &fake{zone: map[string]reply{
 		key("example.com", TypeNS):  {answer: []rr{ns("example.com", "ns1.example.net"), ns("example.com", "NS2.Example.Net")}},
-		key("example.com", TypeSOA): {answer: []rr{soa("example.com", "ns1.example.net", "hostmaster.example.com", 2026121901, 300)}},
 		key("example.com", TypeCAA): {answer: []rr{caa("example.com", 0, "ISSUE", "letsencrypt.org"), caa("example.com", 128, "iodef", "mailto:security@example.com")}},
 		key("example.com", TypeA):   {answer: []rr{address("example.com")}},
 		key("example.com", TypeAAAA): {answer: []rr{{name: "example.com", typ: TypeAAAA,
@@ -288,9 +287,6 @@ func TestQueryParsesEachRecordType(t *testing.T) {
 			{Name: "example.com", Type: TypeNS, Target: "ns1.example.net"},
 			{Name: "example.com", Type: TypeNS, Target: "ns2.example.net"},
 		}},
-		{"example.com", TypeSOA, []Record{{Name: "example.com", Type: TypeSOA, SOA: SOARecord{
-			MName: "ns1.example.net", RName: "hostmaster.example.com", Serial: 2026121901, Minimum: 300,
-		}}}},
 		{"example.com", TypeCAA, []Record{
 			{Name: "example.com", Type: TypeCAA, CAA: CAARecord{Tag: "issue", Value: "letsencrypt.org"}},
 			{Name: "example.com", Type: TypeCAA, CAA: CAARecord{Flags: 128, Tag: "iodef", Value: "mailto:security@example.com"}},
@@ -316,22 +312,20 @@ func TestQueryParsesEachRecordType(t *testing.T) {
 	}
 }
 
-func TestQueryReportsNXDOMAINWithTheAuthoritySection(t *testing.T) {
+func TestQueryReportsNXDOMAINAndSkipsTheAuthoritySection(t *testing.T) {
 	t.Parallel()
 	f := &fake{notAA: true, zone: map[string]reply{
 		key("missing.example.com", TypeTXT): {rcode: RCodeNXDomain, authority: []rr{soa("example.com", "ns1.example.net", "hostmaster.example.com", 7, 60)}},
 	}}
 	answer, err := Query(t.Context(), f.start(t), "missing.example.com", TypeTXT)
-	want := Answer{RCode: RCodeNXDomain, Authority: []Record{{Name: "example.com", Type: TypeSOA, SOA: SOARecord{
-		MName: "ns1.example.net", RName: "hostmaster.example.com", Serial: 7, Minimum: 60,
-	}}}}
+	want := Answer{RCode: RCodeNXDomain}
 	if err != nil || !reflect.DeepEqual(answer, want) {
 		t.Errorf("got %+v and %v, want %+v", answer, err, want)
 	}
 }
 
-// The query carries one question, the RD flag only when asked, and an OPT
-// record that advertises 1232 bytes.
+// The query carries one question, the RD flag, and an OPT record that
+// advertises 1232 bytes.
 func TestQueryIsBuiltAsRFC1035AndRFC6891Describe(t *testing.T) {
 	t.Parallel()
 	q := question{id: 0xBEEF, name: "a.example", qtype: TypeTXT}
@@ -340,12 +334,8 @@ func TestQueryIsBuiltAsRFC1035AndRFC6891Describe(t *testing.T) {
 		1, 'a', 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 0, 0, 16, 0, 1,
 		0, 0, 41, 0x04, 0xD0, 0, 0, 0, 0, 0, 0,
 	}
-	if got := buildQuery(q, true); !slices.Equal(got, want) {
-		t.Errorf("with recursion: got % x, want % x", got, want)
-	}
-	want[2] = 0
-	if got := buildQuery(q, false); !slices.Equal(got, want) {
-		t.Errorf("without recursion: got % x, want % x", got, want)
+	if got := buildQuery(q); !slices.Equal(got, want) {
+		t.Errorf("got % x, want % x", got, want)
 	}
 }
 
@@ -374,7 +364,8 @@ func TestTruncatedReplyFailsWhenTCPFails(t *testing.T) {
 	}{
 		{"truncated over TCP too", &fake{truncate: true, truncateTCP: true}, t.Context, "truncated too"},
 		{"nothing listens on TCP", &fake{truncate: true, noTCP: true}, t.Context, "refused"},
-		{"TCP is too slow", &fake{truncate: true, slowTCP: 5 * time.Second}, func() context.Context { return within(t, 300*time.Millisecond) }, "deadline exceeded"},
+		{"TCP is too slow for the attempt", &fake{truncate: true, slowTCP: 5 * time.Second}, t.Context, "deadline exceeded"},
+		{"TCP is too slow for the caller", &fake{truncate: true, slowTCP: 5 * time.Second}, func() context.Context { return within(t, 300*time.Millisecond) }, "deadline exceeded"},
 	}
 	for _, c := range cases {
 		_, err := Query(c.ctx(), c.f.start(t), "example.com", TypeTXT)
@@ -471,15 +462,14 @@ func TestQueryReportsWhatItCannotAsk(t *testing.T) {
 	}
 }
 
-// validReply returns a query's question and a reply to it with records in
-// both sections and a compressed owner name.
+// validReply returns a query's question and a reply to it with two
+// records and a compressed owner name.
 func validReply() (question, []byte) {
 	f := &fake{zone: map[string]reply{key("example.com", TypeCAA): {
-		answer:    []rr{caa("example.com", 0, "issue", "ca.example.net"), cname("www.example.com", "example.com")},
-		authority: []rr{soa("example.com", "ns.example.net", "admin.example.com", 1, 2)},
+		answer: []rr{caa("example.com", 0, "issue", "ca.example.net"), cname("www.example.com", "example.com")},
 	}}}
 	q := question{id: 0x1234, name: "example.com", qtype: TypeCAA}
-	return q, f.answer(buildQuery(q, true), false)
+	return q, f.answer(buildQuery(q), false)
 }
 
 func TestRepliesToOtherQueriesAreIgnored(t *testing.T) {
@@ -516,7 +506,6 @@ func TestMalformedRecordsAreErrors(t *testing.T) {
 		{"a CAA tag with punctuation", caa("", 0, "is-sue", "x"), "is not 1 to 15"},
 		{"a CAA tag that is too long", caa("", 0, strings.Repeat("t", 16), "x"), "is not 1 to 15"},
 		{"a CAA tag cut short", rr{typ: TypeCAA, data: []byte{0, 5, 'a'}}, errShort.Error()},
-		{"an SOA record cut short", rr{typ: TypeSOA, data: slices.Concat(wire("a"), wire("b"), []byte{0, 0, 0, 1})}, errShort.Error()},
 		{"a TXT string that runs past its data", rr{typ: TypeTXT, data: []byte{5, 'a'}}, errShort.Error()},
 		{"a CNAME record with bytes left over", rr{typ: TypeCNAME, data: append(wire("a.example"), 0)}, "longer than its fields"},
 		{"an A record of 16 bytes", rr{typ: TypeA, data: make([]byte, 16)}, "wrong length"},
@@ -532,7 +521,7 @@ func TestMalformedRecordsAreErrors(t *testing.T) {
 		c.record.name = "example.com"
 		f := &fake{zone: map[string]reply{key("example.com", c.record.typ): {answer: []rr{c.record}}}}
 		q := question{id: 1, name: "example.com", qtype: c.record.typ}
-		_, _, err := parseReply(f.answer(buildQuery(q, true), false), q)
+		_, _, err := parseReply(f.answer(buildQuery(q), false), q)
 		if err == nil || errors.Is(err, errMismatch) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: got %v, want an error that says %q", c.name, err, c.want)
 		}
@@ -545,7 +534,7 @@ func TestDamagedRepliesAreRefusedWithoutPanic(t *testing.T) {
 	t.Parallel()
 	q, valid := validReply()
 	answer, _, err := parseReply(valid, q)
-	if err != nil || len(answer.Answers) != 2 || len(answer.Authority) != 1 {
+	if err != nil || len(answer.Answers) != 2 {
 		t.Fatalf("the whole reply: got %+v and %v", answer, err)
 	}
 	for n := range len(valid) {
@@ -686,56 +675,19 @@ func TestHelpersRefuseWhatTheyCannotAsk(t *testing.T) {
 	ctx := t.Context()
 	_, err1 := CNAME(ctx, nil, "bad name")
 	_, err2 := TXT(ctx, nil, "bad name")
-	_, _, err3 := SOA(ctx, nil, "bad name")
-	_, _, err4 := CAA(ctx, nil, "bad name")
-	for i, err := range []error{err1, err2, err3, err4} {
+	_, _, err3 := CAA(ctx, nil, "bad name")
+	for i, err := range []error{err1, err2, err3} {
 		if err == nil || !strings.Contains(err.Error(), "not a valid name") {
 			t.Errorf("helper %d: got %v, want the name refused", i+1, err)
 		}
 	}
 	_, err1 = CNAME(ctx, nil, "example.com")
 	_, err2 = TXT(ctx, nil, "example.com")
-	_, _, err3 = SOA(ctx, nil, "example.com")
-	_, _, err4 = CAA(ctx, nil, "example.com")
-	for i, err := range []error{err1, err2, err3, err4} {
+	_, _, err3 = CAA(ctx, nil, "example.com")
+	for i, err := range []error{err1, err2, err3} {
 		if err == nil || err.Error() != "no DNS servers to ask" {
 			t.Errorf("helper %d without servers: got %v", i+1, err)
 		}
-	}
-}
-
-func TestSOAFindsTheZoneApex(t *testing.T) {
-	t.Parallel()
-	record := soa("example.com", "ns1.example.net", "hostmaster.example.com", 2026121901, 300)
-	want := SOARecord{MName: "ns1.example.net", RName: "hostmaster.example.com", Serial: 2026121901, Minimum: 300}
-	cases := []struct {
-		name string
-		zone map[string]reply
-	}{
-		{"from the authority section of the first reply", map[string]reply{
-			key("_acme-challenge.www.example.com", TypeSOA): {rcode: RCodeNXDomain, authority: []rr{record}},
-		}},
-		// The authority SOA of a zone that cannot hold the name is not
-		// believed, and a name without an authority section is passed by.
-		{"by walking up to the apex", map[string]reply{
-			key("www.example.com", TypeSOA): {authority: []rr{soa("example.org", "ns.example.org", "admin.example.org", 1, 1)}},
-			key("example.com", TypeSOA):     {answer: []rr{record}},
-		}},
-	}
-	for _, c := range cases {
-		f := &fake{zone: c.zone}
-		got, apex, err := SOA(t.Context(), []string{f.start(t)}, "_acme-challenge.www.example.com")
-		if got != want || apex != "example.com" || err != nil {
-			t.Errorf("%s: got %+v at %q and %v", c.name, got, apex, err)
-		}
-	}
-	f := &fake{}
-	if _, _, err := SOA(t.Context(), []string{f.start(t)}, "www.example.com"); err == nil || !strings.Contains(err.Error(), "no SOA record") {
-		t.Errorf("no SOA anywhere: got %v", err)
-	}
-	failing := &fake{zone: map[string]reply{key("www.example.com", TypeSOA): {rcode: 5}}}
-	if _, _, err := SOA(t.Context(), []string{failing.start(t)}, "www.example.com"); err == nil || !strings.Contains(err.Error(), "REFUSED") {
-		t.Errorf("a refusal: got %v", err)
 	}
 }
 
@@ -811,44 +763,38 @@ func TestCAAFindsNoneUpToTheTopLevelDomain(t *testing.T) {
 
 func TestPermitsEvaluatesCAAForTheIssuer(t *testing.T) {
 	t.Parallel()
-	const account = "https://acme.example.net/acct/1"
 	issue := func(value string) CAARecord { return CAARecord{Tag: "issue", Value: value} }
 	cases := []struct {
 		name    string
 		records []CAARecord
-		account string
 		why     string
 	}{
-		{"an empty set permits every CA", nil, account, ""},
-		{"a set without issue properties permits every CA", []CAARecord{{Tag: "iodef", Value: "mailto:security@example.com"}}, account, ""},
-		{"the issuer named permits", []CAARecord{issue("letsencrypt.org")}, account, ""},
-		{"the issuer matches without regard to case or spaces", []CAARecord{issue(" LetsEncrypt.ORG ")}, account, ""},
-		{"another issuer only forbids", []CAARecord{issue("sectigo.com")}, account, `CAA allows only "sectigo.com"`},
-		{"other issuers are listed once each", []CAARecord{issue("sectigo.com"), issue("digicert.com; x=y"), issue("sectigo.com"), issue("pki.example")}, account,
+		{"an empty set permits every CA", nil, ""},
+		{"a set without issue properties permits every CA", []CAARecord{{Tag: "iodef", Value: "mailto:security@example.com"}}, ""},
+		{"the issuer named permits", []CAARecord{issue("letsencrypt.org")}, ""},
+		{"the issuer matches without regard to case or spaces", []CAARecord{issue(" LetsEncrypt.ORG ")}, ""},
+		{"another issuer only forbids", []CAARecord{issue("sectigo.com")}, `CAA allows only "sectigo.com"`},
+		{"other issuers are listed once each", []CAARecord{issue("sectigo.com"), issue("digicert.com; x=y"), issue("sectigo.com"), issue("pki.example")},
 			`CAA allows only "sectigo.com", "digicert.com" and "pki.example"`},
-		{"issuewild does not count for a name that is not a wildcard", []CAARecord{{Tag: "issuewild", Value: "letsencrypt.org"}, issue("sectigo.com")}, account, `CAA allows only "sectigo.com"`},
-		{"an empty issuer forbids every CA", []CAARecord{issue(";")}, account, "CAA allows no CA to issue"},
-		{"a critical unknown property forbids", []CAARecord{issue("letsencrypt.org"), {Flags: 128, Tag: "tbs", Value: "x"}}, account,
+		{"issuewild does not count for a name that is not a wildcard", []CAARecord{{Tag: "issuewild", Value: "letsencrypt.org"}, issue("sectigo.com")}, `CAA allows only "sectigo.com"`},
+		{"an empty issuer forbids every CA", []CAARecord{issue(";")}, "CAA allows no CA to issue"},
+		{"a critical unknown property forbids", []CAARecord{issue("letsencrypt.org"), {Flags: 128, Tag: "tbs", Value: "x"}},
 			`CAA has the critical property "tbs", which the CA does not know, so no CA may issue`},
-		{"a critical known property permits", []CAARecord{{Flags: 128, Tag: "issue", Value: "letsencrypt.org"}}, account, ""},
-		{"an unknown property that is not critical is ignored", []CAARecord{{Tag: "tbs", Value: "x"}, issue("letsencrypt.org")}, account, ""},
-		{"the account named permits", []CAARecord{issue("letsencrypt.org; accounturi=" + account)}, account, ""},
-		{"another account forbids", []CAARecord{issue("letsencrypt.org; accounturi=https://acme.example.net/acct/2")}, account,
-			`CAA allows "letsencrypt.org" only for the ACME account https://acme.example.net/acct/2, not for ` + account},
-		{"an unknown account cannot be confirmed", []CAARecord{issue("letsencrypt.org; accounturi=" + account)}, "",
-			`CAA allows "letsencrypt.org" only for the ACME account ` + account + `, and the account is not known yet, so this cannot be confirmed`},
-		{"validation methods with dns-01 permit", []CAARecord{issue("letsencrypt.org ; validationmethods = http-01,dns-01 ;")}, account, ""},
-		{"validation methods without dns-01 forbid", []CAARecord{issue("letsencrypt.org;validationmethods=http-01")}, account,
+		{"a critical known property permits", []CAARecord{{Flags: 128, Tag: "issue", Value: "letsencrypt.org"}}, ""},
+		{"an unknown property that is not critical is ignored", []CAARecord{{Tag: "tbs", Value: "x"}, issue("letsencrypt.org")}, ""},
+		{"an account named is left to the CA", []CAARecord{issue("letsencrypt.org; accounturi=https://acme.example.net/acct/1")}, ""},
+		{"validation methods with dns-01 permit", []CAARecord{issue("letsencrypt.org ; validationmethods = http-01,dns-01 ;")}, ""},
+		{"validation methods without dns-01 forbid", []CAARecord{issue("letsencrypt.org;validationmethods=http-01")},
 			`CAA allows "letsencrypt.org" only with the validation methods http-01, not with dns-01`},
-		{"one record that permits is enough", []CAARecord{issue("letsencrypt.org; validationmethods=http-01"), issue("letsencrypt.org")}, account, ""},
-		{"a parameter without a value cannot be read", []CAARecord{issue("letsencrypt.org; accounturi")}, account,
+		{"one record that permits is enough", []CAARecord{issue("letsencrypt.org; validationmethods=http-01"), issue("letsencrypt.org")}, ""},
+		{"a parameter without a value cannot be read", []CAARecord{issue("letsencrypt.org; accounturi")},
 			`CAA has an issue value that cannot be read: "letsencrypt.org; accounturi"`},
-		{"a domain with a space cannot be read", []CAARecord{issue("lets encrypt.org")}, account, `CAA has an issue value that cannot be read: "lets encrypt.org"`},
-		{"a value with a space cannot be read", []CAARecord{issue("letsencrypt.org; x=a b")}, account, `CAA has an issue value that cannot be read: "letsencrypt.org; x=a b"`},
-		{"a readable issuer outranks an unreadable value", []CAARecord{issue("-bad-"), issue("sectigo.com")}, account, `CAA allows only "sectigo.com"`},
+		{"a domain with a space cannot be read", []CAARecord{issue("lets encrypt.org")}, `CAA has an issue value that cannot be read: "lets encrypt.org"`},
+		{"a value with a space cannot be read", []CAARecord{issue("letsencrypt.org; x=a b")}, `CAA has an issue value that cannot be read: "letsencrypt.org; x=a b"`},
+		{"a readable issuer outranks an unreadable value", []CAARecord{issue("-bad-"), issue("sectigo.com")}, `CAA allows only "sectigo.com"`},
 	}
 	for _, c := range cases {
-		ok, why := Permits(c.records, "letsencrypt.org", c.account, "dns-01")
+		ok, why := Permits(c.records, "letsencrypt.org", "dns-01")
 		if ok != (c.why == "") || why != c.why {
 			t.Errorf("%s: got %v and %q, want %q", c.name, ok, why, c.why)
 		}
