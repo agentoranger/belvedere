@@ -170,7 +170,8 @@ type Request struct {
 	ACME ACME `json:"acme,omitzero"`
 }
 
-func values(options []Option) []string {
+// Values returns the values of a list of options.
+func Values(options []Option) []string {
 	list := make([]string, len(options))
 	for i, option := range options {
 		list[i] = option.Value
@@ -186,10 +187,10 @@ func Defaults() Request {
 	return Request{
 		Web: Web{
 			Groups:   []string{"x25519mlkem768", "x25519", "secp256r1", "secp384r1"},
-			Suites:   values(Suites),
-			Compress: values(Encodings),
+			Suites:   Values(Suites),
+			Compress: Values(Encodings),
 		},
-		Updates: Updates{Automatic: true, Hour: 2, Delay: 30, Days: values(Days)},
+		Updates: Updates{Automatic: true, Hour: 2, Delay: 30, Days: Values(Days)},
 	}
 }
 
@@ -242,7 +243,7 @@ func (w Web) Clean() (Web, error) {
 		if name == "" || slices.Contains(names, name) {
 			continue
 		}
-		if !validName(name) {
+		if !certs.HostName(name) {
 			return w, web.Problem("Invalid hostname or IPv4 address: \"" + name + "\". Omit https:// and any path, for example visitor.example.com.")
 		}
 		names = append(names, name)
@@ -257,13 +258,6 @@ func (w Web) Clean() (Web, error) {
 		return w, web.Problem("At least one hostname or address is required to restrict access.")
 	}
 	return w, nil
-}
-
-// validName reports whether name is a host name or an IPv4 address that may
-// appear in the web server's configuration. A host name has no colon, which
-// rules out IPv6, and a wildcard is not a name the web server can match.
-func validName(name string) bool {
-	return certs.ValidName(name) && !strings.Contains(name, "*")
 }
 
 // Clean returns the schedule in canonical form, or the problem with it.

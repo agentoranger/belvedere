@@ -95,6 +95,12 @@ func (p *prober) dial(adjust func(*tls.Config)) (tls.ConnectionState, error) {
 		return tls.ConnectionState{}, err
 	}
 	defer conn.Close()
+	if config.ClientSessionCache != nil {
+		// TLS 1.3 sends the session to resume after the handshake, so it
+		// arrives with a read, ahead of what the server says first.
+		_ = conn.SetReadDeadline(time.Now().Add(250 * time.Millisecond))
+		_, _ = conn.Read(make([]byte, 1))
+	}
 	return conn.(*tls.Conn).ConnectionState(), nil
 }
 
@@ -114,22 +120,30 @@ func (p *prober) identity(cs tls.ConnectionState) error {
 	if p.e.Public == "" {
 		return nil
 	}
-	options := x509.VerifyOptions{DNSName: p.e.Public, Intermediates: x509.NewCertPool()}
-	for _, c := range served[1:] {
-		options.Intermediates.AddCert(c)
+	if err := trusted(served[0], served[1:], p.e.Public, p.e.Roots, time.Now()); err != nil {
+		return fmt.Errorf("the certificate is not trusted for %s: %w", p.e.Public, err)
 	}
-	if p.e.Roots != "" {
-		text, err := os.ReadFile(p.e.Roots)
+	return nil
+}
+
+// trusted checks that a certificate for a server of that name chains to one
+// of the authorities in the PEM file roots or, without one, to one the
+// system trusts.
+func trusted(leaf *x509.Certificate, chain []*x509.Certificate, name, roots string, now time.Time) error {
+	options := x509.VerifyOptions{DNSName: name, CurrentTime: now, Intermediates: x509.NewCertPool()}
+	for _, cert := range chain {
+		options.Intermediates.AddCert(cert)
+	}
+	if roots != "" {
+		text, err := os.ReadFile(roots)
 		if err != nil {
 			return fmt.Errorf("failed to read the trusted roots: %w", err)
 		}
 		options.Roots = x509.NewCertPool()
 		options.Roots.AppendCertsFromPEM(text)
 	}
-	if _, err := served[0].Verify(options); err != nil {
-		return fmt.Errorf("the certificate is not trusted for %s: %w", p.e.Public, err)
-	}
-	return nil
+	_, err := leaf.Verify(options)
+	return err
 }
 
 // verify connects to the web server as clients of each kind would, and
@@ -204,7 +218,7 @@ func (p *prober) tls12() string {
 	if err != nil {
 		return "The installed certificate cannot be read."
 	}
-	for _, suite := range values(system.Suites) {
+	for _, suite := range system.Values(system.Suites) {
 		id, known := suiteID(suite)
 		if !known || !system.SuiteFits(suite, leaf) {
 			continue

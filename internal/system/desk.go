@@ -195,9 +195,15 @@ func (d *Desk) Offer(bundle *certs.Bundle) error {
 	if err != nil {
 		return err
 	}
-	return d.change(func(r *Request) error {
+	err = d.change(func(r *Request) error {
 		return d.write(Offered, slices.Concat(fmt.Appendf(nil, "%s%d\n", announces, r.Serial+1), certificate, key))
 	})
+	if err != nil {
+		// Without its request, the offer would wait for the next request of
+		// any kind, which bears the serial it names.
+		_ = d.root.Remove(filepath.Join(Folder, Offered))
+	}
+	return err
 }
 
 // Pending returns the signing request that is waiting for the CA's

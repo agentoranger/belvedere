@@ -21,9 +21,9 @@ import (
 // one Alpine ships, which accepts only one of the three hybrids.
 var (
 	validated = Capabilities{Caddy: "v2.11.9", Go: "go1.27.5", Module: "v1.26.0",
-		Groups: values(Groups), Suites: values(Suites)}
+		Groups: Values(Groups), Suites: Values(Suites)}
 	stock = Capabilities{Caddy: "v2.11.9", Go: "go1.27.4",
-		Groups: []string{"x25519mlkem768", "x25519", "secp256r1", "secp384r1", "secp521r1"}, Suites: values(Suites)}
+		Groups: []string{"x25519mlkem768", "x25519", "secp256r1", "secp384r1", "secp521r1"}, Suites: Values(Suites)}
 )
 
 func leafWith(t *testing.T, key any) *x509.Certificate {
@@ -123,7 +123,7 @@ func TestResolveRefusesWhatTheWebServerCannotDo(t *testing.T) {
 		{"TLS 1.2 suites that fit no key", stock, func(w *Web) {
 			w.TLS12, w.Suites = true, []string{"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"}
 		}, leafWith(t, rsaKey), "None of the selected TLS 1.2 cipher suites works with the certificate's RSA key."},
-		{"a suite of a capability list that lacks it", Capabilities{Groups: values(Groups), Suites: []string{"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"}},
+		{"a suite of a capability list that lacks it", Capabilities{Groups: Values(Groups), Suites: []string{"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"}},
 			func(w *Web) { w.TLS12, w.Suites = true, []string{"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"} }, nil,
 			"does not support the cipher suite TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"},
 		{"unknown capabilities, which are Caddy 2.11's", Capabilities{}, func(w *Web) { w.Groups = []string{"secp384r1mlkem1024"} }, nil,

@@ -226,7 +226,7 @@ func TestACMETestsThenOrdersAndInstallsOnce(t *testing.T) {
 
 	// The test passed. Nothing is ordered while the choices are off.
 	at := noon.Add(2 * time.Minute)
-	b.finish(acme.Result{ACMERun: system.ACMERun{At: at, Serial: j.Serial, Name: acmeName}, Mode: acme.ModeTest,
+	b.finish(acme.Result{At: at, Serial: j.Serial, Name: acmeName, Mode: acme.ModeTest,
 		Terms: "https://ca.example.net/terms"}, nil, nil)
 	if ran := b.run(at.Add(time.Second)); strings.Contains(ran, "started") {
 		t.Errorf("a test that passed ordered while the choices are off: %q", ran)
@@ -242,7 +242,7 @@ func TestACMETestsThenOrdersAndInstallsOnce(t *testing.T) {
 		t.Fatalf("turned on, the run ran %q for %+v", ran, b.job())
 	}
 	certificate, key := ca.issue(t, ecKey(t), acmeName)
-	b.finish(acme.Result{ACMERun: system.ACMERun{At: at.Add(2 * time.Minute), Name: acmeName}, Mode: acme.ModeOrder, Issued: true},
+	b.finish(acme.Result{At: at.Add(2 * time.Minute), Name: acmeName, Mode: acme.ModeOrder},
 		certificate, key)
 	ran = b.run(at.Add(3 * time.Minute))
 	if !strings.Contains(ran, "validate") || !strings.Contains(ran, "restart") || b.read(b.paths.Certificate) != string(certificate) ||
@@ -305,12 +305,12 @@ func TestACMERefusesACertificateThatFailsItsChecks(t *testing.T) {
 	b, _ := acmeBox(t)
 	b.acme(system.ACME{On: true, Name: acmeName, Terms: "https://ca.example.net/terms"})
 	b.run(noon)
-	b.finish(acme.Result{ACMERun: system.ACMERun{At: noon, Name: acmeName}, Mode: acme.ModeTest}, nil, nil)
+	b.finish(acme.Result{At: noon, Name: acmeName, Mode: acme.ModeTest}, nil, nil)
 	b.run(noon.Add(time.Second))
 	staging := newCA(t, "(STAGING) Pretend Pear X1")
 	certificate, key := staging.issue(t, ecKey(t), acmeName)
 	b.write(filepath.Join(b.paths.ACME, "roots.pem"), string(staging.rootPEM))
-	b.finish(acme.Result{ACMERun: system.ACMERun{At: noon.Add(time.Minute), Name: acmeName}, Mode: acme.ModeOrder}, certificate, key)
+	b.finish(acme.Result{At: noon.Add(time.Minute), Name: acmeName, Mode: acme.ModeOrder}, certificate, key)
 	first := b.read(b.paths.Certificate)
 	if ran := b.run(noon.Add(2 * time.Minute)); strings.Contains(ran, "restart") || b.read(b.paths.Certificate) != first {
 		t.Errorf("a staging certificate was installed: %q", ran)
@@ -409,7 +409,7 @@ func TestACMELostRunsAndRenewalsInALoop(t *testing.T) {
 		!strings.Contains(b.desk.Status().ACME.Tested.Problem, "without reporting a result") {
 		t.Errorf("a lost test: %q, %+v", ran, b.desk.Status().ACME.Tested)
 	}
-	b.finish(acme.Result{ACMERun: system.ACMERun{At: noon.Add(4 * time.Minute), Name: acmeName}, Mode: acme.ModeTest}, nil, nil)
+	b.finish(acme.Result{At: noon.Add(4 * time.Minute), Name: acmeName, Mode: acme.ModeTest}, nil, nil)
 	b.run(noon.Add(5 * time.Minute))
 	// Paused: nothing is ordered on the schedule, and Renew when due is.
 	_ = b.desk.RenewACME()
@@ -419,7 +419,7 @@ func TestACMELostRunsAndRenewalsInALoop(t *testing.T) {
 	if ran := b.run(noon.Add(11 * time.Minute)); !strings.Contains(ran, startedRun) {
 		t.Errorf("a renewal ten minutes after the last start ran %q", ran)
 	}
-	b.finish(acme.Result{ACMERun: system.ACMERun{At: noon.Add(12 * time.Minute), Name: acmeName}, Mode: acme.ModeOrder}, nil, nil)
+	b.finish(acme.Result{At: noon.Add(12 * time.Minute), Name: acmeName, Mode: acme.ModeOrder}, nil, nil)
 	if ran := b.run(noon.Add(3 * 24 * time.Hour)); strings.Contains(ran, startedRun) {
 		t.Errorf("paused, the schedule ran %q", ran)
 	}
@@ -448,6 +448,47 @@ func TestACMETurnedOffRemovesTheClient(t *testing.T) {
 		}
 		if ran := b.run(noon.Add(2 * time.Minute)); ran != "" || b.desk.Status().ACME.Client != "" {
 			t.Errorf("after the client was removed, turned off %s, the run ran %q", how, ran)
+		}
+	}
+}
+
+// Turned off, nothing that went wrong is left to raise the alert, which no
+// later run would clear.
+func TestACMETurnedOffForgetsItsFailures(t *testing.T) {
+	t.Parallel()
+	for how, choices := range map[string]system.ACME{"removed": {}, "disabled": {Name: acmeName}} {
+		b, _ := acmeBox(t)
+		b.acme(system.ACME{Name: acmeName})
+		b.run(noon)
+		st, _ := remembered(b.paths)
+		st.ACME.Failing, st.ACME.Backoff, st.ACME.Uninstalled = noon, time.Hour, "The issued certificate is not valid."
+		if err := st.remember(b.paths); err != nil {
+			t.Fatal(err)
+		}
+		b.acme(choices)
+		b.run(noon.Add(48 * time.Hour))
+		if state := b.desk.Status().ACME; state.Failed(noon.Add(48 * time.Hour)) {
+			t.Errorf("after it was %s: %+v, want no failure left", how, state)
+		}
+	}
+}
+
+// A run cut off before a folder is the ACME user's leaves none, so the next
+// run makes it again.
+func TestACMEFolderIsMadeWholeOrNotAtAll(t *testing.T) {
+	t.Parallel()
+	b, _ := acmeBox(t)
+	b.acme(system.ACME{Name: acmeName})
+	b.rooted = true
+	b.run(noon)
+	if _, err := os.Stat(b.paths.ACMEHome); err == nil || !strings.HasPrefix(b.desk.Status().ACME.Ready, "Failed to create ") {
+		t.Errorf("a home that could not be given to its user: stat error %v, page %q; want none and the reason", err, b.desk.Status().ACME.Ready)
+	}
+	b.rooted = false
+	b.run(noon.Add(time.Minute))
+	for _, folder := range []string{b.paths.ACMEHome, b.paths.Webroot} {
+		if _, err := os.Stat(folder); err != nil {
+			t.Errorf("the folder after the next run: %v", err)
 		}
 	}
 }
@@ -601,7 +642,7 @@ func TestACMECountStartsAgain(t *testing.T) {
 		_ = b.desk.TestACME()
 	}
 	b.run(noon)
-	b.finish(acme.Result{ACMERun: system.ACMERun{At: noon, Name: acmeName}, Mode: acme.ModeTest}, nil, nil)
+	b.finish(acme.Result{At: noon, Name: acmeName, Mode: acme.ModeTest}, nil, nil)
 	b.run(noon.Add(time.Minute))
 	if err := os.Remove(filepath.Join(b.paths.Data, system.Folder, system.RequestFile)); err != nil {
 		t.Fatal(err)

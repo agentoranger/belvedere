@@ -22,10 +22,7 @@ const probeFile = "probe.Caddyfile"
 // file without capabilities is asked too, or FIPS mode would wait for the
 // next Caddy upgrade.
 func (st *state) inventory(ctx context.Context, p Paths, tools toolset) {
-	file := ""
-	if info, err := os.Stat(p.Caddy); err == nil {
-		file = fmt.Sprintf("%d %d", info.Size(), info.ModTime().UnixNano())
-	}
+	file := stampOf(p.Caddy)
 	if file == st.CaddyFile && (file == "" || st.Capabilities.Known()) {
 		return
 	}
@@ -44,7 +41,7 @@ func (st *state) inventory(ctx context.Context, p Paths, tools toolset) {
 	}
 	// Each list is validated whole first: with every name accepted, as for
 	// the suites, one start of Caddy answers for all of them.
-	groups, suites := values(system.Groups), values(system.Suites)
+	groups, suites := system.Values(system.Groups), system.Values(system.Suites)
 	if caps.Groups, err = st.accepted(ctx, p, tools, groups, func(g string) string { return "curves " + g }); err != nil {
 		return
 	}
@@ -58,12 +55,12 @@ func (st *state) inventory(ctx context.Context, p Paths, tools toolset) {
 // failure that is not about the names, such as Caddy failing to start at
 // all, is an error, so that nothing is recorded as unsupported for it.
 func (st *state) accepted(ctx context.Context, p Paths, tools toolset, names []string, line func(string) string) ([]string, error) {
-	if probe(ctx, p, tools, line(strings.Join(names, " ")), "") == nil {
+	if probe(ctx, p, tools, line(strings.Join(names, " "))) == nil {
 		return names, nil
 	}
 	var ok []string
 	for _, name := range names {
-		if probe(ctx, p, tools, line(name), "") == nil {
+		if probe(ctx, p, tools, line(name)) == nil {
 			ok = append(ok, name)
 		}
 	}
@@ -77,9 +74,9 @@ func (st *state) accepted(ctx context.Context, p Paths, tools toolset, names []s
 // tls block. TLS 1.2 is on, so that its cipher suites are read too. The
 // installed certificate stands in, so the probe reads what a real
 // configuration reads.
-func probe(ctx context.Context, p Paths, tools toolset, line, global string) error {
+func probe(ctx context.Context, p Paths, tools toolset, line string) error {
 	config := filepath.Join(p.Web, probeFile)
-	text := "{\n\tadmin off\n\tpersist_config off\n\tauto_https off\n" + global + "}\n\nhttps:// {\n\ttls " +
+	text := "{\n\tadmin off\n\tpersist_config off\n\tauto_https off\n}\n\nhttps:// {\n\ttls " +
 		p.Certificate + " " + p.Key + " {\n\t\tprotocols tls1.2 tls1.3\n\t\t" + line + "\n\t}\n\trespond 204\n}\n"
 	if err := put(config, []byte(text), 0o644, ""); err != nil {
 		return err
@@ -107,12 +104,4 @@ func buildInfo(out string) (goVersion, module string) {
 		}
 	}
 	return goVersion, module
-}
-
-func values(options []system.Option) []string {
-	list := make([]string, len(options))
-	for i, option := range options {
-		list[i] = option.Value
-	}
-	return list
 }

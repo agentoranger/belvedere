@@ -88,7 +88,7 @@ func TestInterruptedChangeIsUndone(t *testing.T) {
 	b.run(noon)
 	good := b.config()
 	config := filepath.Join(b.paths.Web, configFile)
-	if _, _, err := begin(b.paths, &state{}, 9, b.desk.Request().Web.Caddyfile(), []kept{{Path: config}, {Path: b.paths.Certificate}}); err != nil {
+	if _, _, err := begin(b.paths, &state{}, 9, b.desk.Request().Web, []kept{{Path: config}, {Path: b.paths.Certificate}}); err != nil {
 		t.Fatal(err)
 	}
 	b.write(config, "broken\n")
@@ -100,6 +100,76 @@ func TestInterruptedChangeIsUndone(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(b.paths.Web, journalDir)); err == nil {
 		t.Error("the journal is still there after the change was undone")
+	}
+}
+
+// A file that cannot be restored keeps the journal, and the web server is
+// not restarted with files of both: a later run restores all of them.
+func TestUndoThatCannotRestoreAFileIsTriedAgain(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	config := filepath.Join(b.paths.Web, configFile)
+	b.write(config, "the earlier configuration\n")
+	if _, _, err := begin(b.paths, &state{}, 9, system.Defaults().Web, []kept{{Path: config}, {Path: b.paths.Certificate}}); err != nil {
+		t.Fatal(err)
+	}
+	b.write(b.paths.Certificate, "a certificate that never worked\n")
+	saved := filepath.Join(b.paths.Web, journalDir, "1")
+	if err := os.Rename(saved, saved+".away"); err != nil {
+		t.Fatal(err)
+	}
+	st := &state{}
+	st.settle(t.Context(), b.paths, b.tools(), system.Request{}, noon)
+	if !strings.Contains(st.Problem, "The previous settings are not restored yet") || len(b.ran) != 0 {
+		t.Errorf("an undo that cannot restore the certificate reported %q and ran %q, want that it is tried again and no program", st.Problem, b.ran)
+	}
+	if err := os.Rename(saved+".away", saved); err != nil {
+		t.Fatal(err)
+	}
+	st.settle(t.Context(), b.paths, b.tools(), system.Request{}, noon.Add(time.Minute))
+	if !strings.Contains(st.Problem, "The previous settings were restored.") || !slices.Contains(b.ran, "rc-service caddy restart") ||
+		b.read(b.paths.Certificate) != "the first certificate\n" || readJournal(b.paths) != nil {
+		t.Errorf("the next undo reported %q and ran %q, want both files restored, a restart and no journal", st.Problem, b.ran)
+	}
+}
+
+// Restoring a file that did not exist removes it, also when it is gone
+// already, and reports one it cannot remove.
+func TestRestoreRemovesAFileThatWasNotThere(t *testing.T) {
+	t.Parallel()
+	folder := t.TempDir()
+	file := kept{Path: filepath.Join(folder, "new")}
+	if err := file.restore(""); err != nil {
+		t.Errorf("restoring a file that is gone already: error %v, want none", err)
+	}
+	// A folder that holds something cannot be removed as a file is.
+	if err := os.MkdirAll(filepath.Join(file.Path, "inside"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.restore(""); err == nil {
+		t.Error("restoring a file that cannot be removed: no error, want one")
+	}
+}
+
+// A run stopped after it kept a change and before it saved its state leaves
+// a state that names the earlier choices. The next run takes the ones in
+// force, so the web server is not measured against the earlier policy.
+func TestChangeKeptWithoutItsStateIsTakenAsInForce(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.run(noon)
+	earlier := b.read(filepath.Join(b.paths.Web, stateFile))
+	web := system.Defaults().Web
+	web.TLS12 = true
+	b.save(web)
+	b.run(noon.Add(time.Minute))
+	b.write(filepath.Join(b.paths.Web, stateFile), earlier)
+	ran := b.run(noon.Add(2 * time.Minute))
+	if status := b.desk.Status(); strings.Contains(ran, "restart") || status.Problem != "" || status.Web.Active == nil || !status.Web.Active.TLS12 {
+		t.Errorf("the run after a lost state ran %q with %+v, want no restart and the choices with TLS 1.2 in force", ran, status.Web)
+	}
+	if e := b.proved[len(b.proved)-1]; !e.Effective.TLS12 {
+		t.Errorf("the web server was checked against %+v, want a policy with TLS 1.2", e.Effective)
 	}
 }
 
@@ -222,6 +292,43 @@ func TestFIPSModeIsProvenInForce(t *testing.T) {
 	if !strings.Contains(ran, "openssl s_client -connect 127.0.0.1:443 -servername localhost -tls1_3 -ciphersuites TLS_CHACHA20_POLY1305_SHA256") ||
 		status.Problem != "" || status.Web.Pending == nil || status.Web.Verified.Checks != 10 {
 		t.Errorf("FIPS mode ran %q with %+v; want the ChaCha20 probe, no problem, the change waiting for a browser and ten checks", ran, status.Web)
+	}
+}
+
+// Choices that FIPS mode allows already make the same configuration with it
+// and without it. Requiring the mode is a change all the same: it is proven,
+// and in force only then.
+func TestFIPSModeAloneIsAChange(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.info = "go\tgo1.27.5\nbuild\tGOFIPS140=v1.26.0\n"
+	web := system.Defaults().Web
+	web.Groups = []string{"x25519mlkem768", "secp256r1", "secp384r1"}
+	b.save(web)
+	b.run(noon)
+	if err := b.desk.Confirm(1); err != nil {
+		t.Fatal(err)
+	}
+	b.run(noon.Add(time.Minute))
+	allowed := b.config()
+
+	web.FIPS = system.FIPSRequired
+	b.save(web)
+	b.weak = true
+	if b.run(noon.Add(2 * time.Minute)); !strings.Contains(b.desk.Status().Problem, "not in its approved mode") || b.desk.Status().Web.Active.FIPS != "" {
+		t.Errorf("FIPS mode alone, whose module accepts ChaCha20: %+v, want the problem and the mode not in force", b.desk.Status())
+	}
+	// Without the mode, the same configuration is no failed change.
+	web.FIPS = ""
+	b.save(web)
+	if b.run(noon.Add(3 * time.Minute)); b.desk.Status().Problem != "" {
+		t.Errorf("the same choices without FIPS mode: problem %q, want none", b.desk.Status().Problem)
+	}
+	b.weak, web.FIPS = false, system.FIPSRequired
+	b.save(web)
+	b.run(noon.Add(4 * time.Minute))
+	if status := b.desk.Status(); status.Problem != "" || status.Web.Active.FIPS != system.FIPSRequired || b.config() != allowed {
+		t.Errorf("FIPS mode alone: %+v, want the mode in force with the same configuration", status)
 	}
 }
 

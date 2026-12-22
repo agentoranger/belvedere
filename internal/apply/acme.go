@@ -304,7 +304,8 @@ func (st *state) acme(ctx context.Context, p Paths, tools toolset, request syste
 				k.Package, k.Client, k.Program, k.Providers, k.Variables, k.Listed = false, "", "", nil, nil, ""
 			}
 		}
-		k.Handled, k.Next, k.Waiting = "", time.Time{}, ""
+		k.off()
+		k.Next, k.Waiting = time.Time{}, ""
 		return
 	}
 	if why != "" {
@@ -328,9 +329,7 @@ func (st *state) acme(ctx context.Context, p Paths, tools toolset, request syste
 	k.Running = acme.Running(home)
 	k.collect(home, now)
 	if !a.On {
-		// A certificate the client holds is installed again when it is
-		// turned on again.
-		k.Handled = ""
+		k.off()
 	} else if k.Tested.Passed(a) {
 		st.install(ctx, p, tools, home, request, c, now)
 	}
@@ -363,6 +362,14 @@ func (st *state) acme(ctx context.Context, p Paths, tools toolset, request syste
 	}
 }
 
+// off forgets what went wrong while the client was on, which nobody has to
+// act on now, and the certificate handled last, so that one the client still
+// holds is installed again when it is turned on again.
+func (k *acmeKept) off() {
+	k.Failing, k.Backoff, k.Uninstalled = time.Time{}, 0, ""
+	k.Handled, k.Refused = "", time.Time{}
+}
+
 // running reports whether a run holds its lock, for a home that may be gone.
 func running(p Paths) bool {
 	home, err := os.OpenRoot(p.ACMEHome)
@@ -380,28 +387,22 @@ func running(p Paths) bool {
 func (k *acmeKept) client(ctx context.Context, p Paths, tools toolset) string {
 	if _, err := os.Stat(p.ACMEHome); err != nil {
 		if _, err := tools.Run(ctx, "id", "-u", p.ACMEUser); err != nil {
-			if _, err := tools.Run(ctx, "addgroup", "-S", p.ACMEUser); err != nil {
-				return "Failed to create the group " + p.ACMEUser + ": " + reason(err)
+			// A run stopped between the two has made the group already.
+			if _, err := user.LookupGroup(p.ACMEUser); err != nil {
+				if _, err := tools.Run(ctx, "addgroup", "-S", p.ACMEUser); err != nil {
+					return "Failed to create the group " + p.ACMEUser + ": " + reason(err)
+				}
 			}
 			if _, err := tools.Run(ctx, "adduser", "-S", "-D", "-H", "-G", p.ACMEUser, "-h", p.ACMEHome, "-s", "/sbin/nologin", p.ACMEUser); err != nil {
 				return "Failed to create the user " + p.ACMEUser + ": " + reason(err)
 			}
 		}
-		if err := os.MkdirAll(p.ACMEHome, 0o700); err != nil {
-			return "Failed to create " + p.ACMEHome + ": " + reason(err)
-		}
-		if _, err := tools.Run(ctx, "chown", p.ACMEUser+":"+p.ACMEUser, p.ACMEHome); err != nil {
-			return "Failed to give " + p.ACMEHome + " to " + p.ACMEUser + ": " + reason(err)
-		}
 	}
-	// The ACME user writes challenge files there and Caddy serves them,
-	// outside the home, which nobody else may enter.
-	if _, err := os.Stat(p.Webroot); err != nil {
-		if err := os.MkdirAll(p.Webroot, 0o755); err != nil {
-			return "Failed to create " + p.Webroot + ": " + reason(err)
-		}
-		if _, err := tools.Run(ctx, "chown", p.ACMEUser+":"+p.ACMEUser, p.Webroot); err != nil {
-			return "Failed to give " + p.Webroot + " to " + p.ACMEUser + ": " + reason(err)
+	// The ACME user writes challenge files to the second and Caddy serves
+	// them, outside the home, which nobody else may enter.
+	for path, mode := range map[string]os.FileMode{p.ACMEHome: 0o700, p.Webroot: 0o755} {
+		if err := owned(ctx, tools, path, mode, p.ACMEUser); err != nil {
+			return "Failed to create " + path + ": " + reason(err)
 		}
 	}
 	stamp := stampOf(p.Lego)
@@ -416,7 +417,7 @@ func (k *acmeKept) client(ctx context.Context, p Paths, tools toolset) string {
 	}
 	out, err := tools.Run(ctx, p.Lego, "--version")
 	k.Client, k.Program = "", ""
-	for _, field := range strings.Fields(out) {
+	for field := range strings.FieldsSeq(out) {
 		if version := strings.TrimPrefix(field, "v"); strings.HasPrefix(version, legoMajor) && err == nil {
 			k.Client, k.Program = "lego "+version, stamp
 		}
@@ -432,8 +433,24 @@ func (k *acmeKept) client(ctx context.Context, p Paths, tools toolset) string {
 	return ""
 }
 
-// stampOf returns a program's size and modification time, or nothing if it
-// is missing.
+// owned makes a folder of the user's if it is missing. It gets its name last,
+// so a run stopped halfway leaves none that the user cannot write to.
+func owned(ctx context.Context, tools toolset, path string, mode os.FileMode, user string) error {
+	if _, err := os.Stat(path); err == nil {
+		return nil
+	}
+	fresh := path + ".new"
+	if err := os.MkdirAll(fresh, mode); err != nil {
+		return err
+	}
+	if _, err := tools.Run(ctx, "chown", user+":"+user, fresh); err != nil {
+		return err
+	}
+	return os.Rename(fresh, path)
+}
+
+// stampOf returns a file's size and modification time, or nothing if it is
+// missing.
 func stampOf(path string) string {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -488,7 +505,7 @@ func day() time.Duration {
 // ACME user wrote it, so it is read like the service's files and trusted no
 // further than a report.
 func (k *acmeKept) collect(home *os.Root, now time.Time) {
-	text, err := readSmall(home, acme.ResultFile)
+	text, err := handed(home, acme.ResultFile)
 	var r acme.Result
 	if err != nil || json.Unmarshal(text, &r) != nil || !r.At.After(k.Collected) || r.At.After(now.Add(time.Minute)) {
 		return
@@ -534,7 +551,7 @@ func (st *state) install(ctx context.Context, p Paths, tools toolset, home *os.R
 	a, k := request.ACME, &st.ACME
 	folder := filepath.Join(filepath.Base(acme.Folder("", acme.ModeOrder)), "certificates")
 	name := acme.CertName(a.Name, a.Key)
-	certificate, err := readSmall(home, filepath.Join(folder, name+".crt"))
+	certificate, err := handed(home, filepath.Join(folder, name+".crt"))
 	if err != nil || st.Pending != nil {
 		return
 	}
@@ -542,21 +559,15 @@ func (st *state) install(ctx context.Context, p Paths, tools toolset, home *os.R
 	if digest == k.Handled && (k.Refused.IsZero() || now.Sub(k.Refused) < retryInstall) {
 		return
 	}
-	key, err := readSmall(home, filepath.Join(folder, name+".key"))
+	key, err := handed(home, filepath.Join(folder, name+".key"))
 	if err != nil {
 		return
 	}
 	k.Handled, k.Refused, k.Uninstalled = digest, time.Time{}, ""
 	bundle, problem := issued(certificate, key, a, c, now)
-	if problem == "" && bundle.Leaf.Equal(first(chainOf(p))) {
-		return
-	}
-	if problem == "" {
-		choices := system.Defaults().Web
-		if st.Active != nil {
-			choices = *st.Active
-		}
-		problem = st.apply(ctx, p, tools, choices, bundle, true, request.Serial, now)
+	// A run stopped before it saved its state leaves one already in force.
+	if problem == "" && !bundle.Leaf.Equal(first(chainOf(p))) {
+		problem = st.apply(ctx, p, tools, st.inForce(), bundle, true, request.Serial, now)
 	}
 	if problem != "" {
 		k.Refused, k.Uninstalled = now, problem
@@ -594,39 +605,8 @@ func issued(certificate, key []byte, a system.ACME, c acmeConfig, now time.Time)
 			return nil, "The issued certificate is from a staging environment, which browsers do not trust."
 		}
 	}
-	options := x509.VerifyOptions{Intermediates: x509.NewCertPool(), DNSName: a.Name, CurrentTime: now,
-		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
-	for _, cert := range bundle.Chain {
-		options.Intermediates.AddCert(cert)
-	}
-	if c.Roots != "" {
-		text, err := os.ReadFile(c.Roots)
-		if err != nil {
-			return nil, "Failed to read the file of trusted roots: " + reason(err)
-		}
-		options.Roots = x509.NewCertPool()
-		options.Roots.AppendCertsFromPEM(text)
-	}
-	if _, err := leaf.Verify(options); err != nil {
+	if err := trusted(leaf, bundle.Chain, a.Name, c.Roots, now); err != nil {
 		return nil, "The issued certificate does not chain to a trusted root: " + reason(err)
 	}
 	return bundle, ""
-}
-
-// readSmall reads a regular file of the ACME user's as root reads the
-// service's files: through a root, never blocking, and limited in size.
-func readSmall(home *os.Root, name string) ([]byte, error) {
-	file, err := home.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
-		return nil, errors.New("it is not a regular file")
-	}
-	text, err := io.ReadAll(io.LimitReader(file, 64<<10+1))
-	if err == nil && len(text) > 64<<10 {
-		err = errors.New("the file is too large")
-	}
-	return text, err
 }

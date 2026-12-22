@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/web"
 )
 
@@ -152,11 +153,8 @@ func PublicName(name string) string {
 	if len(labels) < 2 {
 		return "Enter a fully qualified hostname, such as kiosk.example.com."
 	}
-	for _, label := range labels {
-		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' ||
-			strings.ContainsFunc(label, func(c rune) bool { return !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') }) {
-			return "The hostname may contain only letters, digits and hyphens, in labels separated by dots."
-		}
+	if !certs.ValidName(name) {
+		return "The hostname may contain only letters, digits and hyphens, in labels separated by dots."
 	}
 	// A top-level label of digits only would make an IPv4 address valid.
 	if strings.Trim(labels[len(labels)-1], "0123456789") == "" {

@@ -456,6 +456,35 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 	}
 }
 
+// A certificate whose request could not be written is not left for the next
+// request of another kind, which would bear the serial it names.
+func TestOfferWithoutItsRequestIsRemoved(t *testing.T) {
+	t.Parallel()
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { root.Close() })
+	desk, err := Open(root, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A folder of that name takes no file.
+	if err := root.MkdirAll(filepath.Join(Folder, RequestFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := desk.Offer(bundle); err == nil {
+		t.Error("an offer whose request cannot be written returned no error")
+	}
+	if _, err := root.Stat(filepath.Join(Folder, Offered)); err == nil {
+		t.Error("the offered certificate is still there without its request")
+	}
+}
+
 func TestProgressReportsUpdateRunState(t *testing.T) {
 	t.Parallel()
 	folder := t.TempDir()

@@ -414,7 +414,7 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 	// earlier request, and the announcing request's run would report nothing
 	// wrong. The offer is read once, so what decides whether to take it is
 	// what is then parsed.
-	offer, unfit := handed(data, system.Offered)
+	offer, unfit := handed(data, filepath.Join(system.Folder, system.Offered))
 	offered := !errors.Is(unfit, fs.ErrNotExist) && st.Serial != request.Serial && system.Announced(offer) != request.Serial+1
 	if _, err := os.Stat(filepath.Join(p.Web, configFile)); !asked && !offered && err != nil {
 		// Nothing is requested and nothing was generated here, so no
@@ -440,7 +440,7 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 	// every minute (restarting the web server each time) nor by a request of
 	// another kind: they wait for other choices, a new certificate, or the
 	// Administrator's retry.
-	if wanted := tried(request.Web.Caddyfile()); problem == "" &&
+	if wanted := tried(request.Web); problem == "" &&
 		(offered || st.Problem == "" || wanted != st.Tried || request.Retry > st.Retried) {
 		var bundle *certs.Bundle
 		refused := ""
@@ -533,7 +533,7 @@ func (st *state) answer(p Paths, request system.Request, unstarted error, now ti
 // request file. A request that cannot be accepted is reported as a problem
 // and changes nothing.
 func readRequest(data *os.Root) (request system.Request, asked bool, problem string) {
-	text, err := handed(data, system.RequestFile)
+	text, err := handed(data, filepath.Join(system.Folder, system.RequestFile))
 	if errors.Is(err, fs.ErrNotExist) {
 		return system.Defaults(), false, ""
 	}
@@ -565,13 +565,13 @@ func lockFile(file *os.File) error {
 	return syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 }
 
-// handed reads a file from the hand-over folder. It rejects a symbolic link
-// that leads outside the data directory, anything not a regular file, and a
-// file over system.MaxFile. It opens non-blocking, so a named pipe the
-// service placed there cannot block this run, and its lock, until something
+// handed reads a file that the service or the ACME user wrote. It rejects a
+// symbolic link that leads outside the folder root, anything not a regular file, and a
+// file over system.MaxFile. It opens non-blocking, so a named pipe
+// placed there cannot block this run, and its lock, until something
 // writes to it.
-func handed(data *os.Root, name string) ([]byte, error) {
-	file, err := data.OpenFile(filepath.Join(system.Folder, name), os.O_RDONLY|syscall.O_NONBLOCK, 0)
+func handed(root *os.Root, name string) ([]byte, error) {
+	file, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}

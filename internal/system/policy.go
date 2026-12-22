@@ -101,7 +101,7 @@ func (c Capabilities) Known() bool { return len(c.Groups) > 0 }
 // verified in the lab with `caddy validate`.
 var staticCapabilities = Capabilities{
 	Groups: []string{"x25519mlkem768", "x25519", "secp256r1", "secp384r1", "secp521r1"},
-	Suites: values(Suites),
+	Suites: Values(Suites),
 }
 
 // Assumed returns the capabilities, or those of Caddy 2.11 until they are

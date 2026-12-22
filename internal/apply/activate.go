@@ -8,11 +8,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/agentoranger/belvedere/internal/certs"
@@ -60,11 +60,21 @@ type kept struct {
 	Was   bool        `json:"was"`
 }
 
-// tried returns a short fingerprint of a configuration, by which a run knows
-// a configuration it tried already.
-func tried(config string) string {
-	sum := sha256.Sum256([]byte(config))
+// tried returns a short fingerprint of choices, by which a run knows those it
+// tried already. FIPS mode counts beside the configuration, as Caddy has no
+// directive for it.
+func tried(choices system.Web) string {
+	sum := sha256.Sum256([]byte(choices.Caddyfile() + choices.FIPS))
 	return hex.EncodeToString(sum[:12])
+}
+
+// discard ends a change by removing its journal, the record first: a run
+// stopped between the two leaves a folder without one, which restores
+// nothing.
+func discard(p Paths) error {
+	dir := filepath.Join(p.Web, journalDir)
+	_ = os.Remove(filepath.Join(dir, journalFile))
+	return os.RemoveAll(dir)
 }
 
 func readJournal(p Paths) *journal {
@@ -72,14 +82,14 @@ func readJournal(p Paths) *journal {
 	if errors.Is(err, fs.ErrNotExist) {
 		// A folder without its record was left by a run that stopped while
 		// it copied the files, before it changed any.
-		_ = os.RemoveAll(filepath.Join(p.Web, journalDir))
+		_ = discard(p)
 		return nil
 	}
 	j := &journal{}
 	if err != nil || json.Unmarshal(text, j) != nil {
 		// A record that cannot be read gives nothing to restore. The files in
 		// force stay, and the verification reports what they serve.
-		_ = os.RemoveAll(filepath.Join(p.Web, journalDir))
+		_ = discard(p)
 		return nil
 	}
 	return j
@@ -97,20 +107,20 @@ func (j *journal) write(p Paths) error {
 // for its confirmation, its journal stays: the files to go back to are the
 // last confirmed ones, and only a file the earlier change left alone is
 // copied now.
-func begin(p Paths, st *state, serial int64, config string, files []kept) (*journal, bool, error) {
+func begin(p Paths, st *state, serial int64, choices system.Web, files []kept) (*journal, bool, error) {
 	dir := filepath.Join(p.Web, journalDir)
 	j := readJournal(p)
 	waiting := j != nil
 	if j == nil {
 		j = &journal{Active: st.Active}
-		if err := os.RemoveAll(dir); err != nil {
+		if err := discard(p); err != nil {
 			return nil, false, err
 		}
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			return nil, false, err
 		}
 	}
-	j.Serial, j.Deadline, j.Tried = serial, time.Time{}, tried(config)
+	j.Serial, j.Deadline, j.Tried = serial, time.Time{}, tried(choices)
 	for _, file := range files {
 		if j.holds(file.Path) {
 			continue
@@ -140,18 +150,39 @@ func (j *journal) holds(path string) bool {
 	return false
 }
 
+// restore puts the file back as it was before the change, from its copy.
+func (k kept) restore(from string) error {
+	if !k.Was {
+		if err := os.Remove(k.Path); !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	body, err := os.ReadFile(from)
+	if err != nil {
+		return err
+	}
+	return put(k.Path, body, k.Mode, k.Group)
+}
+
+// inForce returns the choices in force.
+func (st *state) inForce() system.Web {
+	if st.Active != nil {
+		return *st.Active
+	}
+	return system.Defaults().Web
+}
+
 // undo restores the journal's files and restarts the web server with them,
 // and returns how that went, worded to follow a sentence on the page. The
-// journal is removed last, so a run that is stopped halfway restores again.
+// journal is removed last, so a run that is stopped halfway, or that could
+// not write a file, leaves it for the next run to restore from. The web
+// server is not restarted with files of both.
 func (st *state) undo(ctx context.Context, p Paths, tools toolset, j *journal) string {
 	dir := filepath.Join(p.Web, journalDir)
 	for i, file := range j.Files {
-		if !file.Was {
-			_ = os.Remove(file.Path)
-			continue
-		}
-		if body, err := os.ReadFile(filepath.Join(dir, strconv.Itoa(i))); err == nil {
-			_ = put(file.Path, body, file.Mode, file.Group)
+		if err := file.restore(filepath.Join(dir, strconv.Itoa(i))); err != nil {
+			return " The previous settings are not restored yet: " + reason(err) + " This is tried again every minute."
 		}
 	}
 	st.Active, st.Pending, st.Checked = j.Active, nil, ""
@@ -161,13 +192,9 @@ func (st *state) undo(ctx context.Context, p Paths, tools toolset, j *journal) s
 	defer cancel()
 	_, err := tools.Run(again, "rc-service", "caddy", "restart")
 	if err == nil {
-		restored := system.Defaults().Web
-		if j.Active != nil {
-			restored = *j.Active
-		}
-		err = tools.Healthy(again, expected(restored, system.Effective{}, nil).Host)
+		err = tools.Healthy(again, expected(st.inForce(), system.Effective{}, nil).Host)
 	}
-	_ = os.RemoveAll(dir)
+	_ = discard(p)
 	if err != nil {
 		return " The previous settings were restored, but the web server still did not start. Check it from the container's console."
 	}
@@ -183,7 +210,7 @@ func (st *state) settle(ctx context.Context, p Paths, tools toolset, request sys
 	switch {
 	case j == nil:
 	case !j.Deadline.IsZero() && request.Confirm >= j.Serial:
-		_ = os.RemoveAll(filepath.Join(p.Web, journalDir))
+		_ = discard(p)
 	case !j.Deadline.IsZero() && now.Before(j.Deadline):
 		st.Pending = &system.Pending{Serial: j.Serial, Deadline: j.Deadline}
 	case j.Deadline.IsZero():
@@ -204,7 +231,10 @@ func (st *state) apply(ctx context.Context, p Paths, tools toolset, choices syst
 	wanted := choices.Caddyfile()
 	live, _ := os.ReadFile(config)
 	have, _ := os.ReadFile(p.Options)
-	if string(live) == wanted && string(have) == options(p) && bundle == nil {
+	if string(live) == wanted && string(have) == options(p) && bundle == nil && choices.FIPS == st.inForce().FIPS {
+		// A run that was stopped after it kept a change did not save that
+		// these are the choices in force.
+		st.Active = &choices
 		return ""
 	}
 	// An installation on the defaults already runs this text, shipped with
@@ -233,7 +263,7 @@ func (st *state) apply(ctx context.Context, p Paths, tools toolset, choices syst
 	// A journal that could not be written completely is left as it is: a
 	// record that was not replaced still names the files to go back to,
 	// and a folder without one is removed by the next run.
-	j, waiting, err := begin(p, st, serial, wanted, files)
+	j, waiting, err := begin(p, st, serial, choices, files)
 	if err != nil {
 		return "Failed to write the files of the web server: " + reason(err)
 	}
@@ -248,7 +278,7 @@ func (st *state) apply(ctx context.Context, p Paths, tools toolset, choices syst
 		problem = "Failed to apply the change: the web server did not serve what was expected. " + v.Problem
 		if v.Problem == "" {
 			if !confirm {
-				_ = os.RemoveAll(filepath.Join(p.Web, journalDir))
+				_ = discard(p)
 				st.Active, st.Verified, st.Checked, st.Pending = &choices, &v, mark(p), nil
 				return ""
 			}
@@ -327,11 +357,7 @@ func place(ctx context.Context, p Paths, tools toolset, choices system.Web, bund
 // certificate is self-signed or from another authority, which a browser may
 // not trust.
 func (st *state) narrows(next system.Effective, installed, chain []*x509.Certificate) bool {
-	old := system.Defaults().Web
-	if st.Active != nil {
-		old = *st.Active
-	}
-	was, err := old.Resolve(st.Capabilities, first(installed))
+	was, err := st.inForce().Resolve(st.Capabilities, first(installed))
 	if err != nil || was.Narrows(next) {
 		return true
 	}
@@ -354,10 +380,7 @@ func (st *state) check(ctx context.Context, p Paths, tools toolset, now time.Tim
 	if st.Verified != nil && st.Verified.Problem == "" && stamp == st.Checked && now.Sub(st.Verified.At) < time.Hour && !now.Before(st.Verified.At) {
 		return
 	}
-	choices := system.Defaults().Web
-	if st.Active != nil {
-		choices = *st.Active
-	}
+	choices := st.inForce()
 	chain := chainOf(p)
 	next, err := choices.Resolve(st.Capabilities, first(chain))
 	v := system.Verification{At: now}
@@ -445,12 +468,9 @@ func first(chain []*x509.Certificate) *x509.Certificate {
 // mark sums up what the verification depends on: the configuration, the
 // certificate, the program and the process that runs it.
 func mark(p Paths) string {
-	stamp := ""
+	var stamp strings.Builder
 	for _, path := range []string{filepath.Join(p.Web, configFile), p.Certificate, p.Caddy, p.Process} {
-		if info, err := os.Stat(path); err == nil {
-			stamp += fmt.Sprintf("%d %d", info.Size(), info.ModTime().UnixNano())
-		}
-		stamp += ";"
+		stamp.WriteString(stampOf(path) + ";")
 	}
-	return stamp
+	return stamp.String()
 }

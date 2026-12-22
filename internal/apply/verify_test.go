@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -123,6 +124,29 @@ func TestIdentityChecksThatAPublicCertificateIsStillTrusted(t *testing.T) {
 		if c.problem == "" && err != nil || c.problem != "" && (err == nil || !strings.Contains(err.Error(), c.problem)) {
 			t.Errorf("%s: the identity check returned %v, want an error containing %q", c.what, err, c.problem)
 		}
+	}
+}
+
+// The second connection resumes the session of the first, or the check that
+// a resumed session keeps to the policy would look at none.
+func TestVerifyResumesASession(t *testing.T) {
+	t.Parallel()
+	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resumed atomic.Int32
+	s := server{tls: &tls.Config{MinVersion: tls.VersionTLS13, VerifyConnection: func(cs tls.ConnectionState) error {
+		if cs.DidResume {
+			resumed.Add(1)
+		}
+		return nil
+	}}}
+	s.start(t, bundle)
+	p := &prober{ctx: t.Context(), e: expect{Host: "visitor.example.com", Address: s.https, Leaf: bundle.Leaf.Raw,
+		Effective: system.Effective{Groups: []string{"x25519"}}}}
+	if problem := p.resumed([]tls.CurveID{tls.X25519}); problem != "" || resumed.Load() != 1 {
+		t.Errorf("two connections with one session cache: problem %q, %d resumed, want none and 1", problem, resumed.Load())
 	}
 }
 
