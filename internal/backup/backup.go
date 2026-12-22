@@ -332,8 +332,9 @@ func (s *Service) Notice() string {
 }
 
 // Save validates and stores the settings. An empty password keeps the
-// stored one, and a destination other than SMB deletes it. forget deletes
-// the recorded SSH host key, for a target that was rebuilt.
+// stored one for the same SMB server, and a destination other than SMB
+// deletes it. forget deletes the recorded SSH host key, for a target that
+// was rebuilt.
 func (s *Service) Save(ctx context.Context, settings Settings, password string, forget bool) error {
 	s.saving.Lock()
 	defer s.saving.Unlock()
@@ -343,7 +344,9 @@ func (s *Service) Save(ctx context.Context, settings Settings, password string, 
 	if err := checkPassword(password); err != nil {
 		return err
 	}
-	if password == "" {
+	// Otherwise anyone at an open session could have the stored password
+	// sent to a server of their own.
+	if password == "" && strings.EqualFold(settings.SMBServer, s.Settings().SMBServer) {
 		password = s.password()
 	}
 	if settings.Destination == SMB && password == "" {

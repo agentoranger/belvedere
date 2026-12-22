@@ -83,7 +83,7 @@
       <label>Domain (optional) <input name="smb_domain" maxlength="255" spellcheck="false" value="{{.Settings.SMBDomain}}"></label>
       <label>Password <input type="password" name="smb_password" maxlength="255" autocomplete="new-password"></label>
     </div>
-    {{if .HasPassword}}<p class="note">A password is saved. Leave blank to keep it.</p>{{end}}
+    {{if .HasPassword}}<p class="note">A password is saved. Leave blank to keep it. A new server requires it again.</p>{{end}}
     <p class="note">The password is write-only and is not displayed after it is saved. Connections require SMB 3 or later and are encrypted.</p>
   </fieldset>
 

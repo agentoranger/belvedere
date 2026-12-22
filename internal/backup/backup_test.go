@@ -569,6 +569,28 @@ func TestSMBPasswordIsDeletedWithAnotherDestination(t *testing.T) {
 	}
 }
 
+// The password is entered again for a server it was not entered for.
+func TestSMBPasswordStaysWithItsServer(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.save(overSMB, "s3cret-Pa55")
+	same := overSMB
+	same.SMBServer, same.SMBShare = strings.ToUpper(same.SMBServer), "Archive"
+	f.save(same, "")
+	if f.password() != "s3cret-Pa55" {
+		t.Error("a save of the same server without the password did not keep the stored one")
+	}
+	moved := same
+	moved.SMBServer = "other.example.com"
+	if err := f.Save(t.Context(), moved, "", false); err == nil || err.Error() != "SMB password is required." || f.Settings() != same || f.password() != "s3cret-Pa55" {
+		t.Errorf("a save of another server without the password: error %v, settings %+v; want \"SMB password is required.\" and nothing changed", err, f.Settings())
+	}
+	f.save(moved, "an0ther-Pa55")
+	if f.password() != "an0ther-Pa55" {
+		t.Error("a save of another server with its password did not store that password")
+	}
+}
+
 // A failed copy raises the alert, and the next success clears it.
 func TestFailedCopyRaisesAlertUntilNextSuccess(t *testing.T) {
 	t.Parallel()
