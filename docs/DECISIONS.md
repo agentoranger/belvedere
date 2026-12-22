@@ -430,6 +430,7 @@ The code waits for none of these. Each is for the organization to settle.
 | Tablet network | The tablet reaches the kiosk on TCP 443 and its own update services, and nothing else internal. |
 | Certificate | Its lifetime and template at the organization's certificate authority. |
 | `latest-stable` | Whether unattended upgrades to a new Alpine release meet the organization's change control. |
+| The newest modules | Whether unattended builds with module releases that no lab run has seen, SQLite's among them, meet the organization's change control. The firewall rule from the container to Go's module proxy and checksum database, or to a proxy of the organization's own: without one a kiosk installs no later release, and raises `update_failed` each night. |
 | Backup destination | A location inside the organization's boundary, an account that can write to only one folder there, and the firewall rule to it. |
 | Sign-in sources | For Entra ID, the app registration as `docs/MICROSOFT365.md` sets it up. For Active Directory, a read-only account, the two groups, a group per site, the authority certificate and the firewall rule. The first sign-in against the real source is its test. |
 | Notifications and auditing | The firewall rules from the container to the SMTP server and to the syslog collector, each one host on its configured port. The test email and the first line the collector receives are their tests. |
