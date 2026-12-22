@@ -818,7 +818,13 @@ func TestUpdateRunStartFailureIsReportedInStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	tools := b.tools()
-	tools.Start = func(string, ...string) error { return errors.New("exec format error") }
+	tools.Start = func(string, ...string) error {
+		var st state
+		if err := json.Unmarshal([]byte(b.read(filepath.Join(b.paths.Web, stateFile))), &st); err != nil || st.UpdateNow != 1 {
+			t.Errorf("saved state when the update run is started: %+v, error %v; want the request recorded as acted on", st, err)
+		}
+		return errors.New("exec format error")
+	}
 	if err := run(context.Background(), b.paths, tools, noon.Add(time.Minute)); err == nil {
 		t.Error("Run returned no error although the update run could not be started")
 	}
@@ -827,6 +833,41 @@ func TestUpdateRunStartFailureIsReportedInStatus(t *testing.T) {
 	}
 	if ran := b.run(noon.Add(2 * time.Minute)); ran != "started visitor-update --now" || b.desk.Status().Problem != "" {
 		t.Errorf("the next run ran %q, status %+v; want \"started visitor-update --now\" and no problem", ran, b.desk.Status())
+	}
+}
+
+// A start that could not be saved would be made again every minute, so none
+// is made until the state can be saved.
+func TestNoUpdateRunStartsWhileTheStateCannotBeSaved(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.run(noon)
+	if err := b.desk.UpdateNow(); err != nil {
+		t.Fatal(err)
+	}
+	// A folder in the place of the new copy fails the write, also for root.
+	blocked := filepath.Join(b.paths.Web, stateFile+".new")
+	if err := os.MkdirAll(filepath.Join(blocked, "inside"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for minute := range 2 {
+		b.ran = nil
+		err := run(context.Background(), b.paths, b.tools(), noon.Add(time.Duration(1+minute)*time.Minute))
+		if err == nil || slices.Contains(b.ran, "started visitor-update --now") {
+			t.Errorf("a run that cannot save its state: error %v, programs %q; want an error and no update run", err, b.ran)
+		}
+		if status := b.desk.Status(); !strings.HasPrefix(status.Problem, "Failed to save the root job's state, so no update starts: ") || !status.Updated.IsZero() || !status.Started.IsZero() {
+			t.Errorf("status after a run that cannot save its state: %+v, want the problem and no start", status)
+		}
+	}
+	if err := os.RemoveAll(blocked); err != nil {
+		t.Fatal(err)
+	}
+	if ran := b.run(noon.Add(3 * time.Minute)); ran != "started visitor-update --now" || b.desk.Status().Problem != "" {
+		t.Errorf("the run after the state can be saved again ran %q, status %+v; want \"started visitor-update --now\" and no problem", ran, b.desk.Status())
+	}
+	if ran := b.run(noon.Add(4 * time.Minute)); ran != "" {
+		t.Errorf("the run one minute later ran %q, want no program", ran)
 	}
 }
 

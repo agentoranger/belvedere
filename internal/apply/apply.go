@@ -305,8 +305,9 @@ func fingerprint(data *os.Root) string {
 // load the previous state and the request, read what a replaced web server
 // can do, settle a change an earlier run left, change the web server, take
 // or order a certificate from Let's Encrypt, prove what it serves, copy the
-// certificate for the service, start the update run (after releasing the
-// lock), and write the state for the next run and the status for the pages.
+// certificate for the service, write the state for the next run and start
+// the update run (after releasing the lock), and write the status for the
+// pages.
 func run(ctx context.Context, p Paths, tools toolset, now time.Time) error {
 	if err := os.MkdirAll(p.Web, 0o755); err != nil {
 		return err
@@ -338,11 +339,12 @@ func run(ctx context.Context, p Paths, tools toolset, now time.Time) error {
 	served(p)
 	// The update run acquires the lock itself.
 	lock.Close()
-	unstarted := st.updateRun(p, tools, request, first, problem != "", now)
-	if err := st.remember(p); err != nil {
-		return err
+	failed := st.updateRun(p, tools, request, first, problem != "", now)
+	err = st.answer(p, request, failed, now)
+	if failed != "" {
+		err = errors.Join(err, errors.New(failed))
 	}
-	return errors.Join(st.answer(p, request, unstarted, now), unstarted)
+	return err
 }
 
 // remembered loads the state the last run saved. first is true if there is
@@ -466,11 +468,13 @@ func (st *state) webServer(ctx context.Context, p Paths, data *os.Root, tools to
 	}
 }
 
-// updateRun starts at most one update run: a requested run first, else a
-// requested check, else the scheduled run. A start that fails is returned
-// for this run's status to report (nobody reads this run's output) and is
-// retried the next minute. unread reports a request that could not be read.
-func (st *state) updateRun(p Paths, tools toolset, request system.Request, first, unread bool, now time.Time) (unstarted error) {
+// updateRun saves the state and starts at most one update run: a requested
+// run first, else a requested check, else the scheduled run. The start is
+// saved before it is made: a state that cannot be saved would otherwise start
+// the same run again every minute. A failure is returned for this run's
+// status to report (nobody reads this run's output) and is retried the next
+// minute. unread reports a request that could not be read.
+func (st *state) updateRun(p Paths, tools toolset, request system.Request, first, unread bool, now time.Time) (failed string) {
 	// A saved serial exceeds the request's only when the count started
 	// again: the file was deleted (the way to recover from choices that lock
 	// everyone out) or the service replaced a request it could not read. The
@@ -479,7 +483,8 @@ func (st *state) updateRun(p Paths, tools toolset, request system.Request, first
 	if !unread && (st.UpdateNow > request.Serial || st.Check > request.Serial) {
 		st.UpdateNow, st.Check = 0, 0
 	}
-	today := now.Format(time.DateOnly)
+	before := *st
+	var due []string
 	switch {
 	case first:
 		st.Scheduled = request.Updates.Unstarted(now)
@@ -487,30 +492,38 @@ func (st *state) updateRun(p Paths, tools toolset, request system.Request, first
 	case request.UpdateNow > st.UpdateNow:
 		// An update run checks for a newer release itself, so it also
 		// satisfies a pending check request.
-		if unstarted = tools.Start(p.Update, "--now"); unstarted == nil {
-			st.UpdateNow, st.Check, st.Started, st.Updated = request.UpdateNow, request.Check, now, now
-		}
+		due = []string{"--now"}
+		st.UpdateNow, st.Check, st.Started, st.Updated = request.UpdateNow, request.Check, now, now
 	case request.Check > st.Check:
-		if unstarted = tools.Start(p.Update, "--check"); unstarted == nil {
-			st.Check, st.Started = request.Check, now
-		}
+		due = []string{"--check"}
+		st.Check, st.Started = request.Check, now
 	case request.Updates.Due(now, st.Scheduled):
-		if unstarted = tools.Start(p.Update, "--scheduled", strconv.Itoa(request.Updates.Delay)); unstarted == nil {
-			st.Scheduled, st.Started, st.Updated = today, now, now
-		}
+		due = []string{"--scheduled", strconv.Itoa(request.Updates.Delay)}
+		st.Scheduled, st.Started, st.Updated = now.Format(time.DateOnly), now, now
 	}
-	return unstarted
+	if err := st.remember(p); err != nil {
+		*st = before
+		return "Failed to save the root job's state, so no update starts: " + reason(err)
+	}
+	if due == nil {
+		return ""
+	}
+	if err := tools.Start(p.Update, due...); err != nil {
+		*st = before
+		return "Failed to start the update: " + reason(errors.Join(err, st.remember(p)))
+	}
+	return ""
 }
 
 // answer writes this run's status for the pages.
-func (st *state) answer(p Paths, request system.Request, unstarted error, now time.Time) error {
+func (st *state) answer(p Paths, request system.Request, failed string, now time.Time) error {
 	status := system.Status{Serial: request.Serial, At: now, Problem: st.Problem, Zone: zoneName(), Started: st.Started, Updated: st.Updated, Scheduled: st.Scheduled, Repository: repository(p.Repository), Caddy: st.Caddy,
 		Web: system.WebState{Capabilities: st.Capabilities, Active: st.Active, Pending: st.Pending, Verified: st.Verified}, ACME: st.ACME.ACMEState}
 	if leaf := first(chainOf(p)); leaf != nil {
 		status.Web.Expiring = certs.Due(leaf, now)
 	}
-	if unstarted != nil && status.Problem == "" {
-		status.Problem = "Failed to start the update: " + reason(unstarted)
+	if status.Problem == "" {
+		status.Problem = failed
 	}
 	text, err := json.MarshalIndent(status, "", "\t")
 	if err != nil {
