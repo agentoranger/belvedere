@@ -16,7 +16,9 @@
 # from, which the build user downloads through the module proxy and Go's
 # checksum database before a compile without network. /etc/visitor/goproxy,
 # if there, names another proxy. A release that does not build or start
-# with them is built with its own, the versions in its go.mod.
+# with them is built with its own, the versions in its go.mod. Only a
+# failed start is recorded: a build that stops may have lacked memory or
+# disk, and the next run tries it again.
 #
 # The outcome (notes, and one line per alert) goes to $state/status, which
 # the service reads; the output goes to $state/log, which the Updates page
@@ -36,7 +38,8 @@ export PATH
 releases=/usr/local/lib/visitor
 state=/var/lib/visitor-update
 work=/var/lib/visitor-build/work
-# What the look for newer modules downloaded, kept for the next night's.
+# What the search for newer modules downloaded, kept for the next run's,
+# and for the daily start's build.
 mods=/var/lib/visitor-build/mod
 mode=${1:-}
 check=
@@ -89,8 +92,9 @@ processor_level() {
 # with no argument. It acts only on a release that may not start (and then
 # neither does the per-minute job, the same program): one a cut-short run
 # never verified (see start), or one built for a higher level than this
-# processor's, after a move to another host, which it rebuilds. It upgrades
-# no package and installs no newer release.
+# processor's, after a move to another host, which it builds again with
+# the module versions it has. It upgrades no package, installs no newer
+# release and searches for no newer module.
 if [ $# = 0 ] && [ -f "$state/pending" ]; then
   headline="$kind started (release not verified)"
 elif [ $# = 0 ]; then
@@ -192,6 +196,12 @@ trap finish EXIT
 trap 'exit 1' HUP INT TERM
 say "$headline"
 
+# plain: what a tool said, without the user name and password of an
+# address in it, which the service must not read.
+plain() {
+  sed 's|://[^/@ ]*@|://|g'
+}
+
 # begin WHAT: records the step, which the outcome names if the run stops.
 begin() {
   step=$1
@@ -260,42 +270,59 @@ refuse() {
   exit 1
 }
 
-# start: switches in $name and keeps it if it passes its health check. If
-# not, it rolls back to $running (none for the first release), records the
-# build as failed and returns false; it ends the run when the rollback
-# fails too.
-# Until the verdict, $state/pending names both: a run killed here would
-# otherwise leave an unverified release current, and if it does not start,
-# neither does the per-minute job (the same program), so no run would
-# follow. The next run that finds the file calls start again. switch syncs,
-# so the file is on disk before the link moves.
+# start: switches in $name and sets $passed if it passes its health check.
+# If not, it rolls back to $running (none for the first release) and
+# records the build as failed; it ends the run when the rollback fails
+# too. It is called as a command of its own, never as a condition, in
+# which the shell would go on after a switch that failed.
+# Until the verdict, $state/pending names both releases, and says whether
+# the new one has newer modules than its own ($mark): a run killed here
+# would otherwise leave an unverified release current, and if it does not
+# start, neither does the per-minute job (the same program), so no run
+# would follow. The next run that finds the file calls start again. switch
+# syncs, so the file is on disk before the link moves.
 start() {
+  passed=
   begin "Starting $target"
-  echo "$name $running" >"$state/pending"
+  echo "$name ${running:--}${mark:+ $mark}" >"$state/pending"
   switch "$name"
   restart "${running:-$name}" "$name"
   if healthy "${name%-*}"; then
     rm -f "$state/pending"
     note "$target is running."
-    # Keep the previous release and delete every older one.
+    # The release that ran before is kept. Of the others, a build of the
+    # running release again removes only that release's older builds: the
+    # release before it stays, for a rollback by hand.
     for old in "$releases"/v*; do
-      case $(basename "$old") in
+      old=${old##*/}
+      case $old in
       "$name" | "$running") ;;
-      *) rm -rf "$old" ;;
+      "$target"-*) rm -rf "${releases:?}/$old" ;;
+      *) [ "$target" = "$running_tag" ] || rm -rf "${releases:?}/$old" ;;
       esac
     done
+    passed=1
     return 0
   fi
   note "$target${mark:+ with newer modules} failed its health check."
   if [ -z "$running" ]; then
     note 'No earlier release to restore.'
-    rm -f "$state/pending"
-    return 1
-  fi
-  begin "Rolling back to $running_tag"
-  switch "$running"
-  restart "$name" "$running"
-  if healthy "${running%-*}"; then
+    # Its own modules, tried next, tell whether the newer ones were the
+    # cause; without the record the next run would start them again.
+    [ -z "$mark" ] || echo "$target $with $mark" >>"$state/failed"
+  else
+    begin "Rolling back to $running_tag"
+    switch "$running"
+    restart "$name" "$running"
+    if ! healthy "${running%-*}"; then
+      # Both releases fail, so a system package is the cause, and there is
+      # no automatic rollback for that.
+      note "$running_tag also failed its health check."
+      note 'A system package is the likely cause.'
+      rm -rf "${releases:?}/$name"
+      rm -f "$state/pending"
+      exit 1
+    fi
     # From now on only a higher tag, another Go version or other modules
     # are tried.
     echo "$target $with${mark:+ $mark}" >>"$state/failed"
@@ -306,16 +333,8 @@ start() {
     # Removed only after the verdict, so that a run cut short before it
     # leaves the release for the next run to start and judge.
     rm -rf "${releases:?}/$name"
-    rm -f "$state/pending"
-    return 1
   fi
-  # Both releases fail, so a system package is the cause, and there is no
-  # automatic rollback for that.
-  note "$running_tag also failed its health check."
-  note 'A system package is the likely cause.'
-  rm -rf "${releases:?}/$name"
   rm -f "$state/pending"
-  exit 1
 }
 
 # The health check's host name: the one root's per-minute job writes when
@@ -344,16 +363,16 @@ fi
 if [ -z "$check" ] && [ -f "$state/pending" ]; then
   name=
   running=
-  read -r name running <"$state/pending" || true
+  mark=
+  read -r name running mark <"$state/pending" || true
+  [ "$running" != - ] || running=
   if [ -n "$name" ] && [ -d "$releases/$name" ]; then
     target=${name%%-*}
     running_tag=${running%%-*}
     with=${name##*-}
-    # Whether it was built with newer modules than its own is not known
-    # here, so a failure counts as the tag's.
-    mark=
     note "The last run ended before $target was verified."
-    start || exit 1
+    start
+    [ -n "$passed" ] || exit 1
   fi
   rm -f "$state/pending"
 fi
@@ -415,10 +434,9 @@ fetched=0
 said=$(GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 \
   -c gc.auto=0 -c maintenance.auto=false -C "$repo" fetch --no-tags "$url" \
   'refs/heads/main:refs/heads/main' 'refs/tags/v*:refs/tags/v*' 2>&1 9>&-) || fetched=$?
-# The URL in git's output can contain a password, which the service must
-# not read.
+# git names the URL, which can contain a password.
 if [ -n "$said" ]; then
-  printf '%s\n' "$said" | sed 's|://[^/@ ]*@|://|g'
+  printf '%s\n' "$said" | plain
 fi
 # A failed fetch stops every run but the daily start, which rebuilds from a
 # commit the copy already holds and is all that can bring back a kiosk
@@ -469,40 +487,57 @@ if [ -z "$subject" ]; then
 fi
 say "Installed: ${running:-none}"
 
-# A clean export for visitor-build, which cannot reach the service's files.
-# Not unpacked in a pipe, where a truncated archive would look complete.
-begin 'Fetching the newest modules'
+# A clean export for visitor-build, which cannot reach the service's files,
+# without vendor/, which no build here reads. Not unpacked in a pipe, where
+# a truncated archive would look complete.
 commit=$(git -C "$repo" rev-parse --short=12 "$subject^{commit}")
 rm -rf "$work"
 install -d -o visitor-build -g visitor-build -m 0700 "$work" "$work/src" "$work/out" \
   "$work/home/.config/go/telemetry" "$mods"
 # Go's local telemetry counters are turned off.
 echo off >"$work/home/.config/go/telemetry/mode"
-# The proxy alone, never a module's own repository (Go's `direct`), which
-# would run git against any host a module names. The address can contain a
-# password, so it reaches Go in a file of the build user's, not on a
-# command line.
-proxy=https://proxy.golang.org
+# The address of the proxy can contain a password, so it reaches Go in a
+# file of the build user's, not on a command line. An empty file names
+# none, and Go would then ask nobody.
+proxy=
 if [ -f /etc/visitor/goproxy ]; then
   chmod 0600 /etc/visitor/goproxy
   proxy=$(head -n 1 /etc/visitor/goproxy | tr -d '[:space:]')
 fi
-printf 'GOPROXY=%s\n' "$proxy" >"$work/home/.config/go/env"
+printf 'GOPROXY=%s\n' "${proxy:-https://proxy.golang.org}" >"$work/home/.config/go/env"
 chmod 0600 "$work/home/.config/go/env"
 chown -R visitor-build:visitor-build "$work"
-git -C "$repo" archive -o "$work/src.tar" "$subject"
+git -C "$repo" archive -o "$work/src.tar" "$subject" -- . ':(exclude)vendor'
 su -s /bin/sh visitor-build -c "tar -x -C $work/src -f $work/src.tar"
 rm -f "$work/src.tar"
+# The daily start builds the running release again as it is: with the
+# module versions it was built from, which its folder keeps.
+if [ -z "$mode" ] && [ -f "$releases/$running/go.sum" ]; then
+  install -o visitor-build -g visitor-build -m 0644 \
+    "$releases/$running/go.mod" "$releases/$running/go.sum" "$work/src/"
+fi
 
 # builder COMMAND: runs a Go command on the export as visitor-build, with
 # nothing of root's environment and at the lowest priority, so the service
 # and Caddy keep answering the lobby first. GOTOOLCHAIN=local means Go
-# never downloads a toolchain, and with cgo off a build runs no code from
-# the modules it compiles.
+# never downloads a toolchain; GOVCS means it never runs git against a
+# module's own repository, whatever the proxy's address allows (Go's
+# `direct`); and with cgo off a build runs no code from the modules it
+# compiles. None of it inherits the lock (9>&-): the watcher of BusyBox
+# timeout outlives its command by up to a second, and the root job leaves
+# a request it finds under a held lock to the next minute.
 builder() {
   su -s /bin/sh visitor-build -c "cd $work/src && exec nice -n 19 env -i HOME=$work/home PATH=/usr/bin:/bin \
-    CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=mod GOCACHE=$work/cache GOPATH=$work/go GOMODCACHE=$mods \
-    ${level:+GOAMD64=$level} $1"
+    CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=mod GOVCS='*:off' GOCACHE=$work/cache GOPATH=$work/go \
+    GOMODCACHE=$mods ${level:+GOAMD64=$level} $1" 9>&-
+}
+# fetch COMMAND: runs a Go command that downloads modules, for five minutes
+# at most. What it said is shown only when it fails: its last lines,
+# without the downloads.
+fetch() {
+  builder "timeout 300 $1" >"$work/fetch" 2>&1 && return 0
+  grep -v '^go: downloading ' "$work/fetch" | plain | tail -n 5 | cut -c1-200
+  return 1
 }
 # modules: a digest of the export's go.mod, which names every module
 # version a build takes.
@@ -514,21 +549,24 @@ modules() {
 # the newest release of every module the service is built from, and Go's
 # checksum database vouches for each one go.sum does not know. A proxy
 # that cannot be reached, or a module that needs a newer Go than this
-# one, leaves the release's own.
+# one, leaves the release's own. The daily start asks for nothing newer:
+# its service is down, and the release it builds again ran.
 own=${go}_$(modules)
 cp "$work/src/go.mod" "$work/src/go.sum" "$work/"
 newest=
 unresolved=
-if builder 'timeout 300 go get -u ./cmd/visitor' >"$work/get" 2>&1; then
-  newest=${go}_$(modules)
-  sed -n 's/^go: upgraded \([^ ]*\) [^ ]* => \(.*\)$/Newer module: \1 \2/p' "$work/get" | cut -c1-60 |
-    while read -r line; do
-      say "$line"
-    done
-else
-  grep -v '^go: downloading ' "$work/get" | sed 's|://[^/@ ]*@|://|g' | tail -n 5 | cut -c1-200
-  note 'The newest modules could not be fetched.'
-  unresolved=1
+if [ -n "$mode" ]; then
+  begin 'Fetching the newest modules'
+  if fetch 'go get -u ./cmd/visitor'; then
+    newest=${go}_$(modules)
+    sed -n 's/^go: upgraded \([^ ]*\) [^ ]* => \(.*\)$/Newer module: \1 \2/p' "$work/fetch" | cut -c1-60 |
+      while read -r line; do
+        say "$line"
+      done
+  else
+    note 'The newest modules could not be fetched.'
+    unresolved=1
+  fi
 fi
 
 # What to build, and with what, the first that works. A release to install,
@@ -551,7 +589,7 @@ for with in $candidates; do
     skipped=1
   else
     target=$subject
-    tried="$tried $with"
+    tried="${tried:+$tried }$with"
   fi
 done
 
@@ -564,8 +602,7 @@ if [ -z "$target" ]; then
   note "No newer release. $running_tag is running."
 elif [ -n "$check" ]; then
   if [ "$target" = "$running_tag" ]; then
-    first=${tried# }
-    say "Rebuild available: $target with ${first%% *}."
+    say "Rebuild available: $target with ${tried%% *}."
   else
     say "Update available: $target."
   fi
@@ -575,14 +612,13 @@ else
   for with in $tried; do
     name=$target-$commit-$with
     mark=modules
-    if [ "$with" = "$own" ]; then
-      # The release's own go.mod again, and the modules it names, which the
-      # look for newer ones did not download unless they are the newest.
-      mark=
-      cp "$work/go.mod" "$work/go.sum" "$work/src/"
-      chown visitor-build:visitor-build "$work/src/go.mod" "$work/src/go.sum"
+    [ "$with" != "$own" ] || mark=
+    if [ "$with" != "$newest" ]; then
+      # Not what the search left in the export: the release's own go.mod
+      # again, and the modules it names.
+      install -o visitor-build -g visitor-build -m 0644 "$work/go.mod" "$work/go.sum" "$work/src/"
       begin "Fetching the modules of $target"
-      builder 'timeout 300 go list -deps ./cmd/visitor' >/dev/null
+      fetch 'go list -deps ./cmd/visitor'
     fi
     # No download during the compile (GOPROXY=off turns one into an error):
     # what is built is what was fetched and verified.
@@ -591,12 +627,9 @@ else
     started=$(date +%s)
     if ! builder "GOPROXY=off go build -v -trimpath \
       -ldflags '-s -w -X main.version=$target -X main.commit=$commit' -o $work/out/visitor ./cmd/visitor"; then
-      # A release that does not build with its own modules stops the run,
-      # and the next run tries again.
+      # A release that does not build with its own modules stops the run.
       [ -n "$mark" ] || exit 1
-      echo "$target $with $mark" >>"$state/failed"
       note "$target does not build with the newest modules."
-      note "$target ($with) is marked as failed."
       skipped=1
       continue
     fi
@@ -622,7 +655,8 @@ else
         refuse "$refusal" "Script $script of $target has a syntax error."
     done
 
-    if start; then
+    start
+    if [ -n "$passed" ]; then
       built=1
       break
     fi
@@ -630,8 +664,10 @@ else
   done
   [ -n "$built" ] || exit 1
   # Emptied after an install, so that versions no build takes any more do
-  # not pile up; the next run's look for newer modules fills it again.
-  rm -rf "$mods"
+  # not pile up; the next run's search fills it again. Moved away in one
+  # step and removed with the work folder: a folder half removed by a run
+  # cut short would pass for whole.
+  mv "$mods" "$work/"
 fi
 
 # A skipped failed release keeps the run failed, and so its alert raised,

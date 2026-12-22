@@ -224,7 +224,7 @@ rebuilt)
   # builder's. At the lowest priority, beside the scenes the driver plays.
   rm -rf "$lab/rebuilt" "$lab/rebuilt.mod"
   mkdir "$lab/rebuilt"
-  as_git "git archive $2" | tar -x -C "$lab/rebuilt"
+  as_git "git archive $2 -- . ':(exclude)vendor'" | tar -x -C "$lab/rebuilt"
   cp "$lab/kiosk/go.mod" "$lab/kiosk/go.sum" "$lab/rebuilt/"
   (cd "$lab/rebuilt" && nice -n 19 env CGO_ENABLED=0 GOFLAGS=-mod=mod GOMODCACHE="$lab/rebuilt.mod" \
     GOPROXY="file://$lab/newer,file://$lab/proxy,https://proxy.golang.org" GOTOOLCHAIN="$4" ${5:+"GOAMD64=$5"} \

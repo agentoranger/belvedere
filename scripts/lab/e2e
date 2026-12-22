@@ -327,9 +327,10 @@ story_target() {
 
 # The updates: the previous release updated to the working tree, a newer
 # module built into the running release, a broken release rolled back
-# after a kill, its fix, a newer module that stops the service, a rebuild
-# for another Go version while the newest modules do not compile, and
-# newest modules that cannot be had. This story changes the repository
+# after a kill and tried again with its own modules, its fix, a rebuild
+# for another Go version with newer modules that stop the service and
+# then with its own, and newest modules that do not compile or cannot be
+# had. This story changes the repository
 # every kiosk follows, and the made-up releases of a module that it alone
 # is offered (e2e-builder.sh).
 story_updates() {
@@ -383,6 +384,8 @@ story_updates() {
   *) fail "the release folder's name does not end with the digest of its go.mod" ;;
   esac
   in_kiosk 'test ! -e /var/lib/visitor-build/mod' || fail 'the update run kept the downloaded modules after it installed a build'
+  in_kiosk "ls $releases" | grep -q '^v0\.0\.1' ||
+    fail 'the release before the running one, v0.0.1, was removed when the running release was built again'
   play health v0.1.0 none
 
   # The day story's kiosk must be built before the broken release exists.
@@ -411,14 +414,28 @@ story_updates() {
     fail 'the daily start after the killed run did not roll back to v0.1.0'
   in_kiosk 'cat /var/lib/visitor-update/status' >&2
   in_kiosk 'grep -qx update_failed /var/lib/visitor-update/status' || fail 'the status file does not contain the alert update_failed'
-  in_kiosk 'grep -q "^v0\.2\.0 go" /var/lib/visitor-update/failed' || fail 'v0.2.0 is not recorded as failed'
+  # The killed run had built it with the newest modules, which the file
+  # that names the release to verify says: the failure is theirs so far.
+  in_kiosk 'grep -q "^v0\.2\.0 go[^ ]* modules$" /var/lib/visitor-update/failed' ||
+    fail 'v0.2.0 with the newer module is not recorded as a build that failed'
   in_kiosk "ls $releases" | grep -q -e '^v0\.2\.0' -e '^v0\.3\.0' && fail 'the failed release v0.2.0 or the release v0.3.0, which is not on main, is installed'
+
+  step 'the release that cannot start is tried with its own modules, and fails as itself'
+  if in_kiosk "$update --now"; then
+    fail 'the update run reports success for a release that cannot start with its own modules either'
+  fi
+  in_kiosk 'grep -q "^v0\.2\.0 (.*) failed before: skipped\.$" /var/lib/visitor-update/status' ||
+    fail 'the update run does not say that it skipped the newer modules that had failed'
+  in_kiosk 'grep -qx "Rolled back to v0\.1\.0\." /var/lib/visitor-update/status' ||
+    fail 'the update run did not roll back to v0.1.0 a second time'
+  in_kiosk 'grep -q "^v0\.2\.0 go[^ ]*$" /var/lib/visitor-update/failed' || fail 'v0.2.0 is not recorded as failed'
 
   step 'the next update run skips the failed release, and the alert stays raised'
   in_kiosk "$update --now" || fail 'an update run with nothing to install failed'
-  # The one build is the killed run's, appended to the log by the daily start.
-  [ "$(in_kiosk 'grep -c "Built v0\.2\.0" /var/log/visitor-update.log')" = 1 ] ||
-    fail 'v0.2.0 was built a second time, or the output of the killed run that built it is not in the log'
+  # The first of the two builds is the killed run's, appended to the log by
+  # the daily start.
+  [ "$(in_kiosk 'grep -c "Built v0\.2\.0" /var/log/visitor-update.log')" = 2 ] ||
+    fail 'v0.2.0 was built a third time, or the output of the killed run that built it is not in the log'
   in_kiosk 'grep -q "v0\.2\.0 failed previously and is skipped" /var/log/visitor-update.log' ||
     fail 'the update log does not say that v0.2.0 was skipped'
   # A check logs what that run logged, line for line, except the upgrade
@@ -438,7 +455,11 @@ story_updates() {
   play health v0.1.0 update_failed
 
   step 'the fixed release is installed from the Updates page, and the alert clears'
-  root_answers || fail 'the root job wrote no result on the first kiosk in 90 seconds'
+  # Root's per-minute job, which starts the run, is the same program as the
+  # service: a minute that began under the broken release has none, and the
+  # page's request would wait for the next.
+  kiosk_until 70 "pgrep -x -f '/usr/local/bin/visitor system watch' >/dev/null" ||
+    fail 'the root job did not start within 70 seconds of the rollback'
   play update v0.2.1
   # The outcome is written just after the page shows the new release, so
   # this also waits for the run to end (it removes old releases until then).
@@ -446,53 +467,60 @@ story_updates() {
     fail 'the status file still contains the alert update_failed 20 seconds after the fixed release was installed'
   in_kiosk "ls $releases" | grep -q '^v0\.1\.0' || fail 'the previous release, v0.1.0, was not kept'
 
-  step 'a newer module that stops the service is rolled back and not tried again'
-  was=$(in_kiosk "readlink $releases/current")
+  step 'a different Go version rebuilds the running release: newer modules that stop the service, then its own'
   in_builder newer unhealthy >/dev/null
-  if in_kiosk "$update --now"; then
-    fail 'the update run reports success for a build that cannot start'
-  fi
-  in_kiosk 'cat /var/lib/visitor-update/status' >&2
-  in_kiosk 'grep -qx "Rolled back to v0\.2\.1\." /var/lib/visitor-update/status' ||
-    fail 'the update run did not roll back to the build of v0.2.1 that ran before'
-  [ "$(in_kiosk "readlink $releases/current")" = "$was" ] || fail "the release that ran before, $was, is not current after the rollback"
-  # The word after the build says that the newer modules failed, not the
-  # release, which a later module may still be built into.
-  in_kiosk 'grep -q "^v0\.2\.1 go[^ ]* modules$" /var/lib/visitor-update/failed' ||
-    fail 'v0.2.1 with the newer module is not recorded as a build that failed'
-  in_kiosk "$update --now" || fail 'the update run after the rollback failed'
-  in_kiosk 'grep -q "^v0\.2\.1 (.*) failed before: skipped\.$" /var/lib/visitor-update/status' ||
-    fail 'the next update run does not say that it skipped the build that failed'
-  in_kiosk 'grep -qx update_failed /var/lib/visitor-update/status' ||
-    fail 'the alert update_failed is not raised while the newest modules are not the ones running'
-  [ "$(in_kiosk 'grep -c "Built v0\.2\.1" /var/log/visitor-update.log')" = 2 ] ||
-    fail 'v0.2.1 was built again with the module that had failed'
-
-  step 'a different Go version rebuilds the running release, with its own modules when the newest do not compile'
-  in_builder newer broken >/dev/null
   # Pretend another Go version built the running release.
   in_kiosk "cd $releases && now=\$(readlink current) && old=\${now%-go*}-go1.0.0 &&
     mv \"\$now\" \"\$old\" && ln -sfn \"\$old\" current.new && mv -Tf current.new current"
   in_kiosk "$update --now" || fail 'the update run that rebuilds the running release failed'
-  case $(in_kiosk "readlink $releases/current") in
+  in_kiosk 'cat /var/lib/visitor-update/status' >&2
+  name=$(in_kiosk "readlink $releases/current")
+  case $name in
   v0.2.1-*-go1.0.0) fail 'the running release was not rebuilt' ;;
   v0.2.1-*-go*) ;;
   *) fail 'after the rebuild, the running release is not v0.2.1' ;;
   esac
-  # The binary records its x86-64 level; the folder name must end with it.
+  # The binary records its x86-64 level, which the folder's name holds.
   built_for=$(in_kiosk "go version -m $releases/current/visitor | sed -n 's/.*GOAMD64=//p'")
-  case $(in_kiosk "readlink $releases/current") in
+  case $name in
   *-go*+"$built_for"_*) ;;
   *) fail "the release folder's name does not name the microarchitecture level its binary was built for ($built_for)" ;;
   esac
   measure built_for "$built_for"
-  in_kiosk 'grep -qx "v0\.2\.1 does not build with the newest modules\." /var/lib/visitor-update/status' ||
-    fail 'the update run does not say that v0.2.1 does not build with the newest modules'
+  in_kiosk 'grep -qx "v0\.2\.1 with newer modules failed its health check\." /var/lib/visitor-update/status' ||
+    fail 'the update run did not start v0.2.1 with the newest modules first'
+  # The word after the build says that the newer modules failed, not the
+  # release, whose own modules the same run goes on to.
+  in_kiosk 'grep -q "^v0\.2\.1 go[^ ]* modules$" /var/lib/visitor-update/failed' ||
+    fail 'v0.2.1 with the newer module is not recorded as a build that failed'
   # The lab's releases all have the working tree's go.mod.
-  case $(in_kiosk "readlink $releases/current") in
+  case $name in
   *_"$(sha256sum <"$LAB_ROOT/go.mod" | cut -c1-8)") ;;
   *) fail 'the rebuilt release was not built with its own modules, those in its go.mod' ;;
   esac
+  in_kiosk "ls $releases" | grep -q '^v0\.1\.0' ||
+    fail 'the release before the running one, v0.1.0, was removed when the running release was built again'
+
+  step 'the newer modules that failed are not tried again, and ones that do not compile are not marked'
+  in_kiosk "$update --now" || fail 'the update run after the rebuild failed'
+  in_kiosk 'grep -q "^v0\.2\.1 (.*) failed before: skipped\.$" /var/lib/visitor-update/status' ||
+    fail 'the next update run does not say that it skipped the build that failed'
+  in_kiosk 'grep -qx update_failed /var/lib/visitor-update/status' ||
+    fail 'the alert update_failed is not raised while the newest modules are not the ones running'
+  [ "$(in_kiosk 'grep -c "Built v0\.2\.1" /var/log/visitor-update.log')" = 3 ] ||
+    fail 'v0.2.1 was built again with the module that had failed'
+  in_builder newer broken >/dev/null
+  recorded=$(in_kiosk 'cat /var/lib/visitor-update/failed')
+  if in_kiosk "$update --now"; then
+    fail 'the update run reports success for newest modules that do not compile'
+  fi
+  in_kiosk 'grep -qx "v0\.2\.1 does not build with the newest modules\." /var/lib/visitor-update/status' ||
+    fail 'the update run does not say that v0.2.1 does not build with the newest modules'
+  # A build that stops may have lacked memory or disk, so nothing marks
+  # it, and the next run tries it again.
+  [ "$(in_kiosk 'cat /var/lib/visitor-update/failed')" = "$recorded" ] ||
+    fail 'a build that did not compile is recorded as failed'
+  [ "$(in_kiosk "readlink $releases/current")" = "$name" ] || fail 'a build that did not compile changed the running release'
 
   step 'newest modules that nothing vouches for, or that no proxy gives, leave the running release'
   was=$(in_kiosk "readlink $releases/current")
