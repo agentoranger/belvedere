@@ -15,10 +15,19 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 
-# govulncheck, the comparison of vendor/ and shellcheck need nothing from
-# the other steps, so they run beside them; each result is read at its own
-# step.
-go tool govulncheck ./... >"$work/govulncheck" 2>&1 &
+# What a later reader needs to judge this run: the tools, both scan reports
+# and the build. scripts/lab/check keeps the folder with the run's receipt;
+# without such a caller it goes with the work folder.
+records=${RECORDS:-$work/records}
+mkdir -p "$records"
+started=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
+
+# The scan, the comparison of vendor/ and shellcheck need nothing from the
+# other steps, so they run beside them; each result is read at its own step.
+#
+# With -format json govulncheck ends with status 0 whatever it found, so
+# its status says only that the scan ran; vulnreport reads the findings.
+go tool govulncheck -format json ./... >"$records/govulncheck-source.json" 2>"$work/govulncheck" &
 govulncheck=$!
 
 # A kiosk builds from vendor/ with no network, so a file changed there
@@ -125,7 +134,10 @@ if ! wait "$govulncheck"; then
   cat "$work/govulncheck"
   exit 1
 fi
-cat "$work/govulncheck"
+# Built, not started with go run, which ends with status 1 whatever its
+# program ended with.
+go build -o "$work/vulnreport" ./scripts/lab/vulnreport
+"$work/vulnreport" source "$records/govulncheck-source.json"
 
 # The absolute time budgets (TestStoreTimeBudget, TestHandlerTimeBudget):
 # without the race detector, with the database on disk (/tmp may be in
@@ -143,10 +155,14 @@ if unmeasured=$(printf '%s\n' "$measured" | grep -e '\[no tests to run\]' -e '\[
 fi
 printf '%s\n' "$measured" | grep percentile
 
+# build FILE LDFLAGS: the build of the update run, at Go's default processor
+# level.
+build() {
+  CGO_ENABLED=0 go build -trimpath -mod=vendor \
+    -ldflags "$2 -X main.version=check -X main.commit=check" -o "$1" ./cmd/visitor
+}
 step 'release build'
-CGO_ENABLED=0 go build -trimpath -mod=vendor \
-  -ldflags "-s -w -X main.version=check -X main.commit=check" \
-  -o "$work/visitor" ./cmd/visitor
+build "$work/visitor" '-s -w'
 size=$(wc -c <"$work/visitor")
 limit=$((30 * 1024 * 1024))
 if [ "$size" -gt "$limit" ]; then
@@ -154,5 +170,27 @@ if [ "$size" -gt "$limit" ]; then
   exit 1
 fi
 echo "release binary: $size bytes"
+
+# The scanner finds the functions of a binary in its symbol table, which -s
+# removes: it then reports every advisory of the binary's modules as
+# present. So it reads the same build with its symbols. What it finds is
+# shown and kept, and does not fail the check (status 3): a function in the
+# binary is not a function that is called, which the scan of the source
+# decides.
+step 'govulncheck on the build'
+build "$work/visitor-symbols" ''
+go tool govulncheck -mode=binary -format json "$work/visitor-symbols" >"$records/govulncheck-binary.json"
+"$work/vulnreport" binary "$records/govulncheck-binary.json" || [ $? -eq 3 ]
+(cd "$work" && sha256sum visitor visitor-symbols && go version -m visitor) >"$records/build.txt"
+{
+  echo "started $started"
+  sed -n 's/^PRETTY_NAME="\(.*\)"$/\1/p' /etc/os-release
+  go version
+  go env GOOS GOARCH GOAMD64 | paste -sd' ' -
+  go tool staticcheck -version
+  shellcheck --version | sed -n 2p
+  chromium-headless-shell --version
+  gcc --version | sed -n 1p
+} >"$records/tools.txt"
 
 printf '\nall checks passed in %d seconds\n' "$(($(date +%s) - began))"
