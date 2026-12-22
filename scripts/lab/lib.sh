@@ -63,11 +63,27 @@ lab_commit() {
   (cd "$LAB_ROOT" && [ -z "$(git status --porcelain)" ] && git rev-parse HEAD) || true
 }
 
-# lab_passed NAME COMMIT: records a passed check or end-to-end run for
-# scripts/release.sh, if the tree was that commit at the start and still is.
+# lab_passed NAME COMMIT FOLDER: records a passed check or end-to-end run
+# for scripts/release.sh, if the tree was that commit at the start and still
+# is. FOLDER, the run's records, becomes evidence/NAME-COMMIT-TIME, named by
+# the receipt's own two words and in place before the receipt is.
+#
+# A receipt counts for a day, so the records of a commit that no tag names
+# are removed once older; a release's records stay.
 lab_passed() {
   [ -n "$2" ] && [ "$(lab_commit)" = "$2" ] || return 0
-  printf '%s %s\n' "$2" "$(date +%s)" >"$LAB_STATE/passed-$1"
+  passed_at=$(date +%s)
+  mkdir -p "$LAB_STATE/evidence"
+  mv "$3" "$LAB_STATE/evidence/$1-$2-$passed_at"
+  printf '%s %s\n' "$2" "$passed_at" >"$LAB_STATE/passed-$1"
+  for passed_kept in "$LAB_STATE"/evidence/*-*-*; do
+    passed_commit=${passed_kept%-*}
+    case ${passed_kept##*-} in
+    '' | *[!0-9]*) continue ;;
+    esac
+    [ $((passed_at - ${passed_kept##*-})) -gt 86400 ] || continue
+    [ -n "$(cd "$LAB_ROOT" && git tag --points-at "${passed_commit##*-}" 2>/dev/null)" ] || rm -rf "$passed_kept"
+  done
 }
 
 # lab_init takes the turn, reads .env.lab, and stops unless the API host is

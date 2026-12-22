@@ -14,7 +14,9 @@
 # work, restore from a backup, and a kiosk from a clone alone. They mostly
 # wait for builds or the next full minute, so in series they would take
 # twice as long. A story waits for another only for what it produces. Each
-# story's output goes to .lab/e2e and is printed at the end.
+# story's output goes to .lab/e2e and is printed at the end. A run that
+# passed on a tree that is exactly a commit leaves a receipt and its records
+# (lab_passed): the stories' output, the measurements, and what one kiosk ran.
 #
 # --keep keeps the remaining containers for inspection; `reap` removes them
 # a day later.
@@ -115,7 +117,7 @@ cleanup() {
     lab_ssh "$builder" 'sh /src/scripts/lab/e2e-builder.sh stop' || true
   fi
   if [ "$code" = 0 ]; then
-    lab_passed e2e "$commit"
+    lab_passed e2e "$commit" "$run/records"
     say 'the end-to-end run passed'
   else
     say 'the end-to-end run FAILED'
@@ -594,6 +596,13 @@ EOF
   measure binary_size "$binary_size"
   measure cold_start "$cold_start"
 
+  # What this kiosk runs, for the run's records: the release, the packages
+  # and Caddy's own modules. A site has the packages of its own last update
+  # run, so the list describes this kiosk on this day and no other.
+  in_kiosk "set -e; date -u +'listed %Y-%m-%dT%H:%M:%SZ'; echo \"Alpine \$(cat /etc/alpine-release)\"; cat /etc/apk/repositories
+    readlink $releases/current; sha256sum $releases/current/visitor; go version
+    caddy version; caddy build-info; apk info -v | sort" >"$run/kiosk.txt" || fail 'the kiosk does not list what it runs'
+
   # With the service down, Caddy holds a request 15 seconds and answers 502,
   # and must not log it: a search's URL and Referer hold what an
   # Administrator typed. The made-up word can come only from this request.
@@ -835,3 +844,9 @@ say "first build: $(measured build_seconds) seconds, container memory peak $(($(
 say "second build, in a 1024 MB container: $(measured small_seconds) seconds"
 say "service: $(measured service_rss) kB resident memory at rest, $(measured cold_start) ms from a cold start to the first healthy response; binary: $(measured binary_size) bytes, built for $(measured built_for)"
 say "container: $(measured disk_used) of disk used"
+
+mkdir "$run/records"
+cp "$run"/*.log "$run/kiosk.txt" "$run/records/"
+for name in build_seconds build_peak small_seconds service_rss cold_start binary_size built_for disk_used; do
+  echo "$name $(measured "$name")"
+done >"$run/records/measured.txt"
