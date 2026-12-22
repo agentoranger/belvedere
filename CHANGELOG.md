@@ -2,6 +2,19 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## v0.27.1 (2026-12-22)
+
+**Every module the service is built from is at its newest release, and each release is checked for that, for committed secrets and for the files a kiosk builds from.** The update adds no migration.
+
+### Security
+
+- **Modules:** The service is built from the newest release of each of its modules. `golang.org/x/crypto` moves from v0.54.0 to v0.62.0: four advisories were published for the older version (GO-2026-5932, GO-2026-6303, GO-2026-6354 and GO-2026-6355), none of them in code the service calls. The C runtime of the SQLite library, `modernc.org/libc`, follows its own newest release.
+- **Releases:** A module with a newer release fails the check, and an update that changes a module the service is built from is released at once.
+
+### Changed
+
+- **Development:** The check compares `vendor/` with the modules it was made from, reads each vulnerability scan as a report and fails on one that is not whole, scans the build as well as the source, and searches the repository for private keys and access tokens. The end-to-end run builds a kiosk's release again in the lab and fails unless the two files are the same, and lists the advisories in the modules of a kiosk's Caddy. A run that passes keeps its records.
+
 ## v0.27.0 (2026-12-21)
 
 **A stored password goes only to the server it was entered for, and fixes from a review of the whole code keep notifications, undone changes and scheduled backups from being lost.** The update adds no migration.
