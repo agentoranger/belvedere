@@ -1548,6 +1548,20 @@ func TestUnreadableTimesAreReported(t *testing.T) {
 	}
 }
 
+// A log that cannot be read to its end is reported, also against a recorded
+// chain head, which it does not contain.
+func TestVerifyOfUnreadableLogWithRecordedHead(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.checkIn(t, 1, "Jane Doe", t0)
+	head := headOf(t, f.Store)
+	past(t, "file:"+f.path, "event_no_update", "UPDATE event SET at = 'never' WHERE type = 'check_in'")
+	report, err := f.Verify(t.Context(), &head)
+	if err != nil || report.OK() || report.Recorded == nil || *report.Recorded {
+		t.Errorf("Verify of a log that cannot be read, with a chain head: %+v, error %v, want a problem and the head not found", report, err)
+	}
+}
+
 // The kiosk label is an addition to a visit's record, not a condition of it.
 func TestRecordOfVisitWhoseKioskHasNoRow(t *testing.T) {
 	t.Parallel()

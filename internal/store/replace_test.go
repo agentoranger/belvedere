@@ -982,6 +982,29 @@ func TestRestoreOfSnapshotThatEndsWithRestoreEvent(t *testing.T) {
 	if report, err := twice.Verify(ctx, &saved); err != nil || !report.OK() {
 		t.Errorf("Verify after the second restore over an empty database, against the snapshot's chain head: %+v, error %v, want no problems", report, err)
 	}
+
+	// So do both over databases that cannot be read: each names no head.
+	unreadable := func(path string, at time.Time) *Store {
+		t.Helper()
+		s := open(t)
+		if err := stage(t, s, path); err != nil {
+			t.Fatal(err)
+		}
+		s.Close()
+		if err := os.WriteFile(s.path, []byte("This was a database, and is one no longer."), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if replaced, err := ApplyPending(ctx, s.path, at); err != nil || replaced == nil || replaced.Unread == nil {
+			t.Fatalf("ApplyPending over an unreadable database: replacement %+v, error %v, want a replacement with Unread set", replaced, err)
+		}
+		return reopen(t, s.path)
+	}
+	once = unreadable(first, t0.Add(time.Hour))
+	again = snapshot(t, once)
+	saved = headOf(t, once)
+	if ev := lastEvent(t, unreadable(again, t0.Add(2*time.Hour))); ev.Type != visit.Restore || ev.Seq != saved.Seq+1 || ev.ReplacedHead != "" {
+		t.Errorf("the last event after the second restore over an unreadable database: %+v, want a new restore event after event %d, with no replaced chain head", ev, saved.Seq)
+	}
 }
 
 // An upload left mid-check holds guests' details; a start that cannot

@@ -274,12 +274,9 @@ func guardLastAdministrator(ctx context.Context, tx *sql.Tx) error {
 // source.
 func (s *Store) SetUserRole(ctx context.Context, id int64, role string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		n, err := changed(tx.ExecContext(ctx, "UPDATE user SET role = ? WHERE source = 'local' AND id = ?", role, id))
+		err := changedOne(tx.ExecContext(ctx, "UPDATE user SET role = ? WHERE source = 'local' AND id = ?", role, id))
 		if err != nil {
 			return err
-		}
-		if n == 0 {
-			return ErrNotFound
 		}
 		return guardLastAdministrator(ctx, tx)
 	})
@@ -288,26 +285,16 @@ func (s *Store) SetUserRole(ctx context.Context, id int64, role string) error {
 // SetUserMail sets or clears a local account's address; others take it
 // from the directory.
 func (s *Store) SetUserMail(ctx context.Context, id int64, mail string) error {
-	n, err := changed(s.write.ExecContext(ctx, "UPDATE user SET mail = ? WHERE source = 'local' AND id = ?", mail, id))
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return changedOne(s.write.ExecContext(ctx, "UPDATE user SET mail = ? WHERE source = 'local' AND id = ?", mail, id))
 }
 
 // SetUserDisabled disables or enables a user. A disabled user's sessions
 // end.
 func (s *Store) SetUserDisabled(ctx context.Context, id int64, disabled bool) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		n, err := changed(tx.ExecContext(ctx, "UPDATE user SET disabled = ? WHERE id = ?", disabled, id))
+		err := changedOne(tx.ExecContext(ctx, "UPDATE user SET disabled = ? WHERE id = ?", disabled, id))
 		if err != nil {
 			return err
-		}
-		if n == 0 {
-			return ErrNotFound
 		}
 		if disabled {
 			if _, err := tx.ExecContext(ctx, "DELETE FROM admin_session WHERE user_id = ?", id); err != nil {
@@ -322,13 +309,10 @@ func (s *Store) SetUserDisabled(ctx context.Context, id int64, disabled bool) er
 // Administrator assigned, to be changed. Every other session ends.
 func (s *Store) SetUserPassword(ctx context.Context, id int64, password string, given bool, keepSession string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		n, err := changed(tx.ExecContext(ctx, "UPDATE user SET password = ?, must_change = ? WHERE source = 'local' AND id = ?",
+		err := changedOne(tx.ExecContext(ctx, "UPDATE user SET password = ?, must_change = ? WHERE source = 'local' AND id = ?",
 			password, given, id))
 		if err != nil {
 			return err
-		}
-		if n == 0 {
-			return ErrNotFound
 		}
 		_, err = tx.ExecContext(ctx, "DELETE FROM admin_session WHERE user_id = ? AND id_hash <> ?", id, hashSecret(keepSession))
 		return err
@@ -338,14 +322,7 @@ func (s *Store) SetUserPassword(ctx context.Context, id int64, password string, 
 // SetUserTOTP turns the second factor on, with a key and the confirming
 // code's step, or off with a nil key.
 func (s *Store) SetUserTOTP(ctx context.Context, id int64, key []byte, step int64) error {
-	n, err := changed(s.write.ExecContext(ctx, "UPDATE user SET totp_key = ?, totp_step = ? WHERE id = ?", key, step, id))
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return changedOne(s.write.ExecContext(ctx, "UPDATE user SET totp_key = ?, totp_step = ? WHERE id = ?", key, step, id))
 }
 
 // UseTOTPStep records an accepted code's step unless that step or a later
@@ -536,30 +513,23 @@ func (s *Store) KnowSourceUsers(ctx context.Context, source string, people map[s
 	people = maps.Clone(people)
 	markShared(people)
 	err = s.tx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT i.user_id, i.subject FROM user_identity i JOIN user u ON u.id = i.user_id
-			WHERE i.source = ? AND u.seen_at IS NULL AND u.disabled = 0`, source)
-		if err != nil {
-			return err
-		}
 		type identity struct {
 			user    int64
 			subject string
 		}
-		var gone []identity
-		for rows.Next() {
-			var one identity
-			if err := rows.Scan(&one.user, &one.subject); err != nil {
-				rows.Close()
-				return err
-			}
-			if _, listed := people[one.subject]; !listed {
-				gone = append(gone, one)
-			}
-		}
-		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		rows, err := tx.QueryContext(ctx, `SELECT i.user_id, i.subject FROM user_identity i JOIN user u ON u.id = i.user_id
+			WHERE i.source = ? AND u.seen_at IS NULL AND u.disabled = 0`, source)
+		unseen, err := collect(rows, err, func(row scanner) (one identity, err error) {
+			err = row.Scan(&one.user, &one.subject)
+			return one, err
+		})
+		if err != nil {
 			return err
 		}
-		for _, one := range gone {
+		for _, one := range unseen {
+			if _, listed := people[one.subject]; listed {
+				continue
+			}
 			if _, err := tx.ExecContext(ctx, "DELETE FROM user_identity WHERE source = ? AND subject = ?", source, one.subject); err != nil {
 				return err
 			}

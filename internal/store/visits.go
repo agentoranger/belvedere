@@ -738,9 +738,9 @@ func visitsQuery(f Filter, oldest string) (string, []any) {
 		where += " AND c.at < " + value(formatTime(f.To))
 	}
 	if text != "" {
-		// Matched literally: % and _ are escaped.
-		like := value("%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(text) + "%")
-		where += ` AND (d.name LIKE ` + like + ` ESCAPE '\' OR d.company LIKE ` + like + ` ESCAPE '\' OR d.host LIKE ` + like + ` ESCAPE '\')`
+		// One call for the three: each call from SQLite has a cost, and no
+		// field contains a line break.
+		where += " AND " + contains + "(d.name || char(10) || d.company || char(10) || d.host, " + value(strings.ToLower(text)) + ")"
 	}
 	if f.Open {
 		where += " AND " + isOpen

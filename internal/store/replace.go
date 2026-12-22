@@ -278,20 +278,7 @@ func check(ctx context.Context, path string) error {
 // by type and full name: anyone with the file can give a trigger an sqlite_
 // name.
 func readSchema(ctx context.Context, db *sql.DB) (map[string]string, error) {
-	rows, err := db.QueryContext(ctx, "SELECT type, name, COALESCE(sql, '') FROM sqlite_schema WHERE NOT (type = 'table' AND name IN ('sqlite_stat1', 'sqlite_stat4'))")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	schema := map[string]string{}
-	for rows.Next() {
-		var kind, name, text string
-		if err := rows.Scan(&kind, &name, &text); err != nil {
-			return nil, err
-		}
-		schema[kind+" "+name] = text
-	}
-	return schema, rows.Err()
+	return pairs[string](db.QueryContext(ctx, "SELECT type || ' ' || name, COALESCE(sql, '') FROM sqlite_schema WHERE NOT (type = 'table' AND name IN ('sqlite_stat1', 'sqlite_stat4'))"))
 }
 
 // madeSchema returns the schema the migrations create in memory.
@@ -369,9 +356,10 @@ func (s *Store) keepTablets(ctx context.Context, list []tablet) error {
 // reset naming the replaced chain's head, so the chain shows where the
 // earlier record ended; it ends every admin session the file brought.
 //
-// A repeat writes the event once, except over an empty database: every
-// empty head is the same, so a snapshot ending in such an event would look
-// like an interrupted start and its restore would leave no event.
+// A repeat writes the event once, except over an empty database or one that
+// could not be read: each names the same head every time, so a snapshot
+// ending in such an event would look like an interrupted start and its
+// restore would leave no event.
 func (s *Store) markReplaced(ctx context.Context, kind visit.EventType, replaced string, now time.Time) (Head, error) {
 	var head Head
 	err := s.tx(ctx, func(tx *sql.Tx) error {
@@ -381,7 +369,7 @@ func (s *Store) markReplaced(ctx context.Context, kind visit.EventType, replaced
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if err != nil || lastKind != string(kind) || lastReplaced.String != replaced || replaced == visit.GenesisHash {
+		if err != nil || lastKind != string(kind) || lastReplaced.String != replaced || replaced == visit.GenesisHash || replaced == "" {
 			if _, err := appendEvent(ctx, tx, visit.Event{Type: kind, At: now, ReplacedHead: replaced}); err != nil {
 				return err
 			}

@@ -63,12 +63,9 @@ func (s *Store) RemoveSite(ctx context.Context, code string, now time.Time) erro
 		if tablets > 0 {
 			return ErrInUse
 		}
-		n, err := changed(tx.ExecContext(ctx, `DELETE FROM site WHERE code = ?`, code))
+		err := changedOne(tx.ExecContext(ctx, `DELETE FROM site WHERE code = ?`, code))
 		if err != nil {
 			return err
-		}
-		if n == 0 {
-			return ErrNotFound
 		}
 		for _, table := range []string{"user_site", "expected_guest", "directory_person", "site_person"} {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE site = ?`, code); err != nil {
@@ -96,20 +93,11 @@ func (s *Store) RemoveSite(ctx context.Context, code string, now time.Time) erro
 
 // Settings returns every setting that has a value.
 func (s *Store) Settings(ctx context.Context) (map[string]string, error) {
-	rows, err := s.read.QueryContext(ctx, `SELECT key, value FROM setting`)
+	settings, err := pairs[string](s.read.QueryContext(ctx, `SELECT key, value FROM setting`))
 	if err != nil {
 		return nil, fmt.Errorf("settings: %w", err)
 	}
-	defer rows.Close()
-	settings := map[string]string{}
-	for rows.Next() {
-		var key, value string
-		if err := rows.Scan(&key, &value); err != nil {
-			return nil, fmt.Errorf("settings: %w", err)
-		}
-		settings[key] = value
-	}
-	return settings, rows.Err()
+	return settings, nil
 }
 
 // PutSettings stores the settings atomically; an empty value unsets one.

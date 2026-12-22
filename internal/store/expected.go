@@ -141,11 +141,7 @@ func (s *Store) RemoveExpected(ctx context.Context, id string, by User) error {
 		in, sites := among(by.Sites)
 		where, args = " AND site "+in, append(args, sites...)
 	}
-	n, err := changed(s.write.ExecContext(ctx, "DELETE FROM expected_guest WHERE id = ?"+where, args...))
-	if err == nil && n == 0 {
-		err = ErrNotFound
-	}
-	return err
+	return changedOne(s.write.ExecContext(ctx, "DELETE FROM expected_guest WHERE id = ?"+where, args...))
 }
 
 // ExpireExpected deletes a site's expected guests from before day and

@@ -210,6 +210,11 @@ func verify(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 // walk returns what it found up to the error, if any, that stopped it.
 func walk(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 	report := Report{Head: Head{Hash: visit.GenesisHash}}
+	// Set before the first read, as a chain that cannot be read to its end
+	// is an answer too: the head was not found.
+	if recorded != nil {
+		report.Recorded = new(bool)
+	}
 
 	// One read transaction, so a concurrent check-in cannot make the events
 	// and the details disagree.
@@ -222,7 +227,6 @@ func walk(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 	digests := map[string]string{} // visit id to its check-in's detail digest
 	purged := map[string]bool{}
 	published := map[int64]string{} // NDA version to the digest of its text
-	found := false
 
 	rows, err := tx.QueryContext(ctx, `SELECT `+eventColumns+` FROM event ORDER BY seq`)
 	if err != nil {
@@ -243,7 +247,7 @@ func walk(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 		report.Head = Head{Seq: ev.Seq, Hash: ev.RowHash}
 		report.Events++
 		if recorded != nil && ev.Seq == recorded.Seq && ev.RowHash == recorded.Hash {
-			found = true
+			*report.Recorded = true
 		}
 		// The service writes one check-in per visit and one publish per NDA
 		// version. A second, linked in by someone with write access to the
@@ -268,11 +272,8 @@ func walk(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 	if err := rows.Err(); err != nil {
 		return report, err
 	}
-	if recorded != nil {
-		report.Recorded = &found
-		if !found {
-			report.problem("Recorded chain head not found (event %d, hash %s): the visit log was rewritten or truncated after the chain head was recorded, or the entered values are incorrect", recorded.Seq, recorded.Hash)
-		}
+	if recorded != nil && !*report.Recorded {
+		report.problem("Recorded chain head not found (event %d, hash %s): the visit log was rewritten or truncated after the chain head was recorded, or the entered values are incorrect", recorded.Seq, recorded.Hash)
 	}
 
 	details, err := tx.QueryContext(ctx, `SELECT visit_id, salt, name, company, email, host, purpose, us_person
@@ -369,6 +370,20 @@ func collect[T any](rows *sql.Rows, err error, scan func(scanner) (T, error)) ([
 	return list, rows.Err()
 }
 
+// pairs reads every row of a query of two columns into a map from the first
+// to the second.
+func pairs[K comparable](rows *sql.Rows, err error) (map[K]string, error) {
+	found := map[K]string{}
+	_, err = collect(rows, err, func(row scanner) (struct{}, error) {
+		var key K
+		var value string
+		err := row.Scan(&key, &value)
+		found[key] = value
+		return struct{}{}, err
+	})
+	return found, err
+}
+
 // changed returns the rows a statement changed, taking its results directly
 // so a caller has one error to check. A count that cannot be read is an
 // error, never "no row changed".
@@ -377,6 +392,16 @@ func changed(result sql.Result, err error) (int64, error) {
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+// changedOne is changed for a statement that must find its row: none is
+// ErrNotFound.
+func changedOne(result sql.Result, err error) error {
+	n, err := changed(result, err)
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
+	return err
 }
 
 func scanText(row scanner) (string, error) {

@@ -74,21 +74,11 @@ func (s *Store) PublishNDA(ctx context.Context, body, by string, now time.Time) 
 // ndaDigests hashes every stored NDA text by version. It hashes the text,
 // not the row's stored digest, which whoever can write the row can change.
 func ndaDigests(ctx context.Context, q queryer) (map[int64]string, error) {
-	rows, err := q.QueryContext(ctx, "SELECT id, body FROM nda_version")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	digests := map[int64]string{}
-	for rows.Next() {
-		var id int64
-		var body string
-		if err := rows.Scan(&id, &body); err != nil {
-			return nil, err
-		}
+	digests, err := pairs[int64](q.QueryContext(ctx, "SELECT id, body FROM nda_version"))
+	for id, body := range digests {
 		digests[id] = hashSecret(body)
 	}
-	return digests, rows.Err()
+	return digests, err
 }
 
 // RecordNDAs appends a publish event for every NDA text, and returns the
@@ -229,19 +219,12 @@ func (s *Store) Enroll(ctx context.Context, code string, key []byte, now time.Ti
 		if _, err := tx.ExecContext(ctx, `UPDATE kiosk SET device_key = NULL WHERE device_key = ?`, key); err != nil {
 			return err
 		}
-		n, err := changed(tx.ExecContext(ctx, `UPDATE kiosk
+		return changedOne(tx.ExecContext(ctx, `UPDATE kiosk
 			SET token_hash = ?, enrolled_at = ?, code_hash = NULL, code_expires_at = NULL, device_key = ?
 			WHERE code_hash = ? AND code_expires_at > ? AND revoked_at IS NULL`,
 			hashSecret(token), formatTime(now), key, hashSecret(code), formatTime(now)))
-		if err == nil && n != 1 {
-			return ErrNotFound
-		}
-		return err
 	})
-	switch {
-	case errors.Is(err, ErrNotFound):
-		return "", ErrNotFound
-	case err != nil:
+	if err != nil {
 		return "", fmt.Errorf("enroll kiosk: %w", err)
 	}
 	return token, nil
@@ -260,14 +243,11 @@ func (s *Store) KioskByToken(ctx context.Context, token string) (Kiosk, error) {
 // RevokeKiosk ends a tablet's access at once, clearing its token and key.
 // The row stays, as events refer to it.
 func (s *Store) RevokeKiosk(ctx context.Context, id int64, now time.Time) error {
-	n, err := changed(s.write.ExecContext(ctx, `UPDATE kiosk
+	err := changedOne(s.write.ExecContext(ctx, `UPDATE kiosk
 		SET revoked_at = ?, token_hash = NULL, code_hash = NULL, code_expires_at = NULL, device_key = NULL
 		WHERE id = ? AND revoked_at IS NULL`, formatTime(now), id))
 	if err != nil {
 		return fmt.Errorf("revoke kiosk: %w", err)
-	}
-	if n != 1 {
-		return ErrNotFound
 	}
 	return nil
 }
@@ -286,13 +266,10 @@ func (s *Store) KioskByKey(ctx context.Context, key []byte) (Kiosk, error) {
 // signature by its key. An unenrolled kiosk is ErrNotFound.
 func (s *Store) Reenroll(ctx context.Context, id int64) (string, error) {
 	token := rand.Text() + rand.Text()
-	n, err := changed(s.write.ExecContext(ctx, `UPDATE kiosk SET token_hash = ?
+	err := changedOne(s.write.ExecContext(ctx, `UPDATE kiosk SET token_hash = ?
 		WHERE id = ? AND token_hash IS NOT NULL AND revoked_at IS NULL`, hashSecret(token), id))
 	if err != nil {
 		return "", fmt.Errorf("reenroll kiosk: %w", err)
-	}
-	if n != 1 {
-		return "", ErrNotFound
 	}
 	return token, nil
 }

@@ -91,7 +91,7 @@ func rawVisits(t *testing.T, s *Store) []refVisit {
 }
 
 // refSearch is Visits by the reference: text matches a stored name,
-// company or Host ignoring ASCII case; newest first, ties by later seq.
+// company or Host ignoring case; newest first, ties by later seq.
 func refSearch(list []refVisit, f Filter) []refVisit {
 	sites := f.Sites
 	if f.Site != "" {
@@ -124,8 +124,8 @@ func refSearch(list []refVisit, f Filter) []refVisit {
 	return found
 }
 
-// addAdversarial adds equal times, LIKE's special characters, a backdated
-// check-in and a removed site to the fixture.
+// addAdversarial adds equal times, LIKE's special characters, a name whose
+// case only Unicode folds, a backdated check-in and a removed site to the fixture.
 func addAdversarial(t *testing.T, f scaledStore) {
 	t.Helper()
 	ctx := t.Context()
@@ -150,6 +150,7 @@ func addAdversarial(t *testing.T, f scaledStore) {
 	// % and _ must match literally, not the look-alike.
 	checkIn("NYC", "Percent 100% Off_Name", t0)
 	checkIn("NYC", "Percent 1000 OffXName", t0)
+	checkIn("NYC", "Élise Unicode", t0)
 	// The search by text bounds its read by the oldest visit with details,
 	// which this backdated check-in must lower.
 	checkIn("S20", "Backdated Zelda", t0.Add(-scaleRetention-48*time.Hour))
@@ -194,6 +195,7 @@ func referenceFilters() []Filter {
 		{Query: "100%"},
 		{Query: "off_name"},
 		{Query: `\`},
+		{Query: "éLISE"},
 		{Query: "acme", Site: "LON"},
 		{Query: "host number2", Open: true},
 		{Query: "nobody at all", Sites: everySite},
@@ -239,6 +241,7 @@ func TestSearchesAgainstReference(t *testing.T) {
 	}{
 		{Filter{Query: "100%"}, 1},
 		{Filter{Query: "off_name"}, 1},
+		{Filter{Query: "éLISE"}, 1},
 		{Filter{Query: "zelda", To: t0.Add(-scaleRetention)}, 1},
 		{Filter{Site: "LON"}, 3},
 		{Filter{Site: "STL"}, 0},

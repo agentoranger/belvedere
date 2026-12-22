@@ -430,6 +430,18 @@ func TestAutoCloseForAnotherMidnightDoesNotReadEveryVisit(t *testing.T) {
 	}
 }
 
+func TestSettingsFailWhenARowCannotBeRead(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	if err := s.PutSettings(t.Context(), map[string]string{"organization": "Example Aerospace"}); err != nil {
+		t.Fatal(err)
+	}
+	faults.Spoil("SELECT key, value FROM setting")
+	if all, err := s.Settings(t.Context()); err == nil {
+		t.Errorf("Settings with a row that cannot be read: %v and no error, want the error", all)
+	}
+}
+
 func TestVerifyReportsDetailsItCannotRead(t *testing.T) {
 	t.Parallel()
 	s, faults := breakable(t)
