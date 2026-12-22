@@ -153,6 +153,14 @@ type wiring struct {
 // run is the whole service. It returns when ctx is done and everything has
 // shut down, or immediately with the reason the service cannot start.
 func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, build string, p wiring) error {
+	// A stored file or value that did not load is logged and never prevents
+	// startup: what it configured stays off or at its default.
+	faulty := func(fault error, message string) {
+		if fault != nil {
+			logger.Error(message, slog.String("error", fault.Error()))
+		}
+	}
+
 	root, err := os.OpenRoot(p.data)
 	if err != nil {
 		return fmt.Errorf("data directory: %w", err)
@@ -201,9 +209,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 			logger.Error("closing the database", slog.String("error", err.Error()))
 		}
 	}()
-	if err := db.TuningFault(); err != nil {
-		logger.Error("the stored database tuning could not be loaded, and the defaults are in use", slog.String("error", err.Error()))
-	}
+	faulty(db.TuningFault(), "the stored database tuning could not be loaded, and the defaults are in use")
 	// A record whose chain lacks the NDA texts gets events for them now.
 	if texts, err := db.RecordNDAs(ctx, time.Now()); err != nil {
 		logger.Error("the published NDA texts were not added to the chain", slog.String("error", err.Error()))
@@ -225,17 +231,13 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	if err != nil {
 		return err
 	}
-	if err := library.Fault(); err != nil {
-		logger.Error("a stored logo or background was not loaded", slog.String("error", err.Error()))
-	}
+	faulty(library.Fault(), "a stored logo or background was not loaded")
 	// A settings file, if present, fills in any setting not set yet.
 	live, err := settings.Load(ctx, db, build, library)
 	if err != nil {
 		return fmt.Errorf("settings: %w", err)
 	}
-	if err := live.Fault(); err != nil {
-		logger.Error("a site's stored time zone could not be loaded, and the site's day follows UTC until a time zone is entered again", slog.String("error", err.Error()))
-	}
+	faulty(live.Fault(), "a site's stored time zone could not be loaded, and the site's day follows UTC until a time zone is entered again")
 	took, wrong := live.Seed(ctx, getenv)
 	if len(took) > 0 {
 		logger.Info("settings imported from the settings file", slog.Any("taken", took))
@@ -248,14 +250,11 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 		return err
 	}
 
-	// Faulty stored settings below count as none and never prevent startup.
 	registration, err := m365.Open(m365.Options{Root: root})
 	if err != nil {
 		return err
 	}
-	if err := registration.Fault(); err != nil {
-		logger.Error("the stored Microsoft 365 registration could not be loaded", slog.String("error", err.Error()))
-	}
+	faulty(registration.Fault(), "the stored Microsoft 365 registration could not be loaded")
 
 	// Incomplete sign-in settings turn both sources off; local accounts can
 	// still sign in.
@@ -263,9 +262,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	if err != nil {
 		return err
 	}
-	if err := sources.Fault(); err != nil {
-		logger.Error("the stored sign-in source settings could not be loaded, and both sources are off", slog.String("error", err.Error()))
-	}
+	faulty(sources.Fault(), "the stored sign-in source settings could not be loaded, and both sources are off")
 
 	// Email takes the organization's name, accent and logo at sending time.
 	// Incomplete settings turn email off, and its alert stays raised until
@@ -277,9 +274,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	if err != nil {
 		return err
 	}
-	if err := mail.Fault(); err != nil {
-		logger.Error("the stored email settings could not be loaded, and email is off", slog.String("error", err.Error()))
-	}
+	faulty(mail.Fault(), "the stored email settings could not be loaded, and email is off")
 
 	// Each forwarded line carries this installation's host name. Incomplete
 	// auditing settings forward and write nothing.
@@ -298,9 +293,7 @@ func run(ctx context.Context, logger *slog.Logger, getenv func(string) string, b
 	}
 	// The alert of each destination that was on stays raised until the
 	// Auditing page is saved.
-	if err := auditing.Fault(); err != nil {
-		logger.Error("the stored auditing settings could not be loaded: the log is not forwarded and no visit is written to SharePoint", slog.String("error", err.Error()))
-	}
+	faulty(auditing.Fault(), "the stored auditing settings could not be loaded: the log is not forwarded and no visit is written to SharePoint")
 	// Visits that came with a restore or reset are not written to SharePoint.
 	if replaced != nil {
 		if err := auditing.Skip(ctx); err != nil {

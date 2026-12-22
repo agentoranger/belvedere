@@ -248,14 +248,7 @@ func SetCookie(w http.ResponseWriter, name, value string, life time.Duration) {
 
 // ClearCookie removes a cookie set by SetCookie.
 func ClearCookie(w http.ResponseWriter, name string) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     "__Host-" + name,
-		Path:     "/",
-		MaxAge:   -1,
-		Secure:   true,
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-	})
+	SetCookie(w, name, "", -time.Second)
 }
 
 // Cookie returns the value of a cookie set by SetCookie, or "".
