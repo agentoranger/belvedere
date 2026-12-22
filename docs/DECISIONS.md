@@ -302,6 +302,7 @@ Never to be done: storing the database in a Git repository. Its history would ke
 - **The build runs at the lowest priority (`nice -n 19`), and the container is sized by `cores`, not a CPU quota.** At the default priority a light request during a build took 5.9 ms at the 99th percentile against 4.2 at the lowest, with no slower build. Under a Proxmox `cpulimit` the service is throttled with the build (about 40 ms) and priority cannot help.
 - **The release script is the gate, and there is no Git hook:** the workstation has no Go. The tag means "this commit passed", which is all a signature on the tag would attest.
 - **The release script accepts a check and an end-to-end run that passed on the same commit within a day.** Running both again costs ten minutes for no new evidence; a pass expires after a day because the lab installs the packages and Go patch release of the day.
+- **`vendor/` is compared with its modules in every check.** A kiosk builds from it with no network, so a file changed there would reach every kiosk unseen. An ignore rule for database files would leave out two data files of a module, which is why none applies inside `vendor/`.
 - **Every release has a page on GitHub, and the release script creates it.** Owner decision: whoever runs a kiosk reads what a release changed where it is published. The credential is the one git pushes with, so the workstation needs no other tool or secret.
 
 ### Backups

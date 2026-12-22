@@ -15,10 +15,20 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 
-# govulncheck and shellcheck need nothing from the other steps, so they run
-# beside them; each result is read at its own step.
+# govulncheck, the comparison of vendor/ and shellcheck need nothing from
+# the other steps, so they run beside them; each result is read at its own
+# step.
 go tool govulncheck ./... >"$work/govulncheck" 2>&1 &
 govulncheck=$!
+
+# A kiosk builds from vendor/ with no network, so a file changed there
+# reaches every kiosk. Made again from the modules that go.sum names, the
+# folder must come out the same.
+vendored() {
+  go mod verify >/dev/null && go mod vendor -o "$work/vendor" && diff -r vendor "$work/vendor"
+}
+vendored >"$work/vendored" 2>&1 &
+vendored=$!
 
 # starting_with TEXT FOLDER...: lists the files that begin with TEXT.
 starting_with() {
@@ -101,7 +111,15 @@ if ! awk -v total="$total" -v floor="$floor" 'BEGIN { exit !(total >= floor) }';
   exit 1
 fi
 
-# Waited for before the time budgets, so nothing runs beside a measurement.
+# Both waited for before the time budgets, so nothing runs beside a
+# measurement.
+step 'vendor/ against its modules'
+if ! wait "$vendored"; then
+  cat "$work/vendored"
+  echo 'vendor/ is not what go mod vendor makes from the modules in go.sum'
+  exit 1
+fi
+
 step govulncheck
 if ! wait "$govulncheck"; then
   cat "$work/govulncheck"
