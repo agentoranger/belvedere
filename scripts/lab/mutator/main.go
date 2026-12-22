@@ -228,7 +228,7 @@ func main() {
 			fail("-sites: %v", err)
 		}
 		listed = map[string]bool{}
-		for _, line := range strings.Fields(string(data)) {
+		for line := range strings.FieldsSeq(string(data)) {
 			listed[line] = true
 		}
 	}
@@ -473,7 +473,7 @@ type checker struct {
 func checkers(patterns ...string) func() *checker {
 	exports := map[string]string{}
 	list := append([]string{"list", "-export", "-deps", "-f", "{{if .Export}}{{.ImportPath}}={{.Export}}{{end}}"}, patterns...)
-	for _, line := range strings.Split(goOutput(list...), "\n") {
+	for line := range strings.SplitSeq(goOutput(list...), "\n") {
 		if path, file, ok := strings.Cut(line, "="); ok {
 			exports[path] = file
 		}
@@ -861,15 +861,13 @@ func each[T any](r *runner, items []T, do func(worker int, item T)) {
 	var wg sync.WaitGroup
 	queue := make(chan T)
 	for worker := range r.jobs {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for item := range queue {
 				if r.ctx.Err() == nil {
 					do(worker, item)
 				}
 			}
-		}()
+		})
 	}
 	for _, item := range items {
 		queue <- item
@@ -959,7 +957,7 @@ func (r *runner) reach(testers []*tester, targets []*pkg, faults []*fault) {
 		if err != nil {
 			fail("listing the tests of %s: %v", t.pkg.ImportPath, err)
 		}
-		for _, name := range strings.Fields(string(out)) {
+		for name := range strings.FieldsSeq(string(out)) {
 			if strings.HasPrefix(name, "Test") || strings.HasPrefix(name, "Example") || strings.HasPrefix(name, "Fuzz") {
 				t.tests = append(t.tests, name)
 				singles = append(singles, single{t, name})
@@ -987,7 +985,7 @@ func (r *runner) reach(testers []*tester, targets []*pkg, faults []*fault) {
 			fail("%v", err)
 		}
 		ran := coverage{}
-		for _, line := range strings.Split(string(data), "\n") {
+		for line := range strings.SplitSeq(string(data), "\n") {
 			m := block.FindStringSubmatch(line)
 			if m == nil || m[6] == "0" {
 				continue

@@ -93,7 +93,7 @@ func Label(name string) (first, initial string) {
 // hashed text is never changed.
 func Paragraphs(text string) []string {
 	var list []string
-	for _, part := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n\n") {
+	for part := range strings.SplitSeq(strings.ReplaceAll(text, "\r\n", "\n"), "\n\n") {
 		if part = strings.TrimSpace(part); part != "" {
 			list = append(list, part)
 		}

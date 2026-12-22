@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -43,9 +44,7 @@ var (
 // with returns a copy of a form with some of its fields changed.
 func with(form url.Values, changes ...string) url.Values {
 	out := url.Values{}
-	for key, values := range form {
-		out[key] = values
-	}
+	maps.Copy(out, form)
 	for i := 0; i < len(changes); i += 2 {
 		out.Set(changes[i], changes[i+1])
 	}

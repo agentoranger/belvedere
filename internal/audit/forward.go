@@ -478,11 +478,10 @@ func connect(ctx context.Context, to Syslog, now time.Time, within time.Duration
 func severity(text []byte) int {
 	const key = `"level":"`
 	head := text[:min(len(text), 96)]
-	at := bytes.Index(head, []byte(key))
-	if at < 0 {
+	_, level, ok := bytes.Cut(head, []byte(key))
+	if !ok {
 		return 6
 	}
-	level := head[at+len(key):]
 	switch {
 	case bytes.HasPrefix(level, []byte("ERROR")):
 		return 3

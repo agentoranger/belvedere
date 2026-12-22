@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -265,9 +266,7 @@ func TestAppearance(t *testing.T) {
 	// Unreadable contrast, or values the page cannot send, change nothing.
 	edit := func(key, value string) url.Values {
 		form := url.Values{}
-		for k, v := range own {
-			form[k] = v
-		}
+		maps.Copy(form, own)
 		form.Set(key, value)
 		return form
 	}

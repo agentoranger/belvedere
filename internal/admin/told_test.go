@@ -73,8 +73,8 @@ func TestNotificationRecipientSettings(t *testing.T) {
 		form := url.Values{"site": {"NYC"}, "day": {f.day(0)}, "name": {guest}, "host": {visiting}, "purpose": {"A demonstration"}}
 		code, body := post("/admin/expected", host, form)
 		said := ""
-		if at := strings.Index(body, `role="status">`); at >= 0 {
-			said = body[at+len(`role="status">`):]
+		if _, after, ok := strings.Cut(body, `role="status">`); ok {
+			said = after
 			said = said[:strings.Index(said, "</p>")]
 		}
 		if code != http.StatusOK {

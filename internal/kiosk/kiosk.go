@@ -298,8 +298,7 @@ func (h *Handler) checkIn(w http.ResponseWriter, r *http.Request, d device) {
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&body); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			fail(w, http.StatusRequestEntityTooLarge, errTooLarge)
 			return
 		}
@@ -320,8 +319,7 @@ func (h *Handler) checkIn(w http.ResponseWriter, r *http.Request, d device) {
 	detail, err := form.Normalize()
 	if err != nil {
 		refusal := failure{Error: errInvalid}
-		var field *visit.FieldError
-		if errors.As(err, &field) {
+		if field, ok := errors.AsType[*visit.FieldError](err); ok {
 			refusal.Field, refusal.Message = field.Field, field.Problem
 		}
 		web.JSON(w, http.StatusUnprocessableEntity, refusal)

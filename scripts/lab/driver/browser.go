@@ -363,7 +363,7 @@ func find(body, pattern, what string) []string {
 // userRows returns the rows of the Users page's table that show a name.
 func userRows(body, name string) []string {
 	var rows []string
-	for _, row := range strings.Split(body, "<tr>") {
+	for row := range strings.SplitSeq(body, "<tr>") {
 		if strings.Contains(row, "<strong>"+name+"</strong>") {
 			rows = append(rows, row)
 		}

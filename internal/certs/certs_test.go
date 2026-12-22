@@ -146,8 +146,7 @@ func wrap(t *testing.T, key crypto.Signer, password string) []byte {
 }
 
 func problem(err error) string {
-	var p web.Problem
-	if errors.As(err, &p) {
+	if p, ok := errors.AsType[web.Problem](err); ok {
 		return string(p)
 	}
 	return ""

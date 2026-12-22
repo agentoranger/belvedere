@@ -18,6 +18,7 @@ import (
 	"crypto/x509"
 	"fmt"
 	"html"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -786,9 +787,7 @@ func webServer(admin *browser, kiosk string) {
 	forged := url.Values{"tls": {"1.3"}, "group": {"x25519mlkem768", "x25519"}, "compress": {"zstd"}}
 	refused := func(what, field, value, text string) {
 		form := url.Values{}
-		for k, v := range forged {
-			form[k] = v
-		}
+		maps.Copy(form, forged)
 		form.Set(field, value)
 		admin.post("/admin/web", form).shows(what, http.StatusBadRequest, text)
 	}

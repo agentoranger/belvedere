@@ -157,8 +157,8 @@ func TestExpectedGuestConfirmationNamesNotificationChannels(t *testing.T) {
 		if w.Code != http.StatusOK {
 			t.Fatalf("registering %s with the host %s: status %d, body %s; want 200", guest, visiting, w.Code, body)
 		}
-		if at := strings.Index(body, `role="status">`); at >= 0 {
-			said = body[at+len(`role="status">`):]
+		if _, after, ok := strings.Cut(body, `role="status">`); ok {
+			said = after
 			said = said[:strings.Index(said, "</p>")]
 		}
 		return said

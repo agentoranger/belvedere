@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -434,9 +435,7 @@ func TestRunSeedsSettingsFromFileWithoutOverwriting(t *testing.T) {
 	}
 
 	wrong := map[string]string{}
-	for key, value := range seed {
-		wrong[key] = value
-	}
+	maps.Copy(wrong, seed)
 	wrong["VISITOR_BASE_URL"] = "http://visitor.example.com"
 	logs := start(wrong)
 	if !strings.Contains(logs, "VISITOR_BASE_URL") || !strings.Contains(logs, "a value in the settings file was rejected") || !strings.Contains(logs, "settings imported from the settings file") {
