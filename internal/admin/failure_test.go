@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -45,6 +46,24 @@ func TestDirectorySignInFailsWhenTheUserCannotBeStored(t *testing.T) {
 	// The next attempt, with a database that works, signs her in.
 	if w := f.post("ann", dirPass, ""); w.Code != http.StatusSeeOther || cookie(w, "__Host-admin") == nil {
 		t.Errorf("Ann's sign-in once the database works: status %d, body %s; want 303 and a session", w.Code, w.Body)
+	}
+}
+
+// A sync whose people cannot be stored says so, and does not blame the
+// directory, which answered.
+func TestSyncReportsWhatItCouldNotSave(t *testing.T) {
+	t.Parallel()
+	f, faults := failing(t)
+	_, session := f.directory()
+	for statement, want := range map[string]string{
+		"SELECT i.user_id, i.subject": "Failed to save the accounts from Entra ID. See the service log for details.",
+		"FROM site_person WHERE site": "Failed to save the host suggestions for NYC. See the service log for details.",
+	} {
+		faults.Fail(statement, 0, errors.New("disk I/O error"))
+		w := f.request("POST", "/admin/users", session, url.Values{"action": {"sync"}})
+		if body := w.Body.String(); w.Code != http.StatusBadGateway || !strings.Contains(body, want) || strings.Contains(body, "Failed to connect") {
+			t.Errorf("a sync while %q fails: status %d, body %s, want 502 and %q", statement, w.Code, body, want)
+		}
 	}
 }
 

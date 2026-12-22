@@ -143,9 +143,8 @@ type Handler struct {
 	passwords auth.Passwords
 	// faulty names the directories whose last sync failed, as the alert
 	// text names them.
-	faulty    atomic.Value
-	syncing   atomic.Bool
-	container atomic.Pointer[namedZone]
+	faulty  atomic.Value
+	syncing atomic.Bool
 	// byName and byAddress rate-limit password sign-ins; byAddress also
 	// counts the Entra ID sign-ins whose code is redeemed. byAccount limits
 	// password and code checks on the Account page.
@@ -639,28 +638,39 @@ func (h *Handler) here() time.Time {
 // zoneCookie holds the time zone that admin.js reads from the browser.
 const zoneCookie = "zone"
 
-// readers caches the locations that browsers named. Only names spelled as the
-// time zone database names a zone, and found in it, are kept, so it holds at
-// most one entry for each zone the database has.
+// readers caches the locations that browsers and the root job name, since
+// loading one parses a file. Only names spelled as the time zone database
+// names a zone, and found in it, are kept, so it holds at most one entry
+// for each zone the database has.
 var readers sync.Map
+
+// zoneNamed returns the time zone of that name, or other when the database
+// has none.
+func zoneNamed(name string, other *time.Location) *time.Location {
+	if zone, ok := readers.Load(name); ok {
+		return zone.(*time.Location)
+	}
+	if !zoneName(name) || name == "Local" {
+		return other
+	}
+	zone, err := time.LoadLocation(name)
+	if err != nil {
+		return other
+	}
+	readers.Store(name, zone)
+	return zone
+}
 
 // viewer returns the time zone of the browser that sent r, in which a page
 // writes every time, so that no time names its zone. Without one, as from
 // a browser without scripts, it is the first site's.
 func (h *Handler) viewer(r *http.Request) *time.Location {
+	first := h.settings.Get().Zone()
 	c, err := r.Cookie(zoneCookie)
-	if err != nil || !zoneName(c.Value) || c.Value == "Local" {
-		return h.settings.Get().Zone()
-	}
-	if zone, ok := readers.Load(c.Value); ok {
-		return zone.(*time.Location)
-	}
-	zone, err := time.LoadLocation(c.Value)
 	if err != nil {
-		return h.settings.Get().Zone()
+		return first
 	}
-	readers.Store(c.Value, zone)
-	return zone
+	return zoneNamed(c.Value, first)
 }
 
 // zoneName reports whether name is spelled as the time zone database names
@@ -669,7 +679,7 @@ func (h *Handler) viewer(r *http.Request) *time.Location {
 // or ./America/New_York, which would each be cached.
 func zoneName(name string) bool {
 	const allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_+-"
-	for _, part := range strings.Split(name, "/") {
+	for part := range strings.SplitSeq(name, "/") {
 		if part == "" || strings.Trim(part, allowed) != "" {
 			return false
 		}

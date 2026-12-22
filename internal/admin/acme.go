@@ -20,8 +20,8 @@ type acmeCard struct {
 	// installed from Let's Encrypt.
 	Source bool
 	// The report's times, in the installation's time zone.
-	Next, Succeeded, Failing, Installed string
-	Tested, Ordered                     *acmeRun
+	Next, Succeeded, Installed string
+	Tested, Ordered            *acmeRun
 	// Accepted reports whether the accepted agreement is the one the CA
 	// names now.
 	Accepted bool
@@ -44,7 +44,7 @@ type acmeRun struct {
 func (h *Handler) acmeCard(r *http.Request, state system.State, served *certs.Info) acmeCard {
 	s := state.Status.ACME
 	card := acmeCard{ACME: state.Request.ACME, State: s, Next: h.when(r, s.Next), Succeeded: h.when(r, s.Succeeded),
-		Failing: h.when(r, s.Failing), Installed: h.when(r, s.Installed)}
+		Installed: h.when(r, s.Installed)}
 	card.Source = served != nil && s.Certificate != "" && served.Fingerprint == s.Certificate
 	card.Accepted = card.Terms != "" && card.Terms == s.Terms
 	if strings.HasPrefix(s.Terms, "https://") {

@@ -908,6 +908,28 @@ func TestTimesAreInTheReadersZone(t *testing.T) {
 	}
 }
 
+// Where the clock skips midnight, a search's day is the one Midnight starts:
+// its first hour belongs to it, and the hour before it does not.
+func TestSearchOnADayWithoutMidnight(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	if err := f.settings.SaveSite(t.Context(), "HAV", "Havana", "America/Havana", ""); err != nil {
+		t.Fatal(err)
+	}
+	site, _ := f.settings.Get().Site("HAV")
+	for _, query := range []string{"from=2026-03-08", "to=2026-03-07"} {
+		_, filter, err := f.admin.filter(httptest.NewRequest("GET", "/admin/visits?site=HAV&"+query, nil), store.User{Role: store.RoleAdministrator}, f.settings.Get())
+		want := time.Date(2026, 3, 8, 5, 0, 0, 0, time.UTC)
+		got := filter.From
+		if got.IsZero() {
+			got = filter.To
+		}
+		if err != nil || !got.Equal(want) || !got.Equal(site.Midnight(want.Add(12*time.Hour))) {
+			t.Errorf("the limit of a search with %s in Havana: %s, error %v, want %s", query, got, err, want)
+		}
+	}
+}
+
 func TestSearch(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

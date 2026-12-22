@@ -50,19 +50,21 @@ func (h *Handler) filter(r *http.Request, user store.User, now *settings.Current
 		}
 		f.Site, zone = site.Code, site.Zone
 	}
+	// Noon names the day wherever its first hour does not exist.
+	const noon = time.DateOnly + " 15"
 	if s.From != "" {
-		from, err := time.ParseInLocation(time.DateOnly, s.From, zone)
+		from, err := time.ParseInLocation(noon, s.From+" 12", zone)
 		if err != nil {
 			return s, f, errors.New("the start date is invalid")
 		}
-		f.From = from
+		f.From = Site{Zone: zone}.Midnight(from)
 	}
 	if s.To != "" {
-		to, err := time.ParseInLocation(time.DateOnly, s.To, zone)
+		to, err := time.ParseInLocation(noon, s.To+" 12", zone)
 		if err != nil {
 			return s, f, errors.New("the end date is invalid")
 		}
-		f.To = to.AddDate(0, 0, 1)
+		f.To = Site{Zone: zone}.Midnight(to.AddDate(0, 0, 1))
 	}
 	return s, f, nil
 }
@@ -291,14 +293,15 @@ func (h *Handler) export(w http.ResponseWriter, r *http.Request, user store.User
 	// connection accepted in full; neither proves the client received them.
 	web.Note(r.Context(), slog.Int("exported", file.rows))
 
-	name := "visits"
+	var name strings.Builder
+	name.WriteString("visits")
 	for _, part := range []string{s.Site, s.From, s.To} {
 		if part != "" {
-			name += "-" + part
+			name.WriteString("-" + part)
 		}
 	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`.csv"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name.String()+`.csv"`)
 	w.Header().Set("Content-Length", strconv.Itoa(file.size))
 	written, err := file.send(r.Context(), w)
 	web.Note(r.Context(), slog.Int("written", written))

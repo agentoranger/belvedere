@@ -876,8 +876,8 @@ func TestSyncButtonRunsDirectorySync(t *testing.T) {
 		joined := fmt.Sprintf("Joined %d", i)
 		server.Set(append(directoryEntries(), person(strings.ToLower(strings.ReplaceAll(joined, " ", "")), joined, reception))...)
 		w := f.request("POST", path, session, url.Values{"action": {"sync"}})
-		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully synchronized 2 Administrators and 3 Hosts from Active Directory.") {
-			t.Errorf("a sync from %s: status %d, body %s, want 200 and 2 Administrators and 3 Hosts", path, w.Code, w.Body)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Successfully synchronized 2 Administrators and 3 Hosts from Active Directory.") || strings.Contains(w.Body.String(), "Failed to") {
+			t.Errorf("a sync from %s: status %d, body %s, want 200, 2 Administrators and 3 Hosts, and no failure", path, w.Code, w.Body)
 		}
 		if page := f.request("GET", "/admin/users", session, nil).Body.String(); !strings.Contains(page, "<strong>"+joined+"</strong>") {
 			t.Errorf("after a sync from %s the Users page does not list %s", path, joined)

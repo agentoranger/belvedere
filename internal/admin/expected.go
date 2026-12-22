@@ -44,8 +44,8 @@ type expectedPage struct {
 	Sites []Site
 	Rows  []expectedRow
 	Form  expectedForm
-	// First and Last are the date range the form accepts, on the calendar
-	// of the user's first site.
+	// First and Last are the dates the form accepts at any of the sites,
+	// whose calendars can be a day apart; the check knows the chosen one.
 	First string
 	Last  string
 	// Unassigned explains an empty site list: no site is assigned to the
@@ -99,6 +99,10 @@ func (h *Handler) expectedData(r *http.Request, user store.User, sent *expectedF
 	}
 	page.First, page.Last = days(page.Sites[0], h.now())
 	page.Form.Site, page.Form.Day = page.Sites[0].Code, page.First
+	for _, site := range page.Sites[1:] {
+		first, last := days(site, h.now())
+		page.First, page.Last = min(page.First, first), max(page.Last, last)
+	}
 	if sent != nil {
 		page.Form = *sent
 	}

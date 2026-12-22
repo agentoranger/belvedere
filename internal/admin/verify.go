@@ -23,11 +23,7 @@ type verifyPage struct {
 
 func (h *Handler) verifyPage(w http.ResponseWriter, r *http.Request, user store.User) {
 	head, err := h.store.Head(r.Context())
-	if err != nil {
-		h.fail(w, r, user, err)
-		return
-	}
-	h.render(w, r, user, verifyPage{Head: head})
+	reloaded(h, w, r, user, http.StatusOK, verifyPage{Head: head}, err, "", nil)
 }
 
 // verify checks the whole record and raises or clears the alert. Given a
@@ -41,13 +37,8 @@ func (h *Handler) verify(w http.ResponseWriter, r *http.Request, user store.User
 	if page.Seq != "" || page.Hash != "" {
 		seq, err := strconv.ParseInt(page.Seq, 10, 64)
 		if err != nil || seq < 1 || len(page.Hash) != 64 || strings.Trim(page.Hash, "0123456789abcdef") != "" {
-			head, err := h.store.Head(r.Context())
-			if err != nil {
-				h.fail(w, r, user, err)
-				return
-			}
-			page.Head = head
-			h.reject(w, r, user, page, "Enter both a sequence number and its 64-character hash.")
+			page.Head, err = h.store.Head(r.Context())
+			reloaded(h, w, r, user, http.StatusBadRequest, page, err, "Enter both a sequence number and its 64-character hash.", nil)
 			return
 		}
 		page.Recorded = &store.Head{Seq: seq, Hash: page.Hash}

@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
-	"strings"
 
 	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/m365"
@@ -147,8 +146,8 @@ func (h *Handler) registrationPage(w http.ResponseWriter, r *http.Request, user 
 }
 
 // registrationSaid requests a token now and reports, as text for the page,
-// whether Microsoft accepted the registration.
-func (h *Handler) registrationSaid(r *http.Request) (string, bool) {
+// whether Microsoft accepted the registration, with the status that says so.
+func (h *Handler) registrationSaid(r *http.Request) (code int, said string) {
 	err := h.m365.Check(r.Context())
 	refused, isRefused := errors.AsType[*m365.Refused](err)
 	switch {
@@ -160,28 +159,15 @@ func (h *Handler) registrationSaid(r *http.Request) (string, bool) {
 	}
 	switch {
 	case err == nil:
-		return "Successfully connected to Microsoft 365. The certificate was accepted.", true
+		return http.StatusOK, "Successfully connected to Microsoft 365. The certificate was accepted."
 	case errors.Is(err, m365.ErrNotSetUp):
-		return "Failed to connect to Microsoft 365: the app registration is incomplete. A directory (tenant) ID, an application (client) ID, and a certificate are required.", false
+		return http.StatusBadGateway, "Failed to connect to Microsoft 365: the app registration is incomplete. A directory (tenant) ID, an application (client) ID, and a certificate are required."
 	case isRefused && refused.Code == "invalid_client":
-		return "Failed to connect to Microsoft 365: the certificate is not registered for this application. Upload it under Certificates & secrets, and verify the application (client) ID.", false
+		return http.StatusBadGateway, "Failed to connect to Microsoft 365: the certificate is not registered for this application. Upload it under Certificates & secrets, and verify the application (client) ID."
 	case isRefused:
-		return "Failed to connect to Microsoft 365: Microsoft returned " + refused.Code + ". Verify the cloud, the directory (tenant) ID, and the application (client) ID.", false
+		return http.StatusBadGateway, "Failed to connect to Microsoft 365: Microsoft returned " + refused.Code + ". Verify the cloud, the directory (tenant) ID, and the application (client) ID."
 	}
-	return "Failed to connect to Microsoft 365: " + m365.Unanswered(err) + " The connection is retried at the next use.", false
-}
-
-// answerRegistration responds to an action with the page and, when the
-// registration is complete enough to test, Microsoft's response to it.
-func (h *Handler) answerRegistration(w http.ResponseWriter, r *http.Request, user store.User, done string) {
-	code, said := http.StatusOK, []string{done}
-	if _, _, ready := h.m365.Registration(); ready {
-		words, taken := h.registrationSaid(r)
-		if said = append(said, words); !taken {
-			code = http.StatusBadGateway
-		}
-	}
-	h.reply(w, r, user, code, h.registrationData(r, h.m365.Settings()), strings.TrimSpace(strings.Join(said, "\n")))
+	return http.StatusBadGateway, "Failed to connect to Microsoft 365: " + m365.Unanswered(err) + " The connection is retried at the next use."
 }
 
 // saveRegistration saves the registration, then tests it with a token
@@ -195,17 +181,19 @@ func (h *Handler) saveRegistration(w http.ResponseWriter, r *http.Request, user 
 		return
 	}
 	changed(r, "microsoft 365")
-	h.answerRegistration(w, r, user, "Successfully saved the settings.")
+	code, said := http.StatusOK, "Successfully saved the settings."
+	if _, _, ready := h.m365.Registration(); ready {
+		var tested string
+		code, tested = h.registrationSaid(r)
+		said += "\n" + tested
+	}
+	h.reply(w, r, user, code, h.registrationData(r, h.m365.Settings()), said)
 }
 
 func (h *Handler) checkRegistration(w http.ResponseWriter, r *http.Request, user store.User) {
 	web.Note(r.Context(), slog.String("m365", "check"))
-	words, taken := h.registrationSaid(r)
-	code := http.StatusOK
-	if !taken {
-		code = http.StatusBadGateway
-	}
-	h.reply(w, r, user, code, h.registrationData(r, h.m365.Settings()), words)
+	code, said := h.registrationSaid(r)
+	h.reply(w, r, user, code, h.registrationData(r, h.m365.Settings()), said)
 }
 
 // makeProof generates the registration's certificate, or its replacement.

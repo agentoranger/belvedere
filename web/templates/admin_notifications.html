@@ -54,8 +54,7 @@
   <label>CA certificate (PEM, optional)
     <textarea name="smtp_ca" rows="6" maxlength="40000" spellcheck="false" autocomplete="off" aria-describedby="smtp_ca-hint">{{.CA}}</textarea></label>
   <p class="note" id="smtp_ca-hint">Required only for a certificate issued by a private CA.</p>
-  {{template "trusted" .Authorities}}
-  {{with .Untrusted}}<p class="problem">{{.}}</p>{{end}}
+  {{template "trusted" .}}
   <label>Username (optional) <input name="smtp_user" value="{{.User}}" maxlength="255" autocomplete="off" spellcheck="false"></label>
   <label>Password <input type="password" name="smtp_password" maxlength="1024" autocomplete="new-password"{{if .HasPassword}} aria-describedby="smtp_password-hint"{{end}}></label>
   {{if .HasPassword}}<p class="note" id="smtp_password-hint">A password is saved. Leave blank to keep it.</p>{{end}}

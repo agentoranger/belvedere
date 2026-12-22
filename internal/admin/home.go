@@ -2,7 +2,6 @@ package admin
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -171,21 +170,13 @@ func (h *Handler) list(ctx context.Context, page *homePage, sites []string, days
 	}
 	var cut []string
 	if more := page.Here - open; more > 0 {
-		cut = append(cut, additional(more, "on site"))
+		cut = append(cut, counted(more, "additional guest")+" on site.")
 	}
 	if more := len(coming) - listMost; more > 0 {
-		cut = append(cut, additional(more, "expected"))
+		cut = append(cut, counted(more, "additional guest")+" expected.")
 	}
 	page.Cut = strings.Join(cut, " ")
 	return nil
-}
-
-func additional(count int, kind string) string {
-	guests := "guests"
-	if count == 1 {
-		guests = "guest"
-	}
-	return fmt.Sprintf("%d additional %s %s.", count, guests, kind)
 }
 
 // dismissSetup removes the setup checklist for good, for an installation

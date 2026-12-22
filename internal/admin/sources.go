@@ -161,6 +161,9 @@ func (h *Handler) directorySaid(ctx context.Context) ([]string, int) {
 		}
 		said = append(said, "Successfully synchronized the suggestion groups: "+strings.Join(groups, ", ")+".")
 	}
+	if len(read.Unsaved) > 0 {
+		said = append(said, "Failed to save the host suggestions for "+strings.Join(read.Unsaved, ", ")+". See the service log for details.")
+	}
 	for _, server := range slices.Sorted(maps.Keys(read.Silent)) {
 		said = append(said, "Failed to connect to server "+server+": "+whyNot(read.Silent[server]))
 	}
@@ -191,6 +194,8 @@ func (s SourceRead) words() string {
 		group = fault.group
 	}
 	switch {
+	case errors.Is(s.Err, errUnsaved):
+		return "Failed to save the accounts from " + s.Label + ". See the service log for details."
 	case errors.Is(s.Err, errTogether):
 		return fmt.Sprintf("Failed to synchronize the %s from %s: the groups have more than %s members combined. The previous list is kept.", group, s.Label, thousands(store.MaxSuggested))
 	case errors.Is(s.Err, auth.ErrTooMany):
@@ -242,6 +247,10 @@ var ErrSyncInProgress = errors.New("a directory sync is already in progress")
 // more members combined than a tablet suggests.
 var errTogether = errors.New("the site's groups have too many members in total")
 
+// errUnsaved reports that a directory was read and its accounts could not
+// be stored: the fault is not the directory's.
+var errUnsaved = errors.New("the accounts were not saved")
+
 // groupFault is why a sync did not use a group, named as the Authentication
 // page labels its field.
 type groupFault struct {
@@ -268,6 +277,8 @@ type Directory struct {
 	// Suggested counts, for each site whose groups were read, the people
 	// its tablet suggests.
 	Suggested []SitePeople
+	// Unsaved names the sites whose people were read and not stored.
+	Unsaved []string
 }
 
 // SourceRead is the result of one directory's sync.
@@ -400,6 +411,9 @@ func (h *Handler) people(ctx context.Context, d directory) (read SourceRead, joi
 		}
 	}
 	joined, unlinked, err := h.store.KnowSourceUsers(ctx, d.source, listed, h.now())
+	if err != nil {
+		err = fmt.Errorf("%w: %w", errUnsaved, err)
+	}
 	return read, joined, unlinked, err
 }
 
@@ -499,10 +513,11 @@ func (h *Handler) ReadDirectory(ctx context.Context) (Directory, error) {
 			}
 			continue
 		}
-		if grouped {
+		if err := h.store.SetSitePeople(ctx, site.Code, people); err != nil {
+			errs, found.Unsaved = append(errs, fmt.Errorf("the people of site %s: %w", site.Code, err)), append(found.Unsaved, site.Code)
+		} else if grouped {
 			found.Suggested = append(found.Suggested, SitePeople{Site: site.Code, People: len(people)})
 		}
-		errs = append(errs, h.store.SetSitePeople(ctx, site.Code, people))
 	}
 	// A canceled sync (a shutdown, or a browser that left the page) found no
 	// directory failing, so the alert stays as the last complete sync set it.

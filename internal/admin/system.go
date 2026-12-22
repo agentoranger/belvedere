@@ -97,7 +97,7 @@ type webPage struct {
 	Suites   []choice
 	Compress []choice
 	// Headers and Idles are the timeout choices.
-	Headers, Idles []seconds
+	Headers, Idles []numberChoice
 	// Names holds the host names, one per line; Here is this request's.
 	Names  string
 	Here   string
@@ -119,16 +119,10 @@ type webPage struct {
 	Key string
 }
 
-type seconds struct {
-	Value int
-	Label string
-	On    bool
-}
-
-func timeouts(list []int, on int, standard string) []seconds {
-	out := make([]seconds, len(list))
+func timeouts(list []int, on int, standard string) []numberChoice {
+	out := make([]numberChoice, len(list))
 	for i, n := range list {
-		out[i] = seconds{Value: n, On: n == on, Label: standard}
+		out[i] = numberChoice{Value: n, On: n == on, Label: standard}
 		if n != 0 {
 			out[i].Label = (time.Duration(n) * time.Second).String()
 		}
@@ -502,13 +496,10 @@ type numberChoice struct {
 }
 
 func minutesWords(minutes int) string {
-	switch {
-	case minutes == 60:
-		return "1 hour"
-	case minutes%60 == 0:
-		return fmt.Sprintf("%d hours", minutes/60)
+	if minutes%60 == 0 {
+		return counted(minutes/60, "hour")
 	}
-	return fmt.Sprintf("%d minutes", minutes)
+	return counted(minutes, "minute")
 }
 
 // hours are the labels of the schedule's 24 hours.
@@ -519,29 +510,6 @@ var hours = func() (labels [24]string) {
 	return labels
 }()
 
-type namedZone struct {
-	name string
-	zone *time.Location
-}
-
-// containerZone loads the zone the root job reports by name, or returns
-// false. Loading parses a file and the Updates page asks every second during
-// a run, so the zone is kept until the root job reports another name.
-func (h *Handler) containerZone(name string) (*time.Location, bool) {
-	if name == "" || name == "Local" {
-		return nil, false
-	}
-	if kept := h.container.Load(); kept != nil && kept.name == name {
-		return kept.zone, true
-	}
-	zone, err := time.LoadLocation(name)
-	if err != nil {
-		return nil, false
-	}
-	h.container.Store(&namedZone{name: name, zone: zone})
-	return zone, true
-}
-
 func (h *Handler) updatesNow(r *http.Request) updatesPage {
 	state := h.system.Look()
 	return h.updatesData(r, state, state.Request.Updates)
@@ -551,18 +519,12 @@ func (h *Handler) updatesNow(r *http.Request) updatesPage {
 func (h *Handler) updatesData(r *http.Request, state system.State, updates system.Updates) updatesPage {
 	status := state.Status
 	// The schedule uses the container's time zone.
-	zone := h.settings.Get().Zone()
-	if named, ok := h.containerZone(status.Zone); ok {
-		zone = named
-	}
+	zone := zoneNamed(status.Zone, h.settings.Get().Zone())
 	// An unreadable outcome raises the update alert; the page shows none.
 	outcome, _ := h.system.Outcome()
 	page := updatesPage{
 		Version: h.version, Updates: updates, Days: choices(system.Days, updates.Days), Zone: zone.String(),
-		Notes: outcome.Notes, Failed: outcome.Failed, Answer: h.answer(r, state),
-	}
-	if !outcome.Ended.IsZero() {
-		page.Ended = h.when(r, outcome.Ended)
+		Started: h.when(r, status.Updated), Notes: outcome.Notes, Failed: outcome.Failed, Ended: h.when(r, outcome.Ended), Answer: h.answer(r, state),
 	}
 	for value, label := range hours {
 		page.Hours = append(page.Hours, numberChoice{Value: value, Label: label, On: value == updates.Hour})
@@ -587,9 +549,6 @@ func (h *Handler) updatesData(r *http.Request, state system.State, updates syste
 	}
 	if next, ok := updates.Next(now, started); ok {
 		page.Next = next.In(h.viewer(r)).Format("Mon, Jan 2, 3:04 PM")
-	}
-	if !status.Updated.IsZero() {
-		page.Started = h.when(r, status.Updated)
 	}
 	progress := h.system.Progress(state, h.now())
 	page.Output, page.Busy, page.Starting = progress.Output, progress.Busy, progress.Starting

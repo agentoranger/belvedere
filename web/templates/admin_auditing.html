@@ -22,8 +22,7 @@
   <label>CA certificate (PEM, optional)
     <textarea name="syslog_ca" rows="6" maxlength="40000" spellcheck="false" autocomplete="off" aria-describedby="syslog_ca-hint">{{.Syslog.CA}}</textarea></label>
   <p class="note" id="syslog_ca-hint">Required only for a certificate issued by a private CA.</p>
-  {{template "trusted" .Authorities}}
-  {{with .Untrusted}}<p class="problem">{{.}}</p>{{end}}
+  {{template "trusted" .}}
   {{if .Forwarding.On}}
   {{if .Away}}<p class="problem">Not connected since {{.Away}}. Last error: {{.Forwarding.Fault}}. Queued messages: {{count .Forwarding.Waiting}}.</p>
   {{else if eq .Syslog.Way "udp"}}<p class="note">Status: Sending. UDP delivery is not acknowledged.</p>

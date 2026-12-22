@@ -28,7 +28,7 @@
     <button>{{icon "sign-out"}}<span>Sign out</span></button>
   </form>
 </aside>
-<div class="body">
+<div class="body" data-path="{{.Path}}">
 <header class="top"><h1>{{.Title}}</h1></header>
 <div class="said">
 {{range .Alerts}}<p class="alert" role="alert">{{.}}</p>
@@ -70,5 +70,6 @@ above the form, where a user looks for the reason a sign-in failed. */}}
 {{else if .Never}}<p class="notice">Status is not available yet. The system service reports within one minute; after an upgrade, at the next update.</p>
 {{end}}
 {{end}}
-{{define "trusted"}}{{if .}}<p class="note">Trusted CA certificates: {{range $i, $a := .}}{{if $i}}; {{end}}{{$a.Subject}} (expires {{$a.Until}}){{end}}.</p>{{end}}{{end}}
+{{define "trusted"}}{{with .Authorities}}<p class="note">Trusted CA certificates: {{range $i, $a := .}}{{if $i}}; {{end}}{{$a.Subject}} (expires {{$a.Until}}){{end}}.</p>{{end}}
+  {{with .Untrusted}}<p class="problem">{{.}}</p>{{end}}{{end}}
 {{define "copy"}}<button type="button" data-copy="{{.}}">{{icon "duplicate"}}<span aria-live="polite">Copy</span></button>{{end}}

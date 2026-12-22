@@ -11,6 +11,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -946,12 +947,8 @@ func TestWebServerPolicyChoices(t *testing.T) {
 	base := url.Values{"tls": {"1.3"}, "group": {"x25519mlkem768", "x25519"}, "pqc": {"prefer"}}
 	with := func(changes url.Values) url.Values {
 		form := url.Values{}
-		for k, v := range base {
-			form[k] = v
-		}
-		for k, v := range changes {
-			form[k] = v
-		}
+		maps.Copy(form, base)
+		maps.Copy(form, changes)
 		return form
 	}
 	for want, form := range map[string]url.Values{
@@ -991,8 +988,8 @@ func TestWebServerPolicyChoices(t *testing.T) {
 		t.Errorf("confirming a change that does not wait: status %d, want 400 and nothing recorded", w.Code)
 	}
 	if w := f.request("POST", "/admin/web/confirm", session, url.Values{"serial": {"1"}}); w.Code != http.StatusOK || f.system.Request().Confirm != 1 ||
-		!strings.Contains(w.Body.String(), "Successfully confirmed the change.") {
-		t.Errorf("confirming the change: status %d, confirmation %d; want 200 and 1", w.Code, f.system.Request().Confirm)
+		!strings.Contains(w.Body.String(), "Successfully confirmed the change.") || !strings.Contains(w.Body.String(), `data-path="/admin/web"`) {
+		t.Errorf("confirming the change: status %d, confirmation %d; want 200, 1 and the path the page is polled at, as the action answers no GET", w.Code, f.system.Request().Confirm)
 	}
 	if !strings.Contains(f.logs.String(), `"changed":"web server confirmed"`) {
 		t.Error("the log does not record the confirmation")

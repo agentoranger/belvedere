@@ -91,8 +91,10 @@ function show(fresh) {
 }
 
 // Live elements are polled by fetching the whole page (no route returns part
-// of one), each renewed from a copy since renew moves nodes. One missing from
-// the response is removed; with none left, the whole page is renewed.
+// of one) from its own path: the address of a form that the browser submitted
+// may answer no GET. Each is renewed from a copy since renew moves nodes. One
+// missing from the response is removed; with none left, the whole page is
+// renewed.
 let due;
 
 // follow runs whenever the page is in place: loaded, shown or polled.
@@ -107,7 +109,8 @@ async function look(mine = due) {
   // Nobody reads a hidden page, and nothing changes while a dialog is open.
   if (document.hidden || document.querySelector('dialog')?.open) return follow();
   const fresh10s = { cache: 'no-store', signal: AbortSignal.timeout(10_000) };
-  const response = await fetch(location.href, fresh10s).catch(() => null);
+  const { path } = document.querySelector('.body').dataset;
+  const response = await fetch(path, fresh10s).catch(() => null);
   const fresh = response && (await read(response).catch(() => null));
   if (mine !== due) return; // a POST completed meanwhile, and its page wins
   // No response or a 5xx (a restart): poll again. Another error: stop.

@@ -24,6 +24,18 @@ func (f *fixture) day(ahead int) string {
 	return f.now.In(eastern).AddDate(0, 0, ahead).Format(time.DateOnly)
 }
 
+// The date field accepts every date that one of the sites accepts: just
+// after midnight in New York it is still the day before in St. Louis.
+func TestExpectedDatesCoverEverySite(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	f.now = time.Date(2026, 12, 11, 5, 30, 0, 0, time.UTC)
+	body := f.request("GET", "/admin/expected", f.signIn(), nil).Body.String()
+	if want := `min="2026-12-10" max="2027-03-11" value="2026-12-11"`; !strings.Contains(body, want) {
+		t.Errorf("the date field lacks %s: %s", want, body)
+	}
+}
+
 func guest(site, day, name string) url.Values {
 	return url.Values{"site": {site}, "day": {day}, "name": {name}, "company": {"Analytical Engines"},
 		"host": {"Sam Host"}, "purpose": {"A demonstration"}}

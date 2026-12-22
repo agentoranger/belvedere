@@ -128,11 +128,7 @@ func (h *Handler) usersData(r *http.Request, self store.User) (usersPage, error)
 
 func (h *Handler) users(w http.ResponseWriter, r *http.Request, user store.User) {
 	page, err := h.usersData(r, user)
-	if err != nil {
-		h.fail(w, r, user, err)
-		return
-	}
-	h.render(w, r, user, page)
+	reloaded(h, w, r, user, http.StatusOK, page, err, "", nil)
 }
 
 func (h *Handler) usersAnswer(w http.ResponseWriter, r *http.Request, user store.User, code int, said string, edit func(*usersPage)) {

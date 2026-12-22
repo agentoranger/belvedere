@@ -87,11 +87,7 @@ func (h *Handler) accountData(user store.User, key []byte) (accountPage, error) 
 
 func (h *Handler) account(w http.ResponseWriter, r *http.Request, user store.User) {
 	page, err := h.accountData(user, nil)
-	if err != nil {
-		h.fail(w, r, user, err)
-		return
-	}
-	h.render(w, r, user, page)
+	reloaded(h, w, r, user, http.StatusOK, page, err, "", nil)
 }
 
 // confirm checks that the person submitting a form is the account's owner,
@@ -209,16 +205,12 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 		return
 	}
 	account.Via = user.Via
-	page, err := h.accountData(account, key)
-	if err != nil {
-		h.fail(w, r, user, err)
-		return
-	}
 	code, said := http.StatusOK, done
 	if problem != "" {
 		code, said = http.StatusBadRequest, problem
 	}
-	h.respond(w, r, account, code, page, said)
+	page, err := h.accountData(account, key)
+	reloaded(h, w, r, account, code, page, err, said, nil)
 }
 
 // raiseDefaultPassword updates the default_password alert now, so the
