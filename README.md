@@ -18,7 +18,7 @@ The lobby tablet runs Android 10 or later with Chrome 137 or later, locked to th
 
 ## Set up a kiosk
 
-Requirements: a Proxmox host, and a network from which the container reaches the Alpine package mirrors and `github.com` over HTTPS. No key, certificate or settings file is required.
+Requirements: a Proxmox host, and a network from which the container reaches the Alpine package mirrors, `github.com`, and Go's module proxy and checksum database (`proxy.golang.org` and `sum.golang.org`) over HTTPS. No key, certificate or settings file is required.
 
 **1. Create the container** on the Proxmox host from the latest Alpine template available:
 
@@ -54,7 +54,7 @@ The Setup Checklist on the Dashboard lists the remaining steps. [deploy/README.m
 
 ## Updates
 
-A release is a version tag on `main`. Each kiosk checks for a new release daily after 02:00, or when an Administrator selects **Update now** on the Updates page. That page also sets the update days and the start time, in the container's time zone: UTC for a kiosk set up as above, or the first site's time zone if a settings file named one. An update run upgrades the container's packages, builds the highest new tag from the vendored source, switches to it, and runs a health check. A release that fails the health check is rolled back and is not attempted again. Updates need no manual intervention.
+A release is a version tag on `main`. Each kiosk checks for a new release daily after 02:00, or when an Administrator selects **Update now** on the Updates page. That page also sets the update days and the start time, in the container's time zone: UTC for a kiosk set up as above, or the first site's time zone if a settings file named one. An update run upgrades the container's packages, builds the highest new tag with the newest release of each Go module it uses, switches to it, and runs a health check. A release that fails the health check is rolled back and is not attempted again. With no new tag, a run builds the running release again when Alpine brought another Go or a module has a newer release. Updates need no manual intervention.
 
 Releases are not signed. A kiosk builds and runs, unattended, whatever its repository tags as a release on `main`, so anyone who can push to that repository ships code to every kiosk that follows it. The two controls: follow your own fork, or disable automatic updates on the Updates page and start each update with **Update now**.
 
@@ -67,7 +67,7 @@ The workstation needs only git, a POSIX shell, SSH and curl. All builds and test
 | Command | Description |
 | --- | --- |
 | `sh scripts/lab/check` | The quality gate: formatting, the linters, every test with the race detector (in parallel, in random order), the scripts of both pages in a headless browser, the coverage floor, the time budgets of the handlers and of the store, the search for private keys and access tokens, the comparison of `vendor/` with its modules, the search for a newer release of any module, govulncheck on the source and on the build, and a release build. About a minute. |
-| `sh scripts/lab/e2e` | Runs the complete deployment in fresh containers, from setup to a rebuild from a snapshot ("Lab test harness" in the design). About eight and a half minutes. |
+| `sh scripts/lab/e2e` | Runs the complete deployment in fresh containers, from setup to a rebuild from a snapshot ("Lab test harness" in the design). About ten minutes. |
 | `sh scripts/lab/show` | Leaves one kiosk running with a build of the working tree and prints its address. |
 | `sh scripts/lab/mutate [PACKAGE...]` | Measures the tests: plants one small fault at a time and lists the faults no test noticed. Not part of the quality gate. About five minutes for every package; under a minute with `-since COMMIT`, which tries only the lines changed since that commit. |
 | `sh scripts/lab/bench [-base REV]` | Compares the store's benchmarks of the working tree with those of a base revision (HEAD by default), three alternating runs of each, and names each change larger than the noise. `-pkg` selects another package. Not part of the quality gate. Minutes with `-bench REGEX`, about eight for every store benchmark. |

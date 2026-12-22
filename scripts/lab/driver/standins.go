@@ -18,11 +18,15 @@ import (
 )
 
 // repository serves the lab's repository without authentication, like a
-// public repository. It serves the files as they are on disk, which is all
-// a fetch over the dumb HTTP protocol needs.
+// public repository, and beside it the lab's two module proxies (see
+// e2e-builder.sh). All are the files as they are on disk: all a fetch over
+// the dumb HTTP protocol needs, and all the module proxy protocol is.
 func repository() {
-	files := http.FileServer(http.Dir(filepath.Join(lab, "visitor.git")))
-	server := &http.Server{Addr: ":" + repositoryPort, Handler: http.StripPrefix("/visitor.git/", files), ReadHeaderTimeout: 5 * time.Second}
+	mux := http.NewServeMux()
+	for _, folder := range []string{"visitor.git", "proxy", "newer"} {
+		mux.Handle("/"+folder+"/", http.StripPrefix("/"+folder+"/", http.FileServer(http.Dir(filepath.Join(lab, folder)))))
+	}
+	server := &http.Server{Addr: ":" + repositoryPort, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	must(server.ListenAndServe())
 }
 

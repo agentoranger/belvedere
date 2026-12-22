@@ -1,6 +1,6 @@
 #!/bin/sh
 # Tests the whole deployment in fresh Alpine containers, then destroys
-# them. Takes about eight and a half minutes.
+# them. Takes about ten minutes.
 #
 #   scripts/lab/e2e [--keep]
 #
@@ -270,7 +270,9 @@ looked_at() {
     in_kiosk 'sh -s' <<'EOF'
 find / -xdev \( -user visitor -o -group visitor \) ! -path /var/lib/visitor ! -path '/var/lib/visitor/*' |
   sed 's/^/the service user owns a file outside its data directory: /'
-find / -xdev -user visitor-build ! -path /var/lib/visitor-build | sed 's/^/the build user left a file behind: /'
+# The build user keeps only the modules it downloaded for the next run.
+find / -xdev -user visitor-build ! -path /var/lib/visitor-build ! -path /var/lib/visitor-build/mod \
+  ! -path '/var/lib/visitor-build/mod/*' | sed 's/^/the build user left a file behind: /'
 find / -xdev -type f -perm -0002 | sed 's/^/world-writable file: /'
 find / -xdev -type d -perm -0002 ! -perm -1000 | sed 's/^/world-writable directory without the sticky bit: /'
 # The ACME client's user exists only on a kiosk that uses it, and owns only its
@@ -294,11 +296,15 @@ EOF
   )
   [ -z "$wrong" ] || fail "$wrong"
   # One file at a time: cat of several fails if any one is unreadable. The
-  # deploy key and TSIG key exist only on some kiosks.
-  for secret in /etc/visitor/visitor.env /etc/visitor/tls/key.pem /etc/visitor/repository /etc/visitor/deploy_key /etc/visitor/acme/tsig.key; do
+  # deploy key, the module proxy's address and the TSIG key exist only on
+  # some kiosks.
+  for secret in /etc/visitor/visitor.env /etc/visitor/tls/key.pem /etc/visitor/repository /etc/visitor/deploy_key \
+    /etc/visitor/goproxy /etc/visitor/acme/tsig.key; do
     in_kiosk "test -f $secret" || {
-      [ "$secret" = /etc/visitor/deploy_key ] || [ "$secret" = /etc/visitor/acme/tsig.key ] ||
-        fail "the secret $secret does not exist, so the read test cannot run"
+      case $secret in
+      /etc/visitor/deploy_key | /etc/visitor/goproxy | /etc/visitor/acme/tsig.key) ;;
+      *) fail "the secret $secret does not exist, so the read test cannot run" ;;
+      esac
       continue
     }
     in_kiosk "su -s /bin/sh visitor -c 'cat $secret' >/dev/null 2>&1" &&
@@ -319,9 +325,13 @@ story_target() {
   printf '%s\n' "$target" >"$run/target.address"
 }
 
-# The updates: the previous release updated to the working tree, a broken
-# release rolled back after a kill, its fix, and a rebuild for another Go
-# version. This story changes the repository every kiosk follows.
+# The updates: the previous release updated to the working tree, a newer
+# module built into the running release, a broken release rolled back
+# after a kill, its fix, a newer module that stops the service, a rebuild
+# for another Go version while the newest modules do not compile, and
+# newest modules that cannot be had. This story changes the repository
+# every kiosk follows, and the made-up releases of a module that it alone
+# is offered (e2e-builder.sh).
 story_updates() {
   step "provision an empty container as a kiosk of the previous release, $previous"
   kiosk_up long
@@ -357,6 +367,23 @@ story_updates() {
   in_kiosk 'run-parts --test /etc/periodic/daily' | grep -q visitor-update ||
     fail 'the update script is not among the daily cron jobs'
   in_kiosk 'crontab -l' | grep -q '/usr/local/bin/visitor system' || fail "root's crontab does not start the root job"
+
+  # This kiosk alone asks the proxy of made-up releases before the lab's.
+  # By hand: the previous release provisioned it.
+  step "a module's newer release is built into the running release"
+  in_kiosk "echo http://$builder:8080/newer,http://$builder:8080/proxy >/etc/visitor/goproxy"
+  newer=$(in_builder newer good)
+  in_kiosk "$update --now" || fail 'the update run that takes a newer module failed'
+  in_kiosk "go version -m $releases/current/visitor" | grep -q "rsc\.io/qr[[:space:]]*${newer}[[:space:]]" ||
+    fail "the running release is not built from rsc.io/qr $newer, the newest that the module proxy lists"
+  # The folder's name ends with what names every module version: a digest
+  # of the go.mod kept in it.
+  case $(in_kiosk "readlink $releases/current") in
+  v0.1.0-*_"$(in_kiosk "sha256sum <$releases/current/go.mod | cut -c1-8")") ;;
+  *) fail "the release folder's name does not end with the digest of its go.mod" ;;
+  esac
+  in_kiosk 'test ! -e /var/lib/visitor-build/mod' || fail 'the update run kept the downloaded modules after it installed a build'
+  play health v0.1.0 none
 
   # The day story's kiosk must be built before the broken release exists.
   after day provisioned
@@ -415,13 +442,34 @@ story_updates() {
   play update v0.2.1
   # The outcome is written just after the page shows the new release, so
   # this also waits for the run to end (it removes old releases until then).
-  # The service reads the outcome up to a minute later; the rebuild below
-  # fits in that minute, before the health check.
   kiosk_until 20 '! grep -qx update_failed /var/lib/visitor-update/status' ||
     fail 'the status file still contains the alert update_failed 20 seconds after the fixed release was installed'
   in_kiosk "ls $releases" | grep -q '^v0\.1\.0' || fail 'the previous release, v0.1.0, was not kept'
 
-  step 'a different Go version rebuilds the running release'
+  step 'a newer module that stops the service is rolled back and not tried again'
+  was=$(in_kiosk "readlink $releases/current")
+  in_builder newer unhealthy >/dev/null
+  if in_kiosk "$update --now"; then
+    fail 'the update run reports success for a build that cannot start'
+  fi
+  in_kiosk 'cat /var/lib/visitor-update/status' >&2
+  in_kiosk 'grep -qx "Rolled back to v0\.2\.1\." /var/lib/visitor-update/status' ||
+    fail 'the update run did not roll back to the build of v0.2.1 that ran before'
+  [ "$(in_kiosk "readlink $releases/current")" = "$was" ] || fail "the release that ran before, $was, is not current after the rollback"
+  # The word after the build says that the newer modules failed, not the
+  # release, which a later module may still be built into.
+  in_kiosk 'grep -q "^v0\.2\.1 go[^ ]* modules$" /var/lib/visitor-update/failed' ||
+    fail 'v0.2.1 with the newer module is not recorded as a build that failed'
+  in_kiosk "$update --now" || fail 'the update run after the rollback failed'
+  in_kiosk 'grep -q "^v0\.2\.1 (.*) failed before: skipped\.$" /var/lib/visitor-update/status' ||
+    fail 'the next update run does not say that it skipped the build that failed'
+  in_kiosk 'grep -qx update_failed /var/lib/visitor-update/status' ||
+    fail 'the alert update_failed is not raised while the newest modules are not the ones running'
+  [ "$(in_kiosk 'grep -c "Built v0\.2\.1" /var/log/visitor-update.log')" = 2 ] ||
+    fail 'v0.2.1 was built again with the module that had failed'
+
+  step 'a different Go version rebuilds the running release, with its own modules when the newest do not compile'
+  in_builder newer broken >/dev/null
   # Pretend another Go version built the running release.
   in_kiosk "cd $releases && now=\$(readlink current) && old=\${now%-go*}-go1.0.0 &&
     mv \"\$now\" \"\$old\" && ln -sfn \"\$old\" current.new && mv -Tf current.new current"
@@ -434,13 +482,39 @@ story_updates() {
   # The binary records its x86-64 level; the folder name must end with it.
   built_for=$(in_kiosk "go version -m $releases/current/visitor | sed -n 's/.*GOAMD64=//p'")
   case $(in_kiosk "readlink $releases/current") in
-  *-go*+"$built_for") ;;
-  *) fail "the release folder's name does not end with the microarchitecture level its binary was built for ($built_for)" ;;
+  *-go*+"$built_for"_*) ;;
+  *) fail "the release folder's name does not name the microarchitecture level its binary was built for ($built_for)" ;;
   esac
   measure built_for "$built_for"
-  play health v0.2.1 none
+  in_kiosk 'grep -qx "v0\.2\.1 does not build with the newest modules\." /var/lib/visitor-update/status' ||
+    fail 'the update run does not say that v0.2.1 does not build with the newest modules'
+  # The lab's releases all have the working tree's go.mod.
+  case $(in_kiosk "readlink $releases/current") in
+  *_"$(sha256sum <"$LAB_ROOT/go.mod" | cut -c1-8)") ;;
+  *) fail 'the rebuilt release was not built with its own modules, those in its go.mod' ;;
+  esac
 
-  step 'inspect the kiosk from inside after a rollback, an update and a rebuild'
+  step 'newest modules that nothing vouches for, or that no proxy gives, leave the running release'
+  was=$(in_kiosk "readlink $releases/current")
+  in_builder newer unknown >/dev/null
+  in_kiosk "$update --now" || fail 'the update run that was offered a module unknown to the checksum database failed'
+  in_kiosk 'grep -qx "The newest modules could not be fetched\." /var/lib/visitor-update/status' ||
+    fail 'the update run took a module that Go'"'"'s checksum database does not know'
+  in_kiosk 'grep -q "verifying module" /var/lib/visitor-update/log' ||
+    fail 'the run does not show that the checksum database refused the module'
+  # A proxy that does not answer, at an address with a made-up password.
+  in_kiosk 'echo http://reader:Quillfeather@127.0.0.1:9 >/etc/visitor/goproxy'
+  in_kiosk "$update --now" || fail 'the update run whose module proxy does not answer failed'
+  in_kiosk 'grep -qx "The newest modules could not be fetched\." /var/lib/visitor-update/status' ||
+    fail 'the update run does not say that the newest modules could not be fetched'
+  in_kiosk 'grep -q "127\.0\.0\.1:9" /var/lib/visitor-update/log' ||
+    fail "the output of the run does not name the module proxy, so the password's absence proves nothing"
+  in_kiosk 'grep -rl Quillfeather /var/log/visitor-update.log /var/lib/visitor-update /var/lib/visitor-build' &&
+    fail 'a file that the update run leaves contains the password of the module proxy address'
+  [ "$(in_kiosk "readlink $releases/current")" = "$was" ] || fail 'a run that could not fetch the newest modules changed the running release'
+  play health v0.2.1 update_failed
+
+  step 'inspect the kiosk from inside after rollbacks, updates and rebuilds'
   looked_at
 
   # What this kiosk runs, for the run's records: the release, the packages
@@ -449,25 +523,31 @@ story_updates() {
   step 'what the kiosk runs: a list, its build made again in the builder, and a scan of its Caddy'
   in_kiosk "set -e; date -u +'listed %Y-%m-%dT%H:%M:%SZ'; echo \"Alpine \$(cat /etc/alpine-release)\"; cat /etc/apk/repositories
     readlink $releases/current; sha256sum $releases/current/visitor /usr/sbin/caddy; go version
-    caddy version; caddy build-info; apk info -v | sort" >"$run/kiosk.txt" || fail 'the kiosk does not list what it runs'
+    go version -m $releases/current/visitor; caddy version; caddy build-info; apk info -v | sort" >"$run/kiosk.txt" ||
+    fail 'the kiosk does not list what it runs'
   digest() {
     sed -n "s|^\([0-9a-f]\{64\}\)  $1\$|\1|p" "$run/kiosk.txt"
   }
-  # A release's binary follows from its tag, the Go version and the
-  # processor level alone, so the builder makes the file the kiosk made.
-  # The folder's name holds all of them: TAG-COMMIT-GO, or GO+LEVEL.
+  # A release's binary follows from its tag, the Go version, the processor
+  # level and the module versions alone, so the builder makes the file the
+  # kiosk made. The folder's name holds the first three, as
+  # TAG-COMMIT-GO[+LEVEL]_MODULES, and the folder the go.mod and go.sum
+  # that name the fourth.
   name=$(in_kiosk "readlink $releases/current")
   built_with=${name##*-}
+  built_with=${built_with%%_*}
   level=
   case $built_with in
   *+*) level=${built_with#*+} ;;
   esac
   built_from=${name%-*}
+  in_kiosk "tar -cf - -C $releases/current go.mod go.sum" |
+    lab_ssh "$builder" 'rm -rf /srv/e2e/kiosk && mkdir /srv/e2e/kiosk && tar -xf - -C /srv/e2e/kiosk'
   rebuilt=$(in_builder rebuilt "${built_from%-*}" "${built_from##*-}" "${built_with%+*}" ${level:+"$level"}) ||
     fail "the builder cannot build $name"
   [ "$rebuilt" = "$(digest "$releases/current/visitor")" ] ||
-    fail "the kiosk's build $name is not the file the builder makes from the same tag (SHA-256 $rebuilt)"
-  say "the builder made the kiosk's file from the same tag: $name, SHA-256 $rebuilt"
+    fail "the kiosk's build $name is not the file the builder makes from the same tag and modules (SHA-256 $rebuilt)"
+  say "the builder made the kiosk's file from the same tag and modules: $name, SHA-256 $rebuilt"
   # Caddy is Alpine's build, so only a scan of the installed file says what
   # is in it. The list goes to the records and fails nothing; a scan that
   # did not run, or left no whole report, fails the run.

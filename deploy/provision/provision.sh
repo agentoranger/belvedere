@@ -23,6 +23,8 @@
 #   deploy_key    an SSH key with read access to the repository, for a
 #                 private repository read over SSH
 #   known_hosts   the repository host's key, if the host is not GitHub
+#   goproxy       the URL of a Go module proxy, for a site that keeps its
+#                 own; without it a kiosk asks proxy.golang.org
 #
 # Idempotent: every step checks the current state first, so a later run
 # needs seed files only for what is to change.
@@ -234,6 +236,11 @@ if [ -f "$seed/known_hosts" ]; then
   put "$seed/known_hosts" /etc/visitor/known_hosts root:root 0644
 elif [ ! -f /etc/visitor/known_hosts ]; then
   put "$here/known_hosts" /etc/visitor/known_hosts root:root 0644
+fi
+# The module proxy of a site that keeps its own. Only root reads the file:
+# a URL can contain a password.
+if [ -f "$seed/goproxy" ]; then
+  put "$seed/goproxy" /etc/visitor/goproxy root:root 0600
 fi
 # The repository the kiosk follows (see the top). Only root reads the
 # file: a URL can contain a password.

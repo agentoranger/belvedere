@@ -1,9 +1,9 @@
 #!/bin/sh
 # Runs in the builder, from /src, for the end-to-end run, and simulates
 # everything around the kiosk: GitHub (a bare repository, read-only over
-# SSH to one key, public over HTTP), the PKI (a disposable CA), Entra ID,
-# a mail server and a syslog collector (stand-ins that store what they
-# receive), and the people (the driver).
+# SSH to one key, public over HTTP), Go's module proxy (two, see proxies),
+# the PKI (a disposable CA), Entra ID, a mail server and a syslog collector
+# (stand-ins that store what they receive), and the people (the driver).
 #
 #   e2e-builder.sh prepare ADDRESS PREVIOUS
 #                                      everything above, with the tree in the
@@ -12,10 +12,15 @@
 #   e2e-builder.sh broken TAG          a release on main that cannot start
 #   e2e-builder.sh fixed TAG           a revert to the commit before it, on main
 #   e2e-builder.sh side TAG            a release tag that is on no commit of main
+#   e2e-builder.sh newer KIND          lists a made-up newer release of one
+#                                      module (good, unhealthy, broken or
+#                                      unknown, see proxies) and prints its
+#                                      version
 #   e2e-builder.sh rebuilt TAG COMMIT GO [LEVEL]
 #                                      prints the SHA-256 of the release TAG
 #                                      built here as a kiosk's update run
-#                                      builds it
+#                                      builds it, from the go.mod and go.sum
+#                                      in the lab's folder kiosk
 #   e2e-builder.sh caddy SHA256        scans the kiosk's Caddy, the file caddy
 #                                      in the lab's folder with that SHA-256,
 #                                      and lists its advisories
@@ -45,6 +50,68 @@ stamp() {
   date -u -d "@$(($(date +%s) + $1 * 86400))" +%Y%m%d%H%M%SZ
 }
 
+# proxies ADDRESS: the lab's two module proxies, as folders of files that
+# the driver serves at ADDRESS, and the seed file that names the first.
+#
+# proxy holds every file that a kiosk's update run asks a proxy for, as the
+# real proxy has them now, and lists that name no other version: a module's
+# newest release is the same for the whole run.
+#
+# newer holds four releases of rsc.io/qr that nobody published, for the
+# one kiosk that asks it before the other (the updates story). Each is the
+# newest real release under a higher number, and the newest of all from
+# the moment `newer` lists it: good as it is; unhealthy, which ends every
+# program built from it; broken, which does not compile; and unknown. The
+# first three are in $lab/state/go.sum for the lab's releases, as a real
+# release is in Go's checksum database. Nothing vouches for the fourth.
+proxies() {
+  mkdir "$lab/newest"
+  tar -C /src --exclude=./vendor -cf - . | tar -xf - -C "$lab/newest"
+  # The two questions of the update run: the release's own modules, then
+  # the newest. Go's module cache keeps each answer as the proxy gave it.
+  (cd "$lab/newest" && export GOFLAGS=-mod=mod GOMODCACHE="$lab/mod" &&
+    go list -deps ./cmd/visitor && go get -u ./cmd/visitor) >"$lab/proxies.log" 2>&1 || {
+    cat "$lab/proxies.log"
+    return 1
+  }
+  mv "$lab/mod/cache/download" "$lab/proxy"
+  rm -rf "$lab/newest" "$lab/mod"
+  # A list names releases only, never a version made from a commit's time
+  # and hash.
+  find "$lab/proxy" -name '@v' -type d | while read -r folder; do
+    find "$folder" -name '*.info' | sed -e 's|.*/||' -e 's/\.info$//' |
+      grep -v '[.-][0-9]\{14\}-[0-9a-f]\{12\}$' >"$folder/list" || true
+  done
+  echo "http://$1:8080/proxy" >"$lab/seed/goproxy"
+
+  from=$lab/proxy/rsc.io/qr/@v
+  to=$lab/newer/rsc.io/qr/@v
+  base=$(sort -V "$from/list" | tail -n 1)
+  mkdir -p "$to"
+  cp "$from/list" "$to/list"
+  {
+    made_up good 1001
+    made_up unhealthy 1002 lab.go 'package qr
+
+import "os"
+
+func init() { os.Exit(3) }'
+    made_up broken 1003 lab.go 'package qr
+
+func init() { missing() }'
+  } >"$lab/state/go.sum"
+  made_up unknown 1004 >/dev/null
+}
+
+# made_up KIND NUMBER [FILE CONTENT]: writes the release of that kind, with
+# NUMBER in place of the real release's last, and prints its go.sum lines.
+made_up() {
+  version=${base%.*}.$2
+  echo "$version" >"$lab/state/newer-$1"
+  shift 2
+  "$lab/driver" module "$from" "$base" "$to" "$version" "$@"
+}
+
 stop() {
   # A running scene would keep calling a vanished kiosk until its timeout.
   pkill -f "$lab/driver play" || true
@@ -61,6 +128,9 @@ prepare)
   stop
   rm -rf "$lab"
   mkdir -p "$lab/pki" "$lab/seed" "$lab/state"
+  # The driver is built once and plays every part.
+  go build -o "$lab/driver" ./scripts/lab/driver
+  proxies "$2"
 
   openssl req -quiet -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3 \
     -subj '/CN=visitor-kiosk lab authority' -addext 'basicConstraints=critical,CA:TRUE' \
@@ -98,6 +168,7 @@ prepare)
     git clone --quiet --bare . $lab/previous.git"
   find "$lab/work" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
   cp -a /src/. "$lab/work/"
+  cat "$lab/state/go.sum" >>"$lab/work/go.sum"
   chown -R git:git "$lab/work"
   # The dumb HTTP protocol needs update-server-info after each push. A tree
   # identical to the previous release still gets its own commit and tag.
@@ -113,8 +184,6 @@ prepare)
   printf '%s' "$(openssl rand -hex 12)" >"$lab/state/directory-password"
   printf '%s' "$(openssl rand -hex 12)" >"$lab/state/reader-password"
 
-  # The driver is built once and plays every part.
-  go build -o "$lab/driver" ./scripts/lab/driver
   setsid "$lab/driver" idp >"$lab/idp.log" 2>&1 </dev/null &
   echo $! >"$lab/idp.pid"
   setsid "$lab/driver" directory >"$lab/directory.log" 2>&1 </dev/null &
@@ -141,15 +210,24 @@ side)
     git tag --annotate --message $2 $2 && git push --quiet origin $2 &&
     git checkout --quiet main && git branch --quiet -D side"
   ;;
+newer)
+  version=$(cat "$lab/state/newer-$2")
+  echo "$version" >>"$lab/newer/rsc.io/qr/@v/list"
+  echo "$version"
+  ;;
 rebuilt)
-  # The build of deploy/update/visitor-update: the tag's tree alone, its
-  # version and commit, the kiosk's Go version (downloaded when the builder
-  # has another) and its processor level. At the lowest priority, beside
-  # the scenes the driver plays.
-  rm -rf "$lab/rebuilt"
+  # The build of deploy/update/visitor-update: the tag's tree, the module
+  # versions the kiosk built it from (its release's go.mod and go.sum), its
+  # version and commit, the kiosk's Go version (downloaded from the real
+  # proxy when the builder has another) and its processor level. With a
+  # module cache of its own, so that no made-up release stays in the
+  # builder's. At the lowest priority, beside the scenes the driver plays.
+  rm -rf "$lab/rebuilt" "$lab/rebuilt.mod"
   mkdir "$lab/rebuilt"
   as_git "git archive $2" | tar -x -C "$lab/rebuilt"
-  (cd "$lab/rebuilt" && nice -n 19 env CGO_ENABLED=0 GOFLAGS=-mod=vendor GOTOOLCHAIN="$4" ${5:+"GOAMD64=$5"} \
+  cp "$lab/kiosk/go.mod" "$lab/kiosk/go.sum" "$lab/rebuilt/"
+  (cd "$lab/rebuilt" && nice -n 19 env CGO_ENABLED=0 GOFLAGS=-mod=mod GOMODCACHE="$lab/rebuilt.mod" \
+    GOPROXY="file://$lab/newer,file://$lab/proxy,https://proxy.golang.org" GOTOOLCHAIN="$4" ${5:+"GOAMD64=$5"} \
     go build -trimpath -ldflags "-s -w -X main.version=$2 -X main.commit=$3" -o "$lab/rebuilt.visitor" ./cmd/visitor)
   sha256sum <"$lab/rebuilt.visitor" | cut -c1-64
   ;;

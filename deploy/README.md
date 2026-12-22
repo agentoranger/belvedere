@@ -29,6 +29,7 @@ Seed files are optional. To configure an installation fully before the first sig
 | `visitor.env` | `VISITOR_BASE_URL`, `VISITOR_SITES` and `VISITOR_RETENTION_DAYS`, one `KEY=value` per line ("Configuration" in the design). Values are taken literally: no quotes, no expansion. The service applies each value once, and only to a setting an Administrator has not yet set; after that, these settings are changed on the Sites and Settings pages. The time zone of the first site becomes the container's time zone. |
 | `repository` | The URL of the repository to follow, on one line, if it differs from the repository the script was cloned from. |
 | `deploy_key`, `known_hosts` | For a private repository; see below. |
+| `goproxy` | The URL of a Go module proxy, on one line, for a site that keeps its own. Without the file a kiosk asks `proxy.golang.org`. Either way a module version that no release has named yet is checked against Go's checksum database, `sum.golang.org`, unless the proxy answers for that too. |
 
 An example of `visitor.env` follows. `VISITOR_BASE_URL` is the HTTPS address without a path. `VISITOR_SITES` is a list of `code=time zone`, separated by commas, without spaces: a code is 2 to 8 capital letters or digits, a time zone is a name from the time zone database. `VISITOR_RETENTION_DAYS` is a whole number of days. The script stops if the time zone of the first site is unknown; any other value that cannot be applied is reported in the service log and stops nothing.
 
@@ -56,10 +57,10 @@ The schedule is read in the container's time zone, shown beside the start time o
 
 | Path | Description |
 | --- | --- |
-| `/usr/local/lib/visitor/<tag>-<commit>-<go version>/` | A release: the binary, and the four files of this folder that the system uses |
+| `/usr/local/lib/visitor/<tag>-<commit>-<go version>_<modules>/` | A release: the binary, the `go.mod` and `go.sum` it was built from (`<modules>` is a digest of that `go.mod`), and the four files of this folder that the system uses |
 | `/usr/local/lib/visitor/current` | A link to the running release. Only the update run changes it. |
 | `/usr/local/bin/visitor`, `/etc/init.d/visitor`, `/etc/caddy/Caddyfile`, `/etc/logrotate.d/visitor`, `/etc/periodic/daily/visitor-update` | Links into `current`, created once during provisioning |
-| `/etc/visitor/` | The certificate and its private key (`tls/`), the repository address, the settings file, the SSH host keys of the repository's host (`known_hosts`), the deploy key if one was provided, the web server configuration once it has been changed on a page (`web/`), and the credentials and settings for certificates from Let's Encrypt, which root writes (`acme/`) |
+| `/etc/visitor/` | The certificate and its private key (`tls/`), the repository address, the settings file, the SSH host keys of the repository's host (`known_hosts`), the deploy key and the module proxy's address (`goproxy`) if they were provided, the web server configuration once it has been changed on a page (`web/`), and the credentials and settings for certificates from Let's Encrypt, which root writes (`acme/`) |
 | `/etc/conf.d/caddy` | Written by the root job once the web server configuration has been changed on a page: it starts Caddy with the configuration in `/etc/visitor/web/` |
 | `/var/lib/visitor/` | The database (`visitor.db`), the snapshots (`snapshots/`), the safety copies (`before-*.db`) and the database tuning (`database.json`). One folder of settings, with their secrets, for each of: the backups (`backup/`), the sign-in sources (`auth/`), the Microsoft 365 registration and its private key (`m365/`), email and the SMTP password (`mail/`), and auditing (`audit/`). The pages' requests to the root job (`system/`), and the uploaded logo and background (`media/`). The only folder that needs to be preserved. |
 | `/var/lib/visitor-update/` | The fetched repository, the status file, the output of the last run, the list of failed releases, the file `pending` while a release is being verified, and the root job's responses to the pages |
@@ -105,6 +106,8 @@ rc-service visitor restart && rc-service caddy restart
 ```
 
 The next run updates to the newer release again unless that release is recorded in `failed`. To hold it back, add the line `<tag> <go version>` to `failed`, with the values from the release folder's name. A release held back this way counts as failed: every update run raises `update_failed` while it is the newest release, until a higher release is installed or the line is removed.
+
+A kiosk builds each release with the newest version of every Go module, and builds its running release again when a module has a newer version. If such a build does not compile or fails its health check, the kiosk goes on with the release's own module versions, or with the build it was running, and `failed` gets a line that ends with the word `modules`: that build is not tried again, the tag does not count as failed, and `update_failed` stays raised until a module's next version is built in. The same alert, with `The newest modules could not be fetched.` in the status file, means that the module proxy or Go's checksum database did not answer, or that the proxy offered a version the checksum database does not know; the next run tries again.
 
 If the newer release saved the settings of the web server and the updates in a newer format, the older release applies no change and starts no update run, and its pages say so. To leave that state, install the newer release again with `/etc/periodic/daily/visitor-update --now`, or remove `/var/lib/visitor/system/request.json`, which returns the defaults listed under "Recover from a web server lockout".
 

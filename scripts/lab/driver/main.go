@@ -4,7 +4,10 @@
 //	driver idp                          the stand-in for Entra ID, until stopped
 //	driver directory                    the stand-in for Active Directory, until stopped
 //	driver mail                         the stand-in for an SMTP server, until stopped
-//	driver repository                   the repository over HTTP, open to anyone, until stopped
+//	driver repository                   the repository and the module proxies over HTTP, open to anyone, until stopped
+//	driver module FROM BASE TO VERSION [NAME CONTENT]
+//	                                    a module's release BASE in the proxy folder FROM, as the
+//	                                    release VERSION in the proxy folder TO, with one more file
 //	driver syslog                       the stand-in for a syslog collector, until stopped
 //	driver play SCENE KIOSK [ARGUMENT ...]  an admin's browser and a lobby tablet
 //
@@ -65,10 +68,12 @@ func main() {
 		mailServer()
 	case len(os.Args) == 2 && os.Args[1] == "syslog":
 		collector()
+	case (len(os.Args) == 6 || len(os.Args) == 8) && os.Args[1] == "module":
+		module(os.Args[2], os.Args[3], os.Args[4], os.Args[5], os.Args[6:])
 	case len(os.Args) >= 4 && os.Args[1] == "play":
 		play(os.Args[2], os.Args[3], os.Args[4:])
 	default:
-		fail("usage: driver idp | driver directory | driver mail | driver repository | driver syslog | driver play SCENE KIOSK [ARGUMENT ...]")
+		fail("usage: driver idp | driver directory | driver mail | driver repository | driver syslog | driver module FROM BASE TO VERSION [NAME CONTENT] | driver play SCENE KIOSK [ARGUMENT ...]")
 	}
 }
 
