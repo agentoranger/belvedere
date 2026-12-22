@@ -616,7 +616,7 @@ The container updates itself unattended, every night unless an Administrator cho
 
 Releases are not signed: anyone with push access to the repository can ship code to the kiosk. That single trust root is protected where it lives: multi-factor authentication on the GitHub account, rules on `main` and on the release tags, a read-only fetch, and the rule that a release tag must be on `main`.
 
-Manual tasks: run the release command, and renew the certificate. A module's newer release fails the check until `go.mod` names it ("Baseline"); that update is committed and is no release, because a kiosk takes the module by itself. Dependabot's pull requests are never merged automatically: without CI, nothing tests them. Everything else stays current by itself: the system packages, the Go toolchain included, through each run's upgrade; the standard library and the modules through a rebuild of the running release; the schema through the migrations at startup; the kiosk page through its own reload; the tablet through its MDM.
+Manual tasks: run the release command, and renew the certificate. A module's newer release fails the check until `go.mod` names it ("Baseline"); that update is committed and is no release, because a kiosk takes the module by itself. Everything else stays current by itself: the system packages, the Go toolchain included, through each run's upgrade; the standard library and the modules through a rebuild of the running release; the schema through the migrations at startup; the kiosk page through its own reload; the tablet through its MDM.
 
 ### Releasing (**must**)
 

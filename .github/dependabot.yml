@@ -1,9 +1,0 @@
-# Dependabot opens pull requests for the Go modules. They are never merged
-# automatically: there is no CI, so each one is checked in the lab first.
-version: 2
-updates:
-  - package-ecosystem: gomod
-    directory: /
-    schedule:
-      interval: weekly
-    vendor: true
