@@ -81,14 +81,40 @@ if ! wait "$shellcheck"; then
   exit 1
 fi
 
+# holding PATTERN-ARGUMENTS: lists the repository's own text files that hold
+# a match, so none in vendor/. xargs' status means nothing here: it is 123
+# as soon as one grep run found no match.
+holding() {
+  find . -type f -not -path './vendor/*' -not -path './.git/*' -print0 |
+    xargs -0 -r grep -I -l "$@" || true
+}
+
 step 'no em or en dashes'
-# xargs' status means nothing here: it is 123 as soon as one grep run
-# found no dash.
-dashed=$(find . -type f -not -path './vendor/*' -not -path './.git/*' -print0 |
-  xargs -0 -r grep -I -l -e "$(printf '\342\200\224')" -e "$(printf '\342\200\223')" || true)
+dashed=$(holding -e "$(printf '\342\200\224')" -e "$(printf '\342\200\223')")
 if [ -n "$dashed" ]; then
   printf '%s\n' "$dashed"
   echo 'the files above hold an em dash or an en dash'
+  exit 1
+fi
+
+# The repository is public, so a secret committed here is published by the
+# next push. The search knows the secrets that have a shape: the first line
+# of a private key, and the access tokens of GitHub, Proxmox, AWS, Google,
+# Slack and Anthropic. It names the file and never the match, which would
+# put the secret into this output and the run's records.
+step 'no private key or access token'
+secret=$(holding -E \
+  -e '^-----BEGIN [A-Z ]*PRIVATE KEY-----' \
+  -e 'gh[pousr]_[A-Za-z0-9]{36}' \
+  -e 'github_pat_[A-Za-z0-9_]{22}' \
+  -e '[A-Za-z0-9._-]+@[a-z]+![A-Za-z0-9._-]+=[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' \
+  -e 'AKIA[0-9A-Z]{16}' \
+  -e 'AIza[0-9A-Za-z_-]{35}' \
+  -e 'xox[baprs]-[0-9A-Za-z-]{10}' \
+  -e 'sk-ant-[A-Za-z0-9_-]{20}')
+if [ -n "$secret" ]; then
+  printf '%s\n' "$secret"
+  echo 'the files above hold what has the shape of a private key or an access token'
   exit 1
 fi
 
