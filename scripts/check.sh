@@ -22,8 +22,9 @@ records=${RECORDS:-$work/records}
 mkdir -p "$records"
 started=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
 
-# The scan, the comparison of vendor/ and shellcheck need nothing from the
-# other steps, so they run beside them; each result is read at its own step.
+# The scan, shellcheck, the comparison of vendor/ and the search for newer
+# modules need nothing from the other steps, so they run beside them; each
+# result is read at its own step.
 #
 # With -format json govulncheck ends with status 0 whatever it found, so
 # its status says only that the scan ran; vulnreport reads the findings.
@@ -38,6 +39,19 @@ vendored() {
 }
 vendored >"$work/vendored" 2>&1 &
 vendored=$!
+
+# Every module is at its newest release ("Baseline" in the design guide).
+# The update that brings them there, made on a copy of the tree, must leave
+# go.mod as it is. An update that cannot be tried fails too: then nothing
+# is known.
+newest() {
+  mkdir "$work/newest" &&
+    tar -cf - --exclude=./vendor --exclude=./.git . | tar -xf - -C "$work/newest" &&
+    (cd "$work/newest" && go get -u ./... tool && go mod tidy) &&
+    diff go.mod "$work/newest/go.mod"
+}
+newest >"$work/newest.out" 2>&1 &
+newest=$!
 
 # starting_with TEXT FOLDER...: lists the files that begin with TEXT.
 starting_with() {
@@ -146,12 +160,20 @@ if ! awk -v total="$total" -v floor="$floor" 'BEGIN { exit !(total >= floor) }';
   exit 1
 fi
 
-# Both waited for before the time budgets, so nothing runs beside a
+# All three waited for before the time budgets, so nothing runs beside a
 # measurement.
 step 'vendor/ against its modules'
 if ! wait "$vendored"; then
   cat "$work/vendored"
   echo 'vendor/ is not what go mod vendor makes from the modules in go.sum'
+  exit 1
+fi
+
+step 'every module at its newest release'
+if ! wait "$newest"; then
+  cat "$work/newest.out"
+  echo 'a module is behind its newest release, or the search for one failed; the update:'
+  echo '  sh scripts/lab/go get -u ./... tool && sh scripts/lab/go mod tidy && sh scripts/lab/go mod vendor'
   exit 1
 fi
 

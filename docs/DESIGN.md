@@ -55,10 +55,10 @@ Dependency budget (**must**): the Go service uses the standard library plus exac
 
 ## Baseline
 
-The container tracks Alpine's `latest-stable` release and installs Go, Caddy and git from Alpine packages, so their new releases arrive unattended. `go.mod` declares `go 1.27`, the oldest Go version the code requires. Rules (**must**):
+Everything a kiosk is built from and runs on is kept at its newest release, with no waiting time (**must**). The container tracks Alpine's `latest-stable` release and installs Go, Caddy and git from Alpine packages, so their new releases arrive unattended with each update run; the modules are held to it by the check. `go.mod` declares `go 1.27`, the oldest Go version the code requires. Rules (**must**):
 
 - The binary embeds the time zone database (`import _ "time/tzdata"`), so a site's midnight does not depend on a container package.
-- `modernc.org/libc` stays at the exact version the `go.mod` of `modernc.org/sqlite` pins: never updated by itself, and ignored by Dependabot.
+- Every module in `go.mod`, the tools among them, is at its newest release, `modernc.org/libc` like any other. The check makes the update on a copy of the tree (`go get -u ./... tool`, then `go mod tidy`) and fails when `go.mod` would change, or when the update cannot be tried.
 - `staticcheck` and `govulncheck` are vendored `tool` dependencies in `go.mod`, run with `go tool`.
 - The tests run in a Debian container in the lab, never on Alpine: the race detector requires glibc.
 
@@ -615,11 +615,11 @@ The container updates itself unattended, every night unless an Administrator cho
 
 Releases are not signed: anyone with push access to the repository can ship code to the kiosk. That single trust root is protected where it lives: multi-factor authentication on the GitHub account, rules on `main` and on the release tags, a read-only fetch, and the rule that a release tag must be on `main`.
 
-Manual tasks: run the release command, merge Dependabot's pull requests and release them (never automatically: without CI, nothing tests them), and renew the certificate. Everything else stays current by itself: the system packages, the Go toolchain included, through each run's upgrade; the standard library through a rebuild of the running release; the schema through the migrations at startup; the kiosk page through its own reload; the tablet through its MDM.
+Manual tasks: run the release command, and renew the certificate. A module's newer release fails the check until the module is updated ("Baseline"), and an update that changes a module the binary is built from is released as soon as the check and the end-to-end run pass. Dependabot's pull requests are never merged automatically: without CI, nothing tests them. Everything else stays current by itself: the system packages, the Go toolchain included, through each run's upgrade; the standard library through a rebuild of the running release; the schema through the migrations at startup; the kiosk page through its own reload; the tablet through its MDM.
 
 ### Releasing (**must**)
 
-- `scripts/check.sh` is the single quality gate: formatting, `go vet`, `staticcheck`, `shellcheck`, the searches for em and en dashes and for private keys and access tokens, the tests with the race detector, both pages in a headless browser, the coverage floor, the comparison of `vendor/` with the modules it was made from, `govulncheck` on the source and on the build, the time budgets, and a release build. It runs in a lab container, never on the workstation.
+- `scripts/check.sh` is the single quality gate: formatting, `go vet`, `staticcheck`, `shellcheck`, the searches for em and en dashes and for private keys and access tokens, the tests with the race detector, both pages in a headless browser, the coverage floor, the comparison of `vendor/` with the modules it was made from, the search for a newer release of any module, `govulncheck` on the source and on the build, the time budgets, and a release build. It runs in a lab container, never on the workstation.
 - `govulncheck` writes each scan as a report, which `scripts/lab/vulnreport` reads. An advisory in a function the code calls fails the check, and so does a report that is not whole: one without the scanner's configuration, the date of the advisory database or the list of scanned modules, or with a message that cannot be read. An advisory in a package that is only imported, or in a module that is only required, is listed. The build is scanned with its symbol table; what that scan finds is listed and kept, and the scan of the source decides.
 - The check fails when a file of the repository outside `vendor/` holds the first line of a private key, or text in the form of an access token of GitHub, Proxmox, AWS, Google, Slack or Anthropic. It names the file and never the match.
 - `vendor/` must be exactly what `go mod vendor` makes from the modules that `go.sum` names, checked against their recorded hashes; no ignore rule applies inside it.

@@ -7,7 +7,3 @@ updates:
     schedule:
       interval: weekly
     vendor: true
-    ignore:
-      # modernc.org/sqlite needs the exact libc version its own go.mod pins,
-      # so libc moves only when sqlite moves it.
-      - dependency-name: modernc.org/libc
