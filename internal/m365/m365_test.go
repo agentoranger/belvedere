@@ -822,6 +822,8 @@ type scripted struct {
 	service *Service
 	// tokens counts token requests, answered token-1, token-2 and so on.
 	tokens int
+	// asked, if set, runs while a token request waits for its answer.
+	asked func()
 	// calls holds the Graph calls, in order.
 	calls []*http.Request
 	// retry, if set, is the Retry-After header of every Graph answer.
@@ -855,6 +857,9 @@ func script(t *testing.T, graph func(*http.Request) (int, string)) *scripted {
 	caller := &http.Client{Transport: answers(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Host == "login.microsoftonline.com" {
 			f.tokens++
+			if f.asked != nil {
+				f.asked()
+			}
 			return reply(http.StatusOK, fmt.Sprintf(`{"access_token":"token-%d","expires_in":3600}`, f.tokens))
 		}
 		f.calls = append(f.calls, r)
@@ -1034,6 +1039,28 @@ func TestTokenRequestEndsAtItsDeadline(t *testing.T) {
 }
 
 // Any rejection other than of the token keeps the token.
+// A token goes only to the Graph endpoint it was requested for.
+func TestTokenIsNotSentToAnEndpointSavedMeanwhile(t *testing.T) {
+	t.Parallel()
+	f := script(t, func(*http.Request) (int, string) { return http.StatusAccepted, "" })
+	send := func() error {
+		return f.service.SendMail(t.Context(), "visitors@example.com", []byte("Subject: A test\r\n\r\n"))
+	}
+	moved := Settings{Cloud: Other, Tenant: tenant, ClientID: client, Login: "https://login.microsoftonline.com", Graph: "https://graph.example.com"}
+	f.asked = func() {
+		if err := f.service.Save(moved); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := send(); !errors.Is(err, ErrUnavailable) || len(f.calls) != 0 {
+		t.Errorf("a call while another Graph endpoint is saved: error %v, %d calls; want ErrUnavailable and no call", err, len(f.calls))
+	}
+	f.asked = nil
+	if err := send(); err != nil || len(f.calls) != 1 || f.calls[0].URL.Host != "graph.example.com" || f.calls[0].Header.Get("Authorization") != "Bearer token-2" {
+		t.Errorf("the next call: error %v, %d calls; want one call to the new endpoint with a token of its own", err, len(f.calls))
+	}
+}
+
 func TestGraphRejectedTokenIsDiscarded(t *testing.T) {
 	t.Parallel()
 	status := http.StatusForbidden

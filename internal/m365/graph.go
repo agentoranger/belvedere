@@ -36,8 +36,13 @@ func (s *Service) graph(ctx context.Context, method, target string, body, into a
 	}
 	s.mu.Lock()
 	_, base := s.settings.addresses()
+	current := s.token == token
 	s.mu.Unlock()
 	switch {
+	case !current:
+		// The registration was saved while the token was requested: the
+		// token belongs to the earlier Graph endpoint, not to this one.
+		return unavailable(errors.New("the registration changed during the call"))
 	case strings.HasPrefix(target, "/"):
 		target = base + "/v1.0" + target
 	case !strings.HasPrefix(target, base+"/"):
