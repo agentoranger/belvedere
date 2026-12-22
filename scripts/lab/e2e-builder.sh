@@ -12,6 +12,10 @@
 #   e2e-builder.sh broken TAG          a release on main that cannot start
 #   e2e-builder.sh fixed TAG           a revert to the commit before it, on main
 #   e2e-builder.sh side TAG            a release tag that is on no commit of main
+#   e2e-builder.sh rebuilt TAG COMMIT GO [LEVEL]
+#                                      prints the SHA-256 of the release TAG
+#                                      built here as a kiosk's update run
+#                                      builds it
 #   e2e-builder.sh caddy SHA256        scans the kiosk's Caddy, the file caddy
 #                                      in the lab's folder with that SHA-256,
 #                                      and lists its advisories
@@ -136,6 +140,18 @@ side)
     git commit --quiet --all --message 'A commit that main never gets' &&
     git tag --annotate --message $2 $2 && git push --quiet origin $2 &&
     git checkout --quiet main && git branch --quiet -D side"
+  ;;
+rebuilt)
+  # The build of deploy/update/visitor-update: the tag's tree alone, its
+  # version and commit, the kiosk's Go version (downloaded when the builder
+  # has another) and its processor level. At the lowest priority, beside
+  # the scenes the driver plays.
+  rm -rf "$lab/rebuilt"
+  mkdir "$lab/rebuilt"
+  as_git "git archive $2" | tar -x -C "$lab/rebuilt"
+  (cd "$lab/rebuilt" && nice -n 19 env CGO_ENABLED=0 GOFLAGS=-mod=vendor GOTOOLCHAIN="$4" ${5:+"GOAMD64=$5"} \
+    go build -trimpath -ldflags "-s -w -X main.version=$2 -X main.commit=$3" -o "$lab/rebuilt.visitor" ./cmd/visitor)
+  sha256sum <"$lab/rebuilt.visitor" | cut -c1-64
   ;;
 caddy)
   echo "$2  $lab/caddy" | sha256sum -c - >/dev/null

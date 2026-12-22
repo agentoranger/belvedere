@@ -446,13 +446,28 @@ story_updates() {
   # What this kiosk runs, for the run's records: the release, the packages
   # and Caddy's own modules. A site has the packages of its own last update
   # run, so the list describes this kiosk on this day and no other.
-  step 'what the kiosk runs: a list, and a scan of its Caddy'
+  step 'what the kiosk runs: a list, its build made again in the builder, and a scan of its Caddy'
   in_kiosk "set -e; date -u +'listed %Y-%m-%dT%H:%M:%SZ'; echo \"Alpine \$(cat /etc/alpine-release)\"; cat /etc/apk/repositories
     readlink $releases/current; sha256sum $releases/current/visitor /usr/sbin/caddy; go version
     caddy version; caddy build-info; apk info -v | sort" >"$run/kiosk.txt" || fail 'the kiosk does not list what it runs'
   digest() {
     sed -n "s|^\([0-9a-f]\{64\}\)  $1\$|\1|p" "$run/kiosk.txt"
   }
+  # A release's binary follows from its tag, the Go version and the
+  # processor level alone, so the builder makes the file the kiosk made.
+  # The folder's name holds all of them: TAG-COMMIT-GO, or GO+LEVEL.
+  name=$(in_kiosk "readlink $releases/current")
+  built_with=${name##*-}
+  level=
+  case $built_with in
+  *+*) level=${built_with#*+} ;;
+  esac
+  built_from=${name%-*}
+  rebuilt=$(in_builder rebuilt "${built_from%-*}" "${built_from##*-}" "${built_with%+*}" ${level:+"$level"}) ||
+    fail "the builder cannot build $name"
+  [ "$rebuilt" = "$(digest "$releases/current/visitor")" ] ||
+    fail "the kiosk's build $name is not the file the builder makes from the same tag (SHA-256 $rebuilt)"
+  say "the builder made the kiosk's file from the same tag: $name, SHA-256 $rebuilt"
   # Caddy is Alpine's build, so only a scan of the installed file says what
   # is in it. The list goes to the records and fails nothing; a scan that
   # did not run, or left no whole report, fails the run.
