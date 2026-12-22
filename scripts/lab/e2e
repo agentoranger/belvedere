@@ -16,7 +16,8 @@
 # twice as long. A story waits for another only for what it produces. Each
 # story's output goes to .lab/e2e and is printed at the end. A run that
 # passed on a tree that is exactly a commit leaves a receipt and its records
-# (lab_passed): the stories' output, the measurements, and what one kiosk ran.
+# (lab_passed): the stories' output, the measurements, what one kiosk ran,
+# and the scan of its Caddy.
 #
 # --keep keeps the remaining containers for inspection; `reap` removes them
 # a day later.
@@ -441,6 +442,23 @@ story_updates() {
 
   step 'inspect the kiosk from inside after a rollback, an update and a rebuild'
   looked_at
+
+  # What this kiosk runs, for the run's records: the release, the packages
+  # and Caddy's own modules. A site has the packages of its own last update
+  # run, so the list describes this kiosk on this day and no other.
+  step 'what the kiosk runs: a list, and a scan of its Caddy'
+  in_kiosk "set -e; date -u +'listed %Y-%m-%dT%H:%M:%SZ'; echo \"Alpine \$(cat /etc/alpine-release)\"; cat /etc/apk/repositories
+    readlink $releases/current; sha256sum $releases/current/visitor /usr/sbin/caddy; go version
+    caddy version; caddy build-info; apk info -v | sort" >"$run/kiosk.txt" || fail 'the kiosk does not list what it runs'
+  digest() {
+    sed -n "s|^\([0-9a-f]\{64\}\)  $1\$|\1|p" "$run/kiosk.txt"
+  }
+  # Caddy is Alpine's build, so only a scan of the installed file says what
+  # is in it. The list goes to the records and fails nothing; a scan that
+  # did not run, or left no whole report, fails the run.
+  in_kiosk 'cat /usr/sbin/caddy' | lab_ssh "$builder" 'cat >/srv/e2e/caddy'
+  in_builder caddy "$(digest /usr/sbin/caddy)" || fail "the kiosk's Caddy was not scanned"
+  lab_ssh "$builder" 'cat /srv/e2e/govulncheck-caddy.json' >"$run/govulncheck-caddy.json"
 }
 
 # A day of work, on a kiosk that stays on the release it was built from.
@@ -595,13 +613,6 @@ EOF
   measure disk_used "$disk_used"
   measure binary_size "$binary_size"
   measure cold_start "$cold_start"
-
-  # What this kiosk runs, for the run's records: the release, the packages
-  # and Caddy's own modules. A site has the packages of its own last update
-  # run, so the list describes this kiosk on this day and no other.
-  in_kiosk "set -e; date -u +'listed %Y-%m-%dT%H:%M:%SZ'; echo \"Alpine \$(cat /etc/alpine-release)\"; cat /etc/apk/repositories
-    readlink $releases/current; sha256sum $releases/current/visitor; go version
-    caddy version; caddy build-info; apk info -v | sort" >"$run/kiosk.txt" || fail 'the kiosk does not list what it runs'
 
   # With the service down, Caddy holds a request 15 seconds and answers 502,
   # and must not log it: a search's URL and Referer hold what an
@@ -846,7 +857,7 @@ say "service: $(measured service_rss) kB resident memory at rest, $(measured col
 say "container: $(measured disk_used) of disk used"
 
 mkdir "$run/records"
-cp "$run"/*.log "$run/kiosk.txt" "$run/records/"
+cp "$run"/*.log "$run/kiosk.txt" "$run/govulncheck-caddy.json" "$run/records/"
 for name in build_seconds build_peak small_seconds service_rss cold_start binary_size built_for disk_used; do
   echo "$name $(measured "$name")"
 done >"$run/records/measured.txt"

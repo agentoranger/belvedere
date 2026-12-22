@@ -12,6 +12,9 @@
 #   e2e-builder.sh broken TAG          a release on main that cannot start
 #   e2e-builder.sh fixed TAG           a revert to the commit before it, on main
 #   e2e-builder.sh side TAG            a release tag that is on no commit of main
+#   e2e-builder.sh caddy SHA256        scans the kiosk's Caddy, the file caddy
+#                                      in the lab's folder with that SHA-256,
+#                                      and lists its advisories
 #   e2e-builder.sh stop                ends every stand-in and any running scene
 set -eu
 # shellcheck source=scripts/lab/builder-seed.sh
@@ -133,6 +136,16 @@ side)
     git commit --quiet --all --message 'A commit that main never gets' &&
     git tag --annotate --message $2 $2 && git push --quiet origin $2 &&
     git checkout --quiet main && git branch --quiet -D side"
+  ;;
+caddy)
+  echo "$2  $lab/caddy" | sha256sum -c - >/dev/null
+  # A distribution's binary has no symbol table, where the scanner would
+  # look for its functions, so the scan stops at the binary's list of
+  # modules. govulncheck's status says only that the scan ran; vulnreport
+  # fails unless the report is whole.
+  go tool govulncheck -mode=binary -scan module -format json "$lab/caddy" >"$lab/govulncheck-caddy.json"
+  go build -o "$lab/vulnreport" ./scripts/lab/vulnreport
+  "$lab/vulnreport" modules "$lab/govulncheck-caddy.json"
   ;;
 stop)
   stop

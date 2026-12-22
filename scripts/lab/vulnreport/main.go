@@ -1,18 +1,20 @@
 // Command vulnreport reads one report that govulncheck wrote with
 // `-format json`, and says what it shows. `scripts/check.sh` runs it on the
-// scan of the source and on the scan of the built binary, and keeps both
-// reports with the run's records.
+// scan of the source and on the scan of the built binary, and the end-to-end
+// run on the scan of a kiosk's Caddy; each report is kept with its run's
+// records.
 //
-//	vulnreport MODE FILE
+//	vulnreport SCAN FILE
 //
-// MODE is the scan the report must be of: source or binary.
+// SCAN is the scan the report must be of: source, binary, or modules for a
+// binary read by its list of modules alone.
 //
 // A report is a stream of JSON messages without an end mark, and govulncheck
 // writes it with exit status 0 whatever it found: its status says only that
 // the scan ran, and an empty report says nothing. So a report counts only
 // when it is whole as far as a reader can tell: every message is JSON, the
-// scanner's configuration names MODE at symbol level and the date of the
-// advisory database, and the list of scanned modules names the Go version.
+// scanner's configuration names the mode and the level of SCAN and the date
+// of the advisory database, and the list of scanned modules names the Go version.
 // A stream cut between two messages reads like a whole one, which is why the
 // caller checks the scanner's exit status first.
 //
@@ -27,8 +29,9 @@
 // same as nothing found.
 //
 // It cannot tell that a binary was stripped: govulncheck then reports every
-// function of every advisory in the binary's modules as present. Scan a
-// binary that has its symbol table.
+// function of every advisory in the binary's modules as present. So binary
+// is for a build that has its symbol table, and modules for one without, such
+// as a distribution's: stripping leaves the list of modules.
 package main
 
 import (
@@ -60,11 +63,19 @@ const (
 	called
 )
 
-// closeness names the levels, for each kind of scan: in a binary the
-// scanner sees that a function is there, not that anything calls it.
-var closeness = map[string][3]string{
-	"source": {"required", "imported", "called"},
-	"binary": {"required", "imported", "present"},
+// scan is one kind of report: the mode and the level its configuration must
+// name, what it is a scan of, and the words for how close an advisory comes.
+// In a binary the scanner sees that a function is there, not that anything
+// calls it.
+type scan struct {
+	mode, level, of string
+	closeness       [3]string
+}
+
+var scans = map[string]scan{
+	"source":  {"source", "symbol", "the source", [3]string{"required", "imported", "called"}},
+	"binary":  {"binary", "symbol", "the binary", [3]string{"required", "imported", "present"}},
+	"modules": {"binary", "module", "the binary's modules", [3]string{"required", "imported", "present"}},
 }
 
 // config is the scanner's first message.
@@ -109,31 +120,36 @@ type advisory struct {
 // run is the command with its arguments and outputs, so that the tests can
 // call it.
 func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) != 2 || closeness[args[0]] == [3]string{} {
-		fmt.Fprintln(stderr, "usage: vulnreport source|binary FILE")
+	if len(args) != 2 || scans[args[0]] == (scan{}) {
+		fmt.Fprintln(stderr, "usage: vulnreport source|binary|modules FILE")
 		return exitIncomplete
 	}
-	mode, name := args[0], args[1]
+	kind, name := scans[args[0]], args[1]
 	file, err := os.Open(name)
 	if err != nil {
 		fmt.Fprintf(stderr, "vulnreport: %v\n", err)
 		return exitIncomplete
 	}
 	defer file.Close()
-	cfg, list, advisories, err := read(file, mode)
+	cfg, list, advisories, err := read(file, kind)
 	if err != nil {
-		fmt.Fprintf(stderr, "vulnreport: %s is no whole report of a scan of the %s: %v\n", name, mode, err)
+		fmt.Fprintf(stderr, "vulnreport: %s is no whole report of a scan of %s: %v\n", name, kind.of, err)
 		return exitIncomplete
 	}
-	names := closeness[mode]
+	names := kind.closeness
 	var count [3]int
 	for _, a := range advisories {
 		count[a.level]++
 	}
-	fmt.Fprintf(stdout, "%s %s on the %s: %s, %d modules, advisory database of %s\n",
-		cfg.Scanner, cfg.Version, mode, list.Go, len(list.Modules), cfg.DBModified)
-	fmt.Fprintf(stdout, "advisories: %d %s, %d %s, %d %s\n",
-		count[called], names[called], count[imported], names[imported], count[required], names[required])
+	fmt.Fprintf(stdout, "%s %s on %s: %s, %d modules, advisory database of %s\n",
+		cfg.Scanner, cfg.Version, kind.of, list.Go, len(list.Modules), cfg.DBModified)
+	if kind.level == "module" {
+		// Nothing closer than a module can be in such a report.
+		fmt.Fprintf(stdout, "advisories: %d %s\n", len(advisories), names[required])
+	} else {
+		fmt.Fprintf(stdout, "advisories: %d %s, %d %s, %d %s\n",
+			count[called], names[called], count[imported], names[imported], count[required], names[required])
+	}
 	for _, a := range advisories {
 		fixed := "no fixed version"
 		if a.fixed != "" {
@@ -154,7 +170,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 // read takes a report apart: the configuration, the list of what was
 // scanned, and the advisories, the closest first. An error says what keeps
 // the report from being whole.
-func read(r io.Reader, mode string) (config, sbom, []advisory, error) {
+func read(r io.Reader, kind scan) (config, sbom, []advisory, error) {
 	var (
 		cfg     config
 		list    sbom
@@ -194,10 +210,10 @@ func read(r io.Reader, mode string) (config, sbom, []advisory, error) {
 	switch {
 	case !got["config"]:
 		return cfg, list, nil, errors.New("it has no configuration message")
-	case cfg.Mode != mode:
+	case cfg.Mode != kind.mode:
 		return cfg, list, nil, fmt.Errorf("it is of a scan in mode %q", cfg.Mode)
-	case cfg.Level != "symbol":
-		return cfg, list, nil, fmt.Errorf("the scan stopped at the %q level, not at the functions", cfg.Level)
+	case cfg.Level != kind.level:
+		return cfg, list, nil, fmt.Errorf("the scan is at the %q level, not at the %q level", cfg.Level, kind.level)
 	case cfg.DBModified == "":
 		return cfg, list, nil, errors.New("it does not say how old the advisory database was")
 	case !got["SBOM"] || list.Go == "" || len(list.Modules) == 0:

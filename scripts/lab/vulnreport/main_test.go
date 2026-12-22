@@ -11,14 +11,15 @@ import (
 // The messages of a report, as govulncheck v1.11.0 writes them. Every
 // advisory and module here is made up.
 const (
-	configSource = `{"config":{"protocol_version":"v1.0.0","scanner_name":"govulncheck","scanner_version":"v1.11.0","db":"https://vuln.go.dev","db_last_modified":"2027-01-12T10:00:00Z","go_version":"go1.27.5","scan_level":"symbol","scan_mode":"source"}}`
-	configBinary = `{"config":{"protocol_version":"v1.0.0","scanner_name":"govulncheck","scanner_version":"v1.11.0","db":"https://vuln.go.dev","db_last_modified":"2027-01-12T10:00:00Z","scan_level":"symbol","scan_mode":"binary"}}`
-	progress     = `{"progress":{"message":"Fetching vulnerabilities from the database..."}}`
-	modules      = `{"SBOM":{"go_version":"go1.27.5","modules":[{"path":"example.com/kiosk"},{"path":"example.com/used","version":"v0.0.4"},{"path":"stdlib","version":"v1.27.5"}],"roots":["example.com/kiosk"]}}`
-	text         = `{"osv":{"id":"GO-0000-0001","summary":"Made up","affected":[{"package":{"name":"example.com/unused"}}]}}`
-	inModule     = `{"finding":{"osv":"GO-0000-0001","fixed_version":"v0.0.2","trace":[{"module":"example.com/unused","version":"v0.0.1"}]}}`
-	inPackage    = `{"finding":{"osv":"GO-0000-0003","trace":[{"module":"example.com/used","version":"v0.0.4","package":"example.com/used/parse"}]}}`
-	inFunction   = `{"finding":{"osv":"GO-0000-0002","fixed_version":"v0.0.5","trace":[{"module":"example.com/used","version":"v0.0.4","package":"example.com/used/parse","function":"Read","receiver":"*File"},{"module":"example.com/kiosk","package":"example.com/kiosk/internal/media","function":"Open"}]}}`
+	configSource  = `{"config":{"protocol_version":"v1.0.0","scanner_name":"govulncheck","scanner_version":"v1.11.0","db":"https://vuln.go.dev","db_last_modified":"2027-01-12T10:00:00Z","go_version":"go1.27.5","scan_level":"symbol","scan_mode":"source"}}`
+	configBinary  = `{"config":{"protocol_version":"v1.0.0","scanner_name":"govulncheck","scanner_version":"v1.11.0","db":"https://vuln.go.dev","db_last_modified":"2027-01-12T10:00:00Z","scan_level":"symbol","scan_mode":"binary"}}`
+	configModules = `{"config":{"protocol_version":"v1.0.0","scanner_name":"govulncheck","scanner_version":"v1.11.0","db":"https://vuln.go.dev","db_last_modified":"2027-01-12T10:00:00Z","scan_level":"module","scan_mode":"binary"}}`
+	progress      = `{"progress":{"message":"Fetching vulnerabilities from the database..."}}`
+	modules       = `{"SBOM":{"go_version":"go1.27.5","modules":[{"path":"example.com/kiosk"},{"path":"example.com/used","version":"v0.0.4"},{"path":"stdlib","version":"v1.27.5"}],"roots":["example.com/kiosk"]}}`
+	text          = `{"osv":{"id":"GO-0000-0001","summary":"Made up","affected":[{"package":{"name":"example.com/unused"}}]}}`
+	inModule      = `{"finding":{"osv":"GO-0000-0001","fixed_version":"v0.0.2","trace":[{"module":"example.com/unused","version":"v0.0.1"}]}}`
+	inPackage     = `{"finding":{"osv":"GO-0000-0003","trace":[{"module":"example.com/used","version":"v0.0.4","package":"example.com/used/parse"}]}}`
+	inFunction    = `{"finding":{"osv":"GO-0000-0002","fixed_version":"v0.0.5","trace":[{"module":"example.com/used","version":"v0.0.4","package":"example.com/used/parse","function":"Read","receiver":"*File"},{"module":"example.com/kiosk","package":"example.com/kiosk/internal/media","function":"Open"}]}}`
 )
 
 // report runs the command on a file with these lines.
@@ -93,6 +94,25 @@ func TestBinaryReportNamesFunctionsAsPresent(t *testing.T) {
 	}
 }
 
+// A binary without a symbol table is read by its list of modules: the scan
+// names no function, so no advisory in it ends the command with a finding.
+func TestModulesReportListsABinaryByItsModules(t *testing.T) {
+	t.Parallel()
+	status, out := report(t, "modules", configModules, modules, text, inModule)
+	for _, want := range []string{
+		"govulncheck v1.11.0 on the binary's modules: go1.27.5, 3 modules, advisory database of 2027-01-12T10:00:00Z\n",
+		"advisories: 1 required\n",
+		"  required GO-0000-0001  example.com/unused v0.0.1, fixed in v0.0.2\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the output lacks %q:\n%s", want, out)
+		}
+	}
+	if status != exitClean {
+		t.Errorf("status %d, want %d", status, exitClean)
+	}
+}
+
 // Nothing is known from each of these, so none may pass as clean.
 func TestReportThatIsNotWholeIsIncomplete(t *testing.T) {
 	t.Parallel()
@@ -109,7 +129,10 @@ func TestReportThatIsNotWholeIsIncomplete(t *testing.T) {
 		"no JSON":                     {"source", []string{"govulncheck: loading packages: exit status 1"}, "a message cannot be read"},
 		"a scan of the binary":        {"source", []string{configBinary, modules}, `in mode "binary"`},
 		"a scan of the source":        {"binary", []string{configSource, modules}, `in mode "source"`},
-		"a scan of modules only":      {"source", []string{levelModule, modules}, `stopped at the "module" level`},
+		"a scan of modules only":      {"source", []string{levelModule, modules}, `at the "module" level, not at the "symbol" level`},
+		"modules only, of a binary":   {"binary", []string{configModules, modules}, `at the "module" level, not at the "symbol" level`},
+		"functions, for modules":      {"modules", []string{configBinary, modules}, `at the "symbol" level, not at the "module" level`},
+		"the source, for modules":     {"modules", []string{levelModule, modules}, `in mode "source"`},
 		"no date of the database":     {"source", []string{undated, modules}, "how old the advisory database was"},
 		"no list of modules":          {"source", []string{configSource, inModule}, "does not list the Go version"},
 		"a list without modules":      {"source", []string{configSource, `{"SBOM":{"go_version":"go1.27.5"}}`}, "does not list the Go version"},
@@ -131,7 +154,7 @@ func TestReportThatIsNotWholeIsIncomplete(t *testing.T) {
 
 func TestWrongArgumentsAreIncomplete(t *testing.T) {
 	t.Parallel()
-	for _, args := range [][]string{nil, {"source"}, {"image", "report.json"}, {"source", "a", "b"}} {
+	for _, args := range [][]string{nil, {"source"}, {"modules"}, {"image", "report.json"}, {"source", "a", "b"}} {
 		var stdout, stderr bytes.Buffer
 		if status := run(args, &stdout, &stderr); status != exitIncomplete || !strings.Contains(stderr.String(), "usage:") {
 			t.Errorf("arguments %q: status %d and %q, want %d and the usage", args, status, stderr.String(), exitIncomplete)
