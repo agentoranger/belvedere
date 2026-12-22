@@ -183,7 +183,7 @@ func New(o Options) (*Service, error) {
 		// 403: the app is not installed for the user; 404: unknown user.
 		own: func(err error) bool {
 			refused, known := errors.AsType[*m365.Refused](err)
-			return known && (refused.Status == http.StatusForbidden || refused.Status == http.StatusNotFound)
+			return known && !refused.Registration && (refused.Status == http.StatusForbidden || refused.Status == http.StatusNotFound)
 		},
 		// Only a rejection: one timeout or throttling answer is no outage.
 		sure: func(err error) bool {

@@ -433,6 +433,31 @@ func TestTeamsRejectionRaisesAlertAtOnce(t *testing.T) {
 	}
 }
 
+// A registration that Microsoft rejects stops both channels and raises their
+// alerts: nobody is passed over, and the arrival is sent once it works again.
+func TestRejectedRegistrationLosesNoNotification(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ada, feeds := f.ada(), 0
+	if err := f.mail.Save(email.Settings{Way: email.Graph, From: "kiosk@example.com", Teams: true}, ""); err != nil {
+		t.Fatal(err)
+	}
+	f.tenant.Mailboxes = map[string]bool{"kiosk@example.com": true}
+	f.deliver()
+	tenant := f.tenant.Tenant
+	f.tenant.Tenant = "another tenant"
+	f.arrive("NYC", "Jane Doe", ada.Name, "")
+	f.deliver()
+	if !f.alerts.Raised(web.MailFailed) || !f.alerts.Raised(web.TeamsFailed) {
+		t.Errorf("while Microsoft rejects the registration: alerts %v, want those of email and Teams", f.alerts.List())
+	}
+	f.tenant.Tenant = tenant
+	f.deliver()
+	if mail, told := f.tenant.Mail(), f.notified(&feeds); len(mail) != 1 || mail[0].To != ada.Mail || len(told) != 1 || len(f.alerts.List()) != 0 {
+		t.Errorf("once Microsoft accepts it: emails %+v, Teams notifications %+v, alerts %v; want the arrival by each and no alert", mail, told, f.alerts.List())
+	}
+}
+
 // ada is a person at the NYC site whom Teams reaches, by email too.
 func (f *fixture) ada() oidctest.Member {
 	f.t.Helper()

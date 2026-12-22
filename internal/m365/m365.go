@@ -177,6 +177,9 @@ type Refused struct {
 	// person's name or email address, so Error leaves it out: a caller that
 	// needs it reads the field directly.
 	Code, Detail string
+	// Registration is true if the sign-in endpoint rejected the registration
+	// itself, so that no call can succeed, whatever its status.
+	Registration bool
 }
 
 func (r *Refused) Error() string {

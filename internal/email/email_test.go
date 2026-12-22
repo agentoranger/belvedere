@@ -1104,6 +1104,21 @@ func TestLongSMTPReplyIsCutOnThePage(t *testing.T) {
 	}
 }
 
+// A rejection of the registration itself has the status of a rejected
+// recipient. Taken for one, every message would be skipped and lost.
+func TestRejectedRegistrationIsNoRejectedRecipient(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	if err := f.mail.Save(Settings{Way: Graph, From: mailbox}, ""); err != nil {
+		t.Fatal(err)
+	}
+	f.provider.Tenant = "another tenant"
+	if failed := failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived)); failed.Recipient ||
+		failed.Words != "Microsoft rejected the app registration. See the Microsoft 365 page." || !strings.HasSuffix(failed.Error(), "Microsoft returned 400 invalid_request") {
+		t.Errorf("a tenant that rejects the registration: failure %+v, error %v; want Recipient false, the registration in Words and Microsoft's code in the error", failed, failed)
+	}
+}
+
 // The message is sent as the mailbox the registration has a role for, and
 // Microsoft's rejections are classified.
 func TestSendThroughMicrosoft365(t *testing.T) {

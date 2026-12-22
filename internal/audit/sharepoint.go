@@ -131,6 +131,8 @@ func unfound(err error) error {
 		return web.Problem("SharePoint: The " + m365.Unregistered)
 	case !is:
 		return web.Problem("SharePoint: " + m365.Unanswered(err))
+	case refused.Registration:
+		return web.Problem("SharePoint: Microsoft rejected the app registration. See the Microsoft 365 page.")
 	case refused.Code == "not_a_site" || refused.Code == "not_a_list":
 		return web.Problem("SharePoint: " + refused.Detail + ".")
 	case refused.Status == http.StatusNotFound:

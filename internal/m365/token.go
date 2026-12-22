@@ -273,7 +273,11 @@ func (s *Service) ask(ctx context.Context, settings Settings, c *credential) (st
 	case err != nil:
 		return "", 0, err
 	case status != http.StatusOK:
-		return "", 0, s.refusal(status, header, answer.Error, answer.Description)
+		err := s.refusal(status, header, answer.Error, answer.Description)
+		if refused, is := errors.AsType[*Refused](err); is {
+			refused.Registration = true
+		}
+		return "", 0, err
 	case answer.Token == "" || answer.Seconds <= 0:
 		return "", 0, unavailable(errors.New("the token endpoint returned no token"))
 	}
