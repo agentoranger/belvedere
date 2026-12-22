@@ -602,6 +602,21 @@ func TestSaveValidatesSettings(t *testing.T) {
 	if err := f.mail.Save(stored, ""); err != nil || !f.mail.HasPassword() {
 		t.Errorf("a save without a password: error %v; want no error and the stored password kept", err)
 	}
+	// Another server requires it again, also when that server is saved while
+	// messages go through Microsoft 365.
+	moved := stored
+	moved.Host = "other.example.com"
+	if err := f.mail.Save(moved, ""); !strings.Contains(errorText(err), "SMTP: Password is required") || f.mail.Settings() != stored || !f.mail.HasPassword() {
+		t.Errorf("a save of another server without a password: error %v, settings %+v; want the \"Password is required\" problem and nothing changed", err, f.mail.Settings())
+	}
+	aside := moved
+	aside.Way = Graph
+	if err := f.mail.Save(aside, ""); err != nil || f.mail.HasPassword() {
+		t.Errorf("a save of another server with Microsoft 365 delivery: error %v, password stored %v; want no error and no password", err, f.mail.HasPassword())
+	}
+	if err := f.mail.Save(moved, ""); !strings.Contains(errorText(err), "SMTP: Password is required") {
+		t.Errorf("a return to SMTP on the other server without a password: error %v, want the \"Password is required\" problem", err)
+	}
 	// The longest password that is accepted.
 	longest := strings.Repeat("p", 1024)
 	if err := f.mail.Save(stored, longest); err != nil || f.mail.secret() != longest {

@@ -247,7 +247,9 @@ func (s *Sources) HasPassword() bool {
 }
 
 // Save validates and stores the settings. A non-empty password replaces the
-// stored service account password.
+// stored service account password, which is kept only for the servers it was
+// entered for: otherwise anyone at an open session could have it sent to a
+// server of their own.
 func (s *Sources) Save(settings Settings, password string) error {
 	s.saving.Lock()
 	defer s.saving.Unlock()
@@ -262,15 +264,23 @@ func (s *Sources) Save(settings Settings, password string) error {
 		return web.Problem("Active Directory: Invalid CA certificate. " + err.Error())
 	}
 	settings.LDAP.CA = clean
-	if err := settings.check(password != "" || s.HasPassword()); err != nil {
+	known := password != "" || s.HasPassword() && settings.LDAP.within(s.Settings().LDAP)
+	if err := settings.check(known); err != nil {
 		return err
 	}
 	if settings.OIDC.On && !s.Registered() {
 		return web.Problem("Entra ID: The " + m365.Unregistered)
 	}
-	if password != "" {
+	switch {
+	case password != "":
 		if err := atomicfile.Write(s.root, passwordFile, []byte(password)); err != nil {
 			return fmt.Errorf("sign-in sources: store the password: %w", err)
+		}
+	case !known:
+		// Kept while Active Directory is off, it would be sent to the new
+		// server once the source is turned on.
+		if err := s.root.Remove(passwordFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("sign-in sources: remove the password: %w", err)
 		}
 	}
 	if err := atomicfile.WriteJSON(s.root, settingsFile, settings); err != nil {
@@ -280,6 +290,16 @@ func (s *Sources) Save(settings Settings, password string) error {
 	s.settings, s.provider, s.fault = settings, nil, nil
 	s.mu.Unlock()
 	return nil
+}
+
+// within reports whether every server in l is also one of stored's.
+func (l LDAP) within(stored LDAP) bool {
+	for _, host := range []string{l.Host, l.Secondary} {
+		if host != "" && !strings.EqualFold(host, stored.Host) && !strings.EqualFold(host, stored.Secondary) {
+			return false
+		}
+	}
+	return true
 }
 
 // suggested returns the per-site groups trimmed, without empty ones, in a new

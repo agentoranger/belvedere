@@ -232,7 +232,8 @@ func (s *Service) HasPassword() bool {
 }
 
 // Save validates and stores the settings. A non-empty password replaces the
-// stored one, an empty one keeps it, and no username removes it.
+// stored one, an empty one keeps it for the same server, and no username
+// removes it.
 func (s *Service) Save(settings Settings, password string) error {
 	s.saving.Lock()
 	defer s.saving.Unlock()
@@ -246,7 +247,10 @@ func (s *Service) Save(settings Settings, password string) error {
 	if settings.CA, err = certs.CleanCA(settings.CA, used, s.now()); err != nil {
 		return web.Problem("SMTP: Invalid CA certificate. " + err.Error())
 	}
-	if err := settings.check(password != "" || s.HasPassword()); err != nil {
+	// A stored password is kept only for the server it was entered for:
+	// otherwise anyone at an open session could have it sent to their own.
+	known := password != "" || s.HasPassword() && strings.EqualFold(settings.Host, s.Settings().Host)
+	if err := settings.check(known); err != nil {
 		return err
 	}
 	if settings.Way == Graph {
@@ -255,7 +259,7 @@ func (s *Service) Save(settings Settings, password string) error {
 		}
 	}
 	switch {
-	case settings.User == "":
+	case settings.User == "" || !known:
 		if err := s.root.Remove(passwordFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("email: remove the password: %w", err)
 		}

@@ -810,6 +810,52 @@ func TestBindPasswordLimits(t *testing.T) {
 	}
 }
 
+// The password is entered again for a server it was not entered for, also
+// when that server is saved while Active Directory is off.
+func TestBindPasswordStaysWithItsServers(t *testing.T) {
+	t.Parallel()
+	first := LDAP{On: true, Host: "dc1.example.com", Secondary: "dc2.example.com", Plain: true, BindDN: dirReader, BaseDN: dirBase, AdminGroup: dirAdmins}
+	for _, tt := range []struct {
+		name            string
+		host, secondary string
+		kept            bool
+	}{
+		{"the same servers", "DC1.example.com", "dc2.example.com", true},
+		{"the servers swapped", "dc2.example.com", "dc1.example.com", true},
+		{"no secondary server", "dc1.example.com", "", true},
+		{"another server", "dc3.example.com", "dc2.example.com", false},
+		{"another secondary server", "dc1.example.com", "dc3.example.com", false},
+	} {
+		s := sourcesIn(t, t.TempDir(), false)
+		if err := s.Save(Settings{LDAP: first}, dirSecret); err != nil {
+			t.Fatal(err)
+		}
+		on := Settings{LDAP: first}
+		on.LDAP.Host, on.LDAP.Secondary = tt.host, tt.secondary
+		err := s.Save(on, "")
+		if problem, ok := errors.AsType[web.Problem](err); (err == nil) != tt.kept || !tt.kept && (!ok || !strings.Contains(string(problem), "Bind password is required")) {
+			t.Errorf("a save of %s without the password: error %v, want it accepted: %v", tt.name, err, tt.kept)
+		}
+		if s.secret() != dirSecret {
+			t.Errorf("a save of %s without the password changed the stored password", tt.name)
+		}
+		if tt.kept {
+			continue
+		}
+		off := on
+		off.LDAP.On = false
+		if err := s.Save(off, ""); err != nil || s.HasPassword() {
+			t.Errorf("a save of %s with Active Directory off: error %v, password stored %v; want no error and no password", tt.name, err, s.HasPassword())
+		}
+		if err := s.Save(on, ""); err == nil {
+			t.Errorf("Active Directory was turned on with %s and no password", tt.name)
+		}
+		if err := s.Save(on, dirSecret); err != nil || s.secret() != dirSecret {
+			t.Errorf("a save of %s with the password: error %v, want no error and the password stored", tt.name, err)
+		}
+	}
+}
+
 func TestDirectorySettingsRequireDistinguishedNames(t *testing.T) {
 	t.Parallel()
 	s := sourcesIn(t, t.TempDir(), false)
