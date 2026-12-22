@@ -64,7 +64,9 @@ func TestAdvisoryInACalledFunctionIsFound(t *testing.T) {
 	// govulncheck does; it counts once, at the closest level.
 	module := strings.Replace(inModule, "GO-0000-0001", "GO-0000-0002", 1)
 	module = strings.Replace(module, "example.com/unused", "example.com/used", 1)
-	status, out := report(t, "source", configSource, modules, module, inFunction, inFunction, inPackage, inModule)
+	// Nor does a later finding in its package move it further away.
+	later := strings.Replace(inPackage, "GO-0000-0003", "GO-0000-0002", 1)
+	status, out := report(t, "source", configSource, modules, module, inFunction, inFunction, later, inPackage, inModule)
 	for _, want := range []string{
 		"advisories: 1 called, 1 imported, 1 required\n",
 		"  called   GO-0000-0002  example.com/used v0.0.1, fixed in v0.0.2: example.com/used/parse.*File.Read\n",
@@ -111,8 +113,10 @@ func TestReportThatIsNotWholeIsIncomplete(t *testing.T) {
 		"no date of the database":     {"source", []string{undated, modules}, "how old the advisory database was"},
 		"no list of modules":          {"source", []string{configSource, inModule}, "does not list the Go version"},
 		"a list without modules":      {"source", []string{configSource, `{"SBOM":{"go_version":"go1.27.5"}}`}, "does not list the Go version"},
+		"a list without Go version":   {"source", []string{configSource, `{"SBOM":{"modules":[{"path":"example.com/kiosk"}]}}`}, "does not list the Go version"},
 		"a finding without a trace":   {"source", []string{configSource, modules, `{"finding":{"osv":"GO-0000-0001"}}`}, "names no advisory or no module"},
 		"a finding without advisory":  {"source", []string{configSource, modules, `{"finding":{"trace":[{"module":"example.com/used"}]}}`}, "names no advisory or no module"},
+		"a finding without module":    {"source", []string{configSource, modules, `{"finding":{"osv":"GO-0000-0001","trace":[{"package":"example.com/used/parse"}]}}`}, "names no advisory or no module"},
 		"a finding of the wrong type": {"source", []string{configSource, modules, `{"finding":"none"}`}, "its finding message cannot be used"},
 	} {
 		t.Run(name, func(t *testing.T) {
