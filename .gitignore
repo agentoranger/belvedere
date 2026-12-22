@@ -19,6 +19,9 @@ go.work.sum
 *.sqlite-wal
 /data/
 
+# The modules' own files are source, whatever their names
+!/vendor/**
+
 # Secrets and signing keys
 .env
 .env.*
