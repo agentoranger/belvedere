@@ -31,9 +31,9 @@ started=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
 go tool govulncheck -format json ./... >"$records/govulncheck-source.json" 2>"$work/govulncheck" &
 govulncheck=$!
 
-# A kiosk builds from vendor/ with no network, so a file changed there
-# reaches every kiosk. Made again from the modules that go.sum names, the
-# folder must come out the same.
+# A kiosk on v0.27.1 or an earlier release builds from vendor/ with no
+# network, so a file changed there reaches it unseen. Made again from the
+# modules that go.sum names, the folder must come out the same.
 vendored() {
   go mod verify >/dev/null && go mod vendor -o "$work/vendor" && diff -r vendor "$work/vendor"
 }
