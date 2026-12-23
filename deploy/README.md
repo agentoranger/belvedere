@@ -29,7 +29,7 @@ Seed files are optional. To configure an installation fully before the first sig
 | `visitor.env` | `VISITOR_BASE_URL`, `VISITOR_SITES` and `VISITOR_RETENTION_DAYS`, one `KEY=value` per line ("Configuration" in the design). Values are taken literally: no quotes, no expansion. The service applies each value once, and only to a setting an Administrator has not yet set; after that, these settings are changed on the Sites and Settings pages. The time zone of the first site becomes the container's time zone. |
 | `repository` | The URL of the repository to follow, on one line, if it differs from the repository the script was cloned from. |
 | `deploy_key`, `known_hosts` | For a private repository; see below. |
-| `goproxy` | The URL of a Go module proxy, on one line, for a site that keeps its own. Without the file a kiosk asks `proxy.golang.org`. Either way a module version that no release has named yet is checked against Go's checksum database, `sum.golang.org`, unless the proxy answers for that too. |
+| `goproxy` | The URL of a Go module proxy, on one line, for a site that keeps its own. Without the file a kiosk asks `proxy.golang.org`. Either way a module version that no release has named yet is checked against Go's checksum database, `sum.golang.org`, unless the proxy answers for that too. A user name or password in the URL is percent-encoded. |
 
 An example of `visitor.env` follows. `VISITOR_BASE_URL` is the HTTPS address without a path. `VISITOR_SITES` is a list of `code=time zone`, separated by commas, without spaces: a code is 2 to 8 capital letters or digits, a time zone is a name from the time zone database. `VISITOR_RETENTION_DAYS` is a whole number of days. The script stops if the time zone of the first site is unknown; any other value that cannot be applied is reported in the service log and stops nothing.
 
@@ -100,12 +100,12 @@ To roll back to the previous release by hand:
 
 ```sh
 cd /usr/local/lib/visitor
-ls                                    # the running release and the one before it
+ls                                    # the running release and the ones kept before it
 ln -sfn <the older folder> current.new && mv -Tf current.new current
 rc-service visitor restart && rc-service caddy restart
 ```
 
-The next run updates to the newer release again unless that release is recorded in `failed`. To hold it back, add the line `<tag> <go version>` to `failed`, with the values from the release folder's name. A release held back this way counts as failed: every update run raises `update_failed` while it is the newest release, until a higher release is installed or the line is removed.
+The next run builds and starts the newer build again unless it is recorded in `failed`. To hold it back, add a line to `failed`: its tag, a space, and everything after the commit in its folder's name (`<go version>[+<level>]_<modules>`). That holds back a build of the running release with newer modules as well as a newer release. A build held back this way counts as failed: every update run raises `update_failed` while it is the newest, until a higher release or a module's next version is installed or the line is removed. After a rollback to an earlier release, the next run builds that release again if a module has a newer version.
 
 A kiosk builds each release with the newest version of every Go module, and builds its running release again when a module has a newer version. If such a build fails its health check, the kiosk goes on with the release's own module versions, or with the build it was running, and `failed` gets a line that ends with the word `modules`: that build is not tried again, the tag does not count as failed, and `update_failed` stays raised until a module's next version is built in. A build that does not compile is tried again by each run, with the same alert. The alert with `The newest modules could not be fetched.` in the status file means that the module proxy or Go's checksum database did not answer within five minutes, that the proxy offered a version the checksum database does not know, or that a module needs a newer Go than Alpine's; the next run tries again. A kiosk that cannot reach a module proxy installs no new release.
 

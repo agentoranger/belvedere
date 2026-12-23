@@ -38,8 +38,8 @@ export PATH
 releases=/usr/local/lib/visitor
 state=/var/lib/visitor-update
 work=/var/lib/visitor-build/work
-# What the search for newer modules downloaded, kept for the next run's,
-# and for the daily start's build.
+# The modules the running release was built from, which the daily start
+# builds it from again, and what a search downloaded since.
 mods=/var/lib/visitor-build/mod
 mode=${1:-}
 check=
@@ -381,7 +381,9 @@ fi
 if [ -n "$mode" ]; then
   begin "$([ -n "$check" ] && echo 'Checking for package upgrades' || echo 'Upgrading system packages')"
   apk update --quiet
-  apk upgrade --available ${check:+--simulate}
+  # A package's script may restart a service, which must not inherit the
+  # lock.
+  apk upgrade --available ${check:+--simulate} 9>&-
   # Caddy runs the program it started with until it restarts, and the kernel
   # names that program's file deleted once an upgrade replaced it: by this
   # run, or by one that failed after replacing it, which a comparison within
@@ -487,6 +489,7 @@ if [ -z "$subject" ]; then
 fi
 say "Installed: ${running:-none}"
 
+begin 'Preparing the build'
 # A clean export for visitor-build, which cannot reach the service's files,
 # without vendor/, which no build here reads. Not unpacked in a pipe, where
 # a truncated archive would look complete.
@@ -559,10 +562,6 @@ if [ -n "$mode" ]; then
   begin 'Fetching the newest modules'
   if fetch 'go get -u ./cmd/visitor'; then
     newest=${go}_$(modules)
-    sed -n 's/^go: upgraded \([^ ]*\) [^ ]* => \(.*\)$/Newer module: \1 \2/p' "$work/fetch" | cut -c1-60 |
-      while read -r line; do
-        say "$line"
-      done
   else
     note 'The newest modules could not be fetched.'
     unresolved=1
@@ -572,10 +571,12 @@ fi
 # What to build, and with what, the first that works. A release to install,
 # or one to build again for another Go version or processor level, falls
 # back on its own modules. One that only has newer modules to take is built
-# with them or left as it is, never built back to its own.
+# with them or left as it is, never built back to its own, unless the
+# running build is itself recorded as failed: a first installation's, which
+# had no release to go back to.
 have=${running##*-}
 candidates=
-if [ -n "$target" ] || [ "${have%%_*}" != "$go" ]; then
+if [ -n "$target" ] || [ "${have%%_*}" != "$go" ] || failed_before "$subject" "$have"; then
   candidates=$own
   [ -z "$newest" ] || [ "$newest" = "$own" ] || candidates="$newest $own"
 elif [ -n "$newest" ] && [ "$have" != "$newest" ]; then
@@ -592,6 +593,14 @@ for with in $candidates; do
     tried="${tried:+$tried }$with"
   fi
 done
+# The newer modules are named when a build takes them, not every night
+# after it.
+if [ -n "$newest" ] && [ "${tried%% *}" = "$newest" ]; then
+  sed -n 's/^go: upgraded \([^ ]*\) [^ ]* => \(.*\)$/Newer module: \1 \2/p' "$work/fetch" | cut -c1-60 |
+    while read -r line; do
+      say "$line"
+    done
+fi
 
 if [ -z "$target" ]; then
   begin 'Checking the service'
@@ -663,11 +672,14 @@ else
     skipped=1
   done
   [ -n "$built" ] || exit 1
-  # Emptied after an install, so that versions no build takes any more do
-  # not pile up; the next run's search fills it again. Moved away in one
-  # step and removed with the work folder: a folder half removed by a run
-  # cut short would pass for whole.
-  mv "$mods" "$work/"
+  # The module folder is made again from the old one, with what this build
+  # took and nothing else: the daily start builds the running release from
+  # it without a proxy, and versions no build takes any more do not pile
+  # up. The old one goes with the work folder. The release runs by now, so
+  # a failure here only costs a later run its downloads.
+  mv "$mods" "$work/old"
+  install -d -o visitor-build -g visitor-build -m 0700 "$mods"
+  builder "GOPROXY=file://$work/old/cache/download go list -deps ./cmd/visitor" >/dev/null 2>&1 || true
 fi
 
 # A skipped failed release keeps the run failed, and so its alert raised,

@@ -374,6 +374,8 @@ story_updates() {
   step "a module's newer release is built into the running release"
   in_kiosk "echo http://$builder:8080/newer,http://$builder:8080/proxy >/etc/visitor/goproxy"
   newer=$(in_builder newer good)
+  # Stands for a module version that no build takes any more.
+  in_kiosk 'install -d -o visitor-build -g visitor-build /var/lib/visitor-build/mod /var/lib/visitor-build/mod/stale'
   in_kiosk "$update --now" || fail 'the update run that takes a newer module failed'
   in_kiosk "go version -m $releases/current/visitor" | grep -q "rsc\.io/qr[[:space:]]*${newer}[[:space:]]" ||
     fail "the running release is not built from rsc.io/qr $newer, the newest that the module proxy lists"
@@ -383,7 +385,12 @@ story_updates() {
   v0.1.0-*_"$(in_kiosk "sha256sum <$releases/current/go.mod | cut -c1-8")") ;;
   *) fail "the release folder's name does not end with the digest of its go.mod" ;;
   esac
-  in_kiosk 'test ! -e /var/lib/visitor-build/mod' || fail 'the update run kept the downloaded modules after it installed a build'
+  # The module folder holds what this build took, for the daily start, and
+  # nothing older.
+  in_kiosk "test -d /var/lib/visitor-build/mod/rsc.io/qr@$newer" ||
+    fail "the module folder does not hold rsc.io/qr $newer, which the running release was built from"
+  in_kiosk 'test ! -e /var/lib/visitor-build/mod/stale' ||
+    fail 'the update run kept what was in the module folder before the build that it installed'
   in_kiosk "ls $releases" | grep -q '^v0\.0\.1' ||
     fail 'the release before the running one, v0.0.1, was removed when the running release was built again'
   play health v0.1.0 none
@@ -502,12 +509,13 @@ story_updates() {
     fail 'the release before the running one, v0.1.0, was removed when the running release was built again'
 
   step 'the newer modules that failed are not tried again, and ones that do not compile are not marked'
+  builds=$(in_kiosk 'grep -c "Built v0\.2\.1" /var/log/visitor-update.log')
   in_kiosk "$update --now" || fail 'the update run after the rebuild failed'
   in_kiosk 'grep -q "^v0\.2\.1 (.*) failed before: skipped\.$" /var/lib/visitor-update/status' ||
     fail 'the next update run does not say that it skipped the build that failed'
   in_kiosk 'grep -qx update_failed /var/lib/visitor-update/status' ||
     fail 'the alert update_failed is not raised while the newest modules are not the ones running'
-  [ "$(in_kiosk 'grep -c "Built v0\.2\.1" /var/log/visitor-update.log')" = 3 ] ||
+  [ "$(in_kiosk 'grep -c "Built v0\.2\.1" /var/log/visitor-update.log')" = "$builds" ] ||
     fail 'v0.2.1 was built again with the module that had failed'
   in_builder newer broken >/dev/null
   recorded=$(in_kiosk 'cat /var/lib/visitor-update/failed')
@@ -517,7 +525,7 @@ story_updates() {
   in_kiosk 'grep -qx "v0\.2\.1 does not build with the newest modules\." /var/lib/visitor-update/status' ||
     fail 'the update run does not say that v0.2.1 does not build with the newest modules'
   # A build that stops may have lacked memory or disk, so nothing marks
-  # it, and the next run tries it again.
+  # it.
   [ "$(in_kiosk 'cat /var/lib/visitor-update/failed')" = "$recorded" ] ||
     fail 'a build that did not compile is recorded as failed'
   [ "$(in_kiosk "readlink $releases/current")" = "$name" ] || fail 'a build that did not compile changed the running release'
@@ -539,8 +547,37 @@ story_updates() {
     fail "the output of the run does not name the module proxy, so the password's absence proves nothing"
   in_kiosk 'grep -rl Quillfeather /var/log/visitor-update.log /var/lib/visitor-update /var/lib/visitor-build' &&
     fail 'a file that the update run leaves contains the password of the module proxy address'
+  # Go hides the password in what it prints, but not the user name.
+  in_kiosk 'grep -q "reader[:@]" /var/lib/visitor-update/log' &&
+    fail 'the output of the run contains the user name of the module proxy address'
   [ "$(in_kiosk "readlink $releases/current")" = "$was" ] || fail 'a run that could not fetch the newest modules changed the running release'
   play health v0.2.1 update_failed
+
+  step 'the daily start builds the running release again for an older processor, with its modules and no proxy'
+  # The kiosk is shown a processor one level below the one its release was
+  # built for, as after a move to an older host: one flag of that level is
+  # missing. The module proxy still does not answer.
+  case $built_for in
+  v4) lacking=avx512f ;;
+  v3) lacking=avx2 ;;
+  v2) lacking=sse4_2 ;;
+  *) fail "the lab host's processor is at the lowest level ($built_for), so the kiosk cannot be shown an older one" ;;
+  esac
+  lower=v$((${built_for#v} - 1))
+  was=$(in_kiosk "readlink $releases/current")
+  in_kiosk "sed -e 's/ $lacking / /' -e 's/ $lacking\$//' /proc/cpuinfo >/run/cpuinfo && mount --bind /run/cpuinfo /proc/cpuinfo" ||
+    fail 'the kiosk cannot be shown an older processor'
+  in_kiosk "$update" || fail 'the daily start that builds the running release again for an older processor failed'
+  in_kiosk 'umount /proc/cpuinfo && rm /run/cpuinfo'
+  name=$(in_kiosk "readlink $releases/current")
+  # The same tag, commit, Go version and modules; only the level differs.
+  [ "$name" = "$(printf '%s\n' "$was" | sed "s/+${built_for}_/+${lower}_/")" ] ||
+    fail "the daily start's build, $name, is not $was built again for $lower"
+  [ "$(in_kiosk "go version -m $releases/current/visitor | sed -n 's/.*GOAMD64=//p'")" = "$lower" ] ||
+    fail "the binary of the daily start's build is not built for $lower"
+  in_kiosk 'grep -q "Fetching the newest modules\|Upgrading system packages" /var/lib/visitor-update/log' &&
+    fail 'the daily start searched for newer modules or upgraded packages'
+  in_kiosk "test -d $releases/$was" || fail 'the daily start removed the release that ran before its build'
 
   step 'inspect the kiosk from inside after rollbacks, updates and rebuilds'
   looked_at
