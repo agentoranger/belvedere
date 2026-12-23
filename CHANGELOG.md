@@ -2,6 +2,25 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## v0.28.0 (2026-12-23)
+
+**A kiosk builds with the newest release of every Go module by itself, and one point needs attention: the container must reach `proxy.golang.org` and `sum.golang.org` over HTTPS.** A kiosk that cannot reach them still installs this release, but no later one, and raises `update_failed` each night until it can. A site with a module proxy of its own names it in `/etc/visitor/goproxy` (see Added). The update adds no migration.
+
+### Added
+
+- **Update run:** Each update run asks Go's module proxy for the newest release of every module the service is built from and builds with them. A kiosk whose release is current but whose modules are not builds its running release again, so a fix in a module, the SQLite library included, reaches a kiosk on its next update run without a release of Belvedere. A module version that no release has named yet is taken only if Go's checksum database vouches for it, and never from a module's own repository.
+- **Update run:** A release that does not start with the newest modules is built with its own, the versions it was released with; a running release with only newer modules to take stays as it is. `/var/lib/visitor-update/failed` marks such a build with the word `modules`: it is not tried again, and the release itself does not count as failed. The alert `update_failed` stays raised until the kiosk runs the newest modules.
+- **Updates page:** The output of a run names each newer module that its build takes, and an update check reports a rebuild of the running release as available.
+- **Setup:** The seed file `goproxy` holds the URL of a site's own module proxy. Provisioning installs it as `/etc/visitor/goproxy`, readable only by root; on an installed kiosk the file can be written by hand.
+
+### Changed
+
+- **Releases:** A release folder's name ends with a digest of its module versions, as `<tag>-<commit>-<go version>[+<level>]_<modules>`, and the folder keeps the `go.mod` and `go.sum` its binary was built from. A script of your own that reads the folder names needs the new form.
+- **Update run:** A build of the running release again, for newer modules, another Go version or another processor, keeps the release before it for a rollback by hand; it used to remove it.
+- **Update run:** The daily start, which rebuilds a release after a move to a host with an older processor, builds with the module versions the release had, which the kiosk keeps, and needs no module proxy.
+- **Update run:** The system package upgrade no longer holds the update run's lock open for a service that a package's script restarts.
+- **Development:** A module update is committed without a release, because a kiosk takes it by itself, and Dependabot is removed. `vendor/` stays in the repository for kiosks on v0.27.1 and earlier, which build from it. The end-to-end run has a module proxy of its own with made-up releases of one module: one good, one that stops the service, one that does not compile and one that Go's checksum database does not know.
+
 ## v0.27.1 (2026-12-22)
 
 **Every module the service is built from is at its newest release, and each release is checked for that, for committed secrets and for the files a kiosk builds from.** The update adds no migration.
