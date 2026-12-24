@@ -812,6 +812,46 @@ func TestSamePersonLookupsReadOnlyTheirIndex(t *testing.T) {
 	check("after SQLite analyzed two directories of 50 people")
 }
 
+// An installation with one directory looks nobody up in another: its sync
+// asks once whether another directory knows anybody, and then makes the
+// same rows with a read and two writes for each person.
+func TestSyncOfTheOnlyDirectoryLooksNobodyUp(t *testing.T) {
+	t.Parallel()
+	s, faults := breakable(t)
+	ctx := t.Context()
+	list := map[string]Listed{}
+	for n := range 3 {
+		name := "only" + strconv.Itoa(n)
+		list["guid-"+name] = Listed{Name: name, Role: RoleHost, UPN: name + "@example.com", Mail: name + ".mail@example.com", SID: "S-1-5-21-1-2-3-" + strconv.Itoa(n)}
+	}
+	lookups := faults.Count("SELECT i.user_id FROM user_identity i")
+	elsewhere := faults.Count("SELECT COUNT(DISTINCT source)")
+	asked := faults.Count("SELECT EXISTS (SELECT 1 FROM user_identity WHERE source <")
+	for range 2 {
+		if joined, unlinked, err := s.KnowSourceUsers(ctx, SourceLDAP, list, t0); err != nil || joined != 0 || unlinked != 0 {
+			t.Fatalf("KnowSourceUsers: joined %d, unlinked %d, error %v; want none", joined, unlinked, err)
+		}
+	}
+	if rows := people(t, s); len(rows) != 3 || len(rows[0].Identities) != 1 {
+		t.Errorf("users after two syncs of the only directory: %+v, want three with one account each", rows)
+	}
+	if lookups() != 0 || elsewhere() != 0 || asked() != 2 {
+		t.Errorf("two syncs of the only directory: %d lookups of a person, %d of a person's other accounts and %d of another directory; want 0, 0 and one for each sync", lookups(), elsewhere(), asked())
+	}
+	// Once the other directory lists the same people, they are found.
+	entra := map[string]Listed{}
+	for n := range 3 {
+		name := "only" + strconv.Itoa(n)
+		entra["oid-"+name] = Listed{Name: name, Role: RoleHost, UPN: name + "@example.com"}
+	}
+	if joined, _, err := s.KnowSourceUsers(ctx, SourceOIDC, entra, t0); err != nil || joined != 0 {
+		t.Fatalf("KnowSourceUsers for the second directory: joined %d, error %v; want none joined, as each person is placed in the row there is", joined, err)
+	}
+	if rows := people(t, s); len(rows) != 3 || len(rows[0].Identities) != 2 || lookups() == 0 {
+		t.Errorf("users after the second directory listed the same people: %+v, %d lookups; want three with two accounts each, found by lookups", rows, lookups())
+	}
+}
+
 // Each lookup skipped is a statement less per listed person in the sync's
 // one write transaction: none for a person already in both directories, and
 // a second-account check only for a name that found someone.

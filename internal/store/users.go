@@ -472,6 +472,9 @@ type Listed struct {
 	// sharedUPN and sharedMail mark a value the same list gives a second
 	// person too (see samePerson); it links nobody, in either order.
 	sharedUPN, sharedMail bool
+	// only marks a sync while no other directory has an identity: nobody
+	// listed can then be a person known from one.
+	only bool
 	// whole marks a person from a directory's list, which states every
 	// account's UPN and email: an empty one is absent.
 	whole bool
@@ -541,9 +544,19 @@ func (s *Store) KnowSourceUsers(ctx context.Context, source string, people map[s
 				return err
 			}
 		}
+		// An installation with one directory asks once, not for each person,
+		// whether another directory knows anybody. This sync adds no
+		// identity of another one, so the answer holds to its end.
+		var others bool
+		err = tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM user_identity WHERE source < ?1 OR source > ?1)", source).Scan(&others)
+		if err != nil {
+			return err
+		}
 		// Sorted, so a sync gives the same rows in any list order.
 		for _, subject := range slices.Sorted(maps.Keys(people)) {
-			_, moved, err := place(ctx, tx, source, subject, people[subject], now)
+			said := people[subject]
+			said.only = !others
+			_, moved, err := place(ctx, tx, source, subject, said, now)
 			if err != nil {
 				return err
 			}

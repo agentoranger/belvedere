@@ -97,10 +97,11 @@ func place(ctx context.Context, tx *sql.Tx, source, subject string, said Listed,
 	// A person with an identity in every other directory (nearly everyone
 	// at a sync) has no second row, so samePerson is skipped. The statement
 	// also reports whether one of those identities has a SID differing from
-	// the first one this identity is given.
+	// the first one this identity is given. A sync of the only directory
+	// (said.only) has neither to ask.
 	var elsewhere int
 	var differs bool
-	if id != 0 {
+	if id != 0 && !said.only {
 		var first string
 		if kept.sid == "" {
 			first = said.SID
@@ -122,7 +123,7 @@ func place(ctx context.Context, tx *sql.Tx, source, subject string, said Listed,
 		}
 	}
 	var other int64
-	if elsewhere < directories-1 {
+	if elsewhere < directories-1 && !said.only {
 		if other, err = samePerson(ctx, tx, source, subject, id, by); err != nil {
 			return 0, Moved{}, err
 		}
