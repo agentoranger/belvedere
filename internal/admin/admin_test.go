@@ -403,7 +403,7 @@ func TestSignInPageShowsFormAndOrganization(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	page := f.request("GET", "/admin/login", nil, nil).Body.String()
-	for _, want := range []string{`<body class="door">`, `/bridge-panel.svg" alt="Belvedere. At your service" width="640" height="840">`,
+	for _, want := range []string{`<body class="door" `, `/bridge-panel.svg" alt="Belvedere. At your service" width="640" height="840">`,
 		`<h1>Staff Sign-in</h1></hgroup>`, `<title>Staff Sign-in - `,
 		`<label>Username <input name="name"`, `autocomplete="username"`, `autocomplete="current-password"`,
 		`<label><span>Verification code <small>(if required)</small></span>`, `autocomplete="one-time-code"`} {

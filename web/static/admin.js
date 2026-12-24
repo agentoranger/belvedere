@@ -45,12 +45,13 @@ const refuse = () => document.querySelectorAll('[data-off]').forEach((input) => 
 // renew updates an element to the server's version, leaving what matches, so
 // scroll, focus and typed input survive. Matching children at both ends stay;
 // between them, equal counts are renewed one for one, else replaced. A typed-in
-// form that differs is replaced whole.
+// form that differs is replaced whole. What the reader opened stays open.
 function renew(old, now) {
   if (!now) return old.remove();
   if (old.isEqualNode(now)) return;
   if (!old.tagName || old.tagName !== now.tagName || touched.has(old)) return old.replaceWith(now);
-  for (const key of old.getAttributeNames()) if (!now.hasAttribute(key)) old.removeAttribute(key);
+  const kept = (key) => key === 'open' || now.hasAttribute(key);
+  for (const key of old.getAttributeNames()) if (!kept(key)) old.removeAttribute(key);
   // An attribute set again, even to its value, can reload what it names.
   const changed = [...now.attributes].filter(({ name, value }) => old.getAttribute(name) !== value);
   for (const { name, value } of changed) old.setAttribute(name, value);
@@ -60,8 +61,7 @@ function renew(old, now) {
   let [first, tail] = [0, 0];
   while (first < most && was[first].isEqualNode(is[first])) first++;
   while (first + tail < most && was.at(-1 - tail).isEqualNode(is.at(-1 - tail))) tail++;
-  const gone = was.slice(first, was.length - tail);
-  const come = is.slice(first, is.length - tail);
+  const [gone, come] = [was, is].map((all) => all.slice(first, all.length - tail));
   if (gone.length === come.length) return gone.forEach((node, i) => renew(node, come[i]));
   for (const node of come) old.insertBefore(node, was[was.length - tail] ?? null);
   for (const node of gone) node.remove();
@@ -109,8 +109,7 @@ async function look(mine = due) {
   // Nobody reads a hidden page, and nothing changes while a dialog is open.
   if (document.hidden || document.querySelector('dialog')?.open) return follow();
   const fresh10s = { cache: 'no-store', signal: AbortSignal.timeout(10_000) };
-  const { path } = document.querySelector('.body').dataset;
-  const response = await fetch(path, fresh10s).catch(() => null);
+  const response = await fetch(document.body.dataset.path, fresh10s).catch(() => null);
   const fresh = response && (await read(response).catch(() => null));
   if (mine !== due) return; // a POST completed meanwhile, and its page wins
   // No response or a 5xx (a restart): poll again. Another error: stop.
@@ -132,6 +131,9 @@ document.addEventListener('submit', async (event) => {
   if (form.hasAttribute('aria-busy')) return; // one request at a time
   const sent = new FormData(form, event.submitter);
   form.setAttribute('aria-busy', 'true');
+  // The layout's two notices are emptied, so a screen reader announces the
+  // answer even when it repeats the last one.
+  for (const said of document.querySelectorAll('p:has(+ .ok), p + .ok')) said.textContent = '';
   try {
     const body = form.getAttribute('enctype') ? sent : new URLSearchParams(sent);
     const response = await fetch(form.getAttribute('action'), { method: 'post', body });

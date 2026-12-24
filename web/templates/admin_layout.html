@@ -10,7 +10,7 @@
 <script type="module" src="{{.Static}}/admin.js"></script>
 {{if .Reload}}<noscript><meta http-equiv="refresh" content="{{.Reload}}; url={{.Path}}"></noscript>
 {{end}}</head>
-<body class="{{if .User}}app{{else}}door{{end}}">
+<body class="{{if .User}}app{{else}}door{{end}}" data-path="{{.Path}}">
 {{if .User}}
 <a class="skip" href="#main">Skip to content</a>
 {{template "said" .}}
@@ -28,7 +28,7 @@
     <button>{{icon "sign-out"}}<span>Sign out</span></button>
   </form>
 </aside>
-<div class="body" data-path="{{.Path}}">
+<div class="body">
 <header class="top"><h1>{{.Title}}</h1></header>
 <div class="said">
 {{range .Alerts}}<p class="alert" role="alert">{{.}}</p>

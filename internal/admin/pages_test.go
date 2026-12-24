@@ -234,12 +234,12 @@ func TestInternalErrorKeepsTheStaffLayout(t *testing.T) {
 	if w.Code != http.StatusInternalServerError || !strings.Contains(page, text) {
 		t.Fatalf("GET /admin/users while the users cannot be read: status %d, body %s; want 500 and %q", w.Code, page, text)
 	}
-	for _, want := range []string{`<body class="app">`, `<nav aria-label="Staff">`, `<span>Dashboard</span></a>`, "<title>Error - "} {
+	for _, want := range []string{`<body class="app" `, `<nav aria-label="Staff">`, `<span>Dashboard</span></a>`, "<title>Error - "} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the error page of a signed-in Administrator does not contain %s: %s", want, page)
 		}
 	}
-	if strings.Contains(page, `<body class="door">`) {
+	if strings.Contains(page, `<body class="door" `) {
 		t.Errorf("the error page of a signed-in Administrator has the layout of the sign-in page: %s", page)
 	}
 	if !strings.Contains(f.logs.String(), `"error":"the list of users cannot be read"`) {
@@ -259,7 +259,7 @@ func TestInternalErrorKeepsTheStaffLayout(t *testing.T) {
 	// the session cannot be read a second time.
 	session = f.as("boss")
 	f.admin.store = unreadable{Store: f.store, failing: true}
-	if page := f.request("GET", "/admin/users", session, nil).Body.String(); !strings.Contains(page, text) || !strings.Contains(page, `<body class="app">`) {
+	if page := f.request("GET", "/admin/users", session, nil).Body.String(); !strings.Contains(page, text) || !strings.Contains(page, `<body class="app" `) {
 		t.Errorf("the error page while neither the users nor the session can be read: %s; want %q in the staff layout", page, text)
 	}
 	// No user when the request's own session read fails, or when nobody is
@@ -268,7 +268,7 @@ func TestInternalErrorKeepsTheStaffLayout(t *testing.T) {
 	nobody := httptest.NewRecorder()
 	f.admin.fail(nobody, httptest.NewRequest("GET", origin+"/admin/login", nil), store.User{}, errors.New("an internal error"))
 	for name, w := range map[string]*httptest.ResponseRecorder{"a session that cannot be read": refresh, "nobody signed in": nobody} {
-		if page := w.Body.String(); w.Code != http.StatusInternalServerError || !strings.Contains(page, text) || !strings.Contains(page, `<body class="door">`) {
+		if page := w.Body.String(); w.Code != http.StatusInternalServerError || !strings.Contains(page, text) || !strings.Contains(page, `<body class="door" `) {
 			t.Errorf("the error page with %s: status %d, body %s; want 500, %q and the layout without a user", name, w.Code, page, text)
 		}
 	}

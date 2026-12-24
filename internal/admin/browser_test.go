@@ -191,6 +191,24 @@ func TestStaffPagesInABrowser(t *testing.T) {
 		t.Errorf("the saved organization is %q, want \"Example Works\"", f.settings.Get().Organization)
 	}
 
+	// An action that answers as the last one did writes its notice again,
+	// which a screen reader announces; and what the reader opened stays open.
+	b.Open(server.URL + "/admin/database")
+	b.Wait("the Database page", loaded+` && !!document.querySelector('details')`, patience)
+	b.Do(`(() => {
+		document.querySelector('details').open = true;
+		window.said = 0;
+		new MutationObserver(() => { if (document.querySelector('body > .ok').textContent) window.said++; })
+			.observe(document.querySelector('body > .ok'), { childList: true, characterData: true, subtree: true });
+	})()`)
+	for n := range 2 {
+		b.Click(`button[value=checkpoint]`)
+		b.Wait("the notice of a completed checkpoint, written again", `window.said > `+strconv.Itoa(n)+` && !document.querySelector('form[aria-busy]') && document.querySelector('body > .ok').textContent === 'Successfully completed the checkpoint.'`, patience)
+	}
+	if open := b.Do(`document.querySelector('details').open`); open != true {
+		t.Error("an opened disclosure was closed by an action on its page")
+	}
+
 	typed := func(field, text string) string {
 		return `(() => { const field = document.querySelector('` + field + `'); field.value = '` + text + `'; field.dispatchEvent(new Event('input', { bubbles: true })); })()`
 	}
