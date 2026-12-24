@@ -609,8 +609,9 @@ body > .ok {
   display: none;
 }
 
-/* A form awaiting its response: its buttons, and its table row's fields (some
-   belong to it from outside), take no click. A list's button, which looks
+/* A form awaiting its response: its buttons, its fields and its table row's
+   fields (some belong to it from outside) take no click, since the response
+   replaces what a second change would have set. A list's button, which looks
    like a field, is not dimmed. */
 form[aria-busy] {
   cursor: progress;
@@ -620,7 +621,7 @@ form[aria-busy] {
     pointer-events: none;
   }
 
-  tr:has(&) :is(input, select, button, label) {
+  :is(&, tr:has(&)) :is(input, select, button, label) {
     pointer-events: none;
   }
 }
