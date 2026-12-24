@@ -108,7 +108,9 @@ function startOver() {
   show('welcome');
 }
 
-// Always resolves to { ok, status, data }; no response is status 0.
+// Always resolves to { ok, status, data }; no response is status 0. An answer
+// that cannot be read (another server's page) is not ok: it has no data to
+// go on with.
 async function call(method, path, body) {
   try {
     const response = await fetch(path, {
@@ -118,8 +120,8 @@ async function call(method, path, body) {
       headers: body ? { 'Content-Type': 'application/json' } : {},
       body: body ? JSON.stringify(body) : undefined,
     });
-    const data = response.status === 204 ? null : await response.json().catch(() => null);
-    return { ok: response.ok, status: response.status, data };
+    const data = response.status === 204 ? null : await response.json().catch(() => undefined);
+    return { ok: response.ok && data !== undefined, status: response.status, data };
   } catch {
     return { ok: false, status: 0, data: null };
   }
@@ -235,14 +237,18 @@ agree.addEventListener('click', async () => {
 
 // A list of names to tap, in the server's order, with a search box past
 // twelve. Open visits that share a label also show their check-in time.
+let listing = 0; // counts the lists asked for
 async function listNames(screen, path, key, tap) {
   const parts = ['input', '.names', '.lead'];
   const [search, names, nobody] = parts.map((s) => screens.get(screen).querySelector(s));
   search.value = '';
   search.hidden = true;
   nobody.hidden = true;
+  const mine = ++listing;
   const result = await call('GET', path);
-  // Cleared after the response, so overlapping calls do not both add names.
+  // Only the newest answer counts: an older one that arrives late would
+  // replace its names, or empty the list with its failure.
+  if (mine !== listing) return;
   names.replaceChildren();
   if (current !== screen) return;
   if (!result.ok) {
@@ -273,9 +279,11 @@ async function listNames(screen, path, key, tap) {
   search.hidden = people.length <= 12;
 }
 
+// A name is listed as "Jane D.", so only the first word typed is looked for:
+// a guest who types their full name still finds their entry.
 for (const search of document.querySelectorAll('input[type=search]')) {
   search.addEventListener('input', () => {
-    const wanted = search.value.trim().toLowerCase();
+    const wanted = firstName(search.value).toLowerCase();
     for (const button of search.nextElementSibling.children) {
       button.hidden = !button.dataset.find.includes(wanted);
     }

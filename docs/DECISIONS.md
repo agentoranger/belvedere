@@ -85,6 +85,7 @@ Never to be done: storing the database in a Git repository. Its history would ke
 - **The tablet uses, but never displays, what a Host enters in advance.** A person's status or email address does not belong in a lobby. Requiring the name to match keeps a guest who tapped another's line and typed over it from receiving that person's answer and address.
 - **A notice on the tablet has a row of its own above the screen.** Fixed over the bottom of the window it covered the buttons a guest needs next, and the on-screen keyboard covers that part of the window; in a short window the form under it scrolls instead.
 - **The end of the agreement is the space under its last line, and a line says why I agree is dimmed.** A guest who could read the last line, and was asked for a few more pixels of scrolling without being told, had no way to go on.
+- **A list's search looks for the first word typed.** An entry reads as a first name and an initial, so a guest who typed the full name found nothing.
 - **A page's one-hour age limit is counted from when it loaded,** not from the last touch: a lobby never idle for an hour would otherwise keep showing yesterday's names.
 
 ### Staff, roles and sign-in

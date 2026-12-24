@@ -125,6 +125,7 @@ func TestKioskPageInABrowser(t *testing.T) {
 		"a visit":                 visitScene,
 		"a new agreement":         agreementScene,
 		"expected guests":         expectedScene,
+		"a list of names":         namesScene,
 		"an undo with no answer":  undoScene,
 		"the page reloads itself": reloadScene,
 	} {
@@ -519,6 +520,85 @@ func expectedScene(t *testing.T) {
 	b.Click(`#about [data-reset]`)
 	b.screen("welcome")
 	f.intact()
+}
+
+// A list with a search box: a full name finds its entry, a late answer to an
+// earlier request changes nothing, and an answer that cannot be read leaves
+// the list usable.
+func namesScene(t *testing.T) {
+	f := setup(t)
+	// held, when set, holds the next request for the list at the server, which
+	// then fails. unreadable makes the next answer about one guest a page of
+	// another server.
+	type gate struct{ arrived, release chan struct{} }
+	var held atomic.Pointer[gate]
+	var unreadable atomic.Bool
+	b := tablet(t, f, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if g := held.Load(); r.URL.Path == "/api/expected" && g != nil && held.CompareAndSwap(g, nil) {
+			close(g.arrived)
+			<-g.release
+			http.Error(w, "Bad Gateway", http.StatusBadGateway)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/expected/") && unreadable.CompareAndSwap(true, false) {
+			fmt.Fprint(w, "<!doctype html><title>Sign in to the network</title>")
+			return
+		}
+		f.handler.ServeHTTP(w, r)
+	}))
+	for n := range 12 {
+		f.expect("NYC", 0, fmt.Sprintf("Guest%d Zed", n))
+	}
+	f.expect("NYC", 0, "Jane Doe")
+	list := func(what string) {
+		t.Helper()
+		b.Click(`[data-go=expected]`)
+		b.screen("expected")
+		b.Wait(what, `document.querySelectorAll('#expected .names button').length === 13 && !document.querySelector('#expected input').hidden`, 3*time.Second)
+	}
+	b.Click(`[data-go=about]`)
+	b.screen("about")
+	list("thirteen names and the search box")
+	// The entry reads "Jane D."; the guest types the whole name.
+	b.Do(`(() => { const search = document.querySelector('#expected input'); search.value = 'Jane Doe'; search.dispatchEvent(new Event('input', { bubbles: true })); })()`)
+	if found := b.Do(`[...document.querySelectorAll('#expected .names button:not([hidden])')].map((button) => button.textContent).join('|')`); found != "Jane D." {
+		t.Errorf("the search for Jane Doe shows %q, want the one entry \"Jane D.\"", found)
+	}
+
+	// The first request is held; the guest goes back and opens the list
+	// again, which is answered; then the first one fails.
+	b.Click(`#expected [data-go=about]`)
+	b.screen("about")
+	first := &gate{make(chan struct{}), make(chan struct{})}
+	release := sync.OnceFunc(func() { close(first.release) })
+	t.Cleanup(release) // a scene that fails here must not leave the server waiting
+	held.Store(first)
+	b.Click(`[data-go=expected]`)
+	select {
+	case <-first.arrived:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request for the list did not reach the server within 5 seconds")
+	}
+	b.Click(`#expected [data-go=about]`)
+	b.screen("about")
+	list("the list of the second request")
+	release()
+	time.Sleep(300 * time.Millisecond)
+	if names, notice := b.Do(`document.querySelectorAll('#expected .names button').length`), b.Text("#notice"); names != float64(13) || notice != "" {
+		t.Errorf("after the first request failed late, the list has %v names and the notice %q, want 13 and none", names, notice)
+	}
+
+	// An answer that is no JSON: the guest is told, and can tap again.
+	unreadable.Store(true)
+	jane := `[...document.querySelectorAll('#expected .names button')].find((button) => button.textContent === 'Jane D.')`
+	b.Do(jane + `.click()`)
+	b.Wait("the notice to try again after an answer that cannot be read", `document.querySelector('#notice').textContent === 'The request could not be completed. Please try again.' && !document.querySelector('#expected .names').inert`, 3*time.Second)
+	b.uncovered("expected")
+	b.Do(jane + `.click()`)
+	b.screen("about")
+	if name := b.Do(`document.querySelector('#about form').elements.name.value`); name != "Jane Doe" {
+		t.Errorf("after the second tap the form's name is %v, want Jane Doe", name)
+	}
 }
 
 // The idle page reloads when an hour old, when its look changes, and when its
