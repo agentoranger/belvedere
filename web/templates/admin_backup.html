@@ -118,13 +118,13 @@
 <h2>Reset</h2>
 <p class="note">Replaces the database with an empty one, to clear test data.</p>
 <ul>
-  <li>All visits, the NDA, and all kiosk enrollments are deleted.</li>
+  <li>All visits, the Agreement, and all kiosk enrollments are deleted.</li>
   <li>All users are removed. Initial account: <code>admin</code>, <code>password</code>.</li>
   <li>Sites, settings, and theme are kept.</li>
   <li>The current database is retained for seven days.</li>
   <li>The new visit log's first event references the old one.</li>
   <li>Every kiosk must be enrolled again.</li>
-  <li>No check-in until an NDA is published.</li>
+  <li>No check-in until an Agreement is published.</li>
   <li>The service restarts and all sessions end.</li>
 </ul>
 <form method="post" action="/admin/backup/reset" class="stack">

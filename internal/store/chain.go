@@ -280,7 +280,7 @@ func walk(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 			purged[ev.VisitID] = true
 		case visit.Publish:
 			if _, twice := published[ev.NDAVersion]; twice {
-				report.problem("NDA version %d: duplicate publish event (event %d)", ev.NDAVersion, ev.Seq)
+				report.problem("Agreement version %d: duplicate publish event (event %d)", ev.NDAVersion, ev.Seq)
 			} else {
 				published[ev.NDAVersion] = ev.DetailDigest
 			}
@@ -344,14 +344,14 @@ func walk(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 	for _, id := range slices.Sorted(maps.Keys(texts)) {
 		switch digest, ok := published[id]; {
 		case !ok && len(published) > 0:
-			report.problem("NDA version %d: no publish event", id)
+			report.problem("Agreement version %d: no publish event", id)
 		case ok && digest != texts[id]:
-			report.problem("NDA version %d: text modified after publication", id)
+			report.problem("Agreement version %d: text modified after publication", id)
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(published)) {
 		if _, ok := texts[id]; !ok {
-			report.problem("NDA version %d: text missing despite a publish event", id)
+			report.problem("Agreement version %d: text missing despite a publish event", id)
 		}
 	}
 	return report, nil

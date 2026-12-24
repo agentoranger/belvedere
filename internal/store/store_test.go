@@ -574,17 +574,17 @@ func TestVerifyDetectsForcedEdits(t *testing.T) {
 		{
 			"NDA text edited",
 			[]string{"DROP TRIGGER nda_version_no_update", "UPDATE nda_version SET body = 'Tell everyone.' WHERE id = 1"},
-			"NDA version 1: text modified after publication",
+			"Agreement version 1: text modified after publication",
 		},
 		{
 			"NDA text inserted without a publish event",
 			[]string{olderText("Tell everyone.")},
-			"NDA version 2: no publish event",
+			"Agreement version 2: no publish event",
 		},
 		{
 			"NDA text deleted",
 			[]string{"DROP TRIGGER nda_version_no_delete", "DELETE FROM nda_version"},
-			"NDA version 1: text missing despite a publish event",
+			"Agreement version 1: text missing despite a publish event",
 		},
 	}
 	// The service writes NULL for no value, and the hash is the same for ''
@@ -694,8 +694,8 @@ func TestVerifyUsesFirstEventOfEachKind(t *testing.T) {
 	}
 	said := strings.Join(f.verify(t, nil).Problems, "\n")
 	for _, want := range []string{
-		"NDA version 1: duplicate publish event",
-		"NDA version 1: text modified after publication",
+		"Agreement version 1: duplicate publish event",
+		"Agreement version 1: text modified after publication",
 		"Visit " + storetest.VisitID(1) + ": duplicate check-in event",
 	} {
 		if !strings.Contains(said, want) {
@@ -786,8 +786,8 @@ func TestRecordNDAs(t *testing.T) {
 	if texts, err := f.RecordNDAs(ctx, t0); err != nil || texts != 0 {
 		t.Errorf("RecordNDAs after an NDA text was inserted without an event: recorded %d texts, error %v, want 0 and no error", texts, err)
 	}
-	if report := f.verify(t, nil); report.OK() || !strings.Contains(strings.Join(report.Problems, "\n"), "NDA version 3: no publish event") {
-		t.Errorf("Verify with an NDA text that has no publish event: %+v, want the problem \"NDA version 3: no publish event\"", report)
+	if report := f.verify(t, nil); report.OK() || !strings.Contains(strings.Join(report.Problems, "\n"), "Agreement version 3: no publish event") {
+		t.Errorf("Verify with an NDA text that has no publish event: %+v, want the problem \"Agreement version 3: no publish event\"", report)
 	}
 }
 
