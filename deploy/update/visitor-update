@@ -687,7 +687,11 @@ fi
 # A skipped failed release keeps the run failed, and so its alert raised,
 # until a higher release runs; so do newest modules that failed or could
 # not be fetched, until they can be taken: the alert means that the newest
-# code is not the code being served. A check that got here raises no alert.
+# code is not the code being served. The daily start searched for nothing
+# newer, so an alert that an earlier run raised stands. A check that got
+# here raises no alert.
 step=
-failed=$skipped$unfetched$unresolved
+stands=
+[ -n "$mode" ] || ! grep -qx update_failed "$state/status" 2>/dev/null || stands=1
+failed=$skipped$unfetched$unresolved$stands
 [ -z "$check" ] || failed=

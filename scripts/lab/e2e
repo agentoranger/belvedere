@@ -580,6 +580,9 @@ story_updates() {
   in_kiosk 'grep -q "Fetching the newest modules\|Upgrading system packages" /var/lib/visitor-update/log' &&
     fail 'the daily start searched for newer modules or upgraded packages'
   in_kiosk "test -d $releases/$was" || fail 'the daily start removed the release that ran before its build'
+  # It searched for no newer modules, so it cannot end the alert of the run
+  # that could not fetch them.
+  play health v0.2.1 update_failed
 
   step 'inspect the kiosk from inside after rollbacks, updates and rebuilds'
   looked_at
