@@ -39,8 +39,13 @@ lab_turn() {
     # The mv decides which of several waiting commands takes over.
     if [ -n "$turn_holder" ] && ! kill -0 "$turn_holder" 2>/dev/null &&
       mv "$LAB_STATE/turn/pid" "$LAB_STATE/turn/pid.$$" 2>/dev/null; then
-      rm -f "$LAB_STATE/turn/pid.$$"
-      break
+      # Another command may have taken over since the read: the file moved
+      # is then its own, and goes back.
+      if [ "$(cat "$LAB_STATE/turn/pid.$$")" = "$turn_holder" ]; then
+        rm -f "$LAB_STATE/turn/pid.$$"
+        break
+      fi
+      mv "$LAB_STATE/turn/pid.$$" "$LAB_STATE/turn/pid"
     fi
     [ -n "$turn_told" ] || say 'waiting for another lab command to end'
     turn_told=1
