@@ -1082,8 +1082,9 @@ func BenchmarkRestore(b *testing.B) {
 }
 
 // The start: opening a populated database (the migrations' check and the
-// read pool's first connection), and the first page after it, against the
-// warm searches of BenchmarkDashboard.
+// read pool's first connection); the first page after it, against the warm
+// searches of BenchmarkDashboard; and what the service does with the record
+// before it serves, which the cold start's budget of two seconds covers.
 func BenchmarkStartup(b *testing.B) {
 	sc := scaledFixture(b, scaleSize(b))
 	file := filepath.Join(b.TempDir(), "visitor.db")
@@ -1091,23 +1092,27 @@ func BenchmarkStartup(b *testing.B) {
 		b.Fatal(err)
 	}
 	want := sc.want(Filter{Limit: 501})
-	for _, first := range []bool{false, true} {
-		name := "open"
-		if first {
-			name = "open and the first page"
-		}
+	for _, name := range []string{"open", "open and the first page", "open and verify the record"} {
 		b.Run(name, func(b *testing.B) {
 			for b.Loop() {
 				s, err := Open(context.Background(), file)
 				if err != nil {
 					b.Fatal(err)
 				}
-				if first {
+				switch name {
+				case "open and the first page":
 					list, err := s.Visits(b.Context(), Filter{Limit: 501})
 					if err != nil {
 						b.Fatal(err)
 					}
 					sameIDs(b, "the first page", visitIDs(list), want)
+				case "open and verify the record":
+					if _, err := s.RecordNDAs(b.Context(), t0); err != nil {
+						b.Fatal(err)
+					}
+					if report, err := s.Verify(b.Context(), nil); err != nil || !report.OK() {
+						b.Fatalf("Verify: %+v, error %v, want an intact record", report, err)
+					}
 				}
 				b.StopTimer()
 				if err := s.Close(); err != nil {
