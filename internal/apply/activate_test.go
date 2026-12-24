@@ -1,6 +1,9 @@
 package apply
 
 import (
+	"context"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -216,6 +219,48 @@ func TestRejectedChangeTouchesNothingInForce(t *testing.T) {
 	}
 }
 
+// Caddy validates the certificate that is about to be installed, with its
+// key, where they are staged. Validated with the files in force instead, a
+// certificate Caddy cannot load would pass, and the web server would not
+// start with it.
+func TestOfferedCertificateIsValidatedWhereItIsStaged(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, noon)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.desk.Offer(bundle); err != nil {
+		t.Fatal(err)
+	}
+	stage := filepath.Join(b.paths.Web, stageDir)
+	staged := map[string]string{}
+	tools := b.tools()
+	other := tools.Run
+	tools.Run = func(ctx context.Context, name string, args ...string) (string, error) {
+		if name == "su" && strings.Contains(args[len(args)-1], stage) {
+			for _, file := range []string{configFile, "cert.pem", "key.pem"} {
+				staged[file] = b.read(filepath.Join(stage, file))
+			}
+		}
+		return other(ctx, name, args...)
+	}
+	if err := run(context.Background(), b.paths, tools, noon); err != nil {
+		t.Fatal(err)
+	}
+	certificate, key, _ := bundle.PEM()
+	if staged["cert.pem"] != string(certificate) || staged["key.pem"] != string(key) {
+		t.Errorf("when Caddy validated the change, the staged certificate was %q and its key matched: %v; want the offered certificate and key",
+			staged["cert.pem"], staged["key.pem"] == string(key))
+	}
+	if want := b.desk.Request().Web.CaddyfileWith(filepath.Join(stage, "cert.pem"), filepath.Join(stage, "key.pem")); staged[configFile] != want {
+		t.Errorf("when Caddy validated the change, the staged configuration was %q, want the choices with the staged certificate and key: %q", staged[configFile], want)
+	}
+	if _, err := os.Stat(stage); err == nil {
+		t.Error("the staging folder is left after the change")
+	}
+}
+
 // The inventory asks Caddy which names it accepts, one at a time once the
 // whole list fails, and the choices are held to what it accepts.
 func TestCapabilitiesLimitTheChoices(t *testing.T) {
@@ -239,6 +284,85 @@ func TestCapabilitiesLimitTheChoices(t *testing.T) {
 	b.save(web)
 	if ran := b.run(noon.Add(2 * time.Minute)); ran != "" || !strings.Contains(b.desk.Status().Problem, "FIPS mode is unavailable: Caddy has no validated FIPS module.") {
 		t.Errorf("FIPS mode on a stock Caddy ran %q and reported %q, want no program and the prerequisite", ran, b.desk.Status().Problem)
+	}
+}
+
+// What `caddy build-info` says decides whether FIPS mode is offered: the
+// module is read from its own setting among the others, and a program built
+// with the module off, or with Go's development module, has none.
+func TestBuildInfoNamesTheGoVersionAndTheModule(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		what, out, goVersion, module string
+	}{
+		{"no output", "", "", ""},
+		{"a program built without the setting", "path\texample.com/caddy\ngo\tgo1.27.4\nbuild\tCGO_ENABLED=0\nbuild\tGOOS=linux\n", "go1.27.4", ""},
+		{"a frozen module among other settings", "go\tgo1.27.5\nbuild\t-trimpath=true\nbuild\tGOFIPS140=v1.26.0\nbuild\tGOOS=linux\n", "go1.27.5", "v1.26.0"},
+		{"the module turned off", "go\tgo1.27.4\nbuild\tGOFIPS140=off\n", "go1.27.4", ""},
+		{"the development module", "go\tgo1.27.4\nbuild\tGOFIPS140=latest\n", "go1.27.4", ""},
+	} {
+		if goVersion, module := buildInfo(c.out); goVersion != c.goVersion || module != c.module {
+			t.Errorf("%s: build-info was read as Go %q with the module %q, want %q and %q", c.what, goVersion, module, c.goVersion, c.module)
+		}
+	}
+}
+
+// Whether a new certificate may shut out the browser that installed it. One
+// from the authority that issued the last is trusted wherever that one was,
+// so a renewal waits for nobody. A self-signed one, or one from another
+// authority, may not be trusted, also where the authority's name alone or
+// its key alone is the same.
+func TestCertificateFromAnotherAuthorityNarrows(t *testing.T) {
+	t.Parallel()
+	authority := func(name string, like *testCA) *testCA {
+		t.Helper()
+		if like == nil {
+			return newCA(t, name)
+		}
+		ca := &testCA{root: like.root, rootKey: like.rootKey, middleKey: like.middleKey}
+		ca.middle = ca.sign(t, &x509.Certificate{Subject: pkix.Name{CommonName: name}, IsCA: true, BasicConstraintsValid: true,
+			KeyUsage: x509.KeyUsageCertSign}, like.root, like.rootKey, like.middleKey.Public())
+		return ca
+	}
+	ca := authority("Test Intermediate", nil)
+	from := func(ca *testCA) []*x509.Certificate {
+		t.Helper()
+		certificate, _ := ca.issue(t, ecKey(t), acmeName)
+		chain, err := certs.ReadChain(certificate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return chain
+	}
+	selfSigned := func() []*x509.Certificate {
+		t.Helper()
+		bundle, err := certs.SelfSigned([]string{acmeName}, noon)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []*x509.Certificate{bundle.Leaf}
+	}
+	inForce := from(ca)
+	for _, c := range []struct {
+		what             string
+		installed, chain []*x509.Certificate
+		narrows          bool
+	}{
+		{"the certificate in force", inForce, inForce, false},
+		{"a renewal from the same authority", inForce, from(ca), false},
+		{"the first certificate that can be read", nil, from(ca), true},
+		{"a self-signed certificate after one of the same name", selfSigned(), selfSigned(), true},
+		{"an authority of the same name with another key", inForce, from(authority("Test Intermediate", nil)), true},
+		{"an authority of another name with the same key", inForce, from(authority("Renamed Intermediate", ca)), true},
+	} {
+		st := &state{}
+		next, err := st.inForce().Resolve(st.Capabilities, first(c.chain))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if narrows := st.narrows(next, c.installed, c.chain); narrows != c.narrows {
+			t.Errorf("%s: the change waits for a browser: %v, want %v", c.what, narrows, c.narrows)
+		}
 	}
 }
 
@@ -375,8 +499,12 @@ func TestServedPolicyIsProvenAgain(t *testing.T) {
 	if len(b.proved) != 2 {
 		t.Errorf("after Caddy started again, the runs proved %d times in all, want twice", len(b.proved))
 	}
+	proven := noon.Add(2 * time.Minute)
+	if b.run(proven.Add(time.Hour - time.Nanosecond)); len(b.proved) != 2 {
+		t.Errorf("within the hour after the last proof, the runs proved %d times in all, want twice", len(b.proved))
+	}
 	b.wrong = "A client that offers only x25519 could not connect."
-	if ran := b.run(noon.Add(2*time.Hour + time.Minute)); ran != "" || len(b.proved) != 3 {
+	if ran := b.run(proven.Add(time.Hour)); ran != "" || len(b.proved) != 3 {
 		t.Errorf("a run an hour later ran %q and proved %d times in all; want no program and three", ran, len(b.proved))
 	}
 	if status := b.desk.Status(); status.Problem != "" || status.Web.Verified.Problem != b.wrong {
@@ -385,7 +513,7 @@ func TestServedPolicyIsProvenAgain(t *testing.T) {
 	// A failure is proven again the next minute, so one that passes clears
 	// the alert at once.
 	b.wrong = ""
-	b.run(noon.Add(2*time.Hour + 2*time.Minute))
+	b.run(proven.Add(time.Hour + time.Minute))
 	if verified := b.desk.Status().Web.Verified; len(b.proved) != 4 || verified.Problem != "" {
 		t.Errorf("the minute after a failed proof: proved %d times in all, result %+v; want four, and no problem", len(b.proved), verified)
 	}

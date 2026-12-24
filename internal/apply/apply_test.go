@@ -507,6 +507,29 @@ func TestOfferFoundBesideAnEarlierUnansweredRequestWaitsForItsOwn(t *testing.T) 
 	}
 }
 
+// Without a request, and with no configuration generated here, nothing of an
+// earlier request is left to act on. The refusal of a certificate goes with
+// the request file that was removed, or the page would show it for good.
+func TestRemovedRequestLeavesNoProblemOfARefusedCertificate(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	other, _ := certs.SelfSigned([]string{"other.example.com"}, noon)
+	_, otherKey, _ := other.PEM()
+	good, _ := certs.SelfSigned([]string{"visitor.example.com"}, noon)
+	certificate, _, _ := good.PEM()
+	b.write(filepath.Join(b.paths.Data, system.Folder, system.Offered), string(certificate)+string(otherKey))
+	b.announce()
+	if b.run(noon); !strings.Contains(b.desk.Status().Problem, "The private key does not match") {
+		t.Fatalf("status after an offer whose key does not match: %+v, want the refusal as its problem", b.desk.Status())
+	}
+	if err := os.Remove(filepath.Join(b.paths.Data, system.Folder, system.RequestFile)); err != nil {
+		t.Fatal(err)
+	}
+	if ran := b.run(noon.Add(time.Minute)); ran != "" || b.desk.Status().Problem != "" {
+		t.Errorf("the run after the request file was removed ran %q and reported %q, want no program and no problem", ran, b.desk.Status().Problem)
+	}
+}
+
 func TestRunDoesNotFollowLinksInServiceFolder(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)

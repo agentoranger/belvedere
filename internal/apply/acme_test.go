@@ -11,6 +11,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"os"
 	"os/user"
@@ -255,8 +256,8 @@ func TestACMETestsThenOrdersAndInstallsOnce(t *testing.T) {
 		s.Next.Before(at.Add(24*time.Hour)) || s.Next.After(at.Add(26*time.Hour)) {
 		t.Errorf("status after the order: %+v", s)
 	}
-	if ran := b.run(at.Add(4 * time.Minute)); ran != "" {
-		t.Errorf("the next minute ran %q", ran)
+	if ran, again := b.run(at.Add(4*time.Minute)), b.desk.Status().ACME.Installed; ran != "" || !again.Equal(s.Installed) {
+		t.Errorf("the next minute ran %q and has the certificate installed at %v; want no program and the time it was installed, %v", ran, again, s.Installed)
 	}
 	if ran := b.run(s.Next); !strings.Contains(ran, startedRun) {
 		t.Errorf("a day later, the run ran %q", ran)
@@ -322,6 +323,68 @@ func TestACMERefusesACertificateThatFailsItsChecks(t *testing.T) {
 	}
 	if b.run(noon.Add(30 * time.Minute)); b.desk.Status().ACME.Uninstalled == "" {
 		t.Error("the refusal was forgotten within the hour")
+	}
+}
+
+// A refused certificate is looked at again an hour after it was refused, and
+// not before: what kept it out, here roots without its authority, may have
+// been put right, while one the web server does not start with would
+// otherwise restart the web server every minute.
+func TestACMELooksAgainAtARefusedCertificateAfterAnHour(t *testing.T) {
+	t.Parallel()
+	b, ca := acmeBox(t)
+	b.acme(system.ACME{On: true, Name: acmeName, Terms: "https://ca.example.net/terms"})
+	b.run(noon)
+	b.finish(acme.Result{At: noon, Name: acmeName, Mode: acme.ModeTest}, nil, nil)
+	b.run(noon.Add(time.Second))
+	roots := filepath.Join(b.paths.ACME, "roots.pem")
+	b.write(roots, string(newCA(t, "Other Intermediate").rootPEM))
+	certificate, key := ca.issue(t, ecKey(t), acmeName)
+	b.finish(acme.Result{At: noon.Add(time.Minute), Name: acmeName, Mode: acme.ModeOrder}, certificate, key)
+	refused := noon.Add(2 * time.Minute)
+	if b.run(refused); !strings.Contains(b.desk.Status().ACME.Uninstalled, "does not chain to a trusted root") {
+		t.Fatalf("a certificate under roots without its authority: %+v, want it refused for its chain", b.desk.Status().ACME)
+	}
+	b.write(roots, string(ca.rootPEM))
+	if ran := b.run(refused.Add(retryInstall - time.Nanosecond)); ran != "" || b.desk.Status().ACME.Uninstalled == "" {
+		t.Errorf("within the hour after the refusal, the run ran %q and reported %q; want no program and the refusal kept", ran, b.desk.Status().ACME.Uninstalled)
+	}
+	if ran := b.run(refused.Add(retryInstall)); !strings.Contains(ran, "restart") || b.read(b.paths.Certificate) != string(certificate) ||
+		b.desk.Status().ACME.Uninstalled != "" {
+		t.Errorf("an hour after the refusal, the run ran %q and reported %q; want the certificate installed and no refusal left", ran, b.desk.Status().ACME.Uninstalled)
+	}
+}
+
+// A certificate from the client waits while a change waits for its browser.
+// Installed meanwhile, it would join that change's journal, and undoing the
+// change would take the certificate out again with nothing to install it a
+// second time.
+func TestACMEInstallWaitsWhileAChangeWaitsForItsBrowser(t *testing.T) {
+	t.Parallel()
+	b, ca := acmeBox(t)
+	b.acme(system.ACME{On: true, Name: acmeName, Terms: "https://ca.example.net/terms"})
+	b.run(noon)
+	b.finish(acme.Result{At: noon, Name: acmeName, Mode: acme.ModeTest}, nil, nil)
+	b.run(noon.Add(time.Second))
+	web := system.Defaults().Web
+	web.Groups, web.PQC = []string{"x25519mlkem768"}, system.PQCRequire
+	b.save(web)
+	b.run(noon.Add(30 * time.Second))
+	pending := b.desk.Status().Web.Pending
+	if pending == nil {
+		t.Fatal("requiring post-quantum key exchange did not wait for a browser")
+	}
+	certificate, key := ca.issue(t, ecKey(t), acmeName)
+	b.finish(acme.Result{At: noon.Add(time.Minute), Name: acmeName, Mode: acme.ModeOrder}, certificate, key)
+	first := b.read(b.paths.Certificate)
+	if ran := b.run(noon.Add(2 * time.Minute)); ran != "" || b.read(b.paths.Certificate) != first || !b.desk.Status().ACME.Installed.IsZero() {
+		t.Errorf("while a change waited for its browser, the run ran %q; want no program and the issued certificate not installed", ran)
+	}
+	if err := b.desk.Confirm(pending.Serial); err != nil {
+		t.Fatal(err)
+	}
+	if ran := b.run(noon.Add(150 * time.Second)); !strings.Contains(ran, "restart") || b.read(b.paths.Certificate) != string(certificate) {
+		t.Errorf("after the browser confirmed the change, the run ran %q; want the issued certificate installed", ran)
 	}
 }
 
@@ -509,6 +572,44 @@ func TestNoACMERunStartsWhileTheStateCannotBeSaved(t *testing.T) {
 	}
 }
 
+// A run that could not be started is that test's or order's result.
+// Unreported, a test would leave the page waiting for a result that never
+// comes, and an order would neither wait as a failed order does nor ever
+// raise the alert.
+func TestACMERunThatCannotStartIsReported(t *testing.T) {
+	t.Parallel()
+	b, _ := acmeBox(t)
+	b.acme(system.ACME{On: true, Name: acmeName, Terms: "https://ca.example.net/terms"})
+	if err := b.desk.TestACME(); err != nil {
+		t.Fatal(err)
+	}
+	failing := b.tools()
+	failing.Start = func(string, ...string) error { return errors.New("fork/exec /bin/su: permission denied") }
+	fail := func(now time.Time) system.ACMEState {
+		t.Helper()
+		if err := run(context.Background(), b.paths, failing, now); err != nil {
+			t.Fatal(err)
+		}
+		return b.desk.Status().ACME
+	}
+	const want = "Failed to start the ACME client: fork/exec /bin/su: permission denied."
+	if s := fail(noon); s.Tested == nil || s.Tested.Problem != want || s.Running {
+		t.Errorf("a test that could not be started: %+v, running %v; want the problem %q and no run", s.Tested, s.Running, want)
+	}
+	b.finish(acme.Result{At: noon.Add(time.Second), Name: acmeName, Mode: acme.ModeTest}, nil, nil)
+	at := noon.Add(time.Minute)
+	s := fail(at)
+	if s.Ordered == nil || s.Ordered.Problem != want || !s.Failing.Equal(at) || s.Next.Before(at.Add(time.Hour)) {
+		t.Fatalf("an order that could not be started: %+v, failing since %v, next at %v; want the problem %q, failing since the run, and the next order an hour later", s.Ordered, s.Failing, s.Next, want)
+	}
+	if ran := b.run(at.Add(time.Minute)); strings.Contains(ran, startedRun) {
+		t.Errorf("the minute after an order could not be started, the run ran %q; want none before the hour is up", ran)
+	}
+	if ran := b.run(s.Next); !strings.Contains(ran, startedRun) {
+		t.Errorf("at the time set for the next order, the run ran %q; want the order started", ran)
+	}
+}
+
 // A kiosk that is turned on and can order nothing, because a test of its
 // choices has not passed or its setup broke, raises the alert after a day,
 // as failing orders do. Paused, or able to order again, it does not.
@@ -541,6 +642,7 @@ func TestACMEThatCannotOrderRaisesTheAlertAfterADay(t *testing.T) {
 // A result larger than any run writes is not taken: carried into the status,
 // it would make the status too large for the service to read at all. Nor is
 // one dated ahead of the clock, which would hide every result up to its date.
+// One of exactly the largest size is a result like any other.
 func TestACMEResultTooLargeOrAheadIsNotTaken(t *testing.T) {
 	t.Parallel()
 	b, _ := acmeBox(t)
@@ -556,6 +658,20 @@ func TestACMEResultTooLargeOrAheadIsNotTaken(t *testing.T) {
 	b.finish(acme.Result{At: noon.Add(time.Hour), Name: acmeName, Mode: acme.ModeTest}, nil, nil)
 	if b.run(noon.Add(2 * time.Minute)); b.desk.Status().ACME.Tested != nil {
 		t.Errorf("a result dated an hour ahead was taken: %+v", b.desk.Status().ACME.Tested)
+	}
+	// Line breaks after a result change nothing but the size of its file.
+	text, err := json.Marshal(acme.Result{At: noon.Add(time.Minute), Name: acmeName, Mode: acme.ModeTest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := filepath.Join(b.paths.ACMEHome, acme.ResultFile)
+	b.write(result, string(text)+strings.Repeat("\n", maxResult+1-len(text)))
+	if b.run(noon.Add(3 * time.Minute)); b.desk.Status().ACME.Tested != nil {
+		t.Errorf("a result of %d bytes, one more than the largest, was taken: %+v", maxResult+1, b.desk.Status().ACME.Tested)
+	}
+	b.write(result, string(text)+strings.Repeat("\n", maxResult-len(text)))
+	if b.run(noon.Add(4 * time.Minute)); b.desk.Status().ACME.Tested == nil {
+		t.Errorf("a result of exactly %d bytes, the largest, was not taken", maxResult)
 	}
 }
 
@@ -611,10 +727,10 @@ func TestACMELostRunsAndRenewalsInALoop(t *testing.T) {
 	b.acme(system.ACME{On: true, Name: acmeName, Terms: "https://ca.example.net/terms", Paused: true})
 	_ = b.desk.TestACME()
 	b.run(noon)
-	if ran := b.run(noon.Add(time.Minute)); ran != "" {
-		t.Errorf("a run that may still start was given up: %q", ran)
+	if ran := b.run(noon.Add(lost - time.Nanosecond)); ran != "" || b.desk.Status().ACME.Tested != nil {
+		t.Errorf("a run that may still start was given up: %q, %+v", ran, b.desk.Status().ACME.Tested)
 	}
-	if ran := b.run(noon.Add(3 * time.Minute)); ran != "" || b.desk.Status().ACME.Tested == nil ||
+	if ran := b.run(noon.Add(lost)); ran != "" || b.desk.Status().ACME.Tested == nil ||
 		!strings.Contains(b.desk.Status().ACME.Tested.Problem, "without reporting a result") {
 		t.Errorf("a lost test: %q, %+v", ran, b.desk.Status().ACME.Tested)
 	}
@@ -622,10 +738,10 @@ func TestACMELostRunsAndRenewalsInALoop(t *testing.T) {
 	b.run(noon.Add(5 * time.Minute))
 	// Paused: nothing is ordered on the schedule, and Renew when due is.
 	_ = b.desk.RenewACME()
-	if ran := b.run(noon.Add(6 * time.Minute)); ran != "" {
+	if ran := b.run(noon.Add(renewDelay - time.Nanosecond)); ran != "" {
 		t.Errorf("a renewal within ten minutes of the last start ran %q", ran)
 	}
-	if ran := b.run(noon.Add(11 * time.Minute)); !strings.Contains(ran, startedRun) {
+	if ran := b.run(noon.Add(renewDelay)); !strings.Contains(ran, startedRun) {
 		t.Errorf("a renewal ten minutes after the last start ran %q", ran)
 	}
 	b.finish(acme.Result{At: noon.Add(12 * time.Minute), Name: acmeName, Mode: acme.ModeOrder}, nil, nil)
@@ -699,6 +815,77 @@ func TestACMEFolderIsMadeWholeOrNotAtAll(t *testing.T) {
 		if _, err := os.Stat(folder); err != nil {
 			t.Errorf("the folder after the next run: %v", err)
 		}
+	}
+}
+
+// The ACME user is made only where it is missing, and its group only where
+// a run stopped between the two has not made it: adduser fails for a user
+// that exists and addgroup for a group that does, and either failure would
+// keep the client from ever being set up.
+func TestACMEUserIsMadeOnlyWhereItIsMissing(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		what        string
+		user, group bool
+		made        []string
+	}{
+		{"a user that exists", true, true, nil},
+		{"a missing user whose group a stopped run left", false, true, []string{"adduser"}},
+		{"neither the user nor its group", false, false, []string{"addgroup", "adduser"}},
+	} {
+		b, _ := acmeBox(t)
+		if !c.group {
+			b.paths.ACMEUser = "visitor-acme-unknown"
+		}
+		tools := b.tools()
+		other := tools.Run
+		tools.Run = func(ctx context.Context, name string, args ...string) (string, error) {
+			if name == "id" && !c.user {
+				return "id: unknown user " + b.paths.ACMEUser, errors.New("exit status 1")
+			}
+			return other(ctx, name, args...)
+		}
+		var k acmeKept
+		problem := k.client(t.Context(), b.paths, tools)
+		var made, want []string
+		for _, line := range b.ran {
+			if strings.HasPrefix(line, "addgroup ") || strings.HasPrefix(line, "adduser ") {
+				made = append(made, line)
+			}
+		}
+		for _, program := range c.made {
+			want = append(want, map[string]string{
+				"addgroup": "addgroup -S " + b.paths.ACMEUser,
+				"adduser":  "adduser -S -D -H -G " + b.paths.ACMEUser + " -h " + b.paths.ACMEHome + " -s /sbin/nologin " + b.paths.ACMEUser,
+			}[program])
+		}
+		if problem != "" || strings.Join(made, "\n") != strings.Join(want, "\n") {
+			t.Errorf("%s: setting up the client reported %q and ran %q, want no problem and %q", c.what, problem, made, want)
+		}
+	}
+}
+
+// What was read from the client's program says nothing about another one:
+// after a package upgrade replaced it, its version and its providers are read
+// again, and a program that is gone is installed again.
+func TestACMEClientIsAskedAgainWhenItsProgramChanges(t *testing.T) {
+	t.Parallel()
+	b, _ := acmeBox(t)
+	b.acme(system.ACME{Name: acmeName})
+	b.run(noon)
+	b.write(b.paths.Lego, "a newer ACME client\n")
+	if ran := b.run(noon.Add(time.Minute)); strings.Contains(ran, "apk add") || !strings.Contains(ran, b.paths.Lego+" --version\n") ||
+		!strings.Contains(ran, b.paths.Lego+" dnshelp\n") {
+		t.Errorf("after the client's program was replaced, the run ran %q; want its version and its providers asked for, and nothing installed", ran)
+	}
+	if ran := b.run(noon.Add(2 * time.Minute)); ran != "" {
+		t.Errorf("the minute after the replaced program was asked, the run ran %q, want no program", ran)
+	}
+	if err := os.Remove(b.paths.Lego); err != nil {
+		t.Fatal(err)
+	}
+	if ran := b.run(noon.Add(3 * time.Minute)); !strings.Contains(ran, "apk add --quiet lego\n"+b.paths.Lego+" --version\n") {
+		t.Errorf("after the client's program was removed, the run ran %q; want it installed and asked for its version", ran)
 	}
 }
 
@@ -821,6 +1008,75 @@ func TestACMEMethodsNeedTheirOwnSetup(t *testing.T) {
 	}
 }
 
+// A lookup of the ACME user's group that fails must neither stop the job nor
+// run chown every minute: a credential file already at the mode this step
+// gives is taken as handed over, and one readable by root only still is
+// handed over.
+func TestCredentialFilesWhenTheGroupCannotBeLookedUp(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		what    string
+		mode    os.FileMode
+		chowned bool
+	}{
+		{"a file at the mode this step gives", 0o640, false},
+		{"a file readable by root only", 0o600, true},
+	} {
+		p := Paths{ACME: t.TempDir(), ACMEUser: "visitor-acme-unknown"}
+		file := filepath.Join(p.ACME, updateEnv)
+		if err := os.WriteFile(file, []byte("DNSUPDATE_NAMESERVER=192.0.2.53\n"), c.mode); err != nil {
+			t.Fatal(err)
+		}
+		// The mode asked for, whatever the umask took from it.
+		if err := os.Chmod(file, c.mode); err != nil {
+			t.Fatal(err)
+		}
+		var ran []string
+		tools := toolset{Run: func(_ context.Context, name string, args ...string) (string, error) {
+			ran = append(ran, strings.Join(append([]string{name}, args...), " "))
+			return "", nil
+		}}
+		want := ""
+		if c.chowned {
+			want = "chown root:" + p.ACMEUser + " " + file
+		}
+		problem := secure(t.Context(), p, tools)
+		info, err := os.Stat(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if problem != "" || strings.Join(ran, "\n") != want || info.Mode().Perm() != 0o640 {
+			t.Errorf("%s: securing it reported %q, ran %q and left mode %04o; want no problem, %q and mode 0640", c.what, problem, ran, info.Mode().Perm(), want)
+		}
+	}
+}
+
+// A client whose help lists no providers, or no variables for one, is not
+// taken to know none: the provider's code counts as typed, and the page still
+// names the file root has to write.
+func TestACMEProviderIsTakenAsTypedWhenTheClientListsNone(t *testing.T) {
+	t.Parallel()
+	p := Paths{ACME: t.TempDir(), Lego: "/usr/bin/lego"}
+	tools := toolset{Run: func(context.Context, string, ...string) (string, error) {
+		return "", errors.New("exit status 1")
+	}}
+	k := &acmeKept{}
+	k.Client = "lego 5.5.2"
+	request := system.Request{ACME: system.ACME{Name: acmeName, Provider: "cloudflare"}}
+	file := filepath.Join(p.ACME, "cloudflare"+providerFile)
+	want := "Not configured. As root, write " + file + " with the credentials of lego's cloudflare provider," +
+		" as the operator's guide describes under \"Certificates from Let's Encrypt\"."
+	if ready := k.ready(t.Context(), p, tools, request); ready != want {
+		t.Errorf("a provider of a client that lists none, without its file: %q, want %q", ready, want)
+	}
+	if err := os.WriteFile(file, []byte("CF_DNS_API_TOKEN=token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ready := k.ready(t.Context(), p, tools, request); ready != "" {
+		t.Errorf("a provider of a client that lists none, with its file: %q, want it ready", ready)
+	}
+}
+
 // What lego's help says is read for the providers' codes and a provider's
 // variables; anything else reads as nothing.
 func TestLegoHelpIsRead(t *testing.T) {
@@ -838,6 +1094,9 @@ func TestLegoHelpIsRead(t *testing.T) {
 	}
 	if names := credentials("Credentials:\n\nAdditional Configuration:\n  - \"X\":\tx\n"); names != nil {
 		t.Errorf("a provider without credentials: %q", names)
+	}
+	if names := credentials("Credentials:\n\n  - \"A_KEY\":\tA key\n\nAdditional Configuration:\n  - \"A_WAIT\":\tA wait\n"); strings.Join(names, " ") != "A_KEY" {
+		t.Errorf("the credentials listed after an empty line: %q, want A_KEY alone", names)
 	}
 }
 

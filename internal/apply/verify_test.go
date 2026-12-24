@@ -27,9 +27,33 @@ import (
 // listener with the given TLS settings and a plain one that redirects as
 // Caddy's does, or none.
 type server struct {
-	tls          *tls.Config
-	h3, noPlain  bool
+	tls         *tls.Config
+	h3, noPlain bool
+	// answer is what the plain listener answers with, or nil for Caddy's
+	// redirect.
+	answer       http.HandlerFunc
 	https, plain string
+}
+
+// redirects answers as a web server that sends every request on with the
+// given status: to the same host over HTTPS, as Caddy does, or to another
+// address.
+func redirects(status int, to string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		target := to
+		if target == "" {
+			target = "https://" + r.Host
+		}
+		http.Redirect(w, r, target+r.URL.RequestURI(), status)
+	}
+}
+
+// hangsUp answers as a program that accepts a connection and closes it
+// without a word of HTTP.
+func hangsUp(w http.ResponseWriter, _ *http.Request) {
+	if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+		conn.Close()
+	}
 }
 
 func (s *server) start(t *testing.T, bundle *certs.Bundle) {
@@ -80,9 +104,11 @@ func (s *server) start(t *testing.T, bundle *certs.Bundle) {
 		s.plain = net.JoinHostPort("127.0.0.1", strconv.Itoa(bound.(*syscall.SockaddrInet4).Port))
 		return
 	}
-	s.plain = listen(func(ln net.Listener) net.Listener { return ln }, func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "https://"+r.Host+r.URL.RequestURI(), http.StatusMovedPermanently) // as Caddy redirects
-	})
+	answer := s.answer
+	if answer == nil {
+		answer = redirects(http.StatusMovedPermanently, "")
+	}
+	s.plain = listen(func(ln net.Listener) net.Listener { return ln }, answer)
 }
 
 func TestIdentityChecksThatAPublicCertificateIsStillTrusted(t *testing.T) {
@@ -108,17 +134,23 @@ func TestIdentityChecksThatAPublicCertificateIsStillTrusted(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	served := tls.ConnectionState{PeerCertificates: []*x509.Certificate{leaf, ca.middle}}
+	installed := []*x509.Certificate{ca.middle}
 	for _, c := range []struct {
 		what, public, roots, problem string
+		// chain is what the web server serves after the leaf.
+		chain []*x509.Certificate
 	}{
-		{"a private certificate, pinned alone", "", "", ""},
-		{"a public certificate under the configured roots", acmeName, roots, ""},
-		{"a public certificate for another name", "other.example.net", roots, "not trusted for other.example.net"},
-		{"a public certificate under roots that do not hold its root", acmeName, others, "not trusted for " + acmeName},
-		{"a public certificate under the system's roots", acmeName, "", "not trusted for " + acmeName},
-		{"a file of roots that is gone", acmeName, filepath.Join(folder, "gone.pem"), "failed to read the trusted roots"},
+		{"a private certificate, pinned alone", "", "", "", installed},
+		{"a private certificate served without its chain", "", "", "serves a certificate chain other than the installed one", nil},
+		{"a private certificate served with another authority's chain", "", "", "serves a certificate chain other than the installed one",
+			[]*x509.Certificate{other.middle}},
+		{"a public certificate under the configured roots", acmeName, roots, "", installed},
+		{"a public certificate for another name", "other.example.net", roots, "not trusted for other.example.net", installed},
+		{"a public certificate under roots that do not hold its root", acmeName, others, "not trusted for " + acmeName, installed},
+		{"a public certificate under the system's roots", acmeName, "", "not trusted for " + acmeName, installed},
+		{"a file of roots that is gone", acmeName, filepath.Join(folder, "gone.pem"), "failed to read the trusted roots", installed},
 	} {
+		served := tls.ConnectionState{PeerCertificates: append([]*x509.Certificate{leaf}, c.chain...)}
 		p := &prober{e: expect{Leaf: leaf.Raw, Chain: [][]byte{ca.middle.Raw}, Public: c.public, Roots: c.roots}}
 		err := p.identity(served)
 		if c.problem == "" && err != nil || c.problem != "" && (err == nil || !strings.Contains(err.Error(), c.problem)) {
@@ -128,7 +160,9 @@ func TestIdentityChecksThatAPublicCertificateIsStillTrusted(t *testing.T) {
 }
 
 // The second connection resumes the session of the first, or the check that
-// a resumed session keeps to the policy would look at none.
+// a resumed session keeps to the policy would look at none. A session resumed
+// with a group the policy leaves out is a web server that still accepts what
+// the choices took away.
 func TestVerifyResumesASession(t *testing.T) {
 	t.Parallel()
 	bundle, err := certs.SelfSigned([]string{"visitor.example.com"}, time.Now())
@@ -143,10 +177,20 @@ func TestVerifyResumesASession(t *testing.T) {
 		return nil
 	}}}
 	s.start(t, bundle)
-	p := &prober{ctx: t.Context(), e: expect{Host: "visitor.example.com", Address: s.https, Leaf: bundle.Leaf.Raw,
-		Effective: system.Effective{Groups: []string{"x25519"}}}}
-	if problem := p.resumed([]tls.CurveID{tls.X25519}); problem != "" || resumed.Load() != 1 {
-		t.Errorf("two connections with one session cache: problem %q, %d resumed, want none and 1", problem, resumed.Load())
+	for _, c := range []struct {
+		what    string
+		groups  []string
+		problem string
+	}{
+		{"a group the policy holds", []string{"x25519"}, ""},
+		{"a group the policy leaves out", []string{"secp256r1"}, "A resumed session negotiated x25519, which the policy does not allow."},
+	} {
+		before := resumed.Load()
+		p := &prober{ctx: t.Context(), e: expect{Host: "visitor.example.com", Address: s.https, Leaf: bundle.Leaf.Raw,
+			Effective: system.Effective{Groups: c.groups}}}
+		if problem := p.resumed([]tls.CurveID{tls.X25519}); problem != c.problem || resumed.Load()-before != 1 {
+			t.Errorf("two connections with one session cache and %s: problem %q, %d resumed, want %q and 1", c.what, problem, resumed.Load()-before, c.problem)
+		}
 	}
 }
 
@@ -161,6 +205,9 @@ func TestVerifyComparesWhatIsServedWithThePolicy(t *testing.T) {
 	ecdsa := []uint16{tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384}
 	tls12 := system.Defaults().Web
 	tls12.TLS12, tls12.Suites = true, []string{"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"}
+	// The RSA suite cannot be used with the ECDSA certificate served here.
+	both := system.Defaults().Web
+	both.TLS12, both.Suites = true, []string{"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"}
 	off := system.Defaults().Web
 	off.HTTP = system.HTTPOff
 	h3 := system.Defaults().Web
@@ -190,12 +237,25 @@ func TestVerifyComparesWhatIsServedWithThePolicy(t *testing.T) {
 		{"TLS 1.2 with a suite left out", tls12,
 			server{tls: &tls.Config{MinVersion: tls.VersionTLS12, CurvePreferences: defaults, CipherSuites: ecdsa}}, nil,
 			"offers only TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 connected"},
+		{"TLS 1.2 with a chosen suite that does not fit the certificate's key", both,
+			server{tls: &tls.Config{MinVersion: tls.VersionTLS12, CurvePreferences: defaults, CipherSuites: ecdsa[:1]}}, nil, ""},
 		{"port 80 off and closed", off,
 			server{tls: &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: defaults}, noPlain: true}, nil, ""},
 		{"port 80 off but open", off,
 			server{tls: &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: defaults}}, nil, "Port 80 accepts connections"},
 		{"port 80 on but closed", system.Defaults().Web,
 			server{tls: &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: defaults}, noPlain: true}, nil, "Port 80 does not accept"},
+		{"port 80 redirecting with 308", system.Defaults().Web,
+			server{tls: &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: defaults}, answer: redirects(http.StatusPermanentRedirect, "")}, nil, ""},
+		{"port 80 redirecting for now only", system.Defaults().Web,
+			server{tls: &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: defaults}, answer: redirects(http.StatusFound, "")}, nil,
+			"Port 80 does not redirect to HTTPS."},
+		{"port 80 redirecting to another host", system.Defaults().Web,
+			server{tls: &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: defaults},
+				answer: redirects(http.StatusMovedPermanently, "https://other.example.com")}, nil, "Port 80 does not redirect to HTTPS."},
+		{"port 80 answering no HTTP", system.Defaults().Web,
+			server{tls: &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: defaults}, answer: hangsUp}, nil,
+			"Port 80 does not redirect to HTTPS."},
 		{"HTTP/3 on and advertised", h3,
 			server{tls: &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: defaults}, h3: true}, nil, ""},
 		{"HTTP/3 on but not advertised", h3,
