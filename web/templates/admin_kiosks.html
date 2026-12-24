@@ -15,11 +15,11 @@
 <form method="post" action="/admin/kiosks" class="filters">
   <label>Site
     <select name="site" required>
-      {{range .Sites}}<option value="{{.Code}}">{{.Label}}</option>
+      {{range .Sites}}<option value="{{.Code}}"{{if eq .Code $.Site}} selected{{end}}>{{.Label}}</option>
       {{end}}
     </select>
   </label>
-  <label class="grow">Label <input name="label" required maxlength="50" placeholder="Front lobby"></label>
+  <label class="grow">Label <input name="label" value="{{.Label}}" required maxlength="50" placeholder="Front lobby" autocomplete="off"></label>
   <button class="primary">{{icon "kiosk"}}<span>Generate enrollment code</span></button>
 </form>
 {{else}}

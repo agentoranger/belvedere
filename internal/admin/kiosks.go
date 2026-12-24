@@ -23,7 +23,9 @@ type kioskRow struct {
 
 type kiosksPage struct {
 	Sites []Site
-	Rows  []kioskRow
+	// Site and Label are the form as it was sent, after a rejection.
+	Site, Label string
+	Rows        []kioskRow
 	// Code is a just-registered tablet's one-time code, shown in this
 	// response only, because only its hash is stored.
 	Code      string
@@ -75,12 +77,13 @@ const maxLabel = 50
 func (h *Handler) createKiosk(w http.ResponseWriter, r *http.Request, user store.User) {
 	site, known := h.site(r.PostFormValue("site"))
 	name, ok := visit.Line(r.PostFormValue("label"))
+	typed := func(p *kiosksPage) { p.Site, p.Label = r.PostFormValue("site"), r.PostFormValue("label") }
 	switch {
 	case !known:
-		h.showKiosks(w, r, user, http.StatusBadRequest, "Select a site.", nil)
+		h.showKiosks(w, r, user, http.StatusBadRequest, "Select a site.", typed)
 		return
 	case !ok || name == "" || utf8.RuneCountInString(name) > maxLabel:
-		h.showKiosks(w, r, user, http.StatusBadRequest, lengthRule("Label", maxLabel), nil)
+		h.showKiosks(w, r, user, http.StatusBadRequest, lengthRule("Label", maxLabel), typed)
 		return
 	}
 	k, code, err := h.store.CreateKiosk(r.Context(), site.Code, name, h.now())
