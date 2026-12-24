@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
+	"time"
 
 	"github.com/agentoranger/belvedere/internal/visit"
 )
@@ -38,30 +40,38 @@ func scanEvent(row scanner) (visit.Event, error) {
 // passes the hash; but the queries compare stored text, so such a row would
 // move a visit to another day or count as a change to a visit.
 func readEvent(row scanner) (ev visit.Event, odd string, err error) {
-	var (
-		visitID, site, digest, head sql.NullString
-		kioskID, ndaVersion         sql.NullInt64
-		kind, at                    string
-	)
-	if err := row.Scan(&ev.Seq, &visitID, &kind, &site, &kioskID, &at, &ndaVersion,
-		&digest, &head, &ev.PrevHash, &ev.RowHash); err != nil {
+	return new(eventRow).read(row)
+}
+
+// eventRow holds what Scan fills for one row of the event table. A walk of
+// the whole log reads every row through one: destinations made per row
+// would each be allocated.
+type eventRow struct {
+	seq                         int64
+	visitID, site, digest, head sql.NullString
+	kioskID, ndaVersion         sql.NullInt64
+	kind, at, prev, hash        string
+	into                        []any
+}
+
+func (c *eventRow) read(row scanner) (ev visit.Event, odd string, err error) {
+	if c.into == nil {
+		c.into = []any{&c.seq, &c.visitID, &c.kind, &c.site, &c.kioskID, &c.at, &c.ndaVersion, &c.digest, &c.head, &c.prev, &c.hash}
+	}
+	if err := row.Scan(c.into...); err != nil {
 		return visit.Event{}, "", err
 	}
-	ev.VisitID = visitID.String
-	ev.Type = visit.EventType(kind)
-	ev.Site = site.String
-	ev.KioskID = kioskID.Int64
-	ev.NDAVersion = ndaVersion.Int64
-	ev.DetailDigest = digest.String
-	ev.ReplacedHead = head.String
-	if ev.At, err = parseTime(at); err != nil {
+	ev = visit.Event{Seq: c.seq, VisitID: c.visitID.String, Type: visit.EventType(c.kind), Site: c.site.String, KioskID: c.kioskID.Int64,
+		NDAVersion: c.ndaVersion.Int64, DetailDigest: c.digest.String, ReplacedHead: c.head.String, PrevHash: c.prev, RowHash: c.hash}
+	if ev.At, err = parseTime(c.at); err != nil {
 		return visit.Event{}, "", fmt.Errorf("event %d: %w", ev.Seq, err)
 	}
 	empty := func(text sql.NullString) bool { return text.Valid && text.String == "" }
 	zero := func(number sql.NullInt64) bool { return number.Valid && number.Int64 == 0 }
-	if at != formatTime(ev.At) {
+	var written [len(time.RFC3339)]byte
+	if c.at != string(visit.AppendTime(written[:0], ev.At)) {
 		odd = "the time is not in the form it was written in"
-	} else if empty(visitID) || empty(site) || empty(digest) || empty(head) || zero(kioskID) || zero(ndaVersion) {
+	} else if empty(c.visitID) || empty(c.site) || empty(c.digest) || empty(c.head) || zero(c.kioskID) || zero(c.ndaVersion) {
 		odd = "an empty text or a zero is stored where no value was written"
 	}
 	return ev, odd, nil
@@ -233,8 +243,9 @@ func walk(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 		return report, err
 	}
 	defer rows.Close()
+	var row eventRow
 	for rows.Next() {
-		ev, odd, err := readEvent(rows)
+		ev, odd, err := row.read(rows)
 		if err != nil {
 			return report, err
 		}
@@ -282,17 +293,20 @@ func walk(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 		return report, err
 	}
 	defer details.Close()
-	present := map[string]bool{}
+	var detail detailRow
 	for details.Next() {
-		d, exact, err := scanDetail(details)
+		d, exact, err := detail.read(details)
 		if err != nil {
 			return report, err
 		}
-		present[d.VisitID] = true
 		if !exact {
 			report.problem("Visit %s: guest details are not stored in the form they were written in", d.VisitID)
 		}
-		switch digest, ok := digests[d.VisitID]; {
+		// A visit has one row of details, so its digest is looked up once:
+		// what stays in digests is a check-in without details.
+		digest, ok := digests[d.VisitID]
+		delete(digests, d.VisitID)
+		switch {
 		case !ok:
 			report.problem("Visit %s: guest details present without a check-in event", d.VisitID)
 		case digest != visit.DetailDigest(d):
@@ -304,10 +318,15 @@ func walk(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 	if err := details.Err(); err != nil {
 		return report, err
 	}
-	for _, id := range slices.Sorted(maps.Keys(digests)) {
-		if !present[id] && !purged[id] {
-			report.problem("Visit %s: guest details missing without a purge event", id)
+	var missing []string
+	for id := range digests {
+		if !purged[id] {
+			missing = append(missing, id)
 		}
+	}
+	slices.Sort(missing)
+	for _, id := range missing {
+		report.problem("Visit %s: guest details missing without a purge event", id)
 	}
 
 	// A record with no publish event predates them; RecordNDAs adds them at
@@ -332,24 +351,35 @@ func walk(ctx context.Context, db *sql.DB, recorded *Head) (Report, error) {
 	return report, nil
 }
 
-// scanDetail reads a detail row for Verify. exact reports the form CheckIn
-// writes (lowercase hex salt, NULL for no email), which the digest does not
+// A detail row is read for Verify. exact reports the form CheckIn writes
+// (lowercase hex salt, NULL for no email), which the digest does not
 // distinguish.
-func scanDetail(row scanner) (d visit.Detail, exact bool, err error) {
-	var (
-		salt  string
-		email sql.NullString
-		us    int64
-	)
-	if err := row.Scan(&d.VisitID, &salt, &d.Name, &d.Company, &email, &d.Host, &d.Purpose, &us); err != nil {
+//
+// detailRow holds what Scan fills, for every row of a walk like eventRow.
+type detailRow struct {
+	d     visit.Detail
+	salt  string
+	email sql.NullString
+	us    int64
+	into  []any
+}
+
+func (c *detailRow) read(row scanner) (d visit.Detail, exact bool, err error) {
+	if c.into == nil {
+		c.into = []any{&c.d.VisitID, &c.salt, &c.d.Name, &c.d.Company, &c.email, &c.d.Host, &c.d.Purpose, &c.us}
+	}
+	if err := row.Scan(c.into...); err != nil {
 		return visit.Detail{}, false, err
 	}
-	if d.Salt, err = hex.DecodeString(salt); err != nil {
+	d = c.d
+	if d.Salt, err = hex.DecodeString(c.salt); err != nil {
 		return visit.Detail{}, false, fmt.Errorf("visit %s: salt: %w", d.VisitID, err)
 	}
-	d.Email = email.String
-	d.USPerson = us == 1
-	return d, salt == hex.EncodeToString(d.Salt) && (!email.Valid || email.String != ""), nil
+	d.Email = c.email.String
+	d.USPerson = c.us == 1
+	// The salt decoded, so it is hex: only its capitals differ from what
+	// CheckIn writes.
+	return d, !strings.ContainsAny(c.salt, "ABCDEF") && (!c.email.Valid || c.email.String != ""), nil
 }
 
 // collect reads every row of a query through scan. It takes the query's
