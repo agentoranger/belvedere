@@ -412,8 +412,8 @@ func TestAccountPageRateLimitsPasswordChecks(t *testing.T) {
 			t.Fatalf("password change %d with a wrong current password: status %d, want 400 with \"The current password is incorrect\"; body %s", i+1, code, body)
 		}
 	}
-	if code, body := change("password", chosen); code != http.StatusBadRequest || !strings.Contains(body, "Too many attempts. Try again in 10 minutes.") {
-		t.Fatalf("sixth password check, with the right current password: status %d, want 400 with \"Too many attempts. Try again in 10 minutes.\"; body %s", code, body)
+	if code, body := change("password", chosen); code != http.StatusTooManyRequests || !strings.Contains(body, "Too many attempts. Try again in 10 minutes.") {
+		t.Fatalf("sixth password check, with the right current password: status %d, want 429 with \"Too many attempts. Try again in 10 minutes.\"; body %s", code, body)
 	}
 	f.now = f.now.Add(10 * time.Minute)
 	if code, body := change("password", chosen); code != http.StatusOK || !strings.Contains(body, "Successfully changed the password") {

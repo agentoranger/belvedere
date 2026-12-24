@@ -90,6 +90,10 @@ func (h *Handler) account(w http.ResponseWriter, r *http.Request, user store.Use
 	reloaded(h, w, r, user, http.StatusOK, page, err, "", nil)
 }
 
+// directoryAway is the problem of a directory that did not answer, which is
+// no fault of the form.
+const directoryAway = "Active Directory is unavailable. Try again later."
+
 // confirm checks that the person submitting a form is the account's owner,
 // not someone at a session left open: a local account's password, or a
 // directory account's name and password, which must be this account's. It
@@ -108,7 +112,7 @@ func (h *Handler) confirm(r *http.Request, user store.User) (string, error) {
 	switch {
 	case errors.Is(err, auth.ErrUnavailable):
 		web.Note(r.Context(), slog.String("error", err.Error()))
-		return "Active Directory is unavailable. Try again later.", nil
+		return directoryAway, nil
 	case errors.Is(err, auth.ErrOff), errors.Is(err, auth.ErrRefused), errors.Is(err, auth.ErrNoRole):
 		return "Incorrect username or password.", nil
 	case err != nil:
@@ -198,15 +202,23 @@ func (h *Handler) changeAccount(w http.ResponseWriter, r *http.Request, user sto
 	if problem == "" {
 		h.raiseDefaultPassword(r)
 	}
-	// Show the account as changed, with the same sign-in method.
+	// Show the account as changed, with the session's sign-in method and
+	// role: the row holds the role a directory gave last, which another
+	// directory's session of the same person may have set.
 	account, err := h.store.User(ctx, user.ID)
 	if err != nil {
 		h.fail(w, r, user, err)
 		return
 	}
-	account.Via = user.Via
+	account.Via, account.Role = user.Via, user.Role
 	code, said := http.StatusOK, done
-	if problem != "" {
+	switch problem {
+	case "":
+	case tooManyAttempts:
+		code, said = http.StatusTooManyRequests, problem
+	case directoryAway:
+		code, said = http.StatusServiceUnavailable, problem
+	default:
 		code, said = http.StatusBadRequest, problem
 	}
 	page, err := h.accountData(account, key)

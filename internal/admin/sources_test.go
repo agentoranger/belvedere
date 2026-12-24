@@ -1673,6 +1673,23 @@ func TestUserInBothDirectoriesHasOneRow(t *testing.T) {
 			t.Errorf("rows of %s after the sync: %+v, want one row with both identities", name, rows)
 		}
 	}
+
+	// A session keeps the role its own directory gave. Hal's password
+	// session is a Host's also after Entra ID made him an Administrator, and
+	// the account page answers a form as it answers a visit.
+	sent := f.post("hal", dirPass, "")
+	if sent.Code != http.StatusSeeOther || cookie(sent, "__Host-admin") == nil {
+		t.Fatalf("Hal's sign-in with the directory's password: status %d, want 303 and a session", sent.Code)
+	}
+	host := map[string]string{"__Host-admin": cookie(sent, "__Host-admin").Value}
+	f.plays("hal@lab.test", "Hal Host", adminGroup)
+	f.signIn()
+	for _, method := range []string{"GET", "POST"} {
+		w := f.request(method, "/admin/account", host, url.Values{"action": {"factor-off"}})
+		if strings.Contains(w.Body.String(), `href="/admin/users"`) || !strings.Contains(w.Body.String(), `href="/admin/visits"`) {
+			t.Errorf("%s /admin/account with Hal's Host session, while Entra ID lists him as an Administrator: status %d, body %s; want the Host's navigation", method, w.Code, w.Body)
+		}
+	}
 }
 
 // Both directories sync together: a person in both is one account, a site's
