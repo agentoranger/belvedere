@@ -36,7 +36,7 @@
       <input name="company" maxlength="100" inputmode="text" autocapitalize="words" enterkeyhint="next" autocomplete="off" spellcheck="false">
     </label>
     <label><span>Email <small>optional</small></span>
-      <input name="email" type="email" maxlength="254" inputmode="email" autocapitalize="none" enterkeyhint="next" autocomplete="off" spellcheck="false">
+      <input name="email" type="email" pattern=".+@.+\..+" title="An address such as name@example.com" maxlength="254" inputmode="email" autocapitalize="none" enterkeyhint="next" autocomplete="off" spellcheck="false">
     </label>
     <label>Who are you visiting?
       <input name="host" list="hosts" required maxlength="100" inputmode="text" autocapitalize="words" enterkeyhint="next" autocomplete="off" spellcheck="false">

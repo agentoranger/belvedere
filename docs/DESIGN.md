@@ -138,7 +138,7 @@ Supported browsers are those still updated by their vendor: on the tablet, Chrom
 The kiosk page is one HTML document holding all six screens. A typed check-in moves through four of them with no network request between them and sends the whole visit in one request at the end. A check-in should take under 60 seconds, not counting the time spent reading the NDA.
 
 1. **Welcome.** Check in and Check out, under the organization's logo and welcome message. Every screen shows the chosen background.
-2. **About you.** Full name, company (optional), email (optional), who you are visiting, purpose of visit, and US person status. An expected guest taps I am expected instead of typing.
+2. **About you.** Full name, company (optional), email (optional), who you are visiting, purpose of visit, and US person status. The form refuses an email address the server would, so the rejection does not come after the agreement. An expected guest taps I am expected instead of typing.
 3. **Agreement.** The current NDA text under its heading, the guest's name and company, and one I agree button, enabled once the end of the text, the space under its last line, has been displayed; until then a line beside the name says to scroll to the end.
 4. **Done.** A thank-you that names the host. Returns to Welcome after 10 seconds.
 

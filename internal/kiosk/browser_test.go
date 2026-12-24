@@ -174,10 +174,14 @@ func visitScene(t *testing.T) {
 	if err := b.Call("Emulation.clearDeviceMetricsOverride", nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	// An empty form cannot be submitted.
+	// An empty form cannot be submitted, and neither can an address the
+	// server would reject after the guest read the agreement.
 	b.Do(`document.querySelector('#about form').requestSubmit()`)
 	time.Sleep(200 * time.Millisecond)
 	b.screen("about")
+	if valid := b.Do(`['jane@acme', 'jane@acme.example', ''].map((typed) => { const field = document.querySelector('#about form').elements.email; field.value = typed; return field.checkValidity(); }).join(' ')`); valid != "false true true" {
+		t.Errorf("the email field takes jane@acme, jane@acme.example and no address as %v, want false true true", valid)
+	}
 	b.fill("Jane Doe", "Acme", "Sam Host", "Meeting")
 	b.screen("agreement")
 	if who := b.Text("#who"); who != "Jane Doe, Acme" {
