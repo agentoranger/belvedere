@@ -30,9 +30,11 @@ type Faults struct {
 	watch  func(query string, args []driver.NamedValue)
 }
 
-// count is the number of statements that contained a fragment.
+// count is the number of statements that contained a fragment: those that
+// ran or, for compiled, those the store had compiled.
 type count struct {
 	fragment string
+	compiled bool
 	seen     int
 }
 
@@ -88,9 +90,19 @@ func (f *Faults) After(fragment string, then func()) {
 // that an operation leaves out a lookup it does not need, which no result
 // shows.
 func (f *Faults) Count(fragment string) func() int {
+	return f.count(&count{fragment: fragment})
+}
+
+// Compiled returns a function that reports how many statements whose text
+// contains fragment the store has had compiled since Compiled was called. It
+// shows that a loop compiles its statement once, which no result shows.
+func (f *Faults) Compiled(fragment string) func() int {
+	return f.count(&count{fragment: fragment, compiled: true})
+}
+
+func (f *Faults) count(c *count) func() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	c := &count{fragment: fragment}
 	f.counts = append(f.counts, c)
 	return func() int {
 		f.mu.Lock()
@@ -136,11 +148,7 @@ func (f *Faults) take(query string, args []driver.NamedValue, queried bool) *pla
 	if f.watch != nil {
 		f.watch(query, args)
 	}
-	for _, c := range f.counts {
-		if strings.Contains(query, c.fragment) {
-			c.seen++
-		}
-	}
+	f.note(query, false)
 	for i, p := range f.plans {
 		if !strings.Contains(query, p.fragment) || !p.acts(queried) {
 			continue
@@ -153,6 +161,20 @@ func (f *Faults) take(query string, args []driver.NamedValue, queried bool) *pla
 		return p
 	}
 	return nil
+}
+
+// note counts a statement that ran or was compiled. The caller holds the
+// lock, except for a compiled one.
+func (f *Faults) note(query string, compiled bool) {
+	if compiled {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+	}
+	for _, c := range f.counts {
+		if c.compiled == compiled && strings.Contains(query, c.fragment) {
+			c.seen++
+		}
+	}
 }
 
 // drivers numbers the drivers of a test binary: database/sql keeps every
@@ -230,31 +252,77 @@ type conn interface {
 }
 
 // faulty is a connection that passes everything on, except a statement
-// that meets a fault. The store prepares no statement, so the two methods
-// below see every statement it runs.
+// that meets a fault. A statement meets the faults each time it runs,
+// whether the store compiled it beforehand or not.
 type faulty struct {
 	conn
 	faults *Faults
 }
 
 func (c faulty) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
-	p := c.faults.take(query, args, false)
+	return c.faults.exec(query, args, func() (driver.Result, error) { return c.conn.ExecContext(ctx, query, args) })
+}
+
+func (c faulty) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	return c.faults.query(query, args, func() (driver.Rows, error) { return c.conn.QueryContext(ctx, query, args) })
+}
+
+func (c faulty) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
+	s, err := c.conn.PrepareContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	whole, ok := s.(statement)
+	if !ok {
+		s.Close()
+		return nil, errors.New("storetest: a statement of the SQLite driver lacks a method that the wrapper passes on")
+	}
+	c.faults.note(query, true)
+	return compiled{whole, c.faults, query}, nil
+}
+
+// statement is every optional interface that a compiled statement of the
+// SQLite driver implements and database/sql calls.
+type statement interface {
+	driver.Stmt
+	driver.StmtExecContext
+	driver.StmtQueryContext
+}
+
+// compiled is a statement compiled beforehand, with the text it was
+// compiled from.
+type compiled struct {
+	statement
+	faults *Faults
+	query  string
+}
+
+func (s compiled) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
+	return s.faults.exec(s.query, args, func() (driver.Result, error) { return s.statement.ExecContext(ctx, args) })
+}
+
+func (s compiled) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
+	return s.faults.query(s.query, args, func() (driver.Rows, error) { return s.statement.QueryContext(ctx, args) })
+}
+
+func (f *Faults) exec(query string, args []driver.NamedValue, run func() (driver.Result, error)) (driver.Result, error) {
+	p := f.take(query, args, false)
 	if p != nil && p.where == atStatement {
 		return nil, p.err
 	}
-	result, err := c.conn.ExecContext(ctx, query, args)
+	result, err := run()
 	if p != nil && p.where == atCount && err == nil {
 		result = uncounted{result, p.err}
 	}
 	return result, err
 }
 
-func (c faulty) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	p := c.faults.take(query, args, true)
+func (f *Faults) query(query string, args []driver.NamedValue, run func() (driver.Rows, error)) (driver.Rows, error) {
+	p := f.take(query, args, true)
 	if p != nil && p.where == atStatement {
 		return nil, p.err
 	}
-	rows, err := c.conn.QueryContext(ctx, query, args)
+	rows, err := run()
 	if p != nil && p.where == atRows && err == nil {
 		rows = spoiled{rows}
 	}
