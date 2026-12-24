@@ -139,7 +139,7 @@ The kiosk page is one HTML document holding all six screens. A typed check-in mo
 
 1. **Welcome.** Check in and Check out, under the organization's logo and welcome message. Every screen shows the chosen background.
 2. **About you.** Full name, company (optional), email (optional), who you are visiting, purpose of visit, and US person status. An expected guest taps I am expected instead of typing.
-3. **Agreement.** The current NDA text under its heading, the guest's name and company, and one I agree button, enabled once the end of the text has been displayed.
+3. **Agreement.** The current NDA text under its heading, the guest's name and company, and one I agree button, enabled once the end of the text, the space under its last line, has been displayed; until then a line beside the name says to scroll to the end.
 4. **Done.** A thank-you that names the host. Returns to Welcome after 10 seconds.
 
 Kiosk behavior (**must**):

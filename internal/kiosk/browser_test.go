@@ -280,8 +280,20 @@ func agreementScene(t *testing.T) {
 	if seen := b.Do(`new Promise((seen) => new IntersectionObserver((entries) => seen(entries[0].isIntersecting), { root: document.querySelector('#nda') }).observe(document.querySelector('#nda-end')))`); seen != false || b.Do(`document.querySelector('#agree').disabled`) != true {
 		t.Fatalf("before the guest scrolled to the end of the NDA text, the end is on screen (%v) or the I agree button is enabled", seen)
 	}
-	b.Do(`document.querySelector('#nda').scrollTo(0, 1e6)`)
-	b.Wait("the I agree button to be enabled after scrolling to the end of the NDA text", `!document.querySelector('#agree').disabled`, 3*time.Second)
+	hint := `getComputedStyle(document.querySelector('#agree-hint')).visibility`
+	if shown := b.Do(hint); shown != "visible" {
+		t.Errorf("while I agree is disabled, the hint that says why has the visibility %v, want visible", shown)
+	}
+	// The last line in view is the end: the smallest scroll that shows it.
+	b.Do(`(() => {
+		const text = document.querySelector('#nda');
+		const last = [...text.querySelectorAll('p')].at(-1).getBoundingClientRect();
+		text.scrollTop += last.bottom - (text.getBoundingClientRect().top + text.clientTop + text.clientHeight) + 2;
+	})()`)
+	b.Wait("the I agree button to be enabled once the last line of the NDA text is in view", `!document.querySelector('#agree').disabled`, 3*time.Second)
+	if shown := b.Do(hint); shown != "hidden" {
+		t.Errorf("with I agree enabled, the hint has the visibility %v, want hidden", shown)
+	}
 
 	// Replaced while the guest reads: the check-in is rejected and the new
 	// text loads, the guest stays on the agreement, nothing typed is lost.

@@ -355,7 +355,7 @@ legend {
   flex: 1 1 auto;
   min-block-size: 8rem;
   overflow-y: auto;
-  padding: 1rem 1.25rem;
+  padding: 1rem 1.25rem 0;
   border: 2px solid var(--edge);
   border-radius: var(--radius);
   background: var(--surface);
@@ -363,18 +363,35 @@ legend {
 
   & p {
     white-space: pre-line;
-    margin-block-end: 0.75em;
   }
 
-  /* I agree is enabled once this marker has been on screen. */
+  & p + p {
+    margin-block-start: 0.75em;
+  }
+
+  /* I agree is enabled once this marker has been on screen. It is the
+     space under the last line, so it shows as soon as that line does. */
   & #nda-end {
     display: block;
-    block-size: 1px;
+    block-size: 1rem;
   }
 }
 
-.who strong {
-  color: var(--ink);
+/* The guest's name, and beside it why I agree is still dimmed. The hint
+   keeps its place when it goes, so the text above does not move. */
+.who {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1rem;
+  justify-content: space-between;
+
+  & strong {
+    color: var(--ink);
+  }
+
+  #agreement:has(#agree:enabled) & #agree-hint {
+    visibility: hidden;
+  }
 }
 
 .names {
