@@ -1092,6 +1092,17 @@ func TestSMTPTemporaryReplyAsksToWait(t *testing.T) {
 		}
 		asked("greeting "+tt.greeting, failed, tt.wait)
 	}
+
+	// A server that offers STARTTLS and then refuses it is quoted the same
+	// way, and its 4xx asks to wait.
+	if err := f.mail.Save(f.mute(StartTLS, "220 mail.example.test ESMTP", "250-mail.example.test\r\n250 STARTTLS", "454 4.7.0 TLS not available"), ""); err != nil {
+		t.Fatal(err)
+	}
+	failed := failure(t, f.mail.Send(t.Context(), "sam@example.com", arrived))
+	if words := "the SMTP server refused STARTTLS. Server response: 454 4.7.0 TLS not available"; failed.Recipient || failed.Words != words {
+		t.Errorf("STARTTLS refused with 454: failure %+v; want Recipient false and %q in Words", failed, words)
+	}
+	asked("STARTTLS refused with 454", failed, true)
 }
 
 // The cut falls between two characters.

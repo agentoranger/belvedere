@@ -158,6 +158,11 @@ func (s *Service) session(ctx context.Context, conn net.Conn, secure *tls.Config
 			return &Failure{Words: "the SMTP server does not support STARTTLS."}
 		}
 		if err := client.StartTLS(secure); err != nil {
+			if _, replied := errors.AsType[*textproto.Error](err); replied {
+				// A reply other than 220, such as 454 while the server
+				// cannot encrypt, is the server's word and no certificate.
+				return answered("the SMTP server refused STARTTLS.", err)
+			}
 			return untrusted(err)
 		}
 	}
