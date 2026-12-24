@@ -360,7 +360,7 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 	// The file names the request that announces it, in a line that a reader
 	// of PEM skips.
 	offer, _ := os.ReadFile(filepath.Join(folder, "data", Folder, Offered))
-	if read, _, err := certs.Handed(offer, now); Announced(offer) != 1 || err != nil || !read.Leaf.Equal(bundle.Leaf) {
+	if read, err := certs.Handed(offer, now); Announced(offer) != 1 || err != nil || !read.Leaf.Equal(bundle.Leaf) {
 		t.Errorf("the offered certificate's file names request %d and is read with error %v; want request 1 and the offered certificate", Announced(offer), err)
 	}
 	for text, want := range map[string]int64{

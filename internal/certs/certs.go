@@ -112,15 +112,18 @@ func gather(files [][]byte, password string) (found, error) {
 // per-minute run (internal/apply). It refuses PKCS #12, whose iteration
 // count sets the decryption cost: only an Administrator's upload may set
 // that, never a file that root reads.
-func Handed(file []byte, now time.Time) (*Bundle, []string, error) {
+func Handed(file []byte, now time.Time) (*Bundle, error) {
 	var all found
 	if err := all.readPEM(file, ""); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if len(all.certs) == 0 || len(all.keys) == 0 || len(all.certs) > maxCerts {
-		return nil, nil, web.Problem("Expected one certificate with its private key.")
+		return nil, web.Problem("Expected one certificate with its private key.")
 	}
-	return assemble(all, now)
+	// An import's notes are for the Administrator who uploads; root has
+	// nobody to show them to.
+	bundle, _, err := assemble(all, now)
+	return bundle, err
 }
 
 // Pair reads a certificate that a CA issued for a key this installation

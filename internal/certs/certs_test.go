@@ -585,7 +585,7 @@ func TestHandedAcceptsOnlyPEM(t *testing.T) {
 	t.Parallel()
 	p := newPKI(t)
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8(t, p.key)})
-	bundle, _, err := Handed(append(certPEM(p.leaf), keyPEM...), now)
+	bundle, err := Handed(append(certPEM(p.leaf), keyPEM...), now)
 	if err != nil || !bundle.Leaf.Equal(p.leaf) {
 		t.Fatalf("Handed on a certificate and its key in one PEM file: error %v; want no error and that certificate", err)
 	}
@@ -599,13 +599,13 @@ func TestHandedAcceptsOnlyPEM(t *testing.T) {
 		"a key without a certificate": keyPEM,
 		"an empty file":               nil,
 	} {
-		if _, _, err := Handed(file, now); err == nil {
+		if _, err := Handed(file, now); err == nil {
 			t.Errorf("Handed accepted %s, want an error", name)
 		}
 	}
 	// Half a pair is reported as that, not as a key that matches nothing.
 	for name, file := range map[string][]byte{"a certificate without a key": certPEM(p.leaf), "a key without a certificate": keyPEM} {
-		if _, _, err := Handed(file, now); problem(err) != "Expected one certificate with its private key." {
+		if _, err := Handed(file, now); problem(err) != "Expected one certificate with its private key." {
 			t.Errorf("Handed on %s: error %v, want the Problem \"Expected one certificate with its private key.\"", name, err)
 		}
 	}
@@ -669,10 +669,10 @@ func TestUploadLimits(t *testing.T) {
 	if _, _, err := Pair([][]byte{counted(maxCerts + 1)}, p.key, now); problem(err) != "The files contain 33 certificates. A certificate chain may have at most 32." {
 		t.Errorf("Pair on %d certificates, one more than allowed: error %v, want the Problem \"The files contain 33 certificates. A certificate chain may have at most 32.\"", maxCerts+1, err)
 	}
-	if bundle, _, err := Handed(append(counted(maxCerts), keyPEM...), now); err != nil || len(bundle.Chain) != 1 {
+	if bundle, err := Handed(append(counted(maxCerts), keyPEM...), now); err != nil || len(bundle.Chain) != 1 {
 		t.Errorf("Handed on %d certificates, the most allowed: error %v; want no error and a chain of 1", maxCerts, err)
 	}
-	if _, _, err := Handed(append(counted(maxCerts+1), keyPEM...), now); problem(err) != "Expected one certificate with its private key." {
+	if _, err := Handed(append(counted(maxCerts+1), keyPEM...), now); problem(err) != "Expected one certificate with its private key." {
 		t.Errorf("Handed on %d certificates, one more than allowed: error %v, want the Problem \"Expected one certificate with its private key.\"", maxCerts+1, err)
 	}
 }

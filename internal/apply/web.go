@@ -31,7 +31,7 @@ func taken(data *os.Root, offer []byte, unfit error, now time.Time) (*certs.Bund
 	_ = data.Remove(filepath.Join(system.Folder, system.Offered))
 	if unfit == nil {
 		var bundle *certs.Bundle
-		if bundle, _, unfit = certs.Handed(offer, now); unfit == nil {
+		if bundle, unfit = certs.Handed(offer, now); unfit == nil {
 			return bundle, ""
 		}
 	}

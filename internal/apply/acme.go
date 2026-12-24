@@ -637,7 +637,7 @@ func (st *state) install(ctx context.Context, p Paths, tools toolset, home *os.R
 // the type chosen, that it chains to a trusted root, and that nothing in
 // its chain is from a staging environment.
 func issued(certificate, key []byte, a system.ACME, c acmeConfig, now time.Time) (*certs.Bundle, string) {
-	bundle, _, err := certs.Handed(append(append(slices.Clip(certificate), '\n'), key...), now)
+	bundle, err := certs.Handed(append(append(slices.Clip(certificate), '\n'), key...), now)
 	if err != nil {
 		return nil, "The issued certificate is not valid: " + reason(err)
 	}
