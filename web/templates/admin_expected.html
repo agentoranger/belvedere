@@ -50,12 +50,12 @@
 <div class="scroll">
 <table>
   <thead>
-    <tr><th>Visit date</th><th>Site</th><th>Guest</th><th>Company</th><th>Email</th><th>Host</th><th>Purpose</th><th>U.S. person</th><th>Registered by</th><th>Actions</th></tr>
+    <tr><th>Visit date</th><th>Site</th><th>Guest</th><th>Host</th><th>Purpose</th><th>U.S. person</th><th>Actions</th></tr>
   </thead>
   <tbody>
     {{range .Rows}}
     <tr>
-      <td>{{.Date}}</td><td>{{.Site}}</td><td>{{.Name}}</td><td>{{.Company}}</td><td>{{.Email}}</td><td>{{.Host}}{{with .Person.Hint}}<small>{{.}}</small>{{end}}</td><td class="text">{{.Purpose}}</td><td>{{.Answer}}</td><td>{{.EnteredBy}}</td>
+      <td>{{.Date}}</td><td>{{.Site}}</td><td class="words">{{.Name}}{{if or .Company .Email}}<small class="facts">{{with .Company}}<span>{{.}}</span>{{end}}{{with .Email}}<span>{{.}}</span>{{end}}</small>{{end}}</td><td class="words">{{.Host}}<small class="facts">{{with .Person.Hint}}<span>{{.}}</span>{{end}}<span>Registered by {{.EnteredBy}}</span></small></td><td class="text">{{.Purpose}}</td><td>{{.Answer}}</td>
       <td><form method="post" action="/admin/expected/{{.ID}}/remove"><button class="danger" aria-label="Remove expected guest {{.Name}}">Remove</button></form></td>
     </tr>
     {{end}}

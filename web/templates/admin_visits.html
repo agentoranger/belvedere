@@ -28,7 +28,7 @@
     {{range .Rows}}
     <tr>
       {{if .Purged}}<td><a href="/admin/visits/{{.ID}}">Details purged</a></td><td></td><td></td><td>{{.Site}}</td><td></td>
-      {{else}}<td><a href="/admin/visits/{{.ID}}">{{.Name}}</a></td><td>{{.Company}}</td><td>{{.USPerson}}</td><td>{{.Site}}</td><td>{{.Host}}</td>{{end}}
+      {{else}}<td class="words"><a href="/admin/visits/{{.ID}}">{{.Name}}</a></td><td class="words">{{.Company}}</td><td>{{.USPerson}}</td><td>{{.Site}}</td><td class="words">{{.Host}}</td>{{end}}
       <td>{{.When}}</td>
       <td>{{.Ended}}</td>
       <td>{{if .Here}}<span class="tag">{{.State}}</span>{{else}}{{.State}}{{end}}</td>

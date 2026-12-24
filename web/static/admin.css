@@ -38,11 +38,14 @@ html {
   font: 93.75%/1.5 system-ui, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
 }
 
+/* A word longer than its line, such as an address a guest typed, breaks
+   inside its box. */
 body {
   margin: 0;
   min-block-size: 100dvh;
   color: var(--ink);
   background: var(--page);
+  overflow-wrap: break-word;
 }
 
 h1,
@@ -1044,7 +1047,7 @@ table {
   border-collapse: collapse;
 }
 
-/* A table row is one line; only a column of class text may wrap. */
+/* A table row is one line; only a column of class text or words may wrap. */
 th,
 td {
   padding: .6rem .7rem;
@@ -1062,9 +1065,25 @@ th {
   text-transform: uppercase;
 }
 
+td.text,
+td.words {
+  white-space: normal;
+}
+
 td.text {
   min-inline-size: 12rem;
-  white-space: normal;
+}
+
+/* A name, which a guest or a directory wrote: it wraps between its words
+   before the table scrolls. A detail under it, such as an address, breaks
+   where it must. */
+td.words {
+  min-inline-size: 7rem;
+
+  & .facts span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 
 /* A hash or fingerprint, with its Copy button beside it. */
@@ -1196,6 +1215,7 @@ td:has(.pick, .opens) {
   anchor-name: --pick;
   justify-content: space-between;
   min-inline-size: 7.5rem;
+  max-inline-size: 16rem;
   border-color: var(--edge);
   background: var(--field);
   font-weight: var(--weight-normal);
@@ -1210,6 +1230,12 @@ td:has(.pick, .opens) {
   /* A field: hover leaves its border as it is. */
   &:hover {
     border-color: var(--edge);
+  }
+
+  /* A long list of sites is cut; the button's name has all of it. */
+  & span {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   &:has(+ .menu input:checked:not([checked]), + .menu input[checked]:not(:checked)) {

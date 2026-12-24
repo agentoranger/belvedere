@@ -24,7 +24,9 @@ import (
 	"github.com/agentoranger/belvedere/internal/browsertest"
 	"github.com/agentoranger/belvedere/internal/certs"
 	"github.com/agentoranger/belvedere/internal/store"
+	"github.com/agentoranger/belvedere/internal/storetest"
 	"github.com/agentoranger/belvedere/internal/system"
+	"github.com/agentoranger/belvedere/internal/visit"
 )
 
 // The page's timers are shortened, but still leave time to act while the
@@ -381,16 +383,25 @@ func TestButtonsSideBySideHaveOneGapInABrowser(t *testing.T) {
 	}
 }
 
-// The staff pages at 1366 by 768, the size DESIGN names. No field cuts its
-// value, placeholder or longest option; a one-line explanation is one line;
-// Copy stands beside its value; side-by-side fields share a line with their
-// labels; Sign out is in the window; a focused field is not behind the Save
-// bar. Five seconds per page is enough in parallel.
+// The staff pages at 1366 by 768, the size DESIGN names. No page and no table
+// scrolls sideways, and nothing reaches out of its card, also not an address
+// without a place to break; the list of pages shows the current page's
+// entry. No field cuts its value, placeholder or longest option; a one-line
+// explanation is one line; Copy stands beside its value; side-by-side fields
+// share a line with their labels; Sign out is in the window; a focused field
+// is not behind the Save bar. Five seconds per page is enough in parallel.
 func TestStaffPagesFitTheirWindowInABrowser(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
 	f.local("jo.host", store.RoleHost, "NYC")
 	f.checkIn(1, "Ada Guest", "Example Works", f.now.Add(-time.Hour))
+	// A visit whose address and purpose have no place to break, and two
+	// expected guests.
+	unbroken := visit.Detail{VisitID: storetest.VisitID(2), Name: "Grace Brewster Hopper", Company: "Example Works", Email: strings.Repeat("averylongmailboxname", 4) + "@subdomain.example.org",
+		Host: "Sam Host", Purpose: strings.Repeat("unbroken", 20), USPerson: true}
+	if _, err := f.store.CheckIn(t.Context(), f.kiosk, unbroken, f.nda.ID, "", true, f.now.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
 	// The Web Server page as on a kiosk with the stock Caddy: what it reads
 	// from Caddy, the longest FIPS reason, and a proof.
 	f.rootStatus(system.Status{At: f.now, Caddy: "v2.11.9", Web: system.WebState{
@@ -400,6 +411,13 @@ func TestStaffPagesFitTheirWindowInABrowser(t *testing.T) {
 			Fingerprint: strings.Repeat("C5", 32), Checks: 14},
 	}})
 	session := f.signIn()
+	for i, name := range []string{"Ada Lovelace", "Katherine Johnson"} {
+		form := guest("NYC", f.day(i), name)
+		form.Set("email", "guest@example.org")
+		if w := f.request("POST", "/admin/expected", session, form); w.Code != http.StatusOK {
+			t.Fatalf("registering the expected guest %s: status %d, want 200", name, w.Code)
+		}
+	}
 	server := httptest.NewTLSServer(f.handler)
 	t.Cleanup(server.Close)
 	b := browsertest.Start(t)
@@ -412,6 +430,22 @@ func TestStaffPagesFitTheirWindowInABrowser(t *testing.T) {
 		const found = [];
 		const say = (what, el) => found.push(what + ' ' + (el.name || el.textContent.trim().slice(0, 50)));
 		const shown = (el) => el.getClientRects().length > 0;
+		const wide = document.documentElement.scrollWidth;
+		if (wide > innerWidth) found.push('the page scrolls sideways, ' + wide + ' pixels wide');
+		for (const card of document.querySelectorAll('main :is(section, .card), .said > *')) {
+			const box = card.getBoundingClientRect();
+			const out = [...card.querySelectorAll('*')].find((el) => {
+				const inner = el.getBoundingClientRect();
+				return shown(el) && !el.closest('.scroll, pre, textarea') && (inner.right > box.right + 1 || inner.left < box.left - 1);
+			});
+			if (out) say('it reaches out of its card:', out);
+		}
+		for (const el of document.querySelectorAll('.scroll')) {
+			if (el.scrollWidth > el.clientWidth + 1) say('the table scrolls sideways in its card:', el.closest('section') ?? el);
+		}
+		const pages = document.querySelector('.side nav').getBoundingClientRect();
+		const here = document.querySelector('.side nav [aria-current]')?.getBoundingClientRect();
+		if (here && (here.top < pages.top - 1 || here.bottom > pages.bottom + 1)) found.push('the entry of the current page is outside the list of pages');
 		const pen = document.createElement('canvas').getContext('2d');
 		const needs = (el, text) => {
 			const style = getComputedStyle(el);
@@ -423,7 +457,9 @@ func TestStaffPagesFitTheirWindowInABrowser(t *testing.T) {
 			const texts = el.options ? [...el.options].map((option) => option.text) : [el.value || el.placeholder];
 			if (Math.max(...texts.map((text) => needs(el, text))) > el.clientWidth + 0.5) say('the field cuts what it holds:', el);
 		}
-		for (const el of document.querySelectorAll('main dd:not(:has(code)), main p.note')) {
+		// A visit's record lists what the guest typed, which wraps.
+		const record = location.pathname.startsWith('/admin/visits/');
+		for (const el of record ? [] : document.querySelectorAll('main dd:not(:has(code)), main p.note')) {
 			const line = parseFloat(getComputedStyle(el).lineHeight);
 			if (shown(el) && el.getBoundingClientRect().height > 1.6 * line) say('the explanation is longer than one line:', el);
 		}
@@ -448,7 +484,7 @@ func TestStaffPagesFitTheirWindowInABrowser(t *testing.T) {
 		}
 		return found.join('; ');
 	})()`
-	for _, page := range strings.Fields("home visits expected sites kiosks nda verify backup users sources m365 notifications auditing settings appearance web certificate updates database account") {
+	for _, page := range strings.Fields("home visits visits/" + unbroken.VisitID + " expected sites kiosks nda verify backup users sources m365 notifications auditing settings appearance web certificate updates database account") {
 		path := "/admin/" + strings.TrimSuffix(page, "home")
 		b.Open(server.URL + path)
 		b.Wait("the page "+path, `document.readyState === 'complete' && location.pathname === '`+path+`' && document.documentElement.classList.contains('scripted') && !!document.querySelector('main')`, 5*time.Second)

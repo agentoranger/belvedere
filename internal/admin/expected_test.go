@@ -54,7 +54,7 @@ func TestExpectedGuestEmailIsStoredAndValidated(t *testing.T) {
 	if w.Code != http.StatusOK || err != nil || len(list) != 1 || list[0].Email != "ada@example.org" {
 		t.Fatalf("registering a guest with an email address: status %d, expected guests %+v, error %v; want 200 and one guest with the email ada@example.org", w.Code, list, err)
 	}
-	if !strings.Contains(w.Body.String(), "<td>Analytical Engines</td><td>ada@example.org</td><td>Sam Host</td>") {
+	if !strings.Contains(w.Body.String(), `<td class="words">Ada Lovelace<small class="facts"><span>Analytical Engines</span><span>ada@example.org</span></small></td><td class="words">Sam Host<small class="facts"><span>Registered by The here</span></small></td>`) {
 		t.Errorf("the Expected Guests list does not show the guest's email address: %s", w.Body)
 	}
 	// An invalid address is rejected and kept in the form for correction.
@@ -376,7 +376,7 @@ func TestExpectedGuestHostMatchesSitePeople(t *testing.T) {
 	if code != http.StatusOK || e == nil || e.Host != "Alan Turing" || e.Person != alan {
 		t.Fatalf("entering a host as the datalist offers it, in another letter case: status %d, expected guest %+v; want 200 and the guest linked to Alan Turing (alan@example.com)", code, e)
 	}
-	if !strings.Contains(body, "<td>Alan Turing<small>alan@example.com</small></td>") {
+	if !strings.Contains(body, `<td class="words">Alan Turing<small class="facts"><span>alan@example.com</span><span>Registered by `) {
 		t.Errorf("the Expected Guests list does not show the linked person's name and address: %s", body)
 	}
 	// A name that only one person has.

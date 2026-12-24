@@ -161,8 +161,8 @@ func TestHomePageListDatesAndLimits(t *testing.T) {
 	page := expect(0)
 	counts(page, 0, map[string]int{"Guest Stale": 0, `<span class="tag">On site</span>`: 1, "<td>Checked out</td>": 1})
 	for row, pattern := range map[string]string{
-		"a visit of today shows its time of day":   `Guest Today</a></td><td>Sam Host</td>\s*<td>12:00 PM</td>\s*<td><span class="tag">On site</span></td>`,
-		"a visit of an earlier day shows its date": `Guest Gone</a></td><td>Sam Host</td>\s*<td>Dec 9, 2026</td>\s*<td>Checked out</td>`,
+		"a visit of today shows its time of day":   `Guest Today</a></td><td class="words">Sam Host</td>\s*<td>12:00 PM</td>\s*<td><span class="tag">On site</span></td>`,
+		"a visit of an earlier day shows its date": `Guest Gone</a></td><td class="words">Sam Host</td>\s*<td>Dec 9, 2026</td>\s*<td>Checked out</td>`,
 	} {
 		if !regexp.MustCompile(pattern).MatchString(page) {
 			t.Errorf("the home page list: want that %s (pattern %s); page:\n%s", row, pattern, page)
