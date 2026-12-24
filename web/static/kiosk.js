@@ -104,7 +104,6 @@ function startOver() {
   for (const list of document.querySelectorAll('.names')) list.replaceChildren();
   for (const search of document.querySelectorAll('input[type=search]')) search.value = '';
   $('#who').textContent = $('#done-title').textContent = $('#done-text').textContent = '';
-  clearTimeout(undoTimer);
   show('welcome');
 }
 

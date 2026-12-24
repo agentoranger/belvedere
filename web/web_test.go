@@ -69,6 +69,34 @@ func TestTemplateIconsExist(t *testing.T) {
 	}
 }
 
+// The tablet's keyboard is the right one for each field, and its browser
+// keeps nothing a guest typed (DESIGN, "inputs set").
+func TestTabletInputsSetTheirKeyboardAndKeepNothing(t *testing.T) {
+	t.Parallel()
+	input := regexp.MustCompile(`<input [^>]*>`)
+	for _, page := range []string{"templates/kiosk.html", "templates/enroll.html"} {
+		text, err := files.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fields := 0
+		for _, field := range input.FindAllString(string(text), -1) {
+			if strings.Contains(field, `type="hidden"`) || strings.Contains(field, `type="radio"`) {
+				continue
+			}
+			fields++
+			for _, attribute := range []string{` inputmode="`, ` autocapitalize="`, ` enterkeyhint="`, ` autocomplete="off"`} {
+				if !strings.Contains(field, attribute) {
+					t.Errorf("%s: the field %s lacks%s", page, field, strings.TrimSuffix(attribute, `"`))
+				}
+			}
+		}
+		if fields == 0 {
+			t.Errorf("%s: no field found, so none was checked", page)
+		}
+	}
+}
+
 // Only the layout shows the result of an action, for every staff page.
 func TestOnlyLayoutShowsActionResult(t *testing.T) {
 	t.Parallel()

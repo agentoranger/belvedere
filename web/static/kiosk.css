@@ -220,10 +220,12 @@ button {
     justify-content: center;
   }
 
-  /* The buttons while their request is pending. */
-  &[inert] {
-    opacity: 0.45;
-  }
+}
+
+/* The buttons while their request is pending. */
+.actions[inert],
+.names[inert] {
+  opacity: 0.45;
 }
 
 form {
@@ -263,6 +265,10 @@ input:not([type="radio"]) {
   border-radius: var(--radius);
   background: var(--surface);
   user-select: text;
+
+  &::placeholder {
+    color: var(--muted);
+  }
 
   &:focus-visible {
     outline: 3px solid var(--accent);

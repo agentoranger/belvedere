@@ -61,7 +61,7 @@
 
 <section id="agreement" aria-labelledby="agreement-title" hidden inert>
   <h1 id="agreement-title" tabindex="-1">{{.Heading}}</h1>
-  <div id="nda" tabindex="0">
+  <div id="nda" tabindex="0" role="region" aria-labelledby="agreement-title">
     {{range .Text}}<p>{{.}}</p>
     {{end}}<span id="nda-end"></span>
   </div>
@@ -93,7 +93,7 @@
 </section>
 
 <section id="done" aria-labelledby="done-title" hidden inert>
-  <h1 id="done-title" tabindex="-1"></h1>
+  <h1 id="done-title" tabindex="-1" aria-describedby="done-text"></h1>
   <p id="done-text" class="lead"></p>
   <div class="actions">
     <button type="button" id="undo" hidden>Undo</button>
