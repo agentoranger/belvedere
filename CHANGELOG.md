@@ -2,6 +2,31 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## v0.28.2 (2026-12-24)
+
+**Fixes from a second review, cut across the whole code: a restore over an unreadable database no longer brings back a revoked tablet, and a fault in one notification no longer stops the service.** One behavior changes: removing the settings file to recover from a lockout starts the default update schedule the next night, not within the hour. The update adds no migration.
+
+### Security
+
+- **Restore:** A restore over a database that cannot be read revokes every tablet in the snapshot, as the design says: the tablets enroll again. It used to keep the snapshot's enrollments, so a tablet revoked after the snapshot was taken worked again.
+- **Sessions:** A session dated more than a minute ahead of the clock is no session and is removed. One made while the host's clock ran ahead outlived the 30 minutes and the 8 hours by the difference once the clock was set right.
+- **TLS Certificate:** A contact address that starts with a hyphen is refused; it is passed to the ACME client as an argument.
+
+### Fixed
+
+- **Notifications:** A fault while one channel delivers fails that delivery and is logged. It ended the service, and again at every start while the message that caused it was due.
+- **Updates:** Removing `/var/lib/visitor/system/request.json` starts the default update schedule as on a first run: at its next hour, not in the minute after. A settings file that cannot be read starts no scheduled run at all.
+- **TLS Certificate:** A test or a renewal is started only after the root job has saved that it starts it. While the state could not be saved, a requested test was ordered from the staging CA again every other minute.
+- **TLS Certificate:** After the host's clock ran ahead and was set right, the root job takes the ACME client's results again and orders on time. It waited until the clock reached the times it had kept.
+- **Authentication:** A directory sync that fails reports no account as linked or unlinked, on the page and in the log. It reported what it had done before it failed, which was undone.
+- **Update run:** The line written when another run holds the lock fits 60 characters, as every line of the run must.
+- **Database:** Two saves of the Database page at the same moment take turns.
+
+### Changed
+
+- **Documentation:** The design says how long a purged visit's details stay in snapshots when scheduled backups are off or failing: without limit, not seven days. The operator reference names every cause of `acme_failed` and says that the service raises `update_failed` while it cannot read the update run's result.
+- **Development:** Six pieces of unused or duplicated code are gone, among them a time that was stored with a staged restore and read by nothing. Each line the update script words itself is checked for its length.
+
 ## v0.28.1 (2026-12-24)
 
 **Fixes from a review of the whole code: only root can hold the update lock, a certificate client that can order nothing raises its alert, and a syslog collector that closes a connection early loses no line.** The update adds no migration.
