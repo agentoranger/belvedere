@@ -456,6 +456,31 @@ func TestDeskWritesRequestsAndReadsRootResponses(t *testing.T) {
 	}
 }
 
+// A request that cannot be read this time is kept: the defaults and one
+// change, saved in its place, would undo every saved choice. A damaged one
+// is replaced, as nothing else can be done with it.
+func TestDeskKeepsARequestItCannotRead(t *testing.T) {
+	t.Parallel()
+	desk := openDesk(t)
+	file := filepath.Join(desk.root.Name(), Folder, RequestFile)
+	outside := filepath.Join(t.TempDir(), "elsewhere")
+	if err := errors.Join(os.WriteFile(outside, []byte("{}"), 0o600), os.Symlink(outside, file)); err != nil {
+		t.Fatal(err)
+	}
+	if err := desk.UpdateNow(); err == nil {
+		t.Error("UpdateNow over a request that cannot be read: no error, want the read's")
+	}
+	if target, err := os.Readlink(file); err != nil || target != outside {
+		t.Errorf("the request that could not be read was replaced: link to %q, error %v", target, err)
+	}
+	if err := errors.Join(os.Remove(file), os.WriteFile(file, []byte("{"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if err := desk.UpdateNow(); err != nil || desk.Request().UpdateNow != 1 {
+		t.Errorf("UpdateNow over a damaged request: error %v, request %+v; want it replaced by the defaults and the change", err, desk.Request())
+	}
+}
+
 // A certificate whose request could not be written is not left for the next
 // request of another kind, which would bear the serial it names.
 func TestOfferWithoutItsRequestIsRemoved(t *testing.T) {

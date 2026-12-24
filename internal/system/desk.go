@@ -57,12 +57,16 @@ func (d *Desk) Request() Request {
 	return request
 }
 
-// stored returns the request. If it returns the defaults because the file
-// could not be parsed, it also returns the reason.
+// stored returns the request, and the defaults for none. If it returns the
+// defaults because the file could not be read or parsed, it also returns
+// the reason.
 func (d *Desk) stored() (Request, error) {
 	text, err := d.read(RequestFile)
-	if err != nil {
+	if errors.Is(err, fs.ErrNotExist) {
 		return Defaults(), nil
+	}
+	if err != nil {
+		return Defaults(), err
 	}
 	request, err := ReadRequest(text)
 	if err != nil {
@@ -92,10 +96,11 @@ func (s State) Waiting() bool {
 func (d *Desk) change(edit func(*Request) error) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	// A request in a newer format is not overwritten with the defaults plus
-	// one change. A damaged request is.
+	// A request in a newer format, or one that could not be read this time,
+	// is not overwritten with the defaults plus one change. A damaged
+	// request is.
 	request, err := d.stored()
-	if errors.Is(err, ErrNewer) {
+	if _, unread := errors.AsType[*fs.PathError](err); unread || errors.Is(err, ErrNewer) {
 		return err
 	}
 	if err := edit(&request); err != nil {
@@ -209,6 +214,8 @@ func (d *Desk) Offer(bundle *certs.Bundle) error {
 // Pending returns the signing request that is waiting for the CA's
 // certificate, and its key.
 func (d *Desk) Pending() (request []byte, key crypto.Signer, ok bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	request, err := d.read(pendingCSR)
 	if err != nil {
 		return nil, nil, false
@@ -222,17 +229,22 @@ func (d *Desk) Pending() (request []byte, key crypto.Signer, ok bool) {
 }
 
 // SetPending stores a signing request and its key until the CA's
-// certificate arrives.
+// certificate arrives. The two are one change: of two requests made at
+// once, the key of one must not stay beside the other.
 func (d *Desk) SetPending(key crypto.Signer, request []byte) error {
 	text, err := certs.KeyPEM(key)
 	if err != nil {
 		return err
 	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	return errors.Join(d.write(pendingKey, text), d.write(pendingCSR, request))
 }
 
 // DropPending deletes the signing request and its key.
 func (d *Desk) DropPending() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	var errs []error
 	for _, name := range []string{pendingKey, pendingCSR} {
 		if err := d.root.Remove(filepath.Join(Folder, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
