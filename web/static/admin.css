@@ -158,7 +158,10 @@ code {
 }
 
 /* The page list scrolls in a short window, keeping the account and Sign out
-   in view; its padding keeps focus outlines inside the scroller. */
+   in view; its padding keeps focus outlines inside the scroller. Every page
+   is a new load, so the list opens with the current page's entry in view:
+   the scroll padding, less than the list's height in any window, leaves the
+   list at its top for an entry that shows there. */
 .side nav {
   display: grid;
   gap: .15rem;
@@ -166,6 +169,7 @@ code {
   margin: -.3rem;
   padding: .3rem;
   overflow-y: auto;
+  scroll-padding-block-start: max(0px, 100dvh - 18rem);
   scrollbar-width: thin;
 
   & h2 {
@@ -176,6 +180,10 @@ code {
     font-weight: var(--weight-strong);
     letter-spacing: .08em;
     text-transform: uppercase;
+  }
+
+  & [aria-current] {
+    scroll-initial-target: nearest;
   }
 }
 
