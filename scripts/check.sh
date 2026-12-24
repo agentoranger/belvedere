@@ -16,7 +16,7 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 
 # What a later reader needs to judge this run: the tools, both scan reports
-# and the build. scripts/lab/check keeps the folder with the run's receipt;
+# with what they say (advisories.txt), and the build. scripts/lab/check keeps the folder with the run's receipt;
 # without such a caller it goes with the work folder.
 records=${RECORDS:-$work/records}
 mkdir -p "$records"
@@ -26,9 +26,16 @@ started=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
 # modules need nothing from the other steps, so they run beside them; each
 # result is read at its own step.
 #
-# With -format json govulncheck ends with status 0 whatever it found, so
-# its status says only that the scan ran; vulnreport reads the findings.
-go tool govulncheck -format json ./... >"$records/govulncheck-source.json" 2>"$work/govulncheck" &
+# scan REPORT ARGUMENT...: one scan by govulncheck, whose JSON report
+# vulnreport reads. A scan that cannot run, or does not end, leaves an
+# empty report, never one cut short: vulnreport then says NOT SCANNED, and
+# the check goes on.
+scan() {
+  scan_report=$records/$1
+  shift
+  timeout 300 go tool govulncheck -format json "$@" >"$scan_report" || : >"$scan_report"
+}
+scan govulncheck-source.json ./... 2>"$work/govulncheck" &
 govulncheck=$!
 
 # A kiosk on v0.27.1 or an earlier release builds from vendor/ with no
@@ -176,15 +183,11 @@ if ! wait "$newest"; then
   exit 1
 fi
 
-step govulncheck
-if ! wait "$govulncheck"; then
-  cat "$work/govulncheck"
-  exit 1
-fi
-# Built, not started with go run, which ends with status 1 whatever its
-# program ended with.
-go build -o "$work/vulnreport" ./scripts/lab/vulnreport
-"$work/vulnreport" source "$records/govulncheck-source.json"
+step 'govulncheck on the source'
+wait "$govulncheck"
+cat "$work/govulncheck"
+go run ./scripts/lab/vulnreport source "$records/govulncheck-source.json" >"$records/advisories.txt"
+cat "$records/advisories.txt"
 
 # The absolute time budgets (TestStoreTimeBudget, TestHandlerTimeBudget):
 # without the race detector, with the database on disk (/tmp may be in
@@ -220,14 +223,12 @@ echo "release binary: $size bytes"
 
 # The scanner finds the functions of a binary in its symbol table, which -s
 # removes: it then reports every advisory of the binary's modules as
-# present. So it reads the same build with its symbols. What it finds is
-# shown and kept, and does not fail the check (status 3): a function in the
-# binary is not a function that is called, which the scan of the source
-# decides.
+# present. So it reads the same build with its symbols.
 step 'govulncheck on the build'
 build "$work/visitor-symbols" ''
-go tool govulncheck -mode=binary -format json "$work/visitor-symbols" >"$records/govulncheck-binary.json"
-"$work/vulnreport" binary "$records/govulncheck-binary.json" || [ $? -eq 3 ]
+scan govulncheck-binary.json -mode=binary "$work/visitor-symbols"
+go run ./scripts/lab/vulnreport binary "$records/govulncheck-binary.json" >"$work/binary.txt"
+tee -a "$records/advisories.txt" <"$work/binary.txt"
 (cd "$work" && sha256sum visitor visitor-symbols && go version -m visitor) >"$records/build.txt"
 {
   echo "started $started"

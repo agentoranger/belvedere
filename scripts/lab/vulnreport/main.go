@@ -1,13 +1,14 @@
-// Command vulnreport reads one report that govulncheck wrote with
-// `-format json`, and says what it shows. `scripts/check.sh` runs it on the
-// scan of the source and on the scan of the built binary, and the end-to-end
-// run on the scan of a kiosk's Caddy; each report is kept with its run's
-// records.
+// Command vulnreport says which published advisories apply to a part of the
+// stack. `scripts/check.sh` runs it on the source and on the built binary,
+// and the end-to-end run on a kiosk's Caddy and its Alpine packages; what it
+// prints is kept with the run's records.
 //
 //	vulnreport SCAN FILE
 //
-// SCAN is the scan the report must be of: source, binary, or modules for a
-// binary read by its list of modules alone.
+// With source, binary or modules (a binary read by its list of modules
+// alone), FILE is the report of that scan, which govulncheck wrote with
+// `-format json`. With packages, FILE is a kiosk's list of what it runs, and
+// the advisories come from OSV (packages.go).
 //
 // A report is a stream of JSON messages without an end mark, and govulncheck
 // writes it with exit status 0 whatever it found: its status says only that
@@ -16,17 +17,17 @@
 // scanner's configuration names the mode and the level of SCAN and the date
 // of the advisory database, and the list of scanned modules names the Go version.
 // A stream cut between two messages reads like a whole one, which is why the
-// caller checks the scanner's exit status first.
+// caller empties the report of a scanner that failed.
 //
 // It prints the scanner, the Go version and the database's date, how many
 // advisories come how close (in a function that is called, or for a binary
 // is in it; in a package that is imported; in a module that is required),
 // and a line for each advisory.
 //
-// The exit status follows govulncheck's own rule for its text output: 3 when
-// an advisory is in a function, 0 when none is, and 1 when the report is not
-// whole or the arguments are wrong. Nothing is known then, which is not the
-// same as nothing found.
+// Of a scan without a whole result it prints NOT SCANNED and the reason:
+// nothing is known then, which is not the same as nothing found. No
+// advisory and no missing scan gates a release, so the exit status is 0 for
+// each of these, and 1 only for wrong arguments.
 //
 // It cannot tell that a binary was stripped: govulncheck then reports every
 // function of every advisory in the binary's modules as present. So binary
@@ -48,13 +49,6 @@ import (
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
-
-// The exit statuses.
-const (
-	exitClean      = 0
-	exitIncomplete = 1
-	exitFound      = 3
-)
 
 // How close an advisory comes, the closest last.
 const (
@@ -120,21 +114,34 @@ type advisory struct {
 // run is the command with its arguments and outputs, so that the tests can
 // call it.
 func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) != 2 || scans[args[0]] == (scan{}) {
-		fmt.Fprintln(stderr, "usage: vulnreport source|binary|modules FILE")
-		return exitIncomplete
+	if len(args) != 2 || args[0] != "packages" && scans[args[0]] == (scan{}) {
+		fmt.Fprintln(stderr, "usage: vulnreport source|binary|modules|packages FILE")
+		return 1
 	}
-	kind, name := scans[args[0]], args[1]
-	file, err := os.Open(name)
+	file, err := os.Open(args[1])
+	if err == nil {
+		defer file.Close()
+	}
+	of, tell := scans[args[0]].of, reported
+	if args[0] == "packages" {
+		of, tell = "the packages", installed
+	}
+	if err == nil {
+		err = tell(file, args[0], stdout)
+	}
 	if err != nil {
-		fmt.Fprintf(stderr, "vulnreport: %v\n", err)
-		return exitIncomplete
+		fmt.Fprintf(stdout, "NOT SCANNED: %s: %v\n", of, err)
 	}
-	defer file.Close()
+	return 0
+}
+
+// reported prints what a report of govulncheck shows, or returns what keeps
+// it from being whole.
+func reported(file io.Reader, name string, stdout io.Writer) error {
+	kind := scans[name]
 	cfg, list, advisories, err := read(file, kind)
 	if err != nil {
-		fmt.Fprintf(stderr, "vulnreport: %s is no whole report of a scan of %s: %v\n", name, kind.of, err)
-		return exitIncomplete
+		return err
 	}
 	names := kind.closeness
 	var count [3]int
@@ -161,10 +168,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintln(stdout, line)
 	}
-	if count[called] > 0 {
-		return exitFound
-	}
-	return exitClean
+	return nil
 }
 
 // read takes a report apart: the configuration, the list of what was

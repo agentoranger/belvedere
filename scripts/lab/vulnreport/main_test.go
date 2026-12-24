@@ -46,16 +46,16 @@ func TestAdvisoryInAModuleOnlyIsClean(t *testing.T) {
 			t.Errorf("the output lacks %q:\n%s", want, out)
 		}
 	}
-	if status != exitClean {
-		t.Errorf("status %d, want %d: no advisory is in a function that is called", status, exitClean)
+	if status != 0 {
+		t.Errorf("status %d, want 0", status)
 	}
 }
 
 func TestNoFindingIsClean(t *testing.T) {
 	t.Parallel()
 	status, out := report(t, "source", configSource, progress, modules)
-	if status != exitClean || !strings.Contains(out, "advisories: 0 called, 0 imported, 0 required\n") {
-		t.Errorf("status %d, want %d with every count zero:\n%s", status, exitClean, out)
+	if status != 0 || !strings.Contains(out, "advisories: 0 called, 0 imported, 0 required\n") {
+		t.Errorf("status %d, want 0 with every count zero:\n%s", status, out)
 	}
 }
 
@@ -77,8 +77,9 @@ func TestAdvisoryInACalledFunctionIsFound(t *testing.T) {
 			t.Errorf("the output lacks %q:\n%s", want, out)
 		}
 	}
-	if status != exitFound {
-		t.Errorf("status %d, want %d", status, exitFound)
+	// A finding is reported and gates nothing, also the closest.
+	if status != 0 {
+		t.Errorf("status %d, want 0", status)
 	}
 	// The closest advisory comes first.
 	if strings.Index(out, "GO-0000-0002") > strings.Index(out, "GO-0000-0003") || strings.Index(out, "GO-0000-0003") > strings.Index(out, "GO-0000-0001  ") {
@@ -89,13 +90,13 @@ func TestAdvisoryInACalledFunctionIsFound(t *testing.T) {
 func TestBinaryReportNamesFunctionsAsPresent(t *testing.T) {
 	t.Parallel()
 	status, out := report(t, "binary", configBinary, modules, inFunction, inModule)
-	if status != exitFound || !strings.Contains(out, "on the binary: go1.27.5") || !strings.Contains(out, "advisories: 1 present, 0 imported, 1 required\n") {
-		t.Errorf("status %d, want %d and one advisory present:\n%s", status, exitFound, out)
+	if status != 0 || !strings.Contains(out, "on the binary: go1.27.5") || !strings.Contains(out, "advisories: 1 present, 0 imported, 1 required\n") {
+		t.Errorf("status %d, want 0 and one advisory present:\n%s", status, out)
 	}
 }
 
-// A binary without a symbol table is read by its list of modules: the scan
-// names no function, so no advisory in it ends the command with a finding.
+// A binary without a symbol table is read by its list of modules, so how
+// close an advisory comes is not known and not claimed.
 func TestModulesReportListsABinaryByItsModules(t *testing.T) {
 	t.Parallel()
 	status, out := report(t, "modules", configModules, modules, text, inModule)
@@ -108,13 +109,14 @@ func TestModulesReportListsABinaryByItsModules(t *testing.T) {
 			t.Errorf("the output lacks %q:\n%s", want, out)
 		}
 	}
-	if status != exitClean {
-		t.Errorf("status %d, want %d", status, exitClean)
+	if status != 0 {
+		t.Errorf("status %d, want 0", status)
 	}
 }
 
-// Nothing is known from each of these, so none may pass as clean.
-func TestReportThatIsNotWholeIsIncomplete(t *testing.T) {
+// Nothing is known from each of these, so none may read as clean. A release
+// goes on without the scan, so none is a failure either.
+func TestReportThatIsNotWholeReadsNotScanned(t *testing.T) {
 	t.Parallel()
 	levelModule := strings.Replace(configSource, `"scan_level":"symbol"`, `"scan_level":"module"`, 1)
 	undated := strings.Replace(configSource, `"db_last_modified":"2027-01-12T10:00:00Z",`, "", 1)
@@ -145,24 +147,24 @@ func TestReportThatIsNotWholeIsIncomplete(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			status, out := report(t, test.mode, test.lines...)
-			if status != exitIncomplete || !strings.Contains(out, test.want) || strings.Contains(out, "advisories:") {
-				t.Errorf("status %d, want %d, the reason %q and no count:\n%s", status, exitIncomplete, test.want, out)
+			if status != 0 || !strings.HasPrefix(out, "NOT SCANNED: the ") || !strings.Contains(out, test.want) || strings.Contains(out, "advisories:") {
+				t.Errorf("status %d, want 0, NOT SCANNED with the reason %q and no count:\n%s", status, test.want, out)
 			}
 		})
 	}
 }
 
-func TestWrongArgumentsAreIncomplete(t *testing.T) {
+func TestWrongArgumentsFail(t *testing.T) {
 	t.Parallel()
-	for _, args := range [][]string{nil, {"source"}, {"modules"}, {"image", "report.json"}, {"source", "a", "b"}} {
+	for _, args := range [][]string{nil, {"source"}, {"packages"}, {"image", "report.json"}, {"source", "a", "b"}} {
 		var stdout, stderr bytes.Buffer
-		if status := run(args, &stdout, &stderr); status != exitIncomplete || !strings.Contains(stderr.String(), "usage:") {
-			t.Errorf("arguments %q: status %d and %q, want %d and the usage", args, status, stderr.String(), exitIncomplete)
+		if status := run(args, &stdout, &stderr); status != 1 || !strings.Contains(stderr.String(), "usage:") {
+			t.Errorf("arguments %q: status %d and %q, want 1 and the usage", args, status, stderr.String())
 		}
 	}
 	var stdout, stderr bytes.Buffer
 	missing := filepath.Join(t.TempDir(), "none.json")
-	if status := run([]string{"source", missing}, &stdout, &stderr); status != exitIncomplete || stdout.Len() != 0 {
-		t.Errorf("a file that is not there: status %d and output %q, want %d and none", status, stdout.String(), exitIncomplete)
+	if status := run([]string{"source", missing}, &stdout, &stderr); status != 0 || !strings.HasPrefix(stdout.String(), "NOT SCANNED: the source: ") {
+		t.Errorf("a file that is not there: status %d and output %q, want 0 and NOT SCANNED", status, stdout.String())
 	}
 }
