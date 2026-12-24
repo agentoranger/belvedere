@@ -4866,6 +4866,45 @@ TEXT ·Y__shlim(SB),$24-24
 	CALL ·X__shlim(SB)
 	RET
 
+// func Y__signbit(t *TLS, x float64) (_2 int32)
+TEXT ·Y__signbit(SB),$24-20
+	GO_ARGS
+	NO_LOCAL_POINTERS
+	MOVD t+0(FP), R0
+	MOVD R0, 8(RSP)
+	MOVD x+8(FP), R0
+	MOVD R0, 16(RSP)
+	CALL ·X__signbit(SB)
+	MOVW 24(RSP), R0
+	MOVW R0, _2+16(FP)
+	RET
+
+// func Y__signbitf(t *TLS, x float32) (_2 int32)
+TEXT ·Y__signbitf(SB),$24-20
+	GO_ARGS
+	NO_LOCAL_POINTERS
+	MOVD t+0(FP), R0
+	MOVD R0, 8(RSP)
+	MOVW x+8(FP), R0
+	MOVW R0, 16(RSP)
+	CALL ·X__signbitf(SB)
+	MOVW 24(RSP), R0
+	MOVW R0, _2+16(FP)
+	RET
+
+// func Y__signbitl(t *TLS, x float64) (_2 int32)
+TEXT ·Y__signbitl(SB),$24-20
+	GO_ARGS
+	NO_LOCAL_POINTERS
+	MOVD t+0(FP), R0
+	MOVD R0, 8(RSP)
+	MOVD x+8(FP), R0
+	MOVD R0, 16(RSP)
+	CALL ·X__signbitl(SB)
+	MOVW 24(RSP), R0
+	MOVW R0, _2+16(FP)
+	RET
+
 // func Y__sincos_stret(t *TLS, f float64) (_2 struct{F__sinval float64; F__cosval float64})
 TEXT ·Y__sincos_stret(SB),$32-32
 	GO_ARGS
@@ -8229,6 +8268,30 @@ TEXT ·Ygrantpt(SB),$24-20
 	MOVW R0, _2+16(FP)
 	RET
 
+// func Yherror(t *TLS, s uintptr)
+TEXT ·Yherror(SB),$16-16
+	GO_ARGS
+	NO_LOCAL_POINTERS
+	MOVD t+0(FP), R0
+	MOVD R0, 8(RSP)
+	MOVD s+8(FP), R0
+	MOVD R0, 16(RSP)
+	CALL ·Xherror(SB)
+	RET
+
+// func Yhstrerror(t *TLS, err int32) (_2 uintptr)
+TEXT ·Yhstrerror(SB),$24-24
+	GO_ARGS
+	NO_LOCAL_POINTERS
+	MOVD t+0(FP), R0
+	MOVD R0, 8(RSP)
+	MOVW err+8(FP), R0
+	MOVW R0, 16(RSP)
+	CALL ·Xhstrerror(SB)
+	MOVD 24(RSP), R0
+	MOVD R0, _2+16(FP)
+	RET
+
 // func Yhtonl(t *TLS, hostlong uint32) (_2 uint32)
 TEXT ·Yhtonl(SB),$24-20
 	GO_ARGS
@@ -9430,6 +9493,23 @@ TEXT ·Ymemmove(SB),$40-40
 	MOVD R0, _3+32(FP)
 	RET
 
+// func Ymempcpy(t *TLS, dest, src uintptr, n types.Size_t) (_3 uintptr)
+TEXT ·Ymempcpy(SB),$40-40
+	GO_ARGS
+	NO_LOCAL_POINTERS
+	MOVD t+0(FP), R0
+	MOVD R0, 8(RSP)
+	MOVD dest+8(FP), R0
+	MOVD R0, 16(RSP)
+	MOVD src+16(FP), R0
+	MOVD R0, 24(RSP)
+	MOVD n+24(FP), R0
+	MOVD R0, 32(RSP)
+	CALL ·Xmempcpy(SB)
+	MOVD 40(RSP), R0
+	MOVD R0, _3+32(FP)
+	RET
+
 // func Ymemset(t *TLS, dest uintptr, c int32, n types.Size_t) (_4 uintptr)
 TEXT ·Ymemset(SB),$40-40
 	GO_ARGS
@@ -10091,6 +10171,19 @@ TEXT ·Ypselect(SB),$64-60
 	CALL ·Xpselect(SB)
 	MOVW 64(RSP), R0
 	MOVW R0, _3+56(FP)
+	RET
+
+// func Ypsignal(t *TLS, sig int32, s uintptr)
+TEXT ·Ypsignal(SB),$24-24
+	GO_ARGS
+	NO_LOCAL_POINTERS
+	MOVD t+0(FP), R0
+	MOVD R0, 8(RSP)
+	MOVW sig+8(FP), R0
+	MOVW R0, 16(RSP)
+	MOVD s+16(FP), R0
+	MOVD R0, 24(RSP)
+	CALL ·Xpsignal(SB)
 	RET
 
 // func Ypthread_attr_destroy(t *TLS, pAttr uintptr) (_2 int32)
@@ -12158,6 +12251,19 @@ TEXT ·Ystrrchr(SB),$32-32
 	CALL ·Xstrrchr(SB)
 	MOVD 32(RSP), R0
 	MOVD R0, r+24(FP)
+	RET
+
+// func Ystrsignal(t *TLS, sig int32) (_2 uintptr)
+TEXT ·Ystrsignal(SB),$24-24
+	GO_ARGS
+	NO_LOCAL_POINTERS
+	MOVD t+0(FP), R0
+	MOVD R0, 8(RSP)
+	MOVW sig+8(FP), R0
+	MOVW R0, 16(RSP)
+	CALL ·Xstrsignal(SB)
+	MOVD 24(RSP), R0
+	MOVD R0, _2+16(FP)
 	RET
 
 // func Ystrspn(tls *TLS, s uintptr, c uintptr) (_3 size_t)

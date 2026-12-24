@@ -1960,7 +1960,7 @@ func Xabort(t *TLS) {
 	// 	Xsigaction(t, signal.SIGABRT, p, 0)
 	// 	Xfree(t, p)
 	// 	unix.Kill(unix.Getpid(), windows.Signal(signal.SIGABRT))
-	// 	panic(todo("unrechable"))
+	// 	panic(todo("unreachable"))
 }
 
 // int fflush(FILE *stream);

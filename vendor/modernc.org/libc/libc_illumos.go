@@ -152,10 +152,9 @@ func X___errno(t *TLS) uintptr {
 // int fprintf(FILE *stream, const char *format, ...);
 func Xfprintf(t *TLS, stream, format, args uintptr) int32 {
 	if __ccgo_strace {
-		trc("t=%v args=%v, (%v:)", t, args, origin(2))
+		trc("t=%v stream=%v args=%v, (%v:)", t, stream, args, origin(2))
 	}
-	n, _ := fwrite(file(stream).fd(), printf(format, args))
-	return int32(n)
+	return fprintf(t, stream, printf(format, args))
 }
 
 // int usleep(useconds_t usec);
@@ -700,12 +699,7 @@ func Xraise(t *TLS, sig int32) int32 {
 	if __ccgo_strace {
 		trc("t=%v sig=%v, (%v:)", t, sig, origin(2))
 	}
-	if err := unix.Kill(unix.Getpid(), unix.Signal(sig)); err != nil {
-		t.setErrno(err)
-		return -1
-	}
-
-	return 0
+	return raiseSignal(t, sig)
 }
 
 // int backtrace(void **buffer, int size);
@@ -1292,7 +1286,7 @@ func Xabort(t *TLS) {
 	libcall(&libc_ccgo_sigprocmask, signal.SIG_UNBLOCK, set, 0)
 	libcall(&libc_ccgo_raise, signal.SIGABRT)
 	unix.Kill(unix.Getpid(), unix.Signal(signal.SIGABRT))
-	panic(todo("unrechable"))
+	panic(todo("unreachable"))
 }
 
 // int fflush(FILE *stream);

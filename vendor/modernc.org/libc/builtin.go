@@ -249,7 +249,7 @@ func X__builtin_mul_overflowUint128(t *TLS, a, b Uint128, res uintptr) int32 {
 }
 
 func X__builtin_unreachable(t *TLS) {
-	fmt.Fprintf(os.Stderr, "unrechable\n")
+	fmt.Fprintf(os.Stderr, "unreachable\n")
 	os.Stderr.Sync()
 	Xexit(t, 1)
 }

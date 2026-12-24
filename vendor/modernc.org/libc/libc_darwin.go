@@ -416,25 +416,9 @@ func X__inline_isnanl(t *TLS, x float64) int32 {
 // int fprintf(FILE *stream, const char *format, ...);
 func Xfprintf(t *TLS, stream, format, args uintptr) int32 {
 	if __ccgo_strace {
-		trc("t=%v args=%v, (%v:)", t, args, origin(2))
+		trc("t=%v stream=%v args=%v, (%v:)", t, stream, args, origin(2))
 	}
-	b := printf(format, args)
-	file(stream).mu().Lock()
-	defer file(stream).mu().Unlock()
-
-	f := file(stream)
-	f.unread(t)
-	if f.cookie() {
-		n, err := f.cookieWrite(t, b)
-		if err != nil {
-			setErrno(t, err)
-			f.setErr()
-		}
-		return int32(n)
-	}
-
-	n, _ := fwrite(f.fd(), b)
-	return int32(n)
+	return fprintf(t, stream, printf(format, args))
 }
 
 // int usleep(useconds_t usec);
@@ -547,6 +531,21 @@ func X__error(t *TLS) uintptr {
 	return t.errnop
 }
 
+// int __signbit(double x);
+func X__signbit(t *TLS, x float64) int32 {
+	return int32(math.Float64bits(x) >> 63)
+}
+
+// int __signbitf(float x);
+func X__signbitf(t *TLS, x float32) int32 {
+	return int32(math.Float32bits(x) >> 31)
+}
+
+// int __signbitl(long double x);
+func X__signbitl(t *TLS, x float64) int32 {
+	return int32(math.Float64bits(x) >> 63)
+}
+
 // int isspace(int c);
 func Xisspace(t *TLS, c int32) int32 {
 	if __ccgo_strace {
@@ -555,15 +554,28 @@ func Xisspace(t *TLS, c int32) int32 {
 	return __isspace(t, c)
 }
 
-// void __assert_rtn(const char *, const char *, int, const char *)
+// void __assert_rtn(const char *func, const char *file, int line, const char *failedexpr);
+//
+// Apple's assert.h makes a failed assert as __assert_rtn(__func__, __FILE__,
+// __LINE__, #e). Like Apple's, it writes the message straight to file
+// descriptor 2, without stdio, and aborts. A func of NULL leaves the function
+// out, and a func of (const char *)-1 selects the format of the old
+// __eprintf.
 func X__assert_rtn(t *TLS, function, file uintptr, line int32, assertion uintptr) {
 	if __ccgo_strace {
-		trc("t=%v file=%v line=%v assertion=%v, (%v:)", t, file, line, assertion, origin(2))
+		trc("t=%v function=%v file=%v line=%v assertion=%v, (%v:)", t, function, file, line, assertion, origin(2))
 	}
-	panic(todo(""))
-	// fmt.Fprintf(os.Stderr, "assertion failure: %s:%d.%s: %s\n", GoString(file), line, GoString(function), GoString(assertion))
-	// os.Stderr.Sync()
-	// Xexit(t, 1)
+	var msg string
+	switch function {
+	case ^uintptr(0):
+		msg = fmt.Sprintf("%s:%d: failed assertion `%s'\n", GoString(file), line, GoString(assertion))
+	case 0:
+		msg = fmt.Sprintf("Assertion failed: (%s), file %s, line %d.\n", GoString(assertion), GoString(file), line)
+	default:
+		msg = fmt.Sprintf("Assertion failed: (%s), function %s, file %s, line %d.\n", GoString(assertion), GoString(function), GoString(file), line)
+	}
+	os.Stderr.WriteString(msg)
+	Xabort(t)
 }
 
 // int getrusage(int who, struct rusage *usage);
@@ -1423,12 +1435,7 @@ func Xraise(t *TLS, sig int32) int32 {
 	if __ccgo_strace {
 		trc("t=%v sig=%v, (%v:)", t, sig, origin(2))
 	}
-	if err := unix.Kill(unix.Getpid(), unix.Signal(sig)); err != nil {
-		t.setErrno(err)
-		return -1
-	}
-
-	return 0
+	return raiseSignal(t, sig)
 }
 
 // // int backtrace(void **buffer, int size);
@@ -1856,7 +1863,7 @@ func Xabort(t *TLS) {
 	unix.Syscall(unix.SYS_SIGPROCMASK, signal.SIG_UNBLOCK, uintptr(unsafe.Pointer(&set)), 0)
 	unix.Kill(unix.Getpid(), unix.Signal(signal.SIGABRT))
 	gotime.Sleep(gotime.Second)
-	panic(todo("unrechable"))
+	panic(todo("unreachable"))
 }
 
 // int fflush(FILE *stream);

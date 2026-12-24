@@ -235,10 +235,9 @@ func X___runetype(t *TLS, x int32) ulong {
 // int fprintf(FILE *stream, const char *format, ...);
 func Xfprintf(t *TLS, stream, format, args uintptr) int32 {
 	if __ccgo_strace {
-		trc("t=%v args=%v, (%v:)", t, args, origin(2))
+		trc("t=%v stream=%v args=%v, (%v:)", t, stream, args, origin(2))
 	}
-	n, _ := fwrite(file(stream).fd(), printf(format, args))
-	return int32(n)
+	return fprintf(t, stream, printf(format, args))
 }
 
 // int usleep(useconds_t usec);
@@ -983,7 +982,7 @@ func Xraise(t *TLS, sig int32) int32 {
 	if __ccgo_strace {
 		trc("t=%v sig=%v, (%v:)", t, sig, origin(2))
 	}
-	panic(todo(""))
+	return raiseSignal(t, sig)
 }
 
 // int backtrace(void **buffer, int size);
@@ -1394,7 +1393,7 @@ func Xabort(t *TLS) {
 	//     the crash tests need. unix.Kill routes through libc.so, so unlike the raw
 	//     syscalls above it is not defeated by pinsyscalls.
 	unix.Kill(unix.Getpid(), unix.SIGKILL)
-	panic(todo("unrechable"))
+	panic(todo("unreachable"))
 }
 
 // int fflush(FILE *stream);

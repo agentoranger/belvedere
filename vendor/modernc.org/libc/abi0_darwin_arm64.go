@@ -965,6 +965,15 @@ func Y__shgetc(tls *TLS, f uintptr) (_2 int32)
 func Y__shlim(tls *TLS, f uintptr, lim off_t)
 
 //go:noescape
+func Y__signbit(t *TLS, x float64) (_2 int32)
+
+//go:noescape
+func Y__signbitf(t *TLS, x float32) (_2 int32)
+
+//go:noescape
+func Y__signbitl(t *TLS, x float64) (_2 int32)
+
+//go:noescape
 func Y__sincos_stret(t *TLS, f float64) (_2 struct {
 	F__sinval float64
 	F__cosval float64
@@ -1666,6 +1675,12 @@ func Ygmtime_r(tls *TLS, t uintptr, tm uintptr) (r uintptr)
 func Ygrantpt(t *TLS, fd int32) (_2 int32)
 
 //go:noescape
+func Yherror(t *TLS, s uintptr)
+
+//go:noescape
+func Yhstrerror(t *TLS, err int32) (_2 uintptr)
+
+//go:noescape
 func Yhtonl(t *TLS, hostlong uint32) (_2 uint32)
 
 //go:noescape
@@ -1921,6 +1936,9 @@ func Ymemcpy(t *TLS, dest, src uintptr, n types.Size_t) (r uintptr)
 func Ymemmove(t *TLS, dest, src uintptr, n types.Size_t) (_3 uintptr)
 
 //go:noescape
+func Ymempcpy(t *TLS, dest, src uintptr, n types.Size_t) (_3 uintptr)
+
+//go:noescape
 func Ymemset(t *TLS, dest uintptr, c int32, n types.Size_t) (_4 uintptr)
 
 //go:noescape
@@ -2048,6 +2066,9 @@ func Yprintf(t *TLS, format, args uintptr) (_2 int32)
 
 //go:noescape
 func Ypselect(t *TLS, nfds int32, readfds, writefds, exceptfds, timeout, sigmask uintptr) (_3 int32)
+
+//go:noescape
+func Ypsignal(t *TLS, sig int32, s uintptr)
 
 //go:noescape
 func Ypthread_attr_destroy(t *TLS, pAttr uintptr) (_2 int32)
@@ -2469,6 +2490,9 @@ func Ystrpbrk(t *TLS, s, accept uintptr) (_2 uintptr)
 
 //go:noescape
 func Ystrrchr(t *TLS, s uintptr, c int32) (r uintptr)
+
+//go:noescape
+func Ystrsignal(t *TLS, sig int32) (_2 uintptr)
 
 //go:noescape
 func Ystrspn(tls *TLS, s uintptr, c uintptr) (_3 size_t)

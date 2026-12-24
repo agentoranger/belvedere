@@ -664,7 +664,7 @@ func X__builtin_unreachable(t *TLS) {
 	if __ccgo_strace {
 		trc("t=%v, (%v:)", t, origin(2))
 	}
-	fmt.Fprintf(os.Stderr, "unrechable\n")
+	fmt.Fprintf(os.Stderr, "unreachable\n")
 	os.Stderr.Sync()
 	Xexit(t, 1)
 }
