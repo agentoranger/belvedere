@@ -2,6 +2,22 @@
 
 What each release changed, for whoever runs a kiosk. The newest release is first. A kiosk moves to a release by itself on its next update run, or at once with Update now on the Updates page.
 
+## v0.28.4 (2026-12-24)
+
+**A round for speed, each change kept only where a comparison showed its gain: a tablet's and a staff page's requests spend about half the time in the database, a directory sync and a purge run hold up check-ins for less long, and a start verifies a large record a third faster.** No page shows or does anything differently. The update adds no migration.
+
+The figures are from the project's build machine on two cores, three alternating runs of the release before and of this one.
+
+### Changed
+
+- **Tablet:** The database's part of a check-in takes 0.12 milliseconds, down from 0.19, and of a check-out 0.08, down from 0.15. The lookup of the tablet that begins each of its requests takes half the time. With four tablets and three staff pages at work, a tablet's whole request took 0.83 milliseconds at the median, down from 1.53.
+- **Staff pages:** Reading the session and the user, which begins every request, takes 0.028 milliseconds, down from 0.107.
+- **Directory sync:** A sync of 2,000 people takes 31% to 52% less time (unchanged people: 0.12 seconds, down from 0.19), and one that removes everyone 77% less. No check-in is stored while a sync runs.
+- **Retention:** A purge run of 500 visits, which check-ins also wait for, takes 11 milliseconds, down from 18. The midnight close of a site's open visits takes 17% less.
+- **Start and Verify:** With a record of 100,000 visits, opening the database and verifying the record takes 0.75 seconds, down from 1.10, and allocates 87 MB of memory in passing, down from 459 MB.
+- **Export:** The export of 100,000 visits takes 0.67 seconds, down from 0.72, and allocates 42 MB in passing, down from 115 MB.
+- **Development:** A benchmark measures the start with the record verified. The driver that plants database faults in the tests also plants them in statements compiled beforehand, and tests hold that a statement is compiled once however often it runs.
+
 ## v0.28.3 (2026-12-24)
 
 **A review of every page's layout and use: on the tablet a notice no longer covers the buttons and a full name finds its entry; on the staff pages nothing scrolls sideways in a laptop's window, and the list of pages shows where the reader is.** The update adds no migration.
