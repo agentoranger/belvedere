@@ -19,6 +19,8 @@ var pairs = []struct {
 	least       float64
 }{
 	{"ink", "surface", inkContrast}, {"on-console", "console", inkContrast},
+	{"ink", "page", inkContrast}, {"ink", "field", inkContrast}, {"ink", "accent-soft", inkContrast},
+	{"ink", "danger-soft", inkContrast}, {"ink", "ok-soft", inkContrast}, {"ink", "warn-soft", inkContrast},
 	{"muted", "surface", inkContrast}, {"muted", "page", inkContrast}, {"muted", "field", inkContrast},
 	{"on-accent", "accent", inkContrast}, {"on-accent", "accent-hover", inkContrast},
 	{"accent-text", "surface", inkContrast}, {"accent-text", "page", inkContrast}, {"accent-text", "field", inkContrast},
@@ -61,8 +63,9 @@ func meetsPairs(t *testing.T, what string, p Palette) {
 }
 
 // Every pair meets its minimum on a custom palette with a middle surface,
-// where the status colors lack contrast, or an accent too light for white
-// button text.
+// where the status colors lack contrast, an accent too light for white
+// button text, or an ink at the minimum, which reads on nothing darker than
+// its surface.
 func TestCustomPalettesMeetContrast(t *testing.T) {
 	t.Parallel()
 	for _, p := range []Palette{
@@ -70,6 +73,9 @@ func TestCustomPalettesMeetContrast(t *testing.T) {
 		{Ink: "#F5F8FB", Accent: "#B3D4ED", Surface: "#37474F"},
 		{Ink: "#1F2933", Accent: "#D9730D", Surface: "#FFFFFF"},
 		{Ink: "#122B49", Accent: "#1FA24A", Surface: "#FFFFFF"},
+		{Ink: "#767676", Accent: "#265DFA", Surface: "#FFFFFF"},
+		{Ink: "#646464", Accent: "#265DFA", Surface: "#F0F0F0"},
+		{Ink: "#8C8C8C", Accent: "#8AB4F8", Surface: "#121212"},
 	} {
 		if err := (Theme{Light: p, Dark: p, Corners: "soft", Icons: "duotone"}).Valid(); err != nil {
 			t.Fatalf("the palette with the accent %s on the surface %s is not a valid theme: %v", p.Accent, p.Surface, err)

@@ -217,7 +217,16 @@ func derive(p Palette) (colors []shade, dark bool) {
 	surface, _ := parseColor(p.Surface)
 	dark = luminance(surface) < 0.2
 
-	page := mix(surface, ink, 0.045)
+	// tint mixes a share of c into the surface, and less of it where ink
+	// would no longer meet the text minimum on the result: an ink near the
+	// minimum leaves the surface little room.
+	tint := func(c rgb, share float64) rgb {
+		for share > 0 && contrast(ink, mix(surface, c, share)) < inkContrast {
+			share -= 0.005
+		}
+		return mix(surface, c, max(share, 0))
+	}
+	page := tint(ink, 0.045)
 	// An update run's output is light on dark, like a terminal: on the ink
 	// in a light palette, on the page (darker than its card) in a dark one.
 	console, onConsole := ink, surface
@@ -246,7 +255,7 @@ func derive(p Palette) (colors []shade, dark bool) {
 	// The red, green and amber suit the lightest and darkest surfaces; for
 	// one between, each is made to read on it and on its soft background.
 	state := func(c rgb, soft float64) rgb {
-		return reads(c, func(mixed rgb) []rgb { return []rgb{surface, mix(surface, mixed, soft)} })
+		return reads(c, func(mixed rgb) []rgb { return []rgb{surface, tint(mixed, soft)} })
 	}
 	danger, ok, warn = state(danger, softShare), state(ok, softShare), state(warn, warnShare)
 	// Text on a fill is white or near-black, whichever contrasts more, or
@@ -271,12 +280,13 @@ func derive(p Palette) (colors []shade, dark bool) {
 	}
 
 	// Muted text takes as much surface as still meets the text minimum on
-	// the surface, page and field; a field's edge as much ink as meets the
-	// accent minimum against the same three.
-	field := mix(surface, ink, 0.055)
+	// the surface, page and field, and none where ink itself is at the
+	// minimum; a field's edge as much ink as meets the accent minimum
+	// against the same three.
+	field := tint(ink, 0.055)
 	muted, edge := mix(ink, surface, 0.36), mix(surface, ink, 0.38)
-	for share := 0.34; share > 0 && min(contrast(muted, surface), contrast(muted, page), contrast(muted, field)) < inkContrast; share -= 0.02 {
-		muted = mix(ink, surface, share)
+	for share := 0.34; share > -0.01 && min(contrast(muted, surface), contrast(muted, page), contrast(muted, field)) < inkContrast; share -= 0.02 {
+		muted = mix(ink, surface, max(share, 0))
 	}
 	for share := 0.4; share < 1 && min(contrast(edge, surface), contrast(edge, page), contrast(edge, field)) < accentContrast; share += 0.02 {
 		edge = mix(surface, ink, share)
@@ -284,7 +294,7 @@ func derive(p Palette) (colors []shade, dark bool) {
 	// Accent text (links, tags, the current navigation entry) is mixed with
 	// ink until it reads on every background it appears on, since the
 	// accent itself needs only a contrast of 3.
-	accentSoft, warnSoft := mix(surface, accent, softShare), mix(surface, warn, warnShare)
+	accentSoft, warnSoft := tint(accent, softShare), tint(warn, warnShare)
 	text := func(c rgb) rgb {
 		return reads(c, func(rgb) []rgb { return []rgb{surface, page, field, accentSoft, warnSoft} })
 	}
@@ -296,8 +306,8 @@ func derive(p Palette) (colors []shade, dark bool) {
 		{"on-accent", on(accent)}, {"accent-hover", hover(accent)}, {"accent-soft", accentSoft},
 		{"accent-text", text(accent)}, {"accent-strong", text(mix(accent, ink, 0.18))},
 		{"danger", danger}, {"on-danger", on(danger)}, {"danger-hover", hover(danger)},
-		{"danger-soft", mix(surface, danger, softShare)},
-		{"ok", ok}, {"ok-soft", mix(surface, ok, softShare)},
+		{"danger-soft", tint(danger, softShare)},
+		{"ok", ok}, {"ok-soft", tint(ok, softShare)},
 		{"warn", warn}, {"warn-soft", warnSoft},
 	}, dark
 }
