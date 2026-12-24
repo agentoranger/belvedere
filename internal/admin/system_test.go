@@ -202,6 +202,44 @@ func TestWebServerPage(t *testing.T) {
 	}
 }
 
+// newAuthority makes a certificate authority, and returns its certificate
+// and a function that issues a server certificate for a name and a key.
+func newAuthority(t *testing.T, now time.Time) (*x509.Certificate, func(public any, name string, from, until time.Time) *x509.Certificate) {
+	t.Helper()
+	rootKey, _, _ := certs.Request([]string{"ca.example.com"}, "", certs.KeyECDSA)
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Example Root"}, NotBefore: now.Add(-time.Hour), NotAfter: now.AddDate(5, 0, 0),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, rootKey.Public(), rootKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authority, _ := x509.ParseCertificate(der)
+	return authority, func(public any, name string, from, until time.Time) *x509.Certificate {
+		t.Helper()
+		leaf := &x509.Certificate{
+			SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: name}, DNSNames: []string{name},
+			NotBefore: from, NotAfter: until, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		}
+		der, err := x509.CreateCertificate(rand.Reader, leaf, authority, public, rootKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cert, _ := x509.ParseCertificate(der)
+		return cert
+	}
+}
+
+// chainPEM is the certificates as one PEM file, in the order given.
+func chainPEM(certs ...*x509.Certificate) []byte {
+	var out bytes.Buffer
+	for _, cert := range certs {
+		pem.Encode(&out, &pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})
+	}
+	return out.Bytes()
+}
+
 func TestCertificatePage(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -229,35 +267,10 @@ func TestCertificatePage(t *testing.T) {
 	}
 
 	// A CA and a certificate it issues for this host name.
-	rootKey, _, _ := certs.Request([]string{"ca.example.com"}, "", certs.KeyECDSA)
-	template := &x509.Certificate{
-		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Example Root"}, NotBefore: f.now.Add(-time.Hour), NotAfter: f.now.AddDate(5, 0, 0),
-		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
-	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, rootKey.Public(), rootKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	authority, _ := x509.ParseCertificate(der)
+	authority, sign := newAuthority(t, f.now)
 	issue := func(public any, name string) *x509.Certificate {
 		t.Helper()
-		leaf := &x509.Certificate{
-			SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: name}, DNSNames: []string{name},
-			NotBefore: f.now.Add(-time.Hour), NotAfter: f.now.AddDate(1, 0, 0), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		}
-		der, err := x509.CreateCertificate(rand.Reader, leaf, authority, public, rootKey)
-		if err != nil {
-			t.Fatal(err)
-		}
-		cert, _ := x509.ParseCertificate(der)
-		return cert
-	}
-	asPEM := func(certs ...*x509.Certificate) []byte {
-		var out bytes.Buffer
-		for _, cert := range certs {
-			pem.Encode(&out, &pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})
-		}
-		return out.Bytes()
+		return sign(public, name, f.now.Add(-time.Hour), f.now.AddDate(1, 0, 0))
 	}
 	key, _, _ := certs.Request([]string{"visitor.example.com"}, "", certs.KeyECDSA)
 	leaf := issue(key.Public(), "visitor.example.com")
@@ -295,7 +308,7 @@ func TestCertificatePage(t *testing.T) {
 	// CRLF PEM files in any order, without the chain, are accepted, and the
 	// page names the missing certificate.
 	crlf := func(text []byte) []byte { return bytes.ReplaceAll(text, []byte("\n"), []byte("\r\n")) }
-	w = f.sendFiles(session, "", crlf(keyPEM), append([]byte("Bag Attributes\r\n    friendlyName: visitor\r\n"), crlf(asPEM(leaf))...))
+	w = f.sendFiles(session, "", crlf(keyPEM), append([]byte("Bag Attributes\r\n    friendlyName: visitor\r\n"), crlf(chainPEM(leaf))...))
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Example Root, was not included") {
 		t.Errorf("uploading PEM files without the chain: status %d, want 200 with \"Example Root, was not included\"; body %s", w.Code, w.Body)
 	}
@@ -305,8 +318,8 @@ func TestCertificatePage(t *testing.T) {
 	otherPEM, _ := certs.KeyPEM(otherKey)
 	os.Remove(filepath.Join(f.dir, system.Folder, system.Offered))
 	for want, files := range map[string][][]byte{
-		"The private key does not match":     {asPEM(leaf), otherPEM},
-		"but no private key":                 {asPEM(leaf, authority)},
+		"The private key does not match":     {chainPEM(leaf), otherPEM},
+		"but no private key":                 {chainPEM(leaf, authority)},
 		"is not PEM":                         {[]byte("see attached")},
 		"Select the certificate files":       nil,
 		"too large to be a certificate file": {bytes.Repeat([]byte("A"), certs.MaxFile+1)},
@@ -359,7 +372,7 @@ func TestCertificatePage(t *testing.T) {
 		t.Errorf("the log lacks the new CSR (\"changed\":\"certificate request\"): %s", f.logs)
 	}
 	// A certificate for another key is rejected, and the CSR stays pending.
-	if w := f.sendFiles(session, "", asPEM(leaf, authority)); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "matches the CSR") {
+	if w := f.sendFiles(session, "", chainPEM(leaf, authority)); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "matches the CSR") {
 		t.Errorf("uploading a certificate for another key while a CSR is pending: status %d, want 422 with \"matches the CSR\"", w.Code)
 	}
 	// A certificate with its own key installs without touching the pending
@@ -371,7 +384,7 @@ func TestCertificatePage(t *testing.T) {
 		t.Fatal("the CSR is no longer pending after a certificate with its own key was uploaded")
 	}
 	answer := issue(csr.PublicKey, "visitor.example.com")
-	w = f.sendFiles(session, "", asPEM(authority, answer))
+	w = f.sendFiles(session, "", chainPEM(authority, answer))
 	got, withKey := f.offered()
 	if w.Code != http.StatusOK || got == nil || !got.Equal(answer) || !withKey || !strings.Contains(w.Body.String(), "paired it with the private key of the CSR") {
 		t.Fatalf("uploading the certificate issued for the CSR: status %d, want 200 with \"paired it with the private key of the CSR\" and the certificate with its key offered to the root job; body %s", w.Code, w.Body)
@@ -752,38 +765,14 @@ func TestCertificateNoticeAndPageNameTheSameDay(t *testing.T) {
 	// first site's, as every date that belongs to no site.
 	session[zoneCookie] = "Asia/Tokyo"
 	zone := f.settings.Get().Zone()
-	rootKey, _, _ := certs.Request([]string{"ca.example.com"}, "", certs.KeyECDSA)
-	template := &x509.Certificate{
-		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Example Root"}, NotBefore: f.now.Add(-time.Hour), NotAfter: f.now.AddDate(5, 0, 0),
-		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
-	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, rootKey.Public(), rootKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	authority, _ := x509.ParseCertificate(der)
+	authority, sign := newAuthority(t, f.now)
 	key, _, _ := certs.Request([]string{"visitor.example.com"}, "", certs.KeyECDSA)
 	keyPEM, _ := certs.KeyPEM(key)
 	issued := func(from, until time.Time) *x509.Certificate {
 		t.Helper()
-		leaf := &x509.Certificate{
-			SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: "visitor.example.com"}, DNSNames: []string{"visitor.example.com"},
-			NotBefore: from, NotAfter: until, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		}
-		der, err := x509.CreateCertificate(rand.Reader, leaf, authority, key.Public(), rootKey)
-		if err != nil {
-			t.Fatal(err)
-		}
-		cert, _ := x509.ParseCertificate(der)
-		return cert
+		return sign(key.Public(), "visitor.example.com", from, until)
 	}
-	files := func(leaf *x509.Certificate) []byte {
-		var out bytes.Buffer
-		for _, cert := range []*x509.Certificate{leaf, authority} {
-			pem.Encode(&out, &pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})
-		}
-		return out.Bytes()
-	}
+	files := func(leaf *x509.Certificate) []byte { return chainPEM(leaf, authority) }
 
 	soon := issued(f.now.AddDate(-1, 0, 0), time.Date(2026, 12, 20, 3, 0, 0, 0, time.UTC))
 	day := soon.NotAfter.In(zone).Format(dateLayout)
