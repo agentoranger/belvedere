@@ -857,6 +857,7 @@ func TestEncryptedKeyPadding(t *testing.T) {
 	}{
 		{"1 byte of padding, the least there is", append(fill(15, 'k'), 1), 15},
 		{"a whole block of padding, the most there is", append(fill(16, 'k'), fill(16, 16)...), 16},
+		{"a whole block of padding and nothing before it", fill(16, 16), 0},
 		{"a last byte of 0", fill(16, 0), -1},
 		{"17 bytes of padding, one more than a block", append(fill(15, 'k'), fill(17, 17)...), -1},
 	}

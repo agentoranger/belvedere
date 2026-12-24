@@ -20,7 +20,8 @@ import (
 )
 
 // fakeDNS answers the checks' questions from fixed records, and notes the
-// name server and the name asked about authority.
+// resolvers the CAA check was given, and the name server and the name asked
+// about authority.
 type fakeDNS struct {
 	cname, cnameErr string
 	txt             [][]string
@@ -28,6 +29,7 @@ type fakeDNS struct {
 	addresses       []netip.Addr
 	authority       error
 	asked           string
+	servers         []string
 }
 
 func (f *fakeDNS) CNAME(context.Context, []string, string) (string, error) {
@@ -39,7 +41,8 @@ func (f *fakeDNS) CNAME(context.Context, []string, string) (string, error) {
 
 func (f *fakeDNS) TXT(context.Context, []string, string) ([][]string, error) { return f.txt, nil }
 
-func (f *fakeDNS) CAA(context.Context, []string, string) ([]dnsq.CAARecord, string, error) {
+func (f *fakeDNS) CAA(_ context.Context, servers []string, _ string) ([]dnsq.CAARecord, string, error) {
+	f.servers = servers
 	return f.caa, "example.net", nil
 }
 
@@ -144,6 +147,93 @@ func TestRunPassesEveryCheckAndOrders(t *testing.T) {
 	if args := strings.Join(got.args, " "); !strings.Contains(args, "--dns dnsupdate --dns.resolvers 192.0.2.53:53 --renew-force") {
 		t.Errorf("lego's arguments %q", args)
 	}
+	// The checks ask the resolvers the job names, as lego will, and the
+	// system's only when it names none.
+	if want := []string{"192.0.2.53:53"}; !slices.Equal(dns.servers, want) {
+		t.Errorf("the checks asked the resolvers %q, want the job's %q", dns.servers, want)
+	}
+	j := job(t, ModeTest)
+	j.Resolvers = nil
+	j.run(context.Background(), tl)
+	if want := dnsq.Resolvers(); !slices.Equal(dns.servers, want) {
+		t.Errorf("without resolvers of the job's, the checks asked %q, want the system's %q", dns.servers, want)
+	}
+}
+
+// The key type decides which of a name's two certificates is ordered. A job
+// without resolvers leaves lego to the system's: the option with an empty
+// list would name none.
+func TestArgumentsNameTheKeyAndTheResolvers(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, key string
+		resolvers []string
+		want      string
+	}{
+		{"the default key", "", []string{"192.0.2.53:53"},
+			"--cert.name kiosk.example.net --key-type EC256 --no-random-sleep --dns dnsupdate --dns.resolvers 192.0.2.53:53"},
+		{"an RSA key", system.KeyRSA, []string{"192.0.2.53:53"},
+			"--cert.name kiosk.example.net-rsa --key-type RSA3072 --no-random-sleep --dns dnsupdate --dns.resolvers 192.0.2.53:53"},
+		{"no resolvers of the job's", "", nil,
+			"--cert.name kiosk.example.net --key-type EC256 --no-random-sleep --dns dnsupdate"},
+	} {
+		j := Job{Mode: ModeOrder, Name: "kiosk.example.net", Directory: "https://ca.example.net/dir", Key: c.key, Resolvers: c.resolvers}
+		if got := strings.Join(j.args(), " "); !strings.HasSuffix(got, c.want) {
+			t.Errorf("%s: lego's arguments are %q, want them to end in %q", c.name, got, c.want)
+		}
+	}
+}
+
+// The operator is told that a clock more than five minutes off fails the
+// check, so a difference of exactly five minutes passes, in either
+// direction.
+func TestClockMayDifferByFiveMinutes(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		ahead time.Duration // the CA's clock, measured from the container's
+		want  string
+	}{
+		{5 * time.Minute, ""},
+		{-5 * time.Minute, ""},
+		{5*time.Minute + time.Second, "clock differs from the certificate authority's by -5m1s"},
+		{-5*time.Minute - time.Second, "clock differs from the certificate authority's by 5m1s"},
+	} {
+		tl, _, _, _ := setup(t)
+		tl.fetch = func(context.Context, string, string) (string, time.Time, error) {
+			return terms, now.Add(c.ahead), nil
+		}
+		r := job(t, ModeOrder).run(context.Background(), tl)
+		if (r.Problem == "") != (c.want == "") || !strings.Contains(r.Problem, c.want) {
+			t.Errorf("a CA whose clock is %v ahead: the run ended with %q, want %q", c.ahead, r.Problem, c.want)
+		}
+	}
+}
+
+// lego gets each value as a shell would give it after reading the file, so
+// a pair of quotes around a value is no part of it, also around an empty
+// one. A file of exactly 16 KB is not larger than 16 KB.
+func TestVariablesAreReadAsAShellWould(t *testing.T) {
+	t.Parallel()
+	line := "TOKEN=x\n"
+	dir := t.TempDir()
+	for _, c := range []struct {
+		name, text string
+		want       []string
+		problem    string
+	}{
+		{"an empty value in double quotes", `TOKEN=""`, []string{"TOKEN="}, ""},
+		{"an empty value in single quotes", "TOKEN=''", []string{"TOKEN="}, ""},
+		{"a value that is one quote", `TOKEN="`, []string{`TOKEN="`}, ""},
+		{"a file of 16 KB", line + strings.Repeat("#", 16<<10-len(line)), []string{"TOKEN=x"}, ""},
+		{"a file of 16 KB and one byte", line + strings.Repeat("#", 16<<10+1-len(line)), nil, "it is larger than 16 KB"},
+	} {
+		path := filepath.Join(dir, c.name+".env")
+		write(t, path, c.text)
+		got, err := readVariables(path, func(string) bool { return true })
+		if !slices.Equal(got, c.want) || (err == nil) != (c.problem == "") || err != nil && err.Error() != c.problem {
+			t.Errorf("%s: got %q and %v, want %q and the error %q", c.name, got, err, c.want, c.problem)
+		}
+	}
 }
 
 // HTTP-01 checks an address; another DNS provider and DNS-PERSIST-01 check
@@ -214,9 +304,16 @@ func TestRunStopsAtTheFirstCheckThatFails(t *testing.T) {
 		{"a line that is no variable", "Credentials", "line 2 does not set", func(j *Job, _ *tools, _ *fakeDNS) {
 			write(nil, j.Credentials, "DNSUPDATE_NAMESERVER=192.0.2.53\nnot a variable\n")
 		}},
+		{"a name in lower case", "Credentials", "line 1 does not set a variable it may set", func(j *Job, _ *tools, _ *fakeDNS) {
+			write(nil, j.Credentials, "dnsupdate_nameserver=192.0.2.53\n")
+		}},
 		{"a binding without its key", "Credentials", "must set KID and HMAC", func(j *Job, _ *tools, _ *fakeDNS) {
 			j.Binding = filepath.Join(filepath.Dir(j.Credentials), "eab.key")
 			write(nil, j.Binding, "KID=a\nKID=b\n")
+		}},
+		{"a binding that sets its identifier twice", "Credentials", "must set KID and HMAC", func(j *Job, _ *tools, _ *fakeDNS) {
+			j.Binding = filepath.Join(filepath.Dir(j.Credentials), "eab.key")
+			write(nil, j.Binding, "KID=a\nHMAC=b\nKID=c\n")
 		}},
 		{"unresolved", "Challenge name", "could not be resolved: timeout", func(_ *Job, _ *tools, d *fakeDNS) { d.cnameErr = "timeout" }},
 		{"foreign TXT", "Challenge name", "kiosk.example.net.acme.example.net holds a TXT record already, which an order would replace. If an order of this kiosk that was interrupted left it, delete it.",
@@ -313,6 +410,11 @@ func TestRunReportsWhatLegoSaid(t *testing.T) {
 	// A long line is cut at 300 characters, not inside one.
 	if got := said(strings.Repeat("é. ", 200), errors.New("exit status 1")); len([]rune(got)) != 300 || !utf8.ValidString(got) {
 		t.Errorf("a long line is %d characters", len([]rune(got)))
+	}
+	for _, length := range []int{300, 301} {
+		if got := said(strings.Repeat("é", length), errors.New("exit status 1")); len([]rune(got)) != 300 {
+			t.Errorf("a line of %d characters is shown as %d, want 300", length, len([]rune(got)))
+		}
 	}
 	if !retryAfter("no limit here").IsZero() {
 		t.Error("a retry time without one in the output")

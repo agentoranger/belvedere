@@ -242,6 +242,15 @@ func soa(owner, mname, rname string, serial, minimum uint32) rr {
 	return rr{name: owner, typ: TypeSOA, data: binary.BigEndian.AppendUint32(data, minimum)}
 }
 
+// named returns a name whose labels have the given lengths.
+func named(sizes ...int) string {
+	labels := make([]string, len(sizes))
+	for i, size := range sizes {
+		labels[i] = strings.Repeat(string(rune('a'+i)), size)
+	}
+	return strings.Join(labels, ".")
+}
+
 // within returns a context that ends after d, for a test that waits on
 // purpose.
 func within(t *testing.T, d time.Duration) context.Context {
@@ -309,6 +318,11 @@ func TestQueryParsesEachRecordType(t *testing.T) {
 		if answer.RCode != RCodeSuccess || !answer.Authoritative || !reflect.DeepEqual(answer.Answers, c.want) {
 			t.Errorf("%s %s: got %+v, want the records %+v", c.name, typeName(c.qtype), answer, c.want)
 		}
+	}
+	// A resolver may be reachable over UDP only, so a reply that came whole
+	// is not asked for again.
+	if udp, tcp := f.counts(); udp != len(cases) || tcp != 0 {
+		t.Errorf("the server saw %d UDP and %d TCP queries, want %d and none", udp, tcp, len(cases))
 	}
 }
 
@@ -504,6 +518,7 @@ func TestMalformedRecordsAreErrors(t *testing.T) {
 	}{
 		{"a CAA tag that is empty", rr{typ: TypeCAA, data: []byte{0, 0}}, "is not 1 to 15"},
 		{"a CAA tag with punctuation", caa("", 0, "is-sue", "x"), "is not 1 to 15"},
+		{"a CAA tag that begins with punctuation", caa("", 0, "-issue", "x"), "is not 1 to 15"},
 		{"a CAA tag that is too long", caa("", 0, strings.Repeat("t", 16), "x"), "is not 1 to 15"},
 		{"a CAA tag cut short", rr{typ: TypeCAA, data: []byte{0, 5, 'a'}}, errShort.Error()},
 		{"a TXT string that runs past its data", rr{typ: TypeTXT, data: []byte{5, 'a'}}, errShort.Error()},
@@ -515,7 +530,9 @@ func TestMalformedRecordsAreErrors(t *testing.T) {
 		{"a pointer that points forward", rr{typ: TypeNS, data: []byte{0xC0, 0xFF}}, "does not point back"},
 		{"a pointer cut short", rr{typ: TypeNS, data: []byte{0xC0}}, errShort.Error()},
 		{"a label that runs past its data", rr{typ: TypeNS, data: []byte{5, 'a'}}, errShort.Error()},
+		{"a name without its end", rr{typ: TypeNS, data: []byte{1, 'a'}}, errShort.Error()},
 		{"a name longer than 255 bytes", rr{typ: TypeCNAME, data: long}, "longer than 255 bytes"},
+		{"a name of 256 bytes", cname("", named(63, 63, 63, 62)), "longer than 255 bytes"},
 	}
 	for _, c := range cases {
 		c.record.name = "example.com"
@@ -524,6 +541,61 @@ func TestMalformedRecordsAreErrors(t *testing.T) {
 		_, _, err := parseReply(f.answer(buildQuery(q), false), q)
 		if err == nil || errors.Is(err, errMismatch) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: got %v, want an error that says %q", c.name, err, c.want)
+		}
+	}
+}
+
+// A conforming server may send a name or a tag of the greatest length the
+// RFCs allow, and letters in either case: a reply refused at a limit would
+// fail the preflight of a valid zone. A byte outside a name's alphabet is
+// kept as an escape, so a dot inside a label cannot pass for a separator.
+func TestRecordsAtTheLimitsAreRead(t *testing.T) {
+	t.Parallel()
+	longest := named(63, 63, 63, 61)
+	cases := []struct {
+		name   string
+		record rr
+		want   Record
+	}{
+		{"a name of 255 bytes", cname("", longest), Record{Target: longest}},
+		{"a name with the first and last capital letters", ns("", "AZ.Example.NET"), Record{Target: "az.example.net"}},
+		{"a label that holds a dot", rr{typ: TypeNS, data: append([]byte{3, 'a', '.', 'b'}, wire("example.net")...)}, Record{Target: `a\046b.example.net`}},
+		{"a CAA tag of 15 characters", caa("", 0, "issue0123456789", "x"), Record{CAA: CAARecord{Tag: "issue0123456789", Value: "x"}}},
+		{"a CAA tag with the first and last letters and digits", caa("", 0, "azAZ09", "x"), Record{CAA: CAARecord{Tag: "azaz09", Value: "x"}}},
+	}
+	for _, c := range cases {
+		c.record.name = "example.com"
+		c.want.Name, c.want.Type = "example.com", c.record.typ
+		f := &fake{zone: map[string]reply{key("example.com", c.record.typ): {answer: []rr{c.record}}}}
+		q := question{id: 1, name: "example.com", qtype: c.record.typ}
+		answer, _, err := parseReply(f.answer(buildQuery(q), false), q)
+		if err != nil || !reflect.DeepEqual(answer.Answers, []Record{c.want}) {
+			t.Errorf("%s: got %+v and %v, want the record %+v", c.name, answer.Answers, err, c.want)
+		}
+	}
+}
+
+// A query cut off by its context must say so, also when no attempt failed
+// before it: otherwise the error would name attempts that were never made.
+func TestLateReportsTheEndOfTheContext(t *testing.T) {
+	t.Parallel()
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	failure := errors.New("connection refused")
+	cases := []struct {
+		name string
+		ctx  context.Context
+		last error
+		want error
+	}{
+		{"a live context after a failure", t.Context(), failure, nil},
+		{"a cancelled context before any attempt", cancelled, nil, context.Canceled},
+		{"a cancelled context after a failure", cancelled, failure, context.Canceled},
+	}
+	for _, c := range cases {
+		err := late(c.ctx, c.last)
+		if !errors.Is(err, c.want) || err != nil && c.last != nil && !strings.Contains(err.Error(), c.last.Error()) {
+			t.Errorf("%s: got %v, want %v, with the failure before it if there was one", c.name, err, c.want)
 		}
 	}
 }
@@ -565,6 +637,7 @@ func TestNamesAreCheckedAndMadeCanonical(t *testing.T) {
 	good := map[string]string{
 		"Example.COM.":                    "example.com",
 		"_acme-challenge.www.example.com": "_acme-challenge.www.example.com",
+		"a-z.0-9.example":                 "a-z.0-9.example",
 		strings.Repeat("a", 63) + ".com":  strings.Repeat("a", 63) + ".com",
 		strings.Repeat("a.", 126) + "a":   strings.Repeat("a.", 126) + "a",
 	}
@@ -603,10 +676,18 @@ func TestResolversAreReadFromResolvConf(t *testing.T) {
 
 func TestCNAMEReturnsTheTargetOrNothing(t *testing.T) {
 	t.Parallel()
-	f := &fake{zone: map[string]reply{key("www.example.com", TypeCNAME): {answer: []rr{cname("www.example.com", "web.example.net")}}}}
+	f := &fake{zone: map[string]reply{
+		key("www.example.com", TypeCNAME): {answer: []rr{cname("www.example.com", "web.example.net")}},
+		key("api.example.com", TypeCNAME): {answer: []rr{cname("other.example.com", "elsewhere.example.net"), cname("api.example.com", "web.example.net")}},
+	}}
 	servers := []string{f.start(t)}
 	if got, err := CNAME(t.Context(), servers, "WWW.example.com."); got != "web.example.net" || err != nil {
 		t.Errorf("an alias: got %q and %v", got, err)
+	}
+	// The caller looks for the challenge record at this target, so an alias
+	// of another name in the answer must not decide it.
+	if got, err := CNAME(t.Context(), servers, "api.example.com"); got != "web.example.net" || err != nil {
+		t.Errorf("an alias after another name's: got %q and %v, want web.example.net", got, err)
 	}
 	if got, err := CNAME(t.Context(), servers, "none.example.com"); got != "" || err != nil {
 		t.Errorf("no alias: got %q and %v", got, err)
@@ -657,13 +738,16 @@ func TestHelpersTryTheNextServer(t *testing.T) {
 	failing := &fake{zone: map[string]reply{key("www.example.com", TypeCNAME): {rcode: 2}}}
 	odd := &fake{zone: map[string]reply{key("www.example.com", TypeCNAME): {rcode: 9}}}
 	good := &fake{zone: map[string]reply{key("www.example.com", TypeCNAME): {answer: []rr{cname("www.example.com", "web.example.net")}}}}
+	// REFUSED is the last response code with a name, 6 the first without.
+	refusing := &fake{zone: map[string]reply{key("www.example.com", TypeCNAME): {rcode: 5}}}
+	unnamed := &fake{zone: map[string]reply{key("www.example.com", TypeCNAME): {rcode: 6}}}
 	refused, failed, strange := closedPort(t), failing.start(t), odd.start(t)
 	got, err := CNAME(t.Context(), []string{refused, failed, good.start(t)}, "www.example.com")
 	if got != "web.example.net" || err != nil {
 		t.Errorf("got %q and %v, want the third server's answer", got, err)
 	}
-	_, err = CNAME(t.Context(), []string{refused, failed, strange}, "www.example.com")
-	for _, want := range []string{"no answer after 3 attempts", "answered SERVFAIL", "answered RCODE9"} {
+	_, err = CNAME(t.Context(), []string{refused, failed, strange, refusing.start(t), unnamed.start(t)}, "www.example.com")
+	for _, want := range []string{"no answer after 3 attempts", "answered SERVFAIL", "answered RCODE9", "answered REFUSED", "answered RCODE6"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("no server answers: got %v, want an error that says %q", err, want)
 		}
@@ -791,6 +875,10 @@ func TestPermitsEvaluatesCAAForTheIssuer(t *testing.T) {
 			`CAA has an issue value that cannot be read: "letsencrypt.org; accounturi"`},
 		{"a domain with a space cannot be read", []CAARecord{issue("lets encrypt.org")}, `CAA has an issue value that cannot be read: "lets encrypt.org"`},
 		{"a value with a space cannot be read", []CAARecord{issue("letsencrypt.org; x=a b")}, `CAA has an issue value that cannot be read: "letsencrypt.org; x=a b"`},
+		{"a value may hold the first and last printable characters", []CAARecord{issue("letsencrypt.org; x=!~")}, ""},
+		{"a value with a delete character cannot be read", []CAARecord{issue("letsencrypt.org; x=a\x7f")}, `CAA has an issue value that cannot be read: "letsencrypt.org; x=a\x7f"`},
+		{"a domain that begins with a hyphen cannot be read", []CAARecord{issue("-pki.example")}, `CAA has an issue value that cannot be read: "-pki.example"`},
+		{"a domain that ends with a hyphen cannot be read", []CAARecord{issue("pki.example-")}, `CAA has an issue value that cannot be read: "pki.example-"`},
 		{"a readable issuer outranks an unreadable value", []CAARecord{issue("-bad-"), issue("sectigo.com")}, `CAA allows only "sectigo.com"`},
 	}
 	for _, c := range cases {
