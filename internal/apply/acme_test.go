@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -471,6 +472,40 @@ func TestACMEGoesOnAfterTheClockWasAhead(t *testing.T) {
 	}
 	if s.Next.After(noon.Add(8 * 24 * time.Hour)) {
 		t.Errorf("the next order is at %v, a month from %v", s.Next, noon)
+	}
+}
+
+// A start that could not be saved would be made again as soon as the run
+// ended, each a certificate from the staging CA, so none is made until the
+// state can be saved.
+func TestNoACMERunStartsWhileTheStateCannotBeSaved(t *testing.T) {
+	t.Parallel()
+	b, _ := acmeBox(t)
+	b.run(noon)
+	b.acme(system.ACME{Name: acmeName, Terms: "https://ca.example.net/terms"})
+	if err := b.desk.TestACME(); err != nil {
+		t.Fatal(err)
+	}
+	// A folder in the place of the new copy fails the write, also for root.
+	blocked := filepath.Join(b.paths.Web, stateFile+".new")
+	if err := os.MkdirAll(filepath.Join(blocked, "inside"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for minute := range 2 {
+		b.ran = nil
+		err := run(context.Background(), b.paths, b.tools(), noon.Add(time.Duration(1+minute)*time.Minute))
+		if ran := strings.Join(b.ran, "\n"); err == nil || strings.Contains(ran, startedRun) {
+			t.Errorf("a run that cannot save its state: error %v, programs %q; want an error and no ACME run", err, ran)
+		}
+	}
+	if err := os.RemoveAll(blocked); err != nil {
+		t.Fatal(err)
+	}
+	if ran := b.run(noon.Add(3 * time.Minute)); !strings.Contains(ran, startedRun) {
+		t.Errorf("the run after the state can be saved again ran %q, want the test that was asked for", ran)
+	}
+	if ran := b.run(noon.Add(4 * time.Minute)); strings.Contains(ran, startedRun) {
+		t.Errorf("the run one minute later started the test again: %q", ran)
 	}
 }
 

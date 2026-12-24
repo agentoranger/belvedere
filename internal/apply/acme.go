@@ -384,7 +384,7 @@ func (st *state) acme(ctx context.Context, p Paths, tools toolset, request syste
 		mode = acme.ModeOrder
 	}
 	if mode != "" {
-		k.start(p, tools, mode, request, c, now)
+		k.start(p, tools, mode, request, c, func() error { return st.remember(p) }, now)
 	}
 }
 
@@ -496,8 +496,10 @@ func stampOf(path string) string {
 	return fmt.Sprint(info.Size(), " ", info.ModTime().UnixNano())
 }
 
-// start writes the job and starts the run as the ACME user.
-func (k *acmeKept) start(p Paths, tools toolset, mode string, request system.Request, c acmeConfig, now time.Time) {
+// start writes the job and starts the run as the ACME user. The start is
+// saved before it is made, as an update run's is: a state that cannot be
+// saved would start the same run again as soon as it ended.
+func (k *acmeKept) start(p Paths, tools toolset, mode string, request system.Request, c acmeConfig, save func() error, now time.Time) {
 	a := request.ACME
 	job := acme.Job{Mode: mode, Serial: request.Serial, Name: a.Name, Contact: a.Contact, Terms: a.Terms, Key: a.Key,
 		Method: a.Method, Provider: a.Provider, Directory: c.Directory, Trust: c.Trust, Binding: c.Binding,
@@ -514,19 +516,23 @@ func (k *acmeKept) start(p Paths, tools toolset, mode string, request system.Req
 	if err == nil {
 		err = put(filepath.Join(p.Web, filepath.Base(acme.JobFile)), append(text, '\n'), 0o640, p.ACMEUser)
 	}
+	before := *k
 	if err == nil {
-		err = tools.Start("su", "-s", "/bin/sh", p.ACMEUser, "-c", "exec "+p.Binary+" acme")
+		k.Waiting, k.Started, k.Running = mode, now, true
+		if mode == acme.ModeOrder {
+			// Until the run reports, the next order waits as after a
+			// success.
+			k.Next = now.Add(day())
+		}
+		if err = save(); err == nil {
+			err = tools.Start("su", "-s", "/bin/sh", p.ACMEUser, "-c", "exec "+p.Binary+" acme")
+		}
 	}
 	if err != nil {
+		*k = before
 		run := a.For(now, request.Serial)
 		run.Problem = "Failed to start the ACME client: " + reason(err)
 		k.ended(mode, run, time.Time{})
-		return
-	}
-	k.Waiting, k.Started, k.Running = mode, now, true
-	if mode == acme.ModeOrder {
-		// Until the run reports, the next order waits as after a success.
-		k.Next = now.Add(day())
 	}
 }
 
