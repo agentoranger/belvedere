@@ -84,11 +84,11 @@ type visitRow struct {
 	Here bool
 }
 
-func (h *Handler) visitRow(r *http.Request, v store.Visit) visitRow {
+func newVisitRow(zone *time.Location, v store.Visit) visitRow {
 	return visitRow{
-		ID: v.ID, When: h.when(r, v.CheckedIn), Site: v.Site,
+		ID: v.ID, When: timeIn(zone, v.CheckedIn), Site: v.Site,
 		Name: v.Detail.Name, Company: v.Detail.Company, USPerson: yesNo(v.Detail.USPerson), Host: v.Detail.Host,
-		State: v.State.Words(), Ended: h.when(r, v.Ended), Purged: v.Purged, Here: v.State == store.StateOpen,
+		State: v.State.Words(), Ended: timeIn(zone, v.Ended), Purged: v.Purged, Here: v.State == store.StateOpen,
 	}
 }
 
@@ -117,8 +117,9 @@ func (h *Handler) visits(w http.ResponseWriter, r *http.Request, user store.User
 		list, page.More = list[:shown], true
 	}
 	page.Rows = make([]visitRow, 0, len(list))
+	zone := h.viewer(r)
 	for _, v := range list {
-		page.Rows = append(page.Rows, h.visitRow(r, v))
+		page.Rows = append(page.Rows, newVisitRow(zone, v))
 	}
 	page.Export = "/admin/export.csv?" + url.Values{
 		"from": {s.From}, "to": {s.To}, "site": {s.Site}, "q": {s.Query},
@@ -190,13 +191,13 @@ func (h *Handler) showRecord(w http.ResponseWriter, r *http.Request, user store.
 		h.fail(w, r, user, err)
 		return
 	}
-	v := rec.Visit
+	v, zone := rec.Visit, h.viewer(r)
 	page := recordPage{
 		ID: v.ID, Purged: v.Purged, Detail: v.Detail, Site: v.Site,
-		Kiosk: kioskLabel(rec.Kiosk, v.KioskID), When: h.when(r, v.CheckedIn),
-		State: v.State.Words(), Open: v.State == store.StateOpen, Ended: h.when(r, v.Ended),
-		NDA: rec.NDA, Published: h.when(r, rec.NDA.PublishedAt), Text: visit.Paragraphs(rec.NDA.Body),
-		Printed: h.when(r, h.now()),
+		Kiosk: kioskLabel(rec.Kiosk, v.KioskID), When: timeIn(zone, v.CheckedIn),
+		State: v.State.Words(), Open: v.State == store.StateOpen, Ended: timeIn(zone, v.Ended),
+		NDA: rec.NDA, Published: timeIn(zone, rec.NDA.PublishedAt), Text: visit.Paragraphs(rec.NDA.Body),
+		Printed: timeIn(zone, h.now()),
 	}
 	page.USPerson = yesNo(v.Detail.USPerson)
 	who := v.Detail.Name
@@ -211,7 +212,7 @@ func (h *Handler) showRecord(w http.ResponseWriter, r *http.Request, user store.
 		if ev.Type == visit.CheckIn {
 			page.Digest = ev.DetailDigest
 		}
-		row := eventRow{Seq: ev.Seq, What: eventWords[ev.Type], When: h.when(r, ev.At), Hash: ev.RowHash}
+		row := eventRow{Seq: ev.Seq, What: eventWords[ev.Type], When: timeIn(zone, ev.At), Hash: ev.RowHash}
 		if ev.KioskID != 0 {
 			row.Kiosk = kioskLabel("", ev.KioskID)
 		}
@@ -300,8 +301,7 @@ func (h *Handler) export(w http.ResponseWriter, r *http.Request, user store.User
 			name.WriteString("-" + part)
 		}
 	}
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+name.String()+`.csv"`)
+	attach(w, "text/csv; charset=utf-8", name.String()+".csv")
 	w.Header().Set("Content-Length", strconv.Itoa(file.size))
 	written, err := file.send(r.Context(), w)
 	web.Note(r.Context(), slog.Int("written", written))

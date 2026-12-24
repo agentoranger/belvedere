@@ -40,16 +40,16 @@ func (h *Handler) kiosksData(r *http.Request) (kiosksPage, error) {
 	if err != nil {
 		return page, err
 	}
-	now := h.now()
+	now, zone := h.now(), h.viewer(r)
 	for _, k := range list {
 		row := kioskRow{ID: k.ID, Site: k.Site, Label: k.Label, Active: true}
 		switch {
 		case !k.RevokedAt.IsZero():
-			row.State, row.Active = "Revoked "+h.when(r, k.RevokedAt), false
+			row.State, row.Active = "Revoked "+timeIn(zone, k.RevokedAt), false
 		case !k.EnrolledAt.IsZero():
-			row.State = "Enrolled " + h.when(r, k.EnrolledAt)
+			row.State = "Enrolled " + timeIn(zone, k.EnrolledAt)
 		case k.CodeExpiresAt.After(now):
-			row.State = "Pending enrollment (code expires " + h.when(r, k.CodeExpiresAt) + ")"
+			row.State = "Pending enrollment (code expires " + timeIn(zone, k.CodeExpiresAt) + ")"
 			page.Waiting = true
 		default:
 			row.State = "Enrollment code expired"

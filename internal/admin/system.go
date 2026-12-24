@@ -229,7 +229,8 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 	changed(r, "web server")
 	said := "Successfully saved the settings. The web server restarts within one minute. " +
 		"If it fails to start, or does not serve the settings, the previous settings are restored."
-	if page := h.webData(r, state, clean); page.InForce != nil && page.InForce.Narrows(next) {
+	page := h.webData(r, h.system.Look(), clean)
+	if page.InForce != nil && page.InForce.Narrows(next) {
 		said += "\nThese settings refuse connections that the current settings accept. After the restart, select Confirm on this page within " +
 			counted(int(system.ConfirmWithin/time.Minute), "minute") + ", or the previous settings are restored."
 	}
@@ -244,7 +245,7 @@ func (h *Handler) saveWeb(w http.ResponseWriter, r *http.Request, user store.Use
 			said += "\nThe certificate does not cover " + strings.Join(bare, ", ") + ". Browsers display a security warning for these hostnames."
 		}
 	}
-	h.reply(w, r, user, http.StatusOK, h.webData(r, h.system.Look(), clean), said)
+	h.reply(w, r, user, http.StatusOK, page, said)
 }
 
 // timeout reads seconds from a form: a missing field is the default (0),
@@ -456,8 +457,7 @@ func (h *Handler) downloadRequest(w http.ResponseWriter, r *http.Request, user s
 		h.say(w, r, user, http.StatusNotFound, "No CSR", message{Text: "No CSR is pending.", Link: certificatePath, LinkText: "Back to TLS Certificate"})
 		return
 	}
-	w.Header().Set("Content-Type", "application/pkcs10")
-	w.Header().Set("Content-Disposition", `attachment; filename="belvedere.csr"`)
+	attach(w, "application/pkcs10", "belvedere.csr")
 	_, _ = w.Write(request)
 }
 

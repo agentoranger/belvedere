@@ -38,8 +38,9 @@ func (h *Handler) ndaData(r *http.Request) (ndaPage, error) {
 	if err != nil {
 		return page, err
 	}
+	zone := h.viewer(r)
 	for i, n := range list {
-		row := ndaRow{ID: n.ID, Published: h.when(r, n.PublishedAt), By: n.PublishedBy, SHA256: n.SHA256}
+		row := ndaRow{ID: n.ID, Published: timeIn(zone, n.PublishedAt), By: n.PublishedBy, SHA256: n.SHA256}
 		if i == 0 {
 			page.Current, page.Text = &row, visit.Paragraphs(n.Body)
 		}

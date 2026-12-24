@@ -632,7 +632,7 @@ func siteZone(now *settings.Current, code string) *time.Location {
 // site. The certificate package dates its notices in the zone of the time it
 // is given, so they match the page.
 func (h *Handler) here() time.Time {
-	return h.now().In(h.zone(""))
+	return h.now().In(h.settings.Get().Zone())
 }
 
 // zoneCookie holds the time zone that admin.js reads from the browser.
@@ -687,6 +687,13 @@ func zoneName(name string) bool {
 	return true
 }
 
+// attach makes a response a file to save under a name, which holds no
+// quote.
+func attach(w http.ResponseWriter, kind, name string) {
+	w.Header().Set("Content-Type", kind)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+}
+
 // A time has no zone: it is the reader's.
 const (
 	dateLayout = "Jan 2, 2006"
@@ -701,12 +708,19 @@ func date(day string) string {
 	return day
 }
 
-// when writes a time in the zone of the browser that sent r.
+// when writes a time in the zone of the browser that sent r. A list finds
+// the zone once and writes each row with timeIn: finding it parses the
+// request's cookies.
 func (h *Handler) when(r *http.Request, t time.Time) string {
+	return timeIn(h.viewer(r), t)
+}
+
+// timeIn writes a time in a zone, and nothing for no time.
+func timeIn(zone *time.Location, t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
-	return t.In(h.viewer(r)).Format(timeLayout)
+	return t.In(zone).Format(timeLayout)
 }
 
 // day is for a list that has no room for the full time.
@@ -714,7 +728,7 @@ func (h *Handler) day(t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
-	return t.In(h.zone("")).Format(dateLayout)
+	return t.In(h.settings.Get().Zone()).Format(dateLayout)
 }
 
 // validity returns a certificate's expiry date and the full days left,

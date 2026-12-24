@@ -226,8 +226,7 @@ func (h *Handler) downloadProof(w http.ResponseWriter, r *http.Request, user sto
 		h.say(w, r, user, http.StatusNotFound, "No Certificate", message{Text: "No certificate has been generated.", Link: "/admin/m365", LinkText: "Back to Microsoft 365"})
 		return
 	}
-	w.Header().Set("Content-Type", "application/x-pem-file")
-	w.Header().Set("Content-Disposition", `attachment; filename="belvedere-microsoft365.cer"`)
+	attach(w, "application/x-pem-file", "belvedere-microsoft365.cer")
 	_, _ = w.Write(file)
 }
 
@@ -250,7 +249,6 @@ func (h *Handler) downloadTeamsApp(w http.ResponseWriter, r *http.Request, user 
 		return
 	}
 	web.Note(r.Context(), slog.String("m365", "teams app"))
-	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", `attachment; filename="belvedere-teams.zip"`)
+	attach(w, "application/zip", "belvedere-teams.zip")
 	_, _ = w.Write(file)
 }

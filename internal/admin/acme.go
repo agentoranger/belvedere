@@ -54,11 +54,13 @@ func (h *Handler) acmeCard(r *http.Request, state system.State, served *certs.In
 	if len(card.Providers) == 0 {
 		card.Providers = []string{card.Code}
 	}
-	for run, into := range map[*system.ACMERun]**acmeRun{s.Tested: &card.Tested, s.Ordered: &card.Ordered} {
-		if run != nil {
-			*into = &acmeRun{ACMERun: *run, When: h.when(r, run.At)}
+	shown := func(run *system.ACMERun) *acmeRun {
+		if run == nil {
+			return nil
 		}
+		return &acmeRun{ACMERun: *run, When: h.when(r, run.At)}
 	}
+	card.Tested, card.Ordered = shown(s.Tested), shown(s.Ordered)
 	// The newer run decides: an order that found the test's record ends the
 	// request, and an order's record is the production account's, not the
 	// test's.

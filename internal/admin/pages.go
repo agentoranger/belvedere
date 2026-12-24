@@ -237,7 +237,7 @@ type trust struct {
 // passed its check when saved, so the only reason none can be used is an
 // expiry since, which makes the connection fail; the page shows the cause.
 func (h *Handler) authorities(ca string) trust {
-	_, list, err := certs.Authorities([]byte(ca), h.now().In(h.settings.Get().Zone()))
+	_, list, err := certs.Authorities([]byte(ca), h.here())
 	if err != nil {
 		problem, _ := problemOf(err)
 		return trust{Untrusted: cmp.Or(problem, "The CA certificate cannot be read.")}
